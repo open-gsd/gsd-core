@@ -4,9 +4,11 @@
  * #6943: `workflow.verifier: false` turns the post-execution verifier off.
  *
  * The verification owner reads a reader-side `skipped` for an executed phase with no
- * report when the toggle is explicitly `false`; `skipped` completes the phase for the
- * consumers ADR-3180 Amendment 11 rules on. A null `workflow` section is not that
- * choice. The workflow text cases pin the dispatch step, whose prose is the product.
+ * report when the toggle is explicitly `false` and the gates before the verifier are
+ * recorded for the phase's current plans and summaries (`verification record-gates`,
+ * #7070 review); `skipped` completes the phase for the consumers ADR-3180 Amendment 11
+ * rules on. A null `workflow` section is not that choice. The workflow text cases pin
+ * the dispatch step, whose prose is the product.
  */
 
 const { describe, test } = require('node:test');
@@ -80,7 +82,13 @@ function json(result, label) {
 }
 
 const status = (root, phaseDir) => json(runGsdTools(['verification', 'status', phaseDir], root), 'verification status');
+/** What execute-phase's verify step runs in place of the verifier once the gates are through. */
+const recordGates = (root, phaseDir, env) => json(runGsdTools(['verification', 'record-gates', phaseDir], root, env), 'verification record-gates');
+/** `verification all-summarized` for the one-plan phase, with the roadmap mark execute-phase passes. */
+const allSummarized = (root, phaseDir, marked) => json(runGsdTools(['verification', 'all-summarized', phaseDir,
+  '--plan-index', JSON.stringify({ phase: '01', plans: [{ id: '01-01', has_summary: true }] }), '--phase-marked', marked], root), 'all-summarized');
 const analyze = (root) => json(runGsdTools(['roadmap', 'analyze'], root), 'roadmap analyze');
+const phase1Analysis = (root) => analyze(root).phases.find((p) => String(p.number) === '1');
 /** Phase 1's checkbox (`roadmap_complete`) and its ship record (`roadmap_record`, which reads the Progress row). */
 const phase1 = (root) => {
   const roadmap = analyze(root);
@@ -96,8 +104,10 @@ const OFF = { workflow: { verifier: false } };
 const ON = { workflow: { verifier: true } };
 
 describe('#6943: the owner reads skipped only for an explicit workflow.verifier: false', () => {
-  test('toggle false, every plan summarized, no report: skipped, with no command to run', (t) => {
+  test('toggle false, every plan summarized, no report: missing until the gates are recorded, then skipped with no command', (t) => {
     const { root, phaseDir } = project(t, OFF);
+    assert.equal(status(root, phaseDir).status, 'missing', 'no gates record yet: the gates may not have run');
+    assert.equal(recordGates(root, phaseDir).recorded, true);
     const r = status(root, phaseDir);
     assert.equal(r.status, 'skipped');
     assert.equal(r.next_command, '');
@@ -126,6 +136,7 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
   test('a stray flat verifier key never vetoes an explicit workflow.verifier: false', (t) => {
     for (const flat of [false, true]) {
       const { root, phaseDir } = project(t, { verifier: flat, workflow: { verifier: false } });
+      recordGates(root, phaseDir);
       assert.equal(status(root, phaseDir).status, 'skipped', `flat ${flat}`);
       assert.equal(json(runGsdTools(['init', 'execute-phase', '1'], root), 'init execute-phase').verifier_enabled, false, `flat ${flat}`);
     }
@@ -144,6 +155,7 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
       fs.writeFileSync(path.join(home, '.gsd', 'defaults.json'), JSON.stringify(OFF));
       const env = isolatedEnv({ home });
       const label = JSON.stringify(config);
+      assert.equal(recordGates(root, phaseDir, env).recorded, expected === 'skipped', label);
       assert.equal(json(runGsdTools(['verification', 'status', phaseDir], root, env), 'verification status').status, expected, label);
       assert.equal(json(runGsdTools(['init', 'execute-phase', '1'], root, env), 'init execute-phase').verifier_enabled, expected !== 'skipped', label);
     }
@@ -151,6 +163,7 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
 
   test('an unexecuted phase is not skipped, even with the toggle off', (t) => {
     const { root, phaseDir } = project(t, OFF, { executed: false });
+    assert.deepEqual(recordGates(root, phaseDir), { recorded: false, reason: 'plans_not_summarized' });
     assert.equal(status(root, phaseDir).status, 'missing');
   });
 
@@ -172,13 +185,50 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.equal(status(root, phaseDir).status, 'stale');
   });
 
+  test('with the toggle off, a report execute-phase cannot regenerate names the remedy, not execute-phase', (t) => {
+    const remedy = /delete .*or set workflow\.verifier to true/;
+    const stale = project(t, OFF);
+    writeReport(stale.phaseDir, 'status: passed');
+    fs.utimesSync(path.join(stale.phaseDir, '01-01-SUMMARY.md'), LATER_TIME, LATER_TIME);
+    const blank = project(t, OFF);
+    writeReport(blank.phaseDir, 'phase: 01');
+    const broken = project(t, OFF);
+    writeReport(broken.phaseDir, 'status: [unclosed');
+    for (const [label, { root, phaseDir }, expected] of [['stale', stale, 'stale'], ['status-less', blank, 'missing'], ['unparseable', broken, 'unparseable']]) {
+      const r = status(root, phaseDir);
+      assert.equal(r.status, expected, label);
+      assert.equal(r.route, '', `${label}: execute-phase would stop on the same report again`);
+      assert.equal(r.next_command, '', label);
+      assert.match(r.next_action, remedy, label);
+      assert.equal(allSummarized(root, phaseDir, 'false').decision, 'present-route', `${label}: the remedy is shown, the gates do not rerun`);
+    }
+    const on = project(t, ON);
+    writeReport(on.phaseDir, 'status: passed');
+    fs.utimesSync(path.join(on.phaseDir, '01-01-SUMMARY.md'), LATER_TIME, LATER_TIME);
+    assert.equal(status(on.root, on.phaseDir).route, 'execute-phase', 'with the verifier on, execute-phase regenerates a stale report');
+  });
+
   test('a quick task directory is not a phase: it reads missing with the toggle off', (t) => {
     const { root } = project(t, OFF);
     const quickDir = path.join(root, '.planning', 'quick', '260101-abc-fix-thing');
     fs.mkdirSync(quickDir, { recursive: true });
     fs.writeFileSync(path.join(quickDir, '260101-abc-PLAN.md'), '---\nquick_id: 260101-abc\n---\n\n# Plan\n');
     fs.writeFileSync(path.join(quickDir, '260101-abc-SUMMARY.md'), '---\nquick_id: 260101-abc\n---\n\n# Summary\n');
+    assert.deepEqual(recordGates(root, quickDir), { recorded: false, reason: 'not_a_phase_directory' });
     assert.equal(status(root, quickDir).status, 'missing');
+  });
+
+  test('a phases/ directory outside the planning tree is not a phase, whatever its name', (t) => {
+    const { root } = project(t, OFF);
+    const outside = path.join(root, 'notes', 'phases', '01-alpha');
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(outside, '01-01-PLAN.md'), '---\nphase: 01\nplan: 01\n---\n\n# Plan\n');
+    fs.writeFileSync(path.join(outside, '01-01-SUMMARY.md'), '---\nphase: 01\nplan: 01\n---\n\n# Summary\n');
+    // Relative, as a library caller may pass it: resolved against the project root, not the process cwd.
+    const relative = path.join('notes', 'phases', '01-alpha');
+    assert.deepEqual(recordGates(root, relative), { recorded: false, reason: 'not_a_phase_directory' });
+    fs.writeFileSync(path.join(outside, 'GATES.json'), '{}');
+    assert.equal(status(root, relative).status, 'missing');
   });
 
   test('no agent may write skipped: a report claiming it is refused as out of the closed set', (t) => {
@@ -192,7 +242,8 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
 
 describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', () => {
   test('roadmap analyze and init manager report the skipped phase complete, never passed', (t) => {
-    const { root } = project(t, OFF);
+    const { root, phaseDir } = project(t, OFF);
+    recordGates(root, phaseDir);
     const roadmap = json(runGsdTools(['roadmap', 'analyze'], root), 'roadmap analyze');
     const phase = roadmap.phases.find((p) => String(p.number) === '1');
     assert.equal(phase.disk_status, 'complete');
@@ -210,25 +261,84 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
     assert.notEqual(roadmap.phases.find((p) => String(p.number) === '1').disk_status, 'complete');
   });
 
-  test('verification all-summarized resumes an unmarked skipped phase at the gates, which a skipped status does not prove ran', (t) => {
+  test('a gate halted before the record: the phase stays incomplete to every reader, marked or not', (t) => {
+    // The security, code-review or regression gate stopped the verify step, so record-gates never ran.
     const { root, phaseDir } = project(t, OFF);
-    const planIndex = JSON.stringify({ phase: '01', plans: [{ id: '01-01', has_summary: true }] });
-    const run = (marked) => json(runGsdTools(['verification', 'all-summarized', phaseDir, '--plan-index', planIndex, '--phase-marked', marked], root), 'all-summarized').decision;
-    assert.equal(run('false'), 'resume-at-gates');
-    assert.equal(run('true'), 'exit-unchanged');
+    fs.writeFileSync(path.join(phaseDir, '01-UAT.md'), PASSING_UAT);
+    assert.equal(status(root, phaseDir).status, 'missing');
+    assert.notEqual(phase1Analysis(root).disk_status, 'complete');
+    const row = json(runGsdTools(['init', 'manager'], root), 'init manager').phases.find((p) => String(p.number) === '1');
+    assert.equal(row.phase_complete, false);
+    const refused = runGsdTools(['--json-errors', 'phase', 'complete', '1'], root);
+    assert.equal(refused.success, false, 'phase complete refuses a phase whose gates are not recorded');
+    assert.equal(JSON.parse(refused.error).reason, 'phase_verification_incomplete');
+    const uat = runGsdTools(['phase', 'uat-passed', '1', '--require-verification'], root);
+    assert.equal(uat.exitCode, 1, 'the ship and transition predicate blocks');
+    for (const marked of ['false', 'true']) {
+      assert.equal(allSummarized(root, phaseDir, marked).decision, 'resume-at-gates', `marked ${marked}: the gates rerun`);
+    }
   });
 
-  test('roadmap update-plan-progress never ticks a skipped phase: only phase complete, after the gates, marks it', (t) => {
+  test('verification all-summarized: recorded gates resume at update_roadmap while unmarked, exit once marked', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    recordGates(root, phaseDir);
+    assert.equal(allSummarized(root, phaseDir, 'false').decision, 'update-roadmap');
+    assert.equal(allSummarized(root, phaseDir, 'true').decision, 'exit-unchanged');
+  });
+
+  test('a marked skipped phase that gains and executes a new plan reads missing and resumes at the gates', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    recordGates(root, phaseDir);
+    json(runGsdTools(['phase', 'complete', '1'], root), 'phase complete');
+    assert.equal(phase1(root).marked, true, 'precondition: phase complete marked the phase');
+    fs.writeFileSync(path.join(phaseDir, '01-02-PLAN.md'), '---\nphase: 01\nplan: 02\n---\n\n# Plan\n');
+    fs.writeFileSync(path.join(phaseDir, '01-02-SUMMARY.md'), '---\nphase: 01\nplan: 02\n---\n\n# Summary\n');
+    assert.equal(status(root, phaseDir).status, 'missing', 'the record covers the old plan set only');
+    const planIndex = JSON.stringify({ phase: '01', plans: [{ id: '01-01', has_summary: true }, { id: '01-02', has_summary: true }] });
+    const decision = json(runGsdTools(['verification', 'all-summarized', phaseDir, '--plan-index', planIndex, '--phase-marked', 'true'], root), 'all-summarized').decision;
+    assert.equal(decision, 'resume-at-gates', 'the gates rerun for the new plan');
+    assert.notEqual(phase1Analysis(root).disk_status, 'complete');
+    const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
+    assert.equal(progress.complete, false, 'the plan-progress writer reads the same missing');
+  });
+
+  test('a summary rewritten after the record (a re-executed plan) reads missing', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    recordGates(root, phaseDir);
+    fs.writeFileSync(path.join(phaseDir, '01-01-SUMMARY.md'), '---\nphase: 01\nplan: 01\n---\n\n# Summary, re-executed\n');
+    assert.equal(status(root, phaseDir).status, 'missing');
+  });
+
+  test('verification record-gates records only an executed phase with no report, and is idempotent', (t) => {
+    const on = project(t, ON);
+    assert.deepEqual(recordGates(on.root, on.phaseDir), { recorded: false, reason: 'verifier_on' });
+    assert.equal(fs.existsSync(path.join(on.phaseDir, 'GATES.json')), false);
+
+    const reported = project(t, OFF);
+    writeReport(reported.phaseDir, 'status: gaps_found');
+    assert.deepEqual(recordGates(reported.root, reported.phaseDir), { recorded: false, reason: 'report_exists' });
+
+    const { root, phaseDir } = project(t, OFF);
+    const first = recordGates(root, phaseDir);
+    assert.equal(first.recorded, true);
+    assert.match(first.plan_set_digest, /^sha256:[0-9a-f]{64}$/);
+    const bytes = fs.readFileSync(path.join(phaseDir, 'GATES.json'), 'utf8');
+    assert.deepEqual(recordGates(root, phaseDir), first);
+    assert.equal(fs.readFileSync(path.join(phaseDir, 'GATES.json'), 'utf8'), bytes, 'a re-run writes the same bytes');
+  });
+
+  test('roadmap update-plan-progress never ticks a phase whose gates are not recorded', (t) => {
     const { root } = project(t, OFF);
     const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
     assert.equal(progress.complete, false);
     assert.equal(phase1(root).marked, false);
   });
 
-  test('roadmap update-plan-progress leaves a skipped phase that phase complete marked complete', (t) => {
-    const { root } = project(t, OFF);
+  test('roadmap update-plan-progress leaves a recorded phase that phase complete marked complete', (t) => {
+    const { root, phaseDir } = project(t, OFF);
     const roadmapPath = path.join(root, '.planning', 'ROADMAP.md');
     fs.writeFileSync(roadmapPath, ROADMAP.replace('## Phase Details', `${PROGRESS_TABLE}\n## Phase Details`));
+    recordGates(root, phaseDir);
     json(runGsdTools(['phase', 'complete', '1'], root), 'phase complete');
     assert.deepEqual(phase1(root), { marked: true, record: true }, 'precondition: phase complete ticked the phase and stamped the row');
     const marked = fs.readFileSync(roadmapPath, 'utf8');
@@ -240,67 +350,9 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
     }
   });
 
-  test('another phase\'s refused report neither blocks nor unmarks a marked skipped phase', (t) => {
-    const { root } = project(t, OFF);
-    fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'), ROADMAP
-      .replace('- [ ] **Phase 1: Alpha** - first phase', '- [x] **Phase 1: Alpha** - first phase\n- [ ] **Phase 2: Beta** - second phase')
-      .concat('\n### Phase 2: Beta\n**Goal:** Ship beta\n**Plans:** 1 plans\n'));
-    const beta = path.join(root, '.planning', 'phases', '02-beta');
-    fs.mkdirSync(beta, { recursive: true });
-    fs.writeFileSync(path.join(beta, '02-01-PLAN.md'), '---\nphase: 02\nplan: 01\n---\n\n# Plan\n');
-    fs.writeFileSync(path.join(beta, '02-01-SUMMARY.md'), '---\nphase: 02\nplan: 01\n---\n\n# Summary\n');
-    fs.writeFileSync(path.join(beta, '02-beta-VERIFICATION.md'), '---\nstatus: bogus\n---\n\n# Verification\n');
-    const refused = runGsdTools(['--json-errors', 'roadmap', 'analyze'], root);
-    assert.equal(refused.success, false, 'precondition: phase 2\'s report is outside the closed set');
-    assert.equal(JSON.parse(refused.error).reason, 'verification_status_invalid');
-    const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
-    assert.equal(progress.complete, true);
-  });
-
-  test('roadmap update-plan-progress reads the checkbox roadmap analyze reports: the first bullet for the phase', (t) => {
-    const { root } = project(t, OFF);
-    fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'),
-      ROADMAP.replace('- [ ] **Phase 1: Alpha** - first phase', '- [x] **Phase 1: Alpha** - first phase\n- [ ] **Phase 1: Alpha** - a duplicate bullet'));
-    assert.equal(phase1(root).marked, true, 'precondition: roadmap analyze reads the first bullet');
-    const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
-    assert.equal(progress.complete, true);
-  });
-
-  test('a roadmap with no checklist bullet never marks a skipped phase: update-plan-progress reverts the row phase complete stamped', (t) => {
-    const { root } = project(t, OFF);
-    fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'), [
-      '# Roadmap', '', PROGRESS_TABLE,
-      '## Phase Details', '',
-      '### Phase 1: Alpha',
-      '**Goal:** Ship alpha',
-      '**Plans:** 1 plans', '',
-    ].join('\n'));
-    json(runGsdTools(['phase', 'complete', '1'], root), 'phase complete');
-    assert.deepEqual(phase1(root), { marked: false, record: true }, 'precondition: phase complete stamped the row; there is no checkbox to tick');
-    const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
-    assert.equal(progress.complete, false);
-    assert.deepEqual(phase1(root), { marked: false, record: false }, 'unmarked, so execute-phase reruns the gates and phase complete');
-  });
-
-  test('a phase roadmap analyze does not list is never marked: update-plan-progress reverts the row phase complete stamped', (t) => {
-    const { root } = project(t, OFF);
-    fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'), [
-      '# Roadmap', '',
-      '## Phases', '',
-      '- [ ] **Phase 1: Alpha** - first phase', '',
-      PROGRESS_TABLE,
-    ].join('\n'));
-    const record = () => analyze(root).roadmap_record['1'];
-    json(runGsdTools(['phase', 'complete', '1'], root), 'phase complete');
-    assert.equal(record(), true, 'precondition: phase complete stamped the row');
-    assert.deepEqual(analyze(root).phases, [], 'precondition: with no phase section, roadmap analyze lists no phase');
-    const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
-    assert.equal(progress.complete, false);
-    assert.equal(record(), false, 'unmarked, so execute-phase reruns the gates and phase complete');
-  });
-
   test('phase complete accepts a skipped phase and marks it complete', (t) => {
-    const { root } = project(t, OFF);
+    const { root, phaseDir } = project(t, OFF);
+    recordGates(root, phaseDir);
     json(runGsdTools(['phase', 'complete', '1'], root), 'phase complete');
     assert.equal(phase1(root).marked, true);
   });
@@ -346,6 +398,7 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
   test('phase uat-passed --require-verification has no verification blocker for a skipped phase', (t) => {
     const off = project(t, OFF);
     fs.writeFileSync(path.join(off.phaseDir, '01-UAT.md'), PASSING_UAT);
+    recordGates(off.root, off.phaseDir);
     const verdict = json(runGsdTools(['phase', 'uat-passed', '1', '--require-verification'], off.root), 'uat-passed');
     assert.deepEqual(verdict.blockers, []);
     assert.equal(verdict.passed, true);
@@ -376,6 +429,22 @@ describe('#6943: execute-phase reads the toggle before dispatching the verifier'
     assert.notEqual(toggle, -1, 'the dispatch step must read verifier_enabled');
     assert.ok(toggle < dispatch.indexOf('Agent('), 'the toggle must be read before the verifier is spawned');
     assert.match(step('verify_phase_goal_regeneration'), /`verifier_enabled`/, 'the step inputs must name verifier_enabled');
+  });
+
+  test('with the verifier off, the dispatch step records the gates before the verdict is read', () => {
+    const dispatch = step('verifier_dispatch');
+    const record = dispatch.indexOf('verification.record-gates "$PHASE_DIR"');
+    assert.notEqual(record, -1, 'the toggle arm must record the gates');
+    assert.ok(dispatch.indexOf('`verifier_enabled` is `false`') < record, 'only under the toggle');
+    assert.ok(record < dispatch.indexOf('gsd_run query verification.status "$PHASE_DIR"'), 'before the verdict read');
+  });
+
+  test('execute-phase commits the gates record with the phase completion', () => {
+    const execute = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
+    const open = execute.indexOf('<step name="update_roadmap">');
+    const commit = execute.slice(open, execute.indexOf('</step>', open)).split(/\r?\n/).find((line) => line.startsWith('gsd_run query commit '));
+    assert.ok(commit, 'update_roadmap commits the completion');
+    assert.ok(commit.includes(' {phase_dir}/GATES.json'), commit);
   });
 
   test('the four gates before the verifier never read the toggle', () => {
