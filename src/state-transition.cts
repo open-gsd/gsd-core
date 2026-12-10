@@ -2047,7 +2047,10 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean)
   return { plan, currentPlan };
 }
 
-/** `pos` re-rendered for a new total; with no position it starts the template spelling at plan 0. */
+/**
+ * `pos` re-rendered for a new total; with no position it starts the template spelling at plan 0.
+ * `total` is a safe integer: `plannedPhaseCore` refuses any other count before a write.
+ */
 function renderPlanTotal(pos: PlanPosition | null, total: number): string {
   if (!pos) return `0 of ${total} in current phase`;
   const [before, width, after] = pos.slot;
