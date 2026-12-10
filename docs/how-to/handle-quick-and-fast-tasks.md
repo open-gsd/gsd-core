@@ -162,7 +162,7 @@ gsd-tools state prune --keep-recent-quick 20 --dry-run   # what would move
 gsd-tools state prune --keep-recent-quick 20
 ```
 
-The rows move verbatim, under a copy of the table header, and nothing about the task directories changes. It is opt-in and never runs on its own, and it refuses while a `/gsd-quick-batch` run still has an unfinished item. See [`state prune`](../CLI-TOOLS.md#state-prune) for the options, the archive format and retries.
+The rows move verbatim, under a copy of the table header, and nothing about the task directories changes. It is opt-in and never runs on its own, and it refuses while a `/gsd-quick-batch` run still has a pending item. See [`state prune`](../CLI-TOOLS.md#state-prune) for the options, the archive format and retries.
 
 **Bucket-all, not per-milestone.** Quick tasks carry no on-disk record of which milestone they belong to, so every remaining `.planning/quick/*` directory lands in the ONE milestone you're archiving into — including tasks that predate an earlier, unarchived milestone. There's no way to split them after the fact; this is a known limit, not a bug.
 

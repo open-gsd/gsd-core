@@ -468,7 +468,7 @@ const ERROR_REASON = Object.freeze({
   // state begin-phase --plans (#6399): STATE.md carries no `Total Plans in Phase` field and no `Plan:` line to hold the
   // count, so the command refuses before any write instead of exiting 0 without recording it.
   STATE_PLANS_NO_LINE: 'plans_no_line',
-  // state prune --keep-recent-quick (#6389): a quick-task batch still has an item that is not complete, or the
+  // state prune --keep-recent-quick (#6389): a quick-task batch still has a pending item, or the
   // Quick Tasks table is not one the command can address. Both refuse before anything is written.
   STATE_PRUNE_QUICK_BATCH_UNFINISHED: 'quick_batch_unfinished',
   STATE_PRUNE_QUICK_TABLE_UNRECOGNIZED: 'quick_table_unrecognized',

@@ -1066,29 +1066,31 @@ function resumeBatch(
   }
 }
 
-// ─── Unfinished items (#6389) ─────────────────────────────────────────────────
+// ─── Pending items (#6389) ────────────────────────────────────────────────────
 
-/** One batch item that is not `complete`. */
-interface UnfinishedBatchItem {
+/** One batch item that is still `pending`. */
+interface PendingBatchItem {
   batchId: string;
   quickId: string;
-  status: string;
 }
 
 /**
- * Every item of every batch under `<planning dir>/quick-batches/` (the directory `createBatch` writes, workstream-
- * and project-aware through `planningDir`) whose status is not `complete`, in directory-name order. Used by
- * `state prune --keep-recent-quick` (#6389), which refuses while any is unfinished: `resumeBatch` reads "the item
- * is not complete but its row exists" as a crash after the row write, so a pruned row would make it run again.
+ * Every `pending` item of every batch under `<planning dir>/quick-batches/` (the directory `createBatch` writes,
+ * workstream- and project-aware through `planningDir`), in directory-name order. Used by
+ * `state prune --keep-recent-quick` (#6389), which refuses while any is pending: a pending item is the only kind that
+ * can still append a STATE row (`resumeBatch` dispatches pending items only, and reads "the item is not complete but
+ * its row exists" as a crash after the row write, so a pruned row would make it run again). A `failed` item is never
+ * retried and a `blocked` one has never run, so neither has a row to protect and neither blocks the prune (#7006
+ * review); a blocked item that `resumeBatch` later returns to pending blocks it from then on.
  *
  * Fails closed: a manifest that cannot be read (other than an absent `BATCH.json`, which is not a batch; a FIFO,
  * device or directory there, or a link to one, counts as unreadable and is never opened for a blocking read), is not
- * JSON, has no `items` array, or has an item without a string `status` makes the whole answer `{ok:false}`, since
- * it cannot be shown to be finished. An absent `quick-batches` directory means no batch. Deliberately lighter than
- * `loadBatch` (no worktree or DAG checks): only the statuses matter here.
+ * JSON, has no `items` array, or has an item whose `status` is not one of the batch schema's makes the whole answer
+ * `{ok:false}`, since it cannot be shown to hold no pending item. An absent `quick-batches` directory means no batch.
+ * Deliberately lighter than `loadBatch` (no worktree or DAG checks): only the statuses matter here.
  */
-function findUnfinishedBatchItems(ctx: ProjectContext): Result<UnfinishedBatchItem[]> {
-  requireProjectContext(ctx, 'findUnfinishedBatchItems');
+function findPendingBatchItems(ctx: ProjectContext): Result<PendingBatchItem[]> {
+  requireProjectContext(ctx, 'findPendingBatchItems');
   const batchesDir = path.join(planningDir(ctx), 'quick-batches');
   let entries: string[];
   try {
@@ -1097,7 +1099,7 @@ function findUnfinishedBatchItems(ctx: ProjectContext): Result<UnfinishedBatchIt
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { ok: true, value: [] };
     return { ok: false, reason: `unable to read ${batchesDir}: ${(err as Error).message}` };
   }
-  const unfinished: UnfinishedBatchItem[] = [];
+  const pending: PendingBatchItem[] = [];
   for (const name of entries) {
     const entryPath = path.join(batchesDir, name);
     let isDir: boolean;
@@ -1126,19 +1128,19 @@ function findUnfinishedBatchItems(ctx: ProjectContext): Result<UnfinishedBatchIt
     const batchId = typeof (obj as Record<string, unknown>).batch_id === 'string' ? (obj as Record<string, string>).batch_id : name;
     for (const it of (obj as { items: unknown[] }).items) {
       const item = it as Record<string, unknown> | null;
-      if (item === null || typeof item !== 'object' || typeof item.status !== 'string') {
-        return { ok: false, reason: `${manifestPath} has an item without a status` };
+      if (item === null || typeof item !== 'object' || typeof item.status !== 'string' || !VALID_STATUSES.has(item.status)) {
+        return { ok: false, reason: `${manifestPath} has an item without a valid status` };
       }
-      if (item.status !== 'complete') {
-        unfinished.push({ batchId, quickId: typeof item.quick_id === 'string' ? item.quick_id : '?', status: item.status });
+      if (item.status === 'pending') {
+        pending.push({ batchId, quickId: typeof item.quick_id === 'string' ? item.quick_id : '?' });
       }
     }
   }
-  return { ok: true, value: unfinished };
+  return { ok: true, value: pending };
 }
 
 export = {
-  findUnfinishedBatchItems,
+  findPendingBatchItems,
   parseTaskList,
   parseTaskListFromFile,
   allocateQuickIds,

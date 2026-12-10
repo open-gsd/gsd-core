@@ -254,9 +254,10 @@ node gsd-tools.cjs state prune --keep-recent-quick N [--keep-recent K] [--dry-ru
   those options equals that block exactly, and reports them; with any other options it appends its whole prune, so
   rows may then appear twice but none is lost.
 - **Refusals (exit 1, nothing written).** `--keep-recent-quick` refuses while any
-  `.planning/quick-batches/*/BATCH.json` has an item that is not `complete`, or whose manifest cannot be read (a
-  FIFO, device or directory there counts as unreadable and is never waited on) (`quick_batch_unfinished`), because
-  a resumed batch treats a missing row as "not yet run"; and when the Quick Tasks section is not a table GSD can
+  `.planning/quick-batches/*/BATCH.json` has a `pending` item, or whose manifest cannot be read (a FIFO, device or
+  directory there counts as unreadable and is never waited on) (`quick_batch_unfinished`), because a resumed batch
+  treats a missing row as "not yet run". A `failed` item (never retried) or a `blocked` one (never run) has no row to
+  protect and does not block it; and when the Quick Tasks section is not a table GSD can
   address (`quick_table_unrecognized`; `gsd-tools quick-tasks-migrate` converts a legacy table).
 - **Output.** `{ pruned, cutoff_phase, keep_recent, sections: [{ section, entries_archived }], total_archived,
   archive_file }`; `--dry-run` reports `dry_run: true`, `entries_would_archive` and `total_would_archive` and writes
