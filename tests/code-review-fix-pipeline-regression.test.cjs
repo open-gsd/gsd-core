@@ -1206,13 +1206,14 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       // the other removal points leave a state they do not own alone when the run is not
       // --fix / --fix --auto
       persistLaneEvidence(sb.review, 'abc123', 'auto', 'block', sb.tmp);
-      const emptyScope = bash(`${envOf(sb)}; FIX_FLAG=false; ${REVIEW_PATH_EXPR}\n${REMOVALS.check_empty_scope()}`);
+      // no FIX_FLAG: a shell without it must leave the state alone
+      const emptyScope = bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\n${REMOVALS.check_empty_scope()}`);
       const failed = bash(`${envOf(sb)}; FIX_AUTO=false; ${REVIEW_PATH_EXPR}\n${REMOVALS.spawn_reviewer()}`);
       assert.deepStrictEqual([emptyScope.exitCode, failed.exitCode], [0, 0], 'a run without the flag must not end on a failing test');
       assert.strictEqual(fs.existsSync(sb.state), true);
       // commit_review of a run without --fix --auto, with no lane dir of its own, leaves another
-      // run's state alone
-      bash(`${envOf(sb)}; FIX_AUTO=false; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false\n${stepFence(REVIEW, 'commit_review')}`);
+      // run's state alone, also when its shell holds no FIX_AUTO
+      bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false\n${stepFence(REVIEW, 'commit_review')}`);
       assert.strictEqual(fs.existsSync(sb.state), true, 'commit_review without --fix --auto keeps another run\'s persisted state');
     });
   });

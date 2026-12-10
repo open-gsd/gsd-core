@@ -2576,7 +2576,7 @@ Persist, re-read and remove the external-reviewer lane evidence that `/gsd-code-
 review file, `<suffix>\n<auto|once>\n<block>`; nothing is written into the project or its git metadata.
 A `--fix --auto` `code-review` run persists at dispatch (an empty block persists nothing and removes the lane directory), and clears at
 `check_empty_scope` (any `--fix` run), in `commit_review` (`--keep-auto` keeps an `--auto` state for the fixer loop only when REVIEW.md is valid; otherwise `commit_review` clears it) and when the
-reviewer agent fails. A run without `--fix --auto` persists nothing and keeps the single lane-directory removal in `commit_review` it had before; `code-review-fix` reads before each re-review and clears at every exit after `REVIEW_PATH`
+reviewer agent fails. The first two clears run only when their shell holds `FIX_FLAG=true` or `FIX_AUTO=true` respectively. A run without `--fix --auto` persists nothing and keeps the single lane-directory removal in `commit_review` it had before; `code-review-fix` reads before each re-review and clears at every exit after `REVIEW_PATH`
 is computed (its phase-validation exits precede that, and a nonexistent phase has no evidence to remove).
 
 The key is `sha256(path.resolve(reviewPath))`, resolved against the verb's working directory. A failed state write keeps the lane directory, because the initial reviewer still cites it. `commit_review` and a `--fix --auto` reviewer failure remove it only while their shell still holds `LANE_RUN_DIR`; otherwise it stays in `$TMPDIR`. The same holds when a `--fix --auto` run with a valid REVIEW.md finds no readable state. The reviewer-failure clear is skipped only when its shell holds `FIX_AUTO=false`.
