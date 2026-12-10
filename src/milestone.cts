@@ -12,6 +12,8 @@ import path from 'node:path';
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module
 import frontmatterMod = require('./frontmatter.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-document.cjs is an export= CommonJS module
+import planDocumentMod = require('./plan-document.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- state.cjs is an export= CommonJS module
 import stateMod = require('./state.cjs');
 import { platformWriteSync, platformReadSync, platformEnsureDir, execGit, retryRenameSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
@@ -359,6 +361,23 @@ function cmdRequirementsReadyIds(ctx: ProjectContext, args: string[], raw: boole
   }
 
   const planAbsPath = path.resolve(cwd, planPathArg);
+  // #6698: a gap-closure plan never marks Complete the requirements a failed verification reverted to
+  // `Gaps Found`; only the verifier's pass (phase completion) gives that status back. Every completion
+  // writer (execute-plan, the executor agent, the post-wave pass) asks this gate first, so the rule lives
+  // here once. Only the parsed value `true` counts: any other flag value is an ordinary plan.
+  try {
+    // The same owner `--gaps-only` selection uses, so withholding and selection cannot disagree.
+    if (planDocumentMod.parsePlanDocument(fs.readFileSync(planAbsPath, 'utf-8'), planAbsPath).gapClosure) {
+      output(
+        { ready: [], blocked: reqIds, total: reqIds.length, gap_closure: true },
+        raw,
+        `0/${reqIds.length} requirement(s) ready to mark complete (gap-closure plan: the verifier completes them)`,
+      );
+      return;
+    }
+  } catch {
+    // An unreadable plan falls through to the sibling gate below, as before.
+  }
   // #3183: `planPathArg` may point at a root plan (`<phaseDir>/<n>-PLAN.md`)
   // or a nested plan (`<phaseDir>/plans/PLAN-<n>.md`, #3139 layout) —
   // scanPhasePlans always operates on the PHASE dir, so a nested plan needs
@@ -1058,7 +1077,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
       // Non-global, `^`-anchored (no /m) so this is a single match attempt at position 0
       // only — never rescanned at every offset — with no nested repeated group, so it
       // cannot exhibit the #2128-class catastrophic backtracking.
-      // eslint-disable-next-line local/no-unbounded-quantifier -- single ^-anchored non-global attempt at pos 0, measured linear to 5MB, no nested quantifier
+      // eslint-disable-next-line local/no-unbounded-quantifier -- #3415 single ^-anchored non-global attempt at pos 0, measured linear to 5MB, no nested quantifier
       const headerMatch = existing.match(/^(#{1,3}\s+[^\r\n]*\r?\n(?:\r?\n)?)/);
       if (headerMatch) {
         const header = headerMatch[1];
