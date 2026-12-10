@@ -35,8 +35,10 @@ const PAIRS = [
   { hazard: 'none', refused: 'test -z "$(ls -A "${GSD_GATE_PHASE_DIR}")"', rewrite: 'sh check.sh "${GSD_GATE_PHASE_DIR}"' },
 ];
 
-// Accepted row from a source that does not know this check: verbatim from base tests/check-predicate.test.cjs, where the
-// #4354 path-containment test ran it before the check (#5482) existed.
+// Rows from sources that do not know this check. The accepted one is the command of the #4354 path-containment test in
+// tests/check-predicate.test.cjs. The refused one is the VALIDATION.md probe of gsd-core/workflows/plan-phase.md,
+// with its PHASE_DIR renamed to the gate variable.
 const INDEPENDENT_COMMAND = 'test -f "$GSD_GATE_PHASE_DIR/marker.txt"';
+const INDEPENDENT_REFUSED = 'test -f "${GSD_GATE_PHASE_DIR}/${PADDED_PHASE}-VALIDATION.md" && echo "VALIDATION_CREATED=true" || echo "VALIDATION_CREATED=false"';
 
-module.exports = { spell, ALLOWED, PAIRS, INDEPENDENT_COMMAND };
+module.exports = { spell, ALLOWED, PAIRS, INDEPENDENT_COMMAND, INDEPENDENT_REFUSED };

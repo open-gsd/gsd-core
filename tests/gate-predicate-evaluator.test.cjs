@@ -19,7 +19,7 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { spell, ALLOWED, PAIRS, INDEPENDENT_COMMAND } = require('./helpers/gate-placeholder-rows.cjs');
+const { spell, ALLOWED, PAIRS, INDEPENDENT_COMMAND, INDEPENDENT_REFUSED } = require('./helpers/gate-placeholder-rows.cjs');
 
 const {
   LEGACY_CONTEXT_PLACEHOLDER_RE,
@@ -498,6 +498,14 @@ describe('evaluatePredicate — message trimming', () => {
     const shell = fakeShell({ exitCode: 0 });
     evaluatePredicate({ kind: 'command-exit-zero', command: INDEPENDENT_COMMAND }, baseCtx, { runBoundedShell: shell.run });
     assert.equal(shell.calls.length, 1);
+  });
+
+  test('a workflow command with other quotes and a second variable is unevaluable', () => {
+    const shell = fakeShell({ exitCode: 0 });
+    assert.throws(
+      () => evaluatePredicate({ kind: 'command-exit-zero', command: INDEPENDENT_REFUSED }, baseCtx, { runBoundedShell: shell.run }),
+      { reason: PHASE_REFUSAL_REASON.UNPROVABLE_PLACEHOLDER },
+    );
   });
 
   test('the refusal reasons are a closed set', () => {
