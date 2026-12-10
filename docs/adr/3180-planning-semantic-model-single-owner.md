@@ -1407,7 +1407,10 @@ user chose explicitly.
   a new or re-executed summary, or a renamed file moves the digest — the same events that make a report
   stale with the verifier on. The record is not a report: it carries no status, no agent writes it (the
   CLI does, from disk state, and only for a phase the owner would otherwise read as `skipped`), and the
-  report resolver never reads it. The roadmap mark was considered and rejected as the evidence: nothing
+  report resolver never reads it. Both the phase directory and the record are confined physically: the
+  directory's realpath must sit in an anchored planning store (a symlinked `.planning` or `phases/` store
+  counts), and a `GATES.json` that is a symlink is neither read nor written through, so a link out of the
+  planning tree yields no record and no `skipped`. The roadmap mark was considered and rejected as the evidence: nothing
   unticks it when a plan is added, and execute-phase skips `update-plan-progress` when post-merge tests
   fail, so a new summary can land under an intact mark.
 - **Why not reuse `missing` or `passed`.** `missing` is a verdict nobody produced; `skipped` is a verdict
