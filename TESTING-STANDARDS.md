@@ -191,11 +191,11 @@ const r = requireExited(runHookSeam(WORKER_PATH, [], { input }), 'worker');
 **Compliant — a bound ABOVE the backstop, declared locally with evidence and a margin over what it wraps** (the margin pattern from PR #4428: import the inner bound and add explicit headroom instead of re-guessing a number; the bound must be at least the 60000 ms backstop, or the spawn omits `timeoutMs`):
 
 ```javascript
-// Worst observed full installer run: 95 s on windows-latest (run <id>, job <id>).
-const INSTALLER_INNER_TIMEOUT_MS = 90_000;
-const INSTALLER_TEARDOWN_MARGIN_MS = 30_000; // real headroom beyond the inner timeout it wraps
+// Worst observed worker run: 95 s on win32 (windows-latest; run <id>, job <id>; 12 samples).
+const WORKER_INNER_TIMEOUT_MS = 100_000; // the worker's own bound, not below the worst observation
+const WORKER_TEARDOWN_MARGIN_MS = 100_000; // headroom beyond it: 200 s total, 2.1x the worst run
 
-const r = runHookSeam(WORKER_PATH, [], { timeoutMs: INSTALLER_INNER_TIMEOUT_MS + INSTALLER_TEARDOWN_MARGIN_MS });
+const r = runHookSeam(WORKER_PATH, [], { timeoutMs: WORKER_INNER_TIMEOUT_MS + WORKER_TEARDOWN_MARGIN_MS });
 ```
 
 `local/spawn-timeout-below-backstop` resolves literals, same-file constants and `timeouts.cjs` bindings only: a constant imported from another module (such as `NPM_VIEW_TIMEOUT_MS`, 15000 ms, which the #4428 fix wrapped) is not resolved, so the rule cannot vouch that the sum clears the backstop. Do the arithmetic yourself.
@@ -556,7 +556,7 @@ to be byte-identical afterwards.
 | `local/no-magic-sleep-in-tests` | `error` | `setTimeout`/`sleep`/`delay` calls inside `test()`/`it()`/`describe()` bodies |
 | `local/no-elapsed-assertion` | `error` (promoted by #3331, precondition delivered by #3314) | Assertions on `Date.now()` delta, `process.hrtime()`, `performance.now()` comparisons |
 | `local/no-adhoc-timeout-literal` | `error` | Bare numeric `timeout`/`timeoutMs` option literal in `tests/**/*.cjs` (PR #4428) |
-| `local/spawn-timeout-below-backstop` | `error` (#7148; per-file baseline, entries driven to zero by #7152) | A `timeout`/`timeoutMs` in a spawn call's options resolving to a number above 0 and below the process seam `DEFAULT_TIMEOUT_MS` in `tests/**/*.cjs` |
+| `local/spawn-timeout-below-backstop` | `error` (#7148; per-file baseline, entries driven to zero by #7152) | A `timeout`/`timeoutMs` in an import-resolved spawn call's options, or a default on a `timeout`/`timeoutMs` binding inside a function that reaches one, resolving to a number above 0 and below the process seam `DEFAULT_TIMEOUT_MS` in `tests/**/*.cjs` |
 | `local/no-adhoc-env-isolation` | `error` (no options; allowlist retired by #6040) | A hand-written PATH split/filter or HOME/USERPROFILE env in `tests/**/*.cjs`; `tests/helpers/isolated-env.cjs` is the only route and the only exempt file |
 | `local/no-raw-root-resolution` | `error` (#6047) | In `src/`, `bin/`, `gsd-core/bin/` and `hooks/` outside `src/project-context.cts`: a call to a retired root resolver, or an argv array holding `rev-parse` with `--show-toplevel` or `--git-common-dir` |
 | `no-only-tests/no-only-tests` | `error` | `test.only`/`describe.only`/`it.only` committed to non-scratch files |

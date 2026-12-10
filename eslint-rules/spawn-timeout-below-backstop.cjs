@@ -53,8 +53,8 @@ function loadBaselineFile(file) {
 
 /*
  * Known boundaries (not resolved, so never reported): options built by spread (`{ ...base }`),
- * options held in a `let` or a reassigned binding, a call to a local wrapper that forwards its own
- * timeout parameter (the wrapper's sub-floor default is what gets reported), a constant imported
+ * options held in a `let` or a reassigned binding, a call-site option passed to a local wrapper
+ * (the wrapper's own sub-floor default is what gets reported), a constant imported
  * from a module other than helpers/timeouts.cjs, and any value that is not a literal, `* + - /`,
  * a ternary of those, or a same-file `const`. no-unbounded-spawn lists the same limits.
  */
@@ -63,7 +63,8 @@ function loadBaselineFile(file) {
  * spawn-timeout-below-backstop (#7148): flag a `timeout`/`timeoutMs` below the process seam's hang
  * backstop (DEFAULT_TIMEOUT_MS in tests/helpers/process-seam.cjs) in tests/. Reported: a property
  * of an options object passed to a spawn call (a literal or a single-write `const`), and a sub-floor
- * default on a `timeout`/`timeoutMs` binding, only inside a function that makes a spawn call.
+ * default on a `timeout`/`timeoutMs` binding, only inside a function that reaches a spawn call
+ * (directly, via same-file functions, or as a SPAWN_WRAPPERS export).
  * A spawn call resolves to a child_process function, a process-seam export, or a SPAWN_WRAPPERS
  * export, by require or destructure (aliases, member access, util.promisify); a name alone never counts.
  * Values: literals, unary +/-, `* + - /`, a ternary (the smaller branch), same-file `const`, and
@@ -322,6 +323,8 @@ const rule = {
 
     /** @type {object[]} resolved spawn-site calls */
     const spawnCalls = [];
+    /** @type {object[]} every call in the file, for same-file reach */
+    const allCalls = [];
     /** @type {Array<{node: object, key: string, value: number}>} sub-floor defaults, kept only when a spawn is in reach */
     const defaults = [];
 
@@ -352,6 +355,7 @@ const rule = {
 
     return {
       CallExpression(call) {
+        allCalls.push(call);
         if (!resolvesToSpawn(call.callee)) return;
         spawnCalls.push(call);
         for (const arg of call.arguments) {
@@ -387,15 +391,42 @@ const rule = {
       },
 
       'Program:exit'() {
-        // A default counts only when its enclosing function (or the file, at top level) makes a spawn call.
+        // A default counts only when its enclosing function (or the file, at top level) reaches a spawn
+        // call: directly, through same-file functions (transitively), or by being a SPAWN_WRAPPERS export.
+        const base = rel.split('/').pop().replace(/\.cjs$/, '');
+        const wrapperNames = Object.prototype.hasOwnProperty.call(SPAWN_WRAPPERS, base) ? SPAWN_WRAPPERS[base] : [];
+        const memo = new Map();
+        const contains = (fn, node) => {
+          for (let cur = node.parent; cur; cur = cur.parent) if (cur === fn) return true;
+          return false;
+        };
+        const localFunction = (call) => {
+          if (call.callee.type !== 'Identifier') return null;
+          const variable = findVariable(call.callee, call.callee.name);
+          if (!variable || variable.defs.length !== 1) return null;
+          const def = variable.defs[0];
+          if (def.type === 'FunctionName') return def.node;
+          const init = def.type === 'Variable' && def.node.init;
+          return init && isFunction(init) ? init : null;
+        };
+        const reaches = (fn) => {
+          if (memo.has(fn)) return memo.get(fn);
+          memo.set(fn, false); // a cycle contributes nothing
+          const result = allCalls.some((call) => {
+            if (!contains(fn, call)) return false;
+            if (spawnCalls.includes(call)) return true;
+            const target = localFunction(call);
+            return target !== null && reaches(target);
+          });
+          memo.set(fn, result);
+          return result;
+        };
         for (const item of defaults) {
           const fn = enclosingFunction(item.node);
-          const reaches = spawnCalls.some((call) => {
-            if (!fn) return true;
-            for (let cur = call.parent; cur; cur = cur.parent) if (cur === fn) return true;
-            return false;
-          });
-          if (reaches && !sites.some((site) => site.node === item.node)) sites.push(item);
+          const ok = fn
+            ? reaches(fn) || wrapperNames.includes(functionName(fn))
+            : spawnCalls.length > 0;
+          if (ok && !sites.some((site) => site.node === item.node)) sites.push(item);
         }
         const count = sites.length;
         const allowed = Object.prototype.hasOwnProperty.call(baseline, rel) ? baseline[rel] : undefined;

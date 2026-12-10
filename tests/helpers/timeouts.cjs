@@ -44,9 +44,10 @@
  * those three use the local harness only.
  *
  * Constants below the process seam's backstop (SEAM_DEFAULT_TIMEOUT_MS, 60000) are grandfathered by
- * eslint-rules/spawn-timeout-below-backstop.baseline.json pending #7152. A NEW spawn that passes one
- * of them as `timeout`/`timeoutMs` is rejected by local/spawn-timeout-below-backstop; omit
- * `timeoutMs` on a seam call so the backstop is the only bound.
+ * eslint-rules/spawn-timeout-below-backstop.baseline.json pending #7152. A spawn that passes one
+ * of them as `timeout`/`timeoutMs` is reported by local/spawn-timeout-below-backstop once its file
+ * exceeds its baseline entry (headroom from removed sites is tolerated); omit `timeoutMs` on a
+ * seam call so the backstop is the only bound.
  */
 
 const { DEFAULT_GIT_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./git-fixture.cjs');

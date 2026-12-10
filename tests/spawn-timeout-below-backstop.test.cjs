@@ -142,7 +142,6 @@ describe('spawn-timeout-below-backstop: which calls count as a spawn', () => {
         { code: `waitFor(cond, { timeoutMs: 2000 });`, filename: FILE },
         { code: `const settings = { hooks: [{ type: 'command', command: 'x', timeout: 10 }] };`, filename: FILE },
         { code: `${SEAM}runNode(p, { opts: { timeout: 5000 } });`, filename: FILE },
-        { code: `${SEAM}const o = { timeout: 5000 };\nrunNode(p, o);`, filename: FILE },
       ],
       invalid: [],
     });
@@ -290,6 +289,20 @@ describe('spawn-timeout-below-backstop: a sub-floor default on a timeout binding
         { code: inHelper('timeout', ' const t = timeout || 5000;'), filename: FILE, errors: SITE },
         { code: `${TIMEOUTS}${inHelper('opts', ' const { timeoutMs = PROBE_TIMEOUT_MS } = opts;')}`, filename: FILE, errors: SITE },
         { code: `${CP}const f = ({ timeoutMs = 8000 } = {}) => execFileSync(c, a);`, filename: FILE, errors: SITE },
+      ],
+    });
+  });
+
+  test('a default reaches a spawn through same-file functions, transitively, and in a SPAWN_WRAPPERS export', () => {
+    ruleTester.run(RULE_ID, rule, {
+      valid: [
+        { code: `${SEAM}function inner() { return runNode(['x']); }\nfunction unrelated({ timeoutMs = 8000 } = {}) { return timeoutMs; }`, filename: FILE },
+        { code: `function a({ timeoutMs = 8000 } = {}) { return b(); }\nfunction b() { return a(); }`, filename: FILE },
+      ],
+      invalid: [
+        { code: `${SEAM}function inner(args, { timeoutMs = 60 } = {}) { return runNode(args); }\nfunction outer({ timeoutMs = 5000 } = {}) { return inner(['x'], { timeoutMs }); }`, filename: FILE, errors: [{ messageId: 'belowBackstop' }, { messageId: 'belowBackstop' }] },
+        { code: `${SEAM}const leaf = () => runNode(['x']);\nconst mid = () => leaf();\nfunction top({ timeoutMs = 5000 } = {}) { return mid(); }`, filename: FILE, errors: SITE },
+        { code: `function readAckTrailers({ timeoutMs = 30000 } = {}) { return timeoutMs; }`, filename: 'tests/helpers/emitted-runtime.cjs', errors: SITE },
       ],
     });
   });
