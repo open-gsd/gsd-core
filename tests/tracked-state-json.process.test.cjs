@@ -361,7 +361,8 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const beginPhase = host.indexOf('state.begin-phase ${GSD_WS');
     const read = host.indexOf('execute-phase/steps/pre-execute-gate-hooks.md');
     assert.ok(read >= 0 && beginPhase > read, 'execute-phase.md reads the fragment before begin-phase');
-    assert.ok(workflow.indexOf(line) > workflow.indexOf('## After `state.begin-phase`'), 'the fragment runs the commit after begin-phase');
+    const after = workflow.indexOf('## After `state.begin-phase`');
+    assert.ok(after >= 0 && workflow.indexOf(line) > after, 'the fragment runs the commit after begin-phase');
     git(tmpDir, 'checkout', '-q', '--', '.planning/STATE.md');
     // With nothing staged the line adds no commit, even when STATE.md has an edit of its own.
     const head = git(tmpDir, 'rev-parse', 'HEAD');
