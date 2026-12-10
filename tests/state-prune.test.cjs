@@ -1631,6 +1631,8 @@ describe('#6389: state prune --keep-recent-quick', () => {
   const scp = require('../gsd-core/bin/lib/shell-command-projection.cjs');
   const { realClock } = require('../gsd-core/bin/lib/clock.cjs');
   const { createBatch, completeQuickItem } = require('../gsd-core/bin/lib/quick-batch.cjs');
+  const { appendQuickTaskRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
+  const { makeFakeClock } = require('./helpers/clock.cjs');
   const { seedWorkstream } = require('./fixtures/index.cjs');
   const { homeSandboxEnv } = require('./helpers.cjs');
 
@@ -2856,6 +2858,56 @@ describe('#6389: state prune --keep-recent-quick', () => {
     const result = cli('--keep-recent-quick', '4');
     assert.strictEqual(result.exitCode, 0, result.error);
     assert.strictEqual(JSON.parse(result.output).total_archived, 1);
+  });
+
+  // #7006 review: completeQuickItem writes its row under the planning lock, not the STATE.md lock. The quick prune
+  // takes the planning lock around its check and its move (and checks inside the STATE.md lock), so no batch can
+  // start, and no item can append its row, between the check and the move or during the move. Each row tries that
+  // from inside the window through a test seam; the attempt gets a fake clock so it gives up at once instead of
+  // waiting out the lock's real 10 s budget.
+  test('race: a batch that starts after the check, before the STATE.md lock, cannot get its row archived (planning lock)', () => {
+    write(stateDoc({ phase: null }));
+    let late = null;
+    stateLib._setStateLockTestHooks({
+      onLoopIteration: ({ iteration }) => {
+        if (late !== null || iteration !== 0) return;
+        // The window the review names: the check has run, the STATE.md lock is not yet held. A batch starting here
+        // and writing its row (completeQuickItem's first write) would leave a pending item whose row the move archives.
+        late = createBatch(stubProjectContext(tmpDir), [{ description: 'late' }], { clock: makeFakeClock() });
+        if (late.ok) {
+          const appended = appendQuickTaskRow(fs.readFileSync(statePath, 'utf-8'),
+            { description: 'late', date: '2026-11-08', commit: 'c', quickId: late.value.manifest.items[0].quick_id });
+          fs.writeFileSync(statePath, appended.value.content);
+        }
+      },
+    });
+    run({ keepRecentQuick: 0 });
+    assert.notStrictEqual(late, null, 'the seam ran');
+    assert.strictEqual(late.ok, false, 'no batch can start while the quick prune holds the planning lock');
+    assert.match(late.reason, /withPlanningLock: .* held by a live process/);
+    assert.deepStrictEqual(tableIds(), []);
+  });
+
+  test('race: a batch item cannot append its row while the quick prune moves rows (planning lock)', () => {
+    write(stateDoc({ phase: null }));
+    let late = null;
+    stateLib._setStatePruneTestHooks({
+      onArchivePublication: () => {
+        if (late !== null) return;
+        // Inside the move: the archive is written, STATE.md is not yet. A row appended here would be overwritten by
+        // the prune's STATE.md write and end up in neither file.
+        late = createBatch(stubProjectContext(tmpDir), [{ description: 'late' }], { clock: makeFakeClock() });
+        if (late.ok) {
+          const item = late.value.manifest.items[0];
+          completeQuickItem(stubProjectContext(tmpDir), late.value.batchId, item.quick_id, { description: 'late', date: '2026-11-08', commit: 'c' });
+        }
+      },
+    });
+    run({ keepRecentQuick: 0 });
+    assert.notStrictEqual(late, null, 'the seam ran');
+    assert.strictEqual(late.ok, false, 'no batch can start or complete an item while the quick prune moves rows');
+    assert.match(late.reason, /withPlanningLock: .* held by a live process/);
+    assert.deepStrictEqual(tableIds(), []);
   });
 
   test('a batch item completed again after its row was pruned is not appended a second time', () => {
