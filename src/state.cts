@@ -29,6 +29,7 @@ const { loadConfig } = configLoaderMod;
 import phaseIdMod = require('./phase-id.cjs');
 const {
   parsePhaseFromProse,
+  parenNameAfterPhaseId,
   phaseNumberTokenSource,
   phaseKeyFromToken,
   phaseKeyFromDir,
@@ -891,7 +892,11 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
     const updated = [...reconciled, ...alreadyHeld];
     const updatedSet = new Set(updated);
     const failed = Object.keys(patches).filter((field) => !updatedSet.has(field));
-    const results = { updated, failed };
+    // #6506: a field that was not written says why, as `state update` does (#3699); the key is absent when nothing failed.
+    const results: { updated: string[]; failed: string[]; reasons?: Record<string, string> } = { updated, failed };
+    if (failed.length > 0) {
+      results.reasons = Object.fromEntries(failed.map((field) => [field, explainUpdateFailure(field)]));
+    }
 
     output(results, raw, results.updated.length > 0 ? 'true' : 'false');
   } catch (err) {
@@ -2889,7 +2894,10 @@ function parseProsePhaseField(
   // v0.5 -> "5"), so syncStateFrontmatter's #905 guard preserves the real
   // current_phase instead of clobbering it.
   // #5626: under `milestone-prefixed` the id is the whole `M-NN`; the convention comes from its owner.
-  return parsePhaseFromProse(value, convention, directoryContext);
+  const parsed = parsePhaseFromProse(value, convention, directoryContext);
+  // #6506: `01.1 (Hotfix pass) — not planned yet`: the parenthetical on the id is the name, the prose after the dash a note.
+  const parenName = parenNameAfterPhaseId(value);
+  return parenName !== null && parsed.phase !== null ? { phase: parsed.phase, name: parenName } : parsed;
 }
 
 function resolveStatePhase(fm: Record<string, unknown>, body: string, convention?: string | null, directoryContext?: PhaseDirectoryContext): {
@@ -6772,6 +6780,8 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
   };
 
   let precomputedUpdated: string[] = [];
+  // #6509: set when a different phase is executing and the transition only recorded this one as planned.
+  let keptPhase: string | null = null;
   readModifyWriteStateMd(statePath, (content) => {
     if (!intent.phaseName) {
       const preFm = extractFrontmatter(content, statePath) as Record<string, unknown>;
@@ -6783,6 +6793,13 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
     }
     const result = transitionCore(content, intent, deps);
     precomputedUpdated = result.updated;
+    const kept = result.data?.['current_phase_kept'];
+    if (typeof kept === 'string') {
+      // The executing phase keeps its name: no authoritative override, and no bracket display rewrite.
+      keptPhase = kept;
+      rmwOptions.authoritativeFm = undefined;
+      return result.content;
+    }
     if (resolvePhaseIdConvention(ctx) === 'bracket') {
       const display = phaseDisplayFor(ctx, phaseNumber as string | number);
       let transitioned = result.content;
@@ -6815,7 +6832,9 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
   // `cmdStateBeginPhase`.
   const updated = reconcileReportedFields(statePath, preWriteState, precomputedUpdated, divergedFields);
 
-  const result = updated.length === 0
+  const result = keptPhase !== null
+    ? { updated, phase: phaseNumber, plan_count: planCount, current_phase_kept: keptPhase }
+    : updated.length === 0
     ? { updated, phase: phaseNumber, plan_count: planCount, warning: 'STATE.md Current Position has no recognized labels — transition was a no-op. Verify STATE.md uses the canonical labeled format (Status:, Total Plans in Phase:, etc.).' }
     : { updated, phase: phaseNumber, plan_count: planCount };
   output(result, raw, updated.length > 0 ? 'true' : 'false');
@@ -6874,8 +6893,14 @@ function cmdStateMilestoneSwitch(ctx: ProjectContext, version: string | undefine
     const content = platformReadSync(statePath) || '';
     const result = transitionCore(content, intent, deps);
     platformWriteSync(statePath, result.content);
+    // #6174: operator lines moved out of ## Current Position are reported
+    // (additive key, absent when nothing moved).
+    const moved = result.data?.['moved_current_position_lines'];
     output(
-      { switched: true, version, name: resolvedName, status: 'planning' },
+      {
+        switched: true, version, name: resolvedName, status: 'planning',
+        ...(Array.isArray(moved) && moved.length > 0 ? { moved_current_position_lines: moved } : {}),
+      },
       raw,
       'true',
     );
@@ -7926,12 +7951,47 @@ function restoreArchiveAfterFailedWrite(
 }
 
 /**
+ * #6542 review: at most this many UTF-16 code units of a refused `--keep-recent` string are echoed in the error,
+ * then `…` and the value's length in code units (the message calls them characters). The value is whatever the
+ * caller passed, of any length.
+ */
+const KEEP_RECENT_ECHO_MAX_CHARS = 64;
+
+function describeRefusedKeepRecent(value: unknown): string {
+  if (typeof value === 'number') return String(value);
+  if (typeof value !== 'string') return typeof value;
+  if (value.length <= KEEP_RECENT_ECHO_MAX_CHARS) return formatDiagnosticToken(value);
+  // Never end on half a surrogate pair.
+  const end = /[\uD800-\uDBFF]/.test(value[KEEP_RECENT_ECHO_MAX_CHARS - 1]) ? KEEP_RECENT_ECHO_MAX_CHARS - 1 : KEEP_RECENT_ECHO_MAX_CHARS;
+  return `${formatDiagnosticToken(value.slice(0, end))}… (${value.length} characters)`;
+}
+
+/**
+ * #6542: the one owner of the `--keep-recent` rule. The state router calls it for the CLI flag and reports its
+ * TypeError as a usage error; `cmdStatePrune` calls it for every programmatic caller (the auto-prune after
+ * `phase complete` passes `'3'`). `undefined` is the default 3; otherwise a whole number >= 0, as a safe integer
+ * or a string of ASCII digits (`0` keeps no recent phase: the cutoff is the current phase). Leading zeros are
+ * allowed (`'007'` is 7) and the number `-0` is 0; a sign, a fraction, an exponent, whitespace and non-ASCII digits
+ * are not. Anything else throws a TypeError before STATE.md is read. This replaces `parseInt(...) || 3`, which
+ * turned `0` into 3 and let a negative value move the cutoff past the current phase.
+ */
+function parseKeepRecent(value: unknown): number {
+  if (value === undefined) return 3;
+  const n = typeof value === 'number' ? value : typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new TypeError(`state prune: --keep-recent must be a whole number >= 0 (got ${describeRefusedKeepRecent(value)})`);
+  }
+  // The number -0 passes both checks; return +0 so a result never reports `keep_recent: -0`.
+  return n === 0 ? 0 : n;
+}
+
+/**
  * Prune old entries from STATE.md sections that grow unboundedly (#1970).
  * Moves decisions, recently-completed summaries, and resolved blockers
  * older than keepRecent phases to STATE-ARCHIVE.md.
  *
  * Options:
- *   keepRecent: number of recent phases to retain (default: 3)
+ *   keepRecent: number of recent phases to retain, a whole number >= 0 (default: 3; #6542)
  *   dryRun: if true, return what would be pruned without modifying STATE.md
  *
  * Returns the result object it emits (also when `silent`), so callers can tell
@@ -7947,7 +8007,7 @@ function cmdStatePrune(ctx: ProjectContext, options: StatePruneOptions, raw: boo
   };
   const statePath = planningPaths(ctx).state;
 
-  const keepRecent = parseInt(String(options.keepRecent), 10) || 3;
+  const keepRecent = parseKeepRecent(options.keepRecent);
   const dryRun = !!options.dryRun;
   // Resolve the current phase via `resolveCurrentPhaseId` — the shared owner of
   // the canonical frontmatter → `Current Phase` field → scoped prose ladder
@@ -8593,6 +8653,8 @@ export = {
   cmdStateValidate,
   cmdStateSync,
   cmdStatePrune,
+  // #6542: the --keep-recent rule's one owner; the state router validates the CLI flag with it.
+  parseKeepRecent,
   // #5831: the archive append's structured plan and its renderer — the IR
   // prune's archive write is built from, exposed so tests assert on it.
   planStateArchiveAppend,

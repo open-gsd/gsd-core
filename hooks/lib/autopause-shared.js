@@ -1,16 +1,20 @@
 'use strict';
 
 /**
- * Shared reader for the autopause capability (#4846, ADR-7025): the configuration view, the state directory and the
- * handoff pair names that its two hooks use. It never writes, never spawns and never throws into a hook.
+ * Shared helpers for the autopause capability (#4846, ADR-7025): the configuration view, the state directory, the
+ * handoff pair names, the per-process request/pending records and the host-process lookup that its two hooks
+ * use. The configuration view and the lookups never write and never throw into a hook; the record helpers
+ * write only under the state directory (`writeExclusive`, `consumeRequest`), and the only spawn is the process-table read.
  *
  * Executable keys (`*_command`) are honored only from `$GSD_HOME/.gsd/defaults.json` and the environment, never from
  * the project's `.planning/config.json` (ADR-7025 Decision 4): a cloned repository must not be able to run a command on
  * a session event.
  */
 
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { readConfigFileBounded, projectConfigPath, globalDefaultsPath } = require('./config-read.js');
 
 // --- Handoff filename grammar (sanctioned INLINE COPY, ADR-7025 Decision 6) --------------------------
@@ -102,6 +106,11 @@ function isOwnHandoff(entry, identity) {
 function handoffPairNames(roleId) {
   if (typeof roleId !== 'string' || roleId.length > ROLE_ID_MAX || !ROLE_ID_RE.test(roleId)) return null;
   return { json: `HANDOFF.latest.${roleId}.json`, md: `.continue-here.latest.${roleId}.md` };
+}
+
+/** The name a consumed slot is renamed to: `HANDOFF.claimed.<role>.<session>.json` (ADR-4962 Decision 3). */
+function claimedHandoffName(roleId, sessionId) {
+  return `HANDOFF.claimed.${roleId}.${sessionId}.json`;
 }
 
 /** Where the capability keeps its records. Computed only: nothing is created here. */
@@ -229,14 +238,253 @@ function autopauseConfig({ cwd, env = process.env, home = os.homedir() } = {}) {
   return result;
 } // allow-adhoc-config-merge: a hook cannot require the compiled resolver (#3582); the layers and their order are fixed by ADR-7025 Decision 4
 
+// --- Bounded record reads and writes ------------------------------------------------------------------
+
+const RECORD_MAX_BYTES = 4096;
+
+/**
+ * A small JSON object from a regular file, or null: absent, a symlink, not a regular file, over the bound, short-read,
+ * malformed or not an object. The lstat + O_NOFOLLOW pair keeps a planted link or FIFO in a shared directory from being
+ * followed or blocked on (the statusline bridge file lives in the world-writable temp directory).
+ */
+function readSmallJson(file) {
+  try {
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.size > RECORD_MAX_BYTES) return null;
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    try {
+      const buf = Buffer.alloc(st.size);
+      if (fs.readSync(fd, buf, 0, st.size, 0) !== st.size) return null;
+      const parsed = JSON.parse(buf.toString('utf8'));
+      return isPlainObject(parsed) ? parsed : null;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
+/** `<dir>/<name>.<pid>.json` for a positive integer pid, else null. */
+function pidRecordPath(dir, name, pid) {
+  return Number.isInteger(pid) && pid > 0 ? path.join(dir, `${name}.${pid}.json`) : null;
+}
+
+/** Exclusive create of a per-process record: 'written', 'exists', or 'failed'. Creates the directory only here. */
+function writeExclusive(file, record) {
+  try {
+    const dir = path.dirname(file);
+    // A committed directory symlink must not redirect the record out of the project.
+    for (const candidate of [path.dirname(dir), dir]) {
+      let st = null;
+      try { st = fs.lstatSync(candidate); } catch { /* absent: created below */ }
+      if (st !== null && !st.isDirectory()) return 'failed';
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    const fd = fs.openSync(file, 'wx');
+    try {
+      fs.writeFileSync(fd, JSON.stringify(record));
+    } finally {
+      fs.closeSync(fd);
+    }
+    return 'written';
+  } catch (err) {
+    return err && err.code === 'EEXIST' ? 'exists' : 'failed';
+  }
+}
+
+/** The arming record the pause command leaves for a host process: `{mode: 'request-now'|'keep-session', at}`, or null. */
+function readRequest(dir, pid) {
+  const file = pidRecordPath(dir, 'request', pid);
+  const body = file === null ? null : readSmallJson(file);
+  return body !== null && (body.mode === 'request-now' || body.mode === 'keep-session') ? { mode: body.mode, at: body.at } : null;
+}
+
+/** Retire a request record by renaming it, so a hook that acted on it never acts on it twice. Never throws. */
+function consumeRequest(dir, pid) {
+  const file = pidRecordPath(dir, 'request', pid);
+  if (file === null) return;
+  try {
+    fs.renameSync(file, path.join(dir, `request.${pid}.done.json`));
+  } catch { /* already gone */ }
+}
+
+/** False when the state directory or its parent is present but not a plain directory (a committed symlink must not redirect a record). */
+function stateDirIsPlain(dir) {
+  for (const candidate of [path.dirname(dir), dir]) {
+    let st = null;
+    try { st = fs.lstatSync(candidate); } catch { /* absent: nothing to follow */ }
+    if (st !== null && !st.isDirectory()) return false;
+  }
+  return true;
+}
+
+/** The pending record a Stop hook left for a host process, or null: absent, oversize, not a regular file or not an object. */
+function readPending(dir, pid) {
+  const file = pidRecordPath(dir, 'pending', pid);
+  return file === null || !stateDirIsPlain(dir) ? null : readSmallJson(file);
+}
+
+/**
+ * Take a pending record by renaming it to `pending.<pid>.claimed.json`, so a hook that acted on it never acts on it twice.
+ * True when this call performed the rename; false when the record was already gone (another resume took it) or the rename
+ * failed. Never throws.
+ */
+function claimPending(dir, pid) {
+  const file = pidRecordPath(dir, 'pending', pid);
+  if (file === null || !stateDirIsPlain(dir)) return false;
+  try {
+    fs.renameSync(file, path.join(dir, `pending.${pid}.claimed.json`));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Put a record taken by claimPending back, when the resume it was taken for could not go ahead. Never throws. */
+function restorePending(dir, pid) {
+  const file = pidRecordPath(dir, 'pending', pid);
+  if (file === null || !stateDirIsPlain(dir)) return;
+  try { fs.renameSync(path.join(dir, `pending.${pid}.claimed.json`), file); } catch { /* nothing to restore */ }
+}
+
+/** Remove a pending record that is stale or answers the session it was written for. Never throws. */
+function removePending(dir, pid) {
+  const file = pidRecordPath(dir, 'pending', pid);
+  if (file === null || !stateDirIsPlain(dir)) return;
+  try { fs.unlinkSync(file); } catch { /* already gone */ }
+}
+
+/** Create or replace a per-process record atomically (temp file + rename): 'written' or 'failed'. Same directory guard as writeExclusive. */
+function writeReplace(file, record) {
+  const tmpFile = `${file}.${process.pid}.tmp`;
+  try {
+    const dir = path.dirname(file);
+    for (const candidate of [path.dirname(dir), dir]) {
+      let st = null;
+      try { st = fs.lstatSync(candidate); } catch { /* absent: created below */ }
+      if (st !== null && !st.isDirectory()) return 'failed';
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(tmpFile, JSON.stringify(record), { flag: 'wx' });
+    fs.renameSync(tmpFile, file);
+    return 'written';
+  } catch {
+    try { fs.unlinkSync(tmpFile); } catch { /* none to remove */ }
+    return 'failed';
+  }
+}
+
+// --- Commands the user configured --------------------------------------------------------------------
+
+// A command with none of these is a plain program path: run it directly, with no shell between it and the user's value.
+const SHELL_META_RE = /[\s|&;<>()$`\\"'*?[\]#~=%{}!]/;
+
+/** True when `command` can be spawned as one program with no shell interpreting it. */
+function isPlainProgram(command) {
+  return typeof command === 'string' && command !== '' && !SHELL_META_RE.test(command);
+}
+
+// --- The host agent process -----------------------------------------------------------------------
+
+const HOST_COMM_RE = /^claude(?:\.exe)?$/i;
+const HOST_WALK_MAX = 16;
+const HOST_START_SKEW_MS = 5000;
+
+function parseElapsedMs(text) {
+  // ps etime: [[dd-]hh:]mm:ss
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(String(text).trim());
+  if (m === null) return null;
+  const [, d, h, mi, se] = m;
+  return ((((Number(d || 0) * 24) + Number(h || 0)) * 60 + Number(mi)) * 60 + Number(se)) * 1000;
+}
+
+/**
+ * The process-table reader the host lookup uses on POSIX: `{ppid, comm, started}` for a pid, or null. Output is data
+ * (stdin is closed; nothing is interpolated into a shell).
+ */
+function psReadProc(pid, now = Date.now()) {
+  try {
+    const r = spawnSync('ps', ['-o', 'ppid=,etime=,comm=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    if (r.status !== 0 || typeof r.stdout !== 'string') return null;
+    const m = /^\s*(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(r.stdout.split('\n')[0] || '');
+    if (m === null) return null;
+    const elapsed = parseElapsedMs(m[2]);
+    return { ppid: Number(m[1]), comm: m[3], started: elapsed === null ? null : now - elapsed };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The host agent process this hook runs under, or null (fail closed, ADR-7025 Decision 3). The hook's own process
+ * ancestry is walked to a `claude` executable; its `<configDir>/sessions/<pid>.json` (an unpublished host file)
+ * supplies the session id, the start and the name, and is accepted only when its start agrees with the process table.
+ * Windows has no reader here: the cycle degrades to the pause request alone.
+ */
+function hostProcess({ startPid = process.ppid, readProc = psReadProc, platform = process.platform, configDir, env = process.env, home = os.homedir() } = {}) {
+  if (platform === 'win32') return null;
+  const seen = new Set();
+  let pid = startPid;
+  let found = null;
+  for (let hops = 0; hops < HOST_WALK_MAX && Number.isInteger(pid) && pid > 1 && !seen.has(pid); hops += 1) {
+    seen.add(pid);
+    const proc = readProc(pid);
+    if (proc === null || proc === undefined) return null;
+    if (typeof proc.comm === 'string' && HOST_COMM_RE.test(path.basename(proc.comm.trim()))) {
+      found = { pid, started: Number.isFinite(proc.started) ? proc.started : null };
+      break;
+    }
+    pid = proc.ppid;
+  }
+  if (found === null) return null;
+  const dir = configDir || env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
+  const file = readSmallJson(path.join(dir, 'sessions', `${found.pid}.json`));
+  const fileStart = file !== null && Number.isFinite(file.startedAt) ? file.startedAt : null;
+  if (fileStart !== null) {
+    if (found.started !== null && Math.abs(fileStart - found.started) > HOST_START_SKEW_MS) return null;
+    return {
+      pid: found.pid,
+      startedAt: fileStart,
+      sessionId: typeof file.sessionId === 'string' ? file.sessionId : null,
+      name: typeof file.name === 'string' ? file.name : null,
+      via: 'sessions-file',
+    };
+  }
+  if (found.started === null) return null;
+  return { pid: found.pid, startedAt: found.started, sessionId: null, name: null, via: 'process-table' };
+}
+
+/** The host process for one entry: a seam value (`undefined` = look it up, `null` = not identified) or the real lookup. */
+function resolveHost(seam, { env, home }) {
+  return seam === undefined ? hostProcess({ env, home }) : seam;
+}
+
 module.exports = {
   COMMAND_KEYS,
   SESSION_ENV_KEYS,
   autopauseConfig,
   classifyHandoffName,
+  claimedHandoffName,
+  consumeRequest,
+  HOST_START_SKEW_MS,
+  claimPending,
   handoffPairNames,
+  hostProcess,
+  resolveHost,
+  stateDirIsPlain,
   isOwnHandoff,
+  isPlainProgram,
+  pidRecordPath,
+  psReadProc,
+  readPending,
+  readRequest,
+  removePending,
+  restorePending,
+  readSmallJson,
   resolveSessionId,
   sanitizeSessionId,
   statePaths,
+  writeExclusive,
+  writeReplace,
 };

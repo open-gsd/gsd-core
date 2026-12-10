@@ -44,6 +44,7 @@
   - [Multi-Agent Orchestration](#25-multi-agent-orchestration)
   - [Model Profiles](#26-model-profiles)
   - [Compact Content Mode](#4139-compact-content-mode)
+  - [Autopause](#4846-autopause)
 - [Brownfield Features](#brownfield-features)
   - [Codebase Mapping](#27-codebase-mapping)
   - [Existing Codebase Onboarding](#27b-existing-codebase-onboarding)
@@ -993,6 +994,26 @@ it did before this feature existed.
 
 **See also:** [ADR-4139](adr/4139-compact-content-seam.md), [CONFIGURATION.md](CONFIGURATION.md#workflow-toggles), [USER-GUIDE.md](USER-GUIDE.md)
 
+---
+
+### 4846. Autopause
+
+**Command:** `/gsd-autopause [status | request | keep | logs]`, `/gsd-pause-work [--request-now | --keep-session]`
+
+**Purpose:** Let a long unattended run (an overnight `/gsd-execute-phase`, a coordinator driving worker sessions) pause itself before context runs out, clear, and continue from its own handoff, instead of stalling at the context warning or being auto-compacted into a lossy summary. Default off, Claude Code only (ADR-7025).
+
+**Requirements:**
+- REQ-AP-01: With `autopause.enabled` unset or false, the Stop and `SessionStart(clear)` hooks MUST produce no output and no write, and the context monitor's messages MUST be unchanged.
+- REQ-AP-02: With it on, at or above `autopause.threshold_used_pct` the Stop hook MUST ask the session to run `/gsd-pause-work` unattended, at most once per `autopause.request_interval_minutes`, never when `stop_hook_active` is set, and never when `guard_command` exits non-zero.
+- REQ-AP-03: Once the session's own role-keyed handoff pair is settled and newer than the session, the Stop hook MUST record `pending.<host_pid>.json` exclusively and start `clear_command` detached exactly once per pause; a `keep-session` request MUST prevent it.
+- REQ-AP-04: The `SessionStart(clear)` hook MUST claim only a fresh pending record addressed to its own Claude Code process, written by a different session, and MUST inject the handoff markdown (whole up to 32 KB, else its first 8 KB with the file left on disk) before the `STATE.md` excerpt and the `context_command` output.
+- REQ-AP-05: Neither hook MUST ever exit non-zero or block a session on an internal error (crash policy ALLOW).
+- REQ-AP-06: `autopause.*_command` keys MUST be honored only from `~/.gsd/defaults.json` and the environment, never from a project's `.planning/config.json`.
+- REQ-AP-07: `/gsd-pause-work --request-now` MUST arm a pause for the session's next stop (the Stop hook acts on it unless the context reading is missing or stale, a request was made within `request_interval_minutes`, or `guard_command` vetoes it) and write no handoff itself; `--keep-session` MUST pause without the clear; with autopause off or not installed the workflow MUST print the activation hint (Claude Code) or nothing (other runtimes).
+- REQ-AP-08: While autopause is on, the context monitor MUST give one signal: WARNING says to wrap up because the pause runs at the threshold, CRITICAL says context is nearly exhausted and the pause is requested at the next stop at or past the autopause threshold.
+
+**See also:** the design reasons are in [ADR-7025](adr/7025-autopause-host-hooks-and-clear-handoff.md), the file contract is in [autopause-contract](reference/autopause-contract.md), and the steps to turn it on are in [Pause and resume unattended](how-to/pause-and-resume-unattended.md).
+
 
 ---
 
@@ -1075,6 +1096,7 @@ the mapper. See [Post-Execute Codebase Drift Detection](FEATURES.md#27a-post-exe
 **What counts as drift:** additions are drift outside mapped territory;
 modifications and deletions are drift inside it.
 - New directory outside mapped paths (`new_dir`)
+- New file at the repository root, unmapped (`new_file`)
 - New barrel export at `(packages|apps)/*/src/index.*` (`barrel`)
 - New migration file (supabase/prisma/drizzle/src/migrations/…) (`migration`)
 - New route module under `routes/` or `api/` (`route`)
@@ -1346,6 +1368,7 @@ fix(03-01): correct auth token expiry
 - REQ-HOOK-06: All hooks MUST fail silently on any error
 - REQ-HOOK-07: The context meter's 100% MUST be the token count at which Claude Code auto-compacts — the window from `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else the `autoCompactWindow` setting `/autocompact` saves (per model under `modelSettings`, or top-level), else the model window, minus the 33k auto-compact buffer and lowered by `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` — and MUST be the model window when auto-compact is off (`autoCompactEnabled: false` in settings, or `DISABLE_AUTO_COMPACT` / `DISABLE_COMPACT`). The bridge's `remaining_percentage` MUST count down to the same point, so the context monitor warns before compaction
 - REQ-HOOK-08: Update banner MUST be opt-in and silent unless an update is available (PR #2795)
+- REQ-HOOK-09: The autopause hooks (`gsd-pause-hook.js` on `Stop`, `gsd-resume-hook.js` on `SessionStart(clear)`) are registered through `hooks/hooks.json` like every other managed hook, declare crash policy ALLOW, and MUST print nothing and write nothing unless `autopause.enabled` is true (ADR-7025). While it is on, the context monitor MUST give one signal instead of a prompt to tell the user (see [Autopause](autopause.md))
 
 **Statusline Display:**
 ```text
@@ -2508,7 +2531,7 @@ defaulting to `open`:
 
 `open` means recorded but not yet triaged, and it is the only value the gate assigns on its own.
 
-**Reconciliation and identity (the arguments are in [About the code-review pipeline's design choices](explanation/review-pipeline-design.md#how-the-disposition-ledger-reconciles-and-what-it-cannot-prove)).** The in-phase gate runs before `<NN>-REVIEW-FIX.md` exists, so every row it writes is `open`; `/gsd-code-review <N> --fix` records `fixed` and `skipped`. `--auto` iterations are reconciled from the `<NN>-REVIEW-FIX.iterN.md` backups, newest first, which are removed after the ledger has read them. A decision is carried forward only while the ID still names the same finding (the ledger records each title); a reused ID is recorded `open` and the earlier decision loses its row, reported on the console (#5802).
+**Reconciliation and identity (the arguments are in [About the code-review pipeline's design choices](explanation/review-pipeline-design.md#how-the-disposition-ledger-reconciles-and-what-it-cannot-prove)).** The in-phase gate runs before `<NN>-REVIEW-FIX.md` exists, so every row it writes is `open`; `/gsd-code-review <N> --fix` records `fixed` and `skipped`. `--auto` iterations are reconciled from the `<NN>-REVIEW-FIX.iterN.md` backups, newest first, which are removed after the ledger has read them. With `commit_docs` on, the backups of a degraded run are committed and kept, and a later converged run commits their removal, unless a per-phase override or a gitignored `.planning` skips the commit. A decision is carried forward only while the ID still names the same finding (the ledger records each title); a reused ID is recorded `open` and the earlier decision loses its row, reported on the console (#5802).
 
 **Ids with a review-scoped prefix are refused loudly, never skipped (#5802).** The id grammar is
 `<CR|BL|WR|IN>-NN`. A review heading such as `### W6-CR-01: …` is not read as a finding; it is counted
@@ -3038,10 +3061,11 @@ not exist yet. The whole run is refused as `build_failure`, ahead of the generic
 Which paths count as test files is one list, `src/tdd-test-files.cts`, shared by the
 behavior-adding check and the RED-commit pathspec in `execute-phase.md` (a test pins the
 two together): `*.test.*`, `*.spec.*`, `tests/` or `test/` and `__tests__/` directories,
-`*_test.go`, `test_*.py`, `*_test.py`, `*_test.exs`, `*_spec.rb` and `*_test.rb`. Letter case
-is ignored on both sides: the router folds case itself and the gate passes the same list behind
-git's `:(icase)` pathspec magic, so a RED commit made only of `Tests/foo.rs` or `Foo.TEST.js` is
-found (#5766).
+`*_test.go`, `test_*.py`, `*_test.py`, `*_test.exs`, `*_spec.rb` and `*_test.rb`. The gate also
+matches a nested twin of each root-anchored entry (`tests/`, `__tests__/`, `test_*.py`), as the
+router does (#5181). Letter case is ignored on both sides: the router folds case itself and the
+gate passes the list behind git's `:(icase)` pathspec magic, so a RED commit made only of
+`Tests/foo.rs` or `Foo.TEST.js` is found (#5766).
 
 The upstream parsers (`tap-parser` and `saxes`) ship as reproducible bundles,
 including license notices, so installed runtimes need no `node_modules`.
@@ -4111,7 +4135,7 @@ The reason the contract does not reuse `planning inspect`'s schema is in [Why th
 
 **It costs up to three bounded git calls per boundary.** Deriving `next` from the smart-entry classifier means inheriting its git signals — `git status --porcelain`, and `git log @{u}..HEAD`. Each is timeout-bounded and swallows every error, so nothing can hang or fail because of it, but a command like `phase add` did not previously touch git at all. "Invisible to the parent command" is exact about exit code and output; it is not a claim about latency.
 
-**Known limits:** an empty `phases: []` cannot be told apart from "no `ROADMAP.md`" or "roadmap unreadable" — the `1.0` schema carries no diagnostic channel, and `planning inspect` is the surface that does. `status` is read from the roadmap's Progress-table Status cell by its leading word (prose after it is ignored): `Complete` → `complete`, `In Progress` / `Planned` → `in_progress`, and `Not started`, `Deferred` or no recognized word → `pending`. A roadmap phase marked `Deferred` is reported as `pending`, because the roadmap vocabulary has five words and this contract has three values; inventing a fourth wire value would break every existing reader. `phases[]` is not milestone-scoped, so a long-running project lists every phase it has ever had.
+**Known limits:** an empty `phases: []` cannot be told apart from "no `ROADMAP.md`" or "roadmap unreadable" — the `1.0` schema carries no diagnostic channel, and `planning inspect` is the surface that does. `status` is read from the roadmap's Progress-table Status cell by its leading word (prose after it is ignored): `Complete` (also spelled `Completed`) → `complete`, `In Progress` / `Planned` → `in_progress`, and `Not started`, `Deferred` or no recognized word → `pending`. A roadmap phase marked `Deferred` is reported as `pending`, because the roadmap vocabulary has five words and this contract has three values; inventing a fourth wire value would break every existing reader. `phases[]` is not milestone-scoped, so a long-running project lists every phase it has ever had.
 
 **Reference:** [Consume the state contract](how-to/consume-the-state-contract.md) · [Consume the planning snapshot](how-to/consume-the-planning-snapshot.md)
 

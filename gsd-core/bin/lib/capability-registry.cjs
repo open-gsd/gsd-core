@@ -529,7 +529,7 @@ const capabilities = {
     "role": "feature",
     "version": "1.24.0",
     "title": "Autopause (unattended pause, clear and resume)",
-    "description": "Default-off, claude-only capability for the unattended pause, /clear and resume cycle of a long GSD run (#4846, ADR-7025). This release ships the manifest and the hook-side configuration reader only; nothing acts on the keys yet. Planned (#7027-#7029): at a context threshold a Stop hook asks the session to pause through /gsd-pause-work; once the session's own role-keyed handoff is written, a project-supplied clear_command types /clear; a SessionStart(clear) hook then claims that handoff and injects it, so no human runs /gsd-resume-work. The capability owns its activation key and its eight autopause.* config keys; the hooks will be registered through hooks/hooks.json like every other managed hook, so this manifest declares no hooks (ADR-7025 Decision 1). Every executable key (guard_command, clear_command, claim_command, context_command) is honored only from the user's ~/.gsd/defaults.json and the environment, never from a project's .planning/config.json (ADR-7025 Decision 4). Runtime-bound to Claude Code: it will ride on the Stop and SessionStart(clear) events and the statusline bridge file that only gsd-statusline.js writes.",
+    "description": "Default-off, claude-only capability for the unattended pause, /clear and resume cycle of a long GSD run (#4846, ADR-7025). At a context threshold a Stop hook asks the session to pause through /gsd-pause-work; once the session's own role-keyed handoff is written, a project-supplied clear_command types /clear; a SessionStart(clear) hook then claims that handoff and injects it, so no human runs /gsd-resume-work. While it is on the context monitor gives one signal, and /gsd-autopause shows status, requests a pause and lists records. The capability owns its activation key and its eight autopause.* config keys; the hooks are registered through hooks/hooks.json like every other managed hook, so this manifest declares no hooks (ADR-7025 Decision 1). Every executable key (guard_command, clear_command, claim_command, context_command) is honored only from the user's ~/.gsd/defaults.json and the environment, never from a project's .planning/config.json (ADR-7025 Decision 4). Runtime-bound to Claude Code: it rides on the Stop and SessionStart(clear) events and the statusline bridge file that only gsd-statusline.js writes.",
     "tier": "full",
     "requires": [],
     "engines": {
@@ -550,7 +550,7 @@ const capabilities = {
       "autopause.enabled": {
         "type": "boolean",
         "default": false,
-        "description": "Master toggle for the autopause capability. Default-off: the autopause hooks (planned, #7027-#7029) will exit with no output and no write unless this is true."
+        "description": "Master toggle for the autopause capability. Default-off: the autopause hooks exit with no output and no write unless this is true."
       },
       "autopause.threshold_used_pct": {
         "type": "number",
@@ -575,7 +575,7 @@ const capabilities = {
       "autopause.clear_command": {
         "type": "string",
         "default": "",
-        "description": "The project's way of typing /clear into its own session (tmux send-keys, an IDE macro, and so on); GSD ships none. Planned (#7027): spawned detached, once per pause. Read from user defaults (~/.gsd/defaults.json) and the GSD_AUTOPAUSE_CLEAR_COMMAND environment variable only; a project-level value is ignored."
+        "description": "The project's way of typing /clear into its own session (tmux send-keys, an IDE macro, and so on); GSD ships none. Spawned detached, once per pause. Read from user defaults (~/.gsd/defaults.json) and the GSD_AUTOPAUSE_CLEAR_COMMAND environment variable only; a project-level value is ignored."
       },
       "autopause.claim_command": {
         "type": "string",
@@ -675,6 +675,9 @@ const capabilities = {
             "prefix": "gsd-",
             "nesting": "flat",
             "recursive": false,
+            "excludeSuffixes": [
+              ".compact.md"
+            ],
             "converter": null
           }
         ],
@@ -693,6 +696,9 @@ const capabilities = {
             "prefix": "gsd-",
             "nesting": "flat",
             "recursive": false,
+            "excludeSuffixes": [
+              ".compact.md"
+            ],
             "converter": null
           }
         ]
@@ -755,7 +761,6 @@ const capabilities = {
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": "global",
         "hyphenNameAgentBody": true,
-        "skipCompactAgents": true,
         "omitBashRunnerOnWindows": true,
         "powershellHooksOnWindows": true,
         "specRootSkillPass": true,
@@ -5404,7 +5409,7 @@ const configSchema = {
     "owner": "autopause",
     "type": "boolean",
     "default": false,
-    "description": "Master toggle for the autopause capability. Default-off: the autopause hooks (planned, #7027-#7029) will exit with no output and no write unless this is true."
+    "description": "Master toggle for the autopause capability. Default-off: the autopause hooks exit with no output and no write unless this is true."
   },
   "autopause.threshold_used_pct": {
     "owner": "autopause",
@@ -5434,7 +5439,7 @@ const configSchema = {
     "owner": "autopause",
     "type": "string",
     "default": "",
-    "description": "The project's way of typing /clear into its own session (tmux send-keys, an IDE macro, and so on); GSD ships none. Planned (#7027): spawned detached, once per pause. Read from user defaults (~/.gsd/defaults.json) and the GSD_AUTOPAUSE_CLEAR_COMMAND environment variable only; a project-level value is ignored."
+    "description": "The project's way of typing /clear into its own session (tmux send-keys, an IDE macro, and so on); GSD ships none. Spawned detached, once per pause. Read from user defaults (~/.gsd/defaults.json) and the GSD_AUTOPAUSE_CLEAR_COMMAND environment variable only; a project-level value is ignored."
   },
   "autopause.claim_command": {
     "owner": "autopause",
@@ -6364,6 +6369,9 @@ const runtimes = {
             "prefix": "gsd-",
             "nesting": "flat",
             "recursive": false,
+            "excludeSuffixes": [
+              ".compact.md"
+            ],
             "converter": null
           }
         ],
@@ -6382,6 +6390,9 @@ const runtimes = {
             "prefix": "gsd-",
             "nesting": "flat",
             "recursive": false,
+            "excludeSuffixes": [
+              ".compact.md"
+            ],
             "converter": null
           }
         ]
@@ -6444,7 +6455,6 @@ const runtimes = {
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": "global",
         "hyphenNameAgentBody": true,
-        "skipCompactAgents": true,
         "omitBashRunnerOnWindows": true,
         "powershellHooksOnWindows": true,
         "specRootSkillPass": true,
