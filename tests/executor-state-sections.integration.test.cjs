@@ -14,7 +14,7 @@ const { cleanup, createTempDir, createTempProject, readFileNormalized, runGsdToo
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { REFERENCE_PATH, stateSectionBlock, SPAWN_PROMPT_PATHS, spawnPromptBinding } = require('./helpers/executor-state-sections.cjs');
+const { REFERENCE_PATH, stateSectionBlock, NOT_A_ROUTE, executorSpawnSites, spawnPromptBinding } = require('./helpers/executor-state-sections.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -197,18 +197,26 @@ describe('#6388: plan execution reads only Current Position, Decisions and Block
       assert.deepEqual(runReads(t, dir), { ...READ, position: 'Phase: 1 of 1 (Root)' });
     });
 
-    test('spawned executor: the workstream line of every executor spawn prompt selects the workstream STATE.md, with nothing in the environment', (t) => {
+    test('spawned executor: every gsd-executor spawn route found in the workflows carries the workstream line, which selects the workstream STATE.md with nothing in the environment', (t) => {
       // /gsd-execute-phase 3 --ws alpha with no active-workstream pointer and no GSD_WORKSTREAM: the
       // orchestrator substitutes its GSD_WS ("--ws alpha") into the prompt, and the executor runs that
       // assignment first in the shell that runs the block. Without it the reads fall back to the root.
+      // The routes are discovered, not listed, so a new or missed spawn route fails here.
+      const sites = executorSpawnSites(ROOT);
+      const routes = sites.filter((site) => !site.exempt);
+      // execute-phase, the isolation dispatch, execute-plan's Pattern A and segment spawns, quick, quick-batch.
+      assert.ok(routes.length >= 6, `found ${routes.length} spawn routes: ${routes.map((r) => `${r.file}:${r.line}`).join(', ')}`);
+      for (const rule of NOT_A_ROUTE) {
+        assert.ok(sites.some((site) => site.exempt === rule.reason), `stale NOT_A_ROUTE entry: ${rule.file} "${rule.text}"`);
+      }
       const dir = workstreamProject(t);
-      for (const rel of SPAWN_PROMPT_PATHS) {
-        const prompt = readFileNormalized(path.join(ROOT, rel));
-        const bound = spawnPromptBinding(prompt, '--ws alpha');
-        assert.equal(bound, 'GSD_WS="--ws alpha"', `${rel} carries the executor's workstream line`);
-        assert.deepEqual(runReads(t, dir, { prelude: bound }), { ...READ, decisions: '- [Phase 1]: Alpha only' }, rel);
+      for (const route of routes) {
+        const where = `${route.file}:${route.line}`;
+        const bound = spawnPromptBinding(route.text, '--ws alpha');
+        assert.equal(bound, 'GSD_WS="--ws alpha"', `${where} carries the executor's workstream line once`);
+        assert.deepEqual(runReads(t, dir, { prelude: bound }), { ...READ, decisions: '- [Phase 1]: Alpha only' }, where);
         // Started without --ws, the orchestrator's GSD_WS is empty and the reads resolve as state.load does.
-        assert.deepEqual(runReads(t, dir, { prelude: spawnPromptBinding(prompt, '') }), { ...READ, position: 'Phase: 1 of 1 (Root)' }, rel);
+        assert.deepEqual(runReads(t, dir, { prelude: spawnPromptBinding(route.text, '') }), { ...READ, position: 'Phase: 1 of 1 (Root)' }, where);
       }
     });
 

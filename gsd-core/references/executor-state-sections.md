@@ -7,12 +7,12 @@ whole file, whose Quick Tasks table can be most of it.
 
 Run it after the `gsd_run` resolver (`gsd-run-resolver.md`), in the same shell that set `GSD_WS`
 (`--ws <name>`, or empty), so the reads use that workstream. Inline, in `execute-plan.md`, that is
-the `init_context` block. A spawned executor gets the workstream only from its prompt: the
-execute-phase, quick and quick-batch spawn prompts carry a `<workstream>GSD_WS="…"</workstream>`
-line, and the executor runs that `GSD_WS="…"` assignment first in the Bash call that runs this
-block. Where `GSD_WS` is empty the flag drops out, and the reads resolve the project and workstream
-exactly as `state.load` does. An executor whose load step already ran this block does not run it
-again.
+the `init_context` block. A spawned executor gets the workstream only from its prompt: every
+executor spawn prompt of a workstream-scoped workflow (execute-phase, `execute-plan.md`'s Pattern A
+and segment spawns, quick, quick-batch) carries a `<workstream>GSD_WS="…"</workstream>` line,
+and the executor runs that `GSD_WS="…"` assignment first in the Bash call that runs this block.
+Where `GSD_WS` is empty the flag drops out, and the reads resolve the project and workstream exactly
+as `state.load` does. An executor whose load step already ran this block does not run it again.
 
 ```bash
 # #6388: load only the STATE.md sections execution uses (Current Position, Decisions, Blockers), never the whole file.

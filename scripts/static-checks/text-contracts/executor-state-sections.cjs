@@ -5,8 +5,8 @@
 // and execute-plan.md's init_context (after the GSD_WS parse) include it and carry no copy; both places a plan's
 // `@`-references are read (gsd-executor.md's load_plan, execute-plan.md's execute step 1) point at the reference's
 // @-reference rule; no executor spawn prompt (execute-phase, the isolation dispatch, quick, quick-batch) lists STATE.md
-// as required reading or leaves a {state_rel} to substitute; and each of them hands the executor its workstream in one
-// `<workstream>GSD_WS="{GSD_WS}"</workstream>` line, the only way a `--ws` workstream reaches a spawned executor, which
+// as required reading or leaves a {state_rel} to substitute; and each of them, and execute-plan.md's Pattern A and
+// segment spawns, hands the executor its workstream in one `<workstream>GSD_WS="{GSD_WS}"</workstream>` line, the only way a `--ws` workstream reaches a spawned executor, which
 // the agent's load step runs before its init call and the read block (review of 2026-12-10). Was
 // tests/executor-state-sections-contract.test.cjs; the block itself runs in real bash in
 // tests/executor-state-sections.integration.test.cjs.
@@ -46,6 +46,13 @@ const RULES = [
 ];
 
 const hasLine = (line, what) => (text) => text.split('\n').includes(line) || `no line is exactly ${what}`;
+
+// The one line that starts (or holds) `marker` carries the workstream line once.
+const routeCarriesWorkstream = (marker, holds = false) => (text) => {
+  const lines = text.split('\n').filter((line) => (holds ? line.includes(marker) : line.startsWith(marker)));
+  if (lines.length !== 1) return `${lines.length} lines ${holds ? 'hold' : 'start with'} ${marker}, expected one`;
+  return lines[0].split(WORKSTREAM_LINE).length === 2 || 'its spawn prompt does not carry the workstream line once';
+};
 
 // The executor's workstream line, exactly once, whatever the template's indentation.
 const oneWorkstreamLine = (text) => {
@@ -136,6 +143,10 @@ module.exports = {
       .has(WS_PARSE, 'init_context must parse --ws into GSD_WS')
       .satisfies(hasLine(INCLUDE, 'the include'), 'init_context must include the read block on its own line')
       .before(WS_PARSE, INCLUDE, 'init_context must include the read block after GSD_WS is set');
+    plan.slice('<step name="parse_segments">', '</step>')
+      .satisfies(routeCarriesWorkstream('**Pattern A:** init_agent_tracking'), "Pattern A's executor prompt must carry the workstream line");
+    plan.step('segment_execution')
+      .satisfies(routeCarriesWorkstream('Subagent route: spawn gsd-executor', true), "the segment executors' prompt must carry the workstream line");
     plan.step('execute').satisfies((text) => {
       const line = text.split('\n').find((candidate) => candidate.startsWith('1. Read @context files from prompt'));
       if (!line) return 'execute step 1 does not read the @context files';
