@@ -187,6 +187,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     { name: 'a recorded GREEN before its RED fails', dir: () => squashed(audit([[null, GREEN], [RED, null]])), expect: FAIL },
     { name: "another plan's record gives no credit", dir: () => squashed(audit([['test(01-02): red', 'feat(01-02): green']])), expect: NONE },
     { name: '(control) a plan that never had RED still fails', dir: () => { const { dir } = tddProject([GREEN]); dirs.push(dir); return dir; }, expect: { ...FAIL, missing: ['RED'] } },
+    { name: "(control) another branch's commits in the SUMMARY give a plan without RED no way out", dir: () => { const { dir } = tddProject([GREEN]); dirs.push(dir); git(dir, 'checkout', '-q', '-b', 'other', 'HEAD~1'); commit(dir, 'o.txt', 'chore: other'); const foreign = git(dir, 'rev-parse', 'HEAD'); git(dir, 'checkout', '-q', 'feature'); commit(dir, SUMMARY, 'docs: summary', summaryOf(foreign)); return dir; }, expect: { ...FAIL, missing: ['RED'] } },
     { name: 'a later fix on the squash does not discard the record', dir: () => { const d = squashed(audit([[RED, GREEN]])); commit(d, 'later.txt', 'fix(01-01): follow-up'); return d; }, expect: PASS },
   ];
   for (const { name, dir, expect } of SCENARIOS) {
