@@ -358,7 +358,8 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     assert.deepStrictEqual(committedPaths(tmpDir).sort(), ['.planning/.gitignore', '.planning/state.json']);
     // The host runs that section right after begin-phase, so every execute path (inline, compact, cross-AI) reaches it.
     const host = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
-    assert.ok(host.indexOf('Part 3 of `execute-phase/steps/per-plan-worktree-gate.md`') > host.indexOf('state.begin-phase ${GSD_WS'), 'execute-phase.md runs Part 3 after begin-phase');
+    const beginPhase = host.indexOf('state.begin-phase ${GSD_WS');
+    assert.ok(beginPhase >= 0 && host.indexOf('`steps/per-plan-worktree-gate.md` Part 3') > beginPhase, 'execute-phase.md runs Part 3 after begin-phase');
     git(tmpDir, 'checkout', '-q', '--', '.planning/STATE.md');
     // With nothing staged the line adds no commit, even when STATE.md has an edit of its own.
     const head = git(tmpDir, 'rev-parse', 'HEAD');

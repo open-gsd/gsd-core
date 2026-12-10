@@ -433,7 +433,7 @@ PLAN_COUNT=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUM
 [ -n "$PHASE_NAME" ] || PHASE_NAME=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick phase_name)
 gsd_run query state.begin-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE_NUMBER}" --name "${PHASE_NAME}" --plans "${PLAN_COUNT}"
 ```
-Then run Part 3 of `execute-phase/steps/per-plan-worktree-gate.md`.
+STATE.md records phase, plan counts. Run `steps/per-plan-worktree-gate.md` Part 3.
 </step>
 
 <step name="cross_ai_delegation">
