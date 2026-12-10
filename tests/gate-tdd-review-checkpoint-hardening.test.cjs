@@ -23,7 +23,7 @@ const { git, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY } = requi
 const fc = require('fast-check');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { auditEntries } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { auditEntries, recordedPlanCommits } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
@@ -282,6 +282,14 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     git(dir, 'commit', '-q', '-m', 'docs: migrate');
     setEnvForTest(t, { GSD_WORKSTREAM: 'a' });
     assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.PASS);
+  });
+
+  test('a plan file that cannot be stat\'ed does not drop the record', { skip: process.platform === 'win32' }, () => {
+    const dir = squashed(audit([[RED, GREEN]]));
+    const loop = path.join(dir, PHASE, 'loop-SUMMARY.md');
+    fs.symlinkSync(loop, loop);
+    const recorded = recordedPlanCommits(resolveProjectContext(dir), ['01-01'], [path.join(dir, SUMMARY), loop]);
+    assert.deepEqual(recorded?.map((e) => e.kind), ['test', 'feat']);
   });
 
   test('a record in a planning.sub_repos squash commit passes the plan', () => {
