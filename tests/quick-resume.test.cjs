@@ -795,7 +795,7 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
   };
   const gitIn = (dir, ...args) => {
     const { spawnSync } = require('node:child_process');
-    const r = spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' });
+    const r = spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
   };
