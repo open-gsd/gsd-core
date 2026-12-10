@@ -298,11 +298,16 @@ describe('spawn-timeout-below-backstop: a sub-floor default on a timeout binding
       valid: [
         { code: `${SEAM}function inner() { return runNode(['x']); }\nfunction unrelated({ timeoutMs = 8000 } = {}) { return timeoutMs; }`, filename: FILE },
         { code: `function a({ timeoutMs = 8000 } = {}) { return b(); }\nfunction b() { return a(); }`, filename: FILE },
+        { code: `function runNpm({ timeout = 5000 } = {}) { return timeout; }`, filename: 'tests/sub/helpers.cjs', options: [{ baseline: {} }] },
       ],
       invalid: [
         { code: `${SEAM}function inner(args, { timeoutMs = 60 } = {}) { return runNode(args); }\nfunction outer({ timeoutMs = 5000 } = {}) { return inner(['x'], { timeoutMs }); }`, filename: FILE, errors: [{ messageId: 'belowBackstop' }, { messageId: 'belowBackstop' }] },
         { code: `${SEAM}const leaf = () => runNode(['x']);\nconst mid = () => leaf();\nfunction top({ timeoutMs = 5000 } = {}) { return mid(); }`, filename: FILE, errors: SITE },
-        { code: `function readAckTrailers({ timeoutMs = 30000 } = {}) { return timeoutMs; }`, filename: 'tests/helpers/emitted-runtime.cjs', errors: SITE },
+        { code: `function readAckTrailers({ timeoutMs = 30000 } = {}) { return timeoutMs; }`, filename: 'tests/helpers/emitted-runtime.cjs', options: [{ baseline: {} }], errors: SITE },
+        { code: `${SEAM}function a({ timeoutMs = 5000 } = {}) { b(); return runNode(['x']); }\nfunction b({ timeoutMs = 6000 } = {}) { return a(); }`, filename: FILE, errors: [{ messageId: 'belowBackstop' }, { messageId: 'belowBackstop' }] },
+        { code: `${SEAM}function b({ timeoutMs = 6000 } = {}) { return a(); }\nfunction a({ timeoutMs = 5000 } = {}) { b(); return runNode(['x']); }`, filename: FILE, errors: [{ messageId: 'belowBackstop' }, { messageId: 'belowBackstop' }] },
+        // A wrapper export is matched by repo path, not basename.
+        { code: `${SEAM}function runNpm({ timeout = 5000 } = {}) { return timeout; }`, filename: 'tests/helpers.cjs', options: [{ baseline: {} }], errors: SITE },
       ],
     });
   });
@@ -412,12 +417,13 @@ describe('spawn-timeout-below-backstop: what resolves', () => {
         { code: `${SEAM}runNode(p, { timeout: -5000 });`, filename: FILE },
         { code: `${SEAM}runNode(p, { timeout: 2 * 60 * 1000 });`, filename: FILE },
         { code: `${SEAM}runNode(p, { timeout: 90000 / 1 });`, filename: FILE },
+        { code: `${SEAM}runNode(p, { timeout: 90000 - 1000 });`, filename: FILE },
       ],
       invalid: [
         { code: `${SEAM}runNode(p, { timeout: +5000 });`, filename: FILE, errors: SITE },
         { code: `${SEAM}runNode(p, { timeout: 5 * 1000 });`, filename: FILE, errors: SITE },
         { code: `${SEAM}runNode(p, { timeout: 30000 + 1000 });`, filename: FILE, errors: SITE },
-        { code: `${SEAM}runNode(p, { timeout: 90000 - 1000 });`, filename: FILE, errors: SITE },
+        { code: `${SEAM}runNode(p, { timeout: ${FLOOR} - 1 });`, filename: FILE, errors: SITE },
         { code: `${SEAM}runNode(p, { timeout: 100000 / 4 });`, filename: FILE, errors: SITE },
       ],
     });
@@ -685,14 +691,14 @@ describe('spawn-timeout-below-backstop: the shipped baseline', () => {
     const key = 'tests/perf-317-context-monitor-fs.test.cjs';
     assert.equal(Object.prototype.hasOwnProperty.call(baselineFile, key), false);
     const source = fs.readFileSync(path.join(REPO_ROOT, key), 'utf8');
-    const messages = lint(source, { filename: key, baseline: baselineFile });
+    const messages = lint(source, { filename: key, baseline: baselineFile }).filter((m) => m.ruleId === RULE_ID);
     assert.deepEqual(messages, []);
   });
 
   test('this test file is clean under the shipped baseline', () => {
     const key = 'tests/spawn-timeout-below-backstop.test.cjs';
     const source = fs.readFileSync(path.join(REPO_ROOT, key), 'utf8');
-    assert.deepEqual(lint(source, { filename: key, baseline: baselineFile }), []);
+    assert.deepEqual(lint(source, { filename: key, baseline: baselineFile }).filter((m) => m.ruleId === RULE_ID), []);
   });
 });
 

@@ -39,7 +39,7 @@ function listTestFiles() {
 // A block directive with no rule list, or a bare line directive (an optional `-- description`
 // may follow): both silence every rule.
 // This comment must not contain the directive text itself, or the scan would flag this file.
-const BLANKET_DISABLE_RE = /\/\*\s*eslint-disable(?:\s+--[^\n*]*)?\s*\*\/|eslint-disable(?:-next-line|-line)?(?:[ \t]+--[^\n]*)?[ \t]*(?:\r?\n|$)/m;
+const BLANKET_DISABLE_RE = /\/\*\s*eslint-disable(?:-next-line|-line)?(?:\s+--[^\n*]*)?\s*\*\/|eslint-disable(?:-next-line|-line)?(?:[ \t]+--[^\n]*)?[ \t]*(?:\r?\n|$)/m;
 
 function containsDisableDirective(contents, ruleName) {
   if (new RegExp(`eslint-disable[^\\n]*${ruleName}`).test(contents)) return true;
@@ -77,6 +77,12 @@ describe('spawn-timeout-below-backstop: no inline disable of this rule', () => {
     const blockWithReason = ['/* eslint-' + 'disable -- legacy fixture */', 'run(p);'].join('\n');
     const lineWithReason = ['// eslint-' + 'disable-next-line -- why', 'run(p);'].join('\n');
     const otherWithReason = ['// eslint-' + 'disable-next-line local/other-rule -- why', 'run(p);'].join('\n');
+    const blockNextLine = ['/* eslint-' + 'disable-next-line */', 'run(p);'].join('\n');
+    const blockLine = ['/* eslint-' + 'disable-line */', 'run(p);'].join('\n');
+    const blockNextLineOther = ['/* eslint-' + 'disable-next-line local/other-rule */', 'run(p);'].join('\n');
+    assert.equal(containsDisableDirective(blockNextLine, GUARDED_RULE), true);
+    assert.equal(containsDisableDirective(blockLine, GUARDED_RULE), true);
+    assert.equal(containsDisableDirective(blockNextLineOther, GUARDED_RULE), false);
     assert.equal(containsDisableDirective(blockWithReason, GUARDED_RULE), true);
     assert.equal(containsDisableDirective(lineWithReason, GUARDED_RULE), true);
     assert.equal(containsDisableDirective(otherWithReason, GUARDED_RULE), false);

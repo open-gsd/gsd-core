@@ -393,13 +393,12 @@ const rule = {
       'Program:exit'() {
         // A default counts only when its enclosing function (or the file, at top level) reaches a spawn
         // call: directly, through same-file functions (transitively), or by being a SPAWN_WRAPPERS export.
-        const base = rel.split('/').pop().replace(/\.cjs$/, '');
-        const wrapperNames = Object.prototype.hasOwnProperty.call(SPAWN_WRAPPERS, base) ? SPAWN_WRAPPERS[base] : [];
-        const memo = new Map();
-        const contains = (fn, node) => {
-          for (let cur = node.parent; cur; cur = cur.parent) if (cur === fn) return true;
-          return false;
-        };
+        // A SPAWN_WRAPPERS export is matched by its repo path: tests/helpers.cjs or tests/helpers/<file>.cjs.
+        const helperMatch = /^tests\/helpers\/([^/]+)\.cjs$/.exec(rel);
+        const helperKey = rel === 'tests/helpers.cjs' ? 'helpers' : (helperMatch ? helperMatch[1] : null);
+        const wrapperNames = helperKey !== null && Object.prototype.hasOwnProperty.call(SPAWN_WRAPPERS, helperKey)
+          ? SPAWN_WRAPPERS[helperKey]
+          : [];
         const localFunction = (call) => {
           if (call.callee.type !== 'Identifier') return null;
           const variable = findVariable(call.callee, call.callee.name);
@@ -409,18 +408,24 @@ const rule = {
           const init = def.type === 'Variable' && def.node.init;
           return init && isFunction(init) ? init : null;
         };
-        const reaches = (fn) => {
-          if (memo.has(fn)) return memo.get(fn);
-          memo.set(fn, false); // a cycle contributes nothing
-          const result = allCalls.some((call) => {
-            if (!contains(fn, call)) return false;
-            if (spawnCalls.includes(call)) return true;
-            const target = localFunction(call);
-            return target !== null && reaches(target);
-          });
-          memo.set(fn, result);
-          return result;
+        // Fixed point over the same-file call graph: independent of declaration order.
+        const reached = new Set();
+        const markEnclosing = (call) => {
+          let changed = false;
+          for (let cur = call.parent; cur; cur = cur.parent) {
+            if (isFunction(cur) && !reached.has(cur)) { reached.add(cur); changed = true; }
+          }
+          return changed;
         };
+        for (const call of spawnCalls) markEnclosing(call);
+        for (let changed = true; changed;) {
+          changed = false;
+          for (const call of allCalls) {
+            const target = localFunction(call);
+            if (target !== null && reached.has(target) && markEnclosing(call)) changed = true;
+          }
+        }
+        const reaches = (fn) => reached.has(fn);
         for (const item of defaults) {
           const fn = enclosingFunction(item.node);
           const ok = fn
