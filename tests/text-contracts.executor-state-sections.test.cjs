@@ -27,6 +27,8 @@ const FILES = [REFERENCE, AGENT, EXECUTE_PLAN, EXECUTE_PHASE, ISOLATION, QUICK, 
 const INCLUDE = '@~/.claude/gsd-core/references/executor-state-sections.md';
 const BLOCK_START = '# #6388: load only the STATE.md sections execution uses (Current Position, Decisions, Blockers), never the whole file.';
 const WS_PARSE_LINE = 'GSD_WS=$(echo " $GSD_ARGS" | sed -nE';
+const AT_RULE = 'a STATE.md `@`-reference is covered by the #6388 section reads';
+const WS_LINE = '<workstream>GSD_WS="{GSD_WS}"</workstream>';
 
 function copyOfRepoFiles(t) {
   const root = createTempDir('gsd-executor-state-sections-contract-');
@@ -87,6 +89,10 @@ describe('executor-state-sections (#6388)', () => {
     ['the Decisions rule reworded', REFERENCE, swap('Read STATE.md and use only its decisions section.', 'Read STATE.md.'), /word for word: - Decisions/],
     ['the explicit-need rule reworded', REFERENCE, swap('or names a STATE.md section other than these three.', 'or whenever useful.'), /word for word: - Read the whole STATE\.md only/],
     ['the @-reference rule reworded', REFERENCE, swap('do not read the whole file for it. Read it only under the rule above.', 'read it.'), /word for word: - A plan's `@`-reference/],
+    ["the @-reference rule widened back to any workstream's STATE.md", REFERENCE,
+      swap(' An `@`-reference to any other STATE.md, such as another workstream\'s, is read as usual.', ''), /word for word: - A plan's `@`-reference/],
+    ["the spawned executor's workstream binding gone from the reference", REFERENCE,
+      swap('`<workstream>GSD_WS="…"</workstream>`', '`<workstream>` tag'), /must name the spawn prompt's workstream line/],
     // The include line at both sites.
     ['the include gone from load_project_state', AGENT, swap(`${INCLUDE}\n`, ''), /load_project_state must include the read block/],
     ['the include in load_project_state not on its own line', AGENT, swap(`\n${INCLUDE}\n`, `\nSee ${INCLUDE}\n`), /load_project_state must include the read block/],
@@ -94,12 +100,26 @@ describe('executor-state-sections (#6388)', () => {
     ['the include in init_context before the GSD_WS parse', EXECUTE_PLAN,
       (text) => swapFirst('```bash\nIFS= read -rd', `${INCLUDE}\n\`\`\`bash\nIFS= read -rd`)(swap(`\n${INCLUDE}\n`, '\n')(text)),
       /init_context must include the read block after GSD_WS is set/],
+    ["the workstream line gone from load_project_state", AGENT,
+      swap('If your prompt has a `<workstream>` line, start this shell with its `GSD_WS="…"` assignment (#6388).\n', ''), /must start its shell with the prompt's workstream line/],
+    ['init.execute-phase in load_project_state without --ws', AGENT,
+      swap('init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}"', 'init.execute-phase "${PHASE}"'), /must forward GSD_WS to init\.execute-phase/],
     ['the GSD_WS parse gone from init_context', EXECUTE_PLAN, swap(WS_PARSE_LINE, 'WS=$(echo " $GSD_ARGS" | sed -nE'), /init_context must parse --ws into GSD_WS/],
     // execute-plan.md's required reading.
     ['"Read STATE.md before any operation" back in execute-plan.md', EXECUTE_PLAN, swap("Use `init_context`'s STATE.md section reads.", 'Read STATE.md before any operation to load project context.'), /must not tell the executor to read the whole STATE\.md/],
     ['the required-reading pointer gone from execute-plan.md', EXECUTE_PLAN, swap("Use `init_context`'s STATE.md section reads.", 'Load project state.'), /required reading must point at the section reads/],
-    // The @-reference rule line in load_plan.
+    // The @-reference rule line at both sites.
     ['the @-reference rule gone from load_plan', AGENT, swap('A STATE.md `@`-reference is covered by the #6388 section reads.', ''), /load_plan must state the STATE\.md @-reference rule/],
+    ['the @-reference rule gone from execute step 1', EXECUTE_PLAN, swap(`; ${AT_RULE}`, ''), /execute step 1 must state the STATE\.md @-reference rule/],
+    // The workstream line in each of the four executor spawn prompts, once.
+    ['the workstream line gone from the execute-phase harness prompt', EXECUTE_PHASE, swap(`       ${WS_LINE}\n`, ''), /harness executor prompt must carry the workstream line/],
+    ['the workstream line twice in the execute-phase harness prompt', EXECUTE_PHASE, appendLine(WS_LINE), /harness executor prompt must carry the workstream line/],
+    ['the workstream line gone from the isolation-dispatch prompt', ISOLATION, swap(`${WS_LINE}\n`, ''), /process-spawn executor prompt must carry the workstream line/],
+    ['{GSD_WS} dropped from the isolation-dispatch substitution list', ISOLATION,
+      swap("`{worker_note}` and `{GSD_WS}` (your own `GSD_WS`: `--ws <name>`, or empty)", '`{worker_note}`'), /must list \{GSD_WS\} with the placeholders/],
+    ['the workstream line gone from the quick executor prompt', QUICK, swap(`${WS_LINE}\n`, ''), /quick executor prompt must carry the workstream line/],
+    ['the workstream line with a hard-coded name in quick-batch', QUICK_BATCH, swap(WS_LINE, '<workstream>GSD_WS="--ws main"</workstream>'), /quick-batch harness executor prompt must carry the workstream line/],
+    ['the {GSD_WS} mapping gone from quick-batch', QUICK_BATCH, swap("   - `{GSD_WS}` = this run's `GSD_WS` (`--ws <name>`, or empty).\n", ''), /quick-batch must map \{GSD_WS\}/],
     // No STATE.md in the four executor required-reading blocks.
     ['STATE.md back in the execute-phase harness prompt', EXECUTE_PHASE,
       insertAfter('       - ${PROJECT_ROOT}/{phase_dir}/{plan_file} (Plan)', '       - ${PROJECT_ROOT}/{state_rel} (State)'), /harness executor prompt must not list STATE\.md/],

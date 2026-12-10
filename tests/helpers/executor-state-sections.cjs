@@ -28,4 +28,31 @@ function stateSectionBlock(content) {
   return lines.slice(starts[0], end + 1).join('\n');
 }
 
-module.exports = { REFERENCE_PATH, stateSectionBlock };
+/**
+ * The executor spawn prompts that carry the workstream line (#6388): a spawned executor has no other
+ * source for a `--ws` workstream, so every one of them must hand it over.
+ */
+const SPAWN_PROMPT_PATHS = [
+  'gsd-core/workflows/execute-phase.md',
+  'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
+  'gsd-core/workflows/quick.md',
+  'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md',
+];
+
+/** The workstream line as a spawn prompt template carries it, before the orchestrator substitutes {GSD_WS}. */
+const WORKSTREAM_LINE = '<workstream>GSD_WS="{GSD_WS}"</workstream>';
+
+/**
+ * What a spawned executor runs from its prompt: the template's one workstream line with {GSD_WS}
+ * substituted by the orchestrator's own GSD_WS value (`--ws <name>`, or empty), as the shell
+ * assignment the line carries. Returns null when the template does not carry exactly one such line.
+ */
+function spawnPromptBinding(content, gsdWs) {
+  const lines = content.split('\n').filter((l) => l.trim() === WORKSTREAM_LINE);
+  if (lines.length !== 1) return null;
+  const rendered = lines[0].trim().split('{GSD_WS}').join(gsdWs);
+  const m = /^<workstream>(GSD_WS="[^"]*")<\/workstream>$/.exec(rendered);
+  return m ? m[1] : null;
+}
+
+module.exports = { REFERENCE_PATH, stateSectionBlock, SPAWN_PROMPT_PATHS, WORKSTREAM_LINE, spawnPromptBinding };

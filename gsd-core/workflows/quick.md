@@ -436,6 +436,7 @@ Spawn gsd-executor with plan reference:
 Agent(
   prompt="
 Execute quick task ${quick_id}.
+<workstream>GSD_WS="{GSD_WS}"</workstream>
 
 ${ISOLATION === "harness-worktree" ? `
 <worktree_branch_check>

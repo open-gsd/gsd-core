@@ -2,10 +2,12 @@
 
 // Plan execution loads only the STATE.md sections it uses (#6388): the read block lives once, in
 // gsd-core/references/executor-state-sections.md, with its rules word for word; gsd-executor.md's load_project_state
-// and execute-plan.md's init_context (after the GSD_WS parse) include it and carry no copy; gsd-executor.md's load_plan,
-// where a plan's `@`-references are read, points at the reference's @-reference rule (execute-plan.md gets it through
-// the include, and stays under its size cap); and no executor spawn prompt (execute-phase, the isolation dispatch, quick,
-// quick-batch) lists STATE.md as required reading or leaves a {state_rel} to substitute. Was
+// and execute-plan.md's init_context (after the GSD_WS parse) include it and carry no copy; both places a plan's
+// `@`-references are read (gsd-executor.md's load_plan, execute-plan.md's execute step 1) point at the reference's
+// @-reference rule; no executor spawn prompt (execute-phase, the isolation dispatch, quick, quick-batch) lists STATE.md
+// as required reading or leaves a {state_rel} to substitute; and each of them hands the executor its workstream in one
+// `<workstream>GSD_WS="{GSD_WS}"</workstream>` line, the only way a `--ws` workstream reaches a spawned executor, which
+// the agent's load step runs before its init call and the read block (review of 2026-12-10). Was
 // tests/executor-state-sections-contract.test.cjs; the block itself runs in real bash in
 // tests/executor-state-sections.integration.test.cjs.
 
@@ -22,6 +24,8 @@ const BLOCK_START = '# #6388: load only the STATE.md sections execution uses (Cu
 const BLOCK_END_PREFIX = '  "$STATE_STATUS" ';
 const WS_PARSE = 'GSD_WS=$(echo " $GSD_ARGS"';
 const AT_REFERENCE_RULE = 'STATE.md `@`-reference is covered by the #6388 section reads';
+const WORKSTREAM_LINE = '<workstream>GSD_WS="{GSD_WS}"</workstream>';
+const WS_FLAG = '${GSD_WS:+--ws=${GSD_WS##* }}';
 
 // The `state.get` names each section tries, in order: the headings `state add-decision` and `state add-blocker`
 // accept (src/state.cts) that `state.get` can name.
@@ -38,10 +42,16 @@ const RULES = [
   '- Blockers `(empty)`: none are recorded.',
   '- Decisions `(empty)`: STATE.md may keep its decisions under another heading the state writers accept (such as `### Accumulated Decisions`), which `state.get` cannot name. Read STATE.md and use only its decisions section.',
   '- Read the whole STATE.md only when a task\'s `<read_first>` or action names it, or names a STATE.md section other than these three.',
-  '- A plan\'s `@`-reference to STATE.md (`@.planning/STATE.md`, `@{state_path}`, a workstream\'s STATE.md) is covered by these reads: do not read the whole file for it. Read it only under the rule above.',
+  '- A plan\'s `@`-reference to its own scope\'s STATE.md (the init JSON\'s `state_path`, which the planner writes as `@{state_path}`) is covered by these reads: do not read the whole file for it. Read it only under the rule above. An `@`-reference to any other STATE.md, such as another workstream\'s, is read as usual.',
 ];
 
 const hasLine = (line, what) => (text) => text.split('\n').includes(line) || `no line is exactly ${what}`;
+
+// The executor's workstream line, exactly once, whatever the template's indentation.
+const oneWorkstreamLine = (text) => {
+  const count = text.split('\n').filter((line) => line.trim() === WORKSTREAM_LINE).length;
+  return count === 1 || `the workstream line appears ${count} times, expected once`;
+};
 
 // The read block: from its opening comment through the line that ends its printf, or the reason there is not exactly one.
 function readBlock(text) {
@@ -106,12 +116,15 @@ module.exports = {
         return plain === undefined || `not a --raw read: ${plain.trim()}`;
       }), 'every read must be --raw: state.get for the sections, state.load only for existence');
     for (const rule of RULES) ctx.doc(REFERENCE).satisfies(hasLine(rule, 'the rule'), `the reference must state, word for word: ${rule}`);
+    ctx.doc(REFERENCE).has('`<workstream>GSD_WS="…"</workstream>`', "the reference must name the spawn prompt's workstream line as a spawned executor's GSD_WS");
 
     const agent = ctx.doc(AGENT)
       .lacks(BLOCK_START, 'gsd-executor.md must not carry its own copy of the read block')
       .lacks('state.load', 'gsd-executor.md must not load the whole STATE.md through state.load');
     agent.slice('<step name="load_project_state" priority="first">', '</step>')
-      .satisfies(hasLine(INCLUDE, 'the include'), 'load_project_state must include the read block on its own line');
+      .satisfies(hasLine(INCLUDE, 'the include'), 'load_project_state must include the read block on its own line')
+      .has('`<workstream>` line, start this shell with its `GSD_WS="…"` assignment', "load_project_state must start its shell with the prompt's workstream line")
+      .has(`gsd_run query init.execute-phase ${WS_FLAG} "\${PHASE}"`, 'load_project_state must forward GSD_WS to init.execute-phase');
     agent.step('load_plan').has(AT_REFERENCE_RULE, 'load_plan must state the STATE.md @-reference rule');
 
     const plan = ctx.doc(EXECUTE_PLAN)
@@ -123,21 +136,32 @@ module.exports = {
       .has(WS_PARSE, 'init_context must parse --ws into GSD_WS')
       .satisfies(hasLine(INCLUDE, 'the include'), 'init_context must include the read block on its own line')
       .before(WS_PARSE, INCLUDE, 'init_context must include the read block after GSD_WS is set');
+    plan.step('execute').satisfies((text) => {
+      const line = text.split('\n').find((candidate) => candidate.startsWith('1. Read @context files from prompt'));
+      if (!line) return 'execute step 1 does not read the @context files';
+      return line.includes(AT_REFERENCE_RULE) || 'execute step 1 does not state the rule';
+    }, 'execute step 1 must state the STATE.md @-reference rule');
 
     ctx.doc(EXECUTE_PHASE)
       .satisfies(stateReading('{phase_dir}/{plan_file} (Plan)'), 'the harness executor prompt must not list STATE.md as required reading')
       .satisfies((text) => {
         const reading = requiredReadingWith(text, '{phase_dir}/{plan_file} (Plan)');
         return reading.error ? true : reading.block.some((line) => line.includes('{project_rel}')) || 'no {project_rel} line';
-      }, 'project context must stay required reading in the harness executor prompt');
+      }, 'project context must stay required reading in the harness executor prompt')
+      .satisfies(oneWorkstreamLine, 'the harness executor prompt must carry the workstream line');
     ctx.doc(ISOLATION_DISPATCH)
       .satisfies(stateReading('{phase_dir}/{plan_file} (Plan'), 'the process-spawn executor prompt must not list STATE.md as required reading')
-      .lacks('{state_rel}', 'no {state_rel} placeholder may be left to substitute');
+      .lacks('{state_rel}', 'no {state_rel} placeholder may be left to substitute')
+      .satisfies(oneWorkstreamLine, 'the process-spawn executor prompt must carry the workstream line')
+      .has("`{worker_note}` and `{GSD_WS}` (your own `GSD_WS`", 'the isolation dispatch must list {GSD_WS} with the placeholders it substitutes');
     ctx.doc(QUICK)
       .satisfies(stateReading('${QUICK_DIR}/${quick_id}-PLAN.md (Plan)'), 'the quick executor prompt must not list STATE.md as required reading')
+      .satisfies(oneWorkstreamLine, 'the quick executor prompt must carry the workstream line')
       .satisfies(stateReading('${STATE_PATH} (Project State)', ['- ${STATE_PATH} (Project State)']), "the quick planner's required reading keeps STATE.md, unchanged");
     ctx.doc(QUICK_BATCH_DISPATCH)
       .satisfies(stateReading('${ITEM_DIR}/${quick_id}-PLAN.md (Plan)'), 'the quick-batch harness executor prompt must not list STATE.md as required reading')
-      .lacks('{state_rel}', 'no {state_rel} mapping may be left for the process spawn');
+      .lacks('{state_rel}', 'no {state_rel} mapping may be left for the process spawn')
+      .satisfies(oneWorkstreamLine, 'the quick-batch harness executor prompt must carry the workstream line')
+      .has("`{GSD_WS}` = this run's `GSD_WS`", 'quick-batch must map {GSD_WS} for the process spawn');
   },
 };

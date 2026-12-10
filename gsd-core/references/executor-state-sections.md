@@ -6,12 +6,17 @@ only the STATE.md sections execution uses — Current Position, Decisions and Bl
 whole file, whose Quick Tasks table can be most of it.
 
 Run it after the `gsd_run` resolver (`gsd-run-resolver.md`), in the same shell that set `GSD_WS`
-(in `execute-plan.md`, the `init_context` block), so the reads use that workstream. Where `GSD_WS` is unset the flag drops out, and the reads resolve
-the project and workstream exactly as `state.load` does. An executor whose load step already ran
-this block does not run it again.
+(`--ws <name>`, or empty), so the reads use that workstream. Inline, in `execute-plan.md`, that is
+the `init_context` block. A spawned executor gets the workstream only from its prompt: the
+execute-phase, quick and quick-batch spawn prompts carry a `<workstream>GSD_WS="…"</workstream>`
+line, and the executor runs that `GSD_WS="…"` assignment first in the Bash call that runs this
+block. Where `GSD_WS` is empty the flag drops out, and the reads resolve the project and workstream
+exactly as `state.load` does. An executor whose load step already ran this block does not run it
+again.
 
 ```bash
 # #6388: load only the STATE.md sections execution uses (Current Position, Decisions, Blockers), never the whole file.
+# GSD_WS (--ws <name> or empty) is set first in this shell: by init_context inline, by the prompt's <workstream> line in a spawned executor.
 # Each section takes the first heading name that returns text; the names are the ones the state writers accept.
 _state_section() {
   for _name in "$@"; do
@@ -41,8 +46,9 @@ Then:
 - Blockers `(empty)`: none are recorded.
 - Decisions `(empty)`: STATE.md may keep its decisions under another heading the state writers accept (such as `### Accumulated Decisions`), which `state.get` cannot name. Read STATE.md and use only its decisions section.
 - Read the whole STATE.md only when a task's `<read_first>` or action names it, or names a STATE.md section other than these three.
-- A plan's `@`-reference to STATE.md (`@.planning/STATE.md`, `@{state_path}`, a workstream's STATE.md) is covered by these reads: do not read the whole file for it. Read it only under the rule above.
+- A plan's `@`-reference to its own scope's STATE.md (the init JSON's `state_path`, which the planner writes as `@{state_path}`) is covered by these reads: do not read the whole file for it. Read it only under the rule above. An `@`-reference to any other STATE.md, such as another workstream's, is read as usual.
 
 `state.get` checks for a `**Name:**` or `Name:` field line before it looks for a heading of that
 name, so a stray `Blockers:` line anywhere in STATE.md is returned instead of a `### Blockers`
-section.
+section. A heading section ends at the next heading of its own level or higher, or at a `###`
+heading (where the state writers end it), so `####` and deeper subheadings stay in it.

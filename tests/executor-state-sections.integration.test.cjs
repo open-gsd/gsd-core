@@ -14,7 +14,7 @@ const { cleanup, createTempDir, createTempProject, readFileNormalized, runGsdToo
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { REFERENCE_PATH, stateSectionBlock } = require('./helpers/executor-state-sections.cjs');
+const { REFERENCE_PATH, stateSectionBlock, SPAWN_PROMPT_PATHS, spawnPromptBinding } = require('./helpers/executor-state-sections.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -67,7 +67,7 @@ function project(t, content) {
  * Run the shipped read block in a fresh bash under `set -euo pipefail`, with `gsd_run`
  * bound to this checkout's CLI, and return the four variables it sets as typed values.
  */
-function runReads(t, cwd, { env = {}, gsdRun } = {}) {
+function runReads(t, cwd, { env = {}, gsdRun, prelude } = {}) {
   const block = stateSectionBlock(readFileNormalized(BLOCK_PATH));
   assert.ok(block, `${REFERENCE_PATH} carries the #6388 section-read block`);
   const work = createTempDir('gsd-6388-run-');
@@ -79,6 +79,8 @@ function runReads(t, cwd, { env = {}, gsdRun } = {}) {
   fs.writeFileSync(script, [
     'set -euo pipefail',
     gsdRun || `gsd_run() { ${node} ${tools} "$@"; }`,
+    // A spawned executor's GSD_WS assignment from its prompt, run first in the same shell.
+    ...(prelude ? [prelude] : []),
     block,
     'export STATE_STATUS STATE_POSITION STATE_DECISIONS STATE_BLOCKERS',
     `${node} -e 'const e = process.env; require("fs").writeFileSync(process.argv[1], JSON.stringify({ status: e.STATE_STATUS, position: e.STATE_POSITION, decisions: e.STATE_DECISIONS, blockers: e.STATE_BLOCKERS }))' ${JSON.stringify(out)}`,
@@ -120,6 +122,30 @@ describe('#6388: plan execution reads only Current Position, Decisions and Block
       const dir = project(t, stateDoc({ decisionsHeading: '## Decisions' }));
       // A level-2 Decisions section ends at the next heading, ### Pending Todos.
       assert.deepEqual(runReads(t, dir), READ);
+    });
+
+    test('a #### subheading inside ### Decisions stays in the section (#6388 review: state.get ends at the same or a higher level)', (t) => {
+      const nested = ['#### Phase 1', '', '- [Phase 1]: Use SQLite for local state', '', '#### Phase 2', '', '- [Phase 2]: Keep the CLI synchronous'].join('\n');
+      const dir = project(t, stateDoc({ decisions: nested }));
+      assert.deepEqual(runReads(t, dir), { ...READ, decisions: nested });
+    });
+
+    test('## Decisions and ### Blockers as real add-decision and add-blocker calls create them stay apart', (t) => {
+      // Both writers append their scaffold at the end of the file when the section is missing, so the
+      // ### Blockers section follows the ## Decisions body: a sibling, not a subheading of it.
+      const dir = project(t, stateDoc({ decisionsHeading: null, blockersHeading: null }));
+      const decided = runGsdTools(['state', 'add-decision', '--phase', '2', '--summary', 'Keep the CLI synchronous'], dir);
+      assert.ok(decided.success, decided.error);
+      const blocked = runGsdTools(['state', 'add-blocker', '--text', 'Waiting on the vendor API key'], dir);
+      assert.ok(blocked.success, blocked.error);
+      const lines = readFileNormalized(path.join(dir, '.planning', 'STATE.md')).split('\n');
+      const decisionsAt = lines.indexOf('## Decisions');
+      assert.ok(decisionsAt !== -1 && lines.indexOf('### Blockers') > decisionsAt, lines.slice(-12).join('\n'));
+      assert.deepEqual(runReads(t, dir), {
+        ...READ,
+        decisions: '- [Phase 2]: Keep the CLI synchronous',
+        blockers: '- Waiting on the vendor API key',
+      });
     });
 
     test('### Blockers created by a real state add-blocker call is read', (t) => {
@@ -169,6 +195,21 @@ describe('#6388: plan execution reads only Current Position, Decisions and Block
         { ...READ, decisions: '- [Phase 1]: Alpha only' },
       );
       assert.deepEqual(runReads(t, dir), { ...READ, position: 'Phase: 1 of 1 (Root)' });
+    });
+
+    test('spawned executor: the workstream line of every executor spawn prompt selects the workstream STATE.md, with nothing in the environment', (t) => {
+      // /gsd-execute-phase 3 --ws alpha with no active-workstream pointer and no GSD_WORKSTREAM: the
+      // orchestrator substitutes its GSD_WS ("--ws alpha") into the prompt, and the executor runs that
+      // assignment first in the shell that runs the block. Without it the reads fall back to the root.
+      const dir = workstreamProject(t);
+      for (const rel of SPAWN_PROMPT_PATHS) {
+        const prompt = readFileNormalized(path.join(ROOT, rel));
+        const bound = spawnPromptBinding(prompt, '--ws alpha');
+        assert.equal(bound, 'GSD_WS="--ws alpha"', `${rel} carries the executor's workstream line`);
+        assert.deepEqual(runReads(t, dir, { prelude: bound }), { ...READ, decisions: '- [Phase 1]: Alpha only' }, rel);
+        // Started without --ws, the orchestrator's GSD_WS is empty and the reads resolve as state.load does.
+        assert.deepEqual(runReads(t, dir, { prelude: spawnPromptBinding(prompt, '') }), { ...READ, position: 'Phase: 1 of 1 (Root)' }, rel);
+      }
     });
 
     test('GSD_PROJECT selects that project\'s STATE.md, as it does for state.load', (t) => {

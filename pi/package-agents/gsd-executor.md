@@ -40,12 +40,13 @@ Load execution context:
 
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
 
+If your prompt has a `<workstream>` line, start this shell with its `GSD_WS="…"` assignment (#6388).
 ```bash
-INIT=$(gsd_run query init.execute-phase "${PHASE}")
+INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
-Extract from init JSON: `executor_model`, `commit_docs`, `sub_repos`, `phase_dir`, `plans`, `incomplete_plans`.
+Extract from init JSON: `executor_model`, `commit_docs`, `sub_repos`, `phase_dir`, `plans`, `incomplete_plans`, `state_path`.
 
 Also load planning state, only the STATE.md sections execution uses (#6388):
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/executor-state-sections.md

@@ -139,10 +139,13 @@ function isQuickTaskTitleSweepLine(sign, body, addedBodies, removedBodies) {
 // executor's required reading in every spawn path — quick-batch's two dispatch branches and
 // ordinary quick's executor prompt alike. That is a change to the shared gsd-executor contract,
 // not #3676 quick-batch phase work. Carved out exactly: the removal of quick.md's executor line,
-// nothing else (the planner's `${STATE_PATH} (Project State)` line stays out of scope).
+// and the workstream line every executor spawn prompt gains in its place so the section reads keep
+// a `--ws` scope, nothing else (the planner's `${STATE_PATH} (Project State)` line stays out of scope).
 const QUICK_EXECUTOR_STATE_6388_LINE = '- ${STATE_PATH} (Project state)';
+const QUICK_EXECUTOR_WORKSTREAM_6388_LINE = '<workstream>GSD_WS="{GSD_WS}"</workstream>';
 function isExecutorStateReadingSweepLine(sign, body) {
-  return sign === '-' && body === QUICK_EXECUTOR_STATE_6388_LINE;
+  return (sign === '-' && body === QUICK_EXECUTOR_STATE_6388_LINE)
+    || (sign === '+' && body === QUICK_EXECUTOR_WORKSTREAM_6388_LINE);
 }
 
 /**
@@ -304,8 +307,12 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     assert.equal(isQuickTaskTitleSweepLine('+', 'Spawn the executor with --validate', new Set(), new Set()), false);
   });
 
-  test('positive control: the #6388 carve-out exempts only the removal of quick.md\'s executor STATE.md line', () => {
+  test('positive control: the #6388 carve-out exempts only the removal of quick.md\'s executor STATE.md line and the added workstream line', () => {
     assert.equal(isExecutorStateReadingSweepLine('-', '- ${STATE_PATH} (Project state)'), true);
+    assert.equal(isExecutorStateReadingSweepLine('+', '<workstream>GSD_WS="{GSD_WS}"</workstream>'), true);
+    // The workstream line removed, or with a substituted value, is not exempted.
+    assert.equal(isExecutorStateReadingSweepLine('-', '<workstream>GSD_WS="{GSD_WS}"</workstream>'), false);
+    assert.equal(isExecutorStateReadingSweepLine('+', '<workstream>GSD_WS="--ws main"</workstream>'), false);
     // The planner's line, a reworded line, the same text added, and unrelated lines are not exempted by it.
     assert.equal(isExecutorStateReadingSweepLine('-', '- ${STATE_PATH} (Project State)'), false);
     assert.equal(isExecutorStateReadingSweepLine('-', '- ${STATE_PATH} (Project state — READ ONLY)'), false);
