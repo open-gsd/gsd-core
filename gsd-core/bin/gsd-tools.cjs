@@ -5395,7 +5395,10 @@ const HOST_COMMAND_ROUTERS = {
         }
       }
     } catch (e) {
-      if (flagged) process.stderr.write(`${require('./lib/model-escalation.cjs').formatNotRecorded(ws.ws, e.message)}\n`);
+      // The module that owns the note may be the one that failed to load; init still runs.
+      if (flagged) {
+        try { process.stderr.write(`${require('./lib/model-escalation.cjs').formatNotRecorded(ws.ws, e.message)}\n`); } catch { process.stderr.write('gsd: --ws not recorded for the Agent model guard\n'); }
+      }
     }
     routeInitCommand({ init, ...ctx });
   },

@@ -857,6 +857,17 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(evaluate(inSession('haiku', 'sess-upper')).action, 'allow');
   });
 
+  test('init --ws still runs when the guard module cannot load', (t) => {
+    setupCarry(t, ISSUE_CONFIG, 'sess-noload');
+    const Module = require('node:module');
+    const load = Module._load;
+    t.mock.method(Module, '_load', function (request, ...rest) {
+      if (request.endsWith('model-escalation.cjs')) throw new Error('unloadable');
+      return load.call(this, request, ...rest);
+    });
+    succeeded(initQuick('sess-noload'));
+  });
+
   test('init --ws naming a symlinked workstream directory carries it', (t) => {
     setupCarry(t, ISSUE_CONFIG, 'sess-link');
     const target = createTempDir('gsd-aig-ws-target-');
