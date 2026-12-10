@@ -270,7 +270,7 @@ presented summary numbers.
 
 ## § 5 — canonicalizing the report after human UAT (#4663)
 
-The report still reads `human_needed` at this point, so the full predicate could never pass here.
-In the `--uat-only` form, `passed` means at least one UAT check passed, with no row pending,
-blocked, failed, or skipped without a reason.
+The `--uat-only` form skips the verification-status blockers, because the report still reads
+`human_needed` at this point and the full predicate could never pass here. `passed` means at least
+one UAT check passed, with no row pending, blocked, failed, or skipped without a reason.
 ```
