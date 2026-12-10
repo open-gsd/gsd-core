@@ -22,7 +22,7 @@ const TEMPLATE_FILES = ['.github/pull_request_template.md'];
 const TEMPLATE_DIR = '.github/PULL_REQUEST_TEMPLATE';
 const REPO_URL = escapeRegex(`https://github.com/${repoSlug}`);
 const CONTRIBUTING_ANCHOR = new RegExp(
-  `^${REPO_URL}/blob/[^/#]{1,255}/CONTRIBUTING\\.md#(.{1,2048})$`,
+  `^${REPO_URL}/blob/[^#?]{1,255}/CONTRIBUTING\\.md#(.{1,2048})$`,
 );
 
 // Every Markdown link and image closes with `](dest`, also when its text wraps or nests brackets.

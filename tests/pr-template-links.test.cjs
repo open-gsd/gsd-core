@@ -72,10 +72,12 @@ describe('PR template links (#5427)', () => {
 
   test('flags the anchor the templates on next used, at any ref', () => {
     const md = `[a](${BLOB}#documentation-updates-update-the-relevant-docs)`
-      + ' [b](https://github.com/open-gsd/gsd-core/blob/v2/CONTRIBUTING.md#gone)';
+      + ' [b](https://github.com/open-gsd/gsd-core/blob/v2/CONTRIBUTING.md#gone)'
+      + ' [c](https://github.com/open-gsd/gsd-core/blob/feat/x/CONTRIBUTING.md#gone-too)';
     assert.deepEqual(kinds(md), [
       ['dead-anchor', 'documentation-updates-update-the-relevant-docs'],
       ['dead-anchor', 'gone'],
+      ['dead-anchor', 'gone-too'],
     ]);
   });
 
