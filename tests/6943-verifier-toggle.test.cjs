@@ -38,6 +38,12 @@ const STATE = [
   'Status: Executing Phase 1', '',
 ].join('\n');
 
+/** A fixed clock (the clock-seam convention): only the order of these mtimes matters. */
+const EPOCH_S = Date.UTC(2026, 0, 1) / 1000;
+const SUMMARY_TIME = EPOCH_S;
+const REPORT_TIME = EPOCH_S + 60;
+const LATER_TIME = EPOCH_S + 120;
+
 const PASSING_UAT = [
   '---', 'status: passed', '---', '', '# UAT Results', '',
   '### 1. Alpha works', 'expected: alpha ships', 'result: passed', '',
@@ -57,8 +63,7 @@ function project(t, config, { executed = true } = {}) {
   if (executed) {
     const summary = path.join(phaseDir, '01-01-SUMMARY.md');
     fs.writeFileSync(summary, '---\nphase: 01\nplan: 01\n---\n\n# Summary\n');
-    const past = new Date(Date.now() - 120000);
-    fs.utimesSync(summary, past, past);
+    fs.utimesSync(summary, SUMMARY_TIME, SUMMARY_TIME);
   }
   return { root, phaseDir };
 }
@@ -66,8 +71,7 @@ function project(t, config, { executed = true } = {}) {
 function writeReport(phaseDir, frontmatter) {
   const file = path.join(phaseDir, '01-alpha-VERIFICATION.md');
   fs.writeFileSync(file, `---\n${frontmatter}\n---\n\n# Verification\n`);
-  const recent = new Date(Date.now() - 60000);
-  fs.utimesSync(file, recent, recent);
+  fs.utimesSync(file, REPORT_TIME, REPORT_TIME);
 }
 
 function json(result, label) {
@@ -164,8 +168,7 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     const { root, phaseDir } = project(t, OFF);
     writeReport(phaseDir, 'status: passed');
     assert.equal(status(root, phaseDir).status, 'passed', 'precondition: the report is fresh');
-    const now = new Date();
-    fs.utimesSync(path.join(phaseDir, '01-01-SUMMARY.md'), now, now);
+    fs.utimesSync(path.join(phaseDir, '01-01-SUMMARY.md'), LATER_TIME, LATER_TIME);
     assert.equal(status(root, phaseDir).status, 'stale');
   });
 
