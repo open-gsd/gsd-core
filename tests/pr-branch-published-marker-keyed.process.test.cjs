@@ -30,6 +30,27 @@ describe('#5469 pr-branch published marker (real git): keyed', { skip: skipUnles
     assert.deepEqual(splitLines(git(dir, 'diff', '--name-only', 'main', 'feature-pr')), ['pkg/code.txt']);
   });
 
+  test('a package-subdirectory project keeps its rebased published rounds published, a planning-only commit included', () => {
+    const dir = repo();
+    const cwd = path.join(dir, 'pkg');
+    write(dir, 'pkg/r1.txt', '1\n');
+    commitAll(dir, 'feat: package r1');
+    write(dir, 'pkg/.planning/phases/r1.md', 'plan\n');
+    commitAll(dir, 'docs: package r1');
+    assert.equal(publish(dir, 'main', { cwd }).status, 0);
+    const prelude = ghPrelude(repo, builtOf(dir));
+    git(dir, 'checkout', '-q', 'main');
+    write(dir, 'other.txt', 'x\n');
+    commitAll(dir, 'chore: unrelated');
+    git(dir, 'checkout', '-q', 'feature');
+    git(dir, 'rebase', '-q', 'main');
+    write(dir, 'pkg/r2.txt', '2\n');
+    commitAll(dir, 'feat: package r2');
+    const r = publish(dir, 'main', { prelude, cwd });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(splitLines(git(dir, 'diff', '--name-only', 'main', 'feature-pr')), ['pkg/r2.txt']);
+  });
+
   test('markers are keyed by target: a release run does not anchor a main run', () => {
     const dir = repo();
     git(dir, 'branch', 'release', 'main');

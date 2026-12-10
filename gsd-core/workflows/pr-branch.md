@@ -148,7 +148,7 @@ shq() { case "$1" in ''|*[!A-Za-z0-9._/@%+=:,-]*) printf "'%s'" "$(printf %s "$1
 # Worst seen on Linux, 4751 files: gh pr list 0.5s, patch-id of 300 commits 0.7s, full checkout 0.2s; each bound is over 10x that.
 _to() { gsd_run run-with-timeout "${TO:-10}" -- "$@"; }
 # picked SHA — rc 0 when the pick step would pick SHA, or its lookup fails.
-picked() { local F; F=$(set -o pipefail; _to git diff-tree -z --no-commit-id --name-only -r "$1" | LC_ALL=C tr '\0' '\n') || return 0; [ -n "$F" ] && { grep -qv '^\.planning/' <<<"$F" || { [ "$PR_STRICT" != true ] && grep -Eq "$STRUCTURAL_RE" <<<"$F"; }; }; }
+picked() { local F; F=$(set -o pipefail; _to git diff-tree -z --no-commit-id --name-only -r "$1" | LC_ALL=C tr '\0' '\n') || return 0; local P; P=$(git rev-parse --show-prefix 2>/dev/null); [ -z "$P" ] || F=$(P="$P" awk 'index($0,ENVIRON["P"])==1{print substr($0,length(ENVIRON["P"])+1);next}{print "../" $0}' <<<"$F"); [ -n "$F" ] && { grep -qv '^\.planning/' <<<"$F" || { [ "$PR_STRICT" != true ] && grep -Eq "$STRUCTURAL_RE" <<<"$F"; }; }; }
 
 # BASE bounds every commit range below: the last published tip when still an ancestor, else $TARGET.
 BASE="$TARGET_SHA"

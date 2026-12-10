@@ -186,7 +186,7 @@ function verdicts(lists, strict) {
     pickedFn(),
     `for i in $(seq 0 ${lists.length - 1}); do`,
     // A read without -z prints each name quoted, as git does for a non-ASCII path, so dropping -z from a shipped read fails.
-    `  fake() { case " $* " in *" -z "*) cat "$i.txt" ;; *) command tr '\\0' '\\n' < "$i.txt" | sed 's/.*/"&"/' ;; esac; }; _to() { fake "$@"; }; git() { fake "$@"; }; HASH=x`,
+    `  fake() { case " $* " in *" -z "*) cat "$i.txt" ;; *) command tr '\\0' '\\n' < "$i.txt" | sed 's/.*/"&"/' ;; esac; }; _to() { fake "$@"; }; git() { [ "$1" = rev-parse ] || fake "$@"; }; HASH=x`,
     '  P=$(picked x && echo 1 || echo 0)',
     countsBlock(),
     '  echo "$P $NON_PLANNING $STRUCTURAL $PLANNING_COUNT"',
