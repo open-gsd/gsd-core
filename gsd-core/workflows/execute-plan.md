@@ -87,7 +87,7 @@ Present plan identification, wait for confirmation.
 </step>
 
 <step name="record_start_time">
-Read and execute `gsd-core/workflows/execute-plan/steps/record-start-time.md`. Replace `{timing_attempt}` with `fresh`: this invocation owns the start marker. A checkpoint continuation is a new executor agent whose `<completed_tasks>` tag selects `continuation` (#5212).
+Read and execute `gsd-core/workflows/execute-plan/steps/record-start-time.md` passing `{timing_attempt}` as `fresh`: this invocation owns the start marker. A checkpoint continuation is a new executor agent whose `<completed_tasks>` tag selects `continuation` (#5212).
 </step>
 
 <step name="parse_segments">
@@ -387,7 +387,7 @@ If `NODE_REPAIR` is `false` OR repair returns ESCALATE: STOP. Present: "Verifica
 </step>
 
 <step name="record_completion_time">
-After verification, before SUMMARY: read and execute `gsd-core/workflows/execute-plan/steps/record-completion-time.md`; rerun it after more work.
+After verification, before SUMMARY: read and execute `gsd-core/workflows/execute-plan/steps/record-completion-time.md`; rerun after more work.
 </step>
 
 <step name="generate_user_setup">
@@ -408,7 +408,7 @@ Create `{phase}-{plan}-SUMMARY.md` at `{phase_dir}/` (`phase_dir` from init, e.g
 
 **Frontmatter:** phase, plan, subsystem, tags | requires/provides/affects | tech-stack.added/patterns | key-files.created/modified | key-decisions | requirements-completed (**MUST** copy `requirements` array from PLAN.md frontmatter verbatim) | duration and completion timestamp printed by `record_completion_time`.
 
-Use `record_completion_time`'s printed `duration` verbatim in SUMMARY and the completion report; never estimate (`~` or free text). Its cached result supplies the identical state metric in a fresh shell.
+Use `record_completion_time`'s printed `duration` verbatim in SUMMARY and the completion report; never estimate. Its cached result supplies the identical state metric in a fresh shell.
 
 **Coverage block (#1602):** Populate the `coverage:` frontmatter block — one entry per shipped deliverable (the structured form of each `## Accomplishments` bullet). For each deliverable, aggregate the task-level `<verify>` results and tests:
 - A task whose `<verify>` command passed or whose matching test passed → a `verification` entry with `kind` + `ref` (`tests/path#name`, Playwright screenshot ref, or command) + `status: pass`, and `human_judgment: false`.
@@ -430,8 +430,8 @@ handles STATE.md/ROADMAP.md updates centrally after merging worktrees to avoid
 merge conflicts).
 
 Update STATE.md using gsd_run query (or legacy gsd-tools) state mutations:
-Read and execute `gsd-core/workflows/execute-plan/steps/update-current-position.md`. Replace `{task_count}` and `{file_count}` with the measured completed-task and changed-file counts.
-The part validates the cached measured duration before any STATE write; a missing or malformed result stops without partial progress.
+Read and execute `gsd-core/workflows/execute-plan/steps/update-current-position.md` with `{task_count}`/`{file_count}` set to the measured completed-task and changed-file counts.
+The part validates the cached measured duration before any STATE write; a missing or malformed result stops before writing.
 </step>
 
 <step name="extract_decisions_and_issues">
@@ -545,7 +545,7 @@ gsd_run query commit "" --files .planning/codebase/*.md --amend
 </step>
 
 <step name="clear_plan_timing">
-After successful close-out (including intentional metadata skips), remove the markers. Retain them on checkpoints or failures for continuation.
+After successful close-out (including intentional metadata skips), remove the markers. Retain them on checkpoints or failures.
 Read and execute `gsd-core/workflows/execute-plan/steps/clear-plan-timing.md`.
 </step>
 
