@@ -38,18 +38,27 @@ const WORKSTREAM_LINE = '<workstream>GSD_WS="{GSD_WS}"</workstream>';
 /** Where executor spawn routes live. */
 const SCAN_ROOTS = ['gsd-core/workflows', 'gsd-core/references', 'capabilities'];
 
+/** An Agent() call, however it is spaced: `Agent(`, `Agent (`. Each one is a call of its own. */
+const AGENT_CALL_RE = /\bAgent\s*\(/g;
+/** The executor type an Agent() call names: either quote style, any spacing around `=` or `:`. */
+const EXECUTOR_TYPE_RE = /\bsubagent_type\s*[=:]\s*(["'])(?:gsd-executor|\{EXECUTOR_TYPE\})\1/i;
 /**
- * A gsd-executor spawn: an Agent() call or Workflow agent() brief for the gsd-executor type (or the
- * routed {EXECUTOR_TYPE}), a prose instruction to spawn one, or a process-spawn prompt that makes the
- * child "the gsd-executor agent". Text inside `inline code` outside a fence is a mention, not a spawn.
+ * A spawn that is not an Agent() call: the executor type named outside one (another call form), a
+ * Workflow agent() brief, a prose instruction to spawn one, or a process-spawn prompt that makes the
+ * child "the gsd-executor agent". Outside a fence, the same text inside `inline code` is a mention.
  */
-const SPAWN_RE = /subagent_type="(?:gsd-executor|\{EXECUTOR_TYPE\})"|agentType: ?'gsd-executor'|\bspawn (?:Agent\(subagent_type="gsd-executor"|gsd-executor\b)|You are the gsd-executor agent/i;
+const OTHER_SPAWN_RE = /\bsubagent_type\s*[=:]\s*(["'])(?:gsd-executor|\{EXECUTOR_TYPE\})\1|\bagentType\s*[=:]\s*(["'])gsd-executor\2|\bspawn\s+gsd-executor\b|You are the gsd-executor agent/gi;
+/** Where an Agent() call's prompt argument starts. */
+const PROMPT_ARG_RE = /\bprompt\s*[=:]\s*/;
+/** Where it ends: the call's next argument (comma- or line-separated), or the call's own end. */
+const NEXT_ARG_RE = /[,\n]\s*(?:subagent_type|description|model|isolation|run_in_background|name|mode|cwd|team_name)\s*[=:]|\n\s*\{harnessFlag\}/;
 
 /**
  * Matches that are not a spawn route of their own, each with the reason. Keyed by file and a text the
- * matched line or block holds, never by line number. A key that no longer matches anything is stale.
+ * matched call or prose holds, never by line number. A key that no longer matches anything is stale.
  */
 const NOT_A_ROUTE = [
+  { file: 'gsd-core/workflows/execute-phase.md', text: 'Agent(subagent_type="gsd-executor", ...)` — backgrounded by default', reason: 'the runtime note naming the Claude Code spawn API; the spawn itself is the Agent() call in step 3' },
   { file: 'gsd-core/workflows/execute-phase.md', text: 'you MUST spawn gsd-executor agents', reason: 'the runtime rule that execution must spawn executors; the spawn itself is the Agent() call in step 3' },
   { file: 'gsd-core/workflows/quick.md', text: 'Spawn gsd-executor with plan reference:', reason: 'the lead-in to the Agent() block right below it, which is the route' },
   { file: 'gsd-core/workflows/audit-fix.md', text: 'Fix finding {ID}', reason: 'audit-fix is not workstream-scoped: it parses no --ws and runs its own queries unscoped, so it has no --ws to forward, and its executor resolves scope as the orchestrator does; it fixes an audit finding, so no plan or STATE.md @-reference is involved' },
@@ -64,10 +73,91 @@ function walk(dir, out) {
   return out;
 }
 
+/** The text with every `inline code` span blanked to spaces, so positions still line up. */
+function blankInlineCode(text) {
+  let out = '';
+  let open = -1;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] !== '`') { if (open === -1) out += text[i]; continue; }
+    if (open === -1) { open = i; continue; }
+    out += ' '.repeat(i - open + 1);
+    open = -1;
+  }
+  return open === -1 ? out : out + text.slice(open);
+}
+
+function positions(re, text) {
+  re.lastIndex = 0;
+  const found = [];
+  for (let m = re.exec(text); m; m = re.exec(text)) found.push(m.index);
+  return found;
+}
+
 /**
- * Every gsd-executor spawn site under SCAN_ROOTS: `{ file, line, text, exempt }`. A site inside a
- * fenced block is the whole block (one site per block); a site outside a fence is its line.
+ * The spawns in one container (a fenced block, or one line outside a fence), each with the text its
+ * workstream line must sit in. An Agent() call runs to the next Agent() call or spawn in the
+ * container, and the text checked is its own prompt argument. Any other spawn runs to the next one;
+ * the container's first spawn also takes in the text before it (a prompt template opens with the
+ * line, above "You are the gsd-executor agent").
  */
+function containerSpawns(text, inFence) {
+  const calls = positions(AGENT_CALL_RE, text);
+  const nextIn = (list, pos) => list.find((b) => b > pos) ?? text.length;
+  // An Agent() call names the executor type somewhere before the next call.
+  const executorCalls = calls.filter((pos) => EXECUTOR_TYPE_RE.test(text.slice(pos, nextIn(calls, pos))));
+  // A spawn of another form inside an executor Agent() call (its subagent_type, its prompt) is that call.
+  const others = positions(OTHER_SPAWN_RE, inFence ? text : blankInlineCode(text))
+    .filter((pos) => !executorCalls.some((c) => c < pos && pos < nextIn(calls, c)));
+  const bounds = [...calls, ...others].sort((a, b) => a - b);
+  const spawns = executorCalls.map((pos) => {
+    const call = text.slice(pos, nextIn(bounds, pos));
+    const arg = PROMPT_ARG_RE.exec(call);
+    let prompt = '';
+    if (arg) {
+      const rest = call.slice(arg.index + arg[0].length);
+      const next = NEXT_ARG_RE.exec(rest);
+      prompt = next ? rest.slice(0, next.index) : rest;
+    }
+    return { pos, context: call, prompt };
+  });
+  for (const pos of others) {
+    const segment = text.slice(bounds[0] === pos ? 0 : pos, nextIn(bounds, pos));
+    spawns.push({ pos, context: segment, prompt: segment });
+  }
+  return spawns.sort((a, b) => a.pos - b.pos);
+}
+
+/**
+ * The gsd-executor spawn sites in one Markdown file's content: `{ file, line, text, context, exempt }`,
+ * one per spawn. `text` is what must carry the workstream line: an Agent() call's own prompt argument,
+ * or a prose or prompt-template spawn's own span. `context` is the whole call or span, which
+ * NOT_A_ROUTE keys match against.
+ */
+function spawnSitesIn(file, content) {
+  const lines = splitLines(content);
+  const containers = [];
+  let fenceStart = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (/^\s*(```|~~~)/.test(lines[i])) {
+      if (fenceStart === -1) { fenceStart = i; continue; }
+      containers.push({ start: fenceStart, text: lines.slice(fenceStart, i + 1).join('\n'), inFence: true });
+      fenceStart = -1;
+      continue;
+    }
+    if (fenceStart === -1) containers.push({ start: i, text: lines[i], inFence: false });
+  }
+  const sites = [];
+  for (const { start, text, inFence } of containers) {
+    for (const spawn of containerSpawns(text, inFence)) {
+      const line = start + 1 + text.slice(0, spawn.pos).split('\n').length - 1;
+      const rule = NOT_A_ROUTE.find((r) => r.file === file && spawn.context.includes(r.text));
+      sites.push({ file, line, text: spawn.prompt, context: spawn.context, exempt: rule ? rule.reason : null });
+    }
+  }
+  return sites;
+}
+
+/** Every gsd-executor spawn site under SCAN_ROOTS (see spawnSitesIn). */
 function executorSpawnSites(root) {
   const sites = [];
   for (const scan of SCAN_ROOTS) {
@@ -75,25 +165,8 @@ function executorSpawnSites(root) {
     if (!fs.existsSync(base)) continue;
     for (const abs of walk(base, []).sort()) {
       const file = path.relative(root, abs).split(path.sep).join('/');
-      const lines = splitLines(fs.readFileSync(abs, 'utf8'));
-      let fenceStart = -1;
-      let fenceHit = false;
-      for (let i = 0; i < lines.length; i += 1) {
-        const line = lines[i];
-        if (/^\s*(```|~~~)/.test(line)) {
-          if (fenceStart === -1) { fenceStart = i; fenceHit = false; continue; }
-          if (fenceHit) sites.push({ file, line: fenceStart + 1, text: lines.slice(fenceStart, i + 1).join('\n') });
-          fenceStart = -1;
-          continue;
-        }
-        if (fenceStart !== -1) { if (SPAWN_RE.test(line)) fenceHit = true; continue; }
-        if (SPAWN_RE.test(line.replace(/`[^`]*`/g, ''))) sites.push({ file, line: i + 1, text: line });
-      }
+      sites.push(...spawnSitesIn(file, fs.readFileSync(abs, 'utf8')));
     }
-  }
-  for (const site of sites) {
-    const rule = NOT_A_ROUTE.find((r) => r.file === site.file && site.text.includes(r.text));
-    site.exempt = rule ? rule.reason : null;
   }
   return sites;
 }

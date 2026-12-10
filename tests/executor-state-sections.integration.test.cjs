@@ -244,6 +244,47 @@ describe('#6388: plan execution reads only Current Position, Decisions and Block
     });
   });
 
+  describe('spawn-route discovery finds each spawn and checks its own prompt (synthetic workflows)', () => {
+    const TAG = '<workstream>GSD_WS="{GSD_WS}"</workstream>';
+
+    /** The spawn sites the helper finds in one synthetic workflow, and which of them lack the line. */
+    function discover(t, markdown) {
+      const root = createTempDir('gsd-6388-routes-');
+      t.after(() => cleanup(root));
+      fs.mkdirSync(path.join(root, 'gsd-core', 'workflows'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'gsd-core', 'workflows', 'synthetic.md'), markdown);
+      const routes = executorSpawnSites(root).filter((site) => !site.exempt);
+      const missing = routes.filter((site) => spawnPromptBinding(site.text, '--ws alpha') === null).map((site) => site.line);
+      return { lines: routes.map((site) => site.line), missing };
+    }
+
+    for (const [name, call] of [
+      ['spaces around =', 'subagent_type = "gsd-executor"'],
+      ['single quotes and the routed type', "subagent_type='{EXECUTOR_TYPE}'"],
+      ['a colon', 'subagent_type: "gsd-executor"'],
+    ]) {
+      test(`an Agent() call written with ${name} is a spawn, and one without the line is caught`, (t) => {
+        const fence = (prompt) => ['# Step', '', '```', 'Agent(', `  ${call},`, `  prompt="${prompt}"`, ')', '```', ''].join('\n');
+        assert.deepEqual(discover(t, fence('Execute plan 1.')), { lines: [4], missing: [4] });
+        assert.deepEqual(discover(t, fence(`Execute plan 1.\n${TAG}`)), { lines: [4], missing: [] });
+      });
+    }
+
+    test('an Agent() call in inline code is a spawn, and one without the line is caught; a bare name in inline code is not', (t) => {
+      const prose = (prompt) => ['# Step', '', `Then spawn \`Agent(subagent_type="gsd-executor", prompt="${prompt}")\` for the plan.`, ''].join('\n');
+      assert.deepEqual(discover(t, prose('Execute plan 1.')), { lines: [3], missing: [3] });
+      assert.deepEqual(discover(t, prose(`Execute plan 1. ${TAG}`)), { lines: [3], missing: [] });
+      assert.deepEqual(discover(t, 'The `gsd-executor` agent and `spawn gsd-executor` are named here, never run.\n'), { lines: [], missing: [] });
+    });
+
+    test('two Agent() calls in one fence are two spawns: the one whose own prompt lacks the line is caught', (t) => {
+      const call = (n, prompt) => ['Agent(', '  subagent_type="gsd-executor",', `  prompt="${prompt}",`, `  description="Execute plan ${n}"`, ')'];
+      const doc = (second) => ['```', ...call(1, `Execute plan 1.\n${TAG}`), ...call(2, second), '```', ''].join('\n');
+      assert.deepEqual(discover(t, doc('Execute plan 2.')), { lines: [2, 8], missing: [8] });
+      assert.deepEqual(discover(t, doc(`Execute plan 2.\n${TAG}`)), { lines: [2, 8], missing: [] });
+    });
+  });
+
   describe('STATE.md that cannot be read', () => {
     test('a missing STATE.md reports missing and the block still finishes', (t) => {
       const dir = project(t);
