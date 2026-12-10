@@ -991,7 +991,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   const CALL = 'gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
   // the two removals that only an --fix / --fix --auto run makes (other runs keep their old
   // cleanup)
-  const CALL_FLAG = '[ "$FIX_FLAG" = "false" ] || gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
+  const CALL_FLAG = '[ "$FIX_FLAG" != "true" ] || gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
   const FIX_ENV = '; FIX_FLAG=true; FIX_AUTO=true';
   // dispatch_reviewer_lanes run for real; only `review-lane dispatch-step` (it would spawn a CLI)
   // is stubbed to return `results`. It is the one fence that holds EXTERNAL_EVIDENCE_BLOCK and
@@ -1160,9 +1160,9 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       const lanes = path.join(sb.tmp, 'gsd-review-lanes-abc123'); fs.mkdirSync(lanes);
       persistLaneEvidence(sb.review, 'abc123', mode, 'block', sb.tmp);
       if (reviewText !== null) fs.writeFileSync(sb.review, reviewText);
-      // Only what a fresh shell would still know: no FIX_AUTO, no LANE_RUN_DIR, no
+      // Only what a fresh shell would still know: FIX_AUTO, no LANE_RUN_DIR, no
       // EXTERNAL_EVIDENCE_BLOCK.
-      bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false\n${fence}`);
+      bash(`${envOf(sb)}; FIX_AUTO=true; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false\n${fence}`);
       return { state: fs.existsSync(sb.state), lanes: fs.existsSync(lanes) };
     });
     const VALID = '---\nstatus: issues_found\n---\n';

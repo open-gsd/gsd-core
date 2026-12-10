@@ -47,8 +47,8 @@ gsd_run() {
   console.log([`cd "${project}"; export TMPDIR="${tmp}"; FIX_AUTO=true; PHASE_DIR="${phase}"; PADDED_PHASE=01; REPO_ROOT="${project}"; REVIEW_DEPTH=standard; DIFF_BASE=deadbeef; REVIEW_FILES=(src/messages.js src/auth.js)`,
     stub, 'set -- --cursor', stepFence(REVIEW, 'dispatch_reviewer_lanes'), 'printf "%s" "$EXTERNAL_EVIDENCE_BLOCK"'].join('\n'));
 } else if (verb === 'commit') {
-  // Under FIX_AUTO=true commit_review clears the evidence state and keeps the lane directory
-  // (LANE_RUN_DIR) for the fixer loop.
+  // With a valid REVIEW.md and FIX_AUTO=true, commit_review keeps the auto evidence state and the
+  // lane directory (LANE_RUN_DIR) for the fixer loop.
   console.log([`cd "${project}"; gsd_run() { node "${GSD_TOOLS}" "$@"; }`,
     `export TMPDIR="${tmp}"; FIX_AUTO=true; PHASE_DIR="${phase}"; PADDED_PHASE=01; COMMIT_DOCS=false`,
     `LANE_RUN_DIR=""; for d in "${tmp}"/gsd-review-lanes-*; do [ -d "$d" ] && LANE_RUN_DIR="$d"; done`,
@@ -62,7 +62,8 @@ gsd_run() {
   parts.push(lines(FIX, 'REVIEW_DEPTH=$(REVIEW_PATH=', T));
   parts.push(lines(FIX, 'REVIEW_FILES_ARRAY=()', T));
   parts.push(lines(loop, 'FILES_CONFIG=""', 'fi'));
-  if (arm === 'head') parts.push(lines(loop, '# #5019: re-surface', `[ -n "$LANE_EVIDENCE" ] && EXTERNAL_EVIDENCE_BLOCK="$LANE_EVIDENCE"$'\\n\\n'`));
+  // the read lines print the block for the agent; here only PROMPT may print it
+  if (arm === 'head') parts.push('{', lines(loop, '# #5019: re-surface', `[ -n "$LANE_EVIDENCE" ] && EXTERNAL_EVIDENCE_BLOCK="$LANE_EVIDENCE"$'\\n\\n'`), '} >/dev/null');
   parts.push(`PROMPT="${loop.slice(from, to)}"; printf '%s' "$PROMPT"`);
   console.log(parts.join('\n'));
 } else fail('usage: shipped.cjs dispatch|commit|prompt <wt> <project> [head|base]');
