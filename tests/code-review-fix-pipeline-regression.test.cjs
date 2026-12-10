@@ -992,7 +992,6 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   // the two removals that only an --fix / --fix --auto run makes (other runs keep their old
   // cleanup)
   const CALL_FLAG = '[ "$FIX_FLAG" != "true" ] || gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
-  const IF_AUTO = 'if [ "${FIX_AUTO:-}" = "true" ]; then';
   const FIX_ENV = '; FIX_FLAG=true; FIX_AUTO=true';
   // dispatch_reviewer_lanes run for real; only `review-lane dispatch-step` (it would spawn a CLI)
   // is stubbed to return `results`. It is the one fence that holds EXTERNAL_EVIDENCE_BLOCK and
