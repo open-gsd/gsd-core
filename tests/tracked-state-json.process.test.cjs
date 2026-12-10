@@ -313,9 +313,9 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
   test('executePhaseCommitsTheStagedMigrationBeforeTheWaveMerge', { skip: skipUnless('bash') }, (t) => {
     const { tmpDir } = boundary(t, { preTracked: true });
     // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow line is what runs
-    const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'per-plan-worktree-gate.md'), 'utf8');
+    const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'pre-execute-gate-hooks.md'), 'utf8');
     const line = workflow.split(/\r?\n/).find((l) => l.startsWith('gsd_run query commit') && l.includes('--staged-migration'));
-    assert.ok(line, 'per-plan-worktree-gate.md holds the migration commit line');
+    assert.ok(line, 'pre-execute-gate-hooks.md holds the migration commit line');
     const bash = (gsdRun) => {
       const run = runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH, override: { GIT_LITERAL_PATHSPECS: '1' } }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
       assert.strictEqual(run.exitCode, 0, run.stderr);
@@ -356,10 +356,12 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     fs.appendFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '\nbegin-phase edit\n');
     assert.strictEqual(JSON.parse(runLine()).committed, true);
     assert.deepStrictEqual(committedPaths(tmpDir).sort(), ['.planning/.gitignore', '.planning/state.json']);
-    // The host runs that section right after begin-phase, so every execute path (inline, compact, cross-AI) reaches it.
+    // The host reads that fragment before begin-phase on every execute path (inline, compact, cross-AI); the fragment defers the commit to after it.
     const host = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
     const beginPhase = host.indexOf('state.begin-phase ${GSD_WS');
-    assert.ok(beginPhase >= 0 && host.indexOf('`steps/per-plan-worktree-gate.md` Part 3') > beginPhase, 'execute-phase.md runs Part 3 after begin-phase');
+    const read = host.indexOf('execute-phase/steps/pre-execute-gate-hooks.md');
+    assert.ok(read >= 0 && beginPhase > read, 'execute-phase.md reads the fragment before begin-phase');
+    assert.ok(workflow.indexOf(line) > workflow.indexOf('## After `state.begin-phase`'), 'the fragment runs the commit after begin-phase');
     git(tmpDir, 'checkout', '-q', '--', '.planning/STATE.md');
     // With nothing staged the line adds no commit, even when STATE.md has an edit of its own.
     const head = git(tmpDir, 'rev-parse', 'HEAD');
