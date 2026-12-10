@@ -225,6 +225,8 @@ const ARGS_BIND = [
 // $PHASE_STATE instead named the NEXT phase once step 3a rebound it while the
 // background execute of this one was still running.
 const HOST_PHASE_VAR = 'PHASE_NUM';
+// The host substitutes the variable on this line, so an empty one still drops the flag at the call.
+const HOST_PHASE_BIND = 'LOOP_PHASE="${PHASE_NUM}"';
 const HOST_BOUND = new Set([
   'gsd-core/workflows/autonomous.md :: execute:post',
   'gsd-core/workflows/autonomous.md :: verify:post',
@@ -296,8 +298,8 @@ function scanSiteFences(root, sites = SITES, pins = SRC_CROSS_FENCE) {
     const bad = (i, code, message, typed) => violations.push(row(file, i + 1, code, `${file}:${i + 1} ${point}: ${message}`, typed));
     for (const { m, idx } of callSites(lines, point)) { // a wrapped call is judged at its first physical line
       const phaseVar = phaseVarOf(m[1]);
-      // a host-substituted variable (HOST_BOUND) is never empty; every other site drops the flag when its bind fails
-      if (phaseVar === null || (!HOST_BOUND.has(key) && !m[1].includes(PHASE_EXPANSION(phaseVar)))) {
+      // every site drops the flag when its variable is empty, a host-substituted one (HOST_BOUND) included
+      if (phaseVar === null || !m[1].includes(PHASE_EXPANSION(phaseVar))) {
         bad(idx, 'PHASE_ARG', `--phase must take a quoted variable that drops the flag when empty: ${PHASE_EXPANSION('VAR')}`);
         continue;
       }
@@ -305,8 +307,8 @@ function scanSiteFences(root, sites = SITES, pins = SRC_CROSS_FENCE) {
       const b = phaseVarBinding(lines, idx, phaseVar);
       let bindLine = null;
       if (HOST_BOUND.has(key)) {
-        if (phaseVar !== HOST_PHASE_VAR) bad(idx, 'HOST_BOUND', `a host-bound site must pass ${HOST_PHASE_VAR}`);
-        if (b.line !== -1) bad(idx, 'HOST_BOUND', `${phaseVar} is shell-assigned now; drop the site from HOST_BOUND`);
+        if (!b.sameFence || lines[b.line].trim() !== HOST_PHASE_BIND) bad(idx, 'HOST_BOUND', `a host-bound site must bind ${HOST_PHASE_BIND} in its own fence and pass that variable`);
+        if (phaseVarBinding(lines, idx, HOST_PHASE_VAR).line !== -1) bad(idx, 'HOST_BOUND', `${HOST_PHASE_VAR} is shell-assigned now; drop the site from HOST_BOUND`);
       } else if (b.line === -1) {
         bad(idx, 'PHASE_BIND', `${phaseVar} is never assigned in a bash block before this call`);
       } else if (!b.sameFence) {

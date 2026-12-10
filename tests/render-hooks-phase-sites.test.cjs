@@ -350,12 +350,13 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     assert.ok(!echoed(fence(ws, 'PHASE_NUMBER=\u001b[31m5', call)).includes('\u001b'));
   });
 
-  test('HOST_BOUND: a host-bound site passes the host variable and shell-assigns nothing', (t) => {
+  test('HOST_BOUND: a host-bound site binds the host variable on its own line and never assigns it', (t) => {
     const opts = { file: 'gsd-core/workflows/autonomous.md', point: 'execute:post' };
-    const hostCall = (v) => `X=$(gsd_run loop render-hooks execute:post --raw --phase "\${${v}}" ${WS})`;
-    assert.deepStrictEqual(codesOf(t, fence(ws, hostCall('PHASE_NUM')), opts), []);
-    assert.deepStrictEqual(codesOf(t, fence(ws, hostCall('PHASE_NUMBER')), opts), ['HOST_BOUND']);
-    assert.deepStrictEqual(codesOf(t, fence(ws, 'PHASE_NUM=5', hostCall('PHASE_NUM')), opts), ['HOST_BOUND']);
+    const hostCall = (v) => `X=$(gsd_run loop render-hooks execute:post --raw ${phaseSites.PHASE_EXPANSION(v)} ${WS})`;
+    const hostBind = 'LOOP_PHASE="${PHASE_NUM}"';
+    assert.deepStrictEqual(codesOf(t, fence(ws, hostBind, hostCall('LOOP_PHASE')), opts), []);
+    assert.deepStrictEqual(codesOf(t, fence(ws, hostCall('PHASE_NUM')), opts), ['HOST_BOUND']);
+    assert.deepStrictEqual(codesOf(t, fence(ws, 'PHASE_NUM=5', hostBind, hostCall('LOOP_PHASE')), opts), ['HOST_BOUND']);
   });
 
   // Fixture provenance (CONTRIBUTING.md #2371): the fence of gsd-core/workflows/discuss-phase.md :: discuss:pre as
