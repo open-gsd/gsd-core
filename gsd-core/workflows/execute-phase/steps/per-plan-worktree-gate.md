@@ -4,6 +4,12 @@ This gate has two parts that run at **different times**. **Part 1** (this part) 
 
 `SUBMODULE_PATHS` is computed once in the `initialize` step (parsed from `.gitmodules`).
 
+The wave merge needs a clean index. Before the first plan, commit a staged `state.json` migration (`--staged-migration` stages nothing, so `--files` adds no file):
+
+```bash
+gsd_run query commit "docs: untrack state.json" --staged-migration ${GSD_WS:+--ws=${GSD_WS##* }} --files .planning/state.json
+```
+
 `PLAN_FILES` is the whitespace-separated list of paths the plan declared it will touch, extracted from the `phase-plan-index` JSON loaded in `discover_and_group_plans`:
 
 ```bash
@@ -169,8 +175,6 @@ elif [ -n "${USE_WORKTREES_FOR_PLAN:-}" ]; then
 fi
 # An EMPTY value (the plan state was lost with an earlier tool call's shell) writes
 # nothing, so a recorded phase-level degrade is never re-persisted as harness-worktree (#5479).
-# #5505: the wave merge needs a clean index, so commit a staged state.json migration before the dispatch.
-gsd_run query commit "docs: untrack state.json" --staged-migration ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null # gsd-scan-ignore: #5505 --staged-migration stages nothing
 ```
 
 **`PLAN_FILES` is reused after dispatch (#2596):** pass it as `--files "$PLAN_FILES"` on the step-3 `worktree.record-agent` call (and on `worktree.create` in the orchestrator-worktree path) so the post-wave cleanup gauntlet can compare each plan branch's actual committed diff against the scope the plan declared, and report any path outside it. That check is advisory — it warns, it never blocks the merge — and omitting the flag simply skips it for that plan.

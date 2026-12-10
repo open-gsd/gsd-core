@@ -314,7 +314,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const { tmpDir } = boundary(t, { preTracked: true });
     // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow line is what runs
     const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'per-plan-worktree-gate.md'), 'utf8');
-    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('gsd_run query commit') && l.includes('--staged-migration'))?.replace(' >/dev/null', '');
+    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('gsd_run query commit') && l.includes('--staged-migration'));
     assert.ok(line, 'per-plan-worktree-gate.md holds the migration commit line');
     const bash = (gsdRun) => {
       const run = runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH, override: { GIT_LITERAL_PATHSPECS: '1' } }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
@@ -354,8 +354,11 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     assert.strictEqual(JSON.parse(skip.output).reason, 'no_staged_migration');
     // The commit holds the migration alone: the begin-phase edit of STATE.md and any other planning edit stay out.
     fs.appendFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '\nbegin-phase edit\n');
-    runLine();
+    assert.strictEqual(JSON.parse(runLine()).committed, true);
     assert.deepStrictEqual(committedPaths(tmpDir).sort(), ['.planning/.gitignore', '.planning/state.json']);
+    // --interactive runs plans inline and never reaches the gate, so its section holds the same line.
+    const interactive = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md'), 'utf8');
+    assert.ok(interactive.split(/\r?\n/).some((l) => l.trim() === line), 'elaboration.md holds the migration commit line');
     git(tmpDir, 'checkout', '-q', '--', '.planning/STATE.md');
     // With nothing staged the line adds no commit, even when STATE.md has an edit of its own.
     const head = git(tmpDir, 'rev-parse', 'HEAD');
@@ -467,13 +470,26 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     assert.strictEqual(readExclude(tmpDir), before, 'the rule is committed content, not a per-clone exclude');
   });
 
-  test('newProjectIgnoreRuleUnderAnEnvWorkstreamSitsAtThePlanningRoot', (t) => {
-    const tmpDir = createTempGitProject();
-    t.after(() => cleanup(tmpDir));
-    cleanup(path.join(tmpDir, '.planning', 'config.json'));
-    const r = runGsdTools(['config-new-project', '{}'], tmpDir, { ...homeSandboxEnv(tmpDir), GSD_WORKSTREAM: 'ws1' });
-    assert.ok(r.success, r.error || r.output);
-    git(tmpDir, 'check-ignore', '-q', '.planning/workstreams/ws2/state.json');
+  test('newProjectIgnoreRuleUnderAnEnvWorkstreamSitsAtThePlanningRoot', { skip: skipUnless('bash') }, (t) => {
+    // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow line is what runs
+    const commitLines = ['new-project.md', 'new-project/steps/auto-mode-config.md'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', f), 'utf8')
+      .split(/\r?\n/).find((l) => l.startsWith('gsd_run query commit "chore: add project config"')));
+    assert.strictEqual(commitLines[1], commitLines[0]);
+    for (const [scope, root] of [[{ GSD_WORKSTREAM: 'ws1' }, '.planning'], [{ GSD_PROJECT: 'proj', GSD_WORKSTREAM: 'ws1' }, '.planning/proj']]) {
+      const tmpDir = createTempGitProject();
+      t.after(() => cleanup(tmpDir));
+      cleanup(path.join(tmpDir, '.planning', 'config.json'));
+      const env = { ...homeSandboxEnv(tmpDir), ...scope };
+      const r = runGsdTools(['config-new-project', '{}'], tmpDir, env);
+      assert.ok(r.success, r.error || r.output);
+      git(tmpDir, 'check-ignore', '-q', `${root}/state.json`);
+      git(tmpDir, 'check-ignore', '-q', `${root}/workstreams/ws2/state.json`);
+      const init = JSON.parse(runGsdTools(['init', 'new-project'], tmpDir, env).output);
+      const line = commitLines[0].replaceAll('{config_path}', init.config_path).replaceAll('{project_gitignore_path}', init.project_gitignore_path);
+      const run = runHook('-s', [], { interpreter: 'bash', input: `gsd_run() { "${toPosixPath(process.execPath)}" "${toPosixPath(TOOLS_PATH)}" "$@"; }\n${line}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH, override: scope }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+      assert.strictEqual(run.exitCode, 0, run.stderr);
+      assert.ok(committedPaths(tmpDir).includes(`${root}/.gitignore`), run.stdout);
+    }
   });
 
   test('newProjectIgnoreRuleIsNotWrittenWhenPlanningIsAlreadyIgnored', (t) => {
