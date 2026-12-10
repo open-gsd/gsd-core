@@ -2554,3 +2554,68 @@ describe('each reading #5492 added denies its read whatever surrounds it (#5492)
     });
   }
 });
+
+describe('BASH_ENV parity: one reader judges each value form, source and call site (#5492)', () => {
+  // The syntactic and scope readers of BASH_ENV were merged into one value test (startupFileValueRead) behind one
+  // entry per call site (startupFileRead). Each cell is a value form given through a source and run at a call site,
+  // and expects a deny naming the secret; #6445's table above already covers plain and quoted values, so only the
+  // forms it lacks are here. The same cell with a harmless value is allowed, so the table cannot pass vacuously.
+  const STDIN_READ = " <<< 'cat .env'";
+  const STDIN_HARMLESS = " <<< 'echo hi'";
+  // [form, assignments naming the secret, harmless assignments, whether the value is an fd (sources the stdin)]
+  const FORMS = [
+    ['a += chain', ['BASH_ENV=.e', 'BASH_ENV+=nv'], ['BASH_ENV=./set', 'BASH_ENV+=up.sh'], false],
+    ['a lone +=', ['BASH_ENV+=.env'], ['BASH_ENV+=./setup.sh'], false],
+    ['an fd value', ['BASH_ENV=/dev/stdin'], ['BASH_ENV=/dev/stdin'], true],
+    ['an fd in a default', ['BASH_ENV=${x:-/dev/stdin}'], ['BASH_ENV=${x:-/dev/stdin}'], true],
+  ];
+  // The launched command: a shell, which reads BASH_ENV itself (scanShellInterpreter), and a script that may be a
+  // bash one, which only the call site's reader reads it for.
+  const LAUNCHED = ['bash -c :', './x.sh'];
+  // Each source returns [the command it launches `run` with, the segments before it].
+  const SOURCES = {
+    'a prefix': (as, run) => [`${as.join(' ')} ${run}`, ''],
+    'export on an earlier segment': (as, run) => [run, as.map((a) => `export ${a}; `).join('')],
+    'declare -x on an earlier segment': (as, run) => [run, as.map((a) => `declare -x ${a}; `).join('')],
+    env: (as, run) => [`env ${as.join(' ')} ${run}`, ''],
+  };
+  // Each call site places the launched command; an fd value's stdin is the launcher's (xargs takes it under -a).
+  const SITES = {
+    'a plain segment': (cmd) => cmd,
+    'an xargs sub-command': (cmd, fd) => (fd ? `xargs -a /dev/null ${cmd}` : `echo x | xargs ${cmd}`),
+    'a find -exec command': (cmd) => `find . -exec ${cmd} \\;`,
+    'a watch -x command': (cmd) => `watch -x ${cmd}`,
+  };
+  // Cells that cannot apply. sudo is no source here: its leftover assignments never reach the scope, and like env it
+  // does not implement +=. A prefix before a launched command is no assignment: xargs, find and watch -x exec the word.
+  const excluded = (form, source, site) => (source === 'env' && form.includes('+='))
+    || (source === 'a prefix' && site !== 'a plain segment');
+  for (const [form, secret, harmless, fd] of FORMS) {
+    for (const [source, place] of Object.entries(SOURCES)) {
+      for (const [site, at] of Object.entries(SITES)) {
+        if (excluded(form, source, site)) continue;
+        for (const run of LAUNCHED) {
+          const cell = (as, stdin) => {
+            const [cmd, before] = place(as, run);
+            return `${before}${at(cmd, fd)}${fd ? stdin : ''}`;
+          };
+          const denied = cell(secret, STDIN_READ);
+          test(`deny: ${form} through ${source} at ${site}: ${denied}`, () => {
+            const out = assertBlocked(runHook(bash(denied)), denied, { tool: 'Bash' });
+            assert.ok(out.path.endsWith('.env'), `${denied}: the denial names the secret, got ${out.path}`);
+          });
+          const allowed = cell(harmless, STDIN_HARMLESS);
+          // `xargs -a FILE` running anything but a shell is denied for the unread FILE, whatever BASH_ENV holds: there the
+          // control is that a harmless value is not judged a read.
+          if (fd && site === 'an xargs sub-command' && run === './x.sh') {
+            test(`control: the same cell with a harmless value is no read: ${allowed}`, () => {
+              assertBlocked(runHook(bash(allowed)), allowed, { code: 'xargs-input-unseen', tool: 'Bash', path: '/dev/null' });
+            });
+            continue;
+          }
+          test(`allow: the same cell with a harmless value: ${allowed}`, () => assertAllowed(runHook(bash(allowed)), allowed));
+        }
+      }
+    }
+  }
+});
