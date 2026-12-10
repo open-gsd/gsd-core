@@ -1590,6 +1590,60 @@ function locateCurrentPosition(body: string): { start: number; end: number } | n
   return { start, end };
 }
 
+/** #6509: a phase token as the transitions compare it (`02` and `2` are one phase). */
+function samePhaseToken(a: string | number, b: string | number): boolean {
+  const norm = (v: string | number): string => String(v).trim().replace(/^phase\s+/i, '').replace(/^0+(?=\d)/, '').toUpperCase();
+  return norm(a) === norm(b);
+}
+
+/**
+ * #6509: the phase the Current Position `Phase:` line says is EXECUTING, when it is a different phase from
+ * `planned`; null when nothing is executing, the line is missing or unparseable, or it names the planned phase.
+ */
+function executingPhaseOtherThan(body: string, planned: string | number): string | null {
+  const section = sliceCurrentPositionSection(body);
+  if (section === null) return null;
+  const line = /^Phase:[ \t]*([^\r\n]*)/im.exec(section)?.[1];
+  if (line === undefined) return null;
+  // Only the `— EXECUTING` marker `begin-phase` writes: a position line without one is the planning position even when
+  // the frontmatter status says `executing` (#3818's tests pin `planned-phase` advancing it there).
+  if (!/—\s*EXECUTING\b/i.test(line)) return null;
+  // Both sides go through the same prose parser, so a prefixed id (`M-02`) and its bare spelling are one phase.
+  const id = phaseIdMod.parsePhaseFromProse(line).phase;
+  const plannedId = phaseIdMod.parsePhaseFromProse(String(planned)).phase ?? String(planned);
+  return id === null || samePhaseToken(id, plannedId) ? null : id;
+}
+
+/** #6509: a value interpolated into the `Also planned:` line stays one plain, `;`-free line. */
+function plainEntryText(value: string | number): string {
+  return String(value).replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, ' ').replace(/;/g, ',').trim();
+}
+
+/**
+ * #6509: record a planned phase beside the executing one as `Also planned: Phase 3 (Gamma) — 5 plans`, one line
+ * for every planned phase; planning a phase again replaces its entry. The Phase/Plan/Status lines are not touched.
+ */
+function recordAlsoPlanned(body: string, phaseNumber: string | number, phaseName: string | null, planCount: number | null): string {
+  const span = locateCurrentPosition(body);
+  if (span === null) return body;
+  const section = body.slice(span.start, span.end);
+  const eol = section.includes('\r\n') ? '\r\n' : '\n';
+  const counted = planCount === null || planCount === undefined ? 'planned' : `${planCount} ${planCount === 1 ? 'plan' : 'plans'}`;
+  const safeName = phaseName ? plainEntryText(phaseName) : '';
+  const entry = `Phase ${plainEntryText(phaseNumber)}${safeName ? ` (${safeName})` : ''} — ${counted}`;
+  const existing = /^Also planned:[ \t]*([^\r\n]*)/im.exec(section);
+  const others = existing === null
+    ? []
+    : existing[1].split(/;[ \t]*/).map((e) => e.trim()).filter((e) => e !== '' && !samePhaseToken(/^Phase\s+(\S+)/i.exec(e)?.[1] ?? '', phaseNumber));
+  const line = `Also planned: ${[...others, entry].join('; ')}`;
+  if (existing !== null) {
+    return body.slice(0, span.start) + section.slice(0, existing.index) + line + section.slice(existing.index + existing[0].length) + body.slice(span.end);
+  }
+  let end = section.length;
+  while (end > 0 && /\s/.test(section[end - 1])) end--;
+  return body.slice(0, span.start) + section.slice(0, end) + eol + line + section.slice(end) + body.slice(span.end);
+}
+
 /**
  * Return the body text of the `## Current Position` section, or `null` when it
  * is absent. Reuses the fence-aware `locateCurrentPosition` locator (ADR-1372).
@@ -2664,6 +2718,15 @@ function plannedPhaseCore(
   // #1255: body-field replacements operate on body only.
   const { existingFm, hasFrontmatter, body: initialBody, reassemble } = beginFrontmatterReassembly(content, deps.sourcePath);
   let body = initialBody;
+
+  // #6509: another phase is executing, so the planning record must not displace it. The executing phase's Phase /
+  // Plan / Status lines, Total Plans in Phase and frontmatter stay as they are; the planned phase is recorded on an
+  // `Also planned:` line and the kept phase is reported.
+  const executing = executingPhaseOtherThan(body, intent.phaseNumber);
+  if (executing !== null) {
+    const recorded = recordAlsoPlanned(body, intent.phaseNumber, intent.phaseName, intent.planCount);
+    return { content: reassemble(recorded), updated: recorded === body ? [] : ['Also planned'], data: { current_phase_kept: executing } };
+  }
 
   const statusDefaults = KNOWN_TEMPLATE_DEFAULTS['Status'];
   const lastActivityDefaults = KNOWN_TEMPLATE_DEFAULTS['Last Activity'];
