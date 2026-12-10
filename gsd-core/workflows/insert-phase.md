@@ -104,6 +104,8 @@ Update STATE.md to reflect the inserted phase via SDK handlers (never raw
 `Edit`/`Write` — projects may ship a `protect-files.sh` PreToolUse hook that
 blocks direct STATE.md writes):
 
+`init_context` already stops on a `--ws` without a workstream name. The fences in this step do not repeat that check.
+
 1. Update STATE.md's next-phase pointer(s) to the newly inserted phase
    `{decimal_phase}`:
 
