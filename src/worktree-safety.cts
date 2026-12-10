@@ -164,6 +164,8 @@ interface WorktreeDeps {
   mtimeSafe?: (file: string) => Date | null;
   /** ADR-5812: `lstat` that returns null instead of throwing; the residue sweep never follows a link. */
   lstatSafe?: (p: string) => fs.Stats | null;
+  /** ADR-5812 D5 / #7122: the exact (bigint) device and file id of a path, or null; a Windows file id is wider than a Number holds. */
+  identitySafe?: (p: string) => ExactIdentity | null;
   /** ADR-5812: rename a residue directory to its reserved removal name (and back). */
   renameDir?: (from: string, to: string) => void;
   /** ADR-5812: delete a residue directory tree; never follows a symlink or junction inside it. */
@@ -2763,11 +2765,16 @@ interface ReapScan {
   residue_dir: ResidueScan;
 }
 
+/** #7122: `fs.Stats.ino` is a Number (53 bits); a Windows file id is 64, so two directories can compare equal as Numbers. */
+interface ExactIdentity { dev: bigint; ino: bigint; birthtimeNs: bigint }
+
 interface ResidueSweep {
   topLevel: string;
   claudeDir: string;
   root: string;
   rootIdent: { dev: number; ino: number; birthtimeMs: number };
+  /** The root's exact identity when the sweep located it; null when it could not be read. */
+  rootExact: ExactIdentity | null;
   names: string[];
   /** Canonical and resolved paths git listed BEFORE the sweep's own prune; null when git could not list them. */
   registered: Set<string> | null;
@@ -2805,6 +2812,9 @@ function locateResidueSweep(repoRoot: string, deps: WorktreeDeps): { scan: Resid
   const claudeStat = lstatSafe(claudeDir);
   if (claudeStat === null) return { scan: 'absent', sweep: null };
   if (claudeStat.isSymbolicLink() || !claudeStat.isDirectory()) return { scan: 'aliased', sweep: null };
+  // The exact identity is read BEFORE the Number-typed stat: a root replaced between the two reads then leaves the
+  // old directory's evidence paired with the new one, which the removal check rejects.
+  const rootExact = (deps.identitySafe || defaultIdentitySafe)(root);
   const rootStat = lstatSafe(root);
   if (rootStat === null) return { scan: 'absent', sweep: null };
   if (rootStat.isSymbolicLink() || !rootStat.isDirectory() || canonicalPath(root) !== root) return { scan: 'aliased', sweep: null };
@@ -2824,7 +2834,7 @@ function locateResidueSweep(repoRoot: string, deps: WorktreeDeps): { scan: Resid
   }
   return {
     scan: 'scanned',
-    sweep: { topLevel, claudeDir, root, rootIdent: { dev: rootStat.dev, ino: rootStat.ino, birthtimeMs: rootStat.birthtimeMs }, names, registered },
+    sweep: { topLevel, claudeDir, root, rootIdent: { dev: rootStat.dev, ino: rootStat.ino, birthtimeMs: rootStat.birthtimeMs }, rootExact, names, registered },
   };
 }
 
@@ -3023,10 +3033,11 @@ function residueHoldsUserData(execGit: ExecGitFn, topLevel: string, dir: string)
  * is renamed back and reported, because part of it may already be gone. When a rename back fails, the row names the
  * reserved path, since that is where the files are.
  */
-function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, stranded: boolean, deps: WorktreeDeps, results: ReapResult[]): void {
+function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, expectedExact: ExactIdentity | null, stranded: boolean, deps: WorktreeDeps, results: ReapResult[]): void {
   const lstatSafe = deps.lstatSafe || defaultLstatSafe;
   const renameDir = deps.renameDir || renameWithRetry;
   const removeDir = deps.removeDir || defaultRemoveDir;
+  const identitySafe = deps.identitySafe || defaultIdentitySafe;
   const skip = (at: string, reason: string): void => { results.push({ path: at, status: 'skipped', reason }); };
 
   const rootStillSafe = (): boolean => {
@@ -3040,6 +3051,13 @@ function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, str
   // An inode of 0 is "unknown" (some network and FAT volumes): then the birth time has to match as well.
   const sameIdentity = (a: fs.Stats, b: { dev: number; ino: number; birthtimeMs: number }): boolean =>
     a.dev === b.dev && a.ino === b.ino && (a.ino !== 0 || a.birthtimeMs === b.birthtimeMs);
+  // #7122: the same question asked with the full-width ids. A path whose identity cannot be read now, or was not read
+  // when the sweep looked, is not known to be the same directory.
+  const sameExact = (p: string, want: ExactIdentity | null): boolean => {
+    if (want === null) return false;
+    const now = identitySafe(p);
+    return now !== null && now.dev === want.dev && now.ino === want.ino && (now.ino !== 0n || now.birthtimeNs === want.birthtimeNs);
+  };
 
   // 1. Right before removing: the chain is still real directories, and the candidate is still a real directory
   //    with no `.git` entry, directly inside the root.
@@ -3047,8 +3065,8 @@ function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, str
   //    swapped in while git was being asked would otherwise be removed on the old directory's evidence.
   const stat = lstatSafe(dir);
   const rootNow = lstatSafe(sweep.root);
-  if (!rootStillSafe() || rootNow === null || !sameIdentity(rootNow, sweep.rootIdent)
-    || stat === null || stat.isSymbolicLink() || !stat.isDirectory() || !sameIdentity(stat, expected)
+  if (!rootStillSafe() || rootNow === null || !sameIdentity(rootNow, sweep.rootIdent) || !sameExact(sweep.root, sweep.rootExact)
+    || stat === null || stat.isSymbolicLink() || !stat.isDirectory() || !sameIdentity(stat, expected) || !sameExact(dir, expectedExact)
     || lstatSafe(path.join(dir, '.git')) !== null || !isDirectChild(dir)) {
     skip(dir, 'residue_unreadable');
     return;
@@ -3064,13 +3082,13 @@ function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, str
       // The candidate is gone and the root is the same directory (device and inode): a concurrent sweep took it,
       // and reports it, so this sweep reports no row. A root that was moved or recreated gets the failure row.
       const parent = lstatSafe(sweep.root);
-      if (lstatSafe(dir) === null && parent !== null && sameIdentity(parent, sweep.rootIdent)) return;
+      if (lstatSafe(dir) === null && parent !== null && sameIdentity(parent, sweep.rootIdent) && sameExact(sweep.root, sweep.rootExact)) return;
       skip(dir, 'residue_remove_failed');
       return;
     }
     // 3. It must have landed where expected, as a real directory; otherwise put it back.
     const landed = lstatSafe(reserved);
-    if (landed === null || landed.isSymbolicLink() || !landed.isDirectory() || !isDirectChild(reserved) || !sameIdentity(landed, expected)) {
+    if (landed === null || landed.isSymbolicLink() || !landed.isDirectory() || !isDirectChild(reserved) || !sameIdentity(landed, expected) || !sameExact(reserved, expectedExact)) {
       try { renameDir(reserved, dir); skip(dir, 'residue_unreadable'); } catch { skip(reserved, 'residue_unreadable'); }
       return;
     }
@@ -3095,6 +3113,7 @@ function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, str
 function findUnregisteredResidue(sweep: ResidueSweep, repoRoot: string, deps: WorktreeDeps, results: ReapResult[]): void {
   const execGit = deps.execGit || execGitDefault;
   const lstatSafe = deps.lstatSafe || defaultLstatSafe;
+  const identitySafe = deps.identitySafe || defaultIdentitySafe;
   const walkLimit = deps.residueWalkLimit ?? RESIDUE_WALK_LIMIT;
   const readDirSafe = deps.readDirSafe || ((d: string): string[] | null => readDirBounded(d, walkLimit + 1));
   const guardMs = deps.reapMtimeGuardMs !== undefined ? deps.reapMtimeGuardMs : REAP_MTIME_GUARD_MS;
@@ -3105,6 +3124,9 @@ function findUnregisteredResidue(sweep: ResidueSweep, repoRoot: string, deps: Wo
 
   for (const name of [...sweep.names].sort()) {
     const dir = path.join(sweep.root, name);
+    // #7122: the full-width identity is read before the Number-typed stat, so a directory swapped in between the two
+    // reads fails the removal check instead of lending its identity to the old directory's evidence.
+    const exact = identitySafe(dir);
     const stat = lstatSafe(dir);
     // A link or a plain file is not a candidate; links are never followed.
     if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) continue;
@@ -3156,7 +3178,7 @@ function findUnregisteredResidue(sweep: ResidueSweep, repoRoot: string, deps: Wo
     if (data === 'present') { skip(dir, 'residue_has_user_data'); continue; }
     if (data === 'unverified') { skip(dir, 'residue_unverified'); continue; }
 
-    removeResidue(sweep, dir, stat, stranded, deps, results);
+    removeResidue(sweep, dir, stat, exact, stranded, deps, results);
   }
 }
 
@@ -3265,6 +3287,15 @@ function defaultMtimeSafe(file: string): Date | null {
 
 function defaultLstatSafe(p: string): fs.Stats | null {
   try { return fs.lstatSync(p); } catch { return null; }
+}
+
+function defaultIdentitySafe(p: string): ExactIdentity | null {
+  try {
+    const s = fs.lstatSync(p, { bigint: true });
+    return { dev: s.dev, ino: s.ino, birthtimeNs: s.birthtimeNs };
+  } catch {
+    return null;
+  }
 }
 
 // `fs.rmSync` with `recursive` unlinks a symlink or junction inside the tree without following it, so a
