@@ -5758,7 +5758,7 @@ describe('state planned-phase command', () => {
       [['Phase: 18', 'Plan: 2', 'Total Plans in Phase: 5'], '19', '3', ['Plan: 2']],
       [['Phase: 19', 'Plan: 2 of 5', 'Current Plan: 3 of 5', 'Total Plans in Phase: 5'], '19', '6', ['Plan: 2 of 5', 'Current Plan: 3 of 5']],
       [['Current Phase: 19', 'Current Plan: 2', 'Total Plans in Phase: 5'], '19', '6', ['Current Plan: 2']],
-      // pinned: with no Current Plan: line the Plan: line keeps its old M (docs/COMMANDS.md)
+      // pinned: with no Current Plan: line the Plan: line keeps its old M, as the command docs state
       [['Phase: 19', 'Plan: 2 of 5', 'Total Plans in Phase: 5'], '19', '8', ['Plan: 2 of 5']],
     ]) {
       writeTbdPlanFixture([...lines, 'Status: Ready']);
