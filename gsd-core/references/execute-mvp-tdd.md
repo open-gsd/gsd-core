@@ -58,10 +58,10 @@ The executor MUST:
 The existing end-of-phase TDD review (in `workflows/execute-phase.md`'s `tdd_review_checkpoint` step) is normally **advisory** — it surfaces gate violations but does not block phase completion.
 
 Under TDD mode, escalate this to **blocking**:
-- If any TDD plan is missing a RED or GREEN commit, the executor MUST refuse to mark the phase complete. A squash merge drops those commits, so the gate also reads the `## TDD Audit` table that `workflows/ship.md` writes, from the messages of commits on the branch that touched the phase directory. A `test(<plan>):` row followed by a `feat(<plan>):` or `fix(<plan>):` row passes the plan. A `NotEvaluable` row (`no_evidence`) is not a violation and never sets `block`. The gate reports it only when all of these hold:
-  - No commit of the plan is on the branch.
-  - No such table names the plan.
-  - The plan has a SUMMARY, and no task commit the SUMMARY lists is reachable from HEAD (a pruned or unknown hash is unreachable).
+- If any TDD plan is missing a RED or GREEN commit, the executor MUST refuse to mark the phase complete. A squash merge drops those commits, so the gate also reads the `## TDD Audit` table that `workflows/ship.md` writes into commit messages. A plan with a `test(<plan>):` entry and a `feat(<plan>):` or `fix(<plan>):` entry there passes, unless an implementation entry in its own row stands before the test entry. A `NotEvaluable` row (`no_evidence`) is not a violation and never sets `block`. The gate reports it only when all of these hold:
+  - No commit of the plan is on the branch, and no such table names the plan.
+  - The plan has a SUMMARY that lists at most 64 task commits.
+  - Git knows none of those commits, or one of them is the plan's `test(<plan>):` commit.
 
   Every other case fails as before.
 

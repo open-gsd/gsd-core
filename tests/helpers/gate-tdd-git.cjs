@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Git, file and evidence helpers of the tdd review checkpoint and evaluation-scope tests.
+ * Git and file helpers of the tdd review checkpoint hardening test.
  */
 
 const fs = require('node:fs');
@@ -54,4 +54,4 @@ function tddProject(subjects) {
   return { dir, base };
 }
 
-module.exports = { git, w, commit, plan, tddProject, PHASE, SUMMARY, writeTddPlan, startFeature };
+module.exports = { git, w, commit, plan, tddProject, SUMMARY };

@@ -24,8 +24,8 @@
  *
  * A squash merge drops the plan's commits (#5354). The gate then reads the `## TDD Audit` table the ship step
  * recorded (`recordedPlanCommits`): a RED followed by a GREEN there passes. An executed plan (it has a SUMMARY)
- * with no reachable plan or SUMMARY task commit and no recorded one is `NotEvaluable`: not a violation and no
- * proof of TDD. Any other row is judged as before.
+ * with no reachable plan commit, no recorded one and no foreign SUMMARY task commit is `NotEvaluable`: not a violation
+ * and no proof of TDD. Any other row is judged as before.
  *
  * Argv after the verb: `<phase>` (a number; an unresolvable phase reports zero plans).
  */
@@ -35,7 +35,8 @@ import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from
 import type { GateResult } from './gate-verdict.cjs';
 import { resolvePhaseDir } from './gate-phase-context.cjs';
 import { readDirEvidence, readPlanSetEvidence, readTextEvidence } from './gate-evidence.cjs';
-import { resolveEvaluationScope, commitIsAncestor, recordedPlanCommits, extractTaskCommitRefs } from './gate-evaluation-scope.cjs';
+import type { RecordedCommit } from './gate-evaluation-scope.cjs';
+import { resolveEvaluationScope, commitIsAncestor, recordedPlanCommits, extractTaskCommitRefs, commitSubject, subjectKind, planSubjectMatcher } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -54,8 +55,6 @@ interface TddPlanRowBase {
   greenFrom?: string[];
   /** Only set on a FAIL row released by a recorded, attributed acceptance in the phase's TDD-DEVIATIONS.md (#6451). */
   deviationAccepted?: true;
-  /** The pass rests on the ship step's `## TDD Audit` table, not on reachable commits (#5354). */
-  recorded?: true;
 }
 
 export const TDD_ROW_STATUS = Object.freeze({ PASS: 'Pass', FAIL: 'FAIL', NOT_EVALUABLE: 'NotEvaluable' } as const);
@@ -136,7 +135,7 @@ function planCommits(ctx: ProjectContext, planId: string): { commits: PlanCommit
   const scope = resolveEvaluationScope(ctx, { kind: 'plan', planId }, { pathspecs: ['.'], commitsOnly: true });
   const commits: PlanCommit[] = [];
   for (const commit of scope.commits) {
-    const kind = /^([a-z]+)\(/.exec(commit.subject)?.[1];
+    const kind = subjectKind(commit.subject);
     if (kind) commits.push({ sha: commit.sha, kind });
   }
   return { commits, answered: scope.status === 'resolved' };
@@ -194,32 +193,42 @@ function unreadableReview(phase: string, tddPlans: number, unreadable: Unreadabl
 
 /**
  * The recorded evidence of one plan (#5354): `red` when the table has its `test(...)`, and the plans (itself or a
- * dependent, #4867) whose GREEN the table lists after that RED. The table is oldest first, so list order is commit order.
+ * dependent, #4867) whose GREEN the table holds. `ship.md` pairs a `test:` with the next implementation commit of
+ * any plan, so row order across plans is not commit order: only an unpaired GREEN listed before the RED is early.
  */
-function recordedEvidence(planId: string, recorded: readonly { planId: string; kind: string }[]): { red: boolean; refactor: boolean; greenBy: string[] } {
+function recordedEvidence(planId: string, recorded: readonly RecordedCommit[]): { red: boolean; refactor: boolean; greenBy: string[] } {
   const redAt = recorded.findIndex((c) => c.planId === planId && c.kind === 'test');
-  const later = redAt < 0 ? [] : recorded.slice(redAt + 1).filter((c) => GREEN_KINDS.includes(c.kind));
+  const greens = redAt < 0 ? [] : recorded.filter((c, at) => GREEN_KINDS.includes(c.kind) && (c.paired || at > redAt));
   return {
     red: redAt >= 0,
     refactor: recorded.some((c) => c.planId === planId && c.kind === 'refactor'),
-    greenBy: [...new Set(later.map((c) => c.planId))].sort(),
+    greenBy: [...new Set(greens.map((c) => c.planId))].sort(),
   };
 }
 
-/** Most SUMMARY task commits probed per plan (#5354): each costs a git spawn, so repo text must not set their number. */
+/** Most SUMMARY task commits probed per plan (#5354): each costs git spawns, so repo text must not set their number. */
 const SUMMARY_REFS_MAX = 64;
 
 /**
- * #5354: whether the plan ran (its SUMMARY exists; the first of `summaryCandidates` decides) and no task commit the
- * SUMMARY names is reachable from HEAD. A hash git does not know is unreachable: a squash prunes it.
+ * #5354: whether the plan ran (its SUMMARY exists; the first of `summaryCandidates` decides) and its task commits are
+ * gone. A hash no repo knows was pruned. A known one ties to the plan only through a `test(<plan>):` subject, so
+ * another plan's or branch's commits earn nothing. A lookup git cannot answer is not "gone".
  */
-function ranWithoutReachableCommits(ctx: ProjectContext, phaseDir: string, planPath: string): boolean {
+function ranWithoutReachableCommits(ctx: ProjectContext, phaseDir: string, planPath: string, planId: string): boolean {
   for (const candidate of summaryCandidates(toPosixPath(path.relative(phaseDir, planPath)))) {
     const summary = readTextEvidence(path.join(phaseDir, candidate));
     if (summary.kind === 'none') continue;
     if (summary.kind === 'unreadable') return false;
     const refs = [...new Set(extractTaskCommitRefs(summary.value))];
-    return refs.length <= SUMMARY_REFS_MAX && !refs.some((ref) => commitIsAncestor(ctx, ref, 'HEAD') === true);
+    if (refs.length > SUMMARY_REFS_MAX) return false;
+    const subjects: string[] = [];
+    for (const ref of refs) {
+      const subject = commitSubject(ctx, ref);
+      if (subject.kind === 'unreadable') return false;
+      if (subject.kind === 'found') subjects.push(subject.value);
+    }
+    const matcher = planSubjectMatcher(ctx, planId);
+    return subjects.length === 0 || (matcher !== null && subjects.some((s) => subjectKind(s) === 'test' && matcher.test(s)));
   }
   return false;
 }
@@ -364,7 +373,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     const record = recorded === null ? undefined : recordedEvidence(planId, recorded);
     const recordPass = record !== undefined && record.greenBy.length > 0;
     const noEvidence = answered && commits.length === 0 && recorded !== null && !recorded.some((c) => c.planId === planId)
-      && ranWithoutReachableCommits(ctx, phaseDir, planPath);
+      && ranWithoutReachableCommits(ctx, phaseDir, planPath, planId);
     // Both commit kinds exist but no GREEN follows a RED: its own reason. A row that fails for a
     // missing commit keeps the exact shape it always had (`missing` already says why).
     const verdict: TddRowVerdict = passed || recordPass
@@ -381,7 +390,6 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
       refactor: refactor || (record?.refactor ?? false),
       ...verdict,
       ...(suppliers.length > 0 ? { greenFrom: suppliers } : {}),
-      ...(recordPass ? { recorded: true as const } : {}),
       ...(verdict.status === TDD_ROW_STATUS.FAIL && acceptedDeviations.has(planId) ? { deviationAccepted: true as const } : {}),
     });
   }
@@ -414,10 +422,6 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
   for (const n of notEvaluable) {
     table += `\n\nPlan ${n.planId} not evaluable: ${TDD_NOT_EVALUABLE_WHY[n.reason]}`;
   }
-  for (const r of rows.filter((row) => row.recorded)) {
-    table += `\n\nPlan ${r.planId} passes on the TDD Audit record of this phase.`;
-  }
-
   for (const r of rows.filter((row) => row.deviationAccepted)) {
     const a = acceptedDeviations.get(r.planId);
     if (a) table += `\n\nPlan ${r.planId} FAIL accepted as a recorded deviation (accepted_by ${a.acceptedBy}: "${a.reason}").`;

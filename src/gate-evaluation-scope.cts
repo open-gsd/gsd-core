@@ -31,18 +31,20 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execGit as execGitSeam, toPosixPath } from './shell-command-projection.cjs';
+import { execGit as execGitSeam } from './shell-command-projection.cjs';
 import type { SpawnResultOutput } from './shell-command-projection.cjs';
 import { gateVerdict, gateUnreadable, gateUsageFailure, isGateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
 import { splitLines } from './text-lines.cjs';
+import { collectSections } from './markdown-sectionizer.cjs';
 import { tryWithinRoot, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
-import { readPlanScanEvidence, statEvidence } from './gate-evidence.cjs';
+import { readPlanScanEvidence, statEvidence, evidenceFound, evidenceNone, evidenceUnreadable } from './gate-evidence.cjs';
+import type { Evidence } from './gate-evidence.cjs';
 import { requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -473,42 +475,114 @@ function isAncestor(git: Git, sha: string, of: string): boolean {
 }
 
 /**
- * The commits the ship step recorded in the `## TDD Audit` table (ship.md steps 8-9) of a commit that touched
- * `phaseDir`, so a squash merge keeps them (#5354): one entry per table subject of a plan in `planIds`, oldest first.
- * A subject matches its plan as a live one does (`planSubjectPattern`). The path limit keeps a record of another
- * phase directory from crediting this one. `null` when git could not answer, which is not "no record".
+ * The repos the commits of the project live in, in the order they are asked. A single-repo project is
+ * `projectRoot` itself (the exact argv, no hardening). A `planning.sub_repos` workspace (#5867) is the
+ * workspace root, when it is a repo itself, then each sub-repo. Throws `ScopeUnreadable` when the config or a
+ * sub-repo path is bad.
  */
-export function recordedPlanCommits(ctx: ProjectContext, planIds: readonly string[], phaseDir: string): { planId: string; kind: string }[] | null {
-  requireProjectContext(ctx, 'recordedPlanCommits');
-  const projectCode = configuredProjectCode(ctx);
-  const patterns = planIds.flatMap((planId) => {
-    const pattern = planSubjectPattern(planId, projectCode);
-    return pattern === null ? [] : [{ planId, anchored: new RegExp(pattern) }];
-  });
-  let out: string;
+function commitGits(ctx: ProjectContext, runner: GitRunner): Git[] {
+  const projectDir = ctx.projectRoot;
+  const names = readSubRepoNames(ctx);
+  if (names.length === 0) return [makeGit(projectDir, runner)];
+  let rootGit: Git | null = null;
   try {
-    out = makeGit(ctx.projectRoot, execGitSeam)(
-      ['log', NO_SHOW_SIGNATURE, '--reverse', '--format=%B%x1e', '--fixed-strings', '--grep=## TDD Audit', 'HEAD', '--', toPosixPath(path.relative(ctx.projectRoot, phaseDir))],
-    );
+    const rootTop = topLevelOf(projectDir, runner, SUB_REPO_GIT_HARDENING);
+    if (realDir(rootTop) === realDir(projectDir)) rootGit = makeGit(projectDir, runner, SUB_REPO_GIT_HARDENING);
+  } catch (error) {
+    if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
+  }
+  return [
+    ...(rootGit === null ? [] : [rootGit]),
+    ...names.map((name) => makeGit(containedSubRepoDir(ctx, name), runner, SUB_REPO_GIT_HARDENING)),
+  ];
+}
+
+/** `planSubjectPattern` under the project's configured code, compiled; null for an unusable plan id. */
+export function planSubjectMatcher(ctx: ProjectContext, planId: string): RegExp | null {
+  const pattern = planSubjectPattern(planId, configuredProjectCode(ctx));
+  return pattern === null ? null : new RegExp(pattern);
+}
+
+/** The `<type>` of a `<type>(<scope>):` commit subject, or undefined. */
+export function subjectKind(subject: string): string | undefined {
+  return /^([a-z]+)\(/.exec(subject)?.[1];
+}
+
+/** One `## TDD Audit` table entry of a plan; `paired` is true for the Impl cell of a row that has a Test cell. */
+export interface RecordedCommit {
+  planId: string;
+  kind: string;
+  paired: boolean;
+}
+
+/** The table entries of one commit message, in table order. A subject matches its plan as a live one does. */
+export function auditEntries(message: string, patterns: readonly { planId: string; anchored: RegExp }[]): RecordedCommit[] {
+  const entries: RecordedCommit[] = [];
+  for (const section of collectSections(message, () => true)) {
+    if (section.heading.level !== 2 || section.heading.text !== 'TDD Audit') continue;
+    for (const line of splitLines(section.body)) {
+      if (!line.startsWith('|')) continue;
+      [...line.matchAll(/\|\s*`[0-9a-f]{4,40}`\s+/g)].forEach((cell, index) => {
+        const subject = line.slice(cell.index + cell[0].length);
+        const kind = subjectKind(subject);
+        const plan = patterns.find((p) => p.anchored.test(subject));
+        if (kind && plan) entries.push({ planId: plan.planId, kind, paired: index > 0 });
+      });
+    }
+  }
+  return entries;
+}
+
+/**
+ * The commits the ship step recorded in the `## TDD Audit` table (ship.md steps 8-9), so a squash merge keeps them
+ * (#5354): the entries of the plans in `planIds`, oldest message first, over every repo of `commitGits`. In a repo
+ * that tracks the phase directory (under any parent, so an archived phase still matches), only messages of commits
+ * that touched it count, so another phase's record earns nothing; a repo that does not track it (`commit_docs`
+ * false) reads every message. `null` when git could not answer, which is not "no record".
+ */
+export function recordedPlanCommits(ctx: ProjectContext, planIds: readonly string[], phaseDir: string): RecordedCommit[] | null {
+  requireProjectContext(ctx, 'recordedPlanCommits');
+  const patterns = planIds.flatMap((planId) => {
+    const anchored = planSubjectMatcher(ctx, planId);
+    return anchored === null ? [] : [{ planId, anchored }];
+  });
+  const spec = `:(glob)**/${path.basename(phaseDir)}/**`;
+  const recorded: RecordedCommit[] = [];
+  try {
+    for (const git of commitGits(ctx, execGitSeam)) {
+      const tracked = git(['log', NO_SHOW_SIGNATURE, '-1', '--format=%H', 'HEAD', '--', spec]) !== '';
+      const out = git(['log', NO_SHOW_SIGNATURE, '--reverse', '--format=%B%x1e', '--fixed-strings', '--grep=## TDD Audit', 'HEAD', '--', ...(tracked ? [spec] : [])]);
+      for (const message of out.split('\x1e')) recorded.push(...auditEntries(message.trimStart(), patterns));
+    }
   } catch (error) {
     if (error instanceof ScopeUnreadable) return null;
     throw error;
   }
-  const recorded: { planId: string; kind: string }[] = [];
-  for (const message of out.split('\x1e')) {
-    let inAudit = false;
-    for (const line of splitLines(message)) {
-      if (line.startsWith('## ')) inAudit = line.trimEnd() === '## TDD Audit';
-      if (!inAudit || !line.startsWith('|')) continue;
-      for (const cell of line.matchAll(/\|\s*`[0-9a-f]{4,40}`\s+/g)) {
-        const subject = line.slice(cell.index + cell[0].length);
-        const kind = /^([a-z]+)\(/.exec(subject)?.[1];
-        const plan = patterns.find((p) => p.anchored.test(subject));
-        if (kind && plan) recorded.push({ planId: plan.planId, kind });
-      }
-    }
-  }
   return recorded;
+}
+
+/**
+ * The subject of commit `sha`, from the first repo of `commitGits` that holds it (#5354): `none` when no repo knows
+ * it, `unreadable` when git could not answer (a timeout, no git, an unsafe argument): not a "none".
+ */
+export function commitSubject(ctx: ProjectContext, sha: string): Evidence<string> {
+  requireProjectContext(ctx, 'commitSubject');
+  if (!isSafeRefArgument(sha)) return evidenceUnreadable('unsafe revision argument');
+  try {
+    for (const git of commitGits(ctx, execGitSeam)) {
+      try {
+        git(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]);
+      } catch (error) {
+        if (!(error instanceof ScopeUnreadable && (error.exitCode === 1 || error.exitCode === 128))) throw error;
+        continue;
+      }
+      return evidenceFound(git(['log', NO_SHOW_SIGNATURE, '-1', '--format=%s', sha, '--']));
+    }
+    return evidenceNone<string>();
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return evidenceUnreadable(error.reason);
+    throw error;
+  }
 }
 
 /**
@@ -518,28 +592,10 @@ export function recordedPlanCommits(ctx: ProjectContext, planIds: readonly strin
  */
 export function commitIsAncestor(ctx: ProjectContext, sha: string, of: string, execGit?: GitRunner): boolean | null {
   requireProjectContext(ctx, 'commitIsAncestor');
-  const projectDir = ctx.projectRoot;
   if (!isSafeRefArgument(sha) || !isSafeRefArgument(of)) return null;
   const runner = execGit ?? execGitSeam;
   try {
-    const names = readSubRepoNames(ctx);
-    if (names.length === 0) return isAncestor(makeGit(ctx.projectRoot, runner), sha, of);
-    // #5867: the commits of a `planning.sub_repos` workspace live in the sub-repos (and the
-    // workspace root, when it is a repo itself). A repo that does not hold the commit cannot answer
-    // (exit 128 -> unanswered). The first repo that holds both commits is authoritative (a clone's
-    // answer is the same).
-    let rootGit: Git | null = null;
-    try {
-      const rootTop = topLevelOf(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
-      if (realDir(rootTop) === realDir(projectDir)) rootGit = makeGit(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
-    } catch (error) {
-      if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
-    }
-    const gits: Git[] = [
-      ...(rootGit === null ? [] : [rootGit]),
-      ...names.map((name) => makeGit(containedSubRepoDir(ctx, name), runner, SUB_REPO_GIT_HARDENING)),
-    ];
-    for (const git of gits) {
+    for (const git of commitGits(ctx, runner)) {
       try {
         return isAncestor(git, sha, of);
       } catch (error) {
