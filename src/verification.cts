@@ -1009,33 +1009,28 @@ function phaseRelocationCandidates(ctx: ProjectContext, phaseDir: string): Phase
 }
 
 /**
- * #6811: the phase directory argument as the emitter was given it, before the
- * move: `phaseDir`'s spelling with the tail that `relocation.to` adds over
- * `relocation.from` swapped back. A v2 emitter took the phase's planning root
- * from that spelling alone, so a real path in an external `.planning` store
- * (#4894) named none and hashed the scope's `ROADMAP.md`. When `phaseDir` does
- * not end in that tail, the old spelling under the project root.
+ * #4623/#6811: every shared-root set an emitter of `version` could have used
+ * for the phase directory before `relocation`, the one of its `.planning`
+ * spelling first. A v3+ emitter adds its mapped `.planning` spelling, so its
+ * set does not depend on how its argument was spelled: one set. A v2 emitter
+ * took the root from the argument's spelling alone: `<scope>/phases/<dir>`
+ * under the project root names `<scope>`, while a real path in an external
+ * `.planning` store (#4894), or any spelling outside `.planning/`, names none
+ * and hashes the scope's direct children. The checker's own spelling says
+ * nothing about the emitter's, so a v2 relocation is tried under both. Every
+ * set validates each declared path; the sets differ only in which documents'
+ * bytes are hashed, so only the set the emitter used can reproduce its digest.
  */
-function relocatedPhaseDir(ctx: ProjectContext, phaseDir: string | null | undefined, relocation: PhaseRelocation): string {
-  const underRoot = path.join(ctx.projectRoot, relocation.from);
-  if (!phaseDir) return underRoot;
-  const from = relocation.from.split('/');
-  const to = relocation.to.split('/');
-  let common = 0;
-  while (common < from.length && common < to.length && from[common] === to[common]) common++;
-  let dir = path.resolve(ctx.projectRoot, phaseDir);
-  for (const segment of to.slice(common).reverse()) {
-    if (path.basename(dir) !== segment) return underRoot;
-    dir = path.dirname(dir);
-  }
-  return path.join(dir, ...from.slice(common));
+function relocatedSharedRootSets(ctx: ProjectContext, relocation: PhaseRelocation, version: number): string[][] {
+  if (version < 2) return [[]];
+  const planningSpelled = sharedRootsFor(ctx, path.join(ctx.projectRoot, relocation.from), relocation.from, version);
+  return version === 2 && planningSpelled.length > 1 ? [planningSpelled, ['.planning']] : [planningSpelled];
 }
 
 /**
- * #4623/#6811: the shared planning roots a digest of `version` was emitted
+ * #4623/#6811: the shared planning roots a digest of `version` is recomputed
  * under. Unmoved: those of `phaseDir` and, v3+, its mapped spelling. Under
- * `relocation`: those of the argument before the move (`relocatedPhaseDir`)
- * and, v3+, of `relocation.from`, the mapped spelling a v3+ emitter added.
+ * `relocation`: the first of `relocatedSharedRootSets`.
  */
 function emittedSharedRoots(
   ctx: ProjectContext,
@@ -1044,9 +1039,8 @@ function emittedSharedRoots(
   relocation: PhaseRelocation | null,
   version: number,
 ): string[] {
-  if (version < 2) return [];
-  if (relocation === null) return sharedRootsFor(ctx, phaseDir, mappedPhaseDir, version);
-  return sharedRootsFor(ctx, relocatedPhaseDir(ctx, phaseDir, relocation), version >= 3 ? relocation.from : null, version);
+  if (relocation !== null) return relocatedSharedRootSets(ctx, relocation, version)[0];
+  return version < 2 ? [] : sharedRootsFor(ctx, phaseDir, mappedPhaseDir, version);
 }
 
 /**
@@ -1121,7 +1115,7 @@ function deriveCoveredDigest(
   ctx: ProjectContext,
   coveredFiles: readonly string[],
   version: number = FINGERPRINT_VERSION,
-  opts: { phaseDir?: string | null; relocation?: PhaseRelocation | null } = {},
+  opts: { phaseDir?: string | null; relocation?: PhaseRelocation | null; sharedRoots?: readonly string[] } = {},
 ): CoveredDigestDerivation {
   const projectRoot = ctx.projectRoot;
   // #4623: `version` selects the input shape to hash under — the CURRENT
@@ -1132,7 +1126,8 @@ function deriveCoveredDigest(
   // #6811: `opts.relocation` (check side only) recomputes a moved phase's
   // digest as it was emitted: every path keeps its pre-move spelling in the
   // hash, its bytes are read where it lives now, and the shared roots are the
-  // ones its old directory had.
+  // ones its old directory had: `opts.sharedRoots`, one of
+  // `relocatedSharedRootSets`, else the first of them.
   if (!KNOWN_FINGERPRINT_VERSIONS.has(version)) return { ok: true, digest: null, files: [], mappedPhaseDir: null };
   const relocation = opts.relocation ?? null;
 
@@ -1167,7 +1162,9 @@ function deriveCoveredDigest(
   }
   if (declared.length === 0) return { ok: true, digest: null, files: declared, mappedPhaseDir: artifactMappedPhaseDir };
 
-  const sharedRoots = emittedSharedRoots(ctx, opts.phaseDir, artifactMappedPhaseDir, relocation, version);
+  const sharedRoots = relocation !== null && opts.sharedRoots
+    ? [...opts.sharedRoots]
+    : emittedSharedRoots(ctx, opts.phaseDir, artifactMappedPhaseDir, relocation, version);
   let hashed = 0;
 
   // Canonicalize the roots ONCE — every candidate's realpath is checked
@@ -1283,7 +1280,7 @@ function computeCoveredDigest(
   ctx: ProjectContext,
   coveredFiles: readonly string[],
   version: number = FINGERPRINT_VERSION,
-  opts: { phaseDir?: string | null; relocation?: PhaseRelocation | null } = {},
+  opts: { phaseDir?: string | null; relocation?: PhaseRelocation | null; sharedRoots?: readonly string[] } = {},
 ): string | null {
   requireProjectContext(ctx, 'computeCoveredDigest');
   const result = deriveCoveredDigest(ctx, coveredFiles, version, opts);
@@ -1292,7 +1289,8 @@ function computeCoveredDigest(
 
 /**
  * #6811: the stored digest checked where the phase lives now, then, when that
- * misses, under each relocation a mover could have made (in order). A
+ * misses, under each relocation a mover could have made (in order) and each
+ * shared-root set an emitter could have used (`relocatedSharedRootSets`). A
  * relocation counts only when it reproduces the stored digest exactly. Also
  * returns the candidates, so the stale diagnostic can name files where they
  * live now.
@@ -1308,8 +1306,10 @@ function storedDigestMatches(
     return { matches: true, relocations: [] };
   }
   const relocations = phaseRelocationCandidates(ctx, phaseDir);
-  const matches = relocations.some(
-    (relocation) => computeCoveredDigest(ctx, coveredFiles, version, { phaseDir, relocation }) === storedDigest,
+  const matches = relocations.some((relocation) =>
+    relocatedSharedRootSets(ctx, relocation, version).some(
+      (sharedRoots) => computeCoveredDigest(ctx, coveredFiles, version, { phaseDir, relocation, sharedRoots }) === storedDigest,
+    ),
   );
   return { matches, relocations };
 }

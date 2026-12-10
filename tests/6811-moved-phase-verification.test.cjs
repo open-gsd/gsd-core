@@ -400,29 +400,32 @@ describe('#6811: a moved phase directory keeps its passed verification', () => {
   });
 });
 
-describe('#6811: a v2 report emitted through --project-dir with the phase directory by its real path (#4894)', () => {
-  // v2 took the phase's planning root from the argument's spelling alone: a
-  // real path in an external store sits outside the project root, so the
-  // workstream ROADMAP's bytes were hashed. A move must not change that.
-  function v2StoreReport(t) {
+describe('#6811: a moved v2 report in an external .planning store (#4894), emitted and checked under either spelling', () => {
+  // v2 took the phase's planning root from the argument's spelling alone: the
+  // path under the project root names the workstream, so its ROADMAP is only
+  // validated; the real path in the store sits outside the project root, so
+  // the ROADMAP's bytes were hashed. A move must not change either, and the
+  // checker cannot tell which spelling the emitter was given.
+  function v2StoreReport(t, { emitVia = 'real' } = {}) {
     const p = externalStore(t, { ws: 'ws' });
     const scope = ['--project-dir', p.root];
     const realPhase = p.real(p.phaseDir);
-    const fp = fingerprint(p.root, realPhase, ['src/a.js', p.roadmapRel], scope);
+    const emitted = emitVia === 'real' ? realPhase : p.phaseDir;
+    const fp = fingerprint(p.root, emitted, ['src/a.js', p.roadmapRel], scope);
     const ctx = resolveProjectContext(p.root, { explicit: p.root });
-    const digest = computeCoveredDigest(ctx, fp.covered_files, 2, { phaseDir: realPhase });
-    assert.notEqual(
-      digest,
-      computeCoveredDigest(ctx, fp.covered_files, 2, { phaseDir: p.phaseDir }),
-      'precondition: this v2 digest hashed the workstream ROADMAP',
-    );
+    const digest = computeCoveredDigest(ctx, fp.covered_files, 2, { phaseDir: emitted });
+    const other = computeCoveredDigest(ctx, fp.covered_files, 2, { phaseDir: emitVia === 'real' ? p.phaseDir : realPhase });
+    assert.notEqual(digest, other, 'precondition: the two spellings hash different sets (the ROADMAP or not)');
     writeReport(realPhase, fp.covered_files, digest);
     commitAll(p.root, 'verified');
-    assert.equal(status(p.root, realPhase, scope).status, 'passed', 'precondition: passed before the move');
-    return { ...p, scope };
+    assert.equal(status(p.root, emitted, scope).status, 'passed', 'precondition: passed before the move');
+    // `at(spelling, dir)`: a phase directory under `.planning`, spelled by the
+    // project path or by its real path in the store.
+    const at = (via, dir) => (via === 'real' ? p.real(dir) : dir);
+    return { ...p, scope, at };
   }
 
-  test('milestone complete --ws: passed, and a later ROADMAP edit reads stale, as the ROADMAP was hashed', (t) => {
+  test('emitted by the real path: milestone complete --ws, passed, and a later ROADMAP edit reads stale, as the ROADMAP was hashed', (t) => {
     const p = v2StoreReport(t);
     completeMilestone(p.root, ['--ws', 'ws']);
     const moved = p.real(archivedPhase(p.base));
@@ -432,7 +435,7 @@ describe('#6811: a v2 report emitted through --project-dir with the phase direct
     assert.equal(status(p.root, moved, p.scope).status, 'stale');
   });
 
-  test('milestone complete --ws, then workstream complete: passed, and a later source edit reads stale', (t) => {
+  test('emitted by the real path: milestone complete --ws, then workstream complete, passed, and a later source edit reads stale', (t) => {
     const p = v2StoreReport(t);
     completeMilestone(p.root, ['--ws', 'ws']);
     const moved = p.real(archivedPhase(completeWorkstream(p.root)));
@@ -440,6 +443,32 @@ describe('#6811: a v2 report emitted through --project-dir with the phase direct
     assert.equal(status(p.root, moved, p.scope).status, 'passed');
     fs.writeFileSync(path.join(p.root, 'src', 'a.js'), 'export const a = 2;\n');
     assert.equal(status(p.root, moved, p.scope).status, 'stale');
+  });
+
+  test('emitted by the project path, checked by the real path after milestone complete --ws: passed, and a ROADMAP edit, never hashed, keeps it passed', (t) => {
+    const p = v2StoreReport(t, { emitVia: 'project' });
+    completeMilestone(p.root, ['--ws', 'ws']);
+    const moved = p.at('real', archivedPhase(p.base));
+    assert.equal(status(p.root, moved, p.scope).status, 'passed');
+    fs.appendFileSync(path.join(p.base, 'ROADMAP.md'), '\n- [ ] Phase 2: Next\n');
+    assert.equal(status(p.root, moved, p.scope).status, 'passed');
+    fs.writeFileSync(path.join(p.root, 'src', 'a.js'), 'export const a = 2;\n');
+    assert.equal(status(p.root, moved, p.scope).status, 'stale');
+  });
+
+  test('emitted by the real path, checked by the project path after milestone complete --ws: passed', (t) => {
+    const p = v2StoreReport(t);
+    completeMilestone(p.root, ['--ws', 'ws']);
+    assert.equal(status(p.root, p.at('project', archivedPhase(p.base)), p.scope).status, 'passed');
+  });
+
+  test('emitted by the real path: after the move a ROADMAP edit reads stale through both spellings', (t) => {
+    const p = v2StoreReport(t);
+    completeMilestone(p.root, ['--ws', 'ws']);
+    fs.appendFileSync(path.join(p.base, 'ROADMAP.md'), '\n- [ ] Phase 2: Next\n');
+    for (const via of ['project', 'real']) {
+      assert.equal(status(p.root, p.at(via, archivedPhase(p.base)), p.scope).status, 'stale', via);
+    }
   });
 });
 
