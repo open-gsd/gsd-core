@@ -160,7 +160,7 @@ whether the values are right. Read ROADMAP.md and STATE.md under `{planning_root
 2. STATE.md holds what `state.patch` was given: the `Current Phase` pointer is `{decimal_phase}` and
    `current_phase_name` is the inserted description, not text from a status note. Any field the response lists
    under `failed` comes with a `reasons` entry; follow it (for example patch the body field it names).
-3. Phase `{next_integer}`'s `Depends on` line still makes sense with the new phase in front of it; tell
+3. The `Depends on` line of the phase that now follows `{decimal_phase}` still makes sense with the new phase in front of it; tell
    the user which phases to review.
 
 Report a mismatch in the summary. Never report "Roadmap updated" or "Project state updated" without this check.
@@ -219,6 +219,6 @@ Phase insertion is complete when:
 - [ ] Roadmap updated with new phase entry (includes "(INSERTED)" marker)
 - [ ] `gsd_run query state.add-roadmap-evolution ...` returned `{ added: true }` or `{ added: false, reason: "duplicate" }`
 - [ ] `gsd_run query state.patch` returned matched next-phase pointer field(s)
-- [ ] ROADMAP.md and STATE.md were read back: checklist, Progress table and execution order include the phase, the STATE.md values are the ones passed, and the next integer phase's `Depends on` was reviewed
+- [ ] ROADMAP.md and STATE.md were read back: checklist, Progress table and execution order include the phase, the STATE.md values are the ones passed, and the following phase's `Depends on` was reviewed
 - [ ] User informed of next steps and dependency implications
 </success_criteria>
