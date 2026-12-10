@@ -20,7 +20,7 @@ const ALLOWED = [
   'echo "@" || true',
 ];
 
-// The rows come from the docs (ADR-2008, gate-predicates.md). `hazard` says what a real shell does with the refused
+// The PAIRS rows come from the docs (ADR-2008, gate-predicates.md); ADR_2008_COMMAND below does not. `hazard` says what a real shell does with the refused
 // spelling when the value is hostile: `words` (the value splits or globs) or `code` (the value runs as a command). The
 // two tests after the parity test show it in a shell, so each row guards a hazard that the shell makes.
 const PAIRS = [
@@ -35,7 +35,8 @@ const PAIRS = [
   { hazard: 'none', refused: 'test -z "$(ls -A "${GSD_GATE_PHASE_DIR}")"', rewrite: 'sh check.sh "${GSD_GATE_PHASE_DIR}"' },
 ];
 
-// Not derived from this check: verbatim from base docs/adr/2008-command-exit-zero-gate.md (#5318), written before it.
+// Accepted row from a source that does not know this check: the gate command of the #5318 amendment, verbatim from the
+// base copy of docs/adr/2008-command-exit-zero-gate.md, written and merged before the check (#5482) existed.
 const ADR_2008_COMMAND = 'node checks/pre-ship.js "$GSD_GATE_PHASE_DIR" "$GSD_GATE_PHASE_NUMBER" "$GSD_GATE_PHASE_REQ_IDS"';
 
 module.exports = { spell, ALLOWED, PAIRS, ADR_2008_COMMAND };
