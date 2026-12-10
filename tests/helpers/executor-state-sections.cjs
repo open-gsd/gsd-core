@@ -9,6 +9,15 @@ const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
  * gsd-core/references/executor-state-sections.md, as the real-bash integration test reads it.
  * What the Markdown must say around it (the include sites, the rules, the spawn prompts) is the
  * `executor-state-sections` text contract in scripts/static-checks/text-contracts/.
+ *
+ * Spawn-route discovery (executorSpawnSites) parses each Agent() / Task() call to its closing paren
+ * and checks the workstream line inside the call's own prompt argument. Known limits, accepted
+ * because no workflow writes these forms today:
+ * - A multi-line prompt block (an opening quote that ends its line) closes at the first later line
+ *   that starts with that quote, so a prompt line starting with that quote would end it early.
+ * - `${…}` inside a single-line template literal is not tracked: a backtick inside it ends the string.
+ * - Only `# ` comments are skipped inside a call; `//` comments are read as code.
+ * - The line must appear verbatim: written with escaped quotes (`\"`) inside a string, it is not found.
  */
 
 /** The reference that holds the block. */
@@ -38,20 +47,20 @@ const WORKSTREAM_LINE = '<workstream>GSD_WS="{GSD_WS}"</workstream>';
 /** Where executor spawn routes live. */
 const SCAN_ROOTS = ['gsd-core/workflows', 'gsd-core/references', 'capabilities'];
 
-/** An Agent() call, however it is spaced: `Agent(`, `Agent (`. Each one is a call of its own. */
-const AGENT_CALL_RE = /\bAgent\s*\(/g;
-/** The executor type an Agent() call names: either quote style, any spacing around `=` or `:`. */
-const EXECUTOR_TYPE_RE = /\bsubagent_type\s*[=:]\s*(["'])(?:gsd-executor|\{EXECUTOR_TYPE\})\1/i;
+/** An Agent() or Task() call, however it is spaced: `Agent(`, `Task (`. */
+const CALL_RE = /\b(?:Agent|Task)\s*\(/g;
+/** A call argument that names the executor type: either quote style, any spacing around `=` or `:`. */
+const EXECUTOR_TYPE_ARG_RE = /^subagent_type\s*[=:]\s*(["'])(?:gsd-executor|\{EXECUTOR_TYPE\})\1/i;
+/** A call argument's key and the `=` or `:` after it. */
+const ARG_KEY_RE = /^(\w+)\s*[=:]\s*/;
+/** A prose call with no prompt argument, whose prompt the prose gives right after it: `) with prompt: …`. */
+const PROSE_PROMPT_RE = /^[^\S\n]{0,4}(?:with[^\S\n]{1,4})?prompt[^\S\n]{0,4}:/;
 /**
  * A spawn that is not an Agent() call: the executor type named outside one (another call form), a
  * Workflow agent() brief, a prose instruction to spawn one, or a process-spawn prompt that makes the
  * child "the gsd-executor agent". Outside a fence, the same text inside `inline code` is a mention.
  */
 const OTHER_SPAWN_RE = /\bsubagent_type\s*[=:]\s*(["'])(?:gsd-executor|\{EXECUTOR_TYPE\})\1|\bagentType\s*[=:]\s*(["'])gsd-executor\2|\bspawn\s+gsd-executor\b|You are the gsd-executor agent/gi;
-/** Where an Agent() call's prompt argument starts. */
-const PROMPT_ARG_RE = /\bprompt\s*[=:]\s*/;
-/** Where it ends: the call's next argument (comma- or line-separated), or the call's own end. */
-const NEXT_ARG_RE = /[,\n]\s*(?:subagent_type|description|model|isolation|run_in_background|name|mode|cwd|team_name)\s*[=:]|\n\s*\{harnessFlag\}/;
 
 /**
  * Matches that are not a spawn route of their own, each with the reason. Keyed by file and a text the
@@ -94,34 +103,124 @@ function positions(re, text) {
 }
 
 /**
+ * Where the string literal opened by the quote at `i` ends (the index of its closing quote), or -1 when
+ * the quote opens no string (an apostrophe in prose). A triple quote runs to the matching triple. A
+ * quote that ends its line opens a multi-line prompt block, the form the workflows write prompts in:
+ * it runs to the first later line that starts with the same quote (`"`, `",`, `")`), and quotes inside
+ * it are prompt text. Any other string ends at the next unescaped same quote on its line.
+ */
+function stringEnd(text, i) {
+  const q = text[i];
+  if (text.startsWith(q.repeat(3), i)) {
+    const close = text.indexOf(q.repeat(3), i + 3);
+    return close === -1 ? -1 : close + 2;
+  }
+  const eol = text.indexOf('\n', i);
+  const lineEnd = eol === -1 ? text.length : eol;
+  if (text.slice(i + 1, lineEnd).trim() === '') {
+    for (let at = lineEnd; at !== -1 && at < text.length; at = text.indexOf('\n', at + 1)) {
+      const lineStart = at + 1;
+      const offset = text.slice(lineStart).search(/\S/);
+      if (offset !== -1 && text[lineStart + offset] === q) return lineStart + offset;
+    }
+    return -1;
+  }
+  for (let j = i + 1; j < lineEnd; j += 1) {
+    if (text[j] === '\\') { j += 1; continue; }
+    if (text[j] === q) return j;
+  }
+  return -1;
+}
+
+const CLOSER = { '(': ')', '[': ']', '{': '}' };
+
+/**
+ * The call whose `(` is at `open`: `{ end, args }`. `end` is the index just past its closing paren
+ * (the container's end when it never closes); `args` are its top-level arguments, split at commas
+ * outside strings, comments and nested (), [] and {}. A `# ` comment runs to the end of its line.
+ */
+function parseCall(text, open) {
+  const stack = [')'];
+  const commas = [];
+  let i = open + 1;
+  for (; i < text.length && stack.length; i += 1) {
+    const c = text[i];
+    if (c === '"' || c === "'" || c === '`') {
+      const close = stringEnd(text, i);
+      if (close !== -1) i = close;
+      continue;
+    }
+    if (c === '#' && text[i + 1] === ' ' && (i === 0 || /\s/.test(text[i - 1]))) {
+      const eol = text.indexOf('\n', i);
+      i = eol === -1 ? text.length : eol - 1;
+      continue;
+    }
+    if (CLOSER[c]) stack.push(CLOSER[c]);
+    else if (c === stack[stack.length - 1]) stack.pop();
+    else if (c === ',' && stack.length === 1) commas.push(i);
+  }
+  const end = stack.length ? text.length : i;
+  const bounds = [open, ...commas, stack.length ? text.length : end - 1];
+  const args = bounds.slice(0, -1).map((b, k) => text.slice(b + 1, bounds[k + 1]));
+  return { end, args };
+}
+
+/** An argument without its leading whitespace and `# ` comment lines: what its key is read from. */
+function argBody(arg) {
+  let rest = arg.trimStart();
+  while (rest.startsWith('# ')) {
+    const eol = rest.indexOf('\n');
+    rest = eol === -1 ? '' : rest.slice(eol + 1).trimStart();
+  }
+  return rest;
+}
+
+/**
  * The spawns in one container (a fenced block, or one line outside a fence), each with the text its
- * workstream line must sit in. An Agent() call runs to the next Agent() call or spawn in the
- * container, and the text checked is its own prompt argument. Any other spawn runs to the next one;
- * the container's first spawn also takes in the text before it (a prompt template opens with the
- * line, above "You are the gsd-executor agent").
+ * workstream line must sit in. An executor Agent() or Task() call is parsed to its real closing paren,
+ * and the text checked is its own `prompt` argument. A prose call with no prompt argument takes the
+ * prompt its line gives right after it (`) with prompt: …`, up to the next `→` step). Any other spawn
+ * runs to the next call or spawn; the container's first spawn also takes in the text before it (a
+ * prompt template opens with the line, above "You are the gsd-executor agent").
  */
 function containerSpawns(text, inFence) {
-  const calls = positions(AGENT_CALL_RE, text);
-  const nextIn = (list, pos) => list.find((b) => b > pos) ?? text.length;
-  // An Agent() call names the executor type somewhere before the next call.
-  const executorCalls = calls.filter((pos) => EXECUTOR_TYPE_RE.test(text.slice(pos, nextIn(calls, pos))));
-  // A spawn of another form inside an executor Agent() call (its subagent_type, its prompt) is that call.
-  const others = positions(OTHER_SPAWN_RE, inFence ? text : blankInlineCode(text))
-    .filter((pos) => !executorCalls.some((c) => c < pos && pos < nextIn(calls, c)));
-  const bounds = [...calls, ...others].sort((a, b) => a - b);
-  const spawns = executorCalls.map((pos) => {
-    const call = text.slice(pos, nextIn(bounds, pos));
-    const arg = PROMPT_ARG_RE.exec(call);
+  const calls = [];
+  for (const pos of positions(CALL_RE, text)) {
+    // A call written inside another call (a mention in its prompt) is part of that call.
+    if (calls.some((c) => c.pos < pos && pos < c.end)) continue;
+    const open = text.indexOf('(', pos);
+    const { end, args } = parseCall(text, open);
+    const bodies = args.map(argBody);
+    const executor = bodies.some((b) => EXECUTOR_TYPE_ARG_RE.test(b));
     let prompt = '';
-    if (arg) {
-      const rest = call.slice(arg.index + arg[0].length);
-      const next = NEXT_ARG_RE.exec(rest);
-      prompt = next ? rest.slice(0, next.index) : rest;
+    const promptArg = bodies.find((b) => ARG_KEY_RE.exec(b)?.[1] === 'prompt');
+    if (promptArg !== undefined) {
+      prompt = promptArg.slice(ARG_KEY_RE.exec(promptArg)[0].length);
+    } else if (!inFence) {
+      const after = text.slice(end);
+      const lead = PROSE_PROMPT_RE.exec(after);
+      if (lead) {
+        const rest = after.slice(lead[0].length);
+        const step = rest.indexOf('→');
+        prompt = step === -1 ? rest : rest.slice(0, step);
+      }
     }
-    return { pos, context: call, prompt };
-  });
+    calls.push({ pos, end, executor, prompt });
+  }
+  const executorCalls = calls.filter((c) => c.executor);
+  // A spawn of another form inside an executor call (its subagent_type, its prompt) is that call.
+  const others = positions(OTHER_SPAWN_RE, inFence ? text : blankInlineCode(text))
+    .filter((pos) => !executorCalls.some((c) => c.pos <= pos && pos < c.end));
+  const bounds = [...calls.map((c) => c.pos), ...others].sort((a, b) => a - b);
+  const nextBound = (pos) => bounds.find((b) => b > pos) ?? text.length;
+  const spawns = executorCalls.map((c) => ({
+    pos: c.pos,
+    // Outside a fence the call's line is its context, so a NOT_A_ROUTE key can name the prose around it.
+    context: text.slice(c.pos, inFence ? c.end : text.length),
+    prompt: c.prompt,
+  }));
   for (const pos of others) {
-    const segment = text.slice(bounds[0] === pos ? 0 : pos, nextIn(bounds, pos));
+    const segment = text.slice(bounds[0] === pos ? 0 : pos, nextBound(pos));
     spawns.push({ pos, context: segment, prompt: segment });
   }
   return spawns.sort((a, b) => a.pos - b.pos);

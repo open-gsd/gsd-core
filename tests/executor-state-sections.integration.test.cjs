@@ -283,6 +283,21 @@ describe('#6388: plan execution reads only Current Position, Decisions and Block
       assert.deepEqual(discover(t, doc('Execute plan 2.')), { lines: [2, 8], missing: [8] });
       assert.deepEqual(discover(t, doc(`Execute plan 2.\n${TAG}`)), { lines: [2, 8], missing: [] });
     });
+
+    test('an untagged Agent() call then a tagged Task() call in one fence are two spawns: the Agent() one is caught', (t) => {
+      const doc = ['```', 'Agent(subagent_type="gsd-executor", prompt="Execute")', `Task(subagent_type='gsd-executor', prompt='Execute ${TAG}')`, '```', ''].join('\n');
+      assert.deepEqual(discover(t, doc), { lines: [2, 3], missing: [2] });
+    });
+
+    test('a workstream line after the call\'s closing paren is not in its prompt, and is caught', (t) => {
+      assert.deepEqual(discover(t, ['```', 'Agent(subagent_type="gsd-executor", prompt="Execute")', TAG, '```', ''].join('\n')), { lines: [2], missing: [2] });
+      assert.deepEqual(discover(t, `Then \`Agent(subagent_type="gsd-executor", prompt="Execute")\` and ${TAG}.\n`), { lines: [1], missing: [1] });
+    });
+
+    test('an Agent() mention inside a prompt stays prompt text: the call\'s line after it still counts', (t) => {
+      const doc = ['```', 'Agent(', '  subagent_type="gsd-executor",', '  prompt="', '  An @-include never expands inside an Agent() prompt.', `  ${TAG}`, '  ",', ')', '```', ''].join('\n');
+      assert.deepEqual(discover(t, doc), { lines: [2], missing: [] });
+    });
   });
 
   describe('STATE.md that cannot be read', () => {
