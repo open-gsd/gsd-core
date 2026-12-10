@@ -102,6 +102,20 @@ function project(t, { ws = null } = {}) {
   };
 }
 
+/**
+ * `project()` with `.planning` moved out to an external store and linked back
+ * (#4894). `real` spells a path under `.planning` by its real path in the store.
+ */
+function externalStore(t, options) {
+  const p = project(t, options);
+  const stores = fs.realpathSync(createTempDir('gsd-6811-store-'));
+  t.after(() => cleanup(stores));
+  const store = path.join(stores, 'store');
+  fs.renameSync(p.planning, store);
+  fs.symlinkSync(store, p.planning, process.platform === 'win32' ? 'junction' : 'dir');
+  return { ...p, store, real: (abs) => path.join(store, path.relative(p.planning, abs)) };
+}
+
 function writeReport(phaseDir, coveredFiles, digest, reportStatus = 'passed') {
   fs.writeFileSync(
     path.join(phaseDir, REPORT),
@@ -383,6 +397,49 @@ describe('#6811: a moved phase directory keeps its passed verification', () => {
     fs.unlinkSync(archived);
     fs.symlinkSync(path.join(p.root, 'notes', 'context.md'), archived);
     assertPassed(p.root, archivedPhase(p.planning));
+  });
+});
+
+describe('#6811: a v2 report emitted through --project-dir with the phase directory by its real path (#4894)', () => {
+  // v2 took the phase's planning root from the argument's spelling alone: a
+  // real path in an external store sits outside the project root, so the
+  // workstream ROADMAP's bytes were hashed. A move must not change that.
+  function v2StoreReport(t) {
+    const p = externalStore(t, { ws: 'ws' });
+    const scope = ['--project-dir', p.root];
+    const realPhase = p.real(p.phaseDir);
+    const fp = fingerprint(p.root, realPhase, ['src/a.js', p.roadmapRel], scope);
+    const ctx = resolveProjectContext(p.root, { explicit: p.root });
+    const digest = computeCoveredDigest(ctx, fp.covered_files, 2, { phaseDir: realPhase });
+    assert.notEqual(
+      digest,
+      computeCoveredDigest(ctx, fp.covered_files, 2, { phaseDir: p.phaseDir }),
+      'precondition: this v2 digest hashed the workstream ROADMAP',
+    );
+    writeReport(realPhase, fp.covered_files, digest);
+    commitAll(p.root, 'verified');
+    assert.equal(status(p.root, realPhase, scope).status, 'passed', 'precondition: passed before the move');
+    return { ...p, scope };
+  }
+
+  test('milestone complete --ws: passed, and a later ROADMAP edit reads stale, as the ROADMAP was hashed', (t) => {
+    const p = v2StoreReport(t);
+    completeMilestone(p.root, ['--ws', 'ws']);
+    const moved = p.real(archivedPhase(p.base));
+    assert.equal(fs.existsSync(path.join(moved, REPORT)), true, 'the report moved');
+    assert.equal(status(p.root, moved, p.scope).status, 'passed');
+    fs.appendFileSync(path.join(p.base, 'ROADMAP.md'), '\n- [ ] Phase 2: Next\n');
+    assert.equal(status(p.root, moved, p.scope).status, 'stale');
+  });
+
+  test('milestone complete --ws, then workstream complete: passed, and a later source edit reads stale', (t) => {
+    const p = v2StoreReport(t);
+    completeMilestone(p.root, ['--ws', 'ws']);
+    const moved = p.real(archivedPhase(completeWorkstream(p.root)));
+    assert.equal(fs.existsSync(path.join(moved, REPORT)), true, 'the report moved');
+    assert.equal(status(p.root, moved, p.scope).status, 'passed');
+    fs.writeFileSync(path.join(p.root, 'src', 'a.js'), 'export const a = 2;\n');
+    assert.equal(status(p.root, moved, p.scope).status, 'stale');
   });
 });
 
