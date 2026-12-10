@@ -262,6 +262,7 @@ module.exports = {
   "tests/plugin-manifest.test.cjs",
   "tests/policy-160-route0-resume.test.cjs",
   "tests/policy-shell-pinning.test.cjs",
+  "tests/post-merge-gate-install-6511.test.cjs",
   "tests/pr-branch-gh-base.test.cjs",
   "tests/pr-branch-planning-filter.test.cjs",
   "tests/precommit-alias-drift-hook.test.cjs",
