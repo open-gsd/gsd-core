@@ -123,11 +123,13 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     commitRound(dir, 1);
     assert.equal(publish(dir).status, 0);
     git(dir, 'branch', '-D', 'feature-pr');
-    git(dir, 'update-ref', MARKER, git(dir, 'rev-parse', 'feature'));
+    const handSet = git(dir, 'rev-parse', 'feature');
+    git(dir, 'update-ref', MARKER, handSet);
     commitRound(dir, 2, 'two.txt');
     const r = publish(dir);
     assert.equal(r.status, 0, r.stderr);
-    assert.doesNotMatch(r.stderr, /update-ref/);
+    assert.equal(markerOf(dir), handSet);
+    assert.deepEqual(replayed(dir), ['r2.txt']);
   });
 
   // gh that always fails (a non-GitHub remote, not signed in) must not trap the user: the printed command clears the state.
