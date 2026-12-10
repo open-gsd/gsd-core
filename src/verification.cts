@@ -923,12 +923,19 @@ interface PhaseRelocation {
 }
 
 /**
- * #6811: the spelling `rel` lives at now under `relocation`. A planning
- * document of the archive's own scope that is gone is read from the copy
- * `milestone complete` archived it to, `<scope>/milestones/<v>-<name>`: the
- * complete-milestone workflow deletes `REQUIREMENTS.md` after the copy. v2+
- * only validates such a document, so the copy's presence stands in for it.
- * v1 hashes the copy's bytes, and the archived `REQUIREMENTS.md` gains a header.
+ * #6811: the planning documents the complete-milestone workflow deletes after
+ * `milestone complete` archived them to `<scope>/milestones/<v>-<name>`.
+ * `ROADMAP.md` is archived too but rewritten in place, never deleted.
+ */
+const ARCHIVED_THEN_DELETED: ReadonlySet<string> = new Set(['REQUIREMENTS.md']);
+
+/**
+ * #6811: the spelling `rel` lives at now under `relocation`. A document of
+ * `ARCHIVED_THEN_DELETED` in the archive's own scope that is gone is read from
+ * its archived copy, `<scope>/milestones/<v>-<name>`; any other absent document
+ * stays absent and fails closed. v2+ only validates such a document, so the
+ * copy's presence stands in for it. v1 hashes the copy's bytes, and the
+ * archived `REQUIREMENTS.md` gains a header.
  */
 function relocatedRel(ctx: ProjectContext, rel: string, relocation: PhaseRelocation): string {
   const phaseRest = restUnder(rel, relocation.from);
@@ -940,6 +947,7 @@ function relocatedRel(ctx: ProjectContext, rel: string, relocation: PhaseRelocat
   const version = /^(.+)-phases$/.exec(path.posix.basename(archive));
   if (
     version === null ||
+    !ARCHIVED_THEN_DELETED.has(path.posix.basename(moved)) ||
     path.posix.basename(milestones) !== 'milestones' ||
     path.posix.dirname(moved) !== path.posix.dirname(milestones) ||
     !isAbsentRel(ctx, moved)

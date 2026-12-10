@@ -201,6 +201,7 @@ function verifiedProject(t, {
   ws = null,
   declareRoadmap = true,
   declareRequirements = false,
+  declareState = false,
   extra = [],
   version = 5,
   reportStatus = 'passed',
@@ -213,6 +214,7 @@ function verifiedProject(t, {
     'src/a.js',
     ...(declareRoadmap ? [p.roadmapRel] : []),
     ...(declareRequirements ? [p.requirementsRel] : []),
+    ...(declareState ? [posixRel(p.root, path.join(p.base, 'STATE.md'))] : []),
     ...extra,
   ];
   verify(p.root, p.phaseDir, declared, { reportStatus, omitArtifacts, version });
@@ -421,6 +423,21 @@ describe('#6811: a planning document the complete-milestone workflow deletes is 
     fs.unlinkSync(path.join(p.root, p.requirementsRel));
     assertStatus(p.root, dest, 'stale');
   });
+
+  // Only REQUIREMENTS.md is archived and then deleted by the workflow; ROADMAP.md
+  // is archived and rewritten in place, STATE.md is not archived.
+  for (const name of ['STATE.md', 'ROADMAP.md']) {
+    test(`an absent ${name} is not read from milestones/v1.0-${name}: stale`, (t) => {
+      const p = verifiedProject(t, { declareState: name === 'STATE.md' });
+      completeMilestone(p.root);
+      const archived = archivedPhase(p.planning);
+      assertPassed(p.root, archived);
+      const copy = path.join(p.planning, 'milestones', `v1.0-${name}`);
+      if (!fs.existsSync(copy)) fs.copyFileSync(path.join(p.planning, name), copy);
+      fs.unlinkSync(path.join(p.planning, name));
+      assertStatus(p.root, archived, 'stale');
+    });
+  }
 
   test('v1 hashes the archived copy, so its archive header reads stale', (t) => {
     const p = verifiedProject(t, { declareRoadmap: false, declareRequirements: true, version: 1 });
