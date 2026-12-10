@@ -33,6 +33,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('node:child_process');
 const { readFileNormalized, readWorkflowCombined, createTempDir, cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS, QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('fast-check');
@@ -2841,7 +2842,7 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
   test('a failed live-count read stops the converged branch before it records anything', (t) => {
     const project = phaseProject(t, [['08-01-PLAN.md', null]]);
     const script = ['gsd_run() { if [ "$1" = state ]; then printf "STATE:%s\\n" "$*"; else node "$GSD_TOOLS_PATH" "$@"; fi; }', 'PHASE=99; phase_name=demo', convergedFence()].join('\n');
-    const r = runHook('-c', [script], { interpreter: 'bash', cwd: project, env: { ...process.env, GSD_TOOLS_PATH }, timeoutMs: NESTED_BASH_GSD_TOOLS_TIMEOUT_MS });
+    const r = runHook('-c', [script], { interpreter: 'bash', cwd: project, env: isolatedEnv({ home: project, override: { GSD_TOOLS_PATH } }), timeoutMs: NESTED_BASH_GSD_TOOLS_TIMEOUT_MS });
     assert.equal(r.outcome, OUTCOME.EXITED);
     assert.equal(r.exitCode, 1);
     assert.equal(r.stdout, '', 'the state stand-in printed nothing: no --plans 0 is recorded for a phase find-phase cannot read');

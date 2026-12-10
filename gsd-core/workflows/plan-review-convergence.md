@@ -464,7 +464,7 @@ Display:
 If `ON_ESCALATION` is `exit` (#4617), also end the response with the final line below, so an
 unattended caller reads one status line for every outcome that reaches the end of the loop (a
 disabled gate, a missing or malformed CYCLE_SUMMARY, or an unreadable REVIEWS.md aborts earlier
-and emits none):
+and emits none, and so does a plan count that could not be recorded above):
 
 ```text
 CONVERGENCE_STATUS: converged cycles={cycle} current_high=0 current_actionable=0 open_conflicts=0
