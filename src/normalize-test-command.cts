@@ -251,16 +251,27 @@ function detectPackageManager(ctx: ProjectContext): PackageManager {
   return 'npm';
 }
 
+// #6511: the manager's install from the lockfile as written, never rewriting it. The post-merge gate runs this when a
+// wave's merge changed a lockfile, so the build and tests see the merged dependencies.
+const FROZEN_INSTALL: Readonly<Record<PackageManager, string>> = {
+  npm: 'npm ci',
+  pnpm: 'pnpm install --frozen-lockfile',
+  yarn: 'yarn install --immutable',
+  bun: 'bun install --frozen-lockfile',
+};
+
 /**
  * Command that runs package script `script` with the project's package manager.
  * `test` uses the manager's short form where it has one; `bun test` is bun's
  * own runner, not the package script, so bun always goes through `bun run`.
- * Returns '' for a script name that is not a plain identifier.
+ * The name `install` is not a script: it asks for the manager's frozen-lockfile
+ * install (#6511). Returns '' for a script name that is not a plain identifier.
  */
 function resolvePackageManagerCommand(script: string, ctx: ProjectContext): string {
   requireProjectContext(ctx, 'resolvePackageManagerCommand');
   if (typeof script !== 'string' || !SCRIPT_NAME.test(script)) return '';
   const manager = detectPackageManager(ctx);
+  if (script === 'install') return FROZEN_INSTALL[manager];
   if (script === 'test' && manager !== 'bun') return `${manager} test`;
   return `${manager} run ${script}`;
 }
