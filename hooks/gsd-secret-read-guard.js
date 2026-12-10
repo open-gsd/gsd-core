@@ -3857,7 +3857,14 @@ function requestItemSecretRead(base, operands) {
 // `NAME=value`, or bash's appending `NAME+=value`.
 const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 // Builtins whose `NAME=value` operands set (and may export) a variable.
-const DECLARATION_COMMANDS = new Set(['export', 'declare', 'typeset', 'local', 'readonly']);
+const DECLARATION_BUILTINS = new Set(['export', 'declare', 'typeset', 'local', 'readonly']);
+
+// The name an ASSIGNMENT_RE text sets, its value, and whether it appends (`NAME+=value`).
+function assignmentParts(text) {
+  const eq = text.indexOf('=');
+  const append = text[eq - 1] === '+';
+  return { name: text.slice(0, append ? eq - 1 : eq), value: text.slice(eq + 1), append };
+}
 
 // `-c`, or a combined short flag ending in `c` (`-lc`, `-ec`, `-euc`): mode c.
 const DASH_C_RE = /^-[A-Za-z]*c$/;
@@ -4377,16 +4384,10 @@ function shellVarFrame(parent, assignments) {
   if (!assignments.length) return parent;
   const vars = new Map();
   let seqs = null;
+  const parts = assignments.map(assignmentParts);
   const appended = new Set();
-  for (const text of assignments) {
-    const eq = text.indexOf('=');
-    if (text[eq - 1] === '+') appended.add(text.slice(0, eq - 1));
-  }
-  for (const text of assignments) {
-    const eq = text.indexOf('=');
-    const append = text[eq - 1] === '+';
-    const name = text.slice(0, append ? eq - 1 : eq);
-    const value = text.slice(eq + 1);
+  for (const { name, append } of parts) if (append) appended.add(name);
+  for (const { name, value, append } of parts) {
     if (appended.has(name)) {
       if (seqs === null) seqs = new Map();
       if (!seqs.has(name)) seqs.set(name, []);
@@ -4517,7 +4518,7 @@ function scriptAssignments(tokens, reading, ctx, depth) {
   for (const [seg, segTokens] of bySeg) {
     const words = segTokens.map((t) => t.text);
     const i = assignmentSegmentStart(words);
-    if (i === words.length || DECLARATION_COMMANDS.has(words[i])) {
+    if (i === words.length || DECLARATION_BUILTINS.has(words[i])) {
       for (const w of words) if (ASSIGNMENT_RE.test(w)) assignments.push(w);
     } else if (depth < MAX_NESTING_DEPTH && words[i] === 'eval') {
       runInShell(words.slice(words[i + 1] === '--' ? i + 2 : i + 1).join(' ')); // bash's eval takes `--`
@@ -4539,7 +4540,7 @@ function scriptAssignments(tokens, reading, ctx, depth) {
 // assignmentSegmentStart passes, or one the branches test for.
 function mayStartAssignments(first) {
   return ASSIGNMENT_RE.test(first) || LEADING_RESERVED.has(first) || BUILTIN_PREFIXES.has(first) || first === 'for'
-    || first === 'select' || DECLARATION_COMMANDS.has(first) || first === 'eval' || first === 'source' || first === '.';
+    || first === 'select' || DECLARATION_BUILTINS.has(first) || first === 'eval' || first === 'source' || first === '.';
 }
 
 // The file `source` / `.` runs: its first operand, past bash 5.3's `-p PATH` (attached or not) and an optional
@@ -4729,11 +4730,23 @@ function gitConfigScript({ shape, value }) {
 // interactive `sh` (or bash in POSIX mode) sources $ENV (#6445). The shell's mode is not the guard's to know, so
 // naming a protected file is enough.
 const STARTUP_FILE_VARS = new Set(['BASH_ENV', 'ENV']);
+// BASH_ENV is inherited, and every non-interactive bash a command starts sources it; ENV is sourced only by an
+// interactive shell, so only scanShellInterpreter reads ENV in scope.
+const INHERITED_STARTUP_VARS = [...STARTUP_FILE_VARS].filter((name) => name !== 'ENV');
+
+// How a shell reads the BASH_ENV / ENV value `value`: `secret` when it names a protected file, `fd` when it may be an
+// fd path (`/dev/stdin`, `${x:-/dev/fd/3}`), which sources the shell's stdin. Each default is expanded, and past a
+// bound the value is a secret. Every reading of the two variables judges a value here and nowhere else (#5492).
+function startupFileValueRead(value) {
+  const secret = operandNamesSecret(value) || paramVariantsMatch(value, namesSecretOperand) !== null;
+  return { secret, fd: !secret && (isFdPath(value) || paramVariantsMatch(value, isFdPath) !== null) };
+}
 
 // The protected file a `BASH_ENV=` / `ENV=` assignment before the command names, or null. The assignment is one the
 // command was resolved past (a prefix, or an `env` argument), or the command word itself where a wrapper that takes
-// no assignments (`sudo BASH_ENV=./.env bash`) left it in front.
+// no assignments (`sudo BASH_ENV=./.env bash`) left it in front. null `cmd`: nothing but wrappers.
 function startupFileAssignment(cmd) {
+  if (cmd === null) return null;
   // A wrapper that takes no assignments leaves them in front, all of them (`sudo FOO=1 BASH_ENV=.env bash`).
   const texts = [...cmd.assigns];
   if (ASSIGNMENT_RE.test(cmd.word)) {
@@ -4746,13 +4759,12 @@ function startupFileAssignment(cmd) {
   return startupFileValue(texts);
 }
 
-// The value of the first `BASH_ENV=` / `ENV=` text in `texts` that names a protected file, or null.
+// The value of the first `BASH_ENV=` / `ENV=` text in `texts` that names a protected file, or null. An append
+// (`BASH_ENV+=.env`) is judged on its own, as the scope's appendChains judges a lone append.
 function startupFileValue(texts) {
   for (const text of texts) {
-    const eq = text.indexOf('=');
-    if (!STARTUP_FILE_VARS.has(text.slice(0, eq))) continue;
-    const value = text.slice(eq + 1);
-    if (operandNamesSecret(value) || paramVariantsMatch(value, namesSecretOperand) !== null) return value;
+    const { name, value } = assignmentParts(text);
+    if (STARTUP_FILE_VARS.has(name) && startupFileValueRead(value).secret) return value;
   }
   return null;
 }
@@ -4954,7 +4966,6 @@ function scanGitAliasDefinitions(configs, invoked, depth, ctx) {
 // The same read on the words of a segment as written: the assignments that open it past reserved words
 // (`then BASH_ENV=.env bash`, `! BASH_ENV=.env bash`), a segment that is only assignments (`BASH_ENV=.env; bash`),
 // and those a declaration builtin sets (`export BASH_ENV=.env`, `declare -x ENV=.env`).
-const DECLARATION_BUILTINS = new Set(['export', 'declare', 'typeset', 'local', 'readonly']);
 function startupFileInWords(words) {
   let k = 0;
   while (k < words.length && (LEADING_RESERVED.has(words[k].text) || words[k].text === 'builtin' || words[k].text === 'command')) k++;
@@ -6789,15 +6800,11 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenA
     for (const cmd of cmds) {
       const { base, operands } = cmd;
       for (const file of cmd.reads) if (namesSecret(file)) return secretRead(file);
-      const startupFile = startupFileAssignment(cmd);
-      if (startupFile !== null) return secretRead(startupFile);
       // A prefix's variables reach this command and everything it runs.
       ctx.shellVars = shellVarFrame(scriptScope, cmd.assigns);
       // An assignment with no command after it sources nothing; `export` / `declare` themselves run no bash.
-      if (!DECLARATION_COMMANDS.has(base)) {
-        const hit = sourcedFileRead(base, heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
-        if (hit) return hit;
-      }
+      const startupHit = startupFileRead(cmd, base, !DECLARATION_BUILTINS.has(base), heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
+      if (startupHit) return startupHit;
 
       // The command word holds a default (`${x:-cat} .env`, `time ${x:-cat .env}`): the segment is read as the script it
       // becomes when each default is expanded (#6132).
@@ -7310,30 +7317,34 @@ function scanShellInterpreter(operands, heredocs, hereStrings, s, bySeg, sepAfte
 }
 
 // bash sources the file BASH_ENV names before a non-interactive script, and sh the one ENV names when interactive
-// (#6445): a value in scope among `names` naming a secret is a read. `fd` is set when a value is an fd path
+// (#6445): a value in scope among `names` naming a secret is a read. `fd` is set when a value may be an fd path
 // (`BASH_ENV=/dev/stdin`), which sources the shell's stdin.
-const SOURCED_FILE_VARS = ['BASH_ENV', 'ENV'];
-const BASH_ENV_VAR = ['BASH_ENV'];
 const NOTHING_SOURCED = Object.freeze({ hit: null, fd: false });
-function sourcedFileVars(ctx, names = SOURCED_FILE_VARS) {
+function sourcedFileVars(ctx, names = STARTUP_FILE_VARS) {
   if (ctx.shellVars === null) return NOTHING_SOURCED; // no variable in scope: every segment of most scripts
   let fd = false;
   for (const name of names) {
     for (const value of shellVarValues(ctx.shellVars, name, ctx)) {
-      if (operandNamesSecret(value)) return { hit: secretRead(`${name}=${value}`), fd };
-      fd = fd || isFdPath(value);
+      const read = startupFileValueRead(value);
+      if (read.secret) return { hit: secretRead(`${name}=${value}`), fd };
+      fd = fd || read.fd;
     }
   }
   return { hit: null, fd };
 }
 
-// BASH_ENV is inherited, and every non-interactive bash a command starts sources it (a bash-shebang script, a make
-// recipe, ssh's ProxyCommand, …), so for any command `base` run with it in scope (#6445): a value naming a secret is
-// a read, and with an fd value the command's heredocs, here-strings and pipe are read as a shell's stdin, unless
-// `base` is a shell or `source`, whose own stdin pass reads them. ENV is sourced only by an interactive shell, so
-// only scanShellInterpreter reads it.
-function sourcedFileRead(base, heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx) {
-  const { hit, fd } = sourcedFileVars(ctx, BASH_ENV_VAR);
+// The one BASH_ENV / ENV reader for a command `cmd` (null: nothing but wrappers) run as `base`, with the scope it runs
+// in already in ctx.shellVars (#6445, #5492). Two collectors feed it on purpose, and startupFileValueRead judges what
+// each finds: the words as written hold what never enters the scope (a wrapper's leftover `sudo BASH_ENV=.env bash`),
+// and the scope holds `+=` chains and values set on an earlier segment. BASH_ENV is inherited, so for any command
+// run with it in scope, unless `sources` is false (a declaration builtin runs no bash), a value naming a secret is a
+// read, and with an fd value the command's heredocs, here-strings and pipe are read as a shell's stdin, unless `base`
+// is a shell or `source`, whose own stdin pass reads them.
+function startupFileRead(cmd, base, sources, heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx) {
+  const written = startupFileAssignment(cmd);
+  if (written !== null) return secretRead(written);
+  if (!sources) return null;
+  const { hit, fd } = sourcedFileVars(ctx, INHERITED_STARTUP_VARS);
   if (hit || !fd || SHELL_INTERPRETERS.has(base) || base === 'source' || base === '.') return hit;
   return scanShellStdin(heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
 }
@@ -7780,8 +7791,6 @@ function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading, ctx, heredo
   // `xargs timeout 5 sh -c '…'`, `xargs env sh -c '…'`, #6114); nothing but wrappers left reads as the bare word.
   // Each reading of it is read (commandReadings), the earlier first.
   for (const resolvedSub of commandReadings(operands.slice(options.subIdx), true)) {
-    const startupFile = resolvedSub ? startupFileAssignment(resolvedSub) : null;
-    if (startupFile !== null) return secretRead(startupFile);
     const hit = scanXargsSub(resolvedSub, operands, options, s, bySeg, sepAfter, depth, reading, ctx, heredocs, hereStrings);
     if (hit) return hit;
   }
@@ -7796,7 +7805,7 @@ function scanXargsSub(resolvedSub, operands, { subIdx, argFile, replaceStr, deli
     const writtenBase = lastSegment(operands[subIdx].text).toLowerCase();
     const subBase = resolvedSub ? resolvedSub.base : writtenBase;
     const subOperands = resolvedSub ? resolvedSub.operands : operands.slice(subIdx + 1);
-    const sourced = sourcedFileRead(subBase, heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
+    const sourced = startupFileRead(resolvedSub, subBase, true, heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
     if (sourced) return sourced;
     const subIsShell = SHELL_INTERPRETERS.has(subBase);
     // An unknown command whose operands name a shell, git or another launcher (`xargs ionice sh -c`) is read like a
@@ -8824,14 +8833,12 @@ function scanLaunchedCommand(words, s, bySeg, sepAfter, depth, reading, ctx, her
 }
 
 function scanLaunched(cmd, s, bySeg, sepAfter, depth, reading, ctx, heredocs, hereStrings) {
-  const startupFile = startupFileAssignment(cmd);
-  if (startupFile !== null) return secretRead(startupFile);
-  for (const file of cmd.reads) if (namesSecret(file)) return secretRead(file);
   const saved = ctx.shellVars;
   ctx.shellVars = shellVarFrame(saved, cmd.assigns);
   try {
-    const sourced = sourcedFileRead(cmd.base, heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
+    const sourced = startupFileRead(cmd, cmd.base, true, heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
     if (sourced) return sourced;
+    for (const file of cmd.reads) if (namesSecret(file)) return secretRead(file);
     if (SHELL_INTERPRETERS.has(cmd.base)) return scanShellInterpreter(cmd.operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading, ctx);
     if (cmd.base === 'eval') return scanEval(cmd.operands, depth, ctx);
     if (cmd.base === 'watch') return scanWatch(cmd.operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading, ctx);
