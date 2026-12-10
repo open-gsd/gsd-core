@@ -573,7 +573,7 @@ export function commitSubject(ctx: ProjectContext, sha: string): Evidence<string
       try {
         git(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]);
       } catch (error) {
-        if (!(error instanceof ScopeUnreadable && (error.exitCode === 1 || error.exitCode === 128))) throw error;
+        if (!(error instanceof ScopeUnreadable && error.exitCode === 1)) throw error;
         continue;
       }
       return evidenceFound(git(['log', NO_SHOW_SIGNATURE, '-1', '--format=%s', sha, '--']));

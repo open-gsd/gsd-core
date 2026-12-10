@@ -207,18 +207,21 @@ function recordedEvidence(planId: string, recorded: readonly RecordedCommit[]): 
 }
 
 /** Most SUMMARY task commits probed per plan (#5354): each costs git spawns, so repo text must not set their number. */
-const SUMMARY_REFS_MAX = 64;
+export const SUMMARY_REFS_MAX = 64;
 
 /**
  * #5354: whether the plan ran (its SUMMARY exists; the first of `summaryCandidates` decides) and its task commits are
  * gone. A hash no repo knows was pruned. A known one ties to the plan only through a `test(<plan>):` subject, so
  * another plan's or branch's commits earn nothing. A lookup git cannot answer is not "gone".
  */
-function ranWithoutReachableCommits(ctx: ProjectContext, phaseDir: string, planPath: string, planId: string): boolean {
+function ranWithoutReachableCommits(ctx: ProjectContext, phaseDir: string, planPath: string, planId: string, notes: string[]): boolean {
   for (const candidate of summaryCandidates(toPosixPath(path.relative(phaseDir, planPath)))) {
     const summary = readTextEvidence(path.join(phaseDir, candidate));
     if (summary.kind === 'none') continue;
-    if (summary.kind === 'unreadable') return false;
+    if (summary.kind === 'unreadable') {
+      notes.push(`Plan ${planId} SUMMARY not read: ${candidate} (${summary.reason}).`);
+      return false;
+    }
     const refs = [...new Set(extractTaskCommitRefs(summary.value))];
     if (refs.length > SUMMARY_REFS_MAX) return false;
     const subjects: string[] = [];
@@ -338,6 +341,8 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
 
   // For each TDD plan, extract the plan ID (e.g. "01-02-PLAN.md" → "01-02") and check git log
   const rows: TddPlanRow[] = [];
+  /** Inputs a row could not read, printed under the table (ADR-3473 §4). */
+  const notes: string[] = [];
   for (const planPath of tddPlanFiles) {
     const planId = path.basename(planPath, '-PLAN.md');
     const { commits, answered } = planCommits(ctx, planId);
@@ -371,9 +376,10 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     const passed = missing.length === 0 && green;
     const recorded = passed ? null : recordedPlanCommits(ctx, [planId, ...transitiveDependents(planId, dependents)], phaseDir);
     const record = recorded === null ? undefined : recordedEvidence(planId, recorded);
+    if (!passed && recorded === null) notes.push(`Plan ${planId} TDD Audit record not read: git could not answer.`);
     const recordPass = record !== undefined && record.greenBy.length > 0;
     const noEvidence = answered && commits.length === 0 && recorded !== null && !recorded.some((c) => c.planId === planId)
-      && ranWithoutReachableCommits(ctx, phaseDir, planPath, planId);
+      && ranWithoutReachableCommits(ctx, phaseDir, planPath, planId, notes);
     // Both commit kinds exist but no GREEN follows a RED: its own reason. A row that fails for a
     // missing commit keeps the exact shape it always had (`missing` already says why).
     const verdict: TddRowVerdict = passed || recordPass
@@ -422,6 +428,8 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
   for (const n of notEvaluable) {
     table += `\n\nPlan ${n.planId} not evaluable: ${TDD_NOT_EVALUABLE_WHY[n.reason]}`;
   }
+  for (const note of notes) table += `\n\n${note}`;
+
   for (const r of rows.filter((row) => row.deviationAccepted)) {
     const a = acceptedDeviations.get(r.planId);
     if (a) table += `\n\nPlan ${r.planId} FAIL accepted as a recorded deviation (accepted_by ${a.acceptedBy}: "${a.reason}").`;
