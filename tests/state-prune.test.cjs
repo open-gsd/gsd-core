@@ -2794,20 +2794,42 @@ describe('#6389: state prune --keep-recent-quick', () => {
     return { batchId: created.value.batchId, manifestPath };
   }
 
-  for (const status of ['pending', 'failed', 'blocked']) {
-    test(`a batch with a ${status} item: --keep-recent-quick is refused (real and dry-run), nothing written`, () => {
-      write(stateDoc());
-      batchWith(['complete', status]);
-      const before = fs.readFileSync(statePath);
-      for (const args of [['--keep-recent-quick', '1'], ['--keep-recent-quick', '1', '--dry-run'], ['--keep-recent', '3', '--keep-recent-quick', '1']]) {
-        const result = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
-        assert.strictEqual(result.exitCode, 1);
-        assert.strictEqual(JSON.parse(result.error).reason, 'quick_batch_unfinished');
-        assert.deepStrictEqual(fs.readFileSync(statePath), before);
-        assert.strictEqual(archiveText(), null);
-      }
+  test('a batch with a pending item: --keep-recent-quick is refused (real and dry-run), nothing written', () => {
+    write(stateDoc());
+    batchWith(['complete', 'pending']);
+    const before = fs.readFileSync(statePath);
+    for (const args of [['--keep-recent-quick', '1'], ['--keep-recent-quick', '1', '--dry-run'], ['--keep-recent', '3', '--keep-recent-quick', '1']]) {
+      const result = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
+      assert.strictEqual(result.exitCode, 1);
+      assert.strictEqual(JSON.parse(result.error).reason, 'quick_batch_unfinished');
+      assert.match(JSON.parse(result.error).message, /has a pending item/);
+      assert.deepStrictEqual(fs.readFileSync(statePath), before);
+      assert.strictEqual(archiveText(), null);
+    }
+  });
+
+  // #7006 review: only a pending item can still append a STATE row (resumeBatch dispatches pending items only; a
+  // failed item is never retried, and a blocked one has never run, so neither has a row the prune could move). A
+  // batch left with failed or blocked items must not block the prune for good.
+  for (const statuses of [['complete', 'failed'], ['complete', 'blocked'], ['failed', 'blocked']]) {
+    test(`a batch whose other items are ${statuses.join(' and ')} does not block --keep-recent-quick`, () => {
+      write(stateDoc({ phase: null }));
+      batchWith(statuses);
+      const result = cli('--keep-recent-quick', '4');
+      assert.strictEqual(result.exitCode, 0, result.error);
+      assert.strictEqual(JSON.parse(result.output).total_archived, 1);
+      assert.deepStrictEqual(tableIds(), ['2', '3', '4', '5']);
     });
   }
+
+  test('a batch item with a status outside the batch schema blocks the quick prune (it cannot be shown not pending)', () => {
+    write(stateDoc());
+    batchWith(['complete', 'running']);
+    const result = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent-quick', '1'], tmpDir);
+    assert.strictEqual(result.exitCode, 1);
+    assert.strictEqual(JSON.parse(result.error).reason, 'quick_batch_unfinished');
+    assert.strictEqual(archiveText(), null);
+  });
 
   test('an unfinished batch does not block a phase-only prune', () => {
     write(stateDoc());
