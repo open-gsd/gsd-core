@@ -118,7 +118,7 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     assert.deepEqual(replayed(dir), ['r4.txt']);
   });
 
-  test('an unmerged pending build behind a hand-set marker is dropped without a command that moves the marker back', () => {
+  test('an unmerged pending build behind a hand-set marker is dropped and the marker stays in place', () => {
     const dir = repo();
     commitRound(dir, 1);
     assert.equal(publish(dir).status, 0);
