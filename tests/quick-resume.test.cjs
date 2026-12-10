@@ -932,6 +932,34 @@ describe('#6530 quick-tasks-append writes no second row for an existing quick id
     assert.notEqual(fs.readFileSync(statePath(), 'utf8'), before);
   });
 
+  // Quick ids are two-second clock blocks: two tasks started in the same block share one. The row
+  // check matches the task (its directory), never the id alone, so neither task loses its row.
+  test('two tasks that share a quick id: each keeps its own row, and resume tells them apart', () => {
+    writeState([]);
+    const alpha = okJson(initQuick(tmpDir, ['alpha'], clockEnv(PINNED_MS)));
+    const beta = okJson(initQuick(tmpDir, ['beta'], clockEnv(PINNED_MS)));
+    assert.equal(alpha.quick_id, beta.quick_id, 'the fixture needs a shared id');
+    const id = alpha.quick_id;
+    fs.mkdirSync(alpha.task_dir, { recursive: true });
+    fs.mkdirSync(beta.task_dir, { recursive: true });
+    assert.notEqual(okJson(append('--quick-id', id, '--slug', 'alpha')).skipped, true);
+    const resumeAlpha = okJson(initQuick(tmpDir, ['--resume', 'alpha']));
+    const resumeBeta = okJson(initQuick(tmpDir, ['--resume', 'beta']));
+    assert.equal(resumeAlpha.task_dir, alpha.task_dir);
+    assert.equal(resumeBeta.task_dir, beta.task_dir);
+    assert.equal(resumeAlpha.resume.state_row, true);
+    assert.equal(resumeBeta.resume.state_row, false, "alpha's row is not beta's");
+    const afterAlpha = fs.readFileSync(statePath(), 'utf8');
+    const second = okJson(append('--quick-id', id, '--slug', 'beta'));
+    assert.notEqual(second.skipped, true, "beta's completion row must be written");
+    assert.notEqual(fs.readFileSync(statePath(), 'utf8'), afterAlpha);
+    assert.equal(okJson(initQuick(tmpDir, ['--resume', 'beta'])).resume.state_row, true);
+    // The same task again is still skipped.
+    const before = fs.readFileSync(statePath(), 'utf8');
+    assert.equal(okJson(append('--quick-id', id, '--slug', 'alpha')).skipped, true);
+    assert.equal(fs.readFileSync(statePath(), 'utf8'), before);
+  });
+
   test('(control) a new quick id, or no quick id, appends a row', () => {
     writeState([['260101-abc', '[260101-abc-fix-login](./quick/260101-abc-fix-login/)']]);
     const before = fs.readFileSync(statePath(), 'utf8');
