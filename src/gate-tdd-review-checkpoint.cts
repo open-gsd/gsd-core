@@ -22,8 +22,10 @@
  * chain; the row carries `greenFrom` and the report names the supplier. Its own RED is still
  * required, and a plan nothing depends on is scored on its own commits alone.
  *
- * A plan with no commit of its own whose SUMMARY task commits were squashed away is `NotEvaluable` (#5354):
- * not a violation and no proof of TDD.
+ * A squash merge drops the plan's commits (#5354). The gate then reads the `## TDD Audit` table the ship step
+ * recorded (`recordedPlanCommits`): a RED followed by a GREEN there passes. An executed plan (it has a SUMMARY)
+ * with no reachable plan or SUMMARY task commit and no recorded one is `NotEvaluable`: not a violation and no
+ * proof of TDD. Any other row is judged as before.
  *
  * Argv after the verb: `<phase>` (a number; an unresolvable phase reports zero plans).
  */
@@ -32,10 +34,8 @@ import path from 'node:path';
 import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
 import { resolvePhaseDir } from './gate-phase-context.cjs';
-import { readDirEvidence, readPlanSetEvidence, readTextEvidence, readBoundedTextEvidence, evidenceFound, evidenceUnreadable } from './gate-evidence.cjs';
-import type { Evidence } from './gate-evidence.cjs';
-import { resolveEvaluationScope, commitIsAncestor, commitHistoryComplete, commitIsKnown, extractTaskCommitRefs, subjectsOccurOnHead } from './gate-evaluation-scope.cjs';
-import { toPosixPath } from './shell-command-projection.cjs';
+import { readDirEvidence, readPlanSetEvidence, readTextEvidence } from './gate-evidence.cjs';
+import { resolveEvaluationScope, commitIsAncestor, recordedPlanCommits, extractTaskCommitRefs } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -43,9 +43,7 @@ const { frontmatterKeyHasValue, extractFrontmatter, rawFrontmatterMapping } = fr
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module (#5354)
 import coreUtilsMod = require('./core-utils.cjs');
 const { summaryCandidates } = coreUtilsMod;
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module (#5354)
-import configFileReadMod = require('./config-file-read.cjs');
-const { printablePath } = configFileReadMod;
+import { toPosixPath } from './shell-command-projection.cjs';
 
 interface TddPlanRowBase {
   planId: string;
@@ -56,35 +54,29 @@ interface TddPlanRowBase {
   greenFrom?: string[];
   /** Only set on a FAIL row released by a recorded, attributed acceptance in the phase's TDD-DEVIATIONS.md (#6451). */
   deviationAccepted?: true;
-  /** Evidence this row could not use, named with the reason (ADR-3473 §4). */
-  discarded?: { input: typeof TDD_DISCARDED[keyof typeof TDD_DISCARDED]; why: string }[];
+  /** The pass rests on the ship step's `## TDD Audit` table, not on reachable commits (#5354). */
+  recorded?: true;
 }
 
 export const TDD_ROW_STATUS = Object.freeze({ PASS: 'Pass', FAIL: 'FAIL', NOT_EVALUABLE: 'NotEvaluable' } as const);
-export const TDD_DISCARDED = Object.freeze({ SUMMARY: 'summary' } as const);
 
 export const TDD_ROW_REASON = Object.freeze({
   GREEN_BEFORE_RED: 'green_before_red',
-  /** NotEvaluable: no live plan commit, and the SUMMARY task commits were squashed away (#5354). */
-  SUMMARY_UNREACHABLE: 'summary_unreachable',
+  /** NotEvaluable: an executed plan with no reachable commit and no recorded one (#5354). */
+  NO_EVIDENCE: 'no_evidence',
 } as const);
 
 /** A `NotEvaluable` row always says why (#5354); `reason` on a FAIL row is set only on an order violation (#5275), a missing commit is told by `missing`. */
 type TddRowVerdict =
-  | { status: typeof TDD_ROW_STATUS.NOT_EVALUABLE; missing: string[]; reason: typeof TDD_ROW_REASON.SUMMARY_UNREACHABLE }
+  | { status: typeof TDD_ROW_STATUS.NOT_EVALUABLE; missing: string[]; reason: typeof TDD_ROW_REASON.NO_EVIDENCE }
   | { status: typeof TDD_ROW_STATUS.PASS; missing: string[] }
   | { status: typeof TDD_ROW_STATUS.FAIL; missing: string[]; reason?: typeof TDD_ROW_REASON.GREEN_BEFORE_RED };
 type TddPlanRow = TddPlanRowBase & TddRowVerdict;
 
 /** The `Plan {id} not evaluable: {why}` text of each `NotEvaluable` reason. */
 export const TDD_NOT_EVALUABLE_WHY = Object.freeze({
-  [TDD_ROW_REASON.SUMMARY_UNREACHABLE]: 'its SUMMARY task commits are unreachable from HEAD (squashed); not counted as a violation.',
+  [TDD_ROW_REASON.NO_EVIDENCE]: 'no commit of the plan or its SUMMARY is reachable from HEAD and no TDD Audit records the plan; not counted as a violation.',
 } as const);
-
-// Cap for the repo-controlled SUMMARY.md the gate reads; a real one is a few KiB, anything bigger is not read.
-export const SUMMARY_MAX_BYTES = 64 * 1024;
-/** Most distinct SUMMARY task commits probed per plan (#5354): each costs git spawns, so repo text must not set their number. */
-export const SUMMARY_REFS_MAX = 64;
 
 /**
  * True when the plan's frontmatter declares `type: tdd` (CRLF included, #2449). The block is the
@@ -137,16 +129,17 @@ interface PlanCommit {
 /**
  * The plan's own commits (`test`, `feat`, `refactor`, …) — those that touched at least one path
  * (`pathspecs: ['.']`, as the old `git log -- .` lookup did) — with the sha the ordering check needs.
- * An unresolvable scope (git unavailable, an id that is not `<phase>-<plan>`) is "no commits".
+ * An unresolvable scope (git unavailable, an id that is not `<phase>-<plan>`) is "no commits"; `answered` tells
+ * the two apart.
  */
-function planCommits(ctx: ProjectContext, planId: string): PlanCommit[] {
+function planCommits(ctx: ProjectContext, planId: string): { commits: PlanCommit[]; answered: boolean } {
   const scope = resolveEvaluationScope(ctx, { kind: 'plan', planId }, { pathspecs: ['.'], commitsOnly: true });
   const commits: PlanCommit[] = [];
   for (const commit of scope.commits) {
     const kind = /^([a-z]+)\(/.exec(commit.subject)?.[1];
     if (kind) commits.push({ sha: commit.sha, kind });
   }
-  return commits;
+  return { commits, answered: scope.status === 'resolved' };
 }
 
 const shasOfKind = (commits: readonly PlanCommit[], kind: string): string[] =>
@@ -200,48 +193,35 @@ function unreadableReview(phase: string, tddPlans: number, unreadable: Unreadabl
 }
 
 /**
- * Whether commit `sha` was squashed away: git knows it, says it is not an ancestor of HEAD, and the history is
- * complete. A hash git does not know cannot be told from a forged one, so it is no squash evidence (`unreadable`),
- * as is a git call with no answer. A shallow clone cuts reachable commits off too, so there nothing is gone.
+ * The recorded evidence of one plan (#5354): `red` when the table has its `test(...)`, and the plans (itself or a
+ * dependent, #4867) whose GREEN the table lists after that RED. The table is oldest first, so list order is commit order.
  */
-function commitIsGone(ctx: ProjectContext, sha: string, historyComplete: () => Evidence<boolean>): Evidence<boolean> {
-  const ancestor = commitIsAncestor(ctx, sha, 'HEAD');
-  if (ancestor === true) return evidenceFound(false);
-  if (ancestor === false) {
-    const complete = historyComplete();
-    if (complete.kind === 'found' && !complete.value) return evidenceUnreadable('the history is incomplete (shallow clone), so nothing in it reads as squashed');
-    return complete;
-  }
-  const known = commitIsKnown(ctx, sha);
-  if (known.kind === 'unreadable') return known;
-  return evidenceUnreadable(known.kind === 'found' && known.value ? 'git could not answer for a task commit it lists' : 'git does not know a task commit it lists');
+function recordedEvidence(planId: string, recorded: readonly { planId: string; kind: string }[]): { red: boolean; refactor: boolean; greenBy: string[] } {
+  const redAt = recorded.findIndex((c) => c.planId === planId && c.kind === 'test');
+  const later = redAt < 0 ? [] : recorded.slice(redAt + 1).filter((c) => GREEN_KINDS.includes(c.kind));
+  return {
+    red: redAt >= 0,
+    refactor: recorded.some((c) => c.planId === planId && c.kind === 'refactor'),
+    greenBy: [...new Set(later.map((c) => c.planId))].sort(),
+  };
 }
 
+/** Most SUMMARY task commits probed per plan (#5354): each costs a git spawn, so repo text must not set their number. */
+const SUMMARY_REFS_MAX = 64;
+
 /**
- * #5354: whether the plan's SUMMARY names task commits that are all gone from HEAD, with some task subject gone too
- * (subjects that survive mean a rebase or amend rewrote the plan). The first existing candidate name
- * (`summaryCandidates`) decides. `unreadable` names why the SUMMARY earned nothing.
+ * #5354: whether the plan ran (its SUMMARY exists; the first of `summaryCandidates` decides) and no task commit the
+ * SUMMARY names is reachable from HEAD. A hash git does not know is unreachable: a squash prunes it.
  */
-function summaryCommitsAllUnreachable(ctx: ProjectContext, phaseDir: string, planPath: string, historyComplete: () => Evidence<boolean>): Evidence<boolean> {
+function ranWithoutReachableCommits(ctx: ProjectContext, phaseDir: string, planPath: string): boolean {
   for (const candidate of summaryCandidates(toPosixPath(path.relative(phaseDir, planPath)))) {
-    const unused = (why: string): Evidence<boolean> => evidenceUnreadable(`${candidate}: ${why}`);
-    const summary = readBoundedTextEvidence(path.join(phaseDir, candidate), SUMMARY_MAX_BYTES);
+    const summary = readTextEvidence(path.join(phaseDir, candidate));
     if (summary.kind === 'none') continue;
-    if (summary.kind === 'unreadable') return unused(summary.reason);
+    if (summary.kind === 'unreadable') return false;
     const refs = [...new Set(extractTaskCommitRefs(summary.value))];
-    if (refs.length > SUMMARY_REFS_MAX) return unused(`it lists more than ${SUMMARY_REFS_MAX} task commits`);
-    for (const id of refs) {
-      const gone = commitIsGone(ctx, id, historyComplete);
-      if (gone.kind === 'unreadable') return unused(gone.reason);
-      if (gone.kind !== 'found' || !gone.value) return evidenceFound(false);
-    }
-    if (refs.length === 0) return evidenceFound(false);
-    // A failed subject lookup leans to FAIL, like a rewrite.
-    const occurs = subjectsOccurOnHead(ctx, refs);
-    if (occurs.kind === 'unreadable') return unused(occurs.reason);
-    return evidenceFound(occurs.kind === 'found' && !occurs.value);
+    return refs.length <= SUMMARY_REFS_MAX && !refs.some((ref) => commitIsAncestor(ctx, ref, 'HEAD') === true);
   }
-  return evidenceFound(false);
+  return false;
 }
 
 export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
@@ -349,12 +329,9 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
 
   // For each TDD plan, extract the plan ID (e.g. "01-02-PLAN.md" → "01-02") and check git log
   const rows: TddPlanRow[] = [];
-  // One shallow-clone probe per run: history completeness is the same for every plan.
-  let complete: Evidence<boolean> | undefined;
-  const historyComplete = (): Evidence<boolean> => complete ??= commitHistoryComplete(ctx);
   for (const planPath of tddPlanFiles) {
     const planId = path.basename(planPath, '-PLAN.md');
-    const commits = planCommits(ctx, planId);
+    const { commits, answered } = planCommits(ctx, planId);
     const reds = shasOfKind(commits, 'test');
     const red = reds.length > 0;
     const refactor = commits.some((c) => c.kind === 'refactor');
@@ -373,7 +350,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     // own commits alone.
     const dependentGreens = ownOk
       ? []
-      : transitiveDependents(planId, dependents).map((id) => ({ id, greens: greenShas(planCommits(ctx, id)) }));
+      : transitiveDependents(planId, dependents).map((id) => ({ id, greens: greenShas(planCommits(ctx, id).commits) }));
     const greenFrom = dependentGreens.filter((d) => inOrder(d.greens)).map((d) => d.id);
     const green = ownOk || greenFrom.length > 0;
     const anyGreenCommit = ownGreens.length > 0 || dependentGreens.some((d) => d.greens.length > 0);
@@ -381,22 +358,30 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     const missing: string[] = [];
     if (!red) missing.push('RED');
     if (!anyGreenCommit) missing.push('GREEN');
-    // #5354: no live plan commit and the SUMMARY's task commits are all gone: squashed away, not skipped.
-    const summary = missing.length > 0 && commits.length === 0
-      ? summaryCommitsAllUnreachable(ctx, phaseDir, planPath, historyComplete)
-      : undefined;
+    // #5354: reachable commits that do not pass fall back to the recorded evidence of this phase.
+    const passed = missing.length === 0 && green;
+    const recorded = passed ? null : recordedPlanCommits(ctx, [planId, ...transitiveDependents(planId, dependents)], phaseDir);
+    const record = recorded === null ? undefined : recordedEvidence(planId, recorded);
+    const recordPass = record !== undefined && record.greenBy.length > 0;
+    const noEvidence = answered && commits.length === 0 && recorded !== null && !recorded.some((c) => c.planId === planId)
+      && ranWithoutReachableCommits(ctx, phaseDir, planPath);
     // Both commit kinds exist but no GREEN follows a RED: its own reason. A row that fails for a
     // missing commit keeps the exact shape it always had (`missing` already says why).
-    const verdict: TddRowVerdict = summary?.kind === 'found' && summary.value
-      ? { status: TDD_ROW_STATUS.NOT_EVALUABLE, missing, reason: TDD_ROW_REASON.SUMMARY_UNREACHABLE }
-      : missing.length === 0 && green
-        ? { status: TDD_ROW_STATUS.PASS, missing }
+    const verdict: TddRowVerdict = passed || recordPass
+      ? { status: TDD_ROW_STATUS.PASS, missing: [] }
+      : noEvidence
+        ? { status: TDD_ROW_STATUS.NOT_EVALUABLE, missing, reason: TDD_ROW_REASON.NO_EVIDENCE }
         : { status: TDD_ROW_STATUS.FAIL, missing, ...(missing.length === 0 ? { reason: TDD_ROW_REASON.GREEN_BEFORE_RED } : {}) };
+    const suppliers = recordPass ? (record.greenBy.includes(planId) ? [] : record.greenBy) : greenFrom;
 
     rows.push({
-      planId, red, green, refactor, ...verdict,
-      ...(greenFrom.length > 0 ? { greenFrom } : {}),
-      ...(summary?.kind === 'unreadable' ? { discarded: [{ input: TDD_DISCARDED.SUMMARY, why: printablePath(summary.reason) }] } : {}),
+      planId,
+      red: recordPass || red,
+      green: recordPass || green,
+      refactor: refactor || (record?.refactor ?? false),
+      ...verdict,
+      ...(suppliers.length > 0 ? { greenFrom: suppliers } : {}),
+      ...(recordPass ? { recorded: true as const } : {}),
       ...(verdict.status === TDD_ROW_STATUS.FAIL && acceptedDeviations.has(planId) ? { deviationAccepted: true as const } : {}),
     });
   }
@@ -429,8 +414,8 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
   for (const n of notEvaluable) {
     table += `\n\nPlan ${n.planId} not evaluable: ${TDD_NOT_EVALUABLE_WHY[n.reason]}`;
   }
-  for (const r of rows) {
-    for (const d of r.discarded ?? []) table += `\n\nPlan ${r.planId} ${d.input} not used: ${d.why}.`;
+  for (const r of rows.filter((row) => row.recorded)) {
+    table += `\n\nPlan ${r.planId} passes on the TDD Audit record of this phase.`;
   }
 
   for (const r of rows.filter((row) => row.deviationAccepted)) {

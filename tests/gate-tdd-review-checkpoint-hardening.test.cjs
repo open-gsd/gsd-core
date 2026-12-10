@@ -9,20 +9,20 @@
  *   H2  the plan id (a plan FILE NAME) reaches `git log --grep` as a LITERAL: a metacharacter in it
  *       can no longer satisfy RED/GREEN with an unrelated commit, while an ordinary id like
  *       `03.1-02` still matches its own commits.
- *   #5354 the `NotEvaluable` row for a plan whose SUMMARY task commits were squashed away. `readBoundedTextEvidence` is tested in gate-evidence.test.cjs.
+ *   #5354 after a squash merge the `## TDD Audit` record in the squash commit passes the plan; with no record and
+ *       no reachable commit the row is `NotEvaluable`.
  */
 
 const { test, describe, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs');
-const { git, w, commit, plan, tddProject, PHASE, SUMMARY, writeTddPlan, startFeature } = require('./helpers/gate-tdd-git.cjs');
-const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+const { createTempGitProject, cleanup } = require('./helpers.cjs');
+const { git, w, commit, plan, tddProject, SUMMARY } = require('./helpers/gate-tdd-git.cjs');
 
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
-  evaluateTddReviewCheckpoint, SUMMARY_MAX_BYTES, SUMMARY_REFS_MAX, TDD_DISCARDED, TDD_NOT_EVALUABLE_WHY, TDD_ROW_REASON, TDD_ROW_STATUS,
+  evaluateTddReviewCheckpoint, TDD_NOT_EVALUABLE_WHY, TDD_ROW_REASON, TDD_ROW_STATUS,
 } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
 
 function withProject(planFiles, commits, fn) {
@@ -143,117 +143,73 @@ const RG = ['test(01-01): red', 'feat(01-01): green'];
 const dirs = [];
 afterEach(() => { while (dirs.length) cleanup(dirs.pop()); });
 
-/** A SUMMARY whose `## Task Commits` lists one row per hash. */
-const summaryOf = (hashes) => `# done\n\n## Task Commits\n\n${hashes.map((h, i) => `${i + 1}. **Task ${i + 1}: x** - \`${h}\``).join('\n')}\n`;
-const summaryFile = (dir) => path.join(dir, SUMMARY);
+/** The `## TDD Audit` section ship.md step 8 writes, one `| `sha` subject |` pair per row. */
+const audit = (rows) => [
+  'Phase 1 (#1)', '', '## TDD Audit', '', '| Test commit | Impl commit | gate-status |', '|---|---|---|',
+  ...rows.map(([test, impl]) => `| ${test ? `\`a1b2c3d\` ${test}` : '—'} | ${impl ? `\`e4f5a6b\` ${impl}` : '—'} | skill |`),
+  '', 'gate-status: skill=1, fallback=0, exempt=0, missing=0',
+].join('\n');
 
-/** Squash `feature` onto `base` as one commit on a new `merged` branch. */
-function squash(dir, base, subject = 'feat: squashed') {
+const summaryOf = (hash) => `# done\n\n## Task Commits\n\n1. **Task 1: x** - \`${hash}\`\n`;
+
+/**
+ * `subjects` committed on `feature`, squashed with `message` onto a `merged` branch; `feature` is then deleted and
+ * its objects pruned, as after the issue's repro.
+ */
+function squashed(message, subjects = RG, { touchPhase = true, refs = false } = {}) {
+  const { dir, base } = tddProject(subjects);
+  dirs.push(dir);
+  if (touchPhase) commit(dir, SUMMARY, 'docs: summary', refs ? summaryOf(git(dir, 'rev-parse', 'HEAD')) : '# summary\n');
   git(dir, 'checkout', '-q', '-b', 'merged', base);
   git(dir, 'merge', '--squash', 'feature');
-  git(dir, 'commit', '-q', '-m', subject);
+  git(dir, 'commit', '-q', '--cleanup=verbatim', '-m', message);
+  git(dir, 'branch', '-q', '-D', 'feature');
+  git(dir, 'reflog', 'expire', '--expire=now', '--all');
+  git(dir, 'gc', '-q', '--prune=now');
+  return dir;
 }
 
 describe('#5354 tdd review checkpoint after a squash', () => {
-  /** `subjects` committed on `feature`; `refs` writes their full hashes into the SUMMARY. */
-  function fixture(subjects = RG, { refs = true, ...options } = {}) {
-    const { dir, base } = tddProject(subjects, options);
-    dirs.push(dir);
-    if (refs) commitSummary(dir, summaryOf(tasks(dir, base)));
-    return { dir, base };
-  }
-  const commitSummary = (dir, text) => commit(dir, SUMMARY, 'docs: summary', text);
-  /** Replace the SUMMARY on `feature`, then squash: no listed commit is reachable. */
-  function squashWithSummary(dir, base, text) {
-    commitSummary(dir, text);
-    squash(dir, base);
-  }
-  const tasks = (dir, base) => git(dir, 'rev-list', '--reverse', `${base}..HEAD`).split('\n');
-  const padTo = (text, size) => text + ' '.repeat(size - Buffer.byteLength(text));
-  const moveBase = (dir, base, name) => { git(dir, 'checkout', '-q', '-b', name, base); commit(dir, 'moved.txt', 'chore: moved base'); };
-
-  const squashAndRename = (d, b) => { squash(d, b); fs.renameSync(summaryFile(d), path.join(d, PHASE, '01-01-PLAN-SUMMARY.md')); };
-
-  const NOT_EVALUABLE = { status: TDD_ROW_STATUS.NOT_EVALUABLE, reason: TDD_ROW_REASON.SUMMARY_UNREACHABLE, violations: 0, block: false };
+  const RED = 'test(01-01): red';
+  const GREEN = 'feat(01-01): green';
+  const PASS = { status: TDD_ROW_STATUS.PASS, violations: 0, block: false, outcome: 'pass' };
+  const NONE = { status: TDD_ROW_STATUS.NOT_EVALUABLE, reason: TDD_ROW_REASON.NO_EVIDENCE, violations: 0, block: false, outcome: 'advisory' };
   const FAIL = { status: TDD_ROW_STATUS.FAIL, violations: 1 };
-  const NAMED = { ...FAIL, discarded: [TDD_DISCARDED.SUMMARY] };
   const SCENARIOS = [
-    { name: 'a squashed plan whose SUMMARY task commits are unreachable is not evaluable, not a failure', setup: (d, b) => squash(d, b), expect: { ...NOT_EVALUABLE, outcome: 'advisory' } },
-    { name: '7-char SUMMARY ids in a CRLF file are read', setup: (d, b) => squashWithSummary(d, b, summaryOf(tasks(d, b).map((h) => h.slice(0, 7))).replace(/\n/g, '\r\n')), expect: NOT_EVALUABLE },
-    { name: 'an absent primary SUMMARY falls through to a later candidate name', setup: squashAndRename, expect: NOT_EVALUABLE },
-    { name: 'a squash whose title repeats one task subject is still not evaluable', subjects: ['chore: red', 'chore: green'], setup: (d, b) => squash(d, b, 'chore: green'), expect: NOT_EVALUABLE },
-    { name: '(control) an existing primary SUMMARY decides over a later candidate name', setup: (d, b) => { squashAndRename(d, b); w(d, SUMMARY, '# done\n'); }, expect: { ...FAIL, discarded: [] } },
-    // A hash git does not know cannot be told from a forged one, so it is no squash evidence.
-    { name: 'a SUMMARY id git does not know fails the plan and is named on the row', subjects: ['chore: x'], setup: (d) => w(d, SUMMARY, summaryOf(['d'.repeat(40)])), expect: NAMED },
-    { name: 'a squashed-away commit beside an unknown id fails', setup: (d, b) => squashWithSummary(d, b, summaryOf([git(d, 'rev-parse', 'HEAD'), 'd'.repeat(40)])), expect: NAMED },
-    { name: '(control) reachable SUMMARY commits are no squash', subjects: ['chore: notes'], expect: { ...FAIL, discarded: [] } },
-    { name: '(control) a live plan commit is never overridden by unreachable SUMMARY commits', subjects: ['chore: a'], setup: (d, b) => { squash(d, b); commit(d, 'red.txt', 'test(01-01): red'); }, expect: { ...FAIL, missing: ['GREEN'] } },
-    { name: '(control) unscoped commits cherry-picked onto a moved base are a rewrite, not a squash', subjects: ['chore: a', 'chore: b'], setup: (d, b) => { moveBase(d, b, 'rebased'); git(d, 'cherry-pick', `${b}..feature`); }, expect: { ...FAIL, missing: ['RED', 'GREEN'] } },
-    // The object store still holds the commits, so only the shallow marker keeps them from reading as squashed.
-    { name: 'an incomplete history never reads a commit as squashed, and the row says so', setup: (d, b) => { squash(d, b); w(d, '.git/shallow', `${git(d, 'rev-parse', 'HEAD')}\n`); }, expect: NAMED },
-    { name: '(control) a SUMMARY that names no task commit fails with nothing discarded', subjects: ['chore: a'], opts: { refs: false }, setup: (d, b) => squash(d, b), expect: { ...FAIL, discarded: [] } },
-    { name: 'a symlinked SUMMARY earns nothing and is named on the row', skip: process.platform === 'win32', setup: (d, b) => { squash(d, b); const real = path.join(d, 'real-summary.md'); fs.renameSync(summaryFile(d), real); fs.symlinkSync(real, summaryFile(d)); }, expect: NAMED },
-    { name: '(control) no commits and no SUMMARY fails', subjects: [], opts: { refs: false, summary: false }, expect: FAIL },
-    ...[[-1, NOT_EVALUABLE], [0, NOT_EVALUABLE], [1, NAMED]].map(([delta, expect]) => ({
-      name: `a SUMMARY of SUMMARY_MAX_BYTES${delta < 0 ? delta : `+${delta}`} bytes reads ${expect.status}`,
-      setup: (d, b) => squashWithSummary(d, b, padTo(fs.readFileSync(summaryFile(d), 'utf8'), SUMMARY_MAX_BYTES + delta)), expect,
-    })),
-    ...[[-1, NOT_EVALUABLE], [0, NOT_EVALUABLE], [1, NAMED]].map(([delta, expect]) => ({
-      name: `SUMMARY_REFS_MAX${delta < 0 ? delta : `+${delta}`} task commits read ${expect.status}`,
-      subjects: Array.from({ length: SUMMARY_REFS_MAX + delta }, (_, i) => `chore: task ${i + 1}`), setup: (d, b) => squash(d, b), expect,
-    })),
+    { name: 'a recorded RED/GREEN pair passes after the branch is deleted and pruned', dir: () => squashed(audit([[RED, GREEN]])), expect: { ...PASS, recorded: true } },
+    { name: 'a record with CRLF lines is read', dir: () => squashed(audit([[RED, GREEN]]).replace(/\n/g, '\r\n')), expect: PASS },
+    { name: 'no record and no reachable commit is not evaluable', dir: () => squashed('feat: squashed'), expect: NONE },
+    { name: 'SUMMARY task commits pruned from the object store are not evaluable', dir: () => squashed('feat: squashed', RG, { refs: true }), expect: NONE },
+    { name: '(control) an executed plan whose SUMMARY task commits are reachable fails', dir: () => { const { dir } = tddProject(['chore: a']); dirs.push(dir); commit(dir, SUMMARY, 'docs: summary', summaryOf(git(dir, 'rev-parse', 'HEAD'))); return dir; }, expect: FAIL },
+    { name: 'a table outside the TDD Audit section is no record', dir: () => squashed(`## TDD Audit\n\n## Other\n\n| \`a1b2c3d\` ${RED} | \`e4f5a6b\` ${GREEN} |`), expect: NONE },
+    { name: 'a record in a commit that did not touch the phase directory is not read', dir: () => squashed(audit([[RED, GREEN]]), RG, { touchPhase: false }), expect: NONE },
+    { name: 'a record without a RED fails', dir: () => squashed(audit([[null, GREEN]])), expect: { ...FAIL, missing: ['RED', 'GREEN'] } },
+    { name: 'a recorded GREEN before its RED fails', dir: () => squashed(audit([[null, GREEN], [RED, null]])), expect: FAIL },
+    { name: "another plan's record gives no credit", dir: () => squashed(audit([['test(01-02): red', 'feat(01-02): green']])), expect: NONE },
+    { name: '(control) a plan that never had RED still fails', dir: () => { const { dir } = tddProject([GREEN]); dirs.push(dir); return dir; }, expect: { ...FAIL, missing: ['RED'] } },
+    { name: 'a later fix on the squash does not discard the record', dir: () => { const d = squashed(audit([[RED, GREEN]])); commit(d, 'later.txt', 'fix(01-01): follow-up'); return d; }, expect: PASS },
   ];
-  for (const { name, skip = false, subjects, opts, setup, expect } of SCENARIOS) {
-    test(name, { skip }, () => {
-      const made = fixture(subjects, opts);
-      setup?.(made.dir, made.base);
-      const r = run(made.dir);
+  for (const { name, dir, expect } of SCENARIOS) {
+    test(name, () => {
+      const r = run(dir());
       const [row] = r.payload.rows;
-      assert.equal(row.status, expect.status);
-      for (const key of ['missing', 'reason']) if (key in expect) assert.deepEqual(row[key], expect[key]);
+      for (const key of ['status', 'reason', 'missing', 'recorded']) if (key in expect) assert.deepEqual(row[key], expect[key]);
       assert.equal(r.payload.violations, expect.violations);
-      if (expect.discarded) assert.deepEqual((row.discarded ?? []).map((d) => d.input), expect.discarded);
       for (const key of ['block', 'outcome']) if (key in expect) assert.equal(r[key], expect[key]);
     });
   }
 
-  for (const [lookup, matches] of [
-    ['ancestry', (args) => args[0] === 'merge-base'],
-    ['history-completeness', (args) => args.includes('--is-shallow-repository')],
-    ['subject', (args) => args.includes('--no-walk=unsorted')],
-  ]) {
-    test(`a timed-out ${lookup} lookup for a SUMMARY commit is a failure, not "squashed"`, (t) => {
-      const { dir, base } = fixture();
-      squash(dir, base);
-      const real = shell.execGit;
-      const timedOut = { exitCode: 124, stdout: '', stderr: '', signal: 'SIGTERM', error: null, timedOut: true };
-      t.mock.method(shell, 'execGit', (args, opts) => (matches(args) ? timedOut : real(args, opts)));
-      const [row] = run(dir).payload.rows;
-      assert.equal(row.status, TDD_ROW_STATUS.FAIL);
-      assert.deepEqual(row.discarded?.map((d) => d.input), [TDD_DISCARDED.SUMMARY]);
-    });
-  }
+  test("a dependent plan's recorded GREEN supplies a RED-only plan (#4867)", () => {
+    const dir = squashed(audit([[RED, 'feat(01-02): fix']]), [RED, 'feat(01-02): fix']);
+    w(dir, SUMMARY.replace('01-01-SUMMARY', '01-02-PLAN'), plan('type: execute\ndepends_on: [01-01]'));
+    const [row] = run(dir).payload.rows;
+    assert.equal(row.status, TDD_ROW_STATUS.PASS);
+    assert.deepEqual(row.greenFrom, ['01-02']);
+  });
 
   test('the row vocabulary is closed', () => {
     assert.deepEqual(Object.keys(TDD_ROW_STATUS).sort(), ['FAIL', 'NOT_EVALUABLE', 'PASS']);
-    assert.deepEqual(Object.keys(TDD_ROW_REASON).sort(), ['GREEN_BEFORE_RED', 'SUMMARY_UNREACHABLE']);
-    assert.deepEqual(Object.keys(TDD_DISCARDED).sort(), ['SUMMARY']);
-    assert.deepEqual(Object.keys(TDD_NOT_EVALUABLE_WHY), [TDD_ROW_REASON.SUMMARY_UNREACHABLE]);
-  });
-
-  test('a plan squashed away in a planning.sub_repos sub-repo is not evaluable', () => {
-    const root = createTempDir('gate-5354-ws-');
-    dirs.push(root);
-    const app = path.join(root, 'app');
-    fs.mkdirSync(app);
-    git(app, 'init', '-q');
-    git(app, 'commit', '-q', '--allow-empty', '-m', 'docs: base');
-    const base = startFeature(app);
-    commit(app, 'a.txt', 'chore: red');
-    w(root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['app'] } }));
-    writeTddPlan(root);
-    w(root, SUMMARY, summaryOf([git(app, 'rev-parse', 'HEAD')]));
-    squash(app, base);
-    assert.equal(run(root).payload.rows[0].status, TDD_ROW_STATUS.NOT_EVALUABLE);
+    assert.deepEqual(Object.keys(TDD_ROW_REASON).sort(), ['GREEN_BEFORE_RED', 'NO_EVIDENCE']);
+    assert.deepEqual(Object.keys(TDD_NOT_EVALUABLE_WHY), [TDD_ROW_REASON.NO_EVIDENCE]);
   });
 });
