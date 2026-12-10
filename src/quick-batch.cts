@@ -1066,31 +1066,31 @@ function resumeBatch(
   }
 }
 
-// ─── Pending items (#6389) ────────────────────────────────────────────────────
+// ─── Items the quick prune must not run past (#6389) ──────────────────────────
 
-/** One batch item that is still `pending`. */
-interface PendingBatchItem {
+/** One batch item whose STATE row the quick prune must leave alone. */
+interface UnprunableBatchItem {
   batchId: string;
   quickId: string;
+  status: string;
 }
 
 /**
- * Every `pending` item of every batch under `<planning dir>/quick-batches/` (the directory `createBatch` writes,
- * workstream- and project-aware through `planningDir`), in directory-name order. Used by
- * `state prune --keep-recent-quick` (#6389), which refuses while any is pending: a pending item is the only kind that
- * can still append a STATE row (`resumeBatch` dispatches pending items only, and reads "the item is not complete but
- * its row exists" as a crash after the row write, so a pruned row would make it run again). A `failed` item is never
- * retried and a `blocked` one has never run, so neither has a row to protect and neither blocks the prune (#7006
- * review); a blocked item that `resumeBatch` later returns to pending blocks it from then on.
+ * The items of every batch under `<planning dir>/quick-batches/` (the directory `createBatch` writes, workstream-
+ * and project-aware through `planningDir`) that `state prune --keep-recent-quick` (#6389) must not run past, in
+ * directory-name order: every `pending` item (it can still run and append its row), and every `failed` or `blocked`
+ * item whose row is already in `stateContent`. `completeQuickItem` completes either status too, and when its STATE
+ * write lands but its manifest write fails the item keeps its status with its row in STATE.md; `resumeBatch`
+ * completes it from that row, and a retried completion reads STATE.md only, so a pruned row would be appended again
+ * (#7006 review). A failed or blocked item without a row has nothing to protect and does not count, so such a batch
+ * never blocks the prune for good; one with a row stops counting once a resume completes it.
  *
- * Fails closed: a manifest that cannot be read (other than an absent `BATCH.json`, which is not a batch; a FIFO,
- * device or directory there, or a link to one, counts as unreadable and is never opened for a blocking read), is not
- * JSON, has no `items` array, or has an item whose `status` is not one of the batch schema's makes the whole answer
- * `{ok:false}`, since it cannot be shown to hold no pending item. An absent `quick-batches` directory means no batch.
- * Deliberately lighter than `loadBatch` (no worktree or DAG checks): only the statuses matter here.
+ * Fails closed (`{ok:false}`) on a manifest that cannot be read (a FIFO, device or directory there, or a link to
+ * one, is never opened for a blocking read; an absent `BATCH.json` is not a batch), is not JSON, has no `items`
+ * array, or has an item with a status outside the batch schema. No `quick-batches` directory means no batch.
  */
-function findPendingBatchItems(ctx: ProjectContext): Result<PendingBatchItem[]> {
-  requireProjectContext(ctx, 'findPendingBatchItems');
+function findUnprunableBatchItems(ctx: ProjectContext, stateContent: string): Result<UnprunableBatchItem[]> {
+  requireProjectContext(ctx, 'findUnprunableBatchItems');
   const batchesDir = path.join(planningDir(ctx), 'quick-batches');
   let entries: string[];
   try {
@@ -1099,7 +1099,7 @@ function findPendingBatchItems(ctx: ProjectContext): Result<PendingBatchItem[]> 
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { ok: true, value: [] };
     return { ok: false, reason: `unable to read ${batchesDir}: ${(err as Error).message}` };
   }
-  const pending: PendingBatchItem[] = [];
+  const unprunable: UnprunableBatchItem[] = [];
   for (const name of entries) {
     const entryPath = path.join(batchesDir, name);
     let isDir: boolean;
@@ -1131,16 +1131,17 @@ function findPendingBatchItems(ctx: ProjectContext): Result<PendingBatchItem[]> 
       if (item === null || typeof item !== 'object' || typeof item.status !== 'string' || !VALID_STATUSES.has(item.status)) {
         return { ok: false, reason: `${manifestPath} has an item without a valid status` };
       }
-      if (item.status === 'pending') {
-        pending.push({ batchId, quickId: typeof item.quick_id === 'string' ? item.quick_id : '?' });
+      const quickId = typeof item.quick_id === 'string' ? item.quick_id : '?';
+      if (item.status === 'pending' || (item.status !== 'complete' && hasQuickTaskRow(stateContent, quickId))) {
+        unprunable.push({ batchId, quickId, status: item.status });
       }
     }
   }
-  return { ok: true, value: pending };
+  return { ok: true, value: unprunable };
 }
 
 export = {
-  findPendingBatchItems,
+  findUnprunableBatchItems,
   parseTaskList,
   parseTaskListFromFile,
   allocateQuickIds,

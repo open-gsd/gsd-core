@@ -2813,9 +2813,8 @@ describe('#6389: state prune --keep-recent-quick', () => {
     }
   });
 
-  // #7006 review: only a pending item can still append a STATE row (resumeBatch dispatches pending items only; a
-  // failed item is never retried, and a blocked one has never run, so neither has a row the prune could move). A
-  // batch left with failed or blocked items must not block the prune for good.
+  // #7006 review: a failed or blocked item without a row in STATE.md has nothing to protect (resumeBatch never
+  // retries a failed item, and a blocked one has never run). A batch left with them must not block the prune for good.
   for (const statuses of [['complete', 'failed'], ['complete', 'blocked'], ['failed', 'blocked']]) {
     test(`a batch whose other items are ${statuses.join(' and ')} does not block --keep-recent-quick`, () => {
       write(stateDoc({ phase: null }));

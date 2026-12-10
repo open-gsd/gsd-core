@@ -244,7 +244,7 @@ import { tokenizeHeadings, collectSection, collectSections, replaceSection, stri
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { parseMarkdownTable, updateTableCell, deleteTableRow, insertTableRow, splitTableRow, isDelimiterRow, matchTableSchema } from './markdown-table.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6389 quick-batch.cjs is a CommonJS module
-import quickBatchMod = require('./quick-batch.cjs'); // #6389: the pending-batch refusal
+import quickBatchMod = require('./quick-batch.cjs'); // #6389: the batch-item refusal
 import { textEncodingError } from './validate.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import healthDiagnosticTypesMod = require('./health-diagnostic-types.cjs');
@@ -8332,13 +8332,13 @@ function restoreArchiveAfterFailedWrite(
 }
 
 /**
- * #6389: refuse a --keep-recent-quick prune while any quick-task batch has a pending item: a pending item is the only
- * kind that can still append a STATE row, and `resumeBatch` reads "the item is not complete but its row exists" as a
- * crash after the row write, so pruning that row would make it run the item again. Failed and blocked items do not
- * block (#7006 review). A manifest that cannot be read refuses too (it cannot be shown to hold no pending item).
+ * #6389: refuse a --keep-recent-quick prune while a quick-task batch has an item whose row the prune must leave:
+ * a pending item (it can still append its row), or a failed or blocked item whose row is already in `stateContent`
+ * (a completion that wrote the row but not the manifest; `resumeBatch` completes it from that row, #7006 review).
+ * Other failed and blocked items do not block. A manifest that cannot be read refuses too.
  */
-function refuseQuickPruneDuringPendingBatch(ctx: ProjectContext): void {
-  const found = quickBatchMod.findPendingBatchItems(ctx);
+function refuseQuickPruneDuringBatchItems(ctx: ProjectContext, stateContent: string): void {
+  const found = quickBatchMod.findUnprunableBatchItems(ctx, stateContent);
   if (!found.ok) {
     error(
       `state prune --keep-recent-quick: a quick-task batch manifest could not be read (${found.reason}), so it cannot be ` +
@@ -8349,10 +8349,12 @@ function refuseQuickPruneDuringPendingBatch(ctx: ProjectContext): void {
   }
   if (found.value.length > 0) {
     const first = found.value[0];
+    const what = first.status === 'pending' ? 'a pending item' : `a ${first.status} item whose row is already in STATE.md`;
     error(
-      `state prune --keep-recent-quick: quick-task batch ${formatDiagnosticToken(first.batchId)} has a pending item ` +
+      `state prune --keep-recent-quick: quick-task batch ${formatDiagnosticToken(first.batchId)} has ${what} ` +
       `(${formatDiagnosticToken(first.quickId)}${found.value.length > 1 ? `, and ${found.value.length - 1} more` : ''}); ` +
-      'nothing was pruned. Finish or resume the batch (or remove it), then prune again.',
+      'nothing was pruned. Finish or resume the batch (a resume completes an item whose row exists), or remove it, ' +
+      'then prune again.',
       ERROR_REASON.STATE_PRUNE_QUICK_BATCH_UNFINISHED,
     );
   }
@@ -8596,7 +8598,7 @@ function currentPhaseForPrune(ctx: ProjectContext, statePath: string, stateBytes
  * and moves the older rows, verbatim, to STATE-ARCHIVE.md; it needs no phase position. With --keep-recent K too,
  * the phase part runs in the same block and the same STATE.md write when its cutoff (current phase - K, K parsed
  * as the phase-only prune parses it) is positive, and is skipped otherwise (never run at 0). Refuses while a
- * quick-task batch has a pending item. The archive-first transaction, rollback and lock are the phase prune's.
+ * quick-task batch has an item whose row it must leave. The archive-first transaction, rollback and lock are the phase prune's.
  *
  * Result: the phase prune's keys plus `keep_recent_quick` (the N applied: an interrupted block's when the run
  * completed it); `cutoff_phase` is null when no phase part ran, `keep_recent` null without --keep-recent.
@@ -8644,13 +8646,13 @@ function cmdStatePruneQuick(
   });
 
   if (dryRun) {
-    refuseQuickPruneDuringPendingBatch(ctx);
     const dryBytes = platformReadBytesSync(statePath);
     if (dryBytes === null) {
       emit({ error: 'STATE.md not found' }, raw);
       return { pruned: false, error: 'STATE.md not found' };
     }
     const dryContent = dryBytes.toString('utf-8');
+    refuseQuickPruneDuringBatchItems(ctx, dryContent);
     const first = runPruneCore(dryContent, params);
     // The same decision the real run makes, with the archive read-only.
     const archiveBytes = readArchiveSnapshot(archivePath);
@@ -8672,13 +8674,13 @@ function cmdStatePruneQuick(
   let rollback: ArchiveRollback | null = null;
   let applied = params;
   const archived: PrunedSection[] = [];
-  // Locks (#7006 review): the planning lock and, inside it, the STATE.md lock, with the pending-item check inside
+  // Locks (#7006 review): the planning lock and, inside it, the STATE.md lock, with the batch-item check inside
   // both, right before the move. completeQuickItem, createBatch and resumeBatch hold the planning lock (not the
   // STATE.md lock) while they write a row or a manifest, so no batch starts and no item appends its row between the
   // check and the move or during it. The order is phase complete's (planning, then STATE.md); nothing that holds the
   // STATE.md lock takes the planning lock. The dry run above writes nothing and checks without the locks.
   withPlanningLock(ctx, () => readModifyWriteStateMd(statePath, (content) => {
-    refuseQuickPruneDuringPendingBatch(ctx);
+    refuseQuickPruneDuringBatchItems(ctx, content);
     const first = runPruneCore(content, params);
     const published = publishQuickPruneToArchive(statePath, archivePath, first, (at) => runPruneCore(content, at), params, currentPhase);
     applied = published.params;
