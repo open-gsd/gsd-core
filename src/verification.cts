@@ -1909,13 +1909,30 @@ function workflowVerifierOff(ctx: ProjectContext): boolean {
  * and it sits in the planning tree (the `.planning` entry, or the store it
  * points at). A quick task directory, or a `phases/` directory elsewhere, is
  * not one. A relative path resolves against the project root, never the
- * process cwd.
+ * process cwd. The check is physical too (Codex on #7070): the directory's
+ * realpath must sit in its phases root's realpath (`isReportContained`'s
+ * anchor), and that root's realpath in an anchored planning scope
+ * (`enumeratePlanningScopes`: the `.planning` store, a `phases/` store, a
+ * workstream's or project's), so a phase directory symlinked out of the
+ * planning tree neither takes a gates record nor reads `skipped` from one,
+ * while a planning or phases store behind a symlink still does.
  */
 function isPlanningPhaseDirectory(phaseDir: string, ctx: ProjectContext): boolean {
   const resolved = path.resolve(ctx.projectRoot, phaseDir);
   const parent = path.basename(path.dirname(resolved));
   if (parent !== 'phases' && !parent.endsWith('-phases')) return false;
-  return isContainedIn(resolved, path.join(ctx.projectRoot, '.planning')) || isContainedIn(resolved, ctx.planningRoot);
+  if (!isContainedIn(resolved, path.join(ctx.projectRoot, '.planning')) && !isContainedIn(resolved, ctx.planningRoot)) return false;
+  let realDir: string;
+  let realPhasesRoot: string;
+  try {
+    realDir = fs.realpathSync(resolved);
+    realPhasesRoot = fs.realpathSync(planningContainmentRoot(resolved));
+  } catch {
+    return false;
+  }
+  if (realDir === realPhasesRoot || !isContainedIn(realDir, realPhasesRoot)) return false;
+  const stores = resolveContainmentRoots(ctx).planningScopes.map((scope) => scope.real);
+  return stores.some((store) => store !== null && isContainedIn(realPhasesRoot, store));
 }
 
 /**
@@ -1964,8 +1981,22 @@ function planSetDigest(phaseDir: string): string | null {
   return `sha256:${aggregate.digest('hex')}`;
 }
 
+/**
+ * The gates record is a regular file in the phase directory, not a symlink
+ * (one could point out of the planning tree, Codex on #7070), and absent
+ * reads false too.
+ */
+function gatesRecordIsRegularFile(phaseDir: string): boolean {
+  try {
+    return fs.lstatSync(path.join(phaseDir, GATES_RECORD_FILE)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** The gates record exists and was written for exactly the phase's current plan set. */
 function gatesRecordedForPlanSet(phaseDir: string): boolean {
+  if (!gatesRecordIsRegularFile(phaseDir)) return false;
   let recorded: unknown;
   try {
     recorded = JSON.parse(fs.readFileSync(path.join(phaseDir, GATES_RECORD_FILE), 'utf-8'));
@@ -2476,6 +2507,9 @@ function cmdVerificationRecordGates(ctx: ProjectContext, phaseDirArg: string | u
   const digest = planSetDigest(phaseDir);
   if (digest === null) return refuse('plan_set_unreadable');
   const file = path.join(phaseDir, GATES_RECORD_FILE);
+  let existing: fs.Stats | null = null;
+  try { existing = fs.lstatSync(file); } catch { /* no record yet */ }
+  if (existing !== null && !existing.isFile()) return refuse('gates_record_not_a_file');
   const content = `${JSON.stringify({ plan_set_digest: digest }, null, 2)}\n`;
   let current: string | null = null;
   try { current = fs.readFileSync(file, 'utf-8'); } catch { /* no record yet */ }
