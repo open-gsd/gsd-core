@@ -128,7 +128,7 @@ The preconditions below read the filter projections above, so they come first.
 unset TO
 _T=$(printf '%s' "$TARGET" | LC_ALL=C tr -c '[:print:]' '?')
 [ -n "$CURRENT_BRANCH" ] || { echo "Detached HEAD: check out a branch." >&2; exit 1; }
-TARGET_SHA=$(git rev-parse -q --verify "refs/heads/$TARGET^{commit}" || git rev-parse -q --verify "$TARGET^{commit}") || { echo "Unknown target: $_T" >&2; exit 1; }
+TARGET_SHA=$(git rev-parse -q --verify "refs/heads/$TARGET^{commit}" || git rev-parse -q --verify "$TARGET^{commit}") || { printf '%s\n' "Unknown target: $_T" >&2; exit 1; }
 PR_BRANCH="${CURRENT_BRANCH}-pr"
 _P=$(printf '%s' "$PR_BRANCH" | LC_ALL=C tr -c '[:print:]' '?')
 _B=$(printf '%s' "$CURRENT_BRANCH" | LC_ALL=C tr -c '[:print:]' '?')
@@ -185,12 +185,12 @@ fi
 
 # A -pr branch checked out in another worktree cannot be reset: refuse before handle_sub_repos pushes or opens PRs.
 PR_WT=$(_to git for-each-ref --format='%(worktreepath)' "refs/heads/$PR_BRANCH") || { echo "Cannot list the worktrees; re-run." >&2; exit 1; }
-[ -z "$PR_WT" ] || { echo "$_P is checked out in $(printf '%s' "$PR_WT" | LC_ALL=C tr -c '[:print:]' '?'): check out another branch there, then re-run." >&2; exit 1; }
+[ -z "$PR_WT" ] || { printf '%s\n' "$_P is checked out in $(printf '%s' "$PR_WT" | LC_ALL=C tr -c '[:print:]' '?'): check out another branch there, then re-run." >&2; exit 1; }
 # A leftover -pr branch is reset only when already merged. Refuse before handle_sub_repos pushes or opens PRs.
-[ -z "$PR_BRANCH_TIP" ] || [ -n "$PR_BRANCH_MERGED" ] || [ -z "$LOOKUP_FAILED" ] || { echo "Cannot check whether $_P is merged. Re-run, or discard it, then re-run:" >&2; echo "  discard: git branch -D $(shq "$PR_BRANCH")" >&2; exit 1; }
+[ -z "$PR_BRANCH_TIP" ] || [ -n "$PR_BRANCH_MERGED" ] || [ -z "$LOOKUP_FAILED" ] || { printf '%s\n' "Cannot check whether $_P is merged. Re-run, or discard it, then re-run:" >&2; echo "  discard: git branch -D $(shq "$PR_BRANCH")" >&2; exit 1; }
 if [ -n "$PR_BRANCH_TIP" ] && { [ -z "$PR_BRANCH_MERGED" ] || [ "$PENDING_VERDICT" = unproven ]; }; then
-  if [ -z "$PR_BRANCH_MERGED" ]; then echo "$_P exists and is not merged into $_T (if it was merged on a remote $_T, update $_T and re-run). Else choose one, then re-run:" >&2
-  else echo "$_P is merged into $_T but no longer holds the pending build $PENDING_TIP. Choose one, then re-run:" >&2; fi
+  if [ -z "$PR_BRANCH_MERGED" ]; then printf '%s\n' "$_P exists and is not merged into $_T (if it was merged on a remote $_T, update $_T and re-run). Else choose one, then re-run:" >&2
+  else printf '%s\n' "$_P is merged into $_T but no longer holds the pending build $PENDING_TIP. Choose one, then re-run:" >&2; fi
   if [ "$PENDING_VERDICT" != promote ] && [ "$PENDING_VERDICT" != stale ] && git rev-parse -q --verify "$PENDING_REF" >/dev/null; then
     echo "  published (re-anchor): git update-ref $(shq "$MARKER_REF") \$(git rev-parse $(shq "$PENDING_REF")) && git branch -D $(shq "$PR_BRANCH") && $DISCARD_PENDING" >&2
     echo "  discard: git branch -D $(shq "$PR_BRANCH") && $DISCARD_PENDING" >&2
@@ -202,7 +202,7 @@ fi
 settle_pending
 AHEAD=$(_to git rev-list --count "$CUR" --not "$BASE" "$TARGET_SHA") || { echo "Cannot count the commits; re-run." >&2; exit 1; }
 if [ "$AHEAD" = "0" ]; then
-  echo "No commits ahead of the last published tip (or $_T) — nothing to filter."
+  printf '%s\n' "No commits ahead of the last published tip (or $_T) — nothing to filter."
   exit 0
 fi
 ```
@@ -427,7 +427,7 @@ Mixed planning commits: {N} ({included — structural + transient/other, plannin
 <step name="create_pr_branch">
 ```bash
 # Create PR branch from target; -B resets a merged leftover (the preconditions refused any other).
-TO=60 _to git checkout -q --no-track -B "$PR_BRANCH" "$TARGET_SHA" || { echo "could not create $_P from $_T" >&2; exit 1; }
+TO=60 _to git checkout -q --no-track -B "$PR_BRANCH" "$TARGET_SHA" || { printf '%s\n' "could not create $_P from $_T" >&2; exit 1; }
 ```
 
 Cherry-pick the included commits, in order, filtering `$FILTER_PATHS` out of each one.
@@ -538,13 +538,13 @@ UNMERGED_PATHS_EOF
     git reset -q --hard HEAD
     if git checkout -q "$CURRENT_BRANCH"; then
       git branch -q -D "$PR_BRANCH" 2>/dev/null || true
-      echo "Restored $_B and removed the partial $_P." >&2
+      printf '%s\n' "Restored $_B and removed the partial $_P." >&2
     else
       # Never claim a restore that did not happen — say exactly where they are.
-      echo "Could not return to $_B; you are still on $_P." >&2
+      printf '%s\n' "Could not return to $_B; you are still on $_P." >&2
       echo "Run: git checkout $(shq "$CURRENT_BRANCH") && git branch -D $(shq "$PR_BRANCH")" >&2
     fi
-    echo "Fix the cause (a conflict with $_T, or the git error seen above), then re-run /gsd:pr-branch. If it came from replaying commits already published, re-anchor instead: see the WARNING above." >&2
+    printf '%s\n' "Fix the cause (a conflict with $_T, or the git error seen above), then re-run /gsd:pr-branch. If it came from replaying commits already published, re-anchor instead: see the WARNING above." >&2
     exit 1
   fi
 
@@ -568,7 +568,7 @@ would report itself as failed on every phase that touched STATE.md, which is eve
 # Fail closed: empty lists pass both gates.
 { DIFF_PATHS=$(set -o pipefail; TO=60 _to git diff -z --name-only "$TARGET_SHA"..refs/heads/"$PR_BRANCH" | LC_ALL=C tr '\0' '\n') &&
   DELETED=$(set -o pipefail; TO=60 _to git diff -z --name-only --no-renames --diff-filter=D "$TARGET_SHA"..refs/heads/"$PR_BRANCH" | LC_ALL=C tr '\0' '\n'); } ||
-  { git branch -qD "$PR_BRANCH" && D=deleted || D="not deleted; run git branch -D $(shq "$PR_BRANCH") first"; echo "Cannot read $_P ($D); re-run." >&2; exit 1; }
+  { git branch -qD "$PR_BRANCH" && D=deleted || D="not deleted; run git branch -D $(shq "$PR_BRANCH") first"; printf '%s\n' "Cannot read $_P ($D); re-run." >&2; exit 1; }
 FORBIDDEN=$(grep -Ec "$FORBIDDEN_RE" <<<"$DIFF_PATHS" || true)
 PLANNING_TOTAL=$(grep -c "^\.planning/" <<<"$DIFF_PATHS" || true)
 ALLOWED=$((PLANNING_TOTAL - FORBIDDEN))

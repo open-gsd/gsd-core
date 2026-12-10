@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { refOf } = require('./helpers/pr-branch-filter.cjs');
-const { HOSTILE, git, commitAll, write, commitRound, publish, runSh, mergePr, printedCmd, markerOf, pendingOf, builtOf, refsOf, squashMerge, onlyRound2, ghPrelude, boundsOf, renameFixture, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
+const { HOSTILE, git, commitAll, write, commitRound, publish, runSh, mergePr, printedCmd, markerOf, pendingOf, builtOf, refsOf, prMergedFns, squashMerge, onlyRound2, ghPrelude, boundsOf, renameFixture, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
 describe('#5469 pr-branch published marker (real git): merge-proof', () => {
   const repo = useRepos();
@@ -26,6 +26,15 @@ describe('#5469 pr-branch published marker (real git): merge-proof', () => {
     commitRound(dir, 2);
     onlyRound2(publish(dir), dir);
     assert.equal(markerOf(dir), tip1);
+  });
+
+  test('pr_merged by content keeps the EXIT trap of the session shell (#5469)', () => {
+    const dir = repo();
+    commitRound(dir, 1);
+    assert.equal(publish(dir).status, 0);
+    squashMerge(dir);
+    const r = runSh(`TARGET=main TARGET_SHA=main PR_BRANCH=feature-pr PR_BASE=main\ngsd_run() { shift 3; "$@"; }\ngh() { return 1; }\n${prMergedFns()}\ntrap 'echo kept' EXIT\npr_merged feature-pr; echo "rc=$?"`, dir);
+    assert.deepEqual(splitLines(r.stdout).filter(Boolean), ['rc=0', 'kept']);
   });
 
   // A failed merge lookup says nothing about the merge: dropping the pending build on it would replay published rounds.

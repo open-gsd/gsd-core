@@ -24,14 +24,13 @@ pr_merged() {
     if [ -n "$_n" ]; then
       # A path list cut short by a failure or timeout proves nothing, so it is read to a file and its status checked first.
       _l=$(mktemp) || { LOOKUP_FAILED=1; return 1; }
-      trap 'rm -f "$_l"' EXIT INT TERM # $_l is global so the trap still sees it
       if _lk git -c diff.relative=false diff --name-only --no-renames -z "$_fork" "$_sha" >"$_l"; then
         # One diff per path, in this shell: the status of xargs differs between GNU (123) and BSD (1).
         _eq=1
         while IFS= read -r -d '' _p; do LK_OK=1 _lk git -c diff.relative=false --literal-pathspecs diff --quiet "$_sha" "$TARGET_SHA" -- "$_p" || { _eq=; break; }; done <"$_l"
-        [ -z "$_eq" ] || { rm -f "$_l"; trap - EXIT INT TERM; return 0; }
+        [ -z "$_eq" ] || { rm -f "$_l"; return 0; }
       fi
-      rm -f "$_l"; trap - EXIT INT TERM
+      rm -f "$_l" # no trap: this runs in the session shell, whose own traps must survive
     fi
   fi
   # Last proof: gh, only as an executable (a function or alias cannot be bounded); no gh: not merged. A failed gh call is a failed lookup.
@@ -78,7 +77,7 @@ settle_pending() {
     stale) drop_pending ;;
     drop)
       drop_pending
-      echo "WARNING: dropped the pending build $PENDING_TIP: its merge into $_T is not proven, so its commits will be replayed. If it was merged (squash, rebase, or on a remote $_T not yet pulled), update $_T, then re-anchor: git update-ref $(shq "$MARKER_REF") $PENDING_TIP" >&2 ;;
+      printf '%s\n' "WARNING: dropped the pending build $PENDING_TIP: its merge into $_T is not proven, so its commits will be replayed. If it was merged (squash, rebase, or on a remote $_T not yet pulled), update $_T, then re-anchor: git update-ref $(shq "$MARKER_REF") $PENDING_TIP" >&2 ;;
   esac
 }
 
@@ -96,7 +95,7 @@ if [ -n "$MARKER_TIP" ]; then
     # rw_git GIT-ARGS... — pinned, bounded git over the kept paths.
     rw_git() {
       set -- "$@" --no-color --no-ext-diff -- ':/'
-      while IFS= read -r _p; do [ -n "$_p" ] && set -- "$@" ":(exclude)$_p"; done <<RW_PATHS_EOF
+      while IFS= read -r _p; do [ -n "$_p" ] && set -- "$@" ":(exclude,literal)$_p"; done <<RW_PATHS_EOF
 $FILTER_PATHS
 RW_PATHS_EOF
       TO=60 _to git -c color.ui=never -c diff.relative=false "$@"
@@ -126,11 +125,11 @@ RW_PATHS_EOF
     case $REWRITE in
       "OK -") ;;
       OK\ *) BASE=${REWRITE#OK } ;;
-      *) echo "WARNING: $MARKER_REF is not an ancestor of $_B and its patches do not all match a commit here (history rewritten); using $_T as base. Re-anchor: git update-ref $(shq "$MARKER_REF") <rebased commit equivalent to last published tip>" >&2 ;;
+      *) printf '%s\n' "WARNING: $MARKER_REF is not an ancestor of $_B and its patches do not all match a commit here (history rewritten); using $_T as base. Re-anchor: git update-ref $(shq "$MARKER_REF") <rebased commit equivalent to last published tip>" >&2 ;;
     esac
   fi
 elif [ -n "$PR_BRANCH_MERGED" ]; then
-  echo "WARNING: $_P is merged into $_T but nothing is recorded as published for $_B in $PR_MODE mode, so every commit is picked again. If an earlier publish is merged, re-anchor: git update-ref $(shq "$MARKER_REF") <last published commit on $_B>" >&2
+  printf '%s\n' "WARNING: $_P is merged into $_T but nothing is recorded as published for $_B in $PR_MODE mode, so every commit is picked again. If an earlier publish is merged, re-anchor: git update-ref $(shq "$MARKER_REF") <last published commit on $_B>" >&2
 fi
 PUBLISHED_STATE_DONE=1
 ```

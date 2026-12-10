@@ -12,7 +12,8 @@ const assert = require('node:assert/strict');
 const { cleanup } = require('./helpers.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { createHermeticRoot } = require('./helpers/isolated-env.cjs');
-const { gitChildEnv } = require('./helpers/pr-branch-filter.cjs');
+const { gitChildEnv, extractDeclarationLines, readWorkflowText, PRECONDITIONS_MARKER } = require('./helpers/pr-branch-filter.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { lookupHelperLines, prMergedFns, useRepos, commitRound, publish, squashMerge } = require('./helpers/pr-branch-published-fixture.cjs');
 
 // Every zsh run, the probe included, gets a fixture home: the developer's .zshenv never loads.
@@ -29,6 +30,13 @@ describe('#5469 pr-branch lookup helpers under zsh', () => {
     const helpers = lookupHelperLines().join('\n');
     const script = `${helpers}\ngsd_run() { shift 3; echo out; return 1; }\nLOOKUP_FAILED=\nLK_OK=1 _lkv V git x; printf '{"okRc":%s,"v":"%s","okFailed":"%s",' $? "$V" "\${LOOKUP_FAILED:+FAILED}"\n_lkv W git x; printf '"badRc":%s,"badFailed":"%s"}' $? "\${LOOKUP_FAILED:+FAILED}"`;
     assert.deepEqual(JSON.parse(zsh(script).stdout), { okRc: 1, v: 'out', okFailed: '', badRc: 1, badFailed: 'FAILED' });
+  });
+
+  test('the unknown-target refusal prints a backslash target as one line', { skip }, () => {
+    const lines = extractDeclarationLines(readWorkflowText(), PRECONDITIONS_MARKER, ['_T=$(', 'TARGET_SHA=']).join('\n');
+    const r = zsh(`CURRENT_BRANCH=feature\nTARGET='no\\nsuch'\n${lines}`, { cwd: repo() });
+    assert.equal(r.exitCode, 1);
+    assert.equal(splitLines(r.stderr).filter(Boolean).length, 1);
   });
 
   // The later edit makes one path differ on main, so only a loop that really reads the NUL path list answers UNMERGED.
