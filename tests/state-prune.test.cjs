@@ -1505,6 +1505,7 @@ describe('#5831: state prune never loses entries', () => {
 // ────────────────────────────────────────────────────────────────────────
 describe('#6389: a phase-only state prune is unchanged (characterization)', () => {
   const { mock } = require('node:test');
+  const { runGsdToolsCaptured } = require('./helpers.cjs');
   const { realClock } = require('../gsd-core/bin/lib/clock.cjs');
   const stateLib = require('../gsd-core/bin/lib/state.cjs');
   const scp = require('../gsd-core/bin/lib/shell-command-projection.cjs');
@@ -1592,12 +1593,13 @@ describe('#6389: a phase-only state prune is unchanged (characterization)', () =
     for (const raw of [false, true]) {
       test(`${c.name}${raw ? ' (--raw)' : ''}: the same result, STATE.md and archive write as before #6389`, () => {
         fs.writeFileSync(p('STATE.md'), state(c.decisions));
-        const result = runGsdTools(['state', 'prune', ...c.args, ...(raw ? ['--raw'] : [])], tmpDir);
-        assert.strictEqual(result.exitCode, 0, result.error);
+        // #7006 review: exact stdout, so the untrimmed capture (runGsdTools trims stdout).
+        const result = runGsdToolsCaptured(['state', 'prune', ...c.args, ...(raw ? ['--raw'] : [])], tmpDir);
+        assert.strictEqual(result.exitCode, 0, result.stderr);
         if (raw) {
-          assert.strictEqual(result.output, c.raw);
+          assert.strictEqual(result.stdout, c.raw);
         } else {
-          const out = JSON.parse(result.output);
+          const out = JSON.parse(result.stdout);
           assert.deepStrictEqual(out, c.out);
           assert.deepStrictEqual(Object.keys(out), c.keys, 'key order');
         }
@@ -1634,7 +1636,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
   const { appendQuickTaskRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
   const { makeFakeClock } = require('./helpers/clock.cjs');
   const { seedWorkstream } = require('./fixtures/index.cjs');
-  const { homeSandboxEnv } = require('./helpers.cjs');
+  const { homeSandboxEnv, runGsdToolsCaptured } = require('./helpers.cjs');
 
   const DAY = '2026-11-08';
   const QUICK = 'Quick Tasks Completed';
@@ -1884,8 +1886,9 @@ describe('#6389: state prune --keep-recent-quick', () => {
 
   test('--raw prints the pruned verdict', () => {
     write(stateDoc({ phase: null }));
-    assert.strictEqual(cli('--keep-recent-quick', '9', '--dry-run', '--raw').output, 'false');
-    assert.strictEqual(cli('--keep-recent-quick', '1', '--raw').output, 'true');
+    // #7006 review: exact stdout, so the untrimmed capture (runGsdTools trims stdout).
+    assert.strictEqual(runGsdToolsCaptured(['state', 'prune', '--keep-recent-quick', '9', '--dry-run', '--raw'], tmpDir).stdout, 'false');
+    assert.strictEqual(runGsdToolsCaptured(['state', 'prune', '--keep-recent-quick', '1', '--raw'], tmpDir).stdout, 'true');
   });
 
   test('no Quick Tasks section: the quick part archives nothing, the run succeeds, and the phase part still runs', () => {
@@ -2663,11 +2666,11 @@ describe('#6389: state prune --keep-recent-quick', () => {
     test(`--keep-recent-quick with ${label} is refused before anything is read or written${control ? ' (control)' : ''}`, () => {
       write(stateDoc({ phase: null }));
       const before = fs.readFileSync(statePath);
-      const result = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
+      const result = runGsdToolsCaptured(['--json-errors', 'state', 'prune', ...args], tmpDir);
       assert.strictEqual(result.exitCode, 1);
-      assert.strictEqual(JSON.parse(result.error).reason, 'usage');
-      assert.strictEqual(result.output, '', 'no result on stdout');
-      assert.ok(!/\n\s+at /.test(result.error), 'no stack trace');
+      assert.strictEqual(JSON.parse(result.stderr).reason, 'usage');
+      assert.strictEqual(result.stdout, '', 'no result on stdout');
+      assert.ok(!/\n\s+at /.test(result.stderr), 'no stack trace');
       assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
       assert.strictEqual(archiveText(), null, 'no archive');
       assert.ok(!fs.existsSync(path.join(tmpDir, 'pwned')), 'nothing was executed');
@@ -2687,12 +2690,12 @@ describe('#6389: state prune --keep-recent-quick', () => {
     test(`--keep-recent-quick ${flag} is the global help flag: usage on stdout, exit 0, nothing read or written (control)`, () => {
       write(stateDoc({ phase: null }));
       const before = fs.readFileSync(statePath);
-      const result = runGsdTools(['state', 'prune', '--keep-recent-quick', flag], tmpDir);
-      assert.strictEqual(result.exitCode, 0, result.error);
-      const usage = runGsdTools([flag], tmpDir);
-      assert.strictEqual(usage.exitCode, 0, usage.error);
-      assert.ok(usage.output.length > 0, 'the global help prints usage');
-      assert.strictEqual(result.output, usage.output, 'the same usage the bare help flag prints');
+      const result = runGsdToolsCaptured(['state', 'prune', '--keep-recent-quick', flag], tmpDir);
+      assert.strictEqual(result.exitCode, 0, result.stderr);
+      const usage = runGsdToolsCaptured([flag], tmpDir);
+      assert.strictEqual(usage.exitCode, 0, usage.stderr);
+      assert.ok(usage.stdout.length > 0, 'the global help prints usage');
+      assert.strictEqual(result.stdout, usage.stdout, 'the same usage the bare help flag prints');
       assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
       assert.strictEqual(archiveText(), null, 'no archive');
     });
@@ -2748,10 +2751,10 @@ describe('#6389: state prune --keep-recent-quick', () => {
     test(`--keep-recent-quick with ${label} is refused before anything is read or written${control ? ' (control)' : ''}`, () => {
       write(stateDoc());
       const before = fs.readFileSync(statePath);
-      const result = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
+      const result = runGsdToolsCaptured(['--json-errors', 'state', 'prune', ...args], tmpDir);
       assert.strictEqual(result.exitCode, 1);
-      assert.strictEqual(JSON.parse(result.error).reason, 'usage');
-      assert.strictEqual(result.output, '', 'no result on stdout');
+      assert.strictEqual(JSON.parse(result.stderr).reason, 'usage');
+      assert.strictEqual(result.stdout, '', 'no result on stdout');
       assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
       assert.strictEqual(archiveText(), null, 'no archive');
     });
