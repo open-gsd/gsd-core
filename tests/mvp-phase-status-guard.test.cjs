@@ -2,41 +2,42 @@
  * #6914 — mvp-phase step 2 reads the target phase's disk status from
  * `roadmap.analyze` rows, which publish `number` (not `phase_number`). The
  * status guard must see the real status, or it never refuses an active phase.
- * Runs the workflow's own step-2 lines against real `roadmap analyze` output.
+ * The workflow's jq filter is pinned and its join replayed on real `roadmap analyze` output.
  */
 const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const WORKFLOW = fs.readFileSync(
   path.join(__dirname, '..', 'gsd-core', 'workflows', 'mvp-phase.md'),
   'utf-8',
 );
 
-// The step-2 DISK_STATUS lookup plus the status mapping, verbatim.
-function statusSnippet() {
-  const lines = splitLines(WORKFLOW);
-  const start = lines.findIndex((l) => l.startsWith('DISK_STATUS=$(echo "$ANALYZE"'));
-  assert.ok(start >= 0, 'DISK_STATUS lookup present in mvp-phase.md');
-  const end = lines.findIndex((l, i) => i > start && l === 'fi');
-  assert.ok(end > start, 'status mapping closes with fi');
-  return lines.slice(start, end + 1).join('\n');
+// The step-2 DISK_STATUS lookup's jq filter, verbatim. No jq binary is assumed
+// (Linux CI images lack it), so the filter is pinned structurally and its
+// join semantics are replayed in JS against real `roadmap analyze` output.
+const JQ_RE = /DISK_STATUS=\$\(echo "\$ANALYZE" \| jq -r --arg p "\$PHASE" '([^']{1,300})' \| head -1\)/;
+const stripPad = (v) => String(v).replace(/^0+(?=[0-9])/, '');
+
+function filterOf() {
+  const m = WORKFLOW.match(JQ_RE);
+  assert.ok(m, 'mvp-phase.md carries the DISK_STATUS jq lookup');
+  return m[1];
 }
 
+// Mirrors `.phases[]|select(((.number//.phase_number|tostring|n))==($p|n))|.disk_status`
+// and the status mapping that follows it in the workflow.
 function statusOf(analyzeJson, phase) {
-  const script = `${statusSnippet()}\nprintf '%s' "$STATUS"`;
-  const r = runHook('-c', [script], {
-    interpreter: 'bash',
-    env: { ...process.env, ANALYZE: analyzeJson, PHASE: phase },
-    timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+  const hit = JSON.parse(analyzeJson).phases.find((row) => {
+    const key = row.number ?? row.phase_number;
+    return key !== undefined && key !== null && stripPad(key) === stripPad(phase);
   });
-  assert.strictEqual(r.exitCode, 0, r.stderr);
-  return r.stdout;
+  const disk = hit ? hit.disk_status : '';
+  if (disk === 'complete') return 'completed';
+  if (['planned', 'partial', 'executed'].includes(disk)) return 'in_progress';
+  return 'not_started';
 }
 
 describe('mvp-phase status guard reads roadmap.analyze rows (#6914)', () => {
@@ -56,6 +57,12 @@ describe('mvp-phase status guard reads roadmap.analyze rows (#6914)', () => {
     analyzed = r.output;
   });
   afterEach(() => { cleanup(tmpDir); });
+
+  test('the lookup selects rows by the published `number`, with zero-padding stripped on both sides', () => {
+    const filter = filterOf();
+    assert.ok(filter.includes('.number//.phase_number'), `must read .number first: ${filter}`);
+    assert.ok(filter.includes('sub("^0+(?=[0-9])";"")'), `must strip leading zeros: ${filter}`);
+  });
 
   test('a planned phase is in_progress, so the guard refuses it', () => {
     assert.strictEqual(statusOf(analyzed, '1'), 'in_progress');
