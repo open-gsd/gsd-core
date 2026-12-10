@@ -448,7 +448,7 @@ Spawn gsd-executor with plan reference:
 Agent(
   prompt="
 Execute quick task ${quick_id}.
-${RESUME_STAGE === 'execute' ? 'This run resumes the task: a plan task whose commit naming ' + quick_id + ' is already on this branch is done; check it, do not redo it.' : ''}
+${RESUME_STAGE === 'execute' ? 'This run resumes the task: a plan task that a commit on this branch already implements (its message names ' + quick_id + ' and that task; another task can share the id) is done; check it, do not redo it.' : ''}
 
 ${ISOLATION === "harness-worktree" ? `
 <worktree_branch_check>
