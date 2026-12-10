@@ -405,6 +405,7 @@ const _gitIgnoredCache = new Map<string, boolean>();
 
 /** `probeGitIgnored` for a caller that treats an unanswered probe as "not ignored". */
 function isGitIgnored(ctx: ProjectContext, targetPath: string, env?: Record<string, string>): boolean {
+  requireProjectContext(ctx, 'isGitIgnored');
   return probeGitIgnored(ctx, targetPath, env) ?? false;
 }
 
