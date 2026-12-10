@@ -24,7 +24,7 @@ const ORDINARY = [...'abcXYZ019._-~ é\''];
 // Characters that are shell syntax and legal in a file name on every platform (Windows forbids \ " * ? < > |).
 const SHELL_SYNTAX = [...'$`;&()#['];
 
-describe('ship:pre command gate treats the phase directory name as data (#5482)', () => {
+describe('ship:pre command gate treats the phase directory name as data, proved with the real CLI and shell (#5482)', () => {
   let tmpDir;
   let home;
 

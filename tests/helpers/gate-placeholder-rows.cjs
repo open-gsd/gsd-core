@@ -35,4 +35,7 @@ const PAIRS = [
   { hazard: 'none', refused: 'test -z "$(ls -A "${GSD_GATE_PHASE_DIR}")"', rewrite: 'sh check.sh "${GSD_GATE_PHASE_DIR}"' },
 ];
 
-module.exports = { spell, ALLOWED, PAIRS };
+// Not derived from this check: verbatim from base docs/adr/2008-command-exit-zero-gate.md (#5318), written before it.
+const ADR_2008_COMMAND = 'node checks/pre-ship.js "$GSD_GATE_PHASE_DIR" "$GSD_GATE_PHASE_NUMBER" "$GSD_GATE_PHASE_REQ_IDS"';
+
+module.exports = { spell, ALLOWED, PAIRS, ADR_2008_COMMAND };

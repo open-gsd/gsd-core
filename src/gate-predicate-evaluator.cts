@@ -47,6 +47,9 @@ const EVALUATOR_KINDS = Object.freeze(['command-exit-zero', 'artifact-frontmatte
 /** The names of the three phase-context environment values: the placeholders a gate command may expand. */
 const PHASE_ENV_NAMES = Object.freeze(['GSD_GATE_PHASE_NUMBER', 'GSD_GATE_PHASE_DIR', 'GSD_GATE_PHASE_REQ_IDS']);
 
+/** `reason` of a thrown phase-value refusal. */
+const PHASE_REFUSAL_REASON = Object.freeze({ UNPROVABLE_PLACEHOLDER: 'unprovable-placeholder', OPTION_LIKE_VALUE: 'option-like-phase-value' });
+
 // ─── Types (internal; runtime API is the `export =` block) ────────────────────
 
 interface PredicateContext {
@@ -106,7 +109,7 @@ function assertEveryPlaceholderDoubleQuoted(command: string): void {
   const name = firstUnprovenMarker(command, PHASE_ENV_NAMES);
   if (name !== undefined) {
     const message = `gate command uses $${name} in a position this check does not allow: write "$${name}" in plain double quotes as an assignment value, a redirection target or an argument of an allowed command; or pass it to a script as an argument: sh check.sh "$${name}" (docs/reference/gate-predicates.md, "Allowed positions")`;
-    throw Object.assign(new Error(message), { reason: 'unprovable-placeholder', placeholder: name });
+    throw Object.assign(new Error(message), { reason: PHASE_REFUSAL_REASON.UNPROVABLE_PLACEHOLDER, placeholder: name });
   }
 }
 
@@ -167,7 +170,7 @@ function evaluateCommandExitZero(
   // Quoted, a value is one word, but a leading "-" makes the command read it as an option (`find "-delete"`).
   for (const [name, value] of Object.entries(env)) {
     if (value.startsWith('-') && new RegExp(`\\$\\{?${name}\\b`).test(command)) {
-      throw Object.assign(new Error(`$${name} starts with "-", so the gate command would read it as an option`), { reason: 'option-like-phase-value', placeholder: name });
+      throw Object.assign(new Error(`$${name} starts with "-", so the gate command would read it as an option`), { reason: PHASE_REFUSAL_REASON.OPTION_LIKE_VALUE, placeholder: name });
     }
   }
   const res = deps.runBoundedShell({ command, cwd: ctx.cwd, timeoutMs, env });
@@ -346,4 +349,5 @@ export = {
   COMMAND_MAX_LENGTH,
   EVALUATOR_KINDS,
   PHASE_ENV_NAMES,
+  PHASE_REFUSAL_REASON,
 };

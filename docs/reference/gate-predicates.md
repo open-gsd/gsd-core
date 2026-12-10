@@ -95,7 +95,7 @@ placeholder syntax. GSD does not provide a command-text substitution language.
 The evaluator throws (`unevaluable`) unless every use of a phase variable is in plain
 double quotes and in an allowed position (next section).
 
-**Allowed positions.** The check accepts a double-quoted variable only here; every other
+**Allowed positions.** A used phase variable whose value starts with `-` is refused, because the command would read it as an option. The check accepts a double-quoted variable only here; every other
 position is refused, so a command that the list does not name is refused. A text of more than 4096
 characters after the variables are cut out, a path run of more than 200 bytes beside a variable, more than 200 variables in one
 quoted word and a variable name of more than 128 characters are refused too:

@@ -12,7 +12,7 @@ const { createTempDir, cleanup } = require('./helpers.cjs');
 const { buildPredicateDeps } = require('../gsd-core/bin/lib/gate-predicate.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { oracleLines, runShellText } = require('./helpers/oracle-shell.cjs');
-const { evaluatePredicate, PHASE_ENV_NAMES } = require('../gsd-core/bin/lib/gate-predicate-evaluator.cjs');
+const { evaluatePredicate, PHASE_ENV_NAMES, PHASE_REFUSAL_REASON } = require('../gsd-core/bin/lib/gate-predicate-evaluator.cjs');
 const { spell, ALLOWED, PAIRS } = require('./helpers/gate-placeholder-rows.cjs');
 
 // One directory for the whole file, removed once; each test makes its own subdirectory (a unique `name`) to run its gate in.
@@ -26,7 +26,7 @@ const subdir = (name) => {
 const fakeShell = { runBoundedShell: () => ({ exitCode: 0, stdout: '', stderr: '', signal: null, timedOut: false }) };
 const ctx = { cwd: '/proj', phaseNumber: '01', phaseDir: '/a b', phaseReqIds: 'R-1' };
 const run = (command) => evaluatePredicate({ kind: 'command-exit-zero', command }, ctx, fakeShell);
-const REFUSAL = { reason: 'unprovable-placeholder' };
+const REFUSAL = { reason: PHASE_REFUSAL_REASON.UNPROVABLE_PLACEHOLDER };
 
 describe('the placeholder check against the real shell', () => {
   // A `words` row reaches the shell as a probe that prints each word: the docs spelling with a printing body.

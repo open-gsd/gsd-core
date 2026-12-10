@@ -19,7 +19,7 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { spell, ALLOWED, PAIRS } = require('./helpers/gate-placeholder-rows.cjs');
+const { spell, ALLOWED, PAIRS, ADR_2008_COMMAND } = require('./helpers/gate-placeholder-rows.cjs');
 
 const {
   LEGACY_CONTEXT_PLACEHOLDER_RE,
@@ -30,6 +30,7 @@ const {
   COMMAND_MAX_LENGTH,
   EVALUATOR_KINDS,
   PHASE_ENV_NAMES,
+  PHASE_REFUSAL_REASON,
 } = require('../gsd-core/bin/lib/gate-predicate-evaluator.cjs');
 
 /**
@@ -338,7 +339,7 @@ describe('evaluatePredicate — phase context environment', () => {
       // An offset, a subscript and an indirection: the shell evaluates the value there (`a[$(cmd)]`), and `${!X}` reads it as a name.
       'echo "${y:@}"', 'echo "${arr[@]}"', 'test "${a[%]}"', 'echo "${!%}"',
     ];
-    const unprovable = (name) => ({ reason: 'unprovable-placeholder', placeholder: name });
+    const unprovable = (name) => ({ reason: PHASE_REFUSAL_REASON.UNPROVABLE_PLACEHOLDER, placeholder: name });
 
     test('a placeholder outside plain double quotes, or after a construct the check does not read, throws and names it', () => {
       for (const name of PHASE_ENV_NAMES) {
@@ -366,7 +367,7 @@ describe('evaluatePredicate — phase context environment', () => {
     });
     test('each rewrite that ADR-2008 and gate-predicates.md give for a refused command passes, and the original throws', () => {
       for (const { refused, rewrite } of PAIRS) {
-        assert.throws(() => run(refused), { reason: 'unprovable-placeholder' }, refused);
+        assert.throws(() => run(refused), { reason: PHASE_REFUSAL_REASON.UNPROVABLE_PLACEHOLDER }, refused);
         assert.doesNotThrow(() => run(rewrite), rewrite);
       }
     });
@@ -488,16 +489,14 @@ describe('evaluatePredicate — message trimming', () => {
         { ...baseCtx, phaseNumber: '-delete' },
         { runBoundedShell: shell.run },
       ),
-      { reason: 'option-like-phase-value', placeholder: 'GSD_GATE_PHASE_NUMBER' },
+      { reason: PHASE_REFUSAL_REASON.OPTION_LIKE_VALUE, placeholder: 'GSD_GATE_PHASE_NUMBER' },
     );
     assert.equal(shell.calls.length, 0);
   });
 
-  // Verbatim from base docs/adr/2008-command-exit-zero-gate.md (#5318), written before the allowed-position check (#5482).
   test('the gate command of ADR-2008, written before the check, stays accepted', () => {
     const shell = fakeShell({ exitCode: 0 });
-    const command = 'node checks/pre-ship.js "$GSD_GATE_PHASE_DIR" "$GSD_GATE_PHASE_NUMBER" "$GSD_GATE_PHASE_REQ_IDS"';
-    evaluatePredicate({ kind: 'command-exit-zero', command }, baseCtx, { runBoundedShell: shell.run });
+    evaluatePredicate({ kind: 'command-exit-zero', command: ADR_2008_COMMAND }, baseCtx, { runBoundedShell: shell.run });
     assert.equal(shell.calls.length, 1);
   });
 
