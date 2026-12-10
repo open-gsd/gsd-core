@@ -548,11 +548,11 @@ export function recordedPlanCommits(ctx: ProjectContext, planIds: readonly strin
     const anchored = planSubjectMatcher(ctx, planId);
     return anchored === null ? [] : [{ planId, anchored }];
   });
-  // This phase's directory and its archived places (`milestones/<v>-phases/`, `milestones/ws-<slug>/phases/`) under
-  // its own planning root, so a same-named phase of another workstream earns nothing.
-  const name = path.basename(phaseDir);
-  const planningRoot = toPosixPath(path.relative(ctx.projectRoot, phaseDir)).replace(/(?:\/milestones\/[^/]+(?:\/phases)?|\/phases)\/[^/]+$/, '');
-  const specs = ['phases', 'milestones/*-phases', 'milestones/*/phases'].map((parent) => `:(glob)${planningRoot}/${parent}/${name}/**`);
+  // This phase's directory, plus where it sat before archiving (`<planning root>/phases/`). Never another archive
+  // or workstream, so a same-named phase there earns nothing.
+  const dir = toPosixPath(path.relative(ctx.projectRoot, phaseDir));
+  const live = dir.replace(/(?:\/milestones\/[^/]+(?:\/phases)?|\/phases)\/[^/]+$/, `/phases/${path.basename(phaseDir)}`);
+  const specs = [...new Set([dir, live])].map((p) => `:(glob)${p}/**`);
   const recorded: RecordedCommit[] = [];
   try {
     for (const git of commitGits(ctx, execGitSeam)) {
