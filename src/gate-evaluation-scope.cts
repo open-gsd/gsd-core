@@ -31,7 +31,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execGit as execGitSeam } from './shell-command-projection.cjs';
+import { execGit as execGitSeam, toPosixPath } from './shell-command-projection.cjs';
 import type { SpawnResultOutput } from './shell-command-projection.cjs';
 import { gateVerdict, gateUnreadable, gateUsageFailure, isGateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
@@ -538,7 +538,7 @@ export function auditEntries(message: string, patterns: readonly { planId: strin
 /**
  * The commits the ship step recorded in the `## TDD Audit` table (ship.md steps 8-9), so a squash merge keeps them
  * (#5354): the entries of the plans in `planIds`, oldest message first, over every repo of `commitGits`. In a repo
- * that tracks the phase directory (under any parent, so an archived phase still matches), only messages of commits
+ * that tracks the phase directory (or its archived place), only messages of commits
  * that touched it count, so another phase's record earns nothing; a repo that does not track it (`commit_docs`
  * false) reads every message. `null` when git could not answer, which is not "no record".
  */
@@ -548,12 +548,16 @@ export function recordedPlanCommits(ctx: ProjectContext, planIds: readonly strin
     const anchored = planSubjectMatcher(ctx, planId);
     return anchored === null ? [] : [{ planId, anchored }];
   });
-  const spec = `:(glob)**/${path.basename(phaseDir)}/**`;
+  // This phase's directory and its archived places (`milestones/<v>-phases/`, `milestones/ws-<slug>/phases/`) under
+  // its own planning root, so a same-named phase of another workstream earns nothing.
+  const name = path.basename(phaseDir);
+  const planningRoot = toPosixPath(path.relative(ctx.projectRoot, phaseDir)).replace(/(?:\/milestones\/[^/]+(?:\/phases)?|\/phases)\/[^/]+$/, '');
+  const specs = ['phases', 'milestones/*-phases', 'milestones/*/phases'].map((parent) => `:(glob)${planningRoot}/${parent}/${name}/**`);
   const recorded: RecordedCommit[] = [];
   try {
     for (const git of commitGits(ctx, execGitSeam)) {
-      const tracked = git(['log', NO_SHOW_SIGNATURE, '-1', '--format=%H', 'HEAD', '--', spec]) !== '';
-      const out = git(['log', NO_SHOW_SIGNATURE, '--reverse', '--format=%B%x1e', '--fixed-strings', '--grep=## TDD Audit', 'HEAD', '--', ...(tracked ? [spec] : [])]);
+      const tracked = git(['log', NO_SHOW_SIGNATURE, '-1', '--format=%H', 'HEAD', '--', ...specs]) !== '';
+      const out = git(['log', NO_SHOW_SIGNATURE, '--reverse', '--format=%B%x1e', '--fixed-strings', '--grep=## TDD Audit', 'HEAD', '--', ...(tracked ? specs : [])]);
       for (const message of out.split('\x1e')) recorded.push(...auditEntries(message.trimStart(), patterns));
     }
   } catch (error) {
@@ -572,12 +576,7 @@ export function commitSubject(ctx: ProjectContext, sha: string): Evidence<string
   if (!isSafeRefArgument(sha)) return evidenceUnreadable('unsafe revision argument');
   try {
     for (const git of commitGits(ctx, execGitSeam)) {
-      try {
-        git(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]);
-      } catch (error) {
-        if (!(error instanceof ScopeUnreadable && error.exitCode === 1)) throw error;
-        continue;
-      }
+      if (gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]) === null) continue;
       return evidenceFound(git(['log', NO_SHOW_SIGNATURE, '-1', '--format=%s', sha, '--']));
     }
     return evidenceNone<string>();

@@ -54,4 +54,4 @@ function tddProject(subjects) {
   return { dir, base };
 }
 
-module.exports = { git, w, commit, plan, tddProject, SUMMARY };
+module.exports = { git, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY };

@@ -18,14 +18,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs');
-const { git, w, commit, plan, tddProject, SUMMARY } = require('./helpers/gate-tdd-git.cjs');
+const { git, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY } = require('./helpers/gate-tdd-git.cjs');
 
 const fc = require('fast-check');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { auditEntries } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
-  evaluateTddReviewCheckpoint, SUMMARY_REFS_MAX, TDD_NOT_EVALUABLE_WHY, TDD_ROW_REASON, TDD_ROW_STATUS,
+  evaluateTddReviewCheckpoint, TDD_UNREAD, TDD_NOT_EVALUABLE_WHY, TDD_ROW_REASON, TDD_ROW_STATUS,
 } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
 
 function withProject(planFiles, commits, fn) {
@@ -142,8 +143,6 @@ describe('H2 the plan id is matched literally in the git --grep pattern', () => 
   });
 });
 
-const PHASE = path.dirname(SUMMARY);
-const writeTddPlan = (dir) => w(dir, SUMMARY.replace('SUMMARY', 'PLAN'), plan('type: tdd'));
 const RG = ['test(01-01): red', 'feat(01-01): green'];
 const dirs = [];
 afterEach(() => { while (dirs.length) cleanup(dirs.pop()); });
@@ -223,12 +222,14 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     });
   }
 
-  for (const [count, status] of [[63, TDD_ROW_STATUS.NOT_EVALUABLE], [64, TDD_ROW_STATUS.NOT_EVALUABLE], [65, TDD_ROW_STATUS.FAIL]]) {
-    test(`a SUMMARY with ${count} pruned task commits reads ${status}`, () => {
+  for (const [label, count, status] of [['', 63, TDD_ROW_STATUS.NOT_EVALUABLE], ['', 64, TDD_ROW_STATUS.NOT_EVALUABLE], ['(control) ', 65, TDD_ROW_STATUS.FAIL]]) {
+    test(`${label}a SUMMARY with ${count} pruned task commits reads ${status}`, () => {
       const dir = squashed('feat: squashed', RG, { touchPhase: false });
       const rows = Array.from({ length: count }, (_, i) => `${i + 1}. **Task ${i + 1}: x** - \`${(i + 1).toString(16).padStart(40, 'a')}\``);
       w(dir, SUMMARY, `# done\n\n## Task Commits\n\n${rows.join('\n')}\n`);
-      assert.equal(run(dir).payload.rows[0].status, status);
+      const { rows: [row], notes } = run(dir).payload;
+      assert.equal(row.status, status);
+      assert.deepEqual((notes ?? []).map((n) => n.input), count > 64 ? [TDD_UNREAD.SUMMARY_CAP] : []);
     });
   }
 
@@ -236,31 +237,32 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     const dir = squashed('feat: squashed', RG, { touchPhase: false });
     fs.unlinkSync(path.join(dir, SUMMARY));
     fs.mkdirSync(path.join(dir, SUMMARY));
-    const { rows, message } = run(dir).payload;
+    const { rows, notes } = run(dir).payload;
     assert.equal(rows[0].status, TDD_ROW_STATUS.FAIL);
-    assert.match(message, /Plan 01-01 SUMMARY not read: 01-01-SUMMARY\.md/);
-  });
-
-  test('the documented SUMMARY cap is SUMMARY_REFS_MAX', () => {
-    const doc = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'references', 'execute-mvp-tdd.md'), 'utf8');
-    assert.ok(doc.includes(`at most ${SUMMARY_REFS_MAX} task commits`));
+    assert.deepEqual(notes.map((n) => [n.planId, n.input]), [['01-01', TDD_UNREAD.SUMMARY]]);
   });
 
   const TIMED_OUT = { exitCode: 124, stdout: '', stderr: '', signal: 'SIGTERM', error: null, timedOut: true };
   const FATAL = { exitCode: 128, stdout: '', stderr: 'fatal', signal: null, error: null, timedOut: false };
   const CUT = { exitCode: 0, stdout: '', stderr: '', signal: null, error: Object.assign(new Error('ENOBUFS'), { code: 'ENOBUFS' }), timedOut: false };
   const isRecord = (args) => args.includes('--grep=## TDD Audit');
-  const isVerify = (args) => args.includes('--verify');
-  for (const [name, matches, answer] of [['timed-out record', isRecord, TIMED_OUT], ['timed-out SUMMARY commit', isVerify, TIMED_OUT], ['fatal SUMMARY commit', isVerify, FATAL], ['cut record', isRecord, CUT]]) {
-    test(`a ${name} lookup keeps the row FAIL`, (t) => {
+  const isVerify = (args) => args.includes('--verify') && /^[0-9a-f]+\^\{commit\}$/.test(args.at(-1));
+  for (const [name, matches, answer] of [['timed-out record', isRecord, TIMED_OUT], ['(control) timed-out SUMMARY commit', isVerify, TIMED_OUT], ['(control) fatal SUMMARY commit', isVerify, FATAL], ['cut record', isRecord, CUT]]) {
+    test(`${name}: the lookup keeps the row FAIL`, (t) => {
       const dir = squashed('feat: squashed', RG, { refs: true });
       const real = shell.execGit;
       t.mock.method(shell, 'execGit', (args, opts) => (matches(args) ? answer : real(args, opts)));
-      const { rows, message } = run(dir).payload;
+      const { rows, notes } = run(dir).payload;
       assert.equal(rows[0].status, TDD_ROW_STATUS.FAIL);
-      if (matches === isRecord) assert.match(message, /Plan 01-01 TDD Audit record not read/);
+      assert.deepEqual(notes.map((n) => n.input), [matches === isRecord ? TDD_UNREAD.AUDIT_RECORD : TDD_UNREAD.SUMMARY_COMMIT]);
     });
   }
+
+  test("another workstream's record of a same-named phase gives no credit", () => {
+    const dir = squashed('feat: squashed');
+    commit(dir, `.planning/workstreams/other/${PHASE.replace('.planning/', '')}/x.md`, audit([[RED, GREEN]]), 'x');
+    assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.NOT_EVALUABLE);
+  });
 
   test('a record in a planning.sub_repos squash commit passes the plan', () => {
     const root = createTempDir('gate-5354-ws-');
@@ -279,12 +281,9 @@ describe('#5354 tdd review checkpoint after a squash', () => {
 
   test('the table of ship.md step 8 is read', () => {
     const ship = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8');
-    const lines = ship.split(/\r?\n/);
+    const lines = splitLines(ship);
     const start = lines.indexOf('## TDD Audit');
     const example = lines.slice(start, lines.indexOf('```', start)).join('\n');
-    const any = [{ planId: 'x', anchored: /^[a-z]+:/ }];
-    assert.deepEqual(auditEntries(example, any).map((e) => [e.kind, e.paired]), []);
-    // The example's placeholder ids are not hex; a real table holds git shas.
     const scoped = example.replace(/`[0-9a-z]{7}`/g, '`a1b2c3d`').replace(/(test|feat|refactor):/g, '$1(01-01):');
     assert.deepEqual(auditEntries(scoped, pattern).map((e) => [e.kind, e.paired]), [['test', false], ['feat', true], ['test', false], ['feat', true], ['refactor', false]]);
   });

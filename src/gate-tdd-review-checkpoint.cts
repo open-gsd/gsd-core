@@ -59,6 +59,22 @@ interface TddPlanRowBase {
 
 export const TDD_ROW_STATUS = Object.freeze({ PASS: 'Pass', FAIL: 'FAIL', NOT_EVALUABLE: 'NotEvaluable' } as const);
 
+/** An input a row could not read, listed in the payload `notes` and printed under the table (ADR-3473 §4). */
+export const TDD_UNREAD = Object.freeze({ SUMMARY: 'summary', SUMMARY_COMMIT: 'summary_commit', SUMMARY_CAP: 'summary_cap', AUDIT_RECORD: 'audit_record' } as const);
+
+interface TddNote {
+  planId: string;
+  input: typeof TDD_UNREAD[keyof typeof TDD_UNREAD];
+  detail: string;
+}
+
+const TDD_UNREAD_WHY: Readonly<Record<TddNote['input'], string>> = Object.freeze({
+  [TDD_UNREAD.SUMMARY]: 'SUMMARY not read',
+  [TDD_UNREAD.SUMMARY_COMMIT]: 'SUMMARY task commit not read',
+  [TDD_UNREAD.SUMMARY_CAP]: 'SUMMARY task commits not checked',
+  [TDD_UNREAD.AUDIT_RECORD]: 'TDD Audit record not read',
+});
+
 export const TDD_ROW_REASON = Object.freeze({
   GREEN_BEFORE_RED: 'green_before_red',
   /** NotEvaluable: an executed plan with no reachable commit and no recorded one (#5354). */
@@ -214,20 +230,26 @@ export const SUMMARY_REFS_MAX = 64;
  * gone. A hash no repo knows was pruned. A known one ties to the plan only through a `test(<plan>):` subject, so
  * another plan's or branch's commits earn nothing. A lookup git cannot answer is not "gone".
  */
-function ranWithoutReachableCommits(ctx: ProjectContext, phaseDir: string, planPath: string, planId: string, notes: string[]): boolean {
+function ranWithoutReachableCommits(ctx: ProjectContext, phaseDir: string, planPath: string, planId: string, notes: TddNote[]): boolean {
   for (const candidate of summaryCandidates(toPosixPath(path.relative(phaseDir, planPath)))) {
     const summary = readTextEvidence(path.join(phaseDir, candidate));
     if (summary.kind === 'none') continue;
     if (summary.kind === 'unreadable') {
-      notes.push(`Plan ${planId} SUMMARY not read: ${candidate} (${summary.reason}).`);
+      notes.push({ planId, input: TDD_UNREAD.SUMMARY, detail: `${candidate} (${summary.reason})` });
       return false;
     }
     const refs = [...new Set(extractTaskCommitRefs(summary.value))];
-    if (refs.length > SUMMARY_REFS_MAX) return false;
+    if (refs.length > SUMMARY_REFS_MAX) {
+      notes.push({ planId, input: TDD_UNREAD.SUMMARY_CAP, detail: `${candidate} lists ${refs.length}, over ${SUMMARY_REFS_MAX}` });
+      return false;
+    }
     const subjects: string[] = [];
     for (const ref of refs) {
       const subject = commitSubject(ctx, ref);
-      if (subject.kind === 'unreadable') return false;
+      if (subject.kind === 'unreadable') {
+        notes.push({ planId, input: TDD_UNREAD.SUMMARY_COMMIT, detail: `${ref} (${subject.reason})` });
+        return false;
+      }
       if (subject.kind === 'found') subjects.push(subject.value);
     }
     const matcher = planSubjectMatcher(ctx, planId);
@@ -341,8 +363,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
 
   // For each TDD plan, extract the plan ID (e.g. "01-02-PLAN.md" → "01-02") and check git log
   const rows: TddPlanRow[] = [];
-  /** Inputs a row could not read, printed under the table (ADR-3473 §4). */
-  const notes: string[] = [];
+  const notes: TddNote[] = [];
   for (const planPath of tddPlanFiles) {
     const planId = path.basename(planPath, '-PLAN.md');
     const { commits, answered } = planCommits(ctx, planId);
@@ -376,7 +397,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     const passed = missing.length === 0 && green;
     const recorded = passed ? null : recordedPlanCommits(ctx, [planId, ...transitiveDependents(planId, dependents)], phaseDir);
     const record = recorded === null ? undefined : recordedEvidence(planId, recorded);
-    if (!passed && recorded === null) notes.push(`Plan ${planId} TDD Audit record not read: git could not answer.`);
+    if (!passed && recorded === null) notes.push({ planId, input: TDD_UNREAD.AUDIT_RECORD, detail: 'git could not answer' });
     const recordPass = record !== undefined && record.greenBy.length > 0;
     const noEvidence = answered && commits.length === 0 && recorded !== null && !recorded.some((c) => c.planId === planId)
       && ranWithoutReachableCommits(ctx, phaseDir, planPath, planId, notes);
@@ -428,7 +449,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
   for (const n of notEvaluable) {
     table += `\n\nPlan ${n.planId} not evaluable: ${TDD_NOT_EVALUABLE_WHY[n.reason]}`;
   }
-  for (const note of notes) table += `\n\n${note}`;
+  for (const n of notes) table += `\n\nPlan ${n.planId} ${TDD_UNREAD_WHY[n.input]}: ${n.detail}.`;
 
   for (const r of rows.filter((row) => row.deviationAccepted)) {
     const a = acceptedDeviations.get(r.planId);
@@ -455,6 +476,8 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     violations,
     table,
     rows,
+    // Present only when a row had an input it could not read, so a clean run keeps its shape.
+    ...(notes.length > 0 ? { notes } : {}),
     message: table,
   });
 }
