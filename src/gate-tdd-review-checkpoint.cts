@@ -395,7 +395,13 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     if (!anyGreenCommit) missing.push('GREEN');
     // #5354: reachable commits that do not pass fall back to the recorded evidence of this phase.
     const passed = missing.length === 0 && green;
-    const recorded = passed ? null : recordedPlanCommits(ctx, [planId, ...transitiveDependents(planId, dependents)], phaseDir);
+    const recordIds = [planId, ...transitiveDependents(planId, dependents)];
+    // The files whose history holds the record: each plan's, and this plan's SUMMARY under any candidate name.
+    const recordFiles = [
+      ...recordIds.flatMap((id) => [`${id}-PLAN.md`, `${id}-SUMMARY.md`].map((name) => path.join(path.dirname(planPath), name))),
+      ...summaryCandidates(toPosixPath(path.relative(phaseDir, planPath))).map((name) => path.join(phaseDir, name)),
+    ];
+    const recorded = passed ? null : recordedPlanCommits(ctx, recordIds, [...new Set(recordFiles)]);
     const record = recorded === null ? undefined : recordedEvidence(planId, recorded);
     if (!passed && recorded === null) notes.push({ planId, input: TDD_UNREAD.AUDIT_RECORD, detail: 'git could not answer' });
     const recordPass = record !== undefined && record.greenBy.length > 0;

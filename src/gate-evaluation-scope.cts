@@ -537,28 +537,41 @@ export function auditEntries(message: string, patterns: readonly { planId: strin
 
 /**
  * The commits the ship step recorded in the `## TDD Audit` table (ship.md steps 8-9), so a squash merge keeps them
- * (#5354): the entries of the plans in `planIds`, oldest message first, over every repo of `commitGits`. In a repo
- * that tracks the phase directory (or its archived place), only messages of commits
- * that touched it count, so another phase's record earns nothing; a repo that does not track it (`commit_docs`
- * false) reads every message. `null` when git could not answer, which is not "no record".
+ * (#5354): the entries of the plans in `planIds`, oldest commit first, over every repo of `commitGits`. In a repo
+ * that tracks any of `planFiles`, only messages of commits in their history count, followed through exact moves
+ * (an archived or migrated phase), so a same-named phase elsewhere earns nothing; a repo that tracks none of them
+ * (`commit_docs` false) reads every message. `null` when git could not answer, which is not "no record".
  */
-export function recordedPlanCommits(ctx: ProjectContext, planIds: readonly string[], phaseDir: string): RecordedCommit[] | null {
+export function recordedPlanCommits(ctx: ProjectContext, planIds: readonly string[], planFiles: readonly string[]): RecordedCommit[] | null {
   requireProjectContext(ctx, 'recordedPlanCommits');
   const patterns = planIds.flatMap((planId) => {
     const anchored = planSubjectMatcher(ctx, planId);
     return anchored === null ? [] : [{ planId, anchored }];
   });
-  // This phase's directory, plus where it sat before archiving (`<planning root>/phases/`). Never another archive
-  // or workstream, so a same-named phase there earns nothing.
-  const dir = toPosixPath(path.relative(ctx.projectRoot, phaseDir));
-  const live = dir.replace(/(?:\/milestones\/[^/]+(?:\/phases)?|\/phases)\/[^/]+$/, `/phases/${path.basename(phaseDir)}`);
-  const specs = [...new Set([dir, live])].map((p) => `:(glob)${p}/**`);
+  // `%x1e` opens a record, so the `--name-status` lines of a followed log stay with their commit.
+  const format = '--format=%x1e%H%x1f%ct%x1f%B%x1f';
+  const files = planFiles.filter((file) => fs.existsSync(file)).map((file) => toPosixPath(path.relative(ctx.projectRoot, file)));
   const recorded: RecordedCommit[] = [];
   try {
     for (const git of commitGits(ctx, execGitSeam)) {
-      const tracked = git(['log', NO_SHOW_SIGNATURE, '-1', '--format=%H', 'HEAD', '--', ...specs]) !== '';
-      const out = git(['log', NO_SHOW_SIGNATURE, '--reverse', '--format=%B%x1e', '--fixed-strings', '--grep=## TDD Audit', 'HEAD', '--', ...(tracked ? specs : [])]);
-      for (const message of out.split('\x1e')) recorded.push(...auditEntries(message.trimStart(), patterns));
+      const commits = new Map<string, { time: number; message: string }>();
+      const collect = (args: string[]): boolean => {
+        const records: [string, { time: number; message: string }][] = [];
+        for (const record of git(['log', NO_SHOW_SIGNATURE, format, ...args]).split('\x1e').slice(1)) {
+          const [sha, time, message, status = ''] = record.split('\x1f');
+          records.push([sha, { time: Number(time), message }]);
+          // The commit that added this file starts its history: an earlier file at the same path is another phase's.
+          if (status.trimStart().startsWith('A\t')) break;
+        }
+        // git lists newest first, so each list is read backwards to keep commit order between equal times.
+        for (const [sha, commit] of records.reverse()) commits.set(sha, commit);
+        return records.length > 0;
+      };
+      let tracked = false;
+      // `--follow` takes one path; `-M100%` follows a moved file, never a merely similar one.
+      for (const file of files) tracked = collect(['--follow', '-M100%', '--name-status', 'HEAD', '--', file]) || tracked;
+      if (!tracked) collect(['--fixed-strings', '--grep=## TDD Audit', 'HEAD']);
+      for (const { message } of [...commits.values()].sort((a, b) => a.time - b.time)) recorded.push(...auditEntries(message, patterns));
     }
   } catch (error) {
     if (error instanceof ScopeUnreadable) return null;

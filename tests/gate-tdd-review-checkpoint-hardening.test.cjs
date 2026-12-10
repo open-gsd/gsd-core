@@ -245,7 +245,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
   const TIMED_OUT = { exitCode: 124, stdout: '', stderr: '', signal: 'SIGTERM', error: null, timedOut: true };
   const FATAL = { exitCode: 128, stdout: '', stderr: 'fatal', signal: null, error: null, timedOut: false };
   const CUT = { exitCode: 0, stdout: '', stderr: '', signal: null, error: Object.assign(new Error('ENOBUFS'), { code: 'ENOBUFS' }), timedOut: false };
-  const isRecord = (args) => args.includes('--grep=## TDD Audit');
+  const isRecord = (args) => args.includes('--format=%x1e%H%x1f%ct%x1f%B%x1f');
   const isVerify = (args) => args.includes('--verify') && /^[0-9a-f]+\^\{commit\}$/.test(args.at(-1));
   for (const [name, matches, answer] of [['timed-out record', isRecord, TIMED_OUT], ['(control) timed-out SUMMARY commit', isVerify, TIMED_OUT], ['(control) fatal SUMMARY commit', isVerify, FATAL], ['cut record', isRecord, CUT]]) {
     test(`${name}: the lookup keeps the row FAIL`, (t) => {
@@ -264,10 +264,29 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.NOT_EVALUABLE);
   });
 
-  test("an earlier milestone's archived same-named phase gives no credit", () => {
-    const dir = squashed('feat: squashed');
-    commit(dir, '.planning/milestones/v0.9-phases/01-x/x.md', audit([[RED, GREEN]]), 'x');
+  test("an earlier milestone's record at the same phase path gives no credit", () => {
+    const dir = squashed(audit([[RED, GREEN]]));
+    fs.mkdirSync(path.join(dir, '.planning', 'milestones', 'v0.9-phases'), { recursive: true });
+    git(dir, 'mv', PHASE, '.planning/milestones/v0.9-phases/01-x');
+    git(dir, 'commit', '-q', '-m', 'docs: archive');
+    w(dir, SUMMARY, '# a later milestone, other work\n');
+    commit(dir, SUMMARY.replace('SUMMARY', 'PLAN'), 'docs: new plan', plan('type: tdd\nobjective: something else entirely'));
     assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.NOT_EVALUABLE);
+  });
+
+  test('a record passes after the phase moves into a workstream', () => {
+    const dir = squashed(audit([[RED, GREEN]]));
+    fs.mkdirSync(path.join(dir, '.planning', 'workstreams', 'a'), { recursive: true });
+    git(dir, 'mv', '.planning/phases', '.planning/workstreams/a/phases');
+    git(dir, 'commit', '-q', '-m', 'docs: migrate');
+    const before = process.env.GSD_WORKSTREAM;
+    process.env.GSD_WORKSTREAM = 'a';
+    try {
+      assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.PASS);
+    } finally {
+      if (before === undefined) delete process.env.GSD_WORKSTREAM;
+      else process.env.GSD_WORKSTREAM = before;
+    }
   });
 
   test('a record in a planning.sub_repos squash commit passes the plan', () => {
@@ -314,6 +333,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
 
   test('the row vocabulary is closed', () => {
     assert.deepEqual(Object.keys(TDD_ROW_STATUS).sort(), ['FAIL', 'NOT_EVALUABLE', 'PASS']);
+    assert.deepEqual(Object.keys(TDD_UNREAD).sort(), ['AUDIT_RECORD', 'SUMMARY', 'SUMMARY_CAP', 'SUMMARY_COMMIT']);
     assert.deepEqual(Object.keys(TDD_ROW_REASON).sort(), ['GREEN_BEFORE_RED', 'NO_EVIDENCE']);
     assert.deepEqual(Object.keys(TDD_NOT_EVALUABLE_WHY), [TDD_ROW_REASON.NO_EVIDENCE]);
   });
