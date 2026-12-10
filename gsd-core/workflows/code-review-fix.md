@@ -341,6 +341,8 @@ if [ "$AUTO_MODE" = "true" ]; then
     # (This overwrites REVIEW_PATH with latest review state)
     # #5019: re-surface the lane evidence code-review.md persisted; absent => prompt unchanged.
     LANE_EVIDENCE=$(gsd_run lane-evidence-read "$REVIEW_PATH" || true)
+    # The prompt below starts with exactly what this prints (nothing: no evidence).
+    printf '%s' "$LANE_EVIDENCE"
     EXTERNAL_EVIDENCE_BLOCK=""
     [ -n "$LANE_EVIDENCE" ] && EXTERNAL_EVIDENCE_BLOCK="$LANE_EVIDENCE"$'\n\n'
     Agent(subagent_type="gsd-code-reviewer", model="{REVIEWER_MODEL}", prompt="

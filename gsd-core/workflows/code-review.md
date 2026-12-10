@@ -615,7 +615,7 @@ An empty `REVIEW_FILES` (#3661) means nothing new to re-review — NOT a phase w
 
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
-[ "$FIX_FLAG" != "true" ] || gsd_run lane-evidence-clear "$REVIEW_PATH" || true
+[ "$FIX_FLAG" = "false" ] || gsd_run lane-evidence-clear "$REVIEW_PATH" || true
 if [ "${#REVIEW_FILES[@]}" -ne 0 ]; then
   # non-empty scope: no-op
   true
@@ -901,7 +901,7 @@ No REVIEW.md created. You can retry with /gsd:code-review ${PHASE_ARG} or check 
 Run:
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
-if [ "${FIX_AUTO:-}" = "true" ]; then
+if [ "${FIX_AUTO:-}" != "false" ]; then
   gsd_run lane-evidence-clear "$REVIEW_PATH" || true
   if [ -n "${LANE_RUN_DIR:-}" ]; then rm -rf "$LANE_RUN_DIR"; fi
 fi
@@ -943,7 +943,7 @@ else
 fi
 
 KEEP_AUTO=""
-if [ "${FIX_AUTO:-}" = "true" ]; then
+if [ "${FIX_AUTO:-}" != "false" ]; then
   [ "$HAS_STATUS" != "valid" ] || KEEP_AUTO="--keep-auto"
   gsd_run lane-evidence-clear "$REVIEW_PATH" $KEEP_AUTO || true
 fi

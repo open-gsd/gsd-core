@@ -991,7 +991,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   const CALL = 'gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
   // the two removals that only an --fix / --fix --auto run makes (other runs keep their old
   // cleanup)
-  const CALL_FLAG = '[ "$FIX_FLAG" != "true" ] || gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
+  const CALL_FLAG = '[ "$FIX_FLAG" = "false" ] || gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
   const FIX_ENV = '; FIX_FLAG=true; FIX_AUTO=true';
   // dispatch_reviewer_lanes run for real; only `review-lane dispatch-step` (it would spawn a CLI)
   // is stubbed to return `results`. It is the one fence that holds EXTERNAL_EVIDENCE_BLOCK and
@@ -1073,7 +1073,10 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     sandbox(t, (sb) => {
       fs.mkdirSync(path.join(sb.tmp, 'gsd-review-lanes-abc123'));
       persistLaneEvidence(sb.review, 'abc123', 'auto', 'BLOCK', sb.tmp);
-      const out = () => printed(bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\n${read}\n${PRINT_VARS('EXTERNAL_EVIDENCE_BLOCK')}`))[0];
+      const out = () => printed(bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\n{\n${read}\n} >/dev/null\n${PRINT_VARS('EXTERNAL_EVIDENCE_BLOCK')}`))[0];
+      // the agent sees only what the snippet prints, so it must print the block
+      const shown = printed(bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\nSHOWN=$(\n${read}\n)\n${PRINT_VARS('SHOWN')}`))[0];
+      assert.strictEqual(shown, 'BLOCK');
       // the typed reader owns the rule; the snippet must leave exactly what it returns
       assert.strictEqual(readLaneEvidence(sb.review, sb.tmp), 'BLOCK');
       assert.strictEqual(out(), shellBlock(readLaneEvidence(sb.review, sb.tmp)));
@@ -1114,7 +1117,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       // the re-review overwrites REVIEW.md; the lane finding must survive in the state
       fs.writeFileSync(sb.review, '---\nstatus: clean\n---\n');
       const [blockOut, withBlock, withoutBlock] = printed(bash([
-        `${envOf(sb)}`, fixPath, readSnippet(), 'BLOCK_OUT="$EXTERNAL_EVIDENCE_BLOCK"',
+        `${envOf(sb)}`, fixPath, '{', readSnippet(), '} >/dev/null', 'BLOCK_OUT="$EXTERNAL_EVIDENCE_BLOCK"',
         `REVIEW_DEPTH=standard; WITH_BLOCK="${tpl}"`,
         `EXTERNAL_EVIDENCE_BLOCK=''; WITHOUT_BLOCK="${tpl}"`,
         PRINT_VARS('BLOCK_OUT', 'WITH_BLOCK', 'WITHOUT_BLOCK')].join('\n')));
@@ -1157,9 +1160,9 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       const lanes = path.join(sb.tmp, 'gsd-review-lanes-abc123'); fs.mkdirSync(lanes);
       persistLaneEvidence(sb.review, 'abc123', mode, 'block', sb.tmp);
       if (reviewText !== null) fs.writeFileSync(sb.review, reviewText);
-      // Only what a fresh shell would still know: FIX_AUTO, no LANE_RUN_DIR, no
+      // Only what a fresh shell would still know: no FIX_AUTO, no LANE_RUN_DIR, no
       // EXTERNAL_EVIDENCE_BLOCK.
-      bash(`${envOf(sb)}; FIX_AUTO=true; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false\n${fence}`);
+      bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false\n${fence}`);
       return { state: fs.existsSync(sb.state), lanes: fs.existsSync(lanes) };
     });
     const VALID = '---\nstatus: issues_found\n---\n';
@@ -1204,7 +1207,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       // --fix / --fix --auto
       persistLaneEvidence(sb.review, 'abc123', 'auto', 'block', sb.tmp);
       const emptyScope = bash(`${envOf(sb)}; FIX_FLAG=false; ${REVIEW_PATH_EXPR}\n${REMOVALS.check_empty_scope()}`);
-      const failed = bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\n${REMOVALS.spawn_reviewer()}`);
+      const failed = bash(`${envOf(sb)}; FIX_AUTO=false; ${REVIEW_PATH_EXPR}\n${REMOVALS.spawn_reviewer()}`);
       assert.deepStrictEqual([emptyScope.exitCode, failed.exitCode], [0, 0], 'a run without the flag must not end on a failing test');
       assert.strictEqual(fs.existsSync(sb.state), true);
       // commit_review of a run without --fix --auto, with no lane dir of its own, leaves another
@@ -1219,7 +1222,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       const lanes = sb.lane('abc123');
       persistLaneEvidence(sb.review, 'abc123', 'auto', 'block', sb.tmp);
       // neither REVIEW_PATH nor LANE_RUN_DIR crosses a fence boundary
-      bash(`${envOf(sb)}; FIX_AUTO=true\n${REMOVALS.spawn_reviewer()}`);
+      bash(`${envOf(sb)}\n${REMOVALS.spawn_reviewer()}`);
       assert.deepStrictEqual([fs.existsSync(sb.state), fs.existsSync(lanes)], [false, false]);
     });
   });
