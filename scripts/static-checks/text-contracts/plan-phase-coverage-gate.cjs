@@ -8,7 +8,9 @@
 // rule, the two verbs, the `tr -d '\r'` after each jq (a native Windows jq.exe ends each line with CR, and a path or
 // an ID that ends in CR matches no plan or requirement; jq 1.7's -b avoids it, but jq 1.6 has no -b), no doubled
 // backslash (Git Bash started from a native Windows process, as Node starts it, halves `\\` in a quoted argument, so
-// a jq filter written `"\\s"` reaches jq as `"\s"`, an invalid escape), and the exact-match rule of step 2.
+// a jq filter written `"\\s"` reaches jq as `"\s"`, an invalid escape), the stop when a stage fails (pipefail inside
+// the substitution, so a failed list-plans, frontmatter.get or jq is never read as a plan that claims nothing), the
+// plan path printed to stderr when frontmatter.get answers with an error, and the exact-match rule of step 2.
 
 const PLAN = 'gsd-core/workflows/plan-phase.md';
 
@@ -24,6 +26,9 @@ module.exports = {
       .has('while IFS= read -r p;', 'step 13 must read each plan path verbatim (an empty IFS and -r keep its edge blanks and backslashes)')
       .has(`jq -r '.plans[]' | tr -d '\\r' | while`, 'step 13 must strip the CR a native Windows jq.exe ends each plan path with')
       .has(`done | tr -d '\\r' | sort -u)`, 'step 13 must strip the CR a native Windows jq.exe ends each ID with')
+      .has('PLAN_REQS=$(set -o pipefail;', 'step 13 must fail the line when any stage fails (pipefail inside the substitution)')
+      .has(/ \|\| \{ echo "[^"\n]+" >&2; exit 1; \}$/m, 'step 13 must stop when it could not read the plans, not report a gap')
+      .has(`(*'"error":'*) echo "$p" >&2;`, 'step 13 must name on stderr a plan whose frontmatter.get answers with an error')
       .lacks(/\bjq -[a-z]*b/, 'step 13 must not pass jq -b (jq 1.6 has no such option and exits 2)')
       .lacks('\\\\', 'step 13 must not carry a doubled backslash (Git Bash from a native Windows process halves it)')
       .lacks('requirements_addressed', 'step 13 must not read a field the plan format does not have')

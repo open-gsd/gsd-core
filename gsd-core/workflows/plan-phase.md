@@ -1301,20 +1301,17 @@ For each `*-PLAN.md`: back it up to `*-PLAN.pre-bounce.md`, invoke `${BOUNCE_SCR
 
 ## 13. Requirements Coverage Gate
 
-After the checker passes or is skipped, verify each phase requirement has a plan.
-
-**Skip if:** `phase_req_ids` is null or TBD (no requirements mapped to this phase).
+Verify each phase requirement has a plan. **Skip if:** `phase_req_ids` is null or TBD.
 
 **Step 1: Collect the IDs live plans claim**
 ```bash
-PLAN_REQS=$(gsd_run query phase.list-plans ${GSD_WS:+--ws=${GSD_WS##* }} "{phase_number}" | jq -r '.plans[]' | tr -d '\r' | while IFS= read -r p; do gsd_run query frontmatter.get "{project_root}/$p" --field requirements --raw | jq -r '(arrays|.[]),.|strings|splits("[,[:space:]]+")|select(.!="")'; done | tr -d '\r' | sort -u)
+PLAN_REQS=$(set -o pipefail; gsd_run query phase.list-plans ${GSD_WS:+--ws=${GSD_WS##* }} "{phase_number}" | jq -r '.plans[]' | tr -d '\r' | while IFS= read -r p; do FM=$(gsd_run query frontmatter.get "{project_root}/$p" --field requirements --raw) || exit; case $FM in (*'"error":'*) echo "$p" >&2; esac; jq -r '(arrays|.[]),.|strings|splits("[,[:space:]]+")|select(.!="")' <<<"$FM" || exit; done | tr -d '\r' | sort -u) || { echo "Could not read the plans" >&2; exit 1; }
 ```
+Exit 1: surface the error and stop; it is not a gap. A path on stderr: a plan whose `requirements` did not read; name it.
 
 **Step 2: Compare.** A REQ-ID in `phase_req_ids` is covered ✓ only if it equals a `PLAN_REQS` line exactly, else uncovered ✗.
 
-**Step 3: Check CONTEXT.md features against plan objectives**
-
-Read CONTEXT.md `<decisions>` section. Extract feature/capability names. Check each against plan `<objective>` blocks. Features not mentioned in any plan objective → potentially dropped.
+**Step 3: Check CONTEXT.md features.** A `<decisions>` feature no plan `<objective>` mentions is potentially dropped.
 
 **Step 4: Report**
 
@@ -1343,7 +1340,7 @@ Options:
 3. Proceed anyway — accept coverage gaps
 ```
 
-If `TEXT_MODE` is true, present as a plain-text numbered list (options already shown in the block above). Otherwise use AskUserQuestion to present the options.
+If `TEXT_MODE` is true, present the options as a plain-text numbered list, else with AskUserQuestion.
 
 ## 13a. Decision Coverage Gate
 

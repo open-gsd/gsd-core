@@ -67,20 +67,28 @@ const CRLF_JQ = [
   'jq() { lf_jq "$@" | awk \'{ printf "%s\\r\\n", $0 }\'; }',
 ];
 
+/** `gsd_run` bound to the real CLI. */
+const REAL_GSD_RUN = `gsd_run() { "$STUB_NODE" ${sq(TOOLS_PATH)} "$@"; }`;
+/** `gsd_run` bound to the real CLI, except that the `verb` query prints `out` and exits `rc`. */
+const failingVerb = (verb, rc, out = '') =>
+  `gsd_run() { if [ "$2" = ${verb} ]; then printf %s ${sq(out)}; return ${rc}; fi; "$STUB_NODE" ${sq(TOOLS_PATH)} "$@"; }`;
+
 /**
- * Run step 13's documented PLAN_REQS line for phase 1 of `root` with `gsd_run` bound to the real CLI:
- * from `cwd` (a directory under the project; the root by default), with `ws` as the `GSD_WS` that step 1
- * derives from `--ws <name>`, and with `crlf` a jq that writes CRLF. `plans` is the number of plan files
- * the phase holds (the fan-out the timeout is sized for).
+ * Run step 13's documented PLAN_REQS line for phase 1 of `root` with `gsd_run` bound to the real CLI
+ * (or `gsdRun`): from `cwd` (a directory under the project; the root by default), with `ws` as the
+ * `GSD_WS` that step 1 derives from `--ws <name>`, with `crlf` a jq that writes CRLF, and `extra`
+ * preamble lines last. `plans` is the number of plan files the phase holds (the fan-out the timeout is
+ * sized for).
  */
-function runPlanReqs(root, { plans, cwd = root, ws = '', crlf = false }) {
+function runPlanReqs(root, { plans, cwd = root, ws = '', crlf = false, gsdRun = REAL_GSD_RUN, extra = [] }) {
   const lines = span(PLAN_PHASE, 'PLAN_REQS=$(', 'PLAN_REQS=$(')
     .map((l) => l.replaceAll('{phase_number}', '1').replaceAll('{project_root}', root));
   const preamble = [
     `cd ${sq(cwd)}`,
-    `gsd_run() { "$STUB_NODE" ${sq(TOOLS_PATH)} "$@"; }`,
+    gsdRun,
     ...(ws ? [`GSD_WS=${sq(`--ws ${ws}`)}`] : []),
     ...(crlf ? CRLF_JQ : []),
+    ...extra,
   ];
   return runBash(lines, { stdout: '', rc: 0 }, {
     preamble,
@@ -92,6 +100,10 @@ function runPlanReqs(root, { plans, cwd = root, ws = '', crlf = false }) {
 
 /** The IDs PLAN_REQS held, one per line. */
 const ids = (stdout) => stdout.split('\n').filter(Boolean);
+/** The plan paths the line printed to stderr, one per line: the plans whose `requirements` did not read. */
+const unread = (stderr) => stderr.split('\n').filter(Boolean);
+/** A plan path as phase.list-plans answers it for phase 1's directory `dir`. */
+const planPath = (dir, rel) => `.planning/phases/${dir}/${rel}`;
 
 describe('plan-phase step 13: PLAN_REQS holds the IDs each live plan claims, one per line', { skip: SKIP }, () => {
   test('the documented line, run in bash against the real CLI (it pipes two verbs through jq): every frontmatter form, live plans only', (t) => {
@@ -111,7 +123,8 @@ describe('plan-phase step 13: PLAN_REQS holds the IDs each live plan claims, one
 
     const r = runPlanReqs(root, { plans: 10 });
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stderr, '');
+    // 01-09 has no requirements field: frontmatter.get answers with an error, and the line names the plan.
+    assert.deepEqual(unread(r.stderr), [planPath('01-auth', '01-09-PLAN.md')]);
     assert.deepEqual(ids(r.stdout), [
       'AUTH-01', 'AUTH-02', 'AUTH-03', 'AUTH-04', 'AUTH-05', 'AUTH-06', 'AUTH-08', 'AUTH-10', 'AUTH-11',
     ]);
@@ -145,13 +158,14 @@ describe('plan-phase step 13: PLAN_REQS holds the IDs each live plan claims, one
 
     const r = runPlanReqs(root, { plans: 8 });
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stderr, '');
+    // 01-08's frontmatter is never closed: frontmatter.get answers with an error, and the line names the plan.
+    assert.deepEqual(unread(r.stderr), [planPath('01-auth', '01-08-PLAN.md')]);
     assert.deepEqual(ids(r.stdout), [
       'AUTH-01', 'AUTH-02', 'AUTH-03', 'AUTH-04', 'AUTH-05', 'AUTH-06', 'AUTH-07', 'AUTH-09',
     ]);
   });
 
-  test('the documented line, run in bash from a subdirectory: plan paths resolve against the project root, and an unreadable plan adds no IDs', (t) => {
+  test('the documented line, run in bash from a subdirectory: plan paths resolve against the project root, and an unreadable plan adds no IDs and is named on stderr', (t) => {
     const root = project(t);
     const phaseDir = path.join(root, '.planning', 'phases', '01-auth');
     writePlan(phaseDir, '01-01-PLAN.md', ['phase: 01', 'plan: 01', 'requirements: [AUTH-01]']);
@@ -162,10 +176,30 @@ describe('plan-phase step 13: PLAN_REQS holds the IDs each live plan claims, one
 
     const r = runPlanReqs(root, { plans: 3, cwd: subdir });
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stderr, '');
-    // 01-02's requirements read as uncovered: the gate asks about AUTH-02 instead of hiding the gap.
+    // 01-02's requirements read as uncovered: the gate asks about AUTH-02 instead of hiding the gap, and names the
+    // plan whose frontmatter did not parse.
+    assert.deepEqual(unread(r.stderr), [planPath('01-auth', '01-02-PLAN.md')]);
     assert.deepEqual(ids(r.stdout), ['AUTH-01', 'AUTH-03']);
   });
+
+  // A read that fails or answers what jq cannot parse is a tooling failure, never an empty claim: the line exits 1
+  // before PLAN_REQS is used (the probe after it never prints), so step 4 cannot report every requirement as a gap.
+  for (const [what, options] of [
+    ['phase.list-plans exits non-zero', { gsdRun: failingVerb('phase.list-plans', 2) }],
+    ['phase.list-plans answers text jq cannot parse', { gsdRun: failingVerb('phase.list-plans', 0, 'not json') }],
+    ['phase.list-plans answers JSON without a plans list', { gsdRun: failingVerb('phase.list-plans', 0, '{}') }],
+    ["a plan's frontmatter.get exits non-zero", { gsdRun: failingVerb('frontmatter.get', 2) }],
+    ["a plan's frontmatter.get answers text jq cannot parse", { gsdRun: failingVerb('frontmatter.get', 0, 'not json') }],
+    ['jq is missing (exit 127)', { extra: ['jq() { return 127; }'] }],
+  ]) {
+    test(`the documented line, run in bash: ${what} stops the line (exit 1) instead of reporting a coverage gap`, (t) => {
+      const root = project(t);
+      writePlan(path.join(root, '.planning', 'phases', '01-auth'), '01-01-PLAN.md', ['phase: 01', 'plan: 01', 'requirements: [AUTH-01]']);
+      const r = runPlanReqs(root, { plans: 1, ...options });
+      assert.equal(r.status, 1, r.stderr);
+      assert.equal(r.stdout, '');
+    });
+  }
 
   test('the documented line, run in bash with GSD_WS from --ws: the workstream\'s plans are read, not the root phase\'s', (t) => {
     const root = project(t);
