@@ -1495,8 +1495,8 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
       // A setting below that is read through `globalGet` is read by its flat
       // key, then by its nested twin (NESTED_TWINS) when it has one
       // (_getGlobalTwinValue).
-      // `config-save-defaults` stores the nested spelling
-      // and drops the flat one (#5681), so a flat-only read lost a saved
+      // `config-save-defaults` keeps the spelling a save gives
+      // and drops its twin (#5681), so a flat-only read lost a saved
       // `workflow.research`. #3894 added `research_before_questions`, which was
       // silently dropped from global defaults, so it was unavailable at user
       // scope AND inert at project scope on the /gsd-quick path.

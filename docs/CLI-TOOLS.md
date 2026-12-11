@@ -853,7 +853,7 @@ individual value change without writing.
 
 `config-save-defaults` is the write behind `/gsd-settings` "save as global defaults" (#5681).
 It merges one JSON object into `$GSD_HOME/.gsd/defaults.json` (`~/.gsd/defaults.json` unless
-`GSD_HOME` is set): sections merge key by key, a `null` removes its key, and any other value
+`GSD_HOME` is set and not empty): sections merge key by key, a `null` removes its key, and any other value
 replaces. A setting the save leaves unset keeps what is stored: an empty section sets nothing
 (`{"workflow":{}}`), `{"parallelization":{"enabled":{}}}` leaves a stored `parallelization: false` as it
 was, and a stored section is dropped only when the save empties it (its `null`s, or a spelling it replaces) or when it is the empty section of a spelling the save replaces (`{"planning":{}}` beside a saved `commit_docs`). `parallelization` is a boolean or a section whose `enabled` holds it, and where the stored value and the saved one differ in shape the boolean is merged as `enabled`: a saved `{"max_concurrent_agents":3}` over a stored `false` stores `{"enabled":false,"max_concurrent_agents":3}`, `{"enabled":null}` clears a stored boolean, and a saved `true` over a stored section sets its `enabled` and keeps its other fields. Only a boolean is merged this way: a stored non-boolean, which the loader reads as the default, is replaced by the saved section as before. Keys the settings flow does not manage (`model_overrides`, `effort`, `runtime`,
@@ -877,8 +877,8 @@ larger than 1 MiB is refused too, since the loader could not read it. That holds
 changes nothing: a compact hand-written store just under the cap grows past it when rewritten
 with indentation, and then no save is accepted until it is made smaller. A write goes to a temp file created exclusively under a
 random name and renamed over the store. The temp file is created with the store's own file mode,
-narrowed by the umask, or `0600` when that mode cannot be read, so a save never widens an existing
-store's mode (a `0400` store whose mode cannot be read comes back `0600`); a store the save creates gets
+narrowed by the umask, or `0600` when that mode cannot be read (a `0400` store whose mode cannot be
+read comes back `0600`); a store the save creates gets
 `0666` narrowed by the umask. Depth counts toward the 1 MiB limit too:
 each level of nesting adds a level of indentation, so a store of `{"a":…}` 722 levels deep, 4.3 KB
 compact, rewrites to more than 1 MiB and is refused like any oversized save. A store nested too deeply
