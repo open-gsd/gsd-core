@@ -1893,6 +1893,56 @@ describe('cmdStateGet (state get)', () => {
     assert.ok(output['Blockers'].includes('item2'), 'section content should include item2');
   });
 
+  // #6388 review: a heading section ends at the next heading of its own level or higher, and also at a
+  // level-3 heading, where the state writers (add-decision, add-blocker, resolve-blocker) end it; a
+  // level-4 or deeper subheading stays in. Only real headings count, so `#` lines in a fence do not.
+  for (const [title, doc, section, expected] of [
+    ['a #### subheading stays in a ### section',
+      '# S\n\n## Accumulated Context\n\n### Decisions\n\n- d0\n\n#### Phase 1\n\n- d1\n\n### Pending Todos\n\n- t1\n',
+      'Decisions', '- d0\n\n#### Phase 1\n\n- d1'],
+    ['a #### subheading stays in a ## section',
+      '# S\n\n## Current Position\n\nPhase: 2\n\n#### Detail\n\nPlan: 1\n\n## Session\n\nx\n',
+      'Current Position', 'Phase: 2\n\n#### Detail\n\nPlan: 1'],
+    ['a ##### subheading stays in a #### section, which ends at the next ####',
+      '# S\n\n#### Deep\n\na\n\n##### Sub\n\nb\n\n#### Other\n\nc\n',
+      'Deep', 'a\n\n##### Sub\n\nb'],
+    ['a ## section ends at a ### heading (add-decision\'s ## Decisions, then add-blocker\'s ### Blockers)',
+      '# S\n\n## Decisions\n\n- d1\n\n### Blockers\n\n- b1\n',
+      'Decisions', '- d1'],
+    ['a ### section ends at the next ## heading',
+      '# S\n\n## Accumulated Context\n\n### Blockers\n\n- b1\n\n## Session Continuity\n\nx\n',
+      'Blockers', '- b1'],
+    ['a section runs to the end of the file',
+      '# S\n\n## Blockers\n\n- b1\n- b2\n', 'Blockers', '- b1\n- b2'],
+    ['a ## line inside a fenced block neither opens nor ends a section',
+      '# S\n\n```md\n## Decisions\n\n- fake\n```\n\n### Decisions\n\n- real\n\n```\n## Not a heading\n```\n\n- after\n\n### Pending Todos\n',
+      'Decisions', '- real\n\n```\n## Not a heading\n```\n\n- after'],
+    ['the name matches case-insensitively', '# S\n\n## decisions\n\n- d1\n', 'Decisions', '- d1'],
+    ['a level-1 heading is not a section', '# Decisions\n\n- d1\n', 'Decisions', ''],
+    ['##Decisions without a space is not a heading', '# S\n\n##Decisions\n\n- d1\n', 'Decisions', ''],
+  ]) {
+    test(`section bounds: ${title}`, () => {
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), doc);
+      const result = runGsdTools(['state', 'get', section, '--raw'], tmpDir);
+      assert.ok(result.success, `Command failed: ${result.error}`);
+      assert.strictEqual(result.output, expected);
+    });
+  }
+
+  test('section bounds: the next heading ends a section exactly when its level is at most max(own level, 3)', () => {
+    // Every opener level 2..5 against every following heading level 1..6.
+    for (let own = 2; own <= 5; own += 1) {
+      for (let next = 1; next <= 6; next += 1) {
+        const doc = `# S\n\n${'#'.repeat(own)} Target\n\nbody\n\n${'#'.repeat(next)} Next\n\nmore\n`;
+        fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), doc);
+        const result = runGsdTools(['state', 'get', 'Target', '--raw'], tmpDir);
+        assert.ok(result.success, `Command failed: ${result.error}`);
+        const ends = next <= Math.max(own, 3);
+        assert.strictEqual(result.output, ends ? 'body' : `body\n\n${'#'.repeat(next)} Next\n\nmore`, `level ${own} then level ${next}`);
+      }
+    }
+  });
+
   test('returns error for nonexistent field', () => {
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),

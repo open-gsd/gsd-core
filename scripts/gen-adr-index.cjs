@@ -485,11 +485,11 @@ function maskInlineCodeSpans(line) {
  * code masked out first so a code-shaped bracket/paren sequence is never
  * misread as a link (see `maskCode`).
  *
- * `[^\][\n]*` for the link-text class deliberately excludes BOTH bracket
- * characters, not just `]` — so `[see [1]](x.md)` does not match (nested
- * brackets are out of the inline-links-only scope this gate supports) and a
- * regex character class in prose like `[A-Z][A-Z0-9_]` cannot be misread as
- * one either. Reference-style links (`[text][ref]`) are correspondingly not
+ * Brackets in the text and parentheses in the destination balance as in
+ * CommonMark (`[see [1]](x.md)`, `[x](docs/a(b).md)`); a link never spans
+ * lines and `]` must be followed directly by `(`, so `[A-Z][A-Z0-9_]` is not
+ * a link. A link may not contain a link: `[a [b](c) d](e)` yields only `c`,
+ * while `[![alt](img.png)](url)` yields both. Reference-style links are not
  * supported: the corpus has zero reference definitions to resolve against.
  *
  * Returns `{ line, target }` per match — `line` is 1-indexed, `target` is the
@@ -499,15 +499,50 @@ function extractLinks(text) {
   const masked = maskCode(String(text));
   const lines = masked.split(/\r?\n/);
   const out = [];
-  const re = /!?\[[^\][\n]*\]\(([^()\n]*)\)/g;
   for (let i = 0; i < lines.length; i += 1) {
-    re.lastIndex = 0;
-    let m;
-    while ((m = re.exec(lines[i])) !== null) {
-      out.push({ line: i + 1, target: m[1] });
-    }
+    for (const target of lineLinkTargets(lines[i])) out.push({ line: i + 1, target });
   }
   return out;
+}
+
+/**
+ * The inline link and image destinations on one line, in source order, found
+ * with CommonMark's bracket-stack scan in linear time: each `]` closes the
+ * nearest open `[`, and a link (not an image) deactivates every `[` still open
+ * before it, so an enclosing bracket pair can no longer become a link.
+ */
+function lineLinkTargets(line) {
+  if (!line.includes('[')) return [];
+  const closeParen = matchingParens(line);
+  const targets = [];
+  const openers = []; // per open `[`: true when it opens an image (`![`)
+  let linkFloor = 0; // non-image openers below this stack depth are inactive
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === '[') {
+      openers.push(i > 0 && line[i - 1] === '!');
+    } else if (line[i] === ']' && openers.length > 0) {
+      const image = openers.pop();
+      const active = image || openers.length >= linkFloor;
+      if (linkFloor > openers.length) linkFloor = openers.length;
+      const end = line[i + 1] === '(' ? closeParen[i + 1] : -1;
+      if (!active || end === -1) continue;
+      targets.push(line.slice(i + 2, end));
+      if (!image) linkFloor = openers.length;
+      i = end;
+    }
+  }
+  return targets;
+}
+
+/** For each `(` in `line`, the index of its balancing `)`, or -1 when none. */
+function matchingParens(line) {
+  const close = new Array(line.length).fill(-1);
+  const open = [];
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === '(') open.push(i);
+    else if (line[i] === ')' && open.length > 0) close[open.pop()] = i;
+  }
+  return close;
 }
 
 /**

@@ -206,7 +206,6 @@ module.exports = {
   "tests/model-omit-tier-alias.test.cjs",
   "tests/model-resolver-attempt-parity.test.cjs",
   "tests/model-resolver.test.cjs",
-  "tests/mutation-workflow-base-ref.test.cjs",
   "tests/new-milestone-clear-phases.test.cjs",
   "tests/new-project-saved-defaults-gate.test.cjs",
   "tests/no-adhoc-env-isolation.rule.test.cjs",
