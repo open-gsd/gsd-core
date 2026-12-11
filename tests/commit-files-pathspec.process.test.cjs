@@ -87,33 +87,44 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     return GSD_RUN + l.slice(0, cut).join('\n');
   };
 
-  test('fast.md commit fence (scratch repo): commit_docs=true commits .planning, commit_docs=false excludes it', (t) => {
+  // The fast fence with the task's two paths filled in for its placeholders.
+  const fastFence = (p1, p2) => {
     const body = bashFenceAfter('gsd-core/workflows/fast.md', '<step name="commit">');
-    // drop the gsd_run resolver line; stub it with the config value under test
-    const fence = body.slice(body.findIndex((l) => l.startsWith('COMMIT_DOCS='))).join('\n');
+    // drop the gsd_run resolver line; each case stubs it with the config value under test
+    return body.slice(body.findIndex((l) => l.startsWith('COMMIT_DOCS='))).join('\n').split('{path1}').join(p1).split('{path2}').join(p2);
+  };
+  test('fast.md commit fence (scratch repo): commit_docs=true commits a named .planning path, commit_docs=false excludes it', (t) => {
     for (const docs of ['true', 'false']) {
       const { dir, git } = initFixtureRepo((f) => t.after(f), 'gsd-5489f-');
       fs.mkdirSync(path.join(dir, '.planning'));
-      fs.writeFileSync(path.join(dir, 'seed'), 's'); git('add', 'seed'); git('commit', '-q', '-m', 'seed');
       fs.writeFileSync(path.join(dir, 'code'), 'c');
       fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), 'p');
-      const run = () => runFence(dir, `gsd_run() { echo ${docs}; }\n${fence}`);
-      const r = run();
-      assert.equal(r.exitCode, 0, r.stderr);
+      const seed = git('rev-parse', 'HEAD');
+      const r = runFence(dir, `gsd_run() { echo ${docs}; }\n${fastFence('code', '.planning/STATE.md')}`);
+      if (docs === 'false') {
+        // A named .planning path is refused: nothing is committed.
+        assert.notEqual(r.exitCode, 0);
+        assert.equal(git('rev-parse', 'HEAD'), seed);
+        fs.writeFileSync(path.join(dir, 'more'), 'm');
+        const ok = runFence(dir, `gsd_run() { echo false; }\n${fastFence('code', 'more')}`);
+        assert.equal(ok.exitCode, 0, ok.stderr);
+      } else assert.equal(r.exitCode, 0, r.stderr);
       const head = git('show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort();
-      assert.deepStrictEqual(head, docs === 'false' ? ['code'] : ['.planning/STATE.md', 'code']);
+      assert.deepStrictEqual(head, docs === 'false' ? ['code', 'more'] : ['.planning/STATE.md', 'code']);
     }
   });
-  test('fast.md commit fence (scratch repo): a path another session staged stops it before any commit', (t) => {
-    const body = bashFenceAfter('gsd-core/workflows/fast.md', '<step name="commit">');
-    const fence = body.slice(body.findIndex((l) => l.startsWith('COMMIT_DOCS='))).join('\n');
+  test('fast.md commit fence (scratch repo): another session\'s staged and unstaged work stays out of the commit', (t) => {
     const { dir, git } = initFixtureRepo((f) => t.after(f), 'gsd-5489f2-');
-    fs.writeFileSync(path.join(dir, 'foreign'), 'f'); git('add', 'foreign');
-    fs.writeFileSync(path.join(dir, 'code'), 'c');
-    const head = git('rev-parse', 'HEAD');
-    const r = runFence(dir, `gsd_run() { echo true; }\n${fence}`);
-    assert.equal(r.exitCode, 1, r.stderr);
-    assert.equal(git('rev-parse', 'HEAD'), head);
+    for (const f of ['code', 'gone', 'unstaged']) fs.writeFileSync(path.join(dir, f), 's');
+    git('add', '-A'); git('commit', '-q', '-m', 'seed');
+    fs.writeFileSync(path.join(dir, 'staged'), 'f'); git('add', 'staged');
+    fs.writeFileSync(path.join(dir, 'unstaged'), 'f');
+    fs.writeFileSync(path.join(dir, 'code'), 'c'); fs.rmSync(path.join(dir, 'gone'));
+    const r = runFence(dir, `gsd_run() { echo true; }\n${fastFence('code', 'gone')}`);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.deepStrictEqual(git('show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), ['code', 'gone']);
+    assert.equal(git('diff', '--cached', '--name-only').trim(), 'staged');
+    assert.equal(git('diff', '--name-only').trim(), 'unstaged');
   });
   test('the squash and merge-with-history guards accept exactly one staged .planning REQUIREMENTS.md deletion and refuse anything else, also from a subdirectory under diff.relative', (t) => {
     // The guard is every fence line before the branch switch.
@@ -201,7 +212,7 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
       // allow-test-rule: source-text-is-the-product (#5211)
       // The prompt line is the command the session manager runs; the test runs it with a real path for the placeholder.
       const line = splitLines(fs.readFileSync(path.join(root, rel), 'utf8')).find((l) => l.includes('diff HEAD --quiet')).trim();
-      const cmd = line.split(`':(literal)<file fix touched>' ...`).join(`':(literal)a b'`);
+      const cmd = line.split(`':(literal)<file fix touched>'`).join(`':(literal)a b'`);
       const { dir, git } = initFixtureRepo((f) => t.after(f), 'gsd-2568-');
       fs.writeFileSync(path.join(dir, 'a b'), 'a'); fs.writeFileSync(path.join(dir, 'other'), 'o');
       git('add', '-A'); git('commit', '-q', '-m', 'seed');
@@ -216,7 +227,7 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
       // From a subdirectory under diff.relative, a fix outside that directory is still a change.
       git('config', 'diff.relative', 'true');
       fs.writeFileSync(path.join(dir, 'a b'), 'a3');
-      const outside = line.split(`':(literal)<file fix touched>' ...`).join(`':(literal)../a b'`);
+      const outside = line.split(`':(literal)<file fix touched>'`).join(`':(literal)../a b'`);
       assert.equal(runFence(dir, `mkdir sub && cd sub\n${outside}`).exitCode, 0);
       assert.notEqual(git('rev-parse', 'HEAD'), head);
       // A staged submodule bump is a change even under diff.ignoreSubmodules=all.
@@ -225,7 +236,7 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
       gitOrThrow(['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'bump'], { cwd: path.join(dir, 'sm'), timeoutMs: GIT_TIMEOUT_MS });
       git('add', 'sm'); git('config', 'diff.ignoreSubmodules', 'all');
       const before = git('rev-parse', 'HEAD');
-      assert.equal(runFence(dir, line.split(`':(literal)<file fix touched>' ...`).join(`':(literal)sm'`)).exitCode, 0);
+      assert.equal(runFence(dir, line.split(`':(literal)<file fix touched>'`).join(`':(literal)sm'`)).exitCode, 0);
       assert.notEqual(git('rev-parse', 'HEAD'), before);
     });
   }
@@ -286,7 +297,7 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
 
   test('executor step-4 single-repo commit (scratch repo): foreign staged file stays staged', (t) => {
     const fence = bashFenceAfter('agents/gsd-executor.md', '**Otherwise (standard single-repo):**').join('\n')
-      .replace("':(literal){step-2 path}' ...", "':(literal)src/a.ts' ':(literal)src/[b].ts'");
+      .replace("':(literal){step-2 path}'", "':(literal)src/a.ts' ':(literal)src/[b].ts'");
     const { dir, git } = initFixtureRepo((f) => t.after(f), 'gsd-5489e-');
     fs.mkdirSync(path.join(dir, 'src'));
     fs.writeFileSync(path.join(dir, 'src/a.ts'), 'a'); fs.writeFileSync(path.join(dir, 'stray'), 's');
