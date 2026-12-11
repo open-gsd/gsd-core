@@ -31,7 +31,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const helpers = require('./helpers.cjs');
-const { runGit, OUTCOME, toSeamResult } = require('./helpers/process-seam.cjs');
+const { runGit, requireExited, OUTCOME, toSeamResult } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 
 const WORKFLOWS_DIR = path.resolve(__dirname, '..', '.github', 'workflows');
@@ -88,24 +88,37 @@ function gitEnv() {
  * Run git to completion and return its stdout (#7167). No wall-clock guess: the
  * process seam's backstop is the only bound, and the seam closes stdin. A fixed
  * 30 s timeout killed the --depth=61 fetch on a loaded Windows runner, and the
- * kill read as "the three-dot diff did not resolve". throwIfFailed throws for
- * any result but a clean exit; the error's `outcome` says whether git finished.
+ * kill read as "the three-dot diff did not resolve". requireExited throws for a
+ * git that did not run to completion (its message carries signal, duration and
+ * pid); throwIfFailed then throws for a non-zero exit, with `outcome` EXITED.
+ * `run` is the seam call, injectable so the tests below can hand in a result.
  */
-function git(cwd, args) {
-  const r = runGit(args, { cwd, env: gitEnv() });
-  throwIfFailed(r, `git ${args.join(' ')}`);
+function git(cwd, args, run = runGit) {
+  const label = `git ${args.join(' ')}`;
+  const r = requireExited(run(args, { cwd, env: gitEnv() }), label);
+  throwIfFailed(r, label);
   return r.stdout;
 }
 
 /**
- * A runner's failed base fetch or diff, as the guard below records it. Only a
- * git that ran to completion and exited non-zero is an answer (`ok:false`); a git
- * that was killed, timed out or never started is rethrown, so a kill can never
- * pass for a shallow-history failure (#7167).
+ * A runner's base fetch then three-dot diff. A shallow base ref can fail during
+ * the FETCH itself ("unable to parse commit" — the boundary commit's parent is
+ * unavailable) or leave the DIFF to fail with "no merge base". Which of the two
+ * git picks is version/transport dependent: the guard below passed on ubuntu-22
+ * and windows-24 and failed on ubuntu-24 for the same commit. Both mean the same
+ * thing — a shallow base ref cannot resolve the three-dot diff — so both are
+ * recorded as ok:false. Only a git that ran to completion and exited non-zero is
+ * recorded; a git that was killed, timed out or never started is rethrown, so a
+ * kill can never pass for a shallow-history failure (#7167).
  */
-function shallowFailureVerdict(err) {
-  if (err.outcome !== OUTCOME.EXITED) throw err;
-  return { ok: false, err: String(err.stderr || err.message) };
+function fetchAndDiff(dir, baseFetchArgs, run = runGit) {
+  try {
+    git(dir, ['fetch', '--quiet', 'origin', 'base', ...baseFetchArgs], run);
+    return { ok: true, out: git(dir, ['diff', '--name-only', 'origin/base...HEAD'], run).trim() };
+  } catch (err) {
+    if (err.outcome !== OUTCOME.EXITED) throw err;
+    return { ok: false, err: String(err.stderr || err.message) };
+  }
 }
 
 /**
@@ -255,22 +268,7 @@ describe('#2452 CI gates: base-ref fetch must preserve ancestry', () => {
         git(dir, ['remote', 'add', 'origin', origin]);
         git(dir, ['fetch', '--quiet', 'origin', 'feature']);
         git(dir, ['checkout', '--quiet', 'FETCH_HEAD']);
-        // The FETCH is inside the try, not before it. A base fetch whose shallow
-        // boundary lands short of the merge base can fail during the FETCH itself
-        // ("unable to parse commit" — the boundary commit's parent is unavailable)
-        // rather than succeeding and leaving the DIFF to fail with "no merge base".
-        // Which of the two git picks is version/transport dependent: this test
-        // passed on ubuntu-22 and windows-24 and failed on ubuntu-24 for the same
-        // commit. Both outcomes mean the same thing for what this guard protects —
-        // a shallow base ref cannot resolve the three-dot diff — so both are
-        // recorded as ok:false instead of one of them escaping as a crash. Only a
-        // non-zero git exit is recorded; see shallowFailureVerdict (#7167).
-        try {
-          git(dir, ['fetch', '--quiet', 'origin', 'base', ...baseFetchArgs]);
-          return { ok: true, out: git(dir, ['diff', '--name-only', 'origin/base...HEAD']).trim() };
-        } catch (err) {
-          return shallowFailureVerdict(err);
-        }
+        return fetchAndDiff(dir, baseFetchArgs);
       }
 
       // (a) --depth=1 — mutation.yml's pre-fix command. Always broken.
@@ -327,38 +325,32 @@ describe('#2452 CI gates: base-ref fetch must preserve ancestry', () => {
 });
 
 describe('#7167 a git that did not finish is never recorded as a shallow-history failure', () => {
-  function thrownBy(raw) {
-    try {
-      throwIfFailed(toSeamResult(raw, { startedAtMs: 0, endedAtMs: 0, durationMs: 0 }), 'git fetch');
-    } catch (err) {
-      return err;
-    }
-    return assert.fail('throwIfFailed returned for a failed result');
-  }
+  // A seam stand-in: every git call fetchAndDiff makes returns this one result.
+  const runReturning = (raw) => () => toSeamResult(raw, { startedAtMs: 0, endedAtMs: 0, durationMs: 0 });
 
   test('a git killed at the backstop is rethrown, not recorded as ok:false', () => {
-    const err = thrownBy({
+    const run = runReturning({
       error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }),
       status: null, signal: 'SIGTERM', stdout: '', stderr: '',
     });
-    assert.equal(err.outcome, OUTCOME.TIMED_OUT);
-    assert.throws(() => shallowFailureVerdict(err), (thrown) => thrown === err);
+    assert.throws(() => fetchAndDiff('.', ['--depth=61'], run), /did not run to completion: outcome=timed_out/);
   });
 
   test('a git that never started is rethrown', () => {
-    const err = thrownBy({
+    const run = runReturning({
       error: Object.assign(new Error('spawnSync git ENOENT'), { code: 'ENOENT' }),
       status: null, signal: null, stdout: '', stderr: '',
     });
-    assert.equal(err.outcome, OUTCOME.SPAWN_FAILED);
-    assert.throws(() => shallowFailureVerdict(err), (thrown) => thrown === err);
+    assert.throws(() => fetchAndDiff('.', ['--depth=61'], run), /did not run to completion: outcome=spawn_failed/);
   });
 
-  test('a git that exited non-zero is recorded as ok:false with its cause', () => {
-    const err = thrownBy({ status: 128, signal: null, stdout: '', stderr: 'fatal: shallow boundary\n' });
-    assert.equal(err.outcome, OUTCOME.EXITED);
-    const verdict = shallowFailureVerdict(err);
-    assert.equal(verdict.ok, false);
-    assert.ok(verdict.err.length > 0);
+  test('a git that exited non-zero is recorded as ok:false with its stderr', () => {
+    const run = runReturning({ status: 128, signal: null, stdout: '', stderr: 'fatal: shallow boundary\n' });
+    assert.deepEqual(fetchAndDiff('.', ['--depth=1'], run), { ok: false, err: 'fatal: shallow boundary\n' });
+  });
+
+  test('a git that exited 0 is recorded as ok:true with the diff output', () => {
+    const run = runReturning({ status: 0, signal: null, stdout: 'covered.cts\n', stderr: '' });
+    assert.deepEqual(fetchAndDiff('.', [], run), { ok: true, out: 'covered.cts' });
   });
 });
