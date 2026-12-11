@@ -2205,7 +2205,7 @@ describe('bug-444: resolver finds repo-local .claude install', () => {
 // sites now say to source the launcher snippet instead; the reference itself stops bash at the HTML comment under
 // its title, so a `source` of it fails at once, runs no prose, and leaves the caller's shell running.
 describe('bug-6905: sourcing the resolver reference stops before its code fence', { skip: process.platform === 'win32' }, () => {
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+  const { requireExited } = require('./helpers/process-seam.cjs');
   const reference = path.join(__dirname, '..', 'gsd-core', 'references', 'gsd-run-resolver.md');
 
   test('with stdin held open, `source` of the .md fails at once, defines no gsd_run, and the caller continues', async () => {
@@ -2215,10 +2215,10 @@ describe('bug-6905: sourcing the resolver reference stops before its code fence'
     const r = await runHookSeam('-c', [script, 'bash', reference], {
       interpreter: 'bash',
       holdStdin: true,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: snippetEnv(),
     });
-    assert.equal(r.timedOut, false, `sourcing the reference blocked on stdin until killed: ${r.summary}`);
+    // Before the fix the source blocked on stdin until the seam's backstop killed it.
+    requireExited(r, 'sourcing the resolver reference with stdin held open');
     assert.notEqual(r.exitCode, 3, 'a source of the .md must fail: bash stops at the HTML comment under the title');
     assert.notEqual(r.exitCode, 4, 'a source of the .md must not define gsd_run in the caller');
     assert.equal(r.exitCode, 0, `the caller did not run on after the source: ${r.summary}`);
