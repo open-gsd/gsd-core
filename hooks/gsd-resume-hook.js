@@ -28,6 +28,16 @@ const CLAIM_STALE_SECONDS = 86400;
 const COMMIT_MESSAGE = 'docs(resume): consume the pause handoff';
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const COMMIT_REASON_RE = /^[a-z][a-z0-9_]{0,63}$/;
+
+// `query commit` exits 0 when commit_docs or .gitignore makes it skip; its JSON says so. Returns the skip reason
+// (a plain token, else 'not_committed'), or null when the output reports no skip.
+function commitSkipReason(stdout) {
+  let body;
+  try { body = JSON.parse(stdout); } catch { return null; }
+  if (!isObject(body) || (body.skipped !== true && body.committed !== false)) return null;
+  return typeof body.reason === 'string' && COMMIT_REASON_RE.test(body.reason) ? body.reason : 'not_committed';
+}
 const isControl = (ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127;
 // A NUL in an env value makes spawn throw, so every control character is stripped from the session name.
 const cleanName = (name) => (typeof name === 'string' ? Array.from(name).filter((ch) => !isControl(ch)).join('') : '');
@@ -241,6 +251,7 @@ function resume(ctx) {
   const resumeResult = safely(() => deps.runTool(['state', 'session-resume', '--handoff', claimedName, '--session', sessionId, '--role-id', role, '--action', 'resume'], cwd), null);
   const resumed = resumeResult !== null && resumeResult !== undefined && resumeResult.status === 0;
   let committed = 'skipped';
+  let commitReason = null;
   if (!resumed) {
     notes.push(`state session-resume failed${resumeResult && resumeResult.status !== undefined && resumeResult.status !== null ? ` (exit ${resumeResult.status})` : ' to run'}; ${claimedName} stays in .planning/ for /gsd:resume-work.`);
   } else {
@@ -253,8 +264,10 @@ function resume(ctx) {
     const files = consumed.filter(tracked);
     if (files.length > 0) {
       const commit = safely(() => deps.runTool(['query', 'commit', COMMIT_MESSAGE, '--files', ...files, '.planning/STATE.md', '--files-removed', ...files], cwd), null);
-      if (commit !== null && commit !== undefined && commit.status === 0) committed = 'requested';
-      else {
+      if (commit !== null && commit !== undefined && commit.status === 0) {
+        commitReason = commitSkipReason(typeof commit.stdout === 'string' ? commit.stdout : '');
+        committed = commitReason === null ? 'requested' : 'skipped';
+      } else {
         committed = 'failed';
         notes.push(`The commit of the consumed handoff failed${commit && commit.status !== undefined && commit.status !== null ? ` (exit ${commit.status})` : ' to run'}; the removal is in the working tree.`);
       }
@@ -273,6 +286,7 @@ function resume(ctx) {
     resumed_at: new Date(nowMs).toISOString(),
     session_resume: resumed ? 'ok' : 'failed',
     commit: committed,
+    commit_reason: commitReason,
   });
   if (written !== 'written') notes.push('The resumed record could not be written.');
 

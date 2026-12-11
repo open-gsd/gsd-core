@@ -167,6 +167,8 @@ function decide(input, deps = productionDeps()) {
               GSD_CLEAR_CWD: cwd,
             }, cwd);
           } catch { /* a command that cannot start is the project's to fix; the session is never held for it */ }
+          // A request-now that led here is spent: left armed, it would ask the resumed session of this process to pause again.
+          if (request !== null) shared.consumeRequest(dir, host.pid);
         }
         return allowed;
       }
