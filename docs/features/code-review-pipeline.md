@@ -101,10 +101,11 @@ row `open` and is reported, naming the ids it could not reconcile, rather than p
 know whether such a report is stale or merely re-titled, because it cannot tell.
 
 A heading may name **several findings** when one commit fixes them together
-(`### CR-01, CR-03: …`, #6994): every id the heading names is reconciled with the section's
-outcome. The title check cannot run for such a heading — one title titles several findings — so
-it applies on the ids alone, the part the fixer actually asserted; the ids, never the title, are
-what a combined heading claims.
+(`### CR-01, CR-03: <CR-01 title>; <CR-03 title>`, #6994): every id the heading names is
+reconciled with the section's outcome, and each id is held to the same title check against its
+own part of the title, so a stale combined heading cannot mark a renumbered finding fixed. A
+heading that starts with a finding id in any other shape (`and` or `/` between the ids, no colon)
+is not reconciled; the verdict line names it.
 
 The disposition column is a closed vocabulary — `open`, `fixed`, `skipped`, `deferred`. A
 hand-edited value outside it is not treated as a decision: the row falls back to `open`, so a

@@ -13,7 +13,7 @@
  * handful of points — id ordering, severity mix, hand-edited source cells with
  * escaped AND bare pipes, carried rows from a review that no longer reports them.
  *
- * Four properties, all over the SHIPPED script (extracted from the step file
+ * The properties run over the SHIPPED script (extracted from the step file
  * and executed), never over a model of it. The header said "two" while three
  * were running — the vocabulary property arrived without it, so the count is
  * now stated per property rather than in a lump:
@@ -32,6 +32,9 @@
  *                 the same finding, so a lossy round-trip does not corrupt a
  *                 title — it DESTROYS a human's recorded triage, silently. The
  *                 property asserts the consequence, not the JSON.
+ *   id lists    — a fix-report heading naming several ids (#6994) reconciles
+ *                 each id exactly when the review and a recognised section
+ *                 both hold it and it carries no prefix; a prefixed id is named.
  *
  * Every arbitrary here is built at module scope, not in a `describe` body —
  * the fast-check v4 trap that cancels a whole block.
@@ -419,6 +422,61 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
         // fixed point, so the unchanged-run check is not defeated by the new field.
         const third = runOnce(dir, '01');
         assert.ok(third.unchanged, 'the third run must report unchanged');
+      } finally {
+        cleanup(dir);
+      }
+    }), RUNS);
+  });
+});
+
+// #6994: a fix-report heading may name several findings (`### CR-01, CR-03: <t1>; <t3>`). The
+// generated heading names 1, 2 or many ids, each plain or carrying a review-scoped prefix, under a
+// recognised or unrecognised section; the review holds an independent subset of the same ids.
+const HEADING_PREFIX = fc.constantFrom('', '', 'W6-', 'W6-R2-');
+// No `;` (it separates the per-id titles) and no line break (a heading is one line).
+const LIST_TITLE = fc.stringMatching(/^[A-Za-z0-9 .:()-]{0,20}$/).map((s) => s.trim() || 't');
+const LISTED = fc.uniqueArray(
+  fc.record({
+    id: fc.tuple(PREFIX, fc.integer({ min: 1, max: 99 })).map(([p, n]) => p + '-' + String(n).padStart(2, '0')),
+    title: LIST_TITLE,
+    prefix: HEADING_PREFIX,
+    inReview: fc.boolean(),
+    inHeading: fc.boolean(),
+  }),
+  { minLength: 1, maxLength: 6, selector: (f) => f.id }
+).filter((fs) => fs.some((f) => f.inHeading) && fs.some((f) => f.inReview));
+const FIX_SECTION = fc.constantFrom(
+  { heading: '## Fixed Issues', d: 'fixed' },
+  { heading: '## Skipped Issues', d: 'skipped' },
+  { heading: '## Resolved', d: null }
+);
+
+function idListHeading(listed) {
+  const ids = listed.map((f) => f.prefix + f.id);
+  return '### ' + ids.join(', ') + ': ' + listed.map((f) => f.title).join('; ');
+}
+
+describe('#6994 — a heading that names several findings', () => {
+  test('each id is reconciled exactly when the review and a recognised section both hold it, unprefixed', () => {
+    fc.assert(fc.property(LISTED, FIX_SECTION, (findings, section) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6994-prop-'));
+      try {
+        const listed = findings.filter((f) => f.inHeading);
+        fs.writeFileSync(path.join(dir, '01-REVIEW.md'), reviewFor(findings.filter((f) => f.inReview)));
+        fs.writeFileSync(path.join(dir, '01-REVIEW-FIX.md'), [section.heading, '', idListHeading(listed), ''].join('\n'));
+        const out = runOnce(dir, '01');
+        for (const f of findings.filter((x) => x.inReview)) {
+          const row = out.ledger.split('\n').find((l) => l.startsWith('| ' + f.id + ' '));
+          assert.ok(row, f.id + ' must have a row');
+          const cells = row.split(/\s\|\s/).map((c) => c.replace(/^\|\s*|\s*\|$/g, '').trim());
+          const reconciled = section.d !== null && f.inHeading && f.prefix === '';
+          assert.strictEqual(cells[2], reconciled ? section.d : 'open',
+            f.id + ' in ' + JSON.stringify(idListHeading(listed)) + ' under ' + section.heading);
+        }
+        // A prefixed id is never reconciled and never silent: it is named on the verdict line.
+        for (const f of listed.filter((x) => x.prefix !== '')) {
+          assert.ok(out.stdout.includes(f.prefix + f.id), f.prefix + f.id + ' must be named, got: ' + out.stdout);
+        }
       } finally {
         cleanup(dir);
       }

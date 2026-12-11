@@ -645,9 +645,9 @@ Status values:
 **Applied fix:** {brief description of what was changed}
 
 One heading per finding is the default. When a single commit fixes several findings, you may
-name them all in one heading as a comma-separated id list (`### CR-01, CR-03: {combined title}`) —
-the disposition gate reconciles every id the heading names (#6994). The per-finding detail lines
-below the heading still describe the one commit that fixed them all.
+name them in one heading, ids separated by commas and each finding's review title in the same
+order separated by semicolons (`### CR-01, CR-03: {CR-01 title}; {CR-03 title}`) — the disposition
+gate checks each id against its own title (#6994). The detail lines describe the one commit.
 
 ## Skipped Issues
 
