@@ -663,8 +663,7 @@ inside `review-lane dispatch-step` (`--cap-id`/`--point`, below) — NOT here.
 Resolve the point, the roster, then dispatch (repository root, canonical file paths, review depth,
 and base SHA — SAFE-01; file paths travel on stdin, never argv, per `compute_file_scope`).
 This is ONE fence: `CODE_REVIEW_POINT`, `EXPLICIT_JOINED`/`EXPLICIT_REVIEWER_SLUGS` and `GSD_WS`
-are bash-local and do not survive a fence boundary, so every value this step computes and
-everything that reads it runs as a single shell control-flow decision:
+are bash-local and do not survive a fence boundary, so all of this step runs as one shell decision:
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
@@ -723,7 +722,7 @@ elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
   # second dispatch must not overwrite them. commit_review removes it once the reviewer has read the evidence; an
   # early exit leaves it on disk, the same accepted trade-off as review.md's gather_context/cleanup pair.
   LANE_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gsd-review-lanes-XXXXXX")
-  DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step \
+  DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step ${GSD_WS:+--ws=${GSD_WS##* }} \
     --repo-root "$REPO_ROOT" --depth "$REVIEW_DEPTH" --base-sha "$DIFF_BASE" \
     --run-dir "$LANE_RUN_DIR" --explicit "$EXPLICIT_JOINED" \
     --cap-id code-review --point "$CODE_REVIEW_POINT" --raw)
