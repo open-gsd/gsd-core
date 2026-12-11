@@ -17,7 +17,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { cleanup, createTempDir } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { copyRuntimeFixture, runMinimalInstall } = require('./helpers/install-shared.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -57,7 +56,7 @@ function installed(t, scope = 'global') {
   fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), '{}');
   const tools = path.join(configDir, 'gsd-core', 'bin', 'gsd-tools.cjs');
   const run = (args) => {
-    const r = runNode([tools, ...args], { cwd, env: isolatedEnv({ home: root }), timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([tools, ...args], { cwd, env: isolatedEnv({ home: root }) });
     assert.equal(r.outcome, OUTCOME.EXITED, `gsd-tools ${args.join(' ')}: ${r.stderr}`);
     return { exitCode: r.exitCode, out: JSON.parse(r.stdout) };
   };

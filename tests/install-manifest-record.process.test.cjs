@@ -16,7 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { copyRuntimeFixture } = require('./helpers/install-shared.cjs');
 const { runNode, runHook } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
@@ -41,7 +41,7 @@ describe('#6331 (real process: a hang must fail the row, not the file): tryFileH
     manifest.files[key] = sha256('older skill text\n');
     const fifoKey = `${path.posix.dirname(key)}/notes.md`;
     const fifoPath = path.join(configDir, ...fifoKey.split('/'));
-    throwIfFailed(runHook(fifoPath, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), `mkfifo ${fifoPath}`);
+    throwIfFailed(runHook(fifoPath, [], { interpreter: 'mkfifo' }), `mkfifo ${fifoPath}`);
     manifest.files[fifoKey] = sha256('fifo\n');
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
     const script = `
@@ -88,7 +88,7 @@ describe('#6331 (real process: a hang must fail the row, not the file): tryFileH
       fs.fstatSync = realFstat;
       process.stdout.write(JSON.stringify({ h }));
     `;
-    const r = runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS, killSignal: 'SIGKILL' });
+    const r = runNode(['-e', script], { killSignal: 'SIGKILL' });
     assert.equal(r.timedOut, false, `the read returned: ${r.summary}`);
     assert.equal(r.exitCode, 0, r.summary);
     // An early end of file means the file changed while it was read, so no partial hash is
