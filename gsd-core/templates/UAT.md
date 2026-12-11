@@ -100,7 +100,7 @@ blocked: [N]
 - Each test: OVERWRITE result field when user responds
 - `result` values: [pending], pass, issue, skipped, blocked
 - If issue: add `reported` (verbatim) and `severity` (inferred)
-- If skipped: add `reason` if provided
+- If skipped: add `reason` (required; a deferred follow-up's starts with `Deferred follow-up:`)
 - If blocked: add `blocked_by` (tag) and `reason` (if provided)
 
 **Summary:**

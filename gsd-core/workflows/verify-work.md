@@ -406,7 +406,7 @@ Wait for user response (plain text, no AskUserQuestion).
 </step>
 
 <step name="process_response">
-**Classify the response, then record it (#6390):** `uat.record-result` writes the row, its `## Gaps` or `## Deferred Follow-Ups` entry, `## Summary`, `## Current Test` and `updated` in one write. Never hand-edit them. Pass the user's words through a quoted heredoc so the shell expands nothing:
+**Classify the response, then record it (#6390):** `uat.record-result` writes the row, its `## Gaps` or `## Deferred Follow-Ups` entry, `## Summary`, `## Current Test` and `updated` in one write. Never hand-edit them. Pass the user's words through a quoted heredoc so the shell expands nothing, and in the `=` form, so a reply that starts with `--` stays text:
 
 ```bash
 REASON=$(cat <<'GSD_REASON'
@@ -416,10 +416,10 @@ GSD_REASON
 ```
 
 - **Pass** (empty, "yes", "y", "ok", "pass", "next", "approved", "✓"): `--result pass`.
-- **Skip** ("skip", "can't test", "n/a"): `--result skipped --reason "$REASON"` (the user's reason, else the response itself). A plain skip does not hold up the session (`uat.complete-session` counts it as done) but blocks `phase uat-passed`: only a deferred follow-up passes that gate.
-- **Blocked** ("blocked", "can't test - server not running", "need physical device", "need release build", or any response containing "server", "blocked", "not running", "physical device", "release build"): `--result blocked --blocked-by {tag} --reason "$REASON"`. Tag: server, not running, gateway, API → `server`; physical, device, hardware, real phone → `physical-device`; release, preview, build, EAS → `release-build`; stripe, twilio, third-party, configure → `third-party`; depends on, prior phase, prerequisite → `prior-phase`; else `other`. Blocked tests are prerequisite gates, never gaps.
-- **Deferred follow-up**, NOT a current-phase blocker ("later", "future", "follow-up", "next version", "out of scope", "nice to have", "not now", "defer", "down the road", "separate phase", "phase 2"): `--result skipped --deferred --reason "$REASON"`. The verb adds the Deferred Follow-Ups entry and never a gap (#1921: a deferral never becomes a blocking gap or a fix plan), so the row passes both the session and `phase uat-passed`.
-- **Anything else** is an issue: `--result issue --severity {inferred} --reason "$REASON"`. Severity: crash, error, exception, fails, broken, unusable → `blocker`; doesn't work, wrong, missing, can't → `major`; slow, weird, off, minor, small → `minor`; color, font, spacing, alignment, visual → `cosmetic`; unclear → `major`. The verb appends the Gaps entry for plan-phase --gaps (stable `gap_id: G-{phase}-{N}`, `-r{k}` for a regression on a resolved gap).
+- **Skip** ("skip", "can't test", "n/a"): `--result skipped --reason="$REASON"` (the user's reason, else the response itself). A plain skip does not hold up the session (`uat.complete-session` counts it as done) but blocks `phase uat-passed`: only a deferred follow-up passes that gate.
+- **Blocked** ("blocked", "can't test - server not running", "need physical device", "need release build", or any response containing "server", "blocked", "not running", "physical device", "release build"): `--result blocked --blocked-by {tag} --reason="$REASON"`. Tag: server, not running, gateway, API → `server`; physical, device, hardware, real phone → `physical-device`; release, preview, build, EAS → `release-build`; stripe, twilio, third-party, configure → `third-party`; depends on, prior phase, prerequisite → `prior-phase`; else `other`. Blocked tests are prerequisite gates, never gaps.
+- **Deferred follow-up**, NOT a current-phase blocker ("later", "future", "follow-up", "next version", "out of scope", "nice to have", "not now", "defer", "down the road", "separate phase", "phase 2"): `--result skipped --deferred --reason="$REASON"`. The verb adds the Deferred Follow-Ups entry and never a gap (#1921: a deferral never becomes a blocking gap or a fix plan), so the row passes both the session and `phase uat-passed`.
+- **Anything else** is an issue: `--result issue --severity {inferred} --reason="$REASON"`. Severity: crash, error, exception, fails, broken, unusable → `blocker`; doesn't work, wrong, missing, can't → `major`; slow, weird, off, minor, small → `minor`; color, font, spacing, alignment, visual → `cosmetic`; unclear → `major`. The verb appends the Gaps entry for plan-phase --gaps (stable `gap_id: G-{phase}-{N}`, `-r{k}` for a regression on a resolved gap).
 
 A refusal names its reason: fix the flags, never the file. To change a recorded result, add `--replace`.
 

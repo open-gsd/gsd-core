@@ -1820,7 +1820,9 @@ Records one test result in a UAT file; `/gsd-verify-work` calls it once per answ
 | `issue` | `result: issue`, `reported: "TEXT"`, `severity: S`, plus a `## Gaps` entry with `gap_id: G-{phase}-{N}` | `--reason` required; `--severity`: `blocker`, `major` (default), `minor` or `cosmetic` |
 | `pending` | `result: [pending]` | `--replace` required |
 
-Any other flag combination is refused. Text is written as a one-line double-quoted scalar: `\` and `"` are escaped and line breaks become spaces. `{phase}` is the phase number in the file name (`05-UAT.md` → `05`). An issue on a test whose earlier gap is `resolved` is a regression and gets the next free `G-{phase}-{N}-r{k}` (from `k = 2`); the resolved entry stays.
+Every value flag takes `--flag value` or `--flag=value`. A value that starts with `--` needs the `=` form (`--reason=--verbose prints nothing`); in the space form it reads as a flag and is refused. A value flag given without a value (`--reason` at the end, `--reason --commit`, an empty `--reason=`) is refused, and so is a flag given twice. Any other flag combination is refused. Text is written as a one-line double-quoted scalar: `\` and `"` are escaped and line breaks become spaces. `{phase}` is the phase number in the file name (`05-UAT.md` → `05`). An issue on a test whose earlier gap is `resolved` is a regression and gets the next free `G-{phase}-{N}-r{k}` (from `k = 2`); the resolved entry stays.
+
+A frontmatter block that does not parse is refused. An emptied `## Gaps` gets its `[none yet]` back; the first gap replaces it.
 
 A row whose result is not `[pending]` is changed only with `--replace`, which also removes what the old result added: the test's Deferred Follow-Ups entry, or its failed gap if that gap has no `root_cause` and `artifacts`/`missing` are still `[]`. A diagnosed gap is never removed: such a replace is refused. Recording the same result again writes nothing.
 
