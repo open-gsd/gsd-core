@@ -3628,7 +3628,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     const root = createTempDir('commit-check-line-');
     t.after(() => cleanup(root));
     fs.mkdirSync(path.join(root, 'agents'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'agents', 'bad.md'), '# t\n\n```bash\ncd a\ngit commit -m x\ngit commit -m x\n```\nrun `git commit -m y`\n');
+    fs.writeFileSync(path.join(root, 'agents', 'bad.md'), '# t\n\n```bash\ncd a # git commit -m x\ngit commit -m x\ngit commit -m x\n```\nrun `git commit -m y`\n');
     assert.deepStrictEqual(runUnscoped({ root }).map(({ line }) => line), [5, 6, 8]);
   });
   test('the repo scan marks a declaration without a tracking reference as malformed', (t) => {

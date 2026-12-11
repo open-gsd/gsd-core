@@ -33,13 +33,14 @@ function shellSegments(md) {
 function locateUnscopedCommits(md) {
   return shellSegments(md).flatMap(([seg, inline, start]) => {
     let from = 0;
-    const { untracked } = commentWalk(seg);
+    // Search the text with comments cut off: a comment may name the same command.
+    const { text, untracked } = commentWalk(seg);
     return unscopedGitCommits(seg, inline).map((found) => {
       const cmd = splitLines(found)[0];
       // A command unquoted out of an echo or `bash -c` word may not appear verbatim: report the segment's first line.
-      const at = seg.indexOf(cmd, from);
+      const at = text.indexOf(cmd, from);
       if (at !== -1) from = at + cmd.length;
-      const first = at === -1 ? 0 : splitLines(seg.slice(0, at)).length - 1;
+      const first = at === -1 ? 0 : splitLines(text.slice(0, at)).length - 1;
       const malformed = splitLines(found).some((_, n) => untracked.has(first + n));
       return { line: start + first, cmd, malformed };
     });
