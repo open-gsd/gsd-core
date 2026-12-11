@@ -312,6 +312,19 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.equal(status(b.root, b.phaseDir).status, 'skipped');
   });
 
+  test('a project reached through a symlinked path records and reads skipped (macOS /var -> /private/var)', (t) => {
+    const { root } = project(t, OFF);
+    // The project as a user reaches it through a link (a symlinked home, checkout or temp root): every path
+    // the CLI is handed is spelled through the link, while the process cwd resolves to the real directory.
+    const viaLink = `${root}-link`;
+    if (!linked(t, root, viaLink, 'dir')) return;
+    t.after(() => fs.unlinkSync(viaLink));
+    const phaseDir = path.join(viaLink, '.planning', 'phases', '01-alpha');
+    assert.equal(recordGates(viaLink, phaseDir).recorded, true);
+    assert.equal(status(viaLink, phaseDir).status, 'skipped');
+    assert.equal(verification.gatesRecordedForPlanSet(phaseDir, resolveProjectContext(viaLink)), true);
+  });
+
   /** Moves the phase directory out of the planning tree and links it back under its old name. */
   const swapPhaseDirForLink = (t, phaseDir, outside) => {
     fs.mkdirSync(path.dirname(outside), { recursive: true });
