@@ -529,7 +529,7 @@ git commit -m "{type}({phase}-{plan}): {concise task description}
 
 - {key change 1}
 - {key change 2}
-" -- ':(literal){step-2 path}' ...
+" -- ':(literal){step-2 path}'
 ```
 `--` commits only those paths' working-tree content, each one quoted as `':(literal){path}'` so `[` and `*` are not globs and a space does not split the path (a `'` in a path becomes `'\''`): list every step-2 path (removed ones; both paths of a rename); `git add` new files first.
 
