@@ -700,6 +700,7 @@ WAVE_PRE_HOOKS_JSON=$(gsd_run loop render-hooks execute:wave:pre --raw ${PHASE_N
        Commit each task atomically. Create SUMMARY.md.
        Do NOT update STATE.md or ROADMAP.md — the orchestrator owns those writes after all worktree agents in the wave complete.
        </objective>
+       <workstream>GSD_WS="{GSD_WS}"</workstream>
 
        <worktree_branch_check>
        ORCHESTRATOR build-time embed (NOT a sub-agent runtime step): before this dispatch, read `gsd-core/references/worktree-branch-check.md`, substitute `{EXPECTED_BASE}` with the base SHA captured above ({EXPECTED_BASE}), and replace this note with that fragment's `<worktree_branch_check>` block so the dispatched prompt carries the runnable guard verbatim — do not pass this instruction through in its place.
@@ -742,7 +743,6 @@ WAVE_PRE_HOOKS_JSON=$(gsd_run loop render-hooks execute:wave:pre --raw ${PHASE_N
        \`PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)\`
        - ${PROJECT_ROOT}/{phase_dir}/{plan_file} (Plan)
        - ${PROJECT_ROOT}/{project_rel} (Project context — core value, requirements, evolution rules)
-       - ${PROJECT_ROOT}/{state_rel} (State)
        - ${PROJECT_ROOT}/{config_rel} (Config, if exists)
        ${CONTEXT_WINDOW >= 500000 ? `
        - ${PROJECT_ROOT}/${phase_dir}/*-CONTEXT.md (User decisions from discuss-phase — honors locked choices)
