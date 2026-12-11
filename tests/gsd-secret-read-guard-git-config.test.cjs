@@ -20,8 +20,9 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fc = require('fast-check');
-const { runHook: runHookSeam, runGit, runNode } = require('./helpers/process-seam.cjs');
-const { QUICK_SPAWN_TIMEOUT_MS, GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+// #7148: no spawn here sets timeoutMs. The child's exit decides, the seam's 60000 ms default is the
+// only (hang) bound, and requireExited throws for a child that did not run to completion.
+const { runHook: runHookSeam, runGit, runNode, requireExited } = require('./helpers/process-seam.cjs');
 
 const HOOK_PATH = path.join(__dirname, '..', 'hooks', 'gsd-secret-read-guard.js');
 
@@ -37,12 +38,11 @@ function hookEnv(extra = {}) {
 }
 
 function runHook(payload, { cwd, env: extraEnv } = {}) {
-  const r = runHookSeam(HOOK_PATH, [], {
+  const r = requireExited(runHookSeam(HOOK_PATH, [], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     env: hookEnv(extraEnv),
-    timeoutMs: QUICK_SPAWN_TIMEOUT_MS,
     ...(cwd === undefined ? {} : { cwd }),
-  });
+  }), 'secret-read guard hook');
   return { status: r.exitCode, stdout: r.stdout, stderr: r.stderr };
 }
 
@@ -354,7 +354,7 @@ describe('gsd-secret-read-guard: remaining command-valued git config keys (#5492
     const script = `const h = require(${JSON.stringify(HOOK_PATH)}); console.log(JSON.stringify({
       command: [...h.GIT_COMMAND_CONFIG_KEYS], bang: [...h.GIT_BANG_COMMAND_CONFIG_KEYS],
       credential: [...h.GIT_CREDENTIAL_HELPER_KEYS], twins: [...h.GIT_ENV_CONFIG_KEYS] }))`;
-    const r = runNode(['-e', script], { input: '', timeoutMs: QUICK_SPAWN_TIMEOUT_MS });
+    const r = requireExited(runNode(['-e', script], { input: '' }), 'hook key-table probe');
     assert.equal(r.exitCode, 0, r.stderr);
     const hook = JSON.parse(r.stdout);
     const shape = ([section, hasSub, name]) => (hasSub ? `${section}.*.${name}` : `${section}.${name}`);
@@ -720,7 +720,7 @@ describe('gsd-secret-read-guard: git command lines beyond -c keys (#5492)', () =
         const words = [...before.flatMap(([frag, s]) => ['-c', s, `user.name=${frag}`, ' ']), '-c', sep, payload,
           ' status', ...after.map((frag) => ` ${frag}`)];
         const value = words.join('');
-        const git = runGit(['-c', `alias.q=rev-parse --sq-quote ${value}`, 'q'], { timeoutMs: GIT_TIMEOUT_MS });
+        const git = requireExited(runGit(['-c', `alias.q=rev-parse --sq-quote ${value}`, 'q']), 'git rev-parse --sq-quote');
         const direct = git.exitCode === 0 ? runHook(bash(`git${git.stdout.trimEnd()}`)) : { status: 0, stdout: '' };
         const viaAlias = runHook(bash(`git -c alias.x=${sq(value)} x`));
         assert.equal(viaAlias.status, direct.status, `${JSON.stringify(value)}: alias vs git's split`);
@@ -2337,7 +2337,7 @@ describe('gsd-secret-read-guard: large git command lines decide within the scan 
       process.stdin.on('data', (c) => { input += c; }).on('end', () => {
         console.log(JSON.stringify({ max: h.MAX_SCAN_WORK, work: JSON.parse(input).map(h.scanWork) }));
       });`;
-    const r = runNode(['-e', script], { input: JSON.stringify(commands), timeoutMs: QUICK_SPAWN_TIMEOUT_MS });
+    const r = requireExited(runNode(['-e', script], { input: JSON.stringify(commands) }), 'scanWork probe');
     assert.equal(r.exitCode, 0, r.stderr);
     return JSON.parse(r.stdout);
   };
