@@ -10,7 +10,6 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempDir, createTempProject, cleanup, runGsdTools, sandboxHome, scrubConfigLocationEnv } = require('./helpers.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
@@ -27,7 +26,7 @@ const bashSkip = skipUnless('bash');
 
 // Run a script under bash; a failed run reports its output.
 function bash(script, env, cwd) {
-  const r = runHook('-c', [script], { interpreter: 'bash', env, cwd, timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runHook('-c', [script], { interpreter: 'bash', env, cwd });
   throwIfFailed(r, 'bash script');
   return r.stdout;
 }

@@ -258,19 +258,18 @@ describe('plan-phase decision-coverage-plan gate: a gate that could not run stop
 // 5 for `.reason//""` and 5 for `.phase_number // empty`, expected values measured from real jq, which also
 // runs the last five where installed), refuse any other filter, and keep its known divergences explicit.
 describe('jq-subset-stub: jq semantics for the filters the extracted blocks use', () => {
-  const { runNode, runHook } = require('./helpers/process-seam.cjs');
+  const { runNode, runHook, requireExited } = require('./helpers/process-seam.cjs');
   const path = require('node:path');
   const os = require('node:os');
   const { isolatedEnv } = require('./helpers/isolated-env.cjs');
   const STUB = path.join(__dirname, 'helpers', 'jq-subset-stub.cjs');
   const PASSED = '(.passed // .data.passed) == true';
   const MESSAGE = '(.message // .data.message // "Decision coverage gate failed.")';
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-  const seamJq = (r) => ({ status: r.exitCode, stdout: r.stdout, stderr: r.stderr });
+  const seamJq = (r) => (requireExited(r, 'jq'), { status: r.exitCode, stdout: r.stdout, stderr: r.stderr });
   const env = () => isolatedEnv({ home: os.tmpdir() });
-  const jq = (args, input) => seamJq(runNode([STUB, ...args], { input, timeoutMs: PROBE_TIMEOUT_MS, env: env() }));
+  const jq = (args, input) => seamJq(runNode([STUB, ...args], { input, env: env() }));
   // A real jq runs through the same seam: `runHook` takes the binary as its interpreter and the first flag as its target.
-  const realJqRun = (args, input) => seamJq(runHook(args[0], args.slice(1), { interpreter: 'jq', input, timeoutMs: PROBE_TIMEOUT_MS, env: env() }));
+  const realJqRun = (args, input) => seamJq(runHook(args[0], args.slice(1), { interpreter: 'jq', input, env: env() }));
 
   // The pinned matrix: every pair was measured against real jq (1.x) when this was written, so the expected
   // values below ARE jq's. Columns: document, `-e` exit status of PASSED, its stdout, `-r` stdout of MESSAGE.
