@@ -64,7 +64,7 @@ The handoff is written and committed as usual, and autopause skips the clear for
 /gsd-autopause logs
 ```
 
-Lists the newest records under `.planning/autopause/`. A `resumed.<pid>.json` shows which session was resumed, whether `state session-resume` succeeded and whether the handoff removal was committed. A paused session whose clear never happened leaves a `pending.<pid>.json`; it expires after `autopause.pending_ttl_minutes` and `/gsd-resume-work` still picks the handoff up by hand.
+Lists the newest records under `.planning/autopause/`. A `resumed.<pid>.json` shows which session was resumed, whether `state session-resume` succeeded and whether the handoff removal was committed; when it was not, `commit_reason` says why (`skipped_commit_docs_false` when `commit_docs` is off). A paused session whose clear never happened leaves a `pending.<pid>.json`; it expires after `autopause.pending_ttl_minutes` and `/gsd-resume-work` still picks the handoff up by hand.
 
 ## Turn it off
 
