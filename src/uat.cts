@@ -30,6 +30,8 @@ const { planningDir } = planningWorkspace;
 import frontmatter = require('./frontmatter.cjs');
 const { extractFrontmatter, spliceFrontmatter, frontmatterListEntries, flattenObjectListItem, isFrontmatterWriteRefusal } = frontmatter;
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6390 CJS interop import of the bounded file reader, as in the sibling imports
+import capabilityLedger = require('./capability-ledger.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
 const { PHASE_NUMBER_TOKEN_SOURCE, scopeToPhase } = phaseIdMod;
@@ -1089,16 +1091,28 @@ function analyzeRow(block: string, n: number): RowAnalysis {
   const commented = commentedLines(lines);
   const owned = new Map<string, { start: number; end: number }>();
   const blank = (line: string): boolean => line.replace(/\r$/, '').trim() === '';
+  // (inferred) Fail closed on an HTML comment that opens, closes or sits on a line holding an owned
+  // field, or that spans one: readers disagree on which `result:` such a row holds. A comment that
+  // touches no owned field is kept byte for byte.
+  const marked = (line: string): boolean => line.includes('<!--') || line.includes('-->');
+  const commentAround = (): never => malformed('an HTML comment on or around a field the verb writes');
   for (let i = 1; i < lines.length; i += 1) {
-    // A `key:` line inside an HTML comment is the comment's text, not a field (the predicate reads it so too).
-    if (commented[i]) continue;
+    if (commented[i] || marked(lines[i])) {
+      for (const m of lines[i].matchAll(/(?:^|<!--|-->)[ \t]*([A-Za-z_][\w-]*):/g)) {
+        if (ROW_OWNED_KEYS.has(m[1])) commentAround();
+      }
+      if (commented[i]) continue;
+    }
     const line = lines[i].replace(/\r$/, '');
     if (/^(?:`{3,}|~{3,})/.test(line)) malformed('a fenced block inside the row');
     const key = line.match(/^([A-Za-z_][\w-]*):/)?.[1];
     if (!key || !ROW_OWNED_KEYS.has(key)) continue;
     if (owned.has(key)) malformed(`more than one \`${key}:\` line`);
     let end = i + 1;
-    while (end < lines.length && !commented[end] && (blank(lines[end]) || /^[ \t]/.test(lines[end]))) end += 1;
+    while (end < lines.length && (blank(lines[end]) || /^[ \t]/.test(lines[end]))) {
+      if (commented[end] || marked(lines[end])) commentAround();
+      end += 1;
+    }
     while (end > i + 1 && blank(lines[end - 1])) end -= 1;
     owned.set(key, { start: i, end });
     i = end - 1;
@@ -1450,6 +1464,39 @@ function phaseNumFromUatFile(filePath: string): string | null {
   return m ? m[1] : null;
 }
 
+/** (inferred) The most a `--reason-file` may hold: far more than a reply, small enough to read whole. */
+const REASON_FILE_MAX_BYTES = 64 * 1024;
+
+/**
+ * The text of a `--reason-file`: a regular file (a link is followed to its target) of at most
+ * REASON_FILE_MAX_BYTES, read without blocking (a FIFO or device is refused, never opened for a
+ * blocking read), decoded as strict UTF-8 with a leading byte order mark and every trailing line
+ * break dropped. Undecodable bytes, UTF-16 and NULs are refused, as is a file with no text.
+ */
+function readReasonFile(filePath: string, fail: (why: string) => never): string {
+  let bytes: Buffer | null;
+  try {
+    bytes = capabilityLedger.readSmallRegularFileBuffer(filePath, REASON_FILE_MAX_BYTES);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'EISDIR' || code === 'ENXIO') return fail('is not a regular file');
+    if (code === 'EFBIG') return fail(`is larger than ${REASON_FILE_MAX_BYTES} bytes`);
+    return fail(`cannot be read: ${code ?? (err as Error).message}`);
+  }
+  if (bytes === null) return fail('was not found');
+  const bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bom ? bytes.subarray(3) : bytes);
+  } catch {
+    return fail('is not UTF-8 text');
+  }
+  if (text.includes('\0')) return fail('is not UTF-8 text (it holds a NUL byte)');
+  text = text.replace(/(?:\r?\n)+$/, '');
+  if (text.trim() === '') return fail('is empty');
+  return text;
+}
+
 /**
  * CLI handler (#6390): `uat.record-result <uat-path> <N> --result <outcome>
  * [--reason T] [--deferred] [--blocked-by TAG] [--severity S] [--replace]
@@ -1493,17 +1540,13 @@ function cmdUatRecordResult(
   if (options.message !== null && options.message !== undefined && !options.commit) {
     refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, '--message only applies with --commit');
   }
-  // --reason-file: the reason is the file's text (its final line break dropped), so a user's reply
-  // reaches the verb as data and never passes through a shell.
+  // --reason-file: the reason is the file's text, so a user's reply reaches the verb as data and never
+  // passes through a shell.
   let reason = options.reason;
   if (options.reasonFile !== null && options.reasonFile !== undefined) {
     if (reason !== null && reason !== undefined) refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, 'give --reason or --reason-file, not both');
-    try {
-      reason = fs.readFileSync(path.resolve(ctx.projectRoot, options.reasonFile), 'utf-8').replace(/(?:\r?\n)+$/, '');
-    } catch (err) {
-      refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, `cannot read --reason-file ${formatDiagnosticToken(options.reasonFile)}: ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}`);
-    }
-    if (reason!.trim() === '') refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, `--reason-file ${formatDiagnosticToken(options.reasonFile)} is empty`);
+    reason = readReasonFile(path.resolve(ctx.projectRoot, options.reasonFile), (why) =>
+      refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, `--reason-file ${formatDiagnosticToken(options.reasonFile!)} ${why}`));
   }
   const resolvedPath = requirePlanningArtifactPath(ctx, uatPathArg!, 'UAT file', PathAcceptance.AbsoluteInsideRoot).resolved;
   if (!fs.existsSync(resolvedPath)) error(`UAT file not found: ${formatDiagnosticToken(uatPathArg!)}`);
@@ -1669,7 +1712,10 @@ function parseFirstPendingTest(content: string): CurrentTest | null {
       ? sectionBody.slice(current.offset, next.offset)
       : sectionBody.slice(current.offset);
 
-    if (!/^result:\s*\[?pending\]?\s*$/im.test(block)) {
+    // A `result:` line inside an HTML comment is the comment's text, not the row's result.
+    const blockLines = block.split('\n');
+    const commented = commentedLines(blockLines);
+    if (!blockLines.some((line, j) => !commented[j] && /^result:[ \t]*\[?pending\]?[ \t]*\r?$/i.test(line))) {
       continue;
     }
 
