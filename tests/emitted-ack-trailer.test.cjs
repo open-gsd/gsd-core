@@ -719,6 +719,25 @@ describe('real fixture reads via readAckTrailers', () => {
     assert.equal(r.growth.size, 0);
   });
 
+  // #6925: GitHub's squash moves every `Co-authored-by:` line out of the body into its own final paragraph,
+  // so a single-commit PR's acknowledgment block stops being the terminal block.
+  test('an ack block followed by a Co-authored-by-only paragraph is still read — #6925', (t) => {
+    const r = readSquash5993(t, `fix(#6925): example (#1000)\n\nBody.\n\n${ackLine5993}\n\nCo-authored-by: a <a@example.com>\nCo-authored-by: b <b@example.com>\n`);
+    assert.equal(r.errors.length, 0);
+    assert.equal(r.growth.get('some-workflow.md')?.reason, ACK_REASON_5993);
+  });
+
+  test('a mention followed by prose then a Co-authored-by paragraph stays inert — #6925', (t) => {
+    const r = readSquash5993(t, `fix(#6925): example (#1000)\n\n${ackLine5993}\nThis prose follows the line.\n\nCo-authored-by: a <a@example.com>\n`);
+    assert.equal(r.growth.size, 0);
+  });
+
+  test('an ack in the same block as the co-author lines is read exactly once — #6925', (t) => {
+    const r = readSquash5993(t, `fix(#6925): example\n\nBody.\n\n${ackLine5993}\nCo-authored-by: a <a@example.com>\n`);
+    assert.equal(r.errors.length, 0);
+    assert.equal(r.growth.get('some-workflow.md')?.reason, ACK_REASON_5993);
+  });
+
   test('an ordinary commit with markdown bullets is unaffected — #5993', (t) => {
     // No ` (#<pr>)` on the subject: not a squash, so the chunk pass never runs.
     const r = readSquash5993(t, noCoauthorSquash('fix(#5993): an ordinary commit', [
