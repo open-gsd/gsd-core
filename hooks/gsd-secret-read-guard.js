@@ -128,15 +128,7 @@
 //   `watch -x env -S 'cat .env'`), though the secret-read scan does read a
 //   shell script there (#6114; the debugger-spawn check reads none of these
 //   sub-commands, #6147); the sub-command's own words are still checked as
-//   operands. An `env -S` string behind a shell reserved word (`if`,
-//   `then`, `elif`, `else`,
-//   `while`, `until`, `do`, `!`, bash's `coproc`, zsh's `repeat N`,
-//   `nocorrect`, `noglob` and `-`) can go unread
-//   (`if true; then env -S 'cat .env'; fi`,
-//   `for i in 1; do env -S 'cat .env'; done`, `! env -S 'cat .env'`, which
-//   bash 5.2 and dash 0.5.12 run; `coproc env -S 'cat .env'`, which bash 5.2
-//   runs; `repeat 1 env -S 'cat .env'` and `noglob env -S 'cat .env'`, which
-//   zsh 5.9 runs); the command's own operands are still checked. `env -S`
+//   operands. `env -S`
 //   strings are
 //   split by GNU coreutils env's rules, and also by FreeBSD/macOS env's (a
 //   backslash before a blank is that blank) and uutils env's (a
@@ -1672,8 +1664,8 @@ const ENV_S_READINGS = Object.freeze([
 
 // The `env -S` reading the scans apply (named apart from the `reading`
 // parameter the #5255 scanners take, which is a shell's): set by the Bash
-// path's loop over ENV_S_READINGS and by scanFurtherReading (ENV_S_READINGS[0],
-// then the GNU split again), and the GNU split until then. What the scans
+// path's loop over ENV_S_READINGS and by the further reading's (ENV_S_READINGS[0], then the
+// splitting readings once a split option is met), and the GNU split until then. What the scans
 // report back:
 //  - splitSeen: a scan met a split option, so the readings that run on 'split' run.
 //  - splitTooDeep: a split string nested more than MAX_NESTING_DEPTH deep, whose
@@ -4968,7 +4960,10 @@ function skipWrapperArgs(pending, spec, assigned = null, splitting = envSReading
   let sawAssignment = false;
   while (pending.length) {
     const text = top();
-    if (assigns && !(spec.dashDashEndsAssigns && previous === '--') && assigns.test(text)) {
+    // While the wrapper reads options, a word starting with `-` is one, `=` or not (`--unset=A`, `--split-string=…`);
+    // env's end at its first assignment, sudo's do not.
+    const optionWord = !optionsEnded && !(spec.dash && sawAssignment) && text.length > 1 && text.startsWith('-');
+    if (assigns && !optionWord && !(spec.dashDashEndsAssigns && previous === '--') && assigns.test(text)) {
       if (assigned) assigned.push(text);
       sawAssignment = true;
       pop();
@@ -5982,8 +5977,8 @@ function scanBashByGrammar(command) {
 // The further reading of `command` (#5779, furtherReading): the secret and
 // debugger-spawn scans again, with the command resolved past the words the plain
 // walk stops at. main runs it after scanBashReadings allowed, so it can add a
-// denial and cannot lose one. It reads an `env -S` string as next did before #5514
-// (the 'unsplit' reading) and judges the #4432 read-only line under that reading.
+// denial and cannot lose one. It reads an `env -S` string unsplit, then split by each
+// splitting reading once it met a split option, judging the #4432 line under each.
 // It runs once without bash's subscript joins and, only when that pass saw where a
 // join could start, once more with them, both on one budget of its own the size
 // the plain scans get (`budget` and `separatorBudget` are for tests). Each pass that
@@ -6029,11 +6024,20 @@ function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudg
       if (joins && !joinCandidate) break;
       subscriptJoins = joins;
       spanSeen = false;
+      splitSeen = false;
       const secretRead = () => attempt(() => findSecretRead(command, 0)) || attempt(() => findSecretReadUnderOtherReadings(command));
-      const hit = secretRead() || underGnuEnvDash(secretRead);
-      if (hit !== null) return hit;
-      const spawn = attempt(() => findDebuggerCliSpawnEitherWay(command));
-      if (spawn !== null) return { code: 'debugger-cli-spawn', text: spawn };
+      // The `env -S` readings run as in scanBashReadings: the splitting ones once a split option was met.
+      for (const r of ENV_S_READINGS) {
+        if (r.runs === 'split' && !splitSeen) continue;
+        if (r.runs === 'split-or-throw' && !splitSeen && !furtherThrew) continue;
+        envSReading = r;
+        if (r.split) exemption.bashReadOnly = null;
+        const hit = secretRead() || underGnuEnvDash(secretRead);
+        if (hit !== null) return hit;
+        const spawn = attempt(() => findDebuggerCliSpawnEitherWay(command));
+        if (spawn !== null) return { code: 'debugger-cli-spawn', text: spawn };
+      }
+      envSReading = ENV_S_READINGS[0];
       const grammar = attempt(() => scanBashByGrammar(command));
       if (grammar !== null) return grammar;
       budgetHeld = true; // scanBashByGrammar lets it go

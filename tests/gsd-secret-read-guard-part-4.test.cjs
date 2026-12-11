@@ -2563,8 +2563,8 @@ describe('gsd-secret-read-guard: the further reading where a case pattern stands
   });
 });
 
-describe("gsd-secret-read-guard: the header's env -S strings behind a reserved word stay allowed (#5779)", () => {
-  // The header lists them as a gap; the further reading reads an env -S string as next did before #5514.
+describe('gsd-secret-read-guard: an env -S string behind a reserved word (#5779)', () => {
+  // The further reading splits an env -S string as the plain reading does.
   for (const cmd of [
     "if true; then env -S 'cat .env'; fi",
     "for i in 1; do env -S 'cat .env'; done",
@@ -2573,8 +2573,11 @@ describe("gsd-secret-read-guard: the header's env -S strings behind a reserved w
     "repeat 1 env -S 'cat .env'",
     "noglob env -S 'cat .env'",
   ]) {
-    test(`allows: ${cmd}`, () => {
-      assertBashAllowed(cmd);
+    test(`denies: ${cmd}`, () => {
+      assertBashBlocked(cmd, '.env');
+    });
+    test(`allows: ${cmd.replace('.env', 'notes.txt')}`, () => {
+      assertBashAllowed(cmd.replace('.env', 'notes.txt'));
     });
   }
 });
