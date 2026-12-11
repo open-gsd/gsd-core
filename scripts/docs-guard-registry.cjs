@@ -356,6 +356,7 @@ const DOCS_GUARD_TESTS = {
   'tests/host-integration-descriptors.test.cjs': [
     'docs/reference/host-integration-capability-matrix.md',
   ],
+  'tests/ingest-classifier-output-file-6692.test.cjs': ['docs/'],
   'tests/install.test.cjs': ['docs/reference/agents.md', 'docs/INVENTORY.md', 'docs/INVENTORY-MANIFEST.json'],
   // SOURCE_DIRS includes 'docs' and walks it recursively for every .md file
   // (intel.test.cjs:1223-1228) — a generic tree walk.
@@ -398,6 +399,7 @@ const DOCS_GUARD_TESTS = {
   ],
   'tests/plan-phase-stall-detection.test.cjs': ['docs/CONFIGURATION.md'],
   'tests/plan-review-convergence.test.cjs': [
+    'docs/COMMANDS.md',
     'docs/CONFIGURATION.md',
     'docs/USER-GUIDE.md',
     'docs/ARCHITECTURE.md',

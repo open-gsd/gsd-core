@@ -19824,7 +19824,9 @@ describe('#3872 / ADR-3473 §8.7: what a command reports it wrote', () => {
           '## Current Position',
           '',
           'Status: Executing',
-          'Phase: 3 (Foo) — EXECUTING',
+          // Not EXECUTING: since #6509 `planned-phase` leaves a different executing phase's position alone, and this
+          // test is about the advance of `current_phase` being reported.
+          'Phase: 3 (Foo) — READY TO EXECUTE',
           '',
           '## Session Continuity',
           '',
@@ -22575,7 +22577,7 @@ describe('#4998 regression: record-session leaves a wrapped field whole and inse
       assert.deepStrictEqual(JSON.parse(upd.stdout), { updated: false, reason: `Field "${label}" not found in STATE.md`, preserved: [] });
       const pat = runTool('state', 'patch', `--${label}`, 'new');
       assert.strictEqual(pat.exitCode, 0, pat.stderr);
-      assert.deepStrictEqual(JSON.parse(pat.stdout), { updated: [], failed: [label] });
+      assert.deepStrictEqual(JSON.parse(pat.stdout), { updated: [], failed: [label], reasons: { [label]: `Field "${label}" not found in STATE.md` } });
       assert.strictEqual(readState(), before);
     });
   }
@@ -24270,3 +24272,61 @@ describe('#6174 CLI results', () => {
   });
 });
 }
+
+describe('#7010: CLI state add-decision treats frontmatter current_phase null/~ as absent', () => {
+  test('records [Phase ?] when current_phase is null or ~ with no body phase, and falls back to body phase when present', (t) => {
+    for (const spelling of ['null', '~']) {
+      const noBodyDir = createFixture();
+      t.after(() => cleanup(noBodyDir));
+      const noBodyStatePath = path.join(noBodyDir, '.planning', 'STATE.md');
+      fs.writeFileSync(
+        noBodyStatePath,
+        [
+          '---',
+          `current_phase: ${spelling}`,
+          'status: planning',
+          '---',
+          '# Project State',
+          '',
+          '### Decisions',
+          '',
+          'None yet.',
+          '',
+        ].join('\n'),
+      );
+      const noBodyRes = runGsdTools(['state', 'add-decision', '--summary', 'Defer cache'], noBodyDir);
+      assert.strictEqual(noBodyRes.success, true, noBodyRes.error);
+      const noBodyWritten = fs.readFileSync(noBodyStatePath, 'utf-8');
+      assert.match(noBodyWritten, /- \[Phase \?\]: Defer cache/);
+      assert.doesNotMatch(noBodyWritten, /- \[Phase (?:null|~)\]:/);
+
+      const fallbackDir = createFixture();
+      t.after(() => cleanup(fallbackDir));
+      const fallbackStatePath = path.join(fallbackDir, '.planning', 'STATE.md');
+      fs.writeFileSync(
+        fallbackStatePath,
+        [
+          '---',
+          `current_phase: ${spelling}`,
+          'status: executing',
+          '---',
+          '# Project State',
+          '',
+          '## Current Position',
+          '',
+          'Phase: 3 of 5 (Core)',
+          '',
+          '### Decisions',
+          '',
+          'None yet.',
+          '',
+        ].join('\n'),
+      );
+      const fallbackRes = runGsdTools(['state', 'add-decision', '--summary', 'Use retries'], fallbackDir);
+      assert.strictEqual(fallbackRes.success, true, fallbackRes.error);
+      const fallbackWritten = fs.readFileSync(fallbackStatePath, 'utf-8');
+      assert.match(fallbackWritten, /- \[Phase 3\]: Use retries/);
+      assert.doesNotMatch(fallbackWritten, /- \[Phase (?:null|~)\]:/);
+    }
+  });
+});
