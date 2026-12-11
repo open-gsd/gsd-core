@@ -18,8 +18,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { runGsdTools, createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
-const { runGit, requireExited } = require('./helpers/process-seam.cjs');
+const { runGsdTools, runGsdToolsProcess, createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
+const { runGit, runHook, requireExited } = require('./helpers/process-seam.cjs');
+const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 // Lazy — this module does not export completeUatSession yet (fail-first).
@@ -1685,18 +1686,52 @@ describe('#6390 --replace works whichever section comes first', () => {
   }
 });
 
-describe('#6390 a result line inside an HTML comment is not the row\'s result', () => {
-  test('a commented-out result is kept as it is and not counted', (t) => {
-    const ROW2 = ['result: [pending]', '<!--', 'result: pass', '-->'];
-    const s = setup(t, doc({ rows: { 2: ROW2 } }));
+describe('#6390 an HTML comment on or around a field the verb owns fails closed', () => {
+  // (inferred) The verb cannot tell which of two `result:` lines a reader takes once a comment
+  // opens, closes or spans an owned line, so it refuses the row instead of guessing.
+  for (const [label, rows2] of [
+    ['a commented-out result after the live one', ['result: [pending]', '<!--', 'result: pass', '-->']],
+    ['a comment that opens on the result line', ['result: [pending] <!--', 'result: issue', '-->']],
+    ['a comment closed on the result line', ['result: [pending] <!-- pass or issue -->']],
+    ['a comment that opens in a field\'s continuation', ['result: [pending]', 'reason: |', '  first line <!--', 'result: pass', '-->']],
+  ]) {
+    for (const eol of ['\n', '\r\n']) {
+      test(`${label} (${eol === '\n' ? 'LF' : 'CRLF'}) is refused as malformed`, (t) => {
+        const start = doc({ rows: { 2: rows2 } }).replace(/\n/g, eol);
+        const s = setup(t, start);
+        const r = record(s.dir, [REL, '2', '--result', 'pass']);
+        assert.equal(refusalOf(r), lib().UAT_RECORD_REFUSAL.MALFORMED_ROW);
+        assert.match(messageOf(r), /HTML comment/);
+        assert.equal(s.read(), start);
+      });
+    }
+  }
+
+  test('a comment that touches no owned field is kept byte for byte', (t) => {
+    const NOTE = '<!-- tester: use a fresh account -->';
+    const s = setup(t, doc({ rows: { 2: [NOTE, 'result: [pending]'] } }));
     const r = record(s.dir, [REL, '2', '--result', 'issue', '--reason', 'Nope']);
     assert.ok(r.success, r.error);
     const out = s.read();
     assert.equal(out, doc({
       updated: frontmatterOf(out).updated, current: 1,
-      rows: { 2: ['result: issue', 'reported: "Nope"', 'severity: major', '<!--', 'result: pass', '-->'] },
+      rows: { 2: [NOTE, 'result: issue', 'reported: "Nope"', 'severity: major'] },
       sum: [3, 1, 1, 1, 0, 0],
       gaps: ['## Gaps', '', ...gapEntry({ id: 'G-05-2', test: 2, reason: 'Nope' })],
+    }));
+  });
+
+  test('a commented `result: [pending]` in another row is not the next test', (t) => {
+    const ROW1 = ['result: pass', '<!--', 'result: [pending]', '-->'];
+    const s = setup(t, doc({ current: 2, rows: { 1: ROW1, 3: PENDING }, sum: [3, 1, 0, 2, 0] }));
+    const r = record(s.dir, [REL, '2', '--result', 'pass']);
+    assert.ok(r.success, r.error);
+    assert.deepEqual(r.json.next_test, { number: 3, name: NAMES[3] });
+    const out = s.read();
+    assert.equal(out, doc({
+      updated: frontmatterOf(out).updated, current: 3,
+      rows: { 1: ROW1, 2: ['result: pass'], 3: PENDING },
+      sum: [3, 2, 0, 1, 0, 0],
     }));
   });
 });
@@ -1705,7 +1740,7 @@ describe('#6390 a result line inside an HTML comment is not the row\'s result', 
 
 describe('#6390 --reason-file carries the reply as data', () => {
   const REPLY = 'it broke\nGSD_REASON\n$(touch pwned) `id` "q" \\ end\n';
-  // Line breaks flattened to one space, `\` and `"` escaped, the final line break dropped.
+  // Line breaks flattened to one space, `\` and `"` escaped, the trailing line breaks dropped.
   const SERIALIZED = '"it broke GSD_REASON $(touch pwned) `id` \\"q\\" \\\\ end"';
 
   function replyFile(s, text) {
@@ -1737,20 +1772,50 @@ describe('#6390 --reason-file carries the reply as data', () => {
     assert.equal(uatPassedCheck(s.phaseDir, 1).deferred, true);
   });
 
-  for (const [label, args] of [
-    ['both --reason and --reason-file', (f) => ['--reason', 'x', '--reason-file', f]],
-    ['a missing reply file', () => ['--reason-file', 'no-such-reply.txt']],
-    ['an empty reply file', (f, s) => ['--reason-file', replyFile(s, '\n  \n')]],
-    ['a valueless --reason-file', () => ['--reason-file']],
+  for (const [label, bytes, reason] of [
+    ['every trailing line break is dropped, LF or CRLF', 'it broke\n\n\r\n', 'it broke'],
+    ['a UTF-8 byte order mark is dropped', '\uFEFFit broke\n', 'it broke'],
+  ]) {
+    test(label, (t) => {
+      const s = setup(t, BASE);
+      const r = record(s.dir, [REL, '1', '--result', 'issue', '--reason-file', replyFile(s, bytes)]);
+      assert.ok(r.success, r.error);
+      assert.match(s.read(), new RegExp(`\\nreported: "${reason}"\\n`));
+    });
+  }
+
+  for (const [label, args, why] of [
+    ['both --reason and --reason-file', (f) => ['--reason', 'x', '--reason-file', f], /not both/],
+    ['a missing reply file', () => ['--reason-file', 'no-such-reply.txt'], /not found/],
+    ['an empty reply file', (f, s) => ['--reason-file', replyFile(s, '\n  \n')], /is empty/],
+    ['a valueless --reason-file', () => ['--reason-file'], /needs a value/],
+    ['a directory', (f, s) => ['--reason-file', s.phaseDir], /not a regular file/],
+    // (inferred) 64 KiB: far more than a reply, small enough to read whole.
+    ['a reply file over 64 KiB', (f, s) => ['--reason-file', replyFile(s, 'x'.repeat(64 * 1024 + 1))], /larger than 65536 bytes/],
+    ['bytes that are not UTF-8', (f, s) => ['--reason-file', replyFile(s, Buffer.from([0x69, 0x74, 0xff, 0x0a]))], /not UTF-8 text/],
+    ['UTF-16 text', (f, s) => ['--reason-file', replyFile(s, Buffer.from('\uFEFFit broke', 'utf16le'))], /not UTF-8 text/],
+    ['a NUL byte', (f, s) => ['--reason-file', replyFile(s, 'it\0broke')], /not UTF-8 text/],
   ]) {
     test(`${label} is refused`, (t) => {
       const s = setup(t, BASE);
       const f = replyFile(s, 'text');
       const r = record(s.dir, [REL, '1', '--result', 'issue', ...args(f, s)]);
       assert.equal(refusalOf(r), lib().UAT_RECORD_REFUSAL.INVALID_FLAGS);
+      assert.match(messageOf(r), why);
       assert.equal(s.read(), BASE);
     });
   }
+
+  // A child process: a read that blocks on a FIFO would hang this file. The seam's timeout is a backstop.
+  test('a FIFO with no writer is refused without blocking', { skip: process.platform === 'win32' && 'no mkfifo on Windows' }, (t) => {
+    const s = setup(t, BASE);
+    const fifo = path.join(s.dir, 'reply.fifo');
+    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo' }), `mkfifo ${fifo}`);
+    const r = runGsdToolsProcess(['query', 'uat.record-result', REL, '1', '--result', 'issue', '--reason-file', fifo, '--json-errors'], s.dir);
+    assert.equal(refusalOf(r), lib().UAT_RECORD_REFUSAL.INVALID_FLAGS);
+    assert.match(messageOf(r), /not a regular file/);
+    assert.equal(s.read(), BASE);
+  });
 });
 
 describe('#6390 the = form carries text that starts with --', () => {
@@ -1902,7 +1967,8 @@ describe('#6390 verify-work records each result through the verb', () => {
 
   test('the user\'s words reach the verb as a data file, never as shell text (Codex review M2)', () => {
     const block = step('process_response');
-    assert.ok((block.match(/--reason-file \{reply_file\}/g) || []).length >= 4, 'every outcome that takes a reason passes the reply file');
+    assert.ok((block.match(/--reason-file "\{reply_file\}"/g) || []).length >= 4, 'every outcome that takes a reason passes the reply file, quoted');
+    assert.equal(/--reason-file [^"]/.test(block), false, 'the reply file path is always quoted (a temp path may hold spaces)');
     assert.match(block, /file-writing tool/);
     assert.equal(/<<|\$REASON|--reason[ =]"/.test(block), false, 'no heredoc and no inline reply text');
   });
