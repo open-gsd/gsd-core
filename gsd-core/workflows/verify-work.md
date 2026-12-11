@@ -412,8 +412,7 @@ Wait for user response (plain text, no AskUserQuestion).
 REASON=$(cat <<'GSD_REASON'
 {verbatim user response}
 GSD_REASON
-)
-RECORDED=$(gsd_run query uat.record-result "$uat_path" {N} --result {outcome} {flags})
+) && RECORDED=$(gsd_run query uat.record-result "$uat_path" {N} --result {outcome} {flags})
 ```
 
 - **Pass** (empty, "yes", "y", "ok", "pass", "next", "approved", "✓"): `--result pass`.
