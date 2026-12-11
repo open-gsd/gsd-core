@@ -1407,10 +1407,16 @@ user chose explicitly.
   a new or re-executed summary, or a renamed file moves the digest — the same events that make a report
   stale with the verifier on. The record is not a report: it carries no status, no agent writes it (the
   CLI does, from disk state, and only for a phase the owner would otherwise read as `skipped`), and the
-  report resolver never reads it. Both the phase directory and the record are confined physically: the
-  directory's realpath must sit in an anchored planning store (a symlinked `.planning` or `phases/` store
-  counts), and a `GATES.json` that is a symlink is neither read nor written through, so a link out of the
-  planning tree yields no record and no `skipped`. The roadmap mark was considered and rejected as the evidence: nothing
+  report resolver never reads it. What the code checks: the phase directory's realpath sits in its
+  `phases` root's realpath, and that root's in an anchored planning scope (a symlinked `.planning` or
+  `phases/` store counts). The record is written to and read from that realpath; the write's parent guard
+  starts from the validated directory's `dev`/`ino`, and the read opens the file `O_NOFOLLOW` and reads
+  through the descriptor; both re-validate the directory after their use. A symlinked `GATES.json` is
+  never read or written through. Limits: these are checks, not an atomic directory handle, so a swap that
+  lands between the guard's last stat and the rename is caught only by the re-check after it (the write
+  then answers `phase_directory_changed` and removes the record if it is still the one written); where the
+  platform has no `O_NOFOLLOW` (Windows), only the lstat before the open checks for a link; no test covers
+  a Windows junction (the symlink cases skip themselves where links cannot be created). The roadmap mark was considered and rejected as the evidence: nothing
   unticks it when a plan is added, and execute-phase skips `update-plan-progress` when post-merge tests
   fail, so a new summary can land under an intact mark.
 - **Why not reuse `missing` or `passed`.** `missing` is a verdict nobody produced; `skipped` is a verdict
