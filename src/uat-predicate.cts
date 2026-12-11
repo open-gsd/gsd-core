@@ -130,7 +130,7 @@ const PASSING_RESULTS = new Set(['passed', 'pass']);
 // (`uat.record-result --deferred`, src/uat.cts) writes `DEFERRED_REASON_PREFIX`
 // and the audit-uat categorizer tests `DEFERRED_REASON_RE`; no other copy
 // exists. Writer/reader parity is pinned by
-// tests/verify-work-deferred-promotion.test.cjs and tests/uat-record-result.test.cjs.
+// tests/verify-work-deferred-promotion.test.cjs and tests/uat-complete-session.test.cjs.
 // The matcher is the prefix without its colon followed by a word boundary, the
 // same pattern as before.
 const DEFERRED_REASON_PREFIX = 'Deferred follow-up:';

@@ -5121,7 +5121,7 @@ function categorizeItem(rawResult: string, reason?: string, blockedBy?: string):
     // --deferred`, #1921) is its own category, checked BEFORE the keyword
     // families so e.g. "…on the release build next version" is not misfiled
     // as build_needed. #6390: the predicate's own matcher, so the gate and
-    // this audit view cannot disagree (tests/uat-record-result.test.cjs).
+    // this audit view cannot disagree (tests/uat-complete-session.test.cjs).
     if (reason && DEFERRED_REASON_RE.test(reason)) return 'deferred';
     if (reason) {
       if (/server|not running|not available/i.test(reason)) return 'server_blocked';
