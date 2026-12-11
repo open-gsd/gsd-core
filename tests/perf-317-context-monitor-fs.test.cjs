@@ -1409,10 +1409,12 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
           ...(envOverrides || {}),
         };
         for (const k of Object.keys(env)) { if (env[k] === undefined) delete env[k]; }
+        // The event may be a hostile object (toString not callable): never interpolate it directly.
+        const eventLabel = typeof event === 'string' ? event : JSON.stringify(event);
         const r = requireExited(runNode(argv, {
           input: JSON.stringify({ session_id: id, cwd, hook_event_name: event, ...(fields || {}) }),
           env,
-        }), `context-monitor hook (${event})`);
+        }), `context-monitor hook (${eventLabel})`);
         stdout = r.stdout;
         exitCode = r.exitCode;
         return { stdout: String(stdout), exitCode };
