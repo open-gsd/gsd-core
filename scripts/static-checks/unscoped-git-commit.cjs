@@ -32,12 +32,11 @@ function shellSegments(md) {
 /** @returns {{line: number, cmd: string}[]} each unscoped commit of `md`: its line number and first line */
 function locateUnscopedCommits(md) {
   return shellSegments(md).flatMap(([seg, inline, start]) => {
-    const { text, untracked } = commentWalk(seg);
-    const offsets = [];
-    return unscopedGitCommits(seg, inline, offsets).map((found, i) => {
-      // A command unquoted out of an echo or `bash -c` word is reported at the line of that word.
-      const first = splitLines(text.slice(0, offsets[i])).length - 1;
-      const malformed = splitLines(found).some((_, n) => untracked.has(first + n));
+    const { untracked } = commentWalk(seg);
+    const at = [];
+    return unscopedGitCommits(seg, inline, at).map((found, i) => {
+      const [first, last] = at[i];
+      const malformed = [...untracked].some((n) => n >= first && n <= last);
       return { line: start + first, cmd: splitLines(found)[0], malformed };
     });
   });
