@@ -41,6 +41,13 @@ afterEach(() => {
   while (scratch.length > 0) cleanup(scratch.pop());
 });
 
+// git rejects os.devNull as a config path on win32 (`\\.\nul`): an empty file in a scratch dir is the portable "no config".
+function emptyGitConfig() {
+  const file = path.join(tmp(), 'gitconfig-empty');
+  fs.writeFileSync(file, '');
+  return file;
+}
+
 function write(file, body) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, typeof body === 'string' ? body : JSON.stringify(body));
@@ -516,7 +523,8 @@ describe('commit of the consumed paths', () => {
 
   test('commitSkipIsReported: the real query commit output for commit_docs false is read as skipped', () => {
     const cwd = tmp();
-    const env = isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull } });
+    const emptyConfig = emptyGitConfig();
+    const env = isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_SYSTEM: emptyConfig } });
     const init = runGit(['init', '-q', '-b', 'main'], { cwd, env });
     requireExited(init, 'git init');
     assert.equal(init.exitCode, 0, init.stderr);
@@ -867,7 +875,8 @@ describe('end to end: pause, clear, resume on a scratch git project', e2e, () =>
   }
 
   const git = (cwd, ...args) => {
-    const r = spawnSync('git', args, { cwd, timeout: PROBE_TIMEOUT_MS, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull } }) });
+    const emptyConfig = emptyGitConfig();
+    const r = spawnSync('git', args, { cwd, timeout: PROBE_TIMEOUT_MS, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_SYSTEM: emptyConfig } }) });
     if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
     return r.stdout;
   };
