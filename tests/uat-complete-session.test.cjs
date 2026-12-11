@@ -1786,6 +1786,13 @@ describe('#6390 verify-work records each result through the verb', () => {
     }
   });
 
+  test('the user\'s words go in the = form, so a reply that starts with -- is text (review M1)', () => {
+    const block = step('process_response');
+    const forms = block.match(/--reason[ =]"\$REASON"/g) || [];
+    assert.ok(forms.length >= 4, 'every outcome that takes a reason passes $REASON');
+    assert.deepEqual([...new Set(forms)], ['--reason="$REASON"']);
+  });
+
   test('no batching instruction remains in verify-work or its elaboration', () => {
     for (const [label, text] of [['verify-work.md', verifyWork], ['elaboration.md', elaboration]]) {
       assert.equal(/batched|every 5 pass|in memory\. write/i.test(text), false, `${label} still batches writes`);
