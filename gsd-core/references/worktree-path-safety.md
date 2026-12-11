@@ -28,13 +28,25 @@ not fail closed on dispatches that never carried a pin. **Never bind
 reference prose, not your pin — only the orchestrator's build-time
 substitution produces a valid guard.
 
+**By-path guard (#5080):** under `workflow.dispatch_embed: path` the block
+holds one line instead, `if ! GSD_PIN_OUT=$(BASH_ENV='' bash '<absolute path>') || [
+"$GSD_PIN_OUT" != gsd-root-pin-ok ]; then echo 'FATAL: …' >&2; exit 1; fi`,
+naming a guard file the orchestrator wrote and self-checked for this run. Run that line exactly as you would the inline
+script, at the same points and in the same cwd. FATAL or any non-zero exit, a
+missing file included, means halt and report. Never create, edit or re-bind the guard file, and never fall
+back to the warn-and-continue path because the file is absent: the block was
+present, so the pin applies.
+
 **Composition contract (orchestrator — build time, NOT a sub-agent runtime
 step):** copy the guard below into the dispatched prompt inside a
 `<project_root_pin>` block, substituting `{PINNED_ROOT}` with the literal value
 of `$ORCHESTRATOR_WT` captured at execute_waves entry, shell-single-quoted:
 wrap the path in `'…'` and escape any embedded `'` as `'\''`. A path that
 cannot be quoted this way must halt the phase (surface a blocker) rather than
-ship a pin that could mis-parse. The comparison is git-vs-git on BOTH sides —
+ship a pin that could mis-parse. Under `workflow.dispatch_embed: path` the
+same bound guard is written once per run to a file and the block carries only
+the one line that runs it, path quoted the same way — see
+`execute-phase/steps/sequential-root-pin.md`. The comparison is git-vs-git on BOTH sides —
 `git -C` resolves the pinned path to its repo's canonical toplevel in git's
 own path representation, so symlink aliases, trailing slashes, `/var` vs
 `/private/var` spellings, and Windows drive-letter forms — forward- or

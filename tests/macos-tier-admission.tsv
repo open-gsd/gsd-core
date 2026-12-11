@@ -77,6 +77,7 @@ tests/custom-phase-readers.process.test.cjs	baseline (#6551)
 tests/custom-phase-readers.test.cjs	baseline (#6551)
 tests/custom-phase-review-round7.test.cjs	baseline (#6551)
 tests/default-flip-documentation-lint.test.cjs	baseline (#6551)
+tests/dispatch-embed-5080.test.cjs	#5080: runs the shipped root-pin write step and block line under real bash against linked git worktrees, with executable global git hooks
 tests/dispatch-isolation-derived-executor.test.cjs	baseline (#6551)
 tests/docs-update.test.cjs	baseline (#6551)
 tests/drift-whole-change-set.test.cjs	baseline (#6551)
