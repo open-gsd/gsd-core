@@ -1,6 +1,6 @@
-# ADR-7025: Autopause — a capability owns its behavior, `hooks.json` owns hook registration, and a per-process pending record carries the pause-to-resume handshake [Proposed]
+# ADR-7025: Autopause — a capability owns its behavior, `hooks.json` owns hook registration, and a per-process pending record carries the pause-to-resume handshake [Accepted]
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 - **Issue:** [#7025](https://github.com/open-gsd/gsd-core/issues/7025) (this ADR); the feature it governs is [#4846](https://github.com/open-gsd/gsd-core/issues/4846) (`approved-feature`, conditions 2 and 3 of its triage verdict).
 - **Builds on:** [ADR-4962](4962-per-session-pause-and-handoff-claim.md) (the role-keyed handoff, the claim marker, `state session-resume`), [ADR-857](857-capability-system.md) (capabilities and the Loop Extension Points), [ADR-3889](3889-process-exit-contract.md) (hook crash policy).

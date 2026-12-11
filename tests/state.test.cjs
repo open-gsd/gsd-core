@@ -1893,6 +1893,56 @@ describe('cmdStateGet (state get)', () => {
     assert.ok(output['Blockers'].includes('item2'), 'section content should include item2');
   });
 
+  // #6388 review: a heading section ends at the next heading of its own level or higher, and also at a
+  // level-3 heading, where the state writers (add-decision, add-blocker, resolve-blocker) end it; a
+  // level-4 or deeper subheading stays in. Only real headings count, so `#` lines in a fence do not.
+  for (const [title, doc, section, expected] of [
+    ['a #### subheading stays in a ### section',
+      '# S\n\n## Accumulated Context\n\n### Decisions\n\n- d0\n\n#### Phase 1\n\n- d1\n\n### Pending Todos\n\n- t1\n',
+      'Decisions', '- d0\n\n#### Phase 1\n\n- d1'],
+    ['a #### subheading stays in a ## section',
+      '# S\n\n## Current Position\n\nPhase: 2\n\n#### Detail\n\nPlan: 1\n\n## Session\n\nx\n',
+      'Current Position', 'Phase: 2\n\n#### Detail\n\nPlan: 1'],
+    ['a ##### subheading stays in a #### section, which ends at the next ####',
+      '# S\n\n#### Deep\n\na\n\n##### Sub\n\nb\n\n#### Other\n\nc\n',
+      'Deep', 'a\n\n##### Sub\n\nb'],
+    ['a ## section ends at a ### heading (add-decision\'s ## Decisions, then add-blocker\'s ### Blockers)',
+      '# S\n\n## Decisions\n\n- d1\n\n### Blockers\n\n- b1\n',
+      'Decisions', '- d1'],
+    ['a ### section ends at the next ## heading',
+      '# S\n\n## Accumulated Context\n\n### Blockers\n\n- b1\n\n## Session Continuity\n\nx\n',
+      'Blockers', '- b1'],
+    ['a section runs to the end of the file',
+      '# S\n\n## Blockers\n\n- b1\n- b2\n', 'Blockers', '- b1\n- b2'],
+    ['a ## line inside a fenced block neither opens nor ends a section',
+      '# S\n\n```md\n## Decisions\n\n- fake\n```\n\n### Decisions\n\n- real\n\n```\n## Not a heading\n```\n\n- after\n\n### Pending Todos\n',
+      'Decisions', '- real\n\n```\n## Not a heading\n```\n\n- after'],
+    ['the name matches case-insensitively', '# S\n\n## decisions\n\n- d1\n', 'Decisions', '- d1'],
+    ['a level-1 heading is not a section', '# Decisions\n\n- d1\n', 'Decisions', ''],
+    ['##Decisions without a space is not a heading', '# S\n\n##Decisions\n\n- d1\n', 'Decisions', ''],
+  ]) {
+    test(`section bounds: ${title}`, () => {
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), doc);
+      const result = runGsdTools(['state', 'get', section, '--raw'], tmpDir);
+      assert.ok(result.success, `Command failed: ${result.error}`);
+      assert.strictEqual(result.output, expected);
+    });
+  }
+
+  test('section bounds: the next heading ends a section exactly when its level is at most max(own level, 3)', () => {
+    // Every opener level 2..5 against every following heading level 1..6.
+    for (let own = 2; own <= 5; own += 1) {
+      for (let next = 1; next <= 6; next += 1) {
+        const doc = `# S\n\n${'#'.repeat(own)} Target\n\nbody\n\n${'#'.repeat(next)} Next\n\nmore\n`;
+        fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), doc);
+        const result = runGsdTools(['state', 'get', 'Target', '--raw'], tmpDir);
+        assert.ok(result.success, `Command failed: ${result.error}`);
+        const ends = next <= Math.max(own, 3);
+        assert.strictEqual(result.output, ends ? 'body' : `body\n\n${'#'.repeat(next)} Next\n\nmore`, `level ${own} then level ${next}`);
+      }
+    }
+  });
+
   test('returns error for nonexistent field', () => {
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
@@ -19824,7 +19874,9 @@ describe('#3872 / ADR-3473 §8.7: what a command reports it wrote', () => {
           '## Current Position',
           '',
           'Status: Executing',
-          'Phase: 3 (Foo) — EXECUTING',
+          // Not EXECUTING: since #6509 `planned-phase` leaves a different executing phase's position alone, and this
+          // test is about the advance of `current_phase` being reported.
+          'Phase: 3 (Foo) — READY TO EXECUTE',
           '',
           '## Session Continuity',
           '',
@@ -22575,7 +22627,7 @@ describe('#4998 regression: record-session leaves a wrapped field whole and inse
       assert.deepStrictEqual(JSON.parse(upd.stdout), { updated: false, reason: `Field "${label}" not found in STATE.md`, preserved: [] });
       const pat = runTool('state', 'patch', `--${label}`, 'new');
       assert.strictEqual(pat.exitCode, 0, pat.stderr);
-      assert.deepStrictEqual(JSON.parse(pat.stdout), { updated: [], failed: [label] });
+      assert.deepStrictEqual(JSON.parse(pat.stdout), { updated: [], failed: [label], reasons: { [label]: `Field "${label}" not found in STATE.md` } });
       assert.strictEqual(readState(), before);
     });
   }
@@ -24270,3 +24322,61 @@ describe('#6174 CLI results', () => {
   });
 });
 }
+
+describe('#7010: CLI state add-decision treats frontmatter current_phase null/~ as absent', () => {
+  test('records [Phase ?] when current_phase is null or ~ with no body phase, and falls back to body phase when present', (t) => {
+    for (const spelling of ['null', '~']) {
+      const noBodyDir = createFixture();
+      t.after(() => cleanup(noBodyDir));
+      const noBodyStatePath = path.join(noBodyDir, '.planning', 'STATE.md');
+      fs.writeFileSync(
+        noBodyStatePath,
+        [
+          '---',
+          `current_phase: ${spelling}`,
+          'status: planning',
+          '---',
+          '# Project State',
+          '',
+          '### Decisions',
+          '',
+          'None yet.',
+          '',
+        ].join('\n'),
+      );
+      const noBodyRes = runGsdTools(['state', 'add-decision', '--summary', 'Defer cache'], noBodyDir);
+      assert.strictEqual(noBodyRes.success, true, noBodyRes.error);
+      const noBodyWritten = fs.readFileSync(noBodyStatePath, 'utf-8');
+      assert.match(noBodyWritten, /- \[Phase \?\]: Defer cache/);
+      assert.doesNotMatch(noBodyWritten, /- \[Phase (?:null|~)\]:/);
+
+      const fallbackDir = createFixture();
+      t.after(() => cleanup(fallbackDir));
+      const fallbackStatePath = path.join(fallbackDir, '.planning', 'STATE.md');
+      fs.writeFileSync(
+        fallbackStatePath,
+        [
+          '---',
+          `current_phase: ${spelling}`,
+          'status: executing',
+          '---',
+          '# Project State',
+          '',
+          '## Current Position',
+          '',
+          'Phase: 3 of 5 (Core)',
+          '',
+          '### Decisions',
+          '',
+          'None yet.',
+          '',
+        ].join('\n'),
+      );
+      const fallbackRes = runGsdTools(['state', 'add-decision', '--summary', 'Use retries'], fallbackDir);
+      assert.strictEqual(fallbackRes.success, true, fallbackRes.error);
+      const fallbackWritten = fs.readFileSync(fallbackStatePath, 'utf-8');
+      assert.match(fallbackWritten, /- \[Phase 3\]: Use retries/);
+      assert.doesNotMatch(fallbackWritten, /- \[Phase (?:null|~)\]:/);
+    }
+  });
+});
