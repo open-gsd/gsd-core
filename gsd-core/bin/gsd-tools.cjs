@@ -4038,7 +4038,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             const options = parseNamedArgsOrExit(args, specFor('uat.record-result'),
               (message, reason) => error(message, reason, { refusal: uat.UAT_RECORD_REFUSAL.INVALID_FLAGS }));
             return uat.cmdUatRecordResult(ctx, args[2], args[3], {
-              result: options.result, reason: options.reason, deferred: options.deferred,
+              result: options.result, reason: options.reason, reasonFile: options['reason-file'], deferred: options.deferred,
               blockedBy: options['blocked-by'], severity: options.severity, replace: options.replace,
               commit: options.commit, message: options.message, argv: args,
             }, raw);

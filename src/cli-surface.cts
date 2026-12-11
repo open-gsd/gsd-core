@@ -227,11 +227,12 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   'uat.classify-coverage': { positionals: 2, valueFlags: ['file', 'summary'] },
   'uat.complete-session': { positionals: 3, valueFlags: ['message'] },
   // #6390: flag combinations per --result, duplicates, a value flag without a value and --message without
-  // --commit are refused by the handler. The = form carries a value that starts with `--` (a user's reply).
+  // --commit are refused by the handler. The = form carries a value that starts with `--`; --reason-file reads the
+  // reason from a file, so a user's reply never passes through a shell.
   'uat.record-result': {
     positionals: 4,
-    valueFlags: ['result', 'reason', 'blocked-by', 'severity', 'message'],
-    eqFlags: ['result', 'reason', 'blocked-by', 'severity', 'message'],
+    valueFlags: ['result', 'reason', 'reason-file', 'blocked-by', 'severity', 'message'],
+    eqFlags: ['result', 'reason', 'reason-file', 'blocked-by', 'severity', 'message'],
     booleanFlags: ['deferred', 'replace', 'commit'],
     unknownFlagMessage: 'uat.record-result: unknown flag {flag}; a value that starts with -- needs the = form, e.g. --reason=<text>',
   },

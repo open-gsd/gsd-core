@@ -1118,6 +1118,7 @@
         "deferred": "boolean",
         "message": "value",
         "reason": "value",
+        "reason-file": "value",
         "replace": "boolean",
         "result": "value",
         "severity": "value"
@@ -1128,6 +1129,7 @@
         "blocked-by",
         "message",
         "reason",
+        "reason-file",
         "result",
         "severity"
       ]

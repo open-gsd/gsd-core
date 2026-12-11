@@ -889,7 +889,7 @@ function commitUatFile(ctx: ProjectContext, relPath: string, message: string): {
 
 const RECORD_RESULTS = ['pass', 'skipped', 'blocked', 'issue', 'pending'] as const;
 /** The value flags; each takes `--flag value` or `--flag=value` (the = form carries a value that starts with `--`). */
-const RECORD_VALUE_FLAGS: readonly string[] = ['result', 'reason', 'blocked-by', 'severity', 'message'];
+const RECORD_VALUE_FLAGS: readonly string[] = ['result', 'reason', 'reason-file', 'blocked-by', 'severity', 'message'];
 type RecordResult = typeof RECORD_RESULTS[number];
 const BLOCKED_BY_TAGS = ['server', 'physical-device', 'release-build', 'third-party', 'prior-phase', 'other'];
 const SEVERITIES = ['blocker', 'major', 'minor', 'cosmetic'];
@@ -904,6 +904,7 @@ const UAT_RECORD_REFUSAL = Object.freeze({
   MISSING_TESTS_SECTION: 'missing_tests_section',
   UNKNOWN_TEST: 'unknown_test',
   DUPLICATE_TEST: 'duplicate_test',
+  DUPLICATE_TESTS_SECTION: 'duplicate_tests_section',
   MALFORMED_ROW: 'malformed_row',
   NOT_PENDING: 'not_pending',
   GAP_NOT_REMOVABLE: 'gap_not_removable',
@@ -1043,11 +1044,28 @@ const ROW_RESULT_TOKEN_RE = /^result:[ \t]*\[?([\w-]+)\]?/i;
 
 /** The row's result token (lower-cased, `[pending]` → `pending`), or null. */
 function rowResultToken(block: string): string | null {
-  for (const line of block.split('\n')) {
-    const m = line.replace(/\r$/, '').match(ROW_RESULT_TOKEN_RE);
+  const lines = block.split('\n');
+  const commented = commentedLines(lines);
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = commented[i] ? null : lines[i].replace(/\r$/, '').match(ROW_RESULT_TOKEN_RE);
     if (m) return m[1].toLowerCase();
   }
   return null;
+}
+
+/** For each line, whether it starts inside an HTML comment (`<!-- … -->`, possibly over several lines). */
+function commentedLines(lines: string[]): boolean[] {
+  let inside = false;
+  return lines.map((line) => {
+    const startsInside = inside || /^[ \t]*<!--/.test(line);
+    for (let at = 0; at < line.length;) {
+      const next = inside ? line.indexOf('-->', at) : line.indexOf('<!--', at);
+      if (next === -1) break;
+      at = next + (inside ? 3 : 4);
+      inside = !inside;
+    }
+    return startsInside;
+  });
 }
 
 interface RowAnalysis {
@@ -1068,16 +1086,19 @@ function analyzeRow(block: string, n: number): RowAnalysis {
     throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_ROW, `test ${n} is malformed (${why}); fix the row by hand first`);
   };
   const lines = block.split('\n');
+  const commented = commentedLines(lines);
   const owned = new Map<string, { start: number; end: number }>();
   const blank = (line: string): boolean => line.replace(/\r$/, '').trim() === '';
   for (let i = 1; i < lines.length; i += 1) {
+    // A `key:` line inside an HTML comment is the comment's text, not a field (the predicate reads it so too).
+    if (commented[i]) continue;
     const line = lines[i].replace(/\r$/, '');
     if (/^(?:`{3,}|~{3,})/.test(line)) malformed('a fenced block inside the row');
     const key = line.match(/^([A-Za-z_][\w-]*):/)?.[1];
     if (!key || !ROW_OWNED_KEYS.has(key)) continue;
     if (owned.has(key)) malformed(`more than one \`${key}:\` line`);
     let end = i + 1;
-    while (end < lines.length && (blank(lines[end]) || /^[ \t]/.test(lines[end]))) end += 1;
+    while (end < lines.length && !commented[end] && (blank(lines[end]) || /^[ \t]/.test(lines[end]))) end += 1;
     while (end > i + 1 && blank(lines[end - 1])) end -= 1;
     owned.set(key, { start: i, end });
     i = end - 1;
@@ -1287,6 +1308,25 @@ function recordUatResult(
   const clock = options.clock || (() => new Date());
   validateRecordInput(input);
   const n = input.test;
+  // The frontmatter is checked before anything is written: an opening fence with no closer, or a
+  // block `spliceFrontmatter` refuses to rewrite, is refused as uat.complete-session refuses it.
+  const fence = locateFrontmatterFence(content);
+  if (fence && !fence.closed) {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.FRONTMATTER_UNPARSEABLE, 'the frontmatter block has no closing `---`');
+  }
+  if (fence) {
+    try {
+      spliceFrontmatter(content, extractFrontmatter(content));
+    } catch (err) {
+      if (!isFrontmatterWriteRefusal(err)) throw err;
+      throw new UatRecordRefusal(UAT_RECORD_REFUSAL.FRONTMATTER_UNPARSEABLE, `the frontmatter cannot be rewritten: ${(err as Error).message}`);
+    }
+  }
+  const testsSections = tokenizeHeadings(blankIndentedFenceDelimiters(content))
+    .filter((h) => h.level === 2 && /^tests$/i.test(h.text) && isColumnZeroHeading(content, h));
+  if (testsSections.length > 1) {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.DUPLICATE_TESTS_SECTION, 'the UAT file has more than one `## Tests` section');
+  }
   const rows = locateTestRows(content);
   if (!rows) throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MISSING_TESTS_SECTION, 'the UAT file has no `## Tests` section');
   const matches = rows.filter((r) => r.number === n);
@@ -1308,19 +1348,21 @@ function recordUatResult(
   let next = content;
   if (!rowEqual) {
     // A replace removes what the old outcome added. A diagnosed or resolved gap is never removed.
+    // The row is rewritten first, at offsets taken from `content`; the entries are then found
+    // again in the rewritten text, so a section before `## Tests` cannot shift the row's offsets.
     const oldReason = oldText.get('reason')?.replace(/^reason:[ \t]*/, '') ?? '';
+    const failedGaps = (text: string): SectionEntry[] => sectionEntries(text, GAPS_HEADING, false)
+      .filter((e) => entryTest(e.fields) === n && entryValue(e.fields, 'status')?.toLowerCase() === 'failed');
+    if (row.resultToken === 'issue' && failedGaps(content).some((e) => !isUndiagnosedGap(e.fields))) {
+      throw new UatRecordRefusal(UAT_RECORD_REFUSAL.GAP_NOT_REMOVABLE,
+        `test ${n}'s gap is already diagnosed; close it through gap closure (\`plan-phase --gaps\`) instead of replacing the result`);
+    }
+    next = content.slice(0, target.start) + rewriteRow(row, newLines, documentEol(content)) + content.slice(target.end);
     if (row.resultToken === 'issue') {
-      const failed = sectionEntries(next, GAPS_HEADING, false)
-        .filter((e) => entryTest(e.fields) === n && entryValue(e.fields, 'status')?.toLowerCase() === 'failed');
-      if (failed.some((e) => !isUndiagnosedGap(e.fields))) {
-        throw new UatRecordRefusal(UAT_RECORD_REFUSAL.GAP_NOT_REMOVABLE,
-          `test ${n}'s gap is already diagnosed; close it through gap closure (\`plan-phase --gaps\`) instead of replacing the result`);
-      }
-      next = removeSectionEntries(next, GAPS_HEADING, failed, true);
+      next = removeSectionEntries(next, GAPS_HEADING, failedGaps(next), true);
     } else if (row.resultToken === 'skipped' && DEFERRED_REASON_RE.test(oldReason)) {
       next = removeSectionEntries(next, DEFERRED_HEADING, sectionEntries(next, DEFERRED_HEADING, true).filter((e) => entryTest(e.fields) === n), false);
     }
-    next = next.slice(0, target.start) + rewriteRow(row, newLines, documentEol(content)) + next.slice(target.end);
   }
 
   // The outcome's own entry: written when the test has none (a repeat of the same result is a no-op).
@@ -1369,19 +1411,14 @@ function recordUatResult(
 
   const summary = countRows(next);
   next = writeSummary(next, summary);
-  // A frontmatter block that does not parse is refused whether or not the status changes, as
-  // uat.complete-session refuses it: `spliceFrontmatter` owns that decision, so it is always asked.
-  if (frontmatterBlockBounds(next)) {
-    const fm = extractFrontmatter(next) as Record<string, unknown>;
-    const finished = ['complete', 'partial', 'diagnosed'].includes(String(fm.status));
-    let reset: string;
+  const fm = extractFrontmatter(next) as Record<string, unknown>;
+  if (frontmatterBlockBounds(next) && ['complete', 'partial', 'diagnosed'].includes(String(fm.status))) {
     try {
-      reset = spliceFrontmatter(next, { ...fm, ...(finished ? { status: 'testing' } : {}) });
+      next = spliceFrontmatter(next, { ...fm, status: 'testing' });
     } catch (err) {
       if (!isFrontmatterWriteRefusal(err)) throw err;
       throw new UatRecordRefusal(UAT_RECORD_REFUSAL.FRONTMATTER_UNPARSEABLE, `the frontmatter cannot be rewritten: ${(err as Error).message}`);
     }
-    if (finished) next = reset;
   }
   const pending = parseFirstPendingTest(next);
   if (pending) next = writeCurrentTest(next, pending);
@@ -1424,7 +1461,7 @@ function cmdUatRecordResult(
   uatPathArg: string | undefined,
   testArg: string | undefined,
   options: {
-    result?: string | null; reason?: string | null; deferred?: boolean; blockedBy?: string | null;
+    result?: string | null; reason?: string | null; reasonFile?: string | null; deferred?: boolean; blockedBy?: string | null;
     severity?: string | null; replace?: boolean; commit?: boolean; message?: string | null; argv?: string[];
   },
   raw: boolean,
@@ -1456,6 +1493,18 @@ function cmdUatRecordResult(
   if (options.message !== null && options.message !== undefined && !options.commit) {
     refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, '--message only applies with --commit');
   }
+  // --reason-file: the reason is the file's text (its final line break dropped), so a user's reply
+  // reaches the verb as data and never passes through a shell.
+  let reason = options.reason;
+  if (options.reasonFile !== null && options.reasonFile !== undefined) {
+    if (reason !== null && reason !== undefined) refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, 'give --reason or --reason-file, not both');
+    try {
+      reason = fs.readFileSync(path.resolve(ctx.projectRoot, options.reasonFile), 'utf-8').replace(/(?:\r?\n)+$/, '');
+    } catch (err) {
+      refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, `cannot read --reason-file ${formatDiagnosticToken(options.reasonFile)}: ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}`);
+    }
+    if (reason!.trim() === '') refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, `--reason-file ${formatDiagnosticToken(options.reasonFile)} is empty`);
+  }
   const resolvedPath = requirePlanningArtifactPath(ctx, uatPathArg!, 'UAT file', PathAcceptance.AbsoluteInsideRoot).resolved;
   if (!fs.existsSync(resolvedPath)) error(`UAT file not found: ${formatDiagnosticToken(uatPathArg!)}`);
   const content = fs.readFileSync(resolvedPath, 'utf-8');
@@ -1467,7 +1516,7 @@ function cmdUatRecordResult(
     outcome = recordUatResult(content, {
       test: n,
       result: options.result ?? '',
-      reason: options.reason,
+      reason,
       deferred: options.deferred === true,
       blockedBy: options.blockedBy,
       severity: options.severity,
