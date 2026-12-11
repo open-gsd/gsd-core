@@ -273,9 +273,11 @@ const STREAM_PINS = [
 
 /** The lines `jq -r` printed, each ended by a newline. */
 const lines = (stdout) => (stdout === '' ? [] : stdout.replace(/\n$/, '').split('\n'));
-const runStub = (filter, input) => processSeam.runNode([STUB, JQ_FLAGS, filter], { input, timeoutMs: PROBE_TIMEOUT_MS });
+// No timeoutMs on these spawns: the child's exit decides, the seam's backstop bounds a hang, and a run that did not
+// exit throws (#7148).
+const runStub = (filter, input) => processSeam.requireExited(processSeam.runNode([STUB, JQ_FLAGS, filter], { input }), 'jq stub');
 const spawnJq = (filter, input) =>
-  processSeam.runHook(JQ_FLAGS, [filter], { interpreter: 'jq', input, timeoutMs: PROBE_TIMEOUT_MS });
+  processSeam.requireExited(processSeam.runHook(JQ_FLAGS, [filter], { interpreter: 'jq', input }), 'real jq');
 // A native Windows jq.exe writes each newline as CRLF (text-mode stdout). One probe tells whether this jq does; if it
 // does, mapping CRLF back to LF undoes exactly that, and a CR jq prints inside a value (TEXT below draws one) still has
 // to match the stub's. A jq that writes LF is compared as it prints.
@@ -339,7 +341,7 @@ describe('jq-subset-stub: the stream filters plan-phase step 13 uses agree with 
 
   test('a spawned stub refuses -e with a stream filter (exit 3) rather than guess its status (control)', () => {
     for (const filter of [LIST_PLANS, NORMALIZE]) {
-      const r = processSeam.runNode([STUB, '-re', filter], { input: '{"plans":["a"]}', timeoutMs: PROBE_TIMEOUT_MS });
+      const r = processSeam.requireExited(processSeam.runNode([STUB, '-re', filter], { input: '{"plans":["a"]}' }), 'jq stub -re');
       assert.equal(r.exitCode, 3, filter);
       assert.equal(r.stdout, '', filter);
     }
