@@ -1294,7 +1294,7 @@ function recordUatResult(
         .filter((e) => entryTest(e.fields) === n && entryValue(e.fields, 'status')?.toLowerCase() === 'failed');
       if (failed.some((e) => !isUndiagnosedGap(e.fields))) {
         throw new UatRecordRefusal(UAT_RECORD_REFUSAL.GAP_NOT_REMOVABLE,
-          `test ${n}'s gap is already diagnosed; close it through gap closure (/gsd:plan-phase --gaps) instead of replacing the result`);
+          `test ${n}'s gap is already diagnosed; close it through gap closure (\`plan-phase --gaps\`) instead of replacing the result`);
       }
       next = removeSectionEntries(next, GAPS_HEADING, failed, true);
     } else if (row.resultToken === 'skipped' && DEFERRED_REASON_RE.test(oldReason)) {
