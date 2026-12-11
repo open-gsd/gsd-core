@@ -154,7 +154,7 @@ test-helper regexes. Phase 3's classifier behavior for `src/` diffs is provably 
 
 ### 3. A proportional ceiling, asserted failing-first
 
-*Superseded for the bound itself by the [2026-11-22 amendment](#amendment-2026-11-22-the-tier-is-bounded-by-its-size-not-by-a-ratio-6551): the tiers are bounded by size baselines, not by these ratios.*
+*Superseded for the bound itself by the [2026-11-22 amendment](#amendment-2026-11-22-the-tier-is-bounded-by-its-size-not-by-a-ratio-6551): the tiers are bounded by size baselines, not by these ratios; the [2026-12-11 amendment](#amendment-2026-12-11-each-tier-is-bounded-by-a-per-file-admission-ledger-not-a-shared-scalar-6958) replaced those baselines with per-file admission ledgers.*
 
 The missing Phase 2 gate is added as a test, and it is expressed as a **ratio against a live
 denominator**, not a count:
@@ -469,3 +469,38 @@ sweep with the committed list do, and so does review of the generated-list diff.
 tier file edit the same constant, so the second needs a rebase. Item 20 of ADR-6315 (AC3) retires the content-signal
 classifiers these baselines are measured on, and records its own dated section here; what bounds the tiers chosen by
 filename is that item's decision, not this amendment's.
+
+## Amendment, 2026-12-11: each tier is bounded by a per-file admission ledger, not a shared scalar (#6958)
+
+The 2026-11-22 amendment bounded each tier by one number, `WINDOWS_TIER_SIZE_BASELINE` and `MACOS_TIER_SIZE_BASELINE`
+in `tests/platform-conformance-tier.test.cjs`, and stated a limit: "two changes that each delete a tier file edit the
+same constant, so the second needs a rebase." The limit applied to every change that touched a tier, not only to
+deletions. A file joining a tier raised the same constant, and the per-issue history of every increment sat in the
+comment on the same line. On 2026-12-11 (`next` at `25930f3c5f`), 16 open pull requests conflicted with `next`, and all
+16 conflicted on that line. Moving the history out of the comment would not have removed the conflict: a bare number
+still conflicts in most replays, and where it does not, two different `+1` edits merge silently to a count one too low.
+The cause was a single shared scalar that every admission had to edit.
+
+The scalars are removed. Each tier is bounded by a committed admission ledger, `tests/windows-tier-admission.tsv` and
+`tests/macos-tier-admission.tsv`: one line per tier file, `<path><TAB><reason>`, sorted by path, where the reason is the
+`#issue: why it needs a real OS lane` text the comment held. `tests/platform-conformance-tier.test.cjs` asserts that a
+fresh sweep's file set equals the ledger's file set in both directions, through `tests/helpers/tier-admission-ledger.cjs`:
+
+- A file that joined a tier without a ledger line fails the test, and the message names the file. The fix is one added line with the reason.
+- A ledger line whose file left the tier fails the test, and the message names the file. The fix is to delete the line, so the bound only tightens.
+- An equal-count swap (one signal-bearing file in, one tier file out) is both of the above, so it fails here; the size scalar could not see it.
+- A ledger line with no reason, a duplicate path, or a path out of sorted order fails the format check.
+
+The size bound is the ledger's length; nobody types it. Two branches that admit different files add different lines and
+merge without conflict, which a test shows through `git merge-tree` on a temporary repository. The 2026-11-22 limit
+quoted above is retired: no two changes edit a shared constant, so none needs a rebase for that reason. What the
+amendment of 2026-11-22 protects is unchanged: the tiers stay small and explicit, a detector change or a run of new
+tests cannot quietly pull the suite back onto them, and which files each tier holds is still decided by the
+classifiers and the committed generated lists, not by this ledger. The ledger records why a file is there.
+
+Migration. Every `+N (#issue): reason` clause of the two comments moved onto its file's line. Files with no clause carry
+`baseline (#6551)`. Four clauses named no file the ledger can carry: the Windows `+1 (#7102)` was a count correction for
+files the generated list already held, and the Windows `-2 (#6039)`, the macOS `-2` (#6577) and `-1` (#6566) recorded
+files that left the tiers. The macOS `+1 (#4696)` named `tests/tdd-gate-split-dispatch.test.cjs`, which the macOS
+tier no longer holds, so it has no line there. The ledgers hold 383 Windows and 324 macOS lines, the counts of the
+committed generated lists at the time of the change.
