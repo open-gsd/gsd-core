@@ -35,7 +35,7 @@ const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { makeFaultyGit } = require('./helpers/faulty-deps.cjs');
 const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
+const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const {
   gitChildEnv,
   gitIn,
@@ -51,15 +51,6 @@ const {
 
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 const { GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-
-/**
- * The #3819 executor pre-commit protected-branch guard test harness below
- * invokes a bash script with fake `git`/`gsd_run` shell functions defined
- * INLINE — no real subprocess fan-out happens, so this is lighter than
- * `HOOK_FANOUT_TIMEOUT_MS` (60000ms, sized for a hook that fans out to
- * nested shell spawns). Pre-existing value, unchanged by this migration.
- */
-const EXECUTOR_GUARD_TIMEOUT_MS = 10000;
 
 /**
  * These four constants are NOT bounds on this suite's own subprocess calls —
@@ -851,14 +842,20 @@ describe('#3552: configured protected branches', () => {
     t.after(() => cleanup(scriptDir));
 
     const baseEnv = { ...process.env, CURRENT_BRANCH_VALUE: 'develop' };
-    const match = runHook(scriptPath, [], {
-      interpreter: 'bash',
-      env: { ...baseEnv, PROTECTED_RESULT: 'true' },
-    });
-    const control = runHook(scriptPath, [], {
-      interpreter: 'bash',
-      env: { ...baseEnv, PROTECTED_RESULT: 'false' },
-    });
+    const match = requireExited(
+      runHook(scriptPath, [], {
+        interpreter: 'bash',
+        env: { ...baseEnv, PROTECTED_RESULT: 'true' },
+      }),
+      'protected-branch hook',
+    );
+    const control = requireExited(
+      runHook(scriptPath, [], {
+        interpreter: 'bash',
+        env: { ...baseEnv, PROTECTED_RESULT: 'false' },
+      }),
+      'protected-branch hook control',
+    );
 
     assert.strictEqual(match.exitCode, 0, match.stderr);
     assert.strictEqual(control.exitCode, 0, control.stderr);
@@ -879,14 +876,20 @@ describe('#3552: configured protected branches', () => {
     t.after(() => cleanup(scriptDir));
 
     const baseEnv = { ...process.env, CURRENT_BRANCH_VALUE: 'develop' };
-    const match = runHook(scriptPath, [], {
-      interpreter: 'bash',
-      env: { ...baseEnv, PROTECTED_RESULT: 'true' },
-    });
-    const control = runHook(scriptPath, [], {
-      interpreter: 'bash',
-      env: { ...baseEnv, PROTECTED_RESULT: 'false' },
-    });
+    const match = requireExited(
+      runHook(scriptPath, [], {
+        interpreter: 'bash',
+        env: { ...baseEnv, PROTECTED_RESULT: 'true' },
+      }),
+      'protected-branch hook',
+    );
+    const control = requireExited(
+      runHook(scriptPath, [], {
+        interpreter: 'bash',
+        env: { ...baseEnv, PROTECTED_RESULT: 'false' },
+      }),
+      'protected-branch hook control',
+    );
 
     assert.strictEqual(match.exitCode, 0, match.stderr);
     assert.strictEqual(control.exitCode, 0, control.stderr);
@@ -1023,15 +1026,20 @@ describe('#3552: configured protected branches', () => {
         CURRENT_BRANCH_VALUE: 'develop',
         PROTECTED_RESULT: 'true',
       };
-      const surfaced = runHook(scriptPath, [], {
-        interpreter: 'bash',
-        env: { ...baseEnv, DIAGNOSTIC_TEXT: 'could not verify the base branch' },
-      });
-      const control = runHook(scriptPath, [], {
-        interpreter: 'bash',
-        env: { ...baseEnv, DIAGNOSTIC_TEXT: '' },
-      });
-
+      const surfaced = requireExited(
+        runHook(scriptPath, [], {
+          interpreter: 'bash',
+          env: { ...baseEnv, DIAGNOSTIC_TEXT: 'could not verify the base branch' },
+        }),
+        `diagnostic hook (${workflow})`,
+      );
+      const control = requireExited(
+        runHook(scriptPath, [], {
+          interpreter: 'bash',
+          env: { ...baseEnv, DIAGNOSTIC_TEXT: '' },
+        }),
+        `diagnostic hook control (${workflow})`,
+      );
       assert.strictEqual(surfaced.exitCode, 0, surfaced.stderr);
       assert.match(surfaced.stderr, /could not verify the base branch/,
         workflow + " must not discard the predicate's explanation");
@@ -1072,17 +1080,23 @@ describe('#3552: configured protected branches', () => {
         CURRENT_BRANCH_VALUE: 'topic/3648',
         PROTECTED_RESULT: 'false',
       };
-      const failed = runHook(scriptPath, [], {
-        interpreter: 'bash',
-        env: { ...baseEnv, QUERY_EXIT: '3' },
-      });
+      const failed = requireExited(
+        runHook(scriptPath, [], {
+          interpreter: 'bash',
+          env: { ...baseEnv, QUERY_EXIT: '3' },
+        }),
+        `degraded-query hook (${workflow})`,
+      );
       // Control: the SAME script with a working query must stay silent on a
       // non-protected branch. Without it, an assertion that the failure warns
       // could pass against a script that warns unconditionally.
-      const working = runHook(scriptPath, [], {
-        interpreter: 'bash',
-        env: { ...baseEnv, QUERY_EXIT: '0' },
-      });
+      const working = requireExited(
+        runHook(scriptPath, [], {
+          interpreter: 'bash',
+          env: { ...baseEnv, QUERY_EXIT: '0' },
+        }),
+        `working-query hook (${workflow})`,
+      );
 
       // The harness runs under `set -eu`, so this also pins the set -e half.
       assert.strictEqual(failed.exitCode, 0,
@@ -1115,14 +1129,20 @@ describe('#3552: configured protected branches', () => {
     t.after(() => cleanup(scriptDir));
 
     const baseEnv = { ...process.env, CURRENT_BRANCH_VALUE: 'develop' };
-    const match = runHook(scriptPath, [], {
-      interpreter: 'bash',
-      env: { ...baseEnv, PROTECTED_RESULT: 'true' },
-    });
-    const control = runHook(scriptPath, [], {
-      interpreter: 'bash',
-      env: { ...baseEnv, PROTECTED_RESULT: 'false' },
-    });
+    const match = requireExited(
+      runHook(scriptPath, [], {
+        interpreter: 'bash',
+        env: { ...baseEnv, PROTECTED_RESULT: 'true' },
+      }),
+      'protected-branch hook',
+    );
+    const control = requireExited(
+      runHook(scriptPath, [], {
+        interpreter: 'bash',
+        env: { ...baseEnv, PROTECTED_RESULT: 'false' },
+      }),
+      'protected-branch hook control',
+    );
 
     assert.match(match.stdout, /^IS_PROTECTED=true$/m,
       'ship must bind the predicate result to a variable the following prose can branch on');
@@ -1299,6 +1319,7 @@ function writeExecutorGuardScript(prefix, bash, { branch, headRef, isWorktree, q
   return { scriptDir, scriptPath };
 }
 
+// #7155: the only bound is the process seam's default backstop; requireExited fails a child that did not exit.
 describe('#3819: gsd-executor.md pre-commit protected-branch guard', () => {
   const bash = extractExecutorPreCommitBash();
 
@@ -1311,7 +1332,10 @@ describe('#3819: gsd-executor.md pre-commit protected-branch guard', () => {
     });
     t.after(() => cleanup(scriptDir));
 
-    const result = runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir, timeoutMs: EXECUTOR_GUARD_TIMEOUT_MS });
+    const result = requireExited(
+      runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir }),
+      'executor pre-commit guard',
+    );
 
     assert.strictEqual(result.exitCode, 1, result.stderr);
     assert.match(result.stderr, /protected\/default branch/);
@@ -1327,7 +1351,10 @@ describe('#3819: gsd-executor.md pre-commit protected-branch guard', () => {
     });
     t.after(() => cleanup(scriptDir));
 
-    const result = runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir, timeoutMs: EXECUTOR_GUARD_TIMEOUT_MS });
+    const result = requireExited(
+      runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir }),
+      'executor pre-commit guard',
+    );
 
     assert.strictEqual(result.exitCode, 0, result.stderr);
     assert.match(result.stdout, /GUARD_PASSED/);
@@ -1342,7 +1369,10 @@ describe('#3819: gsd-executor.md pre-commit protected-branch guard', () => {
     });
     t.after(() => cleanup(scriptDir));
 
-    const result = runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir, timeoutMs: EXECUTOR_GUARD_TIMEOUT_MS });
+    const result = requireExited(
+      runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir }),
+      'executor pre-commit guard',
+    );
 
     assert.strictEqual(result.exitCode, 1, result.stderr);
     assert.match(result.stderr, /protected\/default branch/);
@@ -1357,7 +1387,10 @@ describe('#3819: gsd-executor.md pre-commit protected-branch guard', () => {
     });
     t.after(() => cleanup(scriptDir));
 
-    const result = runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir, timeoutMs: EXECUTOR_GUARD_TIMEOUT_MS });
+    const result = requireExited(
+      runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir }),
+      'executor pre-commit guard',
+    );
 
     assert.strictEqual(result.exitCode, 1, result.stderr);
     assert.match(result.stderr, /not in the agent-\* \/ worktree-agent-\* \/ worktree-wf_\* namespace/);
@@ -1372,7 +1405,10 @@ describe('#3819: gsd-executor.md pre-commit protected-branch guard', () => {
     });
     t.after(() => cleanup(scriptDir));
 
-    const result = runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir, timeoutMs: EXECUTOR_GUARD_TIMEOUT_MS });
+    const result = requireExited(
+      runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir }),
+      'executor pre-commit guard',
+    );
 
     assert.strictEqual(result.exitCode, 0, result.stderr);
     assert.match(result.stdout, /GUARD_PASSED/);
@@ -1387,7 +1423,10 @@ describe('#3819: gsd-executor.md pre-commit protected-branch guard', () => {
     });
     t.after(() => cleanup(scriptDir));
 
-    const result = runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir, timeoutMs: EXECUTOR_GUARD_TIMEOUT_MS });
+    const result = requireExited(
+      runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir }),
+      'executor pre-commit guard',
+    );
 
     assert.strictEqual(result.exitCode, 1, result.stderr);
     assert.match(result.stderr, /detached/);
@@ -1418,7 +1457,10 @@ describe('#3819: gsd-executor.md pre-commit protected-branch guard', () => {
     });
     t.after(() => cleanup(scriptDir));
 
-    const result = runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir, timeoutMs: EXECUTOR_GUARD_TIMEOUT_MS });
+    const result = requireExited(
+      runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir }),
+      'executor pre-commit guard',
+    );
 
     assert.strictEqual(result.exitCode, 1, result.stderr);
     assert.match(result.stderr, /protected\/default branch/);
@@ -1435,7 +1477,10 @@ describe('#3819: gsd-executor.md pre-commit protected-branch guard', () => {
     });
     t.after(() => cleanup(scriptDir));
 
-    const result = runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir, timeoutMs: EXECUTOR_GUARD_TIMEOUT_MS });
+    const result = requireExited(
+      runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir }),
+      'executor pre-commit guard',
+    );
 
     assert.strictEqual(result.exitCode, 1, result.stderr);
     assert.match(result.stderr, /protected\/default branch/);
@@ -1456,7 +1501,10 @@ describe('#3819: gsd-executor.md pre-commit protected-branch guard', () => {
     });
     t.after(() => cleanup(scriptDir));
 
-    const result = runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir, timeoutMs: EXECUTOR_GUARD_TIMEOUT_MS });
+    const result = requireExited(
+      runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir }),
+      'executor pre-commit guard',
+    );
 
     assert.strictEqual(result.exitCode, 0, result.stderr);
     assert.match(result.stdout, /GUARD_PASSED/);
@@ -2775,7 +2823,7 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       'echo "GATE_PLANNING_DELETIONS=${PLANNING_DELETIONS:-unset}"',
       'echo "GATE_COMMITS=${PR_COMMITS:-unset}"',
     ].join('\n');
-    const r = runBashFile(script, { prefix: 'gsd-verify-', cwd: repo, env: () => gitChildEnv(repo), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    const r = requireExited(runBashFile(script, { prefix: 'gsd-verify-', cwd: repo, env: () => gitChildEnv(repo), timeoutMs: HOOK_FANOUT_TIMEOUT_MS }), 'fixture script');
     assert.ok(splitLines(r.stdout).includes(`PENDING_REF=${PENDING_REF}`), 'the shipped ref name is the one these tests read');
     const gates = Object.fromEntries(splitLines(r.stdout).filter((l) => l.startsWith('GATE_')).map((l) => l.slice('GATE_'.length).split('=')));
     return { out: r.stdout + r.stderr, gates, exitCode: r.exitCode };
@@ -2934,7 +2982,7 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     const { out, exitCode } = runVerify(repo, '_to() { [ "${TO:-}" = 60 ] && return 124; "$@"; }\ngit() { [ "$1" = branch ] && return 1; command git "$@"; }', branch);
     assert.equal(exitCode, 1, 'the run stops with exit 1');
     const cmd = splitLines(out).map((l) => l.match(/run (git branch -D .*) first/)).find(Boolean)[1];
-    const run = runBashFile(cmd, { prefix: 'gsd-verify-hostile-cmd-', cwd: repo, env: () => gitChildEnv(repo), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    const run = requireExited(runBashFile(cmd, { prefix: 'gsd-verify-hostile-cmd-', cwd: repo, env: () => gitChildEnv(repo), timeoutMs: HOOK_FANOUT_TIMEOUT_MS }), 'printed delete command');
     assert.equal(run.exitCode, 0, run.stderr);
     assert.equal(refOf(repo, `refs/heads/${branch}`), '', 'the printed command deleted the branch');
   });
@@ -2987,7 +3035,7 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       'FILTER_PATHS=".planning/phases/\n.planning/quick/\n.planning/research/\n.planning/threads/\n.planning/todos/\n.planning/debug/\n.planning/seeds/\n.planning/codebase/\n.planning/ui-reviews/"',
       createBash,
     ].join('\n');
-    const r = runBashFile(script, { prefix: 'gsd-create-', cwd: repo, env: () => gitChildEnv(repo), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    const r = requireExited(runBashFile(script, { prefix: 'gsd-create-', cwd: repo, env: () => gitChildEnv(repo), timeoutMs: HOOK_FANOUT_TIMEOUT_MS }), 'fixture script');
     assert.equal(r.exitCode, 0, `create loop must succeed: ${r.stderr.slice(0, 400)}`);
 
     const status = g(['diff', '--name-status', 'main..feature-pr']);
@@ -3033,7 +3081,7 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       'FILTER_PATHS=".planning/phases/\n.planning/quick/\n.planning/research/\n.planning/threads/\n.planning/todos/\n.planning/debug/\n.planning/seeds/\n.planning/codebase/\n.planning/ui-reviews/"',
       createBash,
     ].join('\n');
-    const r = runBashFile(script, { prefix: 'gsd-create-', cwd: repo, env: () => gitChildEnv(repo), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    const r = requireExited(runBashFile(script, { prefix: 'gsd-create-', cwd: repo, env: () => gitChildEnv(repo), timeoutMs: HOOK_FANOUT_TIMEOUT_MS }), 'fixture script');
     assert.equal(r.exitCode, 0, `create loop must succeed: ${r.stderr.slice(0, 400)}`);
     const status = g(['diff', '--name-status', 'main..feature-pr']);
     assert.equal((status.match(/^D/gm) || []).length, 0, `no deletions allowed: ${status}`);
