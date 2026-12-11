@@ -1713,23 +1713,43 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
     });
 
     // #7006 review (Codex): a failed or blocked item whose row is already in STATE.md (a completion that wrote the
-    // row but not the manifest) is listed: resumeBatch completes it from that row, so the row must stay. Its row is
-    // the one completeQuickItem writes for it, its id and its own description: a row with its id and another
-    // description belongs to another task (quick ids are 2 s time blocks and can collide) and does not count.
+    // row but not the manifest status) is listed: resumeBatch completes it from that row, so the row must stay. Its
+    // row is the one completeQuickItem recorded on the item (`state_row_description`) before writing it: a row with its
+    // id and another description belongs to another task (quick ids are 2 s time blocks and can collide). An item
+    // without the record (a manifest written before it existed) falls back to the id alone.
     test('a failed or blocked item is listed only when its own row is already in STATE.md', (t) => {
       const dir = mkTmpProject();
       t.after(() => cleanupDir(dir));
-      const items = [{ description: 'a' }, { description: 'b | c\\d' }, { description: 'e' }, { description: 'f' }];
+      const items = ['a', 'b', 'e', 'f', 'g', 'h'].map((description) => ({ description }));
       const batch = createBatch(stubProjectContext(dir), items).value;
-      setStatuses(dir, batch.batchId, ['failed', 'blocked', 'failed', 'blocked']);
-      const [a, b, e, f] = batch.manifest.items.map((it) => it.quick_id);
+      const p = setStatuses(dir, batch.batchId, ['failed', 'blocked', 'failed', 'blocked', 'failed', 'blocked']);
+      const m = JSON.parse(fs.readFileSync(p, 'utf-8'));
+      ['done a', 'b | c\\d', 'done e', 'done f'].forEach((d, i) => { m.items[i].state_row_description = d; });
+      fs.writeFileSync(p, JSON.stringify(m, null, 2) + '\n');
+      const [a, b, e, f, g, h] = batch.manifest.items.map((it) => it.quick_id);
       let state = stateWithQuickTasksSection();
-      const rows = [[a, 'a'], [b, 'b | c\\d'], [e, 'another task']];
+      const rows = [[a, 'done a'], [b, 'b | c\\d'], [e, 'another task'], [g, 'another task']];
       for (const [quickId, description] of rows) state = appendQuickTaskRow(state, { description, date: 'd', commit: 'c', quickId }).value.content;
       assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), state), { ok: true, value: [
         { batchId: batch.batchId, quickId: a, status: 'failed' },
         { batchId: batch.batchId, quickId: b, status: 'blocked' },
-      ] }, `${e}'s row is another task's and ${f} has no row: neither is listed`);
+        { batchId: batch.batchId, quickId: g, status: 'failed' },
+      ] }, `${e}'s row is another task's, ${f} and ${h} have no row; ${g} has no record, so its id alone counts`);
+    });
+
+    test('loadBatch keeps state_row_description and refuses one that is not a string', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const batch = createBatch(stubProjectContext(dir), [{ description: 'a' }]).value;
+      const p = path.join(dir, '.planning', 'quick-batches', batch.batchId, 'BATCH.json');
+      const m = JSON.parse(fs.readFileSync(p, 'utf-8'));
+      m.items[0].state_row_description = 'done a';
+      fs.writeFileSync(p, JSON.stringify(m, null, 2) + '\n');
+      assert.strictEqual(loadBatch(stubProjectContext(dir), batch.batchId).value.items[0].state_row_description, 'done a');
+      m.items[0].state_row_description = 7;
+      fs.writeFileSync(p, JSON.stringify(m, null, 2) + '\n');
+      assert.deepEqual(loadBatch(stubProjectContext(dir), batch.batchId),
+        { ok: false, reason: `item ${m.items[0].quick_id} has an invalid state_row_description field` });
     });
 
     test('a batch left with only failed and blocked items lists nothing', (t) => {
