@@ -38,6 +38,7 @@ const SITE = [{ messageId: 'belowBackstop' }];
 const SEAM = "const { runNode, runHook, runGit } = require('./helpers/process-seam.cjs');\n";
 const CP = "const { execFileSync, spawnSync, spawn, execFile, fork } = require('node:child_process');\n";
 const GIT_FIXTURE = "const { gitOrThrow } = require('./helpers/git-fixture.cjs');\n";
+const SUB_SEAM = "const { runNode } = require('../helpers/process-seam.cjs');\n";
 const TIMEOUTS = "const { PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');\n";
 
 /** Lint `code` with the rule alone; `baseline` replaces the baseline file, `ruleOptions` adds options. */
@@ -213,7 +214,7 @@ describe('spawn-timeout-below-backstop: which calls count as a spawn', () => {
         { code: `${SEAM}runHook(p, [], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
         { code: `${SEAM}runGit(['status'], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
         { code: `const { runNode: n } = require('./helpers/process-seam.cjs');\nn(['a'], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
-        { code: `const { runHook: runHookSeam } = require('../helpers/process-seam.cjs');\nrunHookSeam(p, [], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const { runHook: runHookSeam } = require('../helpers/process-seam.cjs');\nrunHookSeam(p, [], { timeoutMs: 5000 });`, filename: 'tests/sub/foo.test.cjs', errors: SITE },
         { code: `const seam = require('./helpers/process-seam.cjs');\nseam.runNode(['a'], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
       ],
     });
@@ -259,6 +260,9 @@ describe('spawn-timeout-below-backstop: which calls count as a spawn', () => {
       valid: [
         { code: `const { gitOrThrow } = require('./helpers/git-fixture.cjs');\ngitOrThrow(a, { timeoutMs: 5000 });`, filename: 'tests/sub/foo.test.cjs' },
         // Node does not resolve an extensionless require to a .cjs file.
+        { code: `const { runHook } = require('./helpers/process-seam.js');\nrunHook(p, [], { timeoutMs: 5000 });`, filename: FILE },
+        { code: `const { PROBE_TIMEOUT_MS: LIMIT } = require('./helpers/timeouts.js');\n${SEAM}runNode(p, { timeoutMs: LIMIT });`, filename: FILE },
+        { code: `const { runHook } = require('./elsewhere/process-seam.cjs');\nrunHook(p, [], { timeoutMs: 5000 });`, filename: FILE },
         { code: `const { runHook } = require('./helpers/process-seam');\nrunHook(p, [], { timeoutMs: 5000 });`, filename: FILE },
         { code: `const { PROBE_TIMEOUT_MS: LIMIT } = require('./helpers/timeouts');\n${SEAM}runNode(p, { timeoutMs: LIMIT });`, filename: FILE },
         { code: `const { runNpm } = require('./helpers');\nrunNpm(['pack'], { timeout: 5000 });`, filename: FILE },
@@ -479,7 +483,7 @@ describe('spawn-timeout-below-backstop: what resolves', () => {
       invalid: [
         { code: `${SEAM}${TIMEOUTS}runNode(p, { timeoutMs: PROBE_TIMEOUT_MS });`, filename: FILE, errors: SITE },
         {
-          code: `${SEAM}const { PROBE_TIMEOUT_MS } = require('../helpers/timeouts.cjs');\nrunNode(p, { timeout: PROBE_TIMEOUT_MS });`,
+          code: `${SUB_SEAM}const { PROBE_TIMEOUT_MS } = require('../helpers/timeouts.cjs');\nrunNode(p, { timeout: PROBE_TIMEOUT_MS });`,
           filename: 'tests/sub/foo.test.cjs',
           errors: SITE,
         },
@@ -518,7 +522,7 @@ describe('spawn-timeout-below-backstop: what resolves', () => {
           errors: SITE,
         },
         {
-          code: `${SEAM}const T = require('../helpers/timeouts.cjs');\nrunNode(p, { timeout: T['PROBE_TIMEOUT_MS'] });`,
+          code: `${SUB_SEAM}const T = require('../helpers/timeouts.cjs');\nrunNode(p, { timeout: T['PROBE_TIMEOUT_MS'] });`,
           filename: 'tests/sub/foo.test.cjs',
           errors: SITE,
         },

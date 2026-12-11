@@ -13,8 +13,8 @@ const BASELINE_PATH = path.join(__dirname, 'spawn-timeout-below-backstop.baselin
 
 // Explicit paths only, as Node resolves them: an extensionless `./helpers/timeouts` is not
 // `timeouts.cjs` (Node tries .js, .json, .node, then index.js).
-const TIMEOUTS_MODULE_RE = /^(?:\.{1,2}\/)+helpers\/timeouts\.c?js$/;
-const SEAM_MODULE_RE = /(?:^|\/)process-seam\.c?js$/;
+const TIMEOUTS_MODULE_PATH = 'tests/helpers/timeouts.cjs';
+const SEAM_MODULE_PATH = 'tests/helpers/process-seam.cjs';
 const CHILD_PROCESS_SOURCES = new Set(['child_process', 'node:child_process']);
 const CHILD_PROCESS_FNS = new Set(['spawnSync', 'execFileSync', 'execSync', 'spawn', 'execFile', 'exec', 'fork']);
 const SEAM_FNS = new Set(['runNode', 'runGit', 'runHook']);
@@ -145,7 +145,7 @@ const rule = {
           node.callee.type === 'Identifier' &&
           node.callee.name === 'require' &&
           node.arguments.length === 1 &&
-          TIMEOUTS_MODULE_RE.test(stringValue(node.arguments[0]) || '')
+          resolveRequire(stringValue(node.arguments[0])) === TIMEOUTS_MODULE_PATH
       );
     }
 
@@ -247,13 +247,19 @@ const rule = {
       return member.property.type === 'Identifier' ? member.property.name : null;
     }
 
+    /** The repo-relative path of a relative `require(source)` with an explicit .cjs path, or null. */
+    function resolveRequire(source) {
+      if (typeof source !== 'string' || !source.startsWith('.') || !source.endsWith('.cjs')) return null;
+      return path.posix.join(path.posix.dirname(rel), source);
+    }
+
     /** The export names a require() of `source` is known to spawn with, or null. */
     function spawnNamesFor(source) {
       if (source === null) return null;
       if (CHILD_PROCESS_SOURCES.has(source)) return CHILD_PROCESS_FNS;
-      if (SEAM_MODULE_RE.test(source)) return SEAM_FNS;
-      if (!source.startsWith('.') || !source.endsWith('.cjs')) return null;
-      const resolved = path.posix.join(path.posix.dirname(rel), source);
+      const resolved = resolveRequire(source);
+      if (resolved === null) return null;
+      if (resolved === SEAM_MODULE_PATH) return SEAM_FNS;
       const key = wrapperKey(resolved);
       return key !== null && Object.prototype.hasOwnProperty.call(SPAWN_WRAPPERS, key) ? new Set(SPAWN_WRAPPERS[key]) : null;
     }
