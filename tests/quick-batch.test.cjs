@@ -1713,19 +1713,23 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
     });
 
     // #7006 review (Codex): a failed or blocked item whose row is already in STATE.md (a completion that wrote the
-    // row but not the manifest) is listed: resumeBatch completes it from that row, so the row must stay.
-    test('a failed or blocked item is listed only when its row is already in STATE.md', (t) => {
+    // row but not the manifest) is listed: resumeBatch completes it from that row, so the row must stay. Its row is
+    // the one completeQuickItem writes for it, its id and its own description: a row with its id and another
+    // description belongs to another task (quick ids are 2 s time blocks and can collide) and does not count.
+    test('a failed or blocked item is listed only when its own row is already in STATE.md', (t) => {
       const dir = mkTmpProject();
       t.after(() => cleanupDir(dir));
-      const batch = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }, { description: 'c' }]).value;
-      setStatuses(dir, batch.batchId, ['failed', 'blocked', 'failed']);
-      const [a, b, c] = batch.manifest.items.map((it) => it.quick_id);
+      const items = [{ description: 'a' }, { description: 'b | c\\d' }, { description: 'e' }, { description: 'f' }];
+      const batch = createBatch(stubProjectContext(dir), items).value;
+      setStatuses(dir, batch.batchId, ['failed', 'blocked', 'failed', 'blocked']);
+      const [a, b, e, f] = batch.manifest.items.map((it) => it.quick_id);
       let state = stateWithQuickTasksSection();
-      for (const quickId of [a, b]) state = appendQuickTaskRow(state, { description: 'x', date: 'd', commit: 'c', quickId }).value.content;
+      const rows = [[a, 'a'], [b, 'b | c\\d'], [e, 'another task']];
+      for (const [quickId, description] of rows) state = appendQuickTaskRow(state, { description, date: 'd', commit: 'c', quickId }).value.content;
       assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), state), { ok: true, value: [
         { batchId: batch.batchId, quickId: a, status: 'failed' },
         { batchId: batch.batchId, quickId: b, status: 'blocked' },
-      ] }, `${c} has no row and is not listed`);
+      ] }, `${e}'s row is another task's and ${f} has no row: neither is listed`);
     });
 
     test('a batch left with only failed and blocked items lists nothing', (t) => {

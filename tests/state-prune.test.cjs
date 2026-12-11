@@ -2835,7 +2835,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
       write(stateDoc({ phase: null }));
       const { batchId, manifestPath } = batchWith([status]);
       const quickId = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')).items[0].quick_id;
-      const fields = { description: 'recovered', date: DAY, commit: 'c' };
+      const fields = { description: 'item 0', date: DAY, commit: 'c' }; // the workflow passes the item's own description
       failWritesTo(manifestPath, 'EIO');
       const done = completeQuickItem(stubProjectContext(tmpDir), batchId, quickId, fields);
       endFaults();
@@ -2864,6 +2864,25 @@ describe('#6389: state prune --keep-recent-quick', () => {
       assert.strictEqual(again.ok, true, again.reason);
       assert.strictEqual(again.value.appended, false);
       assert.deepStrictEqual(tableIds(), [], 'the archived row is not appended again');
+    });
+  }
+
+  // #7006 review (Codex): quick ids are 2 s time blocks, and /gsd-quick's init never checks the ids a batch reserved,
+  // so an unrelated task can carry a failed item's id. Only the row completeQuickItem writes for that item (its id and
+  // its description) protects it; a row with the same id for another task must not block the prune.
+  for (const status of ['failed', 'blocked']) {
+    test(`a ${status} item does not block the quick prune because an unrelated task's row shares its id`, () => {
+      write(stateDoc({ phase: null }));
+      const { manifestPath } = batchWith([status]);
+      const quickId = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')).items[0].quick_id;
+      const appended = appendQuickTaskRow(fs.readFileSync(statePath, 'utf-8'),
+        { description: 'an unrelated /gsd-quick task', date: DAY, commit: 'c', quickId });
+      assert.strictEqual(appended.ok, true, appended.reason);
+      fs.writeFileSync(statePath, appended.value.content);
+      const result = cli('--keep-recent-quick', '0');
+      assert.strictEqual(result.exitCode, 0, result.error);
+      assert.deepStrictEqual(tableIds(), []);
+      assert.strictEqual(archiveText().split(quickId).length - 1, 1, 'the unrelated row is archived');
     });
   }
 
