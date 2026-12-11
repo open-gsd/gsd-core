@@ -198,7 +198,7 @@ tests/lockfile-cve-audit.test.cjs	baseline (#6551)
 tests/locking-bugs-1909-1916-1925-1927.test.cjs	baseline (#6551)
 tests/mcp-catalog.test.cjs	baseline (#6551)
 tests/mempalace-capture-headless-invocation.test.cjs	baseline (#6551)
-tests/milestone-archive.process.test.cjs	#5482: spawns milestone complete, whose real gate shells run over hostile and symlinked phase directories
+tests/milestone-archive.process.test.cjs	#5482: spawns milestone complete, whose real gate shells run over hostile project roots and phase directory names
 tests/milestone-archive.test.cjs	baseline (#6551)
 tests/milestone-lock.test.cjs	baseline (#6551)
 tests/milestone-release-map-archive.test.cjs	baseline (#6551)
