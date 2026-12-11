@@ -16,7 +16,8 @@ const { spawnSync } = require('node:child_process');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, waitFor } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { PROBE_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runNode, runGit, requireExited } = require('./helpers/process-seam.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const HOOK = path.join(ROOT, 'hooks', 'gsd-resume-hook.js');
@@ -516,13 +517,15 @@ describe('commit of the consumed paths', () => {
   test('commitSkipIsReported: the real query commit output for commit_docs false is read as skipped', () => {
     const cwd = tmp();
     const env = isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull } });
-    const init = spawnSync('git', ['init', '-q', '-b', 'main'], { cwd, timeout: HOOK_FANOUT_TIMEOUT_MS, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env });
-    assert.equal(init.status, 0, init.stderr);
+    const init = runGit(['init', '-q', '-b', 'main'], { cwd, env });
+    requireExited(init, 'git init');
+    assert.equal(init.exitCode, 0, init.stderr);
     write(path.join(cwd, '.planning', 'config.json'), { commit_docs: false });
     write(path.join(cwd, '.planning', 'STATE.md'), '---\nstatus: executing\n---\n# State\n');
     const tools = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
-    const real = spawnSync(process.execPath, [tools, 'query', 'commit', 'docs(resume): consume the pause handoff', '--files', '.planning/STATE.md'], { cwd, timeout: HOOK_FANOUT_TIMEOUT_MS, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env });
-    assert.equal(real.status, 0, real.stderr);
+    const real = runNode([tools, 'query', 'commit', 'docs(resume): consume the pause handoff', '--files', '.planning/STATE.md'], { cwd, env });
+    requireExited(real, 'query commit');
+    assert.equal(real.exitCode, 0, real.stderr);
     const w = world({ commitStdout: real.stdout });
     w.run();
     assert.equal(record(w).commit, 'skipped');
