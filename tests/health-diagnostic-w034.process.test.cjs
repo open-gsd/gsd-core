@@ -15,7 +15,7 @@ const { createTempDir, createTempGitProject, cleanup, isolateGitConfigEnv } = re
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { commitJsonFiles, gitOrThrow, isFsLegalName } = require('./helpers/git-fixture.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS, QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { skipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
 const { RULES } = require('../gsd-core/bin/lib/health-diagnostic-rules/config-validation.cjs');
 const { buildPlanningSnapshot } = require('../gsd-core/bin/lib/planning-snapshot.cjs');
@@ -85,7 +85,7 @@ describe('W034 remedy under a real bash (#5505)', () => {
   test('W034 property: quoted remedy round-trips through bash', { skip: skipUnless('bash') }, (t) => {
     const home = createTempDir('gsd-5505-w034-prop-');
     t.after(() => cleanup(home));
-    const bash = (script) => runHook('-s', [], { interpreter: 'bash', input: script, timeoutMs: QUICK_SPAWN_TIMEOUT_MS, env: isolatedEnv({ home }) });
+    const bash = (script) => runHook('-s', [], { interpreter: 'bash', input: script, env: isolatedEnv({ home }) });
     const alphabet = ['a', 'Z', '0', ' ', "'", '\\', '"', '$', '\n', '\t', '\x1b', '\x7f', '\u0080', '\u0085', '\u009f', '\x01', 'é', '-', '/', '`', String.fromCodePoint(0x202e), String.fromCodePoint(0x200d), String.fromCodePoint(0x2028)];
     fc.assert(
       fc.property(fc.array(fc.constantFrom(...alphabet), { minLength: 1, maxLength: 8 }), (chars) => {
