@@ -173,6 +173,8 @@ describe('the pause request', () => {
     assert.equal(output.decision, 'block');
     assert.match(output.reason, /\/gsd:pause-work/);
     assert.match(output.reason, /unattended/i);
+    // gsd-core/workflows/pause-work.md recognizes an unattended pause by these two phrases in the stop message.
+    assert.match(output.reason, /autopause threshold/);
     assert.match(output.reason, /90%/);
   });
 
