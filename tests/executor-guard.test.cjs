@@ -17,7 +17,6 @@ const path = require('node:path');
 
 const { runGsdTools, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 
 const fc = require('./helpers/fast-check-setup.cjs');
@@ -43,7 +42,7 @@ const GIT_ENV = {
 };
 
 function git(args, cwd) {
-  return gitOrThrow(args, { cwd, env: { ...process.env, ...GIT_ENV }, timeoutMs: GIT_TIMEOUT_MS }).trim();
+  return gitOrThrow(args, { cwd, env: { ...process.env, ...GIT_ENV } }).trim();
 }
 
 function write(file, body = '') {
