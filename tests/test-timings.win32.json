@@ -11,7 +11,7 @@
     "test-timings-windows-latest-job4.jsonl",
     "test-timings-windows-latest-job5.jsonl"
   ],
-  "file_count": 351,
+  "file_count": 353,
   "timings": {
     "5100-win32-bare-bash-sentinel.property.test.cjs": 35,
     "adr-612-bracket-new-project-config.test.cjs": 243,
@@ -67,7 +67,9 @@
     "code-review-tier3-files-override-scoping.test.cjs": 14851,
     "code-review.test.cjs": 6207,
     "code-reviewer-contribution.test.cjs": 3591,
-    "codex-config-agents.test.cjs": 285819,
+    "codex-config-agents-part-2.test.cjs": 86090,
+    "codex-config-agents-part-3.test.cjs": 99864,
+    "codex-config-agents.test.cjs": 99864,
     "codex-config-hooks.test.cjs": 147199,
     "codex-config-install.test.cjs": 207282,
     "codex-config.test.cjs": 895,
