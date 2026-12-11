@@ -20,6 +20,7 @@ const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const {
   stateReplaceField,
   stateExtractField,
+  stateFieldValue,
   stateReplaceFieldWithFallback,
   editedLineContinuation,
   stateFieldContinuation,
@@ -31,6 +32,8 @@ const {
   markdownFencedBlocks,
   fieldContinuationEnd,
 } = require('../gsd-core/bin/lib/state-document.cjs');
+const { extractFrontmatter, stripFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
+const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
 describe('stateReplaceField — table branch (characterization, #2880)', () => {
@@ -3166,5 +3169,107 @@ describe('#4998 in-process: fieldContinuationEnd removes exactly the wrapped lin
 
   test('a wrapped tail running to end of file is removed whole', () => {
     assert.equal(dropTail('A: x\nwrap one\nwrap two'), 'A: x');
+  });
+});
+
+// #7010: extractFrontmatter parses under js-yaml FAILSAFE_SCHEMA, so YAML
+// `current_phase: null` / `~` (and Core Schema `Null`/`NULL`) arrive as strings.
+// stateFieldValue must treat those spellings as an absent phase on `current_phase`
+// (falling back to body just like an empty/absent key) without altering other fields.
+describe('#7010: stateFieldValue treats YAML null spellings on current_phase as absent', () => {
+  for (const spelling of ['null', '~', 'Null', 'NULL']) {
+    test(`frontmatter current_phase: ${spelling} with no body phase yields null`, () => {
+      const raw = `---\ncurrent_phase: ${spelling}\n---\n# Project State\n`;
+      const fm = extractFrontmatter(raw);
+      const body = stripFrontmatter(raw);
+      assert.deepEqual(stateFieldValue(fm, body, 'current_phase', 'Current Phase'), {
+        value: null,
+        scope: SCOPE.COMPLETE,
+      });
+      assert.deepEqual(stateFieldValue(fm, body, 'current_phase', null), {
+        value: null,
+        scope: SCOPE.COMPLETE,
+      });
+    });
+
+    test(`frontmatter current_phase: ${spelling} falls back to body Current Phase`, () => {
+      const raw = `---\ncurrent_phase: ${spelling}\n---\n# Project State\n\n**Current Phase:** 3\n`;
+      const fm = extractFrontmatter(raw);
+      const body = stripFrontmatter(raw);
+      assert.equal(stateFieldValue(fm, body, 'current_phase', 'Current Phase').value, '3');
+    });
+  }
+
+  test('whitespace-padded, commented, and quoted YAML null spellings on current_phase fall back and preserve caller scope', () => {
+    const commented = '---\ncurrent_phase: null # cleared\n---\n# Project State\n\n**Current Phase:** 4\n';
+    assert.equal(
+      stateFieldValue(extractFrontmatter(commented), stripFrontmatter(commented), 'current_phase', 'Current Phase').value,
+      '4',
+    );
+    assert.equal(stateFieldValue({ current_phase: ' null ' }, '**Current Phase:** 5', 'current_phase', 'Current Phase').value, '5');
+    assert.equal(stateFieldValue({ current_phase: ' ~ ' }, '', 'current_phase', 'Current Phase').value, null);
+    // Under FAILSAFE_SCHEMA, quoted `"null"`/`'~'` decodes identically to bare null/~.
+    for (const quotedNull of ['current_phase: "null"', "current_phase: '~'"]) {
+      const raw = `---\n${quotedNull}\n---\n# Project State\n\n**Current Phase:** 6\n`;
+      assert.equal(stateFieldValue(extractFrontmatter(raw), stripFrontmatter(raw), 'current_phase', 'Current Phase').value, '6', quotedNull);
+    }
+    assert.deepEqual(
+      stateFieldValue({ current_phase: 'null' }, '', 'current_phase', 'Current Phase', { scope: SCOPE.UNSCOPED }),
+      { value: null, scope: SCOPE.UNSCOPED },
+    );
+  });
+
+  test('empty, absent, JS null, and quoted-comment current_phase values (control)', () => {
+    assert.equal(stateFieldValue({ current_phase: null }, '**Current Phase:** 5', 'current_phase', 'Current Phase').value, '5');
+    assert.equal(stateFieldValue({}, '**Current Phase:** 5', 'current_phase', 'Current Phase').value, '5');
+    assert.equal(stateFieldValue({}, '', 'current_phase', 'Current Phase').value, null);
+    // Bare empty YAML value (`current_phase:`) normalizes to `{}`; empty/whitespace strings also fall back.
+    for (const yamlLine of ['current_phase:', 'current_phase: ""', 'current_phase: "   "']) {
+      const noBody = `---\n${yamlLine}\n---\n# Project State\n`;
+      assert.equal(stateFieldValue(extractFrontmatter(noBody), stripFrontmatter(noBody), 'current_phase', 'Current Phase').value, null, yamlLine);
+      const withBody = `---\n${yamlLine}\n---\n# Project State\n\n**Current Phase:** 6\n`;
+      assert.equal(stateFieldValue(extractFrontmatter(withBody), stripFrontmatter(withBody), 'current_phase', 'Current Phase').value, '6', yamlLine);
+    }
+    // Quoted comment text is not a bare YAML null scalar and stays literal.
+    const quotedLiteral = '---\ncurrent_phase: "null # cleared"\n---\n# Project State\n\n**Current Phase:** 6\n';
+    assert.equal(
+      stateFieldValue(extractFrontmatter(quotedLiteral), stripFrontmatter(quotedLiteral), 'current_phase', 'Current Phase').value,
+      'null # cleared',
+    );
+  });
+
+  test('real current_phase values (3, 03, 3.1, numeric 0) and non-null tokens are preserved (control)', () => {
+    for (const phase of ['3', '03', '3.1', '3A', '2-01']) {
+      const raw = `---\ncurrent_phase: ${phase}\n---\n# Project State\n\n**Current Phase:** 9\n`;
+      const fm = extractFrontmatter(raw);
+      const body = stripFrontmatter(raw);
+      assert.equal(stateFieldValue(fm, body, 'current_phase', 'Current Phase').value, phase);
+    }
+    assert.equal(stateFieldValue({ current_phase: ' 03 ' }, '**Current Phase:** 9', 'current_phase', 'Current Phase').value, '03');
+    assert.equal(stateFieldValue({ current_phase: 0 }, '**Current Phase:** 9', 'current_phase', 'Current Phase').value, '0');
+    assert.equal(stateFieldValue({ current_phase: false }, '**Current Phase:** 9', 'current_phase', 'Current Phase').value, 'false');
+    // Partial/substring and non-Core-Schema spellings must not match the anchored YAML null pattern.
+    for (const literal of ['nullx', 'xnull', '~1', '1~', 'nUlL']) {
+      assert.equal(stateFieldValue({ current_phase: literal }, '**Current Phase:** 9', 'current_phase', 'Current Phase').value, literal);
+    }
+  });
+
+  test('other STATE.md fields keep literal null and ~ frontmatter text unchanged (control)', () => {
+    for (const [fmKey, bodyField] of [
+      ['status', 'Status'],
+      ['current_phase_name', 'Current Phase Name'],
+      ['stopped_at', 'Stopped At'],
+      ['paused_at', 'Paused At'],
+      ['last_activity_desc', 'Last Activity Description'],
+    ]) {
+      for (const literal of ['null', '~', 'Null', 'NULL']) {
+        assert.equal(
+          stateFieldValue({ [fmKey]: literal }, `**${bodyField}:** fallback`, fmKey, bodyField).value,
+          literal,
+          `${fmKey}=${literal} must not be altered`,
+        );
+      }
+    }
+    assert.equal(stateFieldValue({ null: 'wrong', current_phase: '3' }, '**Current Phase:** 7', null, 'Current Phase').value, '7');
   });
 });

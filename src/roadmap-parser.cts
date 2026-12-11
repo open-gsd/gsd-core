@@ -63,7 +63,7 @@ const { planningDir, resolvePhaseIdConvention } = planningWorkspace;
 import { platformReadSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
-const { rawFrontmatterMapping } = frontmatterMod;
+const { rawFrontmatterMapping, isYamlNullScalar } = frontmatterMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import unusableInputMod = require('./unusable-input.cjs');
 const { UNUSABLE_REASON, warnUnusableInput } = unusableInputMod;
@@ -1560,7 +1560,7 @@ function classifyMilestoneScalar(raw: string | null | undefined): { explicitNull
   if (typeof raw !== 'string') return { explicitNull: false, version: null };
   const trimmed = raw.trim();
   if (trimmed === '') return { explicitNull: false, version: null };
-  if (/^(?:null|Null|NULL|~)$/.test(trimmed)) return { explicitNull: true, version: null };
+  if (isYamlNullScalar(trimmed)) return { explicitNull: true, version: null };
   // The input is already a DECODED scalar (#4998): a quote or ` #` inside it is
   // literal content, so the version is the trimmed text.
   return { explicitNull: false, version: trimmed };

@@ -5961,3 +5961,34 @@ describe('#6168 state advance-plan CLI leaves STATE.md byte-identical on refusal
   });
 });
 }
+
+describe('#7010: YAML null spellings and blank current_phase in state-transition readers', () => {
+  test('isStatePastPhase falls back to body phase when frontmatter current_phase is a YAML null spelling', () => {
+    for (const spelling of ['null', 'Null', 'NULL', '~']) {
+      const withBody = ['---', `current_phase: ${spelling}`, '---', '# State', '', '**Current Phase:** 5', ''].join('\n');
+      assert.equal(isStatePastPhase(withBody, 2), true, `current_phase: ${spelling} must fall back to body phase 5`);
+      assert.equal(isStatePastPhase(withBody, 5), false);
+      const noBody = ['---', `current_phase: ${spelling}`, '---', '# State', ''].join('\n');
+      assert.equal(isStatePastPhase(noBody, 2), false);
+    }
+  });
+
+  test('rebuild keeps body Current Phase unchanged when frontmatter current_phase is YAML null or blank', () => {
+    const fixedClock = { nowIso: () => '2026-01-01T00:00:00.000Z', localToday: () => '2026-01-01' };
+    for (const rawValue of ['null', 'Null', 'NULL', '~', '""', '"   "']) {
+      const doc = ['---', `current_phase: ${rawValue}`, '---', '# State', '', '**Current Phase:** 5', ''].join('\n');
+      const result = transitionCore(doc, { kind: 'rebuild' }, { clock: fixedClock });
+      assert.equal(result.data.mutated, false, `current_phase: ${rawValue} must not trigger reconciliation`);
+      assert.match(result.content, /\*\*Current Phase:\*\* 5/);
+      assert.doesNotMatch(result.content, /\*\*Current Phase:\*\* (?:null|Null|NULL|~|\s*$)/m);
+    }
+  });
+
+  test('rebuild trims surrounding whitespace on quoted frontmatter current_phase', () => {
+    const fixedClock = { nowIso: () => '2026-01-01T00:00:00.000Z', localToday: () => '2026-01-01' };
+    const doc = ['---', 'current_phase: "  5  "', '---', '# State', '', '**Current Phase:** 5', ''].join('\n');
+    const result = transitionCore(doc, { kind: 'rebuild' }, { clock: fixedClock });
+    assert.equal(result.data.mutated, false);
+    assert.match(result.content, /\*\*Current Phase:\*\* 5\b/);
+  });
+});
