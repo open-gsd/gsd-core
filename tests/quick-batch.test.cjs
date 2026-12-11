@@ -1737,6 +1737,33 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       ] }, `${e}'s row is another task's, ${f} and ${h} have no row; ${g} has no record, so its id alone counts`);
     });
 
+    // #7059 made state_row_description a schema-2 field: loadBatch drops it from a schema-1 manifest (resume and every
+    // write then never see it), and a completion upgrades the batch before it records one. A record on a schema-1
+    // manifest is not one this core wrote, so the prune reads that item as it reads one without a record: by id alone.
+    test('a schema-1 manifest\'s state_row_description is ignored, as loadBatch ignores it: the id alone counts', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const batch = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]).value;
+      const p = setStatuses(dir, batch.batchId, ['failed', 'blocked']);
+      const m = JSON.parse(fs.readFileSync(p, 'utf-8'));
+      m.schema_version = 1;
+      for (const it of m.items) {
+        for (const k of ['planned', 'merged', 'merge_in_flight', 'verifier_status']) delete it[k];
+        it.state_row_description = `done ${it.description}`;
+      }
+      fs.writeFileSync(p, JSON.stringify(m, null, 2) + '\n');
+      assert.strictEqual(loadBatch(stubProjectContext(dir), batch.batchId).value.items[0].state_row_description, undefined);
+      const [a, b] = batch.manifest.items.map((it) => it.quick_id);
+      let state = stateWithQuickTasksSection();
+      for (const [quickId, description] of [[a, 'another task'], [b, 'done b']]) {
+        state = appendQuickTaskRow(state, { description, date: 'd', commit: 'c', quickId }).value.content;
+      }
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), state), { ok: true, value: [
+        { batchId: batch.batchId, quickId: a, status: 'failed' },
+        { batchId: batch.batchId, quickId: b, status: 'blocked' },
+      ] }, `${a}'s row blocks by its id although the stray record names another description`);
+    });
+
     test('loadBatch keeps state_row_description and refuses one that is not a string', (t) => {
       const dir = mkTmpProject();
       t.after(() => cleanupDir(dir));
