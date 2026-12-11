@@ -10,8 +10,8 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { runHook: runHookSeam, runGit, runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook: runHookSeam, runGit, runNode, requireExited } = require('./helpers/process-seam.cjs');
+const { GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runGsdTools, isolateGitConfigEnv, createTempDir, cleanup, saveSessionEnv, restoreSessionEnv, clearSessionEnv } = require('./helpers.cjs');
 const { carryDirOf } = require('./helpers/workstream-carry.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -51,7 +51,7 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
   test('a FIFO escalation record is refused without hanging (hook child process bounds the named-pipe read)', { skip: WIN32 || skipUnless('mkfifo') }, (t) => {
     const project = modelProject(t);
     fs.mkdirSync(path.join(project, '.gsd'), { recursive: true });
-    const made = runHookSeam(escalationFile(project, 'gsd-executor'), [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS });
+    const made = requireExited(runHookSeam(escalationFile(project, 'gsd-executor'), [], { interpreter: 'mkfifo' }), 'mkfifo');
     assert.equal(made.exitCode, 0, made.stderr);
     const hook = () => runHook(agentDispatch(project, 'gsd-executor', 'opus', WORKTREE), project, PINNED);
     const refused = hook();
@@ -76,11 +76,11 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
     t.after(() => cleanup(base));
     const fifoSession = `${session}-fifo`;
     const fifo = path.join(dir, `${PREFIX}${fifoSession}`);
-    const made = runHookSeam(fifo, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS });
+    const made = requireExited(runHookSeam(fifo, [], { interpreter: 'mkfifo' }), 'mkfifo');
     assert.equal(made.exitCode, 0, made.stderr);
     t.after(() => cleanup(fifo));
     const lib = path.resolve(__dirname, '../gsd-core/bin/lib/active-workstream-store.cjs');
-    const run = (code) => runNode(['-e', code, lib, base, fifoSession, session], { env: isolatedEnv({ home: base }), timeoutMs: PROBE_TIMEOUT_MS });
+    const run = (code) => requireExited(runNode(['-e', code, lib, base, fifoSession, session], { env: isolatedEnv({ home: base }) }), 'carry probe');
     const peeked = run('const s = require(process.argv[1]); const ctx = require(process.argv[1].replace("active-workstream-store", "project-context")).resolveProjectContext(process.argv[2], { explicit: process.argv[2] }); console.log(JSON.stringify(s.peekInitWorkstream(ctx, process.argv[3], 0)));');
     assert.equal(peeked.timedOut, false, 'peek returned instead of blocking');
     assert.equal(peeked.exitCode, 0, peeked.stderr);

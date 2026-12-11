@@ -9,9 +9,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { runHook: runHookSeam } = require('./process-seam.cjs');
+const { runHook: runHookSeam, requireExited } = require('./process-seam.cjs');
 const { toLegacyResult } = require('./git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./timeouts.cjs');
 const { createFixture } = require('../fixtures/index.cjs');
 const { isolatedEnv } = require('./isolated-env.cjs');
 const { cleanup } = require('../helpers.cjs');
@@ -30,9 +29,8 @@ function runHook(payload, cwd, extraEnv = {}) {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     cwd,
     env,
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
-  return toLegacyResult(r);
+  return toLegacyResult(requireExited(r, 'guard hook'));
 }
 
 function mkProject(prefix) {
