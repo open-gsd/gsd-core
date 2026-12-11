@@ -1618,6 +1618,12 @@ describe('#6390 refusals leave the file untouched', () => {
     ['a row with a duplicate owned field', doc({ rows: { 1: ['result: [pending]', 'reason: a', 'reason: b'] } }), 'MALFORMED_ROW'],
     ['a row holding a fenced block', doc({ rows: { 1: ['result: [pending]', '```', 'x', '```'] } }), 'MALFORMED_ROW'],
     ['two rows with the same number', BASE.replace('### 2. Logout button', '### 1. Logout button'), 'DUPLICATE_TEST'],
+    // Codex review: a second Tests section holding test 1 too was invisible to the duplicate check.
+    ['two Tests sections', BASE + ['', '## Tests', '', ...row(1, PENDING)].join('\n') + '\n', 'DUPLICATE_TESTS_SECTION'],
+    // Codex review: an opening fence with no closer skipped the frontmatter check.
+    ['an unclosed frontmatter block', BASE.replace('updated: 2026-11-01T10:00:00Z\n---\n', 'updated: 2026-11-01T10:00:00Z\n'), 'FRONTMATTER_UNPARSEABLE'],
+    // Codex review: a result line inside an HTML comment is not the row's result.
+    ['a row whose only result line is inside a comment', doc({ rows: { 1: ['<!--', 'result: [pending]', '-->'] } }), 'MALFORMED_ROW'],
   ]) {
     test(`a document with ${label} is refused`, (t) => {
       const s = setup(t, content);
@@ -1638,6 +1644,114 @@ describe('#6390 refusals leave the file untouched', () => {
 });
 
 // ─── Text that starts with `--` (review M1) ──────────────────────────────────
+
+// ─── Section order and comments (Codex review) ──────────────────────────────
+
+describe('#6390 --replace works whichever section comes first', () => {
+  // `## Gaps` / `## Deferred Follow-Ups` before or after `## Tests`.
+  function ordered(order, { updated, current = 1, rows = {}, sum, gaps = NO_GAPS, deferred = [] }) {
+    const tests = ['## Tests', '', ...row(1, rows[1] || PENDING), ...row(2, rows[2] || PENDING), ...row(3, rows[3] || ROW3)];
+    const tail = [...gaps, '', ...deferred];
+    const body = order === 'entries-first'
+      ? [...summary(...sum), ...tail, ...tests]
+      : [...tests, ...summary(...sum), ...tail];
+    return [...head({ updated }), ...currentTest(current), ...body].join('\n') + '\n';
+  }
+  const ISSUE1 = ['result: issue', 'reported: "Nope"', 'severity: major'];
+  const DEFER1 = ['result: skipped', 'reason: "Deferred follow-up: later"'];
+  const DEFERRED1 = ['## Deferred Follow-Ups', '', '- test: 1', '  idea: "later"', '  deferred_at: 2026-11-01', ''];
+
+  for (const order of ['entries-first', 'tests-first']) {
+    test(`${order}: replacing an issue removes its gap and rewrites only test 1`, (t) => {
+      const start = ordered(order, { current: 2, rows: { 1: ISSUE1 }, sum: [3, 1, 1, 1, 0, 0],
+        gaps: ['## Gaps', '', ...gapEntry({ id: 'G-05-1', test: 1, reason: 'Nope' })] });
+      const s = setup(t, start);
+      const r = record(s.dir, [REL, '1', '--result', 'pass', '--replace']);
+      assert.ok(r.success, r.error);
+      const out = s.read();
+      assert.equal(out, ordered(order, { updated: frontmatterOf(out).updated, current: 2, rows: { 1: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0] }));
+    });
+
+    test(`${order}: replacing a deferral removes its entry and rewrites only test 1`, (t) => {
+      const start = ordered(order, { current: 2, rows: { 1: DEFER1 }, sum: [3, 1, 0, 1, 1, 0], deferred: DEFERRED1 });
+      const s = setup(t, start);
+      const r = record(s.dir, [REL, '1', '--result', 'pass', '--replace']);
+      assert.ok(r.success, r.error);
+      const out = s.read();
+      assert.equal(out, ordered(order, { updated: frontmatterOf(out).updated, current: 2, rows: { 1: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0],
+        // The emptied section keeps its heading (and the blank lines around the removed entry).
+        deferred: ['## Deferred Follow-Ups', '', ''] }));
+    });
+  }
+});
+
+describe('#6390 a result line inside an HTML comment is not the row\'s result', () => {
+  test('a commented-out result is kept as it is and not counted', (t) => {
+    const ROW2 = ['result: [pending]', '<!--', 'result: pass', '-->'];
+    const s = setup(t, doc({ rows: { 2: ROW2 } }));
+    const r = record(s.dir, [REL, '2', '--result', 'issue', '--reason', 'Nope']);
+    assert.ok(r.success, r.error);
+    const out = s.read();
+    assert.equal(out, doc({
+      updated: frontmatterOf(out).updated, current: 1,
+      rows: { 2: ['result: issue', 'reported: "Nope"', 'severity: major', '<!--', 'result: pass', '-->'] },
+      sum: [3, 1, 1, 1, 0, 0],
+      gaps: ['## Gaps', '', ...gapEntry({ id: 'G-05-2', test: 2, reason: 'Nope' })],
+    }));
+  });
+});
+
+// ─── The reply as a data file (Codex review M2) ─────────────────────────────
+
+describe('#6390 --reason-file carries the reply as data', () => {
+  const REPLY = 'it broke\nGSD_REASON\n$(touch pwned) `id` "q" \\ end\n';
+  // Line breaks flattened to one space, `\` and `"` escaped, the final line break dropped.
+  const SERIALIZED = '"it broke GSD_REASON $(touch pwned) `id` \\"q\\" \\\\ end"';
+
+  function replyFile(s, text) {
+    const file = path.join(s.dir, 'reply.txt');
+    fs.writeFileSync(file, text);
+    return file;
+  }
+
+  test('a reply with a heredoc-terminator line and shell syntax is recorded as text', (t) => {
+    const s = setup(t, BASE);
+    const r = record(s.dir, [REL, '1', '--result', 'issue', '--reason-file', replyFile(s, REPLY)]);
+    assert.ok(r.success, r.error);
+    const out = s.read();
+    assert.equal(out, doc({
+      updated: frontmatterOf(out).updated, current: 2,
+      rows: { 1: ['result: issue', `reported: ${SERIALIZED}`, 'severity: major'] },
+      sum: [3, 1, 1, 1, 0, 0],
+      gaps: ['## Gaps', '', ...gapEntry({ id: 'G-05-1', test: 1, reason: '' }).map((l) =>
+        l.startsWith('  reason: ') ? `  reason: "User reported: ${SERIALIZED.slice(1)}` : l)],
+    }));
+    assert.equal(fs.existsSync(path.join(s.dir, 'pwned')), false);
+  });
+
+  test('a deferral from a file keeps the prefix and passes phase uat-passed', (t) => {
+    const s = setup(t, BASE);
+    const r = record(s.dir, [REL, '1', '--result', 'skipped', '--deferred', '--reason-file', replyFile(s, 'next version\n')]);
+    assert.ok(r.success, r.error);
+    assert.match(s.read(), /\nreason: "Deferred follow-up: next version"\n/);
+    assert.equal(uatPassedCheck(s.phaseDir, 1).deferred, true);
+  });
+
+  for (const [label, args] of [
+    ['both --reason and --reason-file', (f) => ['--reason', 'x', '--reason-file', f]],
+    ['a missing reply file', () => ['--reason-file', 'no-such-reply.txt']],
+    ['an empty reply file', (f, s) => ['--reason-file', replyFile(s, '\n  \n')]],
+    ['a valueless --reason-file', () => ['--reason-file']],
+  ]) {
+    test(`${label} is refused`, (t) => {
+      const s = setup(t, BASE);
+      const f = replyFile(s, 'text');
+      const r = record(s.dir, [REL, '1', '--result', 'issue', ...args(f, s)]);
+      assert.equal(refusalOf(r), lib().UAT_RECORD_REFUSAL.INVALID_FLAGS);
+      assert.equal(s.read(), BASE);
+    });
+  }
+});
 
 describe('#6390 the = form carries text that starts with --', () => {
   test('--reason=<text> records a reply that starts with --, in the row and the gap', (t) => {
@@ -1786,11 +1900,11 @@ describe('#6390 verify-work records each result through the verb', () => {
     }
   });
 
-  test('the user\'s words go in the = form, so a reply that starts with -- is text (review M1)', () => {
+  test('the user\'s words reach the verb as a data file, never as shell text (Codex review M2)', () => {
     const block = step('process_response');
-    const forms = block.match(/--reason[ =]"\$REASON"/g) || [];
-    assert.ok(forms.length >= 4, 'every outcome that takes a reason passes $REASON');
-    assert.deepEqual([...new Set(forms)], ['--reason="$REASON"']);
+    assert.ok((block.match(/--reason-file \{reply_file\}/g) || []).length >= 4, 'every outcome that takes a reason passes the reply file');
+    assert.match(block, /file-writing tool/);
+    assert.equal(/<<|\$REASON|--reason[ =]"/.test(block), false, 'no heredoc and no inline reply text');
   });
 
   test('no batching instruction remains in verify-work or its elaboration', () => {
