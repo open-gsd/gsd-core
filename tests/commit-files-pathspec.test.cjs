@@ -3624,6 +3624,13 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     }
     assert.deepStrictEqual(runUnscoped({ root }).map(({ file }) => file).sort(), roots.map((dir) => `${dir}/bad.md`));
   });
+  test('the repo scan reports the line of each unscoped commit', (t) => {
+    const root = createTempDir('commit-check-line-');
+    t.after(() => cleanup(root));
+    fs.mkdirSync(path.join(root, 'agents'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'agents', 'bad.md'), '# t\n\n```bash\ncd a\ngit commit -m x\ngit commit -m x\n```\nrun `git commit -m y`\n');
+    assert.deepStrictEqual(runUnscoped({ root }).map(({ line }) => line), [5, 6, 8]);
+  });
   test('a backtick span on a declared fenced line is not scanned again as an inline span', () => {
     assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\necho "run `git commit -m x`"  # gsd-scan-ignore: #5211 advice\n```\n'), []);
   });
