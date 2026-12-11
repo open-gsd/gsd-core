@@ -24,7 +24,7 @@ const { createSkipUnless, platformSkip, skipUnless } = require('./helpers/bash-p
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const {
-  GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS, PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS,
+  GIT_TIMEOUT_MS, PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS,
 } = require('./helpers/timeouts.cjs');
 
 // Every real-git fixture below runs under no developer or system git config (core.hooksPath,
@@ -306,7 +306,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
           fence,
           OUTCOME_PROBE,
         ].join('\n');
-        const res = runHook('-c', [script], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+        const res = runHook('-c', [script], { interpreter: 'bash' });
         assert.strictEqual(res.exitCode, 0, 'the cleanup step must never abort: ' + res.stderr);
         return {
           review: fs.existsSync(path.join(dir, '01-REVIEW.iter2.md')),
@@ -857,7 +857,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
         REVIEW_PATH: '"' + reviewPath + '"',
         FIX_REPORT_PATH: '"' + fixPath + '"',
       }, ['gsd_run() { { printf "%s\\n" "$@"; echo "--"; } >> "' + log + '"; }']);
-      const res = runHook('-c', [script], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+      const res = runHook('-c', [script], { interpreter: 'bash' });
       assert.strictEqual(res.exitCode, 0, 'step must not abort: ' + res.stderr);
       const calls = (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '').split('--\n').filter(Boolean);
       assert.ok(calls.length <= 1, 'at most one query commit call');
@@ -956,9 +956,9 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     try {
       const file = path.join(dir, 'snippet.sh');
       fs.writeFileSync(file, script);
-      const syntax = runHook('-n', [file], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+      const syntax = runHook('-n', [file], { interpreter: 'bash' });
       assert.strictEqual(syntax.exitCode, 0, `extracted snippet is not complete shell: ${syntax.stderr}`);
-      return runHook(file, [], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS, env: isolatedEnv({ home: dir, override: env }) });
+      return runHook(file, [], { interpreter: 'bash', env: isolatedEnv({ home: dir, override: env }) });
     } finally { cleanup(dir); }
   };
   const sandbox = (t, fn) => fn(laneSandbox(t));
@@ -1380,7 +1380,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
         'if _gsd_fix_scope_empty "$P"; then echo yes; else echo no; fi',
       ].join('\n');
       const res = runHook('-c', [script], {
-        interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS, env: { ...process.env, P: report },
+        interpreter: 'bash', env: { ...process.env, P: report },
       });
       assert.strictEqual(res.exitCode, 0, 'the helper must never abort the loop: ' + res.stderr);
       return { verdict: res.stdout.trim(), pwned: fs.existsSync(path.join(dir, 'pwned')) };

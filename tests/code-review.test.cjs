@@ -784,7 +784,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
       // which surfaced as `syntax error: unexpected end of file`. stdin stays free for the
       // stubbed `cat >/dev/null`.
       fs.writeFileSync(path.join(tmpDir, 'driver.sh'), driver);
-      const result = runHook('driver.sh', [], { interpreter: 'bash', cwd: tmpDir, timeoutMs: PROBE_TIMEOUT_MS });
+      const result = runHook('driver.sh', [], { interpreter: 'bash', cwd: tmpDir });
       assertSeamExit(assert, result, 0, `driver failed: stdout=${result.stdout}`);
       assert.match(result.stdout, /CODE_REVIEW_POINT=\[execute:post\]/,
         `CODE_REVIEW_POINT must be computed and survive within the SAME fence that later uses it for --point, got: ${result.stdout}`);
