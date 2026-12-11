@@ -18,6 +18,9 @@ const path = require('node:path');
 
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+// The check-then-use races below need a seam between the check and the use, so they call the owner in process.
+const verification = require('../gsd-core/bin/lib/verification.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const ROADMAP = [
   '# Roadmap', '',
@@ -307,6 +310,59 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     if (!linked(t, phasesStore, path.join(b.root, '.planning', 'phases'), 'dir')) return;
     assert.equal(recordGates(b.root, b.phaseDir).recorded, true);
     assert.equal(status(b.root, b.phaseDir).status, 'skipped');
+  });
+
+  /** Moves the phase directory out of the planning tree and links it back under its old name. */
+  const swapPhaseDirForLink = (t, phaseDir, outside) => {
+    fs.mkdirSync(path.dirname(outside), { recursive: true });
+    fs.renameSync(phaseDir, outside);
+    return linked(t, outside, phaseDir, 'dir');
+  };
+
+  test('record-gates: a phase directory swapped for a link after the checks gets no record (Codex on #7070)', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    const outside = path.join(root, 'elsewhere', '01-alpha');
+    let swapped = null;
+    const result = verification.recordGatesForPhase(phaseDir, resolveProjectContext(root), {
+      afterConfinementCheck: () => { swapped = swapPhaseDirForLink(t, phaseDir, outside); },
+    });
+    assert.notEqual(swapped, null, 'the seam between the check and the use ran');
+    if (!swapped) return;
+    assert.deepEqual(result, { recorded: false, reason: 'phase_directory_changed' });
+    assert.deepEqual(fs.readdirSync(outside).sort(), ['01-01-PLAN.md', '01-01-SUMMARY.md'], 'nothing is written outside the planning tree');
+  });
+
+  test('verification status: a record swapped for a link after its check is not read (Codex on #7070)', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    assert.equal(recordGates(root, phaseDir).recorded, true);
+    const record = path.join(phaseDir, 'GATES.json');
+    const target = path.join(root, 'elsewhere', 'GATES.json');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(record, target);
+    let swapped = null;
+    const read = verification.gatesRecordedForPlanSet(phaseDir, resolveProjectContext(root), {
+      afterRecordCheck: () => {
+        fs.unlinkSync(record);
+        swapped = linked(t, target, record, 'file');
+      },
+    });
+    assert.notEqual(swapped, null, 'the seam between the check and the use ran');
+    if (!swapped) return;
+    assert.equal(read, false, 'a matching record reached through a link swapped in after the check is no evidence');
+  });
+
+  test('verification status: a phase directory swapped for a link after the record check is not read (Codex on #7070)', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    assert.equal(recordGates(root, phaseDir).recorded, true);
+    // The swap moves the whole directory, matching record included, out of the tree and links it back.
+    const outside = path.join(root, 'elsewhere', '01-alpha');
+    let swapped = null;
+    const read = verification.gatesRecordedForPlanSet(phaseDir, resolveProjectContext(root), {
+      afterRecordCheck: () => { swapped = swapPhaseDirForLink(t, phaseDir, outside); },
+    });
+    assert.notEqual(swapped, null, 'the seam between the check and the use ran');
+    if (!swapped) return;
+    assert.equal(read, false, 'a record read from a directory swapped out of the tree after the check is no evidence');
   });
 
   test('no agent may write skipped: a report claiming it is refused as out of the closed set', (t) => {
