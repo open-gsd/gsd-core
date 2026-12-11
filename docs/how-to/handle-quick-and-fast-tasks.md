@@ -70,6 +70,20 @@ Flags compose freely:
 /gsd-quick resume my-task-slug     # resume an interrupted task
 ```
 
+`resume` continues the task you name, under its own quick id, directory and branch. It never starts a new id.
+The slug must match a directory name exactly: `260101-abc-fix-login/` is found by `resume fix-login`, never by
+`resume login`; `status` uses the same lookup. If one slug names more than one task directory, `resume` stops and
+lists them instead of picking one; rename or archive all but one, then resume again. A task in an older
+`YYYYMMDD-{slug}/` or three-digit `NNN-{slug}/` directory can still be resumed.
+
+`resume` never re-plans or re-runs work over the task's files. A task with no summary executes its own
+`{quick_id}-PLAN.md` (a plan task already committed on the branch is not redone); if that plan is missing, empty
+or holds no task (an interrupted plan write), `resume` stops and says so. A task with a summary but no STATE.md
+row only gets its row, on the task's branch; a task with both is reported complete. A task with no plan yet is
+not resumed: start it again.
+`--discuss` and `--research` do nothing on resume, since their stages come before the plan; `--validate` and
+`--full` verify and review the task the resumed run executes: `/gsd-quick resume my-task-slug --validate`.
+
 ---
 
 ## `/gsd-fast` — inline trivial edits

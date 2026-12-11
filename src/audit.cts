@@ -513,7 +513,7 @@ function scanDebugSessions(debugPath: string): ScanOutcome<DebugSessionItem> {
   return { items: results, acknowledged };
 }
 
-// ─── resolveQuickTaskSummaryFile ───────────────────────────────────────────────
+// ─── resolveQuickTaskSummaryFile / resolveQuickTaskPlanFile ─────────────────────
 
 /**
  * Resolve a quick task's SUMMARY file, if any exists, under its own
@@ -541,17 +541,39 @@ function scanDebugSessions(debugPath: string): ScanOutcome<DebugSessionItem> {
  * SUMMARY-shaped file exists.
  */
 function resolveQuickTaskSummaryFile(taskDir: string, dirName: string): string | null {
-  let summaryFiles: fs.Dirent[];
+  return resolveQuickTaskArtifactFile(taskDir, dirName, 'SUMMARY.md');
+}
+
+/**
+ * The plan-side twin of `resolveQuickTaskSummaryFile` (#6530): a quick task's
+ * plan under the same rule, for `init.quick --resume`. The quick workflow
+ * writes `${quick_id}-PLAN.md`; a legacy directory may hold a bare `PLAN.md`.
+ * A prefixed plan wins over a bare one, so a resumed legacy run that writes
+ * `<id prefix>-PLAN.md` beside an old `PLAN.md` is read from its own file.
+ */
+function resolveQuickTaskPlanFile(taskDir: string, dirName: string): string | null {
+  return resolveQuickTaskArtifactFile(taskDir, dirName, 'PLAN.md');
+}
+
+/**
+ * The one file rule behind both finders above: `<artifact>` or `*-<artifact>`
+ * (regular files only), preferring `${dirName}-<artifact>`, then any
+ * `*-<artifact>`, then the bare name. Null (never throws) on an unreadable
+ * `taskDir` or when no such file exists.
+ */
+function resolveQuickTaskArtifactFile(taskDir: string, dirName: string, artifact: 'PLAN.md' | 'SUMMARY.md'): string | null {
+  const suffix = `-${artifact}`;
+  let files: fs.Dirent[];
   try {
-    summaryFiles = fs.readdirSync(taskDir, { withFileTypes: true })
-      .filter(e => e.isFile() && (e.name === 'SUMMARY.md' || e.name.endsWith('-SUMMARY.md')));
+    files = fs.readdirSync(taskDir, { withFileTypes: true })
+      .filter(e => e.isFile() && (e.name === artifact || e.name.endsWith(suffix)));
   } catch {
     return null;
   }
-  if (summaryFiles.length === 0) return null;
-  const preferred = summaryFiles.find(e => e.name === `${dirName}-SUMMARY.md`)
-    || summaryFiles.find(e => e.name.endsWith('-SUMMARY.md'))
-    || summaryFiles[0];
+  if (files.length === 0) return null;
+  const preferred = files.find(e => e.name === `${dirName}${suffix}`)
+    || files.find(e => e.name.endsWith(suffix))
+    || files[0];
   return path.join(taskDir, preferred.name);
 }
 
@@ -1935,4 +1957,6 @@ export = {
   // #2142: exported so src/milestone.cts's archiveQuickTaskDirectories README
   // index generator shares this ONE discovery rule rather than re-deriving it.
   resolveQuickTaskSummaryFile,
+  // #6530: the plan-side twin, for init.quick --resume (src/quick-resume.cts).
+  resolveQuickTaskPlanFile,
 };

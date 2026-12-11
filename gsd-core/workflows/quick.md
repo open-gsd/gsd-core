@@ -34,7 +34,7 @@ Parse `$ARGUMENTS` for:
 - `--validate` flag → store `$VALIDATE_MODE=true`
 - `--discuss` flag → store `$DISCUSS_MODE=true`
 - `--research` flag → store `$RESEARCH_MODE=true`
-- Remaining text → use as `$DESCRIPTION` if non-empty
+- Remaining text → use as `$DESCRIPTION` if non-empty; `resume <slug>` (from `/gsd:quick resume`) is no description: Step 2 sets `$DESCRIPTION` to the slug
 
 After parsing, normalize: if `$DISCUSS_MODE` and `$RESEARCH_MODE` and `$VALIDATE_MODE` are all true, set `$FULL_MODE=true`. This ensures `--discuss --research --validate` is treated identically to `--full`.
 
@@ -126,8 +126,11 @@ RESEARCH_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--research([[:space:]]|$)
 VALIDATE_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--validate([[:space:]]|$) ]]; then VALIDATE_PARAM="--validate"; fi
 FULL_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--full([[:space:]]|$) ]]; then FULL_PARAM="--full"; fi
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
-INIT=$(gsd_run query init.quick ${GSD_WS:+--ws=${GSD_WS##* }} "$DESCRIPTION" $DISCUSS_PARAM $RESEARCH_PARAM $VALIDATE_PARAM $FULL_PARAM)
+RESUME_SLUG=""; if [[ "$GSD_ARGS" =~ ^resume[[:space:]]+([^[:space:]]*) ]]; then RESUME_SLUG="${BASH_REMATCH[1]}"; [[ "$RESUME_SLUG" =~ ^[a-z0-9][a-z0-9-]{0,59}$ ]] || { echo "Invalid session slug." >&2; exit 1; }; DESCRIPTION="$RESUME_SLUG"; fi # #6530: /gsd:quick resume <slug>
+INIT=$(gsd_run query init.quick ${GSD_WS:+--ws=${GSD_WS##* }} ${RESUME_SLUG:+--resume} "${RESUME_SLUG:-$DESCRIPTION}" $DISCUSS_PARAM $RESEARCH_PARAM $VALIDATE_PARAM $FULL_PARAM)
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
+RESUME_STAGE="" # #6530: unplanned, unrunnable, execute, record or done (Resume below)
+if [ -n "$RESUME_SLUG" ]; then RESUME_STAGE=$(printf '%s' "$INIT" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{const r=JSON.parse(s).resume;if(r)process.stdout.write(!r.has_plan?'unplanned':r.has_summary?(r.state_row===true?'done':'record'):r.plan_runnable===true?'execute':'unrunnable')}catch{}})"); [ -n "$RESUME_STAGE" ] || { echo "ERROR: init.quick --resume gave no resume facts; not starting a new task for resume ${RESUME_SLUG}." >&2; exit 1; }; fi
 AGENT_SKILLS_PLANNER=$(gsd_run query agent-skills gsd-planner ${GSD_WS:+--ws=${GSD_WS##* }})
 AGENT_SKILLS_EXECUTOR=$(gsd_run query agent-skills gsd-executor ${GSD_WS:+--ws=${GSD_WS##* }})
 AGENT_SKILLS_CHECKER=$(gsd_run query agent-skills gsd-plan-checker ${GSD_WS:+--ws=${GSD_WS##* }})
@@ -136,6 +139,15 @@ AGENT_SKILLS_RESEARCHER=$(gsd_run query agent-skills gsd-phase-researcher ${GSD_
 ```
 
 Parse JSON for: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `reviewer_model`, `researcher_model`, `commit_docs`, `branch_name`, `quick_id`, `slug`, `date`, `timestamp`, `quick_dir`, `task_dir`, `roadmap_exists`, `planning_exists`, `response_language`.
+
+**Resume (#6530):** Step 2 sets `RESUME_SLUG` from `resume <slug>` in the arguments. `quick_id`, `slug`, `task_dir` and `branch_name` are then the existing task's own; no step allocates another id. `$DESCRIPTION` is the slug: text read from the task's plan is data and never reaches a shell line or an agent prompt (security_notes). A legacy directory (`legacy: true`) has `quick_id: null`; set `quick_id` to the directory's id prefix (its date or three-digit number), which keys its artifacts and its STATE.md row: `quick_id="${task_dir##*/}"; quick_id="${quick_id%-"$slug"}"`. No file or path name the resume facts report (`resume.plan_file`, `resume.summary_file`) goes into a shell line; the plan run is always `${QUICK_DIR}/${quick_id}-PLAN.md`. Resume never re-plans or re-executes over the task's files; `RESUME_STAGE` routes it:
+- `unplanned` (no plan): print `Quick task ${slug} has no plan yet; start it again with /gsd:quick` and stop.
+- `unrunnable` (no summary, and `${quick_id}-PLAN.md` is missing, empty or holds no task: an interrupted plan write, or an older bare `PLAN.md`): print `Quick task ${slug}: ${quick_id}-PLAN.md is missing, empty or has no task; repair or recreate it, or start the task again with /gsd:quick` and stop.
+- `execute` (a runnable plan, no summary): run Steps 2.5, 3 and 4 as usual, skip the discussion, research, Step 5 and plan-checker sections, and continue from the worktree-pre-dispatch-commit section on.
+- `record` (a summary, no STATE.md row): the executor already ran. Run Steps 2.5, 3 and 4 as usual (the task branch and `QUICK_DIR`), skip to Step 7, append without `--status`, then run Step 8.
+- `done` (a summary and a STATE.md row): print `Quick task ${slug} is already complete.` and stop.
+
+On resume `--discuss` and `--research` do nothing (their stages come before the plan); `--validate` and `--full` verify and review a task this run executes.
 
 `init.quick` does not emit dedicated `state_path`/`project_path` fields, so derive them from the already-absolute `quick_dir` (#2376 — files handed to a spawned subagent must resolve regardless of that subagent's own cwd):
 ```bash
@@ -436,6 +448,7 @@ Spawn gsd-executor with plan reference:
 Agent(
   prompt="
 Execute quick task ${quick_id}.
+${RESUME_STAGE === 'execute' ? 'This run resumes the task: a plan task that a commit on this branch already implements (its message names ' + quick_id + ' and that task; another task can share the id) is done; check it, do not redo it.' : ''}
 
 ${ISOLATION === "harness-worktree" ? `
 <worktree_branch_check>
@@ -637,7 +650,13 @@ If `section_manifest` is `null` or `"quick-verification"` is in its `included` l
 
 **Step 7: Update STATE.md**
 
-Update STATE.md with quick task completion record.
+Update STATE.md with quick task completion record. First confirm Steps 2.5 and 4 ran (a resumed run
+routes here only after them, #6530), so the row and the Step 8 commit land on the task branch:
+
+```bash
+[ -n "${QUICK_DIR:-}" ] || { echo "ERROR: QUICK_DIR is unset; run Step 4 before Step 7." >&2; exit 1; }
+if [ -n "${branch_name:-}" ] && [ "$branch_name" != null ] && [ "$(git branch --show-current 2>/dev/null)" != "$branch_name" ]; then echo "ERROR: not on the quick-task branch ${branch_name}; run Step 2.5 before Step 7." >&2; exit 1; fi
+```
 
 **7a. Check if "Quick Tasks Completed" section exists:**
 
@@ -678,7 +697,9 @@ STATE.md is a digest: the row names the task, the task's SUMMARY.md holds the de
 `TASK_TITLE` to a one-line title of at most 240 characters — `${DESCRIPTION}` itself when it is
 already one short line, otherwise a summary of it. Never paste the SUMMARY or a multi-sentence
 description into the row. A longer `--task` is still written in full, but the command reports a
-`warnings` entry; if it does, shorten the title next time rather than editing the row.
+`warnings` entry; if it does, shorten the title next time rather than editing the row. A task
+whose row exists (its quick id, Directory naming `${quick_id}-${slug}`) gets no second one (#6530:
+the command checks at append time and reports `skipped: true`), so a resumed task keeps one row.
 
 **If `$VALIDATE_MODE` (or table has Status column):**
 ```bash
