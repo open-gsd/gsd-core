@@ -32,7 +32,8 @@ function makeFixture(t) {
   fs.writeFileSync(path.join(root, 'tests', 'b.test.cjs'), ONE_SITE);
   fs.writeFileSync(path.join(root, 'tests', 'a.test.cjs'), TWO_SITES);
   fs.writeFileSync(path.join(root, 'tests', 'clean.test.cjs'), NO_SITE);
-  fs.writeFileSync(path.join(root, 'tests', 'sub', 'c.test.cjs'), ONE_SITE);
+  // One directory down: the seam require resolves against the file's own path.
+  fs.writeFileSync(path.join(root, 'tests', 'sub', 'c.test.cjs'), ONE_SITE.replace('./helpers/', '../helpers/'));
   const baselinePath = path.join(root, 'eslint-rules', 'spawn-timeout-below-backstop.baseline.json');
   return { root, baselinePath };
 }
