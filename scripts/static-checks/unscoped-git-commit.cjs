@@ -8,31 +8,51 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { scanFencedBlocks, stripFencedCode, scanInlineCodeSpans } = require('../../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { scanFencedBlocks, scanInlineCodeSpans } = require('../../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
 const { unscopedGitCommits } = require('../../tests/helpers/shipped-command-scan.cjs');
 const { PROMPT_ROOTS, listScanFiles } = require('../../tests/helpers/planning-add-guard.cjs');
 
-/** @returns {[string, boolean][]} each fenced block and inline code span of `md`: code, inline */
+/** @returns {[string, boolean, number][]} each fenced block and inline code span of `md`: code, inline, first line number */
 function shellSegments(md) {
   // A fence nested in a list item is indented past the sectionizer's three-space limit.
   const lines = splitLines(md).map((l) => l.trimStart());
-  const segments = scanFencedBlocks(lines).map((b) =>
-    [lines.slice(b.openLineIdx + 1, b.closeLineIdx === -1 ? lines.length : b.closeLineIdx).join('\n'), false]);
-  for (const s of scanInlineCodeSpans(stripFencedCode(lines.join('\n')).text)) segments.push([s.content, true]);
+  const prose = [...lines];
+  const segments = scanFencedBlocks(lines).map((b) => {
+    const end = b.closeLineIdx === -1 ? lines.length : b.closeLineIdx;
+    prose.fill('', b.openLineIdx, end + 1);
+    return [lines.slice(b.openLineIdx + 1, end).join('\n'), false, b.openLineIdx + 2];
+  });
+  prose.length = lines.length;
+  const text = prose.join('\n');
+  for (const s of scanInlineCodeSpans(text)) segments.push([s.content, true, splitLines(text.slice(0, s.start)).length]);
   return segments;
+}
+
+/** @returns {{line: number, cmd: string}[]} each unscoped commit of `md`: its line number and first line */
+function locateUnscopedCommits(md) {
+  return shellSegments(md).flatMap(([seg, inline, start]) => {
+    let from = 0;
+    return unscopedGitCommits(seg, inline).map((found) => {
+      const cmd = splitLines(found)[0];
+      // A command unquoted out of an echo or `bash -c` word may not appear verbatim: report the segment's first line.
+      const at = seg.indexOf(cmd, from);
+      if (at !== -1) from = at + cmd.length;
+      return { line: start + (at === -1 ? 0 : splitLines(seg.slice(0, at)).length - 1), cmd };
+    });
+  });
 }
 
 /** @returns {string[]} the first line of each unscoped commit in the fenced blocks and inline code spans of `md` */
 function unscopedCommitsInMarkdown(md) {
-  return shellSegments(md).flatMap(([seg, inline]) => unscopedGitCommits(seg, inline).map((cmd) => splitLines(cmd)[0]));
+  return locateUnscopedCommits(md).map(({ cmd }) => cmd);
 }
 
 function run({ root }) {
   return listScanFiles(root, PROMPT_ROOTS).sort().flatMap((f) =>
-    unscopedCommitsInMarkdown(fs.readFileSync(path.join(root, f), 'utf8')).map((cmd) => ({
+    locateUnscopedCommits(fs.readFileSync(path.join(root, f), 'utf8')).map(({ line, cmd }) => ({
       file: f,
-      line: 0,
+      line,
       message: `unscoped \`git commit\` sweeps foreign staged files (#5211); append \`-- <paths>\` or declare it with \`# gsd-scan-ignore: #NNN <reason>\`: ${cmd}`,
     })));
 }
