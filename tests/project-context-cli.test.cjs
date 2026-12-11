@@ -509,8 +509,10 @@ describe('project-context CLI: workspace and verb', () => {
       const fromInside = runGsdTools(args, p);
       assert.equal(fromElsewhere.success, true, fromElsewhere.error);
       assert.equal(fromInside.success, true, fromInside.error);
-      const expected = verification.computeCoveredDigest(resolveProjectContext(p), ['src/a.txt'], 4, { phaseDir });
-      const wrongRoot = verification.computeCoveredDigest(resolveProjectContext(elsewhere), ['src/a.txt'], 4, { phaseDir });
+      // The verb fingerprints under the CURRENT version; `undefined` takes the same default, so a
+      // version bump does not turn this root assertion red.
+      const expected = verification.computeCoveredDigest(resolveProjectContext(p), ['src/a.txt'], undefined, { phaseDir });
+      const wrongRoot = verification.computeCoveredDigest(resolveProjectContext(elsewhere), ['src/a.txt'], undefined, { phaseDir });
       assert.notEqual(expected, wrongRoot);
       assert.equal(JSON.parse(fromElsewhere.output).covered_digest, expected);
       assert.equal(JSON.parse(fromInside.output).covered_digest, expected);
