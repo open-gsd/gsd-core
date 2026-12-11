@@ -356,6 +356,7 @@ const ROWS_6937 = [
   ['quickBatch', 'allocateQuickIds', 0, false],
   ['quickBatch', 'parseTaskListFromFile', 0, false],
   ['quickBatch', 'loadBatch', 0, false],
+  ['quickBatch', 'resolveBatchModes', 0, false],
   ['researchStore', 'resolveStorePath', 0, false],
   ['researchStore', 'putResearch', 0, false],
   ['researchStore', 'getResearch', 0, false],
