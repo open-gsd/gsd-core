@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { scanFencedBlocks, scanInlineCodeSpans } = require('../../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
-const { unscopedGitCommits, isUntrackedDeclaration } = require('../../tests/helpers/shipped-command-scan.cjs');
+const { unscopedGitCommits, commentWalk } = require('../../tests/helpers/shipped-command-scan.cjs');
 const { PROMPT_ROOTS, listScanFiles } = require('../../tests/helpers/planning-add-guard.cjs');
 
 /** @returns {[string, boolean, number][]} each fenced block and inline code span of `md`: code, inline, first line number */
@@ -33,13 +33,15 @@ function shellSegments(md) {
 function locateUnscopedCommits(md) {
   return shellSegments(md).flatMap(([seg, inline, start]) => {
     let from = 0;
+    const { untracked } = commentWalk(seg);
     return unscopedGitCommits(seg, inline).map((found) => {
       const cmd = splitLines(found)[0];
       // A command unquoted out of an echo or `bash -c` word may not appear verbatim: report the segment's first line.
       const at = seg.indexOf(cmd, from);
       if (at !== -1) from = at + cmd.length;
-      const line = start + (at === -1 ? 0 : splitLines(seg.slice(0, at)).length - 1);
-      return { line, cmd, span: splitLines(found).length };
+      const first = at === -1 ? 0 : splitLines(seg.slice(0, at)).length - 1;
+      const malformed = splitLines(found).some((_, n) => untracked.has(first + n));
+      return { line: start + first, cmd, malformed };
     });
   });
 }
@@ -51,10 +53,7 @@ function unscopedCommitsInMarkdown(md) {
 
 function run({ root }) {
   return listScanFiles(root, PROMPT_ROOTS).sort().flatMap((f) => {
-    const md = fs.readFileSync(path.join(root, f), 'utf8');
-    const lines = splitLines(md);
-    return locateUnscopedCommits(md).map(({ line, cmd, span }) => {
-      const malformed = lines.slice(line - 1, line - 1 + span).some((l) => isUntrackedDeclaration(l));
+    return locateUnscopedCommits(fs.readFileSync(path.join(root, f), 'utf8')).map(({ line, cmd, malformed }) => {
       const what = malformed
         ? 'malformed `# gsd-scan-ignore:` declaration (the reason must name `#NNN` or a URL) on an unscoped `git commit`'
         : 'unscoped `git commit` sweeps foreign staged files (#5211); append `-- <paths>` or declare it with `# gsd-scan-ignore: #NNN <reason>`';
