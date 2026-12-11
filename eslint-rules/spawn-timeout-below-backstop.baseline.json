@@ -119,7 +119,7 @@
   "tests/gen-registry.test.cjs": 1,
   "tests/gen-section-manifest.test.cjs": 1,
   "tests/gen-state-md-docs.test.cjs": 1,
-  "tests/git-base-branch.test.cjs": 30,
+  "tests/git-base-branch.test.cjs": 21,
   "tests/git-fixture.test.cjs": 1,
   "tests/git-location-env-scrub.test.cjs": 3,
   "tests/git-optional-locks-parity.test.cjs": 4,
