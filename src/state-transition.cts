@@ -16,7 +16,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
-import { stateReplaceField, stateExtractField, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice } from './state-document.cjs';
+import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice } from './state-document.cjs';
 import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
@@ -2401,12 +2401,11 @@ export function isStatePastPhase(
   content: string, phaseNum: string | number, sourcePath?: string, convention?: string | null,
 ): boolean {
   const fm = extractFrontmatter(content, sourcePath) as Record<string, unknown>;
-  const fromFm = fm['current_phase'];
-  let raw: string | null = typeof fromFm === 'string' || typeof fromFm === 'number' ? String(fromFm) : null;
-  if (raw === null || raw.trim() === '') {
-    const body = stripFrontmatter(content);
-    raw = stateExtractField(body, 'Current Phase') || stateExtractField(body, 'Phase') || null;
-  }
+  const body = stripFrontmatter(content);
+  const raw =
+    stateFieldValue(fm, body, 'current_phase', 'Current Phase').value ||
+    stateFieldValue(fm, body, null, 'Phase').value ||
+    null;
   // `Phase 4` / `phase 4 of 9` name phase 4 as surely as `4 of 9` does.
   let id: string | null = null;
   if (raw !== null) {
@@ -3826,9 +3825,8 @@ function reconcileCurrentPosition(
   // by other transitions (beginPhase / completePhase) and reconstructed from
   // total-phase counts; rebuild reconciles only the `**Current Phase:**` body
   // field that frontmatter is the canonical source for.
-  const fmPhase = fm.current_phase;
-  if (typeof fmPhase === 'string' || typeof fmPhase === 'number') {
-    const canonicalPhase = String(fmPhase);
+  const canonicalPhase = stateFieldValue(fm, '', 'current_phase', null).value;
+  if (canonicalPhase !== null) {
     const existing = stateExtractField(modified, 'Current Phase');
     if (existing !== null && existing !== canonicalPhase) {
       const replaced = stateReplaceField(modified, 'Current Phase', canonicalPhase);
