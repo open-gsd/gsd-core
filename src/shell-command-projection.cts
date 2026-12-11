@@ -1516,6 +1516,13 @@ export interface PlatformWriteOptions extends ContentNormalizationOptions {
   /** Test seam for the Windows device branch (platform and fs calls), so it runs on POSIX. Not for production callers. */
   deviceSeams?: WindowsDeviceSeams;
   /**
+   * The identity (`stat` with `bigint`) of the directory the caller validated as the target's
+   * parent. The parent guard starts from it instead of its own stat after the path walk, so a
+   * directory swapped between the caller's check and this write is refused (ENXIO) before the
+   * temp file is created and again before the rename, exactly as a swap during the write is.
+   */
+  parentIdentity?: { dev: bigint; ino: bigint };
+  /**
    * #5831: publish only by temp file + rename, never by a direct write. On ANY
    * failure (the temp-file write, including one that created the file and then
    * failed partway, or the rename) the temp file is removed and the error is
@@ -2018,6 +2025,7 @@ function isMissing(err: unknown): boolean {
 function makeParentGuard(
   filePath: string,
   statFailed: (err: NodeJS.ErrnoException) => never,
+  expected?: { dev: bigint; ino: bigint },
 ): { record(): void; changed(): boolean } {
   // bigint: a Windows file id is 64 bits (libuv st_ino = IndexNumber.QuadPart), and a JS number
   // keeps 53, so two different directories could compare equal as numbers.
@@ -2031,7 +2039,7 @@ function makeParentGuard(
       return statFailed(err as NodeJS.ErrnoException);
     }
   };
-  let walked = stat();
+  let walked = expected ?? stat();
   return {
     record(): void { walked ??= stat(); },
     changed(): boolean {
@@ -2202,7 +2210,7 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
   // dirname(filePath) right after the walk (null when absent: it is then recorded right after
   // mkdir below). The atomic publish creates its temp file in, and renames within, this
   // directory, so it is re-checked against this identity before each step.
-  const parentGuard = makeParentGuard(filePath, (err) => refuseUnresolved(err.code, 'its directory cannot be inspected'));
+  const parentGuard = makeParentGuard(filePath, (err) => refuseUnresolved(err.code, 'its directory cannot be inspected'), opts.parentIdentity);
   const parentChanged = (): boolean => parentGuard.changed();
   const refuseParentSwap = (): never => {
     throw Object.assign(

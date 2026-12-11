@@ -48,7 +48,7 @@ import planningWorkspaceMod = require('./planning-workspace.cjs');
 import coreUtilsMod = require('./core-utils.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-scope.cjs is an export= CommonJS module
 import planningScopeMod = require('./planning-scope.cjs');
-import { execGit, platformWriteSync } from './shell-command-projection.cjs';
+import { execGit, platformReadBytesSync, platformWriteSync } from './shell-command-projection.cjs';
 import { splitLines, joinLines } from './text-lines.cjs';
 import { capCodeUnits } from './code-unit-cap.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
@@ -1905,34 +1905,49 @@ function workflowVerifierOff(ctx: ProjectContext): boolean {
 
 /**
  * #6943 (Nit 2 on #7070): a phase directory of this project — its parent is
- * `phases/` (a workstream's included) or a milestone archive's `<v>-phases/`,
- * and it sits in the planning tree (the `.planning` entry, or the store it
- * points at). A quick task directory, or a `phases/` directory elsewhere, is
- * not one. A relative path resolves against the project root, never the
+ * `phases/` or a milestone archive's `<v>-phases/`, and it sits in the
+ * planning tree. A quick task directory, or a `phases/` directory elsewhere,
+ * is not one. A relative path resolves against the project root, never the
  * process cwd. The check is physical too (Codex on #7070): the directory's
- * realpath must sit in its phases root's realpath (`isReportContained`'s
- * anchor), and that root's realpath in an anchored planning scope
- * (`enumeratePlanningScopes`: the `.planning` store, a `phases/` store, a
- * workstream's or project's), so a phase directory symlinked out of the
- * planning tree neither takes a gates record nor reads `skipped` from one,
- * while a planning or phases store behind a symlink still does.
+ * realpath must sit in its phases root's realpath, and that root's realpath
+ * in an anchored planning scope (`enumeratePlanningScopes`), so a phase
+ * directory symlinked out of the planning tree is refused, while a planning
+ * or phases store behind a symlink is not. Returns what it validated (the
+ * realpath, `dev`, `ino`), so the gates record's read and write are bound to
+ * that directory and re-checked after their use (`samePhaseDir`).
  */
-function isPlanningPhaseDirectory(phaseDir: string, ctx: ProjectContext): boolean {
+interface PhaseDirIdentity { real: string; dev: bigint; ino: bigint }
+
+function planningPhaseDirIdentity(phaseDir: string, ctx: ProjectContext): PhaseDirIdentity | null {
   const resolved = path.resolve(ctx.projectRoot, phaseDir);
   const parent = path.basename(path.dirname(resolved));
-  if (parent !== 'phases' && !parent.endsWith('-phases')) return false;
-  if (!isContainedIn(resolved, path.join(ctx.projectRoot, '.planning')) && !isContainedIn(resolved, ctx.planningRoot)) return false;
+  if (parent !== 'phases' && !parent.endsWith('-phases')) return null;
+  if (!isContainedIn(resolved, path.join(ctx.projectRoot, '.planning')) && !isContainedIn(resolved, ctx.planningRoot)) return null;
   let realDir: string;
   let realPhasesRoot: string;
+  let st: fs.BigIntStats;
   try {
     realDir = fs.realpathSync(resolved);
     realPhasesRoot = fs.realpathSync(planningContainmentRoot(resolved));
+    st = fs.lstatSync(realDir, { bigint: true });
   } catch {
-    return false;
+    return null;
   }
-  if (realDir === realPhasesRoot || !isContainedIn(realDir, realPhasesRoot)) return false;
+  if (!st.isDirectory()) return null;
+  if (realDir === realPhasesRoot || !isContainedIn(realDir, realPhasesRoot)) return null;
   const stores = resolveContainmentRoots(ctx).planningScopes.map((scope) => scope.real);
-  return stores.some((store) => store !== null && isContainedIn(realPhasesRoot, store));
+  if (!stores.some((store) => store !== null && isContainedIn(realPhasesRoot, store))) return null;
+  return { real: realDir, dev: st.dev, ino: st.ino };
+}
+
+function isPlanningPhaseDirectory(phaseDir: string, ctx: ProjectContext): boolean {
+  return planningPhaseDirIdentity(phaseDir, ctx) !== null;
+}
+
+/** The phase directory still validates, at the same realpath, as the same directory (`dev`/`ino`). */
+function samePhaseDir(phaseDir: string, ctx: ProjectContext, validated: PhaseDirIdentity): boolean {
+  const now = planningPhaseDirIdentity(phaseDir, ctx);
+  return now !== null && now.real === validated.real && now.dev === validated.dev && now.ino === validated.ino;
 }
 
 /**
@@ -1981,30 +1996,39 @@ function planSetDigest(phaseDir: string): string | null {
   return `sha256:${aggregate.digest('hex')}`;
 }
 
+/** Test seams for the window between a check and its use (Codex on #7070). Not for production callers. */
+interface GatesRecordSeams { afterConfinementCheck?: () => void; afterRecordCheck?: () => void }
+
 /**
- * The gates record is a regular file in the phase directory, not a symlink
- * (one could point out of the planning tree, Codex on #7070), and absent
- * reads false too.
+ * The gates record exists and was written for exactly the phase's current plan
+ * set. It is read from the validated directory's realpath, never through a
+ * symlink: lstat first (where the platform has no `O_NOFOLLOW`, this is the
+ * only link check), then an `O_NOFOLLOW` open checked with fstat and read
+ * through that descriptor (`platformReadBytesSync`), so a record swapped for a
+ * link after the lstat fails the open. The directory is re-validated after the
+ * read (`samePhaseDir`), so one swapped for a link after the check is caught.
  */
-function gatesRecordIsRegularFile(phaseDir: string): boolean {
+function gatesRecordedForPlanSet(phaseDir: string, ctx: ProjectContext, seams?: GatesRecordSeams): boolean {
+  const validated = planningPhaseDirIdentity(phaseDir, ctx);
+  if (validated === null) return false;
+  const file = path.join(validated.real, GATES_RECORD_FILE);
   try {
-    return fs.lstatSync(path.join(phaseDir, GATES_RECORD_FILE)).isFile();
+    if (!fs.lstatSync(file).isFile()) return false;
   } catch {
     return false;
   }
-}
-
-/** The gates record exists and was written for exactly the phase's current plan set. */
-function gatesRecordedForPlanSet(phaseDir: string): boolean {
-  if (!gatesRecordIsRegularFile(phaseDir)) return false;
+  seams?.afterRecordCheck?.();
   let recorded: unknown;
   try {
-    recorded = JSON.parse(fs.readFileSync(path.join(phaseDir, GATES_RECORD_FILE), 'utf-8'));
+    const bytes = platformReadBytesSync(file, { noFollow: true });
+    if (bytes === null) return false;
+    recorded = JSON.parse(bytes.toString('utf-8'));
   } catch {
     return false;
   }
+  if (!samePhaseDir(phaseDir, ctx, validated)) return false;
   if (recorded === null || typeof recorded !== 'object') return false;
-  const digest = planSetDigest(phaseDir);
+  const digest = planSetDigest(validated.real);
   return digest !== null && (recorded as { plan_set_digest?: unknown }).plan_set_digest === digest;
 }
 
@@ -2208,7 +2232,7 @@ function readVerificationStatus(
     // `skipped` also needs the gates recorded for the current plan set, or a halted gate, a new plan
     // or a re-executed summary would read complete without the gates having run for it.
     if (located.noReport !== true) return reportRoute(VERIFICATION_STATUS.MISSING);
-    const skipped = verifierTurnedOff(phaseDir, opts.ctx) && gatesRecordedForPlanSet(phaseDir);
+    const skipped = verifierTurnedOff(phaseDir, opts.ctx) && gatesRecordedForPlanSet(phaseDir, opts.ctx);
     return route(skipped ? VERIFICATION_STATUS.SKIPPED : VERIFICATION_STATUS.MISSING);
   }
   if (located.kind === 'unparseable') return reportRoute(VERIFICATION_STATUS.UNPARSEABLE);
@@ -2494,27 +2518,58 @@ function cmdVerificationRecordGates(ctx: ProjectContext, phaseDirArg: string | u
     return;
   }
   const phaseDir = path.resolve(ctx.projectRoot, phaseDirArg);
-  const refuse = (reason: string): void => output({ recorded: false, reason }, raw);
-  const located = locatePhaseReport(phaseDir, defaultFsImpl);
-  if (located.kind === 'phase_dir_not_found') {
+  if (isPhaseDirNotFound(defaultFsImpl, phaseDir)) {
     error(phaseDirNotFoundMessage(phaseDir));
     return;
   }
-  if (!isPlanningPhaseDirectory(phaseDir, ctx)) return refuse('not_a_phase_directory');
+  output(recordGatesForPhase(phaseDir, ctx), raw);
+}
+
+/**
+ * What `verification record-gates` answers. The write is bound to the directory the checks
+ * validated: it goes to that directory's realpath, `platformWriteSync`'s parent guard starts
+ * from its `dev`/`ino` (a directory swapped before the temp file or the rename is refused),
+ * and the directory is re-validated after the write. A swap the write or the re-check catches
+ * answers `phase_directory_changed`; a record the re-check finds is removed when it is still
+ * the one written (same directory, same bytes). Remaining limit: a swap landing between the
+ * guard's last stat and the rename is caught only by the re-check, after the rename.
+ */
+function recordGatesForPhase(phaseDir: string, ctx: ProjectContext, seams?: GatesRecordSeams): Record<string, unknown> {
+  const refuse = (reason: string) => ({ recorded: false, reason });
+  const located = locatePhaseReport(phaseDir, defaultFsImpl);
+  const validated = planningPhaseDirIdentity(phaseDir, ctx);
+  if (validated === null) return refuse('not_a_phase_directory');
   if (!(located.kind === 'missing' && located.noReport === true)) return refuse('report_exists');
   if (!workflowVerifierOff(ctx)) return refuse('verifier_on');
   if (!verifierTurnedOff(phaseDir, ctx)) return refuse('plans_not_summarized');
-  const digest = planSetDigest(phaseDir);
+  const digest = planSetDigest(validated.real);
   if (digest === null) return refuse('plan_set_unreadable');
-  const file = path.join(phaseDir, GATES_RECORD_FILE);
+  const file = path.join(validated.real, GATES_RECORD_FILE);
   let existing: fs.Stats | null = null;
   try { existing = fs.lstatSync(file); } catch { /* no record yet */ }
   if (existing !== null && !existing.isFile()) return refuse('gates_record_not_a_file');
   const content = `${JSON.stringify({ plan_set_digest: digest }, null, 2)}\n`;
   let current: string | null = null;
   try { current = fs.readFileSync(file, 'utf-8'); } catch { /* no record yet */ }
-  if (current !== content) platformWriteSync(file, content, { verbatim: true });
-  output({ recorded: true, file, plan_set_digest: digest }, raw);
+  seams?.afterConfinementCheck?.();
+  if (current !== content) {
+    try {
+      platformWriteSync(file, content, { verbatim: true, parentIdentity: { dev: validated.dev, ino: validated.ino } });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENXIO') return refuse('phase_directory_changed');
+      throw err;
+    }
+  }
+  if (!samePhaseDir(phaseDir, ctx, validated)) {
+    try {
+      const dir = fs.statSync(validated.real, { bigint: true });
+      if (dir.dev === validated.dev && dir.ino === validated.ino && platformReadBytesSync(file, { noFollow: true })?.toString('utf-8') === content) {
+        fs.unlinkSync(file);
+      }
+    } catch { /* gone, or no longer ours to remove */ }
+    return refuse('phase_directory_changed');
+  }
+  return { recorded: true, file: path.join(phaseDir, GATES_RECORD_FILE), plan_set_digest: digest };
 }
 
 // ─── The all-plans-summarized decision (#6096) ───────────────────────────────────
@@ -3200,6 +3255,8 @@ const verificationModule = {
   verificationCompletesPhase,
   workflowVerifierOff,
   GATES_RECORD_FILE,
+  gatesRecordedForPlanSet,
+  recordGatesForPhase,
   cmdVerificationStatus,
   cmdVerificationRecordGates,
   ALL_SUMMARIZED_DECISION,
