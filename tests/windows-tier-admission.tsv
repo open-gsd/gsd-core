@@ -205,7 +205,6 @@ tests/milestone.test.cjs	baseline (#6551)
 tests/model-omit-tier-alias.test.cjs	baseline (#6551)
 tests/model-resolver-attempt-parity.test.cjs	baseline (#6551)
 tests/model-resolver.test.cjs	baseline (#6551)
-tests/mutation-workflow-base-ref.test.cjs	baseline (#6551)
 tests/new-milestone-clear-phases.test.cjs	baseline (#6551)
 tests/new-project-saved-defaults-gate.test.cjs	#6683: runs the shipped saved-defaults gate block under a real `bash`, the signal the tier exists for
 tests/no-adhoc-env-isolation.rule.test.cjs	baseline (#6551)
