@@ -20,7 +20,6 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { span } = require('./helpers/doc-bash-span.cjs');
 const { runHook, OUTCOME, assertSeamExit } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { createTempProject, createTempDir, cleanup, runGsdTools, TOOLS_PATH } = require('./helpers.cjs');
 const { VERIFICATION_STATUS } = require('../gsd-core/bin/lib/verification.cjs');
@@ -65,7 +64,8 @@ function runBlock(cwd, home, { gsdRun, phase, version = '1.0', preamble = [], se
     '',
   ].join('\n');
   const env = isolatedEnv({ home, override: { AUDIT_NODE: process.execPath, AUDIT_TOOLS: TOOLS_PATH, ...extraEnv } });
-  return runHook('-c', [script], { interpreter: 'bash', cwd, env, timeoutMs: PROBE_TIMEOUT_MS });
+  // No timeoutMs: the child's exit decides and the seam's backstop bounds a hang (#7148).
+  return runHook('-c', [script], { interpreter: 'bash', cwd, env });
 }
 
 const field = (r, name) => (new RegExp(`^${name}=(.*)$`, 'm').exec(r.stdout) || [])[1];
