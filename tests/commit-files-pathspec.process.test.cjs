@@ -22,22 +22,6 @@ const { GIT_GLOBAL_VALUE_OPTIONS } = require('../hooks/gsd-secret-read-guard.js'
 
 describe('shipped prompts scope raw git commit with a pathspec: processes (#5211)', { skip: skipUnless('bash') }, () => {
   const root = path.join(__dirname, '..');
-  test('parity: the scanner sees every -c cluster and git value option the secret guard sees', (t) => {
-    const home = createHermeticRoot('gsd-5211-hook-');
-    t.after(() => cleanup(home));
-    const hook = (command) => requireExited(runHook(path.join(__dirname, '..', 'hooks', 'gsd-secret-read-guard.js'), [], {
-      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: isolatedEnv({ home }),
-    }), command).exitCode;
-    for (const flag of ['-c', '-lc', '-ec', '-euc', '-xec']) {
-      assert.equal(hook(`bash ${flag} 'cat .env'`), 2, `hook blocks bash ${flag}`);
-      assert.equal(shellDashCPayloads(`bash ${flag} 'git commit -m x'`).length, 1, `scanner reads bash ${flag}`);
-    }
-    // The hook skips each value option the scanner's set is built from.
-    for (const opt of GIT_GLOBAL_VALUE_OPTIONS) {
-      assert.equal(hook(`git ${opt} '-calias.x=!cat .env' status`), 0, `the hook skips ${opt}`);
-    }
-  });
-
   // `onCleanup` receives the teardown callback (t.after or a finally slot).
   function initFixtureRepo(onCleanup, prefix) {
     // The fixture owner inits the repo and makes one empty initial commit.
@@ -415,5 +399,22 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
       const r = run([]);
       assert.deepStrictEqual([r.status, r.commits], [0, 2]);
     });
+  });
+
+  // Last on purpose: the fail-first proof reports the first failing title, which should be a prompt-fence row.
+  test('parity: the scanner sees every -c cluster and git value option the secret guard sees', (t) => {
+    const home = createHermeticRoot('gsd-5211-hook-');
+    t.after(() => cleanup(home));
+    const hook = (command) => requireExited(runHook(path.join(__dirname, '..', 'hooks', 'gsd-secret-read-guard.js'), [], {
+      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: isolatedEnv({ home }),
+    }), command).exitCode;
+    for (const flag of ['-c', '-lc', '-ec', '-euc', '-xec']) {
+      assert.equal(hook(`bash ${flag} 'cat .env'`), 2, `hook blocks bash ${flag}`);
+      assert.equal(shellDashCPayloads(`bash ${flag} 'git commit -m x'`).length, 1, `scanner reads bash ${flag}`);
+    }
+    // The hook skips each value option the scanner's set is built from.
+    for (const opt of GIT_GLOBAL_VALUE_OPTIONS) {
+      assert.equal(hook(`git ${opt} '-calias.x=!cat .env' status`), 0, `the hook skips ${opt}`);
+    }
   });
 });

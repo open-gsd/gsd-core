@@ -390,14 +390,15 @@ const commentWalk = (raw) => {
 
 const isGit = (t) => { const b = bareCommandName(t); return b === 'git' || /\/git$/.test(b); };
 // The secret-read guard owns git's value options; the scanner also skips `--super-prefix`.
-const GIT_VALUE_FLAGS = new Set([...GIT_GLOBAL_VALUE_OPTIONS, '--super-prefix']);
+// Built per call: a base checkout without the export must still load this module (fail-first proof).
+const gitValueFlags = () => new Set([...GIT_GLOBAL_VALUE_OPTIONS, '--super-prefix']);
 // Index of the git subcommand after the git word at `gi`: redirections are skipped, a value option skips its separate value, every other `-option` is skipped (a safety guard fails closed: an option it does not know must not hide the subcommand); -1 when there is none.
 const gitSubcommandIdx = (toks, gi) => {
   let c = gi + 1;
   while (c < toks.length && !toks[c].op) {
     if (toks[c].redir) { c += 1; continue; }
     if (!toks[c].value.startsWith('-')) return c;
-    c += GIT_VALUE_FLAGS.has(toks[c].value) ? 2 : 1;
+    c += gitValueFlags().has(toks[c].value) ? 2 : 1;
   }
   return -1;
 };
