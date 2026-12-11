@@ -37,7 +37,8 @@ const {
   updateBatchItems,
 } = require('../gsd-core/bin/lib/quick-batch.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
-const { cleanup } = require('./helpers.cjs');
+const { cleanup, runGsdTools } = require('./helpers.cjs');
+const { appendQuickTaskRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 function mkTmpProject() {
@@ -299,5 +300,83 @@ describe('quick-batch: property — updateBatchItems does not lose a concurrent 
         }
       },
     ), { numRuns: 20 }); // filesystem-backed property — bounded below the global default
+  });
+});
+
+// #6531 stage 1: a v2 round trip through every writer preserves every v2 field.
+// Each run writes arbitrary (but valid) recovery records into a schema-2
+// BATCH.json, then drives the real CLI's writers over it: `update` with no
+// updates, `update --head-revision`, a `resume` that records a transition and
+// a `complete`. After each, every item's four v2 fields are what was written.
+describe('quick-batch: property — schema-2 recovery records survive every writer (#6531)', () => {
+  const shaArb = fc.stringMatching(/^[0-9a-f]{7,40}$/);
+  const recordArb = fc.oneof(
+    fc.record({
+      planned: fc.boolean(),
+      merged: fc.constant(false),
+      merge_in_flight: fc.option(fc.record({ tip: shaArb, head: shaArb }), { nil: null }),
+      verifier_status: fc.constantFrom(null, 'passed', 'gaps_found', 'human_needed'),
+    }),
+    fc.record({
+      planned: fc.boolean(),
+      merged: fc.constant(true),
+      merge_in_flight: fc.constant(null),
+      verifier_status: fc.constantFrom(null, 'passed', 'gaps_found', 'human_needed'),
+      commit: shaArb,
+    }),
+  );
+  const V2_FIELDS = ['planned', 'merged', 'merge_in_flight', 'verifier_status'];
+  const v2Of = (item) => Object.fromEntries(V2_FIELDS.map((k) => [k, item[k]]));
+
+  test('property: update, resume and complete carry every v2 field through', () => {
+    fc.assert(fc.property(
+      fc.array(recordArb, { minLength: 2, maxLength: 5 }),
+      (records) => {
+        const dir = mkTmpProject();
+        try {
+          const qb = (args) => {
+            const r = runGsdTools(['quick-batch', ...args, '--raw'], dir);
+            assert.equal(r.success, true, r.error);
+            return JSON.parse(r.output);
+          };
+          const tasksFile = path.join(dir, '.planning', 'tasks.md');
+          fs.writeFileSync(tasksFile, records.map((_, i) => `- task ${i}`).join('\n') + '\n');
+          const { batchId } = qb(['create', '--file', tasksFile]);
+          const manifestPath = path.join(dir, '.planning', 'quick-batches', batchId, 'BATCH.json');
+          const doc = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+          doc.items.forEach((it, i) => Object.assign(it, records[i]));
+          fs.writeFileSync(manifestPath, JSON.stringify(doc, null, 2) + '\n');
+          const expected = JSON.parse(JSON.stringify(records.map(v2Of))); // plain objects, as BATCH.json holds them
+          const onDisk = () => JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+          const check = () => {
+            const now = onDisk();
+            assert.equal(now.schema_version, 2);
+            assert.deepEqual(now.items.map(v2Of), expected);
+          };
+
+          qb(['update', '--batch', batchId, '--updates', '[]']);
+          check();
+          qb(['update', '--batch', batchId, '--head-revision', 'bbbb222']);
+          check();
+
+          const last = doc.items[doc.items.length - 1];
+          const appended = appendQuickTaskRow(stateWithQuickTasksSection(), {
+            description: last.description, date: '2026-12-06', commit: 'feed123', quickId: last.quick_id,
+          });
+          assert.equal(appended.ok, true);
+          fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), appended.value.content);
+          const resumed = qb(['resume', '--batch', batchId]);
+          assert.ok(resumed.transitions.length > 0, 'the resume rewrites the manifest');
+          check();
+
+          const first = doc.items[0];
+          qb(['complete', '--batch', batchId, '--quick-id', first.quick_id, '--description', first.description,
+            '--date', '2026-12-06', '--commit', first.commit ?? 'abc1234']);
+          check();
+        } finally {
+          cleanupDir(dir);
+        }
+      },
+    ), { numRuns: 25 }); // CLI- and filesystem-backed property — bounded below the global default
   });
 });
