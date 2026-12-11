@@ -65,7 +65,7 @@ PLANNING_EXCLUDE=''
 if [ "$COMMIT_DOCS" = "false" ]; then PLANNING_EXCLUDE=':!.planning'; fi
 # One ':(literal)...' word per file this task changed, in both commands; other sessions' work stays out.
 # One add per path: a path `git rm` or `git mv` already removed matches nothing and must not stop the others.
-for p in ':(literal){path1}' ':(literal){path2}'; do git add -- "$p" ${PLANNING_EXCLUDE:+"$PLANNING_EXCLUDE"} 2>/dev/null || true; done
+for p in ':(literal){path1}' ':(literal){path2}'; do git add -- "$p" ${PLANNING_EXCLUDE:+"$PLANNING_EXCLUDE"} || true; done
 git commit -m "fix: {concise description of what changed}" -- ':(literal){path1}' ':(literal){path2}' ${PLANNING_EXCLUDE:+"$PLANNING_EXCLUDE"}
 ```
 
