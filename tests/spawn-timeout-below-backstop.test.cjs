@@ -254,6 +254,21 @@ describe('spawn-timeout-below-backstop: which calls count as a spawn', () => {
     });
   });
 
+  test('a wrapper is matched by the resolved repo path of its require, not the basename', () => {
+    ruleTester.run(RULE_ID, rule, {
+      valid: [
+        { code: `const { gitOrThrow } = require('./helpers/git-fixture.cjs');\ngitOrThrow(a, { timeoutMs: 5000 });`, filename: 'tests/sub/foo.test.cjs' },
+        { code: `const { runNpm } = require('./sub/helpers.cjs');\nrunNpm(['pack'], { timeout: 5000 });`, filename: FILE },
+        { code: `const { gitOrThrow } = require('./other/git-fixture.cjs');\ngitOrThrow(a, { timeoutMs: 5000 });`, filename: FILE },
+      ],
+      invalid: [
+        { code: `const { gitOrThrow } = require('../helpers/git-fixture.cjs');\ngitOrThrow(a, { timeoutMs: 5000 });`, filename: 'tests/sub/foo.test.cjs', errors: SITE },
+        { code: `const { gitOrThrow } = require('./git-fixture.cjs');\ngitOrThrow(a, { timeoutMs: 5000 });`, filename: 'tests/helpers/other.cjs', options: [{ baseline: {} }], errors: SITE },
+        { code: `const { runNpm } = require('./helpers');\nrunNpm(['pack'], { timeout: 5000 });`, filename: FILE, errors: SITE },
+      ],
+    });
+  });
+
   test('every seam and child_process name the rule resolves is a real export', () => {
     const seam = require('./helpers/process-seam.cjs');
     for (const name of rule.seamFns) assert.equal(typeof seam[name], 'function', `process-seam must export ${name}`);

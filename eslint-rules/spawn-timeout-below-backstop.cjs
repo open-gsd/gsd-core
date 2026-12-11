@@ -17,7 +17,7 @@ const SEAM_MODULE_RE = /(?:^|\/)process-seam(?:\.cjs)?$/;
 const CHILD_PROCESS_SOURCES = new Set(['child_process', 'node:child_process']);
 const CHILD_PROCESS_FNS = new Set(['spawnSync', 'execFileSync', 'execSync', 'spawn', 'execFile', 'exec', 'fork']);
 const SEAM_FNS = new Set(['runNode', 'runGit', 'runHook']);
-// Helper exports (by module basename) that forward a caller's timeout/timeoutMs into a spawn.
+// Helper exports (keyed by tests/helpers.cjs or tests/helpers/<key>.cjs) that forward a caller's timeout/timeoutMs into a spawn.
 // tests/spawn-timeout-below-backstop.test.cjs checks every name is exported by its helper.
 const SPAWN_WRAPPERS = Object.freeze({
   'git-fixture': ['gitOrThrow'],
@@ -29,6 +29,13 @@ const SPAWN_WRAPPERS = Object.freeze({
 });
 // A function with one of these names takes a poll deadline, not a child's bound.
 const POLL_HELPER_RE = /^(?:waitFor|poll)\w*$/;
+
+/** The SPAWN_WRAPPERS key of a repo-relative helper path, or null: tests/helpers.cjs, tests/helpers/<key>.cjs. */
+function wrapperKey(repoPath) {
+  if (repoPath === 'tests/helpers.cjs') return 'helpers';
+  const match = /^tests\/helpers\/([^/]+)\.cjs$/.exec(repoPath);
+  return match ? match[1] : null;
+}
 
 const TIMEOUT_KEYS = new Set(['timeout', 'timeoutMs']);
 
@@ -245,8 +252,9 @@ const rule = {
       if (CHILD_PROCESS_SOURCES.has(source)) return CHILD_PROCESS_FNS;
       if (SEAM_MODULE_RE.test(source)) return SEAM_FNS;
       if (!source.startsWith('.')) return null;
-      const base = source.split('/').pop().replace(/\.cjs$/, '');
-      return Object.prototype.hasOwnProperty.call(SPAWN_WRAPPERS, base) ? new Set(SPAWN_WRAPPERS[base]) : null;
+      const resolved = path.posix.join(path.posix.dirname(rel), /\.c?js$/.test(source) ? source : `${source}.cjs`);
+      const key = wrapperKey(resolved);
+      return key !== null && Object.prototype.hasOwnProperty.call(SPAWN_WRAPPERS, key) ? new Set(SPAWN_WRAPPERS[key]) : null;
     }
 
     function isPromisify(node) {
@@ -394,8 +402,7 @@ const rule = {
         // A default counts only when its enclosing function (or the file, at top level) reaches a spawn
         // call: directly, through same-file functions (transitively), or by being a SPAWN_WRAPPERS export.
         // A SPAWN_WRAPPERS export is matched by its repo path: tests/helpers.cjs or tests/helpers/<file>.cjs.
-        const helperMatch = /^tests\/helpers\/([^/]+)\.cjs$/.exec(rel);
-        const helperKey = rel === 'tests/helpers.cjs' ? 'helpers' : (helperMatch ? helperMatch[1] : null);
+        const helperKey = wrapperKey(rel);
         const wrapperNames = helperKey !== null && Object.prototype.hasOwnProperty.call(SPAWN_WRAPPERS, helperKey)
           ? SPAWN_WRAPPERS[helperKey]
           : [];
