@@ -65,6 +65,7 @@ tests/codex-windows-shim-node-resolution.test.cjs	baseline (#6551)
 tests/command-arguments-block.test.cjs	baseline (#6551)
 tests/commands.platform.test.cjs	baseline (#6551)
 tests/commit-files-deletion.test.cjs	baseline (#6551)
+tests/commit-files-pathspec.process.test.cjs	#5211: runs the shipped commit fences of the prompts under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/commit-files-pathspec.test.cjs	baseline (#6551)
 tests/commonjs-marker.test.cjs	baseline (#6551)
 tests/compact-content-4139.test.cjs	baseline (#6551)
