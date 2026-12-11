@@ -53,6 +53,21 @@ type Frontmatter = Record<string, FrontmatterValue>;
  */
 const YAML_LOAD_OPTS = Object.freeze({ schema: FAILSAFE_SCHEMA, json: true });
 
+const YAML_NULL_SCALAR_RE = /^(?:null|Null|NULL|~)$/;
+
+/**
+ * Single owner of the YAML Core Schema null-spelling predicate for decoded
+ * frontmatter scalars (#7010 / #5038, ADR-3180 Decision 1). `extractFrontmatter`
+ * parses under `FAILSAFE_SCHEMA`, so YAML null scalars arrive as literal
+ * strings; callers that treat YAML null spellings (`null`, `Null`, `NULL`, `~`)
+ * as absent (`stateFieldValue` in `state-document.cts` and
+ * `classifyMilestoneScalar` in `roadmap-parser.cts`) ask here so the two sets
+ * cannot drift.
+ */
+function isYamlNullScalar(value: string): boolean {
+  return YAML_NULL_SCALAR_RE.test(value.trim());
+}
+
 /**
  * How many parsed keys an unterminated region must yield before it is reported as a
  * truncated frontmatter rather than left alone as ordinary Markdown. See the rationale on
@@ -1871,6 +1886,8 @@ export = {
   // The closed block for a writer (`bom + block + rest === content`), composing
   // `frontmatterRegion` — `uat.cts` locates its `updated:` edits through it.
   frontmatterBlock,
+  // #7010 / #5038: single owner of YAML Core Schema null-scalar classification under FAILSAFE_SCHEMA.
+  isYamlNullScalar,
   // #5105: the reader internals the writer (`frontmatter-splice.cts`) builds on. Not public
   // API — one bag, so the reader's public surface does not grow by eight names.
   spliceSeam: Object.freeze({
