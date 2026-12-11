@@ -186,6 +186,15 @@ describe('#2858 — shipped scripts require only shipped paths', () => {
     );
   });
 
+  test('gen-spawn-timeout-baseline.cjs does NOT ship (repo-only tooling)', () => {
+    // This script requires ../eslint-rules/, which does not ship. It is repo-only baseline
+    // tooling and must be excluded from the npm tarball (#7148).
+    assert.ok(
+      !shippedFiles.has('scripts/gen-spawn-timeout-baseline.cjs'),
+      'scripts/gen-spawn-timeout-baseline.cjs must NOT ship — it requires ../eslint-rules/ which does not ship (#7148)',
+    );
+  });
+
   test('lint-no-adhoc-regex-escape.cjs does NOT ship (repo-only CI tooling)', () => {
     // This script requires ../eslint-rules/ which does not ship. It is
     // repo-only CI tooling. It must be excluded from the npm tarball (#3412).
