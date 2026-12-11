@@ -15,8 +15,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 
 const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, runGsdToolsCaptured, homeSandboxEnv, isolateGitConfigEnv, toPosixPath, TOOLS_PATH } = require('./helpers.cjs');
 const { skipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { gitOrThrow, excludeFile, excludeSize, isIgnored, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName, canSymlink, SYMLINK_SKIP } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { excludeFromGit, inspectIgnoreRule, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
@@ -317,7 +316,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const line = workflow.split(/\r?\n/).find((l) => l.startsWith('gsd_run query commit') && l.includes('--staged-migration'));
     assert.ok(line, 'pre-execute-gate-hooks.md holds the migration commit line');
     const bash = (gsdRun) => {
-      const run = runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH, override: { GIT_LITERAL_PATHSPECS: '1' } }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+      const run = requireExited(runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH, override: { GIT_LITERAL_PATHSPECS: '1' } }) }), 'migration commit line');
       assert.strictEqual(run.exitCode, 0, run.stderr);
       return run.stdout;
     };
@@ -490,7 +489,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
       git(tmpDir, 'check-ignore', '-q', `${root}/workstreams/ws2/state.json`);
       const init = JSON.parse(runGsdTools(['init', 'new-project'], tmpDir, env).output);
       const line = commitLines[0].replaceAll('{config_path}', init.config_path).replaceAll('{project_gitignore_path}', init.project_gitignore_path);
-      const run = runHook('-s', [], { interpreter: 'bash', input: `gsd_run() { "${toPosixPath(process.execPath)}" "${toPosixPath(TOOLS_PATH)}" "$@"; }\n${line}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH, override: scope }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+      const run = requireExited(runHook('-s', [], { interpreter: 'bash', input: `gsd_run() { "${toPosixPath(process.execPath)}" "${toPosixPath(TOOLS_PATH)}" "$@"; }\n${line}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH, override: scope }) }), 'new-project commit line');
       assert.strictEqual(run.exitCode, 0, run.stderr);
       assert.ok(committedPaths(tmpDir).includes(`${root}/.gitignore`), run.stdout);
     }
