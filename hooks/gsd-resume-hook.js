@@ -33,13 +33,16 @@ const isControl = (ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127;
 // A NUL in an env value makes spawn throw, so every control character is stripped from the session name.
 const cleanName = (name) => (typeof name === 'string' ? Array.from(name).filter((ch) => !isControl(ch)).join('') : '');
 
-// `query commit` exits 0 when commit_docs or .gitignore makes it skip; its JSON says so. Returns the skip reason
-// (a plain token, else 'not_committed'), or null when the output reports no skip.
-function commitSkipReason(stdout) {
+// `query commit` exits 0 when it skips on purpose (commit_docs, .gitignore), finds nothing to commit, or reports a
+// failed stage or commit in its JSON. Returns `{ commit: 'skipped' | 'failed', reason }` for any of those (reason is
+// a plain token, else 'not_committed'), or null when the output reports no non-commit.
+function commitOutcome(stdout) {
   let body;
   try { body = JSON.parse(stdout); } catch { return null; }
   if (!isObject(body) || (body.skipped !== true && body.committed !== false)) return null;
-  return typeof body.reason === 'string' && COMMIT_REASON_RE.test(body.reason) ? body.reason : 'not_committed';
+  const reason = typeof body.reason === 'string' && COMMIT_REASON_RE.test(body.reason) ? body.reason : 'not_committed';
+  const skipped = body.skipped === true || (reason === 'nothing_to_commit' && body.error === undefined);
+  return { commit: skipped ? 'skipped' : 'failed', reason };
 }
 
 /**
@@ -265,8 +268,10 @@ function resume(ctx) {
     if (files.length > 0) {
       const commit = safely(() => deps.runTool(['query', 'commit', COMMIT_MESSAGE, '--files', ...files, '.planning/STATE.md', '--files-removed', ...files], cwd), null);
       if (commit !== null && commit !== undefined && commit.status === 0) {
-        commitReason = commitSkipReason(typeof commit.stdout === 'string' ? commit.stdout : '');
-        committed = commitReason === null ? 'requested' : 'skipped';
+        const outcome = commitOutcome(typeof commit.stdout === 'string' ? commit.stdout : '');
+        committed = outcome === null ? 'requested' : outcome.commit;
+        commitReason = outcome === null ? null : outcome.reason;
+        if (committed === 'failed') notes.push(`The commit of the consumed handoff failed (${commitReason}); the removal is in the working tree.`);
       } else {
         committed = 'failed';
         notes.push(`The commit of the consumed handoff failed${commit && commit.status !== undefined && commit.status !== null ? ` (exit ${commit.status})` : ' to run'}; the removal is in the working tree.`);
