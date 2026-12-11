@@ -3633,6 +3633,9 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     // A declared commit with the same text as a bare one must not lend it its line.
     fs.writeFileSync(path.join(root, 'agents', 'bad.md'), '```bash\ngit commit -m x  # gsd-scan-ignore: #5211 reason\ngit commit -m x\n```\n');
     assert.deepStrictEqual(runUnscoped({ root }).map(({ line }) => line), [3]);
+    // A commit inside a multi-line quoted word keeps its own line and its own declaration.
+    fs.writeFileSync(path.join(root, 'agents', 'bad.md'), '```bash\nbash -c "\ncd a\ngit commit -m x\n" # gsd-scan-ignore: no reason\necho "run:\ngit commit -m y"  # gsd-scan-ignore: no reason\ncd b && bash -c "git commit -m z"\n```\n');
+    assert.deepStrictEqual(runUnscoped({ root }).map(({ line, malformed }) => [line, malformed]).sort((a, b) => a[0] - b[0]), [[4, true], [7, true], [8, false]]);
   });
   test('the repo scan marks a declaration without a tracking reference as malformed', (t) => {
     const root = createTempDir('commit-check-malformed-');
