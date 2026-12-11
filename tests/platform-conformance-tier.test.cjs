@@ -54,7 +54,8 @@ const MACOS_GENERATED_PATH = path.join(ROOT, 'scripts', 'lib', 'macos-conformanc
 // (path and reason), and the set of files a fresh sweep puts in the tier must equal the ledger's set in both
 // directions (ADR-4641, amended by #6551 and again by #6958). A file joining a tier adds its own line with the reason;
 // a file leaving it deletes its line, so the bound only tightens. Two branches that admit different files add
-// different lines and merge without conflict, which the shared scalar these ledgers replace could not do. An
+// different lines; lines in different places of the sorted file merge cleanly, which the shared scalar these ledgers
+// replace could not do, and two lines that sort into the same gap can still conflict textually (keep both lines). An
 // equal-count swap (one signal-bearing file in, one tier file out) is a missing line plus a stale line, so it fails
 // here too. Do not add a line to make a red test green: the file joined the tier on a signal, and the reason is the
 // review of that signal.
@@ -719,6 +720,63 @@ describe('conformance tier narrowing (#4641)', () => {
       assert.equal(problems.length, 3, problems.join('; '));
       assert.throws(() => assertTierMatchesLedger(assert, ['tests/a.test.cjs'], 'tests/a.test.cjs\n', 'macOS', 'L'), /L is malformed/);
     });
+    test('a ledger line with an empty path is malformed', () => {
+      const { problems } = parseLedger('\t#1: no path\n');
+      assert.equal(problems.length, 1, problems.join('; '));
+      assert.match(problems[0], /has no path/);
+    });
+
+    // Property tests (TESTING-STANDARDS.md "Property-based testing tier"): parseLedger and diffTierAgainstLedger
+    // are a parser and a set comparison, so each pins a domain invariant under a fixed seed.
+    const fc = require('fast-check');
+    const FC = { seed: 6958, numRuns: 200 };
+    const pathArb = fc.stringMatching(/^tests\/[a-z0-9._-]{1,12}\.test\.cjs$/);
+    const reasonArb = fc.stringMatching(/^#[0-9]{1,4}: [a-z][a-z ]{0,16}[a-z]$/);
+    const entriesArb = fc
+      .uniqueArray(fc.tuple(pathArb, reasonArb), { selector: ([p]) => p, maxLength: 12 })
+      .map((rows) => rows.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)));
+    const render = (rows) => ['# header', ...rows.map(([p, r]) => `${p}\t${r}`), ''].join('\n');
+
+    test('property: sorted unique rows render and parse back with no problems (round-trip)', () => {
+      fc.assert(
+        fc.property(entriesArb, (rows) => {
+          const { entries, problems } = parseLedger(render(rows));
+          assert.deepEqual(problems, []);
+          assert.deepEqual(entries.map((e) => [e.path, e.reason]), rows);
+        }),
+        FC,
+      );
+    });
+
+    test('property: diffTierAgainstLedger returns exactly the two set differences, empty iff the sets are equal', () => {
+      const setArb = fc.uniqueArray(pathArb, { maxLength: 10 });
+      fc.assert(
+        fc.property(setArb, setArb, (tierFiles, ledgerFiles) => {
+          const { missing, stale } = diffTierAgainstLedger(tierFiles, ledgerFiles.map((p) => ({ path: p, reason: 'r' })));
+          assert.deepEqual(missing, tierFiles.filter((f) => !ledgerFiles.includes(f)).sort());
+          assert.deepEqual(stale, ledgerFiles.filter((f) => !tierFiles.includes(f)).sort());
+          const equal = tierFiles.length === ledgerFiles.length && missing.length === 0;
+          assert.equal(missing.length === 0 && stale.length === 0, equal);
+          const own = diffTierAgainstLedger(tierFiles, tierFiles.map((p) => ({ path: p, reason: 'r' })));
+          assert.deepEqual(own, { missing: [], stale: [] });
+        }),
+        FC,
+      );
+    });
+
+    test('property: swapping two adjacent distinct rows is reported as out of order', () => {
+      fc.assert(
+        fc.property(entriesArb.filter((rows) => rows.length >= 2), fc.nat(), (rows, n) => {
+          const i = n % (rows.length - 1);
+          const swapped = rows.slice();
+          [swapped[i], swapped[i + 1]] = [swapped[i + 1], swapped[i]];
+          const { problems } = parseLedger(render(swapped));
+          assert.equal(problems.length, 1, problems.join('; '));
+          assert.match(problems[0], /out of order/);
+        }),
+        FC,
+      );
+    });
   });
 
   test('each committed ledger is sorted, unique, reasoned, and every path is a real test file (#6958)', () => {
@@ -735,7 +793,10 @@ describe('conformance tier narrowing (#4641)', () => {
     const dir = createTempDir('gsd-6958-');
     t.after(() => cleanup(dir));
     const ident = ['-c', 'user.name=gsd-test', '-c', 'user.email=gsd-test@example.invalid', '-c', 'commit.gpgsign=false'];
-    const git = (args) => requireExited(runGit([...ident, ...args], { cwd: dir }), `git ${args[0]}`);
+    const emptyConfig = path.join(dir, 'empty.gitconfig');
+    fs.writeFileSync(emptyConfig, '');
+    const isolated = { GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: '1' };
+    const git = (args) => requireExited(runGit([...ident, '-c', 'core.hooksPath=', ...args], { cwd: dir, env: { ...process.env, ...isolated } }), `git ${args[0]}`);
     const must = (args) => {
       const r = git(args);
       assert.equal(r.exitCode, 0, `git ${args.join(' ')}: ${r.stderr}`);
@@ -745,19 +806,24 @@ describe('conformance tier narrowing (#4641)', () => {
     const baseText = base.join('\n');
     const comment = base.filter((l) => l.startsWith('#'));
     const body = base.filter((l) => l !== '' && !l.startsWith('#'));
-    // Add a line after the first body line and one after the last-but-one: distinct sorted positions, the way two PRs
-    // that admit unrelated files land. The scalar this ledger replaces had one line both of them edited.
-    const withLine = (text, afterPath, line) => {
+    // Each new line goes at its true sorted position: one sorts before every existing path (first gap), the other after
+    // every existing path (last gap), the way two PRs that admit unrelated files land. The scalar this ledger replaces
+    // had one line both of them edited.
+    const withLine = (text, line) => {
       const rows = text.split('\n');
-      const at = rows.findIndex((row) => row.startsWith(afterPath + '\t'));
-      rows.splice(at + 1, 0, line);
+      const added = line.split('\t')[0];
+      const bodyAt = rows.map((row, i) => (row === '' || row.startsWith('#') ? -1 : i)).filter((i) => i !== -1);
+      const before = bodyAt.find((i) => rows[i].split('\t')[0] > added);
+      rows.splice(before === undefined ? bodyAt[bodyAt.length - 1] + 1 : before, 0, line);
       return rows.join('\n');
     };
-    const first = body[0].split('\t')[0];
-    const penultimate = body[body.length - 2].split('\t')[0];
-    const left = withLine(baseText, first, 'tests/zz-left-6958.test.cjs\t#1: left branch admits one file');
-    const right = withLine(baseText, penultimate, 'tests/zz-right-6958.test.cjs\t#2: right branch admits another');
-    assert.ok(comment.length > 0 && left !== baseText && right !== baseText);
+    const leftPath = 'tests/00-left-6958.test.cjs';
+    const rightPath = 'tests/zz-right-6958.test.cjs';
+    const left = withLine(baseText, `${leftPath}\t#1: left branch admits one file`);
+    const right = withLine(baseText, `${rightPath}\t#2: right branch admits another`);
+    assert.ok(comment.length > 0 && body.length > 2 && left !== baseText && right !== baseText);
+    assert.deepEqual(parseLedger(left).problems, [], 'the left ledger is sorted');
+    assert.deepEqual(parseLedger(right).problems, [], 'the right ledger is sorted');
 
     const ledgerFile = path.join(dir, 'ledger.tsv');
     must(['init', '-q', '-b', 'main']);
@@ -775,8 +841,10 @@ describe('conformance tier narrowing (#4641)', () => {
     const merged = git(['merge-tree', '--write-tree', 'left', 'right']);
     assert.equal(merged.exitCode, 0, `two ledger additions must merge cleanly: ${merged.stdout}${merged.stderr}`);
     const tree = merged.stdout.split('\n')[0].trim();
-    const text = must(['show', `${tree}:ledger.tsv`]).stdout;
-    assert.ok(text.includes('tests/zz-left-6958.test.cjs') && text.includes('tests/zz-right-6958.test.cjs'), 'both admitted files are in the merged ledger');
+    const { entries, problems } = parseLedger(must(['show', `${tree}:ledger.tsv`]).stdout);
+    assert.deepEqual(problems, [], 'the merged ledger is well formed');
+    const paths = entries.map((e) => e.path);
+    assert.ok(paths.includes(leftPath) && paths.includes(rightPath), 'both admitted files are in the merged ledger');
   });
 
   test('seam-helper calls are not a platform signal (#4641)', () => {

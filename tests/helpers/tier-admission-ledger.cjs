@@ -6,8 +6,9 @@
  * A ledger is a text file with one line per tier file: `<path><TAB><reason>`, sorted by path. Lines that are
  * blank or start with `#` are comments. A tier is bounded by its ledger: the set of files a fresh sweep puts in
  * the tier must equal the set of paths the ledger lists, in both directions. Two branches that admit different
- * files add different lines, so they merge without conflict; the tier's size is the ledger's length, and nobody
- * types it by hand.
+ * files add different lines: lines that land in different places of the sorted file merge cleanly, while two lines
+ * that sort into the same gap can still conflict textually, and the resolution is to keep both lines. The tier's
+ * size is the ledger's length, and nobody types it by hand.
  */
 
 /**
@@ -26,6 +27,7 @@ function parseLedger(text) {
     const tab = line.indexOf('\t');
     const file = tab === -1 ? line.trim() : line.slice(0, tab).trim();
     const reason = tab === -1 ? '' : line.slice(tab + 1).trim();
+    if (file === '') problems.push(`line ${i + 1}: has no path (expected "<path><TAB><#issue: reason>")`);
     if (reason === '') problems.push(`line ${i + 1}: ${file} has no reason (expected "<path><TAB><#issue: reason>")`);
     if (seen.has(file)) problems.push(`line ${i + 1}: ${file} is listed twice`);
     if (previous !== null && file < previous) problems.push(`line ${i + 1}: ${file} is out of order (sorted by path, after ${previous})`);
