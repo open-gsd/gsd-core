@@ -26,43 +26,19 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const { cleanup } = require('./helpers.cjs');
-const { GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const {
+  runHook: runHookSeam,
+  runNode,
+  requireExited,
+} = require('./helpers/process-seam.cjs');
 
 const MONITOR_PATH = path.join(__dirname, '..', 'hooks', 'gsd-context-monitor.js');
 const tmpDir = os.tmpdir();
 
-/**
- * A plain single-invocation query-style spawn of hooks/gsd-context-monitor.js
- * via the file's MONITOR_PATH constant -- no fan-out, no detached child
- * writer triggered.
- */
-const CONTEXT_MONITOR_QUERY_TIMEOUT_MS = 5000;
-
-/**
- * The #1974 fold: this hook invocation additionally triggers a DETACHED
- * `state record-session` writer internally -- heavier than
- * CONTEXT_MONITOR_QUERY_TIMEOUT_MS's plain-query class despite the
- * coincidentally-matching value with sites in other files this batch.
- */
-const CONTEXT_MONITOR_CRITICAL_RECORD_TIMEOUT_MS = 10000;
-
-/**
- * A tighter bound chosen for one specific quick-probe scenario in this
- * file -- distinct tier from the other three context-monitor constants in
- * this file, not equalized without bench data.
- */
-const CONTEXT_MONITOR_QUICK_PROBE_TIMEOUT_MS = 4000;
-
-/**
- * The #2289/#3709 folds: a hook spawn sometimes carrying an extra
- * `--require <preload-script>` flag ahead of the hook path itself --
- * still one process, no fan-out. Coincides numerically with other files'
- * timeout constants in this same batch (a CLI pathological-input query, a
- * worker's degraded fast path) but describes neither -- kept local.
- */
-const CONTEXT_MONITOR_PRELOAD_HOOK_TIMEOUT_MS = 8000;
+// Completion decides, not a wall clock (#7148): every spawn here goes through the process seam
+// with the 60000 ms default as the only bound, and requireExited throws for a child that did not
+// exit, so a kill never surfaces as empty stdout and a JSON parse error.
 
 /**
  * Spawn the context-monitor hook with the given options.
@@ -130,14 +106,9 @@ function runMonitorRaw(opts) {
   let exitCode = 0;
 
   try {
-    stdout = execFileSync(process.execPath, [MONITOR_PATH], {
-      input,
-      encoding: 'utf-8',
-      timeout: CONTEXT_MONITOR_QUERY_TIMEOUT_MS,
-    });
-  } catch (e) {
-    exitCode = e.status ?? 1;
-    stdout = e.stdout || '';
+    const r = requireExited(runHookSeam(MONITOR_PATH, [], { input }), 'context-monitor hook');
+    exitCode = r.exitCode;
+    stdout = r.stdout;
   } finally {
     try { fs.unlinkSync(metricsPath); } catch { /* already absent */ }
     try { fs.unlinkSync(warnPath); } catch { /* already absent */ }
@@ -250,14 +221,11 @@ describe('perf #317: config.json absent (exercises config-missing → defaults p
       // #2289: send hook_event_name: 'PostToolUse' so the silence asserted below
       // is attributable ONLY to context_warnings=false, not to the hook's
       // non-injection-event silence path.
-      stdout = execFileSync(process.execPath, [MONITOR_PATH], {
+      const r = requireExited(runHookSeam(MONITOR_PATH, [], {
         input: JSON.stringify({ session_id: sessionId, cwd: testCwd, hook_event_name: 'PostToolUse' }),
-        encoding: 'utf-8',
-        timeout: CONTEXT_MONITOR_QUERY_TIMEOUT_MS,
-      });
-    } catch (e) {
-      exitCode = e.status ?? 1;
-      stdout = e.stdout || '';
+      }), 'context-monitor hook');
+      exitCode = r.exitCode;
+      stdout = r.stdout;
     } finally {
       try { fs.unlinkSync(metricsPath); } catch { /* noop */ }
       cleanup(testCwd);
@@ -379,8 +347,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { spawnSync } = require('node:child_process');
-const { runHook: runHookSeam } = require('./helpers/process-seam.cjs');
 const { cleanup, delay } = require('./helpers.cjs');
 
 const HOOK_PATH = path.resolve(__dirname, '..', 'hooks', 'gsd-context-monitor.js');
@@ -426,31 +392,26 @@ function runHook(sessionId, remainingPct, cwd) {
     hook_event_name: 'PostToolUse',
   });
 
-  const result = runHookSeam(HOOK_PATH, [], {
+  const result = requireExited(runHookSeam(HOOK_PATH, [], {
     input,
-    timeoutMs: CONTEXT_MONITOR_CRITICAL_RECORD_TIMEOUT_MS,
     env: { ...process.env },
-  });
+  }), 'context-monitor hook');
 
   return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
 }
 
 /**
  * Run gsd-tools state record-session synchronously.
- * Returns { exitCode, stdout, stderr }.
+ * Returns { exitCode, stdout, stderr }; a child that did not exit throws.
  * Used to verify the persistence seam deterministically without relying on
  * the fire-and-forget subprocess timing that caused flake (#3726).
  */
 function runRecordSession(cwd, stoppedAt) {
-  const result = spawnSync(
-    process.execPath,
+  const result = requireExited(runNode(
     [GSD_TOOLS, 'state', 'record-session', '--stopped-at', stoppedAt, '--cwd', cwd],
-    { encoding: 'utf-8', timeout: GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS }
-  );
+  ), 'gsd-tools state record-session');
   return {
-    exitCode: result.status,
-    signal: result.signal,
-    error: result.error,
+    exitCode: result.exitCode,
     stdout: result.stdout,
     stderr: result.stderr,
   };
@@ -591,7 +552,7 @@ describe('#1974 context exhaustion auto-record', () => {
     assert.strictEqual(
       recordResult.exitCode,
       0,
-      `record-session should exit 0 (signal=${recordResult.signal || 'none'} error=${recordResult.error ? recordResult.error.message : 'none'}): ${recordResult.stderr}`
+      `record-session should exit 0: ${recordResult.stderr}`
     );
     const content = fs.readFileSync(statePath, 'utf-8');
     assert.match(content, /context exhaustion at 80% \(2026-01-01\)/, 'STATE.md must contain direct record-session value');
@@ -616,8 +577,6 @@ describe('#1974 context exhaustion auto-record', () => {
 });
 
 describe('#4905: the CRITICAL breadcrumb stamps the local day through the clock seam', () => {
-  const { runNode } = require('./helpers/process-seam.cjs');
-
   // The breadcrumb the hook would record, computed in a child whose clock and
   // time zone are pinned. Each pin puts the local and UTC calendar days on
   // different dates, so only the clock seam's local day passes.
@@ -710,7 +669,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 
 const HOOK_PATH = path.join(__dirname, '..', 'hooks', 'gsd-statusline.js');
 const MONITOR_PATH = path.join(__dirname, '..', 'hooks', 'gsd-context-monitor.js');
@@ -744,13 +702,12 @@ function runStatuslineHook(remainingPct, totalTokens = 1_000_000, acwEnv = null)
   }
 
   try {
-    execFileSync(process.execPath, [HOOK_PATH], {
-      input: payload,
-      env,
-      timeout: CONTEXT_MONITOR_QUICK_PROBE_TIMEOUT_MS,
-    });
-  } catch { /* non-zero exit is fine; we only need the bridge file */ }
-  cleanup(configDir);
+    // A non-zero exit is fine; the bridge file is what this reads. A child the
+    // seam did not see exit is not fine, and throws with its own account.
+    requireExited(runHookSeam(HOOK_PATH, [], { input: payload, env }), 'gsd-statusline hook');
+  } finally {
+    cleanup(configDir);
+  }
 
   const bridgePath = path.join(os.tmpdir(), `claude-ctx-${sessionId}.json`);
   const bridge = JSON.parse(fs.readFileSync(bridgePath, 'utf-8'));
@@ -779,13 +736,7 @@ function runMonitorHook(remainingPct, usedPct, extraBridge = {}) {
   const input = JSON.stringify({ session_id: sessionId, cwd: os.tmpdir(), hook_event_name: 'PostToolUse' });
   let stdout = '';
   try {
-    stdout = execFileSync(process.execPath, [MONITOR_PATH], {
-      input,
-      encoding: 'utf-8',
-      timeout: CONTEXT_MONITOR_QUERY_TIMEOUT_MS,
-    });
-  } catch (e) {
-    stdout = e.stdout || '';
+    stdout = requireExited(runHookSeam(MONITOR_PATH, [], { input }), 'context-monitor hook').stdout;
   } finally {
     try { fs.unlinkSync(bridgePath); } catch { /* noop */ }
     try { fs.unlinkSync(path.join(os.tmpdir(), `claude-ctx-${sessionId}-warned.json`)); } catch { /* noop */ }
@@ -920,7 +871,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 
 const MONITOR_PATH = path.join(__dirname, '..', 'hooks', 'gsd-context-monitor.js');
 
@@ -948,14 +898,10 @@ function runMonitor({ hookEventName, sessionId, remainingPct = 30, usedPct = 70,
 
   let stdout = '';
   try {
-    stdout = execFileSync(process.execPath, [MONITOR_PATH], {
+    stdout = requireExited(runHookSeam(MONITOR_PATH, [], {
       input: JSON.stringify(payload),
-      encoding: 'utf-8',
-      timeout: CONTEXT_MONITOR_QUERY_TIMEOUT_MS,
       env: { ...process.env, ...env },
-    });
-  } catch (e) {
-    stdout = e.stdout || '';
+    }), 'context-monitor hook').stdout;
   } finally {
     try { fs.unlinkSync(bridgePath); } catch { /* noop */ }
     try {
@@ -1125,7 +1071,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 
 const HOOK_PATH = path.join(__dirname, '..', 'hooks', 'gsd-context-monitor.js');
 
@@ -1171,17 +1116,10 @@ function runMonitor(opts) {
   if (gemini) env.GEMINI_API_KEY = 'test-key';
   else delete env.GEMINI_API_KEY;
 
-  let stdout = '';
-  try {
-    stdout = execFileSync(process.execPath, [HOOK_PATH], {
-      input: JSON.stringify(payload),
-      env,
-      encoding: 'utf8',
-      timeout: CONTEXT_MONITOR_PRELOAD_HOOK_TIMEOUT_MS,
-    });
-  } catch (e) {
-    stdout = e.stdout || '';
-  }
+  // Judged after the fixture teardown below, so a child that did not exit
+  // still leaves no bridge or sentinel file behind.
+  const spawned = runHookSeam(HOOK_PATH, [], { input: JSON.stringify(payload), env });
+  const stdout = spawned.stdout;
 
   let warnData = null;
   try {
@@ -1194,7 +1132,7 @@ function runMonitor(opts) {
   }
   if (projDir) {
     // Retry-tolerant teardown: the critical path fires a detached, unref()'d
-    // `state record-session` grandchild against projDir, and execFileSync does
+    // `state record-session` grandchild against projDir, and the seam spawn does
     // not wait for it. maxRetries/retryDelay absorbs the transient
     // EBUSY/ENOTEMPTY window while that process exits, so cleanup can neither
     // flake nor leak the temp dir (mirrors tests/helpers.cjs cleanup(); see the
@@ -1203,6 +1141,7 @@ function runMonitor(opts) {
     try { fs.rmSync(projDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* ignore */ }
   }
 
+  requireExited(spawned, 'context-monitor hook');
   return { stdout, warnData };
 }
 
@@ -1409,8 +1348,6 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
       // which is what pinning an ambient variable requires.
       //
       // `fields` adds keys to the hook input (the #6360 rows send `agent_id`).
-      // `timeoutMs` is for a call that reaches the detached record-session
-      // writer: those take CONTEXT_MONITOR_CRITICAL_RECORD_TIMEOUT_MS.
       // `spawnLog` names a file the preload appends each child_process.spawn
       // argv to (one JSON line per spawn), so a row can assert the spawn itself.
       call(event, remaining, {
@@ -1423,7 +1360,6 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
         bridgeTimestamp = null,
         env: envOverrides = null,
         fields = null,
-        timeoutMs = CONTEXT_MONITOR_PRELOAD_HOOK_TIMEOUT_MS,
         spawnLog = null,
       } = {}) {
         if (metrics === 'keep') {
@@ -1473,14 +1409,14 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
           ...(envOverrides || {}),
         };
         for (const k of Object.keys(env)) { if (env[k] === undefined) delete env[k]; }
-        try {
-          stdout = execFileSync(process.execPath, argv, {
-            input: JSON.stringify({ session_id: id, cwd, hook_event_name: event, ...(fields || {}) }),
-            encoding: 'utf8',
-            timeout: timeoutMs,
-            env,
-          });
-        } catch (e) { stdout = e.stdout || ''; exitCode = e.status ?? 1; }
+        // The event may be a hostile object (toString not callable): never interpolate it directly.
+        const eventLabel = typeof event === 'string' ? event : JSON.stringify(event);
+        const r = requireExited(runNode(argv, {
+          input: JSON.stringify({ session_id: id, cwd, hook_event_name: event, ...(fields || {}) }),
+          env,
+        }), `context-monitor hook (${eventLabel})`);
+        stdout = r.stdout;
+        exitCode = r.exitCode;
         return { stdout: String(stdout), exitCode };
       },
       warn() {
@@ -2411,7 +2347,7 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
         return raw.split('\n').filter(Boolean).map((l) => JSON.parse(l))
           .filter((argv) => argv.includes('state') && argv.includes('record-session'));
       };
-      const sub = s.call('PostToolUse', 20, { fields: SUBAGENT, spawnLog, timeoutMs: CONTEXT_MONITOR_CRITICAL_RECORD_TIMEOUT_MS });
+      const sub = s.call('PostToolUse', 20, { fields: SUBAGENT, spawnLog });
       assert.strictEqual(sub.exitCode, 0);
       assert.strictEqual(sub.stdout, '', 'the parent\'s usage must not be reported to a subagent');
       assert.deepStrictEqual(recordSessionSpawns(), [], 'a subagent must not spawn the parent\'s record-session write');
@@ -2420,7 +2356,7 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
       // spawns exactly one record-session writer and stamps criticalRecorded.
       // So the fixture and the recorder are live, and the subagent's empty
       // log above is the guard, not a missing precondition.
-      const top = s.call('PostToolUse', 20, { spawnLog, timeoutMs: CONTEXT_MONITOR_CRITICAL_RECORD_TIMEOUT_MS });
+      const top = s.call('PostToolUse', 20, { spawnLog });
       assert.strictEqual(top.exitCode, 0);
       assert.strictEqual(recordSessionSpawns().length, 1,
         'the top-level control must spawn the record-session writer once on this fixture');
@@ -2436,7 +2372,7 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
       const spawnLog = path.join(spawnDir, 'spawns.log');
       t.after(() => cleanup(spawnDir));
       const sessionId = path.basename(s.metricsPath).slice('claude-ctx-'.length, -'.json'.length);
-      const top = s.call('PostToolUse', 20, { spawnLog, timeoutMs: CONTEXT_MONITOR_CRITICAL_RECORD_TIMEOUT_MS });
+      const top = s.call('PostToolUse', 20, { spawnLog });
       assert.strictEqual(top.exitCode, 0);
       const spawns = splitLines(fs.readFileSync(spawnLog, 'utf8')).filter(Boolean).map((l) => JSON.parse(l))
         .filter((argv) => argv.includes('state') && argv.includes('record-session'));
@@ -2570,14 +2506,13 @@ describe('#3709 round 3: DEBOUNCE_CALLS and STALE_SECONDS at their limits', () =
     let stdout = '';
     let exitCode = 0;
     try {
-      stdout = execFileSync(process.execPath, ['--require', NOW_PRELOAD, HOOK], {
+      const r = requireExited(runNode(['--require', NOW_PRELOAD, HOOK], {
         input: JSON.stringify({ session_id: id, cwd: os.tmpdir(), hook_event_name: 'PostToolUse' }),
-        encoding: 'utf8',
-        timeout: CONTEXT_MONITOR_PRELOAD_HOOK_TIMEOUT_MS,
         env: { ...process.env, GSD_TEST_NOW_MS: String(nowMs) },
-      });
-    } catch (e) { stdout = e.stdout || ''; exitCode = e.status ?? 1; }
-    finally {
+      }), 'context-monitor hook');
+      stdout = r.stdout;
+      exitCode = r.exitCode;
+    } finally {
       for (const p of [metricsPath, warnPath, watermarkPath]) {
         try { fs.unlinkSync(p); } catch { /* absent, or the planted directory below */ }
       }
@@ -3022,9 +2957,9 @@ describe('#4285 regression: context-monitor thresholds resolve from .planning/co
         sessionId: sid('pair45-40'), writeMetrics: true, remaining: 40, usedPct: 60,
         planningConfig: { hooks: { ...pair } },
       });
-      // exitCode first: the helper turns a spawn failure, a non-zero exit or a
-      // timeout into empty stdout too, so asserting silence alone would pass on
-      // a crashed child (Codex review, round 2).
+      // exitCode first: a non-zero exit also leaves empty stdout, so asserting
+      // silence alone would pass on a crashed child (Codex review, round 2). A
+      // child that never ran to completion throws in the helper instead.
       assert.strictEqual(exitCode, 0, 'the silence below must come from the threshold, not from a dead child');
       assert.strictEqual(stdout, '',
         'output at remaining 40 means the configured warning 45 survived an inconsistent pair');

@@ -1075,3 +1075,78 @@ describe('#3271: hook fan-out timeout class', () => {
     );
   });
 });
+
+describe('#7148: requireExited', () => {
+  const rawKilled = (error, signal) => toSeamResult({ error, status: null, signal, stdout: '', stderr: 'tail-marker' });
+
+  test('returns the same result for a child that exited zero', (t) => {
+    const tmpDir = createTempDir('gsd-7148-require-exited-');
+    t.after(() => cleanup(tmpDir));
+    const fixture = writeFixture(tmpDir, 'exit.cjs', FIXTURE_EXIT);
+    const result = runNode([fixture, '0', 'out']);
+    assert.equal(processSeam.requireExited(result, 'fixture'), result);
+  });
+
+  test('does not throw for a non-zero exit: the caller asserts on exitCode', (t) => {
+    const tmpDir = createTempDir('gsd-7148-require-exited-');
+    t.after(() => cleanup(tmpDir));
+    const fixture = writeFixture(tmpDir, 'exit.cjs', FIXTURE_EXIT);
+    const result = runNode([fixture, '3']);
+    assert.equal(result.outcome, OUTCOME.EXITED);
+    assert.equal(processSeam.requireExited(result, 'fixture').exitCode, 3);
+  });
+
+  test('throws for a timed-out child, naming the label, the outcome and the stderr tail', () => {
+    const timedOut = rawKilled(Object.assign(new Error('x ETIMEDOUT'), { code: 'ETIMEDOUT' }), 'SIGTERM');
+    assert.equal(timedOut.outcome, OUTCOME.TIMED_OUT);
+    assert.throws(
+      () => processSeam.requireExited(timedOut, 'context-monitor hook'),
+      (error) => error.message.startsWith('context-monitor hook did not run to completion: ')
+        && error.message.includes(`outcome=${OUTCOME.TIMED_OUT}`)
+        && error.message.includes('tail-marker'),
+    );
+  });
+
+  test('throws for a child killed by a signal and for a spawn that never started', () => {
+    const killed = rawKilled(undefined, 'SIGKILL');
+    assert.equal(killed.outcome, OUTCOME.KILLED);
+    assert.throws(() => processSeam.requireExited(killed, 'fixture'), /outcome=killed/);
+    const neverStarted = toSeamResult({ error: Object.assign(new Error('x ENOENT'), { code: 'ENOENT' }), status: null, signal: null, stdout: '', stderr: '' });
+    assert.equal(neverStarted.outcome, OUTCOME.SPAWN_FAILED);
+    assert.throws(() => processSeam.requireExited(neverStarted, 'fixture'), /outcome=spawn_failed/);
+  });
+
+  describe('the stderr tail is capped at STDERR_TAIL_CHARS', () => {
+    const CAP = processSeam.STDERR_TAIL_CHARS;
+    const tailOf = (stderr) => {
+      const result = toSeamResult({ error: undefined, status: null, signal: 'SIGKILL', stdout: '', stderr });
+      let message = '';
+      try {
+        processSeam.requireExited(result, 'fixture');
+      } catch (error) {
+        message = error.message;
+      }
+      const marker = '\nstderr: ';
+      return message.slice(message.lastIndexOf(marker) + marker.length);
+    };
+
+    for (const [name, length] of [['one under the cap', CAP - 1], ['exactly the cap', CAP], ['one over the cap', CAP + 1]]) {
+      test(`${name}: the tail is min(input, cap) long and is the END of the input`, () => {
+        const input = `${'a'.repeat(length - 1)}Z`;
+        const tail = tailOf(input);
+        assert.equal(tail.length, Math.min(length, CAP));
+        assert.equal(tail, input.slice(-CAP));
+        assert.equal(tail.endsWith('Z'), true);
+      });
+    }
+
+    test('one over the cap drops the first character', () => {
+      const tail = tailOf(`Q${'b'.repeat(CAP)}`);
+      assert.equal(tail, 'b'.repeat(CAP));
+    });
+
+    test('an input at the cap keeps its first character', () => {
+      assert.equal(tailOf(`Q${'b'.repeat(CAP - 1)}`).startsWith('Q'), true);
+    });
+  });
+});
