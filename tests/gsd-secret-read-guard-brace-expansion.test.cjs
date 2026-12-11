@@ -20,17 +20,17 @@ const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { runHook: runHookSeam } = require('./helpers/process-seam.cjs');
-const { QUICK_SPAWN_TIMEOUT_MS, GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+// #7148: no spawn here sets timeoutMs. The child's exit decides, the seam's 60000 ms default is the
+// only (hang) bound, and requireExited throws for a child that did not run to completion.
+const { runHook: runHookSeam, requireExited } = require('./helpers/process-seam.cjs');
 
 const HOOK_PATH = path.join(__dirname, '..', 'hooks', 'gsd-secret-read-guard.js');
 
 function runHook(payload) {
-  const r = runHookSeam(HOOK_PATH, [], {
+  const r = requireExited(runHookSeam(HOOK_PATH, [], {
     input: JSON.stringify(payload),
     env: { ...process.env },
-    timeoutMs: QUICK_SPAWN_TIMEOUT_MS,
-  });
+  }), 'secret-read guard hook');
   return { status: r.exitCode, stdout: r.stdout };
 }
 
@@ -694,10 +694,8 @@ describe('gsd-secret-read-guard: an exempt file reached through an alternative (
   before(() => {
     repo = fs.realpathSync(createTempGitProject('gsd-6142-hook-'));
     fs.writeFileSync(path.join(repo, '.env.production'), 'KEY=CHANGE_ME\n');
-    gitOrThrow(['-c', 'commit.gpgsign=false', 'add', '-f', '.env.production'], { cwd: repo, timeoutMs: GIT_TIMEOUT_MS });
-    gitOrThrow(['-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'fixture'], {
-      cwd: repo, timeoutMs: GIT_TIMEOUT_MS,
-    });
+    gitOrThrow(['-c', 'commit.gpgsign=false', 'add', '-f', '.env.production'], { cwd: repo });
+    gitOrThrow(['-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'fixture'], { cwd: repo });
     fs.writeFileSync(path.join(repo, '.env'), 'KEY=real\n');
     fs.mkdirSync(path.join(repo, '.planning'), { recursive: true });
     fs.writeFileSync(path.join(repo, '.planning', 'config.json'), JSON.stringify({ hooks: { secret_read_exempt: ['.env.production'] } }));
