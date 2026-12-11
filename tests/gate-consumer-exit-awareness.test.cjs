@@ -265,7 +265,8 @@ describe('jq-subset-stub: jq semantics for the filters the extracted blocks use'
   const STUB = path.join(__dirname, 'helpers', 'jq-subset-stub.cjs');
   const PASSED = '(.passed // .data.passed) == true';
   const MESSAGE = '(.message // .data.message // "Decision coverage gate failed.")';
-  const seamJq = (r) => (requireExited(r, 'jq'), { status: r.exitCode, stdout: r.stdout, stderr: r.stderr });
+  const { toLegacyResult } = require('./helpers/git-fixture.cjs');
+  const seamJq = (r) => (requireExited(r, 'jq'), toLegacyResult(r));
   const env = () => isolatedEnv({ home: os.tmpdir() });
   const jq = (args, input) => seamJq(runNode([STUB, ...args], { input, env: env() }));
   // A real jq runs through the same seam: `runHook` takes the binary as its interpreter and the first flag as its target.
