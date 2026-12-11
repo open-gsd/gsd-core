@@ -922,20 +922,7 @@ Keep results in memory. Write to file only when:
 On context reset: File shows last checkpoint. Resume from there.
 </update_rules>
 
-<severity_inference>
-**Infer severity from user's natural language:**
-
-| User says | Infer |
-|-----------|-------|
-| "crashes", "error", "exception", "fails completely" | blocker |
-| "doesn't work", "nothing happens", "wrong behavior" | major |
-| "works but...", "slow", "weird", "minor issue" | minor |
-| "color", "spacing", "alignment", "looks off" | cosmetic |
-
-Default to **major** if unclear. User can correct if needed.
-
-**Never ask "how severe is this?"** - just infer and move on.
-</severity_inference>
+Exact severity-inference table (`severity_inference`): `gsd-core/workflows/verify-work/detail/elaboration.md` § 5.
 
 <success_criteria>
 - [ ] UAT file created with all tests from SUMMARY.md
