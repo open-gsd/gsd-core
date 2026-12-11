@@ -1630,3 +1630,494 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     });
   });
 });
+
+// ─── #6531 stage 1: BATCH.json schema 2 — loader, carry-through, write guard ─────
+//
+// Schema 2 adds four per-item recovery fields to BATCH.json itself (ADR-1239
+// amendment of 2026-11-24): `planned`, `merged`, `merge_in_flight` and
+// `verifier_status`. The loader accepts schema 1 and 2 and carries every v2
+// field through every rewrite; every batch a core with this change writes is
+// schema 2, and a v1 batch is upgraded by its first write (a resume without
+// transitions writes nothing). Every writer serializes first and refuses a
+// write over the loader's 1,048,576 code-unit cap, leaving the file intact.
+// Every test here drives the real `gsd-tools quick-batch` CLI.
+describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write guard', () => {
+  const MAX = 1048576;
+  const V2_FIELDS = ['planned', 'merged', 'merge_in_flight', 'verifier_status'];
+
+  function qb(dir, args) {
+    return runGsdTools(['quick-batch', ...args, '--raw'], dir);
+  }
+
+  /** A verb whose result would carry a near-cap manifest: pick one small field so the output stays small. */
+  function qbPick(dir, args, field) {
+    return runGsdTools(['quick-batch', ...args, '--pick', field], dir);
+  }
+
+  function createViaCli(dir, descriptions) {
+    const tasksFile = path.join(dir, '.planning', 'tasks.md');
+    fs.writeFileSync(tasksFile, descriptions.map((d) => `- ${d}`).join('\n') + '\n');
+    const created = qb(dir, ['create', '--file', tasksFile, '--base-revision', 'aaaa111']);
+    assert.equal(created.success, true, created.error);
+    return JSON.parse(created.output).batchId;
+  }
+
+  const manifestFile = (dir, id) => path.join(dir, '.planning', 'quick-batches', id, 'BATCH.json');
+  const readRaw = (dir, id) => fs.readFileSync(manifestFile(dir, id), 'utf-8');
+  const readDoc = (dir, id) => JSON.parse(readRaw(dir, id));
+  const serialize = (doc) => JSON.stringify(doc, null, 2) + '\n';
+  const writeDoc = (dir, id, doc) => fs.writeFileSync(manifestFile(dir, id), serialize(doc));
+  const v2Of = (item) => Object.fromEntries(V2_FIELDS.map((k) => [k, item[k]]));
+
+  function withProject(fn) {
+    const dir = mkTmpProject();
+    try {
+      fn(dir);
+    } finally {
+      cleanupDir(dir);
+    }
+  }
+
+  /** Append a STATE row for `item` the way a crash after the STATE write leaves it. */
+  function writeStateRowFor(dir, item) {
+    const appended = appendQuickTaskRow(stateWithQuickTasksSection(), {
+      description: item.description, date: '2026-12-06', commit: 'feed123', quickId: item.quick_id,
+    });
+    assert.equal(appended.ok, true);
+    writeState(dir, appended.value.content);
+  }
+
+  /** Turn a schema-2 document into the schema-1 shape a v1.21.0-era core wrote. */
+  function toV1(doc) {
+    doc.schema_version = 1;
+    for (const it of doc.items) for (const k of V2_FIELDS) delete it[k];
+    return doc;
+  }
+
+  test('create writes schema 2 with every v2 field at its empty value', () => {
+    withProject((dir) => {
+      const id = createViaCli(dir, ['first task', 'second task']);
+      const doc = readDoc(dir, id);
+      assert.equal(doc.schema_version, 2);
+      for (const it of doc.items) {
+        assert.deepEqual(v2Of(it), { planned: false, merged: false, merge_in_flight: null, verifier_status: null });
+      }
+    });
+  });
+
+  test('every writer carries every v2 field through its rewrite', () => {
+    withProject((dir) => {
+      const id = createViaCli(dir, ['first task', 'second task', 'third task']);
+      const doc = readDoc(dir, id);
+      const records = [
+        { planned: true, merged: true, merge_in_flight: null, verifier_status: 'human_needed' },
+        { planned: true, merged: false, merge_in_flight: { tip: 'cccc333', head: 'bbbb222' }, verifier_status: null },
+        { planned: false, merged: false, merge_in_flight: null, verifier_status: 'gaps_found' },
+      ];
+      doc.items.forEach((it, i) => Object.assign(it, records[i]));
+      doc.items[0].commit = 'c0ffee1';
+      writeDoc(dir, id, doc);
+      const [a, , c] = doc.items;
+      const expectV2 = () => assert.deepEqual(readDoc(dir, id).items.map(v2Of), records);
+
+      assert.ok(qb(dir, ['update', '--batch', id, '--updates', '[]']).success);
+      expectV2();
+      assert.ok(qb(dir, ['update', '--batch', id, '--head-revision', 'dddd444']).success);
+      expectV2();
+      assert.ok(qb(dir, ['update', '--batch', id, '--updates', JSON.stringify([{ quickId: c.quick_id, dispatchedWorktree: '/wt/c' }])]).success);
+      expectV2();
+
+      // resume with a transition (STATE row present for the third item) rewrites the manifest
+      writeStateRowFor(dir, c);
+      const resumed = qb(dir, ['resume', '--batch', id, '--current-base-revision', 'dddd444']);
+      assert.equal(resumed.success, true, resumed.error);
+      assert.equal(JSON.parse(resumed.output).transitions.length, 1);
+      expectV2();
+
+      const completed = qb(dir, ['complete', '--batch', id, '--quick-id', a.quick_id, '--description', a.description,
+        '--date', '2026-12-06', '--commit', 'c0ffee1']);
+      assert.equal(completed.success, true, completed.error);
+      expectV2();
+      const after = readDoc(dir, id);
+      assert.equal(after.schema_version, 2);
+      assert.deepEqual(after.items.map((it) => it.status), ['complete', 'pending', 'complete']);
+    });
+  });
+
+  test('a v1 batch is upgraded to schema 2 by its first write, with planned set by the upgrade rule', () => {
+    withProject((dir) => {
+      const id = createViaCli(dir, ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight']);
+      const doc = toV1(readDoc(dir, id));
+      doc.items[0].status = 'complete';
+      doc.items[0].commit = 'aaaa001';
+      doc.items[1].dispatched_branch = 'qb/two'; // pending, dispatched
+      // items[2] stays pending with nothing recorded
+      doc.items[3].status = 'failed';
+      doc.items[4].commit = 'aaaa005'; // pending with a commit
+      doc.items[5].status = 'blocked';
+      doc.items[6].dispatched_worktree = '/wt/seven'; // pending, dispatched (worktree only)
+      doc.items[7].dispatched_base = 'aaaa008'; // pending, dispatched (base only)
+      writeDoc(dir, id, doc);
+
+      const r = qb(dir, ['update', '--batch', id, '--updates', '[]']);
+      assert.equal(r.success, true, r.error);
+      const after = readDoc(dir, id);
+      assert.equal(after.schema_version, 2);
+      assert.deepEqual(after.items.map((it) => it.planned), [true, true, false, true, true, true, true, true]);
+      for (const it of after.items) {
+        assert.deepEqual(
+          { merged: it.merged, merge_in_flight: it.merge_in_flight, verifier_status: it.verifier_status },
+          { merged: false, merge_in_flight: null, verifier_status: null },
+        );
+      }
+      assert.deepEqual(JSON.parse(r.output).manifest, after, 'the verb returns what it wrote');
+    });
+  });
+
+  test('a v1 batch whose first write is a planning update is upgraded before the update applies', () => {
+    withProject((dir) => {
+      const id = createViaCli(dir, ['first task', 'second task']);
+      writeDoc(dir, id, toV1(readDoc(dir, id)));
+      const [a, b] = readDoc(dir, id).items;
+      const updates = [
+        { quickId: a.quick_id, dependsOn: [], plannedFiles: ['src/a.ts'] },
+        { quickId: b.quick_id, dispatchedBranch: 'qb/b' },
+      ];
+      const r = qb(dir, ['update', '--batch', id, '--updates', JSON.stringify(updates)]);
+      assert.equal(r.success, true, r.error);
+      const after = readDoc(dir, id);
+      assert.equal(after.schema_version, 2);
+      // a is marked by the update; b is judged as loaded (pending, nothing dispatched yet)
+      assert.deepEqual(after.items.map((it) => it.planned), [true, false]);
+      assert.equal(after.items[1].dispatched_branch, 'qb/b');
+    });
+  });
+
+  test('a resume without transitions leaves a v1 batch untouched; one with transitions upgrades it', () => {
+    withProject((dir) => {
+      const id = createViaCli(dir, ['first task', 'second task']);
+      writeDoc(dir, id, toV1(readDoc(dir, id)));
+      const before = readRaw(dir, id);
+
+      const quiet = qb(dir, ['resume', '--batch', id, '--current-base-revision', 'aaaa111']);
+      assert.equal(quiet.success, true, quiet.error);
+      assert.equal(JSON.parse(quiet.output).transitions.length, 0);
+      assert.equal(readRaw(dir, id), before, 'no transitions: nothing written');
+      assert.equal(JSON.parse(quiet.output).manifest.schema_version, 1, 'the verb reports the batch as it is on disk');
+
+      writeStateRowFor(dir, readDoc(dir, id).items[1]);
+      const moved = qb(dir, ['resume', '--batch', id, '--current-base-revision', 'aaaa111']);
+      assert.equal(moved.success, true, moved.error);
+      const after = readDoc(dir, id);
+      assert.equal(after.schema_version, 2);
+      // planned is judged on the batch as loaded, plus every item the same write completes
+      assert.deepEqual(after.items.map((it) => it.planned), [false, true]);
+      assert.deepEqual(after.items.map((it) => it.status), ['pending', 'complete']);
+    });
+  });
+
+  test('a resume that upgrades a v1 batch judges planned before its status transitions', () => {
+    withProject((dir) => {
+      const id = createViaCli(dir, ['task a', 'task b', 'task c', 'task d']);
+      const doc = toV1(readDoc(dir, id));
+      const [a, b, c, d] = doc.items;
+      b.status = 'blocked'; // blocked on a; a completes, so b reverts to pending
+      b.depends_on = [a.quick_id];
+      c.depends_on = [d.quick_id]; // pending on a failed item, so c becomes blocked
+      d.status = 'failed';
+      writeDoc(dir, id, doc);
+      writeStateRowFor(dir, a); // a completed in the crash window
+
+      const r = qb(dir, ['resume', '--batch', id]);
+      assert.equal(r.success, true, r.error);
+      const after = readDoc(dir, id);
+      assert.equal(after.schema_version, 2);
+      assert.deepEqual(after.items.map((it) => it.status), ['complete', 'pending', 'blocked', 'failed']);
+      // as loaded: a pending but completed by this write, b blocked, c pending, d failed
+      assert.deepEqual(after.items.map((it) => it.planned), [true, true, false, true]);
+    });
+  });
+
+  test('a completion of a v1 batch upgrades it; repeating a completed item writes nothing', () => {
+    withProject((dir) => {
+      writeState(dir, stateWithQuickTasksSection());
+      const id = createViaCli(dir, ['first task', 'second task']);
+      writeDoc(dir, id, toV1(readDoc(dir, id)));
+      const item = readDoc(dir, id).items[0];
+      const args = ['complete', '--batch', id, '--quick-id', item.quick_id, '--description', item.description,
+        '--date', '2026-12-06', '--commit', 'abcd123'];
+      assert.ok(qb(dir, args).success);
+      const once = readRaw(dir, id);
+      assert.equal(JSON.parse(once).schema_version, 2);
+      // the item this write completes counts as planned; the untouched pending one does not
+      assert.deepEqual(JSON.parse(once).items.map((it) => it.planned), [true, false]);
+      assert.ok(qb(dir, args).success);
+      assert.equal(readRaw(dir, id), once);
+    });
+  });
+
+  test('a schema-1 batch drops stray recovery fields: the upgrade writes them from the upgrade rule', () => {
+    const strays = {
+      'well-formed strays': { planned: true, merged: true, merge_in_flight: { tip: 'cccc333', head: 'bbbb222' }, verifier_status: 'passed' },
+      'malformed strays': { planned: 'yes', merged: 1, merge_in_flight: 'cccc333', verifier_status: 'verified' },
+    };
+    for (const [label, stray] of Object.entries(strays)) {
+      withProject((dir) => {
+        const id = createViaCli(dir, ['first task', 'second task']);
+        const doc = toV1(readDoc(dir, id));
+        Object.assign(doc.items[0], stray); // a pending item with no commit and nothing dispatched
+        writeDoc(dir, id, doc);
+        assert.equal(qb(dir, ['resume', '--batch', id]).success, true, `${label}: a schema-1 batch still loads`);
+        const r = qb(dir, ['update', '--batch', id, '--updates', '[]']);
+        assert.equal(r.success, true, r.error);
+        const first = readDoc(dir, id).items[0];
+        assert.deepEqual(v2Of(first), { planned: false, merged: false, merge_in_flight: null, verifier_status: null }, label);
+      });
+    }
+  });
+
+  test('an update that persists dependsOn and plannedFiles marks the item planned; no other update does', () => {
+    withProject((dir) => {
+      const id = createViaCli(dir, ['first task', 'second task', 'third task', 'fourth task']);
+      const [a, b, c, d] = readDoc(dir, id).items;
+      const updates = [
+        { quickId: a.quick_id, dependsOn: [], plannedFiles: ['src/a.ts'] },
+        { quickId: b.quick_id, dispatchedWorktree: '/wt/b', dispatchedBranch: 'qb/b', dispatchedBase: 'aaaa111' },
+        { quickId: c.quick_id, dependsOn: [a.quick_id] },
+        { quickId: d.quick_id, plannedFiles: ['src/d.ts'] },
+      ];
+      assert.ok(qb(dir, ['update', '--batch', id, '--updates', JSON.stringify(updates)]).success);
+      assert.deepEqual(readDoc(dir, id).items.map((it) => it.planned), [true, false, false, false]);
+      assert.ok(qb(dir, ['update', '--batch', id, '--head-revision', 'bbbb222']).success);
+      assert.deepEqual(readDoc(dir, id).items.map((it) => it.planned), [true, false, false, false]);
+      // a planned mark is never cleared by a later update
+      assert.ok(qb(dir, ['update', '--batch', id, '--updates', JSON.stringify([{ quickId: a.quick_id, dependsOn: [] }])]).success);
+      assert.equal(readDoc(dir, id).items[0].planned, true);
+    });
+  });
+
+  test('the loader refuses an unknown schema version and a malformed v2 field, and nothing is rewritten', () => {
+    const corruptions = {
+      'schema_version 3': (doc) => { doc.schema_version = 3; },
+      'schema_version 0': (doc) => { doc.schema_version = 0; },
+      'schema_version "2"': (doc) => { doc.schema_version = '2'; },
+      'no schema_version': (doc) => { delete doc.schema_version; },
+      'planned not a boolean': (doc) => { doc.items[0].planned = 'yes'; },
+      'merged not a boolean': (doc) => { doc.items[0].merged = 1; },
+      'merged without a commit': (doc) => { doc.items[0].merged = true; doc.items[0].commit = null; },
+      'merged with a merge in flight': (doc) => {
+        Object.assign(doc.items[0], { merged: true, commit: 'c0ffee1', merge_in_flight: { tip: 'cccc333', head: 'bbbb222' } });
+      },
+      'merge_in_flight not an object': (doc) => { doc.items[0].merge_in_flight = 'cccc333'; },
+      'merge_in_flight an array': (doc) => { doc.items[0].merge_in_flight = ['cccc333', 'bbbb222']; },
+      'merge_in_flight without a tip': (doc) => { doc.items[0].merge_in_flight = { head: 'bbbb222' }; },
+      'merge_in_flight with an empty head': (doc) => { doc.items[0].merge_in_flight = { tip: 'cccc333', head: '' }; },
+      'verifier_status outside the vocabulary': (doc) => { doc.items[0].verifier_status = 'verified'; },
+      'verifier_status not a string': (doc) => { doc.items[0].verifier_status = true; },
+    };
+    for (const [label, corrupt] of Object.entries(corruptions)) {
+      withProject((dir) => {
+        const id = createViaCli(dir, ['first task', 'second task']);
+        const doc = readDoc(dir, id);
+        corrupt(doc);
+        writeDoc(dir, id, doc);
+        const before = readRaw(dir, id);
+        assert.equal(qb(dir, ['resume', '--batch', id]).success, false, `${label}: resume must refuse`);
+        assert.equal(qb(dir, ['update', '--batch', id, '--updates', '[]']).success, false, `${label}: update must refuse`);
+        assert.equal(readRaw(dir, id), before, `${label}: the file is left as it was`);
+      });
+    }
+  });
+
+  test('a v2 field absent from a schema-2 item loads at its empty value and is written back explicitly', () => {
+    withProject((dir) => {
+      const id = createViaCli(dir, ['first task', 'second task']);
+      const doc = readDoc(dir, id);
+      for (const it of doc.items) for (const k of V2_FIELDS) delete it[k];
+      writeDoc(dir, id, doc);
+      assert.ok(qb(dir, ['update', '--batch', id, '--updates', '[]']).success);
+      for (const it of readDoc(dir, id).items) {
+        assert.deepEqual(v2Of(it), { planned: false, merged: false, merge_in_flight: null, verifier_status: null });
+      }
+    });
+  });
+
+  // The write guard: a write is refused when its serialization would exceed the
+  // cap the loader reads with, so the batch stays readable. The update grows the
+  // manifest by setting the first item's `dispatched_worktree` to `n` characters.
+  describe('the write guard at limit - 1, limit and limit + 1', () => {
+    function paddedBatch(dir, targetLength) {
+      const id = createViaCli(dir, ['first task', 'second task']);
+      const doc = readDoc(dir, id);
+      doc.options = { pad: '' };
+      doc.options.pad = 'x'.repeat(targetLength - serialize(doc).length);
+      writeDoc(dir, id, doc);
+      assert.equal(readRaw(dir, id).length, targetLength);
+      return { id, doc };
+    }
+
+    for (const delta of [-1, 0, 1]) {
+      test(`an update whose result is ${MAX + delta} code units ${delta > 0 ? 'is refused' : 'is written (control)'}`, () => {
+        withProject((dir) => {
+          const { id, doc } = paddedBatch(dir, MAX - 4096);
+          const grown = structuredClone(doc);
+          grown.items[0].dispatched_worktree = '';
+          const n = MAX + delta - serialize(grown).length;
+          grown.items[0].dispatched_worktree = 'a'.repeat(n);
+          assert.equal(serialize(grown).length, MAX + delta);
+          const before = readRaw(dir, id);
+
+          const update = JSON.stringify([{ quickId: doc.items[0].quick_id, dispatchedWorktree: 'a'.repeat(n) }]);
+          const r = qbPick(dir, ['update', '--batch', id, '--updates', update], 'manifest.schema_version');
+          if (delta > 0) {
+            assert.equal(r.success, false);
+            assert.equal(readRaw(dir, id), before, 'the previous BATCH.json stays intact');
+          } else {
+            assert.equal(r.success, true, r.error);
+            assert.equal(readRaw(dir, id).length, MAX + delta);
+            assert.deepEqual(readDoc(dir, id), grown);
+          }
+          assert.equal(qbPick(dir, ['resume', '--batch', id], 'eligible').success, true, 'the batch stays readable');
+        });
+      });
+    }
+
+    for (const delta of [0, 1]) {
+      test(`a completion whose result is ${MAX + delta} code units ${delta > 0 ? 'is refused before the STATE row' : 'is written (control)'}`, () => {
+        withProject((dir) => {
+          writeState(dir, stateWithQuickTasksSection());
+          const commit = 'c'.repeat(40);
+          // status "pending" -> "complete" adds 1; commit null -> "<40 chars>" adds 38
+          const { id, doc } = paddedBatch(dir, MAX + delta - 39);
+          const item = doc.items[0];
+          const batchBefore = readRaw(dir, id);
+          const stateBefore = readState(dir);
+
+          const r = qbPick(dir, ['complete', '--batch', id, '--quick-id', item.quick_id, '--description', item.description,
+            '--date', '2026-12-06', '--commit', commit], 'appended');
+          if (delta > 0) {
+            assert.equal(r.success, false);
+            assert.equal(readRaw(dir, id), batchBefore, 'the previous BATCH.json stays intact');
+            assert.equal(readState(dir), stateBefore, 'no STATE row without its BATCH.json write');
+          } else {
+            assert.equal(r.success, true, r.error);
+            assert.equal(readRaw(dir, id).length, MAX);
+            assert.equal(readDoc(dir, id).items[0].status, 'complete');
+          }
+        });
+      });
+    }
+
+    for (const delta of [0, 1]) {
+      test(`a resume whose crash-window transition makes ${MAX + delta} code units ${delta > 0 ? 'is refused' : 'is written (control)'}`, () => {
+        withProject((dir) => {
+          // status "pending" -> "complete" adds 1
+          const { id, doc } = paddedBatch(dir, MAX + delta - 1);
+          writeStateRowFor(dir, doc.items[0]);
+          const before = readRaw(dir, id);
+
+          const r = qbPick(dir, ['resume', '--batch', id], 'transitions');
+          if (delta > 0) {
+            assert.equal(r.success, false);
+            assert.equal(readRaw(dir, id), before, 'the previous BATCH.json stays intact');
+          } else {
+            assert.equal(r.success, true, r.error);
+            assert.equal(readRaw(dir, id).length, MAX);
+            assert.equal(readDoc(dir, id).items[0].status, 'complete');
+          }
+        });
+      });
+    }
+
+    test('a create whose manifest would exceed the cap writes no batch', () => {
+      withProject((dir) => {
+        const tasksFile = path.join(dir, '.planning', 'tasks.md');
+        fs.writeFileSync(tasksFile, '- first task\n- second task\n');
+        const options = JSON.stringify({ pad: 'x'.repeat(MAX - 64) });
+        const r = qbPick(dir, ['create', '--file', tasksFile, '--options', options], 'batchId');
+        assert.equal(r.success, false);
+        const batches = path.join(dir, '.planning', 'quick-batches');
+        assert.deepEqual(fs.existsSync(batches) ? fs.readdirSync(batches) : [], []);
+      });
+    });
+  });
+
+  // The write guard on the write that upgrades: the four fields the upgrade adds
+  // to every item can push a schema-1 batch that is within the cap over it. Each
+  // writer's growth is measured on this batch with the real verb: once on its
+  // schema-2 form (the writer's own change) and once on its schema-1 form (that
+  // change plus the upgrade). The padded schema-1 batch is then `k` code units
+  // under the cap, with `k` at least the writer's own growth and under its growth
+  // with the upgrade, so only the upgrade takes the write over the cap.
+  describe('the write guard on the write that upgrades a schema-1 batch', () => {
+    const commit = 'c'.repeat(40);
+    const writers = {
+      update: {
+        stateFor: () => stateWithQuickTasksSection(),
+        args: (id) => ['update', '--batch', id, '--updates', '[]'],
+        pick: 'manifest.schema_version',
+      },
+      resume: {
+        stateFor: (item) => appendQuickTaskRow(stateWithQuickTasksSection(), {
+          description: item.description, date: '2026-12-06', commit: 'feed123', quickId: item.quick_id,
+        }).value.content, // a crash after the STATE write: the resume completes the item
+        args: (id) => ['resume', '--batch', id],
+        pick: 'transitions',
+      },
+      complete: {
+        stateFor: () => stateWithQuickTasksSection(),
+        args: (id, item) => ['complete', '--batch', id, '--quick-id', item.quick_id, '--description', item.description,
+          '--date', '2026-12-06', '--commit', commit],
+        pick: 'appended',
+      },
+    };
+
+    for (const [verb, w] of Object.entries(writers)) {
+      test(`${verb}: an upgrade that takes a schema-1 batch over the cap is refused and the batch still loads as schema 1`, () => {
+        withProject((dir) => {
+          const id = createViaCli(dir, ['first task', 'second task']);
+          const v2 = readDoc(dir, id);
+          const item = v2.items[0];
+          const state = w.stateFor(item);
+          writeState(dir, state);
+
+          /** The code units `verb` adds to `doc`, run for real; STATE is put back after, and each call writes BATCH.json afresh first. */
+          const growthOf = (doc) => {
+            writeDoc(dir, id, doc);
+            const before = readRaw(dir, id).length;
+            const r = qbPick(dir, w.args(id, item), w.pick);
+            assert.equal(r.success, true, r.error);
+            const grown = readRaw(dir, id).length - before;
+            writeState(dir, state);
+            return grown;
+          };
+          const own = growthOf(structuredClone(v2));
+          const withUpgrade = growthOf(toV1(structuredClone(v2)));
+          assert.ok(withUpgrade > own, `${verb}: the upgrade grows the batch (${own} -> ${withUpgrade})`);
+          const k = own + Math.floor((withUpgrade - own) / 2);
+          assert.ok(MAX - k + own <= MAX, 'without the upgrade the write is within the cap');
+          assert.ok(MAX - k + withUpgrade > MAX, 'with the upgrade the write is over the cap');
+
+          const doc = toV1(structuredClone(v2));
+          doc.options = { pad: '' };
+          doc.options.pad = 'x'.repeat(MAX - k - serialize(doc).length);
+          writeDoc(dir, id, doc);
+          const before = readRaw(dir, id);
+          assert.equal(before.length, MAX - k);
+
+          const r = qbPick(dir, w.args(id, item), w.pick);
+          assert.equal(r.success, false, `${verb} must refuse the upgrading write`);
+          assert.equal(readRaw(dir, id), before, 'the schema-1 BATCH.json stays as it was');
+          assert.equal(readState(dir), state, 'no STATE row without its BATCH.json write');
+
+          // Without the crash-window row a resume writes nothing: it only loads the batch.
+          writeState(dir, stateWithQuickTasksSection());
+          const loaded = qbPick(dir, ['resume', '--batch', id], 'manifest.schema_version');
+          assert.equal(loaded.success, true, loaded.error);
+          assert.equal(JSON.parse(loaded.output), 1, 'the batch still loads as schema 1');
+          assert.equal(readRaw(dir, id), before);
+        });
+      });
+    }
+  });
+});

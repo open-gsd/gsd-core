@@ -498,9 +498,10 @@ Anything that shells out goes through `tests/helpers/process-seam.cjs` — never
 `spawnSync`/`execFileSync` in your suite.
 
 ```javascript
-const { runNode, runGit, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runNode, runGit, runHook, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
 
-const r = runHook(HOOK_PATH, [], { input: JSON.stringify(payload), timeoutMs: 5000 });
+const r = runHook(HOOK_PATH, [], { input: JSON.stringify(payload) });
+requireExited(r, 'my hook'); // throws unless the child ran to completion
 assert.equal(r.outcome, OUTCOME.EXITED);
 assert.equal(r.exitCode, 0);
 ```
@@ -536,14 +537,15 @@ bench OOM. Inject faults in-process through a module's `deps` parameter instead.
 Per-suite wrappers are still expected and encouraged: bind your fixture (cwd, env, payload) in a
 local helper and delegate the spawn to the seam.
 
-**Class-norm timeouts live in `tests/helpers/timeouts.cjs`** — `PROBE_TIMEOUT_MS`,
-`GIT_TIMEOUT_MS`, `BUILD_TIMEOUT_MS`, `INSTALL_TIMEOUT_MS`. These describe how long a whole CLASS
-of subprocess call takes (a CLI probe, git plumbing on a fixture repo, a hooks build, a full
-`bin/install.js` run), not a single suite's preference, so import them rather than re-declaring the
-same literal with the same comment in yet another file. Only write a local constant when a site
-genuinely differs from its class (a real `tsc` compile, a `regen:derived` run, ...). Give that
-local constant its own name, never a `timeouts.cjs` export name, and its own justifying comment
-explaining why it departs from the norm.
+**New spawn code omits `timeoutMs`.** The seam's 60000 ms hang backstop (`DEFAULT_TIMEOUT_MS`) is
+the only bound: completion decides, and a child that is killed fails through `requireExited`
+(#7148). `local/spawn-timeout-below-backstop` reports a `timeout`/`timeoutMs` below the backstop;
+the existing sites are counted in `eslint-rules/spawn-timeout-below-backstop.baseline.json` and
+migrated by #7152. The class-norm constants in `tests/helpers/timeouts.cjs` (`PROBE_TIMEOUT_MS`,
+`GIT_TIMEOUT_MS`, `BUILD_TIMEOUT_MS`, `INSTALL_TIMEOUT_MS`) that sit below the backstop are
+grandfathered by that baseline pending #7152; do not add new uses. Write a local timeout constant
+only for a bound ABOVE the backstop (a real `tsc` compile, a `regen:derived` run, ...), give it its
+own name, never a `timeouts.cjs` export name, and state the evidence that the command needs it.
 
 Every timeout constant states its evidence: the worst observed duration, the platform it came from,
 and a margin of at least 2x over it. A constant exported from `timeouts.cjs` also needs a matching
@@ -590,7 +592,7 @@ same `status`/`exitCode`/`stdout`/`stderr`/`signal`/`timedOut`/`outcome` shape:
 ```javascript
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 
-const r = runNode([BUILD_SCRIPT], { timeoutMs: BUILD_TIMEOUT_MS });
+const r = runNode([BUILD_SCRIPT]);
 throwIfFailed(r, 'build-hooks.js (before install tests)');
 ```
 
@@ -606,7 +608,7 @@ before this export existed (#3147):
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
 
 function runLint(args = []) {
-  const r = runNode([LINT_SCRIPT, ...args], { timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runNode([LINT_SCRIPT, ...args]);
   return toLegacyResult(r); // { status, stdout, stderr }
 }
 ```
@@ -631,8 +633,9 @@ Two things it deliberately rejects, because both look bounded and are not:
 - `timeout: 999999999` — anything above the 600000 ms ceiling is effectively unbounded. Size the
   number to what the command actually runs and say why in a comment.
 
-A non-literal value (`timeout: GIT_TIMEOUT_MS`) is trusted — that is the shape you should be
-writing.
+A non-literal value (`timeout: GIT_TIMEOUT_MS`) is not checked by `no-unbounded-spawn`, but
+`spawn-timeout-below-backstop` resolves it: the shape you should be writing has no sub-backstop
+bound at all, so omit `timeout` and let the seam's backstop apply.
 
 When a call genuinely needs more than the 600000 ms ceiling — a full installer run, a build plus
 generators — the escape is an inline marker comment, exactly the `// allow-test-rule: <reason>`
