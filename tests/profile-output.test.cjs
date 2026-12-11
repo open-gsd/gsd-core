@@ -21,12 +21,15 @@ const {
   homeSandboxEnv,
 } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
   PROFILING_QUESTIONS,
   CLAUDE_INSTRUCTIONS,
+  skillsTableCell,
 } = require('../gsd-core/bin/lib/profile-output.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 // ─── PROFILING_QUESTIONS data ─────────────────────────────────────────────────
 
@@ -571,6 +574,139 @@ for (const [label, skillMd] of [
     cmdGenerateClaudeMd(resolveProjectContext(dir), { output: path.join(dir, 'CLAUDE.md') }, false);
     const content = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf-8');
     assert.match(content, /^\| my-skill \| Does the thing \| `\.claude\/skills\/my-skill\/SKILL\.md` \|$/m);
+  });
+}
+
+// #7039: a plain description (its value starts on the key line, unquoted) is shown as before,
+// wrapped lines included (a ` #` in it stays text). Any other description is the YAML-parsed value, read as the skills
+// manifest and the project-skills health rule read it: no block-scalar indicator (`>`, `|`, `>-`,
+// `|-`, `|+`), no quotes, YAML comments dropped, the text after a blank line kept, and a key YAML
+// reads as null is no description. Every line break folds into one space so the skill stays one
+// table row. A block YAML refuses and a non-string description keep the line reader's value.
+const SKILL_PATH_CELL = '`.claude/skills/my-skill/SKILL.md`';
+for (const [label, descriptionYaml, expectedCell] of [
+  ['a folded (`>`) description', 'description: >\n  Explain the demo skill\n  on two lines.\n', 'Explain the demo skill on two lines.'],
+  ['a literal (`|`) description', 'description: |\n  First line.\n  Second line.\n', 'First line. Second line.'],
+  ['a two-paragraph literal (`|`) description', 'description: |\n  Para one.\n\n  Para two.\n', 'Para one. Para two.'],
+  ['a two-paragraph folded (`>`) description', 'description: >\n  Para one\n  continued.\n\n  Para two.\n', 'Para one continued. Para two.'],
+  ['a strip-chomped folded (`>-`) description', 'description: >-\n  Folded\n  and stripped.\n', 'Folded and stripped.'],
+  ['a strip-chomped literal (`|-`) description', 'description: |-\n  Literal\n  and stripped.\n', 'Literal and stripped.'],
+  ['a keep-chomped literal (`|+`) description', 'description: |+\n  Literal\n  and kept.\n\n\n', 'Literal and kept.'],
+  ['a double-quoted description', 'description: "Quoted: one line."\n', 'Quoted: one line.'],
+  ['a single-quoted description', "description: 'It''s quoted.'\n", "It's quoted."],
+  ['a plain one-line description', 'description: Does the thing\n', 'Does the thing'],
+  ['a plain description continued on indented lines', 'description: First line.\n  Second line.\n', 'First line. Second line.'],
+  ['a `|` inside a quoted description', 'description: "Reads a | b"\n', 'Reads a \\| b'],
+  ['table-row text inside a literal description', 'description: |\n  a | b\n  | c | d |\n', 'a \\| b \\| c \\| d \\|'],
+  ['runs of spaces inside a plain description', 'description: Two  spaces\tand a tab.\n', 'Two  spaces\tand a tab.'],
+  ['a carriage-return escape inside a double-quoted description', 'description: "Line one.\\r  Line two."\n', 'Line one. Line two.'],
+  ['a next-line (NEL) escape inside a double-quoted description', 'description: "Line one.\\NLine two."\n', 'Line one. Line two.'],
+  ['a line-separator escape inside a double-quoted description', 'description: "Line one.\\LLine two."\n', 'Line one. Line two.'],
+  ['a paragraph-separator escape inside a double-quoted description', 'description: "Line one.\\P\\NLine two."\n', 'Line one. Line two.'],
+  ['an escape control character inside a double-quoted description', 'description: "a\\eb\\vc\\0d\\x7Fe\\x80f\\x9Bg"\n', 'a b c d e f g'],
+  ['a ` #` inside a plain one-line description (shown as written)', 'description: Workaround for issue #123 in the parser\n', 'Workaround for issue #123 in the parser'],
+  ['a ` #` inside a plain one-line description followed by a column-0 comment line', 'description: Run #1 tests\n# a comment\n', 'Run #1 tests'],
+  ['a comment-only description (YAML null, no description)', 'description: # note\n', ''],
+  ['an empty description (YAML null, no description)', 'description:\n', ''],
+  ['an indented comment line after a plain description (as before)', 'description: First line.\n  # a YAML comment\n', 'First line. # a YAML comment'],
+  ['a no-break space after a leading `-` of a plain description (as before)', 'description: -\u00A0Run #1 tests\n', '-\u00A0Run #1 tests'],
+  ['a no-break space before a quote-led plain description (as before)', 'description: \u00A0"q" #1 x\n', '"q" #1 x'],
+  ['a ` #` on a wrapped line of a plain description (as before)', 'description: Long wrapped\n  text about issue #42 here\n', 'Long wrapped text about issue #42 here'],
+  ['a `#` inside a plain description word', 'description: Build C# projects\n', 'Build C# projects'],
+  ['frontmatter that does not parse as YAML, plain description (line-reader fallback)', 'description: fine\nbad: [unclosed\n', 'fine'],
+  ['a flow-sequence description (line-reader fallback, non-string)', 'description: [a, b]\n', '[a, b]'],
+  ['a folded description in frontmatter that does not parse as YAML (line-reader fallback)', 'description: >\n  Folded.\nbad: [unclosed\n', '> Folded.'],
+  ['a next-line block-sequence description (line-reader fallback, non-string)', 'description:\n  - a\n  - b\n', '- a - b'],
+  ['a ` #` comment after a plain next-line description', 'description:\n  Workaround for issue #123 in the parser\n', 'Workaround for issue'],
+  ['a comment-only header before a plain next-line value', 'description: # summary\n  Run tests\n', 'Run tests'],
+  ['a comment-only header before a folded next-line value', 'description: # summary\n  >\n    Folded\n    text.\n', 'Folded text.'],
+  ['a comment-only header and a comment line before a folded next-line value', 'description: # summary\n  # explanation\n  >\n    Folded text.\n', 'Folded text.'],
+  ['a double-quoted next-line value', 'description:\n  "Quoted on the next line."\n', 'Quoted on the next line.'],
+  ['a blank line before a double-quoted next-line value', 'description:\n\n  "Quoted text."\n', 'Quoted text.'],
+  ['a `#` right after the colon (line-reader fallback)', 'description:#x\n', '#x'],
+  ['a duplicate description key (last one wins)', 'description: one\ndescription: two\n', 'two'],
+  ['a plain description key followed by a folded (`>`) one', 'description: one\ndescription: >\n  Folded\n  two.\n', 'Folded two.'],
+  ['an empty description line with a plain value on the next line', 'description:\n  Plain on\n  the next lines.\n', 'Plain on the next lines.'],
+  // ReDoS smoke (ADR-3212 §5): behavioral, not timing — a fold that backtracks over a long run
+  // of spaces fails the run by timeout rather than by assertion.
+  ['100,000 spaces inside a plain description', `description: a${' '.repeat(100000)}b\n`, `a${' '.repeat(100000)}b`],
+  ['100,000 spaces around a line break inside a double-quoted description', `description: "a${' '.repeat(100000)}\\n${' '.repeat(100000)}b"\n`, 'a b'],
+]) {
+  test(`#7039: project skill with ${label}: the skills table cell holds the parsed text on one row`, () => {
+    const skillMd = `---\nname: my-skill\n${descriptionYaml}---\n\nBody\n`;
+    const dir = makeTempProject({ '.claude/skills/my-skill/SKILL.md': skillMd });
+    cmdGenerateClaudeMd(resolveProjectContext(dir), { output: path.join(dir, 'CLAUDE.md') }, false);
+    const content = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf-8');
+    const rows = splitLines(content).filter((line) => line.startsWith('| my-skill |'));
+    assert.deepStrictEqual(rows, [`| my-skill | ${expectedCell} | ${SKILL_PATH_CELL} |`]);
+  });
+}
+
+test('#7039: project skill with a CRLF folded description: the skills table cell holds the parsed text on one row', () => {
+  const skillMd = '---\r\nname: my-skill\r\ndescription: >\r\n  Windows\r\n  line endings.\r\n\r\n  Second paragraph.\r\n---\r\n\r\nBody\r\n';
+  const dir = makeTempProject({ '.claude/skills/my-skill/SKILL.md': skillMd });
+  cmdGenerateClaudeMd(resolveProjectContext(dir), { output: path.join(dir, 'CLAUDE.md') }, false);
+  const content = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf-8');
+  const rows = splitLines(content).filter((line) => line.startsWith('| my-skill |'));
+  assert.deepStrictEqual(rows, [`| my-skill | Windows line endings. Second paragraph. | ${SKILL_PATH_CELL} |`]);
+});
+
+// #7039 property: whatever the description text, its skills-table cell is one table cell on one
+// row: no line terminator (LF, CR, NEL, LS, PS), no C0/C1 control but tab, no DEL, every `|`
+// escaped, no surrounding whitespace, and every other character of the text kept in order.
+const isControl = (code) => (code <= 0x1f && code !== 0x09) || (code >= 0x7f && code <= 0x9f);
+test('#7039 property: a skills-table cell has no line terminator, no control character and no unescaped pipe', () => {
+  // The characters the cell rewrites, weighted over any code point so runs such as `\\|` occur.
+  const unit = fc.oneof(
+    {
+      weight: 4,
+      arbitrary: fc.constantFrom('\\', '|', '\n', '\r', '\u0085', '\u2028', '\u2029', '\t', ' ', '\u0000', '\u001b', '\u007f', '\u009b', 'a', '#'),
+    },
+    { weight: 1, arbitrary: fc.string({ unit: 'binary', minLength: 1, maxLength: 1 }) },
+  );
+  fc.assert(
+    fc.property(fc.string({ unit, maxLength: 60, size: 'max' }), (text) => {
+      const cell = skillsTableCell(text);
+      for (const ch of cell) {
+        const code = ch.codePointAt(0);
+        assert.ok(!isControl(code) && code !== 0x2028 && code !== 0x2029, `U+${code.toString(16)} in ${JSON.stringify(cell)}`);
+      }
+      assert.ok(!cell.replace(/\\[\\|]/g, '').includes('|'), `unescaped pipe in ${JSON.stringify(cell)}`);
+      assert.equal(cell, cell.trim());
+      // Nothing but whitespace and control characters is lost: unescaped, the cell keeps every other
+      // character of the text, in order.
+      const visible = (value) => [...value].filter((ch) => !/\s/.test(ch) && !isControl(ch.codePointAt(0))).join('');
+      assert.equal(visible(cell.replace(/\\([\\|])/g, '$1')), visible(text));
+    }),
+  );
+});
+
+// #7039 property: a one-line text with no line terminator, control character, backslash or pipe
+// is its own cell, trimmed: runs of spaces and tabs inside it are kept.
+test('#7039 property: a skills-table cell keeps the inner whitespace of a one-line text', () => {
+  const unit = fc.oneof(
+    { weight: 2, arbitrary: fc.constantFrom(' ', '  ', '\t', 'a', '#', 'é') },
+    { weight: 1, arbitrary: fc.string({ unit: 'grapheme-ascii', minLength: 1, maxLength: 1 }).filter((ch) => ch !== '\\' && ch !== '|') },
+  );
+  fc.assert(
+    fc.property(fc.string({ unit, maxLength: 60, size: 'max' }), (text) => {
+      assert.equal(skillsTableCell(text), text.trim());
+    }),
+  );
+});
+
+// #7039: a skill without usable frontmatter keeps today's row — its directory name and an empty
+// description cell.
+for (const [label, skillMd] of [
+  ['no frontmatter', '# My skill\n\nBody\n'],
+  ['unterminated frontmatter', '---\nname: other-name\ndescription: >\n  Never closed.\n\nBody\n'],
+]) {
+  test(`#7039: project skill with ${label}: listed under its directory name with an empty description`, () => {
+    const dir = makeTempProject({ '.claude/skills/my-skill/SKILL.md': skillMd });
+    cmdGenerateClaudeMd(resolveProjectContext(dir), { output: path.join(dir, 'CLAUDE.md') }, false);
+    const content = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf-8');
+    const rows = splitLines(content).filter((line) => line.startsWith('| my-skill |'));
+    assert.deepStrictEqual(rows, [`| my-skill |  | ${SKILL_PATH_CELL} |`]);
   });
 }
   });
