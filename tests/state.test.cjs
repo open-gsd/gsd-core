@@ -24272,3 +24272,61 @@ describe('#6174 CLI results', () => {
   });
 });
 }
+
+describe('#7010: CLI state add-decision treats frontmatter current_phase null/~ as absent', () => {
+  test('records [Phase ?] when current_phase is null or ~ with no body phase, and falls back to body phase when present', (t) => {
+    for (const spelling of ['null', '~']) {
+      const noBodyDir = createFixture();
+      t.after(() => cleanup(noBodyDir));
+      const noBodyStatePath = path.join(noBodyDir, '.planning', 'STATE.md');
+      fs.writeFileSync(
+        noBodyStatePath,
+        [
+          '---',
+          `current_phase: ${spelling}`,
+          'status: planning',
+          '---',
+          '# Project State',
+          '',
+          '### Decisions',
+          '',
+          'None yet.',
+          '',
+        ].join('\n'),
+      );
+      const noBodyRes = runGsdTools(['state', 'add-decision', '--summary', 'Defer cache'], noBodyDir);
+      assert.strictEqual(noBodyRes.success, true, noBodyRes.error);
+      const noBodyWritten = fs.readFileSync(noBodyStatePath, 'utf-8');
+      assert.match(noBodyWritten, /- \[Phase \?\]: Defer cache/);
+      assert.doesNotMatch(noBodyWritten, /- \[Phase (?:null|~)\]:/);
+
+      const fallbackDir = createFixture();
+      t.after(() => cleanup(fallbackDir));
+      const fallbackStatePath = path.join(fallbackDir, '.planning', 'STATE.md');
+      fs.writeFileSync(
+        fallbackStatePath,
+        [
+          '---',
+          `current_phase: ${spelling}`,
+          'status: executing',
+          '---',
+          '# Project State',
+          '',
+          '## Current Position',
+          '',
+          'Phase: 3 of 5 (Core)',
+          '',
+          '### Decisions',
+          '',
+          'None yet.',
+          '',
+        ].join('\n'),
+      );
+      const fallbackRes = runGsdTools(['state', 'add-decision', '--summary', 'Use retries'], fallbackDir);
+      assert.strictEqual(fallbackRes.success, true, fallbackRes.error);
+      const fallbackWritten = fs.readFileSync(fallbackStatePath, 'utf-8');
+      assert.match(fallbackWritten, /- \[Phase 3\]: Use retries/);
+      assert.doesNotMatch(fallbackWritten, /- \[Phase (?:null|~)\]:/);
+    }
+  });
+});

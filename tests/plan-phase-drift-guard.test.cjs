@@ -1839,15 +1839,20 @@ describe('plan-phase step 13b records the phase name and plan count (#6257)', ()
   const fs13 = require('fs');
   const os13 = require('os');
   const path13 = require('path');
-  const { runHook: runBash, assertSeamExit } = require('./helpers/process-seam.cjs');
+  const { runHook: runBash, runGit, OUTCOME, formatSeamResult, assertSeamExit, requireExited } = require('./helpers/process-seam.cjs');
   const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
   const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
   const { cleanup: cleanup13 } = require('./helpers.cjs');
-  const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+  const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 
   const GSD_TOOLS = path13.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
-  const HAS_BASH = runBash('-c', ['command -v bash'], { interpreter: 'bash' }).exitCode === 0;
+  const bashProbe = runBash('-c', ['command -v bash'], { interpreter: 'bash' });
+  const bashAbsent = bashProbe.outcome === OUTCOME.SPAWN_FAILED && bashProbe.code === 'ENOENT';
+  if (!bashAbsent) {
+    requireExited(bashProbe, 'bash probe');
+    if (bashProbe.exitCode !== 0) throw new Error(`bash probe failed: ${formatSeamResult(bashProbe)}`);
+  }
+  const HAS_BASH = !bashAbsent;
 
   // The fence that calls state.planned-phase, exactly as shipped; the placeholder is what the runtime fills in.
   function step13bFence() {
@@ -1874,7 +1879,7 @@ describe('plan-phase step 13b records the phase name and plan count (#6257)', ()
     try {
       const env = { ...process.env, NAME_OUT: name, NAME_RC: String(nameRc), COUNT_OUT: count, CALL_LOG: log };
       if (ws) env.GSD_WS = ws; else delete env.GSD_WS;
-      const res = runBash('-c', [script], { interpreter: 'bash', env });
+      const res = requireExited(runBash('-c', [script], { interpreter: 'bash', env }), 'step 13b stub');
       const calls = fs13.existsSync(log) ? splitLines(fs13.readFileSync(log, 'utf8')).filter(Boolean) : [];
       return { res, calls, planned: calls.filter((c) => c.includes('state.planned-phase')) };
     } finally {
@@ -1923,7 +1928,7 @@ describe('plan-phase step 13b records the phase name and plan count (#6257)', ()
   function realStep({ roadmap }) {
     const proj = fs13.mkdtempSync(path13.join(os13.tmpdir(), 'gsd-6257-real-'));
     try {
-      gitOrThrow(['init', '-q'], { cwd: proj, timeoutMs: PROBE_TIMEOUT_MS });
+      throwIfFailed(runGit(['init', '-q'], { cwd: proj }), 'step 13b fixture: git init');
       const phaseDir = path13.join(proj, '.planning', 'phases', '01-foundation-setup');
       fs13.mkdirSync(phaseDir, { recursive: true });
       fs13.writeFileSync(path13.join(proj, '.planning', 'ROADMAP.md'), roadmap);
@@ -1937,7 +1942,7 @@ describe('plan-phase step 13b records the phase name and plan count (#6257)', ()
       const env = { ...process.env, GSD_TOOLS };
       for (const k of ['GSD_WS', 'GSD_WORKSTREAM', 'GSD_PROJECT']) delete env[k];
       const script = `set -u\ngsd_run() { node "$GSD_TOOLS" "$@"; }\n${step13bFence()}`;
-      const res = runBash('-c', [script], { interpreter: 'bash', cwd: proj, env, timeoutMs: PROBE_TIMEOUT_MS });
+      const res = requireExited(runBash('-c', [script], { interpreter: 'bash', cwd: proj, env }), 'step 13b real commands');
       return { res, state: fs13.readFileSync(path13.join(proj, '.planning', 'STATE.md'), 'utf8') };
     } finally {
       cleanup13(proj);
