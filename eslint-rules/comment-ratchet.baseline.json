@@ -9,7 +9,7 @@
     "block": 1
   },
   "bin/install.js": {
-    "block": 56
+    "block": 55
   },
   "eslint-rules/lib/comment-ratchet.cjs": {
     "block": 1

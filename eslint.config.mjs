@@ -31,6 +31,7 @@ import noUnboundedDirnameWalk from './eslint-rules/no-unbounded-dirname-walk.cjs
 import normalizePathInContent from './eslint-rules/normalize-path-in-content.cjs';
 import requireFsOpFallback from './eslint-rules/require-fs-op-fallback.cjs';
 import noUnboundedSpawn from './eslint-rules/no-unbounded-spawn.cjs';
+import spawnTimeoutBelowBackstop from './eslint-rules/spawn-timeout-below-backstop.cjs';
 import noDuplicateFoldMarker from './eslint-rules/no-duplicate-fold-marker.cjs';
 import requireSubprocessTimeout from './eslint-rules/require-subprocess-timeout.cjs';
 import noExternalRequireInBin from './eslint-rules/no-external-require-in-bin.cjs';
@@ -91,6 +92,7 @@ const localPlugin = {
     'normalize-path-in-content': normalizePathInContent,
     'require-fs-op-fallback': requireFsOpFallback,
     'no-unbounded-spawn': noUnboundedSpawn,
+    'spawn-timeout-below-backstop': spawnTimeoutBelowBackstop,
     'no-duplicate-fold-marker': noDuplicateFoldMarker,
     'require-subprocess-timeout': requireSubprocessTimeout,
     'no-external-require-in-bin': noExternalRequireInBin,
@@ -998,6 +1000,13 @@ export default tseslint.config(
       // exemption surface. The only sanctioned escapes are an explicit `timeout` on
       // a raw spawn or the `// allow-spawn-timeout-ceiling: <reason>` marker.
       'local/no-unbounded-spawn': 'error',
+      // #7148: a spawn's bound is the process seam's hang backstop, not a performance budget. A
+      // `timeout`/`timeoutMs` between 0 and DEFAULT_TIMEOUT_MS (tests/helpers/process-seam.cjs) kills a
+      // healthy child on a slow runner and hides the kill behind empty stdout. Completion decides.
+      // Pre-existing sites are counted in eslint-rules/spawn-timeout-below-backstop.baseline.json: a file
+      // may not exceed its entry; headroom from removed sites stays until the generator's --write lowers it.
+      // No eslint-disable escape, same policy as no-unbounded-spawn.
+      'local/spawn-timeout-below-backstop': 'error',
       // Ban a bare numeric `timeout`/`timeoutMs` literal in tests (DEFECT.AD-HOC-TIMEOUT-LITERAL,
       // #4428): two independently-guessed copies of the same magic number can drift apart, or
       // collide exactly into a zero-margin race. No allowlist: the epic (#4445) migrated every

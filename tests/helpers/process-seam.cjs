@@ -158,6 +158,20 @@ function assertSeamExit(assert, r, expected = 0, extra = '') {
   );
 }
 
+/**
+ * Return `r` when the child ran to completion (outcome EXITED, any exit code) and throw
+ * otherwise. A child that was killed, timed out, overflowed its buffer or never started has no
+ * stdout worth parsing; the error carries `label`, the seam's one-line account and the stderr
+ * tail, so the failure names the child instead of surfacing later as a JSON parse error (#7148).
+ * A non-zero exit does not throw: the caller asserts on `exitCode`.
+ */
+function requireExited(r, label) {
+  if (r.outcome === OUTCOME.EXITED) return r;
+  throw new Error(
+    `${label} did not run to completion: ${formatSeamResult(r)}\nstderr: ${String(r.stderr).slice(-STDERR_TAIL_CHARS)}`,
+  );
+}
+
 function slowThresholdMs() {
   const raw = process.env[SLOW_SPAWN_ENV];
   return typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : DEFAULT_SLOW_SPAWN_MS;
@@ -542,6 +556,8 @@ module.exports = {
   toSeamResult: finishSeamResult,
   formatSeamResult,
   assertSeamExit,
+  requireExited,
+  STDERR_TAIL_CHARS,
   SPAWN_LOG_ENV,
   SLOW_SPAWN_ENV,
   SPAWN_RECORD_TYPE,
