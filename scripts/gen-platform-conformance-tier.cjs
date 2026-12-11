@@ -347,6 +347,13 @@ const NOISY_FOR_SOURCE_REACHABILITY = new Set(['symlink-keyword']);
  */
 const ALWAYS_REAL_OS = new Map([
   [
+    'tests/uat-record-result.test.cjs',
+    'Exercises uat.record-result (#6390), whose write is a temp file renamed over the existing UAT ' +
+      '(writeFileAtomic -> retryRenameSync, src/uat.cts) and whose --commit pathspec is path.relative ' +
+      'turned POSIX (commitUatFile); the Windows rename-over-existing/EBUSY retry and the \\ separator ' +
+      'branch are unreachable on Linux, and the file carries no content signal for either.',
+  ],
+  [
     'tests/external-descriptor-confinement.test.cjs',
     'Exercises isPathConfined (src/external-descriptor-trust.cts:41-49), which uses the ambient ' +
       'path module (path.resolve/path.sep) with no platform injection; its win32 branch (drive ' +

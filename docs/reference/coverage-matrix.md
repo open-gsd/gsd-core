@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 98 | 98 | 98 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 99 | 99 | 99 | 0 | 0 |
 | [Config keys](#config-keys) | 130 | 130 | 130 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 32 | 32 | 32 | 0 | 0 |
@@ -193,6 +193,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `todo.match-phase` | [CLI-TOOLS.md#todo-match-phase-phase](../CLI-TOOLS.md#todo-match-phase-phase) | Reference | n/a | — |
 | `uat.classify-coverage` | [COMMANDS.md#summary-coverage-block](../COMMANDS.md#summary-coverage-block) | Reference | 2/2 | — |
 | `uat.complete-session` | [CLI-TOOLS.md#uat-complete-session-uat-file---message-text](../CLI-TOOLS.md#uat-complete-session-uat-file---message-text) | Reference | 1/1 | — |
+| `uat.record-result` | [CLI-TOOLS.md#uat-record-result-uat-file-n---result-outcome-flags](../CLI-TOOLS.md#uat-record-result-uat-file-n---result-outcome-flags) | Reference | 8/8 | — |
 | `uat.render-checkpoint` | [CLI-TOOLS.md#uat-render-checkpoint---file-path](../CLI-TOOLS.md#uat-render-checkpoint---file-path) | Reference | 1/1 | — |
 | `update-context` | [CLI-TOOLS.md#environment-and-codebase-map-helpers](../CLI-TOOLS.md#environment-and-codebase-map-helpers) | Reference | 3/3 | — |
 | `user-story.validate` | [CLI-TOOLS.md#user-storyvalidate---story-text](../CLI-TOOLS.md#user-storyvalidate---story-text) | Reference | 1/1 | — |

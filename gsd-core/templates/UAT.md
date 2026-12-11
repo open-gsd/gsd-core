@@ -105,7 +105,7 @@ blocked: [N]
 
 **Summary:**
 - OVERWRITE counts after each response
-- Tracks: total, passed, issues, pending, skipped
+- Tracks: total, passed, issues, pending, skipped, blocked
 
 **Gaps:**
 - APPEND only when issue found (YAML format)
@@ -262,6 +262,7 @@ passed: 5
 issues: 1
 pending: 0
 skipped: 0
+blocked: 0
 
 ## Gaps
 

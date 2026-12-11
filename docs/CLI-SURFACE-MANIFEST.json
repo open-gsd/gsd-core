@@ -1107,6 +1107,25 @@
       "workstreamScoped": false
     },
     {
+      "verb": "uat.record-result",
+      "aliases": [
+        "uat record-result"
+      ],
+      "positionals": 4,
+      "flags": {
+        "blocked-by": "value",
+        "commit": "boolean",
+        "deferred": "boolean",
+        "message": "value",
+        "reason": "value",
+        "replace": "boolean",
+        "result": "value",
+        "severity": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
       "verb": "uat.render-checkpoint",
       "aliases": [
         "uat render-checkpoint"

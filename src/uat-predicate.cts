@@ -32,6 +32,7 @@ const { normalizeLineEndings, countMatchedSummaries } = coreUtils;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planScanMod = require('./plan-scan.cjs');
 const { isRootPlanFile } = planScanMod;
+import { escapeRegex } from './pattern.cjs';
 
 // Two CommonMark-legal line terminators (LINE SEPARATOR, PARAGRAPH SEPARATOR)
 // that a naive `split('\n')`-only scan would not treat as line breaks.
@@ -123,11 +124,17 @@ const PASSING_RESULTS = new Set(['passed', 'pass']);
 // deferral template prefix ("Deferred follow-up: …", #1921) is a deliberately
 // deferred follow-up: non-blocking. Quote-tolerant (the writer wraps the value
 // in double quotes) and case-insensitive (human-edited files vary). Anything
-// else — a reasonless skip, a non-deferral reason — still blocks. PARITY: this
-// matcher and the writer template in gsd-core/workflows/verify-work.md
-// (process_response) are two halves of one contract, pinned together by
-// tests/verify-work-deferred-promotion.test.cjs.
-const DEFERRED_REASON_RE = /^["']?deferred follow-up\b/i;
+// else — a reasonless skip, a non-deferral reason — still blocks.
+//
+// #6390: this module is the ONE owner of the prefix. The writer
+// (`uat.record-result --deferred`, src/uat.cts) writes `DEFERRED_REASON_PREFIX`
+// and the audit-uat categorizer tests `DEFERRED_REASON_RE`; no other copy
+// exists. Writer/reader parity is pinned by
+// tests/verify-work-deferred-promotion.test.cjs and tests/uat-record-result.test.cjs.
+// The matcher is the prefix without its colon followed by a word boundary, the
+// same pattern as before.
+const DEFERRED_REASON_PREFIX = 'Deferred follow-up:';
+const DEFERRED_REASON_RE = new RegExp(`^["']?${escapeRegex(DEFERRED_REASON_PREFIX.replace(/:$/, ''))}\\b`, 'i');
 // Trust note (#4546 review): the reason line is user-authored state — an
 // author could equally write `result: passed` — so this prefix is an
 // AUTHORING contract with the verify-work writer, not a security boundary.
@@ -755,4 +762,7 @@ export = {
   // parser/validator, independent of a full evaluateUatPassed round-trip.
   parseGapsEntries,
   isTestGapResolved,
+  // #6390: the deferred-reason prefix's one owner (writer, gate and audit).
+  DEFERRED_REASON_PREFIX,
+  DEFERRED_REASON_RE,
 };

@@ -1,0 +1,5 @@
+---
+type: Added
+pr: 6390
+---
+**`gsd-tools query uat.record-result` records one UAT test result, and `/gsd-verify-work` writes each answer when it is given** — the model used to hand-edit `*-UAT.md` for every result and kept results in memory between batched writes, so a context reset lost every answer since the last write, and a hand edit could drop the `## Deferred Follow-Ups` entry, invent fields or mistype the counts. The verb writes the row `process_response` specifies for `pass`, `skipped` (with `--deferred` for a deferred follow-up), `blocked`, `issue` and `pending`, plus the test's Gaps or Deferred Follow-Ups entry, recomputes `## Summary` (now with `blocked`) and `## Current Test`, stamps `updated` and writes atomically; `--replace` changes a recorded result and `--commit` commits the file alone. A plain skip whose reason starts with `Deferred follow-up` is refused, so it cannot pass `phase uat-passed` without its Deferred Follow-Ups entry. The deferred-reason prefix now has one owner, shared by the writer, `phase uat-passed` and `audit-uat`. (#6390)

@@ -355,6 +355,7 @@ module.exports = {
   "tests/timeout-evidence.test.cjs",
   "tests/todos-workstream-scope.test.cjs",
   "tests/uat-complete-session.test.cjs",
+  "tests/uat-record-result.test.cjs",
   "tests/ui-auditor-screenshot-block.test.cjs",
   "tests/ui-interaction-capture.test.cjs",
   "tests/undo-commit-selection-4465.test.cjs",

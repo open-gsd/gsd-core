@@ -1807,6 +1807,27 @@ Closes a UAT session. The file must resolve inside the project root. The verb se
 
 A frontmatter block that cannot be parsed is refused: nothing is written or committed.
 
+### `uat record-result <uat-file> <N> --result <outcome> [flags]`
+
+Records one test result in a UAT file; `/gsd-verify-work` calls it once per answer. The file must resolve inside the project root. The verb rewrites test `N`'s `result:` line and its outcome lines, and keeps every other line of the test as it is. The row and its extra entry, per `--result`:
+
+| `--result` | Row written | Flags |
+|------------|-------------|-------|
+| `pass` | `result: pass` | none |
+| `skipped` | `result: skipped`, `reason: "TEXT"` | `--reason` required. The session can complete with this row, but `phase uat-passed` blocks it. A reason that starts with `Deferred follow-up` is refused without `--deferred` |
+| `skipped --deferred` | `result: skipped`, `reason: "Deferred follow-up: TEXT"`, plus a `## Deferred Follow-Ups` entry (`test`, `idea`, `deferred_at`) | `--reason` required. Never a gap; `phase uat-passed` passes it |
+| `blocked` | `result: blocked`, `blocked_by: TAG`, `reason: "TEXT"` when given | `--blocked-by`: `server`, `physical-device`, `release-build`, `third-party`, `prior-phase` or `other` (default) |
+| `issue` | `result: issue`, `reported: "TEXT"`, `severity: S`, plus a `## Gaps` entry with `gap_id: G-{phase}-{N}` | `--reason` required; `--severity`: `blocker`, `major` (default), `minor` or `cosmetic` |
+| `pending` | `result: [pending]` | `--replace` required |
+
+Any other flag combination is refused. Text is written as a one-line double-quoted scalar: `\` and `"` are escaped and line breaks become spaces. `{phase}` is the phase number in the file name (`05-UAT.md` → `05`). An issue on a test whose earlier gap is `resolved` is a regression and gets the next free `G-{phase}-{N}-r{k}` (from `k = 2`); the resolved entry stays.
+
+A row whose result is not `[pending]` is changed only with `--replace`, which also removes what the old result added: the test's Deferred Follow-Ups entry, or its failed gap if that gap has no `root_cause` and `artifacts`/`missing` are still `[]`. A diagnosed gap is never removed: such a replace is refused. Recording the same result again writes nothing.
+
+Every write also recomputes `## Summary` (`total`, `passed`, `issues`, `pending`, `skipped`, `blocked`), sets `## Current Test` to the first pending test (left alone when none remains), sets the frontmatter `updated` to the current time and `status` back to `testing` from `complete`, `partial` or `diagnosed`. The file is written to a temporary file and renamed into place. Finishing the session stays with `uat complete-session`.
+
+Output: `{test, result, changed, gap_id?, summary, next_test}`; `next_test` is `{number, name}` or `null`. `--commit` commits the UAT file alone (honoring `commit_docs`) with `--message` or `test({phase}): record UAT test N`, and adds `committed` and, when nothing was committed, `reason` (`unchanged` when nothing changed). A refusal writes nothing; with `--json-errors` its payload carries `refusal`: `invalid_flags`, `invalid_test_number`, `missing_tests_section`, `unknown_test`, `duplicate_test`, `malformed_row`, `not_pending`, `gap_not_removable`, `no_phase_number` or `frontmatter_unparseable`.
+
 ### `todo match-phase <phase>`
 
 Ranks the pending todos in `.planning/todos/pending/*.md` by relevance to a phase. Each todo's `title:` (default `Untitled`), `area:` (default `general`) and `files:` lines are read; the rest of the body contributes its first 200 characters. Output: `{phase, matches, todo_count}`, where `matches` is `[{file, title, area, score, reasons}]` for every todo scoring above zero, highest score first, and `todo_count` is the number of pending todos read. The score is the sum of:

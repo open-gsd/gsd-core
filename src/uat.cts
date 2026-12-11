@@ -13,10 +13,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
-const { output, error, captureStdoutMaybeSync, resolveAtFileOutput } = io;
+const { output, error, captureStdoutMaybeSync, resolveAtFileOutput, ERROR_REASON, formatDiagnosticToken } = io;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import markdownSectionizer = require('./markdown-sectionizer.cjs');
-const { collectSection, withSection, tokenizeHeadings, stripFencedCode, scanFencedBlocks } = markdownSectionizer;
+const { collectSection, withSection, replaceSection, tokenizeHeadings, stripFencedCode, scanFencedBlocks } = markdownSectionizer;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import markdownTable = require('./markdown-table.cjs');
 const { splitTableRow, isDelimiterRow } = markdownTable;
@@ -46,6 +46,10 @@ const { reportStatusOf, isReportContained, VERIFICATION_STATUS } = verificationM
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import pristineBaseline = require('./pristine-baseline.cjs');
 const { gitExec } = pristineBaseline;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6390: the predicate's `export =` module owns the deferred-reason prefix and matcher
+import uatPredicateMod = require('./uat-predicate.cjs');
+const { DEFERRED_REASON_PREFIX, DEFERRED_REASON_RE } = uatPredicateMod;
+import { retryRenameSync } from './shell-command-projection.cjs';
 import { sanitizeForDisplay, PathAcceptance } from './security.cjs';
 import { requirePlanningArtifactPath, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
@@ -819,7 +823,17 @@ function cmdUatCompleteSession(
   }
   fs.writeFileSync(resolvedPath, result.content);
   const message = options.message || `test: complete UAT session (${relPath})`;
+  output({ changed: true, status: result.status, ...commitUatFile(ctx, relPath, message) }, raw);
+}
 
+/**
+ * Commit ONE already-written UAT file through the existing `cmdCommit`
+ * internals (honoring `commit_docs`), reading `cmdCommit`'s own result back via
+ * the shared `captureStdoutMaybeSync` helper (#5105 review S9) instead of
+ * assuming success. Shared by `uat.complete-session` and `uat.record-result
+ * --commit` (#6390), so the two report a commit the same way.
+ */
+function commitUatFile(ctx: ProjectContext, relPath: string, message: string): { committed: boolean; reason?: string } {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const commandsMod = require('./commands.cjs') as {
     cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean): void;
@@ -827,16 +841,15 @@ function cmdUatCompleteSession(
     commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown>, files: string[] | undefined): { resolved: boolean };
   };
   // The UAT file is already written, so a commit the context refuses (not a git repository, or a file
-  // outside the worktree) is reported in the envelope, never raised: this command's exit code answers
-  // "did the session complete", and `committed:false` + `reason` answers the commit. cmdCommit's own order
+  // outside the worktree) is reported in the envelope, never raised: the command's exit code answers
+  // "was the file written", and `committed:false` + `reason` answers the commit. cmdCommit's own order
   // is kept: a commit_docs skip wins over a refusal, so the refusal is checked only when the policy would
   // commit; otherwise cmdCommit below reports the skip itself.
   const wouldCommit = commandsMod.commitDocsPolicyFor(ctx, loadConfig(ctx), [relPath]).resolved;
   const refusal = wouldCommit ? commandsMod.commitRefusal(ctx, [relPath], undefined) : null;
   if (refusal) {
     process.stderr.write(`${refusal.message}\n`);
-    output({ changed: true, status: result.status, committed: false, reason: refusal.reason }, raw);
-    return;
+    return { committed: false, reason: refusal.reason };
   }
   // `raw: false` — cmdCommit's `raw: true` shape emits only a bare hash/reason
   // STRING (its own `output(result, raw, hash || 'committed')` rawValue arm),
@@ -850,8 +863,6 @@ function cmdUatCompleteSession(
     commandsMod.cmdCommit(ctx, message, [relPath], false, false, false);
   }) as string;
 
-  let committed = false;
-  let reason: string | undefined;
   try {
     // io.cjs's output() redirects a >50KB JSON payload to a tmpfile and emits
     // `@file:<path>` instead (never the case for a commit result in practice,
@@ -860,18 +871,596 @@ function cmdUatCompleteSession(
     // gsd-tools.cjs uses for its own `@file:` resolution.
     const capturedJson = resolveAtFileOutput(captured);
     const commitResult = JSON.parse(capturedJson) as { committed?: unknown; reason?: unknown };
-    committed = commitResult.committed === true;
-    if (!committed && typeof commitResult.reason === 'string') reason = commitResult.reason;
+    const committed = commitResult.committed === true;
+    if (!committed && typeof commitResult.reason === 'string') return { committed, reason: commitResult.reason };
+    return { committed };
   } catch {
-    reason = 'commit_output_unparseable';
+    return { committed: false, reason: 'commit_output_unparseable' };
+  }
+}
+
+// ─── uat.record-result (#6390) ────────────────────────────────────────────────
+//
+// Writes ONE test's result, replacing the model's hand edit of `*-UAT.md` in
+// verify-work's process_response. The verb owns the row's `result` line and its
+// outcome lines (`reason`, `blocked_by`, `reported`, `severity`), the test's
+// `## Gaps` / `## Deferred Follow-Ups` entry, `## Summary`, `## Current Test`,
+// and the frontmatter `updated` / `status`. Every other byte is preserved.
+
+const RECORD_RESULTS = ['pass', 'skipped', 'blocked', 'issue', 'pending'] as const;
+type RecordResult = typeof RECORD_RESULTS[number];
+const BLOCKED_BY_TAGS = ['server', 'physical-device', 'release-build', 'third-party', 'prior-phase', 'other'];
+const SEVERITIES = ['blocker', 'major', 'minor', 'cosmetic'];
+const ROW_OWNED_KEYS = new Set(['result', 'reason', 'blocked_by', 'reported', 'severity']);
+const SUMMARY_KEYS = ['total', 'passed', 'issues', 'pending', 'skipped', 'blocked'] as const;
+type UatSummaryCounts = Record<typeof SUMMARY_KEYS[number], number>;
+
+/** Why `uat.record-result` refused; the `refusal` field of its `--json-errors` payload. */
+const UAT_RECORD_REFUSAL = Object.freeze({
+  INVALID_FLAGS: 'invalid_flags',
+  INVALID_TEST_NUMBER: 'invalid_test_number',
+  MISSING_TESTS_SECTION: 'missing_tests_section',
+  UNKNOWN_TEST: 'unknown_test',
+  DUPLICATE_TEST: 'duplicate_test',
+  MALFORMED_ROW: 'malformed_row',
+  NOT_PENDING: 'not_pending',
+  GAP_NOT_REMOVABLE: 'gap_not_removable',
+  NO_PHASE_NUMBER: 'no_phase_number',
+  FRONTMATTER_UNPARSEABLE: 'frontmatter_unparseable',
+});
+type UatRecordRefusalValue = typeof UAT_RECORD_REFUSAL[keyof typeof UAT_RECORD_REFUSAL];
+
+class UatRecordRefusal extends Error {
+  readonly refusal: UatRecordRefusalValue;
+  constructor(refusal: UatRecordRefusalValue, message: string) {
+    super(message);
+    this.refusal = refusal;
+  }
+}
+
+interface RecordUatResultInput {
+  test: number;
+  result: string;
+  reason?: string | null;
+  deferred?: boolean;
+  blockedBy?: string | null;
+  severity?: string | null;
+  replace?: boolean;
+  /** The phase number from the UAT filename, for `gap_id`; null when it has none. */
+  phaseNum?: string | null;
+}
+
+interface RecordUatResultOutcome {
+  changed: boolean;
+  content: string;
+  gapId: string | null;
+  summary: UatSummaryCounts;
+  nextTest: { number: number; name: string } | null;
+}
+
+/**
+ * Line terminators every UAT reader splits on (`\n`, `\r`, and the
+ * U+2028/U+2029 separators `uat-predicate.cts` treats as line breaks): a run of
+ * them becomes one space, so user text can never start a line of structure.
+ */
+const TEXT_LINE_BREAKS_RE = /[\r\n\u2028\u2029]+/g;
+
+/** User text as a one-line YAML double-quoted scalar: `\` and `"` escaped, line breaks flattened. */
+function serializeUatText(text: string): string {
+  return `"${text.replace(TEXT_LINE_BREAKS_RE, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/** An inline scalar read back by `extractScalarField`, unquoted (used for `expected:` → gap `truth`). */
+function unquoteScalar(value: string): string {
+  const dq = value.match(/^"((?:[^"\\]|\\.)*)"$/);
+  if (dq) return dq[1].replace(/\\(.)/g, '$1');
+  const sq = value.match(/^'((?:[^']|'')*)'$/);
+  return sq ? sq[1].replace(/''/g, "'") : value;
+}
+
+/** Validate the flag combination for `--result` (issue #6390's outcome table). Throws INVALID_FLAGS. */
+function validateRecordInput(input: RecordUatResultInput): void {
+  const refuse = (message: string): never => { throw new UatRecordRefusal(UAT_RECORD_REFUSAL.INVALID_FLAGS, message); };
+  const { result, reason, deferred, blockedBy, severity, replace } = input;
+  if (!(RECORD_RESULTS as readonly string[]).includes(result)) {
+    refuse(`--result must be one of ${RECORD_RESULTS.join(', ')}`);
+  }
+  const present = (v: string | null | undefined): boolean => v !== null && v !== undefined;
+  for (const [flag, value] of [['--reason', reason], ['--blocked-by', blockedBy], ['--severity', severity]] as const) {
+    if (present(value) && value!.trim() === '') refuse(`${flag} needs a non-empty value`);
+  }
+  const allowed: Record<RecordResult, string[]> = {
+    pass: [],
+    skipped: ['--reason', '--deferred'],
+    blocked: ['--reason', '--blocked-by'],
+    issue: ['--reason', '--severity'],
+    pending: [],
+  };
+  const given = [
+    present(reason) && '--reason', deferred && '--deferred', present(blockedBy) && '--blocked-by', present(severity) && '--severity',
+  ].filter((f): f is string => typeof f === 'string');
+  const extra = given.filter((f) => !allowed[result as RecordResult].includes(f));
+  if (extra.length > 0) refuse(`--result ${result} does not take ${extra.join(', ')}`);
+  if ((result === 'skipped' || result === 'issue') && !present(reason)) refuse(`--result ${result} requires --reason`);
+  if (result === 'pending' && !replace) refuse('--result pending resets a recorded row and requires --replace');
+  if (present(blockedBy) && !BLOCKED_BY_TAGS.includes(blockedBy!)) refuse(`--blocked-by must be one of ${BLOCKED_BY_TAGS.join(', ')}`);
+  if (present(severity) && !SEVERITIES.includes(severity!)) refuse(`--severity must be one of ${SEVERITIES.join(', ')}`);
+  if (result === 'skipped' && !deferred && DEFERRED_REASON_RE.test(serializeUatText(reason!))) {
+    refuse(`a reason starting with "${DEFERRED_REASON_PREFIX}" is a deferral: pass --deferred so its Deferred Follow-Ups entry is written`);
+  }
+}
+
+/** The row lines the verb owns, in process_response's order, for one outcome. */
+function ownedRowLines(input: RecordUatResultInput): string[] {
+  switch (input.result) {
+    case 'pass': return ['result: pass'];
+    case 'pending': return ['result: [pending]'];
+    case 'skipped': {
+      const text = input.deferred ? `${DEFERRED_REASON_PREFIX} ${input.reason}` : input.reason!;
+      return ['result: skipped', `reason: ${serializeUatText(text)}`];
+    }
+    case 'blocked': {
+      const lines = ['result: blocked', `blocked_by: ${input.blockedBy || 'other'}`];
+      if (input.reason !== null && input.reason !== undefined) lines.push(`reason: ${serializeUatText(input.reason)}`);
+      return lines;
+    }
+    default:
+      return ['result: issue', `reported: ${serializeUatText(input.reason!)}`, `severity: ${input.severity || 'major'}`];
+  }
+}
+
+interface TestRowBlock {
+  number: number;
+  name: string;
+  /** `[start, end)` of the row (heading line to the next heading) in the document. */
+  start: number;
+  end: number;
+}
+
+/**
+ * Every `### N.` row of `## Tests`, found the way `parseFirstPendingTest` finds
+ * them (column-0 level-3 headings, indented fences blanked), each bounded by the
+ * next column-0 heading of level 3 or above.
+ */
+function locateTestRows(content: string): TestRowBlock[] | null {
+  const tests = collectSection(content, (h) => /^tests$/i.test(h.text) && h.level === 2, { levelBounded: true });
+  if (!tests) return null;
+  const body = tests.body;
+  const headings = tokenizeHeadings(blankIndentedFenceDelimiters(body)).filter((h) => h.level <= 3 && isColumnZeroHeading(body, h));
+  const rows: TestRowBlock[] = [];
+  headings.forEach((h, i) => {
+    const parts = h.level === 3 ? parseTestRowHeadingText(h.text) : null;
+    if (!parts) return;
+    const end = i + 1 < headings.length ? headings[i + 1].offset : body.length;
+    rows.push({ number: parts.number, name: parts.name, start: tests.bodyStart + h.offset, end: tests.bodyStart + end });
+  });
+  return rows;
+}
+
+const ROW_RESULT_TOKEN_RE = /^result:[ \t]*\[?([\w-]+)\]?/i;
+
+/** The row's result token (lower-cased, `[pending]` → `pending`), or null. */
+function rowResultToken(block: string): string | null {
+  for (const line of block.split('\n')) {
+    const m = line.replace(/\r$/, '').match(ROW_RESULT_TOKEN_RE);
+    if (m) return m[1].toLowerCase();
+  }
+  return null;
+}
+
+interface RowAnalysis {
+  lines: string[];
+  /** Owned key → its line span `[start, end)` within `lines`. */
+  owned: Map<string, { start: number; end: number }>;
+  resultToken: string;
+}
+
+/**
+ * Split a row block into lines and find the owned field spans: a column-0
+ * `key:` line plus its indented continuation. Refuses a row whose `result`
+ * line is missing or repeated, that repeats an owned field, or that holds a
+ * column-0 fence (its lines could not be told apart from structure).
+ */
+function analyzeRow(block: string, n: number): RowAnalysis {
+  const malformed = (why: string): never => {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_ROW, `test ${n} is malformed (${why}); fix the row by hand first`);
+  };
+  const lines = block.split('\n');
+  const owned = new Map<string, { start: number; end: number }>();
+  const blank = (line: string): boolean => line.replace(/\r$/, '').trim() === '';
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i].replace(/\r$/, '');
+    if (/^(?:`{3,}|~{3,})/.test(line)) malformed('a fenced block inside the row');
+    const key = line.match(/^([A-Za-z_][\w-]*):/)?.[1];
+    if (!key || !ROW_OWNED_KEYS.has(key)) continue;
+    if (owned.has(key)) malformed(`more than one \`${key}:\` line`);
+    let end = i + 1;
+    while (end < lines.length && (blank(lines[end]) || /^[ \t]/.test(lines[end]))) end += 1;
+    while (end > i + 1 && blank(lines[end - 1])) end -= 1;
+    owned.set(key, { start: i, end });
+    i = end - 1;
+  }
+  const resultSpan = owned.get('result');
+  if (!resultSpan) malformed('no `result:` line');
+  const resultToken = lines[resultSpan!.start].replace(/\r$/, '').match(ROW_RESULT_TOKEN_RE)?.[1]?.toLowerCase();
+  if (!resultToken) malformed('an empty `result:` line');
+  return { lines, owned, resultToken: resultToken! };
+}
+
+/** The owned spans' text, key → joined lines without `\r`, for the equality check. */
+function ownedText(lines: string[], owned: Map<string, { start: number; end: number }>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [key, span] of owned) out.set(key, lines.slice(span.start, span.end).map((l) => l.replace(/\r$/, '')).join('\n'));
+  return out;
+}
+
+/** The row block with its owned spans replaced by `newLines` at the `result:` line. */
+function rewriteRow(row: RowAnalysis, newLines: string[]): string {
+  const resultSpan = row.owned.get('result')!;
+  const cr = row.lines[resultSpan.start].endsWith('\r') ? '\r' : '';
+  const skip = new Map<number, number>();
+  for (const span of row.owned.values()) skip.set(span.start, span.end);
+  const out: string[] = [];
+  for (let i = 0; i < row.lines.length; i += 1) {
+    const end = skip.get(i);
+    if (end === undefined) { out.push(row.lines[i]); continue; }
+    if (i === resultSpan.start) out.push(...newLines.map((l) => l + cr));
+    i = end - 1;
+  }
+  return out.join('\n');
+}
+
+/** The document's line ending: that of its first line. */
+function documentEol(content: string): string {
+  return /^[^\n]*\r\n/.test(content) ? '\r\n' : '\n';
+}
+
+interface SectionEntry {
+  start: number;
+  end: number;
+  fields: Record<string, string>;
+}
+
+const GAPS_HEADING = (h: { text: string; level: number }): boolean => /^gaps$/i.test(h.text) && h.level === 2;
+const DEFERRED_HEADING = (h: { text: string; level: number }): boolean => /^deferred follow-ups$/i.test(h.text) && h.level === 2;
+
+/** The entries of a `## Gaps` / `## Deferred Follow-Ups` section, read with the audit parser. */
+function sectionEntries(content: string, heading: (h: { text: string; level: number }) => boolean, deferred: boolean): SectionEntry[] {
+  const section = collectSection(content, heading, { levelBounded: true });
+  if (!section) return [];
+  const markers = deferred ? DEFERRED_BULLET_MARKERS : undefined;
+  return splitGapsEntriesWithSpans(section.body, markers).map((e) => ({
+    start: e.start,
+    end: e.end,
+    fields: extractGapEntryFields(e.lines, markers, e.opener),
+  }));
+}
+
+/** An entry field with any trailing `# comment` and wrapping quotes removed. */
+function entryValue(fields: Record<string, string>, key: string): string | undefined {
+  const raw = fields[key];
+  if (raw === undefined) return undefined;
+  return raw.replace(/\s+#.*$/, '').trim().replace(/^"(.*)"$/, '$1').trim();
+}
+
+function entryTest(fields: Record<string, string>): number | null {
+  const v = entryValue(fields, 'test')?.replace(/[[\]]/g, '');
+  return v && /^\d+$/.test(v) ? parseInt(v, 10) : null;
+}
+
+/** A failed gap still as process_response wrote it: no root cause, `artifacts`/`missing` the empty placeholders. */
+function isUndiagnosedGap(fields: Record<string, string>): boolean {
+  const empty = (key: string): boolean => {
+    const v = entryValue(fields, key);
+    return v === undefined || v === '[]';
+  };
+  return !entryValue(fields, 'root_cause') && empty('artifacts') && empty('missing');
+}
+
+/** Remove the given entry spans from a section, restoring `[none yet]` in an emptied `## Gaps`. */
+function removeSectionEntries(
+  content: string,
+  heading: (h: { text: string; level: number }) => boolean,
+  spans: Array<{ start: number; end: number }>,
+  placeholder: boolean,
+): string {
+  if (spans.length === 0) return content;
+  const eol = documentEol(content);
+  return withSection(content, heading, (body) => {
+    let next = body;
+    for (const { start, end } of [...spans].sort((a, b) => b.start - a.start)) {
+      if (next[end] === '\n') next = next.slice(0, start) + next.slice(end + 1);
+      else if (start > 0 && next[start - 1] === '\n') next = next.slice(0, next[start - 2] === '\r' ? start - 2 : start - 1) + next.slice(end);
+      else next = next.slice(0, start) + next.slice(end);
+    }
+    return next.trim() === '' ? (placeholder ? `${eol}[none yet]` : '') : next;
+  }, { levelBounded: true });
+}
+
+/** Append an entry to a section, replacing a `[none yet]` placeholder; create the section at the end when absent. */
+function appendSectionEntry(
+  content: string,
+  heading: (h: { text: string; level: number }) => boolean,
+  title: string,
+  entryLines: string[],
+): string {
+  const eol = documentEol(content);
+  const entry = entryLines.join(eol);
+  const section = collectSection(content, heading, { levelBounded: true });
+  if (!section) {
+    const sep = content.endsWith(eol + eol) || content === '' ? '' : content.endsWith(eol) ? eol : eol + eol;
+    return `${content}${sep}## ${title}${eol}${eol}${entry}${eol}`;
+  }
+  if (section.bodyStart > content.length) return `${content}${eol}${eol}${entry}${eol}`;
+  const trimmed = section.body.trim();
+  const body = trimmed === '' || trimmed === '[none yet]' ? `${eol}${entry}` : `${section.body}${eol}${entry}`;
+  return replaceSection(content, section, body);
+}
+
+/** Recompute the six counts from the rows' result tokens. */
+function countRows(content: string): UatSummaryCounts {
+  const counts: UatSummaryCounts = { total: 0, passed: 0, issues: 0, pending: 0, skipped: 0, blocked: 0 };
+  for (const row of locateTestRows(content) ?? []) {
+    counts.total += 1;
+    const token = rowResultToken(content.slice(row.start, row.end));
+    if (token === 'pass' || token === 'passed') counts.passed += 1;
+    else if (token === 'issue') counts.issues += 1;
+    else if (token === 'pending') counts.pending += 1;
+    else if (token === 'skipped') counts.skipped += 1;
+    else if (token === 'blocked') counts.blocked += 1;
+  }
+  return counts;
+}
+
+/** Rewrite the `## Summary` count lines in place (other lines kept); create the section when absent. */
+function writeSummary(content: string, counts: UatSummaryCounts): string {
+  const eol = documentEol(content);
+  const countLines = SUMMARY_KEYS.map((k) => `${k}: ${counts[k]}`);
+  const section = collectSection(content, (h) => /^summary$/i.test(h.text) && h.level === 2, { levelBounded: true });
+  if (!section) return appendSectionEntry(content, (h) => /^summary$/i.test(h.text) && h.level === 2, 'Summary', countLines);
+  const lines = section.body.split('\n');
+  const countRe = new RegExp(`^(?:${SUMMARY_KEYS.join('|')}):`);
+  let at = -1;
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (countRe.test(line)) {
+      if (at === -1) at = kept.length;
+      continue;
+    }
+    kept.push(line);
+  }
+  if (at === -1) at = Math.min(1, kept.length);
+  kept.splice(at, 0, ...countLines);
+  // The collected body is trimmed, so only its last line lacks the CRLF document's `\r`.
+  const body = eol === '\r\n'
+    ? kept.map((l, i) => (i < kept.length - 1 ? l.replace(/\r?$/, '\r') : l.replace(/\r$/, '')))
+    : kept;
+  return replaceSection(content, section, body.join('\n'));
+}
+
+/** Point `## Current Test` at `test` (a leading HTML comment is kept). */
+function writeCurrentTest(content: string, test: CurrentTest): string {
+  const eol = documentEol(content);
+  return withSection(content, (h) => /^current\s+test$/i.test(h.text) && h.level === 2, (body) => {
+    const comment = body.match(/^\s*<!--[\s\S]*?-->/)?.[0];
+    const expected = (test.expected ?? '').split('\n').map((l) => (l.trim() === '' ? '' : `  ${l}`));
+    const lines = [`number: ${test.number}`, `name: ${test.name}`, 'expected: |', ...expected, 'awaiting: user response'];
+    return `${comment ?? ''}${comment ? eol : ''}${eol}${lines.join(eol)}`;
+  }, { levelBounded: true });
+}
+
+function localDateStamp(d: Date): string {
+  const pad = (x: number): string => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * #6390 — pure core of `uat.record-result`: the document after recording one
+ * result, or a `UatRecordRefusal`. `changed: false` returns `content` itself
+ * (nothing is written, not even `updated`).
+ */
+function recordUatResult(
+  content: string,
+  input: RecordUatResultInput,
+  options: { clock?: () => Date } = {},
+): RecordUatResultOutcome {
+  const clock = options.clock || (() => new Date());
+  validateRecordInput(input);
+  const n = input.test;
+  const rows = locateTestRows(content);
+  if (!rows) throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MISSING_TESTS_SECTION, 'the UAT file has no `## Tests` section');
+  const matches = rows.filter((r) => r.number === n);
+  if (matches.length === 0) throw new UatRecordRefusal(UAT_RECORD_REFUSAL.UNKNOWN_TEST, `the UAT file has no test ${n}`);
+  if (matches.length > 1) throw new UatRecordRefusal(UAT_RECORD_REFUSAL.DUPLICATE_TEST, `the UAT file has more than one test ${n}`);
+  const target = matches[0];
+  const block = content.slice(target.start, target.end);
+  const row = analyzeRow(block, n);
+  const newLines = ownedRowLines(input);
+
+  const oldText = ownedText(row.lines, row.owned);
+  const newText = new Map(newLines.map((l) => [l.slice(0, l.indexOf(':')), l] as [string, string]));
+  const rowEqual = oldText.size === newText.size && [...newText].every(([k, v]) => oldText.get(k) === v);
+  if (!rowEqual && row.resultToken !== 'pending' && !input.replace) {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.NOT_PENDING,
+      `test ${n} already reads \`result: ${row.resultToken}\`; pass --replace to change a recorded result`);
   }
 
-  const envelope: { changed: true; status: 'complete' | 'partial'; committed: boolean; reason?: string } = {
-    changed: true,
-    status: result.status,
-    committed,
-  };
-  if (reason) envelope.reason = reason;
+  let next = content;
+  if (!rowEqual) {
+    // A replace removes what the old outcome added. A diagnosed or resolved gap is never removed.
+    const oldReason = oldText.get('reason')?.replace(/^reason:[ \t]*/, '') ?? '';
+    if (row.resultToken === 'issue') {
+      const failed = sectionEntries(next, GAPS_HEADING, false)
+        .filter((e) => entryTest(e.fields) === n && entryValue(e.fields, 'status')?.toLowerCase() === 'failed');
+      if (failed.some((e) => !isUndiagnosedGap(e.fields))) {
+        throw new UatRecordRefusal(UAT_RECORD_REFUSAL.GAP_NOT_REMOVABLE,
+          `test ${n}'s gap is already diagnosed; close it through gap closure (/gsd:plan-phase --gaps) instead of replacing the result`);
+      }
+      next = removeSectionEntries(next, GAPS_HEADING, failed, true);
+    } else if (row.resultToken === 'skipped' && DEFERRED_REASON_RE.test(oldReason)) {
+      next = removeSectionEntries(next, DEFERRED_HEADING, sectionEntries(next, DEFERRED_HEADING, true).filter((e) => entryTest(e.fields) === n), false);
+    }
+    next = next.slice(0, target.start) + rewriteRow(row, newLines) + next.slice(target.end);
+  }
+
+  // The outcome's own entry: written when the test has none (a repeat of the same result is a no-op).
+  let gapId: string | null = null;
+  if (input.result === 'skipped' && input.deferred) {
+    if (!sectionEntries(next, DEFERRED_HEADING, true).some((e) => entryTest(e.fields) === n)) {
+      next = appendSectionEntry(next, DEFERRED_HEADING, 'Deferred Follow-Ups', [
+        `- test: ${n}`, `  idea: ${serializeUatText(input.reason!)}`, `  deferred_at: ${localDateStamp(clock())}`,
+      ]);
+    }
+  } else if (input.result === 'issue') {
+    const gaps = sectionEntries(next, GAPS_HEADING, false);
+    const forTest = gaps.filter((e) => entryTest(e.fields) === n);
+    if (!forTest.some((e) => entryValue(e.fields, 'status')?.toLowerCase() === 'failed')) {
+      if (!input.phaseNum) {
+        throw new UatRecordRefusal(UAT_RECORD_REFUSAL.NO_PHASE_NUMBER,
+          'the UAT filename carries no phase number for the gap id (expected `{phase}-UAT.md`)');
+      }
+      const taken = new Set(gaps.map((e) => entryValue(e.fields, 'gap_id')));
+      const base = `G-${input.phaseNum}-${n}`;
+      const regression = forTest.some((e) => entryValue(e.fields, 'status')?.toLowerCase() === 'resolved');
+      gapId = base;
+      if (regression || taken.has(base)) {
+        let k = 2;
+        while (taken.has(`${base}-r${k}`)) k += 1;
+        gapId = `${base}-r${k}`;
+      }
+      const expected = extractScalarField(clipBlockAtFirstFence(block), 'expected');
+      next = appendSectionEntry(next, GAPS_HEADING, 'Gaps', [
+        `- gap_id: ${gapId}`,
+        `  truth: ${serializeUatText(unquoteScalar(expected ?? ''))}`,
+        '  status: failed',
+        `  reason: ${serializeUatText(`User reported: ${input.reason}`)}`,
+        `  severity: ${input.severity || 'major'}`,
+        `  test: ${n}`,
+        '  artifacts: []',
+        '  missing: []',
+      ]);
+    }
+  }
+
+  if (next === content) {
+    const pending = parseFirstPendingTest(content);
+    return { changed: false, content, gapId: null, summary: countRows(content), nextTest: pending ? { number: pending.number!, name: pending.name! } : null };
+  }
+
+  const summary = countRows(next);
+  next = writeSummary(next, summary);
+  const fm = extractFrontmatter(next) as Record<string, unknown>;
+  if (['complete', 'partial', 'diagnosed'].includes(String(fm.status))) {
+    try {
+      next = spliceFrontmatter(next, { ...fm, status: 'testing' });
+    } catch (err) {
+      if (!isFrontmatterWriteRefusal(err)) throw err;
+      throw new UatRecordRefusal(UAT_RECORD_REFUSAL.FRONTMATTER_UNPARSEABLE, `the frontmatter cannot be rewritten: ${(err as Error).message}`);
+    }
+  }
+  const pending = parseFirstPendingTest(next);
+  if (pending) next = writeCurrentTest(next, pending);
+  next = setFrontmatterUpdated(next, clock().toISOString());
+  return { changed: true, content: next, gapId, summary, nextTest: pending ? { number: pending.number!, name: pending.name! } : null };
+}
+
+/**
+ * Write `data` beside `target` and rename it into place, so a crash never
+ * leaves a half-written UAT. The temp file is removed on any failure.
+ */
+function writeFileAtomic(target: string, data: string): void {
+  const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
+  let mode: number | undefined;
+  try { mode = fs.statSync(target).mode & 0o7777; } catch { /* a new file takes the default mode */ }
+  try {
+    fs.writeFileSync(tmp, data, { flag: 'wx', ...(mode !== undefined ? { mode } : {}) });
+    retryRenameSync(tmp, target);
+  } catch (err) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ }
+    throw err;
+  }
+}
+
+/** The phase number a `{phase}-UAT.md` filename carries (`05-UAT.md` → `05`), or null. */
+function phaseNumFromUatFile(filePath: string): string | null {
+  const base = phaseIdMod.stripProjectCodePrefix(path.basename(filePath));
+  const m = base.match(new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})-`, 'i'));
+  return m ? m[1] : null;
+}
+
+/**
+ * CLI handler (#6390): `uat.record-result <uat-path> <N> --result <outcome>
+ * [--reason T] [--deferred] [--blocked-by TAG] [--severity S] [--replace]
+ * [--commit [--message M]]`. A refusal writes nothing; `--commit` commits only
+ * the UAT file (honoring `commit_docs`).
+ */
+function cmdUatRecordResult(
+  ctx: ProjectContext,
+  uatPathArg: string | undefined,
+  testArg: string | undefined,
+  options: {
+    result?: string | null; reason?: string | null; deferred?: boolean; blockedBy?: string | null;
+    severity?: string | null; replace?: boolean; commit?: boolean; message?: string | null; argv?: string[];
+  },
+  raw: boolean,
+): void {
+  const refuse = (refusal: UatRecordRefusalValue, message: string): never =>
+    error(`uat.record-result: ${message}`, refusal === UAT_RECORD_REFUSAL.INVALID_FLAGS || refusal === UAT_RECORD_REFUSAL.INVALID_TEST_NUMBER
+      ? ERROR_REASON.USAGE : ERROR_REASON.UNKNOWN, { refusal });
+  if (!uatPathArg) error('UAT file required: use uat.record-result <uat-path> <N> --result <outcome>', ERROR_REASON.USAGE);
+  if (!testArg || !/^\d{1,9}$/.test(testArg) || parseInt(testArg, 10) === 0) {
+    refuse(UAT_RECORD_REFUSAL.INVALID_TEST_NUMBER, `the test number must be a positive integer, got ${formatDiagnosticToken(String(testArg))}`);
+  }
+  const argv = options.argv ?? [];
+  const repeated = ['result', 'reason', 'blocked-by', 'severity', 'message', 'deferred', 'replace', 'commit']
+    .filter((f) => argv.filter((a) => a === `--${f}`).length > 1);
+  if (repeated.length > 0) refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, `each flag may be given once: ${repeated.map((f) => `--${f}`).join(', ')}`);
+  if (options.message !== null && options.message !== undefined && !options.commit) {
+    refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, '--message only applies with --commit');
+  }
+  const resolvedPath = requirePlanningArtifactPath(ctx, uatPathArg!, 'UAT file', PathAcceptance.AbsoluteInsideRoot).resolved;
+  if (!fs.existsSync(resolvedPath)) error(`UAT file not found: ${formatDiagnosticToken(uatPathArg!)}`);
+  const content = fs.readFileSync(resolvedPath, 'utf-8');
+  const n = parseInt(testArg!, 10);
+  const phaseNum = phaseNumFromUatFile(resolvedPath);
+
+  let outcome: RecordUatResultOutcome;
+  try {
+    outcome = recordUatResult(content, {
+      test: n,
+      result: options.result ?? '',
+      reason: options.reason,
+      deferred: options.deferred === true,
+      blockedBy: options.blockedBy,
+      severity: options.severity,
+      replace: options.replace === true,
+      phaseNum,
+    });
+  } catch (err) {
+    if (!(err instanceof UatRecordRefusal)) throw err;
+    return refuse(err.refusal, err.message);
+  }
+
+  const envelope: Record<string, unknown> = { test: n, result: options.result, changed: outcome.changed };
+  if (outcome.gapId) envelope.gap_id = outcome.gapId;
+  envelope.summary = outcome.summary;
+  envelope.next_test = outcome.nextTest;
+  if (outcome.changed) {
+    try {
+      writeFileAtomic(resolvedPath, outcome.content);
+    } catch (err) {
+      error(`uat.record-result: could not write ${formatDiagnosticToken(uatPathArg!)}: ${(err as Error).message}`);
+    }
+  }
+  if (options.commit) {
+    if (!outcome.changed) {
+      Object.assign(envelope, { committed: false, reason: 'unchanged' });
+    } else {
+      const relPath = toPosixPath(path.relative(ctx.projectRoot, resolvedPath));
+      const message = options.message || `test(${phaseNum ?? relPath}): record UAT test ${n}`;
+      Object.assign(envelope, commitUatFile(ctx, relPath, message));
+    }
+  }
   output(envelope, raw);
 }
 
@@ -4528,13 +5117,12 @@ function categorizeItem(rawResult: string, reason?: string, blockedBy?: string):
     return 'blocked';
   }
   if (result === 'skipped') {
-    // #4546 — a deliberately deferred follow-up (the verify-work writer's
-    // "Deferred follow-up:" template, #1921) is its own category, checked
-    // BEFORE the keyword families so e.g. "…on the release build next
-    // version" is not misfiled as build_needed. Must agree with
-    // uat-predicate.cts's DEFERRED_REASON_RE (gate/audit agreement,
-    // #3078-CR), pinned by tests/uat-predicate.test.cjs.
-    if (reason && /^["']?deferred follow-up\b/i.test(reason)) return 'deferred';
+    // #4546 — a deliberately deferred follow-up (`uat.record-result
+    // --deferred`, #1921) is its own category, checked BEFORE the keyword
+    // families so e.g. "…on the release build next version" is not misfiled
+    // as build_needed. #6390: the predicate's own matcher, so the gate and
+    // this audit view cannot disagree (tests/uat-record-result.test.cjs).
+    if (reason && DEFERRED_REASON_RE.test(reason)) return 'deferred';
     if (reason) {
       if (/server|not running|not available/i.test(reason)) return 'server_blocked';
       if (/simulator|physical|device/i.test(reason)) return 'device_needed';
@@ -4557,6 +5145,10 @@ export = {
   cmdRenderCheckpoint,
   completeUatSession,
   cmdUatCompleteSession,
+  // #6390: the pure core (property tests) and the CLI handler of uat.record-result.
+  recordUatResult,
+  cmdUatRecordResult,
+  UAT_RECORD_REFUSAL,
   parseCurrentTest,
   parseUatItems,
   parseUatItemsWithStats,

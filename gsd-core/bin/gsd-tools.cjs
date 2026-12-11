@@ -140,6 +140,7 @@
  *   audit-uat                           Scan all phases for unresolved UAT/verification items
  *   uat render-checkpoint --file <path> Render the current UAT checkpoint block
  *   uat classify-coverage --summary <path> Classify a SUMMARY coverage block into auto-passed vs human-UAT (#1602)
+ *   uat record-result <path> <N> --result <outcome> Record one UAT test result (#6390)
  *
  * Open Artifact Audit:
  *   audit-open [--json]                 Scan all .planning/ artifact types for unresolved items
@@ -4030,8 +4031,17 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             const uatPath = args[2];
             const options = parseNamedArgsOrExit(args, specFor('uat.complete-session'), error);
             return uat.cmdUatCompleteSession(ctx, uatPath, { message: options.message }, raw);
+          } else if (subcommand === 'record-result') {
+            // #6390: record one test result (row, Gaps/Deferred entry, Summary, Current Test).
+            const uat = require('./lib/uat.cjs');
+            const options = parseNamedArgsOrExit(args, specFor('uat.record-result'), error);
+            return uat.cmdUatRecordResult(ctx, args[2], args[3], {
+              result: options.result, reason: options.reason, deferred: options.deferred,
+              blockedBy: options['blocked-by'], severity: options.severity, replace: options.replace,
+              commit: options.commit, message: options.message, argv: args,
+            }, raw);
           } else {
-            error('Unknown uat subcommand. Available: render-checkpoint, classify-coverage, complete-session', ERROR_REASON.SDK_UNKNOWN_COMMAND);
+            error('Unknown uat subcommand. Available: render-checkpoint, classify-coverage, complete-session, record-result', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
   }
 
