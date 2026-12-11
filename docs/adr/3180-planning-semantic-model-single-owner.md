@@ -1414,7 +1414,8 @@ user chose explicitly.
   through the descriptor; both re-validate the directory after their use. A symlinked `GATES.json` is
   never read or written through. Limits: these are checks, not an atomic directory handle, so a swap that
   lands between the guard's last stat and the rename is caught only by the re-check after it (the write
-  then answers `phase_directory_changed` and removes the record if it is still the one written); where the
+  then answers `phase_directory_changed` and removes the record only if this run wrote it and the file still has the `dev`/`ino` taken right after
+  the write); where the
   platform has no `O_NOFOLLOW` (Windows), only the lstat before the open checks for a link; no test covers
   a Windows junction (the symlink cases skip themselves where links cannot be created). The roadmap mark was considered and rejected as the evidence: nothing
   unticks it when a plan is added, and execute-phase skips `update-plan-progress` when post-merge tests
