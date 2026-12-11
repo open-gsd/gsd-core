@@ -8,17 +8,19 @@
  * not fire an EXIT trap. Neither applies to an env value and a plain `eval`.
  */
 
-const { runHook } = require('./process-seam.cjs');
+const { runHook, requireExited } = require('./process-seam.cjs');
 const { throwIfFailed } = require('./git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./timeouts.cjs');
 
 const COMMAND_ENV = 'GSD_ORACLE_COMMAND';
 
-/** The seam result of running `text` as shell code. The one owner of the env route: every real-shell row goes through it. */
+/**
+ * The seam result of running `text` as shell code; throws when the child did not exit. The one owner of the env
+ * route: every real-shell row goes through it.
+ */
 function runShellText(text, { interpreter, env, cwd }) {
-  return runHook('-c', [`eval "$${COMMAND_ENV}"`], {
-    interpreter, env: { ...env, [COMMAND_ENV]: text }, cwd, input: '', timeoutMs: PROBE_TIMEOUT_MS,
-  });
+  return requireExited(runHook('-c', [`eval "$${COMMAND_ENV}"`], {
+    interpreter, env: { ...env, [COMMAND_ENV]: text }, cwd, input: '',
+  }), 'oracle shell');
 }
 
 /**
@@ -27,14 +29,14 @@ function runShellText(text, { interpreter, env, cwd }) {
  * an `exit`, a timeout or a kill throws an error with `code` ORACLE_SHELL_FAILED.
  */
 function oracleLines(command, options) {
-  const result = runShellText(`{ ${command}\n:\n}`, options);
   try {
+    const result = runShellText(`{ ${command}\n:\n}`, options);
     throwIfFailed(result, 'oracle shell');
+    return result.stdout.split('\n');
   } catch (err) {
     err.code = 'ORACLE_SHELL_FAILED';
     throw err;
   }
-  return result.stdout.split('\n');
 }
 
 module.exports = { oracleLines, runShellText };
