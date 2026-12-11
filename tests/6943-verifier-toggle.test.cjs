@@ -332,6 +332,22 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.deepEqual(fs.readdirSync(outside).sort(), ['01-01-PLAN.md', '01-01-SUMMARY.md'], 'nothing is written outside the planning tree');
   });
 
+  test('record-gates: a swap refusal never removes a record this run did not write (Codex on #7070)', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    assert.equal(recordGates(root, phaseDir).recorded, true);
+    const before = fs.readFileSync(path.join(phaseDir, 'GATES.json'), 'utf-8');
+    // The re-run finds identical bytes and skips the write; the swap then trips the re-check.
+    const outside = path.join(root, 'elsewhere', '01-alpha');
+    let swapped = null;
+    const result = verification.recordGatesForPhase(phaseDir, resolveProjectContext(root), {
+      afterConfinementCheck: () => { swapped = swapPhaseDirForLink(t, phaseDir, outside); },
+    });
+    assert.notEqual(swapped, null, 'the seam between the check and the use ran');
+    if (!swapped) return;
+    assert.deepEqual(result, { recorded: false, reason: 'phase_directory_changed' });
+    assert.equal(fs.readFileSync(path.join(outside, 'GATES.json'), 'utf-8'), before, 'the earlier record stays');
+  });
+
   test('record-gates: a phase directory swapped for a link to another directory gets no record there', (t) => {
     const { root, phaseDir } = project(t, OFF);
     // Unlike the rename above, the link points at a different directory (a copy), so the write's parent guard is what refuses it.
