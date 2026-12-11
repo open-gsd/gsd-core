@@ -17,7 +17,7 @@ const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { shellDashCPayloads, GIT_VALUE_FLAGS } = require('./helpers/shipped-command-scan.cjs');
 const { GIT_GLOBAL_VALUE_OPTIONS } = require('../hooks/gsd-secret-read-guard.js');
 
@@ -27,7 +27,7 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     const home = createHermeticRoot('gsd-5211-hook-');
     t.after(() => cleanup(home));
     const hook = (command) => runHook(path.join(__dirname, '..', 'hooks', 'gsd-secret-read-guard.js'), [], {
-      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: isolatedEnv({ home }), timeoutMs: PROBE_TIMEOUT_MS,
+      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: isolatedEnv({ home }),
     }).exitCode;
     for (const flag of ['-c', '-lc', '-ec', '-euc', '-xec']) {
       assert.equal(hook(`bash ${flag} 'cat .env'`), 2, `hook blocks bash ${flag}`);
@@ -46,7 +46,7 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     // The fixture owner inits the repo and makes one empty initial commit.
     const dir = createFixture({ prefix, git: true, planning: false, projectDoc: false });
     onCleanup(() => cleanup(dir));
-    const git = (...a) => gitOrThrow(a, { cwd: dir, timeoutMs: GIT_TIMEOUT_MS });
+    const git = (...a) => gitOrThrow(a, { cwd: dir });
     return { dir, git };
   }
 
@@ -119,7 +119,7 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     git('add', '-A'); git('commit', '-q', '-m', 'seed');
     fs.writeFileSync(path.join(dir, 'staged'), 'f'); git('add', 'staged');
     fs.writeFileSync(path.join(dir, 'unstaged'), 'f');
-    fs.writeFileSync(path.join(dir, 'code'), 'c'); fs.rmSync(path.join(dir, 'gone'));
+    fs.writeFileSync(path.join(dir, 'code'), 'c'); cleanup(path.join(dir, 'gone'));
     const r = runFence(dir, `gsd_run() { echo true; }\n${fastFence('code', 'gone')}`);
     assert.equal(r.exitCode, 0, r.stderr);
     assert.deepStrictEqual(git('show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), ['code', 'gone']);
@@ -233,7 +233,7 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
       // A staged submodule bump is a change even under diff.ignoreSubmodules=all.
       git('clone', '-q', '.', 'sm');
       git('add', 'sm'); git('commit', '-q', '-m', 'seed sm');
-      gitOrThrow(['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'bump'], { cwd: path.join(dir, 'sm'), timeoutMs: GIT_TIMEOUT_MS });
+      gitOrThrow(['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'bump'], { cwd: path.join(dir, 'sm') });
       git('add', 'sm'); git('config', 'diff.ignoreSubmodules', 'all');
       const before = git('rev-parse', 'HEAD');
       assert.equal(runFence(dir, line.split(`':(literal)<file fix touched>'`).join(`':(literal)sm'`)).exitCode, 0);
