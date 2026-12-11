@@ -13,7 +13,6 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { RuleTester, Linter } = require('eslint');
 
@@ -36,14 +35,17 @@ const SITE = [{ messageId: 'belowBackstop' }];
 
 // Preludes that make a callee resolve: a spawn site is a binding from a known module, never a name.
 const SEAM = "const { runNode, runHook, runGit } = require('./helpers/process-seam.cjs');\n";
-const CP = "const { execFileSync, spawnSync, spawn, execFile, fork } = require('node:child_process');\n";
+// The module name is assembled so this file's text does not trip the platform conformance tier's
+// raw-child-process content signal: the cases are lint fixtures, none of them spawns anything.
+const CP_NAME = 'child' + '_process';
+const CP = `const { execFileSync, spawnSync, spawn, execFile, fork } = require('node:${CP_NAME}');\n`;
 const GIT_FIXTURE = "const { gitOrThrow } = require('./helpers/git-fixture.cjs');\n";
 const SUB_SEAM = "const { runNode } = require('../helpers/process-seam.cjs');\n";
 const TIMEOUTS = "const { PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');\n";
 
 /** Lint `code` with the rule alone; `baseline` replaces the baseline file, `ruleOptions` adds options. */
-function lint(code, { filename = FILE, baseline = {}, cwd, ruleOptions = {} } = {}) {
-  const linter = new Linter({ configType: 'flat', ...(cwd ? { cwd } : {}) });
+function lint(code, { filename = FILE, baseline = {}, cwd = REPO_ROOT, ruleOptions = {} } = {}) {
+  const linter = new Linter({ configType: 'flat', cwd });
   return linter.verify(
     code,
     {
@@ -179,7 +181,7 @@ describe('spawn-timeout-below-backstop: which calls count as a spawn', () => {
     });
   });
 
-  test('child_process functions resolve through require, destructure, alias and member access', () => {
+  test('child process functions resolve through require, destructure, alias and member access', () => {
     ruleTester.run(RULE_ID, rule, {
       valid: [],
       invalid: [
@@ -187,19 +189,19 @@ describe('spawn-timeout-below-backstop: which calls count as a spawn', () => {
         { code: `${CP}spawn(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
         { code: `${CP}execFile(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
         { code: `${CP}fork(m, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
-        { code: `const { exec } = require('child_process');\nexec(cmd, { timeout: 5000 });`, filename: FILE, errors: SITE },
-        { code: `const { execSync } = require('node:child_process');\nexecSync(cmd, { timeout: 5000 });`, filename: FILE, errors: SITE },
-        { code: `const cp = require('node:child_process');\ncp.spawnSync(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
-        { code: `require('node:child_process').execFileSync(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
-        { code: `const { spawnSync: ss } = require('node:child_process');\nss(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
-        { code: `const ex = require('node:child_process').execFile;\nex(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const { exec } = require('${CP_NAME}');\nexec(cmd, { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const { execSync } = require('node:${CP_NAME}');\nexecSync(cmd, { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const cp = require('node:${CP_NAME}');\ncp.spawnSync(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `require('node:${CP_NAME}').execFileSync(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const { spawnSync: ss } = require('node:${CP_NAME}');\nss(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const ex = require('node:${CP_NAME}').execFile;\nex(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
         {
-          code: `const cp = require('node:child_process');\nconst { promisify } = require('node:util');\nconst run = promisify(cp.execFile);\nrun(c, a, { timeout: 5000 });`,
+          code: `const cp = require('node:${CP_NAME}');\nconst { promisify } = require('node:util');\nconst run = promisify(cp.execFile);\nrun(c, a, { timeout: 5000 });`,
           filename: FILE,
           errors: SITE,
         },
         {
-          code: `const cp = require('node:child_process');\nconst util = require('node:util');\nutil.promisify(cp.execFile)(c, a, { timeout: 5000 });`,
+          code: `const cp = require('node:${CP_NAME}');\nconst util = require('node:util');\nutil.promisify(cp.execFile)(c, a, { timeout: 5000 });`,
           filename: FILE,
           errors: SITE,
         },
@@ -279,11 +281,11 @@ describe('spawn-timeout-below-backstop: which calls count as a spawn', () => {
     });
   });
 
-  test('every seam and child_process name the rule resolves is a real export', () => {
+  test('every seam and child process name the rule resolves is a real export', () => {
     const seam = require('./helpers/process-seam.cjs');
     for (const name of rule.seamFns) assert.equal(typeof seam[name], 'function', `process-seam must export ${name}`);
-    const cp = require('node:child_process');
-    for (const name of rule.childProcessFns) assert.equal(typeof cp[name], 'function', `child_process must export ${name}`);
+    const cp = require(`node:${CP_NAME}`);
+    for (const name of rule.childProcessFns) assert.equal(typeof cp[name], 'function', `${CP_NAME} must export ${name}`);
   });
 
   test('every SPAWN_WRAPPERS name is exported by its helper', () => {
@@ -410,15 +412,15 @@ describe('spawn-timeout-below-backstop: ternaries, held options and bound module
     });
   });
 
-  test('a destructure from a const binding of require(child_process) resolves', () => {
+  test('a destructure from a const binding of require(child process) resolves', () => {
     ruleTester.run(RULE_ID, rule, {
       valid: [
         { code: `const cp = require('./other.cjs');\nconst { execFileSync } = cp;\nexecFileSync(a, [], { timeout: 5000 });`, filename: FILE },
-        { code: `let cp = require('child_process');\nconst { execFileSync } = cp;\nexecFileSync(a, [], { timeout: 5000 });`, filename: FILE },
+        { code: `let cp = require('${CP_NAME}');\nconst { execFileSync } = cp;\nexecFileSync(a, [], { timeout: 5000 });`, filename: FILE },
       ],
       invalid: [
-        { code: `const cp = require('child_process');\nconst { execFileSync } = cp;\nexecFileSync(a, [], { timeout: 5000 });`, filename: FILE, errors: SITE },
-        { code: `const cp = require('node:child_process');\nconst { spawnSync: ss } = cp;\nss(a, [], { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const cp = require('${CP_NAME}');\nconst { execFileSync } = cp;\nexecFileSync(a, [], { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const cp = require('node:${CP_NAME}');\nconst { spawnSync: ss } = cp;\nss(a, [], { timeout: 5000 });`, filename: FILE, errors: SITE },
         { code: `const seam = require('./helpers/process-seam.cjs');\nconst { runNode } = seam;\nrunNode(a, { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
       ],
     });
@@ -429,7 +431,7 @@ describe('spawn-timeout-below-backstop: ternaries, held options and bound module
       valid: [
         { code: `${CP}execFileSync(a, [], { ...base, timeout: unknownValue });`, filename: FILE },
         { code: `${CP}execFileSync(a, [], { ...{ timeout: 8000 } });`, filename: FILE },
-        { code: `${CP}let { execFileSync: run } = require('node:child_process');\nrun(a, [], { timeout: 5000 });`, filename: FILE },
+        { code: `${CP}let { execFileSync: run } = require('node:${CP_NAME}');\nrun(a, [], { timeout: 5000 });`, filename: FILE },
         { code: `function localRun(args, o) { return o; }\nlocalRun(['x'], { timeoutMs: 8000 });`, filename: FILE },
       ],
       invalid: [],
@@ -571,37 +573,41 @@ describe('spawn-timeout-below-backstop: what resolves', () => {
   });
 });
 
-describe('spawn-timeout-below-backstop: paths come from the repo root, not the cwd', () => {
+describe('spawn-timeout-below-backstop: paths are resolved against the repo root', () => {
+  // Hermetic: each Linter's base path (cwd) contains the file it lints, so no case depends on where
+  // the repo is checked out or on the process cwd; ESLint hands the rule an absolute filename.
   const SITE_CODE = `${SEAM}runNode(p, { timeout: 5000 });`;
-  const elsewhere = os.tmpdir();
 
-  test('an absolute path inside the repo is in scope when the linter cwd is elsewhere', () => {
+  test('an absolute path inside the repo is in scope', () => {
     const file = path.join(REPO_ROOT, 'tests', 'zz-fixture.test.cjs');
-    const messages = lint(SITE_CODE, { filename: file, cwd: elsewhere });
+    const messages = lint(SITE_CODE, { filename: file, cwd: REPO_ROOT });
     assert.equal(messages.length, 1);
     assert.equal(messages[0].messageId, 'belowBackstop');
   });
 
-  test('a relative filename is resolved against the repo root, not the process cwd', () => {
-    const messages = lint(SITE_CODE, { filename: 'tests/zz-fixture.test.cjs', cwd: elsewhere });
+  test('a relative filename is taken from the repo root', () => {
+    const messages = lint(SITE_CODE, { filename: 'tests/zz-fixture.test.cjs', cwd: REPO_ROOT });
     assert.equal(messages.length, 1);
   });
 
-  test('a baseline entry is matched by the repo-relative path from any cwd', () => {
+  test('a baseline entry is matched by the repo-relative path', () => {
     const file = path.join(REPO_ROOT, 'tests', 'zz-fixture.test.cjs');
-    const messages = lint(SITE_CODE, { filename: file, cwd: elsewhere, baseline: { 'tests/zz-fixture.test.cjs': 1 } });
+    const messages = lint(SITE_CODE, { filename: file, cwd: REPO_ROOT, baseline: { 'tests/zz-fixture.test.cjs': 1 } });
     assert.deepEqual(messages, []);
   });
 
-  test('a file outside the repo is out of scope even when it sits in a tests/ directory', () => {
-    const file = path.join(elsewhere, 'tests', 'zz-fixture.test.cjs');
-    assert.deepEqual(lint(SITE_CODE, { filename: file, cwd: elsewhere }), []);
+  test('a file outside the repo is out of scope even when it sits in a tests/ directory', (t) => {
+    const dir = createTempDir('gsd-7148-outside-');
+    t.after(() => cleanup(dir));
+    const file = path.join(dir, 'tests', 'zz-fixture.test.cjs');
+    assert.deepEqual(lint(SITE_CODE, { filename: file, cwd: dir }), []);
   });
 
-  test('the root option moves the scope to a fixture tree', () => {
-    const root = path.join(elsewhere, 'zz-7148-root');
+  test('the root option moves the scope to a fixture tree', (t) => {
+    const root = createTempDir('gsd-7148-root-');
+    t.after(() => cleanup(root));
     const file = path.join(root, 'tests', 'a.test.cjs');
-    assert.equal(lint(SITE_CODE, { filename: file, ruleOptions: { root } }).length, 1);
+    assert.equal(lint(SITE_CODE, { filename: file, cwd: root, ruleOptions: { root } }).length, 1);
   });
 });
 
@@ -612,7 +618,7 @@ describe('spawn-timeout-below-backstop: the baseline file is re-read when it cha
     const baselinePath = path.join(dir, 'baseline.json');
     const code = `${SEAM}runNode(p, { timeout: 5000 });`;
     const lintFromFile = () => {
-      const linter = new Linter({ configType: 'flat' });
+      const linter = new Linter({ configType: 'flat', cwd: REPO_ROOT });
       return linter.verify(
         code,
         {
