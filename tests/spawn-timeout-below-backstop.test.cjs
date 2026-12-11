@@ -328,6 +328,8 @@ describe('spawn-timeout-below-backstop: a sub-floor default on a timeout binding
       invalid: [
         { code: `${SEAM}function inner(args, { timeoutMs = 60 } = {}) { return runNode(args); }\nfunction outer({ timeoutMs = 5000 } = {}) { return inner(['x'], { timeoutMs }); }`, filename: FILE, errors: [{ messageId: 'belowBackstop' }, { messageId: 'belowBackstop' }] },
         { code: `${SEAM}const leaf = () => runNode(['x']);\nconst mid = () => leaf();\nfunction top({ timeoutMs = 5000 } = {}) { return mid(); }`, filename: FILE, errors: SITE },
+        // Module scope: a default counts when the file contains any resolved spawn call.
+        { code: `${SEAM}const { timeoutMs = 8000 } = opts;\nrunNode(['x']);`, filename: FILE, errors: SITE },
         { code: `function readAckTrailers({ timeoutMs = 30000 } = {}) { return timeoutMs; }`, filename: 'tests/helpers/emitted-runtime.cjs', options: [{ baseline: {} }], errors: SITE },
         { code: `${SEAM}function a({ timeoutMs = 5000 } = {}) { b(); return runNode(['x']); }\nfunction b({ timeoutMs = 6000 } = {}) { return a(); }`, filename: FILE, errors: [{ messageId: 'belowBackstop' }, { messageId: 'belowBackstop' }] },
         { code: `${SEAM}function b({ timeoutMs = 6000 } = {}) { return a(); }\nfunction a({ timeoutMs = 5000 } = {}) { b(); return runNode(['x']); }`, filename: FILE, errors: [{ messageId: 'belowBackstop' }, { messageId: 'belowBackstop' }] },
