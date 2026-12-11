@@ -159,9 +159,9 @@ If the auditor wrote test files, commit them:
 
 ```bash
 git add {test_files}
-git commit -m "test(phase-${PHASE}): add Nyquist validation tests" -- ':(literal){test_file}' ...
+git commit -m "test(phase-${PHASE}): add Nyquist validation tests" -- ':(literal){test_file}'
 ```
-A `'` in a path becomes `'\''`.
+One quoted word per test file. A `'` in a path becomes `'\''`.
 
 Always commit the validation strategy:
 
