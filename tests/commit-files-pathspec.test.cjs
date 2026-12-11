@@ -3631,6 +3631,13 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     fs.writeFileSync(path.join(root, 'agents', 'bad.md'), '# t\n\n```bash\ncd a\ngit commit -m x\ngit commit -m x\n```\nrun `git commit -m y`\n');
     assert.deepStrictEqual(runUnscoped({ root }).map(({ line }) => line), [5, 6, 8]);
   });
+  test('the repo scan marks a declaration without a tracking reference as malformed', (t) => {
+    const root = createTempDir('commit-check-malformed-');
+    t.after(() => cleanup(root));
+    fs.mkdirSync(path.join(root, 'agents'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'agents', 'bad.md'), '```bash\ngit commit -m x  # gsd-scan-ignore: no reason\ngit commit -m y\n```\n');
+    assert.deepStrictEqual(runUnscoped({ root }).map(({ malformed }) => malformed), [true, false]);
+  });
   test('a backtick span on a declared fenced line is not scanned again as an inline span', () => {
     assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\necho "run `git commit -m x`"  # gsd-scan-ignore: #5211 advice\n```\n'), []);
   });
