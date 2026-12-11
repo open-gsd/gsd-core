@@ -25,7 +25,6 @@ const {
 } = require('./helpers.cjs');
 const { withHome } = require('./helpers/isolated-env.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { computeCoveredDigest, parseFingerprintVersion } = require('../gsd-core/bin/lib/verification.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
@@ -59,7 +58,7 @@ function isolate(t) {
 const posixRel = (root, abs) => path.relative(root, abs).split(path.sep).join('/');
 
 function git(root, args) {
-  return gitOrThrow(args, { cwd: root, timeoutMs: GIT_TIMEOUT_MS });
+  return gitOrThrow(args, { cwd: root });
 }
 
 function commitAll(root, message) {
