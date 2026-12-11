@@ -127,6 +127,8 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     fs.writeFileSync(path.join(dir, 'new'), 'n');
     const moved = runFence(dir, `gsd_run() { echo true; }\n${fastFence('code', 'renamed').split("':(literal)renamed'").join("':(literal)renamed' ':(literal)new'")}`);
     assert.equal(moved.exitCode, 0, moved.stderr);
+    // The add of the moved-away path fails and git says so: the fence hides no add error.
+    assert.notEqual(moved.stderr, '');
     assert.deepStrictEqual(git('show', '--name-only', '--no-renames', '--format=', 'HEAD').trim().split('\n').sort(), ['code', 'new', 'renamed']);
   });
   test('the squash and merge-with-history guards accept exactly one staged .planning REQUIREMENTS.md deletion and refuse anything else, also from a subdirectory under diff.relative', (t) => {
