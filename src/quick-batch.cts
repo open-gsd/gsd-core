@@ -39,6 +39,8 @@ import {
   appendQuickTaskRow,
   parseMarkdownTable,
   matchTableSchema,
+  escapeCell,
+  splitTableRow,
 } from './markdown-table.cjs';
 import type { Result } from './write-set.cjs';
 import { collectSections } from './markdown-sectionizer.cjs';
@@ -744,9 +746,13 @@ const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
  * Mirrors `appendQuickTaskRow`'s own section/table resolution (heading match
  * -> parseMarkdownTable -> matchTableSchema) without modifying it, so the two
  * can never silently diverge on what counts as "the" Quick Tasks table.
+ * Given a `description`, the row's Description cell must also be the one
+ * `appendQuickTaskRow` writes for it: quick ids are 2 s time blocks, so a row
+ * with the id can be another task's (#7006 review).
  */
-function hasQuickTaskRow(stateContent: string, quickId: string): boolean {
+function hasQuickTaskRow(stateContent: string, quickId: string, description?: string): boolean {
   if (!stateContent) return false;
+  const cell = description === undefined ? undefined : splitTableRow(`| ${escapeCell(description)} |`)[0];
   const sections = collectSections(stateContent, (h: HeadingToken) => QUICK_TASKS_HEADING_RE.test(h.text.trim()));
   for (const section of sections) {
     const parsed = parseMarkdownTable(section.body);
@@ -754,7 +760,7 @@ function hasQuickTaskRow(stateContent: string, quickId: string): boolean {
     const match = matchTableSchema(parsed.value.columns);
     if (!match || match.id !== 'QuickTasks') continue;
     for (const row of parsed.value.rows) {
-      if (row['#'] === quickId) return true;
+      if (row['#'] === quickId && (cell === undefined || row.Description === cell)) return true;
     }
   }
   return false;
@@ -1079,11 +1085,11 @@ interface UnprunableBatchItem {
  * The items of every batch under `<planning dir>/quick-batches/` (the directory `createBatch` writes, workstream-
  * and project-aware through `planningDir`) that `state prune --keep-recent-quick` (#6389) must not run past, in
  * directory-name order: every `pending` item (it can still run and append its row), and every `failed` or `blocked`
- * item whose row is already in `stateContent`. `completeQuickItem` completes either status too, and when its STATE
- * write lands but its manifest write fails the item keeps its status with its row in STATE.md; `resumeBatch`
- * completes it from that row, and a retried completion reads STATE.md only, so a pruned row would be appended again
- * (#7006 review). A failed or blocked item without a row has nothing to protect and does not count, so such a batch
- * never blocks the prune for good; one with a row stops counting once a resume completes it.
+ * item whose own row (its id and its description) is already in `stateContent`. `completeQuickItem` completes either
+ * status too, and when its STATE write lands but its manifest write fails the item keeps its status with its row in
+ * STATE.md; `resumeBatch` completes it from that row, and a retried completion reads STATE.md only, so a pruned row
+ * would be appended again (#7006 review). A failed or blocked item without a row has nothing to protect and does not
+ * count, so such a batch never blocks the prune for good; one with a row stops counting once a resume completes it.
  *
  * Fails closed (`{ok:false}`) on a manifest that cannot be read (a FIFO, device or directory there, or a link to
  * one, is never opened for a blocking read; an absent `BATCH.json` is not a batch), is not JSON, has no `items`
@@ -1132,7 +1138,10 @@ function findUnprunableBatchItems(ctx: ProjectContext, stateContent: string): Re
         return { ok: false, reason: `${manifestPath} has an item without a valid status` };
       }
       const quickId = typeof item.quick_id === 'string' ? item.quick_id : '?';
-      if (item.status === 'pending' || (item.status !== 'complete' && hasQuickTaskRow(stateContent, quickId))) {
+      // Its own row: the id and the item's description, the pair the workflow completes it with (#7006 review). An
+      // item without a description falls back to the id alone, so it blocks rather than lose a row.
+      const description = typeof item.description === 'string' ? item.description : undefined;
+      if (item.status === 'pending' || (item.status !== 'complete' && hasQuickTaskRow(stateContent, quickId, description))) {
         unprunable.push({ batchId, quickId, status: item.status });
       }
     }
