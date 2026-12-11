@@ -991,6 +991,11 @@ function refusalOf(r) {
   const line = String(r.error).trim().split('\n').pop();
   return JSON.parse(line).refusal;
 }
+function messageOf(r) {
+  assert.equal(r.success, false, 'expected a refusal');
+  const line = String(r.error).trim().split('\n').pop();
+  return JSON.parse(line).message;
+}
 
 /** Assert `updated` is the real time of the call, and return it. */
 function realUpdated(content, r) {
@@ -1452,6 +1457,45 @@ describe('#6390 the rest of the write', () => {
     assert.equal(out, expected);
   });
 
+  test('a CRLF document stays CRLF when the recorded test is the last row (review m1)', (t) => {
+    // `## Tests` is the last section, so test 3's row runs to the end of the file.
+    const tests3 = (rows3) => ['## Tests', '', ...row(1, PENDING), ...row(2, PENDING),
+      `### 3. ${NAMES[3]}`, `expected: ${EXPECTED[3]}`, ...rows3];
+    const lastRowDoc = ({ updated, sum, gaps, rows3 }) =>
+      [...head({ updated }), ...currentTest(1), ...summary(...sum), ...gaps, '', ...tests3(rows3)].join('\n') + '\n';
+    const start = lastRowDoc({ sum: [3, 0, 0, 3, 0], gaps: NO_GAPS, rows3: PENDING });
+    const s = setup(t, start.replace(/\n/g, '\r\n'));
+    const r = record(s.dir, [REL, '3', '--result', 'issue', '--reason', 'Nope']);
+    assert.ok(r.success, r.error);
+    const out = s.read();
+    const expected = lastRowDoc({
+      updated: frontmatterOf(out).updated, sum: [3, 0, 1, 2, 0, 0],
+      gaps: ['## Gaps', '', ...gapEntry({ id: 'G-05-3', test: 3, reason: 'Nope' })],
+      rows3: ['result: issue', 'reported: "Nope"', 'severity: major'],
+    });
+    assert.equal(out, expected.replace(/\n/g, '\r\n'));
+    assert.equal(/(^|[^\r])\n/.test(out), false, 'no bare LF');
+  });
+
+  test('[none yet] goes when the first gap is written, whatever comments surround it, and comes back when the last goes (review m5)', (t) => {
+    const COMMENT = '<!-- YAML format for plan-phase --gaps consumption -->';
+    const start = doc({ gaps: ['## Gaps', '', COMMENT, '[none yet]'] });
+    const s = setup(t, start);
+    const r = record(s.dir, [REL, '1', '--result', 'issue', '--reason', 'Nope']);
+    assert.ok(r.success, r.error);
+    const out = s.read();
+    assert.equal(out, doc({
+      updated: frontmatterOf(out).updated, current: 2,
+      rows: { 1: ['result: issue', 'reported: "Nope"', 'severity: major'] },
+      sum: [3, 1, 1, 1, 0, 0],
+      gaps: ['## Gaps', '', COMMENT, ...gapEntry({ id: 'G-05-1', test: 1, reason: 'Nope' })],
+    }));
+    const back = record(s.dir, [REL, '1', '--result', 'pending', '--replace']);
+    assert.ok(back.success, back.error);
+    const restored = s.read();
+    assert.equal(restored, doc({ updated: frontmatterOf(restored).updated, sum: [3, 1, 0, 2, 0, 0], gaps: ['## Gaps', '', COMMENT, '[none yet]'] }));
+  });
+
   test('missing Summary and Gaps sections are created', (t) => {
     const bare = [...head(), ...currentTest(1), '## Tests', '', ...row(1, PENDING)].join('\n') + '\n';
     const s = setup(t, bare);
@@ -1496,6 +1540,17 @@ describe('#6390 refusals leave the file untouched', () => {
     ['--message without --commit', ['1', '--result', 'pass', '--message', 'm'], 'INVALID_FLAGS'],
     ['a duplicate --result', ['1', '--result', 'pass', '--result', 'issue', '--reason', 'x'], 'INVALID_FLAGS'],
     ['a duplicate --reason', ['1', '--result', 'issue', '--reason', 'a', '--reason', 'b'], 'INVALID_FLAGS'],
+    ['a duplicate --reason across the two forms', ['1', '--result', 'issue', '--reason=a', '--reason', 'b'], 'INVALID_FLAGS'],
+    // A value flag present without a value is refused, never read as absent (review B1).
+    ['a --reason whose next token is --commit', ['1', '--result', 'blocked', '--blocked-by', 'server', '--reason', '--commit'], 'INVALID_FLAGS'],
+    ['a --reason whose next token is --replace', ['3', '--result', 'issue', '--reason', '--replace'], 'INVALID_FLAGS'],
+    ['a bare trailing --reason', ['1', '--result', 'blocked', '--reason'], 'INVALID_FLAGS'],
+    ['a valueless --severity', ['1', '--result', 'issue', '--reason', 'x', '--severity'], 'INVALID_FLAGS'],
+    ['a valueless --blocked-by', ['1', '--result', 'blocked', '--blocked-by'], 'INVALID_FLAGS'],
+    ['a valueless --message', ['1', '--result', 'pass', '--commit', '--message'], 'INVALID_FLAGS'],
+    ['a valueless --result', ['1', '--result'], 'INVALID_FLAGS'],
+    ['an empty --reason= value', ['1', '--result', 'issue', '--reason='], 'INVALID_FLAGS'],
+    ['an empty --severity= value', ['1', '--result', 'issue', '--reason', 'x', '--severity='], 'INVALID_FLAGS'],
     ['test number 0', ['0', '--result', 'pass'], 'INVALID_TEST_NUMBER'],
     ['a non-numeric test number', ['abc', '--result', 'pass'], 'INVALID_TEST_NUMBER'],
     ['a decimal test number', ['1.5', '--result', 'pass'], 'INVALID_TEST_NUMBER'],
@@ -1512,16 +1567,18 @@ describe('#6390 refusals leave the file untouched', () => {
     });
   }
 
-  for (const [label, args] of [
-    ['a missing --result', ['1']],
-    ['a missing test number', ['--result', 'pass']],
-    ['an unknown flag', ['1', '--result', 'pass', '--force']],
-    ['a flag-shaped reason value', ['1', '--result', 'issue', '--reason', '--weird']],
+  for (const [label, args, message] of [
+    ['a missing --result', ['1'], /--result/],
+    ['a missing test number', ['--result', 'pass'], /unexpected positional argument/],
+    ['an unknown flag', ['1', '--result', 'pass', '--force'], /unknown flag "?--force/],
+    // A space-form value that starts with `--` reads as a flag; the refusal names the `=` form (review M1).
+    ['a flag-shaped reason value', ['1', '--result', 'issue', '--reason', '--weird'], /unknown flag "?--weird[\s\S]*--reason=<text>/],
   ]) {
     test(`the argument parser refuses ${label}`, (t) => {
       const s = setup(t, BASE);
       const r = record(s.dir, [REL, ...args]);
-      assert.equal(r.success, false);
+      assert.equal(refusalOf(r), R().INVALID_FLAGS);
+      assert.match(messageOf(r), message);
       assert.equal(s.read(), BASE);
     });
   }
@@ -1529,15 +1586,30 @@ describe('#6390 refusals leave the file untouched', () => {
   test('a path outside the project is refused', (t) => {
     const s = setup(t, BASE);
     const r = record(s.dir, ['../outside-UAT.md', '1', '--result', 'pass']);
-    assert.equal(r.success, false);
+    assert.match(messageOf(r), /outside|escapes|project root/i);
     assert.equal(s.read(), BASE);
   });
 
   test('a missing file is refused', (t) => {
     const s = setup(t, BASE);
     const r = record(s.dir, ['.planning/phases/05-auth/missing-UAT.md', '1', '--result', 'pass']);
-    assert.equal(r.success, false);
+    assert.match(messageOf(r), /UAT file not found/);
+    assert.equal(fs.existsSync(path.join(s.phaseDir, 'missing-UAT.md')), false);
   });
+
+  for (const [label, from, to] of [
+    ['a key with no space after its colon', 'updated: 2026-11-01T10:00:00Z', 'updated:2026-01-01'],
+    ['an unterminated quoted value', 'phase: 05-auth', 'phase: 05-auth\nfoo: "abc'],
+  ]) {
+    test(`a frontmatter block with ${label} is refused (review m2/m3)`, (t) => {
+      const content = BASE.replace(from, to);
+      assert.notEqual(content, BASE);
+      const s = setup(t, content);
+      const r = record(s.dir, [REL, '1', '--result', 'pass']);
+      assert.equal(refusalOf(r), R().FRONTMATTER_UNPARSEABLE);
+      assert.equal(s.read(), content);
+    });
+  }
 
   for (const [label, content, refusal] of [
     ['no Tests section', [...head(), ...currentTest(1), '## Checks', '', ...row(1, PENDING)].join('\n') + '\n', 'MISSING_TESTS_SECTION'],
@@ -1562,6 +1634,41 @@ describe('#6390 refusals leave the file untouched', () => {
     const r = record(s.dir, ['.planning/phases/05-auth/notes-UAT.md', '1', '--result', 'issue', '--reason', 'x']);
     assert.equal(refusalOf(r), R().NO_PHASE_NUMBER);
     assert.equal(fs.readFileSync(odd, 'utf-8'), BASE);
+  });
+});
+
+// ─── Text that starts with `--` (review M1) ──────────────────────────────────
+
+describe('#6390 the = form carries text that starts with --', () => {
+  test('--reason=<text> records a reply that starts with --, in the row and the gap', (t) => {
+    const s = setup(t, BASE);
+    const r = record(s.dir, [REL, '1', '--result=issue', '--reason=--verbose prints nothing', '--severity=minor']);
+    assert.ok(r.success, r.error);
+    const out = s.read();
+    assert.equal(out, doc({
+      updated: frontmatterOf(out).updated, current: 2,
+      rows: { 1: ['result: issue', 'reported: "--verbose prints nothing"', 'severity: minor'] },
+      sum: [3, 1, 1, 1, 0, 0],
+      gaps: ['## Gaps', '', ...gapEntry({ id: 'G-05-1', test: 1, reason: '--verbose prints nothing', severity: 'minor' })],
+    }));
+  });
+
+  test('a deferral in the = form keeps everything after the first =', (t) => {
+    const s = setup(t, BASE);
+    const r = record(s.dir, [REL, '1', '--result', 'skipped', '--deferred', '--reason=--later: a=b']);
+    assert.ok(r.success, r.error);
+    const out = s.read();
+    assert.match(out, /\nreason: "Deferred follow-up: --later: a=b"\n/);
+    assert.match(out, /\n {2}idea: "--later: a=b"\n/);
+    assert.equal(uatPassedCheck(s.phaseDir, 1).deferred, true, 'phase uat-passed reads it as a deferral');
+  });
+
+  test('a blocked reason of --commit in the = form is text: nothing is committed', (t) => {
+    const s = setup(t, BASE);
+    const r = record(s.dir, [REL, '1', '--result', 'blocked', '--blocked-by=server', '--reason=--commit']);
+    assert.ok(r.success, r.error);
+    assert.equal('committed' in r.json, false);
+    assert.match(s.read(), /\nresult: blocked\nblocked_by: server\nreason: "--commit"\n/);
   });
 });
 
@@ -1632,6 +1739,16 @@ describe('#6390 --commit', () => {
     const r = record(s.dir, [REL, '3', '--result', 'pass', '--commit']);
     assert.ok(r.success, r.error);
     assert.deepEqual([r.json.changed, r.json.committed, r.json.reason], [false, false, 'unchanged']);
+  });
+
+  test('a --reason with no value before --commit is refused: nothing written, nothing committed (review B1)', (t) => {
+    const s = seed(t);
+    const headBefore = git(s.dir, ['rev-parse', 'HEAD']);
+    const r = record(s.dir, [REL, '1', '--result', 'blocked', '--blocked-by', 'server', '--reason', '--commit']);
+    assert.equal(refusalOf(r), lib().UAT_RECORD_REFUSAL.INVALID_FLAGS);
+    assert.match(messageOf(r), /--reason needs a value/);
+    assert.equal(s.read(), BASE);
+    assert.equal(git(s.dir, ['rev-parse', 'HEAD']), headBefore);
   });
 
   test('without --commit the JSON carries no commit fields', (t) => {
