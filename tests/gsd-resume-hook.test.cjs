@@ -62,7 +62,8 @@ const text = (result) => (result.output === null ? null : result.output.hookSpec
 /**
  * A scratch project with a role's handoff pair, a STATE.md and a fresh pending record for host pid 4242, plus the seams.
  * Options: role, autopause (project config), defaults (user defaults `autopause`), env, host, pending (null: none;
- * object: merged over the standard record), pendingAgeMs, md, state (null: no STATE.md), git, resumeStatus, commands.
+ * object: merged over the standard record), pendingAgeMs, md, state (null: no STATE.md), git, resumeStatus, commands,
+ * commitStatus and commitStdout (what `query commit` exits with and prints).
  */
 function world(opts = {}) {
   const cwd = tmp();
@@ -106,7 +107,7 @@ function world(opts = {}) {
         cleanup(path.join(cwd, '.planning', args[args.indexOf('--handoff') + 1]));
         return { status: 0, stdout: JSON.stringify({ recorded: true }) };
       }
-      return { status: opts.commitStatus || 0, stdout: JSON.stringify({ committed: true }) };
+      return { status: opts.commitStatus || 0, stdout: opts.commitStdout === undefined ? JSON.stringify({ committed: true }) : opts.commitStdout };
     },
     gitState: (dir2, rels) => Object.fromEntries(rels.map((rel) => [rel, (opts.git && opts.git[rel]) || { tracked: true, clean: true }])),
   };
@@ -452,6 +453,63 @@ describe('commit of the consumed paths', () => {
     const body = text(w.run());
     assert.match(body, /commit/i);
     assert.equal(fs.existsSync(path.join(w.dir, 'resumed.4242.json')), true);
+  });
+
+  // #7164: `query commit` exits 0 when commit_docs or .gitignore makes it skip; the record must not claim a commit.
+  const record = (w) => JSON.parse(fs.readFileSync(path.join(w.dir, 'resumed.4242.json'), 'utf8'));
+
+  test('commitSkipIsReported: a commit the tool made is recorded as requested', () => {
+    const w = world({ commitStdout: JSON.stringify({ committed: true, hash: 'abc1234' }) });
+    w.run();
+    assert.equal(record(w).commit, 'requested');
+    assert.equal(record(w).commit_reason, null);
+  });
+
+  for (const reason of ['skipped_commit_docs_false', 'skipped_gitignored', 'skipped_commit_docs_phase_false']) {
+    test(`commitSkipIsReported: ${reason} is recorded as skipped with its reason`, () => {
+      const w = world({ commitStdout: JSON.stringify({ committed: false, skipped: true, hash: null, reason }) });
+      w.run();
+      assert.equal(record(w).commit, 'skipped');
+      assert.equal(record(w).commit_reason, reason);
+    });
+  }
+
+  test('commitSkipIsReported: committed false with no reason is skipped as not_committed', () => {
+    const w = world({ commitStdout: JSON.stringify({ committed: false }) });
+    w.run();
+    assert.equal(record(w).commit, 'skipped');
+    assert.equal(record(w).commit_reason, 'not_committed');
+  });
+
+  for (const reason of ['x\ny', 'a'.repeat(65), 'Skipped', { nested: true }, 7]) {
+    test(`commitSkipIsReported: a reason that is not a plain token is not copied (${JSON.stringify(reason).slice(0, 20)})`, () => {
+      const w = world({ commitStdout: JSON.stringify({ committed: false, skipped: true, reason }) });
+      w.run();
+      assert.equal(record(w).commit, 'skipped');
+      assert.equal(record(w).commit_reason, 'not_committed');
+    });
+  }
+
+  for (const stdout of ['', 'not json', '[]', 'null', '0', '"str"', 'true', '{"recorded":true}']) {
+    test(`commitSkipIsReported: output with no skip in it keeps requested (${JSON.stringify(stdout)})`, () => {
+      const w = world({ commitStdout: stdout });
+      w.run();
+      assert.equal(record(w).commit, 'requested');
+      assert.equal(record(w).commit_reason, null);
+    });
+  }
+
+  test('commitSkipIsReported: any output yields requested or skipped with a token reason (property)', () => {
+    fc.assert(fc.property(
+      fc.oneof(fc.string(), fc.json(), fc.jsonValue().map((v) => JSON.stringify({ committed: false, reason: v }))),
+      (stdout) => {
+        const w = world({ commitStdout: stdout });
+        w.run();
+        const body = record(w);
+        assert.ok(body.commit === 'requested' || body.commit === 'skipped', String(body.commit));
+        assert.ok(body.commit_reason === null || /^[a-z][a-z0-9_]{0,63}$/.test(body.commit_reason), String(body.commit_reason));
+      },
+    ), { numRuns: 60 });
   });
 
   test('sessionResumeFailureIsReported: the claimed file stays owned by the new session', () => {
