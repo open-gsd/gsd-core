@@ -2192,13 +2192,18 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
       });
     }
 
+    // #6389: a completion that appends the item's row first records the row's description on the item
+    // (`state_row_description`, the last key), which grows the manifest by this many code units.
+    const recordGrowth = (description) => serialize({ items: [{ x: 0, state_row_description: description }] }).length
+      - serialize({ items: [{ x: 0 }] }).length;
+
     for (const delta of [0, 1]) {
       test(`a completion whose result is ${MAX + delta} code units ${delta > 0 ? 'is refused before the STATE row' : 'is written (control)'}`, () => {
         withProject((dir) => {
           writeState(dir, stateWithQuickTasksSection());
           const commit = 'c'.repeat(40);
-          // status "pending" -> "complete" adds 1; commit null -> "<40 chars>" adds 38
-          const { id, doc } = paddedBatch(dir, MAX + delta - 39);
+          // status "pending" -> "complete" adds 1; commit null -> "<40 chars>" adds 38; the row record adds its own
+          const { id, doc } = paddedBatch(dir, MAX + delta - 39 - recordGrowth('first task'));
           const item = doc.items[0];
           const batchBefore = readRaw(dir, id);
           const stateBefore = readState(dir);
@@ -2213,10 +2218,34 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
             assert.equal(r.success, true, r.error);
             assert.equal(readRaw(dir, id).length, MAX);
             assert.equal(readDoc(dir, id).items[0].status, 'complete');
+            assert.equal(readDoc(dir, id).items[0].state_row_description, 'first task');
           }
         });
       });
     }
+
+    // #6389: the write-ahead record is checked too. An item that already carries a longer commit shrinks on
+    // completion, so the record alone can be over the cap while the completed manifest is not.
+    test(`a completion whose row record alone is ${MAX + 1} code units is refused before the record and the STATE row`, () => {
+      withProject((dir) => {
+        writeState(dir, stateWithQuickTasksSection());
+        const id = createViaCli(dir, ['first task', 'second task']);
+        const doc = readDoc(dir, id);
+        doc.items[0].commit = 'c'.repeat(200);
+        doc.options = { pad: '' };
+        doc.options.pad = 'x'.repeat(MAX + 1 - recordGrowth('first task') - serialize(doc).length);
+        writeDoc(dir, id, doc);
+        const batchBefore = readRaw(dir, id);
+        const stateBefore = readState(dir);
+        // the completed manifest would be MAX + 1 + 1 ("pending" -> "complete") - 160 (a 40-char commit): under the cap
+        const r = qbPick(dir, ['complete', '--batch', id, '--quick-id', doc.items[0].quick_id, '--description', 'first task',
+          '--date', '2026-12-06', '--commit', 'c'.repeat(40)], 'appended');
+        assert.equal(r.success, false);
+        assert.match(r.error, new RegExp(`would be ${MAX + 1} characters`));
+        assert.equal(readRaw(dir, id), batchBefore, 'the previous BATCH.json stays intact');
+        assert.equal(readState(dir), stateBefore, 'no STATE row without its record');
+      });
+    });
 
     for (const delta of [0, 1]) {
       test(`a resume whose crash-window transition makes ${MAX + delta} code units ${delta > 0 ? 'is refused' : 'is written (control)'}`, () => {
