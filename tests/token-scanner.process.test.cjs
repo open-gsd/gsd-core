@@ -55,7 +55,7 @@ describe('firstUnprovenMarker against the real shell', () => {
     });
     test('a shell that cannot start is a failed oracle shell, not an empty answer', () => {
       assert.throws(() => oracleLines('echo x', { interpreter: 'gsd-no-such-shell', env }), { code: 'ORACLE_SHELL_FAILED' });
-      assert.throws(() => runShellText('echo x', { interpreter: 'gsd-no-such-shell', env }));
+      assert.throws(() => runShellText('echo x', { interpreter: 'gsd-no-such-shell', env }), { code: 'ORACLE_SHELL_FAILED' });
     });
     test('the oracle returns the output of a command that exits non-zero, and the text byte-exact', () => {
       assert.deepStrictEqual(oracleLines('echo a; false', { interpreter: 'bash', env }), ['a', '']);

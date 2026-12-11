@@ -13,14 +13,20 @@ const { throwIfFailed } = require('./git-fixture.cjs');
 
 const COMMAND_ENV = 'GSD_ORACLE_COMMAND';
 
+const asOracleFailure = (err) => Object.assign(err, { code: 'ORACLE_SHELL_FAILED' });
+
 /**
- * The seam result of running `text` as shell code; throws when the child did not exit. The one owner of the env
- * route: every real-shell row goes through it.
+ * The seam result of running `text` as shell code; throws with `code` ORACLE_SHELL_FAILED when the child did not
+ * exit. The one owner of the env route: every real-shell row goes through it.
  */
 function runShellText(text, { interpreter, env, cwd }) {
-  return requireExited(runHook('-c', [`eval "$${COMMAND_ENV}"`], {
-    interpreter, env: { ...env, [COMMAND_ENV]: text }, cwd, input: '',
-  }), 'oracle shell');
+  try {
+    return requireExited(runHook('-c', [`eval "$${COMMAND_ENV}"`], {
+      interpreter, env: { ...env, [COMMAND_ENV]: text }, cwd, input: '',
+    }), 'oracle shell');
+  } catch (err) {
+    throw asOracleFailure(err);
+  }
 }
 
 /**
@@ -34,8 +40,7 @@ function oracleLines(command, options) {
     throwIfFailed(result, 'oracle shell');
     return result.stdout.split('\n');
   } catch (err) {
-    err.code = 'ORACLE_SHELL_FAILED';
-    throw err;
+    throw asOracleFailure(err);
   }
 }
 
