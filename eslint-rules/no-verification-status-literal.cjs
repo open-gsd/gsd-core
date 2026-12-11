@@ -54,6 +54,7 @@ const VERIFICATION_STATUS_MEMBERS = Object.freeze([
   'missing',
   'unparseable',
   'phase_dir_not_found',
+  'skipped',
 ]);
 
 const MEMBER_SET = new Set(VERIFICATION_STATUS_MEMBERS);

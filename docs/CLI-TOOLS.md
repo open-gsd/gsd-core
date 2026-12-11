@@ -617,6 +617,12 @@ no `### Phase N` detail section, and no checklist bullet this command can update
 `missing_phase_details` reason instead of claiming success, and leaves
 `ROADMAP.md` byte-identical.
 
+A phase whose verification reads `skipped` (`workflow.verifier: false`, #6943)
+counts as complete here like `passed`. The owner reads `skipped` only while the
+gates are recorded for the phase's current plans and summaries (`verification
+record-gates`), so a plan landing before the gates moves that record and reads
+`missing`: the command neither ticks the checkbox nor stamps the date.
+
 ### Checkbox conflicts (`roadmap analyze`)
 
 `roadmap analyze` derives `current_phase`, `next_phase`, and `completed_phases`
@@ -1198,14 +1204,16 @@ Reads the phase's `*-VERIFICATION.md` frontmatter and answers with one member of
 | `human_needed` | Report says `human_needed` | `verify-work` |
 | `stale` | Covered source changed after the verifier ran, or (older v1/v2 reports) a current plan/summary was never declared in `covered_files` | `execute-phase` (its shared verification step re-runs the verifier) |
 | `missing` | Phase directory exists but holds no report, or the report has no `status` | `execute-phase` (resumes at the verification gates) |
+| `skipped` | An executed phase directory (every plan has a `SUMMARY.md`) holds no report, the project sets `workflow.verifier: false` (#6943), and its `GATES.json` was recorded for exactly its current plans and summaries (`verification record-gates`). Reader-only: no report may carry it; without the record (a gate halted, a plan was added or re-executed since) the phase reads `missing`, and a quick task directory or a `phases/` directory outside the planning tree always does | `""` (the verifier is off; `phase complete` accepts it) |
 | `unparseable` | The report's frontmatter is not YAML | `""` (fix the report itself) |
 | `phase_dir_not_found` | There is no phase directory at that path | `""` (a usage error — see below) |
 
 The JSON result carries `status`, `next_action`, `next_command` (the route projected for the project's runtime, for example `/gsd-execute-phase 3` or `$gsd-execute-phase 3` on Codex), and — additive since #5118 — `route`, the bare command from the same table entry, so the two can never disagree. `message` is present only where a usage error needs one. `uncovered_artifacts` (#4817) is present only on a `stale` result for an older v1/v2 report that never declared some current plan or summary in `covered_files`: it lists those file names, and `next_action` names them and says whether a covered file also changed, so "a covered file changed" and "an artifact was never covered" read differently. The remedy and route are the same. A report written by the current fingerprint verb (v4) cannot reach that state: it covers the phase's own artifacts itself. Newly written v4 fingerprints hash CRLF byte pairs as LF, preserving every other byte (including lone CR and non-UTF-8 input), so a line-ending-only checkout rewrite leaves the report fresh. Stored v1–v3 fingerprints are recomputed with their original raw-byte semantics; upgrading does not re-fingerprint them. `moved_files` (#4857) is present on a `stale` result whose digest moved and names the declared covered files modified after the report was written (by clean commit time, or mtime for an uncommitted edit; report paths and shared planning documents are excluded exactly as the digest excludes them), so an edit to a covered file reads differently from a missing artifact or a self-covering report. It is advisory: the digest alone decides staleness, and a stale report that carries no `moved_files` was not invalidated by an edit to a file it covers. `staleCheckIndeterminate` is unchanged. The `init *` bundles expose the same bare command as `verification_route` beside `verification_next_command`, and each `planning inspect` phase carries `verification.route` beside `verification.status`.
 
+- **With `workflow.verifier: false`**, execute-phase never regenerates a report, so a `stale`, status-less `missing` or `unparseable` report in a phase directory routes to `""` instead, and its `next_action` names the remedy: delete the report (execute-phase then reruns the gates and reads `skipped`), or set `workflow.verifier` to `true` and re-run execute-phase (#6943).
 - **`phase_dir_not_found`** is a usage error, not a verification state: nothing was there to look in (a dangling symlink and a path that is a regular file both read this way). It has no next command — re-running `execute-phase` could re-run a phase already archived under `.planning/milestones/`. Resolve the directory with `find-phase`.
 - **`unknown` no longer exists.** A `status` outside the set used to route as `unknown` to `execute-phase`; that is now the hard error below, and no command emits `unknown`.
-- **A report may carry only `passed`, `gaps_found`, or `human_needed`.** Any other value — `verified`, `Passed`, `stale` (a reader-only member), a number — fails every command that reads the report with `verification_status_invalid`, stdout empty, naming the file, the value (quoted, control characters escaped, truncated at 120 characters) and the accepted values. Recovery: set the report's frontmatter `status:` to one of the accepted values, or delete the report (it then reads `missing` and routes to `execute-phase`, whose verification step regenerates it). `validate health` reports the same file as warning `W030` instead of failing.
+- **A report may carry only `passed`, `gaps_found`, or `human_needed`.** Any other value — `verified`, `Passed`, `stale` or `skipped` (reader-only members), a number — fails every command that reads the report with `verification_status_invalid`, stdout empty, naming the file, the value (quoted, control characters escaped, truncated at 120 characters) and the accepted values. Recovery: set the report's frontmatter `status:` to one of the accepted values, or delete the report (it then reads `missing` and routes to `execute-phase`, whose verification step regenerates it). `validate health` reports the same file as warning `W030` instead of failing.
 - **No write before the error.** A command that writes (`phase complete`, `phase remove`, `state sync`, `milestone complete`, `milestone archive-quick`, `validate health --repair`) validates every report it will read before its first write, so a refused report leaves `STATE.md`, `ROADMAP.md` and the phase directories untouched.
 - **Exact match, no folding (behavior change).** The check is an exact string match. Case-folded and legacy statuses — `Passed`, `pending`, `partial` — that `phase complete`'s warning pre-scan and `audit-uat` used to fold into a known status now hard-error like any other out-of-set value, on every command; correct the report's `status:` to an accepted value.
 - **`missing` on `verify-work`.** `/gsd-verify-work` runs the regeneration step for a `stale` report, and for a `missing` one only when every plan has a `SUMMARY.md` (the verify step never ran on an executed phase). A `missing` report on a phase that is not fully executed does not dispatch it: the command blocks with `next_command` (`execute-phase`) instead.
@@ -1226,12 +1234,22 @@ When every plan in a phase has a `SUMMARY.md`, `execute-phase` has no plan work 
 | `exit-filtered` | `--filter-active` |
 | `exit-blocked` | the plan index holds a blocked skip |
 | `exit-not-ready` | the plan index holds a not-ready skip |
-| `resume-at-gates` | the owner's `route` is `execute-phase`: a `stale` or `missing` report, on both sides of `--phase-marked`, whatever the report's own `status` field says |
-| `update-roadmap` | a fresh `passed` report and the phase is not marked complete |
-| `exit-unchanged` | a fresh `passed` report and the phase is marked complete |
+| `resume-at-gates` | the owner's `route` is `execute-phase`: a `stale` or `missing` report, on both sides of `--phase-marked`, whatever the report's own `status` field says. With `workflow.verifier: false` this covers a phase whose gates are not recorded for its current plan set (#6943): they run again and the verify step skips the dispatch |
+| `update-roadmap` | a fresh `passed` report, or `skipped`, and the phase is not marked complete |
+| `exit-unchanged` | a fresh `passed` report, or `skipped`, and the phase is marked complete |
 | `present-route` | any other route (`gaps_found`, `human_needed`, `unparseable`, `phase_dir_not_found`) |
 
 The three plan-index exits never read the report, so they answer even when the report's `status` is outside the closed set; every other decision reads it and fails with `verification_status_invalid` like `verification status`. The branch is derived from the same `VERIFICATION_ROUTES` table as `verification status`, not a second one.
+
+### `verification record-gates` (the gates record under `workflow.verifier: false`, #6943)
+
+```bash
+node gsd-tools.cjs verification record-gates <phase-dir> [--pick <field>]
+```
+
+What execute-phase's verify step runs in place of the verifier when `workflow.verifier` is `false`. The step reaches it only after the gates before the verifier (security, code review, close-parent, regression) ran without halting. It writes `GATES.json` in the phase directory, `{ "plan_set_digest": "sha256:…" }`: a digest of every plan and summary file there, by name and content (CRLF read as LF). `verification status` reads `skipped` only while that digest matches the phase, so a gate that halted (no record), a new plan or a re-executed summary reads `missing` and resumes at the gates. The record is not a report: it carries no status and no agent writes it.
+
+It records only an executed phase directory with no report: otherwise it writes nothing and answers `{ "recorded": false, "reason": … }` with exit 0, where `reason` is `not_a_phase_directory`, `report_exists`, `verifier_on`, `plans_not_summarized`, `plan_set_unreadable` or `gates_record_not_a_file` (a `GATES.json` that is a symlink or a directory, never written through), or `phase_directory_changed` (the phase directory was swapped after the checks; a record found by the re-check after the write is removed only if this run wrote it and the file still has the `dev`/`ino` taken right after the write). A phase directory counts only when its realpath sits in the planning tree (a `.planning` or `phases/` store behind a symlink counts; a phase directory symlinked out of it does not). The record is written to and read from that realpath and the directory is re-checked after each; `verification status` reads a `GATES.json` only as a regular file opened without following a link (on Windows, which has no `O_NOFOLLOW`, an lstat before the open is the only link check). On success it answers `{ "recorded": true, "file", "plan_set_digest" }`; a re-run writes the same bytes. No phase directory at the path is an error.
 
 ---
 

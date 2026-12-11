@@ -760,6 +760,8 @@ not migrated or flagged.
 - REQ-POSTVER-03: System MUST log issues for `/gsd-verify-work` to address
 - REQ-POSTVER-04: System MUST be disableable via `workflow.verifier: false`
 
+**Disabled behavior:** With `false`, execute-phase skips the gsd-verifier dispatch (the security, code-review, close-parent and regression gates still run) and, once they have, records them in the phase's `GATES.json`. `verification.status` then reads `skipped` for that executed phase with no VERIFICATION.md, and `skipped` completes the phase. A gate that halted, a new plan or a re-executed summary leaves no matching record, so the phase reads `missing` until execute-phase runs the gates again. An existing VERIFICATION.md still governs. Only an explicit `false` disables it (#6943). A stale VERIFICATION.md stays stale while the verifier is off, and its next action says to remove it or turn the verifier back on.
+
 ---
 
 ### 18. Node Repair
@@ -1228,7 +1230,7 @@ continues. Drift detection cannot fail verification.
 | `dynamic_routing.enabled` | boolean | `false` | Master switch for failure-tier escalation. When `true`, agents resolve to `tier_models[default_tier]` and escalate one tier on orchestrator-detected soft failure. Capped by `max_escalations`. See [CONFIGURATION.md](CONFIGURATION.md#dynamic-routing-with-failure-tier-escalation-dynamic_routing--added-in-v140). Added in v1.40 |
 | `workflow.research` | boolean | `true` | Domain research before planning |
 | `workflow.plan_check` | boolean | `true` | Plan verification loop |
-| `workflow.verifier` | boolean | `true` | Post-execution verification |
+| `workflow.verifier` | boolean | `true` | Post-execution verification (`false` skips the verifier; the phase's verification reads `skipped`) |
 | `workflow.auto_advance` | boolean | `false` | Auto-chain discuss→plan→execute |
 | `workflow.nyquist_validation` | boolean | `true` | Nyquist test coverage mapping |
 | `workflow.ui_phase` | boolean | `true` | UI design contract generation |

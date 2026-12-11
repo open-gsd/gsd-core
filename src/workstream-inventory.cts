@@ -757,7 +757,9 @@ function inspectWorkstream(ctx: ProjectContext, name: string, options: InspectWo
   let ledgerDirty = false;
   for (const winner of ledgerWinnerByKey.values()) {
     const live = winner.liveVerificationStatus;
-    if (live === null || live === VERIFICATION_STATUS.MISSING) continue;
+    // #6943 / ADR-3180 Amendment 11: `skipped` is the current config, not a
+    // verdict, so it is recomputed on every read and never remembered.
+    if (live === null || live === VERIFICATION_STATUS.MISSING || live === VERIFICATION_STATUS.SKIPPED) continue;
     if (verificationLedger[winner.phaseKey] !== live) {
       verificationLedger[winner.phaseKey] = live;
       ledgerDirty = true;

@@ -30,13 +30,14 @@ function toPosixPath(p: string): string {
 // summary-count-meets-plan-count check) was removed by ADR-3180 §7.4
 // (#3186): `complete` is now the single canonical owner's verdict
 // (`PhaseFilesCount.complete`, computed via `isPhaseComplete` by the
-// I/O-capable caller — see the loop below), which already requires
-// `verification.status === 'passed'` unconditionally. Disk-strict (#2957)
-// deliberately DROPS the prior "verifier-disabled projects fall back to
+// I/O-capable caller — see the loop below), which requires
+// `verificationCompletesPhase(verification.status)` unconditionally. Disk-strict
+// (#2957) deliberately DROPS the prior "verifier-disabled projects fall back to
 // summaries-met" tolerance that set existed to preserve — a phase with no
 // `*-VERIFICATION.md` (`missing`) is no longer treated as complete just
-// because its summaries meet its plan count. Disclosed in this phase's
-// changeset.
+// because its summaries meet its plan count. The one exception is the explicit
+// `workflow.verifier: false`, for which the owner reads `skipped` (#6943,
+// ADR-3180 Amendment 11).
 
 /**
  * #2562 / Bug #2445 / #2645 review: pick ONE winning item per key from a

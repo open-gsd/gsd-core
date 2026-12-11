@@ -402,6 +402,8 @@ function buildPhaseCompletionProjection(
   const verificationStatus = completionResult.value.verification as VerificationStatusResult;
   const projectedVerificationStatus = verificationStatus.status;
   const projectedVerificationAction = verificationStatus.next_action;
+  // #6943 / ADR-3180 Amendment 11: a verdict only — `skipped` completes the phase
+  // (`phase_complete`) but never reads as passed.
   const verificationPassed = projectedVerificationStatus === VERIFICATION_STATUS.PASSED;
   const phaseComplete = completionResult.value.complete;
 
@@ -1173,7 +1175,11 @@ function cmdInitExecutePhase(
     branching_strategy: config.branching_strategy,
     phase_branch_template: config.phase_branch_template,
     milestone_branch_template: config.milestone_branch_template,
-    verifier_enabled: flagOrFalse(config, 'verifier'),
+    // #6943: only an explicit `workflow.verifier: false` turns the verifier off —
+    // a blocked `workflow: null` section (#5096) and the flat legacy `verifier`
+    // key leave it on, so this key is not `flagOrFalse`. The owner's `skipped`
+    // reads the same predicate. verify-phase-goal.md branches on it.
+    verifier_enabled: !verificationMod.workflowVerifierOff(ctx),
 
     phase_found: !!phaseInfo,
     // #2376: absolute (anchored on cwd/project_root), not orchestrator-cwd-relative —

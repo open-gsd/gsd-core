@@ -11,3 +11,5 @@ group: Quality Assurance Features
 - REQ-POSTVER-02: System MUST produce VERIFICATION.md with pass/fail analysis
 - REQ-POSTVER-03: System MUST log issues for `/gsd-verify-work` to address
 - REQ-POSTVER-04: System MUST be disableable via `workflow.verifier: false`
+
+**Disabled behavior:** With `false`, execute-phase skips the gsd-verifier dispatch (the security, code-review, close-parent and regression gates still run) and, once they have, records them in the phase's `GATES.json`. `verification.status` then reads `skipped` for that executed phase with no VERIFICATION.md, and `skipped` completes the phase. A gate that halted, a new plan or a re-executed summary leaves no matching record, so the phase reads `missing` until execute-phase runs the gates again. An existing VERIFICATION.md still governs. Only an explicit `false` disables it (#6943). A stale VERIFICATION.md stays stale while the verifier is off, and its next action says to remove it or turn the verifier back on.

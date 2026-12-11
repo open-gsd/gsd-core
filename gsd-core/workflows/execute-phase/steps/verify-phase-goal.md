@@ -15,8 +15,8 @@ table in `aggregate_results`, the roadmap/state writes after a `passed` verdict)
 **Inputs — one bundle for both callers.** The `gsd_run query init.execute-phase "${PHASE_NUMBER}"`
 bundle (execute-phase loaded it in `initialize`; verify-work loads the same query before including
 this file). From it: `phase_dir` (`PHASE_DIR`), `phase_number` (`PHASE_NUMBER`),
-`verifier_model`, `phase_req_ids`, `requirements_path`, `section_manifest`, `response_language`.
-The phase goal is the `**Goal**` of this phase in ROADMAP.md, loaded explicitly below as `PHASE_GOAL`
+`verifier_model`, `verifier_enabled`, `phase_req_ids`, `requirements_path`, `section_manifest`,
+`response_language`. The phase goal is the `**Goal**` of this phase in ROADMAP.md, loaded explicitly below as `PHASE_GOAL`
 (`roadmap.get-phase --pick goal`, the query `verify-work/steps/mvp-uat-framing.md` uses) — the same
 value for both callers, never left for the model to resolve. Resolve the rest the same way:
 
@@ -132,6 +132,23 @@ On `REGRESSION GATE ABORTED`, HALT — do not dispatch the verifier.
 </step>
 
 <step name="verifier_dispatch">
+**Verifier turned off (#6943).** If `verifier_enabled` is `false` (the project sets
+`workflow.verifier: false`), do NOT call the Agent below and skip the regeneration: no verifier
+runs and no report is written. The gates above have run (one that halted stopped this step), so
+record them, then go straight to **Read the regenerated verdict**:
+
+```bash
+gsd_run query verification.record-gates "$PHASE_DIR"
+```
+
+It writes `GATES.json` (a digest of the phase's plans and summaries, not a report) only for an
+executed phase with no report, and the owner reads `skipped` while that digest matches: a new or
+changed plan or summary reads `missing` until the gates run again. An existing report still
+governs: a `stale`, `unparseable` or status-less one stops below, and its next action names the
+remedy (delete it, or set `workflow.verifier` back to `true`). On `skipped`, the caller reports
+`Verification skipped (workflow.verifier: false)` and treats the phase as complete (ADR-3180
+Amendment 11).
+
 **Dispatch the verifier.** Verify the phase achieved its GOAL, not just completed tasks.
 
 ```

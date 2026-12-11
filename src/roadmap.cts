@@ -1409,7 +1409,9 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   const verificationResult = completionResult.value.verification;
   // #2648 precedent, applied at this write site (ADR-3180 §7.4 / #3186):
   // `isPhaseComplete` deliberately carries NO plan-count precondition — the
-  // owner's `complete` is exactly `verification.status === 'passed'`, and
+  // owner's `complete` is exactly `verificationCompletesPhase(status)`
+  // (`passed`, or `skipped` under `workflow.verifier: false` with the gates
+  // recorded for the current plan set, #6943), and
   // that must stay true (disk-strict: a zero-plan phase with a passing
   // `*-VERIFICATION.md` IS complete, #3168). But `readVerificationStatus`'s
   // staleness check only compares SUMMARY mtimes against the verification

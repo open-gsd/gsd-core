@@ -88,7 +88,7 @@ if [[ "$INIT_MANAGER" == @file:* ]]; then INIT_MANAGER=$(cat "${INIT_MANAGER#@fi
 
 This returns all phases with implementation and verification projection. Use this to verify:
 - Which phases belong to this milestone?
-- `all_phases_verified`: all milestone phases have `phase_complete === true` and `verification_status === 'passed'`.
+- `all_phases_verified`: all milestone phases have `phase_complete === true` and `verification_status === 'passed'` or `'skipped'` (#6943: an explicit `workflow.verifier: false`, ADR-3180 Amendment 11).
 - `progress_percent` should be 100%.
 
 Compute readiness from `INIT_MANAGER`, not from roadmap counts:
@@ -96,11 +96,16 @@ Compute readiness from `INIT_MANAGER`, not from roadmap counts:
 ```bash
 ALL_PHASES_VERIFIED=$(printf '%s' "$INIT_MANAGER" | jq -r '[
   .phases[] | select((.number | tostring | test("^999(\\.|$)") | not))
-  | (.phase_complete == true and .verification_status == "passed")
+  | (.phase_complete == true and (.verification_status == "passed" or .verification_status == "skipped"))
 ] | all')
+SKIPPED_PHASES=$(printf '%s' "$INIT_MANAGER" | jq -r '[
+  .phases[] | select(.verification_status == "skipped") | .number | tostring
+] | join(", ")')
 ```
 
-If not all_phases_verified, verified_closeout must not proceed. Set `closeout_type=override_closeout`, show each phase whose `phase_complete !== true` or `verification_status !== 'passed'`, and require an explicit user choice:
+If `SKIPPED_PHASES` is non-empty, the closeout still counts as verified, but no verifier checked those phases: show them, and after `milestone.complete` writes the entry add a `Verification skipped (workflow.verifier: false): phases {SKIPPED_PHASES}` line to it in MILESTONES.md.
+
+If not all_phases_verified, verified_closeout must not proceed. Set `closeout_type=override_closeout`, show each phase whose `phase_complete !== true` or whose `verification_status` is neither `passed` nor `skipped`, and require an explicit user choice:
 1. **Proceed anyway** — record verification overrides in MILESTONES.md/STATE.md
 2. **Run verification first** — `/gsd:verify-work {phase}` or `/gsd:execute-phase {phase}`
 3. **Abort** — return to development
