@@ -65,22 +65,22 @@ function loadBaselineFile(file) {
  * (the wrapper's own sub-floor default is what gets reported), a constant imported
  * from a module other than helpers/timeouts.cjs, and any value that is not a literal, `* + - /`,
  * a ternary of those, or a same-file `const`. Method calls (`obj.fn()`) are not followed for
- * transitive reach. no-unbounded-spawn lists the same limits.
+ * transitive reach.
  */
 
 /**
  * spawn-timeout-below-backstop (#7148): flag a `timeout`/`timeoutMs` below the process seam's hang
- * backstop (DEFAULT_TIMEOUT_MS in tests/helpers/process-seam.cjs) in tests/. Reported: a property
- * of an options object passed to a spawn call (a literal or a single-write `const`), and a sub-floor
+ * backstop (DEFAULT_TIMEOUT_MS in tests/helpers/process-seam.cjs) in tests/. Reported: a property of
+ * an options object passed to a spawn call (a literal or a single-write `const`), and a sub-floor
  * default on a `timeout`/`timeoutMs` binding, only inside a function that reaches a spawn call
- * (directly, via same-file functions, or as a SPAWN_WRAPPERS export); a default at module scope counts
- * when the file contains any resolved spawn call.
- * A spawn call resolves to a child_process function, a process-seam export, or a SPAWN_WRAPPERS
- * export, by require or destructure (aliases, member access, util.promisify); a name alone never counts.
- * Values: literals, unary +/-, `* + - /`, a ternary (the smaller positive branch), same-file `const`, and
- * helpers/timeouts.cjs bindings. Evidence: Tests run 48613816260, job 149393349514: a hook spawn ran
- * 8240 ms against an 8000 ms timeout, was killed, and surfaced as a JSON parse error (siblings 60-95 ms). Ratchet: the baseline maps a test path to its site count; a file may not exceed
- * its entry, headroom stays until gen-spawn-timeout-baseline.cjs --write lowers it. #7152 drives it to 0.
+ * (directly, via same-file functions, or as a SPAWN_WRAPPERS export); a default at module scope
+ * counts when the file contains any resolved spawn call. A spawn call resolves to a child_process
+ * function, a process-seam export, or a SPAWN_WRAPPERS export, by require or destructure (aliases,
+ * member access, util.promisify). Values: literals, unary +/-, `* + - /`, a ternary (smaller
+ * positive branch), same-file `const`, timeouts.cjs bindings. Evidence: Tests run 48613816260, job
+ * 149393349514: a hook spawn ran 8240 ms against an 8000 ms timeout; the kill surfaced as a JSON
+ * parse error. Ratchet: a file may not exceed its baseline entry; headroom stays until gen-spawn-
+ * timeout-baseline.cjs --write lowers it. #7152 drives it to 0.
  * @type {import('eslint').Rule.RuleModule}
  */
 const rule = {
