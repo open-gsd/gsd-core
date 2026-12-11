@@ -3637,6 +3637,9 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     fs.mkdirSync(path.join(root, 'agents'), { recursive: true });
     fs.writeFileSync(path.join(root, 'agents', 'bad.md'), '```bash\ngit commit -m x  # gsd-scan-ignore: no reason\ngit commit -m y\n```\n');
     assert.deepStrictEqual(runUnscoped({ root }).map(({ malformed }) => malformed), [true, false]);
+    // The line that closes a multi-line message starts with a quote: it must not read as an opening one.
+    fs.writeFileSync(path.join(root, 'agents', 'bad.md'), '```bash\ngit commit -m "a\nb" # gsd-scan-ignore: no reason\n```\n');
+    assert.deepStrictEqual(runUnscoped({ root }).map(({ malformed }) => malformed), [true]);
   });
   test('a backtick span on a declared fenced line is not scanned again as an inline span', () => {
     assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\necho "run `git commit -m x`"  # gsd-scan-ignore: #5211 advice\n```\n'), []);

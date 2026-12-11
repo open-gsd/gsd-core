@@ -296,8 +296,8 @@ const isDeclared = (line, quote = null) => {
 // An ATTEMPTED declaration that carries no tracking reference — including one
 // with no reason at all. Reported on its own terms rather than silently
 // failing to exempt: see the extraction note above.
-const isUntrackedDeclaration = (line) => {
-  const reason = declaredReasonFor(line);
+const isUntrackedDeclaration = (line, quote = null) => {
+  const reason = declaredReasonFor(line, quote);
   return reason !== null && !ISSUE_REF_RE.test(reason);
 };
 // True when the gap `text[a, b)` between two tokens holds a command-ending newline.
@@ -373,17 +373,19 @@ const shellDashCPayloads = (str) => {
   return payloads;
 };
 
-// One quote-aware walk over the lines of `raw`: the text with every comment cut off, and the set of lines that carry a genuine declaration (isDeclared, with the quote an earlier line left open).
+// One quote-aware walk over the lines of `raw`: the text with every comment cut off, and the sets of lines that carry a genuine declaration or one without a tracking reference (with the quote an earlier line left open).
 const commentWalk = (raw) => {
   const declared = new Set();
+  const untracked = new Set();
   let q = null;
   const text = splitLines(raw).map((line, n) => {
     if (isDeclared(line, q)) declared.add(n);
+    if (isUntrackedDeclaration(line, q)) untracked.add(n);
     const r = scanLine(line, q);
     q = r.quote;
     return r.cut === -1 ? line : line.slice(0, r.cut);
   }).join('\n');
-  return { text, declared };
+  return { text, declared, untracked };
 };
 
 const isGit = (t) => { const b = bareCommandName(t); return b === 'git' || /\/git$/.test(b); };
@@ -478,7 +480,6 @@ module.exports = {
   tokenize,
   shellDashCPayloads,
   SHELL_INVOKER_RE,
-  GIT_VALUE_FLAGS,
   commentPortion,
   ISSUE_REF_RE,
   declarationReason,
@@ -488,6 +489,7 @@ module.exports = {
   isGit,
   gitSubcommandIdx,
   unscopedGitCommits,
+  commentWalk,
   GIT_PREFIX_SPELLINGS,
   GIT_PREFIX_ORACLE,
 };
