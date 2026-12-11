@@ -179,6 +179,7 @@ tests/lint-retired-runtime-name.test.cjs	baseline (#6551)
 tests/lint-workflow-shellcheck-fetch.test.cjs	baseline (#6551)
 tests/list-seeds.test.cjs	baseline (#6551)
 tests/lockfile-cve-audit.test.cjs	baseline (#6551)
+tests/loop-render-hooks.test.cjs	#4030: joins the tier: its symlink and case-sensitive --phase-dir cases are real macOS signal for the filesystem-identity check
 tests/markdown-sectionizer.test.cjs	baseline (#6551)
 tests/mcp-catalog.test.cjs	baseline (#6551)
 tests/merge-commit-pr.test.cjs	baseline (#6551)
