@@ -588,6 +588,22 @@ describe('spawn-timeout-below-backstop: paths are resolved against the repo root
     assert.equal(messages.length, 1);
   });
 
+  test('the process cwd does not move the scope', (t) => {
+    // This file runs in its own process with sequential tests, so the chdir stays contained.
+    const original = process.cwd();
+    const elsewhere = createTempDir('gsd-7148-cwd-');
+    t.after(() => cleanup(elsewhere));
+    const file = path.join(REPO_ROOT, 'tests', 'zz-fixture.test.cjs');
+    try {
+      process.chdir(elsewhere);
+      const messages = lint(SITE_CODE, { filename: file, cwd: path.dirname(REPO_ROOT) });
+      assert.equal(messages.length, 1);
+      assert.equal(messages[0].messageId, 'belowBackstop');
+    } finally {
+      process.chdir(original);
+    }
+  });
+
   test('a baseline entry is matched by the repo-relative path', () => {
     const file = path.join(REPO_ROOT, 'tests', 'zz-fixture.test.cjs');
     const messages = lint(SITE_CODE, { filename: file, cwd: path.dirname(REPO_ROOT), baseline: { 'tests/zz-fixture.test.cjs': 1 } });
