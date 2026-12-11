@@ -104,6 +104,8 @@ tests/gate-decision-coverage-verify-stderr.test.cjs	baseline (#6551)
 tests/gate-decision-coverage-verify.unit.test.cjs	baseline (#6551)
 tests/gate-evaluation-scope.test.cjs	baseline (#6551)
 tests/gate-gap-analysis-plan-post.unit.test.cjs	baseline (#6551)
+tests/gate-predicate-evaluator.test.cjs	#5482: joins the tier
+tests/gate-predicate-phase-env.process.test.cjs	#5482: joins the tier
 tests/gate-predicate.unit.test.cjs	baseline (#6551)
 tests/gate-tdd-red-evidence-containment.test.cjs	baseline (#6551)
 tests/gate-tdd-red-evidence.unit.test.cjs	baseline (#6551)
@@ -182,6 +184,7 @@ tests/lockfile-cve-audit.test.cjs	baseline (#6551)
 tests/markdown-sectionizer.test.cjs	baseline (#6551)
 tests/mcp-catalog.test.cjs	baseline (#6551)
 tests/merge-commit-pr.test.cjs	baseline (#6551)
+tests/milestone-archive.process.test.cjs	#5482: joins the tier
 tests/milestone-archive.test.cjs	baseline (#6551)
 tests/milestone-release-tags.test.cjs	baseline (#6551)
 tests/milestone-window-single-owner.test.cjs	baseline (#6551)
