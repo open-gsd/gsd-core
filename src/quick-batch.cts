@@ -129,6 +129,12 @@ interface QuickBatchItem {
   commit: string | null;
   /** Free-text diagnostic for a `failed` item. Written by a future dispatcher (Phase 4); this phase only carries the field through validation/resume. */
   failure_reason: string | null;
+  /**
+   * #6389: the description `completeQuickItem` passes to `appendQuickTaskRow` for this item's row, written to the
+   * manifest before the row (it can differ from `description`). With the id, it identifies the item's row for
+   * `findUnprunableBatchItems`. Absent until a completion writes a row, and in manifests written before the field.
+   */
+  state_row_description?: string;
 }
 
 /** The full `BATCH.json` document. */
@@ -662,6 +668,9 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
     if (it.failure_reason !== null && it.failure_reason !== undefined && typeof it.failure_reason !== 'string') {
       return { ok: false, reason: `item ${it.quick_id} has an invalid failure_reason field` };
     }
+    if (it.state_row_description !== undefined && typeof it.state_row_description !== 'string') {
+      return { ok: false, reason: `item ${it.quick_id} has an invalid state_row_description field` };
+    }
     items.push({
       quick_id: it.quick_id,
       client_id: typeof it.client_id === 'string' ? it.client_id : null,
@@ -677,6 +686,7 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
       wave: typeof it.wave === 'number' ? it.wave : -1,
       commit: typeof it.commit === 'string' ? it.commit : null,
       failure_reason: typeof it.failure_reason === 'string' ? it.failure_reason : null,
+      ...(typeof it.state_row_description === 'string' ? { state_row_description: it.state_row_description } : {}),
     });
   }
 
@@ -778,8 +788,10 @@ interface CompleteQuickItemFields {
  * Completed" row (idempotency key = `quickId`, checked via `hasQuickTaskRow`
  * BEFORE calling `appendQuickTaskRow` — that function itself has no
  * idempotency of its own), then marks the item `complete` in `BATCH.json`.
- * Both steps run inside ONE `withPlanningLock` transaction. A repeat call for
- * an already-complete item is a no-op (no re-append, no re-write).
+ * Both steps run inside ONE `withPlanningLock` transaction; before the row it
+ * records the row's description on the item (`state_row_description`, #6389).
+ * A repeat call for an already-complete item is a no-op (no re-append, no
+ * re-write).
  *
  * `warnings` passes through `appendQuickTaskRow`'s advisory warnings (#5830:
  * a description over `QUICK_TASK_DESCRIPTION_MAX_CHARS` is written in full
@@ -824,6 +836,10 @@ function completeQuickItem(
           quickId,
         });
         if (!appendResult.ok) return appendResult;
+        // #6389: record the row's description before the row, so a row whose status write fails stays identifiable
+        // (findUnprunableBatchItems). A failed record write throws before STATE.md is touched.
+        item.state_row_description = fields.description;
+        platformWriteSync(batchManifestPath(ctx, batchId), JSON.stringify(manifest, null, 2) + '\n');
         platformWriteSync(statePath, appendResult.value.content);
         appended = true;
         warnings = appendResult.value.warnings;
@@ -1085,11 +1101,11 @@ interface UnprunableBatchItem {
  * The items of every batch under `<planning dir>/quick-batches/` (the directory `createBatch` writes, workstream-
  * and project-aware through `planningDir`) that `state prune --keep-recent-quick` (#6389) must not run past, in
  * directory-name order: every `pending` item (it can still run and append its row), and every `failed` or `blocked`
- * item whose own row (its id and its description) is already in `stateContent`. `completeQuickItem` completes either
- * status too, and when its STATE write lands but its manifest write fails the item keeps its status with its row in
- * STATE.md; `resumeBatch` completes it from that row, and a retried completion reads STATE.md only, so a pruned row
- * would be appended again (#7006 review). A failed or blocked item without a row has nothing to protect and does not
- * count, so such a batch never blocks the prune for good; one with a row stops counting once a resume completes it.
+ * item whose own row (its id and its `state_row_description`; the id alone without one) is already in
+ * `stateContent`. `completeQuickItem` completes either status too, and when its STATE write lands but its status
+ * write fails the item keeps its status with its row in STATE.md; `resumeBatch` completes it from that row, and a
+ * retried completion reads STATE.md only, so a pruned row would be appended again (#7006 review). A failed or blocked
+ * item without a row does not count, so such a batch never blocks the prune for good.
  *
  * Fails closed (`{ok:false}`) on a manifest that cannot be read (a FIFO, device or directory there, or a link to
  * one, is never opened for a blocking read; an absent `BATCH.json` is not a batch), is not JSON, has no `items`
@@ -1138,9 +1154,9 @@ function findUnprunableBatchItems(ctx: ProjectContext, stateContent: string): Re
         return { ok: false, reason: `${manifestPath} has an item without a valid status` };
       }
       const quickId = typeof item.quick_id === 'string' ? item.quick_id : '?';
-      // Its own row: the id and the item's description, the pair the workflow completes it with (#7006 review). An
-      // item without a description falls back to the id alone, so it blocks rather than lose a row.
-      const description = typeof item.description === 'string' ? item.description : undefined;
+      // Its own row: the id and the description its completion recorded before writing the row (#7006 review). An
+      // item without the record (an older manifest) falls back to the id alone: it blocks rather than lose a row.
+      const description = typeof item.state_row_description === 'string' ? item.state_row_description : undefined;
       if (item.status === 'pending' || (item.status !== 'complete' && hasQuickTaskRow(stateContent, quickId, description))) {
         unprunable.push({ batchId, quickId, status: item.status });
       }
