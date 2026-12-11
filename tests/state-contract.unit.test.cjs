@@ -644,6 +644,28 @@ describe('state contract — checkbox fallback', () => {
     assert.strictEqual(snapshot.phases[0].status, PHASE_STATUS.PENDING);
   });
 
+  test('fallbackTreatsYamlNullCurrentPhaseAsAbsentAndFallsBackToBody (#7010)', (t) => {
+    for (const spelling of ['null', '~']) {
+      const noBodyDir = createTempProject();
+      t.after(() => cleanup(noBodyDir));
+      writeState(noBodyDir, ["gsd_state_version: '1.0'", 'status: planning', `current_phase: ${spelling}`]);
+      writeCheckboxRoadmap(noBodyDir, ['- [ ] **Phase 2: Bar** - active']);
+      const noBodySnapshot = buildStateContract(stubProjectContext(noBodyDir), fixedDeps());
+      assert.strictEqual(noBodySnapshot.phases[0].status, PHASE_STATUS.PENDING);
+
+      const bodyFallbackDir = createTempProject();
+      t.after(() => cleanup(bodyFallbackDir));
+      writeState(
+        bodyFallbackDir,
+        ["gsd_state_version: '1.0'", 'status: executing', `current_phase: ${spelling}`],
+        ['# Project State', '', '**Current Phase:** 2'],
+      );
+      writeCheckboxRoadmap(bodyFallbackDir, ['- [ ] **Phase 2: Bar** - active']);
+      const fallbackSnapshot = buildStateContract(stubProjectContext(bodyFallbackDir), fixedDeps());
+      assert.strictEqual(fallbackSnapshot.phases[0].status, PHASE_STATUS.IN_PROGRESS);
+    }
+  });
+
   test('doesNotTreatPlanCheckboxAsAPhase', (t) => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
