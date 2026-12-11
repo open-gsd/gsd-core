@@ -21,8 +21,8 @@ const { hasQuickTaskRow, allocateIdsGivenUsed } = require('../gsd-core/bin/lib/q
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { span } = require('./helpers/doc-bash-span.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
-const { PROBE_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { runHook, runGit } = require('./helpers/process-seam.cjs');
+const { GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook, runGit, requireExited } = require('./helpers/process-seam.cjs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // The `resume` facts of a task directory with no plan, no summary and no STATE.md row.
@@ -708,13 +708,13 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
       probe,
       '',
     ].join('\n');
-    // Through the process seam (Git Bash on win32), so a slow or killed run shows in the CI log.
-    const r = runHook('-c', [script], {
+    // Through the process seam (Git Bash on win32), so a slow or killed run shows in the CI log. No timeoutMs:
+    // the child's exit decides, the seam's backstop bounds a hang, and a run that did not exit throws (#7148).
+    const r = requireExited(runHook('-c', [script], {
       interpreter: 'bash',
       cwd: work,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, ARGV_LOG: log, STUB_INIT: '', ...env },
-    });
+    }), 'workflow stub');
     const raw = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
     const calls = raw.split(RS).filter(Boolean).map((rec) => rec.split(US).slice(0, -1));
     return { status: r.exitCode, stderr: r.stderr, stdout: r.stdout, calls };
