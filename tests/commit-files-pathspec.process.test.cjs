@@ -11,14 +11,13 @@ const fs = require('fs');
 const path = require('path');
 const { cleanup } = require('./helpers.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
+const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { isolatedEnv, createHermeticRoot } = require('./helpers/isolated-env.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { shellDashCPayloads, GIT_VALUE_FLAGS } = require('./helpers/shipped-command-scan.cjs');
+const { shellDashCPayloads } = require('./helpers/shipped-command-scan.cjs');
 const { GIT_GLOBAL_VALUE_OPTIONS } = require('../hooks/gsd-secret-read-guard.js');
 
 describe('shipped prompts scope raw git commit with a pathspec: processes (#5211)', { skip: skipUnless('bash') }, () => {
@@ -26,19 +25,17 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
   test('parity: the scanner sees every -c cluster and git value option the secret guard sees', (t) => {
     const home = createHermeticRoot('gsd-5211-hook-');
     t.after(() => cleanup(home));
-    const hook = (command) => runHook(path.join(__dirname, '..', 'hooks', 'gsd-secret-read-guard.js'), [], {
+    const hook = (command) => requireExited(runHook(path.join(__dirname, '..', 'hooks', 'gsd-secret-read-guard.js'), [], {
       input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: isolatedEnv({ home }),
-    }).exitCode;
+    }), command).exitCode;
     for (const flag of ['-c', '-lc', '-ec', '-euc', '-xec']) {
       assert.equal(hook(`bash ${flag} 'cat .env'`), 2, `hook blocks bash ${flag}`);
       assert.equal(shellDashCPayloads(`bash ${flag} 'git commit -m x'`).length, 1, `scanner reads bash ${flag}`);
     }
-    // Every value option the hook skips (read from its export) is a value option of the scanner too; `--super-prefix` is the scanner's only extra option.
+    // The hook skips each value option the scanner's set is built from.
     for (const opt of GIT_GLOBAL_VALUE_OPTIONS) {
-      assert.ok(GIT_VALUE_FLAGS.has(opt), `${opt} is a hook value option but not a scanner one`);
       assert.equal(hook(`git ${opt} '-calias.x=!cat .env' status`), 0, `the hook skips ${opt}`);
     }
-    assert.deepStrictEqual([...GIT_VALUE_FLAGS].filter((opt) => !GIT_GLOBAL_VALUE_OPTIONS.has(opt)), ['--super-prefix']);
   });
 
   // `onCleanup` receives the teardown callback (t.after or a finally slot).
@@ -57,7 +54,7 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     // A home inside .git keeps the developer's global git config (gpgsign, hooksPath, identity) out of the fence.
     const home = path.join(dir, '.git', 'fence-home');
     fs.mkdirSync(home, { recursive: true });
-    return runHook(file, [], { interpreter: 'bash', cwd, env: isolatedEnv({ home }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    return requireExited(runHook(file, [], { interpreter: 'bash', cwd, env: isolatedEnv({ home }) }), 'bash fence');
   }
 
   // Body of the first bash fence at or after `marker` in `rel`; `bounded` stops the search at the step's `</step>`.
@@ -125,6 +122,12 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     assert.deepStrictEqual(git('show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), ['code', 'gone']);
     assert.equal(git('diff', '--cached', '--name-only').trim(), 'staged');
     assert.equal(git('diff', '--name-only').trim(), 'unstaged');
+    // A `git mv` leaves the old path in neither the index nor the tree; the new file still has to be staged.
+    git('mv', 'code', 'renamed');
+    fs.writeFileSync(path.join(dir, 'new'), 'n');
+    const moved = runFence(dir, `gsd_run() { echo true; }\n${fastFence('code', 'renamed').split("':(literal)renamed'").join("':(literal)renamed' ':(literal)new'")}`);
+    assert.equal(moved.exitCode, 0, moved.stderr);
+    assert.deepStrictEqual(git('show', '--name-only', '--no-renames', '--format=', 'HEAD').trim().split('\n').sort(), ['code', 'new', 'renamed']);
   });
   test('the squash and merge-with-history guards accept exactly one staged .planning REQUIREMENTS.md deletion and refuse anything else, also from a subdirectory under diff.relative', (t) => {
     // The guard is every fence line before the branch switch.
