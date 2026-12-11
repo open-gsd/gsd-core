@@ -212,14 +212,14 @@ const extractFunction = (text, marker, name) => {
 
 // Runs a shipped bash recipe from a file, not argv (Windows MSYS2 mis-parses long quote-heavy
 // argv): `script` and `files` (name -> content) go into a fresh dir; bash runs the script in `cwd` (default the
-// fresh dir) under `env(dir)`, bounded by `timeoutMs` when given. Returns the seam result.
-const runBashFile = (script, { prefix, env, cwd, files = {}, timeoutMs }) => {
+// fresh dir) under `env(dir)`. Returns the seam result.
+const runBashFile = (script, { prefix, env, cwd, files = {} }) => {
   const dir = createTempDir(prefix);
   try {
     for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), content);
     const file = path.join(dir, 'run.sh');
     fs.writeFileSync(file, `${script}\n`);
-    return runHook(file, [], { interpreter: 'bash', cwd: cwd ?? dir, env: env(dir), timeoutMs });
+    return runHook(file, [], { interpreter: 'bash', cwd: cwd ?? dir, env: env(dir) });
   } finally { cleanup(dir); }
 };
 

@@ -50,7 +50,7 @@ const {
 } = require('./helpers/pr-branch-filter.cjs');
 
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
-const { GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 /**
  * These four constants are NOT bounds on this suite's own subprocess calls —
@@ -2608,13 +2608,7 @@ function runHandleBranchingStep(bash, cwd, branchName) {
   const script = `#!/usr/bin/env bash\nset -uo pipefail\nBRANCH_NAME="${branchName}"\n${bash}\n`;
   fs.writeFileSync(scriptPath, script, { mode: 0o755 });
   try {
-    // Bash FAN-OUT (a sequence of git commands under one `bash` interpreter),
-    // not a single git plumbing call — the wrong class for `GIT_TIMEOUT_MS`.
-    // Same class as the observed CI failures in tests/quick-branching.test.cjs
-    // (PR #3787 run 32668773524) and tests/worktree-safety.test.cjs (`next`
-    // run 32608945654). See HOOK_FANOUT_TIMEOUT_MS in ./helpers/timeouts.cjs
-    // for the class rationale.
-    const r = runHook(scriptPath, [], { interpreter: 'bash', cwd, env: gitChildEnv(cwd), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    const r = runHook(scriptPath, [], { interpreter: 'bash', cwd, env: gitChildEnv(cwd) });
     throwIfFailed(r, `runHandleBranchingStep: bash ${scriptPath}`);
     return r.stdout;
   } finally {
@@ -2823,7 +2817,7 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       'echo "GATE_PLANNING_DELETIONS=${PLANNING_DELETIONS:-unset}"',
       'echo "GATE_COMMITS=${PR_COMMITS:-unset}"',
     ].join('\n');
-    const r = requireExited(runBashFile(script, { prefix: 'gsd-verify-', cwd: repo, env: () => gitChildEnv(repo), timeoutMs: HOOK_FANOUT_TIMEOUT_MS }), 'fixture script');
+    const r = requireExited(runBashFile(script, { prefix: 'gsd-verify-', cwd: repo, env: () => gitChildEnv(repo) }), 'fixture script');
     assert.ok(splitLines(r.stdout).includes(`PENDING_REF=${PENDING_REF}`), 'the shipped ref name is the one these tests read');
     const gates = Object.fromEntries(splitLines(r.stdout).filter((l) => l.startsWith('GATE_')).map((l) => l.slice('GATE_'.length).split('=')));
     return { out: r.stdout + r.stderr, gates, exitCode: r.exitCode };
@@ -2982,7 +2976,7 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     const { out, exitCode } = runVerify(repo, '_to() { [ "${TO:-}" = 60 ] && return 124; "$@"; }\ngit() { [ "$1" = branch ] && return 1; command git "$@"; }', branch);
     assert.equal(exitCode, 1, 'the run stops with exit 1');
     const cmd = splitLines(out).map((l) => l.match(/run (git branch -D .*) first/)).find(Boolean)[1];
-    const run = requireExited(runBashFile(cmd, { prefix: 'gsd-verify-hostile-cmd-', cwd: repo, env: () => gitChildEnv(repo), timeoutMs: HOOK_FANOUT_TIMEOUT_MS }), 'printed delete command');
+    const run = requireExited(runBashFile(cmd, { prefix: 'gsd-verify-hostile-cmd-', cwd: repo, env: () => gitChildEnv(repo) }), 'printed delete command');
     assert.equal(run.exitCode, 0, run.stderr);
     assert.equal(refOf(repo, `refs/heads/${branch}`), '', 'the printed command deleted the branch');
   });
@@ -3035,7 +3029,7 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       'FILTER_PATHS=".planning/phases/\n.planning/quick/\n.planning/research/\n.planning/threads/\n.planning/todos/\n.planning/debug/\n.planning/seeds/\n.planning/codebase/\n.planning/ui-reviews/"',
       createBash,
     ].join('\n');
-    const r = requireExited(runBashFile(script, { prefix: 'gsd-create-', cwd: repo, env: () => gitChildEnv(repo), timeoutMs: HOOK_FANOUT_TIMEOUT_MS }), 'fixture script');
+    const r = requireExited(runBashFile(script, { prefix: 'gsd-create-', cwd: repo, env: () => gitChildEnv(repo) }), 'fixture script');
     assert.equal(r.exitCode, 0, `create loop must succeed: ${r.stderr.slice(0, 400)}`);
 
     const status = g(['diff', '--name-status', 'main..feature-pr']);
@@ -3081,7 +3075,7 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       'FILTER_PATHS=".planning/phases/\n.planning/quick/\n.planning/research/\n.planning/threads/\n.planning/todos/\n.planning/debug/\n.planning/seeds/\n.planning/codebase/\n.planning/ui-reviews/"',
       createBash,
     ].join('\n');
-    const r = requireExited(runBashFile(script, { prefix: 'gsd-create-', cwd: repo, env: () => gitChildEnv(repo), timeoutMs: HOOK_FANOUT_TIMEOUT_MS }), 'fixture script');
+    const r = requireExited(runBashFile(script, { prefix: 'gsd-create-', cwd: repo, env: () => gitChildEnv(repo) }), 'fixture script');
     assert.equal(r.exitCode, 0, `create loop must succeed: ${r.stderr.slice(0, 400)}`);
     const status = g(['diff', '--name-status', 'main..feature-pr']);
     assert.equal((status.match(/^D/gm) || []).length, 0, `no deletions allowed: ${status}`);
