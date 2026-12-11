@@ -261,7 +261,10 @@ tests/policy-160-route0-resume.test.cjs	baseline (#6551)
 tests/policy-shell-pinning.test.cjs	baseline (#6551)
 tests/post-merge-gate-install-6511.test.cjs	#6511: runs the shipped post-merge gate blocks under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/pr-branch-gh-base.test.cjs	baseline (#6551)
+tests/pr-branch-lookup-zsh.process.test.cjs	#5469: joins the tier: runs the shipped shell blocks of pr-branch.md (the zsh cases skip on Windows, which has no zsh until #7012)
 tests/pr-branch-planning-filter.test.cjs	baseline (#6551)
+tests/pr-branch-published-marker-failures.process.test.cjs	#5469: joins the tier: runs the shipped shell blocks of pr-branch.md
+tests/pr-branch-published-marker-keyed.process.test.cjs	#5469: joins the tier: runs the shipped shell blocks of pr-branch.md
 tests/precommit-alias-drift-hook.test.cjs	baseline (#6551)
 tests/prepush-enterprise-email-hook.test.cjs	baseline (#6551)
 tests/process-seam.process.test.cjs	baseline (#6551)
