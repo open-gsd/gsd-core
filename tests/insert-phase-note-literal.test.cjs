@@ -120,6 +120,20 @@ describe('#6195: the roadmap-evolution note carries the typed description as lit
     assert.equal(noteOf(calls), 'Fix it');
   });
 
+  test('--ws=team1 is forwarded to both state verbs and is not part of the note', () => {
+    const { calls } = runStateFences('--insert 72 Fix it --ws=team1');
+    assert.deepEqual(calls['state.patch'].slice(0, 1), ['--ws=team1']);
+    assert.deepEqual(calls['state.add-roadmap-evolution'].slice(0, 1), ['--ws=team1']);
+    assert.equal(noteOf(calls), 'Fix it');
+  });
+
+  test('a tab after --ws reads as --ws name in both state verbs and stays out of the note', () => {
+    const { calls } = runStateFences('--insert 72 Fix it --ws\tteam1');
+    assert.deepEqual(calls['state.patch'].slice(0, 1), ['--ws=team1']);
+    assert.deepEqual(calls['state.add-roadmap-evolution'].slice(0, 1), ['--ws=team1']);
+    assert.equal(noteOf(calls), 'Fix it');
+  });
+
   test('property: shell metacharacters in a description are carried literally and run nothing', () => {
     fc.assert(fc.property(
       fc.array(fc.constantFrom('$(touch MARKER)', '`touch MARKER`', '"', "'", '$HOME', '${x}', ';', '&&', '|', '*', 'word'), { minLength: 1, maxLength: 5 }),
@@ -130,5 +144,23 @@ describe('#6195: the roadmap-evolution note carries the typed description as lit
         assert.equal(noteOf(calls), desc.replaceAll('MARKER', marker));
       },
     ), { numRuns: 15 });
+  });
+});
+
+describe('#5583: the roadmap-evolution note leaves --sibling out', () => {
+  test('--sibling before or after the description is not part of --note', () => {
+    for (const args of ['--insert 15.2 --sibling Fix it', '--insert 15.2 Fix it --sibling', '--insert 15.2 --sibling --sibling Fix it']) {
+      assert.equal(noteOf(runStateFences(args).calls), 'Fix it', args);
+    }
+  });
+
+  test('property: --sibling at any positions leaves the other words as the note (the oracle of the insert fence test)', () => {
+    fc.assert(fc.property(
+      fc.array(fc.constantFrom('--sibling', 'alpha', 'Beta', 'x1'), { minLength: 1, maxLength: 6 }).filter((w) => w.some((x) => x !== '--sibling')),
+      (words) => {
+        const { calls } = runStateFences(`--insert 15.2 ${words.join(' ')}`);
+        assert.equal(noteOf(calls), words.filter((w) => w !== '--sibling').join(' '));
+      },
+    ), { seed: 5583, numRuns: 15, verbose: 1 });
   });
 });
