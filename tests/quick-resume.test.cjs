@@ -21,7 +21,8 @@ const { hasQuickTaskRow, allocateIdsGivenUsed } = require('../gsd-core/bin/lib/q
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { span } = require('./helpers/doc-bash-span.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { PROBE_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook, runGit } = require('./helpers/process-seam.cjs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // The `resume` facts of a task directory with no plan, no summary and no STATE.md row.
@@ -707,16 +708,16 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
       probe,
       '',
     ].join('\n');
-    const { spawnSync } = require('node:child_process');
-    const r = spawnSync('bash', ['-c', script], {
+    // Through the process seam (Git Bash on win32), so a slow or killed run shows in the CI log.
+    const r = runHook('-c', [script], {
+      interpreter: 'bash',
       cwd: work,
-      encoding: 'utf8',
-      timeout: PROBE_TIMEOUT_MS,
+      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, ARGV_LOG: log, STUB_INIT: '', ...env },
     });
     const raw = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
     const calls = raw.split(RS).filter(Boolean).map((rec) => rec.split(US).slice(0, -1));
-    return { status: r.status, stderr: r.stderr, stdout: r.stdout, calls };
+    return { status: r.exitCode, stderr: r.stderr, stdout: r.stdout, calls };
   }
 
   const initCalls = (r) => r.calls.filter((argv) => argv[0] === 'query' && argv[1] === 'init.quick');
@@ -794,9 +795,8 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
     return out;
   };
   const gitIn = (dir, ...args) => {
-    const { spawnSync } = require('node:child_process');
-    const r = spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
-    assert.equal(r.status, 0, r.stderr);
+    const r = runGit(['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+    assert.equal(r.exitCode, 0, r.stderr);
     return r.stdout.trim();
   };
   const TASK_BRANCH = 'gsd/quick-260101-abc-fix-login';
