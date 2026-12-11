@@ -260,8 +260,8 @@ node gsd-tools.cjs state prune --keep-recent-quick N [--keep-recent K] [--dry-ru
   STATE.md (a completion that wrote the row but not the item's `complete` status); `quick-batch resume --batch <id>`
   completes it, and other failed and blocked items do not block it. Its row is the one with its quick id and the
   description `quick-batch complete` recorded in the item's `state_row_description` before writing the row, so a row
-  with the same id for another task does not count. An item without that field (a manifest written before it existed)
-  counts any row with its id, so a collision refuses instead of losing a row. `quick-batch resume` and
+  with the same id for another task does not count. An item without that field (no completion yet, or a schema-1
+  manifest, whose field is ignored as `quick-batch` ignores it) counts any row with its id, so a collision refuses instead of losing a row. `quick-batch resume` and
   `quick-batch complete` still find an item's row by its quick id alone; and when the Quick Tasks section is not a table GSD can address
   (`quick_table_unrecognized`; `gsd-tools quick-tasks-migrate` converts a legacy table). A real run checks the
   batches and moves the rows while holding the planning lock that `quick-batch` holds when it writes a row or a

@@ -1295,8 +1295,8 @@ interface UnprunableBatchItem {
  * The items of every batch under `<planning dir>/quick-batches/` (the directory `createBatch` writes, workstream-
  * and project-aware through `planningDir`) that `state prune --keep-recent-quick` (#6389) must not run past, in
  * directory-name order: every `pending` item (it can still run and append its row), and every `failed` or `blocked`
- * item whose own row (its id and its `state_row_description`; the id alone without one) is already in
- * `stateContent`. `completeQuickItem` completes either status too, and when its STATE write lands but its status
+ * item whose own row (its id and the `state_row_description` a schema-2 manifest records; the id alone without one)
+ * is already in `stateContent`. `completeQuickItem` completes either status too, and when its STATE write lands but its status
  * write fails the item keeps its status with its row in STATE.md; `resumeBatch` completes it from that row, and a
  * retried completion reads STATE.md only, so a pruned row would be appended again (#7006 review). A failed or blocked
  * item without a row does not count, so such a batch never blocks the prune for good.
@@ -1336,12 +1336,14 @@ function findUnprunableBatchItems(ctx: ProjectContext, stateContent: string): Re
     } catch (err) {
       return { ok: false, reason: `unable to read ${manifestPath}: ${(err as Error).message}` };
     }
-    const parsed = safeJsonParse(raw, { maxLength: 1048576, label: 'BATCH.json' });
+    const parsed = safeJsonParse(raw, { maxLength: BATCH_JSON_MAX_LENGTH, label: 'BATCH.json' });
     const obj = parsed.ok ? parsed.value : null;
     if (obj === null || typeof obj !== 'object' || Array.isArray(obj) || !Array.isArray((obj as Record<string, unknown>).items)) {
       return { ok: false, reason: `${manifestPath} is not a readable batch manifest` };
     }
     const batchId = typeof (obj as Record<string, unknown>).batch_id === 'string' ? (obj as Record<string, string>).batch_id : name;
+    // #6531: the record is a schema-2 field; loadBatch drops it from a schema-1 manifest, and so does this read.
+    const schemaTwo = (obj as Record<string, unknown>).schema_version === 2;
     for (const it of (obj as { items: unknown[] }).items) {
       const item = it as Record<string, unknown> | null;
       if (item === null || typeof item !== 'object' || typeof item.status !== 'string' || !VALID_STATUSES.has(item.status)) {
@@ -1349,8 +1351,9 @@ function findUnprunableBatchItems(ctx: ProjectContext, stateContent: string): Re
       }
       const quickId = typeof item.quick_id === 'string' ? item.quick_id : '?';
       // Its own row: the id and the description its completion recorded before writing the row (#7006 review). An
-      // item without the record (an older manifest) falls back to the id alone: it blocks rather than lose a row.
-      const description = typeof item.state_row_description === 'string' ? item.state_row_description : undefined;
+      // item without the record (a schema-1 manifest, or no completion yet) falls back to the id alone: it blocks
+      // rather than lose a row.
+      const description = schemaTwo && typeof item.state_row_description === 'string' ? item.state_row_description : undefined;
       if (item.status === 'pending' || (item.status !== 'complete' && hasQuickTaskRow(stateContent, quickId, description))) {
         unprunable.push({ batchId, quickId, status: item.status });
       }
