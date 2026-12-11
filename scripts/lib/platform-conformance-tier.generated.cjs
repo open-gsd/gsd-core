@@ -338,6 +338,7 @@ module.exports = {
   "tests/skill-manifest.test.cjs",
   "tests/slug-derivation-drift-guard.test.cjs",
   "tests/smart-entry.unit.test.cjs",
+  "tests/spawn-timeout-below-backstop.test.cjs",
   "tests/stall-leftovers.test.cjs",
   "tests/state-io.test.cjs",
   "tests/state-todos-render.test.cjs",
