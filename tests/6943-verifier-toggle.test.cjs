@@ -379,7 +379,11 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.deepEqual(fs.readdirSync(outside).sort(), ['01-01-PLAN.md', '01-01-SUMMARY.md'], 'nothing is written outside the planning tree');
   });
 
-  test('verification status: a record swapped for a link after its check is not read (Codex on #7070)', (t) => {
+  // Only an O_NOFOLLOW open closes this window; without it (Windows) the lstat before the open is the only link
+  // check, the limit ADR-3180 Amendment 11 states.
+  const NO_NOFOLLOW = { skip: (process.platform === 'win32' || fs.constants.O_NOFOLLOW === undefined) && 'no O_NOFOLLOW here: the documented limit (ADR-3180 Amendment 11)' };
+
+  test('verification status: a record swapped for a link after its check is not read (Codex on #7070)', NO_NOFOLLOW, (t) => {
     const { root, phaseDir } = project(t, OFF);
     assert.equal(recordGates(root, phaseDir).recorded, true);
     const record = path.join(phaseDir, 'GATES.json');
