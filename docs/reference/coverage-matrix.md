@@ -309,6 +309,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `statusline.show_state_freshness` | [CONFIGURATION.md#hook-settings](../CONFIGURATION.md#hook-settings) (table) | Reference | 3/3 | — |
 | `statusline.state_format` | [CONFIGURATION.md#hook-settings](../CONFIGURATION.md#hook-settings) (table) | Reference | 3/3 | — |
 | `tavily_search` | [CONFIGURATION.md#core-settings](../CONFIGURATION.md#core-settings) (table) | Reference | 3/3 | — |
+| `webrouter_search` | [CONFIGURATION.md#core-settings](../CONFIGURATION.md#core-settings) (table) | Reference | 3/3 | — |
 | `workflow.agent_hint_routing` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.auto_advance` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.auto_prune_state` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
