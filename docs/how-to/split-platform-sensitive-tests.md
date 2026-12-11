@@ -51,6 +51,10 @@ already split, and reading the generator's split errors.
    ```
 
    The Windows list should now contain the sibling and not the base.
+
+   Then edit the admission ledgers `tests/windows-tier-admission.tsv` and `tests/macos-tier-admission.tsv`.
+   In each tier the base left, delete the base's line; for each tier the sibling joined, add the sibling's line
+   in sorted position as `<path><TAB><#issue: reason>`. The ledger test fails until the ledger equals the tier.
 5. **Confirm no test was lost.** The number of `test(`/`it(` call sites in the base before the
    split must equal base plus sibling after it.
 
