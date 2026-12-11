@@ -1,6 +1,7 @@
 'use strict';
 
 const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
+const { GIT_GLOBAL_VALUE_OPTIONS } = require('../../hooks/gsd-secret-read-guard.js');
 
 /**
  * Extracted from tests/commit-files-pathspec.test.cjs (#2269) so the #3585
@@ -267,8 +268,7 @@ const ISSUE_REF_RE = /#\d+|https?:\/\//;
 // marker exists to prevent. `# gsd-scan-ignore:` with an empty reason is the
 // likeliest way to get this wrong and so is the case that most needs the
 // specific diagnosis; a `\S`-requiring pattern silently drops it.
-const SCAN_IGNORE_MARKER = 'gsd-scan-ignore:';
-const SCAN_IGNORE_REASON_RE = new RegExp(`${SCAN_IGNORE_MARKER}(.*)$`);
+const SCAN_IGNORE_REASON_RE = /gsd-scan-ignore:(.*)$/;
 const declarationReason = (portion) => {
   const m = SCAN_IGNORE_REASON_RE.exec(portion);
   return m === null ? null : m[1];
@@ -286,7 +286,7 @@ const declarationReason = (portion) => {
 // survives neither as an argv token. Returns null when there is no attempt.
 // `quote` is the quote an earlier line of the same text left open: it prefixes the line, so a closing quote is not read as an opening one.
 const declaredReasonFor = (line, quote = null) => {
-  if (tokenize(`${quote ?? ''}${line}`).some((t) => t.value.includes(SCAN_IGNORE_MARKER))) return null;
+  if (tokenize(`${quote ?? ''}${line}`).some((t) => t.value.includes('gsd-scan-ignore:'))) return null;
   return declarationReason(commentPortion(line, quote));
 };
 const isDeclared = (line, quote = null) => {
@@ -387,7 +387,8 @@ const commentWalk = (raw) => {
 };
 
 const isGit = (t) => { const b = bareCommandName(t); return b === 'git' || /\/git$/.test(b); };
-const GIT_VALUE_FLAGS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source', '--shallow-file']);
+// The secret-read guard owns git's value options; the scanner also skips `--super-prefix`.
+const GIT_VALUE_FLAGS = new Set([...GIT_GLOBAL_VALUE_OPTIONS, '--super-prefix']);
 // Index of the git subcommand after the git word at `gi`: redirections are skipped, a value option skips its separate value, every other `-option` is skipped (a safety guard fails closed: an option it does not know must not hide the subcommand); -1 when there is none.
 const gitSubcommandIdx = (toks, gi) => {
   let c = gi + 1;
@@ -481,7 +482,6 @@ module.exports = {
   commentPortion,
   ISSUE_REF_RE,
   declarationReason,
-  SCAN_IGNORE_MARKER,
   declaredReasonFor,
   isDeclared,
   isUntrackedDeclaration,
