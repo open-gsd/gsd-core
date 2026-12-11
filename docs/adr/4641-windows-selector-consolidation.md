@@ -493,7 +493,8 @@ fresh sweep's file set equals the ledger's file set in both directions, through 
 
 The size bound is the ledger's length; nobody types it. Two branches that admit different files add different lines. Lines
 in different places of the sorted file merge cleanly, which a test shows through `git merge-tree` on a temporary
-repository. Two lines that sort into the same gap can still conflict textually; the resolution is to keep both lines. The 2026-11-22 limit
+repository. Two lines that sort into the same gap can still conflict textually. The owner accepted that residual by
+ruling of 2026-12-11, which amended criterion 3 of issue #6958 to match; the resolution is to keep both lines. The 2026-11-22 limit
 quoted above is retired: no two changes edit a shared constant, so none needs a rebase for that reason. What the
 amendment of 2026-11-22 protects is unchanged: the tiers stay small and explicit, a detector change or a run of new
 tests cannot quietly pull the suite back onto them, and which files each tier holds is still decided by the

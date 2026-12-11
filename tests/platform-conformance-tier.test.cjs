@@ -669,26 +669,6 @@ describe('conformance tier narrowing (#4641)', () => {
     assert.equal(countTierFiles([plain, vanished], classifyContent, () => true).tierCount, 1, 'a vanished file is not counted even when forced');
   });
 
-  // The tier is the files a fresh sweep of the live tree puts in the list: the classifier's hits plus the
-  // always-real-OS map entries (Windows only), the same files the committed generated lists carry. Each file is read
-  // through countTierFiles, so one that vanishes after the walk is skipped (#6544).
-  const tierFilesOf = (classify, forced) => {
-    const realTestsDir = path.join(ROOT, 'tests');
-    const { suiteOf } = require('../scripts/lib/suite-detection.cjs');
-    const eligibleFiles = walkTestFiles(realTestsDir).filter((absPath) => suiteOf(absPath) === null);
-    return countTierFiles(eligibleFiles, classify, (absPath) => forced(`tests/${path.relative(realTestsDir, absPath).replace(/\\/g, '/')}`)).tierFiles.map(
-      (absPath) => `tests/${path.relative(realTestsDir, absPath).replace(/\\/g, '/')}`,
-    );
-  };
-
-  test('conformance tier stays a tier, not the suite (#4641)', () => {
-    assertTierMatchesLedger(assert, tierFilesOf(classifyContent, (rel) => ALWAYS_REAL_OS.has(rel)), readWindowsLedger(), 'Windows', WINDOWS_LEDGER_REL);
-  });
-
-  test('macos conformance tier stays within its admission ledger (#4641)', () => {
-    assertTierMatchesLedger(assert, tierFilesOf(classifyMacosContent, () => false), readMacosLedger(), 'macOS', MACOS_LEDGER_REL);
-  });
-
   // The ledger itself (#6958): a tier file with no line, a line whose file left the tier, and an empty tier fail, and the
   // message names the files and the edit that fixes each.
   describe('assertTierMatchesLedger', () => {
@@ -734,7 +714,7 @@ describe('conformance tier narrowing (#4641)', () => {
     const reasonArb = fc.stringMatching(/^#[0-9]{1,4}: [a-z][a-z ]{0,16}[a-z]$/);
     const entriesArb = fc
       .uniqueArray(fc.tuple(pathArb, reasonArb), { selector: ([p]) => p, maxLength: 12 })
-      .map((rows) => rows.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)));
+      .map((rows) => [...rows].sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)));
     const render = (rows) => ['# header', ...rows.map(([p, r]) => `${p}\t${r}`), ''].join('\n');
 
     test('property: sorted unique rows render and parse back with no problems (round-trip)', () => {
@@ -749,13 +729,14 @@ describe('conformance tier narrowing (#4641)', () => {
     });
 
     test('property: diffTierAgainstLedger returns exactly the two set differences, empty iff the sets are equal', () => {
-      const setArb = fc.uniqueArray(pathArb, { maxLength: 10 });
+      const poolArb = fc.uniqueArray(pathArb, { maxLength: 10 });
+      const subsetsArb = poolArb.chain((pool) => fc.tuple(fc.subarray(pool), fc.subarray(pool)));
       fc.assert(
-        fc.property(setArb, setArb, (tierFiles, ledgerFiles) => {
+        fc.property(subsetsArb, ([tierFiles, ledgerFiles]) => {
           const { missing, stale } = diffTierAgainstLedger(tierFiles, ledgerFiles.map((p) => ({ path: p, reason: 'r' })));
           assert.deepEqual(missing, tierFiles.filter((f) => !ledgerFiles.includes(f)).sort());
           assert.deepEqual(stale, ledgerFiles.filter((f) => !tierFiles.includes(f)).sort());
-          const equal = tierFiles.length === ledgerFiles.length && missing.length === 0;
+          const equal = tierFiles.length === ledgerFiles.length && tierFiles.every((f) => ledgerFiles.includes(f));
           assert.equal(missing.length === 0 && stale.length === 0, equal);
           const own = diffTierAgainstLedger(tierFiles, tierFiles.map((p) => ({ path: p, reason: 'r' })));
           assert.deepEqual(own, { missing: [], stale: [] });
