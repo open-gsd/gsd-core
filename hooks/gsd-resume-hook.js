@@ -26,9 +26,12 @@ const CONTEXT_MAX = 4096;
 const LISTING_MAX = 8;
 const CLAIM_STALE_SECONDS = 86400;
 const COMMIT_MESSAGE = 'docs(resume): consume the pause handoff';
+const COMMIT_REASON_RE = /^[a-z][a-z0-9_]{0,63}$/;
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const COMMIT_REASON_RE = /^[a-z][a-z0-9_]{0,63}$/;
+const isControl = (ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127;
+// A NUL in an env value makes spawn throw, so every control character is stripped from the session name.
+const cleanName = (name) => (typeof name === 'string' ? Array.from(name).filter((ch) => !isControl(ch)).join('') : '');
 
 // `query commit` exits 0 when commit_docs or .gitignore makes it skip; its JSON says so. Returns the skip reason
 // (a plain token, else 'not_committed'), or null when the output reports no skip.
@@ -38,9 +41,6 @@ function commitSkipReason(stdout) {
   if (!isObject(body) || (body.skipped !== true && body.committed !== false)) return null;
   return typeof body.reason === 'string' && COMMIT_REASON_RE.test(body.reason) ? body.reason : 'not_committed';
 }
-const isControl = (ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127;
-// A NUL in an env value makes spawn throw, so every control character is stripped from the session name.
-const cleanName = (name) => (typeof name === 'string' ? Array.from(name).filter((ch) => !isControl(ch)).join('') : '');
 
 /**
  * `{ text, size, cut }` for the first `max` bytes of a regular file (no symlink, no FIFO), or null when the file is absent
@@ -396,4 +396,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { decide };
+module.exports = { decide, COMMIT_REASON_RE };
