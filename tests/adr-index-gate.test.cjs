@@ -1280,6 +1280,53 @@ test('an unbalanced parenthesis or bracket yields no link (#6940)', () => {
   assert.deepEqual(extractLinks('[x](a\nb)'), [], 'a destination never spans lines');
 });
 
+test('a link nested in link text is the link, as in CommonMark (#6940)', () => {
+  assert.deepEqual(extractLinks('[a [b](c) d](e)'), [{ line: 1, target: 'c' }], 'links may not contain links: the inner one wins');
+  assert.deepEqual(
+    extractLinks('[![alt](img.png)](url)'),
+    [{ line: 1, target: 'img.png' }, { line: 1, target: 'url' }],
+    'an image inside a link yields both targets',
+  );
+});
+
+test('a long run of unclosed [ still finds the link after it (#6940)', () => {
+  // The shape that cost a rescan to end of line per `[`; asserts correctness,
+  // not timing (this repo forbids wall-clock assertions in tests).
+  const line = `${'['.repeat(100000)}x [real](real.md)`;
+  assert.deepEqual(extractLinks(line), [{ line: 1, target: 'real.md' }]);
+});
+
+describe('extractLinks properties (#6940)', () => {
+  const text = (chars, maxLength) => fc.string({ unit: fc.constantFrom(...chars), maxLength });
+  // A balanced nesting of `open`/`close` around runs of `chars`.
+  const balanced = (open, close, chars) => fc.letrec((tie) => ({
+    node: fc.oneof(
+      { maxDepth: 4 },
+      text(chars, 6),
+      fc.tuple(tie('node'), tie('node')).map(([a, b]) => a + b),
+      tie('node').map((s) => open + s + close),
+    ),
+  })).node;
+  const label = balanced('[', ']', [...'abc .-_']);
+  const dest = balanced('(', ')', [...'abc ./-_#']);
+
+  test('a balanced label and destination yield exactly that destination', () => {
+    fc.assert(fc.property(label, dest, (l, d) => {
+      assert.deepEqual(extractLinks(`[${l}](${d})`), [{ line: 1, target: d }]);
+    }), { seed: 2704, numRuns: 200 });
+  });
+
+  test('any input never throws and every line is within the document', () => {
+    const doc = fc.oneof(fc.string(), text([...'[]()!`~\\ a\n\r'], 200));
+    fc.assert(fc.property(doc, (s) => {
+      const lineCount = s.split(/\r?\n/).length;
+      for (const { line } of extractLinks(s)) {
+        assert.ok(Number.isInteger(line) && line >= 1 && line <= lineCount, `line ${line} outside 1..${lineCount}`);
+      }
+    }), { seed: 2704, numRuns: 200 });
+  });
+});
+
 test('regex character classes in prose are not links', () => {
   const text = 'Use `[A-Z][A-Z0-9_]` for constants and [a-z0-9][a-z0-9-] for slugs.';
   assert.deepEqual(extractLinks(text), [], 'bracket-adjacent-bracket regex-class prose must not be read as markdown links');

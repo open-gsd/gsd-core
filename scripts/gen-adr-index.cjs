@@ -485,12 +485,12 @@ function maskInlineCodeSpans(line) {
  * code masked out first so a code-shaped bracket/paren sequence is never
  * misread as a link (see `maskCode`).
  *
- * Brackets in the link text and parentheses in the destination balance as in
- * CommonMark, so `[see [1]](x.md)` and `[x](docs/a(b).md)` both resolve and an
- * unbalanced `(` yields no link. A link never spans lines, and `]` must be
- * followed directly by `(`, so prose like `[A-Z][A-Z0-9_]` is never a link.
- * Reference-style links (`[text][ref]`) are not supported: the corpus has
- * zero reference definitions to resolve against.
+ * Brackets in the text and parentheses in the destination balance as in
+ * CommonMark (`[see [1]](x.md)`, `[x](docs/a(b).md)`); a link never spans
+ * lines and `]` must be followed directly by `(`, so `[A-Z][A-Z0-9_]` is not
+ * a link. A link may not contain a link: `[a [b](c) d](e)` yields only `c`,
+ * while `[![alt](img.png)](url)` yields both. Reference-style links are not
+ * supported: the corpus has zero reference definitions to resolve against.
  *
  * Returns `{ line, target }` per match — `line` is 1-indexed, `target` is the
  * RAW parenthesized capture, untrimmed and unresolved; callers normalize.
@@ -500,47 +500,49 @@ function extractLinks(text) {
   const lines = masked.split(/\r?\n/);
   const out = [];
   for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    let pos = line.indexOf('[');
-    while (pos !== -1) {
-      const link = parseInlineLink(line, pos);
-      if (link) {
-        out.push({ line: i + 1, target: link.target });
-        pos = line.indexOf('[', link.end);
-      } else {
-        pos = line.indexOf('[', pos + 1);
-      }
-    }
+    for (const target of lineLinkTargets(lines[i])) out.push({ line: i + 1, target });
   }
   return out;
 }
 
 /**
- * The inline link whose text opens at `line[open]` (a `[`), as
- * `{ target, end }` with `end` just past the closing `)`, or null when the
- * brackets or the parentheses do not balance on this line.
+ * The inline link and image destinations on one line, in source order, found
+ * with CommonMark's bracket-stack scan in linear time: each `]` closes the
+ * nearest open `[`, and a link (not an image) deactivates every `[` still open
+ * before it, so an enclosing bracket pair can no longer become a link.
  */
-function parseInlineLink(line, open) {
-  let depth = 0;
-  let i = open;
-  for (; i < line.length; i += 1) {
-    if (line[i] === '[') depth += 1;
-    else if (line[i] === ']') {
-      depth -= 1;
-      if (depth === 0) break;
+function lineLinkTargets(line) {
+  if (!line.includes('[')) return [];
+  const closeParen = matchingParens(line);
+  const targets = [];
+  const openers = []; // per open `[`: true when it opens an image (`![`)
+  let linkFloor = 0; // non-image openers below this stack depth are inactive
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === '[') {
+      openers.push(i > 0 && line[i - 1] === '!');
+    } else if (line[i] === ']' && openers.length > 0) {
+      const image = openers.pop();
+      const active = image || openers.length >= linkFloor;
+      if (linkFloor > openers.length) linkFloor = openers.length;
+      const end = line[i + 1] === '(' ? closeParen[i + 1] : -1;
+      if (!active || end === -1) continue;
+      targets.push(line.slice(i + 2, end));
+      if (!image) linkFloor = openers.length;
+      i = end;
     }
   }
-  if (depth !== 0 || line[i + 1] !== '(') return null;
-  const destStart = i + 2;
-  depth = 1;
-  for (let j = destStart; j < line.length; j += 1) {
-    if (line[j] === '(') depth += 1;
-    else if (line[j] === ')') {
-      depth -= 1;
-      if (depth === 0) return { target: line.slice(destStart, j), end: j + 1 };
-    }
+  return targets;
+}
+
+/** For each `(` in `line`, the index of its balancing `)`, or -1 when none. */
+function matchingParens(line) {
+  const close = new Array(line.length).fill(-1);
+  const open = [];
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === '(') open.push(i);
+    else if (line[i] === ')' && open.length > 0) close[open.pop()] = i;
   }
-  return null;
+  return close;
 }
 
 /**
