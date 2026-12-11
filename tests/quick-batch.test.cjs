@@ -1631,6 +1631,243 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
   });
 });
 
+// ─── #6389: rows can leave the table (state prune --keep-recent-quick) ─────────
+
+describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
+  const { findUnprunableBatchItems } = require('../gsd-core/bin/lib/quick-batch.cjs');
+
+  test('completing an already-complete item whose row was pruned does not append the row again', (t) => {
+    const dir = mkTmpProject();
+    t.after(() => cleanupDir(dir));
+    writeState(dir, stateWithQuickTasksSection());
+    const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
+    const item = created.value.manifest.items[0];
+    const fields = { description: item.description, date: '2026-01-01', commit: 'sha1' };
+    assert.equal(completeQuickItem(stubProjectContext(dir), created.value.batchId, item.quick_id, fields).value.appended, true);
+
+    writeState(dir, stateWithQuickTasksSection()); // the row was moved to STATE-ARCHIVE.md
+    const manifestBefore = fs.readFileSync(path.join(dir, '.planning', 'quick-batches', created.value.batchId, 'BATCH.json'));
+    const again = completeQuickItem(stubProjectContext(dir), created.value.batchId, item.quick_id, fields);
+    assert.equal(again.ok, true);
+    assert.equal(again.value.appended, false);
+    assert.equal(hasQuickTaskRow(readState(dir), item.quick_id), false, 'the pruned row stays out of STATE.md');
+    assert.deepEqual(fs.readFileSync(path.join(dir, '.planning', 'quick-batches', created.value.batchId, 'BATCH.json')), manifestBefore,
+      'BATCH.json is not rewritten');
+  });
+
+  test('a not-yet-complete item still appends its row and is marked complete', (t) => {
+    const dir = mkTmpProject();
+    t.after(() => cleanupDir(dir));
+    writeState(dir, stateWithQuickTasksSection());
+    const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
+    const item = created.value.manifest.items[1];
+    const done = completeQuickItem(stubProjectContext(dir), created.value.batchId, item.quick_id, { description: 'b', date: '2026-01-01', commit: 's' });
+    assert.equal(done.value.appended, true);
+    assert.equal(hasQuickTaskRow(readState(dir), item.quick_id), true);
+    assert.equal(loadBatch(resolveProjectContext(dir), created.value.batchId).value.items[1].status, 'complete');
+  });
+
+  test('a not-complete item whose row already exists is still completed without a second row (crash window)', (t) => {
+    const dir = mkTmpProject();
+    t.after(() => cleanupDir(dir));
+    writeState(dir, stateWithQuickTasksSection());
+    const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
+    const item = created.value.manifest.items[0];
+    const appended = appendQuickTaskRow(readState(dir), { description: 'a', date: 'd', commit: 'c', quickId: item.quick_id });
+    writeState(dir, appended.value.content);
+    const done = completeQuickItem(stubProjectContext(dir), created.value.batchId, item.quick_id, { description: 'a', date: 'd', commit: 'c' });
+    assert.equal(done.value.appended, false);
+    assert.equal(readState(dir).split(item.quick_id).length - 1, 1);
+    assert.equal(loadBatch(resolveProjectContext(dir), created.value.batchId).value.items[0].status, 'complete');
+  });
+
+  describe('findUnprunableBatchItems', () => {
+    function setStatuses(dir, batchId, statuses) {
+      const p = path.join(dir, '.planning', 'quick-batches', batchId, 'BATCH.json');
+      const m = JSON.parse(fs.readFileSync(p, 'utf-8'));
+      m.items.forEach((it, i) => { it.status = statuses[i]; });
+      fs.writeFileSync(p, JSON.stringify(m, null, 2) + '\n');
+      return p;
+    }
+
+    test('no quick-batches directory: nothing unfinished', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), ''), { ok: true, value: [] });
+    });
+
+    // #7006 review: only a pending item can still append a STATE row; failed and blocked items are not listed.
+    test('lists every pending item across batches, and no failed, blocked or complete one', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const one = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]).value;
+      const two = createBatch(stubProjectContext(dir), [{ description: 'c' }, { description: 'd' }, { description: 'e' }, { description: 'f' }]).value;
+      setStatuses(dir, one.batchId, ['complete', 'complete']);
+      setStatuses(dir, two.batchId, ['failed', 'pending', 'blocked', 'pending']);
+      const found = findUnprunableBatchItems(resolveProjectContext(dir), '');
+      assert.equal(found.ok, true);
+      assert.deepEqual(found.value, [
+        { batchId: two.batchId, quickId: two.manifest.items[1].quick_id, status: 'pending' },
+        { batchId: two.batchId, quickId: two.manifest.items[3].quick_id, status: 'pending' },
+      ]);
+    });
+
+    // #7006 review (Codex): a failed or blocked item whose row is already in STATE.md (a completion that wrote the
+    // row but not the manifest status) is listed: resumeBatch completes it from that row, so the row must stay. Its
+    // row is the one completeQuickItem recorded on the item (`state_row_description`) before writing it: a row with its
+    // id and another description belongs to another task (quick ids are 2 s time blocks and can collide). An item
+    // without the record (a manifest written before it existed) falls back to the id alone.
+    test('a failed or blocked item is listed only when its own row is already in STATE.md', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const items = ['a', 'b', 'e', 'f', 'g', 'h'].map((description) => ({ description }));
+      const batch = createBatch(stubProjectContext(dir), items).value;
+      const p = setStatuses(dir, batch.batchId, ['failed', 'blocked', 'failed', 'blocked', 'failed', 'blocked']);
+      const m = JSON.parse(fs.readFileSync(p, 'utf-8'));
+      ['done a', 'b | c\\d', 'done e', 'done f'].forEach((d, i) => { m.items[i].state_row_description = d; });
+      fs.writeFileSync(p, JSON.stringify(m, null, 2) + '\n');
+      const [a, b, e, f, g, h] = batch.manifest.items.map((it) => it.quick_id);
+      let state = stateWithQuickTasksSection();
+      const rows = [[a, 'done a'], [b, 'b | c\\d'], [e, 'another task'], [g, 'another task']];
+      for (const [quickId, description] of rows) state = appendQuickTaskRow(state, { description, date: 'd', commit: 'c', quickId }).value.content;
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), state), { ok: true, value: [
+        { batchId: batch.batchId, quickId: a, status: 'failed' },
+        { batchId: batch.batchId, quickId: b, status: 'blocked' },
+        { batchId: batch.batchId, quickId: g, status: 'failed' },
+      ] }, `${e}'s row is another task's, ${f} and ${h} have no row; ${g} has no record, so its id alone counts`);
+    });
+
+    // #7059 made state_row_description a schema-2 field: loadBatch drops it from a schema-1 manifest (resume and every
+    // write then never see it), and a completion upgrades the batch before it records one. A record on a schema-1
+    // manifest is not one this core wrote, so the prune reads that item as it reads one without a record: by id alone.
+    test('a schema-1 manifest\'s state_row_description is ignored, as loadBatch ignores it: the id alone counts', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const batch = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]).value;
+      const p = setStatuses(dir, batch.batchId, ['failed', 'blocked']);
+      const m = JSON.parse(fs.readFileSync(p, 'utf-8'));
+      m.schema_version = 1;
+      for (const it of m.items) {
+        for (const k of ['planned', 'merged', 'merge_in_flight', 'verifier_status']) delete it[k];
+        it.state_row_description = `done ${it.description}`;
+      }
+      fs.writeFileSync(p, JSON.stringify(m, null, 2) + '\n');
+      assert.strictEqual(loadBatch(stubProjectContext(dir), batch.batchId).value.items[0].state_row_description, undefined);
+      const [a, b] = batch.manifest.items.map((it) => it.quick_id);
+      let state = stateWithQuickTasksSection();
+      for (const [quickId, description] of [[a, 'another task'], [b, 'done b']]) {
+        state = appendQuickTaskRow(state, { description, date: 'd', commit: 'c', quickId }).value.content;
+      }
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), state), { ok: true, value: [
+        { batchId: batch.batchId, quickId: a, status: 'failed' },
+        { batchId: batch.batchId, quickId: b, status: 'blocked' },
+      ] }, `${a}'s row blocks by its id although the stray record names another description`);
+    });
+
+    test('loadBatch keeps state_row_description and refuses one that is not a string', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const batch = createBatch(stubProjectContext(dir), [{ description: 'a' }]).value;
+      const p = path.join(dir, '.planning', 'quick-batches', batch.batchId, 'BATCH.json');
+      const m = JSON.parse(fs.readFileSync(p, 'utf-8'));
+      m.items[0].state_row_description = 'done a';
+      fs.writeFileSync(p, JSON.stringify(m, null, 2) + '\n');
+      assert.strictEqual(loadBatch(stubProjectContext(dir), batch.batchId).value.items[0].state_row_description, 'done a');
+      m.items[0].state_row_description = 7;
+      fs.writeFileSync(p, JSON.stringify(m, null, 2) + '\n');
+      assert.deepEqual(loadBatch(stubProjectContext(dir), batch.batchId),
+        { ok: false, reason: `item ${m.items[0].quick_id} has an invalid state_row_description field` });
+    });
+
+    test('a batch left with only failed and blocked items lists nothing', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const batch = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]).value;
+      setStatuses(dir, batch.batchId, ['failed', 'blocked']);
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), ''), { ok: true, value: [] });
+    });
+
+    test('a directory without BATCH.json and a stray file are skipped', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      fs.mkdirSync(path.join(dir, '.planning', 'quick-batches', 'empty'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.planning', 'quick-batches', 'README.md'), 'notes\n');
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), ''), { ok: true, value: [] });
+    });
+
+    for (const [label, content] of [
+      ['not JSON', '{ nope'],
+      ['no items array', '{"batch_id":"x"}'],
+      ['an item without a string status', '{"items":[{"quick_id":"260101-aaa"}]}'],
+      ['an item whose status is outside the batch schema', '{"items":[{"quick_id":"260101-aaa","status":"running"}]}'],
+      ['a JSON array', '[]'],
+    ]) {
+      test(`a manifest that is ${label} fails closed`, (t) => {
+        const dir = mkTmpProject();
+        t.after(() => cleanupDir(dir));
+        fs.mkdirSync(path.join(dir, '.planning', 'quick-batches', 'b1'), { recursive: true });
+        fs.writeFileSync(path.join(dir, '.planning', 'quick-batches', 'b1', 'BATCH.json'), content);
+        assert.equal(findUnprunableBatchItems(resolveProjectContext(dir), '').ok, false);
+      });
+    }
+
+    test('a BATCH.json that is a directory fails closed', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const manifestPath = path.join(dir, '.planning', 'quick-batches', 'b1', 'BATCH.json');
+      fs.mkdirSync(manifestPath, { recursive: true });
+      const found = findUnprunableBatchItems(resolveProjectContext(dir), '');
+      assert.deepEqual(found, { ok: false, reason: `unable to read ${manifestPath}: EISDIR: ${manifestPath} is a directory` });
+    });
+
+    test('quick-batches as a file (not a directory) fails closed', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      fs.writeFileSync(path.join(dir, '.planning', 'quick-batches'), 'x');
+      assert.equal(findUnprunableBatchItems(resolveProjectContext(dir), '').ok, false);
+    });
+
+    // A device is refused the same way: a link to /dev/null would read as empty, and a character device can block.
+    test('a BATCH.json that is a symlink to a device (/dev/null) is refused as not a regular file', (t) => {
+      if (process.platform === 'win32') { t.skip('no /dev/null device on Windows'); return; }
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const batchDir = path.join(dir, '.planning', 'quick-batches', 'b1');
+      fs.mkdirSync(batchDir, { recursive: true });
+      const manifestPath = path.join(batchDir, 'BATCH.json');
+      fs.symlinkSync('/dev/null', manifestPath);
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), ''),
+        { ok: false, reason: `unable to read ${manifestPath}: ENXIO: ${manifestPath} is not a regular file — refusing to read it` });
+    });
+
+    test('a BATCH.json that is a symlink to a regular manifest is still read, as loadBatch reads it (control)', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const batch = createBatch(stubProjectContext(dir), [{ description: 'a' }]).value;
+      const manifestPath = path.join(dir, '.planning', 'quick-batches', batch.batchId, 'BATCH.json');
+      const moved = path.join(dir, 'moved-BATCH.json');
+      fs.renameSync(manifestPath, moved);
+      fs.symlinkSync(moved, manifestPath);
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), ''),
+        { ok: true, value: [{ batchId: batch.batchId, quickId: batch.manifest.items[0].quick_id, status: 'pending' }] });
+    });
+
+    test('a workstream reads its own quick-batches directory', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      fs.mkdirSync(path.join(dir, '.planning', 'workstreams', 'alpha'), { recursive: true });
+      const prev = process.env.GSD_WORKSTREAM;
+      process.env.GSD_WORKSTREAM = 'alpha';
+      t.after(() => { if (prev === undefined) delete process.env.GSD_WORKSTREAM; else process.env.GSD_WORKSTREAM = prev; });
+      const batch = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]).value;
+      assert.ok(fs.existsSync(path.join(dir, '.planning', 'workstreams', 'alpha', 'quick-batches', batch.batchId, 'BATCH.json')));
+      assert.equal(findUnprunableBatchItems(resolveProjectContext(dir), '').value.length, 2);
+      delete process.env.GSD_WORKSTREAM;
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), ''), { ok: true, value: [] }, 'the root sees no batch');
+    });
+  });
+});
+
 // ─── #6531 stage 1: BATCH.json schema 2 — loader, carry-through, write guard ─────
 //
 // Schema 2 adds four per-item recovery fields to BATCH.json itself (ADR-1239
@@ -1982,13 +2219,18 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
       });
     }
 
+    // #6389: a completion that appends the item's row first records the row's description on the item
+    // (`state_row_description`, the last key), which grows the manifest by this many code units.
+    const recordGrowth = (description) => serialize({ items: [{ x: 0, state_row_description: description }] }).length
+      - serialize({ items: [{ x: 0 }] }).length;
+
     for (const delta of [0, 1]) {
       test(`a completion whose result is ${MAX + delta} code units ${delta > 0 ? 'is refused before the STATE row' : 'is written (control)'}`, () => {
         withProject((dir) => {
           writeState(dir, stateWithQuickTasksSection());
           const commit = 'c'.repeat(40);
-          // status "pending" -> "complete" adds 1; commit null -> "<40 chars>" adds 38
-          const { id, doc } = paddedBatch(dir, MAX + delta - 39);
+          // status "pending" -> "complete" adds 1; commit null -> "<40 chars>" adds 38; the row record adds its own
+          const { id, doc } = paddedBatch(dir, MAX + delta - 39 - recordGrowth('first task'));
           const item = doc.items[0];
           const batchBefore = readRaw(dir, id);
           const stateBefore = readState(dir);
@@ -2003,10 +2245,34 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
             assert.equal(r.success, true, r.error);
             assert.equal(readRaw(dir, id).length, MAX);
             assert.equal(readDoc(dir, id).items[0].status, 'complete');
+            assert.equal(readDoc(dir, id).items[0].state_row_description, 'first task');
           }
         });
       });
     }
+
+    // #6389: the write-ahead record is checked too. An item that already carries a longer commit shrinks on
+    // completion, so the record alone can be over the cap while the completed manifest is not.
+    test(`a completion whose row record alone is ${MAX + 1} code units is refused before the record and the STATE row`, () => {
+      withProject((dir) => {
+        writeState(dir, stateWithQuickTasksSection());
+        const id = createViaCli(dir, ['first task', 'second task']);
+        const doc = readDoc(dir, id);
+        doc.items[0].commit = 'c'.repeat(200);
+        doc.options = { pad: '' };
+        doc.options.pad = 'x'.repeat(MAX + 1 - recordGrowth('first task') - serialize(doc).length);
+        writeDoc(dir, id, doc);
+        const batchBefore = readRaw(dir, id);
+        const stateBefore = readState(dir);
+        // the completed manifest would be MAX + 1 + 1 ("pending" -> "complete") - 160 (a 40-char commit): under the cap
+        const r = qbPick(dir, ['complete', '--batch', id, '--quick-id', doc.items[0].quick_id, '--description', 'first task',
+          '--date', '2026-12-06', '--commit', 'c'.repeat(40)], 'appended');
+        assert.equal(r.success, false);
+        assert.match(r.error, new RegExp(`would be ${MAX + 1} characters`));
+        assert.equal(readRaw(dir, id), batchBefore, 'the previous BATCH.json stays intact');
+        assert.equal(readState(dir), stateBefore, 'no STATE row without its record');
+      });
+    });
 
     for (const delta of [0, 1]) {
       test(`a resume whose crash-window transition makes ${MAX + delta} code units ${delta > 0 ? 'is refused' : 'is written (control)'}`, () => {
