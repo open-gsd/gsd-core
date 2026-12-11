@@ -58,7 +58,13 @@ The executor MUST:
 The existing end-of-phase TDD review (in `workflows/execute-phase.md`'s `tdd_review_checkpoint` step) is normally **advisory** — it surfaces gate violations but does not block phase completion.
 
 Under TDD mode, escalate this to **blocking**:
-- If any TDD plan is missing a RED or GREEN commit, the executor MUST refuse to mark the phase complete.
+- If any TDD plan is missing a RED or GREEN commit, the executor MUST refuse to mark the phase complete. A squash merge drops those commits, so the gate also reads the `## TDD Audit` table that `workflows/ship.md` writes into commit messages. A plan with a `test(<plan>):` entry and a `feat(<plan>):` or `fix(<plan>):` entry there passes. An implementation entry alone in its row counts only when it comes after the test entry. A `NotEvaluable` row (`no_evidence`) is not a violation and never sets `block`. The gate reports it only when all of these hold:
+  - No commit of the plan is on the branch, and no such table names the plan.
+  - The plan has a SUMMARY that lists no more task commits than the gate probes.
+  - Git knows none of those commits, or one of them is the plan's `test(<plan>):` commit.
+
+  Every other case fails as before.
+
 - The user is shown the same review table, but the verdict line reads:
   > "Phase blocked: {N} TDD plan(s) violate the RED→GREEN gate sequence under TDD. Resolve and re-run /gsd:execute-phase, or record an acceptance with `/gsd:execute-phase {phase} --force-mvp-gate "<reason>"` to proceed anyway."
 

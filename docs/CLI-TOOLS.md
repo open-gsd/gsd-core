@@ -1973,6 +1973,14 @@ gsd-tools commit-docs-guard disable
 
 `commit-docs-guard enable` installs a GSD-marked `pre-commit` hook and prints `{ enabled: true, action, path }` with `action` `written` or `already_enabled`. It refuses outside a git repository and when `core.hooksPath` is set (the hook would never run). `commit-docs-guard disable` removes that hook and prints `{ disabled: true, action, path }` with `action` `removed` or `noop`; it refuses to remove a `pre-commit` hook that does not carry the GSD marker.
 
+### TDD review checkpoint
+
+```bash
+gsd-tools check tdd-review-checkpoint <phase>
+```
+
+Reviews the RED/GREEN/REFACTOR commits of each `type: tdd` plan in the phase and prints the review table as JSON. After a squash merge, the `## TDD Audit` table that the ship step records can pass a plan. A row can be `NotEvaluable`, not a violation, when neither commits nor a record exist. `gsd-core/references/execute-mvp-tdd.md` states the conditions.
+
 ### Workstreams
 
 ```bash
