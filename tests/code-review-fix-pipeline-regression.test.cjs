@@ -18,7 +18,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { runNode, runGit, runHook } = require('./helpers/process-seam.cjs');
+const { runNode, runGit, runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { createSkipUnless, platformSkip, skipUnless } = require('./helpers/bash-probe.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
@@ -958,7 +958,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       fs.writeFileSync(file, script);
       const syntax = runHook('-n', [file], { interpreter: 'bash' });
       assert.strictEqual(syntax.exitCode, 0, `extracted snippet is not complete shell: ${syntax.stderr}`);
-      return runHook(file, [], { interpreter: 'bash', env: isolatedEnv({ home: dir, override: env }) });
+      return requireExited(runHook(file, [], { interpreter: 'bash', env: isolatedEnv({ home: dir, override: env }) }), 'snippet');
     } finally { cleanup(dir); }
   };
   const sandbox = (t, fn) => fn(laneSandbox(t));
@@ -1380,7 +1380,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
         'if _gsd_fix_scope_empty "$P"; then echo yes; else echo no; fi',
       ].join('\n');
       const res = runHook('-c', [script], {
-        interpreter: 'bash', env: { ...process.env, P: report },
+        interpreter: 'bash', env: isolatedEnv({ home: dir, override: { P: report } }),
       });
       assert.strictEqual(res.exitCode, 0, 'the helper must never abort the loop: ' + res.stderr);
       return { verdict: res.stdout.trim(), pwned: fs.existsSync(path.join(dir, 'pwned')) };
