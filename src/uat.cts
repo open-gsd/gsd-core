@@ -888,6 +888,8 @@ function commitUatFile(ctx: ProjectContext, relPath: string, message: string): {
 // and the frontmatter `updated` / `status`. Every other byte is preserved.
 
 const RECORD_RESULTS = ['pass', 'skipped', 'blocked', 'issue', 'pending'] as const;
+/** The value flags; each takes `--flag value` or `--flag=value` (the = form carries a value that starts with `--`). */
+const RECORD_VALUE_FLAGS: readonly string[] = ['result', 'reason', 'blocked-by', 'severity', 'message'];
 type RecordResult = typeof RECORD_RESULTS[number];
 const BLOCKED_BY_TAGS = ['server', 'physical-device', 'release-build', 'third-party', 'prior-phase', 'other'];
 const SEVERITIES = ['blocker', 'major', 'minor', 'cosmetic'];
@@ -1095,18 +1097,25 @@ function ownedText(lines: string[], owned: Map<string, { start: number; end: num
 }
 
 /** The row block with its owned spans replaced by `newLines` at the `result:` line. */
-function rewriteRow(row: RowAnalysis, newLines: string[]): string {
+function rewriteRow(row: RowAnalysis, newLines: string[], eol: string): string {
   const resultSpan = row.owned.get('result')!;
-  const cr = row.lines[resultSpan.start].endsWith('\r') ? '\r' : '';
+  const cr = eol === '\r\n' ? '\r' : '';
   const skip = new Map<number, number>();
   for (const span of row.owned.values()) skip.set(span.start, span.end);
   const out: string[] = [];
+  let insertedEnd = -1;
   for (let i = 0; i < row.lines.length; i += 1) {
     const end = skip.get(i);
     if (end === undefined) { out.push(row.lines[i]); continue; }
-    if (i === resultSpan.start) out.push(...newLines.map((l) => l + cr));
+    if (i === resultSpan.start) {
+      out.push(...newLines.map((l) => l + cr));
+      insertedEnd = out.length;
+    }
     i = end - 1;
   }
+  // A row that runs to the end of the file stops before its last line's ending, which follows the
+  // block: the last written line then takes none of its own.
+  if (insertedEnd === out.length) out[out.length - 1] = out[out.length - 1].replace(/\r$/, '');
   return out.join('\n');
 }
 
@@ -1173,8 +1182,19 @@ function removeSectionEntries(
       else if (start > 0 && next[start - 1] === '\n') next = next.slice(0, next[start - 2] === '\r' ? start - 2 : start - 1) + next.slice(end);
       else next = next.slice(0, start) + next.slice(end);
     }
-    return next.trim() === '' ? (placeholder ? `${eol}[none yet]` : '') : next;
+    if (next.trim() === '') return placeholder ? `${eol}[none yet]` : '';
+    // Only comments left (the template's `<!-- YAML format … -->`): the placeholder follows them.
+    return placeholder && withoutHtmlComments(next).trim() === '' ? `${next.trimEnd()}${eol}[none yet]` : next;
   }, { levelBounded: true });
+}
+
+function withoutHtmlComments(text: string): string {
+  return text.replace(/<!--[\s\S]*?-->/g, '');
+}
+
+/** A section body without its standalone `[none yet]` lines, whatever comments surround them. */
+function withoutPlaceholder(body: string): string {
+  return body.replace(/(^|\n)[ \t]*\[none yet\][ \t]*\r?(?=\n|$)/g, '');
 }
 
 /** Append an entry to a section, replacing a `[none yet]` placeholder; create the section at the end when absent. */
@@ -1192,8 +1212,8 @@ function appendSectionEntry(
     return `${content}${sep}## ${title}${eol}${eol}${entry}${eol}`;
   }
   if (section.bodyStart > content.length) return `${content}${eol}${eol}${entry}${eol}`;
-  const trimmed = section.body.trim();
-  const body = trimmed === '' || trimmed === '[none yet]' ? `${eol}${entry}` : `${section.body}${eol}${entry}`;
+  const kept = withoutPlaceholder(section.body);
+  const body = kept.trim() === '' ? `${eol}${entry}` : `${kept.trimEnd()}${eol}${entry}`;
   return replaceSection(content, section, body);
 }
 
@@ -1300,7 +1320,7 @@ function recordUatResult(
     } else if (row.resultToken === 'skipped' && DEFERRED_REASON_RE.test(oldReason)) {
       next = removeSectionEntries(next, DEFERRED_HEADING, sectionEntries(next, DEFERRED_HEADING, true).filter((e) => entryTest(e.fields) === n), false);
     }
-    next = next.slice(0, target.start) + rewriteRow(row, newLines) + next.slice(target.end);
+    next = next.slice(0, target.start) + rewriteRow(row, newLines, documentEol(content)) + next.slice(target.end);
   }
 
   // The outcome's own entry: written when the test has none (a repeat of the same result is a no-op).
@@ -1349,14 +1369,19 @@ function recordUatResult(
 
   const summary = countRows(next);
   next = writeSummary(next, summary);
-  const fm = extractFrontmatter(next) as Record<string, unknown>;
-  if (['complete', 'partial', 'diagnosed'].includes(String(fm.status))) {
+  // A frontmatter block that does not parse is refused whether or not the status changes, as
+  // uat.complete-session refuses it: `spliceFrontmatter` owns that decision, so it is always asked.
+  if (frontmatterBlockBounds(next)) {
+    const fm = extractFrontmatter(next) as Record<string, unknown>;
+    const finished = ['complete', 'partial', 'diagnosed'].includes(String(fm.status));
+    let reset: string;
     try {
-      next = spliceFrontmatter(next, { ...fm, status: 'testing' });
+      reset = spliceFrontmatter(next, { ...fm, ...(finished ? { status: 'testing' } : {}) });
     } catch (err) {
       if (!isFrontmatterWriteRefusal(err)) throw err;
       throw new UatRecordRefusal(UAT_RECORD_REFUSAL.FRONTMATTER_UNPARSEABLE, `the frontmatter cannot be rewritten: ${(err as Error).message}`);
     }
+    if (finished) next = reset;
   }
   const pending = parseFirstPendingTest(next);
   if (pending) next = writeCurrentTest(next, pending);
@@ -1411,10 +1436,23 @@ function cmdUatRecordResult(
   if (!testArg || !/^\d{1,9}$/.test(testArg) || parseInt(testArg, 10) === 0) {
     refuse(UAT_RECORD_REFUSAL.INVALID_TEST_NUMBER, `the test number must be a positive integer, got ${formatDiagnosticToken(String(testArg))}`);
   }
-  const argv = options.argv ?? [];
-  const repeated = ['result', 'reason', 'blocked-by', 'severity', 'message', 'deferred', 'replace', 'commit']
-    .filter((f) => argv.filter((a) => a === `--${f}`).length > 1);
+  const flagArgs = (options.argv ?? []).slice(4);
+  const isFlag = (tok: string, f: string): boolean => tok === `--${f}` || (RECORD_VALUE_FLAGS.includes(f) && tok.startsWith(`--${f}=`));
+  const repeated = [...RECORD_VALUE_FLAGS, 'deferred', 'replace', 'commit']
+    .filter((f) => flagArgs.filter((a) => isFlag(a, f)).length > 1);
   if (repeated.length > 0) refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, `each flag may be given once: ${repeated.map((f) => `--${f}`).join(', ')}`);
+  // A value flag present without a value is refused, never read as absent: `--reason --commit` must not
+  // record a reasonless row and then commit it (the parser reads the value as null and --commit as a flag).
+  flagArgs.forEach((tok, i) => {
+    for (const f of RECORD_VALUE_FLAGS) {
+      const value = tok === `--${f}` ? flagArgs[i + 1] : tok.startsWith(`--${f}=`) ? tok.slice(f.length + 3) : null;
+      if (value === null) continue;
+      if (value === undefined || value.trim() === '' || (tok === `--${f}` && value.startsWith('--'))) {
+        refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS,
+          `--${f} needs a value; a value that starts with -- needs the = form, e.g. --${f}=<text>`);
+      }
+    }
+  });
   if (options.message !== null && options.message !== undefined && !options.commit) {
     refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, '--message only applies with --commit');
   }

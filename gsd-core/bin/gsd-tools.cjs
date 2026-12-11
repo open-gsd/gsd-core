@@ -4034,7 +4034,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           } else if (subcommand === 'record-result') {
             // #6390: record one test result (row, Gaps/Deferred entry, Summary, Current Test).
             const uat = require('./lib/uat.cjs');
-            const options = parseNamedArgsOrExit(args, specFor('uat.record-result'), error);
+            // A parser refusal is an invalid_flags refusal like the handler's own.
+            const options = parseNamedArgsOrExit(args, specFor('uat.record-result'),
+              (message, reason) => error(message, reason, { refusal: uat.UAT_RECORD_REFUSAL.INVALID_FLAGS }));
             return uat.cmdUatRecordResult(ctx, args[2], args[3], {
               result: options.result, reason: options.reason, deferred: options.deferred,
               blockedBy: options['blocked-by'], severity: options.severity, replace: options.replace,

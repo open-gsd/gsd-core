@@ -1123,7 +1123,14 @@
         "severity": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "eq": [
+        "blocked-by",
+        "message",
+        "reason",
+        "result",
+        "severity"
+      ]
     },
     {
       "verb": "uat.render-checkpoint",
