@@ -11,7 +11,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { runHook: runHookSeam, runGit, runNode, requireExited } = require('./helpers/process-seam.cjs');
-const { GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runGsdTools, isolateGitConfigEnv, createTempDir, cleanup, saveSessionEnv, restoreSessionEnv, clearSessionEnv } = require('./helpers.cjs');
 const { carryDirOf } = require('./helpers/workstream-carry.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -82,11 +81,9 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
     const lib = path.resolve(__dirname, '../gsd-core/bin/lib/active-workstream-store.cjs');
     const run = (code) => requireExited(runNode(['-e', code, lib, base, fifoSession, session], { env: isolatedEnv({ home: base }) }), 'carry probe');
     const peeked = run('const s = require(process.argv[1]); const ctx = require(process.argv[1].replace("active-workstream-store", "project-context")).resolveProjectContext(process.argv[2], { explicit: process.argv[2] }); console.log(JSON.stringify(s.peekInitWorkstream(ctx, process.argv[3], 0)));');
-    assert.equal(peeked.timedOut, false, 'peek returned instead of blocking');
     assert.equal(peeked.exitCode, 0, peeked.stderr);
     assert.equal(peeked.stdout.trim(), '[]', 'a FIFO reads as lapsed');
     const recorded = run('const s = require(process.argv[1]); const ctx = require(process.argv[1].replace("active-workstream-store", "project-context")).resolveProjectContext(process.argv[2], { explicit: process.argv[2] }); console.log(String(s.recordInitWorkstream(ctx, process.argv[4], "beta", Date.now())));');
-    assert.equal(recorded.timedOut, false, 'record returned instead of blocking');
     assert.equal(recorded.exitCode, 0, recorded.stderr);
     assert.equal(recorded.stdout.trim(), 'true');
     assert.equal(fs.existsSync(fifo), false, 'the sweep removes the FIFO');
@@ -126,7 +123,7 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
         }
         for (const f of ['dispatch-isolation-sentinel.json', 'model-escalation-gsd-executor.json', '.gitignore', '.gitignore.tmp-1-ab']) {
           if (!f.startsWith('.gitignore')) assert.equal(fs.existsSync(path.join(project, '.gsd', f)), true, f);
-          const ci = runGit(['check-ignore', '-q', path.join('.gsd', f)], { cwd: project, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+          const ci = requireExited(runGit(['check-ignore', '-q', path.join('.gsd', f)], { cwd: project }), 'git check-ignore');
           assert.equal(ci.exitCode, 0, `${order.join(' then ')}, pre ${JSON.stringify(pre)}: ${f} is ignored`);
         }
       }
