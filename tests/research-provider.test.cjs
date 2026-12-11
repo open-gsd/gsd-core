@@ -327,9 +327,10 @@ describe('research-provider: serply is opt-in (#4942)', () => {
 
 // ---------------------------------------------------------------------------
 // #6563: Keenable is an opt-in web-discovery provider
+// #7005: WebRouter is an opt-in web-discovery provider (no key to detect)
 // ---------------------------------------------------------------------------
 
-describe('research-provider: keenable is opt-in (#6563)', () => {
+describe('research-provider: keenable and webrouter are opt-in (#6563, #7005)', () => {
   const NO_PREMIUM = {
     exa_search: false,
     tavily_search: false,
@@ -351,11 +352,19 @@ describe('research-provider: keenable is opt-in (#6563)', () => {
     return result.items[0].fetch.provider;
   }
 
-  test('keenable sits after serply and before the websearch terminal', () => {
+  test('keenable and webrouter sit after serply and immediately before websearch', () => {
     const web = PROVIDER_WATERFALL.web;
     assert.ok(web.includes('keenable'));
+    assert.ok(web.includes('webrouter'));
     assert.ok(web.indexOf('serply') < web.indexOf('keenable'));
-    assert.ok(web.indexOf('keenable') < web.indexOf('websearch'));
+    assert.ok(web.indexOf('keenable') < web.indexOf('webrouter'));
+    assert.equal(web.indexOf('webrouter') + 1, web.indexOf('websearch'));
+    assert.equal(web[web.length - 1], 'websearch');
+  });
+
+  test('webrouter is not in the docs or scrape waterfalls (control)', () => {
+    assert.ok(!PROVIDER_WATERFALL.docs.includes('webrouter'));
+    assert.ok(!PROVIDER_WATERFALL.scrape.includes('webrouter'));
   });
 
   test('keenable is unavailable unless keenable_search is set', () => {
@@ -364,12 +373,38 @@ describe('research-provider: keenable is opt-in (#6563)', () => {
     assert.equal(providerAvailability({ keenable_search: true }).keenable, true);
   });
 
-  test('unset keenable_search falls through to websearch (nothing sent to Keenable)', async () => {
+  test('webrouter is unavailable unless webrouter_search is truthy', () => {
+    for (const unset of [undefined, null, false, 0, '']) {
+      assert.equal(providerAvailability({ webrouter_search: unset }).webrouter, false);
+    }
+    assert.equal(providerAvailability(NO_PREMIUM).webrouter, false);
+    assert.equal(providerAvailability({}).webrouter, false);
+    assert.equal(providerAvailability().webrouter, false);
+    assert.equal(providerAvailability({ webrouter_search: true }).webrouter, true);
+  });
+
+  test('unset keenable_search falls through past keenable (nothing sent to Keenable)', async () => {
     assert.equal(await pickWeb(NO_PREMIUM), 'websearch');
+  });
+
+  test('unset webrouter_search falls through to websearch (nothing sent to WebRouter) (control)', async () => {
+    assert.equal(await pickWeb(NO_PREMIUM), 'websearch');
+    assert.equal(await pickWeb({}), 'websearch');
   });
 
   test('only keenable_search enabled picks keenable for web questions', async () => {
     assert.equal(await pickWeb({ ...NO_PREMIUM, keenable_search: true }), 'keenable');
+  });
+
+  test('only webrouter_search enabled picks webrouter for web questions', async () => {
+    assert.equal(await pickWeb({ ...NO_PREMIUM, webrouter_search: true }), 'webrouter');
+  });
+
+  test('keenable still wins over webrouter when both are enabled', async () => {
+    assert.equal(
+      await pickWeb({ ...NO_PREMIUM, keenable_search: true, webrouter_search: true }),
+      'keenable'
+    );
   });
 
   test('serply still wins over keenable when both are enabled', async () => {
@@ -381,6 +416,24 @@ describe('research-provider: keenable is opt-in (#6563)', () => {
 
   test('brave still wins over keenable when both are enabled', async () => {
     assert.equal(await pickWeb({ ...NO_PREMIUM, brave_search: true, keenable_search: true }), 'brave');
+  });
+
+  test('every earlier web provider still wins over webrouter (control)', async () => {
+    assert.equal(await pickWeb({ ...NO_PREMIUM, exa_search: true, webrouter_search: true }), 'exa');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, tavily_search: true, webrouter_search: true }), 'tavily');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, perplexity: true, webrouter_search: true }), 'perplexity');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, brave_search: true, webrouter_search: true }), 'brave');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, serply_search: true, webrouter_search: true }), 'serply');
+    assert.equal(
+      await pickWeb({ ...NO_PREMIUM, keenable_search: true, webrouter_search: true }),
+      'keenable'
+    );
+  });
+
+  test('docs and scrape questions never route to webrouter (control)', async () => {
+    const config = { ...NO_PREMIUM, webrouter_search: true };
+    assert.notEqual(await pickWeb(config, 'docs'), 'webrouter');
+    assert.notEqual(await pickWeb(config, 'scrape'), 'webrouter');
   });
 });
 

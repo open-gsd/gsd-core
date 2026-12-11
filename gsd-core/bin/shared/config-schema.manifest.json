@@ -19,6 +19,7 @@
     "jina",
     "keenable_search",
     "serply_search",
+    "webrouter_search",
     "workflow.plan_check",
     "workflow.verifier",
     "workflow.auto_advance",

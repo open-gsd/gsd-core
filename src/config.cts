@@ -373,6 +373,9 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
     jina: hasJina,
     serply_search: hasSerplySearch,
     keenable_search: hasKeenableSearch,
+    // WebRouter runs without an API key, so there is no key to detect: it is
+    // off for every new project until the user sets webrouter_search: true.
+    webrouter_search: false,
     git: {
       branching_strategy: CONFIG_DEFAULTS.branching_strategy,
       create_tag: true,
