@@ -46,25 +46,24 @@ Load execution context:
 @~/.claude/gsd-core/references/gsd-run-resolver.md
 Prefix each Bash call that runs `gsd_run` with `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
+If your prompt has a `<workstream>` line, start this shell with its `GSD_WS="…"` assignment (#6388).
 ```bash
-INIT=$(gsd_run query init.execute-phase "${PHASE}")
+INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
-Extract from init JSON: `executor_model`, `commit_docs`, `sub_repos`, `phase_dir`, `plans`, `incomplete_plans`.
+Extract from init JSON: `executor_model`, `commit_docs`, `sub_repos`, `phase_dir`, `plans`, `incomplete_plans`, `state_path`.
 
-Also load planning state (position, decisions, blockers) via the SDK — **use `node` to invoke the CLI** (not `npx`):
-```bash
-gsd_run query state.load 2>/dev/null
-```
-If STATE.md missing but .planning/ exists: offer to reconstruct or continue without.
-If .planning/ missing: Error — project not initialized.
+Also load planning state, only the STATE.md sections execution uses (#6388):
+@~/.claude/gsd-core/references/executor-state-sections.md
 </step>
 
 <step name="load_plan">
 Read the plan file provided in your prompt context.
 
 Parse: frontmatter (phase, plan, type, autonomous, wave, depends_on), objective, context (@-references), tasks with types, verification/success criteria, output spec.
+
+A STATE.md `@`-reference is covered by the #6388 section reads.
 
 **If plan references CONTEXT.md:** Honor user's vision throughout execution.
 </step>
