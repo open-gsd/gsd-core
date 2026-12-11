@@ -378,7 +378,8 @@ const PATHOLOGICAL_INPUT_TEST_TIMEOUT_MS = 60000;
  * margin 2.13x; CI seam spawn-stall records, 188 runs since 2026-10-25, plus the 2 win32 records of the
  * validate-agents site in the failed Tests run 43090201759 (#6143), which ran at that site's previous PROBE_TIMEOUT_MS value; lane counts exclude that run.
  * darwin and linux lanes ran these sites and recorded nothing at or above the slow-spawn threshold.
- * 4 call sites spawn outside the seam and are not covered; tracked in #6063.
+ * 3 call sites spawn outside the seam and are not covered; tracked in #6063 (the context-monitor perf test
+ * moved onto the seam in #7148 and no longer uses this constant).
  */
 const GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS = 32000;
 
@@ -442,7 +443,7 @@ const TIMEOUT_EVIDENCE = Object.freeze({
   BUILD_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 2000, censoredBelowMs: 2000, worstPlatform: null, lanes: { win32: 564, darwin: 188, linux: 429 }, unmeasuredPlatforms: [], unseenSites: 0, source: CI_SOURCE, window: CI_WINDOW },
   QUICK_SPAWN_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 2000, censoredBelowMs: 2000, worstPlatform: null, lanes: { win32: 389, darwin: 188, linux: 286 }, unmeasuredPlatforms: [], unseenSites: 27, unseenSitesTrackedBy: '#6061', source: CI_SOURCE, window: CI_WINDOW },
   GENERATOR_SCRIPT_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 2000, censoredBelowMs: 2000, worstPlatform: null, lanes: { darwin: 188, linux: 171 }, unmeasuredPlatforms: ['win32'], unseenSites: 7, unseenSitesTrackedBy: '#6063', source: CI_SOURCE, window: CI_WINDOW },
-  GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 15020, worstPlatform: 'win32', p50Ms: 2270, p99Ms: 15020, samples: { win32: 4 }, lanes: { win32: 188, darwin: 8, linux: 221 }, unmeasuredPlatforms: [], unseenSites: 4, unseenSitesTrackedBy: '#6063', source: MODERATE_SOURCE, window: MODERATE_WINDOW },
+  GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 15020, worstPlatform: 'win32', p50Ms: 2270, p99Ms: 15020, samples: { win32: 4 }, lanes: { win32: 188, darwin: 8, linux: 221 }, unmeasuredPlatforms: [], unseenSites: 3, unseenSitesTrackedBy: '#6063', source: MODERATE_SOURCE, window: MODERATE_WINDOW },
   SCAN_USAGE_ERROR_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 108, worstPlatform: 'darwin', p50Ms: 7, p99Ms: 46, samples: { darwin: 400, linux: 400 }, unmeasuredPlatforms: ['win32'], unseenSites: 0, source: HARNESS_SOURCE, window: HARNESS_WINDOW },
   MALFORMED_INPUT_HOOK_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 170, worstPlatform: 'darwin', p50Ms: 78, p99Ms: 163, samples: { darwin: 150, linux: 150 }, unmeasuredPlatforms: ['win32'], unseenSites: 0, source: HARNESS_SOURCE, window: HARNESS_WINDOW },
   REAL_REPO_GIT_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 262, worstPlatform: 'darwin', p50Ms: 37, p99Ms: 195, samples: { darwin: 350, linux: 350 }, unmeasuredPlatforms: ['win32'], unseenSites: 0, source: HARNESS_SOURCE, window: HARNESS_WINDOW },
