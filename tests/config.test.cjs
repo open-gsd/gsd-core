@@ -4558,8 +4558,8 @@ describe('#5681 regression: config-save-defaults merges into the global defaults
     assert.deepStrictEqual(read(), { mode: 'yolo', workflow: { verifier: true } });
   });
 
-  // The keys come from the one list new-project detection reads, so an eighth
-  // integration is covered here without a new row.
+  // The keys come from the one list new-project detection reads, so an
+  // integration added to it is covered here without a new row.
   const DETECTED_KEYS = configLib.DETECTED_SEARCH_INTEGRATIONS.map(({ key }) => key);
 
   test('machine-detected search flags are not copied to the global store, and are reported as skipped', (t) => {

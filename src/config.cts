@@ -998,9 +998,10 @@ function cmdConfigSaveDefaults(ctx: ProjectContext, settingsJson: string | undef
   if (twin) {
     error(`Invalid settings for config-save-defaults: "${twin[0]}" and "${twin[1]}" are one setting; give only one of them.`, ERROR_REASON.USAGE);
   }
-  // New-project creation reads a twin the template writes flat only when its
-  // value has the template's type, while the loader reads any value, so a
-  // stored string "false" would reach the loader and not new projects.
+  // Under the nested spelling the loader and new-project creation skip a twin
+  // the template writes flat when its value lacks the template's type, so a
+  // non-boolean would be stored and read by neither; the flat spelling is held
+  // to the same type.
   for (const { key, section, field } of TEMPLATE_FLAT_TWINS) {
     const want = typeof TEMPLATE_FLAT_SETTINGS[key];
     for (const spelling of [key, `${section}.${field}`]) {

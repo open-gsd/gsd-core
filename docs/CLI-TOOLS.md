@@ -854,8 +854,8 @@ individual value change without writing.
 `config-save-defaults` is the write behind `/gsd-settings` "save as global defaults" (#5681).
 It merges one JSON object into `$GSD_HOME/.gsd/defaults.json` (`~/.gsd/defaults.json` unless
 `GSD_HOME` is set): sections merge key by key, a `null` removes its key, and any other value
-replaces. A setting the save leaves unset keeps what is stored: an empty object, at any depth,
-sets nothing (`{"parallelization":{"enabled":{}}}` leaves a stored `parallelization: false` as it
+replaces. A setting the save leaves unset keeps what is stored: an empty section sets nothing
+(`{"workflow":{}}`; `{"parallelization":{"enabled":{}}}` leaves a stored `parallelization: false` as it
 was), and a stored section is dropped only when the save empties it (its `null`s, or a spelling it replaces). `parallelization` is a boolean or a section whose `enabled` holds it, and where the stored value and the saved one differ in shape the boolean is merged as `enabled`: a saved `{"max_concurrent_agents":3}` over a stored `false` stores `{"enabled":false,"max_concurrent_agents":3}`, `{"enabled":null}` clears a stored boolean, and a saved `true` over a stored section sets its `enabled` and keeps its other fields. Only a boolean is merged this way: a stored non-boolean, which the loader reads as the default, is replaced by the saved section as before. Keys the settings flow does not manage (`model_overrides`, `effort`, `runtime`,
 `resolve_model_ids`, unlisted `workflow` keys) survive a save. The object is held to the
 `config-set` key and value rules first, as `config-new-project` choices are, so a key must be
@@ -902,8 +902,8 @@ With `--json-errors`, each refusal carries a typed reason
 ([json-errors.md](json-errors.md#config-errors-config-get-config-set-config-ensure-section-config-save-defaults)):
 `usage` for settings that are not one JSON object (including an empty or blank argument),
 that give both spellings of one setting (`commit_docs` and `planning.commit_docs`), or that give
-`commit_docs` or `search_gitignored`, under either spelling, a value that is neither a boolean nor `null` (new
-projects would ignore it while the loader read it), or that give `parallelization` a value that is neither a
+`commit_docs` or `search_gitignored`, under either spelling, a value that is neither a boolean nor `null`,
+or that give `parallelization` a value that is neither a
 boolean, an object nor `null` (the loader would read it as no setting),
 `config_invalid_key` for a key that is not a known setting, is written dotted
 (`workflow.research` rather than nested) or gives a section a scalar, the reason `config-set` itself

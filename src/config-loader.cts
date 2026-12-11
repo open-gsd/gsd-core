@@ -313,10 +313,8 @@ const FLAT_WRITTEN_TWIN_KEYS: readonly string[] = Object.freeze(['commit_docs', 
  * A NESTED_TWINS setting as `defaults.json` gives it: the flat spelling as
  * stored (a null included), else the nested spelling (not a null), else
  * undefined. For FLAT_WRITTEN_TWIN_KEYS a nested value of another type than
- * the setting's default is no setting. Every other twin is read as stored,
- * as new-project creation copies it, so the loader's two readers of the store
- * (the global-defaults branch and the global layer under a project) and a new
- * project made from the same store read the same value (#5681).
+ * the setting's default is no setting. A twin outside FLAT_WRITTEN_TWIN_KEYS
+ * is read as stored (#5681).
  */
 function _getGlobalTwinValue(
   parsed: Record<string, unknown>,
@@ -1495,8 +1493,8 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
       if (globalRead.kind !== 'ok') throw new Error('global defaults absent or unusable');
       const globalDefaults = globalRead.data;
       // Each setting below is read by its flat key, then by its nested twin
-      // (NESTED_TWINS) when it has one, as new-project creation reads the store
-      // (_getGlobalTwinValue). `config-save-defaults` stores the nested spelling
+      // (NESTED_TWINS) when it has one (_getGlobalTwinValue).
+      // `config-save-defaults` stores the nested spelling
       // and drops the flat one (#5681), so a flat-only read lost a saved
       // `workflow.research`. #3894 added `research_before_questions`, which was
       // silently dropped from global defaults, so it was unavailable at user

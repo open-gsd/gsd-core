@@ -2131,7 +2131,7 @@ Save settings as global defaults for future projects:
 
 Every reader and writer of this store resolves its root the same way: `GSD_HOME` when it is set and non-blank, otherwise your home directory. That covers the config loader, the install-time model / tools / effort resolvers, the installer's non-Claude defaults writer, the isolation hooks' runtime fallback, capability staging, and the `/gsd-settings` and `/gsd-new-project` workflows (#5017).
 
-`/gsd-settings` "save as global defaults" merges into this file through `config-save-defaults`: it updates the settings it shows and keeps every key it does not manage, such as `model_overrides`, `effort` and `runtime` (#5681).
+`/gsd-settings` "save as global defaults" merges into this file through `config-save-defaults`: it updates the settings its save step lists and keeps the keys the flow does not manage, such as `model_overrides`, `effort` and `runtime` (#5681).
 
 When `/gsd-new-project`, `config-ensure-section`, or `config-set-model-profile` creates a new `config.json`, it reads global defaults and merges them as the starting configuration. Per-project settings always override globals. Project creation excludes the shared `runtime` key. A shared `resolve_model_ids: "omit"` is excluded only when the runtime creating the project has native model aliases (currently Claude Code). Every other runtime keeps the shared omit, preserving its existing resolution for unknown agents and the `inherit` profile as well as known agents. Boolean `true`/`false` defaults and any explicit new-project choice, including `"omit"`, are preserved.
 
