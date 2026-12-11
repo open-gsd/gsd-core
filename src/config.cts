@@ -413,6 +413,7 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
       security_enforcement: CONFIG_DEFAULTS.security_enforcement,
       security_asvs_level: CONFIG_DEFAULTS.security_asvs_level,
       security_block_on: CONFIG_DEFAULTS.security_block_on,
+      security_audit_phase: CONFIG_DEFAULTS.security_audit_phase,
     },
     ship: {
       pr_body_sections: [],
@@ -1257,6 +1258,15 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
   if (kp === 'workflow.agent_hint_routing') {
     if (typeof parsedValue !== 'boolean') {
       error(`Invalid workflow.agent_hint_routing '${val}'. Must be a boolean (true or false).`);
+    }
+  }
+
+  // Security-audit milestone-close reminder (#6222) — boolean only. The
+  // complete-milestone reminder is gated on a real `true`, so any other stored
+  // value would be silently ignored (accept-then-discard).
+  if (kp === 'workflow.security_audit_phase') {
+    if (typeof parsedValue !== 'boolean') {
+      error(`Invalid workflow.security_audit_phase '${val}'. Must be a boolean (true or false).`);
     }
   }
 
