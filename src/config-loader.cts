@@ -648,9 +648,9 @@ const _NESTED_ONLY_GLOBAL_KEYS: Readonly<Record<string, { section: string; field
  * sits in another section, and each _NESTED_ONLY_GLOBAL_KEYS entry, a nested
  * spelling read only from the global defaults (#3894). `parallelization` is not
  * one: its nested field lives under the flat key itself. The global-defaults
- * branch and the global layer under a project read these, `config-save-defaults`
- * keeps one spelling of each, and new-project creation resolves them, all from
- * this list (#5681).
+ * branch and the global layer under a project find a setting's nested twin here,
+ * `config-save-defaults` keeps one spelling of each, and new-project creation
+ * resolves the two its template writes flat (TEMPLATE_FLAT_TWINS) from it (#5681).
  */
 const NESTED_TWINS: readonly { key: string; section: string; field: string }[] = Object.freeze([
   ...CONFIG_KEY_ALIASES
@@ -687,7 +687,7 @@ function _globalDefaultsLayer(globalDefaults: Record<string, unknown>): Record<s
       if (Object.hasOwn(globalDefaults, key)) layer = _deepMergeConfig(layer, { [key]: globalDefaults[key] }) as Record<string, unknown>;
       continue;
     }
-    // A setting with a nested twin is read as Branch D and new-project creation read it (#5681).
+    // A setting with a nested twin is read through _getGlobalTwinValue, as Branch D's globalGet reads it (#5681).
     const twin = nestedTwinOf(key);
     const value = twin
       ? _getGlobalTwinValue(globalDefaults, twin)
@@ -1492,8 +1492,9 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
       }
       if (globalRead.kind !== 'ok') throw new Error('global defaults absent or unusable');
       const globalDefaults = globalRead.data;
-      // Each setting below is read by its flat key, then by its nested twin
-      // (NESTED_TWINS) when it has one (_getGlobalTwinValue).
+      // A setting below that is read through `globalGet` is read by its flat
+      // key, then by its nested twin (NESTED_TWINS) when it has one
+      // (_getGlobalTwinValue).
       // `config-save-defaults` stores the nested spelling
       // and drops the flat one (#5681), so a flat-only read lost a saved
       // `workflow.research`. #3894 added `research_before_questions`, which was
