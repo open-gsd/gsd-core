@@ -912,6 +912,8 @@ const UAT_RECORD_REFUSAL = Object.freeze({
   GAP_NOT_REMOVABLE: 'gap_not_removable',
   NO_PHASE_NUMBER: 'no_phase_number',
   FRONTMATTER_UNPARSEABLE: 'frontmatter_unparseable',
+  UNTERMINATED_COMMENT: 'unterminated_comment',
+  MALFORMED_SECTION: 'malformed_section',
 });
 type UatRecordRefusalValue = typeof UAT_RECORD_REFUSAL[keyof typeof UAT_RECORD_REFUSAL];
 
@@ -1044,30 +1046,108 @@ function locateTestRows(content: string): TestRowBlock[] | null {
 
 const ROW_RESULT_TOKEN_RE = /^result:[ \t]*\[?([\w-]+)\]?/i;
 
-/** The row's result token (lower-cased, `[pending]` → `pending`), or null. */
-function rowResultToken(block: string): string | null {
-  const lines = block.split('\n');
-  const commented = commentedLines(lines);
-  for (let i = 0; i < lines.length; i += 1) {
-    const m = commented[i] ? null : lines[i].replace(/\r$/, '').match(ROW_RESULT_TOKEN_RE);
+// ─── HTML comments: one document-wide view ───────────────────────────────────
+//
+// (inferred) Every reader in uat.record-result reads the document through one masked view: the
+// HTML comments after the frontmatter, found once over the whole document, with every comment
+// byte blanked to a space (line breaks kept), so offsets are the same as in the document. This is
+// how `phase uat-passed` reads a UAT (stripFalsePositiveContexts removes the comments after the
+// frontmatter, document-wide). Rows, owned fields, counts, sections, Current Test and the first
+// pending test are all found in that view; writes splice the document at the same offsets.
+
+interface CommentScan {
+  /** `[start, end)` of each comment, `<!--` through `-->`. */
+  spans: Array<{ start: number; end: number }>;
+  /** Offset of a `<!--` with no `-->` after it, or -1. */
+  unterminatedAt: number;
+}
+
+/** The HTML comments after the frontmatter (paired by the predicate's rule: each `<!--` closes at the next `-->`). */
+function scanHtmlComments(content: string): CommentScan {
+  const spans: CommentScan['spans'] = [];
+  for (let i = frontmatterBlockBounds(content)?.end ?? 0; ;) {
+    const open = content.indexOf('<!--', i);
+    if (open === -1) break;
+    const close = content.indexOf('-->', open + 4);
+    if (close === -1) return { spans, unterminatedAt: open };
+    spans.push({ start: open, end: close + 3 });
+    i = close + 3;
+  }
+  return { spans, unterminatedAt: -1 };
+}
+
+/** `content` with every comment byte blanked to a space; `\r` and `\n` are kept, so offsets and lines match. */
+function maskHtmlComments(content: string, scan: CommentScan = scanHtmlComments(content)): string {
+  let out = '';
+  let at = 0;
+  for (const { start, end } of scan.spans) {
+    out += content.slice(at, start) + content.slice(start, end).replace(/[^\r\n]/g, ' ');
+    at = end;
+  }
+  return out + content.slice(at);
+}
+
+/** Refuse a document with an unterminated `<!--`: anything written after it would land inside the comment. */
+function refuseUnterminatedComment(content: string): void {
+  const at = scanHtmlComments(content).unterminatedAt;
+  if (at === -1) return;
+  const line = content.slice(0, at).split('\n').length;
+  throw new UatRecordRefusal(UAT_RECORD_REFUSAL.UNTERMINATED_COMMENT,
+    `the HTML comment opened on line ${line} is never closed (\`-->\`); close it by hand first`);
+}
+
+interface MaskedSection {
+  /** The section in `content`: its body runs to the next heading, with any trailing comment kept whole. */
+  section: NonNullable<ReturnType<typeof collectSection>>;
+  /** The same span of the masked view. */
+  maskedBody: string;
+}
+
+/**
+ * A level-bounded section found in the masked view, so a heading inside a comment is neither a
+ * section nor a boundary. The body is the document's own text over that span (comments intact),
+ * trimmed at its end. A comment that opens on the heading line and runs into the body is refused:
+ * rewriting the body would split it.
+ */
+function maskedSection(content: string, heading: (h: { text: string; level: number }) => boolean): MaskedSection | null {
+  const scan = scanHtmlComments(content);
+  const masked = maskHtmlComments(content, scan);
+  const found = collectSection(masked, heading, { levelBounded: true });
+  if (!found) return null;
+  const bodyStart = found.bodyStart;
+  if (scan.spans.some((c) => c.start < bodyStart && bodyStart < c.end)) {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_SECTION,
+      `the \`## ${found.heading.text.trim()}\` heading opens an HTML comment that runs into its section; fix it by hand first`);
+  }
+  // The masked body was trimmed; extend to the next heading (or the end), then trim the document's text.
+  let rawEnd = Math.min(found.bodyEnd, masked.length);
+  while (rawEnd < masked.length && /\s/.test(masked[rawEnd])) rawEnd += 1;
+  const body = bodyStart >= content.length ? '' : content.slice(bodyStart, rawEnd).trimEnd();
+  return {
+    section: { heading: found.heading, body, bodyStart, bodyEnd: bodyStart + body.length },
+    maskedBody: masked.slice(bodyStart, bodyStart + body.length),
+  };
+}
+
+/** Replace a masked section's body (a no-op when the section is absent or the body is unchanged). */
+function withMaskedSection(
+  content: string,
+  heading: (h: { text: string; level: number }) => boolean,
+  edit: (body: string, maskedBody: string) => string,
+): string {
+  const found = maskedSection(content, heading);
+  if (!found) return content;
+  const body = edit(found.section.body, found.maskedBody);
+  return body === found.section.body ? content : replaceSection(content, found.section, body);
+}
+
+/** The row's result token (lower-cased, `[pending]` → `pending`), read from the masked row, or null. */
+function rowResultToken(maskedBlock: string): string | null {
+  for (const line of maskedBlock.split('\n')) {
+    const m = line.replace(/\r$/, '').match(ROW_RESULT_TOKEN_RE);
     if (m) return m[1].toLowerCase();
   }
   return null;
-}
-
-/** For each line, whether it starts inside an HTML comment (`<!-- … -->`, possibly over several lines). */
-function commentedLines(lines: string[]): boolean[] {
-  let inside = false;
-  return lines.map((line) => {
-    const startsInside = inside || /^[ \t]*<!--/.test(line);
-    for (let at = 0; at < line.length;) {
-      const next = inside ? line.indexOf('-->', at) : line.indexOf('<!--', at);
-      if (next === -1) break;
-      at = next + (inside ? 3 : 4);
-      inside = !inside;
-    }
-    return startsInside;
-  });
 }
 
 interface RowAnalysis {
@@ -1077,49 +1157,54 @@ interface RowAnalysis {
   resultToken: string;
 }
 
+const OWNED_KEY_AT_COLUMN_0_RE = /^(result|reason|blocked_by|reported|severity):/;
+
 /**
- * Split a row block into lines and find the owned field spans: a column-0
- * `key:` line plus its indented continuation. Refuses a row whose `result`
- * line is missing or repeated, that repeats an owned field, or that holds a
- * column-0 fence (its lines could not be told apart from structure).
+ * Split a row block into lines and find the owned field spans, in the masked view: a column-0
+ * `key:` line plus its indented continuation. Refuses a row whose `result` line is missing or
+ * repeated, that repeats an owned field, or that holds a column-0 fence (its lines could not be
+ * told apart from structure). Comments (inferred):
+ * - a line the verb rewrites (an owned span) with comment bytes on it is refused: the rewrite
+ *   would split or drop the comment;
+ * - a commented-out column-0 owned `key:` line is refused: `audit-uat` reads the raw row
+ *   (first `result:` wins, no comment stripping) up to the next raw heading, so it would read that
+ *   line as a field where the masked view and `phase uat-passed` do not.
+ * Every other comment is kept byte for byte.
  */
-function analyzeRow(block: string, n: number): RowAnalysis {
+function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis {
   const malformed = (why: string): never => {
     throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_ROW, `test ${n} is malformed (${why}); fix the row by hand first`);
   };
   const lines = block.split('\n');
-  const commented = commentedLines(lines);
+  const masked = maskedBlock.split('\n');
   const owned = new Map<string, { start: number; end: number }>();
   const blank = (line: string): boolean => line.replace(/\r$/, '').trim() === '';
-  // (inferred) Fail closed on an HTML comment that opens, closes or sits on a line holding an owned
-  // field, or that spans one: readers disagree on which `result:` such a row holds. A comment that
-  // touches no owned field is kept byte for byte.
-  const marked = (line: string): boolean => line.includes('<!--') || line.includes('-->');
-  const commentAround = (): never => malformed('an HTML comment on or around a field the verb writes');
-  for (let i = 1; i < lines.length; i += 1) {
-    if (commented[i] || marked(lines[i])) {
-      for (const m of lines[i].matchAll(/(?:^|<!--|-->)[ \t]*([A-Za-z_][\w-]*):/g)) {
-        if (ROW_OWNED_KEYS.has(m[1])) commentAround();
-      }
-      if (commented[i]) continue;
-    }
-    const line = lines[i].replace(/\r$/, '');
+  for (let i = 1; i < masked.length; i += 1) {
+    const line = masked[i].replace(/\r$/, '');
     if (/^(?:`{3,}|~{3,})/.test(line)) malformed('a fenced block inside the row');
     const key = line.match(/^([A-Za-z_][\w-]*):/)?.[1];
     if (!key || !ROW_OWNED_KEYS.has(key)) continue;
     if (owned.has(key)) malformed(`more than one \`${key}:\` line`);
     let end = i + 1;
-    while (end < lines.length && (blank(lines[end]) || /^[ \t]/.test(lines[end]))) {
-      if (commented[end] || marked(lines[end])) commentAround();
-      end += 1;
+    while (end < masked.length && (blank(masked[end]) || /^[ \t]/.test(masked[end]))) end += 1;
+    while (end > i + 1 && blank(masked[end - 1])) end -= 1;
+    for (let j = i; j < end; j += 1) {
+      if (lines[j] !== masked[j]) malformed(`an HTML comment on the \`${key}:\` field, which the verb rewrites`);
     }
-    while (end > i + 1 && blank(lines[end - 1])) end -= 1;
     owned.set(key, { start: i, end });
     i = end - 1;
   }
+  for (let i = 1; i < lines.length; i += 1) {
+    const raw = lines[i].replace(/\r$/, '');
+    if (/^#{1,6}(?:[ \t]|$)/.test(raw)) break;
+    const key = raw.match(OWNED_KEY_AT_COLUMN_0_RE)?.[1];
+    if (key && !OWNED_KEY_AT_COLUMN_0_RE.test(masked[i])) {
+      malformed(`a commented-out \`${key}:\` line inside an HTML comment, which audit-uat reads as a field`);
+    }
+  }
   const resultSpan = owned.get('result');
   if (!resultSpan) malformed('no `result:` line');
-  const resultToken = lines[resultSpan!.start].replace(/\r$/, '').match(ROW_RESULT_TOKEN_RE)?.[1]?.toLowerCase();
+  const resultToken = masked[resultSpan!.start].replace(/\r$/, '').match(ROW_RESULT_TOKEN_RE)?.[1]?.toLowerCase();
   if (!resultToken) malformed('an empty `result:` line');
   return { lines, owned, resultToken: resultToken! };
 }
@@ -1168,12 +1253,12 @@ interface SectionEntry {
 const GAPS_HEADING = (h: { text: string; level: number }): boolean => /^gaps$/i.test(h.text) && h.level === 2;
 const DEFERRED_HEADING = (h: { text: string; level: number }): boolean => /^deferred follow-ups$/i.test(h.text) && h.level === 2;
 
-/** The entries of a `## Gaps` / `## Deferred Follow-Ups` section, read with the audit parser. */
+/** The entries of a `## Gaps` / `## Deferred Follow-Ups` section, read with the audit parser from the masked view. */
 function sectionEntries(content: string, heading: (h: { text: string; level: number }) => boolean, deferred: boolean): SectionEntry[] {
-  const section = collectSection(content, heading, { levelBounded: true });
-  if (!section) return [];
+  const found = maskedSection(content, heading);
+  if (!found) return [];
   const markers = deferred ? DEFERRED_BULLET_MARKERS : undefined;
-  return splitGapsEntriesWithSpans(section.body, markers).map((e) => ({
+  return splitGapsEntriesWithSpans(found.maskedBody, markers).map((e) => ({
     start: e.start,
     end: e.end,
     fields: extractGapEntryFields(e.lines, markers, e.opener),
@@ -1201,7 +1286,11 @@ function isUndiagnosedGap(fields: Record<string, string>): boolean {
   return !entryValue(fields, 'root_cause') && empty('artifacts') && empty('missing');
 }
 
-/** Remove the given entry spans from a section, restoring `[none yet]` in an emptied `## Gaps`. */
+/**
+ * Remove the given entry spans (offsets into the section body) from a section, restoring
+ * `[none yet]` in an emptied `## Gaps`. An entry with comment bytes in it is refused: removing it
+ * would drop or split the comment.
+ */
 function removeSectionEntries(
   content: string,
   heading: (h: { text: string; level: number }) => boolean,
@@ -1210,7 +1299,11 @@ function removeSectionEntries(
 ): string {
   if (spans.length === 0) return content;
   const eol = documentEol(content);
-  return withSection(content, heading, (body) => {
+  return withMaskedSection(content, heading, (body, maskedBody) => {
+    if (spans.some(({ start, end }) => body.slice(start, end) !== maskedBody.slice(start, end))) {
+      throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_SECTION,
+        'the entry to remove has an HTML comment in it; remove the entry by hand first');
+    }
     let next = body;
     for (const { start, end } of [...spans].sort((a, b) => b.start - a.start)) {
       if (next[end] === '\n') next = next.slice(0, start) + next.slice(end + 1);
@@ -1219,17 +1312,19 @@ function removeSectionEntries(
     }
     if (next.trim() === '') return placeholder ? `${eol}[none yet]` : '';
     // Only comments left (the template's `<!-- YAML format … -->`): the placeholder follows them.
-    return placeholder && withoutHtmlComments(next).trim() === '' ? `${next.trimEnd()}${eol}[none yet]` : next;
-  }, { levelBounded: true });
+    return placeholder && maskHtmlComments(next).trim() === '' ? `${next.trimEnd()}${eol}[none yet]` : next;
+  });
 }
 
-function withoutHtmlComments(text: string): string {
-  return text.replace(/<!--[\s\S]*?-->/g, '');
-}
-
-/** A section body without its standalone `[none yet]` lines, whatever comments surround them. */
-function withoutPlaceholder(body: string): string {
-  return body.replace(/(^|\n)[ \t]*\[none yet\][ \t]*\r?(?=\n|$)/g, '');
+/** A section body without its standalone `[none yet]` placeholders (found in the masked view; comments kept). */
+function withoutPlaceholder(body: string, maskedBody: string): string {
+  const masked = maskedBody.split('\n');
+  return body.split('\n').flatMap((line, i) => {
+    const at = masked[i].search(/\[none yet\]/);
+    if (at === -1 || !/^[ \t]*\[none yet\][ \t]*\r?$/.test(masked[i])) return [line];
+    const rest = line.slice(0, at) + line.slice(at + '[none yet]'.length);
+    return rest.trim() === '' ? [] : [rest];
+  }).join('\n');
 }
 
 /** Append an entry to a section, replacing a `[none yet]` placeholder; create the section at the end when absent. */
@@ -1241,23 +1336,31 @@ function appendSectionEntry(
 ): string {
   const eol = documentEol(content);
   const entry = entryLines.join(eol);
-  const section = collectSection(content, heading, { levelBounded: true });
-  if (!section) {
+  const found = maskedSection(content, heading);
+  // No comment is left open at the end (refuseUnterminatedComment), so an appended section is never inside one.
+  if (!found) {
     const sep = content.endsWith(eol + eol) || content === '' ? '' : content.endsWith(eol) ? eol : eol + eol;
     return `${content}${sep}## ${title}${eol}${eol}${entry}${eol}`;
   }
-  if (section.bodyStart > content.length) return `${content}${eol}${eol}${entry}${eol}`;
-  const kept = withoutPlaceholder(section.body);
+  if (found.section.bodyStart > content.length) return `${content}${eol}${eol}${entry}${eol}`;
+  const kept = withoutPlaceholder(found.section.body, found.maskedBody);
   const body = kept.trim() === '' ? `${eol}${entry}` : `${kept.trimEnd()}${eol}${entry}`;
-  return replaceSection(content, section, body);
+  return replaceSection(content, found.section, body);
 }
 
-/** Recompute the six counts from the rows' result tokens. */
+/** The `### N.` rows, found in the masked view (a heading inside a comment is not a row). */
+function maskedTestRows(content: string): { rows: TestRowBlock[] | null; masked: string } {
+  const masked = maskHtmlComments(content);
+  return { rows: locateTestRows(masked), masked };
+}
+
+/** Recompute the six counts from the rows' result tokens, in the masked view. */
 function countRows(content: string): UatSummaryCounts {
   const counts: UatSummaryCounts = { total: 0, passed: 0, issues: 0, pending: 0, skipped: 0, blocked: 0 };
-  for (const row of locateTestRows(content) ?? []) {
+  const { rows, masked } = maskedTestRows(content);
+  for (const row of rows ?? []) {
     counts.total += 1;
-    const token = rowResultToken(content.slice(row.start, row.end));
+    const token = rowResultToken(masked.slice(row.start, row.end));
     if (token === 'pass' || token === 'passed') counts.passed += 1;
     else if (token === 'issue') counts.issues += 1;
     else if (token === 'pending') counts.pending += 1;
@@ -1267,41 +1370,65 @@ function countRows(content: string): UatSummaryCounts {
   return counts;
 }
 
-/** Rewrite the `## Summary` count lines in place (other lines kept); create the section when absent. */
+const SUMMARY_HEADING = (h: { text: string; level: number }): boolean => /^summary$/i.test(h.text) && h.level === 2;
+
+/**
+ * Rewrite the `## Summary` count lines in place (other lines and comments kept); create the
+ * section when absent. A count line with comment bytes on it is refused: the rewrite would drop
+ * or split the comment.
+ */
 function writeSummary(content: string, counts: UatSummaryCounts): string {
   const eol = documentEol(content);
   const countLines = SUMMARY_KEYS.map((k) => `${k}: ${counts[k]}`);
-  const section = collectSection(content, (h) => /^summary$/i.test(h.text) && h.level === 2, { levelBounded: true });
-  if (!section) return appendSectionEntry(content, (h) => /^summary$/i.test(h.text) && h.level === 2, 'Summary', countLines);
-  const lines = section.body.split('\n');
+  const found = maskedSection(content, SUMMARY_HEADING);
+  if (!found) return appendSectionEntry(content, SUMMARY_HEADING, 'Summary', countLines);
+  const lines = found.section.body.split('\n');
+  const masked = found.maskedBody.split('\n');
   const countRe = new RegExp(`^(?:${SUMMARY_KEYS.join('|')}):`);
   let at = -1;
   const kept: string[] = [];
-  for (const line of lines) {
-    if (countRe.test(line)) {
-      if (at === -1) at = kept.length;
-      continue;
+  lines.forEach((line, i) => {
+    if (!countRe.test(masked[i])) {
+      kept.push(line);
+      return;
     }
-    kept.push(line);
-  }
+    if (line !== masked[i]) {
+      throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_SECTION,
+        `the \`## Summary\` line \`${masked[i].trim()}\` has an HTML comment on it; move the comment to its own line first`);
+    }
+    if (at === -1) at = kept.length;
+  });
   if (at === -1) at = Math.min(1, kept.length);
   kept.splice(at, 0, ...countLines);
   // The collected body is trimmed, so only its last line lacks the CRLF document's `\r`.
   const body = eol === '\r\n'
     ? kept.map((l, i) => (i < kept.length - 1 ? l.replace(/\r?$/, '\r') : l.replace(/\r$/, '')))
     : kept;
-  return replaceSection(content, section, body.join('\n'));
+  return replaceSection(content, found.section, body.join('\n'));
 }
 
-/** Point `## Current Test` at `test` (a leading HTML comment is kept). */
+/**
+ * Point `## Current Test` at `test`. The section's comments are kept byte for byte, in order,
+ * above the fields the verb writes (the template has one, `<!-- OVERWRITE each test … -->`).
+ */
 function writeCurrentTest(content: string, test: CurrentTest): string {
   const eol = documentEol(content);
-  return withSection(content, (h) => /^current\s+test$/i.test(h.text) && h.level === 2, (body) => {
-    const comment = body.match(/^\s*<!--[\s\S]*?-->/)?.[0];
+  return withMaskedSection(content, (h) => /^current\s+test$/i.test(h.text) && h.level === 2, (body) => {
+    // The body holds whole comments only (maskedSection refuses one that runs in from the heading).
+    const comments: string[] = [];
+    for (let i = 0; ;) {
+      const open = body.indexOf('<!--', i);
+      if (open === -1) break;
+      const closeAt = body.indexOf('-->', open + 4);
+      const close = closeAt === -1 ? body.length : closeAt + 3;
+      // A comment that leads the body keeps the whitespace before it.
+      comments.push(comments.length === 0 && body.slice(0, open).trim() === '' ? body.slice(0, close) : body.slice(open, close));
+      i = close;
+    }
     const expected = (test.expected ?? '').split('\n').map((l) => (l.trim() === '' ? '' : `  ${l}`));
     const lines = [`number: ${test.number}`, `name: ${test.name}`, 'expected: |', ...expected, 'awaiting: user response'];
-    return `${comment ?? ''}${comment ? eol : ''}${eol}${lines.join(eol)}`;
-  }, { levelBounded: true });
+    return `${comments.join(eol)}${comments.length > 0 ? eol : ''}${eol}${lines.join(eol)}`;
+  });
 }
 
 function localDateStamp(d: Date): string {
@@ -1336,19 +1463,24 @@ function recordUatResult(
       throw new UatRecordRefusal(UAT_RECORD_REFUSAL.FRONTMATTER_UNPARSEABLE, `the frontmatter cannot be rewritten: ${(err as Error).message}`);
     }
   }
-  const testsSections = tokenizeHeadings(blankIndentedFenceDelimiters(content))
-    .filter((h) => h.level === 2 && /^tests$/i.test(h.text) && isColumnZeroHeading(content, h));
+  // Every read below goes through the masked view (comments blanked, offsets kept); a `<!--` that
+  // is never closed is refused first, so nothing the verb writes can land inside a comment.
+  refuseUnterminatedComment(content);
+  const masked = maskHtmlComments(content);
+  const testsSections = tokenizeHeadings(blankIndentedFenceDelimiters(masked))
+    .filter((h) => h.level === 2 && /^tests$/i.test(h.text) && isColumnZeroHeading(masked, h));
   if (testsSections.length > 1) {
     throw new UatRecordRefusal(UAT_RECORD_REFUSAL.DUPLICATE_TESTS_SECTION, 'the UAT file has more than one `## Tests` section');
   }
-  const rows = locateTestRows(content);
+  const rows = locateTestRows(masked);
   if (!rows) throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MISSING_TESTS_SECTION, 'the UAT file has no `## Tests` section');
   const matches = rows.filter((r) => r.number === n);
   if (matches.length === 0) throw new UatRecordRefusal(UAT_RECORD_REFUSAL.UNKNOWN_TEST, `the UAT file has no test ${n}`);
   if (matches.length > 1) throw new UatRecordRefusal(UAT_RECORD_REFUSAL.DUPLICATE_TEST, `the UAT file has more than one test ${n}`);
   const target = matches[0];
   const block = content.slice(target.start, target.end);
-  const row = analyzeRow(block, n);
+  const maskedBlock = masked.slice(target.start, target.end);
+  const row = analyzeRow(block, maskedBlock, n);
   const newLines = ownedRowLines(input);
 
   const oldText = ownedText(row.lines, row.owned);
@@ -1395,7 +1527,12 @@ function recordUatResult(
         throw new UatRecordRefusal(UAT_RECORD_REFUSAL.NO_PHASE_NUMBER,
           'the UAT filename carries no phase number for the gap id (expected `{phase}-UAT.md`)');
       }
-      const taken = new Set(gaps.map((e) => entryValue(e.fields, 'gap_id')));
+      // (inferred) An id that appears anywhere in the text, a commented-out entry included, is taken:
+      // a reader that does not strip comments must never see two entries with one id.
+      const taken = new Set([
+        ...gaps.map((e) => entryValue(e.fields, 'gap_id')),
+        ...[...next.matchAll(/gap_id:[ \t]*"?([\w.-]+)"?/g)].map((m) => m[1]),
+      ]);
       const base = `G-${input.phaseNum}-${n}`;
       const regression = forTest.some((e) => entryValue(e.fields, 'status')?.toLowerCase() === 'resolved');
       gapId = base;
@@ -1404,7 +1541,7 @@ function recordUatResult(
         while (taken.has(`${base}-r${k}`)) k += 1;
         gapId = `${base}-r${k}`;
       }
-      const expected = extractScalarField(clipBlockAtFirstFence(block), 'expected');
+      const expected = extractScalarField(clipBlockAtFirstFence(maskedBlock), 'expected');
       next = appendSectionEntry(next, GAPS_HEADING, 'Gaps', [
         `- gap_id: ${gapId}`,
         `  truth: ${serializeUatText(unquoteScalar(expected ?? ''))}`,
@@ -1419,7 +1556,7 @@ function recordUatResult(
   }
 
   if (next === content) {
-    const pending = parseFirstPendingTest(content);
+    const pending = parseFirstPendingTest(masked);
     return { changed: false, content, gapId: null, summary: countRows(content), nextTest: pending ? { number: pending.number!, name: pending.name! } : null };
   }
 
@@ -1434,7 +1571,7 @@ function recordUatResult(
       throw new UatRecordRefusal(UAT_RECORD_REFUSAL.FRONTMATTER_UNPARSEABLE, `the frontmatter cannot be rewritten: ${(err as Error).message}`);
     }
   }
-  const pending = parseFirstPendingTest(next);
+  const pending = parseFirstPendingTest(maskHtmlComments(next));
   if (pending) next = writeCurrentTest(next, pending);
   next = setFrontmatterUpdated(next, clock().toISOString());
   return { changed: true, content: next, gapId, summary, nextTest: pending ? { number: pending.number!, name: pending.name! } : null };
@@ -1712,10 +1849,7 @@ function parseFirstPendingTest(content: string): CurrentTest | null {
       ? sectionBody.slice(current.offset, next.offset)
       : sectionBody.slice(current.offset);
 
-    // A `result:` line inside an HTML comment is the comment's text, not the row's result.
-    const blockLines = block.split('\n');
-    const commented = commentedLines(blockLines);
-    if (!blockLines.some((line, j) => !commented[j] && /^result:[ \t]*\[?pending\]?[ \t]*\r?$/i.test(line))) {
+    if (!/^result:\s*\[?pending\]?\s*$/im.test(block)) {
       continue;
     }
 
