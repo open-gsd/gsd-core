@@ -187,6 +187,7 @@ tests/kimi-agent-converter.test.cjs	baseline (#6551)
 tests/kimi-config-toml-symlink.test.cjs	baseline (#6551)
 tests/kimi-upgrades.test.cjs	baseline (#6551)
 tests/kimi-variant-disambiguation.test.cjs	baseline (#6551)
+tests/lane-evidence.test.cjs	#5019: joins the tier: its symlinked-state and symlinked-lane-dir cases are real Windows signal (symlink creation needs privilege there and each case skips itself when it fails)
 tests/launcher-homes-derivation.test.cjs	baseline (#6551)
 tests/launcher-main-checkout-install.test.cjs	#6046: joins the tier: it runs the shipped launcher snippet under a real `bash` against a real linked git worktree (git and path behavior only a real Windows lane proves) and carries the win32 skip
 tests/library-root-contract.test.cjs	#6935: joins the tier: its symlinked-planning-store case is real Windows signal (symlink creation needs privilege there and the case skips itself when it fails)
