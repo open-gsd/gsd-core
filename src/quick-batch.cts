@@ -55,6 +55,11 @@ const { withPlanningLock, planningDir, planningRoot, planningPaths, quickDirFrom
 import fileOverlapPartitioner = require('./file-overlap-partitioner.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { partitionByFileOverlap } = fileOverlapPartitioner;
+// `verifier_status` holds the verifier's own vocabulary; src/verification.cts owns that set (#5118).
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6531: `export =` module, as above
+import verificationMod = require('./verification.cjs');
+const { VERIFIER_STATUSES } = verificationMod;
+type VerifierStatus = verificationMod.VerifierStatus;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -129,17 +134,53 @@ interface QuickBatchItem {
   commit: string | null;
   /** Free-text diagnostic for a `failed` item. Written by a future dispatcher (Phase 4); this phase only carries the field through validation/resume. */
   failure_reason: string | null;
+  // ── #6531: the schema-2 recovery records (ADR-1239 amendment of 2026-11-24). ──
+  // Present on every item of a schema-2 manifest and absent from a schema-1 one:
+  // a schema-1 loader rebuilds items from the fields it knows, so a record stored
+  // under schema 1 would vanish on its next rewrite. They are always the last
+  // four keys of an item, in this order, so an in-place upgrade writes the same
+  // bytes the loader would; only `state_row_description` (#6389) follows them.
+  /** Set once the `quick-batch update` that persists this item's `depends_on` and `planned_files` lands. */
+  planned?: boolean;
+  /** The merged record: the item's work is in the checkout and `commit` holds the commit that brought it in. */
+  merged?: boolean;
+  /** Set before a merge call (the item's branch tip and the HEAD at the call); cleared by the write that resolves it. */
+  merge_in_flight?: QuickBatchMergeInFlight | null;
+  /** The verifier's status for this item (`--validate`), in the verifier's own vocabulary. */
+  verifier_status?: VerifierStatus | null;
   /**
    * #6389: the description `completeQuickItem` passes to `appendQuickTaskRow` for this item's row, written to the
    * manifest before the row (it can differ from `description`). With the id, it identifies the item's row for
-   * `findUnprunableBatchItems`. Absent until a completion writes a row, and in manifests written before the field.
+   * `findUnprunableBatchItems`. Absent until a completion writes a row. A schema-2 field: a schema-1 manifest
+   * drops it like any field it does not know, and the completion that records it upgrades the manifest first.
    */
   state_row_description?: string;
 }
 
+/** #6531: an item's merge-in-flight record. Both are commit ids, opaque to this module. */
+interface QuickBatchMergeInFlight {
+  tip: string;
+  head: string;
+}
+
+/**
+ * #6531: the `BATCH.json` schema versions this core reads. It writes only the
+ * newest: a schema-1 manifest is upgraded in place by its first write.
+ */
+type QuickBatchSchemaVersion = 1 | 2;
+const BATCH_SCHEMA_VERSION = 2;
+
+/**
+ * The largest `BATCH.json` text, in UTF-16 code units, the loader and the
+ * sibling-manifest scan read (`safeJsonParse`'s `maxLength`). #6531: every
+ * writer refuses a manifest whose serialization is longer, so a write never
+ * leaves a batch it cannot read.
+ */
+const BATCH_JSON_MAX_LENGTH = 1048576;
+
 /** The full `BATCH.json` document. */
 interface QuickBatchManifest {
-  schema_version: 1;
+  schema_version: QuickBatchSchemaVersion;
   batch_id: string;
   created_at: string;
   /** Opaque, caller-supplied batch-level options — round-tripped verbatim, never interpreted here (Phase 4's job). */
@@ -246,7 +287,7 @@ function collectExistingBatchQuickIds(ctx: ProjectContext, used: Set<string>): v
     } catch {
       continue;
     }
-    const parsed = safeJsonParse(raw, { maxLength: 1048576, label: 'sibling BATCH.json' });
+    const parsed = safeJsonParse(raw, { maxLength: BATCH_JSON_MAX_LENGTH, label: 'sibling BATCH.json' });
     if (!parsed.ok || !parsed.value || typeof parsed.value !== 'object') continue;
     const obj = parsed.value as Record<string, unknown>;
     if (typeof obj.batch_id === 'string') used.add(obj.batch_id);
@@ -546,6 +587,10 @@ function createBatch(
         wave: -1,
         commit: null,
         failure_reason: null,
+        planned: false,
+        merged: false,
+        merge_in_flight: null,
+        verifier_status: null,
       }));
 
       const wavesResult = computeWaves(toWaveInput(items));
@@ -557,7 +602,7 @@ function createBatch(
       for (const it of items) it.wave = waveOf.get(it.quick_id) as number;
 
       const manifest: QuickBatchManifest = {
-        schema_version: 1,
+        schema_version: BATCH_SCHEMA_VERSION,
         batch_id: batchId,
         created_at: clock.nowIso(),
         options: options.batchOptions ?? {},
@@ -567,7 +612,9 @@ function createBatch(
       };
 
       const manifestPath = batchManifestPath(ctx, batchId);
-      platformWriteSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+      const text = serializeManifest(manifest);
+      if (!text.ok) return text;
+      platformWriteSync(manifestPath, text.value);
 
       return { ok: true, value: { batchId, manifestPath, manifest } };
     }, clock);
@@ -586,9 +633,10 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
     return { ok: false, reason: `BATCH.json for batch ${batchId} is not a JSON object` };
   }
   const obj = parsed as Record<string, unknown>;
-  if (obj.schema_version !== 1) {
+  if (obj.schema_version !== 1 && obj.schema_version !== 2) {
     return { ok: false, reason: `BATCH.json for batch ${batchId} has an unsupported or missing schema_version` };
   }
+  const schemaVersion: QuickBatchSchemaVersion = obj.schema_version;
   if (typeof obj.batch_id !== 'string' || obj.batch_id !== batchId) {
     return { ok: false, reason: `BATCH.json for batch ${batchId} has a mismatched or missing batch_id` };
   }
@@ -668,8 +716,16 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
     if (it.failure_reason !== null && it.failure_reason !== undefined && typeof it.failure_reason !== 'string') {
       return { ok: false, reason: `item ${it.quick_id} has an invalid failure_reason field` };
     }
-    if (it.state_row_description !== undefined && typeof it.state_row_description !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid state_row_description field` };
+    // #6531: a schema-1 item keeps today's shape (unknown fields are dropped, as
+    // a v1.21.0 loader drops them); a schema-2 item carries its recovery records
+    // and, once its completion recorded it, `state_row_description` (#6389).
+    let records: Result<SchemaTwoRecords> | null = null;
+    if (schemaVersion === 2) {
+      records = validateSchemaTwoRecords(it, it.quick_id);
+      if (!records.ok) return records;
+      if (it.state_row_description !== undefined && typeof it.state_row_description !== 'string') {
+        return { ok: false, reason: `item ${it.quick_id} has an invalid state_row_description field` };
+      }
     }
     items.push({
       quick_id: it.quick_id,
@@ -686,7 +742,8 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
       wave: typeof it.wave === 'number' ? it.wave : -1,
       commit: typeof it.commit === 'string' ? it.commit : null,
       failure_reason: typeof it.failure_reason === 'string' ? it.failure_reason : null,
-      ...(typeof it.state_row_description === 'string' ? { state_row_description: it.state_row_description } : {}),
+      ...(records ? records.value : {}),
+      ...(records && typeof it.state_row_description === 'string' ? { state_row_description: it.state_row_description } : {}),
     });
   }
 
@@ -704,7 +761,7 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
   return {
     ok: true,
     value: {
-      schema_version: 1,
+      schema_version: schemaVersion,
       batch_id: batchId,
       created_at: obj.created_at,
       options: optionsValue,
@@ -713,6 +770,110 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
       items,
     },
   };
+}
+
+/** #6531: one schema-2 item's recovery records, in the key order they are written. */
+interface SchemaTwoRecords {
+  planned: boolean;
+  merged: boolean;
+  merge_in_flight: QuickBatchMergeInFlight | null;
+  verifier_status: VerifierStatus | null;
+}
+
+const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value !== '';
+
+/**
+ * #6531: validate one schema-2 item's recovery records. An absent field is its
+ * empty value (`false` or `null`). A merged record holds the item's `commit`
+ * and no merge-in-flight record, since the one write that records an item as
+ * merged sets the first and clears the second; anything else fails closed.
+ */
+function validateSchemaTwoRecords(it: Record<string, unknown>, quickId: string): Result<SchemaTwoRecords> {
+  if (it.planned !== undefined && typeof it.planned !== 'boolean') {
+    return { ok: false, reason: `item ${quickId} has an invalid planned field` };
+  }
+  if (it.merged !== undefined && typeof it.merged !== 'boolean') {
+    return { ok: false, reason: `item ${quickId} has an invalid merged field` };
+  }
+  let mergeInFlight: QuickBatchMergeInFlight | null = null;
+  if (it.merge_in_flight !== undefined && it.merge_in_flight !== null) {
+    const rec = it.merge_in_flight;
+    if (typeof rec !== 'object' || Array.isArray(rec)
+      || !isNonEmptyString((rec as Record<string, unknown>).tip)
+      || !isNonEmptyString((rec as Record<string, unknown>).head)) {
+      return { ok: false, reason: `item ${quickId} has an invalid merge_in_flight field` };
+    }
+    const { tip, head } = rec as { tip: string; head: string };
+    mergeInFlight = { tip, head };
+  }
+  if (it.verifier_status !== undefined && it.verifier_status !== null
+    && (typeof it.verifier_status !== 'string' || !(VERIFIER_STATUSES as ReadonlySet<string>).has(it.verifier_status))) {
+    return { ok: false, reason: `item ${quickId} has an invalid verifier_status field` };
+  }
+  const merged = it.merged === true;
+  if (merged && typeof it.commit !== 'string') {
+    return { ok: false, reason: `item ${quickId} is recorded as merged without a commit` };
+  }
+  if (merged && mergeInFlight !== null) {
+    return { ok: false, reason: `item ${quickId} is recorded as merged with a merge still in flight` };
+  }
+  return {
+    ok: true,
+    value: {
+      planned: it.planned === true,
+      merged,
+      merge_in_flight: mergeInFlight,
+      verifier_status: (it.verifier_status as VerifierStatus | null | undefined) ?? null,
+    },
+  };
+}
+
+/**
+ * #6531: the items a schema-1 manifest counts as planned when it is upgraded:
+ * every item that is not `pending`, or that has a `commit` or any
+ * `dispatched_*` field. Judged on the manifest as loaded, before the write
+ * that upgrades it changes anything; a writer that completes an item in the
+ * upgrading write adds that item itself, since a complete item is past `pending`.
+ */
+function plannedAtUpgrade(manifest: QuickBatchManifest): Set<string> {
+  return new Set(manifest.items
+    .filter((it) => it.status !== 'pending' || it.commit !== null
+      || it.dispatched_worktree !== null || it.dispatched_branch !== null || it.dispatched_base !== null)
+    .map((it) => it.quick_id));
+}
+
+/**
+ * #6531: upgrade a schema-1 manifest to schema 2 in place, ahead of its first
+ * write. Each item gains its recovery records at their empty values, except
+ * `planned`, which follows the upgrade rule (`plannedAtUpgrade`, computed by
+ * default on the manifest as it stands). A schema-2 manifest is left as it is.
+ */
+function upgradeToSchemaTwo(manifest: QuickBatchManifest, planned: Set<string> = plannedAtUpgrade(manifest)): void {
+  if (manifest.schema_version === BATCH_SCHEMA_VERSION) return;
+  manifest.schema_version = BATCH_SCHEMA_VERSION;
+  for (const it of manifest.items) {
+    it.planned = planned.has(it.quick_id);
+    it.merged = false;
+    it.merge_in_flight = null;
+    it.verifier_status = null;
+  }
+}
+
+/**
+ * #6531: the write guard. Serializes `manifest` exactly as every writer writes
+ * it and refuses a text the loader could not read back (over
+ * `BATCH_JSON_MAX_LENGTH` code units), so the caller writes nothing and the
+ * previous `BATCH.json` stays intact.
+ */
+function serializeManifest(manifest: QuickBatchManifest): Result<string> {
+  const text = JSON.stringify(manifest, null, 2) + '\n';
+  if (text.length > BATCH_JSON_MAX_LENGTH) {
+    return {
+      ok: false,
+      reason: `BATCH.json for batch ${manifest.batch_id} would be ${text.length} characters, over the ${BATCH_JSON_MAX_LENGTH} the loader reads; nothing was written`,
+    };
+  }
+  return { ok: true, value: text };
 }
 
 /**
@@ -739,7 +900,7 @@ function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManif
         : `unable to read BATCH.json for batch ${batchId}: ${e.message}`,
     };
   }
-  const parsed = safeJsonParse(raw, { maxLength: 1048576 });
+  const parsed = safeJsonParse(raw, { maxLength: BATCH_JSON_MAX_LENGTH });
   if (!parsed.ok) {
     return { ok: false, reason: `BATCH.json for batch ${batchId} is not valid JSON: ${parsed.error ?? 'unknown parse error'}` };
   }
@@ -822,10 +983,16 @@ function completeQuickItem(
         return { ok: true, value: { appended: false, manifest, warnings: [] } };
       }
 
+      // #6531: every write below is prepared (upgraded and size-checked) before the first
+      // one lands, so a refused write leaves both files as they were. The item this call
+      // completes counts as planned if the call upgrades the batch.
+      if (manifest.schema_version === 1) upgradeToSchemaTwo(manifest, plannedAtUpgrade(manifest).add(quickId));
+      const manifestPath = batchManifestPath(ctx, batchId);
+
       const statePath = planningPaths(ctx).state;
       const stateContent = fs.existsSync(statePath) ? fs.readFileSync(statePath, 'utf-8') : '';
 
-      let appended = false;
+      let rowWrite: { recordText: string; stateText: string } | null = null;
       let warnings: string[] = [];
       if (!hasQuickTaskRow(stateContent, quickId)) {
         const appendResult = appendQuickTaskRow(stateContent, {
@@ -836,18 +1003,27 @@ function completeQuickItem(
           quickId,
         });
         if (!appendResult.ok) return appendResult;
-        // #6389: record the row's description before the row, so a row whose status write fails stays identifiable
-        // (findUnprunableBatchItems). A failed record write throws before STATE.md is touched.
+        // #6389: the row's description is recorded on the item (status unchanged) before the row is written,
+        // so a row whose status write fails stays identifiable (findUnprunableBatchItems).
         item.state_row_description = fields.description;
-        platformWriteSync(batchManifestPath(ctx, batchId), JSON.stringify(manifest, null, 2) + '\n');
-        platformWriteSync(statePath, appendResult.value.content);
-        appended = true;
+        const record = serializeManifest(manifest);
+        if (!record.ok) return record;
+        rowWrite = { recordText: record.value, stateText: appendResult.value.content };
         warnings = appendResult.value.warnings;
       }
 
       item.status = 'complete';
       item.commit = fields.commit;
-      platformWriteSync(batchManifestPath(ctx, batchId), JSON.stringify(manifest, null, 2) + '\n');
+      const text = serializeManifest(manifest);
+      if (!text.ok) return text;
+
+      if (rowWrite !== null) {
+        // A failed record write throws before STATE.md is touched.
+        platformWriteSync(manifestPath, rowWrite.recordText);
+        platformWriteSync(statePath, rowWrite.stateText);
+      }
+      platformWriteSync(manifestPath, text.value);
+      const appended = rowWrite !== null;
 
       return { ok: true, value: { appended, manifest, warnings } };
     }, clock);
@@ -907,6 +1083,7 @@ function updateBatchItems(
       const loaded = loadBatch(ctx, batchId);
       if (!loaded.ok) return loaded;
       const manifest = loaded.value;
+      upgradeToSchemaTwo(manifest);
       const byId = new Map(manifest.items.map((it) => [it.quick_id, it]));
       // #6203: the batch records the HEAD it left behind after each of its own
       // HEAD-moving steps; `resumeBatch` compares the live HEAD to it. An opaque
@@ -935,6 +1112,12 @@ function updateBatchItems(
         if (update.plannedFiles !== undefined) {
           item.planned_files = update.plannedFiles.map(posixNormalize);
         }
+        // #6531: the update that persists an item's plan (its `depends_on` and
+        // `planned_files` together, planner-wave.md step 8) is the only write that
+        // marks it planned outside the schema-1 upgrade; nothing clears the mark.
+        if (update.dependsOn !== undefined && update.plannedFiles !== undefined) {
+          item.planned = true;
+        }
         // #3677: durable worktree-recovery fields — persisted verbatim, no
         // existence/shape validation (opaque identifiers this module never
         // interprets, same as `commit`). Explicit `null` clears a field
@@ -959,7 +1142,9 @@ function updateBatchItems(
       });
       for (const it of manifest.items) it.wave = waveOf.get(it.quick_id) as number;
 
-      platformWriteSync(batchManifestPath(ctx, batchId), JSON.stringify(manifest, null, 2) + '\n');
+      const text = serializeManifest(manifest);
+      if (!text.ok) return text;
+      platformWriteSync(batchManifestPath(ctx, batchId), text.value);
 
       return { ok: true, value: { manifest } };
     }, clock);
@@ -1033,6 +1218,11 @@ function resumeBatch(
       };
     }
 
+    // #6531: a schema-1 batch is upgraded only by a resume that writes; its
+    // planned marks are judged on the batch as loaded, before any transition,
+    // plus every item this resume completes (added below).
+    const plannedIfUpgraded = manifest.schema_version === 1 ? plannedAtUpgrade(manifest) : null;
+
     const statePath = planningPaths(ctx).state;
     const stateContent = fs.existsSync(statePath) ? fs.readFileSync(statePath, 'utf-8') : '';
 
@@ -1045,6 +1235,7 @@ function resumeBatch(
       if (it.status !== 'complete' && hasQuickTaskRow(stateContent, it.quick_id)) {
         transitions.push({ quickId: it.quick_id, from: it.status, to: 'complete' });
         it.status = 'complete';
+        plannedIfUpgraded?.add(it.quick_id);
       }
     }
 
@@ -1078,7 +1269,10 @@ function resumeBatch(
       .map((it) => it.quick_id);
 
     if (transitions.length > 0) {
-      platformWriteSync(batchManifestPath(ctx, batchId), JSON.stringify(manifest, null, 2) + '\n');
+      if (plannedIfUpgraded !== null) upgradeToSchemaTwo(manifest, plannedIfUpgraded);
+      const text = serializeManifest(manifest);
+      if (!text.ok) return text;
+      platformWriteSync(batchManifestPath(ctx, batchId), text.value);
     }
 
     return { ok: true, value: { eligible, transitions, manifest } };
