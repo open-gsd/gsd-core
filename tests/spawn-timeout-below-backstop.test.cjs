@@ -259,10 +259,11 @@ describe('spawn-timeout-below-backstop: which calls count as a spawn', () => {
     ruleTester.run(RULE_ID, rule, {
       valid: [
         { code: `const { gitOrThrow } = require('./helpers/git-fixture.cjs');\ngitOrThrow(a, { timeoutMs: 5000 });`, filename: 'tests/sub/foo.test.cjs' },
-        // Node does not resolve an extensionless require to a .cjs file.
+        // Only an explicit .cjs path resolves: a .js path, or a .cjs path in another directory, does not.
         { code: `const { runHook } = require('./helpers/process-seam.js');\nrunHook(p, [], { timeoutMs: 5000 });`, filename: FILE },
         { code: `const { PROBE_TIMEOUT_MS: LIMIT } = require('./helpers/timeouts.js');\n${SEAM}runNode(p, { timeoutMs: LIMIT });`, filename: FILE },
         { code: `const { runHook } = require('./elsewhere/process-seam.cjs');\nrunHook(p, [], { timeoutMs: 5000 });`, filename: FILE },
+        // Node does not resolve an extensionless require to a .cjs file.
         { code: `const { runHook } = require('./helpers/process-seam');\nrunHook(p, [], { timeoutMs: 5000 });`, filename: FILE },
         { code: `const { PROBE_TIMEOUT_MS: LIMIT } = require('./helpers/timeouts');\n${SEAM}runNode(p, { timeoutMs: LIMIT });`, filename: FILE },
         { code: `const { runNpm } = require('./helpers');\nrunNpm(['pack'], { timeout: 5000 });`, filename: FILE },
@@ -297,7 +298,7 @@ describe('spawn-timeout-below-backstop: which calls count as a spawn', () => {
 });
 
 describe('spawn-timeout-below-backstop: a sub-floor default on a timeout binding', () => {
-  // A default counts only inside a function that makes a resolved spawn call.
+  // A default counts only inside a function that reaches a resolved spawn call (directly or via same-file functions).
   const inHelper = (params, body = '') => `${SEAM}function helper(${params}) {${body} return runNode(['x']); }`;
 
   test('parameter and destructure defaults and ?? / || fallbacks are reported inside a spawn helper', () => {
