@@ -300,7 +300,7 @@ If `section_manifest` is `null` or `"research-phase"` is in its `included` list:
 
 **Capability gate:**
 ```bash
-PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre --raw)
+PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 ```
 
 **Contribution dispatch (#3778):** read `PLAN_PRE_HOOKS_JSON.activeHooks` directly in context. In registry order, inject only active entries with `kind == "contribution"` and `into == "planner"` into each Quick planner prompt below, using `fragment.inline` verbatim plus resolved `configValues`. Do not paste `rendered`. Empty, inactive, incompatible, or non-planner entries inject nothing and do not error. Reuse this snapshot for revisions; do not render again.
@@ -436,6 +436,7 @@ Spawn gsd-executor with plan reference:
 Agent(
   prompt="
 Execute quick task ${quick_id}.
+<workstream>GSD_WS="{GSD_WS}"</workstream>
 
 ${ISOLATION === "harness-worktree" ? `
 <worktree_branch_check>
@@ -481,7 +482,6 @@ You are running as a SEQUENTIAL executor agent on the main working tree (add --s
 - ${QUICK_DIR}/${quick_id}-PLAN.md (Plan)
 ${DISCUSS_MODE ? '- ' + QUICK_DIR + '/' + quick_id + '-CONTEXT.md (User decisions — locked, do not revisit)' : ''}
 ${RESEARCH_MODE ? '- ' + QUICK_DIR + '/' + quick_id + '-RESEARCH.md (Research findings — use to inform implementation choices)' : ''}
-- ${STATE_PATH} (Project state)
 - ./CLAUDE.md or ./.claude/CLAUDE.md (Project instructions, if exists)
 - .claude/skills/ or .agents/skills/ (Project skills, if either exists — read SKILL.md frontmatter; full file only if description fits or is missing; follow its rules)
 </required_reading>
@@ -580,7 +580,7 @@ Skip this step entirely if `$FULL_MODE` is false.
 
 **Capability gate:**
 ```bash
-EXECUTE_POST_HOOKS_JSON=$(gsd_run loop render-hooks execute:post --raw)
+EXECUTE_POST_HOOKS_JSON=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 ```
 
 **Generic step dispatch (#3606):** dispatch every `kind == "step"` hook from `EXECUTE_POST_HOOKS_JSON` per @gsd-core/references/loop-hook-dispatch.md (skip silently when none); each step is advisory and best-effort. The code-review specialization below is one such hook, not a replacement for the generic dispatch.

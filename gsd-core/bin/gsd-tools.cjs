@@ -1887,6 +1887,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       readFile: (p) => fsx.readFileSync(p, 'utf8'),
       writeFile: (p, c) => fsx.writeFileSync(p, c, 'utf8'),
       exists: (p) => fsx.existsSync(p),
+      // #5491: a plan the read check reads, through one descriptor and within its bound.
+      readPlanBounded: (p, maxBytes) => require('./lib/review-read-check.cjs').readPlanBounded(p, maxBytes),
       // PATH scan rather than spawning `command -v` / `where`. Two reasons: it spawns nothing at
       // all (a probe that costs a process is a probe you avoid running, which is how the original
       // Kimi probe ended up unbounded), and `shell: true` with an args array is deprecated in
@@ -6306,7 +6308,7 @@ function main() {
       // N1/N2: `null` and `''` are answers, not failures — an absent field
       // above already exited non-zero, so reaching here means the field EXISTS
       // and this is its real value (including `0` and `false`, #3365).
-      const result = value === null || value === undefined ? '' : String(value);
+      const result = formatPickedValue(value);
       fs.writeSync(1, result);
     });
   }
@@ -6352,6 +6354,18 @@ function describeJsonRootType(v) {
 // stderr "Error:" line or span more than one line.
 function formatKeyForDiagnosticList(key) {
   return formatDiagnosticToken(key).slice(1, -1);
+}
+
+/**
+ * #6712: what `--pick` prints for the value it located. A plain object, or an array holding an object
+ * or array, prints as compact JSON (what `jq -c` shows) instead of `[object Object]`; every other
+ * value, including an array of scalars, keeps the String() coercion the contract has always used.
+ */
+function formatPickedValue(value) {
+  if (value === null || value === undefined) return '';
+  const structured = (v) => v !== null && typeof v === 'object';
+  if (Array.isArray(value) ? value.some(structured) : structured(value)) return JSON.stringify(value);
+  return String(value);
 }
 
 /**
@@ -6498,6 +6512,7 @@ function hostCommandNames() {
 }
 
 module.exports = {
+  formatPickedValue,
   runCli,
   runCliSync,
   asyncHostCommandNames,

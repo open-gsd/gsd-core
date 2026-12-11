@@ -446,7 +446,7 @@ const WRAPPERS = new Map([
     // valued one (`--login` vs `--login-class`).
     flags: ['--askpass', '--background', '--bell', '--edit', '--help', '--list', '--login', '--non-interactive', '--preserve-env', '--preserve-groups', '--remove-timestamp', '--reset-timestamp', '--set-home', '--shell', '--stdin', '--validate', '--version'] }],
   ['doas', { short: 'aCu' }],
-  ['env', { short: 'uCSaP', long: ['--unset', '--chdir', '--split-string', '--argv0'], assigns: true, split: { short: 'S', long: '--split-string' } }],
+  ['env', { short: 'uCSaP', long: ['--unset', '--chdir', '--split-string', '--argv0'], assigns: true, dash: true, split: { short: 'S', long: '--split-string' } }],
   ['nice', { short: 'n', long: ['--adjustment'] }],
   ['nohup', {}],
   ['command', {}],
@@ -1242,6 +1242,15 @@ function quoteExcerpt(str, i) {
 // ---------------------------------------------------------------------------
 // Bash command scan — pass 1: tokenizer
 // ---------------------------------------------------------------------------
+
+// #6899: the texts tokenize queued because a nested `${…}` closes later than its first `}`. Such a text is the command
+// as a shell that ends the word at the first `}` reads it, so it is tokenized with that close throughout (no later-close
+// retry, no further queueing): the chain of remainders then has length one, not one per shape. Cleared with each command.
+const firstBraceTexts = new Set();
+// How far past `${` the later close of a nested expansion is looked for (#6899).
+const NESTED_CLOSE_WINDOW = 2048;
+// The reader steps one tokenize call may spend on those looks, apart from the readers' own budget.
+const NESTED_CLOSE_STEPS = 262144;
 
 // Which reading of a heredoc the scan is making (#5513). The guard scans a command that
 // opens a heredoc under every reading below and denies if any of them finds a secret read
@@ -2732,6 +2741,10 @@ function tokenize(str, reading) {
     tokens.push({ kind: 'op', text, quoted: 'none', seg, read, dup });
   };
 
+  const firstBraceReading = firstBraceTexts.has(str);
+  let nestedCloseSteps = NESTED_CLOSE_STEPS;
+  let bashCloseNever = false;
+  let firstBraceQueued = false;
   let i = 0;
   while (i < str.length) {
     // #5515: heredocs a span just closed on this line wait for the next newline, ahead of any opened later.
@@ -2886,7 +2899,58 @@ function tokenize(str, reading) {
         continue;
       }
       const inner = [];
-      const j = reading ? ansiCBraceClose(str, i + 2, reading, inner, false) : str.indexOf('}', i);
+      let j = reading ? ansiCBraceClose(str, i + 2, reading, inner, false) : str.indexOf('}', i);
+      // The plain reading closes at the first `}`. A quote or a nested `${` before it means that `}` may belong to an
+      // inner expansion (`${V:+"${V##*}"}`): the stray quote that follows would swallow the rest of the line into one
+      // word, falsely denying it and hiding what comes after (#6899). Read it as bash does; fall back if it never closes.
+      // The as-before reading (readAsBefore) ends at the first `}` the same way, so it takes the same step: otherwise a
+      // command holding a reading trigger would be denied under it for the shape the plain reading now allows.
+      // A heredoc tag is not expanded, so it is left to the first-brace close it always had. An expansion the bash close
+      // did not find (`bashCloseNever`: it never closes, or closes past NESTED_CLOSE_WINDOW) ends the retries in this call,
+      // later shapes included: they keep the first-brace close they had before #6899, which keeps the cost of unclosed
+      // `${"}` shapes linear in the command, as the budgets for them assume. The cost is that a shape after an unclosed one
+      // (`${x:-it's}; ${V:+"${V##*/}"}`) is not read as bash does either.
+      if ((!reading || asBefore) && !expectTag && !bashCloseNever && !firstBraceReading && nestedCloseSteps > 0 && j !== -1 && /["']|\$\{/.test(str.slice(i + 2, j))) {
+        const quoted = [];
+        const wasBefore = asBefore;
+        asBefore = false;
+        let closed;
+        // The plain reading charges the readers nothing, so this look spends an allowance of its own (nestedCloseSteps, per
+        // call) and puts the readers' budget back: a command that spends it falls back to the first-brace close it had.
+        const savedSteps = readerSteps;
+        const savedSpent = readerSpent;
+        readerSteps = nestedCloseSteps;
+        readerSpent = false;
+        try {
+          // Only a close within NESTED_CLOSE_WINDOW characters is looked for: the shapes this exists for close within a
+          // line, and reading further would run the shell readings' machinery over the whole tail on the plain reading.
+          closed = ansiCBraceClose(str.slice(0, i + 2 + NESTED_CLOSE_WINDOW), i + 2, 'bash', quoted, false);
+          nestedCloseSteps = readerSteps;
+        } catch (e) {
+          if (e !== SCAN_BUDGET_SPENT) throw e;
+          closed = -1;
+          nestedCloseSteps = 0;
+        } finally {
+          readerSteps = savedSteps;
+          readerSpent = savedSpent;
+          asBefore = wasBefore;
+        }
+        if (closed === -1) bashCloseNever = true;
+        if (closed !== -1) {
+          // A shell that ends the word at the first `}` (the plain reading's own end) runs what follows it: that text is
+          // scanned too, so the later close cannot hide a read the earlier one exposes (`"${x%'$(${y:-"}"}'}"cat .env`).
+          // Once per call: a shell reads every such shape the same way, so the first one's remainder stands for the rest,
+          // and queueing each shape's remainder rescans the tail once per shape (quadratic, then exponential, in their number).
+          if (closed !== j && !firstBraceQueued) {
+            firstBraceQueued = true;
+            const remainder = str.slice(j + 1);
+            firstBraceTexts.add(remainder);
+            nested.push(remainder);
+          }
+          j = closed;
+          inner.push(...quoted);
+        }
+      }
       if (j !== -1) for (const cmd of inner) nested.push(cmd);
       const k = j === -1 && reading && !asBefore ? str.indexOf('}', i) : j;
       const e = k === -1 ? str.length - 1 : k;
@@ -3118,13 +3182,17 @@ function findSecretReadWithDefaults(text, depth) {
 // The scan of each variant of `text` (paramVariants), expanded again until none holds a default; null when none reads.
 function findSecretReadInVariants(text, depth) {
   if (!text.includes('${')) return null;
-  if (text.length > MAX_PARAM_TEXT) return secretRead(text);
+  if (text.length > MAX_PARAM_TEXT) {
+    if (!holdsParamDefault(text)) return null;
+    throw SCAN_BUDGET_SPENT;
+  }
   let layer = [text];
   for (let level = 0; level < MAX_PARAM_LEVELS; level++) {
     const next = [];
     for (const word of layer) {
-      const expanded = paramVariants(word, MAX_SCRIPT_VARIANTS, true);
+      const expanded = paramVariants(word, MAX_SCRIPT_VARIANTS, true, true);
       if (expanded.overflow) return secretRead(text);
+      if (expanded.tooMany) throw SCAN_BUDGET_SPENT;
       for (const variant of expanded.variants) {
         const hit = findSecretRead(variant, depth);
         if (hit) return hit;
@@ -3177,10 +3245,15 @@ function textOutsideParams(text) {
 // The first variant of a word holding `${…}` (paramVariants) that names a secret by `check`, or one of its fields.
 // A default can hold another expansion (`${x:-${y:-.env}}`): the variants are expanded again until none holds one. Past
 // a bound, or for an expansion that never balances, the word cannot be read exhaustively and fails closed: the name can be
-// assembled from decoded or split defaults, so what the raw word spells proves nothing.
+// assembled from decoded or split defaults, so what the raw word spells proves nothing. The length bound (#6748) holds only
+// for a word with a default operator in it: one with only operator-free expansions has no variant to read, and a word past
+// the bound that does is a scan the command's budget cannot cover (`command-too-complex`), not a read of a named secret.
 function paramVariantsMatch(text, check) {
   if (!text.includes('${')) return null;
-  if (text.length > MAX_PARAM_TEXT) return text;
+  if (text.length > MAX_PARAM_TEXT) {
+    if (!holdsParamDefault(text)) return null;
+    throw SCAN_BUDGET_SPENT;
+  }
   // An unquoted expansion's value is split into fields (bash, dash), each its own operand, but only in a word that has no
   // whitespace of its own: `cat ${x:-a .env}` splits, `bash -c 'echo ${P:-3}; [ -f .env ]'` is a script.
   const splitFields = !/\s/.test(textOutsideParams(text));
@@ -3212,7 +3285,7 @@ function paramVariantsMatch(text, check) {
 // cannot know the variable, so every combination is a candidate (at most MAX_PARAM_VARIANTS): `cat ${x:-$'.env'}`,
 // `cat ${x-$'.e\x6ev'}`, `cat ${x:+a}.env` and `cat .env${}` all name `.env`. Any other `${…}` form is left as it is.
 const MAX_PARAM_VARIANTS = 4096;
-const MAX_SCRIPT_VARIANTS = 256; // a script text is scanned in full once per variant
+const MAX_SCRIPT_VARIANTS = 256; // a script text is scanned in full once per variant (paramVariants chooses inert defaults of different lines together, #6748)
 const MAX_PARAM_LEVELS = 32;
 // Bounds on the work a word can cost: its length, and the characters its variants add up to (the product of many nested
 // groups grows fast); past either the word fails closed.
@@ -3345,14 +3418,54 @@ function unquoteParamWord(word) {
   return out;
 }
 
-function paramVariants(text, cap = MAX_PARAM_VARIANTS, linear = false) {
+// #6748: whether `text` holds an expansion paramVariants replaces (a default operator, or an empty `${}`). The one linear
+// walk of paramVariants's first loop, without the choices, so the length bound can leave text with only operator-free
+// expansions alone. An expansion that never balances counts when an operator follows it, as paramVariants fails it closed.
+function holdsParamDefault(text) {
+  let pos = 0;
+  for (;;) {
+    const open = text.indexOf('${', pos);
+    if (open === -1) return false;
+    const close = paramCloseIndex(text, open + 2);
+    if (close === -1) return paramOperatorEnd(text.slice(open + 2)) !== -1;
+    const inner = text.slice(open + 2, close);
+    if (inner === '' || paramOperatorEnd(inner) !== -1) return true;
+    pos = close + 1;
+  }
+}
+
+// A default of letters, digits, spaces and . , : = + @ % / ~ * ? ! - only: no quote, backslash, `$`, backtick, bracket, brace,
+// parenthesis, `;`, `&`, `|`, `#`, redirection or newline, so choosing it adds operands to its own line and leaves every
+// quote, heredoc, substitution and group the script opens as it was. A default that is a heredoc terminator or a
+// compound-command word still only adds an operand to its own line: the scanner reads syntax, not execution, and the rows
+// under "a read among the defaults is still denied" pin those shapes.
+const INERT_DEFAULT_RE = /^[A-Za-z0-9 _.,:=+@%/~*?!\t-]+$/;
+
+// The line breaks of `text` in [from, to) that end a line: one a backslash precedes joins the next line to its own.
+function lineBreaksIn(text, from, to) {
+  let count = 0;
+  for (let at = text.indexOf('\n', from); at !== -1 && at < to; at = text.indexOf('\n', at + 1)) {
+    if (text[at - 1] !== '\\') count++;
+  }
+  return count;
+}
+
+function paramVariants(text, cap = MAX_PARAM_VARIANTS, linear = false, byLine = false) {
   const parts = []; // a literal string, or the choices an expansion can take
+  const lineOf = new Map(); // byLine: part index -> the line its expansion opens on
+  let line = 0;
+  let counted = 0;
   let pos = 0;
   let changed = false;
   for (;;) {
     const open = text.indexOf('${', pos);
     parts.push(text.slice(pos, open === -1 ? text.length : open));
     if (open === -1) break;
+    if (byLine) {
+      line += lineBreaksIn(text, counted, open);
+      counted = open;
+      lineOf.set(parts.length, line);
+    }
     const close = paramCloseIndex(text, open + 2);
     if (close === -1) {
       // `${x:-"${y:-.env}}`: the quote skipper ran out of text; whatever follows an operator may still be read.
@@ -3400,7 +3513,27 @@ function paramVariants(text, cap = MAX_PARAM_VARIANTS, linear = false) {
     return part.length > 1 && take(index) ? part[0] : (part.length > 1 ? '' : part[0]);
   }).join('');
   const indexes = parts.map((part, index) => (Array.isArray(part) && part.length > 1 ? index : -1)).filter((index) => index !== -1);
-  const variants = [build(() => true), build(() => false), ...indexes.map((chosen) => build((index) => index === chosen))];
+  // #6748: a script is scanned in full once per variant, so one variant per default made the work the number of defaults
+  // times the script's length. Defaults whose value is inert (INERT_DEFAULT_RE) change only the line they stand on, so
+  // those on different lines are chosen together: round r chooses the r-th inert default of every line. The work is then
+  // the most inert defaults one line holds, times the script's length. Every other default keeps its own variant.
+  const lone = [];
+  const rounds = [];
+  const roundOnLine = new Map(); // line -> the round its next inert default joins
+  for (const index of indexes) {
+    if (!byLine || !INERT_DEFAULT_RE.test(parts[index][0])) { lone.push(index); continue; }
+    const seen = lineOf.get(index);
+    const round = roundOnLine.get(seen) || 0;
+    roundOnLine.set(seen, round + 1);
+    if (rounds[round] === undefined) rounds[round] = new Set();
+    rounds[round].add(index);
+  }
+  // Each variant is a whole script, and every scan of one charges its length to the command's budget, so more variants
+  // than that budget covers can never all be read: the caller denies the command as too complex without building them.
+  const count = 2 + lone.length + rounds.length;
+  if (byLine && count * text.length > MAX_SCAN_CHARACTERS) return { variants: [], overflow: false, tooMany: true };
+  const variants = [build(() => true), build(() => false), ...lone.map((chosen) => build((index) => index === chosen))];
+  for (const chosen of rounds) variants.push(build((index) => chosen.has(index)));
   return { variants, overflow: false };
 }
 
@@ -3653,15 +3786,22 @@ function pushSplitWords(pending, value, source) {
 // read with the next one last. The walk is the one before #5514, with one
 // addition: `env -S STRING` puts the words STRING splits into where the option
 // stood, and env goes on reading options (#5514).
-function skipWrapperArgs(pending, spec) {
+function skipWrapperArgs(pending, spec, assigned) {
   const top = () => pending[pending.length - 1].text;
   let optionsEnded = false;
+  let sawAssignment = false;
   while (pending.length) {
     const text = top();
     if (spec.assigns && ASSIGNMENT_RE.test(text)) {
+      assigned.push(text);
+      sawAssignment = true;
       pending.pop();
     } else if (!optionsEnded && text === '--') {
       optionsEnded = true;
+      pending.pop();
+    } else if (spec.dash && !optionsEnded && !sawAssignment && text === '-') {
+      // GNU env: a lone `-` is `-i` (#6749) while options are read, which stops at the
+      // first assignment; the command word is still ahead.
       pending.pop();
     } else if (!optionsEnded && text.length > 1 && text.startsWith('-')) {
       const word = pending.pop();
@@ -3727,7 +3867,9 @@ function flockShellScript(pending) {
 // words, which `words` does not hold. `flock FILE -c STRING` resolves as `sh -c STRING` (#6565).
 function resolveCommand(words) {
   const pending = words.slice().reverse();
-  while (pending.length && ASSIGNMENT_RE.test(pending[pending.length - 1].text)) pending.pop();
+  // The `VAR=value` words read past on the way to the command, for startupFileAssignment (#6445).
+  const assigned = [];
+  while (pending.length && ASSIGNMENT_RE.test(pending[pending.length - 1].text)) assigned.push(pending.pop().text);
   while (pending.length) {
     const name = lastSegment(pending[pending.length - 1].text).toLowerCase();
     const spec = WRAPPERS.get(name);
@@ -3736,13 +3878,60 @@ function resolveCommand(words) {
     if (name === 'flock') {
       // `flock FILE -c STRING` runs STRING with `sh -c` (#6565): resolve it as that shell.
       const script = flockShellScript(pending);
-      if (script) return { base: 'sh', operands: [{ ...script, text: '-c' }, script], word: 'sh' };
+      if (script) return { base: 'sh', operands: [{ ...script, text: '-c' }, script], word: 'sh', assigned };
     }
-    skipWrapperArgs(pending, spec);
+    skipWrapperArgs(pending, spec, assigned);
   }
   if (!pending.length) return null;
   const head = pending.pop();
-  return { base: lastSegment(head.text).toLowerCase(), operands: pending.reverse(), word: head.text };
+  return { base: lastSegment(head.text).toLowerCase(), operands: pending.reverse(), word: head.text, assigned };
+}
+
+// The variables a shell reads a startup file from: bash sources $BASH_ENV before a non-interactive script, and an
+// interactive `sh` (or bash in POSIX mode) sources $ENV (#6445). The shell's mode is not the guard's to know, so
+// naming a protected file is enough.
+const STARTUP_FILE_VARS = new Set(['BASH_ENV', 'ENV']);
+
+// The protected file a `BASH_ENV=` / `ENV=` assignment before the command names, or null. The assignment is one the
+// command was resolved past (a prefix, or an `env` argument), or the command word itself where a wrapper that takes
+// no assignments (`sudo BASH_ENV=./.env bash`) left it in front.
+function startupFileAssignment(cmd) {
+  // A wrapper that takes no assignments leaves them in front, all of them (`sudo FOO=1 BASH_ENV=.env bash`).
+  const texts = [...cmd.assigned];
+  if (ASSIGNMENT_RE.test(cmd.word)) {
+    texts.push(cmd.word);
+    for (const w of cmd.operands) {
+      if (!ASSIGNMENT_RE.test(w.text)) break;
+      texts.push(w.text);
+    }
+  }
+  return startupFileValue(texts);
+}
+
+// The value of the first `BASH_ENV=` / `ENV=` text in `texts` that names a protected file, or null.
+function startupFileValue(texts) {
+  for (const text of texts) {
+    const eq = text.indexOf('=');
+    if (!STARTUP_FILE_VARS.has(text.slice(0, eq))) continue;
+    const value = text.slice(eq + 1);
+    if (operandNamesSecret(value) || paramVariantsMatch(value, namesSecretOperand) !== null) return value;
+  }
+  return null;
+}
+
+// The same read on the words of a segment as written: the assignments that open it past reserved words
+// (`then BASH_ENV=.env bash`, `! BASH_ENV=.env bash`), a segment that is only assignments (`BASH_ENV=.env; bash`),
+// and those a declaration builtin sets (`export BASH_ENV=.env`, `declare -x ENV=.env`).
+const DECLARATION_BUILTINS = new Set(['export', 'declare', 'typeset', 'local', 'readonly']);
+function startupFileInWords(words) {
+  let k = 0;
+  while (k < words.length && (LEADING_RESERVED.has(words[k].text) || words[k].text === 'builtin' || words[k].text === 'command')) k++;
+  const texts = [];
+  while (k < words.length && ASSIGNMENT_RE.test(words[k].text)) texts.push(words[k++].text);
+  if (k < words.length && DECLARATION_BUILTINS.has(words[k].text)) {
+    for (const w of words.slice(k + 1)) if (ASSIGNMENT_RE.test(w.text)) texts.push(w.text);
+  }
+  return startupFileValue(texts);
 }
 
 /**
@@ -4243,6 +4432,10 @@ function heredocPrefixLineMayExist(command) {
 
 function findSecretReadUnderOtherReadings(command) {
   const scanUnder = (bodiesSkipped, tagsAsWords, braceTags, joinsLines = false, prefixEnds = false) => {
+    // #6560: an exempt path's read-only verdict is cached from the first reading that meets it; a heredoc
+    // reading can see a command the earlier one did not (bash's `${x #}` tag word vs dash's comment), so each
+    // reading judges the line under its own tokenization, as findSecretReadUnderEachShellReading does.
+    exemption.bashReadOnly = null;
     heredocBodiesSkippedInSpans = bodiesSkipped;
     heredocTagsAsWords = tagsAsWords;
     heredocBraceTags = braceTags;
@@ -4405,6 +4598,7 @@ function findSecretRead(command, depth) {
   heldNested = null;
   scanUnfinished = false;
   readingsRan = false;
+  firstBraceTexts.clear();
   spanBodies.clear();
   if (!budgetHeld) {
     scanBudget = MAX_SCAN_CHARACTERS;
@@ -4579,6 +4773,10 @@ let asBefore = false;
 // anyway, so it is not read again; nor is one no reading reached, which that
 // scan reads exactly as the plain one does.
 function readAsBefore(command) {
+  // #6560: this reading flips a tokenizer flag too, so it judges the exempt line's read-only verdict itself
+  // and leaves the earlier readings' cached one as it found it (as findSecretReadUnderShellReadings does).
+  const readOnlyBefore = exemption.bashReadOnly;
+  exemption.bashReadOnly = null;
   asBefore = true;
   scanUnfinished = false;
   let hit = null;
@@ -4589,6 +4787,7 @@ function readAsBefore(command) {
     scanUnfinished = true;
   } finally {
     asBefore = false;
+    exemption.bashReadOnly = readOnlyBefore;
   }
   return hit;
 }
@@ -5192,10 +5391,14 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     }
     if (!words.length) continue;
 
+    const startupWords = startupFileInWords(words);
+    if (startupWords !== null) return secretRead(startupWords);
     // The same words segmentHeads read: with no reserved word in front, its reading is this one.
     const cmd = heads[s].bare ? heads[s].cmd : resolveCommand(words);
     if (!cmd) continue;
     const { base, operands } = cmd;
+    const startupFile = startupFileAssignment(cmd);
+    if (startupFile !== null) return secretRead(startupFile);
     const heredocs = heredocsBySeg.get(s) || [];
 
     // The command word holds a default (`${x:-cat} .env`, `time ${x:-cat .env}`): the segment is read as the script it
@@ -5260,6 +5463,12 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     // procps watch joins its operands with spaces and runs the result through `sh -c` (#6114).
     if (base === 'watch') {
       const hit = scanWatch(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading);
+      if (hit) return hit;
+    }
+
+    // GNU parallel and its `sem` alias run the command they are given (#6419).
+    if (base === 'parallel' || base === 'sem') {
+      const hit = scanParallel(operands, s, bySeg, sepAfter, depth, reading);
       if (hit) return hit;
     }
 
@@ -5530,6 +5739,8 @@ function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading) {
   // The sub-command is resolved through the same wrappers a top-level command is (`xargs sudo sh -c '…'`,
   // `xargs timeout 5 sh -c '…'`, `xargs env sh -c '…'`, #6114); nothing but wrappers left reads as the bare word.
   const resolvedSub = resolveCommand(operands.slice(subIdx));
+  const startupFile = resolvedSub ? startupFileAssignment(resolvedSub) : null;
+  if (startupFile !== null) return secretRead(startupFile);
   const writtenBase = lastSegment(operands[subIdx].text).toLowerCase();
   const subBase = resolvedSub ? resolvedSub.base : writtenBase;
   const subOperands = resolvedSub ? resolvedSub.operands : operands.slice(subIdx + 1);
@@ -6310,9 +6521,12 @@ function scanFindActions(operands, heredocs, hereStrings, s, bySeg, sepAfter, de
 function scanLaunchedCommand(words, s, bySeg, sepAfter, depth, reading) {
   const cmd = resolveCommand(words);
   if (!cmd) return null;
+  const startupFile = startupFileAssignment(cmd);
+  if (startupFile !== null) return secretRead(startupFile);
   if (SHELL_INTERPRETERS.has(cmd.base)) return scanShellInterpreter(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading);
   if (cmd.base === 'eval') return findSecretReadWithDefaults(cmd.operands.map((w) => w.text).join(' '), depth + 1);
   if (cmd.base === 'watch') return scanWatch(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading);
+  if (cmd.base === 'parallel' || cmd.base === 'sem') return scanParallel(cmd.operands, s, bySeg, sepAfter, depth, reading);
   if (cmd.base === 'xargs') return scanXargsPipe(cmd.operands, s, bySeg, sepAfter, depth, reading);
   return null;
 }
@@ -6361,6 +6575,118 @@ function scanWatch(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, r
   // itself may be a shell or a launcher that does (`watch -x sh -c 'cat .env'`).
   if (exec) return scanLaunchedCommand(operands.slice(k), s, bySeg, sepAfter, depth, reading);
   return findSecretRead(operands.slice(k).map((w) => w.text).join(' '), depth + 1);
+}
+
+// GNU parallel and `sem` (its `--semaphore` alias) (#6419). Parallel runs its command words through a shell when they
+// are one string, runs a shell given as the command, takes its arguments from stdin the way xargs does, and with no
+// command runs each argument after `:::` (or each stdin line) as one. The command is the words after parallel's own
+// options up to the first argument separator; the words after it are arguments, which the ordinary operand check
+// reads. `parallel cat :::: list` reads names from a file the guard cannot see: a documented gap.
+const PARALLEL_SEPARATORS = new Set([':::', '::::', ':::+', '::::+']);
+// Short options that take a value in the next word (or attached).
+const PARALLEL_VALUE_SHORT = 'aCdEIjJLlNnPsS';
+// Long options that take a value, and the flags; a word is matched exactly, else as the unambiguous abbreviation
+// getopt_long takes. A valued option missed here would leave its value to be read as the command, so the lists are the
+// man page's.
+const PARALLEL_VALUE_LONG = ['--arg-file', '--arg-file-sep', '--arg-sep', '--argsep', '--basefile', '--block', '--block-size',
+  '--blocksize', '--cleanup-basefile', '--colsep', '--delay', '--delimiter', '--env', '--eof', '--halt', '--header', '--hostgroups-sep',
+  '--id', '--jobs', '--joblog', '--limit', '--load', '--max-args', '--max-line-length', '--max-procs', '--max-replace-args',
+  '--memfree', '--memsuspend', '--nice', '--parens', '--plus-sep', '--profile', '--recend', '--recstart', '--results', '--retries',
+  '--return', '--rpl', '--semaphorename', '--semaphoretimeout', '--shebang-wrap-sep', '--sqlandworker', '--sqlmaster', '--sqlworker',
+  '--sshdelay', '--sshlogin', '--sshloginfile', '--slf', '--tagstring', '--termseq', '--timeout', '--tmpdir', '--total-jobs',
+  '--transfer-file', '--trim', '--workdir', '--wd', '--xapply-sep'];
+const PARALLEL_FLAG_LONG = ['--bar', '--bg', '--cat', '--citation', '--compress', '--dry-run', '--eta', '--fifo', '--filter-hosts',
+  '--group', '--help', '--keep-order', '--line-buffer', '--linebuffer', '--link', '--nonall', '--onall', '--pipe', '--pipepart',
+  '--plain', '--plus', '--progress', '--quote', '--replace', '--retry-failed', '--semaphore', '--shellquote', '--shuf', '--silent',
+  '--tag', '--tmux', '--tty', '--ungroup', '--verbose', '--version', '--xargs', '--xapply'];
+function parallelLongTakesValue(name) {
+  if (PARALLEL_FLAG_LONG.includes(name)) return false;
+  if (PARALLEL_VALUE_LONG.includes(name)) return true;
+  if (name.length < 4) return false;
+  const valued = PARALLEL_VALUE_LONG.some((option) => option.startsWith(name));
+  return valued && !PARALLEL_FLAG_LONG.some((option) => option.startsWith(name));
+}
+// `.env.example` through `{.}` is `.env`, through `{/.}` too; a perl expression can strip anything: so when the
+// command holds one, a word is judged with each extension taken off as well.
+function parallelDerivedWords(text) {
+  const out = [text];
+  let word = text.slice(text.lastIndexOf('/') + 1);
+  out.push(word);
+  while (word.lastIndexOf('.') > 0) {
+    word = word.slice(0, word.lastIndexOf('.'));
+    out.push(word);
+  }
+  return out;
+}
+function scanParallel(operands, s, bySeg, sepAfter, depth, reading) {
+  let k = 0;
+  let dataMode = false;
+  for (; k < operands.length; k++) {
+    const text = operands[k].text;
+    if (text === '--') { k++; break; }
+    if (!text.startsWith('-') || text === '-') break;
+    if (text.startsWith('--')) {
+      const name = text.split('=')[0];
+      if (name === '--pipe' || name === '--pipepart') dataMode = true;
+      if (!text.includes('=') && parallelLongTakesValue(name)) k++;
+      continue;
+    }
+    for (let c = 1; c < text.length; c++) {
+      if (PARALLEL_VALUE_SHORT.includes(text[c])) {
+        if (c === text.length - 1) k++; // `-j 4`: the value is the next word; `-j4` carries it
+        break;
+      }
+    }
+  }
+  let end = k;
+  while (end < operands.length && !PARALLEL_SEPARATORS.has(operands[end].text)) end++;
+  const command = operands.slice(k, end);
+  const args = operands.slice(end).filter((w) => !PARALLEL_SEPARATORS.has(w.text));
+  const derives = command.some((w) => w.text.includes('{.') || w.text.includes('{/.') || w.text.includes('{='));
+  const judge = (words) => {
+    for (const w of words) {
+      for (const text of derives ? parallelDerivedWords(w.text) : [w.text]) if (operandNamesSecret(text)) return secretRead(w.text);
+    }
+    return null;
+  };
+
+  // What parallel reads on stdin: piped operands, a here-string, a heredoc body.
+  const hereTexts = hereStringTargets(bySeg.get(s) || []);
+  const bodyTexts = ((heredocBodiesBySegMap.get(bySeg) || new Map()).get(s) || []).map((h) => h.text);
+  const { op, prevSeg } = precedingOp(s, bySeg, sepAfter);
+  const piped = (op === '|' || op === '|&') && prevSeg >= 0;
+  const prevCmd = piped ? resolveCommand((bySeg.get(prevSeg) || []).filter((t) => t.kind === 'word')) : null;
+
+  if (command.length === 0) {
+    // No command: each argument after `:::` and each stdin line is one.
+    const scripts = [...args.map((w) => w.text), ...hereTexts, ...bodyTexts];
+    const text = piped ? pipeSourceText(s, bySeg, sepAfter) : null;
+    if (text !== null) scripts.push(text);
+    for (const script of scripts) {
+      const hit = findSecretRead(script, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  // One command string is a shell script; several words are joined into one as `watch` does.
+  const script = findSecretRead(command.map((w) => w.text).join(' '), depth + 1);
+  if (script) return script;
+  const launched = scanLaunchedCommand(command, s, bySeg, sepAfter, depth, reading);
+  if (launched) return launched;
+  const argHit = derives ? judge(args) : null;
+  if (argHit) return argHit;
+  // With `--pipe` stdin is the command's data, not names it is given.
+  if (dataMode) return null;
+  const stdinWords = [
+    ...hereTexts.flatMap((text) => splitOutsideParams(text)).map((text) => ({ text })),
+    ...bodyTexts.flatMap((text) => splitOutsideParams(text)).map((text) => ({ text })),
+    ...(prevCmd ? prevCmd.operands : []),
+  ];
+  const stdinHit = judge(stdinWords);
+  if (stdinHit) return stdinHit;
+  if (stdinWords.length === 0) return null;
+  // The same inference as xargs's, with `{}` as the replace string.
+  return scanXargsPipe([{ text: '-I{}' }, ...command], s, bySeg, sepAfter, depth, reading);
 }
 
 // ---------------------------------------------------------------------------

@@ -45,25 +45,24 @@ Load execution context:
 
 @~/.claude/gsd-core/references/gsd-run-resolver.md
 
+If your prompt has a `<workstream>` line, start this shell with its `GSD_WS="…"` assignment (#6388).
 ```bash
-INIT=$(gsd_run query init.execute-phase "${PHASE}")
+INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
-Extract from init JSON: `executor_model`, `commit_docs`, `sub_repos`, `phase_dir`, `plans`, `incomplete_plans`.
+Extract from init JSON: `executor_model`, `commit_docs`, `sub_repos`, `phase_dir`, `plans`, `incomplete_plans`, `state_path`.
 
-Also load planning state (position, decisions, blockers) via the SDK — **use `node` to invoke the CLI** (not `npx`):
-```bash
-gsd_run query state.load 2>/dev/null
-```
-If STATE.md missing but .planning/ exists: offer to reconstruct or continue without.
-If .planning/ missing: Error — project not initialized.
+Also load planning state, only the STATE.md sections execution uses (#6388):
+@~/.claude/gsd-core/references/executor-state-sections.md
 </step>
 
 <step name="load_plan">
 Read the plan file provided in your prompt context.
 
 Parse: frontmatter (phase, plan, type, autonomous, wave, depends_on), objective, context (@-references), tasks with types, verification/success criteria, output spec.
+
+A STATE.md `@`-reference is covered by the #6388 section reads.
 
 **If plan references CONTEXT.md:** Honor user's vision throughout execution.
 </step>
@@ -742,7 +741,7 @@ gsd_run query state.record-session \
 - `state add-decision`: Adds to Decisions section, removes placeholders
 - `state record-session`: Updates Last session timestamp and Stopped At fields
 - `roadmap update-plan-progress`: Updates ROADMAP.md progress table row with PLAN vs SUMMARY counts
-- `requirements ready-ids`: Scans sibling plans; returns safe-to-complete IDs
+- `requirements ready-ids`: Scans sibling plans; returns safe-to-complete IDs (none for a `gap_closure: true` plan, #6698)
 - `requirements mark-complete`: Checks off requirements and updates traceability for ready IDs
 
 **Extract decisions from SUMMARY.md:** Parse key-decisions from frontmatter or "Decisions Made" section → add each via `state add-decision`.

@@ -376,6 +376,279 @@ describe('verify plan-structure command', () => {
   });
 });
 
+describe('#6961: verify plan-structure rejects unbalanced task child tags', () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-test'), { recursive: true });
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  const frontmatter = [
+    '---',
+    'phase: 01-test',
+    'plan: 01',
+    'type: execute',
+    'wave: 1',
+    'depends_on: []',
+    'files_modified: [some/file.ts]',
+    'autonomous: true',
+    'must_haves:',
+    '  truths:',
+    '    - "something works"',
+    '---',
+    '',
+  ].join('\n');
+
+  test('reports unclosed <acceptance_criteria> tag with task name (#6961)', () => {
+    const content = frontmatter + [
+      '<tasks>',
+      '<task type="auto">',
+      '  <name>Task 1: First task</name>',
+      '  <files>some/file.ts</files>',
+      '  <action>Implement the change</action>',
+      '  <acceptance_criteria>',
+      '    - Change is implemented',
+      '  <verify><automated>npm test</automated></verify>',
+      '  <done>Done</done>',
+      '</task>',
+      '<task type="auto">',
+      '  <name>Task 2: Second task</name>',
+      '  <files>some/file.ts</files>',
+      '  <action>Follow up</action>',
+      '  <verify><automated>npm test</automated></verify>',
+      '  <done>Done</done>',
+      '</task>',
+      '</tasks>',
+    ].join('\n');
+
+    const planPath = path.join(tmpDir, '.planning', 'phases', '01-test', '01-01-PLAN.md');
+    fs.writeFileSync(planPath, content);
+
+    const result = runGsdTools('verify plan-structure .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+    assertVerdictDelivered(result);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.valid, false, `unclosed <acceptance_criteria> must be invalid: ${JSON.stringify(output)}`);
+    assert.ok(
+      output.errors.some(e => e.includes('acceptance_criteria') && e.includes('Task 1: First task')),
+      `Expected error naming <acceptance_criteria> and task name, got: ${JSON.stringify(output.errors)}`
+    );
+  });
+
+  test('reports extra closing tag without matching opener', () => {
+    const content = frontmatter + [
+      '<tasks>',
+      '<task type="auto">',
+      '  <name>Task 1: Extra close</name>',
+      '  <files>some/file.ts</files>',
+      '  <action>Implement</action>',
+      '  </fails_when>',
+      '  <verify><automated>npm test</automated></verify>',
+      '  <done>Done</done>',
+      '</task>',
+      '</tasks>',
+    ].join('\n');
+
+    const planPath = path.join(tmpDir, '.planning', 'phases', '01-test', '01-01-PLAN.md');
+    fs.writeFileSync(planPath, content);
+
+    const result = runGsdTools('verify plan-structure .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+    assertVerdictDelivered(result);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.valid, false, `unmatched </fails_when> must be invalid: ${JSON.stringify(output)}`);
+    assert.ok(
+      output.errors.some(e => e.includes('fails_when') && e.includes('Task 1: Extra close')),
+      `Expected error naming <fails_when> and task name, got: ${JSON.stringify(output.errors)}`
+    );
+  });
+
+  test('ignores tag names inside fenced code blocks and inline code (control)', () => {
+    const content = frontmatter + [
+      '<tasks>',
+      '<task type="auto">',
+      '  <name>Task 1: Code examples</name>',
+      '  <files>some/file.ts</files>',
+      '  <read_first>some/file.ts</read_first>',
+      '  <action>',
+      '    Handle `<acceptance_criteria>` in prose.',
+      '```xml',
+      '<acceptance_criteria>',
+      '```',
+      '  </action>',
+      '  <acceptance_criteria>',
+      '    - Works cleanly',
+      '  </acceptance_criteria>',
+      '  <verify><automated>npm test</automated></verify>',
+      '  <done>Done</done>',
+      '</task>',
+      '</tasks>',
+    ].join('\n');
+
+    const planPath = path.join(tmpDir, '.planning', 'phases', '01-test', '01-01-PLAN.md');
+    fs.writeFileSync(planPath, content);
+
+    const result = runGsdTools('verify plan-structure .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.valid, true, `should be valid, errors: ${JSON.stringify(output.errors)}`);
+    assert.deepStrictEqual(output.errors, [], 'should have no errors');
+  });
+
+  test('ignores tag names inside double-backtick inline code spans (control)', () => {
+    const content = frontmatter + [
+      '<tasks>',
+      '<task type="auto">',
+      '  <name>Task 1: Double-backtick inline code</name>',
+      '  <files>some/file.ts</files>',
+      '  <action>Keep ``<done>`` literal in prose.</action>',
+      '  <verify><automated>npm test</automated></verify>',
+      '  <done>Done</done>',
+      '</task>',
+      '</tasks>',
+    ].join('\n');
+
+    const planPath = path.join(tmpDir, '.planning', 'phases', '01-test', '01-01-PLAN.md');
+    fs.writeFileSync(planPath, content);
+
+    const result = runGsdTools('verify plan-structure .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.valid, true, `should be valid, errors: ${JSON.stringify(output.errors)}`);
+    assert.deepStrictEqual(output.errors, [], 'should have no errors');
+  });
+
+  test('does not misreport balanced tags after an unterminated fence (control)', () => {
+    const content = frontmatter + [
+      '<tasks>',
+      '<task type="auto">',
+      '  <name>Task 1: Unterminated fence</name>',
+      '  <files>some/file.ts</files>',
+      '  <action>',
+      '```txt',
+      'example without closing fence',
+      '  </action>',
+      '  <verify><automated>npm test</automated></verify>',
+      '  <done>Done</done>',
+      '</task>',
+      '</tasks>',
+    ].join('\n');
+
+    const planPath = path.join(tmpDir, '.planning', 'phases', '01-test', '01-01-PLAN.md');
+    fs.writeFileSync(planPath, content);
+
+    const result = runGsdTools('verify plan-structure .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.valid, true, `should be valid, errors: ${JSON.stringify(output.errors)}`);
+    assert.deepStrictEqual(output.errors, [], 'should have no errors');
+  });
+
+  test('keeps balanced checkpoint:human-verify and checkpoint:decision tasks valid (control)', () => {
+    const content = frontmatter.replace('autonomous: true', 'autonomous: false') + [
+      '<tasks>',
+      '<task type="checkpoint:human-verify">',
+      '  <name>Task 1: Verify UI</name>',
+      '  <what-built>New layout</what-built>',
+      '  <how-to-verify>Open page</how-to-verify>',
+      '  <resume-signal>approved</resume-signal>',
+      '</task>',
+      '<task type="checkpoint:decision">',
+      '  <name>Task 2: Pick strategy</name>',
+      '  <decision>Choose cache backend</decision>',
+      '  <options><option id="a">Redis</option></options>',
+      '  <instructions>Pick one</instructions>',
+      '  <verification>Check config</verification>',
+      '  <resume-signal>a</resume-signal>',
+      '</task>',
+      '</tasks>',
+    ].join('\n');
+
+    const planPath = path.join(tmpDir, '.planning', 'phases', '01-test', '01-01-PLAN.md');
+    fs.writeFileSync(planPath, content);
+
+    const result = runGsdTools('verify plan-structure .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.valid, true, `should be valid, errors: ${JSON.stringify(output.errors)}`);
+    assert.deepStrictEqual(output.errors, [], 'should have no errors');
+  });
+
+  const { TASK_CHILD_TAG_SET, findUnbalancedTaskChildTags } = require('../gsd-core/bin/lib/verify.cjs');
+
+  for (const tag of TASK_CHILD_TAG_SET) {
+    test(`rejects unclosed <${tag}> and stray </${tag}> via verify plan-structure`, () => {
+      for (const kind of ['unclosed', 'stray']) {
+        const brokenLine = kind === 'unclosed' ? `  <${tag}>broken` : `  </${tag}>`;
+        const content = frontmatter + [
+          '<tasks>',
+          '<task type="auto">',
+          `  <name>Task 1: ${kind} ${tag}</name>`,
+          '  <files>some/file.ts</files>',
+          '  <action>Implement</action>',
+          brokenLine,
+          '  <verify><automated>npm test</automated></verify>',
+          '  <done>Done</done>',
+          '</task>',
+          '</tasks>',
+        ].join('\n');
+
+        const planPath = path.join(tmpDir, '.planning', 'phases', '01-test', '01-01-PLAN.md');
+        fs.writeFileSync(planPath, content);
+
+        const result = runGsdTools('verify plan-structure .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+        assertVerdictDelivered(result);
+
+        const output = JSON.parse(result.output);
+        assert.strictEqual(output.valid, false, `${kind} ${tag} must be invalid`);
+        assert.ok(
+          output.errors.some(e => e.includes(`unbalanced <${tag}> tag`)),
+          `Expected unbalanced <${tag}> tag error for ${kind}, got: ${JSON.stringify(output.errors)}`
+        );
+      }
+    });
+  }
+
+  test('property: findUnbalancedTaskChildTags accepts balanced sequences and flags any removed opener/closer', () => {
+    const fc = require('./helpers/fast-check-setup.cjs');
+    const tags = [...TASK_CHILD_TAG_SET];
+    const safeProse = fc.string({ maxLength: 20 }).filter(s => !s.includes('<') && !s.includes('>') && !s.includes('`'));
+    const tagArb = fc.constantFrom(...tags);
+
+    fc.assert(
+      fc.property(
+        fc.array(fc.tuple(tagArb, safeProse), { minLength: 1, maxLength: 6 }),
+        fc.nat(),
+        fc.boolean(),
+        (pairs, dropSeed, dropCloser) => {
+          const balanced = pairs.map(([t, p]) => `<${t}>${p}</${t}>`).join('\n');
+          assert.deepStrictEqual(findUnbalancedTaskChildTags(balanced), []);
+
+          const idx = dropSeed % pairs.length;
+          const [droppedTag, droppedProse] = pairs[idx];
+          const unbalanced = pairs
+            .map(([t, p], i) => {
+              if (i !== idx) return `<${t}>${p}</${t}>`;
+              return dropCloser ? `<${t}>${droppedProse}` : `${droppedProse}</${t}>`;
+            })
+            .join('\n');
+          const found = findUnbalancedTaskChildTags(unbalanced);
+          assert.ok(found.includes(droppedTag), `expected ${droppedTag} in ${JSON.stringify(found)}`);
+        }
+      )
+    );
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // verify plan-structure — checkpoint task types (#2444)
 // A checkpoint:* task uses type-specific required fields (per
@@ -4159,6 +4432,37 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
       `only src/real.ts is a probeable candidate, got checked=${r.checks.files_created.checked}`,
     );
     assert.deepStrictEqual(r.checks.files_created.missing, [], 'no noise class may be reported missing');
+  });
+
+  test('#7024: home-relative and variable-prefixed paths are never probed', () => {
+    // Backticked so pattern 1 extracts each one. None exists under the project
+    // root, so before the fix every one was probed there and reported missing.
+    const spellings = ['~/.gitconfig', '$HOME/.gitconfig', '${HOME}/.gitconfig', '$XDG_CONFIG_HOME/a/b.conf'];
+    for (const p of spellings) {
+      const dir = repo('# Project Research Summary\n\nSettings live in `' + p + '`.\n');
+      const r = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', undefined, { checkCommits: false });
+      assert.deepStrictEqual(
+        { passed: r.passed, checked: r.checks.files_created.checked, missing: r.checks.files_created.missing },
+        { passed: true, checked: 0, missing: [] },
+        p + ' must be skipped, not probed under the project root',
+      );
+    }
+  });
+
+  test('#7024: skipped home paths use no probe slot, so a real missing file after them is still reported', () => {
+    const body = [
+      '# Summary',
+      '',
+      'Read `~/a/b.txt` and `$HOME/c/d.txt`.',
+      'Created `src/gone.ts`.',
+      '',
+    ].join('\n');
+    const dir = repo(body);
+    // The CLI default cap (2 probes) is the case where a wasted slot hides a real miss.
+    const r = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', undefined, { checkCommits: false });
+    assert.strictEqual(r.passed, false);
+    assert.strictEqual(r.checks.files_created.checked, 1);
+    assert.deepStrictEqual(r.checks.files_created.missing, ['src/gone.ts']);
   });
 
   test('#2685 minor: a dotfile directory is still a valid first segment', () => {
