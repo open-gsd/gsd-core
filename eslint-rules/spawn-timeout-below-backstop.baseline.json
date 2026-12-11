@@ -205,7 +205,6 @@
   "tests/milestone.test.cjs": 5,
   "tests/mutation-matrix-ratchet.test.cjs": 2,
   "tests/mutation-score-ratchet.test.cjs": 4,
-  "tests/mutation-workflow-base-ref.test.cjs": 1,
   "tests/new-project-saved-defaults-gate.test.cjs": 1,
   "tests/no-pending-3212-markers.test.cjs": 1,
   "tests/npm-audit-baseline-safe-directory-5659.test.cjs": 1,
