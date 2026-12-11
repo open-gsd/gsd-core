@@ -223,7 +223,6 @@
   "tests/pi-package.test.cjs": 1,
   "tests/pi-workflow-handoff.test.cjs": 1,
   "tests/plan-count-single-owner.test.cjs": 1,
-  "tests/plan-phase-drift-guard.test.cjs": 2,
   "tests/plan-phase-stall-detection.test.cjs": 2,
   "tests/plan-pre-hook-e2e.test.cjs": 1,
   "tests/plan-review-convergence.test.cjs": 9,
