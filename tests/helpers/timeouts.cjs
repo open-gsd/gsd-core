@@ -378,8 +378,7 @@ const PATHOLOGICAL_INPUT_TEST_TIMEOUT_MS = 60000;
  * margin 2.13x; CI seam spawn-stall records, 188 runs since 2026-10-25, plus the 2 win32 records of the
  * validate-agents site in the failed Tests run 43090201759 (#6143), which ran at that site's previous PROBE_TIMEOUT_MS value; lane counts exclude that run.
  * darwin and linux lanes ran these sites and recorded nothing at or above the slow-spawn threshold.
- * 3 call sites spawn outside the seam and are not covered; tracked in #6063 (the context-monitor perf test
- * moved onto the seam in #7148 and no longer uses this constant).
+ * 3 call sites spawn outside the seam and are not covered; tracked in #6063.
  */
 const GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS = 32000;
 
