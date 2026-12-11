@@ -2,8 +2,9 @@
  * Process-contract cases of the quick-batch suite (#6389, TESTING-STANDARDS "A test that needs a real process").
  *
  * The subject of these cases is a reader meeting a named pipe: a BATCH.json that is a FIFO (or a link to one) with
- * no writer blocks a plain read forever. Each case runs the reader in a child under a kill timer, so a regression
- * shows as a `timed_out` outcome instead of a hung suite, and plants the FIFO with `mkfifo`. Everything else about
+ * no writer blocks a plain read forever. Each case runs the reader in a child under the process seam's hang
+ * backstop (its kill timer), so a regression shows as a `timed_out` outcome instead of a hung suite, and plants the
+ * FIFO with `mkfifo` through the seam. No call sets its own bound (#7148: spawn-timeout-below-backstop). Everything else about
  * quick batches is tested in-process in tests/quick-batch.test.cjs.
  */
 
@@ -12,13 +13,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const { cleanup, TOOLS_PATH } = require('./helpers.cjs');
-const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-
-/** A single `mkfifo` call, near-instant: the bound tests/quick-batch.test.cjs uses for its own. */
-const MKFIFO_PROBE_TIMEOUT_MS = 5000;
+const { runNode, runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
 
 const QUICK_BATCH_LIB = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'quick-batch.cjs');
 const PROJECT_CONTEXT_LIB = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs');
@@ -35,10 +31,9 @@ function mkTmpProject(t) {
 
 /** A FIFO at `p`, or false (and the case skipped) where the platform cannot make one. */
 function plantFifo(t, p) {
-  try {
-    execFileSync('mkfifo', [p], { stdio: 'ignore', timeout: MKFIFO_PROBE_TIMEOUT_MS });
-  } catch (err) {
-    t.skip(`mkfifo unavailable: ${err instanceof Error ? err.message : String(err)}`);
+  const r = runHook(p, [], { interpreter: 'mkfifo' });
+  if (r.outcome !== OUTCOME.EXITED || r.exitCode !== 0) {
+    t.skip(`mkfifo unavailable: outcome ${r.outcome}, exit ${r.exitCode}: ${String(r.stderr).trim()}`);
     return false;
   }
   // Some Windows runners resolve `mkfifo` to a binary that exits 0 and creates nothing.
@@ -47,7 +42,7 @@ function plantFifo(t, p) {
 }
 
 function readInChild(fn, dir) {
-  const r = runNode(['-e', READ_SCRIPT, QUICK_BATCH_LIB, PROJECT_CONTEXT_LIB, fn, dir, ''], { timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runNode(['-e', READ_SCRIPT, QUICK_BATCH_LIB, PROJECT_CONTEXT_LIB, fn, dir, ''], {});
   assertSeamExit(assert, r, 0, `${fn} must return on its own`);
   return JSON.parse(r.stdout);
 }
@@ -79,7 +74,7 @@ describe('a FIFO BATCH.json never blocks the quick prune (#6389)', () => {
     const batchDir = path.join(dir, '.planning', 'quick-batches', 'b1');
     fs.mkdirSync(batchDir, { recursive: true });
     if (!plantFifo(t, path.join(batchDir, 'BATCH.json'))) return;
-    const r = runNode([TOOLS_PATH, '--json-errors', 'state', 'prune', '--keep-recent-quick', '1'], { cwd: dir, timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([TOOLS_PATH, '--json-errors', 'state', 'prune', '--keep-recent-quick', '1'], { cwd: dir });
     assertSeamExit(assert, r, 1, 'the prune must refuse on its own');
     assert.equal(JSON.parse(r.stderr).reason, 'quick_batch_unfinished');
     assert.deepEqual(fs.readFileSync(statePath), before);
