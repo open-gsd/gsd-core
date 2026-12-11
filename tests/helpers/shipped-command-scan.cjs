@@ -411,8 +411,10 @@ const stripCloser = (a) => ((/\)$/.test(a) && a.match(/\)/g).length > (a.match(/
 const isExcludeMagic = (a) => /^:(?:\([^)]{0,64}\bexclude\b[^)]{0,64}\)|\/{0,64}[!^])/.test(a);
 // `inline`: a bare `git commit` in a prose code span names the command, it is not an invocation.
 // An `echo`/`printf` word that holds `git ... commit` (recovery advice), or an `eval` word, is scanned as a script; other quoted prose is not.
-const unscopedGitCommits = (raw, inline = false) => {
+// `offsets`, when given, receives each hit's position in the comment-cut text (`commentWalk`), in the order of the result.
+const unscopedGitCommits = (raw, inline = false, offsets = []) => {
   const out = [];
+  const hit = (at, cmds) => { for (const cmd of cmds) { out.push(cmd); offsets.push(at); } };
   // A commit whose source lines carry a declaration is a deliberate unscoped commit.
   const { text, declared } = commentWalk(raw);
   const toks = tokenize(text);
@@ -432,7 +434,7 @@ const unscopedGitCommits = (raw, inline = false) => {
       while (k >= 0 && !toks[k].op && !newlineBetween(text, toks[k].end, toks[k + 1].start)) k -= 1;
       let w = k + 1;
       while (toks[w] && (skippable(toks[w]) || toks[w].value === '{')) w += 1;
-      if (i > w && ['echo', 'printf', 'eval'].includes(toks[w].value) && !isDeclaredSpan(toks[i].start, toks[i].end)) out.push(...unscopedGitCommits(stripBacktick(toks[i].value), inline));
+      if (i > w && ['echo', 'printf', 'eval'].includes(toks[w].value) && !isDeclaredSpan(toks[i].start, toks[i].end)) hit(toks[i].start, unscopedGitCommits(stripBacktick(toks[i].value), inline));
       continue;
     }
     const c = gitSubcommandIdx(toks, i);
@@ -458,13 +460,13 @@ const unscopedGitCommits = (raw, inline = false) => {
     // A word after -m, -F, -C, -c or -t is that option's value (a message may start with `- `), not an option.
     const include = argv.slice(0, dd === -1 ? argv.length : dd).some((a, n, all) => !/^-[mFCct]$/.test(all[n - 1] ?? '') && ((a.length > 4 && '--include'.startsWith(a)) || /^-[^-mFcCtuS]{0,16}i/.test(a)));
     const fromFile = argv.some((a) => a === '--pathspec-from-file' || a.startsWith('--pathspec-from-file='));
-    if (((dd === -1 && !fromFile && (argv.length > 0 || !inline)) || (dd !== -1 && dd === argv.length - 1) || wholeTree || include) && !isDeclaredSpan(toks[i].start, prev.end)) out.push(text.slice(toks[i].start, prev.end));
+    if (((dd === -1 && !fromFile && (argv.length > 0 || !inline)) || (dd !== -1 && dd === argv.length - 1) || wholeTree || include) && !isDeclaredSpan(toks[i].start, prev.end)) hit(toks[i].start, [text.slice(toks[i].start, prev.end)]);
   }
   // bash -c payloads per command line: an unquoted newline ends a command, a newline inside quotes does not.
   let from = 0;
   for (let k = 0; k < toks.length; k += 1) {
     if (k + 1 < toks.length && !newlineBetween(text, toks[k].end, toks[k + 1].start)) continue;
-    if (!isDeclaredSpan(toks[from].start, toks[k].end)) for (const p of shellDashCPayloads(text.slice(toks[from].start, toks[k].end))) out.push(...unscopedGitCommits(p, inline));
+    if (!isDeclaredSpan(toks[from].start, toks[k].end)) for (const p of shellDashCPayloads(text.slice(toks[from].start, toks[k].end))) hit(toks[from].start, unscopedGitCommits(p, inline));
     from = k + 1;
   }
   return out;
