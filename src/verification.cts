@@ -1908,11 +1908,11 @@ function workflowVerifierOff(ctx: ProjectContext): boolean {
  * `phases/` or a milestone archive's `<v>-phases/`, and it sits in the
  * planning tree. A quick task directory, or a `phases/` directory elsewhere,
  * is not one. A relative path resolves against the project root, never the
- * process cwd. The check is physical too (Codex on #7070): the directory's
- * realpath must sit in its phases root's realpath, and that root's realpath
- * in an anchored planning scope (`enumeratePlanningScopes`), so a phase
- * directory symlinked out of the planning tree is refused, while a planning
- * or phases store behind a symlink is not. Returns what it validated (the
+ * process cwd. Containment is decided on realpaths only: the directory's
+ * must sit in its phases root's, and that root's in an anchored planning
+ * scope (`enumeratePlanningScopes`), so a phase directory symlinked out of
+ * the tree is refused, a planning store behind a symlink is not, and a
+ * project reached through a link (macOS /var) is one. Returns what it validated (the
  * realpath, `dev`, `ino`), so the gates record's read and write are bound to
  * that directory and re-checked after their use (`samePhaseDir`).
  */
@@ -1922,7 +1922,6 @@ function planningPhaseDirIdentity(phaseDir: string, ctx: ProjectContext): PhaseD
   const resolved = path.resolve(ctx.projectRoot, phaseDir);
   const parent = path.basename(path.dirname(resolved));
   if (parent !== 'phases' && !parent.endsWith('-phases')) return null;
-  if (!isContainedIn(resolved, path.join(ctx.projectRoot, '.planning')) && !isContainedIn(resolved, ctx.planningRoot)) return null;
   let realDir: string;
   let realPhasesRoot: string;
   let st: fs.BigIntStats;
