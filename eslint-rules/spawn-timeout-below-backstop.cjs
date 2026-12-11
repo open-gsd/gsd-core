@@ -11,9 +11,10 @@ const TIMEOUT_CONSTANTS = require('../tests/helpers/timeouts.cjs');
 const REPO_ROOT = path.resolve(__dirname, '..');
 const BASELINE_PATH = path.join(__dirname, 'spawn-timeout-below-backstop.baseline.json');
 
-// `require('./helpers/timeouts.cjs')` / `require('../helpers/timeouts')` from any depth.
-const TIMEOUTS_MODULE_RE = /^(?:\.{1,2}\/)+helpers\/timeouts(?:\.cjs)?$/;
-const SEAM_MODULE_RE = /(?:^|\/)process-seam(?:\.cjs)?$/;
+// Explicit paths only, as Node resolves them: an extensionless `./helpers/timeouts` is not
+// `timeouts.cjs` (Node tries .js, .json, .node, then index.js).
+const TIMEOUTS_MODULE_RE = /^(?:\.{1,2}\/)+helpers\/timeouts\.c?js$/;
+const SEAM_MODULE_RE = /(?:^|\/)process-seam\.c?js$/;
 const CHILD_PROCESS_SOURCES = new Set(['child_process', 'node:child_process']);
 const CHILD_PROCESS_FNS = new Set(['spawnSync', 'execFileSync', 'execSync', 'spawn', 'execFile', 'exec', 'fork']);
 const SEAM_FNS = new Set(['runNode', 'runGit', 'runHook']);
@@ -74,7 +75,7 @@ function loadBaselineFile(file) {
  * (directly, via same-file functions, or as a SPAWN_WRAPPERS export).
  * A spawn call resolves to a child_process function, a process-seam export, or a SPAWN_WRAPPERS
  * export, by require or destructure (aliases, member access, util.promisify); a name alone never counts.
- * Values: literals, unary +/-, `* + - /`, a ternary (the smaller branch), same-file `const`, and
+ * Values: literals, unary +/-, `* + - /`, a ternary (the smaller positive branch), same-file `const`, and
  * helpers/timeouts.cjs bindings. Evidence: Tests run 48613816260, job 149393349514: a hook spawn ran
  * 8240 ms against an 8000 ms timeout, was killed, and surfaced as a JSON parse error; sibling hook
  * spawns ran 60-95 ms. Ratchet: the baseline maps a test path to its site count; a file may not exceed
@@ -251,8 +252,8 @@ const rule = {
       if (source === null) return null;
       if (CHILD_PROCESS_SOURCES.has(source)) return CHILD_PROCESS_FNS;
       if (SEAM_MODULE_RE.test(source)) return SEAM_FNS;
-      if (!source.startsWith('.')) return null;
-      const resolved = path.posix.join(path.posix.dirname(rel), /\.c?js$/.test(source) ? source : `${source}.cjs`);
+      if (!source.startsWith('.') || !source.endsWith('.cjs')) return null;
+      const resolved = path.posix.join(path.posix.dirname(rel), source);
       const key = wrapperKey(resolved);
       return key !== null && Object.prototype.hasOwnProperty.call(SPAWN_WRAPPERS, key) ? new Set(SPAWN_WRAPPERS[key]) : null;
     }

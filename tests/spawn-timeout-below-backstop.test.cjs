@@ -213,7 +213,7 @@ describe('spawn-timeout-below-backstop: which calls count as a spawn', () => {
         { code: `${SEAM}runHook(p, [], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
         { code: `${SEAM}runGit(['status'], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
         { code: `const { runNode: n } = require('./helpers/process-seam.cjs');\nn(['a'], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
-        { code: `const { runHook: runHookSeam } = require('../helpers/process-seam');\nrunHookSeam(p, [], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const { runHook: runHookSeam } = require('../helpers/process-seam.cjs');\nrunHookSeam(p, [], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
         { code: `const seam = require('./helpers/process-seam.cjs');\nseam.runNode(['a'], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
       ],
     });
@@ -258,13 +258,18 @@ describe('spawn-timeout-below-backstop: which calls count as a spawn', () => {
     ruleTester.run(RULE_ID, rule, {
       valid: [
         { code: `const { gitOrThrow } = require('./helpers/git-fixture.cjs');\ngitOrThrow(a, { timeoutMs: 5000 });`, filename: 'tests/sub/foo.test.cjs' },
+        // Node does not resolve an extensionless require to a .cjs file.
+        { code: `const { runHook } = require('./helpers/process-seam');\nrunHook(p, [], { timeoutMs: 5000 });`, filename: FILE },
+        { code: `const { PROBE_TIMEOUT_MS: LIMIT } = require('./helpers/timeouts');\n${SEAM}runNode(p, { timeoutMs: LIMIT });`, filename: FILE },
+        { code: `const { runNpm } = require('./helpers');\nrunNpm(['pack'], { timeout: 5000 });`, filename: FILE },
+        { code: `const { gitOrThrow } = require('./helpers/git-fixture');\ngitOrThrow(a, { timeoutMs: 5000 });`, filename: FILE },
         { code: `const { runNpm } = require('./sub/helpers.cjs');\nrunNpm(['pack'], { timeout: 5000 });`, filename: FILE },
         { code: `const { gitOrThrow } = require('./other/git-fixture.cjs');\ngitOrThrow(a, { timeoutMs: 5000 });`, filename: FILE },
       ],
       invalid: [
         { code: `const { gitOrThrow } = require('../helpers/git-fixture.cjs');\ngitOrThrow(a, { timeoutMs: 5000 });`, filename: 'tests/sub/foo.test.cjs', errors: SITE },
         { code: `const { gitOrThrow } = require('./git-fixture.cjs');\ngitOrThrow(a, { timeoutMs: 5000 });`, filename: 'tests/helpers/other.cjs', options: [{ baseline: {} }], errors: SITE },
-        { code: `const { runNpm } = require('./helpers');\nrunNpm(['pack'], { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const { runNpm } = require('./helpers.cjs');\nrunNpm(['pack'], { timeout: 5000 });`, filename: FILE, errors: SITE },
       ],
     });
   });
@@ -479,7 +484,7 @@ describe('spawn-timeout-below-backstop: what resolves', () => {
           errors: SITE,
         },
         {
-          code: `${SEAM}const { PROBE_TIMEOUT_MS: LIMIT } = require('./helpers/timeouts');\nrunNode(p, { timeoutMs: LIMIT });`,
+          code: `${SEAM}const { PROBE_TIMEOUT_MS: LIMIT } = require('./helpers/timeouts.cjs');\nrunNode(p, { timeoutMs: LIMIT });`,
           filename: FILE,
           errors: SITE,
         },
