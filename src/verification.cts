@@ -2530,8 +2530,8 @@ function cmdVerificationRecordGates(ctx: ProjectContext, phaseDirArg: string | u
  * validated: it goes to that directory's realpath, `platformWriteSync`'s parent guard starts
  * from its `dev`/`ino` (a directory swapped before the temp file or the rename is refused),
  * and the directory is re-validated after the write. A swap the write or the re-check catches
- * answers `phase_directory_changed`; a record the re-check finds is removed when it is still
- * the one written (same directory, same bytes). Remaining limit: a swap landing between the
+ * answers `phase_directory_changed`; a record the re-check finds is removed only when this run
+ * wrote it and the file at that path still has the `dev`/`ino` taken right after the write. Remaining limit: a swap landing between the
  * guard's last stat and the rename is caught only by the re-check, after the rename.
  */
 function recordGatesForPhase(phaseDir: string, ctx: ProjectContext, seams?: GatesRecordSeams): Record<string, unknown> {
@@ -2552,6 +2552,8 @@ function recordGatesForPhase(phaseDir: string, ctx: ProjectContext, seams?: Gate
   let current: string | null = null;
   try { current = fs.readFileSync(file, 'utf-8'); } catch { /* no record yet */ }
   seams?.afterConfinementCheck?.();
+  // The file this run wrote (its dev/ino taken right after the write), or null when it wrote nothing.
+  let written: fs.BigIntStats | null = null;
   if (current !== content) {
     try {
       platformWriteSync(file, content, { verbatim: true, parentIdentity: { dev: validated.dev, ino: validated.ino } });
@@ -2559,13 +2561,12 @@ function recordGatesForPhase(phaseDir: string, ctx: ProjectContext, seams?: Gate
       if ((err as NodeJS.ErrnoException).code === 'ENXIO') return refuse('phase_directory_changed');
       throw err;
     }
+    try { written = fs.lstatSync(file, { bigint: true }); } catch { /* already gone */ }
   }
   if (!samePhaseDir(phaseDir, ctx, validated)) {
     try {
-      const dir = fs.statSync(validated.real, { bigint: true });
-      if (dir.dev === validated.dev && dir.ino === validated.ino && platformReadBytesSync(file, { noFollow: true })?.toString('utf-8') === content) {
-        fs.unlinkSync(file);
-      }
+      const now = written === null ? null : fs.lstatSync(file, { bigint: true });
+      if (written !== null && now !== null && now.isFile() && now.dev === written.dev && now.ino === written.ino) fs.unlinkSync(file);
     } catch { /* gone, or no longer ours to remove */ }
     return refuse('phase_directory_changed');
   }
