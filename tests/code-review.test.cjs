@@ -1240,12 +1240,12 @@ describe('CR-INTEGRATION: workflow integration points', () => {
 });
 
 // ────────────────────────────────────────────────────────────────────────
-// #6926: the reviewer-lane point read and the reviewer hook render resolved
-// from the AMBIENT workstream, dropping the --ws the run was started with.
-// Fences share no shell state, so each affected fence re-derives GSD_WS from
-// $ARGUMENTS itself and forwards ${GSD_WS:+--ws=${GSD_WS##* }}.
+// #6926: the reviewer-lane point read, the lane dispatch and the reviewer hook
+// render resolved from the AMBIENT workstream, dropping the --ws the run was
+// started with. Fences share no shell state, so each affected fence re-derives
+// GSD_WS from $ARGUMENTS itself and forwards ${GSD_WS:+--ws=${GSD_WS##* }}.
 // ────────────────────────────────────────────────────────────────────────
-describe('#6926: code-review.md forwards --ws to the point read and hook render', () => {
+describe('#6926: code-review.md forwards --ws to the point read, lane dispatch and hook render', () => {
   const WS_FLAG = '${GSD_WS:+--ws=${GSD_WS##* }}';
   const workflowSrc = fs.readFileSync(path.join(WORKFLOWS_DIR, 'code-review.md'), 'utf-8');
 
@@ -1281,68 +1281,85 @@ describe('#6926: code-review.md forwards --ws to the point read and hook render'
   // fence performs is the one production performs.
   const substituteArgs = (fence, args) => fence.replace('$ARGUMENTS', args);
 
-  /** Drive a fence under a stubbed gsd_run that records one line per call. */
+  /**
+   * Drive a fence under a stubbed gsd_run that records one line per call. The
+   * values the fence computes, and the argv dispatch-step receives (one element
+   * per line), go to files so rows compare them exactly.
+   */
   function runFence(fence, { argv }) {
     const tmpDir = createTempGitProject();
-    const capturePath = path.join(tmpDir, 'gsd-run-calls.txt');
+    const out = (name) => path.join(tmpDir, name);
     try {
       const driver = [
-        `GSD_CAPTURE=${JSON.stringify(capturePath)}`,
+        `GSD_CAPTURE=${JSON.stringify(out('gsd-run-calls.txt'))}`,
+        `DISPATCH_ARGS=${JSON.stringify(out('dispatch-args.txt'))}`,
         `GSD_TOOLS=${JSON.stringify(GSD_TOOLS_BIN)}`,
         `REPO_ROOT=${JSON.stringify(tmpDir)}`,
+        'REVIEW_DEPTH=standard',
+        'DIFF_BASE=deadbeef',
+        'REVIEW_FILES=(src/foo.ts)',
         'gsd_run() {',
         '  printf \'%s\\n\' "$*" >> "$GSD_CAPTURE"',
         '  case "$1 $2" in',
         '    "query config-get") echo execute:post; return 0 ;;',
-        '    "review-lane explicit-from-argv") echo ""; return 0 ;;',
+        '    "review-lane explicit-from-argv") echo codex; return 0 ;;',
+        '    "review-lane dispatch-step") printf \'%s\\n\' "$@" > "$DISPATCH_ARGS"; cat >/dev/null; echo \'{"ok":true,"results":[]}\'; return 0 ;;',
         '    "loop render-hooks") echo "{}"; return 0 ;;',
         '  esac',
         '  node "$GSD_TOOLS" "$@"',
         '}',
         `set -- ${argv.map((a) => JSON.stringify(a)).join(' ')}`,
         fence,
-        'echo "===POINT===[$CODE_REVIEW_POINT]"',
-        'echo "===RULES===[$REVIEWER_POINT]"',
+        `printf '%s' "$CODE_REVIEW_POINT" > ${JSON.stringify(out('point.txt'))}`,
+        `printf '%s' "$REVIEWER_POINT" > ${JSON.stringify(out('rules-point.txt'))}`,
       ].join('\n');
       const result = runHook('-c', [driver], { interpreter: 'bash', cwd: tmpDir, timeoutMs: PROBE_TIMEOUT_MS });
       assertSeamExit(assert, result, 0, `driver failed: stdout=${result.stdout} stderr=${result.stderr}`);
-      return { calls: splitLines(fs.readFileSync(capturePath, 'utf8')).filter(Boolean), stdout: result.stdout };
+      const lines = (name) => (fs.existsSync(out(name)) ? splitLines(fs.readFileSync(out(name), 'utf8')).filter(Boolean) : []);
+      return {
+        calls: lines('gsd-run-calls.txt'),
+        dispatchArgs: lines('dispatch-args.txt'),
+        point: fs.readFileSync(out('point.txt'), 'utf8'),
+        rulesPoint: fs.readFileSync(out('rules-point.txt'), 'utf8'),
+      };
     } finally {
       cleanup(tmpDir);
     }
   }
 
-  test('docs-parity: every point read and hook render in code-review.md forwards the workstream', () => {
+  test('docs-parity: every point read, hook render and lane dispatch in code-review.md forwards the workstream', () => {
     const failures = [];
     for (const fence of bashFences(workflowSrc)) {
       const fenceLines = splitLines(fence);
       const derives = fenceLines.some((l) => /^\s*GSD_WS=/.test(l));
       for (const l of fenceLines) {
-        const isCall = /\bgsd_run (?:loop render-hooks|query config-get workflow\.code_review_point)(?![\w-])/.test(l)
+        const isCall = /\bgsd_run (?:loop render-hooks|query config-get workflow\.code_review_point|review-lane dispatch-step)(?![\w-])/.test(l)
           && !/^\s*#/.test(l);
         if (!isCall) continue;
         if (!l.includes(WS_FLAG)) failures.push(`call does not carry the workstream flag: ${l.trim()}`);
         else if (!derives) failures.push(`call carries the flag but its fence never assigns GSD_WS: ${l.trim()}`);
       }
     }
-    assert.deepStrictEqual(failures, [], 'every point/hook call must resolve from the started workstream (#6926)');
+    assert.deepStrictEqual(failures, [], 'every workstream-dependent call must resolve from the started workstream (#6926)');
   });
 
   test('the reviewer-rules fence forwards --ws to BOTH the point read and the hook render', () => {
-    const { calls, stdout } = runFence(substituteArgs(reviewerRulesFence(), '--ws B'), { argv: ['--ws', 'B'] });
+    const { calls, rulesPoint } = runFence(substituteArgs(reviewerRulesFence(), '--ws B'), { argv: ['--ws', 'B'] });
     assert.ok(calls.includes('query config-get workflow.code_review_point --ws=B --raw'),
       `the point read must carry the started workstream, got calls: ${calls.join(' | ')}`);
     assert.ok(calls.includes('loop render-hooks execute:post --ws=B --raw'),
       `the hook render must carry the started workstream, got calls: ${calls.join(' | ')}`);
-    assert.match(stdout, /===RULES===\[execute:post\]/,
-      'the stubbed point keeps the allowed-point fallback shape');
+    assert.equal(rulesPoint, 'execute:post', 'the stubbed point keeps the allowed-point fallback shape');
   });
 
-  test('the dispatch_reviewer_lanes fence forwards --ws to the point read', () => {
-    const { calls, stdout } = runFence(substituteArgs(dispatchFence(), '--ws B'), { argv: ['--ws', 'B'] });
+  test('the dispatch_reviewer_lanes fence forwards --ws to the point read and to dispatch-step', () => {
+    const { calls, dispatchArgs, point } = runFence(substituteArgs(dispatchFence(), '--codex --ws B'), { argv: ['--codex', '--ws', 'B'] });
     assert.ok(calls.includes('query config-get workflow.code_review_point --ws=B --raw'),
       `the point read must carry the started workstream, got calls: ${calls.join(' | ')}`);
-    assert.match(stdout, /===POINT===\[execute:post\]/);
+    assert.equal(point, 'execute:post');
+    assert.deepStrictEqual(dispatchArgs.filter((a) => a.startsWith('--ws')), ['--ws=B'],
+      `dispatch-step resolves hooks and lane effort, so it must carry the started workstream, got argv: ${dispatchArgs.join(' ')}`);
+    assert.equal(dispatchArgs[dispatchArgs.indexOf('--point') + 1], 'execute:post');
   });
 
   test('without --ws the calls are unchanged — no flag is invented', () => {
@@ -1350,8 +1367,11 @@ describe('#6926: code-review.md forwards --ws to the point read and hook render'
     assert.ok(rules.calls.includes('query config-get workflow.code_review_point --raw'),
       `a run with no --ws keeps the bare call, got calls: ${rules.calls.join(' | ')}`);
     assert.ok(rules.calls.includes('loop render-hooks execute:post --raw'));
-    const dispatch = runFence(substituteArgs(dispatchFence(), ''), { argv: [] });
+    const dispatch = runFence(substituteArgs(dispatchFence(), '--codex'), { argv: ['--codex'] });
     assert.ok(dispatch.calls.includes('query config-get workflow.code_review_point --raw'));
+    assert.ok(dispatch.dispatchArgs.length > 0, 'the --codex lane must reach dispatch-step');
+    assert.deepStrictEqual(dispatch.dispatchArgs.filter((a) => a.startsWith('--ws')), [],
+      `dispatch-step must not get an invented workstream, got argv: ${dispatch.dispatchArgs.join(' ')}`);
   });
 });
 
