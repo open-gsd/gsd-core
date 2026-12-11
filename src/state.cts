@@ -763,11 +763,17 @@ function cmdStateGet(ctx: ProjectContext, section: string | undefined, raw: bool
       return;
     }
 
-    // Check for ## Section
-    const sectionPattern = new RegExp(`##\\s*${fieldEscaped}\\s*\n([\\s\\S]*?)(?=\\n##|$)`, 'i');
-    const sectionMatch = content.match(sectionPattern);
-    if (sectionMatch) {
-      output({ [section]: sectionMatch[1].trim() }, raw, sectionMatch[1].trim());
+    // Check for a heading of level 2 or deeper with that name (case-insensitive; fence-aware).
+    // #6388: the section ends at the next heading of its own level or higher, and also at a
+    // level-3 heading, where the state writers (add-decision, add-blocker, resolve-blocker:
+    // STOP_H2_H3) end it — add-decision's `## Decisions` and add-blocker's `### Blockers` are
+    // siblings. A level-4 or deeper subheading stays in the section.
+    const wanted = section.trim().toLowerCase();
+    const target = tokenizeHeadings(content).find((h) => h.level >= 2 && h.text.toLowerCase() === wanted);
+    if (target) {
+      const found = collectSection(content, (h) => h.line === target.line, { stopAtLevel: Math.max(target.level, 3) });
+      const body = found ? found.body.trim() : '';
+      output({ [section]: body }, raw, body);
       return;
     }
 
