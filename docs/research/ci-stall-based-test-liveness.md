@@ -41,7 +41,7 @@ Source: https://nodejs.org/api/test.html (event list and lifecycle section), htt
 - `--test-shard=<index>/<total>`: "divide all tests files into `total` equal parts" (cli.html). That is by file count, not by weight.
 - `--test-concurrency`: "maximum number of test files that the test runner CLI will execute concurrently" (cli.html).
 - Each file runs "in a separate child process" under process isolation (test.html, execution model).
-- I found no Node option for a heartbeat or a stall timeout. The two pages were fetched in pieces by a summarising tool, so the absence is not confirmed against the full text. [unverified]
+- I found no Node option for a heartbeat or a stall timeout. The two pages were fetched in pieces by a summarizing tool, so the absence is not confirmed against the full text. [unverified]
 
 ### 1.4 Which events are usable as heartbeats [inference from 1.2 and 1.3]
 
@@ -102,13 +102,10 @@ Recommendation: A. Chunk size stops being a timeout-safety mechanism and becomes
 
 ## 4. How this squares with the repo's rules
 
-### 4.1 The maintainer's agent rules [fact]
+### 4.1 The repository's rules
 
-These rules live in the maintainer's local agent instructions, which are not committed; no file in this repository states them, so they are quoted here rather than linked.
-
-- "Prevent hangs; do not add wall-clock timeouts (the timeout guard blocks new values)." The same rules say for network git calls to "use stall detection (`-c http.lowSpeedLimit=<B/s> -c http.lowSpeedTime=<s>`)". So the maintainer already prefers rate/liveness-based detection over a fixed elapsed budget.
-- A stall rule replaces an elapsed rule rather than adding one. The stall window is still a number of seconds, so it is "timeout-shaped" and falls under the guard.
-- The guard is `~/.claude/hooks/block-timeout-increase-guard.cjs` (outside the repo). It blocks an edit that introduces or raises a numeric value on a timeout-shaped identifier unless the human confirms that identifier and value [fact, read from the hook header, before the owner's later change to Markdown handling]. Renaming the constant to dodge the pattern would be circumvention; the owner confirms the identifier and value. [inference]
+- `TESTING-STANDARDS.md` ("No timing or elapsed-time assertions", ADR 456) forbids asserting on wall-clock elapsed time, because such assertions test the host machine and fail spuriously on loaded CI runners. [fact] A stall rule measures whether a test still makes progress, not how long it took, so it is the liveness counterpart of that rule. [inference]
+- A stall rule replaces an elapsed rule rather than adding one. The stall window is still a number of seconds, so choosing it is a timeout-shaped decision: the owner confirms the identifier and the value, and renaming the constant to avoid that review would be circumvention. [inference]
 - Raising the 600000 ms value is not the fix for this request.
 
 ### 4.2 TESTING-STANDARDS.md and `tests/helpers/timeouts.cjs` [fact]
@@ -185,7 +182,7 @@ Kill a chunk when no heartbeat has been recorded for a stall window, or when the
 
 1. Shadow mode: keep the current kill. Add the extended reporter events and a watchdog that only records the maximum inter-event gap per chunk (per platform) into the existing timing export (`RUN_TESTS_TIMING_EVENTS_FILE`, 14 day artifacts). Run for enough CI runs to see the maximum gap on win32, macOS and Linux, including the files with long bounded spawns. This produces the evidence `TESTING-STANDARDS.md:205-222` requires.
 2. Verify the open items: `test:complete` availability on the oldest supported Node, and that `test:stdout` arrives during a running file without waiting for the child's pipe to drain (`run-tests.cjs:1296-1303` notes a non-blocking stdout pipe in the child).
-3. The owner confirms the stall-window identifier and value to the timeout guard, citing the step 1 data.
+3. The owner confirms the stall-window identifier and value, citing the step 1 data.
 4. Flip: stall kill active, elapsed kill removed, soft deadline added. Update every site in section 5 in one change, with the harness tests rewritten as behavioral tests (a fake child that emits then goes silent, run under `mock.timers` and a clock seam per `TESTING-STANDARDS.md:142`).
 5. Reword the kill message and the 2026-08-07 string in the same change; update `docs/TESTING-SUITES.md:348` and add a changeset.
 6. Leave `timeout-minutes` and `ci-check-job-near-cap` alone, and re-check `LANE_COSTS` (`ci-test-job-timeout-budget.test.cjs:59`).
