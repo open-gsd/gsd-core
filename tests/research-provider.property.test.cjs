@@ -251,6 +251,21 @@ describe('research-provider boundary: LOW classification', () => {
     );
   });
 
+  test('webrouter, no verdict → LOW (#7005) (control)', () => {
+    assert.equal(
+      classifyConfidence({ provider: 'webrouter' }),
+      'LOW'
+    );
+  });
+
+  // Rule 6: webrouter has web authority, so verification lifts it to MEDIUM only
+  test('webrouter + verifiedAgainstOfficial → MEDIUM (#7005)', () => {
+    assert.equal(
+      classifyConfidence({ provider: 'webrouter', verifiedAgainstOfficial: true }),
+      'MEDIUM'
+    );
+  });
+
   // Rule 7: completely unknown provider, no other signals → LOW
   test('unknown provider, no verdict → LOW', () => {
     assert.equal(
