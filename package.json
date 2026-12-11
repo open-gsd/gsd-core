@@ -22,6 +22,7 @@
     "hooks",
     "scripts",
     "!scripts/gen-emitted-baseline.cjs",
+    "!scripts/gen-spawn-timeout-baseline.cjs",
     "!scripts/qa-smell-ratchet.cjs",
     "!scripts/live-config-guard.cjs",
     "!scripts/run-tests.cjs",

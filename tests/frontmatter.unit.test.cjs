@@ -2994,3 +2994,32 @@ describe('the frontmatter commands reject a root that is not a ProjectContext (#
     }
   }
 });
+
+describe('#7010: isYamlNullScalar shared YAML Core Schema null predicate', () => {
+  const { isYamlNullScalar } = require('../gsd-core/bin/lib/frontmatter.cjs');
+
+  test('matches the four YAML Core Schema null spellings with optional surrounding whitespace', () => {
+    for (const raw of ['null', 'Null', 'NULL', '~', ' null ', '\t~\n', '  NULL  ']) {
+      assert.strictEqual(isYamlNullScalar(raw), true, `expected ${JSON.stringify(raw)} to match YAML null`);
+    }
+  });
+
+  test('rejects non-matching case variants, anchored-boundary substrings, quoted literals, blanks, and real scalars', () => {
+    for (const raw of [
+      'nUlL',
+      'null2',
+      'xnull',
+      'Nullify',
+      '~1',
+      '1~',
+      'null # comment',
+      '"null"',
+      '',
+      '   ',
+      '3',
+      'v1.0',
+    ]) {
+      assert.strictEqual(isYamlNullScalar(raw), false, `expected ${JSON.stringify(raw)} not to match YAML null`);
+    }
+  });
+});

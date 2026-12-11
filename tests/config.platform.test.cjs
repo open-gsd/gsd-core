@@ -56,6 +56,13 @@
  *   a real key file from leaking in (windows-env-var)
  * - "detects Serply Search from file-based key" — reads serply_api_key from the
  *   sandboxed home directory, resolved via USERPROFILE on Windows (windows-env-var)
+ * - "webrouter_search defaults to false with no key to detect" — asserts the
+ *   opt-in default against the sandboxed home (windows-env-var)
+ * - "webrouter_search stays false when a webrouter_api_key file exists" — no key
+ *   detection: a key file in the sandboxed home, resolved via USERPROFILE on
+ *   Windows, does not turn it on (windows-env-var)
+ * - "webrouter_search is turned on from defaults.json (control)" — reads defaults.json from
+ *   the sandboxed home directory, resolved via USERPROFILE on Windows (windows-env-var)
  * - "merges user defaults from defaults.json" — reads defaults.json from the
  *   sandboxed home directory, resolved via USERPROFILE on Windows (windows-env-var)
  * - "merges nested workflow keys from defaults.json preserving unset keys" — same
@@ -565,6 +572,40 @@ describe('config-ensure-section command', () => {
 
     const config = readConfig(tmpDir);
     assert.strictEqual(config.serply_search, true);
+  });
+
+  test('webrouter_search defaults to false with no key to detect', () => {
+    const result = runGsdTools('config-ensure-section', tmpDir, isolatedEnv({ home: tmpDir }));
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const config = readConfig(tmpDir);
+    assert.strictEqual(config.webrouter_search, false);
+  });
+
+  test('webrouter_search stays false when a webrouter_api_key file exists', () => {
+    const gsdDir = path.join(tmpDir, '.gsd');
+    fs.mkdirSync(gsdDir, { recursive: true });
+    fs.writeFileSync(path.join(gsdDir, 'webrouter_api_key'), 'test-key', 'utf-8');
+
+    const result = runGsdTools('config-ensure-section', tmpDir, isolatedEnv({ home: tmpDir, override: { WEBROUTER_API_KEY: 'test-key' } }));
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const config = readConfig(tmpDir);
+    assert.strictEqual(config.webrouter_search, false);
+  });
+
+  test('webrouter_search is turned on from defaults.json (control)', () => {
+    const gsdDir = path.join(tmpDir, '.gsd');
+    fs.mkdirSync(gsdDir, { recursive: true });
+    fs.writeFileSync(path.join(gsdDir, 'defaults.json'), JSON.stringify({
+      webrouter_search: true,
+    }), 'utf-8');
+
+    const result = runGsdTools('config-ensure-section', tmpDir, isolatedEnv({ home: tmpDir }));
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const config = readConfig(tmpDir);
+    assert.strictEqual(config.webrouter_search, true);
   });
 
   test('merges user defaults from defaults.json', () => {
