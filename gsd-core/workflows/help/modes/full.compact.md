@@ -104,7 +104,7 @@ Usage: `/gsd:fast "fix the typo in README"`
 
 Usage: `/gsd:phase "Add admin dashboard"`
 
-**`/gsd:phase --insert <after> <description>`** — Inserts a decimal phase (e.g. 7.1) between existing phases for discovered mid-milestone work.
+**`/gsd:phase --insert <after> [--sibling] <description>`** — Inserts a decimal phase (e.g. 7.1) between existing phases for discovered mid-milestone work. After a decimal phase it nests by default (15.2 -> 15.2.1); `--sibling` joins the parent level (15.3); bracket phase ids refuse a nested insert after a decimal phase (use `--sibling`).
 
 Usage: `/gsd:phase --insert 7 "Fix critical auth bug"`
 Result: Creates Phase 7.1
@@ -141,9 +141,13 @@ Usage: `/gsd:progress --next --auto`
 
 Usage: `/gsd:resume-work`
 
-**`/gsd:pause-work [--report] [--role <text>]`** — Creates a per-session handoff and a `.continue-here` file, updates STATE.md's session-continuity section. `--role` pauses under a named role another session can resume. `--report` also writes a post-session summary to `.planning/reports/`.
+**`/gsd:pause-work [--report] [--request-now | --keep-session] [--role <text>]`** — Creates a per-session handoff and a `.continue-here` file, updates STATE.md's session-continuity section. `--role` pauses under a named role another session can resume. `--report` also writes a post-session summary to `.planning/reports/`. With autopause on (Claude Code), `--request-now` arms a pause for the next stop and `--keep-session` pauses without the clear.
 
 Usage: `/gsd:pause-work`
+
+**`/gsd:autopause [status | request | keep | logs]`** — Operates the opt-in autopause capability (Claude Code): status of the unattended pause, clear and resume cycle, request a pause at the next stop, keep this session out of the clear, list recent records.
+
+Usage: `/gsd:autopause status`
 
 ### Debugging
 

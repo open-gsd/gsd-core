@@ -73,6 +73,7 @@ export const CLUSTERS: ClusterMap = Object.freeze({
 
   workspace_state: Object.freeze([
     'pause-work',
+    'autopause',
     'resume-work',
     'workspace',
     'workstreams',

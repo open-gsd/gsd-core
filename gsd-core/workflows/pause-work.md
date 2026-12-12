@@ -68,6 +68,58 @@ echo "session=${SESSION_ID:-none} role_id=${ROLE_ID:-none} handoff=${HANDOFF_FIL
 `HANDOFF_FILE` is `HANDOFF.latest.<role_id>.json` with a role, `HANDOFF.<session_id>.json` for a session without one, and `HANDOFF.json` when the session has no id (nothing could claim a handoff keyed to nobody). `CONTINUE_NAME` is `.continue-here.latest.<role_id>.md` with a role and `.continue-here.md` otherwise. Use them wherever this workflow says handoff file or continue-here file.
 </step>
 
+<step name="autopause">
+## Autopause (Claude Code, opt-in)
+
+`--request-now` and `--keep-session` are flags, matched as whole words in the arguments before any `--role` (everything after `--role` is role text, never a flag). The arming and status calls go to the staged `gsd-pause-hook.js` (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks`, then the project's `.claude/hooks`), run from the project root so the record lands where the Stop hook reads, which prints one JSON line. With the hook not staged (any other runtime) this step prints `autopause=unavailable` and changes nothing. The same newline rule as the identify step applies.
+
+```bash
+# fence=pause-autopause-arm
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+FLAG_TEXT=$(printf '%s\n' "$GSD_ARGS" | sed -E 's/(^| )--role( .*)?$//')
+AP_REQUEST=no
+AP_KEEP=no
+case " $FLAG_TEXT " in *" --request-now "*) AP_REQUEST=yes;; esac
+case " $FLAG_TEXT " in *" --keep-session "*) AP_KEEP=yes;; esac
+AP_MODE=none
+if [ "$AP_REQUEST" = yes ]; then AP_MODE=request-now; fi
+if [ "$AP_KEEP" = yes ]; then AP_MODE=keep-session; fi
+if [ "$AP_REQUEST" = yes ] && [ "$AP_KEEP" = yes ]; then
+  echo "autopause=conflict"
+else
+  AP_ROOT=$(gsd_run query project-context --raw 2>/dev/null) || AP_ROOT=""
+  [ -n "$AP_ROOT" ] || AP_ROOT=$PWD
+  AP_HOOK=""
+  AP_HOME_HOOKS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks"
+  if [ -f "$AP_HOME_HOOKS/gsd-pause-hook.js" ]; then
+    AP_HOOK="$AP_HOME_HOOKS/gsd-pause-hook.js"
+  elif [ -f "$AP_ROOT/.claude/hooks/gsd-pause-hook.js" ]; then
+    AP_HOOK="$AP_ROOT/.claude/hooks/gsd-pause-hook.js"
+  fi
+  if [ -z "$AP_HOOK" ]; then
+    echo "autopause=unavailable mode=$AP_MODE"
+  elif [ "$AP_MODE" = none ]; then
+    (cd "$AP_ROOT" && node "$AP_HOOK" status)
+  else
+    (cd "$AP_ROOT" && node "$AP_HOOK" arm "$AP_MODE")
+  fi
+fi
+```
+
+Act on the output:
+
+- `autopause=conflict`: tell the user `--request-now` and `--keep-session` cannot be combined, and stop.
+- `--request-now`, JSON with `"armed":true`: print `Autopause: a pause is requested; the Stop hook asks this session to run /gsd:pause-work at its next stop, unless the context reading is missing or stale, a request was already made within autopause.request_interval_minutes, or guard_command vetoes it.` When the JSON carries `"clear_command":"unset"`, add `No clear_command is configured: the session pauses but is not cleared.` Stop here: this invocation writes no handoff, because the Stop hook asks the session for a plain pause.
+- `--request-now`, anything else (`"armed":false`, `autopause=unavailable`): print the JSON's `reason` or `hint`, or `autopause hooks are not installed (Claude Code only)`, and continue with the normal pause below, so the work is not left unsaved.
+- `--keep-session`: continue with the normal pause; the Stop hook then skips the clear for this session. When it did not arm, print the same `reason`, `hint` or not-installed line.
+- No flag, JSON with `"autopause":"on"`: continue with the normal pause and remember whether `commands.clear` is `true`, for the confirm step.
+- No flag, JSON with `"autopause":"off"`: continue with the normal pause and remember the JSON's `hint`, for the confirm step.
+- No flag, `autopause=unavailable`: continue with the normal pause and print nothing about autopause.
+</step>
+
 <step name="gather">
 **Collect complete state for handoff:**
 
@@ -84,7 +136,7 @@ echo "session=${SESSION_ID:-none} role_id=${ROLE_ID:-none} handoff=${HANDOFF_FIL
    - `blocking` — The resuming agent MUST demonstrate understanding before proceeding. The discuss-phase and execute-phase workflows will enforce a mandatory understanding check.
    - `advisory` — Important context but does not gate resumption.
 
-Ask user for clarifications if needed via conversational questions.
+Ask user for clarifications if needed via conversational questions, except in an unattended pause. A pause is unattended when the autopause Stop hook asked for it (its stop message names the autopause threshold and says to run the pause unattended): nobody is there to answer, and the session is cleared once the handoff settles. Then ask nothing. Measure every item from the files, git and STATE.md, and write `unknown` in the handoff for anything that cannot be measured.
 
 **Also inspect SUMMARY.md files for false completions:**
 ```bash
@@ -308,6 +360,14 @@ Current state:
 To resume: /gsd:resume-work
 
 ```
+
+Then add one autopause line from the autopause step, when it printed anything:
+
+- autopause on with a clear command and a role (`ROLE_ID` from the identify step is set): `Autopause: on. This session is cleared once the handoff settles, then resumed from it automatically.`
+- autopause on with a clear command and no role: `Autopause: on, but this session has no role, so it is asked to pause and is never cleared. Run /gsd:pause-work --role <text> once to give it one.`
+- autopause on without one: `Autopause: on, but no clear_command is configured, so the session is not cleared.`
+- `--keep-session` armed: `Autopause: this session is kept; it is not cleared.`
+- autopause off: the hint the autopause step printed.
 </step>
 
 </process>

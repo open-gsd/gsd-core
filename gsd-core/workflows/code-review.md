@@ -44,11 +44,21 @@ _gsd_pick "${GSD_TOOLS:+${GSD_TOOLS%/*}/lib}" "$_gsd_rt/gsd-core/bin/lib" "$_gsd
 if [ -z "$GSD_LIB_DIR" ]; then echo "ERROR: code-review-flags.cjs not found in the GSD runtime. Looked in: ${GSD_TOOLS:+${GSD_TOOLS%/*}/lib, }${_gsd_rt}/gsd-core/bin/lib (and its .claude and .codex forms), ${_gsd_gr:-next to gsd_run (not on PATH)}, ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/lib, ${CODEX_HOME:-$HOME/.codex}/gsd-core/bin/lib. Reinstall: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi
 export GSD_LIB_DIR
 # gsd-resolve-lib end
+# #6237: keep the parse stage's stderr and refuse on an empty capture or a failed parse. A
+# discarded failure left every flag empty, so `--fix --all` silently took the review-only path.
+_gsd_flags_err="$(mktemp)"
+_gsd_flags_rc=0
 FLAGS_JSON=$(node -e "
   const { parseCodeReviewFlags } = require(require('path').join(process.env.GSD_LIB_DIR, 'code-review-flags.cjs'));
   const flags = parseCodeReviewFlags(process.argv.slice(1));
   process.stdout.write(JSON.stringify(flags));
-" -- "$@" 2>/dev/null)
+" -- "$@" 2>"$_gsd_flags_err") || _gsd_flags_rc=$?
+if [ -z "$FLAGS_JSON" ] || [ "$_gsd_flags_rc" -ne 0 ]; then
+  echo "ERROR: the code-review flag parse failed (exit ${_gsd_flags_rc}, no usable result); refusing to default every flag to off. Parser output: $(head -c 2000 "$_gsd_flags_err" 2>/dev/null)" >&2
+  rm -f "$_gsd_flags_err"
+  exit 1
+fi
+rm -f "$_gsd_flags_err"
 
 # Extract individual flag values from the IR
 FIX_FLAG=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('/dev/stdin','utf-8')).fix))")
@@ -302,7 +312,7 @@ section yielded no commit id, so their work is not in the union). When the union
 no task rows, or only planning paths — the resolver widens to the phase-directory range and says so
 (`status: degraded`, `reason`); an unreadable phase or repository is `unresolvable`, never an empty
 scope that reports success. Its `rangeBase` (the parent of the commit that first added the phase
-directory, or `LAST_REVIEW_COMMIT` when a prior review exists — #3661) is `DIFF_BASE`, kept only for
+directory, or `LAST_REVIEW_COMMIT` when a prior review exists and no `--files` — #3661) is `DIFF_BASE`, kept only for
 the reviewer lanes that need an anchor sha.
 ```bash
 # Exit 69 (UNAVAILABLE) is the resolver saying "could not look" (`status: unresolvable`): its JSON
@@ -318,6 +328,8 @@ SCOPE_STATUS=$(scope_field status); [ -n "$SCOPE_STATUS" ] || SCOPE_STATUS="unre
 SCOPE_REASON=$(scope_field reason)
 SCOPE_SOURCE=$(scope_field source)
 DIFF_BASE=$(scope_field rangeBase)
+# #6474: --files keeps the phase-start base
+[ -n "$FILES_OVERRIDE" ] && [ -n "$LAST_REVIEW_COMMIT" ] && DIFF_BASE=$(SCOPE_JSON=$(gsd_run check evaluation-scope --phase "$PADDED_PHASE" --raw 2>/dev/null) && scope_field rangeBase)
 SCOPE_FILES=$(scope_field files)
 
 if [ "$SCOPE_STATUS" != "resolved" ]; then
@@ -701,7 +713,7 @@ if [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ] && [ -z "$DIFF_BASE" ]; then
   # dispatch-step's provenance check would fail closed on an empty --base-sha anyway, but
   # silently — explain why explicitly requested lanes did not run instead of letting that
   # generic rejection stand unexplained.
-  echo "Warning: external reviewer lane(s) requested (${EXPLICIT_REVIEWER_SLUGS[*]}) but no diff base could be resolved (no prior review, no phase-start commit) — skipping external dispatch." >&2
+  echo "Warning: external reviewer lane(s) requested (${EXPLICIT_REVIEWER_SLUGS[*]}) but no diff base could be resolved (no phase-start commit or prior review) — skipping external dispatch." >&2
 elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
   # #4209 R5: a dedicated run-scoped temp dir (same `${TMPDIR:-/tmp}/gsd-review-*` convention as review.md's
   # gather_context), not $PHASE_DIR: lane artifacts are read-once evidence for THIS run, never committed, and a
@@ -837,7 +849,7 @@ below, beside — never instead of — `${AGENT_SKILLS_REVIEWER}`:
 ```bash
 REVIEWER_POINT=$(gsd_run query config-get workflow.code_review_point --raw 2>/dev/null) || REVIEWER_POINT="execute:post"
 case "$REVIEWER_POINT" in execute:post|execute:wave:post) ;; *) REVIEWER_POINT="execute:post" ;; esac
-REVIEWER_HOOKS_JSON=$(gsd_run loop render-hooks "${REVIEWER_POINT}" --raw 2>/dev/null) || REVIEWER_HOOKS_JSON=""
+REVIEWER_HOOKS_JSON=$(gsd_run loop render-hooks "${REVIEWER_POINT}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || REVIEWER_HOOKS_JSON=""
 if [[ "$REVIEWER_HOOKS_JSON" == @file:* ]]; then REVIEWER_HOOKS_JSON=$(cat "${REVIEWER_HOOKS_JSON#@file:}" 2>/dev/null || true); fi
 # A literal closing tag inside a fragment is escaped so third-party text cannot end the block early.
 REVIEWER_CONTRIBUTIONS=$(printf '%s' "$REVIEWER_HOOKS_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const h=(JSON.parse(s).activeHooks||[]).filter(x=>x&&x.kind==="contribution"&&x.into==="code-reviewer"&&x.fragment&&typeof x.fragment.inline==="string"&&x.fragment.inline!=="").map(x=>x.fragment.inline.split("</capability_review_rules>").join("<"+String.fromCharCode(92)+"/capability_review_rules>"));if(h.length)process.stdout.write("<capability_review_rules>\n"+h.join("\n\n")+"\n</capability_review_rules>")}catch(e){}})' 2>/dev/null || true)

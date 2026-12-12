@@ -29,7 +29,7 @@ import type { Evidence } from './gate-evidence.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 const { planningPaths, findContextMdIn } = planningWorkspace;
-import { parseDecisions, extractDecisions } from './decisions.cjs';
+import { parseDecisions, extractDecisions, citesDecisionId } from './decisions.cjs';
 import { iterateBullets } from './markdown-sectionizer.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
@@ -178,12 +178,17 @@ function parseRequirements(reqMd: unknown): ReqItem[] {
 }
 
 function detectCoverage(items: Item[], planText: string): CoverageRow[] {
+  // #6700: CONTEXT.md decisions follow the gates' lettered-citation rule (D-08a cites D-08 unless D-08a is declared).
+  const declaredDecisionIds = items.filter(it => it.source === 'CONTEXT.md').map(it => it.id);
   return items.map(it => {
     const re = new RegExp('\\b' + escapeRegex(it.id) + '\\b');
+    const covered = it.source === 'CONTEXT.md'
+      ? citesDecisionId(planText, it.id, declaredDecisionIds)
+      : re.test(planText);
     return {
       source: it.source,
       item: it.id,
-      status: re.test(planText) ? 'Covered' : 'Not covered',
+      status: covered ? 'Covered' : 'Not covered',
     };
   });
 }
@@ -467,7 +472,9 @@ function runGapAnalysis(ctx: ProjectContext, phaseDir: string, options: RunGapAn
 
   // Use extractDecisions so gap-checker can distinguish could-not-parse from none-present.
   const ctxExtraction = extractDecisions(ctxMd);
-  const dItems: DecisionItem[] = ctxExtraction.decisions.map(d => ({ ...d, source: 'CONTEXT.md' }));
+  // #6701: the same `trackable` predicate the decision-coverage gate uses (informational, folded, deferred,
+  // Claude's Discretion are never reported as uncovered).
+  const dItems: DecisionItem[] = ctxExtraction.decisions.filter(d => d.trackable).map(d => ({ ...d, source: 'CONTEXT.md' }));
 
   const items: Item[] = [...reqItems, ...dItems];
 

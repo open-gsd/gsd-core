@@ -80,7 +80,7 @@ export function evaluateDecisionCoverageVerify(input: { ctx: ProjectContext; arg
   if (extracted.kind === 'none') {
     return contextMissingSkip();
   }
-  const { trackable: decisions, outcome: decisionOutcome } = extracted.value;
+  const { trackable: decisions, declaredIds, outcome: decisionOutcome } = extracted.value;
 
   // Mirror could-not-parse surface for verify (non-blocking advisory WARN).
   // Fire independent of decisions.length — a parse-miss on any bullet must surface,
@@ -142,7 +142,7 @@ export function evaluateDecisionCoverageVerify(input: { ctx: ProjectContext; arg
   const notHonored: UncoveredItem[] = [];
   let honored = 0;
   for (const decision of decisions) {
-    if (decisionMentioned(haystack, decision)) honored++;
+    if (decisionMentioned(haystack, decision, declaredIds)) honored++;
     else notHonored.push({ id: decision.id, text: decision.text, category: decision.category });
   }
 
