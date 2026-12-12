@@ -30,8 +30,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
 const helpers = require('./helpers.cjs');
+const { runGit, requireExited, OUTCOME, toSeamResult } = require('./helpers/process-seam.cjs');
+const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 
 const WORKFLOWS_DIR = path.resolve(__dirname, '..', '.github', 'workflows');
 
@@ -52,18 +53,6 @@ const THREE_DOT_WORKFLOWS = [
   { file: 'docs-required.yml', consumer: 'scripts/lint-docs-required.cjs' },
 ];
 
-// Bounded: git subprocesses in tests must never hang a CI lane.
-// Bounds the one `git(cwd, args)` helper in this file (10 argv shapes: fixture
-// init/config/add/commit/checkout/60x empty commits, and the runner clones'
-// remote add/fetch/diff). It is its own constant rather than a
-// tests/helpers/timeouts.cjs class because it bounds only this file's mkdtemp
-// fixture git plumbing, including shallow and full fetches.
-// Evidence: worst observed 159.93ms on darwin (p50 17.54ms, p99 76.94ms), margin 187.58x;
-// harness, 10 call sites x 50 runs (5300 spawns) per platform on darwin (node v26.13.0)
-// and linux (node:24 in docker), 2026-11-08; win32 not measured.
-// Reproduction caveat: the harness ran with base ref HEAD~100, not the test's own base.
-const MUTATION_BASE_REF_GIT_TIMEOUT_MS = 30_000;
-
 /**
  * Environment for every git call below, with EVERY `GIT_*` variable stripped.
  *
@@ -81,7 +70,7 @@ const MUTATION_BASE_REF_GIT_TIMEOUT_MS = 30_000;
  * That failure was previously attributed to `git add .` rehashing O(n²) blobs
  * "before the object write had landed" (see the loop comment below) and worked
  * around by staging one path per iteration. That reduced the churn but not the
- * cause: sequential execFileSync calls cannot race each other's object writes,
+ * cause: sequential git calls cannot race each other's object writes,
  * and the failure persisted — reappearing at a lower commit index on PR branches
  * while `next` stayed green. Making the environment hermetic addresses the
  * mechanism rather than the symptom; the single-path staging below is kept
@@ -95,14 +84,41 @@ function gitEnv() {
   return env;
 }
 
-function git(cwd, args) {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    timeout: MUTATION_BASE_REF_GIT_TIMEOUT_MS,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: gitEnv(),
-  });
+/**
+ * Run git to completion and return its stdout (#7167). No wall-clock guess: the
+ * process seam's backstop is the only bound, and the seam closes stdin. A fixed
+ * 30 s timeout killed the --depth=61 fetch on a loaded Windows runner, and the
+ * kill read as "the three-dot diff did not resolve". requireExited throws for a
+ * git that did not run to completion (its message carries signal, duration and
+ * pid); throwIfFailed then throws for a non-zero exit, with `outcome` EXITED.
+ * `run` is the seam call, injectable so the tests below can hand in a result.
+ */
+function git(cwd, args, run = runGit) {
+  const label = `git ${args.join(' ')}`;
+  const r = requireExited(run(args, { cwd, env: gitEnv() }), label);
+  throwIfFailed(r, label);
+  return r.stdout;
+}
+
+/**
+ * A runner's base fetch then three-dot diff. A shallow base ref can fail during
+ * the FETCH itself ("unable to parse commit" — the boundary commit's parent is
+ * unavailable) or leave the DIFF to fail with "no merge base". Which of the two
+ * git picks is version/transport dependent: the guard below passed on ubuntu-22
+ * and windows-24 and failed on ubuntu-24 for the same commit. Both mean the same
+ * thing — a shallow base ref cannot resolve the three-dot diff — so both are
+ * recorded as ok:false. Only a git that ran to completion and exited non-zero is
+ * recorded; a git that was killed, timed out or never started is rethrown, so a
+ * kill can never pass for a shallow-history failure (#7167).
+ */
+function fetchAndDiff(dir, baseFetchArgs, run = runGit) {
+  try {
+    git(dir, ['fetch', '--quiet', 'origin', 'base', ...baseFetchArgs], run);
+    return { ok: true, out: git(dir, ['diff', '--name-only', 'origin/base...HEAD'], run).trim() };
+  } catch (err) {
+    if (err.outcome !== OUTCOME.EXITED) throw err;
+    return { ok: false, err: String(err.stderr || err.message) };
+  }
 }
 
 /**
@@ -252,21 +268,7 @@ describe('#2452 CI gates: base-ref fetch must preserve ancestry', () => {
         git(dir, ['remote', 'add', 'origin', origin]);
         git(dir, ['fetch', '--quiet', 'origin', 'feature']);
         git(dir, ['checkout', '--quiet', 'FETCH_HEAD']);
-        // The FETCH is inside the try, not before it. A base fetch whose shallow
-        // boundary lands short of the merge base can fail during the FETCH itself
-        // ("unable to parse commit" — the boundary commit's parent is unavailable)
-        // rather than succeeding and leaving the DIFF to fail with "no merge base".
-        // Which of the two git picks is version/transport dependent: this test
-        // passed on ubuntu-22 and windows-24 and failed on ubuntu-24 for the same
-        // commit. Both outcomes mean the same thing for what this guard protects —
-        // a shallow base ref cannot resolve the three-dot diff — so both are
-        // recorded as ok:false instead of one of them escaping as a crash.
-        try {
-          git(dir, ['fetch', '--quiet', 'origin', 'base', ...baseFetchArgs]);
-          return { ok: true, out: git(dir, ['diff', '--name-only', 'origin/base...HEAD']).trim() };
-        } catch (err) {
-          return { ok: false, err: String(err.stderr || err.message) };
-        }
+        return fetchAndDiff(dir, baseFetchArgs);
       }
 
       // (a) --depth=1 — mutation.yml's pre-fix command. Always broken.
@@ -319,5 +321,36 @@ describe('#2452 CI gates: base-ref fetch must preserve ancestry', () => {
     } finally {
       helpers.cleanup(tmp);
     }
+  });
+});
+
+describe('#7167 a git that did not finish is never recorded as a shallow-history failure', () => {
+  // A seam stand-in: every git call fetchAndDiff makes returns this one result.
+  const runReturning = (raw) => () => toSeamResult(raw, { startedAtMs: 0, endedAtMs: 0, durationMs: 0 });
+
+  test('a git killed at the backstop is rethrown, not recorded as ok:false', () => {
+    const run = runReturning({
+      error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }),
+      status: null, signal: 'SIGTERM', stdout: '', stderr: '',
+    });
+    assert.throws(() => fetchAndDiff('.', ['--depth=61'], run), /did not run to completion: outcome=timed_out/);
+  });
+
+  test('a git that never started is rethrown', () => {
+    const run = runReturning({
+      error: Object.assign(new Error('spawnSync git ENOENT'), { code: 'ENOENT' }),
+      status: null, signal: null, stdout: '', stderr: '',
+    });
+    assert.throws(() => fetchAndDiff('.', ['--depth=61'], run), /did not run to completion: outcome=spawn_failed/);
+  });
+
+  test('a git that exited non-zero is recorded as ok:false with its stderr', () => {
+    const run = runReturning({ status: 128, signal: null, stdout: '', stderr: 'fatal: shallow boundary\n' });
+    assert.deepEqual(fetchAndDiff('.', ['--depth=1'], run), { ok: false, err: 'fatal: shallow boundary\n' });
+  });
+
+  test('a git that exited 0 is recorded as ok:true with the diff output', () => {
+    const run = runReturning({ status: 0, signal: null, stdout: 'covered.cts\n', stderr: '' });
+    assert.deepEqual(fetchAndDiff('.', [], run), { ok: true, out: 'covered.cts' });
   });
 });
