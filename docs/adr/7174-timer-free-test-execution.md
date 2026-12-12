@@ -33,7 +33,7 @@ A child spawned by a test can block on only a few things, and the seam removes e
 | Blocks on | Removed by (all in the seam, the only spawn path tests may use) |
 |---|---|
 | stdin | Already true: with no `input`, `spawnSync`'s pipe stdin closes at once (`process-seam.cjs:434-437`). The async path stops holding stdin open (`holdStdin`); the tests that need held stdin get a dedicated fixture that writes and then ends it. |
-| A prompt (git credentials, npm confirm, SSH, an update notifier) | Non-interactive environment defaults that a caller's `env` can override: `CI=1`, `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `GIT_SSH_COMMAND='ssh -o BatchMode=yes'`, `npm_config_yes=true`, `NO_UPDATE_NOTIFIER=1`, `npm_config_update_notifier=false`. `runGit` also adds `-c credential.interactive=false`. |
+| A prompt (git credentials, npm confirm, SSH, an update notifier) | Non-interactive environment defaults that a caller's `env` can override: `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `GIT_SSH_COMMAND='ssh -o BatchMode=yes'`, `npm_config_yes=true`, `NO_UPDATE_NOTIFIER=1`, `npm_config_update_notifier=false`. `runGit` also adds `-c credential.interactive=false`. `CI` is not a default: it is a mode switch that tests clear on purpose to mean "off CI" (`tests/bash-probe.test.cjs`), and the variables above already keep a child from prompting. |
 | The network | Tests run offline: `HTTP_PROXY`/`HTTPS_PROXY` point at a closed local port and `npm_config_offline=true`, so a network call fails at once with a connection error instead of waiting. A test that needs the network supplies its own local server. |
 | Its own output pipe filling up | Unchanged: `maxBuffer` yields `BUFFER_OVERFLOW`. That is a size limit, not a clock. |
 
@@ -63,7 +63,7 @@ Neither the tests, the runner nor the CI test jobs set a bound. A run that reall
 
 - **Gained:** no false kills on slow runners. The machinery that kept runs under a clock goes away. A hang reports which child and which test.
 - **Cost:** a genuine hang now holds its CI lane until someone cancels the run or the platform ends the job, instead of failing at 60 s. That costs runner minutes and queue time on the rare real bug. Prevention exists to keep it rare, the ledger keeps it diagnosable, and the open-record step tells whoever cancels the run which child hung.
-- **Risk:** the default environment changes what some children see (`CI=1`, offline). A test that relied on network access or interactive behaviour shows up as a failure in the migration PR, which is where it should show up.
+- **Risk:** the default environment changes what some children see (offline, no prompts). A test that relied on network access or interactive behaviour shows up as a failure in the migration PR, which is where it should show up.
 
 ## Migration
 
