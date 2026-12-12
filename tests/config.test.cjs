@@ -5288,6 +5288,36 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
     });
   }
 
+  // The key checks are config-new-project's, and each refusal names the verb that
+  // was run, so a dotted key or a value given to a whole section points the user
+  // at config-save-defaults, not at project creation.
+  for (const [label, settings, opening] of [
+    ['a dotted key', { 'workflow.research': true }, 'Invalid choice key "workflow.research" for config-save-defaults.'],
+    ['a value given to a section', { workflow: true }, 'Invalid choice "workflow" for config-save-defaults: it is a section'],
+  ]) {
+    test(`${label} is refused in a message that names config-save-defaults`, (t) => {
+      const { defaultsPath, run } = storeWith(t, BEFORE);
+      const result = run([JSON.stringify(settings)]);
+      assertRefused(result, 'config_invalid_key');
+      const { message } = JSON.parse(result.error);
+      assert.ok(message.startsWith(opening), message);
+      assert.ok(!message.includes('config-new-project'), message);
+      assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
+    });
+  }
+
+  // A numeric setting in a section other than workflow is saved as a number and
+  // reaches a new project made from the store.
+  test('a saved git.commit_timeout_ms is stored and reaches a new project', (t) => {
+    const { gsdHome, save, read } = storeWith(t, BEFORE);
+    assert.ok(save({ git: { commit_timeout_ms: 45000 } }).success);
+    assert.deepStrictEqual(read(), { model_profile: 'quality', git: { commit_timeout_ms: 45000 } });
+    const projectDir = tempProject(t);
+    assert.ok(runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome }).success);
+    const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+    assert.strictEqual(written.git.commit_timeout_ms, 45000);
+  });
+
   // Which reason each prototype-member name gets. As a setting or section key it
   // is an unknown key, and the refusal suggests nothing (an inherited lookup
   // would suggest `[object Object]` for `__proto__` and
