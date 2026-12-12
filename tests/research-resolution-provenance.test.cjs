@@ -385,9 +385,15 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     assert.match(step4, /\*\*If plan-phase printed `PLANNING STOPPED`:\*\* a research question needs a user ruling \(`gsd-core\/references\/revision-loop\.md`, Resolve\), which no review cycle can supply\. Display that line and exit this workflow without converging; do not count plans or start step 5\./);
     assert.ok(step4.indexOf('PLANNING STOPPED') < step4.indexOf('PLAN_COUNT=$('), 'step 4 reads the stop before it counts plans');
     const replan = span(conv, '### 5d. Replan (Inline)', /\n<\/process>/).replace(/\s+/g, ' ');
-    assert.match(replan, /\*\*If plan-phase printed `PLANNING STOPPED` instead:\*\* stop as step 4 does: display that line and exit this workflow without converging; never go back to step 5a\./);
+    assert.match(replan, /\*\*If plan-phase printed `PLANNING STOPPED` instead:\*\* stop as step 4 does: display that line and step 4's replan line, and exit this workflow without converging; never go back to step 5a\./);
     assert.ok(replan.indexOf('PLANNING STOPPED') < replan.indexOf('go back to **step 5a**'), '5d reads the stop before it loops');
     assert.match(conv, /- \[ \] A plan-phase run that prints `PLANNING STOPPED` \(step 4 or 5d\) ends the workflow; it never converges/);
+    // Step 4 skips planning, and with it the plan checker, while plans exist, and the stop leaves them on disk, so
+    // the stop names the plan-phase replan to make before this workflow runs again.
+    assert.match(step4, /\*\*If `has_plans` is true:\*\* Skip to step 5\./);
+    assert.match(step4, /This stop, and 5d's, leaves the plans on disk, and a later run of this workflow skips step 4 while they exist, so no plan checker would raise the question again\. With that line, also display: `Rule the open question, then run \/gsd:plan-phase \{PHASE\} \{GSD_WS\} and choose Replan from scratch before you run this workflow again\.`/);
+    // The on-escalation note names exits that print no CONVERGENCE_STATUS line; these stops are among them.
+    assert.match(conv.replace(/\s+/g, ' '), /an unreadable REVIEWS\.md, or a `PLANNING STOPPED` stop at step 4 or 5d ends earlier and emits none/);
   });
 
   // discuss-phase's chain runs plan-phase with --auto, so a research question stops it at once; its return table
