@@ -6,12 +6,12 @@
  *     executor is told to Read in full;
  *   - the bound sequential root-pin guard is written once per run to a file in
  *     the checkout's git dir, followed by a line printing `gsd-root-pin-ok`, and
- *     each <project_root_pin> block carries one line that requires that output
- *     and otherwise prints FATAL and exits 1.
+ *     each <project_root_pin> block carries one line that requires exit 0 and
+ *     that output and otherwise prints FATAL and exits 1.
  *
- * The rows run the shipped config read, write step and block line against
- * real git fixtures; each block-line row runs a write on the next line of the
- * same shell, as an executor running the pin and a commit in one call would.
+ * The rows run the shipped config read in a temp project, and the write step (without its shared gsd_run
+ * preamble) and the block line against real git fixtures; each block-line row runs a write on the next line of
+ * the same shell, as an executor running the pin and a commit in one call would.
  */
 
 // Source text is the product here (#5080): execute-phase.md, the

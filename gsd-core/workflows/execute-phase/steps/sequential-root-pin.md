@@ -48,9 +48,9 @@ echo "ROOT_PIN_FILE=$ROOT_PIN_FILE"
 ```
 
 A shell that did not inherit `ORCHESTRATOR_WT` re-pins it with `gsd_run query project-context --raw`. The
-self-check runs the temp file from the pinned checkout, where it must exit 0 and print
-`gsd-root-pin-ok`, and from a new checkout with one empty commit, where it must not print it; only a file that
-passes both is renamed into place. A failed self-check halts the phase (surface a blocker); never
+self-check runs the temp file from the pinned checkout, where it must exit 0 with
+`gsd-root-pin-ok` as its output, and from a new checkout with one empty commit, where its output must differ; only a
+file that passes both is renamed into place. A failed self-check halts the phase (surface a blocker); never
 dispatch against that file. The quoted heredoc stops anything expanding at write time. Rewrite
 the file on every run and reuse it for every later sequential dispatch in the run. Each
 dispatch's `<project_root_pin>` block then holds this one line, with the printed
@@ -61,7 +61,7 @@ if ! GSD_PIN_OUT=$(BASH_ENV='' bash '<absolute value of $ROOT_PIN_FILE>') || [ "
 ```
 
 The line passes only when the file exits 0 and prints `gsd-root-pin-ok`, which the bound guard does only from
-the pinned checkout or an immediate submodule of it, as the inline guard allows. A missing, empty or cut-short file, an unbound pin and a foreign checkout
+the pinned checkout or an immediate submodule of it, as the inline guard allows. A missing or empty file, one cut off before its last line, an unbound pin and a foreign checkout
 all print FATAL and exit 1, which also stops any command after it in the same shell. The empty
 `BASH_ENV=''` keeps the child `bash` from sourcing a startup file first.
 
