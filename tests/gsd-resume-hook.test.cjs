@@ -845,26 +845,64 @@ describe('registration', () => {
 
 // --- end to end: the real scripts under a launcher named `claude` (hostProcess is null on win32 by design) ---------
 /**
- * Whether the real `hostProcess()` identifies a launcher whose executable is a symlink named `claude` on this
- * machine. It fails closed by design (null when the process table cannot be read), so an environment whose lookup
- * returns null cannot run the cycle: the block is skipped there and the reason carries what the lookup returned.
+ * The launcher's first line. `hostProcess()` matches a process's command name, and Linux reports the main thread's
+ * name there (`MainThread` on Node 24, `node-MainThread` on Node 26), not the `claude` symlink the launcher was started
+ * through, so on Linux the launcher names itself `claude`. macOS reports the executable path, which already ends in
+ * the symlink's name, so the launcher keeps its default title there (#7081).
  */
-function hostLookupVerdict() {
-  if (process.platform === 'win32') return 'hostProcess returns null on win32 (documented degraded mode)';
+const LAUNCHER_PRELUDE = process.platform === 'linux' ? "process.title = 'claude';\n" : '';
+
+/** A `claude` launcher: an executable symlink named `claude` and `body` as its script, behind the prelude. */
+function launcher(body) {
   const bin = tmp();
   fs.symlinkSync(process.execPath, path.join(bin, 'claude'));
-  const probe = path.join(bin, 'probe.js');
-  fs.writeFileSync(probe, `
+  const script = path.join(bin, 'launcher.js');
+  fs.writeFileSync(script, LAUNCHER_PRELUDE + body);
+  return { claude: path.join(bin, 'claude'), script };
+}
+
+/**
+ * What the real `hostProcess()` resolves for a child of a `claude` launcher on this machine: `{ launcherPid, found }`
+ * plus the launcher's exit status and stderr. Never throws.
+ */
+function probeHostLookup() {
+  const { claude, script } = launcher(`
     const { spawnSync } = require('node:child_process');
     const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(require(process.argv[1]).hostProcess()))', ${JSON.stringify(path.join(__dirname, '..', 'hooks', 'lib', 'autopause-shared.js'))}], { encoding: 'utf8' });
-    process.stdout.write(r.stdout);
+    let found = null;
+    try { found = JSON.parse(r.stdout || 'null'); } catch {}
+    process.stdout.write(JSON.stringify({ launcherPid: process.pid, found }));
   `);
-  const r = spawnSync(path.join(bin, 'claude'), [probe], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: tmp() }) });
-  const found = r.status === 0 ? JSON.parse(r.stdout || 'null') : null;
-  return found !== null && Number.isInteger(found.pid) ? null : `hostProcess() returned ${r.stdout || `nothing (exit ${r.status}: ${r.stderr})`} under a launcher named claude on ${process.platform}`;
+  const r = spawnSync(claude, [script], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: tmp() }) });
+  let out = {};
+  try { out = r.status === 0 ? JSON.parse(r.stdout) : {}; } catch {}
+  return { launcherPid: out.launcherPid ?? null, found: out.found ?? null, status: r.status, stderr: r.stderr };
 }
-const unsupported = hostLookupVerdict();
-const e2e = unsupported === null ? {} : { skip: unsupported };
+
+const HOST_VERDICT = Object.freeze({ WIN32: 'win32', NOT_FOUND: 'not-found', OTHER_PROCESS: 'other-process' });
+
+/**
+ * Whether the end-to-end block can run: null when the host lookup resolved the launcher itself, else why not. The
+ * hooks key their records on the host pid and the block asserts the launcher's pid, so any other host (an outer
+ * Claude Code session running the suite) cannot run the cycle and skips. The lookup fails closed by design (null when
+ * the process table cannot be read), and win32 is its documented degraded mode.
+ */
+function hostLookupVerdict({ platform, found, launcherPid }) {
+  if (platform === 'win32') return { kind: HOST_VERDICT.WIN32, foundPid: null };
+  const foundPid = found !== null && typeof found === 'object' && Number.isInteger(found.pid) ? found.pid : null;
+  if (foundPid === null) return { kind: HOST_VERDICT.NOT_FOUND, foundPid: null };
+  return foundPid === launcherPid ? null : { kind: HOST_VERDICT.OTHER_PROCESS, foundPid };
+}
+
+function skipReason(verdict, probe) {
+  if (verdict.kind === HOST_VERDICT.WIN32) return 'hostProcess returns null on win32 (documented degraded mode)';
+  if (verdict.kind === HOST_VERDICT.OTHER_PROCESS) return `hostProcess() resolved pid ${verdict.foundPid}, not the claude launcher (pid ${probe.launcherPid}), on ${process.platform}: an outer claude process is the host`;
+  return `hostProcess() resolved no host under a launcher named claude on ${process.platform} (launcher exit ${probe.status}${probe.stderr ? `: ${probe.stderr}` : ''})`;
+}
+
+const hostProbe = process.platform === 'win32' ? { launcherPid: null, found: null, status: null, stderr: '' } : probeHostLookup();
+const verdict = hostLookupVerdict({ platform: process.platform, found: hostProbe.found, launcherPid: hostProbe.launcherPid });
+const e2e = verdict === null ? {} : { skip: skipReason(verdict, hostProbe) };
 
 describe('the end-to-end support probe (#7081)', () => {
   test('hostLookupVerdictSameProcess: the launcher itself resolved as the host supports the block', () => {
@@ -933,10 +971,7 @@ describe('end to end: pause, clear, resume on a scratch git project', e2e, () =>
    * give files a modification time after the host started (the pause hook's "newer than the session" floor).
    */
   function underClaude(steps) {
-    const bin = tmp();
-    fs.symlinkSync(process.execPath, path.join(bin, 'claude'));
-    const launcher = path.join(bin, 'launcher.js');
-    fs.writeFileSync(launcher, `
+    const { claude, script } = launcher(`
       const { spawnSync } = require('node:child_process');
       const fs = require('node:fs');
       const out = [];
@@ -948,7 +983,7 @@ describe('end to end: pause, clear, resume on a scratch git project', e2e, () =>
       }
       process.stdout.write(JSON.stringify({ pid: process.pid, out }));
     `);
-    const r = spawnSync(path.join(bin, 'claude'), [launcher, JSON.stringify(steps)], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: steps[0].env });
+    const r = spawnSync(claude, [script, JSON.stringify(steps)], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: steps[0].env });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   }
