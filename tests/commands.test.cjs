@@ -14,7 +14,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { runGsdTools, createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
+const { runGsdTools, runGsdToolsCaptured, createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
+const { persistLaneEvidence, laneStatePath } = require('../gsd-core/bin/lib/lane-evidence.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { collectSections, tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
@@ -6415,6 +6417,27 @@ describe('gsd-tools.cjs dispatch/help/skip-list parity (DEFECT.GENERATIVE-FIX, #
       'context-predicates must be in SKIP_ROOT_RESOLUTION (it is a pure repo-root CONTEXT.md ' +
       'read, like prompt-budget, and must work with no .planning/ directory present)',
     );
+  });
+
+  test('lane-evidence verbs are routed, listed in --help and skip root resolution (#5019)', () => {
+    const help = parseHelpCommandNames(TOP_LEVEL_USAGE);
+    for (const verb of ['lane-evidence-persist', 'lane-evidence-read', 'lane-evidence-clear']) {
+      assert.ok(Object.prototype.hasOwnProperty.call(HOST_COMMAND_ROUTERS, verb), `${verb} must be routed`);
+      assert.ok(help.includes(verb), `${verb} must be listed in TOP_LEVEL_USAGE`);
+      assert.ok(skipsRootResolution(verb), `${verb} must skip root resolution`);
+    }
+  });
+
+  test('lane-evidence-clear accepts --keep-auto and keeps an auto state (#5019)', (t) => {
+    const dir = createTempDir('gsd-5019-');
+    t.after(() => cleanup(dir));
+    const review = path.join(dir, '01-REVIEW.md');
+    fs.mkdirSync(path.join(dir, 'gsd-review-lanes-abc123'));
+    persistLaneEvidence(review, 'abc123', 'auto', 'block', dir);
+    const env = isolatedEnv({ home: dir, override: { TMPDIR: dir, TEMP: dir, TMP: dir } });
+    const r = runGsdToolsCaptured(['lane-evidence-clear', review, '--keep-auto'], dir, env);
+    assert.strictEqual(r.exitCode, 0, r.stderr);
+    assert.strictEqual(fs.existsSync(laneStatePath(review, dir)), true);
   });
 
   test('SKIP_ROOT_RESOLUTION is not exported as a mutable live Set (DEFECT.MUTABLE-EXPORTED-SET, #2928)', () => {

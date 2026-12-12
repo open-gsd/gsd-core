@@ -188,6 +188,7 @@ module.exports = {
   "tests/kimi-config-toml-symlink.test.cjs",
   "tests/kimi-upgrades.test.cjs",
   "tests/kimi-variant-disambiguation.test.cjs",
+  "tests/lane-evidence.test.cjs",
   "tests/launcher-homes-derivation.test.cjs",
   "tests/launcher-main-checkout-install.test.cjs",
   "tests/library-root-contract.test.cjs",

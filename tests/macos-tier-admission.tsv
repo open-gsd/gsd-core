@@ -170,6 +170,7 @@ tests/issue-version-gate.test.cjs	baseline (#6551)
 tests/kilo-upgrades.test.cjs	baseline (#6551)
 tests/kimi-config-toml-symlink.test.cjs	baseline (#6551)
 tests/kimi-upgrades.test.cjs	baseline (#6551)
+tests/lane-evidence.test.cjs	#5019: joins the tier: its symlinked-state and symlinked-lane-dir cases and its mode and foreign-owner checks are real macOS signal for the non-following reads
 tests/launcher-homes-derivation.test.cjs	baseline (#6551)
 tests/launcher-main-checkout-install.test.cjs	#6046: joins the tier: it runs the shipped launcher snippet under real `bash` and `zsh` against a real linked git worktree, shell and git behavior only a real macOS lane proves
 tests/library-root-contract.test.cjs	#6935: joins the tier: its symlinked-planning-store case is real macOS signal for the pointer read through a symlinked `.planning`
