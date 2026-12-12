@@ -24,9 +24,16 @@ const REQUIRE_ENV_KEYS = ['CI', 'GSD_REQUIRE_BASH_TOOLS'];
 /** True when `cmd` resolves on PATH under bash. `cmd` is an argument to the probe, never part of its shell text. */
 function have(cmd) {
   // Through the process seam (#7179): the seam's default backstop applies. A bash that cannot start
-  // (including win32 with no Git Bash, where runHook returns spawn_failed rather than throwing) is
-  // not an EXITED outcome, so it reads as "tool absent", which is a skip, never a throw.
-  const r = runHook('-c', ['command -v -- "$1"', 'bash', cmd], { interpreter: 'bash' });
+  // (including win32 with no Git Bash, where runHook returns spawn_failed) is not an EXITED outcome,
+  // and a seam that cannot run at all (win32 with gsd-core/bin/lib unbuilt, where runHook throws)
+  // is caught: both read as "tool absent". Off CI that is a skip; under CI or GSD_REQUIRE_BASH_TOOLS
+  // skipUnless turns the false into a load-time throw, so a missing tool never skips silently there.
+  let r;
+  try {
+    r = runHook('-c', ['command -v -- "$1"', 'bash', cmd], { interpreter: 'bash' });
+  } catch {
+    return false;
+  }
   return r.outcome === OUTCOME.EXITED && r.exitCode === 0;
 }
 

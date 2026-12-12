@@ -174,6 +174,10 @@ describe('a guarded suite, run for real (fixture under node --test)', () => {
     ].join('\n'));
     const base = { PATH: process.env.PATH };
     if (process.env.SystemRoot) base.SystemRoot = process.env.SystemRoot;
+    // win32 resolves Git Bash from these (src/runtime-hooks-surface.cts resolveBashExecutable).
+    for (const key of ['GSD_BASH_PATH', 'ProgramFiles', 'ProgramFiles(x86)', 'SystemDrive']) {
+      if (process.env[key] !== undefined) base[key] = process.env[key];
+    }
     // tap is the reporter scripts/run-tests.cjs gives its own chunks; the seam's default bound applies.
     const result = runNode(['--test', '--test-reporter=tap', file], {
       env: isolatedEnv({ home: dir, base, override: extra }),
