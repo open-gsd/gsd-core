@@ -27,7 +27,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { runNode } = require('./helpers/process-seam.cjs');
+const { runNode, runGit, requireExited } = require('./helpers/process-seam.cjs');
+const { parseLedger, diffTierAgainstLedger, assertTierMatchesLedger } = require('./helpers/tier-admission-ledger.cjs');
 const {
   classifyContent,
   classifyUnstrippedContent,
@@ -49,29 +50,19 @@ const SCRIPT = path.join(ROOT, 'scripts', 'gen-platform-conformance-tier.cjs');
 const GENERATED_PATH = path.join(ROOT, 'scripts', 'lib', 'platform-conformance-tier.generated.cjs');
 const MACOS_GENERATED_PATH = path.join(ROOT, 'scripts', 'lib', 'macos-conformance-tier.generated.cjs');
 
-// Size baselines, not derived facts: each tier is bounded by its own file count (ADR-4641, amended by #6551;
-// they replace the ratios of that ADR's section 3, which moved whenever unrelated tests were deleted). A file
-// joining a tier is a deliberate edit of the constant, with the reason in review; a tier that shrank lowers the
-// constant in the same change, so the bound only tightens. Do not raise a number to make a red test green.
-// The count is a fresh sweep of the live tree, the same one the committed generated lists carry. An equal-count
-// swap (one signal-bearing file in, one tier file out) is caught by the list-equality assertions below, not here.
-const WINDOWS_TIER_SIZE_BASELINE = 383; // +1 (#5491): tests/review-read-check.test.cjs joins the tier: it spawns `mkfifo` through the process seam (runHook interpreter) for its FIFO-plan containment cases, which carry the win32 skip; +1 (#6511): tests/post-merge-gate-install-6511.test.cjs runs the shipped post-merge gate blocks under a real `bash` (runHook interpreter), the signal the tier exists for; +2 (#5807): tests/codex-config-agents-part-2.test.cjs and part-3 carry the install-driving blocks split out of tests/codex-config-agents.test.cjs, which was already in the tier (they run the shipped installer in-process on a real Windows lane); +1 (#7102): the secret-read-guard split parts already counted by the generated list; +1 (#6818): tests/gsd-validate-commit-argv-conversion.test.cjs joins the tier: it runs the shipped commit validator under a real `bash` (runHook interpreter) with a PATH shim, the Windows Git Bash argument conversion it models only a real Windows lane proves; +1 (#6560): tests/gsd-secret-read-guard-exempt-readings-6560.test.cjs spawns the shipped hook and a real git repo through the process seam, the signal the tier exists for; +1 (#6046): tests/launcher-main-checkout-install.test.cjs joins the tier: it runs the shipped launcher snippet under a real `bash` against a real linked git worktree (git and path behavior only a real Windows lane proves) and carries the win32 skip; +1 (#7028): tests/gsd-resume-hook.test.cjs joins the tier: it runs the shipped SessionStart hook script and the process-table host lookup under a `claude`-named launcher and creates a real executable symlink, path and process behavior only a real Windows lane proves (the end-to-end cases skip themselves on win32); +1 (#6982): tests/shell-tool-guard-coverage.test.cjs joins the tier: it runs the shipped commit, secret-read and workflow guards as real subprocesses (shell guard behavior only a real Windows lane proves); +1 (#7027): tests/gsd-pause-hook.test.cjs joins the tier: it runs the shipped Stop hook script and the process-table host lookup, and creates a real directory symlink (the case skips itself when symlink creation fails), path and process behavior only a real Windows lane proves; +1 (#6045): tests/execution-target-containment.test.cjs joins the tier: it creates a real linked git worktree and a symlinked directory (the case skips itself when symlink creation fails), path behavior only a real Windows lane proves; +1 (#6935): tests/library-root-contract.test.cjs joins the tier: its symlinked-planning-store case is real Windows signal (symlink creation needs privilege there and the case skips itself when it fails); +1 (#6798): tests/session-workflow-fences.test.cjs runs the shipped pause and resume shell fences under a real `bash` (runHook interpreter), the signal the tier exists for; +1 (#6797): tests/session-handoff-readers.test.cjs joins the tier: its symlinked-handoff case is real Windows signal (symlink creation needs privilege there and the case skips itself when it fails); +2 (#6796): tests/session-store.test.cjs and tests/session-verbs.test.cjs join the tier: their handoff-symlink and sessions-directory-symlink cases are real Windows signal (symlink creation needs privilege there and each case skips itself when it fails); +1 (#6719): tests/project-skills-manifest.test.cjs joins the tier: it lists a skill directory that is a symlink or junction, a behavior only a real Windows lane can prove; +1 (#4696): tests/tdd-gate-split-dispatch.test.cjs runs the shipped execute-phase split-decision block under a real `bash` (runHook interpreter); +1 (#4647): tests/seed-close.test.cjs runs the shipped plant-seed parse-idea block under a real `bash` (runHook interpreter), the signal the tier exists for; +1: tests/6451-tdd-deviation-acceptance.test.cjs joins the tier (#6451); -2 (#6039): wave 4 moved 2 files off the lane (env literal only); +1: tests/6503-api-coverage-probe-install-lookup.test.cjs joins the tier (#6503): spawns POSIX sh through the process seam, carries the win32 skip; +1 (#5249): tests/health-diagnostic-rules/project-skills-budget.test.cjs joins the tier: its symlinked-skill-directory case is real Windows signal (symlink creation needs privilege there and the case skips itself when it fails); +1 (#6237): tests/code-review-flags.test.cjs joins the tier: it runs the shipped code-review flag-capture block under a real `bash` (execFileSync interpreter), the signal the tier exists for; +1 (#6698): tests/requirements-gap-closure-guard-6698.test.cjs runs the shipped update_requirements block under a real `bash` (runHook interpreter), the signal the tier exists for; +1 (#6925): tests/render-hooks-workstream-6925.test.cjs joins the tier: it runs every workflow `loop render-hooks` call line under a POSIX shell with a stub gsd_run, the `${GSD_WS:+--ws=${GSD_WS##* }}` expansion a real Windows Git Bash lane proves; +1 (#6683): tests/new-project-saved-defaults-gate.test.cjs runs the shipped saved-defaults gate block under a real `bash`, the signal the tier exists for; +1 (#6692): tests/ingest-classifier-output-file-6692.test.cjs runs the shipped classifier fence under a real `bash`, the signal the tier exists for; +1 (#6146): tests/state-io.test.cjs joins the tier: its confinement cases create file, directory, dangling and symlinked-root links (symlink creation needs privilege there and each case skips itself when it fails), real Windows signal for the realpath containment; +1 (#7148): tests/spawn-timeout-below-backstop.test.cjs joins via raw-child-process because its lint fixtures spell the module name (the same over-inclusion as tests/no-unbounded-spawn.test.cjs); it spawns nothing
-const MACOS_TIER_SIZE_BASELINE = 324; // +1 (#5491): tests/review-read-check.test.cjs joins the tier: its symlink-out-of-repo and FIFO plan cases are real macOS signal for the read check's containment; +1 (#6818): tests/gsd-validate-commit-argv-conversion.test.cjs joins the tier: it runs the shipped commit validator under a real `bash` (runHook interpreter) with a PATH shim; +1 (#6560): tests/gsd-secret-read-guard-exempt-readings-6560.test.cjs spawns the shipped hook and a real git repo through the process seam, shell and git behavior only a real macOS lane proves; +1 (#6046): tests/launcher-main-checkout-install.test.cjs joins the tier: it runs the shipped launcher snippet under real `bash` and `zsh` against a real linked git worktree, shell and git behavior only a real macOS lane proves; +1 (#7028): tests/gsd-resume-hook.test.cjs joins the tier: it runs the shipped SessionStart hook script and the `ps` host-process lookup under a `claude`-named launcher and creates a real executable symlink, behavior only a real macOS lane proves; +1 (#7027): tests/gsd-pause-hook.test.cjs joins the tier: it runs the shipped Stop hook script and the `ps` host-process lookup and creates a real directory symlink, behavior only a real macOS lane proves; +1 (#6045): tests/execution-target-containment.test.cjs joins the tier: it creates a real linked git worktree and a symlinked directory, path behavior only a real macOS lane proves; +1 (#6898): tests/skip-root-resolution-invoking-dir.test.cjs joins the tier: it creates a real linked git worktree and runs the file-path verbs and research-store from it, git behavior only a real macOS lane proves; +1 (#6935): tests/library-root-contract.test.cjs joins the tier: its symlinked-planning-store case is real macOS signal for the pointer read through a symlinked `.planning`; +1 (#4944): zsh shell coverage in tests/milestone.test.cjs routes it to the real macOS tier; +1 (#6797): tests/session-handoff-readers.test.cjs joins the tier: its symlinked-handoff case is real macOS signal for the statusline's non-following read; +2 (#6796): tests/session-store.test.cjs and tests/session-verbs.test.cjs join the tier: their symlink cases are real macOS signal for the non-following reads and the symlink-refusing record write; +1 (#6719): tests/project-skills-manifest.test.cjs joins the tier: it lists a symlinked skill directory on the macOS lane; +1 (#4696): tests/tdd-gate-split-dispatch.test.cjs runs the shipped execute-phase split-decision block under a real `bash` (runHook interpreter); +1: tests/6420-plan-document-linear.test.cjs joins the tier (#6420); -2: contributor-standards and verification-overrides became text contracts (#6577); -1 earlier: debugger-semantic-recall (#6566); +1: tests/6503-api-coverage-probe-install-lookup.test.cjs joins the tier (#6503): spawns POSIX sh through the process seam, carries the win32 skip; +1 (#5249): tests/health-diagnostic-rules/project-skills-budget.test.cjs joins the tier: its symlinked-skill-directory case is real macOS signal (symlink creation needs privilege there and the case skips itself when it fails); +4 (#7102): tests/gsd-secret-read-guard-part-2.test.cjs through part-5 carry the describe blocks split out of tests/gsd-secret-read-guard.test.cjs, which was already in the tier (the hook spawns real subprocesses and reads real paths, shell and path behavior only a real macOS lane proves); +2 (#6146): tests/state-io.test.cjs and tests/gsd-mcp-server.test.cjs join the tier: their confinement cases create file, directory, dangling and symlinked-root links, real macOS signal for the realpath containment (/var vs /private/var temp roots)
-
-// A tier of `count` files against its committed baseline: nonzero, not above, not below.
-function assertTierAtBaseline(count, baseline, label, constantName) {
-  assert.ok(count > 0, `expected a nonzero ${label} conformance tier`);
-  assert.ok(
-    count <= baseline,
-    `the ${label} conformance tier grew to ${count} files, above its baseline of ${baseline} (ADR-4641 amended by #6551). ` +
-      `A file joining the tier is a deliberate change: raise ${constantName} to ${count} in this PR and say why.`,
-  );
-  assert.ok(
-    count >= baseline,
-    `the ${label} conformance tier shrank to ${count} files, below its baseline of ${baseline}. ` +
-      `Lower ${constantName} to ${count} in this PR so the bound keeps tightening.`,
-  );
-}
+// Admission ledgers, not size scalars: each tier is bounded by a committed ledger with one sorted line per tier file
+// (path and reason), and the set of files a fresh sweep puts in the tier must equal the ledger's set in both
+// directions (ADR-4641, amended by #6551 and again by #6958). A file joining a tier adds its own line with the reason;
+// a file leaving it deletes its line, so the bound only tightens. Two branches that admit different files add
+// different lines; lines in different places of the sorted file merge cleanly, which the shared scalar these ledgers
+// replace could not do, and two lines that sort into the same gap can still conflict textually (keep both lines). An
+// equal-count swap (one signal-bearing file in, one tier file out) is a missing line plus a stale line, so it fails
+// here too. Do not add a line to make a red test green: the file joined the tier on a signal, and the reason is the
+// review of that signal.
+const WINDOWS_LEDGER_REL = 'tests/windows-tier-admission.tsv';
+const MACOS_LEDGER_REL = 'tests/macos-tier-admission.tsv';
+const readWindowsLedger = () => fs.readFileSync(path.join(ROOT, WINDOWS_LEDGER_REL), 'utf8');
+const readMacosLedger = () => fs.readFileSync(path.join(ROOT, MACOS_LEDGER_REL), 'utf8');
 
 // Classify each listed test file and count the ones that need a real OS. The
 // tree is walked once and each file read afterwards, so a sibling test that
@@ -81,6 +72,7 @@ function assertTierAtBaseline(count, baseline, label, constantName) {
 function countTierFiles(absPaths, classify, forced = () => false) {
   let tierCount = 0;
   let readCount = 0;
+  const tierFiles = [];
   for (const absPath of absPaths) {
     let content;
     try {
@@ -90,9 +82,12 @@ function countTierFiles(absPaths, classify, forced = () => false) {
       throw err;
     }
     readCount++;
-    if (classify(content).needsRealOs || forced(absPath)) tierCount++;
+    if (classify(content).needsRealOs || forced(absPath)) {
+      tierCount++;
+      tierFiles.push(absPath);
+    }
   }
-  return { tierCount, readCount };
+  return { tierCount, readCount, tierFiles };
 }
 
 // ─── Rows 1-15: classifyContent, pure fixtures ────────────────────────────────
@@ -368,10 +363,9 @@ describe('gen-platform-conformance-tier.cjs — real repo tree (regression)', ()
       fresh = classifyTree(realTestsDir);
     }, 'a full sweep of the real tests/ tree must complete without throwing');
 
-    // The tier is bounded by its own size (WINDOWS_TIER_SIZE_BASELINE, the same
-    // ratchet the #4641 block below enforces), not by a ratio against the live
-    // count of unit-suite files, which moves whenever tests are added or removed.
-    assertTierAtBaseline(fresh.files.length, WINDOWS_TIER_SIZE_BASELINE, 'Windows', 'WINDOWS_TIER_SIZE_BASELINE');
+    // The tier is bounded by its admission ledger (the same one the #4641 block below enforces), not by a ratio
+    // against the live count of unit-suite files, which moves whenever tests are added or removed.
+    assertTierMatchesLedger(assert, fresh.files, readWindowsLedger(), 'Windows', WINDOWS_LEDGER_REL);
 
     delete require.cache[require.resolve(GENERATED_PATH)];
     const committed = require(GENERATED_PATH);
@@ -603,8 +597,8 @@ describe('gen-platform-conformance-tier.cjs — real repo tree, macOS target (re
       fresh = classifyMacosTree(realTestsDir);
     }, 'a full sweep of the real tests/ tree must complete without throwing');
 
-    // Bounded by its own size (MACOS_TIER_SIZE_BASELINE), as the Windows tier is above.
-    assertTierAtBaseline(fresh.files.length, MACOS_TIER_SIZE_BASELINE, 'macOS', 'MACOS_TIER_SIZE_BASELINE');
+    // Bounded by its admission ledger, as the Windows tier is above.
+    assertTierMatchesLedger(assert, fresh.files, readMacosLedger(), 'macOS', MACOS_LEDGER_REL);
 
     delete require.cache[require.resolve(MACOS_GENERATED_PATH)];
     const committed = require(MACOS_GENERATED_PATH);
@@ -640,11 +634,6 @@ describe('gen-platform-conformance-tier.cjs — real repo tree, macOS target (re
 // ─── #4641: narrow the Windows conformance tier away from house-idiom noise ───
 
 describe('conformance tier narrowing (#4641)', () => {
-  // WINDOWS_TIER_SIZE_BASELINE / MACOS_TIER_SIZE_BASELINE are hoisted to
-  // module scope above (shared with the real-repo-tree regression case
-  // further down, which needs the same baseline rather than a second
-  // independently-drifting copy of it).
-
   test('a test file that vanishes between the walk and its read is not counted and does not throw (#6544)', (t) => {
     // tests/run-tests-temp-root.test.cjs writes tests/helpers-4020-probe.test.cjs
     // into the real tests tree and unlinks it afterwards. A sibling that walked
@@ -680,38 +669,163 @@ describe('conformance tier narrowing (#4641)', () => {
     assert.equal(countTierFiles([plain, vanished], classifyContent, () => true).tierCount, 1, 'a vanished file is not counted even when forced');
   });
 
-  // The tier is the files a fresh sweep of the live tree puts in the list: the classifier's hits plus the
-  // always-real-OS map entries (Windows only), the same count the committed generated files carry. Each file is read
-  // through countTierFiles, so one that vanishes after the walk is skipped (#6544).
-  const tierSize = (classify, forced) => {
-    const realTestsDir = path.join(ROOT, 'tests');
-    const { suiteOf } = require('../scripts/lib/suite-detection.cjs');
-    const eligibleFiles = walkTestFiles(realTestsDir).filter((absPath) => suiteOf(absPath) === null);
-    return countTierFiles(eligibleFiles, classify, (absPath) => forced(`tests/${path.relative(realTestsDir, absPath).replace(/\\/g, '/')}`)).tierCount;
-  };
-
-  test('conformance tier stays a tier, not the suite (#4641)', () => {
-    assertTierAtBaseline(tierSize(classifyContent, (rel) => ALWAYS_REAL_OS.has(rel)), WINDOWS_TIER_SIZE_BASELINE, 'Windows', 'WINDOWS_TIER_SIZE_BASELINE');
-  });
-
-  test('macos conformance tier stays within its size baseline (#4641)', () => {
-    assertTierAtBaseline(tierSize(classifyMacosContent, () => false), MACOS_TIER_SIZE_BASELINE, 'macOS', 'MACOS_TIER_SIZE_BASELINE');
-  });
-
-  // The ratchet itself: a tier above its baseline, below it, or empty fails, and the message names the constant to edit.
-  describe('assertTierAtBaseline', () => {
-    test('a tier at its baseline passes', () => {
-      assert.doesNotThrow(() => assertTierAtBaseline(301, 301, 'macOS', 'X'));
+  // The ledger itself (#6958): a tier file with no line, a line whose file left the tier, and an empty tier fail, and the
+  // message names the files and the edit that fixes each.
+  describe('assertTierMatchesLedger', () => {
+    const ledger = ['# header', 'tests/a.test.cjs\t#1: a', 'tests/b.test.cjs\t#2: b', ''].join('\n');
+    test('a tier equal to its ledger passes', () => {
+      assert.doesNotThrow(() => assertTierMatchesLedger(assert, ['tests/b.test.cjs', 'tests/a.test.cjs'], ledger, 'macOS', 'L'));
     });
-    test('a tier one file above its baseline fails and says to raise the baseline', () => {
-      assert.throws(() => assertTierAtBaseline(302, 301, 'macOS', 'MACOS_TIER_SIZE_BASELINE'), /grew to 302 files, above its baseline of 301[\s\S]*raise MACOS_TIER_SIZE_BASELINE to 302/);
+    test('a tier file with no ledger line fails, names the file, and says to add a line', () => {
+      assert.throws(
+        () => assertTierMatchesLedger(assert, ['tests/a.test.cjs', 'tests/b.test.cjs', 'tests/c.test.cjs'], ledger, 'macOS', 'L'),
+        /admitted 1 file\(s\) with no line in L[\s\S]*tests\/c\.test\.cjs[\s\S]*Add one line per file/,
+      );
     });
-    test('a tier one file below its baseline fails and says to lower the baseline', () => {
-      assert.throws(() => assertTierAtBaseline(300, 301, 'macOS', 'MACOS_TIER_SIZE_BASELINE'), /shrank to 300 files, below its baseline of 301[\s\S]*Lower MACOS_TIER_SIZE_BASELINE to 300/);
+    test('a ledger line whose file left the tier fails, names the file, and says to delete the line', () => {
+      assert.throws(
+        () => assertTierMatchesLedger(assert, ['tests/a.test.cjs'], ledger, 'macOS', 'L'),
+        /L lists 1 file\(s\) that left the macOS conformance tier: tests\/b\.test\.cjs[\s\S]*Delete those lines/,
+      );
+    });
+    test('an equal-count swap fails in both directions', () => {
+      const diff = diffTierAgainstLedger(['tests/a.test.cjs', 'tests/c.test.cjs'], parseLedger(ledger).entries);
+      assert.deepEqual(diff, { missing: ['tests/c.test.cjs'], stale: ['tests/b.test.cjs'] });
     });
     test('an empty tier fails', () => {
-      assert.throws(() => assertTierAtBaseline(0, 0, 'macOS', 'X'), /nonzero macOS conformance tier/);
+      assert.throws(() => assertTierMatchesLedger(assert, [], ledger, 'macOS', 'L'), /nonzero macOS conformance tier/);
     });
+    test('a ledger line with no reason, a duplicate, or an out-of-order path is malformed', () => {
+      const { problems } = parseLedger(['tests/b.test.cjs\t#2: b', 'tests/a.test.cjs\t', 'tests/a.test.cjs\t#1: a'].join('\n'));
+      assert.equal(problems.length, 3, problems.join('; '));
+      assert.throws(() => assertTierMatchesLedger(assert, ['tests/a.test.cjs'], 'tests/a.test.cjs\n', 'macOS', 'L'), /L is malformed/);
+    });
+    test('a ledger line with an empty path is malformed', () => {
+      const { problems } = parseLedger('\t#1: no path\n');
+      assert.equal(problems.length, 1, problems.join('; '));
+      assert.match(problems[0], /has no path/);
+    });
+
+    // Property tests (TESTING-STANDARDS.md "Property-based testing tier"): parseLedger and diffTierAgainstLedger
+    // are a parser and a set comparison, so each pins a domain invariant under a fixed seed.
+    const fc = require('fast-check');
+    const FC = { seed: 6958, numRuns: 200 };
+    const pathArb = fc.stringMatching(/^tests\/[a-z0-9._-]{1,12}\.test\.cjs$/);
+    const reasonArb = fc.stringMatching(/^#[0-9]{1,4}: [a-z][a-z ]{0,16}[a-z]$/);
+    const entriesArb = fc
+      .uniqueArray(fc.tuple(pathArb, reasonArb), { selector: ([p]) => p, maxLength: 12 })
+      .map((rows) => [...rows].sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)));
+    const render = (rows) => ['# header', ...rows.map(([p, r]) => `${p}\t${r}`), ''].join('\n');
+
+    test('property: sorted unique rows render and parse back with no problems (round-trip)', () => {
+      fc.assert(
+        fc.property(entriesArb, (rows) => {
+          const { entries, problems } = parseLedger(render(rows));
+          assert.deepEqual(problems, []);
+          assert.deepEqual(entries.map((e) => [e.path, e.reason]), rows);
+        }),
+        FC,
+      );
+    });
+
+    test('property: diffTierAgainstLedger returns exactly the two set differences, empty iff the sets are equal', () => {
+      const poolArb = fc.uniqueArray(pathArb, { maxLength: 10 });
+      const subsetsArb = poolArb.chain((pool) => fc.tuple(fc.subarray(pool), fc.subarray(pool)));
+      fc.assert(
+        fc.property(subsetsArb, ([tierFiles, ledgerFiles]) => {
+          const { missing, stale } = diffTierAgainstLedger(tierFiles, ledgerFiles.map((p) => ({ path: p, reason: 'r' })));
+          assert.deepEqual(missing, tierFiles.filter((f) => !ledgerFiles.includes(f)).sort());
+          assert.deepEqual(stale, ledgerFiles.filter((f) => !tierFiles.includes(f)).sort());
+          const equal = tierFiles.length === ledgerFiles.length && tierFiles.every((f) => ledgerFiles.includes(f));
+          assert.equal(missing.length === 0 && stale.length === 0, equal);
+          const own = diffTierAgainstLedger(tierFiles, tierFiles.map((p) => ({ path: p, reason: 'r' })));
+          assert.deepEqual(own, { missing: [], stale: [] });
+        }),
+        FC,
+      );
+    });
+
+    test('property: swapping two adjacent distinct rows is reported as out of order', () => {
+      fc.assert(
+        fc.property(entriesArb.filter((rows) => rows.length >= 2), fc.nat(), (rows, n) => {
+          const i = n % (rows.length - 1);
+          const swapped = rows.slice();
+          [swapped[i], swapped[i + 1]] = [swapped[i + 1], swapped[i]];
+          const { problems } = parseLedger(render(swapped));
+          assert.equal(problems.length, 1, problems.join('; '));
+          assert.match(problems[0], /out of order/);
+        }),
+        FC,
+      );
+    });
+  });
+
+  test('each committed ledger is sorted, unique, reasoned, and every path is a real test file (#6958)', () => {
+    for (const rel of [WINDOWS_LEDGER_REL, MACOS_LEDGER_REL]) {
+      const { entries, problems } = parseLedger(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
+      assert.deepEqual(problems, [], rel);
+      assert.ok(entries.length > 0, `${rel} lists no files`);
+      const gone = entries.map((e) => e.path).filter((p) => !fs.existsSync(path.join(ROOT, p)));
+      assert.deepEqual(gone, [], `${rel} lists files that do not exist`);
+    }
+  });
+
+  test('two branches that admit different files merge without conflict through git merge-tree (#6958)', (t) => {
+    const dir = createTempDir('gsd-6958-');
+    t.after(() => cleanup(dir));
+    const ident = ['-c', 'user.name=gsd-test', '-c', 'user.email=gsd-test@example.invalid', '-c', 'commit.gpgsign=false'];
+    const emptyConfig = path.join(dir, 'empty.gitconfig');
+    fs.writeFileSync(emptyConfig, '');
+    const isolated = { GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: '1' };
+    const git = (args) => requireExited(runGit([...ident, '-c', 'core.hooksPath=', ...args], { cwd: dir, env: { ...process.env, ...isolated } }), `git ${args[0]}`);
+    const must = (args) => {
+      const r = git(args);
+      assert.equal(r.exitCode, 0, `git ${args.join(' ')}: ${r.stderr}`);
+      return r;
+    };
+    const base = fs.readFileSync(path.join(ROOT, WINDOWS_LEDGER_REL), 'utf8').split(/\r?\n/);
+    const baseText = base.join('\n');
+    const comment = base.filter((l) => l.startsWith('#'));
+    const body = base.filter((l) => l !== '' && !l.startsWith('#'));
+    // Each new line goes at its true sorted position: one sorts before every existing path (first gap), the other after
+    // every existing path (last gap), the way two PRs that admit unrelated files land. The scalar this ledger replaces
+    // had one line both of them edited.
+    const withLine = (text, line) => {
+      const rows = text.split('\n');
+      const added = line.split('\t')[0];
+      const bodyAt = rows.map((row, i) => (row === '' || row.startsWith('#') ? -1 : i)).filter((i) => i !== -1);
+      const before = bodyAt.find((i) => rows[i].split('\t')[0] > added);
+      rows.splice(before === undefined ? bodyAt[bodyAt.length - 1] + 1 : before, 0, line);
+      return rows.join('\n');
+    };
+    const leftPath = 'tests/00-left-6958.test.cjs';
+    const rightPath = 'tests/zz-right-6958.test.cjs';
+    const left = withLine(baseText, `${leftPath}\t#1: left branch admits one file`);
+    const right = withLine(baseText, `${rightPath}\t#2: right branch admits another`);
+    assert.ok(comment.length > 0 && body.length > 2 && left !== baseText && right !== baseText);
+    assert.deepEqual(parseLedger(left).problems, [], 'the left ledger is sorted');
+    assert.deepEqual(parseLedger(right).problems, [], 'the right ledger is sorted');
+
+    const ledgerFile = path.join(dir, 'ledger.tsv');
+    must(['init', '-q', '-b', 'main']);
+    fs.writeFileSync(ledgerFile, baseText);
+    must(['add', 'ledger.tsv']);
+    must(['commit', '-q', '-m', 'base']);
+    must(['checkout', '-q', '-b', 'left']);
+    fs.writeFileSync(ledgerFile, left);
+    must(['commit', '-q', '-am', 'left admits a file']);
+    must(['checkout', '-q', 'main']);
+    must(['checkout', '-q', '-b', 'right']);
+    fs.writeFileSync(ledgerFile, right);
+    must(['commit', '-q', '-am', 'right admits a file']);
+
+    const merged = git(['merge-tree', '--write-tree', 'left', 'right']);
+    assert.equal(merged.exitCode, 0, `two ledger additions must merge cleanly: ${merged.stdout}${merged.stderr}`);
+    const tree = merged.stdout.split('\n')[0].trim();
+    const { entries, problems } = parseLedger(must(['show', `${tree}:ledger.tsv`]).stdout);
+    assert.deepEqual(problems, [], 'the merged ledger is well formed');
+    const paths = entries.map((e) => e.path);
+    assert.ok(paths.includes(leftPath) && paths.includes(rightPath), 'both admitted files are in the merged ledger');
   });
 
   test('seam-helper calls are not a platform signal (#4641)', () => {
