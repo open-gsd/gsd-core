@@ -186,13 +186,14 @@ const read = (file_path) => ({ hook_event_name: 'PreToolUse', tool_name: 'Read',
 const grep = (tool_input) => ({ hook_event_name: 'PreToolUse', tool_name: 'Grep', tool_input: { pattern: 'KEY', ...tool_input } });
 const bash = (command) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
 
-// Every property in this file spawns the hook as a subprocess, so the
-// fast-check runs stay small; the seed is fixed so a failure reproduces.
+// A property that spawns the hook as a subprocess costs a process per run, so
+// the fast-check runs stay small; the seed is fixed so a failure reproduces.
 // fast-check prints the seed and the counterexample on failure.
 const PROPERTY_RUNS = { seed: 4856, numRuns: 40 };
 // A bare secret name, or one behind a directory, in the shapes the name
 // predicate classifies as secret (`.ENV` covers the case-folded filesystems).
-const SECRET = fc.constantFrom('.env', '.env.local', '.secrets', 'config/.env.production', '.ENV');
+const SECRET_NAMES = ['.env', '.env.local', '.secrets', 'config/.env.production', '.ENV'];
+const SECRET = fc.constantFrom(...SECRET_NAMES);
 
 function assertAllowed(r, label) {
   assert.equal(r.status, 0, `${label}: expected allow (exit 0), got exit ${r.status}; stdout=${r.stdout}`);
@@ -211,6 +212,58 @@ function assertBlocked(r, label, { code = 'secret-read', tool, path: expectedPat
   assert.equal(r.stderr, out.reason, `${label}: stderr must carry the plain reason string (deny stderrPayload)`);
   return out;
 }
+
+// A block whose code is `command-too-complex` or `secret-read`: a line one of
+// next's readings denies as a read and another as too complex.
+function assertBlockedEitherCode(r, label) {
+  assert.equal(r.status, 2, `${label}: expected block (exit 2), got exit ${r.status}`);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.decision, 'block', label);
+  assert.ok(out.code === 'command-too-complex' || out.code === 'secret-read', `${label}: code ${out.code}`);
+  assert.equal(out.tool, 'Bash', `${label}: tool`);
+  return out;
+}
+
+// The Bash verdict main() gives, in process: the scanners the hook exports, in
+// main's order, the first block winning. scanFurtherReading is #5779's further
+// reading, which main runs last.
+function bashVerdict(cmd) {
+  const { scanBashReadings, scanFurtherReading } = require(HOOK_PATH);
+  return scanBashReadings(cmd).block || scanFurtherReading(cmd);
+}
+
+// The #5779 row lists and properties that use these helpers read each command
+// in process (bashVerdict, a stack overflow read as command-too-complex, as
+// main reads it). Every 50th command they read also runs the hook as a
+// process, which must give the same verdict.
+let processChecks = 0;
+function checkedBashVerdict(cmd) {
+  let v;
+  try {
+    v = bashVerdict(cmd);
+  } catch (e) {
+    if (!(e instanceof RangeError)) throw e;
+    v = { code: 'command-too-complex', text: '' };
+  }
+  if (processChecks++ % 50 === 0) {
+    const r = runHook(bash(cmd));
+    if (v === null) assertAllowed(r, cmd);
+    else assertBlocked(r, cmd, { code: v.code, tool: 'Bash', ...(v.code === 'secret-read' ? { path: v.text } : {}) });
+  }
+  return v;
+}
+const assertBashAllowed = (cmd) => assert.equal(checkedBashVerdict(cmd), null, cmd);
+// `expected` is the path a secret-read reports, or `{ code }` where another reading of the
+// command blocks it first with a code of its own (next's xargs reading, #6408).
+function assertVerdict(v, expected, cmd) {
+  if (typeof expected === 'string') assert.deepEqual(v, { code: 'secret-read', text: expected }, cmd);
+  else assert.equal(v && v.code, expected.code, cmd);
+}
+const assertBashBlocked = (cmd, expected) => assertVerdict(checkedBashVerdict(cmd), expected, cmd);
+const UNRENDERED = { code: 'xargs-stdin-unrendered' };
+const INPUT_UNSEEN = { code: 'xargs-input-unseen' };
+// The hook's exit status for a Bash command: 2 for a block, 0 for an allow.
+const bashStatus = (cmd) => (checkedBashVerdict(cmd) === null ? 0 : 2);
 
 module.exports = {
   HOOK_PATH,
@@ -231,7 +284,17 @@ module.exports = {
   grep,
   bash,
   PROPERTY_RUNS,
+  SECRET_NAMES,
   SECRET,
   assertAllowed,
   assertBlocked,
+  assertBlockedEitherCode,
+  bashVerdict,
+  checkedBashVerdict,
+  assertBashAllowed,
+  assertVerdict,
+  assertBashBlocked,
+  UNRENDERED,
+  INPUT_UNSEEN,
+  bashStatus,
 };

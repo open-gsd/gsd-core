@@ -262,6 +262,14 @@ describe('gsd-secret-read-guard: host opt-in to deny on its own failure (#5784)'
     assertFailOpen(runErrorInScans({}), 'error inside the scans, unset');
   });
 
+  // The further reading's scans run under their own catches too, so a scan or a
+  // pass after one that throws still denies what it finds.
+  const runInScans = (command) => runHook(bash(command), { env: { NODE_OPTIONS: `--require ${THROWING_SCAN}` } });
+  test('unset: a launch the further reading finds after its secret scan throws is blocked', () => {
+    const cmd = "if true; then find . -exec sh -c 'SCANFAULT' \\;; fi; if true; then claude --agent gsd-debugger -p hi; fi";
+    assertBlocked(runInScans(cmd), 'spawn check after a throw', { code: 'debugger-cli-spawn', tool: 'Bash' });
+  });
+
   // command-too-complex is a verdict on a Bash command, so an overflow on any
   // other tool is a hook error like the rest. This fixture makes a Read
   // payload's `tool_input` overflow the stack when main() reads it.
@@ -677,6 +685,10 @@ describe('gsd-secret-read-guard: gsd-debugger CLI spawn (#5214)', () => {
     ['a degenerate letter range (#6439)', 'claude --agent gsd-debugge{r..r} -p x'],
     ['65 alternatives, past the expansion limit (#6439)', `claude --agent {${Array.from({ length: 65 }, (_, i) => `a${i}`).join(',')}} -p x`],
     ['piped', 'echo go | claude --agent gsd-debugger -p'],
+    ['behind a shell keyword', 'if true; then claude --agent gsd-debugger -p hi; fi'],
+    ['in a loop body after no separator', 'set -- a; for i do claude --agent gsd-debugger -p hi; done'],
+    ["behind sudo's assignment", 'sudo A=b claude --agent gsd-debugger -p hi'],
+    ["behind env's lone dash", 'env - A=b claude --agent gsd-debugger -p hi'],
     // #5514: a wrapper's own options, and their values, are not the command.
     ['behind timeout -k 5 10', 'timeout -k 5 10 claude --agent gsd-debugger -p hi'],
     ['behind timeout -s KILL 10', 'timeout -s KILL 10 claude --agent gsd-debugger -p hi'],
