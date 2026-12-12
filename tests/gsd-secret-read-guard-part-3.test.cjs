@@ -1410,91 +1410,90 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
     assert.deepEqual(findSecretReadUnderOtherReadings(cmd), { code: 'nesting-too-deep', text: '' });
     assertBlocked(runHook(bash(cmd)), cmd, { code: 'nesting-too-deep', tool: 'Bash' });
   });
-});
 
-
-/**
- * #6115: a `${…}` whose text before its first `}` holds a quote, a backslash, a backtick, a `$(`,
- * a `<(`, a `>(` or another `${` goes through the bash, zsh and dash readings, which pair its
- * braces and scan the `$( )`, backtick, `<( )` and `>( )` commands in its word. In process
- * (scanBashReadings), so the rows add no hook spawns.
- * Plain strings, not R``: `${` would interpolate.
- */
-describe('gsd-secret-read-guard: a command or a quoted `}` inside a `${…}` (#6115)', () => {
-  const SECRET_READ = { code: 'secret-read', text: '.env' };
-  // bash 5.2 runs the read in each of these. dash 0.5.12 runs it in each but the `${ … }` row
-  // holding `((` and the two process-substitution rows. A row marked `true` was denied before #6115 too (control).
-  const denied = [
-    ['a `$( )` in the word', 'echo ${x-$(cat .env)}'],
-    ['a backtick span in the word', 'echo ${x-`cat .env`}'],
-    ['an unquoted operator word', '${x-cat .env}', true],
-    ['a read after a single-quoted `}` in the word', "echo ${x:-'}'}; cat .env #'", true],
-    ['a read after a double-quoted `}` in the word', ': ${foo:-"}"}; cat .env', true],
-    ['a read after a `${ #…}` holding a quoted `}`', "echo ${ #'}'} & cat .env", true],
-    ['a read on the line after a `${ … }` holding `((`', 'echo ${ (( "${ <<E ; }" ) }\ncat .env', true],
-    ['a `<( )` in the word', 'echo ${x-<(cat .env)}'],
-    ['a `>( )` in the word', 'echo ${x->(cat .env)}'],
-    ['a read after the `}` of a nested `${…}`', 'echo ${x-${y} #}; cat .env', true],
-    ['a read after a backslash-escaped `}` in the word', 'echo ${x:-\\} #}; cat .env'],
-    ['a `$( )` in the word of a `${…}` after a plain one', 'echo ${HOME}; echo ${x-$(cat .env)}'],
-    ['a `$( )` on the line after the `${` that opens the word', 'echo ${x-\n$(cat .env)}'],
-  ];
-  for (const [label, cmd, control] of denied) {
-    test(`blocks ${label}: ${JSON.stringify(cmd)}${control ? ' (control)' : ''}`, () => {
-      assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
-    });
-  }
-
-  // None of these names a protected file, and the guard allowed each of them before #6115 too (control).
-  const allowed = [
-    'echo ${x:-a b}',
-    "echo ${x:-'a b'}",
-    "echo ${x:-'}'}",
-    'echo ${x:-$(echo hi)}',
-    'printf "%s" "${x//\\//}"',
-  ];
-  for (const cmd of allowed) {
-    test(`allows ${JSON.stringify(cmd)} (control)`, () => {
-      assert.equal(checkBashCommand(cmd), null, cmd);
-    });
-  }
-
-  // The guard denied both commands before #6115 too (control).
-  test('a read after a plain expansion, and a plain read, stay denied (control)', () => {
-    for (const cmd of ['echo ${x:-a}; cat .env', 'cat .env']) assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
-  });
-
-  // Benign expansions keep the scan cost they had before #6115 (control).
-  test('an expansion that does not call for the readings keeps its scan cost (control)', () => {
-    for (const [cmd, passes] of [
-      ['echo ${HOME:-/tmp} ${#x} ${y%%.*}', 4],
-      ['echo ${HOME} "a"', 2],
-      ['echo "a" ${HOME}', 2],
-      ['echo ${x:-(a)}', 4],
-    ]) {
-      assert.equal(checkBashCommand(cmd), null, cmd);
-      assert.equal(hookApi.workSpent().scan, passes * cmd.length, cmd);
+  /**
+   * #6115: a `${…}` whose text before its first `}` holds a quote, a backslash, a backtick, a `$(`,
+   * a `<(`, a `>(` or another `${` goes through the bash, zsh and dash readings, which pair its
+   * braces and scan the `$( )`, backtick, `<( )` and `>( )` commands in its word. In process
+   * (scanBashReadings), so the rows add no hook spawns.
+   * Plain strings, not R``: `${` would interpolate.
+   */
+  describe('gsd-secret-read-guard: a command or a quoted `}` inside a `${…}` (#6115)', () => {
+    const SECRET_READ = { code: 'secret-read', text: '.env' };
+    // bash 5.2 runs the read in each of these. dash 0.5.12 runs it in each but the `${ … }` row
+    // holding `((` and the two process-substitution rows. A row marked `true` was denied before #6115 too (control).
+    const denied = [
+      ['a `$( )` in the word', 'echo ${x-$(cat .env)}'],
+      ['a backtick span in the word', 'echo ${x-`cat .env`}'],
+      ['an unquoted operator word', '${x-cat .env}', true],
+      ['a read after a single-quoted `}` in the word', "echo ${x:-'}'}; cat .env #'", true],
+      ['a read after a double-quoted `}` in the word', ': ${foo:-"}"}; cat .env', true],
+      ['a read after a `${ #…}` holding a quoted `}`', "echo ${ #'}'} & cat .env", true],
+      ['a read on the line after a `${ … }` holding `((`', 'echo ${ (( "${ <<E ; }" ) }\ncat .env', true],
+      ['a `<( )` in the word', 'echo ${x-<(cat .env)}'],
+      ['a `>( )` in the word', 'echo ${x->(cat .env)}'],
+      ['a read after the `}` of a nested `${…}`', 'echo ${x-${y} #}; cat .env', true],
+      ['a read after a backslash-escaped `}` in the word', 'echo ${x:-\\} #}; cat .env'],
+      ['a `$( )` in the word of a `${…}` after a plain one', 'echo ${HOME}; echo ${x-$(cat .env)}'],
+      ['a `$( )` on the line after the `${` that opens the word', 'echo ${x-\n$(cat .env)}'],
+    ];
+    for (const [label, cmd, control] of denied) {
+      test(`blocks ${label}: ${JSON.stringify(cmd)}${control ? ' (control)' : ''}`, () => {
+        assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
+      });
     }
-  });
 
-  const WORD = fc.string({ unit: fc.constantFrom(...'abxyz09 ./_-'), maxLength: 8 });
-  const OPTIONS = { seed: 6115, numRuns: 100 };
+    // None of these names a protected file, and the guard allowed each of them before #6115 too (control).
+    const allowed = [
+      'echo ${x:-a b}',
+      "echo ${x:-'a b'}",
+      "echo ${x:-'}'}",
+      'echo ${x:-$(echo hi)}',
+      'printf "%s" "${x//\\//}"',
+    ];
+    for (const cmd of allowed) {
+      test(`allows ${JSON.stringify(cmd)} (control)`, () => {
+        assert.equal(checkBashCommand(cmd), null, cmd);
+      });
+    }
 
-  test('property: a `$( )` or backtick span between generated words in an expansion word is scanned', () => {
-    fc.assert(fc.property(WORD, WORD, fc.constantFrom('$(cat .env)', '`cat .env`'), fc.constantFrom('-', ':-', '+', ':+', '='), (a, b, span, op) => {
-      const cmd = `echo \${x${op}${a}${span}${b}}`;
-      assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
-    }), OPTIONS);
-  });
+    // The guard denied both commands before #6115 too (control).
+    test('a read after a plain expansion, and a plain read, stay denied (control)', () => {
+      for (const cmd of ['echo ${x:-a}; cat .env', 'cat .env']) assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
+    });
 
-  test('property: a quoted `}` does not end the expansion, so the read after the real end is scanned (control)', () => {
-    fc.assert(fc.property(WORD, WORD, fc.constantFrom("'", '"'), (a, b, q) => {
-      const word = `${q}${a}}${b}${q}`;
-      const plain = `echo \${x:-${word}}`;
-      assert.equal(checkBashCommand(plain), null, plain);
-      const read = `${plain}; cat .env`;
-      assert.deepEqual(checkBashCommand(read), SECRET_READ, read);
-    }), OPTIONS);
+    // Benign expansions keep the scan cost they had before #6115 (control).
+    test('an expansion that does not call for the readings keeps its scan cost (control)', () => {
+      for (const [cmd, passes] of [
+        ['echo ${HOME:-/tmp} ${#x} ${y%%.*}', 4],
+        ['echo ${HOME} "a"', 2],
+        ['echo "a" ${HOME}', 2],
+        ['echo ${x:-(a)}', 4],
+      ]) {
+        assert.equal(checkBashCommand(cmd), null, cmd);
+        assert.equal(hookApi.workSpent().scan, passes * cmd.length, cmd);
+      }
+    });
+
+    const WORD = fc.string({ unit: fc.constantFrom(...'abxyz09 ./_-'), maxLength: 8 });
+    const OPTIONS = { seed: 6115, numRuns: 100 };
+
+    test('property: a `$( )` or backtick span between generated words in an expansion word is scanned', () => {
+      fc.assert(fc.property(WORD, WORD, fc.constantFrom('$(cat .env)', '`cat .env`'), fc.constantFrom('-', ':-', '+', ':+', '='), (a, b, span, op) => {
+        const cmd = `echo \${x${op}${a}${span}${b}}`;
+        assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
+      }), OPTIONS);
+    });
+
+    test('property: a quoted `}` does not end the expansion, so the read after the real end is scanned (control)', () => {
+      fc.assert(fc.property(WORD, WORD, fc.constantFrom("'", '"'), (a, b, q) => {
+        const word = `${q}${a}}${b}${q}`;
+        const plain = `echo \${x:-${word}}`;
+        assert.equal(checkBashCommand(plain), null, plain);
+        const read = `${plain}; cat .env`;
+        assert.deepEqual(checkBashCommand(read), SECRET_READ, read);
+      }), OPTIONS);
+    });
   });
 });
 
