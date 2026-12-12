@@ -1958,6 +1958,11 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
     ]) {
       assert.equal(refusal(() => checkRecordCandidate(BASE, candidate, input)), UAT_RECORD_REFUSAL.WRITE_CHECK_FAILED, candidate);
     }
+    // Codex delta check: only whole trailing blank lines are ignored; the last content line keeps its bytes.
+    const spaced = doc({ rows: { 2: ['result: [pending]', 'notes: keep  '] } });
+    const spacedOut = recordUatResult(spaced, input).content;
+    assert.equal(refusal(() => checkRecordCandidate(spaced, spacedOut, input)), null);
+    assert.equal(refusal(() => checkRecordCandidate(spaced, spacedOut.replace('notes: keep  \n', 'notes: keep\n'), input)), UAT_RECORD_REFUSAL.WRITE_CHECK_FAILED);
     // A deferral needs exactly its own entry, with the recorded idea.
     const later = { test: 1, result: 'skipped', deferred: true, reason: 'later', phaseNum: '05' };
     const deferredDoc = recordUatResult(BASE, later).content;
