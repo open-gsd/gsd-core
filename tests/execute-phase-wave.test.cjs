@@ -1608,7 +1608,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
 // every answer the refresh must not dispatch from ends the block with exit 1 and nothing on stdout. `Phase not
 // found` and an ambiguous phase are answered with exit 0, so only the block's own check of the answer stops them.
 {
-const { runHook: runRefreshShell, runGit: refreshGit } = require('./helpers/process-seam.cjs');
+const { runHook: runRefreshShell, runGit: refreshGit, requireExited: refreshExited } = require('./helpers/process-seam.cjs');
 const { createTempGitProject: refreshProject, cleanup: refreshCleanup, TOOLS_PATH: REFRESH_TOOLS } = require('./helpers.cjs');
 const { splitLines: refreshSplitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
@@ -1641,7 +1641,7 @@ function refreshFixture(t, phaseDirs = ['01-alpha']) {
 /** The fence as the orchestrator runs it: its own `PHASE_NUMBER` set, a `gsd_run` in place of the launcher's. */
 function runRefresh(proj, { phase = '1', gsdRun = REAL_GSD_RUN, env = {} } = {}) {
   const script = [gsdRun, `PHASE_NUMBER='${phase}'`, refreshFence()].join('\n');
-  return runRefreshShell('-c', [script], { interpreter: 'bash', cwd: proj, env: { ...process.env, ...env } });
+  return refreshExited(runRefreshShell('-c', [script], { interpreter: 'bash', cwd: proj, env: { ...process.env, ...env } }), 'wave-refresh fence');
 }
 
 describe('#5966: the wave-boundary re-read fence, run under bash', () => {
@@ -1672,7 +1672,7 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     // a bare `objective:` with indented lines is a YAML map, and phase-plan-index keeps it nested in the plan object
     fs.writeFileSync(path.join(proj, '.planning', 'phases', '01-alpha', '01-01-PLAN.md'),
       '---\nphase: 01\nplan: 01\nwave: 1\nobjective:\n  error: boom\n  plans: []\n---\n# Plan 01\n');
-    const direct = runRefreshShell('-c', [`node '${REFRESH_TOOLS}' query phase-plan-index 1`], { interpreter: 'bash', cwd: proj });
+    const direct = refreshExited(runRefreshShell('-c', [`node '${REFRESH_TOOLS}' query phase-plan-index 1`], { interpreter: 'bash', cwd: proj }), 'phase-plan-index');
     assert.equal(direct.exitCode, 0, direct.stderr);
     assert.deepEqual(JSON.parse(direct.stdout).plans[0].objective, { error: 'boom', plans: [] },
       'control: the index carries the map nested in the plan, so the keys do appear in the text');
@@ -1728,10 +1728,10 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
       const open = text.lastIndexOf('```bash\n', at);
       const fence = refreshSplitLines(text.slice(open + 8, text.indexOf('\n```', at)))
         .filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
-      const r = runRefreshShell('-c', [[REAL_GSD_RUN, "PHASE_NUMBER='1'", fence].join('\n')], { interpreter: 'bash', cwd: proj });
+      const r = refreshExited(runRefreshShell('-c', [[REAL_GSD_RUN, "PHASE_NUMBER='1'", fence].join('\n')], { interpreter: 'bash', cwd: proj }), `${path.basename(file)} read`);
       assert.equal(r.exitCode, 0, `${path.basename(file)}: ${r.stderr}`);
       assert.deepEqual(JSON.parse(r.stdout).plans.map((plan) => plan.id), ['01-01'], `${path.basename(file)} prints the index, not only assigns it`);
-      const failed = runRefreshShell('-c', [['gsd_run() { echo "read failed" >&2; return 3; }', "PHASE_NUMBER='1'", fence].join('\n')], { interpreter: 'bash', cwd: proj });
+      const failed = refreshExited(runRefreshShell('-c', [['gsd_run() { echo "read failed" >&2; return 3; }', "PHASE_NUMBER='1'", fence].join('\n')], { interpreter: 'bash', cwd: proj }), `${path.basename(file)} failed read`);
       assert.notEqual(failed.exitCode, 0, `${path.basename(file)}: the print must not replace a failed read's exit status`);
       assert.equal(failed.stdout, '', `${path.basename(file)}: a failed read prints no index`);
     }
@@ -1739,7 +1739,7 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
 
   test('inside an agent branch the block refuses before it reads the index', (t) => {
     const proj = refreshFixture(t);
-    const branch = refreshGit(['checkout', '-q', '-b', 'worktree-agent-x'], { cwd: proj });
+    const branch = refreshExited(refreshGit(['checkout', '-q', '-b', 'worktree-agent-x'], { cwd: proj }), 'git checkout');
     assert.equal(branch.exitCode, 0, branch.stderr);
     const marker = path.join(proj, 'read.flag');
     const r = runRefresh(proj, { gsdRun: `gsd_run() { [ "$2" = phase-plan-index ] && : > '${marker}'; node '${REFRESH_TOOLS}' "$@"; }` });
