@@ -17,6 +17,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, waitFor } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runNode, runGit, requireExited } = require('./helpers/process-seam.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const HOOK = path.join(ROOT, 'hooks', 'gsd-resume-hook.js');
@@ -40,6 +41,13 @@ afterEach(() => {
   while (scratch.length > 0) cleanup(scratch.pop());
 });
 
+// git rejects os.devNull as a config path on win32 (`\\.\nul`): an empty file in a scratch dir is the portable "no config".
+function emptyGitConfig() {
+  const file = path.join(tmp(), 'gitconfig-empty');
+  fs.writeFileSync(file, '');
+  return file;
+}
+
 function write(file, body) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, typeof body === 'string' ? body : JSON.stringify(body));
@@ -62,7 +70,8 @@ const text = (result) => (result.output === null ? null : result.output.hookSpec
 /**
  * A scratch project with a role's handoff pair, a STATE.md and a fresh pending record for host pid 4242, plus the seams.
  * Options: role, autopause (project config), defaults (user defaults `autopause`), env, host, pending (null: none;
- * object: merged over the standard record), pendingAgeMs, md, state (null: no STATE.md), git, resumeStatus, commands.
+ * object: merged over the standard record), pendingAgeMs, md, state (null: no STATE.md), git, resumeStatus, commands,
+ * commitStatus and commitStdout (what `query commit` exits with and prints).
  */
 function world(opts = {}) {
   const cwd = tmp();
@@ -106,7 +115,7 @@ function world(opts = {}) {
         cleanup(path.join(cwd, '.planning', args[args.indexOf('--handoff') + 1]));
         return { status: 0, stdout: JSON.stringify({ recorded: true }) };
       }
-      return { status: opts.commitStatus || 0, stdout: JSON.stringify({ committed: true }) };
+      return { status: opts.commitStatus || 0, stdout: opts.commitStdout === undefined ? JSON.stringify({ committed: true }) : opts.commitStdout };
     },
     gitState: (dir2, rels) => Object.fromEntries(rels.map((rel) => [rel, (opts.git && opts.git[rel]) || { tracked: true, clean: true }])),
   };
@@ -454,6 +463,119 @@ describe('commit of the consumed paths', () => {
     assert.equal(fs.existsSync(path.join(w.dir, 'resumed.4242.json')), true);
   });
 
+  // #7164: `query commit` exits 0 when commit_docs or .gitignore makes it skip; the record must not claim a commit.
+  const record = (w) => JSON.parse(fs.readFileSync(path.join(w.dir, 'resumed.4242.json'), 'utf8'));
+
+  test('commitSkipIsReported: a commit the tool made is recorded as requested', () => {
+    const w = world({ commitStdout: JSON.stringify({ committed: true, hash: 'abc1234' }) });
+    w.run();
+    assert.equal(record(w).commit, 'requested');
+    assert.equal(record(w).commit_reason, null);
+  });
+
+  for (const reason of ['skipped_commit_docs_false', 'skipped_gitignored', 'skipped_commit_docs_phase_false']) {
+    test(`commitSkipIsReported: ${reason} is recorded as skipped with its reason`, () => {
+      const w = world({ commitStdout: JSON.stringify({ committed: false, skipped: true, hash: null, reason }) });
+      w.run();
+      assert.equal(record(w).commit, 'skipped');
+      assert.equal(record(w).commit_reason, reason);
+    });
+  }
+
+  test('commitFailureUnderExitZero: commit_failed with exit 0 is recorded as failed and reported', () => {
+    const w = world({ commitStdout: JSON.stringify({ committed: false, hash: null, reason: 'commit_failed', error: 'pre-commit hook refused' }) });
+    const body = text(w.run());
+    assert.equal(record(w).commit, 'failed');
+    assert.equal(record(w).commit_reason, 'commit_failed');
+    assert.match(body, /commit of the consumed handoff failed \(commit_failed\)/);
+  });
+
+  test('commitFailureUnderExitZero: staging_failed with exit 0 is recorded as failed', () => {
+    const w = world({ commitStdout: JSON.stringify({ committed: false, hash: null, reason: 'staging_failed', file: 'x', error: 'e', failures: [] }) });
+    w.run();
+    assert.equal(record(w).commit, 'failed');
+    assert.equal(record(w).commit_reason, 'staging_failed');
+  });
+
+  test('commitFailureUnderExitZero: committed false with no reason is failed as not_committed', () => {
+    const w = world({ commitStdout: JSON.stringify({ committed: false }) });
+    w.run();
+    assert.equal(record(w).commit, 'failed');
+    assert.equal(record(w).commit_reason, 'not_committed');
+  });
+
+  test('commitSkipIsReported: nothing_to_commit is skipped, not failed', () => {
+    const w = world({ commitStdout: JSON.stringify({ committed: false, hash: null, reason: 'nothing_to_commit' }) });
+    const body = text(w.run());
+    assert.equal(record(w).commit, 'skipped');
+    assert.equal(record(w).commit_reason, 'nothing_to_commit');
+    assert.doesNotMatch(body, /commit of the consumed handoff failed/);
+  });
+
+  for (const n of [63, 64]) {
+    test(`commitSkipIsReported: a ${n}-character reason token is kept`, () => {
+      const w = world({ commitStdout: JSON.stringify({ committed: false, skipped: true, reason: 'a'.repeat(n) }) });
+      w.run();
+      assert.equal(record(w).commit, 'skipped');
+      assert.equal(record(w).commit_reason, 'a'.repeat(n));
+    });
+  }
+
+  test('commitSkipIsReported: the real query commit output for commit_docs false is read as skipped', () => {
+    const cwd = tmp();
+    const emptyConfig = emptyGitConfig();
+    const env = isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_SYSTEM: emptyConfig } });
+    const init = runGit(['init', '-q', '-b', 'main'], { cwd, env });
+    requireExited(init, 'git init');
+    assert.equal(init.exitCode, 0, init.stderr);
+    write(path.join(cwd, '.planning', 'config.json'), { commit_docs: false });
+    write(path.join(cwd, '.planning', 'STATE.md'), '---\nstatus: executing\n---\n# State\n');
+    const tools = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
+    const real = runNode([tools, 'query', 'commit', 'docs(resume): consume the pause handoff', '--files', '.planning/STATE.md'], { cwd, env });
+    requireExited(real, 'query commit');
+    assert.equal(real.exitCode, 0, real.stderr);
+    const w = world({ commitStdout: real.stdout });
+    w.run();
+    assert.equal(record(w).commit, 'skipped');
+    assert.equal(record(w).commit_reason, 'skipped_commit_docs_false');
+  });
+
+  for (const reason of ['x\ny', 'a'.repeat(65), 'Skipped', { nested: true }, 7]) {
+    test(`commitSkipIsReported: a reason that is not a plain token is not copied (${JSON.stringify(reason).slice(0, 20)})`, () => {
+      const w = world({ commitStdout: JSON.stringify({ committed: false, skipped: true, reason }) });
+      w.run();
+      assert.equal(record(w).commit, 'skipped');
+      assert.equal(record(w).commit_reason, 'not_committed');
+    });
+  }
+
+  for (const stdout of ['', 'not json', '[]', 'null', '0', '"str"', 'true', '{"recorded":true}']) {
+    test(`commitSkipIsReported: output with no skip in it keeps requested (${JSON.stringify(stdout)})`, () => {
+      const w = world({ commitStdout: stdout });
+      w.run();
+      assert.equal(record(w).commit, 'requested');
+      assert.equal(record(w).commit_reason, null);
+    });
+  }
+
+  test('commitSkipIsReported: any output yields requested, skipped or failed with a token reason (property)', () => {
+    fc.assert(fc.property(
+      fc.oneof(
+        fc.string(),
+        fc.json(),
+        fc.jsonValue().map((v) => JSON.stringify({ committed: false, reason: v })),
+        fc.jsonValue().map((v) => JSON.stringify({ committed: false, skipped: true, reason: v })),
+      ),
+      (stdout) => {
+        const w = world({ commitStdout: stdout });
+        w.run();
+        const body = record(w);
+        assert.ok(['requested', 'skipped', 'failed'].includes(body.commit), String(body.commit));
+        assert.ok(body.commit_reason === null || hook.COMMIT_REASON_RE.test(body.commit_reason), String(body.commit_reason));
+      },
+    ), { numRuns: 60 });
+  });
+
   test('sessionResumeFailureIsReported: the claimed file stays owned by the new session', () => {
     const w = world({ resumeStatus: 1 });
     const body = text(w.run());
@@ -753,7 +875,8 @@ describe('end to end: pause, clear, resume on a scratch git project', e2e, () =>
   }
 
   const git = (cwd, ...args) => {
-    const r = spawnSync('git', args, { cwd, timeout: PROBE_TIMEOUT_MS, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull } }) });
+    const emptyConfig = emptyGitConfig();
+    const r = spawnSync('git', args, { cwd, timeout: PROBE_TIMEOUT_MS, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_SYSTEM: emptyConfig } }) });
     if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
     return r.stdout;
   };

@@ -136,7 +136,7 @@ Act on the output:
    - `blocking` — The resuming agent MUST demonstrate understanding before proceeding. The discuss-phase and execute-phase workflows will enforce a mandatory understanding check.
    - `advisory` — Important context but does not gate resumption.
 
-Ask user for clarifications if needed via conversational questions.
+Ask user for clarifications if needed via conversational questions, except in an unattended pause. A pause is unattended when the autopause Stop hook asked for it (its stop message names the autopause threshold and says to run the pause unattended): nobody is there to answer, and the session is cleared once the handoff settles. Then ask nothing. Measure every item from the files, git and STATE.md, and write `unknown` in the handoff for anything that cannot be measured.
 
 **Also inspect SUMMARY.md files for false completions:**
 ```bash
@@ -363,7 +363,8 @@ To resume: /gsd:resume-work
 
 Then add one autopause line from the autopause step, when it printed anything:
 
-- autopause on with a clear command: `Autopause: on. This session is cleared once the handoff settles, then resumed from it automatically.`
+- autopause on with a clear command and a role (`ROLE_ID` from the identify step is set): `Autopause: on. This session is cleared once the handoff settles, then resumed from it automatically.`
+- autopause on with a clear command and no role: `Autopause: on, but this session has no role, so it is asked to pause and is never cleared. Run /gsd:pause-work --role <text> once to give it one.`
 - autopause on without one: `Autopause: on, but no clear_command is configured, so the session is not cleared.`
 - `--keep-session` armed: `Autopause: this session is kept; it is not cleared.`
 - autopause off: the hint the autopause step printed.
