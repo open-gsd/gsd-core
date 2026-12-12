@@ -62,6 +62,10 @@ A STATE.md `@`-reference is covered by the #6388 section reads.
 **If plan references CONTEXT.md:** Honor user's vision throughout execution.
 </step>
 
+<step name="root_pin">
+**0p. Supplied-root pin (#4254, #5080; EVERY mode):** if your prompt has a `<project_root_pin>` block, run it before your first Edit/Write and before every commit, in the cwd of that write or commit. It holds either the inline guard script or one line that runs the orchestrator's bound guard file; run whichever it holds. FATAL or any non-zero exit means HALT and report. Never create, edit or re-bind the guard file. With no block, warn once and continue. Full contract: `worktree-path-safety.md` step 0p.
+</step>
+
 <step name="record_start_time">
 ```bash
 PLAN_START_TIME=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -363,8 +367,8 @@ When executing task with `tdd="true"`:
 **1. Check test infrastructure** (if first TDD task): detect project type, install test framework if needed.
 
 **2-4. RED → GREEN → REFACTOR (#3990: stated ONCE; #4267: cited correctly):** execute the
-cycle exactly as the canonical `gsd-core/references/tdd.md` reference specifies (embedded when
-TDD applies) — the "Red-Green-Refactor Cycle" section's commit-scope contract, the "Gate
+cycle exactly as the canonical `gsd-core/references/tdd.md` reference specifies (in `<execution_context>`
+when TDD applies) — the "Red-Green-Refactor Cycle" section's commit-scope contract, the "Gate
 Enforcement Rules" section's "Fail-Fast Rules" subsection, and the "Error Handling" section.
 The reference is the single source; do not improvise a variant.
 
@@ -374,7 +378,7 @@ When the plan frontmatter has `type: tdd`, the mandatory RED/GREEN/REFACTOR gate
 its format-based RED evidence rules (#3770 INVALID_RED: `gsd_run check tdd-red-evidence`
 plus semantic inspection), and the `## TDD Gate Compliance` SUMMARY.md contract are
 specified in the canonical `gsd-core/references/tdd.md` "Gate Enforcement Rules" section
-(embedded when TDD applies). The reference is the single source; do not improvise a variant.
+(in `<execution_context>` when TDD applies). The reference is the single source; do not improvise a variant.
 </tdd_execution>
 
 ## MVP+TDD Gate

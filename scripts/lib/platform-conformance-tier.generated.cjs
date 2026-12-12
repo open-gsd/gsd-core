@@ -90,6 +90,7 @@ module.exports = {
   "tests/debug-session-management.test.cjs",
   "tests/defaults-json-fallback.test.cjs",
   "tests/diagnose-windows-spawn-watcher.test.cjs",
+  "tests/dispatch-embed-5080.test.cjs",
   "tests/doc-bash-span-run-bash.test.cjs",
   "tests/drift-detection.test.cjs",
   "tests/drift-whole-change-set.test.cjs",

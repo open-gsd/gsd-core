@@ -1,0 +1,382 @@
+/**
+ * #5080 — execute-phase by-path dispatch embeds (`workflow.dispatch_embed`).
+ *
+ * `path` mode replaces two per-dispatch verbatim copies with references:
+ *   - the <execution_context> procedure files become an absolute-path list the
+ *     executor is told to Read in full;
+ *   - the bound sequential root-pin guard is written once per run to a file in
+ *     the checkout's git dir, followed by a line printing `gsd-root-pin-ok`, and
+ *     each <project_root_pin> block carries one line that requires exit 0 and
+ *     that output and otherwise prints FATAL and exits 1.
+ *
+ * The rows run the shipped config read in a temp project, and the write step (without its shared gsd_run
+ * preamble) and the block line against real git fixtures; each block-line row runs a write on the next line of
+ * the same shell, as an executor running the pin and a commit in one call would.
+ */
+
+// Source text is the product here (#5080): execute-phase.md, the
+// sequential-root-pin step, worktree-path-safety.md and agents/gsd-executor.md
+// are the deployed prompts, and the bash snippets extracted from them are what
+// the orchestrator and the executor run.
+
+'use strict';
+
+const { test, describe } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { runGsdTools, createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
+const { runHook } = require('./helpers/process-seam.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+
+const ROOT = path.join(__dirname, '..');
+const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
+const executePhaseSrc = read('gsd-core', 'workflows', 'execute-phase.md');
+const pinStepSrc = read('gsd-core', 'workflows', 'execute-phase', 'steps', 'sequential-root-pin.md');
+const safetySrc = read('gsd-core', 'references', 'worktree-path-safety.md');
+const executorSrc = read('agents', 'gsd-executor.md');
+
+const PIN_MARKER = '# gsd:guard=supplied-root-pin';
+const BLOCK_LINE_FATAL = 'FATAL: root-pin guard missing or failed (#5080)';
+const shellQuote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
+const bashPath = (p) => p.split(path.sep).join('/');
+
+/** The <execution_context> block of the executor dispatch prompt, opening tag line first. */
+function executionContextBlock() {
+  const start = executePhaseSrc.indexOf('       <execution_context>\n');
+  const end = executePhaseSrc.indexOf('</execution_context>', start);
+  assert.ok(start >= 0 && end > start, 'execute-phase.md must keep an <execution_context> block');
+  return executePhaseSrc.slice(start, end);
+}
+
+/** The words after `gsd_run` in a backticked config read naming workflow.dispatch_embed. */
+function configReadArgs(src) {
+  const m = src.match(/`gsd_run (query config-get workflow\.dispatch_embed --raw)`/);
+  assert.ok(m, 'the dispatch_embed config read must be spelled out as a gsd_run command');
+  return m[1].split(' ');
+}
+
+/** The shipped step-0p guard: the ```bash block that starts with the marker. */
+function extractPinGuard() {
+  const body = safetySrc.split('```bash\n').find((b) => b.startsWith(PIN_MARKER));
+  assert.ok(body, 'worktree-path-safety.md must ship the supplied-root-pin guard');
+  return body.split('```')[0].trim();
+}
+
+/** The guard bound per the composition contract (single-quoted literal). */
+function bindGuard(pin) {
+  return extractPinGuard().replace("PINNED_ROOT='{PINNED_ROOT}'", `PINNED_ROOT=${shellQuote(pin)}`);
+}
+
+/** A ```bash block of sequential-root-pin.md, chosen by its first characters. */
+function pinStepBlock(startsWith) {
+  const body = pinStepSrc.split('```bash\n').find((b) => b.startsWith(startsWith));
+  assert.ok(body, `sequential-root-pin.md must ship the bash block starting ${startsWith}`);
+  return body.split('```')[0];
+}
+
+/** The <project_root_pin> line for a guard file, as sequential-root-pin.md tells the orchestrator to write it. */
+function blockLineFor(file) {
+  return pinStepBlock('if ! GSD_PIN_OUT=$(')
+    .trim()
+    .replace("'<absolute value of $ROOT_PIN_FILE>'", shellQuote(bashPath(file)));
+}
+
+function bash(script, cwd, env = {}) {
+  return runHook('-c', [script], {
+    interpreter: 'bash',
+    cwd,
+    timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env },
+  });
+}
+
+function makeOrchestratorLane(t, prefix, laneSuffix = '-orchestrator-wt') {
+  const primary = createTempGitProject(prefix);
+  const lane = `${primary}${laneSuffix}`;
+  t.after(() => {
+    cleanup(lane);
+    cleanup(primary);
+  });
+  gitOrThrow(['worktree', 'add', '-q', '-b', 'phase/2-1', lane], { cwd: primary });
+  return { primary, lane };
+}
+
+/** Run the orchestrator's write step with `guardText` in the heredoc slot; `prefix` runs first in the same shell. */
+function writeGuardFile(orchestratorWt, guardText, cwd, prefix = '') {
+  // The block's first line is the shared gsd_run resolver preamble (sync-runtime-launcher.cjs, tested on its own);
+  // dropping it keeps these rows off the machine's installed gsd-core and lets a row stub gsd_run.
+  const block = pinStepSrc.split('```bash\n').find((b) => b.includes('GSD_PIN_GIT_DIR=""'));
+  assert.ok(block, 'sequential-root-pin.md must ship the guard-file write block');
+  const snippet = block
+    .split('```')[0]
+    .split('\n')
+    .filter((l) => !l.startsWith('_GSD_SHIM_NAME='))
+    .join('\n')
+    .replace('{the bound step-0p guard}', guardText);
+  const res = bash(`${prefix}${snippet}`, cwd, { ORCHESTRATOR_WT: orchestratorWt });
+  const line = splitLines(res.stdout).find((l) => l.startsWith('ROOT_PIN_FILE='));
+  return { res, file: line ? line.slice('ROOT_PIN_FILE='.length) : null };
+}
+
+/** Run the block line from `cwd`, with a write on the next line of the same shell. */
+function runBlockThenWrite(file, cwd, marker, prefix = '') {
+  return bash(`${prefix}${blockLineFor(file)}\nprintf W > ${shellQuote(bashPath(marker))}`, cwd);
+}
+
+describe('#5080 workflow.dispatch_embed config key', () => {
+  test('defaults to inline in a project that does not set it', (t) => {
+    const project = createTempProject('gsd-5080-cfg-');
+    t.after(() => cleanup(project));
+    const r = runGsdTools(['config-get', 'workflow.dispatch_embed', '--raw'], project);
+    assert.equal(r.exitCode, 0, r.output);
+    assert.equal(r.output.trim(), 'inline');
+  });
+
+  test('accepts path and inline and round-trips them', (t) => {
+    const project = createTempProject('gsd-5080-cfgset-');
+    t.after(() => cleanup(project));
+    for (const mode of ['path', 'inline']) {
+      const set = runGsdTools(['config-set', 'workflow.dispatch_embed', mode], project);
+      assert.equal(set.exitCode, 0, set.output);
+      const get = runGsdTools(['config-get', 'workflow.dispatch_embed', '--raw'], project);
+      assert.equal(get.output.trim(), mode);
+    }
+  });
+
+  test('rejects a value outside inline|path', (t) => {
+    const project = createTempProject('gsd-5080-cfgbad-');
+    t.after(() => cleanup(project));
+    const set = runGsdTools(['config-set', 'workflow.dispatch_embed', 'verbatim'], project);
+    assert.notEqual(set.exitCode, 0, 'an unknown embed mode must be rejected');
+    assert.match(set.error, /Valid values: inline, path/);
+  });
+});
+
+describe('#5080 <execution_context> note', () => {
+  test('the note covers both modes over the same list, in the same order and with the same conditions', () => {
+    const lines = splitLines(executionContextBlock());
+    const note = lines[1];
+    assert.match(note, /ORCHESTRATOR build-time embed/);
+    assert.match(note, /prints `path` \(#5080\), replace this note with `Read each file below IN FULL before you start\.` and the list as absolute paths/);
+    assert.match(note, /else read each file and replace this note with their contents, verbatim, in order/);
+    assert.match(note, /`@path` never expands/);
+    assert.deepEqual(lines.slice(2, 8).map((l) => l.trim()), [
+      '- `~/.claude/gsd-core/workflows/execute-plan.md`',
+      '- `~/.claude/gsd-core/templates/summary.md`',
+      '- `~/.claude/gsd-core/references/checkpoints.md`',
+      "${TDD_APPLICABLE ? '- `~/.claude/gsd-core/references/tdd.md`' : ''}  # #3990/#4265: type: tdd, tdd=\"true\", or workflow.tdd_mode",
+      '- `~/.claude/gsd-core/references/worktree-path-safety.md`',
+      "${CONTEXT_WINDOW < 200000 ? '' : '- `~/.claude/gsd-core/references/executor-examples.md`'}",
+    ]);
+    assert.deepEqual(lines.slice(8).map((l) => l.trim()), [''], 'no other entry may follow the list');
+  });
+
+  test('the command the note names reads the key: inline by default, path once set', (t) => {
+    const args = configReadArgs(executionContextBlock());
+    const project = createTempProject('gsd-5080-note-');
+    t.after(() => cleanup(project));
+    const before = runGsdTools(args, project);
+    assert.equal(before.exitCode, 0, before.output);
+    assert.equal(before.output.trim(), 'inline');
+    assert.equal(runGsdTools(['config-set', 'workflow.dispatch_embed', 'path'], project).exitCode, 0);
+    const after = runGsdTools(args, project);
+    assert.equal(after.exitCode, 0, after.output);
+    assert.equal(after.output.trim(), 'path');
+  });
+
+  test('sequential-root-pin.md reads the same key itself', () => {
+    assert.deepEqual(configReadArgs(pinStepSrc), configReadArgs(executionContextBlock()));
+  });
+});
+
+describe('#5080 by-path root-pin guard: the write step', () => {
+  test('writes the bound guard into the git dir, self-checks it and prints its path', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-write-');
+    const { res, file } = writeGuardFile(lane, bindGuard(lane), lane);
+    assert.equal(res.exitCode, 0, `bound guard must pass its self-check:\n${res.stderr}`);
+    const gitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
+    assert.equal(bashPath(file), bashPath(`${gitDir}/gsd-root-pin.sh`));
+    assert.equal(splitLines(fs.readFileSync(file, 'utf8').trimEnd()).pop(), 'echo gsd-root-pin-ok');
+    const leftovers = fs.readdirSync(path.dirname(file)).filter((n) => n.startsWith('gsd-root-pin.') && n !== 'gsd-root-pin.sh');
+    assert.deepEqual(leftovers, [], 'no temp file may be left beside the guard file');
+    // In this fixture's git dir, not its work tree: `git status` stays clean.
+    assert.equal(gitOrThrow(['status', '--porcelain'], { cwd: lane }).trim(), '');
+  });
+
+  test('re-pins ORCHESTRATOR_WT through gsd_run when the shell did not inherit it', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-repin-');
+    // A new tool shell: ORCHESTRATOR_WT unset, gsd_run answering project-context as the runtime's resolver does.
+    const gsdRun = `gsd_run() { [ "$*" = 'query project-context --raw' ] && printf '%s\\n' ${shellQuote(bashPath(lane))}; }\nunset ORCHESTRATOR_WT\n`;
+    const { res, file } = writeGuardFile('', bindGuard(lane), lane, gsdRun);
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.ok(file && fs.existsSync(file), res.stdout);
+  });
+
+  test('a global commit hook does not fail the self-check of a bound guard', (t) => {
+    const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-hooks-');
+    const hooks = path.join(primary, 'global-hooks');
+    fs.mkdirSync(hooks);
+    fs.writeFileSync(path.join(hooks, 'commit-msg'), '#!/bin/sh\necho "commit-msg: rejected" >&2\nexit 1\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const globalCfg = path.join(primary, 'global.gitconfig');
+    fs.writeFileSync(globalCfg, `[core]\n\thooksPath = ${bashPath(hooks)}\n`);
+    const { res, file } = writeGuardFile(lane, bindGuard(lane), lane, `export GIT_CONFIG_GLOBAL=${shellQuote(bashPath(globalCfg))}\n`);
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.ok(file && fs.existsSync(file), res.stdout);
+  });
+
+  test('halts when the written guard is unbound', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-writeunbound-');
+    const { res } = writeGuardFile(lane, extractPinGuard(), lane);
+    assert.equal(res.exitCode, 1, 'an unbound guard file must fail the orchestrator self-check');
+    assert.match(res.stderr, /failed its bound self-check/);
+  });
+
+  test('halts when the written file passes in any git checkout (no root comparison in it)', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-writeanygit-');
+    const { res, file } = writeGuardFile(lane, `${PIN_MARKER}\ngit rev-parse --verify -q HEAD >/dev/null || exit 1`, lane);
+    assert.equal(res.exitCode, 1, res.stderr);
+    assert.match(res.stderr, /failed its bound self-check/);
+    assert.equal(file, null);
+    const gitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
+    const left = fs.readdirSync(gitDir).filter((n) => n.startsWith('gsd-root-pin'));
+    assert.deepEqual(left, [], 'a file that fails its self-check is never put in place');
+  });
+
+  test('halts when the written file passes from any directory (no comparison in it)', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-writeshort-');
+    const { res } = writeGuardFile(lane, `${PIN_MARKER}\nPINNED_ROOT=${shellQuote(lane)}`, lane);
+    assert.equal(res.exitCode, 1, res.stderr);
+    assert.match(res.stderr, /failed its bound self-check/);
+  });
+
+  test('halts, writing nothing, when ORCHESTRATOR_WT is empty and cannot be re-pinned, or is not a git checkout', (t) => {
+    const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-writenogit-');
+    const noRepin = 'gsd_run() { return 1; }\n';
+    for (const wt of ['', path.join(primary, 'no-such-dir')]) {
+      const { res, file } = writeGuardFile(wt, bindGuard(lane), lane, noRepin);
+      assert.equal(res.exitCode, 1, `ORCHESTRATOR_WT=${JSON.stringify(wt)}: ${res.stderr}`);
+      assert.match(res.stderr, /no git dir for ORCHESTRATOR_WT/);
+      assert.equal(file, null);
+    }
+    const laneGitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
+    assert.equal(fs.existsSync(path.join(laneGitDir, 'gsd-root-pin.sh')), false);
+  });
+
+  test('halts when a directory sits where the guard file goes', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-writedir-');
+    const gitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
+    fs.mkdirSync(path.join(gitDir, 'gsd-root-pin.sh'));
+    const { res, file } = writeGuardFile(lane, bindGuard(lane), lane);
+    assert.equal(res.exitCode, 1, res.stderr);
+    assert.match(res.stderr, /could not be written/);
+    assert.equal(file, null);
+  });
+
+  test('halts when the file cannot be written', { skip: process.platform === 'win32' ? 'ulimit -f is POSIX-only' : false }, (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-writefail-');
+    const { res, file } = writeGuardFile(lane, bindGuard(lane), lane, 'ulimit -f 0\n');
+    assert.equal(res.exitCode, 1, res.stderr);
+    assert.match(res.stderr, /could not be written/);
+    assert.equal(file, null);
+  });
+});
+
+describe('#5080 by-path root-pin guard: the block line, then a write in the same shell', () => {
+  test('pinned checkout: passes and the write runs', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-ok-');
+    const { file } = writeGuardFile(lane, bindGuard(lane), lane);
+    const marker = path.join(lane, 'ok-marker');
+    const r = runBlockThenWrite(file, lane, marker);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.doesNotMatch(r.stderr, /FATAL/);
+    assert.equal(fs.readFileSync(marker, 'utf8'), 'W');
+  });
+
+  test("pinned checkout whose path holds a space and a ': passes", (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-quote-', " it's wt");
+    const { res, file } = writeGuardFile(lane, bindGuard(lane), lane);
+    assert.equal(res.exitCode, 0, res.stderr);
+    const marker = path.join(lane, 'ok-marker');
+    const r = runBlockThenWrite(file, lane, marker);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(fs.readFileSync(marker, 'utf8'), 'W');
+  });
+
+  test('other checkout: prints FATAL, exits 1, and the write does not run', (t) => {
+    const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-foreign-');
+    const { file } = writeGuardFile(lane, bindGuard(lane), lane);
+    const marker = path.join(primary, 'bad-marker');
+    const r = runBlockThenWrite(file, primary, marker);
+    assert.equal(r.exitCode, 1, r.stderr);
+    assert.match(r.stderr, /Guard stage: root-mismatch/);
+    assert.ok(r.stderr.includes(BLOCK_LINE_FATAL), r.stderr);
+    assert.equal(fs.existsSync(marker), false, 'no write may follow a foreign-checkout run');
+  });
+
+  test('other checkout with BASH_ENV printing the ok line: prints FATAL, exits 1, and the write does not run', (t) => {
+    const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-bashenv-');
+    const { file } = writeGuardFile(lane, bindGuard(lane), lane);
+    const startup = path.join(primary, 'startup.sh');
+    fs.writeFileSync(startup, 'echo gsd-root-pin-ok\nexit 0\n');
+    const marker = path.join(primary, 'bad-marker');
+    // Exported inside the shell: the outer bash -c has started, so the line's child bash is what would source it.
+    const r = runBlockThenWrite(file, primary, marker, `export BASH_ENV=${shellQuote(bashPath(startup))}\n`);
+    assert.equal(r.exitCode, 1, r.stderr);
+    assert.ok(r.stderr.includes(BLOCK_LINE_FATAL), r.stderr);
+    assert.equal(fs.existsSync(marker), false);
+  });
+
+  const badFiles = {
+    'file that prints the ok line but exits non-zero': () => 'echo gsd-root-pin-ok\nexit 23\n',
+    'unbound guard file': () => `${extractPinGuard()}\necho gsd-root-pin-ok\n`,
+    'empty file': () => '',
+    'file cut short': (lane) => {
+      const text = `${bindGuard(lane)}\necho gsd-root-pin-ok\n`;
+      return text.slice(0, Math.floor(text.length / 2));
+    },
+  };
+  for (const [name, content] of Object.entries(badFiles)) {
+    test(`${name}: prints FATAL, exits 1, and the write does not run`, (t) => {
+      const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-bad-');
+      const file = path.join(primary, 'pin.sh');
+      fs.writeFileSync(file, content(lane));
+      const marker = path.join(lane, 'marker');
+      const r = runBlockThenWrite(file, lane, marker);
+      assert.equal(r.exitCode, 1, r.stderr);
+      assert.ok(r.stderr.includes(BLOCK_LINE_FATAL), r.stderr);
+      assert.equal(fs.existsSync(marker), false);
+    });
+  }
+
+  test('missing guard file: prints FATAL, exits 1, and the write does not run', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-missing-');
+    const missing = path.join(lane, '.git-does-not-exist', 'gsd-root-pin.sh');
+    const marker = path.join(lane, 'marker');
+    const r = runBlockThenWrite(missing, lane, marker);
+    assert.equal(r.exitCode, 1, r.stderr);
+    assert.ok(r.stderr.includes(BLOCK_LINE_FATAL), `a missing guard file must print FATAL:\n${r.stderr}`);
+    assert.equal(fs.existsSync(marker), false);
+  });
+});
+
+describe('#5080 executor contract', () => {
+  test('step 0p accepts the by-path line and forbids warn-and-continue when the file is absent', () => {
+    assert.match(safetySrc, /\*\*By-path guard \(#5080\):\*\*/);
+    assert.match(safetySrc, /if ! GSD_PIN_OUT=\$\(BASH_ENV='' bash '<absolute path>'\) \|\| \[\s+"\$GSD_PIN_OUT" != gsd-root-pin-ok \]; then echo 'FATAL: …' >&2; exit 1; fi/);
+    assert.match(safetySrc, /FATAL or any non-zero exit, a\s+missing file included, means halt and report/);
+    assert.match(safetySrc, /never fall\s+back to the warn-and-continue path because the file is absent/);
+  });
+
+  test('gsd-executor runs the pin block in either form, at the same points, and halts on FATAL', () => {
+    const step = executorSrc.match(/<step name="root_pin">([\s\S]*?)<\/step>/);
+    assert.ok(step, 'gsd-executor.md must carry the root_pin step');
+    assert.match(step[1], /`<project_root_pin>` block, run it before your first Edit\/Write and before every commit, in the cwd of that write or commit/);
+    assert.match(step[1], /inline guard script or one line that runs the orchestrator's bound guard file/);
+    assert.match(step[1], /FATAL or any non-zero exit means HALT/);
+    assert.match(step[1], /With no block, warn once and continue/);
+  });
+});

@@ -1,6 +1,6 @@
 # TDD gate dispatch (#4696)
 
-Embedded into an executor `Agent()` prompt only when `execute-phase/steps/tdd-gate-split-dispatch.md`
+Supplied in an executor `Agent()` prompt's `<execution_context>` only when `execute-phase/steps/tdd-gate-split-dispatch.md`
 split a `type: tdd` plan into two dispatches. A plan that is not split never carries this file. The
 RED, GREEN and REFACTOR gates themselves, their commit scopes and the RED evidence rules are
 stated once, in the canonical `gsd-core/references/tdd.md`; this file only says which gates THIS dispatch runs.

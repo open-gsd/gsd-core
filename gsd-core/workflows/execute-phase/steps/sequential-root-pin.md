@@ -13,8 +13,57 @@ Before this dispatch, read `gsd-core/references/worktree-path-safety.md` step 0p
 ("Supplied-root pin") and copy its guard template into this prompt inside a
 `<project_root_pin>` block, substituting `{PINNED_ROOT}` with the literal value of
 `$ORCHESTRATOR_WT` resolved at execute_waves entry, shell-single-quoted per that section's
-composition contract — the dispatched prompt must carry the bound, runnable guard verbatim;
+composition contract — the dispatched prompt must carry the bound, runnable guard verbatim
+(or, under `workflow.dispatch_embed: path`, the one line below that runs it from a file);
 do not pass this instruction through in its place.
+
+**By path (#5080):** when `gsd_run query config-get workflow.dispatch_embed --raw` prints
+`path`, deliver the same bound guard by file instead of copying it into every prompt. Once per
+run, before the first sequential dispatch, write the guard (identical `{PINNED_ROOT}`
+substitution and quoting contract) to a file in the checkout's git dir, followed by a line
+that prints `gsd-root-pin-ok`, then prove it bound before any dispatch uses it:
+
+```bash
+_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
+[ -n "$ORCHESTRATOR_WT" ] || ORCHESTRATOR_WT=$(gsd_run query project-context --raw 2>/dev/null)
+GSD_PIN_GIT_DIR=""
+if [ -n "$ORCHESTRATOR_WT" ]; then GSD_PIN_GIT_DIR=$(git -C "$ORCHESTRATOR_WT" rev-parse --absolute-git-dir) || GSD_PIN_GIT_DIR=""; fi
+if [ -z "$GSD_PIN_GIT_DIR" ]; then echo "FATAL: no git dir for ORCHESTRATOR_WT, root-pin guard file not written (#5080)" >&2; exit 1; fi
+ROOT_PIN_FILE="$GSD_PIN_GIT_DIR/gsd-root-pin.sh"
+GSD_PIN_TMP=$(mktemp "$GSD_PIN_GIT_DIR/gsd-root-pin.XXXXXX") || { echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; }
+if ! cat > "$GSD_PIN_TMP" <<'GSD_ROOT_PIN'
+{the bound step-0p guard}
+echo gsd-root-pin-ok
+GSD_ROOT_PIN
+then rm -f "$GSD_PIN_TMP"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
+GSD_PIN_OTHER=$(mktemp -d) || { rm -f "$GSD_PIN_TMP"; echo "FATAL: root-pin self-check could not run (#5080)" >&2; exit 1; }
+if ! git init -q "$GSD_PIN_OTHER" || ! git -C "$GSD_PIN_OTHER" -c core.hooksPath=/dev/null -c user.name=gsd -c user.email=gsd@localhost -c commit.gpgsign=false commit -q --no-verify --allow-empty -m pin || ! GSD_PIN_OUT=$(cd "$ORCHESTRATOR_WT" && BASH_ENV='' bash "$GSD_PIN_TMP") || [ "$GSD_PIN_OUT" != gsd-root-pin-ok ] || [ "$(cd "$GSD_PIN_OTHER" && BASH_ENV='' bash "$GSD_PIN_TMP" 2>/dev/null)" = gsd-root-pin-ok ]; then
+  rm -rf "$GSD_PIN_OTHER" "$GSD_PIN_TMP"; echo "FATAL: root-pin guard file failed its bound self-check (#5080)" >&2; exit 1
+fi
+rm -rf "$GSD_PIN_OTHER"
+if ! mv -f "$GSD_PIN_TMP" "$ROOT_PIN_FILE" || [ ! -f "$ROOT_PIN_FILE" ] || [ -e "$GSD_PIN_TMP" ]; then
+  rm -f "$GSD_PIN_TMP"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1
+fi
+echo "ROOT_PIN_FILE=$ROOT_PIN_FILE"
+```
+
+A shell that did not inherit `ORCHESTRATOR_WT` re-pins it with `gsd_run query project-context --raw`. The
+self-check runs the temp file from the pinned checkout, where it must exit 0 with
+`gsd-root-pin-ok` as its output, and from a new checkout with one empty commit, where its output must differ; only a
+file that passes both is renamed into place. A failed self-check halts the phase (surface a blocker); never
+dispatch against that file. The quoted heredoc stops anything expanding at write time. Rewrite
+the file on every run and reuse it for every later sequential dispatch in the run. Each
+dispatch's `<project_root_pin>` block then holds this one line, with the printed
+`ROOT_PIN_FILE` path single-quoted per the same contract:
+
+```bash
+if ! GSD_PIN_OUT=$(BASH_ENV='' bash '<absolute value of $ROOT_PIN_FILE>') || [ "$GSD_PIN_OUT" != gsd-root-pin-ok ]; then echo 'FATAL: root-pin guard missing or failed (#5080)' >&2; exit 1; fi
+```
+
+The line passes only when the file exits 0 and prints `gsd-root-pin-ok`, which the bound guard does only from
+the pinned checkout or an immediate submodule of it, as the inline guard allows. A missing or empty file, one cut off before its last line, an unbound pin and a foreign checkout
+all print FATAL and exit 1, which also stops any command after it in the same shell. The empty
+`BASH_ENV=''` keeps the child `bash` from sourcing a startup file first.
 
 In this dispatch's `<required_reading>`, also replace the self-derivation line
 `PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)` with

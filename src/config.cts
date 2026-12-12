@@ -1306,6 +1306,10 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
   const VALID_HUMAN_VERIFY_MODES = ['mid-flight', 'end-of-phase'];
   if (kp === 'workflow.human_verify_mode') assertEnumValue(parsedValue, val, VALID_HUMAN_VERIFY_MODES, 'workflow.human_verify_mode');
 
+  // execute-phase executor-prompt embed mode (#5080)
+  const VALID_DISPATCH_EMBED_MODES = ['inline', 'path'];
+  if (kp === 'workflow.dispatch_embed') assertEnumValue(parsedValue, val, VALID_DISPATCH_EMBED_MODES, 'workflow.dispatch_embed');
+
   // Context exhaustion guard mode (#1452)
   const VALID_CONTEXT_GUARD_MODES = ['auto', 'warn', 'off'];
   if (kp === 'workflow.context_guard_mode') assertEnumValue(parsedValue, val, VALID_CONTEXT_GUARD_MODES, 'workflow.context_guard_mode');
