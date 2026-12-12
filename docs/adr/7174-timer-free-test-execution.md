@@ -41,9 +41,9 @@ The repo already handles product-code subprocesses this way (CLAUDE.md "Subproce
 
 ### 2. Name a hang by evidence: the in-flight ledger
 
-Each seam spawn appends a `begin` record (pid, argv head, test file, test name, start time) to the run's ledger file before it spawns, and an `end` record after the child exits. The existing `GSD_SEAM_SPAWN_LOG_FILE` stream gains the `begin` half; today it writes only after completion (`recordSpawnIfNoteworthy`). The runner records test start and end the same way, from node:test reporter events.
+The ledger is a directory, named by `GSD_SEAM_INFLIGHT_DIR`. Before each seam spawn, the seam writes one marker file there: test file, command, argv head, cwd and start time, keyed by the test process's pid and a per-process counter. When the child has exited, the seam deletes the marker. When the variable is unset (local runs), nothing is written. The runner does the same for each test file it starts, so a hang inside test code that spawns nothing is named too. The size stays constant: at any moment the directory holds only what is running.
 
-A `begin` with no `end` is a hang, wherever the run stops: a cancelled job, a developer's Ctrl-C or a bench container stop. The time a record was written is evidence only; nothing reads it to make a decision. A final CI step that runs even after cancellation prints every open record. The failure then reads "`node bin/install.js --kimi …` (tests/install-minimal-hooks.test.cjs › kimi: an edited file…) never exited", not "killed at 120 s".
+A marker that is still present is a hang, wherever the run stops: a cancelled job, a developer's Ctrl-C or a bench container stop. The time in a marker is evidence only; nothing reads it to make a decision. A final CI step that runs even after cancellation prints every marker left. The failure then reads "`node bin/install.js --kimi …` (tests/install-minimal-hooks.test.cjs) never exited", not "killed at 120 s". The existing `GSD_SEAM_SPAWN_LOG_FILE` stall records (#5473) stay as they are.
 
 ### 3. No repo-defined bound anywhere in the test path
 
@@ -67,8 +67,8 @@ Neither the tests, the runner nor the CI test jobs set a bound. A run that reall
 
 ## Migration
 
-1. Seam: begin/end ledger records and the non-interactive offline environment defaults, with the timer still in place. This change is behaviour-neutral and starts collecting evidence.
-2. A CI step that prints the open ledger records after any outcome, including cancellation. *To verify on that PR: an `if: always()` step still runs after a manual cancel, or it needs `if: cancelled()`.*
+1. Seam and runner: in-flight markers (`GSD_SEAM_INFLIGHT_DIR`) and the non-interactive, offline environment defaults, with the timer still in place. This starts collecting evidence. The environment defaults are the only behaviour change.
+2. A CI step that prints every marker left after any outcome, including cancellation. *To verify on that PR: an `if: always()` step still runs after a manual cancel, or it needs `if: cancelled()`.*
 3. Remove the seam default timer and `TIMED_OUT`, and add `local/no-test-spawn-timer` with its baseline.
 4. Codemod the baseline to zero in slices (#7152's plan, retargeted from "at most the backstop" to "none"). #7170 already lands in that form.
 5. Remove the 600 s chunk kill, the budget tests, `LANE_COSTS`, and `timeout-minutes` on the test jobs.
