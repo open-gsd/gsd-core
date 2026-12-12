@@ -254,6 +254,14 @@ describe('logs', () => {
     assert.equal(entry.host_pid, 9);
   });
 
+  test('C17 the resume record shows why a handoff removal was not committed (#7164)', () => {
+    const w = world();
+    write(path.join(w.stateDir, 'resumed.9.json'), { host_pid: 9, commit: 'skipped', commit_reason: 'skipped_commit_docs_false' });
+    const [entry] = w.go('logs').out.entries;
+    assert.equal(entry.commit, 'skipped');
+    assert.equal(entry.commit_reason, 'skipped_commit_docs_false');
+  });
+
   function seed(w, count) {
     for (let i = 0; i < count; i += 1) {
       const file = path.join(w.stateDir, `resumed.${1000 + i}.json`);
