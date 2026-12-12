@@ -168,6 +168,7 @@ Agent(
 
 **Phase:** {phase_number}
 **Phase Goal:** Close diagnosed gaps from UAT
+**Scope:** Gap-closure plans. Skip Dimension 11 (research resolution): this loop hands you no CONTEXT.md and records no user ruling.
 
 <required_reading>
 - {phase_dir}/*-PLAN.md (Plans to verify)
@@ -267,4 +268,22 @@ alongside `pending_count`/`blocked_count`/`skipped_no_reason`, and its issues-ro
 (`diagnose_issues` vs. proceeding toward promotion) reads `unresolved_issues`, not the raw
 `issues` count from `## Summary`. The raw `issues` count is unchanged and still drives the
 presented summary numbers.
+
+## § 5 — severity_inference (severity from the user's words)
+
+<severity_inference>
+**Infer severity from user's natural language:**
+
+| User says | Infer |
+|-----------|-------|
+| "crashes", "error", "exception", "fails completely" | blocker |
+| "doesn't work", "nothing happens", "wrong behavior" | major |
+| "works but...", "slow", "weird", "minor issue" | minor |
+| "color", "spacing", "alignment", "looks off" | cosmetic |
+
+Default to **major** if unclear. User can correct if needed.
+
+**Never ask "how severe is this?"** - just infer and move on.
+</severity_inference>
+
 ```

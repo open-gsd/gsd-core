@@ -19,6 +19,7 @@ const STEP_FAIL_FAST = `${STEPS}/converge-fail-fast.md`;
 const STEP_DISPATCH_BG = `${STEPS}/converge-dispatch-bg.md`;
 const STEP_DISPATCH_INLINE = `${STEPS}/converge-dispatch-inline.md`;
 const STEP_LOOP = `${STEPS}/converge-loop.md`;
+const STEP_GAP_CLOSURE = `${STEPS}/gap-closure.md`;
 const CONVERGENCE_WORKFLOW = 'gsd-core/workflows/plan-review-convergence.md';
 
 const INIT_MANAGER_DEREF = 'if [[ "$INIT_MANAGER" == @file:* ]]; then INIT_MANAGER=$(cat "${INIT_MANAGER#@file:}"); fi';
@@ -103,6 +104,9 @@ function checkVerificationDeferral(ctx) {
     .lacks(/Gaps deferred` and proceed to iterate step/, 'gap deferral must not silently proceed to the next phase')
     .has(/Skip deferred phases on autonomous re-entry/, 'reruns must explicitly skip deferred verification phases')
     .has(/Deferred Verification \(Skipped on Re-entry\)/, 'workflow should surface skipped deferred phases and their resume commands');
+
+  // the gap-closure step carries one of the deferral branches (#5438 moved it out of the host)
+  ctx.doc(STEP_GAP_CLOSURE).lacks(/Gaps deferred` and proceed to iterate step/, 'gap deferral must not silently proceed to the next phase');
 
   // workflow runs normal transition post-processing after passed verification (#1526)
   workflow
