@@ -635,6 +635,12 @@ interface CompleteUatSessionResult {
   restored?: boolean;
 }
 
+/** #6390: the first `## Tests` section's parse `completeUatSession` decides on, shared with uat.record-result's check. */
+function parseCompletionTests(content: string): ReturnType<typeof parseUatItemsWithStats> {
+  const testsSection = collectSection(content, (h) => /^tests$/i.test(h.text) && h.level === 2, { levelBounded: true });
+  return parseUatItemsWithStats(testsSection ? testsSection.body : '');
+}
+
 /**
  * #5105 R1 — pure core of `uat.complete-session`.
  *
@@ -698,8 +704,7 @@ function completeUatSession(
   // `uat-predicate.cjs`'s independent one — `uat-predicate.cjs` encodes a
   // DIFFERENT (stricter) passing criterion for a different gate, so re-using
   // its parser without its criterion would still be re-deriving.
-  const testsSection = collectSection(content, (h) => /^tests$/i.test(h.text) && h.level === 2, { levelBounded: true });
-  const { items, headingsSeen } = parseUatItemsWithStats(testsSection ? testsSection.body : '');
+  const { items, headingsSeen } = parseCompletionTests(content);
   const hasBlockingRow = items.some((item) => {
     const result = item.result.toLowerCase();
     if (result === 'pending' || result === 'blocked') return true;
@@ -1458,6 +1463,29 @@ interface ValidatedDocument {
   block: string;
   maskedBlock: string;
   row: RowAnalysis;
+  /** The input as the real readers read it, reused by the candidate check. */
+  readings: ReaderReadings;
+}
+
+/** A document as the three real readers read it. */
+interface ReaderReadings {
+  /** `phase uat-passed`. */
+  gate: ReturnType<typeof readUatForGate>;
+  /** `audit-uat`, over the whole document. */
+  audit: ReturnType<typeof parseUatItemsWithStats>;
+  /** `uat complete-session`, over the first `## Tests` section. */
+  completion: ReturnType<typeof parseUatItemsWithStats>;
+}
+
+const READERS = [['phase uat-passed', 'gate'], ['audit-uat', 'audit'], ['uat complete-session', 'completion']] as const;
+
+function readAll(text: string): ReaderReadings {
+  return { gate: readUatForGate(text), audit: parseUatItemsWithStats(text), completion: parseCompletionTests(text) };
+}
+
+/** Test `n`'s rows (number, name, result) as one reader reads them. */
+function rowsOf(readings: ReaderReadings, reader: typeof READERS[number][1], n: number): Array<{ name: string; result: string }> {
+  return reader === 'gate' ? readings.gate.items.filter((i) => i.test === n) : readings[reader].rows.filter((r) => r.test === n);
 }
 
 /** Test `n` as one real reader reads it, for a refusal message. */
@@ -1472,7 +1500,7 @@ function describeReading(reader: string, found: Array<{ name: string; result: st
  * sections in the masked view (comments blanked, offsets kept); (inferred) it then checks that the
  * real readers agree with it, instead of mirroring them: `phase uat-passed` (readUatForGate) and
  * `audit-uat` (parseUatItemsWithStats) must each find test `n` exactly once, with the verb's name
- * and current result.
+ * and current result, and so must `uat complete-session` (parseCompletionTests).
  */
 function validateRecordDocument(content: string, n: number): ValidatedDocument {
   // The frontmatter is checked before anything is written: an opening fence with no closer, or a
@@ -1516,68 +1544,83 @@ function validateRecordDocument(content: string, n: number): ValidatedDocument {
   const block = content.slice(target.start, target.end);
   const maskedBlock = masked.slice(target.start, target.end);
   const row = analyzeRow(block, maskedBlock, n);
-  const gate = readUatForGate(content).items.filter((i) => i.test === n);
-  const audit = parseUatItemsWithStats(content).rows.filter((r) => r.test === n);
-  if ([gate, audit].some((found) => found.length !== 1 || found[0].name !== target.name || found[0].result !== row.resultToken)) {
+  const readings = readAll(content);
+  const found = READERS.map(([name, reader]) => [name, rowsOf(readings, reader, n)] as const);
+  if (found.some(([, rows]) => rows.length !== 1 || rows[0].name !== target.name || rows[0].result !== row.resultToken)) {
     throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_ROW,
-      `test ${n} is malformed: the verb reads "${target.name}" with \`result: ${row.resultToken}\`, ${describeReading('phase uat-passed', gate)} and ${describeReading('audit-uat', audit)}; fix the row by hand first`);
+      `test ${n} is malformed: the verb reads "${target.name}" with \`result: ${row.resultToken}\`; ${found.map(([name, rows]) => describeReading(name, rows)).join(', ')}; fix the row by hand first`);
   }
-  return { target, block, maskedBlock, row };
+  return { target, block, maskedBlock, row, readings };
 }
 
 /** The level-2 sections the verb may add to a document that has none. */
 const CREATED_SECTIONS = ['2 Summary', '2 Gaps', '2 Deferred Follow-Ups'];
 
 /**
- * The check on the candidate document, against the real readers (`phase uat-passed` through
- * readUatForGate, `audit-uat` through parseUatItemsWithStats). The write goes ahead only when:
- * (a) both read test `n` as exactly the recorded outcome, its fields as written and the deferral
- * classified as recorded; (b) both read every other test, gap and parse gap as in the input; (c) the
- * `## Summary` count lines (read from the raw text, comments not stripped) match the counts over the
- * gate's items; (d) the gate's markdown check finds no unterminated fence or comment; (e) the
- * column-0 headings are the input's, plus at most one each of the sections the verb creates. Any
+ * The check on the candidate document. The real readers (`phase uat-passed`, `audit-uat`, `uat
+ * complete-session`) parse it once each; `was` is the input as validateRecordDocument read it. The
+ * write goes ahead only when (a) test `n` reads back as recorded, (b) every other test, gap, parse
+ * gap and row reads as in the input, (c) the raw `## Summary` count lines match the gate's items,
+ * (d) no fence or comment is left open and (e) no section was added (beyond the ones the verb
+ * creates), repeated or hidden. No reader returns `reported:` or `severity:`, so the owned fields are
+ * read with audit-uat's field reader from the row the verb located; no reader reads `## Deferred
+ * Follow-Ups`, so its entries are read with audit-uat's entry parser from the raw section. Any
  * failure refuses the write (`write_check_failed`); the file stays unchanged.
  */
-function checkRecordCandidate(before: string, after: string, input: RecordUatResultInput): void {
+function checkRecordCandidate(before: string, after: string, input: RecordUatResultInput, was: ReaderReadings = readAll(before)): void {
   const fail = (why: string): never => {
     throw new UatRecordRefusal(UAT_RECORD_REFUSAL.WRITE_CHECK_FAILED,
       `the document the verb would write does not read back as written (${why}); nothing was written`);
   };
   const n = input.test;
-  const read = (text: string) => ({ gate: readUatForGate(text), audit: parseUatItemsWithStats(text) });
-  const was = read(before);
-  const now = read(after);
+  const now = readAll(after);
   const deferred = input.result === 'skipped' && Boolean(input.deferred);
   const written = new Map(ownedRowLines(input).map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]));
-  // (a) Test n, as recorded.
-  const gate = now.gate.items.filter((i) => i.test === n);
-  const audit = now.audit.rows.filter((r) => r.test === n);
-  for (const [reader, found] of [['phase uat-passed', gate], ['audit-uat', audit]] as const) {
-    if (found.length !== 1 || found[0].result !== input.result) fail(`${describeReading(reader, found)} after the write`);
+  // (a) Test n, as recorded: every reader's result, the gate's reason and deferral, audit-uat's item
+  // (unless the gate also sees a resolved gap for an issue) and an issue's failed gap in both.
+  for (const [name, reader] of READERS) {
+    const found = rowsOf(now, reader, n);
+    if (found.length !== 1 || found[0].result !== input.result) fail(`${describeReading(name, found)} after the write`);
   }
-  if ((written.has('reason') && gate[0].reason !== written.get('reason')) || gate[0].deferred !== deferred) {
-    fail(`phase uat-passed reads test ${n}'s reason as \`${gate[0].reason}\``);
+  const gate = now.gate.items.find((i) => i.test === n)!;
+  if ((written.has('reason') && gate.reason !== written.get('reason')) || gate.deferred !== deferred) {
+    fail(`phase uat-passed reads test ${n}'s reason as \`${gate.reason}\``);
   }
+  const gateGap = (status: string): boolean => now.gate.gapEntries.some((e) => e.test === n && e.status.toLowerCase() === status);
   const item = now.audit.items.find((i) => i.test === n && i.result === input.result);
+  if (input.result !== 'pass' && !item && !(input.result === 'issue' && gateGap('resolved'))) {
+    fail(`audit-uat lists no \`${input.result}\` item for test ${n}`);
+  }
   if (item && (item.reason !== written.get('reason') || item.blocked_by !== written.get('blocked_by') || (item.category === 'deferred') !== deferred)) {
     fail(`audit-uat reads test ${n} as ${JSON.stringify({ reason: item.reason, blocked_by: item.blocked_by, category: item.category })}`);
   }
-  const masked = maskHtmlComments(after);
-  const rowAfter = (locateTestRows(masked) ?? []).find((r) => r.number === n);
-  const fields = clipBlockAtFirstFence(rowAfter ? after.slice(rowAfter.start, rowAfter.end) : '');
+  if (input.result === 'issue' && !(gateGap('failed') && now.audit.items.some((i) => i.test === n && i.result.toLowerCase() === 'failed'))) {
+    fail(`phase uat-passed and audit-uat do not both read a failed \`## Gaps\` entry for test ${n}`);
+  }
+  const rowsIn = (text: string): Map<number, string> =>
+    new Map((locateTestRows(maskHtmlComments(text)) ?? []).map((r) => [r.number, text.slice(r.start, r.end).trimEnd()]));
+  const [rowsBefore, rowsAfter] = [rowsIn(before), rowsIn(after)];
+  const fields = clipBlockAtFirstFence(rowsAfter.get(n) ?? '');
   for (const key of ROW_OWNED_KEYS) {
     if (key !== 'result' && extractScalarField(fields, key) !== (written.get(key) ?? null)) fail(`test ${n}'s \`${key}:\` field reads differently`);
   }
-  if (input.result === 'issue' && !now.gate.gapEntries.some((e) => e.test === n && e.status.toLowerCase() === 'failed')) {
-    fail(`phase uat-passed finds no failed \`## Gaps\` entry for test ${n}`);
-  }
-  // (b) Every other test, gap and parse gap, unchanged.
-  const others = (v: typeof was): string => JSON.stringify([
+  const deferredSection = collectSection(after, DEFERRED_HEADING, { levelBounded: true });
+  const followUps = splitGapsEntries(deferredSection?.body ?? '', DEFERRED_BULLET_MARKERS)
+    .map((lines) => extractGapEntryFields(lines, DEFERRED_BULLET_MARKERS))
+    .filter((f) => entryTest(f) === n);
+  const followUpOk = deferred
+    ? followUps.length === 1 && followUps[0].idea === serializeUatText(input.reason!).slice(1, -1) && /^\d{4}-\d{2}-\d{2}$/.test(entryValue(followUps[0], 'deferred_at') ?? '')
+    : followUps.length === 0;
+  if (!followUpOk) fail(`test ${n}'s \`## Deferred Follow-Ups\` entries read ${JSON.stringify(followUps)}`);
+  // (b) Every other test, gap, parse gap and row, unchanged.
+  const others = (v: ReaderReadings): string => JSON.stringify([
     v.gate.items.filter((i) => i.test !== n), v.gate.gapEntries.filter((e) => e.test !== n),
-    v.audit.rows.filter((r) => r.test !== n), v.audit.items.filter((i) => i.test !== n),
-    v.audit.headingsSeen, v.audit.shortfallBlocks,
+    ...[v.audit, v.completion].flatMap((r) => [r.rows.filter((x) => x.test !== n), r.items.filter((i) => i.test !== n), r.headingsSeen, r.shortfallBlocks]),
   ]);
-  if (others(was) !== others(now)) fail('another test, gap or parse gap reads differently than in the input');
+  if (others(was) !== others(now)) fail('a reader reads another test, gap or parse gap differently than in the input');
+  for (const [number, bytes] of rowsBefore) {
+    if (number !== n && rowsAfter.get(number) !== bytes) fail(`test ${number}'s row changed`);
+  }
   // (c) The Summary counts, as the raw text reads them, match the gate's items.
   const counts: UatSummaryCounts = { total: now.gate.items.length, passed: 0, issues: 0, pending: 0, skipped: 0, blocked: 0 };
   for (const { result } of now.gate.items) {
@@ -1616,7 +1659,7 @@ function recordUatResult(
   const clock = options.clock || (() => new Date());
   validateRecordInput(input);
   const n = input.test;
-  const { target, maskedBlock, row } = validateRecordDocument(content, n);
+  const { target, maskedBlock, row, readings } = validateRecordDocument(content, n);
   const newLines = ownedRowLines(input);
 
   const oldText = ownedText(row.lines, row.owned);
@@ -1632,7 +1675,7 @@ function recordUatResult(
     // A replace removes what the old outcome added. A diagnosed or resolved gap is never removed.
     // The row is rewritten first, at offsets taken from `content`; the entries are then found
     // again in the rewritten text, so a section before `## Tests` cannot shift the row's offsets.
-    const oldReason = oldText.get('reason')?.replace(/^reason:[ \t]*/, '') ?? '';
+    const oldReason = oldText.get('reason')?.replace(/^reason:[ \t]*/i, '') ?? '';
     const failedGaps = (text: string): SectionEntry[] => sectionEntries(text, GAPS_HEADING, false)
       .filter((e) => entryTest(e.fields) === n && entryValue(e.fields, 'status')?.toLowerCase() === 'failed');
     if (row.resultToken === 'issue' && failedGaps(content).some((e) => !isUndiagnosedGap(e.fields))) {
@@ -1710,7 +1753,7 @@ function recordUatResult(
   const pending = parseFirstPendingTest(maskHtmlComments(next));
   if (pending) next = writeCurrentTest(next, pending);
   next = setFrontmatterUpdated(next, clock().toISOString());
-  checkRecordCandidate(content, next, input);
+  checkRecordCandidate(content, next, input, readings);
   return { changed: true, content: next, gapId, summary, nextTest: pending ? { number: pending.number!, name: pending.name! } : null };
 }
 
@@ -2755,6 +2798,7 @@ function parseUatItemsWithStats(content: string): {
   content = normalizeLineEndings(content);
   const items: UatItem[] = [];
   const rows: Array<{ test: number; name: string; result: string }> = [];
+  let resolvedIssueTests: Set<number> | undefined;
   let headingsSeen = 0;
   let shortfallBlocks = 0;
 
@@ -3037,7 +3081,9 @@ function parseUatItemsWithStats(content: string): {
     // gate — the filesystem-verified "resolved_by names an executed plan"
     // check lives only in the GATE, which is what actually blocks
     // `phase uat-passed`).
-    if (result === 'issue' && isTestIssueResolvedInGaps(content, testNumber)) continue;
+    // #6390: the resolved tests are read once per parse, not once per issue row (quadratic).
+    resolvedIssueTests ??= resolvedGapTests(content);
+    if (result === 'issue' && resolvedIssueTests.has(testNumber)) continue;
 
     // Reuse the existing block-scalar/inline `expected:` grammar rather than
     // re-deriving a second one (#3707 defect 2). #3078 blocker: the block is
@@ -3173,8 +3219,8 @@ function parseGapsItems(content: string): UatItem[] {
 }
 
 /**
- * #4983: true when the UAT file's `## Gaps` section records `testNum` as
- * `status: resolved` (case-insensitive). Reuses the same `collectSection` /
+ * #4983: the tests the UAT file's `## Gaps` section records as `status: resolved`
+ * (case-insensitive); #6390 reads them once per parse instead of once per issue row. Reuses the same `collectSection` /
  * `splitGapsEntries` / `extractGapEntryFields` seam `parseGapsItems` above
  * already uses to find and read a Gaps entry, so this reader stays in
  * lockstep with that entry's own fence/nesting/quoting hardening rather than
@@ -3187,20 +3233,19 @@ function parseGapsItems(content: string): UatItem[] {
  * GATE that actually blocks `phase uat-passed` (src/uat-predicate.cts's
  * `isTestGapResolved`), not to this informational listing.
  */
-function isTestIssueResolvedInGaps(content: string, testNum: number): boolean {
+function resolvedGapTests(content: string): Set<number> {
   const gapsSection = collectSection(
     content,
     (h) => /^gaps$/i.test(h.text) && h.level === 2,
     { levelBounded: true },
   );
-  if (!gapsSection) return false;
-
-  return splitGapsEntries(gapsSection.body).some((entryLines) => {
+  const tests = new Set<number>();
+  for (const entryLines of gapsSection ? splitGapsEntries(gapsSection.body) : []) {
     const fields = extractGapEntryFields(entryLines);
-    if (!fields.status || fields.status.toLowerCase() !== 'resolved') return false;
-    const entryTest = fields.test;
-    return !!entryTest && /^\d+$/.test(entryTest) && parseInt(entryTest, 10) === testNum;
-  });
+    if (!fields.status || fields.status.toLowerCase() !== 'resolved') continue;
+    if (fields.test && /^\d+$/.test(fields.test)) tests.add(parseInt(fields.test, 10));
+  }
+  return tests;
 }
 
 /**
