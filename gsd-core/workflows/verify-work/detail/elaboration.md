@@ -285,5 +285,3 @@ Default to **major** if unclear. User can correct if needed.
 
 **Never ask "how severe is this?"** - just infer and move on.
 </severity_inference>
-
-```

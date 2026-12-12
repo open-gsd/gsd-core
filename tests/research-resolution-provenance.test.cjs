@@ -972,3 +972,10 @@ describe('plan-phase binds the Conflict Return protocol and adds no rule of its 
     }
   });
 });
+
+// verify-work.md moves its severity table to § 5 of this detail file to stay under the workflow size cap, so § 5
+// is the file's last section. A lone fence after it would open a code block with no closing fence.
+test('verify-work\'s elaboration file closes every code fence it opens', () => {
+  const fences = splitLines(read('gsd-core/workflows/verify-work/detail/elaboration.md')).filter((l) => l.startsWith('```'));
+  assert.equal(fences.length % 2, 0, 'an odd number of fence lines leaves a code block open');
+});
