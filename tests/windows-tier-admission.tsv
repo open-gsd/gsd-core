@@ -102,9 +102,9 @@ tests/execute-phase-worktree-guard.test.cjs	baseline (#6551)
 tests/execute-plan-update-codebase-map-diff-base.test.cjs	baseline (#6551)
 tests/executed-plan.test.cjs	baseline (#6551)
 tests/execution-target-containment.test.cjs	#6045: joins the tier: it creates a real linked git worktree and a symlinked directory (the case skips itself when symlink creation fails), path behavior only a real Windows lane proves
+tests/executor-guard.test.cjs	#6216: joins the tier: it creates a real linked git worktree and checks path containment for another letter case and for the drive root, behavior only a real Windows lane proves
 tests/executor-mvp-tdd-section.test.cjs	baseline (#6551)
 tests/executor-policy-new-project-6211.test.cjs	baseline (#6551)
-tests/executor-sequential-linked-worktree.test.cjs	baseline (#6551)
 tests/external-descriptor-confinement.test.cjs	baseline (#6551)
 tests/fallow-runner.test.cjs	baseline (#6551)
 tests/faulty-deps.test.cjs	baseline (#6551)

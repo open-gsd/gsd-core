@@ -88,8 +88,8 @@ tests/execute-mvp-tdd-gate.test.cjs	baseline (#6551)
 tests/execute-plan-update-codebase-map-diff-base.test.cjs	baseline (#6551)
 tests/executed-plan.test.cjs	baseline (#6551)
 tests/execution-target-containment.test.cjs	#6045: joins the tier: it creates a real linked git worktree and a symlinked directory, path behavior only a real macOS lane proves
+tests/executor-guard.test.cjs	#6216: joins the tier: it creates a real linked git worktree and checks path containment through symlinks and for another letter case, behavior only a real macOS lane proves
 tests/executor-mvp-tdd-section.test.cjs	baseline (#6551)
-tests/executor-sequential-linked-worktree.test.cjs	baseline (#6551)
 tests/external-job.test.cjs	baseline (#6551)
 tests/failing-direction.test.cjs	baseline (#6551)
 tests/feat-2483-review-claude-mds-guard.test.cjs	baseline (#6551)
