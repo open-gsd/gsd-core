@@ -50,7 +50,7 @@ import pristineBaseline = require('./pristine-baseline.cjs');
 const { gitExec } = pristineBaseline;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6390: the predicate's `export =` module owns the deferred-reason prefix and matcher
 import uatPredicateMod = require('./uat-predicate.cjs');
-const { DEFERRED_REASON_PREFIX, DEFERRED_REASON_RE } = uatPredicateMod;
+const { DEFERRED_REASON_PREFIX, DEFERRED_REASON_RE, readUatForGate } = uatPredicateMod;
 import { retryRenameSync } from './shell-command-projection.cjs';
 import { sanitizeForDisplay, PathAcceptance } from './security.cjs';
 import { requirePlanningArtifactPath, requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -1050,20 +1050,6 @@ function locateTestRows(content: string): TestRowBlock[] | null {
   return rows;
 }
 
-/**
- * The `### N.` rows as `audit-uat` (parseUatItemsWithStats) finds them in the text it reads: every
- * column-0 row heading in the document, each running to the next column-0 heading of any level.
- */
-function auditTestRows(content: string): TestRowBlock[] {
-  const headings = tokenizeHeadings(blankIndentedFenceDelimiters(content)).filter((h) => isColumnZeroHeading(content, h));
-  const rows: TestRowBlock[] = [];
-  headings.forEach((h, i) => {
-    const parts = h.level === 3 ? parseTestRowHeadingText(h.text) : null;
-    if (parts) rows.push({ number: parts.number, name: parts.name, start: h.offset, end: i + 1 < headings.length ? headings[i + 1].offset : content.length });
-  });
-  return rows;
-}
-
 /** `end` moved past the blank (or, in the masked view, blanked-comment) text that follows it. */
 function pastBlank(text: string, end: number): number {
   let at = end;
@@ -1075,12 +1061,13 @@ const ROW_RESULT_TOKEN_RE = /^result:[ \t]*\[?([\w-]+)\]?/i;
 
 // ─── HTML comments: one document-wide view ───────────────────────────────────
 //
-// (inferred) Every reader in uat.record-result reads the document through one masked view: the
-// HTML comments after the frontmatter, found once over the whole document, with every comment
-// byte blanked to a space (line breaks kept), so offsets are the same as in the document. This is
-// how `phase uat-passed` reads a UAT (stripFalsePositiveContexts removes the comments after the
-// frontmatter, document-wide). Rows, owned fields, counts, sections, Current Test and the first
-// pending test are all found in that view; writes splice the document at the same offsets.
+// (inferred) uat.record-result locates what it writes through one masked view: the HTML comments
+// after the frontmatter, found once over the whole document, with every comment byte blanked to a
+// space (line breaks kept), so offsets are the same as in the document. Rows, owned fields,
+// counts, sections, Current Test and the first pending test are found in that view; writes splice
+// the document at the same offsets. The view only locates: whether the real readers read the
+// input and the written document as the verb does is checked against them (validateRecordDocument,
+// checkRecordCandidate).
 
 interface CommentScan {
   /** `[start, end)` of each comment, `<!--` through `-->`. */
@@ -1184,19 +1171,15 @@ interface RowAnalysis {
   resultToken: string;
 }
 
-const OWNED_KEY_AT_COLUMN_0_RE = /^(result|reason|blocked_by|reported|severity):/;
-
 /**
  * Split a row block into lines and find the owned field spans, in the masked view: a column-0
- * `key:` line plus its indented continuation. Refuses a row whose `result` line is missing or
- * repeated, that repeats an owned field, or that holds a column-0 fence (its lines could not be
- * told apart from structure). Comments (inferred):
- * - a line the verb rewrites (an owned span) with comment bytes on it is refused: the rewrite
- *   would split or drop the comment;
- * - a commented-out column-0 owned `key:` line is refused: `audit-uat` reads the raw row
- *   (first `result:` wins, no comment stripping) up to the next raw heading, so it would read that
- *   line as a field where the masked view and `phase uat-passed` do not.
- * Every other comment is kept byte for byte.
+ * `key:` line plus its indented continuation. Owned keys are matched in any case (`RESULT:` is a
+ * `result:` line to both readers). Refuses a row whose `result` line is missing, that declares an
+ * owned key twice (in the masked view, the raw text or with a line's comments removed), or that
+ * holds a column-0 fence (its lines could not be told apart from
+ * structure). A line the verb rewrites (an owned span) with comment bytes on it is refused: the
+ * rewrite would split or drop the comment. Every other comment is kept byte for byte; whether the
+ * real readers still read the row as the verb does is checked against them (validateRecordDocument).
  */
 function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis {
   const malformed = (why: string): never => {
@@ -1206,12 +1189,15 @@ function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis 
   const masked = maskedBlock.split('\n');
   const owned = new Map<string, { start: number; end: number }>();
   const blank = (line: string): boolean => line.replace(/\r$/, '').trim() === '';
+  const ownedKey = (line: string): string | undefined => {
+    const key = line.match(/^([A-Za-z_][\w-]*):/)?.[1]?.toLowerCase();
+    return key && ROW_OWNED_KEYS.has(key) ? key : undefined;
+  };
   for (let i = 1; i < masked.length; i += 1) {
     const line = masked[i].replace(/\r$/, '');
     if (/^(?:`{3,}|~{3,})/.test(line)) malformed('a fenced block inside the row');
-    const key = line.match(/^([A-Za-z_][\w-]*):/)?.[1];
-    if (!key || !ROW_OWNED_KEYS.has(key)) continue;
-    if (owned.has(key)) malformed(`more than one \`${key}:\` line`);
+    const key = ownedKey(line);
+    if (!key) continue;
     let end = i + 1;
     while (end < masked.length && (blank(masked[end]) || /^[ \t]/.test(masked[end]))) end += 1;
     while (end > i + 1 && blank(masked[end - 1])) end -= 1;
@@ -1221,12 +1207,15 @@ function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis 
     owned.set(key, { start: i, end });
     i = end - 1;
   }
-  // The raw text (what audit-uat reads) and the masked view must name the same owned fields on the same lines.
+  // Each owned key is declared once: in the masked view, in the raw text (audit-uat reads comments
+  // as text) and with the line's comments removed (as the gate's comment stripping exposes them).
+  const declared = new Set<string>();
   for (let i = 1; i < lines.length; i += 1) {
-    const rawKey = lines[i].match(OWNED_KEY_AT_COLUMN_0_RE)?.[1];
-    const maskedKey = masked[i].match(OWNED_KEY_AT_COLUMN_0_RE)?.[1];
-    if (rawKey !== maskedKey) {
-      malformed(`a commented-out \`${rawKey ?? maskedKey}:\` line inside an HTML comment, which audit-uat (reading the raw text) takes as a field`);
+    const keys = new Set([masked[i], lines[i], lines[i].replace(/^.*?-->|<!--.*?-->/g, '')].map(ownedKey));
+    for (const key of keys) {
+      if (!key) continue;
+      if (declared.has(key)) malformed(`more than one \`${key}:\` line, in any case, a commented-out one included`);
+      declared.add(key);
     }
   }
   const resultSpan = owned.get('result');
@@ -1398,6 +1387,7 @@ function countRows(content: string): UatSummaryCounts {
 }
 
 const SUMMARY_HEADING = (h: { text: string; level: number }): boolean => /^summary$/i.test(h.text) && h.level === 2;
+const TESTS_HEADING = (h: { text: string; level: number }): boolean => /^tests$/i.test(h.text) && h.level === 2;
 
 /**
  * Rewrite the `## Summary` count lines in place (other lines and comments kept); create the
@@ -1463,32 +1453,6 @@ function localDateStamp(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/** The six counts over `rows`, each row's result token read from `text` (masked or raw). */
-function countRowsIn(rows: TestRowBlock[], text: string): UatSummaryCounts {
-  const counts: UatSummaryCounts = { total: 0, passed: 0, issues: 0, pending: 0, skipped: 0, blocked: 0 };
-  for (const row of rows) {
-    counts.total += 1;
-    const token = rowResultToken(text.slice(row.start, row.end));
-    if (token === 'pass' || token === 'passed') counts.passed += 1;
-    else if (token === 'issue') counts.issues += 1;
-    else if (token === 'pending') counts.pending += 1;
-    else if (token === 'skipped') counts.skipped += 1;
-    else if (token === 'blocked') counts.blocked += 1;
-  }
-  return counts;
-}
-
-/** A section's position and, for test `n`, its entries, as a reader of `text` finds them. */
-function sectionReading(text: string, heading: (h: { text: string; level: number }) => boolean, deferred: boolean, n: number): string {
-  const section = collectSection(text, heading, { levelBounded: true });
-  if (!section) return 'absent';
-  const markers = deferred ? DEFERRED_BULLET_MARKERS : undefined;
-  const entries = splitGapsEntriesWithSpans(section.body, markers)
-    .map((e) => extractGapEntryFields(e.lines, markers, e.opener))
-    .filter((f) => entryTest(f) === n);
-  return JSON.stringify([section.heading.offset, entries]);
-}
-
 interface ValidatedDocument {
   target: TestRowBlock;
   block: string;
@@ -1496,12 +1460,19 @@ interface ValidatedDocument {
   row: RowAnalysis;
 }
 
+/** Test `n` as one real reader reads it, for a refusal message. */
+function describeReading(reader: string, found: Array<{ name: string; result: string }>): string {
+  if (found.length === 0) return `${reader} finds no such test`;
+  if (found.length > 1) return `${reader} finds ${found.length} of them`;
+  return `${reader} reads "${found[0].name}" with \`result: ${found[0].result}\``;
+}
+
 /**
- * Every check `uat.record-result` makes on a document before it writes, run on the input and again
- * on the candidate. (inferred) The masked view and the raw text (what `audit-uat` reads, without
- * stripping comments) must agree wherever the verb writes or counts: test `n`'s row boundaries and
- * owned fields, the Summary counts and count lines, and test `n`'s Gaps and Deferred Follow-Ups
- * entries. Where they disagree the verb refuses instead of writing.
+ * Every check `uat.record-result` makes on the input before it writes. The verb locates rows and
+ * sections in the masked view (comments blanked, offsets kept); (inferred) it then checks that the
+ * real readers agree with it, instead of mirroring them: `phase uat-passed` (readUatForGate) and
+ * `audit-uat` (parseUatItemsWithStats) must each find test `n` exactly once, with the verb's name
+ * and current result.
  */
 function validateRecordDocument(content: string, n: number): ValidatedDocument {
   // The frontmatter is checked before anything is written: an opening fence with no closer, or a
@@ -1518,14 +1489,22 @@ function validateRecordDocument(content: string, n: number): ValidatedDocument {
       throw new UatRecordRefusal(UAT_RECORD_REFUSAL.FRONTMATTER_UNPARSEABLE, `the frontmatter cannot be rewritten: ${(err as Error).message}`);
     }
   }
-  // Every read below goes through the masked view (comments blanked, offsets kept); a `<!--` that
-  // is never closed is refused first.
+  // A `<!--` that is never closed is refused first: anything written after it would be hidden.
   refuseUnterminatedComment(content);
   const masked = maskHtmlComments(content);
   const testsSections = tokenizeHeadings(blankIndentedFenceDelimiters(masked))
     .filter((h) => h.level === 2 && /^tests$/i.test(h.text) && isColumnZeroHeading(masked, h));
   if (testsSections.length > 1) {
     throw new UatRecordRefusal(UAT_RECORD_REFUSAL.DUPLICATE_TESTS_SECTION, 'the UAT file has more than one `## Tests` section');
+  }
+  // (inferred) A lone CR or a U+2028/U+2029 separator is a line break to some readers and not to
+  // others (`phase uat-passed` normalizes a lone CR to a line break; the verb does not), so a Tests
+  // or Summary section holding one is refused before anything is read from it.
+  for (const [heading, name] of [[TESTS_HEADING, 'Tests'], [SUMMARY_HEADING, 'Summary']] as const) {
+    if (/\r(?!\n)|[\u2028\u2029]/.test(maskedSection(content, heading)?.section.body ?? '')) {
+      throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_SECTION,
+        `the \`## ${name}\` section holds a lone carriage return or a U+2028/U+2029 line separator, which the UAT readers split differently; replace it with a line break by hand first`);
+    }
   }
   const rows = locateTestRows(masked);
   if (!rows) throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MISSING_TESTS_SECTION, 'the UAT file has no `## Tests` section');
@@ -1534,59 +1513,94 @@ function validateRecordDocument(content: string, n: number): ValidatedDocument {
   if (matches.length > 1) throw new UatRecordRefusal(UAT_RECORD_REFUSAL.DUPLICATE_TEST, `the UAT file has more than one test ${n}`);
   // The row runs to the next heading: past its trailing blank text, a trailing comment included.
   const target = { ...matches[0], end: pastBlank(masked, matches[0].end) };
-  const rawMatches = auditTestRows(content).filter((r) => r.number === n);
-  if (rawMatches.length !== 1 || rawMatches[0].start !== target.start || rawMatches[0].end !== target.end) {
-    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_ROW,
-      `test ${n} is malformed (audit-uat, reading the raw text, finds its row elsewhere or with other bounds: a heading inside an HTML comment, or a heading below level 3 inside the row); fix the row by hand first`);
-  }
   const block = content.slice(target.start, target.end);
   const maskedBlock = masked.slice(target.start, target.end);
   const row = analyzeRow(block, maskedBlock, n);
-  const disagree = (what: string): never => {
-    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_SECTION,
-      `${what} reads differently in the raw text (as audit-uat reads it) than with HTML comments removed; fix the comment by hand first`);
-  };
-  if (JSON.stringify(countRowsIn(rows, masked)) !== JSON.stringify(countRowsIn(auditTestRows(content), content))) {
-    disagree('the `## Summary` count of the test rows');
-  }
-  const summaryRaw = collectSection(content, SUMMARY_HEADING, { levelBounded: true });
-  const summaryMasked = maskedSection(content, SUMMARY_HEADING);
-  if ((summaryRaw?.heading.offset ?? -1) !== (summaryMasked?.section.heading.offset ?? -1)) disagree('the `## Summary` section');
-  if (summaryMasked) {
-    const countRe = new RegExp(`^(?:${SUMMARY_KEYS.join('|')}):`);
-    const rawLines = summaryMasked.section.body.split('\n');
-    if (summaryMasked.maskedBody.split('\n').some((line, i) => countRe.test(line) !== countRe.test(rawLines[i]))) {
-      disagree('a `## Summary` count line');
-    }
-  }
-  for (const [heading, deferred, name] of [[GAPS_HEADING, false, 'Gaps'], [DEFERRED_HEADING, true, 'Deferred Follow-Ups']] as const) {
-    if (sectionReading(content, heading, deferred, n) !== sectionReading(masked, heading, deferred, n)) {
-      disagree(`the \`## ${name}\` section or test ${n}'s entry in it`);
-    }
+  const gate = readUatForGate(content).items.filter((i) => i.test === n);
+  const audit = parseUatItemsWithStats(content).rows.filter((r) => r.test === n);
+  if ([gate, audit].some((found) => found.length !== 1 || found[0].name !== target.name || found[0].result !== row.resultToken)) {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_ROW,
+      `test ${n} is malformed: the verb reads "${target.name}" with \`result: ${row.resultToken}\`, ${describeReading('phase uat-passed', gate)} and ${describeReading('audit-uat', audit)}; fix the row by hand first`);
   }
   return { target, block, maskedBlock, row };
 }
 
+/** The level-2 sections the verb may add to a document that has none. */
+const CREATED_SECTIONS = ['2 Summary', '2 Gaps', '2 Deferred Follow-Ups'];
+
 /**
- * The safety net: the candidate passes every check the input passed, and holds the same rows in
- * both views. Any failure refuses the write (`write_check_failed`); the file stays unchanged.
+ * The check on the candidate document, against the real readers (`phase uat-passed` through
+ * readUatForGate, `audit-uat` through parseUatItemsWithStats). The write goes ahead only when:
+ * (a) both read test `n` as exactly the recorded outcome, its fields as written and the deferral
+ * classified as recorded; (b) both read every other test, gap and parse gap as in the input; (c) the
+ * `## Summary` count lines (read from the raw text, comments not stripped) match the counts over the
+ * gate's items; (d) the gate's markdown check finds no unterminated fence or comment; (e) the
+ * column-0 headings are the input's, plus at most one each of the sections the verb creates. Any
+ * failure refuses the write (`write_check_failed`); the file stays unchanged.
  */
-function checkRecordCandidate(before: string, after: string, n: number): void {
+function checkRecordCandidate(before: string, after: string, input: RecordUatResultInput): void {
   const fail = (why: string): never => {
     throw new UatRecordRefusal(UAT_RECORD_REFUSAL.WRITE_CHECK_FAILED,
-      `the document the verb would write fails its own checks (${why}); nothing was written`);
+      `the document the verb would write does not read back as written (${why}); nothing was written`);
   };
-  try {
-    validateRecordDocument(after, n);
-  } catch (err) {
-    if (!(err instanceof UatRecordRefusal)) throw err;
-    fail(err.message);
+  const n = input.test;
+  const read = (text: string) => ({ gate: readUatForGate(text), audit: parseUatItemsWithStats(text) });
+  const was = read(before);
+  const now = read(after);
+  const deferred = input.result === 'skipped' && Boolean(input.deferred);
+  const written = new Map(ownedRowLines(input).map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]));
+  // (a) Test n, as recorded.
+  const gate = now.gate.items.filter((i) => i.test === n);
+  const audit = now.audit.rows.filter((r) => r.test === n);
+  for (const [reader, found] of [['phase uat-passed', gate], ['audit-uat', audit]] as const) {
+    if (found.length !== 1 || found[0].result !== input.result) fail(`${describeReading(reader, found)} after the write`);
   }
-  const shape = (text: string): string => JSON.stringify([
-    (locateTestRows(maskHtmlComments(text)) ?? []).map((r) => [r.number, r.name]),
-    auditTestRows(text).map((r) => [r.number, r.name]),
+  if ((written.has('reason') && gate[0].reason !== written.get('reason')) || gate[0].deferred !== deferred) {
+    fail(`phase uat-passed reads test ${n}'s reason as \`${gate[0].reason}\``);
+  }
+  const item = now.audit.items.find((i) => i.test === n && i.result === input.result);
+  if (item && (item.reason !== written.get('reason') || item.blocked_by !== written.get('blocked_by') || (item.category === 'deferred') !== deferred)) {
+    fail(`audit-uat reads test ${n} as ${JSON.stringify({ reason: item.reason, blocked_by: item.blocked_by, category: item.category })}`);
+  }
+  const masked = maskHtmlComments(after);
+  const rowAfter = (locateTestRows(masked) ?? []).find((r) => r.number === n);
+  const fields = clipBlockAtFirstFence(rowAfter ? after.slice(rowAfter.start, rowAfter.end) : '');
+  for (const key of ROW_OWNED_KEYS) {
+    if (key !== 'result' && extractScalarField(fields, key) !== (written.get(key) ?? null)) fail(`test ${n}'s \`${key}:\` field reads differently`);
+  }
+  if (input.result === 'issue' && !now.gate.gapEntries.some((e) => e.test === n && e.status.toLowerCase() === 'failed')) {
+    fail(`phase uat-passed finds no failed \`## Gaps\` entry for test ${n}`);
+  }
+  // (b) Every other test, gap and parse gap, unchanged.
+  const others = (v: typeof was): string => JSON.stringify([
+    v.gate.items.filter((i) => i.test !== n), v.gate.gapEntries.filter((e) => e.test !== n),
+    v.audit.rows.filter((r) => r.test !== n), v.audit.items.filter((i) => i.test !== n),
+    v.audit.headingsSeen, v.audit.shortfallBlocks,
   ]);
-  if (shape(before) !== shape(after)) fail('its test rows differ from the input\'s');
+  if (others(was) !== others(now)) fail('another test, gap or parse gap reads differently than in the input');
+  // (c) The Summary counts, as the raw text reads them, match the gate's items.
+  const counts: UatSummaryCounts = { total: now.gate.items.length, passed: 0, issues: 0, pending: 0, skipped: 0, blocked: 0 };
+  for (const { result } of now.gate.items) {
+    const key = result === 'pass' || result === 'passed' ? 'passed' : result === 'issue' ? 'issues' : result;
+    if (key in counts && key !== 'total') counts[key as keyof UatSummaryCounts] += 1;
+  }
+  const summary = collectSection(after, SUMMARY_HEADING, { levelBounded: true })?.body ?? '';
+  for (const key of SUMMARY_KEYS) {
+    const values = [...summary.matchAll(new RegExp(`^${key}:[ \\t]*(\\d+)[ \\t]*\\r?$`, 'gm'))].map((m) => Number(m[1]));
+    if (values.length !== 1 || values[0] !== counts[key]) fail(`the \`## Summary\` \`${key}:\` line, read from the raw text, does not read ${counts[key]}`);
+  }
+  // (d) No unterminated fence or comment.
+  if (now.gate.markdown.unterminatedFence || now.gate.markdown.unterminatedComment) fail('an unterminated code fence or HTML comment');
+  // (e) The same sections: the input's column-0 headings, plus at most one of each created section.
+  const headings = (text: string): string[][] => [text, blankIndentedFenceDelimiters(text)]
+    .map((t) => tokenizeHeadings(t).filter((h) => isColumnZeroHeading(text, h)).map((h) => `${h.level} ${h.text.trim()}`));
+  const [a, b] = [headings(before), headings(after)];
+  a.forEach((input0, v) => {
+    const added = b[v].filter((h) => CREATED_SECTIONS.includes(h) && !input0.includes(h));
+    if (new Set(added).size !== added.length || JSON.stringify(b[v].filter((h) => !added.includes(h))) !== JSON.stringify(input0)) {
+      fail('its headings differ from the input\'s: a section was added, repeated or hidden');
+    }
+  });
 }
 
 /**
@@ -1696,7 +1710,7 @@ function recordUatResult(
   const pending = parseFirstPendingTest(maskHtmlComments(next));
   if (pending) next = writeCurrentTest(next, pending);
   next = setFrontmatterUpdated(next, clock().toISOString());
-  checkRecordCandidate(content, next, n);
+  checkRecordCandidate(content, next, input);
   return { changed: true, content: next, gapId, summary, nextTest: pending ? { number: pending.number!, name: pending.name! } : null };
 }
 
@@ -2733,9 +2747,14 @@ function countUnattributedIndentedRows(surface: string): number {
  * accepted-over-report shortfall from the rest of `headingsSeen` (the
  * original design intent above) can still do so.
  */
-function parseUatItemsWithStats(content: string): { items: UatItem[]; headingsSeen: number; shortfallBlocks: number } {
+function parseUatItemsWithStats(content: string): {
+  items: UatItem[]; headingsSeen: number; shortfallBlocks: number;
+  /** #6390: every row this parse attributes a result to, passing ones included (the items leave those out). */
+  rows: Array<{ test: number; name: string; result: string }>;
+} {
   content = normalizeLineEndings(content);
   const items: UatItem[] = [];
+  const rows: Array<{ test: number; name: string; result: string }> = [];
   let headingsSeen = 0;
   let shortfallBlocks = 0;
 
@@ -2992,6 +3011,10 @@ function parseUatItemsWithStats(content: string): { items: UatItem[]; headingsSe
     // single point of normalization for this value — re-lowercasing here was
     // dead work and implied a second, independent normalization that does not
     // exist (#3078 round-5 MINOR).
+    {
+      const parts = parseTestRowHeadingText(current.text)!;
+      rows.push({ test: parts.number, name: parts.name, result });
+    }
     if (UAT_PASS_RESULTS.has(result)) continue;
 
     // #3707 follow-up MINOR: the heading filter above now admits `### 3.`
@@ -3049,7 +3072,7 @@ function parseUatItemsWithStats(content: string): { items: UatItem[]; headingsSe
   }
 
   items.push(...parseGapsItems(content));
-  return { items, headingsSeen, shortfallBlocks };
+  return { items, headingsSeen, shortfallBlocks, rows };
 }
 
 /**
