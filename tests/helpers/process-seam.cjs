@@ -241,7 +241,8 @@ function requireExited(r, label) {
  * is added whole or not at all, so a base carrying any of those names keeps its
  * own proxy setup and gets no proxy default, NO_PROXY included; without such a
  * name, a NO_PROXY the base carries (any casing) gets the missing loopback
- * entries appended after its own and no other-casing key is added; and a base
+ * entries appended after its own (an undefined or null one becomes the loopback list) and no
+ * other-casing key is added; and a base
  * carrying GIT_SSH gets no GIT_SSH_COMMAND, which would override it. Pure:
  * returns a new object, never mutates `baseEnv` or process.env.
  */
@@ -259,8 +260,10 @@ function withSeamEnvDefaults(baseEnv) {
   }
   if (!proxyGroupPresent) {
     for (const key of baseKeys) {
-      // An undefined or null value is the caller unsetting the variable: leave it unset.
-      if (key.toLowerCase() === NO_PROXY_NAME && env[key] != null) env[key] = mergeLoopbackNoProxy(env[key]);
+      if (key.toLowerCase() !== NO_PROXY_NAME) continue;
+      // An undefined or null value is the caller unsetting NO_PROXY: no exceptions of its own,
+      // but the proxy defaults are on, so loopback still has to stay off the dead proxy.
+      env[key] = env[key] == null ? LOOPBACK_ENTRIES.join(',') : mergeLoopbackNoProxy(env[key]);
     }
   }
   return env;

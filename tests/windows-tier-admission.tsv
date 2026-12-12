@@ -263,7 +263,7 @@ tests/pr-branch-gh-base.test.cjs	baseline (#6551)
 tests/pr-branch-planning-filter.test.cjs	baseline (#6551)
 tests/precommit-alias-drift-hook.test.cjs	baseline (#6551)
 tests/prepush-enterprise-email-hook.test.cjs	baseline (#6551)
-tests/process-seam-inflight.test.cjs	#7174: case-insensitive env-default merge and the missing-Git-Bash argv check need a real win32 lane
+tests/process-seam-inflight.test.cjs	#7174: the git-alias marker test runs a node script through Git for Windows sh with C:/ paths, and runHook's bash path resolves Git Bash
 tests/process-seam.process.test.cjs	baseline (#6551)
 tests/profile-output.test.cjs	baseline (#6551)
 tests/prohibition-enforcement.test.cjs	baseline (#6551)

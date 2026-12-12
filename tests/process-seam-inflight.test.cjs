@@ -107,11 +107,15 @@ describe('withSeamEnvDefaults (#7174)', () => {
     assert.equal(withSeamEnvDefaults({ NO_PROXY: '  ' }).NO_PROXY, 'localhost,127.0.0.1,::1');
   });
 
-  test('an unset NO_PROXY stays unset and gains no other-casing key', () => {
+  test('an unset NO_PROXY becomes the loopback list and gains no other-casing key', () => {
     const env = withSeamEnvDefaults({ NO_PROXY: undefined });
-    assert.equal(env.NO_PROXY, undefined);
+    assert.equal(env.NO_PROXY, 'localhost,127.0.0.1,::1');
     assert.equal('no_proxy' in env, false);
-    assert.equal(withSeamEnvDefaults({ No_Proxy: null }).No_Proxy, null);
+    assert.equal(withSeamEnvDefaults({ No_Proxy: null }).No_Proxy, 'localhost,127.0.0.1,::1');
+  });
+
+  test('an unset NO_PROXY beside a caller proxy stays unset', () => {
+    assert.equal(withSeamEnvDefaults({ NO_PROXY: undefined, HTTPS_PROXY: 'x' }).NO_PROXY, undefined);
   });
 
   test('a NO_PROXY with every loopback entry is left as is', () => {
