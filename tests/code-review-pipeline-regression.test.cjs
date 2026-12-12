@@ -3685,7 +3685,7 @@ describe('#3861 round 1 — stale fix reports are stated, not silently ignored',
     const out = runShippedDisposition({ reviewText: review, fixText });
     const by = Object.fromEntries(ledgerRows(out.ledger).map((r) => [r.id, r.disposition]));
     assert.deepStrictEqual(by, { 'WR-01': 'fixed', 'WR-02': 'skipped', 'IN-01': 'open' });
-    assert.match(out.stdout, /1 fix-report finding heading\(s\) sit under no recognised section/, 'the lookalike section is named, not swallowed');
+    assert.match(out.stdout, /1 fix-report finding\(s\) sit under no recognised section/, 'the lookalike section is named, not swallowed');
     assert.match(out.stdout, /IN-01 in 01-REVIEW-FIX\.md/, 'by id and report file');
   });
 
@@ -3693,7 +3693,7 @@ describe('#3861 round 1 — stale fix reports are stated, not silently ignored',
     const review = ['---', 'status: issues_found', '---', '', '### WR-01: one', '', '### WR-04: found and fixed in this run'].join('\n');
     const fixText = ['## Resolved', '', '### WR-01: one', '', '### WR-04: found and fixed in this run', '', '## Notes', '', 'plain prose, no finding heading'].join('\n');
     const out = runShippedDisposition({ reviewText: review, fixText });
-    assert.match(out.stdout, /2 fix-report finding heading\(s\) sit under no recognised section/);
+    assert.match(out.stdout, /2 fix-report finding\(s\) sit under no recognised section/);
     assert.match(out.stdout, /WR-01 in 01-REVIEW-FIX\.md, WR-04 in 01-REVIEW-FIX\.md/, 'every id and the report file');
     const clean = runShippedDisposition({ reviewText: review, fixText: ['## Fixed Issues', '', '### WR-01: one', '', '## Notes', '', 'prose only'].join('\n') });
     assert.doesNotMatch(clean.stdout, /no recognised section/, 'a template-titled report and a notes section produce no note');
@@ -3703,7 +3703,7 @@ describe('#3861 round 1 — stale fix reports are stated, not silently ignored',
     const review = ['---', 'status: issues_found', '---', '', '### WR-01: one'].join('\n');
     const fixText = ['## Resolved', '', '### WR-01: one'].join('\n');
     const first = runShippedDisposition({ reviewText: review, fixText, iterFixText: { 1: fixText } });
-    assert.match(first.stdout, /2 fix-report finding heading\(s\) sit under no recognised section .*not reconciled: WR-01 in 01-REVIEW-FIX\.md, WR-01 in 01-REVIEW-FIX\.iter1\.md/);
+    assert.match(first.stdout, /2 fix-report finding\(s\) sit under no recognised section .*not reconciled: WR-01 in 01-REVIEW-FIX\.md, WR-01 in 01-REVIEW-FIX\.iter1\.md/);
     const again = runShippedDisposition({ reviewText: review, fixText, iterFixText: { 1: fixText }, priorText: first.ledger });
     assert.strictEqual(again.wroteNothing, true, 'the ledger itself is unchanged');
     assert.match(again.stdout, /disposition unchanged.*no recognised section/, 'and the unchanged verdict line still names what was ignored');
@@ -3731,6 +3731,110 @@ describe('#3861 round 1 — stale fix reports are stated, not silently ignored',
     const out = runShippedDisposition({ reviewText: review, fixText });
     assert.strictEqual(ledgerRows(out.ledger)[0].disposition, 'fixed');
     assert.doesNotMatch(out.stdout, /reused id/);
+  });
+});
+
+describe('#6994 — a fix-report heading that names several findings is reconciled, not dropped', () => {
+  // The reporter's fixture: one commit fixes two findings, so the fixer writes ONE heading naming
+  // both ids. ID_RE accepted a single id per heading, so the whole heading was dropped without a
+  // verdict-line note and both findings stayed 'open' in a ledger that was then committed.
+  const review = ['---', 'status: issues_found', '---', '',
+    '## Critical Issues', '',
+    '### CR-01: SQL built by string concatenation', '',
+    '### CR-03: missing auth check on delete route', '',
+    '## Warnings', '',
+    '### WR-01: unused variable'].join('\n');
+  const COMBINED = '### CR-01, CR-03: SQL built by string concatenation; missing auth check on delete route';
+  const byId = (out) => Object.fromEntries(ledgerRows(out.ledger).map((r) => [r.id, r]));
+
+  test('a combined heading under Fixed Issues reconciles EVERY id it names', () => {
+    const fixText = ['# Phase 01: Code Review Fix Report', '',
+      '## Fixed Issues', '', COMBINED, '',
+      '### WR-01: unused variable'].join('\n');
+    const out = runShippedDisposition({ reviewText: review, fixText });
+    const rows = byId(out);
+    assert.deepStrictEqual(Object.keys(rows), ['CR-01', 'CR-03', 'WR-01'], 'every review finding keeps its row');
+    assert.strictEqual(rows['CR-01'].disposition, 'fixed');
+    assert.strictEqual(rows['CR-03'].disposition, 'fixed');
+    assert.strictEqual(rows['WR-01'].disposition, 'fixed');
+    assert.strictEqual(rows['CR-01'].source, '01-REVIEW-FIX.md', 'provenance names the report');
+    assert.strictEqual(rows['CR-03'].source, '01-REVIEW-FIX.md');
+    assert.doesNotMatch(out.stdout, /titles their finding differently|titles its finding differently/);
+  });
+
+  test('a combined heading under Skipped Issues marks each id skipped', () => {
+    const fixText = ['## Skipped Issues', '', COMBINED].join('\n');
+    const rows = byId(runShippedDisposition({ reviewText: review, fixText }));
+    assert.strictEqual(rows['CR-01'].disposition, 'skipped');
+    assert.strictEqual(rows['CR-03'].disposition, 'skipped');
+    assert.strictEqual(rows['WR-01'].disposition, 'open');
+  });
+
+  test('a combined heading under an unrecognised section is named per finding, not dropped', () => {
+    const fixText = ['## Resolved', '', COMBINED].join('\n');
+    const out = runShippedDisposition({ reviewText: review, fixText });
+    const rows = byId(out);
+    assert.strictEqual(rows['CR-01'].disposition, 'open');
+    assert.strictEqual(rows['CR-03'].disposition, 'open');
+    assert.match(out.stdout,
+      /2 fix-report finding\(s\) sit under no recognised section .*not reconciled: CR-01 in 01-REVIEW-FIX\.md, CR-03 in 01-REVIEW-FIX\.md/,
+      'the verdict line names every id the heading carried, counted as findings');
+  });
+
+  test('a stale combined heading does not mark a renumbered finding fixed (#3861 guard)', () => {
+    // The iteration-1 report fixed the OLD CR-03; the re-review renumbered, and CR-03 now names a
+    // different finding. Only CR-01's title still agrees, so only CR-01 is reconciled.
+    const stale = ['## Fixed Issues', '',
+      '### CR-01, CR-03: SQL built by string concatenation; an older finding the re-review dropped'].join('\n');
+    const out = runShippedDisposition({ reviewText: review, iterFixText: { 1: stale } });
+    const rows = byId(out);
+    assert.strictEqual(rows['CR-01'].disposition, 'fixed');
+    assert.strictEqual(rows['CR-03'].disposition, 'open', 'a renumbered finding is not inherited as fixed');
+    assert.match(out.stdout, /1 fix-report entry titles its finding differently from the review, so it was not reconciled -- a stale report, or a re-titled one: CR-03\)/);
+  });
+
+  test('one title shared by several ids is checked against each, and reported rather than guessed', () => {
+    const fixText = ['## Fixed Issues', '', '### CR-01, CR-03: SQL concatenation and missing auth check'].join('\n');
+    const out = runShippedDisposition({ reviewText: review, fixText });
+    const rows = byId(out);
+    assert.strictEqual(rows['CR-01'].disposition, 'open');
+    assert.strictEqual(rows['CR-03'].disposition, 'open');
+    assert.match(out.stdout, /2 fix-report entries title their finding differently from the review, so they were not reconciled -- a stale report, or a re-titled one: CR-01, CR-03\)/);
+  });
+
+  test('a single-id heading still runs the title check', () => {
+    const fixText = ['## Fixed Issues', '', '### CR-01: a completely different finding'].join('\n');
+    const out = runShippedDisposition({ reviewText: review, fixText });
+    assert.strictEqual(byId(out)['CR-01'].disposition, 'open');
+    assert.match(out.stdout, /titles its finding differently/);
+  });
+
+  test('a prefixed id inside a combined heading is named; the plain ids beside it reconcile', () => {
+    const fixText = ['## Fixed Issues', '', '### CR-01, W6-CR-03: SQL built by string concatenation; missing auth check on delete route'].join('\n');
+    const out = runShippedDisposition({ reviewText: review, fixText });
+    const rows = byId(out);
+    assert.strictEqual(rows['CR-01'].disposition, 'fixed');
+    assert.strictEqual(rows['CR-03'].disposition, 'open');
+    assert.match(out.stdout, /1 fix-report finding\(s\) carry a prefix before the id \(W6-CR-03\) and were not reconciled/);
+  });
+
+  for (const shape of ['### CR-01 and CR-03: both', '### CR-01/CR-03: both', '### CR-01, CR-03']) {
+    test(`an unread multi-id shape is named on the verdict line: ${shape}`, () => {
+      const fixText = ['## Fixed Issues', '', shape].join('\n');
+      const out = runShippedDisposition({ reviewText: review, fixText });
+      const rows = byId(out);
+      assert.strictEqual(rows['CR-01'].disposition, 'open');
+      assert.strictEqual(rows['CR-03'].disposition, 'open');
+      const named = out.stdout.indexOf('1 fix-report heading(s) name a finding in a shape that is not read');
+      assert.ok(named !== -1, `the heading must be named, got: ${out.stdout}`);
+      assert.ok(out.stdout.includes(shape + ' in 01-REVIEW-FIX.md'), `by its text and report, got: ${out.stdout}`);
+    });
+  }
+
+  test('a heading that is not a finding is never named as unread', () => {
+    const fixText = ['## Fixed Issues', '', COMBINED, '', '### Summary: two findings fixed', '', '### Notes on CR-01'].join('\n');
+    const out = runShippedDisposition({ reviewText: review, fixText });
+    assert.ok(!out.stdout.includes('shape that is not read'), `no unread note, got: ${out.stdout}`);
   });
 });
 
@@ -4235,7 +4339,7 @@ describe('#3861 round 1 — the tests must run what BASH would run', () => {
       reviewText: [...REVIEW_HEAD, '### CR-01: x'].join('\n'),
       fixText: ['## Fixed Issues', '', '### W6-CR-01: x'].join('\n'),
     });
-    assert.match(out.stdout, /1 fix-report heading\(s\) carry a prefix before the id \(W6-CR-01\) and were not reconciled/);
+    assert.match(out.stdout, /1 fix-report finding\(s\) carry a prefix before the id \(W6-CR-01\) and were not reconciled/);
   });
 
   test('[regression #5802] a multi-segment prefix is recognised on a heading', () => {

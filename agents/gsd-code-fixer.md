@@ -645,6 +645,11 @@ Status values:
 **Commit:** {hash}
 **Applied fix:** {brief description of what was changed}
 
+One heading per finding is the default. When a single commit fixes several findings, you may
+name them in one heading, ids separated by commas and each finding's review title in the same
+order separated by semicolons (`### CR-01, CR-03: {CR-01 title}; {CR-03 title}`) — the disposition
+gate checks each id against its own title (#6994). The detail lines describe the one commit.
+
 ## Skipped Issues
 
 {If no skipped issues, omit this section}
