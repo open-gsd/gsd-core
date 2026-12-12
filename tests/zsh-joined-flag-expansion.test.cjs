@@ -15,6 +15,7 @@
  *   2. the detector's own precision (what is and is not the hazardous shape)
  *   3. each fixed site, its shipped expansion executed under bash and zsh: argv is asserted, not prose
  *   4. a control showing the hazard is real (the joined shape is one word under zsh, two under bash)
+ *   plus the positional phase bind of the hook fences (#4030), run under both shells
  */
 
 const { describe, test } = require('node:test');
@@ -24,6 +25,8 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
@@ -119,7 +122,10 @@ const SHELLS = ['bash', 'zsh'].filter((sh) => {
 
 function runInShell(shell, script) {
   const args = shell === 'bash' ? ['--noprofile', '--norc', '-c', script] : ['-f', '-c', script];
-  const r = runHook(args[0], args.slice(1), { interpreter: shell, timeoutMs: PROBE_TIMEOUT_MS });
+  // The child's env comes from isolatedEnv (CONTRIBUTING.md, #4635); its HOME is a fixture directory.
+  const home = createTempDir('gsd-4030-shell-');
+  const r = runHook(args[0], args.slice(1), { interpreter: shell, env: isolatedEnv({ home }), timeoutMs: PROBE_TIMEOUT_MS });
+  cleanup(home);
   assert.equal(r.outcome, OUTCOME.EXITED, `${shell} did not complete: ${r.summary}`);
   assert.equal(r.exitCode, 0, `${shell} exited ${r.exitCode}: ${r.stderr}`);
   return r.stdout;
@@ -192,6 +198,22 @@ describe('each fixed site passes the flag and its value as two arguments under b
   });
 });
 
+// ─── the positional phase bind under bash and zsh (#4030) ─────────────────────
+
+describe('the positional phase bind of a hook fence yields the phase under bash and zsh (#4030)', () => {
+  for (const shell of SHELLS) {
+    test(`${shell}: the phase is the first positional argument, and nothing globs`, () => {
+      const { ARGS_BIND } = require('../scripts/static-checks/render-hooks-phase-sites.cjs');
+      const bind = (args) => runInShell(shell, `GSD_ARGS='${args}'\n${ARGS_BIND.join('\n')}\nprintf '<%s>' "$1"`);
+      assert.equal(bind('--wave 2 --ws a 05 --auto'), '<05>');
+      assert.equal(bind('--batch 3 05'), '<05>');
+      assert.equal(bind('--force-mvp-gate "skip it" 05'), '<05>');
+      assert.equal(bind('* 5'), '<*>');
+      assert.equal(bind(''), '<>');
+    });
+  }
+});
+
 // ─── 5. /gsd-code-review --files under zsh, bash and a BSD userland (#6152) ───────────────────────────────────
 //
 // The `--files` list was split with `read -a` (bash-only: zsh `bad option: -a`) in a different fence from the Tier 1 block
@@ -200,7 +222,6 @@ describe('each fixed site passes the flag and its value as two arguments under b
 // reviewer-slug split are run here exactly as written, one child shell per case, with a `realpath` that rejects `-m`.
 
 describe('/gsd-code-review --files resolves the listed files under bash and zsh, without GNU realpath (#6152)', () => {
-  const { createTempDir, cleanup } = require('./helpers.cjs');
   const { runGit } = require('./helpers/process-seam.cjs');
   const WORKFLOW = path.join(ROOT, 'gsd-core', 'workflows', 'code-review.md');
 
@@ -341,7 +362,6 @@ describe('/gsd-code-review --files resolves the listed files under bash and zsh,
 // under each installed shell, and the verdicts and output must be the same.
 
 describe('the executor path guard gives the same verdicts under zsh and bash (#6153)', () => {
-  const { createTempDir, cleanup } = require('./helpers.cjs');
   const { runGit } = require('./helpers/process-seam.cjs');
   const GUARD = path.join(ROOT, 'gsd-core', 'references', 'worktree-path-safety.md');
 

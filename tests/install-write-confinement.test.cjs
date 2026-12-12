@@ -3691,6 +3691,61 @@ describe('#3712 in-process home confinement', () => {
       );
     });
 
+    // FAT32, exFAT and some SMB shares report ino 0 for every entry, so dev+ino
+    // match for any two directories there; sameDirectory() must fall back to the
+    // native realpaths (#4030 reuses it for the --phase-dir cross-check).
+    test('sameDirectory: with ino 0 the realpaths decide (different directories no, two spellings of one yes, a throwing realpath no)', { skip: process.platform === 'win32' && 'needs a symlink' }, (t) => {
+      const root = createTempDir('gsd-4030-ino0-');
+      t.after(() => cleanup(root));
+      const a = path.join(root, 'a');
+      const b = path.join(root, 'b');
+      const link = path.join(root, 'link-to-a');
+      fs.mkdirSync(a);
+      fs.mkdirSync(b);
+      fs.symlinkSync(a, link, 'dir');
+      assert.strictEqual(testHomeGuard.sameDirectory(a, path.join(root, 'a', '..', 'a')), true, 'positive control: same path');
+      const real = fs.statSync;
+      t.mock.method(fs, 'statSync', (p, o) => Object.assign(Object.create(real(p, o)), { ino: 0n }));
+      assert.strictEqual(testHomeGuard.sameDirectory(a, b), false, 'ino 0 on both is not evidence of identity');
+      assert.strictEqual(testHomeGuard.sameDirectory(a, link), true, 'a symlink spelling of the same directory still matches');
+      t.mock.method(fs.realpathSync, 'native', () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); });
+      assert.strictEqual(testHomeGuard.sameDirectory(a, link), false, 'a realpath that throws answers no');
+    });
+
+    test('marker branch: with ino 0 a destination outside the sandbox is still refused', (t) => {
+      const sandbox = createTempDir('gsd-4030-ino0-marker-');
+      const outside = createTempDir('gsd-4030-ino0-outside-');
+      t.after(() => { cleanup(sandbox); cleanup(outside); });
+      const real = fs.statSync;
+      t.mock.method(fs, 'statSync', (p, o) => Object.assign(Object.create(real(p, o)), { ino: 0n }));
+      const deps = {
+        os: { homedir: () => sandbox, userInfo: () => { throw new Error('no passwd entry'); } },
+        env: { ...underTest, [testHomeGuard.SANDBOX_MARKER]: sandbox },
+      };
+      assert.doesNotThrow(() => testHomeGuard.assertTestHomeSandboxed('installRuntimeArtifacts', 'codex',
+        escapingKinds(path.join(sandbox, '.agents')), deps), 'positive control: inside the marked home');
+      assert.throws(() => testHomeGuard.assertTestHomeSandboxed('installRuntimeArtifacts', 'codex',
+        escapingKinds(path.join(outside, '.agents')), deps), (err) => testHomeGuard.isTestHomeGuardRefusal(err));
+    });
+
+    test('sandbox containment: with ino 0 another directory of the sandbox volume does not exempt a real-home write', (t) => {
+      // realpath: the guard walks resolved paths, and the macOS temp directory sits behind a symlink.
+      const realHome = fs.realpathSync.native(createTempDir('gsd-4030-ino0-real-'));
+      const sandbox = fs.realpathSync.native(createTempDir('gsd-4030-ino0-sandbox-'));
+      t.after(() => { cleanup(realHome); cleanup(sandbox); });
+      const mounted = path.join(realHome, 'mounted');
+      fs.mkdirSync(mounted);
+      const real = fs.statSync;
+      // `sandbox` and `mounted` sit on one ino-0 volume (dev 2), everything else on dev 1.
+      const volume = new Set([sandbox, mounted]);
+      t.mock.method(fs, 'statSync', (p, o) => Object.assign(Object.create(real(p, o)),
+        { ino: 0n, dev: volume.has(path.resolve(String(p))) ? 2n : 1n }));
+      assert.throws(() => testHomeGuard.assertTestHomeSandboxed('installRuntimeArtifacts', 'codex',
+        escapingKinds(path.join(mounted, '.agents')),
+        { os: { homedir: () => sandbox, userInfo: () => ({ homedir: realHome }) }, env: underTest }),
+      (err) => testHomeGuard.isTestHomeGuardRefusal(err));
+    });
+
     // Review of #3725, Major 2, raised as a question rather than a finding: on
     // Windows Node derives st_dev/st_ino from BY_HANDLE_FILE_INFORMATION, and the
     // uniqueness guarantees are weaker than POSIX. If dev collapsed to a per-volume

@@ -104,7 +104,6 @@
   "tests/feat-3881-yaml-parser-consequences.test.cjs": 2,
   "tests/features-index-gate.test.cjs": 1,
   "tests/frontmatter-cli.test.cjs": 1,
-  "tests/gate-consumer-exit-awareness.test.cjs": 1,
   "tests/gate-decision-coverage-verify-stderr.test.cjs": 2,
   "tests/gate-exit.test.cjs": 1,
   "tests/gate-tdd-review-checkpoint-hardening.test.cjs": 1,

@@ -183,6 +183,7 @@ module.exports = {
   "tests/lint-workflow-shellcheck-fetch.test.cjs",
   "tests/list-seeds.test.cjs",
   "tests/lockfile-cve-audit.test.cjs",
+  "tests/loop-render-hooks.test.cjs",
   "tests/markdown-sectionizer.test.cjs",
   "tests/mcp-catalog.test.cjs",
   "tests/merge-commit-pr.test.cjs",

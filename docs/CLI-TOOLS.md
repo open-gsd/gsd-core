@@ -1940,10 +1940,10 @@ The lane roster is the first-party lanes plus installed third-party lanes. Witho
 ### Loop hooks
 
 ```bash
-gsd-tools loop render-hooks <point> [--config-dir <path>] [--runtime <runtime>] [--active-cap <id>] [--after-fingerprint <phase-dir>]
+gsd-tools loop render-hooks <point> [--config-dir <path>] [--runtime <runtime>] [--active-cap <id>] [--after-fingerprint <phase-dir>] [--phase <token>] [--phase-dir <dir>]
 ```
 
-Renders the active loop extension-point hooks for `<point>` (for example `plan:pre`) and prints `{ point, activeHooks, rendered }`, plus `warnings` and `skippedHooks` when there are any. `--config-dir` selects the runtime config directory; `--runtime` names the runtime explicitly instead of using the persisted one; `--active-cap <id>` makes the command print only `true` or `false`, whether that capability has an active hook at the point; `--after-fingerprint` drops `verify:post` steps whose declared artifact already exists in that phase directory, and errors when the directory cannot be read. Any other `loop` subcommand is an error.
+Renders the active loop extension-point hooks for `<point>` (for example `plan:pre`) and prints `{ point, activeHooks, rendered }`, plus `warnings` and `skippedHooks` when there are any. `--config-dir` selects the runtime config directory; `--runtime` names the runtime explicitly instead of using the persisted one; `--active-cap <id>` makes the command print only `true` or `false`, whether that capability has an active hook at the point; `--after-fingerprint` drops `verify:post` steps whose declared artifact already exists in that phase directory, and errors when the directory cannot be read. `--phase <token>` adds `context: { phase, phaseDir }`; a rejected value omits `context` and sets `phaseDrop`, with `phaseEchoed` and, for an `AMBIGUOUS` drop with more than 5 candidates, `phaseMore`. `--phase-dir` only cross-checks `--phase`. [COMMANDS.md](COMMANDS.md) describes both flags. Any other `loop` subcommand is an error.
 
 ### Package legitimacy
 

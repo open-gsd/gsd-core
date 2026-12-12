@@ -1846,6 +1846,86 @@ describe('migrated exemptions behave identically (#3882 rows E1/E2)', () => {
   });
 });
 
+// ─── guardedFindPhase — the #2237 foreign-prefix guard around findPhaseInternal ───
+//
+// #4030 moved this out of init.cts and exported it, because `loop render-hooks
+// --phase` resolves through the SAME guard `init.*` uses rather than the bare
+// findPhaseInternal it wraps. Two callers now depend on these behaviours.
+
+describe('guardedFindPhase (#4030)', () => {
+  let tmpDir;
+  afterEach(() => { if (tmpDir) { cleanup(tmpDir); tmpDir = null; } });
+
+  test('a bare number resolves exactly as findPhaseInternal does', () => {
+    tmpDir = createTempProject('gsd-pl-guard-');
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '05-widgets'), { recursive: true });
+    const guarded = phaseLocator.guardedFindPhase(stubProjectContext(tmpDir), '5', undefined);
+    const bare = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '5');
+    assert.ok(guarded !== null, 'expected phase 5 to resolve');
+    assert.strictEqual(guarded.directory, '.planning/phases/05-widgets');
+    assert.deepStrictEqual(guarded, bare, 'the guard must not alter a non-foreign lookup');
+  });
+
+  test('a foreign project-code prefix resolves to null, not to the local phase', () => {
+    tmpDir = createTempProject('gsd-pl-guard-');
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '05-widgets'), { recursive: true });
+    // OTHER-05 names another project's phase 5. The bare lookup would happily
+    // hand back THIS project's 05-widgets; the guard is the only thing between
+    // that and a cross-project write.
+    assert.ok(phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), 'OTHER-05') !== null,
+      'precondition: the unguarded lookup does resolve the foreign query');
+    assert.strictEqual(phaseLocator.guardedFindPhase(stubProjectContext(tmpDir), 'OTHER-05', 'MINE'), null);
+  });
+
+  test("the project's own code prefix is not foreign and still resolves", () => {
+    tmpDir = createTempProject('gsd-pl-guard-');
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', 'MINE-05-widgets'), { recursive: true });
+    const result = phaseLocator.guardedFindPhase(stubProjectContext(tmpDir), 'MINE-05', 'MINE');
+    assert.ok(result !== null, 'expected MINE-05 to resolve under project code MINE');
+    assert.strictEqual(result.directory, '.planning/phases/MINE-05-widgets');
+  });
+
+  test('an ambiguous bare number keeps its found:false/ambiguous_matches shape', () => {
+    tmpDir = createTempProject('gsd-pl-guard-');
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '05-widgets'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '05-gadgets'), { recursive: true });
+    const result = phaseLocator.guardedFindPhase(stubProjectContext(tmpDir), '05', undefined);
+    assert.ok(result !== null, 'ambiguity is reported, not swallowed');
+    assert.strictEqual(result.found, false);
+    assert.deepStrictEqual([...result.ambiguous_matches].sort(), ['05-gadgets', '05-widgets']);
+  });
+});
+
+describe('PHASE_TOKEN_RE (#4030)', () => {
+  const { PHASE_TOKEN_RE } = require('../gsd-core/bin/lib/phase-id.cjs');
+  const { numeric, prefixed, wide } = require('./helpers/phase-token-arbitraries.cjs');
+
+  test('PHASE_TOKEN_RE accepts phase grammar and rejects shell metacharacters', () => {
+    fc.assert(fc.property(fc.oneof(numeric, prefixed, wide), (t) => PHASE_TOKEN_RE.test(t)));
+    const meta = [...'$`;|&()<>\'" \t\n*?[]{}~!#\\'];
+    fc.assert(fc.property(
+      wide, fc.constantFrom(...meta), fc.nat(),
+      (t, c, k) => { const i = k % (t.length + 1); return !PHASE_TOKEN_RE.test(t.slice(0, i) + c + t.slice(i)); },
+    ));
+    assert.ok(!PHASE_TOKEN_RE.test(''));
+    assert.ok(PHASE_TOKEN_RE.test('a'.repeat(63)) && PHASE_TOKEN_RE.test('a'.repeat(64)));
+    assert.ok(!PHASE_TOKEN_RE.test('a'.repeat(65)));
+  });
+
+  // The phase-id owner decides which argv-safe token names a phase.
+  test('isPhaseToken takes a phase number and its directory name, and refuses the number with letters glued on', () => {
+    const { isPhaseToken } = require('../gsd-core/bin/lib/phase-id.cjs');
+    fc.assert(fc.property(fc.oneof(numeric, prefixed), (t) => isPhaseToken(t) && isPhaseToken(`${t}-widgets`)));
+    fc.assert(fc.property(numeric, (t) => !isPhaseToken(`${t}xx`) && isPhaseToken(`${t}xx`, 'custom')), { numRuns: 200 });
+    for (const t of ['12', '12.1', '2A-2', '1-02', '05-widgets', 'CK-01', 'PROJ-42', 'AUTH-101']) assert.ok(isPhaseToken(t), t);
+    for (const t of ['5abc', '5_x', '1..2', 'CK-5xx']) {
+      assert.ok(!isPhaseToken(t), t);
+      assert.ok(isPhaseToken(t, 'custom'), `custom naming takes ${t}`);
+    }
+    assert.ok(!isPhaseToken('a;b', 'custom'));
+  });
+});
+
 // ─── F. The guard — both detectors, proven fail-capable ──────────────────
 
 describe('lint-phase-enumeration-drift.cjs guard (#3882 rows F1-F3)', () => {

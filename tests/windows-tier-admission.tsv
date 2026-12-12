@@ -194,6 +194,7 @@ tests/lint-phase-arg-assignment.test.cjs	baseline (#6551)
 tests/lint-workflow-shellcheck-fetch.test.cjs	baseline (#6551)
 tests/lockfile-cve-audit.test.cjs	baseline (#6551)
 tests/locking-bugs-1909-1916-1925-1927.test.cjs	baseline (#6551)
+tests/loop-render-hooks.test.cjs	#4030: joins the tier: case-variant --phase-dir, the filesystem there ignores case
 tests/mcp-catalog.test.cjs	baseline (#6551)
 tests/mempalace-capture-headless-invocation.test.cjs	baseline (#6551)
 tests/milestone-archive.test.cjs	baseline (#6551)
@@ -280,6 +281,7 @@ tests/reapply-verify-hunks.test.cjs	baseline (#6551)
 tests/release-ancestry.test.cjs	baseline (#6551)
 tests/release-backmerge-invariants.test.cjs	baseline (#6551)
 tests/release-notes-real-os-5922.test.cjs	baseline (#6551)
+tests/render-hooks-phase-bind.process.test.cjs	#4030: joins the tier: shipped phase-bind fences under a real `bash`
 tests/render-hooks-workstream-6925.test.cjs	#6925: joins the tier: it runs every workflow `loop render-hooks` call line under a POSIX shell with a stub gsd_run, the `${GSD_WS:+--ws=${GSD_WS##* }}` expansion a real Windows Git Bash lane proves
 tests/repo-layout.test.cjs	baseline (#6551)
 tests/require-fs-op-fallback.rule.test.cjs	baseline (#6551)
