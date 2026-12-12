@@ -39,6 +39,7 @@ Before executing, discover project context:
 Load execution context:
 
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
+Prefix each Bash call that runs `gsd_run` with `source "__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
 If your prompt has a `<workstream>` line, start this shell with its `GSD_WS="…"` assignment (#6388).
 ```bash

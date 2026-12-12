@@ -726,6 +726,7 @@ issue:
 
 Load phase operation context:
 @~/.claude/gsd-core/references/gsd-run-resolver.md
+Prefix each Bash call that runs `gsd_run` with `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
 ```bash
 INIT=$(gsd_run query init.phase-op "${PHASE_ARG}")
