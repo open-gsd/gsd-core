@@ -1553,6 +1553,13 @@ function validateRecordDocument(content: string, n: number): ValidatedDocument {
   return { target, block, maskedBlock, row, readings };
 }
 
+/** `text` without its whole trailing blank lines and the last line's break; the last content line keeps its bytes. */
+function withoutTrailingBlankLines(text: string): string {
+  const lines = text.split('\n');
+  while (lines.length > 1 && lines[lines.length - 1].trim() === '') lines.pop();
+  return lines.join('\n').replace(/\r$/, '');
+}
+
 /** The level-2 sections the verb may add to a document that has none. */
 const CREATED_SECTIONS = ['2 Summary', '2 Gaps', '2 Deferred Follow-Ups'];
 
@@ -1598,7 +1605,7 @@ function checkRecordCandidate(before: string, after: string, input: RecordUatRes
     fail(`phase uat-passed and audit-uat do not both read a failed \`## Gaps\` entry for test ${n}`);
   }
   const rowsIn = (text: string): Map<number, string> =>
-    new Map((locateTestRows(maskHtmlComments(text)) ?? []).map((r) => [r.number, text.slice(r.start, r.end).trimEnd()]));
+    new Map((locateTestRows(maskHtmlComments(text)) ?? []).map((r) => [r.number, withoutTrailingBlankLines(text.slice(r.start, r.end))]));
   const [rowsBefore, rowsAfter] = [rowsIn(before), rowsIn(after)];
   const fields = clipBlockAtFirstFence(rowsAfter.get(n) ?? '');
   for (const key of ROW_OWNED_KEYS) {
