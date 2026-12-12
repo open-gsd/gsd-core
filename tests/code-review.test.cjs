@@ -892,6 +892,72 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
     }
   });
 
+  // #6989: the dispatch-step route's plan callback passed `lane.slug` to `effortFor`, which
+  // expects the lane descriptor, so a configured `review.effort.<lane>` never reached the spawned
+  // reviewer. Each row drives a REAL route with a claude-shaped shim on PATH and reads the argv
+  // the shim was spawned with.
+  function spawnedClaudeArgv(route, config) {
+    const tmpDir = createTempGitProject();
+    const shimDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6989-shim-'));
+    try {
+      const seenArgv = path.join(shimDir, 'argv.txt');
+      fs.writeFileSync(
+        path.join(shimDir, 'claude'),
+        '#!/usr/bin/env bash\n'
+        + 'cat >/dev/null\n'
+        + `printf '%s\\n' "$@" > "${seenArgv}"\n`
+        + 'echo "a review body long enough to clear the empty-output guard."\n',
+        { mode: 0o755 },
+      );
+      fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify(config, null, 2));
+      fs.mkdirSync(path.join(tmpDir, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, 'src', 'foo.ts'), 'export const foo = 1;\n');
+
+      const routeArgs = route === 'dispatch-step'
+        ? ['dispatch-step', '--repo-root', tmpDir, '--depth', 'standard', '--base-sha', 'deadbeef',
+          '--run-dir', tmpDir, '--cwd', tmpDir, '--explicit', 'claude',
+          '--cap-id', 'code-review', '--point', 'execute:post', '--raw']
+        : ['invoke', '--slug', 'claude', '--run-dir', tmpDir, '--repo-root', tmpDir, '--json'];
+      const result = runNode(
+        [GSD_TOOLS_BIN, 'review-lane', ...routeArgs],
+        {
+          cwd: tmpDir,
+          timeoutMs: PROBE_TIMEOUT_MS,
+          input: 'src/foo.ts\n',
+          env: { ...process.env, PATH: `${shimDir}${path.delimiter}${process.env.PATH}` },
+        },
+      );
+      assert.strictEqual(result.exitCode, 0, `review-lane ${route} failed, stderr: ${result.stderr || ''}`);
+      assert.ok(fs.existsSync(seenArgv), `review-lane ${route} never ran the claude shim; stdout was: ${result.stdout}`);
+      // The run dir is per-call temp state; normalise it so two routes' argv compare.
+      return fs.readFileSync(seenArgv, 'utf8').trim().split(/\r?\n/).map((a) => a.split(tmpDir).join('<RUN>'));
+    } finally {
+      cleanup(tmpDir);
+      cleanup(shimDir);
+    }
+  }
+
+  test('review-lane dispatch-step passes the configured review effort to the spawned reviewer (#6989)', { skip: process.platform === 'win32' }, () => {
+    const argv = spawnedClaudeArgv('dispatch-step', { review: { effort: { claude: 'xhigh' } } });
+    assert.strictEqual(
+      argv[argv.indexOf('--effort') + 1], 'xhigh',
+      `the configured review.effort.claude ("xhigh") did not reach the dispatched reviewer's argv: ${JSON.stringify(argv)}`,
+    );
+  });
+
+  // The claude lane declares `defaultEffort: high`, so an unset key still renders the lane default;
+  // `inherit` is the level that selects no effort at all (resolveLaneEffort step 3).
+  test('review-lane dispatch-step renders no effort argv when the lane effort is inherit (#6989)', { skip: process.platform === 'win32' }, () => {
+    const argv = spawnedClaudeArgv('dispatch-step', { review: { effort: { claude: 'inherit' } } });
+    assert.strictEqual(argv.indexOf('--effort'), -1, `no effort is configured, yet the argv carries one: ${JSON.stringify(argv)}`);
+  });
+
+  test('review-lane dispatch-step and invoke spawn the same argv for the same lane and effort (#6989)', { skip: process.platform === 'win32' }, () => {
+    const config = { review: { effort: { claude: 'xhigh' } } };
+    assert.deepStrictEqual(spawnedClaudeArgv('dispatch-step', config), spawnedClaudeArgv('invoke', config));
+  });
+
   test('review-lane explicit-from-argv matches CLI flags against the merged roster (#4209 RQ-02)', () => {
     const result = runNode(
       [GSD_TOOLS_BIN, 'review-lane', 'explicit-from-argv', '--', '--codex', '--agy'],
