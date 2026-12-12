@@ -266,6 +266,21 @@ describe('research-provider boundary: LOW classification', () => {
     );
   });
 
+  test('tinyfish, no verdict → LOW (#7186)', () => {
+    assert.equal(
+      classifyConfidence({ provider: 'tinyfish' }),
+      'LOW'
+    );
+  });
+
+  // Rule 6: tinyfish has web authority, so verification lifts it to MEDIUM only
+  test('tinyfish + verifiedAgainstOfficial → MEDIUM (#7186)', () => {
+    assert.equal(
+      classifyConfidence({ provider: 'tinyfish', verifiedAgainstOfficial: true }),
+      'MEDIUM'
+    );
+  });
+
   // Rule 7: completely unknown provider, no other signals → LOW
   test('unknown provider, no verdict → LOW', () => {
     assert.equal(

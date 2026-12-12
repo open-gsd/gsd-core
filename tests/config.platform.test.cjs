@@ -63,6 +63,13 @@
  *   Windows, does not turn it on (windows-env-var)
  * - "webrouter_search is turned on from defaults.json (control)" — reads defaults.json from
  *   the sandboxed home directory, resolved via USERPROFILE on Windows (windows-env-var)
+ * - "tinyfish_search defaults to false with no key to detect" — asserts the
+ *   opt-in default against the sandboxed home (windows-env-var)
+ * - "tinyfish_search stays false when a TINYFISH_API_KEY and a tinyfish_api_key file exist" — no key
+ *   detection: a key file in the sandboxed home, resolved via USERPROFILE on
+ *   Windows, does not turn it on (windows-env-var)
+ * - "tinyfish_search is turned on from defaults.json (control)" — reads defaults.json from
+ *   the sandboxed home directory, resolved via USERPROFILE on Windows (windows-env-var)
  * - "merges user defaults from defaults.json" — reads defaults.json from the
  *   sandboxed home directory, resolved via USERPROFILE on Windows (windows-env-var)
  * - "merges nested workflow keys from defaults.json preserving unset keys" — same
@@ -606,6 +613,40 @@ describe('config-ensure-section command', () => {
 
     const config = readConfig(tmpDir);
     assert.strictEqual(config.webrouter_search, true);
+  });
+
+  test('tinyfish_search defaults to false with no key to detect', () => {
+    const result = runGsdTools('config-ensure-section', tmpDir, isolatedEnv({ home: tmpDir }));
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const config = readConfig(tmpDir);
+    assert.strictEqual(config.tinyfish_search, false);
+  });
+
+  test('tinyfish_search stays false when a TINYFISH_API_KEY and a tinyfish_api_key file exist', () => {
+    const gsdDir = path.join(tmpDir, '.gsd');
+    fs.mkdirSync(gsdDir, { recursive: true });
+    fs.writeFileSync(path.join(gsdDir, 'tinyfish_api_key'), 'test-key', 'utf-8');
+
+    const result = runGsdTools('config-ensure-section', tmpDir, isolatedEnv({ home: tmpDir, override: { TINYFISH_API_KEY: 'test-key' } }));
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const config = readConfig(tmpDir);
+    assert.strictEqual(config.tinyfish_search, false);
+  });
+
+  test('tinyfish_search is turned on from defaults.json (control)', () => {
+    const gsdDir = path.join(tmpDir, '.gsd');
+    fs.mkdirSync(gsdDir, { recursive: true });
+    fs.writeFileSync(path.join(gsdDir, 'defaults.json'), JSON.stringify({
+      tinyfish_search: true,
+    }), 'utf-8');
+
+    const result = runGsdTools('config-ensure-section', tmpDir, isolatedEnv({ home: tmpDir }));
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const config = readConfig(tmpDir);
+    assert.strictEqual(config.tinyfish_search, true);
   });
 
   test('merges user defaults from defaults.json', () => {
