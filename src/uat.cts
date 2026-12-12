@@ -2130,6 +2130,23 @@ function parseUatItems(content: string): UatItem[] {
  * `status:` line failed to parse than a genuinely resolved one, so the
  * fail-safe direction is to surface it rather than silently drop it.
  */
+/**
+ * Extract the leading status keyword, lowercased (#7046).
+ *
+ * Executors commonly append provenance after the keyword — e.g.
+ * `status: resolved 2026-11-27 — abc1234 (fooBar now delegates)` or
+ * `status: acknowledged (tracked in #99)`. Comparing the whole status string
+ * against `'resolved'` or `'acknowledged'` treated every annotated closure as
+ * open. Splitting on whitespace and trailing punctuation delimiters keeps all
+ * read/write sites on one shared rule while preserving negation
+ * (`not resolved` -> `'not'`), `unresolved`, and hyphenated compound values
+ * (`resolved-pending`) as open.
+ */
+function normalizeStatusKeyword(rawStatus: string | null | undefined): string {
+  if (!rawStatus) return '';
+  return rawStatus.trim().split(/[\s,;:(—–]/)[0].toLowerCase();
+}
+
 function parseGapsItems(content: string): UatItem[] {
   const gapsSection = collectSection(
     content,
@@ -2143,7 +2160,7 @@ function parseGapsItems(content: string): UatItem[] {
   for (const entryLines of splitGapsEntries(gapsSection.body)) {
     const fields = extractGapEntryFields(entryLines);
     const rawStatus = fields.status;
-    if (rawStatus && rawStatus.toLowerCase() === 'resolved') continue;
+    if (normalizeStatusKeyword(rawStatus) === 'resolved') continue;
     // Fail-safe: missing/garbled status surfaces as 'unknown' rather than
     // being dropped (see doc comment above).
     const status = rawStatus || 'unknown';
@@ -2195,7 +2212,7 @@ function isTestIssueResolvedInGaps(content: string, testNum: number): boolean {
 
   return splitGapsEntries(gapsSection.body).some((entryLines) => {
     const fields = extractGapEntryFields(entryLines);
-    if (!fields.status || fields.status.toLowerCase() !== 'resolved') return false;
+    if (normalizeStatusKeyword(fields.status) !== 'resolved') return false;
     const entryTest = fields.test;
     return !!entryTest && /^\d+$/.test(entryTest) && parseInt(entryTest, 10) === testNum;
   });
@@ -2332,7 +2349,7 @@ function parseGapsTableItems(sectionBody: string): UatItem[] {
         (columns && key in columns ? (cells[columns[key]] ?? '').trim() : '');
 
       const rawStatus = at('status');
-      if (rawStatus && rawStatus.toLowerCase() === 'resolved') continue;
+      if (normalizeStatusKeyword(rawStatus) === 'resolved') continue;
       // No status column: fall back to an explicit resolved marker in any cell
       // (the headerless-table equivalent of `status: resolved`).
       if (!columns || !('status' in columns)) {
@@ -2466,7 +2483,7 @@ function parseDeferredItemsWithStatus(content: string): Array<{ name: string; st
 
 function parseDeferredItems(content: string): UatItem[] {
   return parseDeferredItemsWithStatus(content)
-    .filter((entry) => !(entry.status && entry.status.toLowerCase() === 'resolved'))
+    .filter((entry) => normalizeStatusKeyword(entry.status) !== 'resolved')
     .map((entry) => ({
       name: entry.name,
       result: 'unresolved',
@@ -2623,7 +2640,7 @@ function acknowledgeDeferredItem(content: string, targetText: string): Acknowled
   const { entry } = matches[0];
   const { lines: entryLines, start, end } = entry;
   const fields = extractGapEntryFields(entryLines, DEFERRED_BULLET_MARKERS);
-  if (fields.status && fields.status.toLowerCase() === 'resolved') {
+  if (normalizeStatusKeyword(fields.status) === 'resolved') {
     return { content, status: 'already_resolved' };
   }
 
@@ -2823,7 +2840,7 @@ function acknowledgeHeadingShapedEntry({ content, sectionBody, deferredSection, 
   // with the raw slice and no write can be anchored. Refuse, as before #3781.
   if (entry.embeddedTable) return { content, status: 'unsupported_heading_shape' };
   const fields = extractGapEntryFields(entry.lines, DEFERRED_BULLET_MARKERS, entry.opener);
-  if (fields.status && fields.status.toLowerCase() === 'resolved') {
+  if (normalizeStatusKeyword(fields.status) === 'resolved') {
     return { content, status: 'already_resolved' };
   }
 
@@ -3371,10 +3388,17 @@ function splitDeferredHeadingEntriesDetailed(sectionBody: string): DeferredHeadi
     const childLevel = deeper.reduce((least, h) => Math.min(least, h.level), Infinity);
     const closureOnly = deeper.length > 0 && deeper.every((h) => h.level !== childLevel || isClosureHeading(h.text));
     if (closureOnly) absorbingLevel = level;
-    // Container iff a deeper heading follows that is not only a closure record (see doc comment). An empty
-    // heading text (`##` alone) does not itself mean container — the flag is carried explicitly so a bare
-    // LEAF heading still opens an entry.
-    headingByLine.set(headings[i].line, { text: headings[i].text, isContainer: deeper.length > 0 && !closureOnly, absorbed: false, end: entryEnd });
+    // Container iff a deeper heading follows that is not only a closure record, or if this is a level-1
+    // document title (`# ...`) without a closure-only child (#7046: a file with `# Phase N deferred items`
+    // and no `## ` section heading must split its bullets individually instead of folding the entire file
+    // into one leaf entry carrying only the first bullet's status). An empty heading text (`##` alone) does
+    // not itself mean container — the flag is carried explicitly so a bare LEAF heading still opens an entry.
+    headingByLine.set(headings[i].line, {
+      text: headings[i].text,
+      isContainer: (deeper.length > 0 && !closureOnly) || (level === 1 && !closureOnly),
+      absorbed: false,
+      end: entryEnd,
+    });
   }
 
   const entries: DeferredHeadingEntry[] = [];
@@ -4567,6 +4591,7 @@ export = {
   resolveCheckpointFrame,
   parseDeferredItems,
   parseDeferredItemsWithStatus,
+  normalizeStatusKeyword,
   acknowledgeDeferredItem,
   // #3702 round 2 (M3): exposed for the marker-grammar parity test only.
   // Narrowed in round 3 (M6): the two status-line regexes are gone from the

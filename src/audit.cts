@@ -144,6 +144,7 @@ interface UatDeferredModule {
    * drift on what an entry's text/boundaries are.
    */
   parseDeferredItemsWithStatus(content: string): Array<{ name: string; status: string }>;
+  normalizeStatusKeyword(rawStatus: string | null | undefined): string;
   /**
    * Writer half of the #3458 follow-up seam (A4): sets a matched deferred
    * entry's `status:` field to `acknowledged` in place, verdict-preserving
@@ -1319,9 +1320,9 @@ function scanDeferredItems(planDir: string, ctx: ProjectContext): ScanOutcome<De
     const content = normalizeLineEndings(rawContent);
 
     for (const item of uat.parseDeferredItemsWithStatus(content)) {
-      const rawStatus = (item.status || '').toLowerCase();
-      if (rawStatus === 'resolved') continue; // fixed for real — never counted
-      if (rawStatus === 'acknowledged') {
+      const statusKeyword = uat.normalizeStatusKeyword(item.status);
+      if (statusKeyword === 'resolved') continue; // fixed for real — never counted
+      if (statusKeyword === 'acknowledged') {
         acknowledged++;
         continue;
       }
