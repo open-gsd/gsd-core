@@ -18,7 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawnSync } = require('child_process');
-const { createTempGitProject, cleanup, runGsdTools } = require('./helpers.cjs');
+const { createTempGitProject, createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 const { execFileSync } = require('node:child_process');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
@@ -27,8 +27,10 @@ const { GIT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runWithTimedOutCommit } = require('./helpers/commit-timeout-probe.cjs');
 const {
   bareCommandName, tokenize, shellDashCPayloads, commentPortion,
-  ISSUE_REF_RE, declarationReason, isDeclared, isUntrackedDeclaration,
+  ISSUE_REF_RE, declarationReason, isDeclared, isUntrackedDeclaration, unscopedGitCommits, GIT_PREFIX_SPELLINGS, GIT_PREFIX_ORACLE,
 } = require('./helpers/shipped-command-scan.cjs');
+const { PROMPT_ROOTS, listScanFiles } = require('./helpers/planning-add-guard.cjs');
+const { unscopedCommitsInMarkdown, run: runUnscoped } = require('../scripts/static-checks/unscoped-git-commit.cjs');
 
 // #5817 review (parity rule, CLAUDE.md Test conventions): the commit list-flag
 // set has ONE owner — the CLI surface registry (src/cli-surface.cts,
@@ -3078,36 +3080,16 @@ describe('workflow call sites declare --files (#2269)', () => {
     // an existing root are picked up automatically by the recursive walk, so
     // the gap was only ever at the ROOT level — which is why it needed a root
     // rather than a rule.
-    const scanRoots = [
-      'gsd-core/workflows',
-      'gsd-core/references',
-      'agents',
-      'commands',
-      'skills',
-      'pi/package-skills',
-      'pi/package-agents',
-      'docs',
-    ];
+    const scanRoots = [...PROMPT_ROOTS, 'docs'];
     const offenders = [];
     const scanned = [];
     const untracked = [];
-    for (const root of scanRoots) {
-      const rootDir = path.join(__dirname, '..', root);
-      const mdFiles = fs
-        .readdirSync(rootDir, { recursive: true })
-        .filter((f) => f.endsWith('.md'));
-      for (const file of mdFiles) {
-        // readdirSync returns platform-separated relative paths; normalize
-        // unconditionally (repo convention) so the diagnostic strings — and
-        // the startsWith() reach assertions below — read identically on
-        // Windows. Join with the RAW entry; report with the normalized one.
-        const normalized = String(file).split(path.sep).join('/');
-        const text = fs.readFileSync(path.join(rootDir, file), 'utf-8');
-        const result = scanDocument(`${root}/${normalized}`, text);
-        scanned.push(...result.scanned);
-        offenders.push(...result.offenders);
-        untracked.push(...result.untracked);
-      }
+    const checkout = path.join(__dirname, '..');
+    for (const label of listScanFiles(checkout, scanRoots)) {
+      const result = scanDocument(label, fs.readFileSync(path.join(checkout, label), 'utf-8'));
+      scanned.push(...result.scanned);
+      offenders.push(...result.offenders);
+      untracked.push(...result.untracked);
     }
     // ASSERTED FIRST, deliberately. An untracked declaration is also an
     // offender (it does not exempt), so leaving it to the assertion below
@@ -3455,6 +3437,240 @@ cmdCommit(resolveProjectContext(${JSON.stringify(tmpDir)}), 'docs: probe', ['.pl
     assert.equal(result.committed, false);
     assert.equal(result.reason, 'commit_failed');
     assert.equal(result.timed_out, undefined);
+  });
+});
+
+describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
+  // A bare `git commit -m ...` commits the whole index, sweeping in files other
+  // sessions staged. Prompts must prescribe `git commit -m "..." -- <paths>`.
+  // Scope: fenced blocks and inline code spans only (prose that merely names
+  // the command is not an invocation). A command spans from `git commit` to the
+  // next operator or unquoted newline, so a multi-line -m body is one command.
+  // tokenize() stops at the first unquoted `#`, so comments are stripped per
+  // line first or a later commit in the same block would be hidden.
+  test('scanner flags unscoped commits and passes scoped ones', () => {
+    assert.equal(unscopedGitCommits('git commit -m "x"').length, 1);
+    assert.equal(unscopedGitCommits('# note\ngit commit -m "x"').length, 1);
+    assert.equal(unscopedGitCommits('git commit -m x --').length, 1);
+    assert.equal(unscopedGitCommits('git commit -m "x" -- a b').length, 0);
+  });
+
+  test('scanner flags whole-tree pathspecs and echo after a redirection; accepts --pathspec-from-file', () => {
+    for (const c of ['git commit -m x -- .', 'git commit -m x -- ./', 'git commit -m x -- :/', 'git commit -m x -- ":(top)"', 'git commit -m x -- *', 'git commit -m x -- **', 'git commit -m x -- /', 'git commit -m x -- ./*', "git commit -m x -- '**/*'", "git commit -m x -- ':(glob)**/*'", 'git commit -m x -- ":(literal)."', "git commit -m x -- . ':!.planning'", "git commit -m x -- ':!.planning'", "git commit -m x -- ':(top,exclude).planning'", "git commit -m x -- ':(exclude,glob)a'", "git commit -m x -- ':/!.planning'", "git commit -m x -- ':^a'", 'git commit -m x -- a .']) assert.equal(unscopedGitCommits(c).length, 1, c);
+    assert.equal(unscopedGitCommits('>&2 echo "git commit -m x"').length, 1);
+    assert.equal(unscopedGitCommits('git commit -m x --pathspec-from-file=list.txt').length, 0);
+  });
+
+  test('scanner flags -i/--include, .. and :(icase) whole-tree specs, separate-value --attr-source/--config-env, multi-line bash -c and quoted eval commits', () => {
+    for (const c of ['git commit -i -m x -- a', 'git commit --include -m x -- a', 'git commit --inc -m x -- a', 'git commit -qi -m x -- a', 'git commit -m x -- ..', 'git commit -m x -- ../', 'git commit -m x -- ../..', "git commit -m x -- ':(icase).'", 'git --attr-source HEAD commit -m x', 'git --config-env k=V commit -m x', 'git --shallow-file f commit -m x', 'bash -c "cd a\ngit commit -m x"', 'eval "git commit -m x"']) assert.equal(unscopedGitCommits(c).length, 1, c);
+    for (const c of ['git commit -m x -- a', 'git commit --in -m x -- a', 'git commit -m x -- ...', 'git commit -m "- fix item" -- a', "git commit -m x -- ':(icase)src'", 'git commit -m x -- -i', 'bash -c "cd a\ngit commit -m x -- a"', 'eval "git commit -m x -- a"']) assert.equal(unscopedGitCommits(c).length, 0, c);
+  });
+
+  test('every shell -<cluster>c spelling and an unquoted $-word pathspec are unscoped', () => {
+    for (const c of ['bash -lc "git commit -m x"', 'bash -ec "git commit -m x"', 'sh -euc "git commit -m x"', 'git commit -m x -- $FILES', '`git commit -m x`', '`bash -c "git commit -m x"`', 'git commit -m x -- $A $B', 'git commit -m x -- $A$B', 'git commit -m x -- $(git diff --name-only)', 'git commit -m x -- `git diff --name-only`', 'H=`git commit -m x`', 'echo "`git commit -m x`"', 'git commit -m x -- $@', 'git commit -m x -- "$@"', 'git commit -m x -- "${FILES[@]}"', 'git commit -m x -- $1', 'git commit -m x -- $(a $(b))', 'git commit -m x -- $FILES 2>&1', 'git commit -m x -- $FILES >/dev/null', 'x=$(git commit -m x -- $FILES)', 'x=$(git commit -m x -- $(a) $B)', 'x=$(git commit -m x -- .)', '(git commit -m x -- .)', 'H=`git commit -m x -- .`', 'bash <<< "git commit -m x"', 'G=git; $G commit -m x', 'sudo -u alice bash -c "git commit -m x"', 'timeout 5 sh -c "git commit -m x"', '`sudo -u alice bash -c "git commit -m x"`']) assert.equal(unscopedGitCommits(c).length, 1, c);
+    for (const c of ['bash -lc "git commit -m x -- a"', 'git commit -m x -- "$FILES"', "git commit -m x -- '$FILES'", 'git commit -m x -- $A b', 'git commit -m x -- a$B', 'git commit -m x -- "$A" "$B"', 'bash <<< "git commit -m x -- a"', 'cat <<< "git commit -m x"']) assert.equal(unscopedGitCommits(c).length, 0, c);
+  });
+
+  test('a scoped commit continued with CRLF and a literal-star or suffixed-variable pathspec are not flagged', () => {
+    for (const c of ['git commit -m x \\\r\n -- a', "git commit -m x -- ':(literal)*'", 'git commit -m x -- $X/a']) assert.equal(unscopedGitCommits(c).length, 0, c);
+  });
+
+  test('git -C / -c global options do not hide a commit', () => {
+    assert.equal(unscopedGitCommits('git -C sub commit -m x').length, 1);
+    assert.equal(unscopedGitCommits('git -c user.name=t -C sub commit -m x').length, 1);
+    assert.equal(unscopedGitCommits('git --no-pager commit -m x').length, 1);
+    assert.equal(unscopedGitCommits('git -C sub commit -m x -- a').length, 0);
+    assert.equal(unscopedGitCommits('git -c k=v log -1').length, 0);
+  });
+
+  test('a commit inside a quoted string (echoed advice) is scanned too', () => {
+    assert.equal(unscopedGitCommits(`echo "  1. git add -A && git commit -m 'x'   # note" >&2`).length, 1);
+    assert.equal(unscopedGitCommits(`echo "  1. git add -A && git commit -m 'x' -- a"`).length, 0);
+    assert.equal(unscopedGitCommits(`echo 'git -C d commit -m x'`).length, 1);
+    assert.equal(unscopedGitCommits(`git commit -m "fix: scope git commit calls" -- a`).length, 0);
+  });
+
+  test('echoed advice behind then, do, an env assignment or a newline is scanned too', () => {
+    assert.equal(unscopedGitCommits(`if c; then echo "1. git add -A && git commit -m x" >&2; fi`).length, 1);
+    assert.equal(unscopedGitCommits(`for f in a; do echo "git commit -m x"; done`).length, 1);
+    assert.equal(unscopedGitCommits(`FOO=1 echo "git commit -m x"`).length, 1);
+    assert.equal(unscopedGitCommits(`true\necho "git commit -m x"`).length, 1);
+    assert.equal(unscopedGitCommits(`if c; then echo "git commit -m x -- a"; fi`).length, 0);
+    assert.equal(unscopedGitCommits(`true\nprintf '%s\\n' "git commit" >&2`).length, 1);
+    assert.equal(unscopedGitCommits(`ls "git commit -m x"`).length, 0);
+  });
+
+  test('a bare git commit (editor mode, no args) is unscoped', () => {
+    assert.equal(unscopedGitCommits('git commit').length, 1);
+    assert.equal(unscopedGitCommits('git commit', true).length, 0);
+    assert.equal(unscopedGitCommits('git commit\ngit commit -m "x" -- a').length, 1);
+  });
+
+  test('a # glued to a closing quote is literal, not a comment', () => {
+    assert.equal(unscopedGitCommits('echo "a\nb"#tag;git commit -m z').length, 1);
+  });
+
+  test('a # inside a multiline quoted message is not a comment', () => {
+    assert.equal(unscopedGitCommits('git commit -m "first\n# body"\ngit commit -m "later"').length, 2);
+  });
+
+  // A deliberate unscoped commit (whole-index, or `-- .`) declares itself on its own line with `# gsd-scan-ignore: #NNN <reason>` (ADR-3409: no file allowlists).
+  test('a commit declared with gsd-scan-ignore: #NNN is not flagged; a declaration without an issue, inside a quoted message line, or as an argv token still is', () => {
+    assert.equal(unscopedGitCommits('git commit -m x -- .  # gsd-scan-ignore: #5211 whole worktree').length, 0);
+    assert.equal(unscopedGitCommits('echo "git commit -m x" >&2  # gsd-scan-ignore: #5211 advice').length, 0);
+    assert.equal(unscopedGitCommits("bash -c 'git commit -m x'  # gsd-scan-ignore: #5211 wrapper").length, 0);
+    assert.equal(unscopedGitCommits('git commit -m x -- .  # gsd-scan-ignore: no reason').length, 1);
+    assert.equal(unscopedGitCommits('git commit -m "a\n# gsd-scan-ignore: #5211 inside" -- .').length, 1);
+    assert.equal(unscopedGitCommits('git commit -m x -- . gsd-scan-ignore:#5211').length, 1);
+    assert.equal(unscopedGitCommits('git commit -m x -- .  # gsd-scan-ignore: #5211 one\ngit commit -m y').length, 1);
+    assert.equal(unscopedGitCommits('git commit -m "first\nbody" -- .  # gsd-scan-ignore: #5211 closing line').length, 0);
+  });
+
+  // The repo scan is the static check scripts/static-checks/unscoped-git-commit.cjs; this holds its verdicts.
+  test('a fenced block and an inline code span are each scanned for unscoped commits', () => {
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\ngit commit -m x\n```\n'), ['git commit -m x']);
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\ngit commit -m x\n'), ['git commit -m x']);
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('run `git commit -m x` now'), ['git commit -m x']);
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\ngit commit -m x -- a.md\n```\n'), []);
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('prose that names git commit only'), []);
+    // A fence nested in a list item is indented past the three spaces CommonMark allows at top level.
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('     ```bash\n     git commit -m x\n     ```\n'), ['git commit -m x']);
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\ngit commit\n```\n'), ['git commit']);
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('run `git commit` now'), [], 'a bare span names the command');
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\ngit commit -m "a\nb"\n```\n'), ['git commit -m "a']);
+  });
+
+  const word = fc.stringMatching(/^[a-z0-9][a-z0-9._/]{0,7}$/);
+  const msg = fc.oneof(
+    word.map((w) => `"${w} # x"`), word.map((w) => `'${w}'`), word, word.map((w) => `"${w} -- x"`), word.map((w) => `"- ${w}"`),
+  );
+  test('property: prefix invariance: unscopedGitCommits counts one commit for every git prefix and zero once a pathspec follows', () => {
+    const prefix = fc.constantFrom(...GIT_PREFIX_SPELLINGS, ...GIT_PREFIX_ORACLE);
+    fc.assert(fc.property(prefix, msg, fc.array(word, { minLength: 0, maxLength: 3 }), (pre, m, paths) => {
+      const cmd = `${pre} commit -m ${m}${paths.length ? ` -- ${paths.join(' ')}` : ''}`;
+      assert.equal(unscopedGitCommits(cmd).length, paths.length === 0 ? 1 : 0);
+    }), { seed: 5211, numRuns: 100 });
+  });
+
+  test('property: a widening option, a whole-tree pathspec, or a bash -c / eval wrapper keeps the verdict for every git prefix', () => {
+    const prefix = fc.constantFrom(...GIT_PREFIX_SPELLINGS, ...GIT_PREFIX_ORACLE);
+    fc.assert(fc.property(prefix, msg, fc.constantFrom('-i', '--include', '--inc', '-qi'), fc.array(word, { minLength: 1, maxLength: 3 }), (pre, m, opt, paths) => {
+      assert.equal(unscopedGitCommits(`${pre} commit ${opt} -m ${m} -- ${paths.join(' ')}`).length, 1);
+    }), { seed: 5211, numRuns: 100 });
+    fc.assert(fc.property(prefix, msg, fc.constantFrom('.', './', '..', '../', '../..', ':/', ':(icase).', ':(top,icase)', '*', '**', '/', './*', '**/*', ':(glob)**/*'), (pre, m, t) => {
+      assert.equal(unscopedGitCommits(`${pre} commit -m ${m} -- ${t}`).length, 1);
+    }), { seed: 5211, numRuns: 100 });
+    const wrap = fc.constantFrom((c) => `bash -c 'cd x\n${c}'`, (c) => `eval '${c}'`);
+    fc.assert(fc.property(prefix, word, fc.array(word, { minLength: 0, maxLength: 3 }), wrap, (pre, w, paths, wrapper) => {
+      const cmd = `${pre} commit -m ${w}${paths.length ? ` -- ${paths.join(' ')}` : ''}`;
+      assert.equal(unscopedGitCommits(wrapper(cmd)).length, paths.length === 0 ? 1 : 0);
+    }), { seed: 5211, numRuns: 100 });
+  });
+
+  test('the stop-tracking recipe generator regenerates every marked copy and refuses an unmarked one', (t) => {
+    // Required here: the file must still load on a tree without the generator.
+    const { sync: syncRecipe, main: recipeMain, REASON } = require('../scripts/gen-stop-tracking-recipe.cjs');
+    const { SPLICE_REASON } = require('../scripts/gen-health-docs.cjs');
+    const root = createTempDir('stop-tracking-gen-');
+    t.after(() => cleanup(root));
+    const doc = (rel, text) => {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), text);
+    };
+    const marked = '   <!-- STOP-TRACKING-RECIPE:START — generated by scripts/gen-stop-tracking-recipe.cjs; do not edit by hand -->\n   drifted\n   <!-- STOP-TRACKING-RECIPE:END -->\n';
+    doc('docs/new-lang/copy.md', marked);
+    doc('gsd-core/references/copy.md', marked);
+    doc('docs/mention.md', 'Run `git rm -r --cached .planning/` to untrack it.\n');
+    const stale = ['docs/new-lang/copy.md', 'gsd-core/references/copy.md'];
+    assert.deepStrictEqual(syncRecipe(root, false), stale);
+    assert.throws(() => recipeMain(['--check'], root), { reason: REASON.STALE, stale });
+    assert.equal(fs.readFileSync(path.join(root, stale[0]), 'utf8'), marked, 'a check writes nothing');
+    for (const argv of [[], ['--check', '--write']]) assert.throws(() => recipeMain(argv, root), { reason: REASON.USAGE });
+    assert.equal(recipeMain(['--write'], root), 0);
+    assert.equal(recipeMain(['--check'], root), 0);
+    assert.deepStrictEqual(syncRecipe(root, false), []);
+    assert.equal(unscopedCommitsInMarkdown(fs.readFileSync(path.join(root, stale[0]), 'utf8')).length, 1, 'a doc outside the prompt roots carries no declaration');
+    const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+    doc(stale[0], splitLines(fs.readFileSync(path.join(root, stale[0]), 'utf8')).join('\r\n'));
+    assert.deepStrictEqual(syncRecipe(root, false), [], 'a current CRLF checkout is not stale');
+    fc.assert(fc.property(fc.stringMatching(/^[a-z \n`]{0,40}$/), (body) => {
+      doc('docs/new-lang/copy.md', marked.replace('drifted', body));
+      syncRecipe(root, true);
+      assert.deepStrictEqual(syncRecipe(root, false), [], 'one write converges whatever the region held');
+    }), { seed: 5211, numRuns: 25 });
+    // Only the shipped prompt carries the declaration, so only it passes the unscoped-commit scan.
+    assert.deepStrictEqual(runUnscoped({ root }), []);
+    const bare = 'git rm -r --cached .planning/; git commit -m "chore: stop tracking planning docs"\n';
+    doc('docs/new-lang/copy.md', `${marked}${bare}`);
+    assert.throws(() => syncRecipe(root, false), { reason: REASON.OUTSIDE_MARKERS });
+    doc('docs/new-lang/copy.md', `${marked}${marked}`);
+    assert.throws(() => syncRecipe(root, false), { reason: SPLICE_REASON.DUPLICATED });
+    doc('docs/new-lang/copy.md', marked);
+    doc('gsd-core/references/copy.md', bare);
+    assert.throws(() => syncRecipe(root, true), { reason: SPLICE_REASON.MISSING });
+    assert.equal(fs.readFileSync(path.join(root, 'docs/new-lang/copy.md'), 'utf8'), marked, 'a refused doc leaves no partial output');
+    doc('gsd-core/references/copy.md', marked);
+    t.mock.method(fs, 'writeFileSync', () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); });
+    assert.throws(() => syncRecipe(root, true), { code: 'ENOSPC' });
+  });
+  test('the unscoped-git-commit repo scan reports the offending file', (t) => {
+    const root = createTempDir('commit-check-run-');
+    t.after(() => cleanup(root));
+    // Written by hand, not read from PROMPT_ROOTS: a root dropped from the list must fail here.
+    const roots = ['agents', 'commands', 'gsd-core/references', 'gsd-core/workflows', 'pi/package-agents', 'pi/package-skills', 'skills'];
+    for (const dir of roots) {
+      fs.mkdirSync(path.join(root, dir), { recursive: true });
+      fs.writeFileSync(path.join(root, dir, 'bad.md'), '```bash\ngit commit -m x\n```\n');
+    }
+    assert.deepStrictEqual(runUnscoped({ root }).map(({ file }) => file).sort(), roots.map((dir) => `${dir}/bad.md`));
+  });
+  test('the repo scan reports the line of each unscoped commit', (t) => {
+    const root = createTempDir('commit-check-line-');
+    t.after(() => cleanup(root));
+    fs.mkdirSync(path.join(root, 'agents'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'agents', 'bad.md'), '# t\n\n```bash\ncd a # git commit -m x\ngit commit -m x\ngit commit -m x\n```\nrun `git commit -m y`\n');
+    assert.deepStrictEqual(runUnscoped({ root }).map(({ line }) => line), [5, 6, 8]);
+    // A declared commit with the same text as a bare one must not lend it its line.
+    fs.writeFileSync(path.join(root, 'agents', 'bad.md'), '```bash\ngit commit -m x  # gsd-scan-ignore: #5211 reason\ngit commit -m x\n```\n');
+    assert.deepStrictEqual(runUnscoped({ root }).map(({ line }) => line), [3]);
+    // A commit inside a multi-line quoted word keeps its own line and its own declaration.
+    fs.writeFileSync(path.join(root, 'agents', 'bad.md'), '```bash\nbash -c "\ncd a\ngit commit -m x\n" # gsd-scan-ignore: no reason\necho "run:\ngit commit -m y"  # gsd-scan-ignore: no reason\ncd b && bash -c "git commit -m z"\n```\n');
+    assert.deepStrictEqual(runUnscoped({ root }).map(({ line, malformed }) => [line, malformed]).sort((a, b) => a[0] - b[0]), [[4, true], [7, true], [8, false]]);
+  });
+  test('the repo scan marks a declaration without a tracking reference as malformed', (t) => {
+    const root = createTempDir('commit-check-malformed-');
+    t.after(() => cleanup(root));
+    fs.mkdirSync(path.join(root, 'agents'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'agents', 'bad.md'), '```bash\ngit commit -m x  # gsd-scan-ignore: no reason\ngit commit -m y\n```\n');
+    assert.deepStrictEqual(runUnscoped({ root }).map(({ malformed }) => malformed), [true, false]);
+    // The line that closes a multi-line message starts with a quote: it must not read as an opening one.
+    fs.writeFileSync(path.join(root, 'agents', 'bad.md'), '```bash\ngit commit -m "a\nb" # gsd-scan-ignore: no reason\n```\n');
+    assert.deepStrictEqual(runUnscoped({ root }).map(({ malformed }) => malformed), [true]);
+  });
+  test('a backtick span on a declared fenced line is not scanned again as an inline span', () => {
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\necho "run `git commit -m x`"  # gsd-scan-ignore: #5211 advice\n```\n'), []);
+  });
+  test('the shell -<cluster>c cap holds at limit-1, limit and limit+1', () => {
+    const at = (n) => `bash -${'e'.repeat(n)}c "git commit -m x"`;
+    for (const n of [19, 20]) assert.equal(unscopedGitCommits(at(n)).length, 1, `${n} cluster letters before c are read`);
+    assert.equal(unscopedGitCommits(at(21)).length, 0, '21 cluster letters are not a -c cluster');
+  });
+  test('the assignment-prefix caps hold at limit-1, limit and limit+1', () => {
+    // `NAME=1 bash -c ...`: the prefix is skipped only while the name (65 characters) and the subscript (200) fit their caps.
+    const name = (n) => `A${'b'.repeat(n - 1)}=1 bash -c "git commit -m x"`;
+    for (const n of [64, 65]) assert.equal(unscopedGitCommits(name(n)).length, 1, `${n}-char name is a prefix`);
+    assert.equal(unscopedGitCommits(name(66)).length, 0, 'a name past the cap is no prefix');
+    const sub = (n) => `A[${'i'.repeat(n)}]=1 bash -c "git commit -m x"`;
+    for (const n of [199, 200]) assert.equal(unscopedGitCommits(sub(n)).length, 1, `${n}-char subscript is a prefix`);
+    assert.equal(unscopedGitCommits(sub(201)).length, 0, 'a subscript past the cap is no prefix');
+  });
+  test('property: a commit in a fence or an inline span is reported only without a pathspec', () => {
+    const ident = fc.stringMatching(/^[a-z][a-z0-9_]{0,10}$/);
+    fc.assert(fc.property(ident, ident, fc.boolean(), fc.boolean(), (msg, file, scoped, fenced) => {
+      const cmd = `git commit -m ${msg}${scoped ? ` -- ${file}` : ''}`;
+      const md = fenced ? `text\n\`\`\`bash\n${cmd}\n\`\`\`\n` : `run \`${cmd}\` now`;
+      assert.deepStrictEqual(unscopedCommitsInMarkdown(md), scoped ? [] : [cmd]);
+    }), { seed: 5211, numRuns: 100 });
   });
 });
 

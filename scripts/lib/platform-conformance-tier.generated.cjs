@@ -66,6 +66,7 @@ module.exports = {
   "tests/command-arguments-block.test.cjs",
   "tests/commands.platform.test.cjs",
   "tests/commit-files-deletion.test.cjs",
+  "tests/commit-files-pathspec.process.test.cjs",
   "tests/commit-files-pathspec.test.cjs",
   "tests/commonjs-marker.test.cjs",
   "tests/compact-content-4139.test.cjs",
