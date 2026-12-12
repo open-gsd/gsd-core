@@ -499,7 +499,7 @@ describe('baseline shape parity across the two benchmark scripts (#6904)', () =>
       assert.match(mod.formatDriftReport(driftedPath, live), new RegExp(`DRIFT: aggregate: off ${off + 1} -> ${off},`));
     });
 
-    test(`${name}: deriving the baseline aggregate skips entries without numeric counts`, () => {
+    test(`${name}: deriving the baseline aggregate skips entries without finite counts`, () => {
       const items = JSON.parse(
         '{"a":{"offTokens":10,"onTokens":5},"b":null,"c":"x","d":{"offTokens":"1","onTokens":1},' +
         '"e":[1,2],"f":{"offTokens":1e999,"onTokens":1},"g":{"offTokens":1,"onTokens":1e999},' +

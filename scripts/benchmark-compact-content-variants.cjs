@@ -178,7 +178,7 @@ function toBaseline(report) {
 }
 
 /**
- * Derive the aggregate from a baseline's per-pair counts. Entries without numeric
+ * Derive the aggregate from a baseline's per-pair counts. Entries without finite
  * `offTokens` and `onTokens` (a hand-edited baseline) are skipped rather than summed.
  *
  * @param {Record<string, unknown>} baselinePairs
