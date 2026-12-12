@@ -1638,9 +1638,9 @@ function refreshFixture(t, phaseDirs = ['01-alpha']) {
   return proj;
 }
 
-/** The fence as the orchestrator runs it: its own `PHASE_NUMBER` set, a `gsd_run` in place of the launcher's. */
+/** The fence as the orchestrator runs it: `{phase_number}` substituted, a `gsd_run` in place of the launcher's. */
 function runRefresh(proj, { phase = '1', gsdRun = REAL_GSD_RUN, env = {} } = {}) {
-  const script = [gsdRun, `PHASE_NUMBER='${phase}'`, refreshFence()].join('\n');
+  const script = [gsdRun, refreshFence().split('{phase_number}').join(phase)].join('\n');
   return refreshExited(runRefreshShell('-c', [script], { interpreter: 'bash', cwd: proj, env: { ...process.env, ...env } }), 'wave-refresh fence');
 }
 
@@ -1650,6 +1650,15 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     assert.equal(r.exitCode, 0, `the re-read must succeed: ${r.stderr}`);
     const index = JSON.parse(r.stdout);
     assert.deepEqual(index.plans.map((plan) => plan.id), ['01-01'], 'the index is printed, not only assigned');
+  });
+
+  test('the block sets its own PHASE_NUMBER, since no earlier block\'s shell variable reaches it', (t) => {
+    const fence = refreshFence();
+    assert.ok(fence.includes('PHASE_NUMBER="{phase_number}"\n'), 'the block assigns the phase number it reads');
+    // a value left over from the caller's environment must not be what the block reads
+    const r = runRefresh(refreshFixture(t), { env: { PHASE_NUMBER: '9' } });
+    assert.equal(r.exitCode, 0, `the block must read the substituted phase: ${r.stderr}`);
+    assert.deepEqual(JSON.parse(r.stdout).plans.map((plan) => plan.id), ['01-01']);
   });
 
   test('a phase the index cannot find stops the block, though phase-plan-index exits 0 for it', (t) => {
