@@ -368,6 +368,7 @@ passed: 0
 issues: 0
 pending: [N]
 skipped: 0
+blocked: 0
 
 ## Gaps
 
@@ -405,112 +406,21 @@ Wait for user response (plain text, no AskUserQuestion).
 </step>
 
 <step name="process_response">
-**Process user response and update file:**
+**Classify the response, then record it (#6390):** `uat.record-result` writes the row, its `## Gaps` or `## Deferred Follow-Ups` entry, `## Summary`, `## Current Test` and `updated` in one write. Never hand-edit them. The user's words never go into a shell command: write them verbatim, with your file-writing tool, to a new scratch file outside the project (`{reply_file}`, in your temp directory), and pass its path:
 
-**If response indicates pass:**
-- Empty response, "yes", "y", "ok", "pass", "next", "approved", "✓"
-
-Update Tests section:
-```
-### {N}. {name}
-expected: {expected}
-result: pass
+```bash
+RECORDED=$(gsd_run query uat.record-result "$uat_path" {N} --result {outcome} {flags})
 ```
 
-**If response indicates skip:**
-- "skip", "can't test", "n/a"
+- **Pass** (empty, "yes", "y", "ok", "pass", "next", "approved", "✓"): `--result pass`.
+- **Skip** ("skip", "can't test", "n/a"): `--result skipped --reason-file "{reply_file}"` (the file holds the user's reason, else the response itself). A plain skip does not hold up the session (`uat.complete-session` counts it as done) but blocks `phase uat-passed`: only a deferred follow-up passes that gate.
+- **Blocked** ("blocked", "can't test - server not running", "need physical device", "need release build", or any response containing "server", "blocked", "not running", "physical device", "release build"): `--result blocked --blocked-by {tag} --reason-file "{reply_file}"`. Tag: server, not running, gateway, API → `server`; physical, device, hardware, real phone → `physical-device`; release, preview, build, EAS → `release-build`; stripe, twilio, third-party, configure → `third-party`; depends on, prior phase, prerequisite → `prior-phase`; else `other`. Blocked tests are prerequisite gates, never gaps.
+- **Deferred follow-up**, NOT a current-phase blocker ("later", "future", "follow-up", "next version", "out of scope", "nice to have", "not now", "defer", "down the road", "separate phase", "phase 2"): `--result skipped --deferred --reason-file "{reply_file}"`. The verb adds the Deferred Follow-Ups entry and never a gap (#1921: a deferral never becomes a blocking gap or a fix plan), so the row passes both the session and `phase uat-passed`.
+- **Anything else** is an issue: `--result issue --severity {inferred} --reason-file "{reply_file}"`. Severity: crash, error, exception, fails, broken, unusable → `blocker`; doesn't work, wrong, missing, can't → `major`; slow, weird, off, minor, small → `minor`; color, font, spacing, alignment, visual → `cosmetic`; unclear → `major`. The verb appends the Gaps entry for plan-phase --gaps (stable `gap_id: G-{phase}-{N}`, `-r{k}` for a regression on a resolved gap).
 
-Update Tests section:
-```
-### {N}. {name}
-expected: {expected}
-result: skipped
-reason: [user's reason if provided]
-```
+A refusal names its reason: fix the flags, never the file. To change a recorded result, add `--replace`.
 
-**If response indicates blocked:**
-- "blocked", "can't test - server not running", "need physical device", "need release build"
-- Or any response containing: "server", "blocked", "not running", "physical device", "release build"
-
-Infer blocked_by tag from response:
-- Contains: server, not running, gateway, API → `server`
-- Contains: physical, device, hardware, real phone → `physical-device`
-- Contains: release, preview, build, EAS → `release-build`
-- Contains: stripe, twilio, third-party, configure → `third-party`
-- Contains: depends on, prior phase, prerequisite → `prior-phase`
-- Default: `other`
-
-Update Tests section:
-```
-### {N}. {name}
-expected: {expected}
-result: blocked
-blocked_by: {inferred tag}
-reason: "{verbatim user response}"
-```
-
-Note: Blocked tests do NOT go into the Gaps section (they aren't code issues — they're prerequisite gates).
-
-**If response indicates a deferred follow-up (NOT a current-phase blocker):**
-- "later", "future", "follow-up", "next version", "out of scope", "nice to have", "not now", "defer", "down the road", "separate phase", "phase 2"
-
-These are future-work ideas, not code issues for the current phase. Capture them WITHOUT creating a gap plan (#1921 — a deferred follow-up must never become a blocking gap or spawn a fix plan):
-
-Update Tests section:
-```
-### {N}. {name}
-expected: {expected}
-result: skipped
-reason: "Deferred follow-up: {verbatim user response}"
-```
-
-Append to UAT.md `## Deferred Follow-Ups` (create the section if absent):
-```yaml
-- test: {N}
-  idea: "{verbatim user response}"
-  deferred_at: {today}
-```
-
-Do NOT append to `## Gaps` — deferred follow-ups are not blocking gaps. Continue to the next test.
-
-**If response is anything else:**
-- Treat as issue description
-
-Infer severity from description:
-- Contains: crash, error, exception, fails, broken, unusable → blocker
-- Contains: doesn't work, wrong, missing, can't → major
-- Contains: slow, weird, off, minor, small → minor
-- Contains: color, font, spacing, alignment, visual → cosmetic
-- Default if unclear: major
-
-Update Tests section:
-```
-### {N}. {name}
-expected: {expected}
-result: issue
-reported: "{verbatim user response}"
-severity: {inferred}
-```
-
-Append to Gaps section (structured YAML for plan-phase --gaps):
-```yaml
-- gap_id: G-{phase}-{N}        # Stable id (phase + test number) — gap-closure plans tag it in their frontmatter so verify-work can reconcile resolved gaps on resume (#1921).
-  truth: "{expected behavior from test}"
-  status: failed
-  reason: "User reported: {verbatim user response}"
-  severity: {inferred}
-  test: {N}
-  artifacts: []  # Filled by diagnosis
-  missing: []    # Filled by diagnosis
-```
-
-**After any response:**
-
-Update Summary counts.
-Update frontmatter.updated timestamp.
-
-If more tests remain → Update Current Test, go to `present_test`
-If no more tests → Go to `complete_session`
+`next_test` in `$RECORDED` is a test → `present_test`; `null` → `complete_session`.
 </step>
 
 <step name="reconcile_gaps">
@@ -652,7 +562,7 @@ If `SECURITY_FILE` exists — regardless of whether the secure-phase step hook s
 
 If the secure-phase step hook is not enabled (absent from both `activeHooks` and `skippedHooks`) OR (`SECURITY_FILE` exists AND `threats_open` is `0`):
 
-If execution verification is waiting only on human UAT and this session recorded zero issues, canonicalize the report before the shared completion predicate. (#4663) Zero issues is NOT pass evidence on its own — blocked rows are not issues by this workflow's own rule, so a session that observed nothing (0 passed / 0 issues / N blocked) must NOT flip the report. The flip runs the SAME UAT-row predicate the phase-close uses, in its `--uat-only` form: it skips the verification-status blockers (the report still reads `human_needed` at this point — the full predicate could never pass here), and `passed` means at least one UAT check passed with no row pending/blocked/failed or skipped without a reason. The flagged transition-gate call below stays the final say on canonical verification:
+If execution verification is waiting only on human UAT and this session recorded zero issues, canonicalize the report before the shared completion predicate. (#4663) Zero issues is NOT pass evidence on its own — blocked rows are not issues by this workflow's own rule, so a session that observed nothing (0 passed / 0 issues / N blocked) must NOT flip the report. The flip runs the SAME UAT-row predicate the phase-close uses, in its `--uat-only` form: it skips the verification-status blockers (the report still reads `human_needed` at this point — the full predicate could never pass here), and `passed` means at least one UAT check passed with no row pending, blocked or failed, and no skipped row that is not a deferred follow-up. The flagged transition-gate call below stays the final say on canonical verification:
 
 ```bash
 PHASE_DIR=$(printf '%s' "$INIT" | jq -r '.phase_dir // empty')
@@ -903,23 +813,7 @@ Plans verified and ready for execution.
 </process>
 
 <update_rules>
-**Batched writes for efficiency:**
-
-Keep results in memory. Write to file only when:
-1. **Issue found** — Preserve the problem immediately
-2. **Session complete** — Final write before commit
-3. **Checkpoint** — Every 5 passed tests (safety net)
-
-| Section | Rule | When Written |
-|---------|------|--------------|
-| Frontmatter.status | OVERWRITE | Start, complete |
-| Frontmatter.updated | OVERWRITE | On any file write |
-| Current Test | OVERWRITE | On any file write |
-| Tests.{N}.result | OVERWRITE | On any file write |
-| Summary | OVERWRITE | On any file write |
-| Gaps | APPEND | When issue found |
-
-On context reset: File shows last checkpoint. Resume from there.
+**Each result is written when it is given** (#6390): `process_response`'s `uat.record-result` call writes it atomically, with the Summary, Current Test and `updated`, so a context reset loses nothing. It commits nothing; `uat.complete-session` commits at the end. On resume, the file holds every recorded result.
 </update_rules>
 
 <severity_inference>
@@ -942,7 +836,7 @@ Default to **major** if unclear. User can correct if needed.
 - [ ] Tests presented one at a time with expected behavior
 - [ ] User responses processed as pass/issue/skip
 - [ ] Severity inferred from description (never asked)
-- [ ] Batched writes: on issue, every 5 passes, or completion
+- [ ] Each result recorded with `uat.record-result` as it is given
 - [ ] Committed on completion
 - [ ] If issues: parallel debug agents diagnose root causes
 - [ ] If issues: gsd-planner creates fix plans (gap_closure mode)

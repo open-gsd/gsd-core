@@ -100,12 +100,12 @@ blocked: [N]
 - Each test: OVERWRITE result field when user responds
 - `result` values: [pending], pass, issue, skipped, blocked
 - If issue: add `reported` (verbatim) and `severity` (inferred)
-- If skipped: add `reason` if provided
+- If skipped: add `reason` (required; a deferred follow-up's starts with `Deferred follow-up:`)
 - If blocked: add `blocked_by` (tag) and `reason` (if provided)
 
 **Summary:**
 - OVERWRITE counts after each response
-- Tracks: total, passed, issues, pending, skipped
+- Tracks: total, passed, issues, pending, skipped, blocked
 
 **Gaps:**
 - APPEND only when issue found (YAML format)
@@ -262,6 +262,7 @@ passed: 5
 issues: 1
 pending: 0
 skipped: 0
+blocked: 0
 
 ## Gaps
 

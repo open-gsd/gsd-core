@@ -226,6 +226,16 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   'stats.json': { positionals: 2 },
   'uat.classify-coverage': { positionals: 2, valueFlags: ['file', 'summary'] },
   'uat.complete-session': { positionals: 3, valueFlags: ['message'] },
+  // #6390: flag combinations per --result, duplicates, a value flag without a value and --message without
+  // --commit are refused by the handler. The = form carries a value that starts with `--`; --reason-file reads the
+  // reason from a file, so a user's reply never passes through a shell.
+  'uat.record-result': {
+    positionals: 4,
+    valueFlags: ['result', 'reason', 'reason-file', 'blocked-by', 'severity', 'message'],
+    eqFlags: ['result', 'reason', 'reason-file', 'blocked-by', 'severity', 'message'],
+    booleanFlags: ['deferred', 'replace', 'commit'],
+    unknownFlagMessage: 'uat.record-result: unknown flag {flag}; a value that starts with -- needs the = form, e.g. --reason=<text>',
+  },
   'uat.render-checkpoint': { positionals: 2, valueFlags: ['file'] },
   // The router refuses any dash-led token other than --dry-run itself (#4096); extra bare words were always ignored.
   // #4096: an accepted-but-ignored short flag (`-n`) would turn a preview into the mutation, so short flags are refused too.
