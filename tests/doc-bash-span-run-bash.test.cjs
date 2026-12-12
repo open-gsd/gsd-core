@@ -9,7 +9,7 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { runBash } = require('./helpers/doc-bash-span.cjs');
-const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { skipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
 
 describe('runBash through the process seam (#7179)', { skip: skipUnless('bash') }, () => {
   test('a block that exits normally reports status 0 with its stdout', () => {
@@ -30,12 +30,18 @@ describe('runBash through the process seam (#7179)', { skip: skipUnless('bash') 
     assert.ok(r.stdout.includes('reached'));
   });
 
-  test('a block killed by a signal throws naming the outcome, never a null status', () => {
+  // MSYS bash reports a self-signal to a Win32 parent as an exit code, so there is no killed outcome there.
+  const SELF_SIGNAL_SKIP = process.platform === 'win32'
+    ? platformSkip('MSYS bash reports a self-signal to a Win32 parent as an exit code, not a signal')
+    : false;
+
+  test('a block killed by a signal throws naming the outcome, never a null status', { skip: SELF_SIGNAL_SKIP }, () => {
     assert.throws(
       () => runBash(['kill -TERM $$'], { stdout: '', rc: 0 }),
       (err) => {
         assert.match(err.message, /did not run to completion/);
-        assert.match(err.message, /killed/);
+        assert.match(err.message, /outcome=killed/);
+        assert.match(err.message, /signal=SIGTERM/);
         return true;
       },
     );

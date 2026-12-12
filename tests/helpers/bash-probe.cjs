@@ -13,8 +13,7 @@
  * `GSD_REQUIRE_BASH_TOOLS` is set (docs/how-to/make-a-missing-test-tool-fail.md).
  */
 
-const { spawnSync } = require('node:child_process');
-const { PROBE_TIMEOUT_MS } = require('./timeouts.cjs');
+const { runHook, OUTCOME } = require('./process-seam.cjs');
 
 /**
  * The switches under which a missing tool is a failure, never a skip: a skipped suite there would
@@ -24,8 +23,11 @@ const REQUIRE_ENV_KEYS = ['CI', 'GSD_REQUIRE_BASH_TOOLS'];
 
 /** True when `cmd` resolves on PATH under bash. `cmd` is an argument to the probe, never part of its shell text. */
 function have(cmd) {
-  const r = spawnSync('bash', ['-c', 'command -v -- "$1"', 'bash', cmd], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
-  return !r.error && r.status === 0;
+  // Through the process seam (#7179): the seam's default backstop applies. A bash that cannot start
+  // (including win32 with no Git Bash, where runHook returns spawn_failed rather than throwing) is
+  // not an EXITED outcome, so it reads as "tool absent", which is a skip, never a throw.
+  const r = runHook('-c', ['command -v -- "$1"', 'bash', cmd], { interpreter: 'bash' });
+  return r.outcome === OUTCOME.EXITED && r.exitCode === 0;
 }
 
 const FAIL_INSTEAD_HINT = '; set GSD_REQUIRE_BASH_TOOLS=1 to fail instead of skipping';

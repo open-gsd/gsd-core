@@ -149,7 +149,6 @@
   "tests/gsd-write-guard.test.cjs": 3,
   "tests/held-query-executor-identity.test.cjs": 4,
   "tests/helpers-process-isolation.test.cjs": 2,
-  "tests/helpers/bash-probe.cjs": 1,
   "tests/helpers/cli-negative.cjs": 1,
   "tests/helpers/codex-config-agents-harness.cjs": 1,
   "tests/helpers/emitted-runtime.cjs": 3,

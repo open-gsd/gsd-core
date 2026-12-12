@@ -50,7 +50,8 @@ function runBash(lines, { stdout, rc }, { setE = true, preamble = [], probe = ''
     probe,
     '',
   ].join('\n');
-  // Spawned through the process seam (#7179): its default backstop applies, and a child that did not run
+  // Spawned through the process seam (#7179): the seam's default backstop (DEFAULT_TIMEOUT_MS in
+  // tests/helpers/process-seam.cjs, which epic #7174 removes) applies, and a child that did not run
   // to completion (killed by a signal, timed out, never started) throws naming its outcome instead of
   // returning a null status a caller would read as a pass.
   const r = requireExited(
