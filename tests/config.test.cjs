@@ -4792,9 +4792,9 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
         assert.ok(created.success, created.error);
         const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
         assert.strictEqual(written.commit_docs, want, `${bad} ${label}: flat`);
-        if (written.planning && 'commit_docs' in written.planning) {
-          assert.strictEqual(written.planning.commit_docs, want, `${bad} ${label}: nested`);
-        }
+        // Each case's store or choices give planning.commit_docs, so the project has it.
+        assert.ok(written.planning !== null && typeof written.planning === 'object' && Object.hasOwn(written.planning, 'commit_docs'), `${bad} ${label}: nested written`);
+        assert.strictEqual(written.planning.commit_docs, want, `${bad} ${label}: nested`);
       }
     }
   });
