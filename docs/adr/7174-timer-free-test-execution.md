@@ -41,7 +41,7 @@ The repo already handles product-code subprocesses this way (CLAUDE.md "Subproce
 
 ### 2. Name a hang by evidence: the in-flight ledger
 
-The ledger is a directory, named by `GSD_SEAM_INFLIGHT_DIR`. Before each seam spawn, the seam writes one marker file there: test file, command, argv head, cwd and start time, keyed by the test process's pid and a per-process counter. When the child has exited, the seam deletes the marker. When the variable is unset (local runs), nothing is written. The runner does the same for each test file it starts, so a hang inside test code that spawns nothing is named too. The size stays constant: at any moment the directory holds only what is running.
+The ledger is a directory, named by `GSD_SEAM_INFLIGHT_DIR`. Before each seam spawn, the seam writes one marker file there: test file, command, argv head, cwd and start time, keyed by the test process's pid and a per-process counter. When the child has exited, the seam deletes the marker. When the variable is unset (local runs), nothing is written. The size stays constant: at any moment the directory holds only what is running. A hang inside test code that spawns nothing is already named at file level: since #3889 `scripts/run-tests.cjs` runs an ndjson companion reporter per chunk, and `analyzeChunkEvents` reports each file with a `test:dequeue` but no `test:pass`/`test:fail`. The runner reports that analysis and the remaining spawn markers together whenever a chunk ends without finishing, not only when a timer kills it.
 
 A marker that is still present is a hang, wherever the run stops: a cancelled job, a developer's Ctrl-C or a bench container stop. The time in a marker is evidence only; nothing reads it to make a decision. A final CI step that runs even after cancellation prints every marker left. The failure then reads "`node bin/install.js --kimi …` (tests/install-minimal-hooks.test.cjs) never exited", not "killed at 120 s". The existing `GSD_SEAM_SPAWN_LOG_FILE` stall records (#5473) stay as they are.
 
@@ -67,7 +67,7 @@ Neither the tests, the runner nor the CI test jobs set a bound. A run that reall
 
 ## Migration
 
-1. Seam and runner: in-flight markers (`GSD_SEAM_INFLIGHT_DIR`) and the non-interactive, offline environment defaults, with the timer still in place. This starts collecting evidence. The environment defaults are the only behaviour change.
+1. Seam and runner: in-flight spawn markers (`GSD_SEAM_INFLIGHT_DIR`, created per run by `scripts/run-tests.cjs` and listed beside the #3889 in-flight-file analysis) and the non-interactive, offline environment defaults, with the timer still in place. This starts collecting evidence. The environment defaults are the only behaviour change.
 2. A CI step that prints every marker left after any outcome, including cancellation. *To verify on that PR: an `if: always()` step still runs after a manual cancel, or it needs `if: cancelled()`.*
 3. Remove the seam default timer and `TIMED_OUT`, and add `local/no-test-spawn-timer` with its baseline.
 4. Codemod the baseline to zero in slices (#7152's plan, retargeted from "at most the backstop" to "none"). #7170 already lands in that form.
