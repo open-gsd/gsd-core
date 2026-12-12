@@ -441,9 +441,13 @@ The total recorded is the LIVE plan set at this moment (`plan_count`, `status: s
 `PLAN_COUNT` above is the physical count taken before the loop revised the plans (#6122).
 
 ```bash
-LIVE_PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} | jq -r '.plan_count // 0')
+LIVE_PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plan_count)
+[[ "$LIVE_PLAN_COUNT" =~ ^[0-9]+$ ]] || { echo "phase ${PHASE} not found" >&2; exit 1; }
 gsd_run state planned-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}" --name "${phase_name}" --plans "${LIVE_PLAN_COUNT}"
 ```
+
+If this block exits non-zero, stop: report the error and tell the user to fix what it names and run
+`/gsd:plan-review-convergence {phase_number}` again. Print no banner and no `CONVERGENCE_STATUS` line.
 
 Display:
 ```text
@@ -460,7 +464,7 @@ Display:
 If `ON_ESCALATION` is `exit` (#4617), also end the response with the final line below, so an
 unattended caller reads one status line for every outcome that reaches the end of the loop (a
 disabled gate, a missing or malformed CYCLE_SUMMARY, or an unreadable REVIEWS.md aborts earlier
-and emits none):
+and emits none, and so does a plan count that could not be recorded above):
 
 ```text
 CONVERGENCE_STATUS: converged cycles={cycle} current_high=0 current_actionable=0 open_conflicts=0

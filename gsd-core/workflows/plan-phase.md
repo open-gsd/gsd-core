@@ -1417,8 +1417,6 @@ records the override in STATE.md so verify-phase can re-surface it.
 
 ## 13b. Record Planning Completion in STATE.md
 
-Record planning completion in STATE.md:
-
 ```bash
 PHASE_NUMBER="{phase_number}"
 PHASE_NAME=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick phase_name 2>/dev/null)
@@ -1427,7 +1425,7 @@ PLAN_COUNT=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUM
 gsd_run query state.planned-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE_NUMBER}" --name "${PHASE_NAME}" --plans "${PLAN_COUNT}"
 ```
 
-This sets STATUS "Ready to execute", the plan count, Last Activity.
+Sets STATUS "Ready to execute", plan count, Last Activity. On error nothing is written: stop, report it, and tell the user to fix what it names and run `/gsd:plan-phase {X}` again.
 
 ## 13c. Annotate ROADMAP with Wave Dependencies and Cross-cutting Constraints
 

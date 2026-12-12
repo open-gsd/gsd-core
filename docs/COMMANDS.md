@@ -2549,8 +2549,16 @@ Record state transition after plan-phase completes (Planned/Ready to execute).
 | `--phase N` | Phase number that was planned |
 | `--plans N` | Number of plans generated |
 
-**Prerequisites:** Phase has been planned
-**Produces:** Updated `STATE.md` with post-planning state. When a different phase is executing (its `Phase:` line ends `— EXECUTING`), the executing phase's current phase, name, Phase/Plan/Status lines and Total Plans in Phase stay as they are (#6509): the planned phase is recorded on an `Also planned: Phase 3 (Name) — 2 plans` line in `## Current Position`, and the response carries `current_phase_kept` with the executing phase.
+**Prerequisites:** Phase has been planned; with `--plans`, STATE.md has a `Total Plans in Phase:`, `Plan:` or `Current Plan:` line to record the count on (not needed while a different phase is executing)
+
+**Produces:** Updated `STATE.md` with post-planning state. When a different phase is executing (its `Phase:` line ends `— EXECUTING`), the executing phase's current phase, name, Phase/Plan/Status lines and Total Plans in Phase stay as they are (#6509): the planned phase is recorded on an `Also planned: Phase 3 (Name) — 2 plans` line in `## Current Position`, and the response carries `current_phase_kept` with the executing phase. Otherwise:
+
+- `Status` becomes `Ready to execute` (a bare `Ready` counts as unedited).
+- `--plans` is written to `Total Plans in Phase:` when STATE.md has that line, and every plan line stays as written, as before. `state advance-plan` reads that total only beside a `Current Plan:` line, so a lone `Plan: N of M` line keeps the old `M` there.
+- A rerun that changes nothing exits 0 with `updated: []` and a `warning`.
+- A `--plans` count above 9007199254740991 is refused (`usage`) and nothing is written.
+- With no `Total Plans in Phase:` line, `--plans` is written to the `Plan:` and `Current Plan:` line `state advance-plan` reads: the first such line in the document, so a stray earlier `Plan:` line is the one rewritten and a later section line keeps its own total. A same-phase replan keeps the recorded plan number, `N of M` spelling and trailing text (a bare `N` gains ` of M`); a replan for a new phase resets the line to `0 of M in current phase`. The command's `updated` list then names `Current Position` and `Plan` (or `Current Plan`).
+- With no `Total Plans in Phase:` line, it exits non-zero and writes nothing when no line can hold the count (`plans_no_line`: no plan line, a plan line only the frontmatter holds, a same-phase value such as `2 of 5.5` or `2 OF 5` that `state advance-plan` reads no total from, or only values that start with digits but read no position, such as `3/5`), when `--plans` is negative or, on a same-phase replan, below the recorded plan position (`plans_below_position`), and, on a same-phase replan, when `Plan:` and `Current Plan:` record different positions (`ambiguous_plan_position`).
 
 ```bash
 node gsd-tools.cjs state planned-phase --phase 3 --plans 2
