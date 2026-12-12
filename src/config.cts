@@ -336,6 +336,8 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
   const hasJina = !!(process.env['JINA_API_KEY'] || fs.existsSync(jinaKeyFile));
   const serplyKeyFile = path.join(gsdHome, '.gsd', 'serply_api_key');
   const hasSerplySearch = !!(process.env['SERPLY_API_KEY'] || fs.existsSync(serplyKeyFile));
+  const keenableKeyFile = path.join(gsdHome, '.gsd', 'keenable_api_key');
+  const hasKeenableSearch = !!(process.env['KEENABLE_API_KEY'] || fs.existsSync(keenableKeyFile));
 
   // Load user-level defaults from $GSD_HOME/.gsd/defaults.json if available
   const globalDefaultsPath = configLoader.globalDefaultsPath(gsdHome);
@@ -370,6 +372,7 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
     perplexity: hasPerplexity,
     jina: hasJina,
     serply_search: hasSerplySearch,
+    keenable_search: hasKeenableSearch,
     // WebRouter runs without an API key, so there is no key to detect: it is
     // off for every new project until the user sets webrouter_search: true.
     webrouter_search: false,
