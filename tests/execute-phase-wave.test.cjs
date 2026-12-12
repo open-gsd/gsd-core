@@ -1614,6 +1614,8 @@ const { splitLines: refreshSplitLines } = require('../gsd-core/bin/lib/text-line
 
 const REFRESH_FRAGMENT = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'wave-refresh.md');
 const REAL_GSD_RUN = `gsd_run() { node '${REFRESH_TOOLS}' "$@"; }`;
+// a workstream the test runner's own environment names must not decide which index a row reads
+const { GSD_WORKSTREAM: _runnerWorkstream, ...REFRESH_ENV } = process.env;
 
 function refreshFence() {
   const text = fs.readFileSync(REFRESH_FRAGMENT, 'utf8');
@@ -1638,10 +1640,12 @@ function refreshFixture(t, phaseDirs = ['01-alpha']) {
   return proj;
 }
 
-/** The fence as the orchestrator runs it: `{phase_number}` substituted, a `gsd_run` in place of the launcher's. */
-function runRefresh(proj, { phase = '1', gsdRun = REAL_GSD_RUN, env = {} } = {}) {
-  const script = [gsdRun, refreshFence().split('{phase_number}').join(phase)].join('\n');
-  return refreshExited(runRefreshShell('-c', [script], { interpreter: 'bash', cwd: proj, env: { ...process.env, ...env } }), 'wave-refresh fence');
+/** The fence as the orchestrator runs it: `{phase_number}` substituted, the command's arguments written in place of
+ * `$ARGUMENTS` (#4772), a `gsd_run` in place of the launcher's. */
+function runRefresh(proj, { phase = '1', args = phase, gsdRun = REAL_GSD_RUN, env = {} } = {}) {
+  const fence = refreshSplitLines(refreshFence().split('{phase_number}').join(phase)).map((line) => (line === '$ARGUMENTS' ? args : line));
+  const script = [gsdRun, ...fence].join('\n');
+  return refreshExited(runRefreshShell('-c', [script], { interpreter: 'bash', cwd: proj, env: { ...REFRESH_ENV, ...env } }), 'wave-refresh fence');
 }
 
 describe('#5966: the wave-boundary re-read fence, run under bash', () => {
@@ -1681,7 +1685,7 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     // a bare `objective:` with indented lines is a YAML map, and phase-plan-index keeps it nested in the plan object
     fs.writeFileSync(path.join(proj, '.planning', 'phases', '01-alpha', '01-01-PLAN.md'),
       '---\nphase: 01\nplan: 01\nwave: 1\nobjective:\n  error: boom\n  plans: []\n---\n# Plan 01\n');
-    const direct = refreshExited(runRefreshShell('-c', [`node '${REFRESH_TOOLS}' query phase-plan-index 1`], { interpreter: 'bash', cwd: proj }), 'phase-plan-index');
+    const direct = refreshExited(runRefreshShell('-c', [`node '${REFRESH_TOOLS}' query phase-plan-index 1`], { interpreter: 'bash', cwd: proj, env: REFRESH_ENV }), 'phase-plan-index');
     assert.equal(direct.exitCode, 0, direct.stderr);
     assert.deepEqual(JSON.parse(direct.stdout).plans[0].objective, { error: 'boom', plans: [] },
       'control: the index carries the map nested in the plan, so the keys do appear in the text');
@@ -1712,9 +1716,13 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     const flatRun = runRefresh(proj);
     assert.equal(flatRun.exitCode, 0, flatRun.stderr);
     assert.deepEqual(JSON.parse(flatRun.stdout).plans.map((plan) => plan.id), ['01-01'], 'control: no --ws reads the flat index');
-    const wsRun = runRefresh(proj, { env: { GSD_WS: '--ws other' } });
+    const wsRun = runRefresh(proj, { args: '1 --ws other' });
     assert.equal(wsRun.exitCode, 0, wsRun.stderr);
     assert.deepEqual(JSON.parse(wsRun.stdout).plans.map((plan) => plan.id), ['01-02'], 'the refresh reads the workstream the run was given');
+    // the block parses --ws from the run's arguments, so a GSD_WS left in the caller's environment is not what it reads
+    const envRun = runRefresh(proj, { env: { GSD_WS: '--ws other' } });
+    assert.equal(envRun.exitCode, 0, envRun.stderr);
+    assert.deepEqual(JSON.parse(envRun.stdout).plans.map((plan) => plan.id), ['01-01'], 'the block reads the workstream its arguments name');
   });
 
   test('every phase-plan-index read of the run passes --ws as the host\'s other queries do', () => {
@@ -1737,10 +1745,10 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
       const open = text.lastIndexOf('```bash\n', at);
       const fence = refreshSplitLines(text.slice(open + 8, text.indexOf('\n```', at)))
         .filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
-      const r = refreshExited(runRefreshShell('-c', [[REAL_GSD_RUN, "PHASE_NUMBER='1'", fence].join('\n')], { interpreter: 'bash', cwd: proj }), `${path.basename(file)} read`);
+      const r = refreshExited(runRefreshShell('-c', [[REAL_GSD_RUN, "PHASE_NUMBER='1'", fence].join('\n')], { interpreter: 'bash', cwd: proj, env: REFRESH_ENV }), `${path.basename(file)} read`);
       assert.equal(r.exitCode, 0, `${path.basename(file)}: ${r.stderr}`);
       assert.deepEqual(JSON.parse(r.stdout).plans.map((plan) => plan.id), ['01-01'], `${path.basename(file)} prints the index, not only assigns it`);
-      const failed = refreshExited(runRefreshShell('-c', [['gsd_run() { echo "read failed" >&2; return 3; }', "PHASE_NUMBER='1'", fence].join('\n')], { interpreter: 'bash', cwd: proj }), `${path.basename(file)} failed read`);
+      const failed = refreshExited(runRefreshShell('-c', [['gsd_run() { echo "read failed" >&2; return 3; }', "PHASE_NUMBER='1'", fence].join('\n')], { interpreter: 'bash', cwd: proj, env: REFRESH_ENV }), `${path.basename(file)} failed read`);
       assert.notEqual(failed.exitCode, 0, `${path.basename(file)}: the print must not replace a failed read's exit status`);
       assert.equal(failed.stdout, '', `${path.basename(file)}: a failed read prints no index`);
     }
