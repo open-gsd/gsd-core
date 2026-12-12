@@ -232,25 +232,27 @@ function requireExited(r, label) {
 }
 
 /**
- * #7174: `baseEnv` plus the SEAM_ENV_DEFAULTS the base does not already carry.
- * Windows env keys are case-insensitive and Node picks the lexicographically-first
- * duplicate, so a default is skipped when the base has the same name in ANY
- * casing (the defaults are checked against the base only, so both casings of a
- * proxy name are added together). Three rules sit on top of the per-name
- * rule: the proxy group (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NODE_USE_ENV_PROXY; the last is
- * never added, only honoured when a caller sets it) is added whole or not at all, so a base carrying any of those names keeps its
- * own proxy setup and gets no proxy default, NO_PROXY included; without such a
- * name, a NO_PROXY the base carries (any casing) gets the missing loopback
+ * #7174: `baseEnv` plus the SEAM_ENV_DEFAULTS the base does not already carry. Windows env keys
+ * are case-insensitive and Node picks the lexicographically-first duplicate, so a default is
+ * skipped when the base has the same name in ANY casing. Rules on top: the proxy group
+ * (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NODE_USE_ENV_PROXY, which is never added, only honoured)
+ * is added whole or not at all, so a base carrying any of those names, or a NODE_OPTIONS (any
+ * casing) containing --use-env-proxy, keeps its own proxy setup and gets no proxy default,
+ * NO_PROXY included; without such a name, a NO_PROXY the base carries gets the missing loopback
  * entries appended after its own (an undefined or null one becomes the loopback list) and no
- * other-casing key is added; and a base
- * carrying GIT_SSH gets no GIT_SSH_COMMAND, which would override it. Pure:
- * returns a new object, never mutates `baseEnv` or process.env.
+ * other-casing key is added; a base carrying GIT_SSH gets no GIT_SSH_COMMAND. Pure: returns a
+ * new object, never mutates `baseEnv` or process.env.
  */
 function withSeamEnvDefaults(baseEnv) {
   const env = { ...(baseEnv || {}) };
   const baseKeys = Object.keys(env);
   const baseNames = new Set(baseKeys.map((k) => k.toLowerCase()));
-  const proxyGroupPresent = [...baseNames].some((n) => PROXY_GROUP_NAMES.has(n));
+  // A NODE_OPTIONS (any casing) carrying --use-env-proxy is the caller opting into Node's proxy
+  // handling, as a proxy-group name is: with our proxy URLs it would make Node load `os` at bootstrap (#7184).
+  const nodeOptionsProxy = baseKeys.some(
+    (k) => k.toLowerCase() === 'node_options' && String(env[k] ?? '').includes('--use-env-proxy'),
+  );
+  const proxyGroupPresent = nodeOptionsProxy || [...baseNames].some((n) => PROXY_GROUP_NAMES.has(n));
   const gitSshPresent = baseNames.has('git_ssh');
   for (const [key, value] of Object.entries(SEAM_ENV_DEFAULTS)) {
     const lower = key.toLowerCase();

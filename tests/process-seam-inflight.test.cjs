@@ -47,7 +47,7 @@ const lower = (s) => s.toLowerCase();
 
 // process.env without any key SEAM_ENV_DEFAULTS sets (any casing). A runner may already export
 // some of them, which a caller's env rightly keeps, so asserting the defaults needs a base without them.
-const DEFAULT_NAMES = new Set([...Object.keys(SEAM_ENV_DEFAULTS).map(lower), 'all_proxy', 'node_use_env_proxy']);
+const DEFAULT_NAMES = new Set([...Object.keys(SEAM_ENV_DEFAULTS).map(lower), 'all_proxy', 'node_use_env_proxy', 'node_options']);
 const envWithoutDefaults = () =>
   Object.fromEntries(Object.entries(process.env).filter(([k]) => !DEFAULT_NAMES.has(lower(k))));
 
@@ -128,6 +128,23 @@ describe('withSeamEnvDefaults (#7174)', () => {
     const env = withSeamEnvDefaults(base);
     assert.equal(env.NO_PROXY, 'corp.example');
     assertNoProxyDefaults(env, base);
+  });
+
+  test('a NODE_OPTIONS with --use-env-proxy suppresses the whole proxy group', () => {
+    for (const key of ['NODE_OPTIONS', 'Node_Options']) {
+      const base = { [key]: '--max-old-space-size=64 --use-env-proxy' };
+      const env = withSeamEnvDefaults(base);
+      assert.equal(env[key], base[key]);
+      assertNoProxyDefaults(env, base);
+    }
+    assert.equal('HTTP_PROXY' in withSeamEnvDefaults({ NODE_OPTIONS: '--use-env-proxy' }), false);
+  });
+
+  test('a NODE_OPTIONS without --use-env-proxy still gets the defaults', () => {
+    const env = withSeamEnvDefaults({ NODE_OPTIONS: '--max-old-space-size=4096' });
+    assert.equal(env.NODE_OPTIONS, '--max-old-space-size=4096');
+    assert.equal(env.HTTP_PROXY, SEAM_ENV_DEFAULTS.HTTP_PROXY);
+    assert.equal(env.NO_PROXY, SEAM_ENV_DEFAULTS.NO_PROXY);
   });
 
   test('a caller ALL_PROXY suppresses the whole proxy group', () => {
