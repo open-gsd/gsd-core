@@ -1720,7 +1720,7 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
       ['1', '--result', 'pass'], 'MALFORMED_SECTION', /`## Summary` line `passed: 1`/],
     // Codex review 4: audit-uat reads the raw text, so a heading hidden in a comment ends the row for it.
     ['a row heading hidden in a comment inside the row', () => doc({ rows: { 1: ['<!--', '### 99. Hidden', '-->', 'result: [pending]'] } }),
-      ['1', '--result', 'blocked', '--blocked-by', 'server'], 'MALFORMED_ROW', /phase uat-passed reads "Login form" .* and audit-uat finds no such test/],
+      ['1', '--result', 'blocked', '--blocked-by', 'server'], 'MALFORMED_ROW', /phase uat-passed reads "Login form" .*, audit-uat finds no such test/],
     // Kept refused: in the raw text row 2's commented-out `result:` line is a second one in row 1's span.
     ['a row commented out across rows, recording the row the comment opens in', () => doc({ rows: { 1: ['result: [pending]', '<!--'], 2: ['result: [pending]', '-->'] } }),
       ['1', '--result', 'pass'], 'MALFORMED_ROW', /more than one `result:` line, .*commented-out/],
@@ -1742,6 +1742,11 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
       ['1', '--result', 'skipped', '--reason', 'Later'], 'MALFORMED_SECTION', /U\+2028\/U\+2029 line separator/],
     ['a commented-out heading before the Summary counts (`<!--\\n## Notes\\n-->`)', () => doc().replace('## Summary\n\n', '## Summary\n\n<!--\n## Notes\n-->\n'),
       ['1', '--result', 'pass'], 'WRITE_CHECK_FAILED', /`## Summary` `total:` line, read from the raw text/],
+    // Codex review 6: a reader the last round's check left out, or read vacuously.
+    ['a commented-out `## Gaps` resolving test 1 before the real sections (audit-uat would list no issue)', () => doc().replace('\n## Tests\n', '\n<!--\n## Gaps\n\n- test: 1\n  status: resolved\n-->\n\n## Tests\n'),
+      ['1', '--result', 'issue', '--reason', 'Nope'], 'WRITE_CHECK_FAILED', /audit-uat lists no `issue` item for test 1/],
+    ['a commented-out `## Tests` before the real one (uat complete-session reads that one)', () => doc().replace('\n## Tests\n', '\n<!--\n## Tests\n-->\n\n## Tests\n'),
+      ['1', '--result', 'blocked', '--blocked-by', 'server'], 'MALFORMED_ROW', /uat complete-session finds no such test/],
     // Codex review 4: the last row's trailing comment is part of the row's span (validated against the document, not the trimmed view).
     ['a comment closing the last row\'s result line at the end of the file', () => doc({ rows: { 3: ['result: [pending] <!-- note -->'] }, sum: [3, 0, 0, 3, 0], gaps: [] }).replace(/\n## Summary[\s\S]*$/, '\n'),
       ['3', '--result', 'pass'], 'MALFORMED_ROW', /HTML comment on the `result:` field/],
@@ -1795,6 +1800,20 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
   }
 
   for (const [name, eol] of EOLS) {
+    // Codex review 6: an upper-case `REASON:` is the deferral's reason line; replacing it removes the entry.
+    test(`replacing a deferral whose reason key is upper case removes its Deferred Follow-Ups entry (${name})`, (t) => {
+      const input = doc({
+        rows: { 1: ['result: skipped', 'REASON: "Deferred follow-up: old"'] }, sum: [3, 1, 0, 1, 1],
+        tail: ['', '## Deferred Follow-Ups', '', '- test: 1', '  idea: "old"', '  deferred_at: 2026-11-01'],
+      }).replace(/\n/g, eol);
+      const s = setup(t, input);
+      const r = record(s.dir, [REL, '1', '--result', 'pass', '--replace']);
+      assert.ok(r.success, r.error);
+      const out = s.read();
+      assert.doesNotMatch(out, /- test: 1/);
+      assertReadersAgree(input, out, 1, 'pass');
+    });
+
     test(`an inline comment on a line the verb does not own is kept (${name})`, (t) => {
       const NOTE = 'note: <!-- result: example -->';
       const input = doc({ rows: { 2: [NOTE, 'result: [pending]'] } }).replace(/\n/g, eol);
@@ -1934,9 +1953,35 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
       written.replace('\nresult: pass\n', '\nresult: issue\n'), // (a) test 1 reads another result
       written.replace('\npassed: 2\n', '\npassed: 3\n'), // (c) the counts disagree with the gate
       written.replace('\n## Gaps', '\n## Summary\n\n## Gaps'), // (e) a repeated section
+      written.replace(`expected: ${EXPECTED[3]}`, 'expected: changed'), // (b) another row's bytes (round 6)
+      `${written}\n## Deferred Follow-Ups\n\n- test: 1\n  idea: "stray"\n  deferred_at: 2026-11-01\n`, // (a) a follow-up for a pass
     ]) {
       assert.equal(refusal(() => checkRecordCandidate(BASE, candidate, input)), UAT_RECORD_REFUSAL.WRITE_CHECK_FAILED, candidate);
     }
+    // A deferral needs exactly its own entry, with the recorded idea.
+    const later = { test: 1, result: 'skipped', deferred: true, reason: 'later', phaseNum: '05' };
+    const deferredDoc = recordUatResult(BASE, later).content;
+    assert.equal(refusal(() => checkRecordCandidate(BASE, deferredDoc, later)), null);
+    for (const candidate of [deferredDoc.replace('  idea: "later"', '  idea: "sooner"'), deferredDoc.replace(/\n- test: 1\n[\s\S]*$/, '\n')]) {
+      assert.equal(refusal(() => checkRecordCandidate(BASE, candidate, later)), UAT_RECORD_REFUSAL.WRITE_CHECK_FAILED, candidate);
+    }
+  });
+
+  test('one result among 2,000 rows is recorded within a generous budget (Codex review 6: no quadratic parse)', () => {
+    // audit-uat used to read the Gaps resolutions once per issue row, and the verb parsed the input
+    // twice; this file took 53 s on e2ece426c and takes well under a second now. The budget is tens
+    // of times the linear time, and the result is asserted so an early return cannot pass.
+    const N = 2000;
+    const lines = [...head(), '## Tests', ''];
+    for (let n = 1; n < N; n += 1) lines.push(`### ${n}. T${n}`, `expected: e${n}`, 'result: issue', 'reported: "x"', 'severity: major', '');
+    lines.push(`### ${N}. T${N}`, `expected: e${N}`, 'result: [pending]', '', ...summary(N, 0, N - 1, 1, 0, 0), '## Gaps', '');
+    for (let n = 1; n < N; n += 1) lines.push(`- gap_id: G-05-${n}`, '  status: failed', `  test: ${n}`);
+    const start = process.hrtime.bigint();
+    const out = lib().recordUatResult(lines.join('\n') + '\n', { test: N, result: 'pass', phaseNum: '05' });
+    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+    // eslint-disable-next-line local/no-elapsed-assertion -- perf-budget boundary for #6390's quadratic parse (Codex review 6), not a flaky duration check
+    assert.ok(ms < 8000, `quadratic parse: ${ms.toFixed(0)}ms for ${N} rows`);
+    assert.deepEqual(out.summary, { total: N, passed: 1, issues: N - 1, pending: 0, skipped: 0, blocked: 0 });
   });
 });
 
