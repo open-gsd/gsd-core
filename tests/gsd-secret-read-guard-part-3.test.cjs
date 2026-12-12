@@ -1117,8 +1117,8 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
   // command in a child process (countInChild) and bounds what that leaves:
   // - A copy is made by an array builtin, so the first row bounds the array
   //   elements the builtins return or walk at 256 a character. The fixed hook
-  //   uses about 36; the copy put back through slice, concat, spread, Array.from,
-  //   flat, toSpliced or structuredClone reaches the bound.
+  //   uses about 36 (about 68 with #5492's scans); the copy put back through slice,
+  //   concat, spread, Array.from, flat, toSpliced or structuredClone reaches the bound.
   // - The flattening happens inside V8 when a character is read from a string
   //   built by `+=`, with no builtin call to count, but each one copies the whole
   //   word. The second row bounds the bytes allocated at 4,096 a character: about
@@ -1586,6 +1586,25 @@ describe('gsd-secret-read-guard: hooks.secret_read_exempt (#4432)', () => {
     // the plain reading takes `'; mv a b` as an open quote and sees only `cat`.
     assertBlocked(run(bash(`cat ${pq} $'\\''; mv a b`)), "a $'…' span hiding mv", { tool: 'Bash', path: p });
     assertAllowed(run(bash(`cat ${pq} $'x'`)), "a $'…' word on a read-only line");
+  });
+
+  // A read-write redirect (`<>`) can write its target, so it withdraws the exemption whatever it opens, `/dev/null`
+  // included, as it did while `<>` was read as `<` then `>` (#5492).
+  test('a read-write redirect keeps the exemption withdrawn', () => {
+    listed('.env.production');
+    const p = abs('.env.production');
+    const pq = absq('.env.production');
+    assertBlocked(run(bash(`cat ${pq} <> /dev/null`)), 'cat with <> /dev/null', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat ${pq} 3<>/dev/null`)), 'cat with 3<>/dev/null', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat <> ${pq}`)), 'cat <> the exempt file', { tool: 'Bash', path: p });
+  });
+
+  // `time X=1 cat` was read as the unknown command `X=1`, which withdraws the exemption; reading `X=1` as the
+  // prefix `time` takes (#5492) must not bring it back.
+  test('a time prefix holding an assignment keeps the exemption withdrawn', () => {
+    listed('.env.production');
+    const p = abs('.env.production');
+    assertBlocked(run(bash(`time X=1 cat ${absq('.env.production')}`)), 'time X=1 cat', { tool: 'Bash', path: p });
   });
 
   // #5267: the grammar scan does not grant the exemption. It reads a heredoc

@@ -102,6 +102,10 @@ describe('gsd-secret-read-guard: command-valued git config (#5045)', () => {
     ["cd repo && git -c alias.x='!cat .env' x", '.env'],
     ["git -c alias.x='!cat .env' ls-files .env", '.env'],
     ["git -c diff.external='cat .env' diff\r\n", '.env'],
+    // #5492: a plain alias is scanned as the git command it expands to, so
+    // `git echo .env` names a secret operand (git itself rejects `echo`; an
+    // accepted over-block).
+    ["git -c alias.x='echo .env' x", '.env'],
   ];
   for (const [cmd, expectedPath] of blocks) {
     test(`blocks ${JSON.stringify(cmd)}`, () => {
@@ -117,7 +121,6 @@ describe('gsd-secret-read-guard: command-valued git config (#5045)', () => {
     "git -c diff.externalCommand='cat .env' diff",
     "git -c aliasx.read='!cat .env' status",
     "git -c alias.x='status' x",
-    "git -c alias.x='echo .env' x", // no leading !: not a shell script
     "git -c alias.x='!echo .env' x",
     "git -c diff.external='echo .env' diff",
     "git -c alias.x='!cat .env.example' x",
