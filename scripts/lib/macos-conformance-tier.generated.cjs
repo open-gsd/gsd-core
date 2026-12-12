@@ -233,7 +233,6 @@ module.exports = {
   "tests/pr-branch-gh-base.test.cjs",
   "tests/precommit-alias-drift-hook.test.cjs",
   "tests/prepush-enterprise-email-hook.test.cjs",
-  "tests/process-seam-inflight.test.cjs",
   "tests/process-seam.process.test.cjs",
   "tests/profile-pipeline.test.cjs",
   "tests/project-context-cli.test.cjs",

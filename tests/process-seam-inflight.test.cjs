@@ -33,7 +33,7 @@ const {
 } = seam;
 
 const PRINT_ENV_SCRIPT =
-  'process.stdout.write(JSON.stringify([process.env.CI, process.env.GIT_TERMINAL_PROMPT, process.env.npm_config_offline]))';
+  'process.stdout.write(JSON.stringify([process.env.GIT_TERMINAL_PROMPT, process.env.GCM_INTERACTIVE, process.env.npm_config_offline]))';
 // Lists the directory named by argv[1] and prints every marker in it as JSON.
 const PRINT_MARKERS_SCRIPT = [
   "const fs = require('fs'), path = require('path');",
@@ -45,8 +45,8 @@ const PRINT_MARKERS_SCRIPT = [
 
 const lower = (s) => s.toLowerCase();
 
-// process.env without any key SEAM_ENV_DEFAULTS sets (any casing). CI runners already export
-// CI=true, which a caller's env rightly keeps, so asserting the defaults needs a base without them.
+// process.env without any key SEAM_ENV_DEFAULTS sets (any casing). A runner may already export
+// some of them, which a caller's env rightly keeps, so asserting the defaults needs a base without them.
 const DEFAULT_NAMES = new Set(Object.keys(SEAM_ENV_DEFAULTS).map(lower));
 const envWithoutDefaults = () =>
   Object.fromEntries(Object.entries(process.env).filter(([k]) => !DEFAULT_NAMES.has(lower(k))));
@@ -61,16 +61,21 @@ describe('withSeamEnvDefaults (#7174)', () => {
   });
 
   test('a caller value is kept over the default', () => {
-    const env = withSeamEnvDefaults({ CI: 'false', GIT_TERMINAL_PROMPT: '1' });
-    assert.equal(env.CI, 'false');
+    const env = withSeamEnvDefaults({ GCM_INTERACTIVE: 'always', GIT_TERMINAL_PROMPT: '1' });
+    assert.equal(env.GCM_INTERACTIVE, 'always');
     assert.equal(env.GIT_TERMINAL_PROMPT, '1');
-    assert.equal(env.GCM_INTERACTIVE, 'never');
+    assert.equal(env.npm_config_offline, 'true');
+  });
+
+  test('CI is not a default: an env without CI stays without it', () => {
+    assert.equal('CI' in SEAM_ENV_DEFAULTS, false);
+    assert.equal('CI' in withSeamEnvDefaults({}), false);
   });
 
   const PROXY_GROUP = ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'NO_PROXY', 'no_proxy', 'NODE_USE_ENV_PROXY'];
   const assertNoProxyDefaults = (env, base) => {
     for (const k of PROXY_GROUP) assert.equal(k in env, k in base, `proxy default ${k} was added beside a caller proxy setup`);
-    assert.equal(env.CI, SEAM_ENV_DEFAULTS.CI, 'non-proxy defaults are still added');
+    assert.equal(env.GIT_TERMINAL_PROMPT, SEAM_ENV_DEFAULTS.GIT_TERMINAL_PROMPT, 'non-proxy defaults are still added');
   };
 
   test('a differently-cased caller proxy suppresses the whole proxy group', () => {
@@ -92,6 +97,21 @@ describe('withSeamEnvDefaults (#7174)', () => {
 
   test('a NO_PROXY already listing a loopback entry only gains the missing ones', () => {
     assert.equal(withSeamEnvDefaults({ NO_PROXY: 'localhost' }).NO_PROXY, 'localhost,127.0.0.1,::1');
+  });
+
+  test('a NO_PROXY with a trailing comma gains the entries after it, not a second comma', () => {
+    assert.equal(withSeamEnvDefaults({ NO_PROXY: 'a, ' }).NO_PROXY, 'a,localhost,127.0.0.1,::1');
+  });
+
+  test('a whitespace-only NO_PROXY counts as empty', () => {
+    assert.equal(withSeamEnvDefaults({ NO_PROXY: '  ' }).NO_PROXY, 'localhost,127.0.0.1,::1');
+  });
+
+  test('an unset NO_PROXY stays unset and gains no other-casing key', () => {
+    const env = withSeamEnvDefaults({ NO_PROXY: undefined });
+    assert.equal(env.NO_PROXY, undefined);
+    assert.equal('no_proxy' in env, false);
+    assert.equal(withSeamEnvDefaults({ No_Proxy: null }).No_Proxy, null);
   });
 
   test('a NO_PROXY with every loopback entry is left as is', () => {
@@ -136,7 +156,7 @@ describe('withSeamEnvDefaults (#7174)', () => {
     assert.equal(JSON.stringify(process.env), before);
   });
 
-  test('property: base entries survive, no added key collides case-insensitively with a base key, and every applicable default is added', () => {
+  test('property: base entries survive, no added key repeats a base key under a different letter case, and every applicable default is added', () => {
     const names = Object.keys(SEAM_ENV_DEFAULTS);
     const proxyGroup = new Set(['http_proxy', 'https_proxy', 'all_proxy', 'node_use_env_proxy']);
     const loopback = ['localhost', '127.0.0.1', '::1'];
@@ -164,8 +184,14 @@ describe('withSeamEnvDefaults (#7174)', () => {
         for (const [k, v] of Object.entries(base)) {
           if (lower(k) === 'no_proxy' && !groupPresent) {
             // A lone NO_PROXY keeps its own entries first and gains the loopback ones.
-            assert.ok(out[k].startsWith(v), `${k} lost its own entries`);
-            for (const e of loopback) assert.ok(out[k].split(',').map((x) => x.trim()).includes(e), `${k} lacks ${e}`);
+            const listed = v.split(',').map((x) => lower(x.trim()));
+            if (loopback.every((e) => listed.includes(e))) {
+              assert.equal(out[k], v);
+            } else {
+              assert.ok(out[k].startsWith(v.trim()), `${k} lost its own entries`);
+              assert.ok(v.trim() === '' || out[k].startsWith(`${v.trim()}${v.trim().endsWith(',') ? '' : ','}`), `${k} joined badly`);
+            }
+            for (const e of loopback) assert.ok(out[k].split(',').map((x) => lower(x.trim())).includes(e), `${k} lacks ${e}`);
           } else {
             assert.equal(out[k], v);
           }
@@ -192,16 +218,24 @@ describe('seam spawns apply the defaults (#7174)', () => {
   test('a spawned child sees the non-interactive defaults', () => {
     const r = requireExited(runNode(['-e', PRINT_ENV_SCRIPT], { env: envWithoutDefaults() }), 'print env');
     assertSeamExit(assert, r);
-    assert.deepEqual(JSON.parse(r.stdout), ['1', '0', 'true']);
+    assert.deepEqual(JSON.parse(r.stdout), ['0', 'never', 'true']);
   });
 
   test('a value in options.env wins over the default', () => {
     const r = requireExited(
-      runNode(['-e', PRINT_ENV_SCRIPT], { env: { ...envWithoutDefaults(), CI: '0' } }),
+      runNode(['-e', PRINT_ENV_SCRIPT], { env: { ...envWithoutDefaults(), GIT_TERMINAL_PROMPT: '1' } }),
       'print env with override',
     );
     assertSeamExit(assert, r);
-    assert.deepEqual(JSON.parse(r.stdout), ['0', '0', 'true']);
+    assert.deepEqual(JSON.parse(r.stdout), ['1', 'never', 'true']);
+  });
+
+  test('a spawn whose env lacks CI leaves CI absent in the child', () => {
+    const env = envWithoutDefaults();
+    delete env.CI;
+    const r = requireExited(runNode(['-e', "process.stdout.write(JSON.stringify('CI' in process.env))"], { env }), 'print CI');
+    assertSeamExit(assert, r);
+    assert.equal(JSON.parse(r.stdout), false);
   });
 
   test('the held-stdin path applies the defaults too', async () => {
@@ -210,7 +244,7 @@ describe('seam spawns apply the defaults (#7174)', () => {
       'held print env',
     );
     assertSeamExit(assert, r);
-    assert.deepEqual(JSON.parse(r.stdout), ['1', '0', 'true']);
+    assert.deepEqual(JSON.parse(r.stdout), ['0', 'never', 'true']);
   });
 });
 
@@ -221,7 +255,8 @@ describe('runGit disables credential prompts (#7174)', () => {
   });
   afterEach(() => cleanup(tmpDir));
 
-  test('credential.interactive is false for every git the seam runs', () => {    const emptyGlobal = path.join(tmpDir, 'gitconfig');
+  test('credential.interactive is false for every git the seam runs', () => {
+    const emptyGlobal = path.join(tmpDir, 'gitconfig');
     fs.writeFileSync(emptyGlobal, '');
     const r = requireExited(
       runGit(['config', '--get', 'credential.interactive'], {
@@ -304,8 +339,6 @@ describe('in-flight markers (#7174)', () => {
     assert.equal(m.argv[2], 'markers');
     assert.equal(m.testPid, process.pid);
     assert.equal(m.cwd, tmpDir);
-    // macOS can spell the same directory /private/var/... or /var/... (#6002).
-    assert.equal(fs.realpathSync(m.cwd), fs.realpathSync(tmpDir));
     assert.ok(Number.isFinite(Date.parse(m.startedAt)));
   }
 

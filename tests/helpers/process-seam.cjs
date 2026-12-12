@@ -112,8 +112,8 @@ const STDERR_TAIL_CHARS = 4000;
 // instead of waiting; NO_PROXY keeps local test servers reachable. No port is
 // guaranteed closed; port 1 has no common listener (port 9 is the discard
 // service, which can accept a connection and never reply).
+// CI is deliberately absent: it is a mode switch (tests run it unset to mean "off CI"), not a prompt guard.
 const SEAM_ENV_DEFAULTS = Object.freeze({
-  CI: '1',
   GIT_TERMINAL_PROMPT: '0',
   GCM_INTERACTIVE: 'never',
   GIT_SSH_COMMAND: 'ssh -o BatchMode=yes',
@@ -259,20 +259,24 @@ function withSeamEnvDefaults(baseEnv) {
   }
   if (!proxyGroupPresent) {
     for (const key of baseKeys) {
-      if (key.toLowerCase() === NO_PROXY_NAME) env[key] = mergeLoopbackNoProxy(env[key]);
+      // An undefined or null value is the caller unsetting the variable: leave it unset.
+      if (key.toLowerCase() === NO_PROXY_NAME && env[key] != null) env[key] = mergeLoopbackNoProxy(env[key]);
     }
   }
   return env;
 }
 
 // Append the loopback entries `value` does not already list; its own entries stay first.
+// Decisions use the trimmed text: whitespace-only counts as empty, and the entries append
+// after the trimmed text (after its trailing comma, when it has one).
 function mergeLoopbackNoProxy(value) {
   const text = String(value);
-  const listed = new Set(text.split(',').map((e) => e.trim().toLowerCase()));
+  const trimmed = text.trim();
+  const listed = new Set(trimmed.split(',').map((e) => e.trim().toLowerCase()));
   const missing = LOOPBACK_ENTRIES.filter((e) => !listed.has(e));
   if (missing.length === 0) return text;
-  if (text === '') return missing.join(',');
-  return `${text}${text.endsWith(',') ? '' : ','}${missing.join(',')}`;
+  if (trimmed === '') return missing.join(',');
+  return `${trimmed}${trimmed.endsWith(',') ? '' : ','}${missing.join(',')}`;
 }
 
 /**
