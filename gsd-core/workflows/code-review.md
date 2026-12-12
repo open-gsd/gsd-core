@@ -625,13 +625,13 @@ elif [ "$FIX_FLAG" != "true" ] || [ ! -f "${REVIEW_PATH}" ]; then
 fi
 ```
 
-**`--fix` recovery:** proceed DIRECTLY to `dispatch-fix`, skipping `structural_pre_pass`, `dispatch_reviewer_lanes`, `spawn_reviewer`, `commit_review` — no fresh review, nothing to commit; `code-review-fix.md` resolves the existing REVIEW.md and owns the fix logic. The reviewer agent is not dispatched here.
+**`--fix` recovery:** go DIRECTLY to `dispatch-fix`, skipping `structural_pre_pass`, `dispatch_reviewer_lanes`, `spawn_reviewer` and `commit_review` (no fresh review, nothing to commit); `code-review-fix.md` resolves the existing REVIEW.md and owns the fix.
 </step>
 
 <step name="structural_pre_pass">
 Optional structural cross-module pass powered by fallow.
 
-Parse `fallow_enabled`, `fallow_scope`, `fallow_profile`, `fallow_mcp`, `fallow_max_crap` from the init JSON as `FALLOW_ENABLED`, `FALLOW_SCOPE`, `FALLOW_PROFILE`, `FALLOW_MCP`, `FALLOW_MAX_CRAP`. These are resolved once by `init.code-review` at init time — consuming the pre-resolved values here avoids gating this section's own inclusion on a fact its own body would compute (see `state:fallow-enabled` in docs/reference/workflow-fragments.md).
+Parse `fallow_enabled`, `fallow_scope`, `fallow_profile`, `fallow_mcp`, `fallow_max_crap` from the init JSON as `FALLOW_ENABLED`, `FALLOW_SCOPE`, `FALLOW_PROFILE`, `FALLOW_MCP`, `FALLOW_MAX_CRAP`. `init.code-review` resolves them once, so this section's inclusion never depends on a fact its own body computes (see `state:fallow-enabled` in docs/reference/workflow-fragments.md).
 
 Defaults are fail-closed and opt-in:
 - `enabled=false` (skip entirely)
@@ -661,15 +661,17 @@ for the `supportsReviewerLanes` trait), not just the CLI-flag layer. The trait c
 inside `review-lane dispatch-step` (`--cap-id`/`--point`, below) — NOT here.
 
 Resolve the point, the roster, then dispatch (repository root, canonical file paths, review depth,
-and base SHA — SAFE-01; canonical file paths travel on stdin, never argv, per
-`compute_file_scope`). This is ONE fence, not several: `CODE_REVIEW_POINT`,
-`EXPLICIT_JOINED`/`EXPLICIT_REVIEWER_SLUGS` are bash-local state that does not survive a markdown
-fence boundary (a prose sentence between two fences is not a guard — see the depth-resolution
-guard's own rule earlier in this file), so every value this step computes and everything that
-reads it must run as a single shell control-flow decision, start to finish:
+and base SHA — SAFE-01; file paths travel on stdin, never argv, per `compute_file_scope`).
+This is ONE fence: `CODE_REVIEW_POINT`, `EXPLICIT_JOINED`/`EXPLICIT_REVIEWER_SLUGS` and `GSD_WS`
+are bash-local and do not survive a fence boundary, so all of this step runs as one shell decision:
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 CODE_REVIEW_POINT_STDERR=$(mktemp)
-CODE_REVIEW_POINT=$(gsd_run query config-get workflow.code_review_point --raw 2>"$CODE_REVIEW_POINT_STDERR") || {
+CODE_REVIEW_POINT=$(gsd_run query config-get workflow.code_review_point ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>"$CODE_REVIEW_POINT_STDERR") || {
   # #4209 RQ-03: `config-get` already resolves capabilities/code-review/capability.json's own
   # declared schema default (execute:post) in the normal case — this fallback is reached only
   # when the config-get COMMAND ITSELF fails, an already-anomalous state that must be visible,
@@ -720,7 +722,7 @@ elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
   # second dispatch must not overwrite them. commit_review removes it once the reviewer has read the evidence; an
   # early exit leaves it on disk, the same accepted trade-off as review.md's gather_context/cleanup pair.
   LANE_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gsd-review-lanes-XXXXXX")
-  DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step \
+  DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step ${GSD_WS:+--ws=${GSD_WS##* }} \
     --repo-root "$REPO_ROOT" --depth "$REVIEW_DEPTH" --base-sha "$DIFF_BASE" \
     --run-dir "$LANE_RUN_DIR" --explicit "$EXPLICIT_JOINED" \
     --cap-id code-review --point "$CODE_REVIEW_POINT" --raw)
@@ -842,12 +844,17 @@ if [ -n "$FALLOW_JSON_PATH" ] && [ -f "$FALLOW_JSON_PATH" ]; then
 fi
 ```
 
-Gather the capability review rules addressed to this reviewer (#4790): active `contribution` hooks with `into: code-reviewer`,
-read from the loop point the review step is registered at (`workflow.code_review_point`, default `execute:post`). This is
-advisory by construction: any failure leaves the prompt without them and never blocks the review. The fragments are handed over once,
-below, beside — never instead of — `${AGENT_SKILLS_REVIEWER}`:
+Gather the capability review rules for this reviewer (#4790): active `contribution` hooks with `into: code-reviewer`
+at the review's loop point (`workflow.code_review_point`, default `execute:post`), in the run's workstream (#6926;
+`GSD_WS` is re-derived because fences share no state). Advisory: any failure leaves them out and never blocks the
+review. They go in once, beside — never instead of — `${AGENT_SKILLS_REVIEWER}`:
 ```bash
-REVIEWER_POINT=$(gsd_run query config-get workflow.code_review_point --raw 2>/dev/null) || REVIEWER_POINT="execute:post"
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+REVIEWER_POINT=$(gsd_run query config-get workflow.code_review_point ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || REVIEWER_POINT="execute:post"
 case "$REVIEWER_POINT" in execute:post|execute:wave:post) ;; *) REVIEWER_POINT="execute:post" ;; esac
 REVIEWER_HOOKS_JSON=$(gsd_run loop render-hooks "${REVIEWER_POINT}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || REVIEWER_HOOKS_JSON=""
 if [[ "$REVIEWER_HOOKS_JSON" == @file:* ]]; then REVIEWER_HOOKS_JSON=$(cat "${REVIEWER_HOOKS_JSON#@file:}" 2>/dev/null || true); fi
@@ -861,7 +868,7 @@ Print: `◆ Spawning code reviewer... (runs in a subagent — no output until it
 
 <!-- #2508 runtime-aware-dispatch -->
 
-> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `gsd_run query resolve-dispatch-type --requested <role> --raw`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @gsd-core/references/runtime-aware-dispatch.md.
+> **Runtime-aware dispatch (#2508 Phase 4).** Before dispatching a role on a built-in-only runtime (kimi-code), resolve it via `gsd_run query resolve-dispatch-type --requested <role> --raw`; named-dispatch runtimes get the role back unchanged. The persona rides `${AGENT_SKILLS_<ROLE>}` regardless. See @gsd-core/references/runtime-aware-dispatch.md.
 
 <!-- #2517 model-omit-on-inherit -->
 
