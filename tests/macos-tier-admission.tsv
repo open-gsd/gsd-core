@@ -123,6 +123,7 @@ tests/gsd-mcp-server.test.cjs	#6146: joins the tier: its confinement cases creat
 tests/gsd-path-export-hook.test.cjs	baseline (#6551)
 tests/gsd-pause-hook.test.cjs	#7027: joins the tier: it runs the shipped Stop hook script and the `ps` host-process lookup and creates a real directory symlink, behavior only a real macOS lane proves
 tests/gsd-resume-hook.test.cjs	#7028: joins the tier: it runs the shipped SessionStart hook script and the `ps` host-process lookup under a `claude`-named launcher and creates a real executable symlink, behavior only a real macOS lane proves
+tests/gsd-secret-read-guard-brace-expansion.test.cjs	#6142: pins zsh's own brace-range readings (macOS's default shell), the zsh-dispatch signal the tier exists for
 tests/gsd-secret-read-guard-exempt-readings-6560.test.cjs	#6560: spawns the shipped hook and a real git repo through the process seam, shell and git behavior only a real macOS lane proves
 tests/gsd-secret-read-guard-part-2.test.cjs	#7102: carries a describe block split out of tests/gsd-secret-read-guard.test.cjs, which was already in the tier (the hook spawns real subprocesses and reads real paths, shell and path behavior only a real macOS lane proves)
 tests/gsd-secret-read-guard-part-3.test.cjs	#7102: carries a describe block split out of tests/gsd-secret-read-guard.test.cjs, which was already in the tier (the hook spawns real subprocesses and reads real paths, shell and path behavior only a real macOS lane proves)
