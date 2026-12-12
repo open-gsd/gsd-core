@@ -17,7 +17,7 @@ require('node:test').afterEach(() => {
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { runGsdTools, createTempDir, createTempProject, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 describe('generate-claude-md', () => {
@@ -367,6 +367,411 @@ describe('generate-claude-md skills section', () => {
     const workflowIdx = content.indexOf('## GSD Workflow Enforcement');
     assert.ok(archIdx < skillsIdx, 'Skills section should come after Architecture');
     assert.ok(skillsIdx < workflowIdx, 'Skills section should come before Workflow Enforcement');
+  });
+});
+
+describe('generate-claude-md --auto keeps only sections edited by hand (#7040)', () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  const ISSUE_STACK = '# Technology Stack\n\n## Languages\n\n- Kotlin 2.4\n\n## Build\n\n- Gradle 9.9\n';
+
+  function writePlanning(dir, rel, text) {
+    const file = path.join(dir, '.planning', rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  }
+
+  function generate(dir, flags = '') {
+    const result = runGsdTools(`generate-claude-md${flags ? ' ' + flags : ''}`, dir, isolatedEnv({ home: dir }));
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    return JSON.parse(result.output);
+  }
+
+  // A source whose generated section the write persists unchanged: the same outcome on
+  // next and with the fix, for the rows that pin behaviour #7040 keeps.
+  const PLAIN_STACK = '# Technology Stack\n- Kotlin 2.4\n- Gradle 9.9\n';
+  const CONVENTIONS = '# Conventions\n## Naming\n- camelCase for functions\n## Errors\n- typed errors only\n';
+  const ARCHITECTURE = '# Architecture\n## Layers\n- api calls core\n```text\napi -> core\n```\n- core owns state\n';
+  const PROJECT = '# Demo Project\n\n## What This Is\n\nA demo for the generator.\n';
+  const SKILL = '---\nname: demo\ndescription: Demo skill.\n---\n\n# Demo\n';
+  const FALLBACK_SENTENCES = {
+    project: 'Project not yet initialized.',
+    stack: 'Technology stack not yet documented.',
+    conventions: 'Conventions not yet established.',
+    architecture: 'Architecture not yet mapped.',
+    skills: 'No project skills found.',
+  };
+
+  function writeSources(dir) {
+    writePlanning(dir, 'PROJECT.md', PROJECT);
+    writePlanning(dir, 'codebase/STACK.md', ISSUE_STACK);
+    writePlanning(dir, 'codebase/CONVENTIONS.md', CONVENTIONS);
+    writePlanning(dir, 'codebase/ARCHITECTURE.md', ARCHITECTURE);
+    const skill = path.join(dir, '.claude', 'skills', 'demo', 'SKILL.md');
+    fs.mkdirSync(path.dirname(skill), { recursive: true });
+    fs.writeFileSync(skill, SKILL);
+  }
+
+  function useLinkMode(dir) {
+    const configPath = path.join(dir, '.planning', 'config.json');
+    const config = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, 'utf-8')) : {};
+    config.claude_md_assembly = { mode: 'link' };
+    fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+  }
+
+  const claudePath = (dir) => path.join(dir, '.claude', 'CLAUDE.md');
+  const readClaude = (dir) => fs.readFileSync(claudePath(dir), 'utf-8');
+
+  function sectionBody(content, name) {
+    const start = content.indexOf(`<!-- GSD:${name}-start`);
+    const end = content.indexOf(`<!-- GSD:${name}-end -->`);
+    assert.ok(start !== -1 && end > start, `section ${name} has markers`);
+    return content.substring(content.indexOf('-->', start) + 3, end);
+  }
+
+  function editSection(dir, name, edit) {
+    const content = readClaude(dir);
+    const body = sectionBody(content, name);
+    const at = content.indexOf(body, content.indexOf(`<!-- GSD:${name}-start`));
+    fs.writeFileSync(claudePath(dir), content.substring(0, at) + edit(body) + content.substring(at + body.length));
+  }
+
+  // The file a run without --auto writes from a copy of the same project: the reference
+  // for "regenerated", so no row pins link-mode import paths (#7037) or summary text (#7038).
+  function plainRunOfCopy(dir) {
+    const copy = createTempDir('gsd-7040-copy-');
+    try {
+      fs.cpSync(dir, copy, { recursive: true });
+      const result = generate(copy);
+      return { result, content: readClaude(copy) };
+    } finally {
+      cleanup(copy);
+    }
+  }
+
+  test('#7040: an unedited file with the issue\'s STACK.md skips no section under --auto', () => {
+    writePlanning(tmpDir, 'codebase/STACK.md', ISSUE_STACK);
+    generate(tmpDir);
+    const auto = generate(tmpDir, '--auto');
+    assert.deepStrictEqual(auto.sections_skipped, []);
+    assert.ok(!auto.message.includes('Skipped (manually edited)'), auto.message);
+  });
+
+  test('#7040: unedited sections whose headings, lists and fences the write re-spaces are not skipped', () => {
+    writeSources(tmpDir);
+    generate(tmpDir);
+    const auto = generate(tmpDir, '--auto');
+    assert.deepStrictEqual(auto.sections_skipped, []);
+  });
+
+  for (const mode of ['embed', 'link']) {
+    test(`#7040: ${mode} mode regenerates every section that still holds its fallback text once the source exists`, () => {
+      if (mode === 'link') useLinkMode(tmpDir);
+      const first = generate(tmpDir);
+      assert.deepStrictEqual([...first.sections_fallback].sort(), Object.keys(FALLBACK_SENTENCES).sort());
+      writeSources(tmpDir);
+      const expected = plainRunOfCopy(tmpDir);
+      const auto = generate(tmpDir, '--auto');
+      assert.deepStrictEqual(auto.sections_skipped, []);
+      const content = readClaude(tmpDir);
+      for (const sentence of Object.values(FALLBACK_SENTENCES)) {
+        assert.ok(!content.includes(sentence), `fallback text left: ${sentence}`);
+      }
+      assert.strictEqual(content, expected.content);
+    });
+  }
+
+  test('#7040: a generated file converted to CRLF line endings skips no section', () => {
+    writeSources(tmpDir);
+    generate(tmpDir);
+    fs.writeFileSync(claudePath(tmpDir), readClaude(tmpDir).replace(/\n/g, '\r\n'));
+    const auto = generate(tmpDir, '--auto');
+    assert.deepStrictEqual(auto.sections_skipped, []);
+  });
+
+  test('#7040: a STACK.md with CRLF line endings skips no section', () => {
+    writePlanning(tmpDir, 'codebase/STACK.md', ISSUE_STACK.replace(/\n/g, '\r\n'));
+    generate(tmpDir);
+    const auto = generate(tmpDir, '--auto');
+    assert.deepStrictEqual(auto.sections_skipped, []);
+  });
+
+  test('#7040: a file above the 2 MiB prior bound skips only the section edited by hand', () => {
+    writePlanning(tmpDir, 'codebase/STACK.md', ISSUE_STACK);
+    generate(tmpDir);
+    const padding = '# Notes\n\n' + 'Hand-written note line kept above the managed sections.\n'.repeat(40000) + '\n';
+    assert.ok(Buffer.byteLength(padding) > 2 * 1024 * 1024);
+    fs.writeFileSync(claudePath(tmpDir), padding + readClaude(tmpDir));
+    assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, []);
+    editSection(tmpDir, 'stack', (body) => body.replace('- Kotlin 2.4', '- Kotlin 2.4\n- hand edit 7040'));
+    assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, ['stack']);
+    assert.ok(readClaude(tmpDir).includes('- hand edit 7040'));
+  });
+
+  test('#7040: a hand-added bullet in the embedded stack section skips exactly that section and keeps it', () => {
+    writePlanning(tmpDir, 'codebase/STACK.md', PLAIN_STACK);
+    generate(tmpDir);
+    editSection(tmpDir, 'stack', (body) => body.replace('- Gradle 9.9', '- Gradle 9.9\n- hand edit 7040'));
+    const auto = generate(tmpDir, '--auto');
+    assert.deepStrictEqual(auto.sections_skipped, ['stack']);
+    assert.ok(auto.message.includes('Skipped (manually edited): stack.'), auto.message);
+    assert.ok(readClaude(tmpDir).includes('- hand edit 7040'));
+  });
+
+  test('#7040: in link mode an unedited file skips nothing and a hand edit skips exactly its section, as before', () => {
+    useLinkMode(tmpDir);
+    writeSources(tmpDir);
+    generate(tmpDir);
+    assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, []);
+    editSection(tmpDir, 'conventions', (body) => `${body.trimEnd()}\n- hand edit 7040\n`);
+    assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, ['conventions']);
+    assert.ok(readClaude(tmpDir).includes('- hand edit 7040'));
+  });
+
+  test('#7040: a sentence added to a fallback text still counts as a hand edit after the source appears', () => {
+    generate(tmpDir);
+    editSection(tmpDir, 'stack', (body) => body.replace(FALLBACK_SENTENCES.stack, `${FALLBACK_SENTENCES.stack} We use Kotlin.`));
+    writePlanning(tmpDir, 'codebase/STACK.md', ISSUE_STACK);
+    const auto = generate(tmpDir, '--auto');
+    assert.deepStrictEqual(auto.sections_skipped, ['stack']);
+    assert.ok(readClaude(tmpDir).includes('We use Kotlin.'));
+  });
+
+  for (const auto of [false, true]) {
+    test(`#7040: --force on a file without GSD markers keeps the user text${auto ? ' with --auto' : ''}`, () => {
+      writePlanning(tmpDir, 'codebase/STACK.md', PLAIN_STACK);
+      fs.mkdirSync(path.dirname(claudePath(tmpDir)), { recursive: true });
+      fs.writeFileSync(claudePath(tmpDir), '## Local Notes\n\nKeep this intro.\n');
+      const result = generate(tmpDir, auto ? '--force --auto' : '--force');
+      assert.strictEqual(result.action, 'updated');
+      assert.deepStrictEqual(result.sections_skipped, []);
+      const content = readClaude(tmpDir);
+      assert.ok(content.startsWith('## Local Notes\n\nKeep this intro.\n'));
+      assert.ok(content.includes('<!-- GSD:stack-start'));
+      assert.strictEqual(content.includes('<!-- GSD:profile-start'), !auto);
+    });
+
+    test(`#7040: a file without GSD markers stays untouched without --force${auto ? ' with --auto' : ''}`, () => {
+      fs.mkdirSync(path.dirname(claudePath(tmpDir)), { recursive: true });
+      fs.writeFileSync(claudePath(tmpDir), '## Local Notes\r\n\r\nKeep this intro.  \r\n');
+      const result = generate(tmpDir, auto ? '--auto' : '');
+      assert.strictEqual(result.action, 'skipped');
+      assert.strictEqual(readClaude(tmpDir), '## Local Notes\r\n\r\nKeep this intro.  \r\n');
+    });
+  }
+
+  test('#7040: --auto keeps a filled Developer Profile section and adds none where there is none', () => {
+    writePlanning(tmpDir, 'codebase/STACK.md', PLAIN_STACK);
+    generate(tmpDir);
+    const filled = readClaude(tmpDir).replace(/(<!-- GSD:profile-start -->\n)[\s\S]*?(<!-- GSD:profile-end -->)/,
+      '$1## Developer Profile\n\nPrefers short answers.\n$2');
+    fs.writeFileSync(claudePath(tmpDir), filled);
+    const profile = (content) => content.substring(content.indexOf('<!-- GSD:profile-start'));
+    assert.strictEqual(generate(tmpDir, '--auto').profile_status, 'exists');
+    assert.strictEqual(profile(readClaude(tmpDir)), profile(filled));
+    generate(tmpDir);
+    assert.strictEqual(profile(readClaude(tmpDir)), profile(filled));
+
+    fs.writeFileSync(claudePath(tmpDir), filled.substring(0, filled.indexOf('<!-- GSD:profile-start')));
+    assert.strictEqual(generate(tmpDir, '--auto').profile_status, 'already_present');
+    assert.ok(!readClaude(tmpDir).includes('<!-- GSD:profile-start'));
+    assert.strictEqual(generate(tmpDir).profile_status, 'placeholder_added');
+    assert.ok(readClaude(tmpDir).includes('<!-- GSD:profile-start'));
+  });
+
+  test('#7040: a run without --auto regenerates a section edited by hand', () => {
+    writePlanning(tmpDir, 'codebase/STACK.md', PLAIN_STACK);
+    generate(tmpDir);
+    editSection(tmpDir, 'stack', (body) => body.replace('- Gradle 9.9', '- Gradle 9.9\n- hand edit 7040'));
+    const result = generate(tmpDir);
+    assert.deepStrictEqual(result.sections_skipped, []);
+    assert.ok(!readClaude(tmpDir).includes('- hand edit 7040'));
+  });
+
+  for (const [label, body] of [['an empty', ''], ['a whitespace-only', '\n  \n\t\n'], ['a comment-only', '\n<!-- note -->\n']]) {
+    test(`#7040: ${label} section body counts as a hand edit`, () => {
+      writePlanning(tmpDir, 'codebase/STACK.md', PLAIN_STACK);
+      generate(tmpDir);
+      editSection(tmpDir, 'stack', () => body);
+      assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, ['stack']);
+    });
+  }
+
+  test('#7040: a missing end marker appends a fresh section, as before', () => {
+    writePlanning(tmpDir, 'codebase/STACK.md', PLAIN_STACK);
+    generate(tmpDir);
+    fs.writeFileSync(claudePath(tmpDir), readClaude(tmpDir).replace('<!-- GSD:stack-end -->', ''));
+    const auto = generate(tmpDir, '--auto');
+    assert.deepStrictEqual(auto.sections_skipped, []);
+    const content = readClaude(tmpDir);
+    assert.ok(content.lastIndexOf('<!-- GSD:stack-start') > content.indexOf('<!-- GSD:workflow-end -->'));
+  });
+
+  test('#7040: an end marker before its start marker still counts as a hand edit', () => {
+    writePlanning(tmpDir, 'codebase/STACK.md', PLAIN_STACK);
+    generate(tmpDir);
+    const content = readClaude(tmpDir);
+    const start = content.indexOf('<!-- GSD:stack-start');
+    const startLine = content.substring(start, content.indexOf('\n', start) + 1);
+    fs.writeFileSync(claudePath(tmpDir), content.replace(startLine, '').replace('<!-- GSD:stack-end -->', `${startLine}<!-- GSD:stack-end -->`).replace('<!-- GSD:conventions-start', '<!-- GSD:stack-end -->\n<!-- GSD:conventions-start'));
+    const auto = generate(tmpDir, '--auto');
+    assert.deepStrictEqual(auto.sections_skipped, ['stack']);
+  });
+
+  test('#7040: extra blank lines inside a section do not count as a hand edit', () => {
+    writePlanning(tmpDir, 'codebase/STACK.md', PLAIN_STACK);
+    generate(tmpDir);
+    editSection(tmpDir, 'stack', (body) => `\n\n\n${body}\n\n\n`);
+    assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, []);
+  });
+
+  test('#7040: with --output to a file that is not Markdown, only a hand edit is skipped', () => {
+    writeSources(tmpDir);
+    const out = path.join(tmpDir, 'out', 'instructions.txt');
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    generate(tmpDir, `--output ${out}`);
+    assert.deepStrictEqual(generate(tmpDir, `--output ${out} --auto`).sections_skipped, []);
+    const content = fs.readFileSync(out, 'utf-8');
+    fs.writeFileSync(out, content.replace('- Gradle 9.9', '- Gradle 9.9\n- hand edit 7040'));
+    assert.deepStrictEqual(generate(tmpDir, `--output ${out} --auto`).sections_skipped, ['stack']);
+  });
+
+  test('#7040: a source holding the end-marker text keeps the file stable under --auto, as before', () => {
+    writePlanning(tmpDir, 'codebase/STACK.md', '# Stack\n- a <!-- GSD:stack-end --> b\n- c\n');
+    generate(tmpDir);
+    const sizes = [];
+    for (let run = 0; run < 3; run++) {
+      assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, ['stack']);
+      sizes.push(readClaude(tmpDir).length);
+    }
+    assert.deepStrictEqual(sizes, [sizes[0], sizes[0], sizes[0]]);
+  });
+
+  for (const [label, from, to] of [
+    ['the blank line between a list and the paragraph after it', 'planned phase work\n\nDo not', 'planned phase work\nDo not'],
+    ['the blank line after a section heading', '## GSD Workflow Enforcement\n\nBefore', '## GSD Workflow Enforcement\nBefore'],
+  ]) {
+    test(`#7040: removing ${label} by hand counts as a hand edit and is kept, as before`, () => {
+      writePlanning(tmpDir, 'codebase/STACK.md', PLAIN_STACK);
+      generate(tmpDir);
+      assert.ok(readClaude(tmpDir).includes(from));
+      editSection(tmpDir, 'workflow', (body) => body.replace(from, to));
+      assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, ['workflow']);
+      assert.ok(readClaude(tmpDir).includes(to));
+    });
+  }
+
+  test('#7040: trailing spaces added to a line count as a hand edit', () => {
+    writePlanning(tmpDir, 'codebase/STACK.md', PLAIN_STACK);
+    generate(tmpDir);
+    editSection(tmpDir, 'stack', (body) => body.replace('- Kotlin 2.4', '- Kotlin 2.4  '));
+    assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, ['stack']);
+  });
+
+  describe('#7040: properties over generated source documents', () => {
+    const fc = require('./helpers/fast-check-setup.cjs');
+    // Source documents are built here, line by line, never from the generator or the write
+    // under test (fixture provenance, #2371). Marker text (`<!--`, `-->`) inside a source
+    // document is outside #7040 and is excluded.
+    const text = fc.string({
+      unit: fc.constantFrom('a', 'Z', '7', ' ', '\t', '#', '|', '*', '-', '`', 'é', '漢', '😀', '�', '\u0000'),
+      maxLength: 12,
+    }).filter((s) => !s.includes('<!--') && !s.includes('-->'));
+    const line = fc.oneof(
+      fc.tuple(fc.integer({ min: 1, max: 6 }), text).map(([level, t]) => `${'#'.repeat(level)} ${t}`),
+      text.map((t) => `- ${t}`),
+      text.map((t) => `* ${t}`),
+      text.map((t) => `1. ${t}`),
+      text.map((t) => `| ${t} |`),
+      fc.constantFrom('```', '```text', '~~~'),
+      text.map((t) => `  ${t}`),
+      text,
+      fc.constant(''),
+    );
+    const doc = fc.option(
+      fc.array(fc.tuple(line, fc.boolean()), { maxLength: 12 })
+        .map((lines) => lines.map(([l, crlf]) => l + (crlf ? '\r\n' : '\n')).join('')),
+      { nil: null },
+    );
+    const project = fc.record({
+      stack: doc,
+      conventions: doc,
+      architecture: doc,
+      mode: fc.constantFrom('embed', 'link', 'mixed'),
+    });
+
+    function setUp(dir, p) {
+      if (p.stack !== null) writePlanning(dir, 'codebase/STACK.md', p.stack);
+      if (p.conventions !== null) writePlanning(dir, 'codebase/CONVENTIONS.md', p.conventions);
+      if (p.architecture !== null) writePlanning(dir, 'codebase/ARCHITECTURE.md', p.architecture);
+      const configPath = path.join(dir, '.planning', 'config.json');
+      const config = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, 'utf-8')) : {};
+      config.claude_md_assembly = { mode: p.mode === 'link' ? 'link' : 'embed' };
+      if (p.mode === 'mixed') config.claude_md_assembly.blocks = { stack: 'link', architecture: 'link' };
+      fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+    }
+
+    test('#7040: a plain run and then --auto with nothing edited skip no section', () => {
+      fc.assert(fc.property(project, (p) => {
+        const dir = createTempProject();
+        try {
+          setUp(dir, p);
+          generate(dir);
+          assert.deepStrictEqual(generate(dir, '--auto').sections_skipped, []);
+        } finally {
+          cleanup(dir);
+        }
+      }));
+    });
+
+    test('#7040: plain runs over changing sources and then --auto with nothing edited skip no section', () => {
+      fc.assert(fc.property(project, project, (first, second) => {
+        const dir = createTempProject();
+        try {
+          setUp(dir, first);
+          generate(dir);
+          for (const name of ['STACK.md', 'CONVENTIONS.md', 'ARCHITECTURE.md']) {
+            const source = path.join(dir, '.planning', 'codebase', name);
+            if (fs.existsSync(source)) fs.unlinkSync(source);
+          }
+          setUp(dir, second);
+          generate(dir);
+          assert.deepStrictEqual(generate(dir, '--auto').sections_skipped, []);
+        } finally {
+          cleanup(dir);
+        }
+      }));
+    });
+
+    test('#7040: a line added by hand to one section is kept and skips exactly that section', () => {
+      const sections = ['project', 'stack', 'conventions', 'architecture', 'skills', 'workflow'];
+      fc.assert(fc.property(project, fc.constantFrom(...sections), fc.nat(), (p, name, at) => {
+        const dir = createTempProject();
+        try {
+          setUp(dir, p);
+          generate(dir);
+          const marker = '- hand edit 7040 kept';
+          editSection(dir, name, (body) => {
+            const lines = body.split('\n');
+            const index = 1 + (at % Math.max(1, lines.length - 1));
+            lines.splice(index, 0, marker);
+            return lines.join('\n');
+          });
+          assert.deepStrictEqual(generate(dir, '--auto').sections_skipped, [name]);
+          assert.ok(readClaude(dir).includes(marker));
+        } finally {
+          cleanup(dir);
+        }
+      }));
+    });
   });
 });
 
