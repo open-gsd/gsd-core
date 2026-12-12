@@ -16,8 +16,8 @@ const { spawnSync } = require('node:child_process');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, waitFor } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { runNode, runGit, requireExited } = require('./helpers/process-seam.cjs');
+const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runNode, runGit, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const HOOK = path.join(ROOT, 'hooks', 'gsd-resume-hook.js');
@@ -850,6 +850,8 @@ describe('registration', () => {
  * through, so on Linux the launcher names itself `claude`. macOS reports the executable path, which already ends in
  * the symlink's name, so the launcher keeps its default title there (#7081).
  */
+const SHARED_LIB = path.join(ROOT, 'hooks', 'lib', 'autopause-shared.js');
+
 const LAUNCHER_PRELUDE = process.platform === 'linux' ? "process.title = 'claude';\n" : '';
 
 /** A `claude` launcher: an executable symlink named `claude` and `body` as its script, behind the prelude. */
@@ -868,7 +870,7 @@ function launcher(body) {
 function probeHostLookup() {
   const { claude, script } = launcher(`
     const { spawnSync } = require('node:child_process');
-    const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(require(process.argv[1]).hostProcess()))', ${JSON.stringify(path.join(__dirname, '..', 'hooks', 'lib', 'autopause-shared.js'))}], { encoding: 'utf8' });
+    const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(require(process.argv[1]).hostProcess()))', ${JSON.stringify(SHARED_LIB)}], { encoding: 'utf8' });
     let found = null;
     try { found = JSON.parse(r.stdout || 'null'); } catch {}
     process.stdout.write(JSON.stringify({ launcherPid: process.pid, found }));
@@ -923,8 +925,21 @@ describe('the end-to-end support probe (#7081)', () => {
     assert.deepEqual(hostLookupVerdict({ platform: 'win32', found: null, launcherPid: 4321 }), { kind: HOST_VERDICT.WIN32, foundPid: null });
   });
 
-  const psRuns = process.platform === 'linux' && spawnSync('ps', ['-o', 'comm=', '-p', String(process.pid)], { stdio: 'ignore', timeout: SEAM_DEFAULT_TIMEOUT_MS }).status === 0;
-  test('linuxLauncherIsTheHost: on Linux the real lookup resolves the test launcher itself, so the block runs', { skip: psRuns ? false : 'Linux with a working ps only' }, () => {
+  /**
+   * Whether the hooks' own process-table reader sees a process here: the lookup reads each ancestor's parent, start and
+   * command name through it, so a machine where it cannot cannot resolve any host. It runs in a child behind the
+   * process seam's bound, since `ps` itself has none.
+   */
+  function processTableReadable() {
+    if (process.platform !== 'linux') return false;
+    const r = runNode(['-e', 'process.stdout.write(JSON.stringify(require(process.argv[1]).psReadProc(process.pid)))', SHARED_LIB], { env: isolatedEnv({ home: tmp() }) });
+    if (r.outcome !== OUTCOME.EXITED || r.exitCode !== 0) return false;
+    let row = null;
+    try { row = JSON.parse(r.stdout); } catch {}
+    return row !== null && typeof row === 'object' && Number.isInteger(row.ppid) && Number.isFinite(row.started);
+  }
+  const tableReadable = processTableReadable();
+  test('linuxLauncherIsTheHost: on Linux the real lookup resolves the test launcher itself, so the block runs', { skip: tableReadable ? false : 'Linux with a readable process table only' }, () => {
     const probe = probeHostLookup();
     assert.equal(probe.status, 0, probe.stderr);
     assert.equal(Number.isInteger(probe.launcherPid), true);
