@@ -448,6 +448,7 @@ Spawn gsd-executor with plan reference:
 Agent(
   prompt="
 Execute quick task ${quick_id}.
+<workstream>GSD_WS="{GSD_WS}"</workstream>
 ${RESUME_STAGE === 'execute' ? 'This run resumes the task: a plan task that a commit on this branch already implements (its message names ' + quick_id + ' and that task; another task can share the id) is done; check it, do not redo it.' : ''}
 
 ${ISOLATION === "harness-worktree" ? `
@@ -494,7 +495,6 @@ You are running as a SEQUENTIAL executor agent on the main working tree (set SEQ
 - ${QUICK_DIR}/${quick_id}-PLAN.md (Plan)
 ${DISCUSS_MODE ? '- ' + QUICK_DIR + '/' + quick_id + '-CONTEXT.md (User decisions — locked, do not revisit)' : ''}
 ${RESEARCH_MODE ? '- ' + QUICK_DIR + '/' + quick_id + '-RESEARCH.md (Research findings — use to inform implementation choices)' : ''}
-- ${STATE_PATH} (Project state)
 - ./CLAUDE.md or ./.claude/CLAUDE.md (Project instructions, if exists)
 - .claude/skills/ or .agents/skills/ (Project skills, if either exists — read SKILL.md frontmatter; full file only if description fits or is missing; follow its rules)
 </required_reading>
