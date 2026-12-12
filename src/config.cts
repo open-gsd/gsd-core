@@ -396,8 +396,14 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
   const globalDefaultsPath = configLoader.globalDefaultsPath(gsdHome);
   let userDefaults: Record<string, unknown> = {};
   try {
-    if (fs.existsSync(globalDefaultsPath)) {
-      userDefaults = JSON.parse(fs.readFileSync(globalDefaultsPath, 'utf-8')) as Record<string, unknown>;
+    // Read as the loader and config-save-defaults read it (#5759, #5681): a
+    // bounded regular file holding a JSON object. A FIFO, a store over
+    // CONFIG_MAX_BYTES or one that is not an object seeds nothing, as the
+    // loader reads nothing from it.
+    const text = configLoader.readConfigFileBounded(globalDefaultsPath);
+    const parsed: unknown = text === null ? null : JSON.parse(text);
+    if (isPlainObject(parsed)) {
+      userDefaults = parsed;
       // Migrate deprecated "depth" key to "granularity". The migrated value is
       // used for this build whether or not the rewrite is ever persisted.
       const migrated = migrateDepthToGranularity(userDefaults);
@@ -407,7 +413,7 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
       }
     }
   } catch {
-    // Ignore malformed global defaults
+    // Ignore malformed or unreadable global defaults
   }
 
   const hardcoded: Record<string, unknown> = {

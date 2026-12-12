@@ -5685,22 +5685,22 @@ describe('#5681: mergeIntoGlobalDefaults properties', () => {
 // bounded at CONFIG_MAX_BYTES, and the loader already reads defaults.json that way.
 // A save reads it under the same cap, so a store the loader refuses is never merged
 // into. The cap is inclusive: a store of exactly CONFIG_MAX_BYTES is read.
+/**
+ * A store of exactly `bytes` bytes holding `mode` plus a padding string, in the
+ * form a save writes it (2-space JSON and a trailing newline), so the store's
+ * size after a save differs from `bytes` only by the change in `mode`'s length.
+ */
+function storeOfSize(bytes, mode = 'interactive', unit = 'x') {
+  const render = (pad) => JSON.stringify({ mode, pad }, null, 2) + '\n';
+  const room = bytes - render('').length;
+  const unitBytes = Buffer.byteLength(unit);
+  const text = render(unit.repeat(Math.floor(room / unitBytes)) + 'x'.repeat(room % unitBytes));
+  assert.strictEqual(Buffer.byteLength(text), bytes);
+  return text;
+}
+
 describe('#5681: config-save-defaults reads the store under the #5759 config cap', () => {
   const { CONFIG_MAX_BYTES } = require('../gsd-core/bin/lib/config-file-read.cjs');
-
-  /**
-   * A store of exactly `bytes` bytes holding `mode` plus a padding string, in the
-   * form a save writes it (2-space JSON and a trailing newline), so the store's
-   * size after a save differs from `bytes` only by the change in `mode`'s length.
-   */
-  function storeOfSize(bytes, mode = 'interactive', unit = 'x') {
-    const render = (pad) => JSON.stringify({ mode, pad }, null, 2) + '\n';
-    const room = bytes - render('').length;
-    const unitBytes = Buffer.byteLength(unit);
-    const text = render(unit.repeat(Math.floor(room / unitBytes)) + 'x'.repeat(room % unitBytes));
-    assert.strictEqual(Buffer.byteLength(text), bytes);
-    return text;
-  }
 
   function seed(t, text, patch = { mode: 'yolo' }) {
     const home = defaultsHome(t, text, { inProcess: true });
@@ -5804,6 +5804,49 @@ describe('#5681: config-save-defaults reads the store under the #5759 config cap
         assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), before);
         assert.deepStrictEqual(fs.readdirSync(path.dirname(defaultsPath)), ['defaults.json']);
       }
+    });
+  }
+});
+
+// New-project creation reads the store as the loader and config-save-defaults read
+// it (#5759): a store over CONFIG_MAX_BYTES seeds nothing, as the loader reads
+// nothing from it and a save refuses it. The cap is inclusive.
+describe('#5681: config-new-project reads the store under the #5759 config cap', () => {
+  const { CONFIG_MAX_BYTES } = require('../gsd-core/bin/lib/config-file-read.cjs');
+
+  for (const [label, bytes, seeded] of [
+    ['one byte under the cap', CONFIG_MAX_BYTES - 1, true],
+    ['exactly the cap', CONFIG_MAX_BYTES, true],
+    ['one byte over the cap', CONFIG_MAX_BYTES + 1, false],
+  ]) {
+    test(`a store of ${label} ${seeded ? 'seeds' : 'does not seed'} a new project`, (t) => {
+      const before = storeOfSize(bytes, 'yolo');
+      const { gsdHome, readText } = defaultsHome(t, before);
+      const projectDir = tempProject(t);
+
+      const created = runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome });
+
+      assert.ok(created.success, created.error);
+      const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+      // The template has no `mode`, so only a store that is read gives one.
+      assert.strictEqual(written.mode, seeded ? 'yolo' : undefined);
+      assert.strictEqual(Object.hasOwn(written, 'pad'), seeded, 'a key only the store holds');
+      assert.strictEqual(readText(), before, 'the store is left as it was');
+    });
+  }
+
+  // A store holding a JSON value that is not an object seeds nothing: the
+  // project is the one made with no store.
+  for (const stored of ['"ab"', '[1,2]', '7', 'null']) {
+    test(`a store holding ${stored} seeds nothing`, (t) => {
+      const newProjectConfig = (store) => {
+        const { gsdHome } = defaultsHome(t, store);
+        const projectDir = tempProject(t);
+        const created = runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome });
+        assert.ok(created.success, created.error);
+        return JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+      };
+      assert.deepStrictEqual(newProjectConfig(stored), newProjectConfig(undefined));
     });
   }
 });

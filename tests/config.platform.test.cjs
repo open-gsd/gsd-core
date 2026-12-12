@@ -737,6 +737,25 @@ describe('#5681: the defaults store is read bounded and replaced through an excl
     assert.ok(fs.lstatSync(defaultsPath).isFIFO(), 'the FIFO is left as it was');
   });
 
+  // New-project creation reads the store as the save does, so a FIFO there
+  // cannot block project creation either.
+  test('a FIFO at defaults.json does not block config-new-project', (t) => {
+    const { gsdHome, defaultsPath } = seedStore(t);
+    makeFifo(defaultsPath);
+    const projectDir = createTempDir('gsd-5681-proj-');
+    t.after(() => cleanup(projectDir));
+
+    const r = runNode([TOOLS_PATH, 'config-new-project', '{}'], {
+      cwd: projectDir,
+      env: installSpawnEnv({ GSD_HOME: gsdHome }),
+    });
+
+    assert.strictEqual(r.outcome, OUTCOME.EXITED, `project creation must return, not block on the FIFO: ${r.summary}`);
+    assert.strictEqual(r.exitCode, 0, r.summary);
+    assert.ok(fs.existsSync(path.join(projectDir, '.planning', 'config.json')), 'the project config is written');
+    assert.ok(fs.lstatSync(defaultsPath).isFIFO(), 'the FIFO is left as it was');
+  });
+
   // The pre-fix temp name was `<store>.tmp-<pid>`, so the child plants its own
   // pid-keyed entry before it saves. A random-suffixed exclusive temp never meets it.
   const PLANTED_TMP_SCRIPT = [
