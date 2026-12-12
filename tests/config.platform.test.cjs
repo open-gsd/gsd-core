@@ -88,7 +88,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { runGsdTools, createTempProject, createTempDir, cleanup, homeSandboxEnv, installSpawnEnv, TOOLS_PATH } = require('./helpers.cjs');
-const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runNode, OUTCOME, requireExited } = require('./helpers/process-seam.cjs');
 const { defaultsStoreHome } = require('./helpers/defaults-store.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -772,10 +772,10 @@ describe('#5681: the defaults store is read bounded and replaced through an excl
   ].join('\n');
 
   function saveWithPlanted(gsdHome, kind, victim = '') {
-    return runNode(['-e', PLANTED_TMP_SCRIPT, CONFIG_LIB_PATH, gsdHome, kind, victim, PATCH], {
+    return requireExited(runNode(['-e', PLANTED_TMP_SCRIPT, CONFIG_LIB_PATH, gsdHome, kind, victim, PATCH], {
       cwd: gsdHome,
       env: installSpawnEnv({ GSD_HOME: gsdHome }),
-    });
+    }), `save with a planted ${kind}`);
   }
 
   test('a symlink planted at the old predictable temp name is not written through', (t) => {
@@ -885,10 +885,10 @@ describe('#5681: config-save-defaults names the live process that holds the lock
     fs.mkdirSync(path.dirname(defaultsPath), { recursive: true });
     fs.writeFileSync(defaultsPath, '{"mode":"interactive"}');
     fs.writeFileSync(lockPath, JSON.stringify(lockPayload) + '\n');
-    const save = () => runNode(['-e', HELD_LOCK_SCRIPT, CONFIG_LIB_PATH, INSTALLER_MIGRATIONS_PATH, CLI_EXIT_PATH, gsdHome, '{"mode":"yolo"}'], {
+    const save = () => requireExited(runNode(['-e', HELD_LOCK_SCRIPT, CONFIG_LIB_PATH, INSTALLER_MIGRATIONS_PATH, CLI_EXIT_PATH, gsdHome, '{"mode":"yolo"}'], {
       cwd: gsdHome,
       env: installSpawnEnv({ GSD_HOME: gsdHome }),
-    });
+    }), 'save under a held lock');
     return { defaultsPath, lockPath, save };
   }
 
