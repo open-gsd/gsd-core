@@ -84,6 +84,7 @@ ambiguous empty string:
 | Outcome | stdout | stderr | Exit code |
 | --- | --- | --- | --- |
 | Field present | The field's value, coerced to a string | (none) | `0` |
+| Field present and is an object, or an array holding an object or array | The value as compact JSON (what `jq -c` prints for the same path) | (none) | `0` |
 | Field absent (missing key, out-of-range index, dotted path partially missing, or a non-object JSON root) | empty | Diagnostic naming the field and the available top-level keys (or the actual JSON root type) | `1` (`pick_field_absent`) |
 | Command output is not JSON (including `--raw` output, which is plain text/human-readable, not JSON) | empty | Diagnostic saying the output was not JSON | `1` (`pick_output_not_json`) |
 
@@ -182,9 +183,16 @@ node gsd-tools.cjs state begin-phase --phase N --name SLUG --plans COUNT
 # Agent-discoverable blocker signalling (used by discuss-phase / UI flows)
 node gsd-tools.cjs state signal-waiting --type TYPE --question "..." --options "A|B" --phase P
 node gsd-tools.cjs state signal-resume
+
+# Reset STATE.md for a new milestone cycle (new-milestone workflow, step 5)
+node gsd-tools.cjs state milestone-switch --milestone <version> --name <name>
 ```
 
+`state milestone-switch` resets `milestone`, `milestone_name`, `status` (`planning`), `last_updated`, `last_activity` and the zeroed `progress` block in the frontmatter, and the four template lines (Phase, Plan, Status, Last activity) of `## Current Position`. Frontmatter keys STATE.md does not define, such as a custom `team_owner`, keep their lines unchanged, including full-line and inline comments, when the frontmatter is spliced (the usual case; only the reset keys are regenerated). When the splice cannot match the block key for key (a duplicate key), the frontmatter is rebuilt instead: the custom keys and their full-line comments are kept, inline comments are not, and comments inside a mapping nested more than three levels are not re-emitted. An unparseable frontmatter block is never rebuilt: the command refuses with `FRONTMATTER_UNPARSEABLE` and leaves STATE.md unchanged. A spliced frontmatter keeps the document's own key order and each kept key's raw text, so for a hand-edited STATE.md the frontmatter bytes can differ from a full rebuild; the reset keys and the classified curated keys behave as before. The reset rewrites only the first line outside a fenced block of `Phase`, `Plan`, `Status`, `Last activity` and `Progress` in `## Current Position`, together with the indented lines directly below it that wrap its value; those are not moved. An indented line that itself reads as `label:`, `**label:**` or a table row is not a wrap line: it is moved. Every other line, including a second `Status:` line and every other field the frontmatter sync reads (`Current Plan`, `Total Phases`, `Stopped At`, `Paused At`, ...), is moved, once and in its original order, to the top of `## Accumulated Context` (the section is created when it is missing) and listed in the JSON result under `moved_current_position_lines` as the operator wrote it; the key is absent when nothing moved. A moved line the frontmatter sync would still read as a field is written to the file as a list item (`- Status: ...`), so an old-milestone value cannot return to the frontmatter, and a fenced block left unclosed gets a closing delimiter. Blank lines outside a fenced block are not moved. `milestone complete` handles `## Current Position` the same way (#6174).
+
 `state update`, `state patch` and `state record-session` take single-line values: a value containing a line break — CR, LF, U+2028 LINE SEPARATOR or U+2029 PARAGRAPH SEPARATOR, each of which starts a new line for the STATE.md readers — is refused with an error naming the field or flag, before anything is written.
+
+`state patch` lists the fields it wrote under `updated` and those it did not under `failed`; when `failed` is not empty, `reasons` maps each failed field to why (for example a body-derived frontmatter key such as `stopped_at` names the body field to patch instead, #6506).
 
 `state record-session` lists the fields it wrote under `updated`, and under `replacedRecord` any Stopped At / Resume File value the write displaced (the `None` placeholder is not a record). In the session section, a line inside a fenced code block is an example: no session writer (`record-session`, `state update`/`patch` of a session field, `phase complete`) changes it, and neither the frontmatter sync nor `state-snapshot` reads it as a field. A field whose current value continues onto the next line is left unchanged, because a single-line write would orphan the rest (a line directly below shaped `words: text` counts as a continuation unless its label is bold or one STATE.md defines, such as `Resume file` or `Status`, since a wrapped sentence can take that shape): it is listed under `skipped` as `{ "field", "reason": "wrapped_value", "continuation" }` with a warning on stderr (the continuation is echoed up to 200 characters, then `…`), and when every field to update was skipped the call reports `"recorded": false`. With no session heading, Last session, Last Date and Resume file are not written in place — `state-snapshot` reads them from a session section only — and the call appends a `## Session` section (reported as `"created": true`, which an insert into an existing section is not) holding the new Last session and Stopped at, and the passed Resume file or else the body's existing one rather than `None` (a Stopped at skipped as wrapped carries its existing value); a carried value holding U+2028/U+2029 is left out and listed as `{ "field", "reason": "line_separator" }`, and when the document ends inside an unclosed code fence nothing is appended (it would land inside the fence) and each field the call writes (Last session, and Stopped at or Resume file when passed) that was not written in place or skipped for another reason is listed with `"reason": "unclosed_fence"`. `state record-session`, `state update` and `state patch` write a session field (Stopped At, Paused At, Resume File, Last session, Last Date) inside the session section — not a fenced example there, and not a copy in another section such as `## Session Continuity Archive` — which is where the frontmatter sync and `state-snapshot` read it. `record-session` inserts a field the section lacks; `state update` and `state patch` report it updated, and a document whose session section lacks the field, or that has no session section, reports it not found and is left unchanged. `state patch`, like `state update`, reports a field that already holds the requested value as updated. `state update` and `state patch` replace a field's first line only and do not check for a wrapped value, so a continuation line below it stays in place: fold a wrapped value onto one line before updating it with them.
 
@@ -197,6 +205,24 @@ node gsd-tools.cjs state signal-resume
 `state session-resume` reports `{ session_id, role_id, recorded, status, handoff }`. `status` is `{ before, after, cleared }`, plus `reason` when nothing changed: a legacy frontmatter `status: paused` is repaired from the body `Status:` line only when no `Paused At:` line (or frontmatter `paused_at`) claims the pause. `handoff` is `{ removed, failed, refused? }`: `removed` lists the caller's own handoff and its `.continue-here` companion, `failed` any unlink that could not complete (for example `EBUSY` on Windows), and `refused` a `--handoff` name that is not a plain handoff file name. `--handoff NAME` adopts that one file instead, including another session's (a role-less session after `/clear` takes over its old session's file), except a `HANDOFF.claimed.*` file held by a different session, which is a resume in progress and is refused with `refused: "claimed by another session"`; `--keep-handoff` removes nothing. The legacy status repair does not depend on owning a handoff: any caller with a session id may clear a stuck frontmatter `paused`, since the value is project-wide and no shipped workflow clears it.
 
 `state sessions` is read-only and reports `{ session_id, role_id, paused, handoffs, records, skipped }`: each handoff carries `kind`, `role_id`, `session_id`, `is_self` and `continue_here_path`; `skipped` lists files that were not read, each with a `reason` (`symlink`, `not a regular file`, `EFBIG` over 256 KiB, `invalid JSON`, `not a JSON object`, or the errno).
+
+### State Prune
+
+Move phase-tagged entries older than the last K phases out of `.planning/STATE.md` into `.planning/STATE-ARCHIVE.md`
+(Decisions, Recently Completed, resolved Blockers and Performance Metrics rows at or below `current phase - K`):
+
+```bash
+node gsd-tools.cjs state prune [--keep-recent K] [--dry-run]
+```
+
+`K` is a whole number written in ASCII digits, default 3, at most 9007199254740991; leading zeros are allowed (`007`
+is 7). `0` keeps no recent phase: everything tagged up to the current phase is archived. A missing, empty, repeated,
+negative (`-0` too), signed, fractional, exponent, hex, whitespace-padded, non-ASCII-digit or larger value is refused
+with a usage error (reason `usage`) before anything is read or written, and so is the `--keep-recent=K` form, which
+is an unknown flag: pass the value as a separate argument. The exception is `-h` or `--help` in the value's place:
+those are the global help flags, which print usage and exit 0 wherever they appear. The error echoes the refused value
+up to 64 UTF-16 code units, then `…` and its length in code units (the message calls them characters). A cutoff of 0
+or less returns `{ "pruned": false, "reason": ... }`; `--dry-run` reports what would move and writes nothing.
 
 ### State Snapshot
 
@@ -241,6 +267,9 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # add, add-batch and insert also write the phase's ROADMAP record (#5221): a checklist entry
 # after the active checklist, else a progress-table row, else no readable record; the output's
 # roadmap_entry says which ("checklist" | "progress_table" | "none")
+# (#6506) beside a checklist entry they also add the phase's Progress table row and its execution-order
+# entry; `progress_table` and `execution_order` each report "updated" or "not updated" (a milestone-grouped
+# table, no table, an order line that is not a plain id list)
 
 # Remove phase, renumber subsequent
 # (bracket convention: also reports roadmap_lines_rewritten and
@@ -391,7 +420,8 @@ surfaces the warnings before advancing.
 Scope and limits, so the output is not read as more than it is:
 
 - Paths are recovered heuristically from the SUMMARY body — backticked paths and
-  `Created:`/`Modified:`-style lines. Globs, URLs, bare hostnames, and paths
+  `Created:`/`Modified:`-style lines. Globs, URLs, bare hostnames,
+  home-relative (`~/…`) and variable-prefixed (`$HOME/…`) paths, and paths
   resolving outside the project are skipped rather than reported.
 - The `key-files:` frontmatter block is **not** read. Its YAML flow-sequence form
   (`created: [a.ts, b.ts]`) is not matched by the prose scan, so a summary whose
@@ -1129,6 +1159,7 @@ Compares the changes since `last_mapped_commit` against the codebase map in `.pl
 | Category | Change | Rule |
 |---|---|---|
 | `new_dir` | added file | its directory is not mapped |
+| `new_file` | added file | it sits at the repository root and no generated document names it |
 | `barrel` | added file | a barrel export at `(packages\|apps)/*/src/index.*` |
 | `migration` | added file | a migration file |
 | `route` | added file | a route module under `routes/` or `api/` |
@@ -1271,10 +1302,10 @@ signal absence, because omission is itself something callers come to depend on.
 | `generated_from` | Resolved `cwd` and `.planning/` root (`null` when there is no planning root) |
 | `milestone` | `version`, `name`, and the `scope` of that answer |
 | `active` | `phase`, `plan`, and `status` — three distinct STATE.md facts, each scoped separately |
-| `phases[]` | Per phase: completion, verification (`status`, `next_action`, and the additive `route` — see [`verification status`](#verification-status-the-verification-verdict-5118)), roadmap acceptance, UAT, plan and task rows |
+| `phases[]` | Per phase: completion, verification (`status`, `next_action`, and the additive `route` — see [`verification status`](#verification-status-the-verification-verdict-5118)), roadmap acceptance, UAT, `plan_count`, `summary_count`, the additive `halted_count`, plan and task rows |
 | `orphan_phase_dirs[]` | Directories under `phases/` that the current milestone window does not declare |
 | `requirements[]` | Requirement rows with mapped-phase traceability |
-| `progress` | `accepted_phases` and `completed_plans`, as independent fractions |
+| `progress` | `accepted_phases`, `completed_plans` and the additive `halted_plans`, as independent fractions |
 | `diagnostics[]` | Coded reasons for every non-answer above |
 
 #### Three kinds of evidence, never folded together
@@ -1311,13 +1342,184 @@ When a task's planned and changed file sets both exist and disagree,
 
 #### Percentages are withheld rather than guessed
 
-`progress.accepted_phases` and `progress.completed_plans` are independent
-fractions, each `{completed, total, percent, scope}`. `percent` is `null`
+`progress.accepted_phases`, `progress.completed_plans` and
+`progress.halted_plans` are independent fractions, each
+`{completed, total, percent, scope}`. `percent` is `null`
 whenever `scope` is anything other than `complete` — the same rule the roadmap
 and progress surfaces follow, for the same reason. See
 [A non-`COMPLETE` scope withholds the percentage entirely](#a-non-complete-scope-withholds-the-percentage-entirely-3217).
 
-`0` is a real answer under a `complete` scope and is never withheld.
+`0` is a real answer under a `complete` scope and is never withheld. For
+`halted_plans` that holds only while no `summary_unreadable` diagnostic stands:
+a SUMMARY that could not be read counts as not halted (below).
+
+#### Halted plans: counted as completed, flagged beside the count (#5823)
+
+A plan that stops at a designed halt still writes a SUMMARY, with
+`status: halted` in its frontmatter (#2830). That SUMMARY is a completion
+record, so `summary_count` and `progress.completed_plans` keep counting the
+plan, exactly as before. `hasSummary` is unchanged too: it keeps its own,
+older filename pairing (below). Four additive fields report the halt:
+
+| Field | Where | Meaning |
+|---|---|---|
+| `halted` | each plan row | `true` when the SUMMARY this plan's halt is read from declares `status: halted` (which SUMMARY that is, and the limits, below) |
+| `blocked_by` | each plan row | The halted plan ids upstream of this plan, directly or transitively, over its `depends_on` edges; `[]` when nothing upstream halted. In or behind a `depends_on` cycle a non-halted plan names its own direct `depends_on` plans among the phase's live, canonically named plans instead, completed ones included (below) |
+| `halted_count` | each phase row, beside `summary_count` | Live (non-superseded) plans whose `halted` is `true` |
+| `progress.halted_plans` | beside `progress.completed_plans` | `{completed, total, percent, scope}`: Σ `halted_count` over Σ `plan_count`, under the same percent rule as the other fractions (a withheld percentage gets its own `percent_withheld` diagnostic) |
+
+The existing `diagnostics[]` can also gain entries of two kinds from these
+fields: a `percent_withheld` entry for `progress.halted_plans` whenever its
+scope is not `complete`, and a `summary_unreadable` entry for each SUMMARY the
+halt read finds and `readDocument` refuses, when no plan row's own SUMMARY read
+had already reported it (below).
+
+`halted` and `blocked_by` are computed the way `phase-plan-index` computes its
+fields of the same name: the same SUMMARY pairing and lookup, the same halt
+predicate (`isSummaryFileHalted`), the same `depends_on` resolution over the
+same plans (the live, canonically named ones, in the same sorted order), and
+the same propagation. These are the cases where the two commands are known to
+give different answers:
+
+- **A SUMMARY that resolves outside the planning root** (a symlink out of
+  it). `phase-plan-index` reads it for its halt. `planning inspect` does not:
+  it names the file in a `summary_unreadable` diagnostic, and the plan reads
+  `halted: false` and blocks nothing. A SUMMARY that cannot be read at all (a
+  directory with a SUMMARY's name, or a file without read permission) is not a
+  difference: both commands read it as not halted, and `planning inspect` also
+  names it in a `summary_unreadable` diagnostic. A SUMMARY too large for
+  `planning inspect` to read whole differs the way an outside-root one does.
+- **A PLAN that cannot be read, or that resolves outside the planning root.**
+  `planning inspect` reports `plan_unreadable` and still reads the plan's own
+  SUMMARY for its halt, but the plan's `depends_on` is unknown: its own
+  `blocked_by` is `[]`, and the plans downstream of it are blocked by its own
+  halt but not, through it, by one further upstream. `phase-plan-index` fails
+  on an unreadable PLAN and reads one outside the root.
+- **A PLAN with lone-CR (`\r`) line endings.** `planning inspect` normalizes
+  line endings before it reads a document (#3707); `phase-plan-index` does not,
+  so the two can read a different `depends_on` from the same file.
+- **A `depends_on` cycle.** `phase-plan-index` refuses the phase. `planning
+  inspect` still answers: a non-halted plan in or behind the cycle gets a
+  non-empty `blocked_by` naming its own direct `depends_on` plans among the
+  phase's live, canonically named plans, sorted, completed ones included (a
+  plan that depends on itself names itself), so it does not read as runnable.
+- **Two plan ids that differ only in case** (`A-01-PLAN.md` and
+  `a-01-PLAN.md`). `phase-plan-index` refuses the phase as ambiguous. `planning
+  inspect` answers: a `depends_on` token naming either plan's id, or a
+  canonical id they share, resolves to the plan that sorts last, and a
+  short-form token (the plan number alone, such as `01`) to the first plan in
+  sort order with that plan number, which can be a third plan; an exact or
+  canonical match to another plan is taken before the short form.
+- **A phase directory that cannot be listed, or that resolves outside the
+  planning root.** For one that cannot be listed, `phase-plan-index` throws;
+  `planning inspect` reports the phase `unreadable` with no plan rows
+  (`phase_scope_degraded`). When `phases/` is a symlink out of the planning
+  root, the phase directories under it resolve outside the root:
+  `phase-plan-index` reads such a directory and reports its plans, with their
+  `halted` and `blocked_by`; `planning inspect` reports the phase `unreadable`
+  with no plan rows and a `halted_count` of `0` (`phase_scope_degraded`). A
+  phase directory that is itself a symlink is not a difference: both commands
+  skip it when they list phase directories.
+- **A `depends_on` token that resolves to a plan whose id is empty** (a bare
+  `PLAN.md`, named by `depends_on: [""]`). `phase-plan-index` leaves that edge
+  out of its wave order but keeps it in the halt propagation it runs in that
+  order, so a plan behind it can read `blocked_by: []` there. `planning
+  inspect` orders and propagates over the same edges: with a halted `01-01`,
+  a bare `PLAN.md` depending on it, and `01-02` with `depends_on: [""]`, it
+  gives `01-02` `blocked_by: ["01-01"]` where `phase-plan-index` gives `[]`.
+- **A plan `phase-plan-index` does not list** (superseded, or not canonically
+  named). It still gets its own `halted`, but its `blocked_by` is always `[]`,
+  and, as in `phase-plan-index`, a `depends_on` token never resolves to it. (A
+  token naming a superseded plan can still resolve to a live plan with the
+  same canonical id.)
+
+**Which SUMMARY `halted` reads.** Both commands take the same two steps.
+First, the plan must have a completion record under the pairing rule
+`summary_count` counts by, which skips a SUMMARY at `status: blocked`; a plan
+without one reads `halted: false`. Second, the SUMMARY whose `status` is read
+is looked up by the plan's `id`, and by its canonical id only when no SUMMARY
+carries the plan's `id`. The lookup does not skip `status: blocked`, so the
+file read need not be the one that gave the plan its completion record:
+
+- A slug-named plan with a SUMMARY of its own reads that SUMMARY, whatever its
+  `status`. `01-06-scaffolding-PLAN.md` with `01-06-scaffolding-SUMMARY.md` at
+  `status: blocked` or `status: complete` reads `halted: false` beside a
+  halted `01-06-SUMMARY.md`. With its own SUMMARY `blocked`, the plan's
+  completion record comes from the bare-id SUMMARY alone, yet its own file is
+  the one read.
+- A slug-named plan with no SUMMARY of its own reads a SUMMARY of its
+  canonical id: `01-06-scaffolding-PLAN.md` with only `01-06-SUMMARY.md` reads
+  that bare-id SUMMARY, even when it was written for a superseded
+  `01-06-PLAN.md`.
+- When several SUMMARY files carry the id being looked up, as their own id or
+  as their canonical id, the last one in directory listing order decides,
+  whichever way it reads. For `01-06-PLAN.md`, a complete `01-06-SUMMARY.md`
+  beside a halted `01-06-review-SUMMARY.md` reads `halted: true` (and blocks
+  the plans that depend on `01-06`), and a halted `01-06-SUMMARY.md` beside a
+  complete `01-06-review-SUMMARY.md` reads `halted: false`. The other file can
+  be another plan's own: a halted `01-06-scaffolding-SUMMARY.md` beside a
+  complete `01-06-SUMMARY.md` makes both `01-06` and `01-06-scaffolding` read
+  `halted: true`, and `halted_count`, which counts plans, counts both. Neither
+  command sorts the listing: it holds the phase directory's SUMMARY files and
+  then those under `plans/`, each directory in the order Node lists it. On
+  Unix that is filename byte order (libuv's `uv_fs_scandir` sorts the names
+  with `strcmp`), so
+  among the phase directory's files the one whose name sorts last is read. A
+  SUMMARY under `plans/` takes part when the canonical id of its path is
+  the id being looked up (`plans/01-06-01-SUMMARY-01.md` for
+  `06-01-PLAN.md`), and is then read after all of them; an ordinary nested
+  SUMMARY such as `plans/SUMMARY-01.md` or `plans/01-06-SUMMARY-01.md` never
+  takes part. Taking part means being read in the lookup, not giving the
+  completion record: a `06-01` whose one SUMMARY is
+  `plans/01-06-01-SUMMARY-01.md` reads `halted: false` and is not counted in
+  `summary_count`, whatever that file says. Once another SUMMARY gives the
+  record, such as a `06-01-SUMMARY.md` in the phase directory, the halt is
+  read from the last match as above: that nested file, unless a later match
+  under `plans/` follows it.
+
+`hasSummary` keeps its older filename pairing, so a plan in the second case
+can read `hasSummary: false` with `halted: true`. Every plan counted in
+`halted_count` is also counted in `summary_count`, so
+`completed_plans.completed - halted_plans.completed` is the number of completed
+plans not reported as halted.
+
+**`halted: false` is meaningful only when no `summary_unreadable` diagnostic
+names the same SUMMARY file.** `isSummaryFileHalted` runs only on a SUMMARY
+`readDocument` has accepted (a regular file contained in the planning root);
+it then opens that file again by path, as `phase-plan-index` does, and a
+failure of that second read also reads as not halted, with no diagnostic. An unread
+halt can also be missing from the `blocked_by` of the plans downstream of it.
+
+That condition is necessary, not sufficient. Beyond the lookup above, the halt
+reader `planning inspect` shares with `phase-plan-index` reads these SUMMARY
+shapes as not halted, in both commands and with no entry in `diagnostics[]`:
+
+- the nested layout: `plans/PLAN-01.md` with `plans/SUMMARY-01.md`, which the
+  halt lookup never finds for that plan;
+- a SUMMARY with lone-CR (`\r`) line endings;
+- a SUMMARY whose frontmatter does not open with exactly `---` at byte 0,
+  after an optional BOM: a blank line before the opening `---`, or an opening
+  `--- ` with a trailing space (a CRLF line ending after the opening `---`
+  still opens it);
+- frontmatter that the first 64 KiB, the most the predicate reads, do not
+  close with a complete `---` line (trailing spaces or tabs allowed; a CRLF
+  `---` whose CR is the last byte read is not one), wherever `status` sits in
+  it. Within those 64 KiB, a line of four or more dashes, or a last line that
+  the limit cuts to `---` followed only by spaces or tabs, closes the
+  frontmatter instead, and the SUMMARY can then read as halted;
+- frontmatter that `extractFrontmatter` rejects as a whole, which then reads
+  as empty: one it cannot parse, such as an unclosed `[` before or after
+  `status` (it repairs some YAML errors, such as an unquoted `: ` inside a
+  value, and those parse), or one with an anchor (`&a`) or alias (`*a`)
+  anywhere in it;
+- a `status` whose value is not a string: a sequence, flow (`status: [halted]`)
+  or block (`- halted` on the line under `status:`), a mapping, or nothing;
+- a `status` nested under another key rather than at the top level;
+- a SUMMARY encoded as UTF-16, with or without a BOM.
+
+With more than one top-level `status` key, the last one decides, whichever
+way it reads: `status: halted` then `status: complete` reads as not halted,
+and the reverse reads as halted.
 
 #### Large payloads
 
@@ -1360,6 +1562,8 @@ node gsd-tools.cjs frontmatter merge <file> --data '{json}'
 # Validate required fields
 node gsd-tools.cjs frontmatter validate <file> --schema plan|summary|verification
 ```
+
+`frontmatter set --field` names one top-level key; a dot is part of the name, not a path. A dotted name that is not already a key and whose prefix is an existing map (`progress.percent` beside a `progress:` map) is refused, because writing it literally would add a separate top-level `progress.percent` key and leave the nested value unchanged (#6278). The refusal is `{ "error", "code": "FRONTMATTER_DOTTED_FIELD_OVER_MAP", "field" }` on stdout and nothing is written. It is a degraded result, which exits `0` under the default `v1` exit contract and `80` (`DEGRADED`) under `--exit-contract=v2` (see [json-errors.md](json-errors.md)), so match `code` rather than the exit status. `frontmatter merge` refuses such a key in `--data` the same way and writes none of the object; it checks the document it would write, so a map added by the same `--data` counts too (`{"progress":{"percent":1},"progress.percent":2}` is refused). To change a nested value, set the whole map: `frontmatter set <file> --field progress --value '{"percent":100}'`. A dotted name is still written as one literal key when a key of that exact spelling already exists, when its prefix is absent, or when the prefix holds a scalar or a list.
 
 ---
 
@@ -1460,6 +1664,8 @@ node gsd-tools.cjs requirements mark-complete <ids>
 | `--release-map <file>` | Opt-in (#5706): archive a per-repository release map. `<file>` is a JSON array of `{ repo, release, reference, environment, status, tag }` entries (fields and limits in [Per-repository release mapping](CONFIGURATION.md#per-repository-release-mapping)). The map is validated before anything is written; any problem fails the command with every error listed and changes nothing. On success the map is written to `.planning/milestones/<version>-RELEASE-MAP.json`, a `**Release mapping:**` table is added to the MILESTONES.md entry, and the JSON result carries `release_map: { path, entries }`. The file must be a regular file of at most 1 MiB. A later run for the same version never overwrites an archived map that differs. Without the flag, output and files are unchanged. |
 | `--force` | Override the unstarted-phase guard (see below). |
 | `--dry-run` | Print the archive plan (roadmap, requirements, phases, and — when `--archive-quick` is also passed — quick-task dirs to move) without mutating anything. With `--release-map`, the map is validated and reported under `would_archive.release_map`. |
+
+**Operator lines in `## Current Position` (#6174).** The close-out resets `## Current Position` to its four template lines. Every line in that section the reset does not rewrite (all but the first `Phase`, `Plan`, `Status`, `Last activity` and `Progress`) is moved, once and in its original order, to the top of `## Accumulated Context` (created when missing), and the JSON result lists them under `moved_current_position_lines` (absent when nothing moved). `state milestone-switch` treats them identically; its entry above says which lines the reset rewrites and how a moved line that still reads as a field is written.
 
 **Unstarted-phase guard.** Before archiving, the command scans the ROADMAP scoped for `<version>` and refuses if any `### Phase N:` heading in that slice has no matching phase directory on disk (`disk_status: no_directory`). Phase 0 (pre-milestone) and Phase 999 (backlog) sentinels are excluded. The guard runs whenever `--force` is absent, independent of `STATE.md`'s `milestone:` field — if that field is present but does not match `<version>`, a WARNING naming both values is emitted to stderr and the scan still runs (#2946). Pass `--force --confirm` to override (`--confirm` is required for any mutating run — #3726; `--force` alone does not imply it).
 
@@ -2196,7 +2402,7 @@ node gsd-tools.cjs learnings prune --older-than 90d
 
 The research cache keeps fetched research so a repeated question is not fetched again. A key is a 64-character lowercase hex SHA-256 of the lower-cased, trimmed `ecosystem`, `library`, `version`, `query` and `kind`; `research-plan` computes it, and the store rejects any other key shape.
 
-`research-plan --input <file>` reads a JSON file `{"questions": [{"text", "kind", "library"?, "version"?}], "ecosystem"?}` and prints `{items: [{question, key, cache?, fetch?}]}`. A question with a fresh cache entry yields `{question, key, cache: {hit: true, stale: false}}` and no `fetch`. A cache miss yields `{question, key, fetch: {provider, query}}`; a stale entry yields the same plus `cache: {hit: true, stale: true}`. A question whose `text` is missing or empty is dropped from `items`. `fetch.provider` is the first available provider in the waterfall for the question's `kind`: `docs` → `context7`, `ref`, `jina`, `websearch`; `web` → `exa`, `tavily`, `perplexity`, `brave`, `serply`, `websearch`; `scrape` → `firecrawl`, `jina`. Any other `kind` uses the `web` waterfall, and `websearch` is the fallback. `context7`, `jina` (unless the `jina` config value is falsy) and `websearch` are always available; `exa`, `tavily`, `brave`, `firecrawl`, `ref`, `perplexity` and `serply` are available when the config keys `exa_search`, `tavily_search`, `brave_search`, `firecrawl`, `ref_search`, `perplexity` and `serply_search` respectively are truthy.
+`research-plan --input <file>` reads a JSON file `{"questions": [{"text", "kind", "library"?, "version"?}], "ecosystem"?}` and prints `{items: [{question, key, cache?, fetch?}]}`. A question with a fresh cache entry yields `{question, key, cache: {hit: true, stale: false}}` and no `fetch`. A cache miss yields `{question, key, fetch: {provider, query}}`; a stale entry yields the same plus `cache: {hit: true, stale: true}`. A question whose `text` is missing or empty is dropped from `items`. `fetch.provider` is the first available provider in the waterfall for the question's `kind`: `docs` → `context7`, `ref`, `jina`, `websearch`; `web` → `exa`, `tavily`, `perplexity`, `brave`, `serply`, `webrouter`, `websearch`; `scrape` → `firecrawl`, `jina`. Any other `kind` uses the `web` waterfall, and `websearch` is the fallback. `context7`, `jina` (unless the `jina` config value is falsy) and `websearch` are always available; `exa`, `tavily`, `brave`, `firecrawl`, `ref`, `perplexity`, `serply` and `webrouter` are available when the config keys `exa_search`, `tavily_search`, `brave_search`, `firecrawl`, `ref_search`, `perplexity`, `serply_search` and `webrouter_search` respectively are truthy.
 
 | Verb | Arguments | Output |
 |------|-----------|--------|
@@ -2217,7 +2423,7 @@ node gsd-tools.cjs query classify-confidence --provider <id> [--package <name> -
 | `--package <name>`, `--ecosystem <npm\|pypi\|crates>` | Together or not at all | Look up the package's legitimacy verdict (`OK`, `SUS`, `SLOP`) on its registry and use it as ground truth; giving only one of the two is a usage error |
 | `--verified` | No | The finding was corroborated against the official source |
 
-Output: `{provider, package, ecosystem, legitimacyVerdict, verified, confidence}`, with `confidence` one of `HIGH`, `MEDIUM`, `LOW`. Provider authority: `context7` and `ref` are `official`; `jina` and `firecrawl` are `scrape`; `exa`, `tavily`, `perplexity`, `brave`, `serply` and `websearch` are `web`; any other id is `none`. The first matching rule wins:
+Output: `{provider, package, ecosystem, legitimacyVerdict, verified, confidence}`, with `confidence` one of `HIGH`, `MEDIUM`, `LOW`. Provider authority: `context7` and `ref` are `official`; `jina` and `firecrawl` are `scrape`; `exa`, `tavily`, `perplexity`, `brave`, `serply`, `webrouter` and `websearch` are `web`; any other id is `none`. The first matching rule wins:
 
 | Rule | Confidence |
 |------|------------|
@@ -2230,7 +2436,7 @@ Output: `{provider, package, ecosystem, legitimacyVerdict, verified, confidence}
 
 ### `resolve-package-manager <script>`
 
-Prints, as plain text, the command that runs package script `<script>` with the project's package manager, or nothing when `<script>` is not a plain identifier (`[A-Za-z0-9_][A-Za-z0-9:_-]{0,63}`). The manager is the `packageManager` field of `package.json` (read only when the file is at most 1 MiB), else the first lockfile found in the order `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb`, else `npm`. `test` prints `<manager> test` except under `bun`; every other case prints `<manager> run <script>`.
+Prints, as plain text, the command that runs package script `<script>` with the project's package manager, or nothing when `<script>` is not a plain identifier (`[A-Za-z0-9_][A-Za-z0-9:_-]{0,63}`). The manager is the `packageManager` field of `package.json` (read only when the file is at most 1 MiB), else the first lockfile found in the order `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb`, else `npm`. `test` prints `<manager> test` except under `bun`; every other case prints `<manager> run <script>`. The name `install` is not a script: it prints the manager's frozen-lockfile install (`npm ci`, `pnpm install --frozen-lockfile`, `yarn install --immutable`, `bun install --frozen-lockfile`). The post-merge gate runs it when a wave's merge changed a lockfile, so the build and tests see the merged dependencies; a failed install is reported as its own failure and skips the build and test gates.
 
 ### `resolve-granularity <phase-type> [--granularity <coarse|standard|fine>]`
 

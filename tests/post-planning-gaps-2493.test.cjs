@@ -31,6 +31,7 @@ const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const REPO_ROOT = path.join(__dirname, '..');
 const PLAN_PHASE_PATH = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'plan-phase.md');
 const { parseDecisions } = require('../gsd-core/bin/lib/decisions.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── Workflow file structure ──────────────────────────────────────────────────
 
@@ -445,7 +446,7 @@ describe('workflow.post_planning_gaps config (#2493)', () => {
     const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
     delete raw.workflow.post_planning_gaps;
     fs.writeFileSync(cfgPath, JSON.stringify(raw, null, 2));
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.strictEqual(config.post_planning_gaps, true);
   });
 
@@ -453,7 +454,7 @@ describe('workflow.post_planning_gaps config (#2493)', () => {
     const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
     runGsdTools('config-ensure-section', tmpDir);
     runGsdTools(['config-set', 'workflow.post_planning_gaps', 'false'], tmpDir);
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.strictEqual(config.post_planning_gaps, false);
   });
 
@@ -461,7 +462,7 @@ describe('workflow.post_planning_gaps config (#2493)', () => {
     const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
     runGsdTools('config-ensure-section', tmpDir);
     runGsdTools(['config-set', 'workflow.post_planning_gaps', 'true'], tmpDir);
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.strictEqual(config.post_planning_gaps, true);
   });
 });
@@ -641,5 +642,32 @@ describe('#1343 — parseDecisions tolerates freeform text before the colon (reg
     assert.deepStrictEqual(ds.map(d => d.id), ['D-42', 'D-INFRA-01']);
     assert.ok(ds[1].tags.includes('deferred'));
     assert.strictEqual(ds[1].trackable, false);
+  });
+});
+
+// ─── #6700: the gap report agrees with the decision-coverage gates on lettered citations ───
+
+describe('gap-analysis counts a lettered citation like the gates do (#6700)', () => {
+  function gaps(declared, planText) {
+    const tmpDir = createTempProject();
+    try {
+      const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-x');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      fs.writeFileSync(path.join(phaseDir, '01-CONTEXT.md'), ['<decisions>', ...declared.map((id) => `- **${id}:** Rule ${id} of the datastore layout is enforced`), '</decisions>', ''].join('\n'));
+      fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), planText);
+      const r = runGsdTools(['gap-analysis', '--phase-dir', phaseDir], tmpDir);
+      assert.ok(r.success, r.error);
+      return Object.fromEntries(JSON.parse(r.output).rows.map((row) => [row.item, row.status]));
+    } finally {
+      cleanup(tmpDir);
+    }
+  }
+
+  test('D-08 declared, only D-08a and D-08b cited -> D-08 covered', () => {
+    assert.deepStrictEqual(gaps(['D-08'], '# Plan\n\nHonors D-08a and D-08b.\n'), { 'D-08': 'Covered' });
+  });
+
+  test('D-08 and D-08a declared, only D-08a cited -> D-08a covered, D-08 not', () => {
+    assert.deepStrictEqual(gaps(['D-08', 'D-08a'], '# Plan\n\nHonors D-08a.\n'), { 'D-08': 'Not covered', 'D-08a': 'Covered' });
   });
 });

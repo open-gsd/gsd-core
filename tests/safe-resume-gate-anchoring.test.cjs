@@ -19,13 +19,16 @@
  * `03A`) are tolerated by the resolver's pattern, not by shell arithmetic.
  */
 
-const { test, describe } = require('node:test');
+const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempGitProject, cleanup } = require('./helpers.cjs');
-const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
 const { resolveEvaluationScope, planSubjectPattern } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { isTestFilePath } = require('../gsd-core/bin/lib/tdd-test-files.cjs');
+const { SHARED_TEST_PATHS, SHARED_NON_TEST_PATHS } = require('./helpers/tdd-test-paths.cjs');
 
 const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md');
 
@@ -90,7 +93,7 @@ describe('#4003 / #5164 — safe_resume_gate plan-commit lookups ask the resolve
     g(['commit', '--allow-empty', '-m', 'feat(2-20): adjacent plan must not match']);
     g(['commit', '--allow-empty', '-m', 'feat: mentions 02-02 in prose but not in scope']);
 
-    const subjects = (options) => resolveEvaluationScope(repo, { kind: 'plan', planId: '02-02' }, { commitsOnly: true, ...options })
+    const subjects = (options) => resolveEvaluationScope(resolveProjectContext(repo), { kind: 'plan', planId: '02-02' }, { commitsOnly: true, ...options })
       .commits.map((c) => c.subject);
 
     const bounded = subjects({ milestoneBound: true });
@@ -129,18 +132,18 @@ describe('#4003 / #5164 — safe_resume_gate plan-commit lookups ask the resolve
 // These rows drive the REAL pathspec, extracted from the shipped workflow, against
 // a real git repo. Re-typing the pattern into the test would only assert that two
 // copies of a string agree; running it answers the question the gate actually asks.
-describe('#4379 — the TDD RED pathspec is language-agnostic', () => {
-  // Pull the pathspec out of the workflow rather than restating it: the thing
-  // under test is what SHIPS, not a copy maintained alongside it.
-  function shippedRedPathspec() {
-    const w = fs.readFileSync(WORKFLOW, 'utf8');
-    const line = w.split(/\r?\n/).find((l) => l.includes('RED_COMMIT=$(gsd_run check evaluation-scope'));
-    assert.ok(line, 'the RED_COMMIT line must exist in execute-phase.md');
-    const specs = [...line.matchAll(/--pathspec "([^"]{1,200})"/g)].map((m) => m[1]);
-    assert.ok(specs.length > 0, `expected --pathspec arguments, parsed none from: ${line}`);
-    return specs;
-  }
+// Pull the pathspec out of the workflow rather than restating it: the thing
+// under test is what SHIPS, not a copy maintained alongside it.
+function shippedRedPathspec() {
+  const w = fs.readFileSync(WORKFLOW, 'utf8');
+  const line = w.split(/\r?\n/).find((l) => l.includes('RED_COMMIT=$(gsd_run check evaluation-scope'));
+  assert.ok(line, 'the RED_COMMIT line must exist in execute-phase.md');
+  const specs = [...line.matchAll(/--pathspec "([^"]{1,200})"/g)].map((m) => m[1]);
+  assert.ok(specs.length > 0, `expected --pathspec arguments, parsed none from: ${line}`);
+  return specs;
+}
 
+describe('#4379 — the TDD RED pathspec is language-agnostic', () => {
   // One seeded repo, one commit, reused by every row below.
   function seedRepo(t) {
     const dir = createTempGitProject('gsd-4379-');
@@ -151,7 +154,9 @@ describe('#4379 — the TDD RED pathspec is language-agnostic', () => {
       'tests/c.py', '__tests__/d.js',           // directory conventions
       'test_mod.py', 'mod_test.py',             // Python, outside tests/
       'lib_spec.rb', 'x_test.exs',              // Ruby, Elixir
+      ...SHARED_TEST_PATHS,                     // every router-positive path
       'src/impl.go', 'src/lib.rs',              // NOT tests — must never match
+      ...SHARED_NON_TEST_PATHS,                 // NOT tests, nested + root
     ];
     for (const rel of files) {
       const abs = path.join(dir, rel);
@@ -190,6 +195,30 @@ describe('#4379 — the TDD RED pathspec is language-agnostic', () => {
     assert.ok(hits.has('foo_test.go'), 'a root-level _test.go must match');
   });
 
+  test('(control) no two shared paths spell one directory with different case (case-folding disks)', () => {
+    const spellings = new Map();
+    for (const rel of [...SHARED_TEST_PATHS, ...SHARED_NON_TEST_PATHS]) {
+      const parts = rel.split('/').slice(0, -1);
+      parts.forEach((_, i) => {
+        const dir = parts.slice(0, i + 1).join('/');
+        const seen = spellings.get(dir.toLowerCase());
+        assert.ok(!seen || seen === dir, `${dir} and ${seen} differ only by case`);
+        spellings.set(dir.toLowerCase(), dir);
+      });
+    }
+  });
+
+  test('router and shipped pathspec agree on every shared path, nested included (#5181)', (t) => {
+    // Git and the router must also agree on case (`Tests/`) and on nesting (`crates/core/tests/`).
+    const dir = seedRepo(t);
+    const hits = matched(dir, shippedRedPathspec());
+    for (const rel of [...SHARED_TEST_PATHS, ...SHARED_NON_TEST_PATHS]) {
+      const expected = SHARED_TEST_PATHS.includes(rel);
+      assert.equal(hits.has(rel), expected, `${rel} must agree: git`);
+      assert.equal(isTestFilePath(rel), expected, `${rel} must agree: router`);
+    }
+  });
+
   test('the existing JS/TS conventions still match (no regression)', (t) => {
     const dir = seedRepo(t);
     const hits = matched(dir, shippedRedPathspec());
@@ -218,7 +247,7 @@ describe('#4379 — the TDD RED pathspec is language-agnostic', () => {
     const dir = createTempGitProject('gsd-4379-resolver-');
     t.after(() => cleanup(dir));
     const specs = shippedRedPathspec();
-    const redCommits = () => resolveEvaluationScope(dir, { kind: 'plan', planId: '1-01' }, { pathspecs: specs, commitsOnly: true, maxCommits: 1 }).commits;
+    const redCommits = () => resolveEvaluationScope(resolveProjectContext(dir), { kind: 'plan', planId: '1-01' }, { pathspecs: specs, commitsOnly: true, maxCommits: 1 }).commits;
 
     fs.writeFileSync(path.join(dir, 'impl.go'), 'package x\n');
     gitOrThrow(['add', '-A'], { cwd: dir });
@@ -229,5 +258,31 @@ describe('#4379 — the TDD RED pathspec is language-agnostic', () => {
     gitOrThrow(['add', '-A'], { cwd: dir });
     gitOrThrow(['commit', '-m', 'test(1-01): add the failing Go test'], { cwd: dir });
     assert.deepEqual(redCommits().map((c) => c.subject), ['test(1-01): add the failing Go test']);
+  });
+});
+
+describe('#5181 — nested RED commits through the resolver', () => {
+  let dir;
+  before(() => { dir = createTempGitProject('gsd-5181-resolver-'); });
+  after(() => cleanup(dir));
+
+  test('through the resolver: a nested RED commit is found, a nested implementation-only commit is not (#5181; the implementation-only assertion is a control)', () => {
+    const specs = shippedRedPathspec();
+    const redSubjects = () => resolveEvaluationScope(resolveProjectContext(dir), { kind: 'plan', planId: '1-01' }, { pathspecs: specs, commitsOnly: true, maxCommits: 1 })
+      .commits.map((c) => c.subject);
+    const commitFile = (rel, subject) => {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), 'x\n');
+      gitOrThrow(['add', '-A'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+      gitOrThrow(['commit', '-m', subject], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+    };
+
+    commitFile('crates/core/src/scan.rs', 'feat(1-01): implementation only');
+    assert.deepEqual(redSubjects(), [], '(control) a nested implementation-only commit is not a RED commit');
+    for (const rel of ['crates/core/tests/scan_test.rs', 'src/__tests__/util.js', 'pkg/api/test_x.py']) {
+      const subject = `test(1-01): RED ${rel}`;
+      commitFile(rel, subject);
+      assert.deepEqual(redSubjects(), [subject], `${rel} must be found as the RED commit`);
+    }
   });
 });

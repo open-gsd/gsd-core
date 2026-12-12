@@ -24,6 +24,7 @@ const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 const { GIT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runWithTimedOutCommit } = require('./helpers/commit-timeout-probe.cjs');
 const {
   bareCommandName, tokenize, shellDashCPayloads, commentPortion,
   ISSUE_REF_RE, declarationReason, isDeclared, isUntrackedDeclaration,
@@ -1792,9 +1793,9 @@ describe('workflow call sites declare --files (#2269)', () => {
       // The live redirect-tail shape, value present: the redirections after
       // the value are consumed by the shell and must not hide the real scope.
       'gsd_run query commit "docs(phase-{X}): revert premature Complete requirements after gaps found" --files .planning/REQUIREMENTS.md >/dev/null 2>&1 || true',
-      // A # INSIDE a quoted message is literal text, not a comment — ship.md
-      // commits with `PR #${PR_NUMBER}` in the message today.
-      'gsd_run query commit "docs: ship phase 4 — PR #42 [ci skip]" --files .planning/STATE.md',
+      // A # INSIDE a quoted message is literal text, not a comment — ship.md's
+      // track_shipping commits `ship phase ${PHASE_NUMBER} — PR #${PR_NUMBER}`.
+      'gsd_run query commit "docs: ship phase 4 — PR #42" --files .planning/STATE.md',
       // Mid-word # is literal too, as in the shell.
       'gsd_run query commit docs:PR#42 --files .planning/STATE.md',
       // #4276: a QUOTED digit run is not an IO number. POSIX recognizes one
@@ -2141,10 +2142,10 @@ describe('workflow call sites declare --files (#2269)', () => {
     );
 
     // commentPortion is the seam, and it agrees with tokenize about where the
-    // command ends — a `#` inside quotes or mid-word is literal (ship.md
-    // commits with `PR #${PR_NUMBER}` in the message today).
+    // command ends — a `#` inside quotes or mid-word is literal (ship.md's
+    // track_shipping commits `ship phase ${PHASE_NUMBER} — PR #${PR_NUMBER}`).
     assert.strictEqual(commentPortion('gsd_run query commit "PR #42" # real'), '# real');
-    assert.strictEqual(commentPortion('gsd_run query commit "PR #42 [ci skip]"'), '');
+    assert.strictEqual(commentPortion('gsd_run query commit "ship phase 4 — PR #42"'), '');
     assert.strictEqual(commentPortion('gsd_run query commit docs:PR#42 --files a.md'), '');
 
     // THE ESCAPED-SEPARATOR BYPASS. A backslash escapes the space, so the shell
@@ -3308,31 +3309,14 @@ describe('commit timeout reporting (#3886)', () => {
   // above, verb-swapped to `commit`: the killed `git commit` surfaces the
   // SIGTERM+ETIMEDOUT shape (posix) or the ETIMEDOUT-only shape (Windows —
   // #3050: signal is not reliably reported there).
-  function commitWithTimedOutCommit({ cwd, files, stderr = "warning: LF will be replaced by CRLF", timeoutShape = 'posix' }) {
-    const script = `
-const path = require('path');
-const LIB = ${JSON.stringify(LIB)};
-const projection = require(path.join(LIB, 'shell-command-projection.cjs'));
-const { cmdCommit } = require(path.join(LIB, 'commands.cjs'));
-const { resolveProjectContext } = require(path.join(LIB, 'project-context.cjs'));
-const timeoutShape = ${JSON.stringify(timeoutShape)};
-const stderrText = ${JSON.stringify(stderr)};
-const real = projection.execGit;
-projection.execGit = (args, opts) => {
-  if (args[0] === 'commit') {
-    const e = new Error('spawnSync git ETIMEDOUT');
-    e.code = 'ETIMEDOUT';
-    return { exitCode: 1, stdout: '', stderr: stderrText, signal: timeoutShape === 'posix' ? 'SIGTERM' : null, error: e };
-  }
-  return real(args, opts);
-};
-cmdCommit(resolveProjectContext(${JSON.stringify(cwd)}), 'docs: probe', ${JSON.stringify(files)}, false, false, false);
-`;
-    const run = runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
-    if (run.exitCode !== 0 && !run.stdout) {
-      throw new Error(`probe crashed: ${run.summary}\n${run.stderr}`);
-    }
-    return { result: JSON.parse(run.stdout) };
+  function commitWithTimedOutCommit(t, { cwd, files, stderr = "warning: LF will be replaced by CRLF", timeoutShape = 'posix', ws }) {
+    // #5231: the shared probe also reports the `timeout` option execGit was handed for `git commit`.
+    const args = ['commit', 'docs: probe', '--files', ...files, ...(ws ? ['--ws', ws] : [])];
+    const run = runWithTimedOutCommit(t, args, cwd, { stderr, timeoutShape });
+    assert.ok(run.success, `probe crashed: ${run.error}`);
+    const result = JSON.parse(run.output);
+    assert.ok(result && typeof result === 'object', `commit printed no JSON object: ${run.output}`);
+    return { result, timeout: run.timeout };
   }
 
   let tmpDir;
@@ -3354,8 +3338,8 @@ cmdCommit(resolveProjectContext(${JSON.stringify(cwd)}), 'docs: probe', ${JSON.s
   afterEach(() => cleanup(tmpDir));
 
   for (const shape of ['posix', 'windows']) {
-    test(`a timed-out git commit reports commit_timeout (${shape} shape), naming the stale lock`, () => {
-      const { result } = commitWithTimedOutCommit({ cwd: tmpDir, files: ['.planning/STATE.md'], timeoutShape: shape });
+    test(`a timed-out git commit reports commit_timeout (${shape} shape), naming the stale lock`, (t) => {
+      const { result } = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'], timeoutShape: shape });
       assert.equal(result.committed, false);
       assert.equal(result.reason, 'commit_timeout', `a timeout must not read as commit_failed (${shape})`);
       assert.equal(result.timed_out, true);
@@ -3365,6 +3349,60 @@ cmdCommit(resolveProjectContext(${JSON.stringify(cwd)}), 'docs: probe', ${JSON.s
       );
     });
   }
+
+  // #5231: `git.commit_timeout_ms` — positive integer, default 30000.
+  function writeGitConfig(git) {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ git }));
+  }
+
+  test('#5231: git.commit_timeout_ms sets the git commit timeout and the reported error head names the configured value', (t) => {
+    writeGitConfig({ commit_timeout_ms: 60000 });
+    const { result, timeout } = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'] });
+    assert.equal(timeout, 60000, 'execGit(commit) must receive the configured timeout');
+    assert.equal(result.reason, 'commit_timeout');
+    assert.equal(result.timed_out, true);
+    writeGitConfig({ commit_timeout_ms: 30000 });
+    const other = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'] });
+    assert.equal(other.timeout, 30000);
+    // Only the configured value differs between the runs, so a differing message shows it reaches the text (ADR-456: no expected text from the owner).
+    assert.notEqual(result.error, other.result.error);
+  });
+
+  test('#5231: an active workstream config wins over the root config, and an invalid workstream value shadows a valid root value', (t) => {
+    writeGitConfig({ commit_timeout_ms: 45000 });
+    const wsDir = path.join(tmpDir, '.planning', 'workstreams', 'ws');
+    fs.mkdirSync(wsDir, { recursive: true });
+    fs.writeFileSync(path.join(wsDir, 'config.json'), JSON.stringify({ git: { commit_timeout_ms: 60000 } }));
+    const run = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'], ws: 'ws' });
+    assert.equal(run.timeout, 60000);
+    // An invalid workstream value shadows a valid root value: the default applies, not the root's 60000.
+    fs.writeFileSync(path.join(wsDir, 'config.json'), JSON.stringify({ git: { commit_timeout_ms: 0 } }));
+    writeGitConfig({ commit_timeout_ms: 60000 });
+    const shadowed = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'], ws: 'ws' });
+    assert.equal(shadowed.timeout, 30000);
+  });
+
+  test('#5231: unset git.commit_timeout_ms defaults to 30000', (t) => {
+    const { result, timeout } = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'] });
+    assert.equal(timeout, 30000);
+    assert.equal(result.reason, 'commit_timeout');
+  });
+
+  test('#5231: invalid git.commit_timeout_ms (0, -1, abc, "60000", 1500.5, null, ceiling+1, MAX_SAFE_INTEGER+1) falls back to 30000', (t) => {
+    for (const bad of [0, -1, 'abc', '60000', 1500.5, null, 3600001, Number.MAX_SAFE_INTEGER + 1]) {
+      writeGitConfig({ commit_timeout_ms: bad });
+      const { timeout } = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'] });
+      assert.equal(timeout, 30000, JSON.stringify(bad));
+    }
+  });
+
+  test('#5231: git.commit_timeout_ms accepts 1, 2, ceiling-1 and the 3600000 ceiling', (t) => {
+    for (const ok of [1, 2, 3599999, 3600000]) {
+      writeGitConfig({ commit_timeout_ms: ok });
+      const { timeout } = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'] });
+      assert.equal(timeout, ok);
+    }
+  });
 
   test('a timeout whose partial output contains "nothing to commit" is still a timeout (precedence pin)', () => {
     // #3886 review: the isSpawnTimeout gate runs BEFORE the nothing-to-commit
@@ -3417,5 +3455,63 @@ cmdCommit(resolveProjectContext(${JSON.stringify(tmpDir)}), 'docs: probe', ['.pl
     assert.equal(result.committed, false);
     assert.equal(result.reason, 'commit_failed');
     assert.equal(result.timed_out, undefined);
+  });
+});
+
+// #6256: `git add <file>` took a --files value that starts with `-` as an option, so an
+// existing file named `-n` ran `git add -n` (stages nothing, exit 0, path still recorded)
+// and one named `-A` ran `git add -A` (stages the whole tree).
+describe('commit --files: a path that starts with a dash is staged as a path (#6256)', () => {
+  const LIB_DIR = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createTempGitProject();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  function commitDashPath(name) {
+    const script = `
+const path = require('path');
+const LIB = ${JSON.stringify(LIB_DIR)};
+const { cmdCommit } = require(path.join(LIB, 'commands.cjs'));
+const { resolveProjectContext } = require(path.join(LIB, 'project-context.cjs'));
+cmdCommit(resolveProjectContext(${JSON.stringify(tmpDir)}), 'docs: dash path', [${JSON.stringify(name)}], false, false, false);
+`;
+    const run = runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
+    assert.equal(run.outcome, OUTCOME.EXITED, `probe did not exit: ${run.summary}`);
+    return JSON.parse(run.stdout);
+  }
+
+  const committedNames = () => gitOrThrow(['show', '--name-only', '--format=', 'HEAD'], {
+    cwd: tmpDir,
+    timeoutMs: GIT_TIMEOUT_MS,
+  }).trim().split('\n').filter(Boolean);
+
+  test('a file named -rf is committed as a path', () => {
+    fs.writeFileSync(path.join(tmpDir, '-rf'), 'data\n');
+    const result = commitDashPath('-rf');
+    assert.equal(result.committed, true, JSON.stringify(result));
+    assert.deepEqual(committedNames(), ['-rf']);
+  });
+
+  test('a file named -n is committed, not dry-run staged', () => {
+    fs.writeFileSync(path.join(tmpDir, '-n'), 'data\n');
+    const result = commitDashPath('-n');
+    assert.equal(result.committed, true, JSON.stringify(result));
+    assert.deepEqual(committedNames(), ['-n']);
+  });
+
+  test('a file named -A does not stage the rest of the tree', () => {
+    fs.writeFileSync(path.join(tmpDir, '-A'), 'data\n');
+    fs.writeFileSync(path.join(tmpDir, 'bystander.txt'), 'not declared\n');
+    const result = commitDashPath('-A');
+    assert.equal(result.committed, true, JSON.stringify(result));
+    assert.deepEqual(committedNames(), ['-A']);
+    const status = gitOrThrow(['status', '--porcelain'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    assert.match(status, /^\?\? bystander\.txt$/m, 'the undeclared file must stay untracked');
   });
 });

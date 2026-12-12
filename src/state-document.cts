@@ -14,6 +14,7 @@ import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { parsePlanningDoc, FIELD_LINE_BREAK_RE } from './planning-document.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
+import frontmatterModule from './frontmatter.cjs';
 import { STATE_FIELD_SCHEMA } from './state-md-schema.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-scope.cjs is an export= CommonJS module
 import planningScopeMod = require('./planning-scope.cjs');
@@ -780,7 +781,11 @@ export function stateExtractField(content: string, fieldName: string): string | 
  *
  * Fallback ladder (unchanged from every prior copy this replaces):
  *   1. `fm[fmKey]` is a non-empty (post-`.trim()`) string → that trimmed
- *      string.
+ *      string (except on `current_phase`, where YAML Core Schema null
+ *      spellings `null`/`Null`/`NULL`/`~` — bare or quoted, since
+ *      `extractFrontmatter` decodes scalars under `FAILSAFE_SCHEMA` — count as
+ *      absent via `frontmatter.cts`'s `isYamlNullScalar`, shared with
+ *      `classifyMilestoneScalar`, #7010).
  *   2. `fm[fmKey]` is a `number` or `boolean` → `String(fm[fmKey])`, so `0`
  *      and `false` are VALUES, not absence.
  *   3. Anything else (`null`, `undefined`, an object, an array, or an
@@ -822,9 +827,10 @@ export function stateFieldValue(
   opts?: { scope?: Scope },
 ): { value: string | null; scope: Scope } {
   const v = fmKey === null ? undefined : fm[fmKey];
+  const trimmed = typeof v === 'string' ? v.trim() : '';
   let value: string | null;
-  if (typeof v === 'string' && v.trim()) {
-    value = v.trim();
+  if (trimmed && !(fmKey === 'current_phase' && frontmatterModule.isYamlNullScalar(trimmed))) {
+    value = trimmed;
   } else if (typeof v === 'number' || typeof v === 'boolean') {
     value = String(v);
   } else {
@@ -1112,6 +1118,11 @@ export const STATUS_EXACT_TOKENS: Readonly<Record<string, string>> = Object.free
   // legacy STATE.md still normalizes, exactly the way KNOWN_TEMPLATE_DEFAULTS
   // keeps the other legacy Status strings.
   'milestone complete': 'completed',
+  // #6176: the terminal ARCHIVED state (ADR-2207 lifecycle). `milestoneCompleteCore`
+  // writes it to `## Current Position`'s `Status:` after `<version> milestone
+  // complete`; without an entry it passed through verbatim, so smart-entry
+  // read it as `unknown` and the statusline showed its first word.
+  'awaiting next milestone': 'completed',
   unknown: 'unknown',
 } as const);
 
@@ -1143,6 +1154,11 @@ export const STATUS_ANCHORED_PATTERNS: ReadonlyArray<readonly [RegExp, string]> 
   [/^complete\s*[✓✔✅☑]?$/, 'completed'],
 ] as const);
 
+/** The vocabulary's lookup key: lowercased, trimmed, whitespace runs collapsed. */
+export function statusKey(status: string): string {
+  return status.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
 /**
  * Normalize a raw `Status` body-field value to the canonical status token.
  *
@@ -1165,7 +1181,7 @@ export const STATUS_ANCHORED_PATTERNS: ReadonlyArray<readonly [RegExp, string]> 
 export function normalizeStateStatus(status: string | null | undefined, pausedAt: unknown): string {
   if (pausedAt) return 'paused';
   if (!status) return 'unknown';
-  const key = status.trim().toLowerCase().replace(/\s+/g, ' ');
+  const key = statusKey(status);
   const exact = STATUS_EXACT_TOKENS[key];
   if (exact) return exact;
   for (const [pattern, token] of STATUS_ANCHORED_PATTERNS) {

@@ -27,6 +27,8 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import activeWorkstreamStore = require('./active-workstream-store.cjs');
+import { requireProjectContext } from './project-context.cjs';
+import type { ProjectContext } from './project-context.cjs';
 const {
   createSharedPointerAdapter,
   createSessionScopedPointerAdapter,
@@ -146,7 +148,11 @@ function resolveEnvWorkstream(): string | null {
   return value || null;
 }
 
-function planningDir(cwd: string, ws?: string | null, project?: string | null): string {
+/**
+ * The pure directory form of `planningDir`, for the callers whose root is a directory per call (an ancestor walk, a hub
+ * request directory, an option bag) and not a resolved project. A caller that holds a ProjectContext uses `planningDir`.
+ */
+function planningDirFrom(cwd: string, ws?: string | null, project?: string | null): string {
   if (project === undefined) project = process.env['GSD_PROJECT']?.trim() || null;
   else if (typeof project === 'string') project = project.trim() || null;
   if (ws === undefined) ws = resolveEnvWorkstream();
@@ -167,8 +173,19 @@ function planningDir(cwd: string, ws?: string | null, project?: string | null): 
   return base;
 }
 
-function planningRoot(cwd: string): string {
+function planningDir(ctx: ProjectContext, ws?: string | null, project?: string | null): string {
+  requireProjectContext(ctx, 'planningDir');
+  return planningDirFrom(ctx.projectRoot, ws, project);
+}
+
+/** The pure directory form of `planningRoot` (see `planningDirFrom`). */
+function planningRootFrom(cwd: string): string {
   return path.join(cwd, '.planning');
+}
+
+function planningRoot(ctx: ProjectContext): string {
+  requireProjectContext(ctx, 'planningRoot');
+  return planningRootFrom(ctx.projectRoot);
 }
 
 /**
@@ -178,13 +195,23 @@ function planningRoot(cwd: string): string {
  * `local/no-adhoc-config-merge` can flag any other construction of it. This module defines it
  * because it owns the directory half (`planningDir`); `config-loader.cts` re-exports it.
  */
-function projectConfigPath(cwd: string, ws?: string | null): string {
-  return path.join(planningDir(cwd, ws), 'config.json');
+function projectConfigPathFrom(cwd: string, ws?: string | null): string {
+  return path.join(planningDirFrom(cwd, ws), 'config.json');
+}
+
+function projectConfigPath(ctx: ProjectContext, ws?: string | null): string {
+  requireProjectContext(ctx, 'projectConfigPath');
+  return projectConfigPathFrom(ctx.projectRoot, ws);
 }
 
 /** The flat root `config.json` a workstream inherits from (the loader's second project layer). */
-function rootConfigPath(cwd: string): string {
-  return path.join(planningRoot(cwd), 'config.json');
+function rootConfigPathFrom(cwd: string): string {
+  return path.join(planningRootFrom(cwd), 'config.json');
+}
+
+function rootConfigPath(ctx: ProjectContext): string {
+  requireProjectContext(ctx, 'rootConfigPath');
+  return rootConfigPathFrom(ctx.projectRoot);
 }
 
 type ScopedConfigValue = { present: boolean; value: unknown };
@@ -239,17 +266,22 @@ function ownConfigValue(configPath: string, keyPath: readonly string[]): ScopedC
  * GSD_PROJECT/GSD_WORKSTREAM value containing path separators or `..`, and
  * that shape resolves to "not present".
  */
-function readScopedConfigValue(cwd: string, keyPath: readonly [string, ...string[]], workstream?: string | null): ScopedConfigValue {
+function readScopedConfigValueFrom(cwd: string, keyPath: readonly [string, ...string[]], workstream?: string | null): ScopedConfigValue {
   try {
-    const scoped = ownConfigValue(projectConfigPath(cwd, workstream), keyPath);
+    const scoped = ownConfigValue(projectConfigPathFrom(cwd, workstream), keyPath);
     if (scoped.present) return scoped;
     if ((workstream === undefined ? resolveEnvWorkstream() : workstream) !== null) {
-      return ownConfigValue(rootConfigPath(cwd), keyPath);
+      return ownConfigValue(rootConfigPathFrom(cwd), keyPath);
     }
   } catch {
     // Degrade to "not present" — see the contract above.
   }
   return CONFIG_VALUE_ABSENT;
+}
+
+function readScopedConfigValue(ctx: ProjectContext, keyPath: readonly [string, ...string[]], workstream?: string | null): ScopedConfigValue {
+  requireProjectContext(ctx, 'readScopedConfigValue');
+  return readScopedConfigValueFrom(ctx.projectRoot, keyPath, workstream);
 }
 
 /**
@@ -260,9 +292,14 @@ function readScopedConfigValue(cwd: string, keyPath: readonly [string, ...string
  * (never coerced); a config that cannot be read never opts out by itself
  * (worktrees on — the fail-safe direction: the guard keeps enforcing).
  */
-function worktreesOptedOut(cwd: string): boolean {
-  const { present, value } = readScopedConfigValue(cwd, ['workflow', 'use_worktrees']);
+function worktreesOptedOutFrom(cwd: string): boolean {
+  const { present, value } = readScopedConfigValueFrom(cwd, ['workflow', 'use_worktrees']);
   return present && value === false;
+}
+
+function worktreesOptedOut(ctx: ProjectContext): boolean {
+  requireProjectContext(ctx, 'worktreesOptedOut');
+  return worktreesOptedOutFrom(ctx.projectRoot);
 }
 
 /**
@@ -319,7 +356,7 @@ function worktreesOptedOut(cwd: string): boolean {
  * legacy convention's gate onto a different config is a behaviour change to a
  * shipped check, in both directions, and is not part of read tolerance.
  */
-function resolvePhaseIdConvention(cwd: string, ws?: string | null): string | null {
+function resolvePhaseIdConventionFrom(cwd: string, ws?: string | null): string | null {
   const readFrom = (dir: string): string | null => {
     try {
       // Bounded read (#5759): null is an absent file, a throw is an unreadable one; both mean "unset".
@@ -332,32 +369,42 @@ function resolvePhaseIdConvention(cwd: string, ws?: string | null): string | nul
       return null;
     }
   };
-  const scoped = planningDir(cwd, ws);
-  const root = planningRoot(cwd);
+  const scoped = planningDirFrom(cwd, ws);
+  const root = planningRootFrom(cwd);
   if (scoped === root) return readFrom(root);
   // Root is a fallback only when a WORKSTREAM is active — config-loader falls
   // back to the root config under `if (ws)` and not otherwise, so a
   // project-scoped directory stands alone. Detected by suppressing the
   // workstream segment rather than re-reading the environment.
-  const projectOnly = planningDir(cwd, null);
+  const projectOnly = planningDirFrom(cwd, null);
   if (scoped === projectOnly) return readFrom(scoped);
   return readFrom(scoped) ?? readFrom(root);
+}
+
+function resolvePhaseIdConvention(ctx: ProjectContext, ws?: string | null): string | null {
+  requireProjectContext(ctx, 'resolvePhaseIdConvention');
+  return resolvePhaseIdConventionFrom(ctx.projectRoot, ws);
 }
 
 // Sorted list of workstream directory names under `<root>/.planning/workstreams`,
 // or `[]` when the project is flat (no workstreams dir). Single source of truth
 // for the "workstream mode" detection shared by the #1912/#2028 fail-safe guards
 // (init.progress, phase.complete) so the two paths cannot drift.
-function listAvailableWorkstreams(cwd: string): string[] {
+function listAvailableWorkstreamsFrom(cwd: string): string[] {
   try {
     return fs
-      .readdirSync(path.join(planningRoot(cwd), 'workstreams'), { withFileTypes: true })
+      .readdirSync(path.join(planningRootFrom(cwd), 'workstreams'), { withFileTypes: true })
       .filter((e) => e.isDirectory())
       .map((e) => e.name)
       .sort();
   } catch {
     return [];
   }
+}
+
+function listAvailableWorkstreams(ctx: ProjectContext): string[] {
+  requireProjectContext(ctx, 'listAvailableWorkstreams');
+  return listAvailableWorkstreamsFrom(ctx.projectRoot);
 }
 
 interface PlanningPaths {
@@ -406,8 +453,9 @@ function todosDirFrom(planningBase: string): string {
   return path.join(planningBase, 'todos');
 }
 
-function todosDir(cwd: string): string {
-  return todosDirFrom(planningRoot(cwd));
+function todosDir(ctx: ProjectContext): string {
+  requireProjectContext(ctx, 'todosDir');
+  return todosDirFrom(planningRoot(ctx));
 }
 
 // Debug sessions are shared project state: the workflow and debugger agent
@@ -416,12 +464,13 @@ function debugDirFrom(planningBase: string): string {
   return path.join(planningBase, 'debug');
 }
 
-function debugDir(cwd: string): string {
-  return debugDirFrom(planningRoot(cwd));
+function debugDir(ctx: ProjectContext): string {
+  requireProjectContext(ctx, 'debugDir');
+  return debugDirFrom(planningRoot(ctx));
 }
 
-function planningPaths(cwd: string, ws?: string | null): PlanningPaths {
-  const base = planningDir(cwd, ws);
+function planningPathsFrom(cwd: string, ws?: string | null): PlanningPaths {
+  const base = planningDirFrom(cwd, ws);
   return {
     planning: base,
     state: path.join(base, 'STATE.md'),
@@ -432,28 +481,35 @@ function planningPaths(cwd: string, ws?: string | null): PlanningPaths {
     requirements: path.join(base, 'REQUIREMENTS.md'),
     // #3149/#5042: the debug-session directory shared by state.load,
     // init.debug, and the root-scoped writers.
-    debug: debugDir(cwd),
+    debug: debugDirFrom(planningRootFrom(cwd)),
     // #2142: quick-task directory, composed via the shared quickDirFrom helper.
     quick: quickDirFrom(base),
     // #4256: todos directory — deliberately ROOT-scoped like debug, while
     // most other keys follow the active workstream/project (todos are shared
     // project state per the migrateToWorkstreams contract), composed via the
     // shared todosDir helper so this key and every direct caller agree.
-    todos: todosDir(cwd),
+    todos: todosDirFrom(planningRootFrom(cwd)),
   };
 }
 
+function planningPaths(ctx: ProjectContext, ws?: string | null): PlanningPaths {
+  requireProjectContext(ctx, 'planningPaths');
+  return planningPathsFrom(ctx.projectRoot, ws);
+}
+
 /**
- * @param cwd
+ * @param rootInput - the project root, as a string or a ProjectContext (its `projectRoot`)
  * @param fn - callback to run while holding the lock
  * @param clock
  *   Optional clock seam for testing. Defaults to realClock (Date.now + Atomics.wait).
  *   Pass a fake clock from tests/helpers/clock.cjs to drive timeout/stale logic
  *   without real wall-clock waits.
  */
-function withPlanningLock<T>(cwd: string, fn: () => T, clock?: Clock): T {
+function withPlanningLock<T>(ctx: ProjectContext, fn: () => T, clock?: Clock): T {
+  requireProjectContext(ctx, 'withPlanningLock');
+  const cwd = ctx.projectRoot;
   if (clock === undefined) clock = realClock;
-  const lockPath = path.join(planningDir(cwd), '.lock');
+  const lockPath = path.join(planningDir(ctx), '.lock');
   const lockTimeout = 10000; // 10 seconds
   // Deadman ceiling (audit M1 / R4-FIX) — set ABOVE lockTimeout so a holder that reads
   // as alive but is actually a pid-reuse alias (the .lock body has no startTime, so
@@ -471,7 +527,7 @@ function withPlanningLock<T>(cwd: string, fn: () => T, clock?: Clock): T {
   // contention pointing at a nonexistent holder (epic #1879 / F16, #1884).
   // `mkdirSync(recursive:true)` does not throw on an existing dir, so the normal
   // path (dir already present) is unaffected; only real creation failures propagate.
-  platformEnsureDir(planningDir(cwd));
+  platformEnsureDir(planningDir(ctx));
 
   function acquireLock(): void {
     // Atomic create — fails if file exists
@@ -594,7 +650,7 @@ function withPlanningLock<T>(cwd: string, fn: () => T, clock?: Clock): T {
   throw timeoutErr;
 }
 
-function createPlanningWorkspace(cwd: string, opts: WorkstreamAdapterOpts = {}): {
+function createPlanningWorkspace(ctx: ProjectContext, opts: WorkstreamAdapterOpts = {}): {
   paths: {
     dir(ws?: string | null, project?: string | null): string;
     root(): string;
@@ -606,34 +662,36 @@ function createPlanningWorkspace(cwd: string, opts: WorkstreamAdapterOpts = {}):
     clear(): void;
   };
 } {
+  requireProjectContext(ctx, 'createPlanningWorkspace');
   return {
     paths: {
       dir(ws?: string | null, project?: string | null) {
-        return planningDir(cwd, ws, project);
+        return planningDir(ctx, ws, project);
       },
       root() {
-        return planningRoot(cwd);
+        return planningRoot(ctx);
       },
       all(ws?: string | null) {
-        return planningPaths(cwd, ws);
+        return planningPaths(ctx, ws);
       },
     },
     activeWorkstream: {
       get() {
-        return getStoredActiveWorkstream(cwd, opts);
+        return getStoredActiveWorkstream(ctx, opts);
       },
       set(name: string) {
-        setStoredActiveWorkstream(cwd, name, opts);
+        setStoredActiveWorkstream(ctx, name, opts);
       },
       clear() {
-        clearStoredActiveWorkstream(cwd, opts);
+        clearStoredActiveWorkstream(ctx, opts);
       },
     },
   };
 }
 
-function getActiveWorkstream(cwd: string): string | null {
-  return getStoredActiveWorkstream(cwd);
+function getActiveWorkstream(ctx: ProjectContext): string | null {
+  requireProjectContext(ctx, 'getActiveWorkstream');
+  return getStoredActiveWorkstream(ctx);
 }
 
 // #3579 root-cause fix: read-only sibling of getActiveWorkstream, thin
@@ -647,12 +705,14 @@ function getActiveWorkstream(cwd: string): string | null {
 // silently changing the answer or losing the diagnostic reason. Self-heal
 // still happens — exactly once, wherever the real consuming call site invokes
 // getActiveWorkstream — this sibling just avoids triggering it prematurely.
-function peekActiveWorkstream(cwd: string): string | null {
-  return peekStoredActiveWorkstream(cwd);
+function peekActiveWorkstream(ctx: ProjectContext): string | null {
+  requireProjectContext(ctx, 'peekActiveWorkstream');
+  return peekStoredActiveWorkstream(ctx);
 }
 
-function setActiveWorkstream(cwd: string, name: string): void {
-  setStoredActiveWorkstream(cwd, name);
+function setActiveWorkstream(ctx: ProjectContext, name: string): void {
+  requireProjectContext(ctx, 'setActiveWorkstream');
+  setStoredActiveWorkstream(ctx, name);
 }
 
 // #3579 item 1: read-only diagnostic sibling of getActiveWorkstream, thin
@@ -660,12 +720,13 @@ function setActiveWorkstream(cwd: string, name: string): void {
 // fail-safe guards (init.progress, phase.complete) distinguish "no marker at
 // all" from "a marker exists but didn't resolve" without duplicating the
 // resolution predicate.
-function diagnoseUnresolvedActiveWorkstream(cwd: string): {
+function diagnoseUnresolvedActiveWorkstream(ctx: ProjectContext): {
   present: boolean;
   value: string | null;
   reason: 'invalid_name' | 'missing_workstream_dir' | null;
 } {
-  return diagnoseUnresolvedStoredActiveWorkstream(cwd);
+  requireProjectContext(ctx, 'diagnoseUnresolvedActiveWorkstream');
+  return diagnoseUnresolvedStoredActiveWorkstream(ctx);
 }
 
 // #3579 item 1: human-readable clause for diagnoseUnresolvedActiveWorkstream's
@@ -762,6 +823,15 @@ export = {
   createMemoryPointerAdapter,
   planningDir,
   planningRoot,
+  planningDirFrom,
+  planningRootFrom,
+  projectConfigPathFrom,
+  rootConfigPathFrom,
+  readScopedConfigValueFrom,
+  worktreesOptedOutFrom,
+  resolvePhaseIdConventionFrom,
+  listAvailableWorkstreamsFrom,
+  planningPathsFrom,
   projectConfigPath,
   rootConfigPath,
   resolveEnvWorkstream,

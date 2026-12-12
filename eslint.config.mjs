@@ -31,6 +31,7 @@ import noUnboundedDirnameWalk from './eslint-rules/no-unbounded-dirname-walk.cjs
 import normalizePathInContent from './eslint-rules/normalize-path-in-content.cjs';
 import requireFsOpFallback from './eslint-rules/require-fs-op-fallback.cjs';
 import noUnboundedSpawn from './eslint-rules/no-unbounded-spawn.cjs';
+import spawnTimeoutBelowBackstop from './eslint-rules/spawn-timeout-below-backstop.cjs';
 import noDuplicateFoldMarker from './eslint-rules/no-duplicate-fold-marker.cjs';
 import requireSubprocessTimeout from './eslint-rules/require-subprocess-timeout.cjs';
 import noExternalRequireInBin from './eslint-rules/no-external-require-in-bin.cjs';
@@ -49,6 +50,7 @@ import namedArgsSpecFromRegistry from './eslint-rules/named-args-spec-from-regis
 import directiveNamesIssue from './eslint-rules/directive-names-issue.cjs';
 import maxCommentBlockLines from './eslint-rules/max-comment-block-lines.cjs';
 import noAdhocEnvIsolation from './eslint-rules/no-adhoc-env-isolation.cjs';
+import noRawRootResolution from './eslint-rules/no-raw-root-resolution.cjs';
 
 const unconfinedPathJoinAllowlist = require('./eslint-rules/no-unconfined-path-join.allowlist.json');
 const adhocConfigMergeAllowlist = require('./eslint-rules/no-adhoc-config-merge.allowlist.json');
@@ -90,6 +92,7 @@ const localPlugin = {
     'normalize-path-in-content': normalizePathInContent,
     'require-fs-op-fallback': requireFsOpFallback,
     'no-unbounded-spawn': noUnboundedSpawn,
+    'spawn-timeout-below-backstop': spawnTimeoutBelowBackstop,
     'no-duplicate-fold-marker': noDuplicateFoldMarker,
     'require-subprocess-timeout': requireSubprocessTimeout,
     'no-external-require-in-bin': noExternalRequireInBin,
@@ -108,6 +111,7 @@ const localPlugin = {
     'directive-names-issue': directiveNamesIssue,
     'max-comment-block-lines': maxCommentBlockLines,
     'no-adhoc-env-isolation': noAdhocEnvIsolation,
+    'no-raw-root-resolution': noRawRootResolution,
   },
 };
 
@@ -260,6 +264,7 @@ export default tseslint.config(
       // #5334: tsc-generated runtime artifact — lint src/jsonc-edit.cts, not this.
       'gsd-core/bin/lib/jsonc-edit.cjs',
       'gsd-core/bin/lib/review-lane-runner.cjs',
+      'gsd-core/bin/lib/review-read-check.cjs',
       // #5963: tsc-generated runtime artifact — lint src/http-body-cap.cts, not this.
       'gsd-core/bin/lib/http-body-cap.cjs',
       // #6332: tsc-generated runtime artifacts — lint src/in-process-cli.cts and
@@ -469,6 +474,8 @@ export default tseslint.config(
       'gsd-core/bin/lib/package-legitimacy.cjs',
       // ADR-457: tsc-generated runtime artifact — lint the src/git-base-branch.cts source.
       'gsd-core/bin/lib/git-base-branch.cjs',
+      // #5231: tsc-generated runtime artifact — lint the src/git-commit-timeout.cts source.
+      'gsd-core/bin/lib/git-commit-timeout.cjs',
       // ADR-1213: tsc-generated runtime artifact — lint the src/capability-writer.cts source.
       'gsd-core/bin/lib/capability-writer.cjs',
       // issue #1754: tsc-generated runtime artifact — lint the src/cli-skew-check.cts source.
@@ -912,6 +919,19 @@ export default tseslint.config(
     },
   },
 
+  // ── first-party source — no-raw-root-resolution (#6047, ADR-4908 §6) ─────────
+  // Only src/project-context.cts resolves a root. gsd-core/bin/lib/** is the emitted copy of src/ and
+  // is not listed; tests/** assert git facts against real git on purpose.
+  {
+    files: ['src/**/*.cts', 'src/**/*.ts', 'bin/**/*.js', 'gsd-core/bin/*.cjs', 'gsd-core/bin/shared/**/*.cjs', 'hooks/**/*.js'],
+    plugins: {
+      local: localPlugin,
+    },
+    rules: {
+      'local/no-raw-root-resolution': 'error',
+    },
+  },
+
   // ── root *.mjs config files (#3059) ────────────────────────────────────────
   {
     files: ['*.mjs'],
@@ -980,6 +1000,13 @@ export default tseslint.config(
       // exemption surface. The only sanctioned escapes are an explicit `timeout` on
       // a raw spawn or the `// allow-spawn-timeout-ceiling: <reason>` marker.
       'local/no-unbounded-spawn': 'error',
+      // #7148: a spawn's bound is the process seam's hang backstop, not a performance budget. A
+      // `timeout`/`timeoutMs` between 0 and DEFAULT_TIMEOUT_MS (tests/helpers/process-seam.cjs) kills a
+      // healthy child on a slow runner and hides the kill behind empty stdout. Completion decides.
+      // Pre-existing sites are counted in eslint-rules/spawn-timeout-below-backstop.baseline.json: a file
+      // may not exceed its entry; headroom from removed sites stays until the generator's --write lowers it.
+      // No eslint-disable escape, same policy as no-unbounded-spawn.
+      'local/spawn-timeout-below-backstop': 'error',
       // Ban a bare numeric `timeout`/`timeoutMs` literal in tests (DEFECT.AD-HOC-TIMEOUT-LITERAL,
       // #4428): two independently-guessed copies of the same magic number can drift apart, or
       // collide exactly into a zero-margin race. No allowlist: the epic (#4445) migrated every

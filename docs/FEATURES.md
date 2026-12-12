@@ -44,6 +44,7 @@
   - [Multi-Agent Orchestration](#25-multi-agent-orchestration)
   - [Model Profiles](#26-model-profiles)
   - [Compact Content Mode](#4139-compact-content-mode)
+  - [Autopause](#4846-autopause)
 - [Brownfield Features](#brownfield-features)
   - [Codebase Mapping](#27-codebase-mapping)
   - [Existing Codebase Onboarding](#27b-existing-codebase-onboarding)
@@ -521,13 +522,13 @@
 
 ### 9. Phase Management
 
-**Commands:** `/gsd-phase`, `/gsd-phase --insert [N]`, `/gsd-phase --remove [N]`
+**Commands:** `/gsd-phase`, `/gsd-phase --insert [N] [--sibling]`, `/gsd-phase --remove [N]`
 
 **Purpose:** Dynamic roadmap modification during development.
 
 **Requirements:**
 - REQ-PHASE-01: Add MUST append a new phase to the end of the current roadmap
-- REQ-PHASE-02: Insert MUST use decimal numbering (e.g., 3.1) between existing phases
+- REQ-PHASE-02: Insert MUST use decimal numbering (e.g., 3.1) between existing phases; after a decimal phase it nests by default (`15.2` → `15.2.1`), `--sibling` joins the parent level (`15.3`), and bracket phase ids refuse a nested insert after a decimal phase (use `--sibling`)
 - REQ-PHASE-03: Remove MUST renumber all subsequent phases
 - REQ-PHASE-04: Remove MUST prevent removing phases that have been executed
 - REQ-PHASE-05: All operations MUST update ROADMAP.md and create/remove phase directories
@@ -993,6 +994,26 @@ it did before this feature existed.
 
 **See also:** [ADR-4139](adr/4139-compact-content-seam.md), [CONFIGURATION.md](CONFIGURATION.md#workflow-toggles), [USER-GUIDE.md](USER-GUIDE.md)
 
+---
+
+### 4846. Autopause
+
+**Command:** `/gsd-autopause [status | request | keep | logs]`, `/gsd-pause-work [--request-now | --keep-session]`
+
+**Purpose:** Let a long unattended run (an overnight `/gsd-execute-phase`, a coordinator driving worker sessions) pause itself before context runs out, clear, and continue from its own handoff, instead of stalling at the context warning or being auto-compacted into a lossy summary. Default off, Claude Code only (ADR-7025).
+
+**Requirements:**
+- REQ-AP-01: With `autopause.enabled` unset or false, the Stop and `SessionStart(clear)` hooks MUST produce no output and no write, and the context monitor's messages MUST be unchanged.
+- REQ-AP-02: With it on, at or above `autopause.threshold_used_pct` the Stop hook MUST ask the session to run `/gsd-pause-work` unattended, at most once per `autopause.request_interval_minutes`, never when `stop_hook_active` is set, and never when `guard_command` exits non-zero.
+- REQ-AP-03: Once the session's own role-keyed handoff pair is settled and newer than the session, the Stop hook MUST record `pending.<host_pid>.json` exclusively and start `clear_command` detached exactly once per pause; a `keep-session` request MUST prevent it. A session without a role has no role-keyed pair: it is still asked to pause, but it is never cleared, and `/gsd-pause-work` MUST say so when autopause is on.
+- REQ-AP-04: The `SessionStart(clear)` hook MUST claim only a fresh pending record addressed to its own Claude Code process, written by a different session, and MUST inject the handoff markdown (whole up to 32 KB, else its first 8 KB with the file left on disk) before the `STATE.md` excerpt and the `context_command` output. Its record MUST report the commit of the consumed handoff as `requested` only when `query commit` committed it, as `skipped` with the reason when `commit_docs`, `.gitignore` or an empty change made it commit nothing, and as `failed` with the reason, plus a note to the session, when the commit itself failed, even if `query commit` exited 0.
+- REQ-AP-05: Neither hook MUST ever exit non-zero or block a session on an internal error (crash policy ALLOW).
+- REQ-AP-06: `autopause.*_command` keys MUST be honored only from `~/.gsd/defaults.json` and the environment, never from a project's `.planning/config.json`.
+- REQ-AP-07: `/gsd-pause-work --request-now` MUST arm a pause for the session's next stop (the Stop hook acts on it unless the context reading is missing or stale, a request was made within `request_interval_minutes`, or `guard_command` vetoes it) and write no handoff itself, and the Stop hook MUST retire that request once it acts on it, whether by asking for the pause or by writing the pending record and attempting to start `clear_command` (even if it cannot start); `--keep-session` MUST pause without the clear; with autopause off or not installed the workflow MUST print the activation hint (Claude Code) or nothing (other runtimes).
+- REQ-AP-08: While autopause is on, the context monitor MUST give one signal: WARNING says to wrap up because the pause runs at the threshold, CRITICAL says context is nearly exhausted and the pause is requested at the next stop at or past the autopause threshold.
+
+**See also:** the design reasons are in [ADR-7025](adr/7025-autopause-host-hooks-and-clear-handoff.md), the file contract is in [autopause-contract](reference/autopause-contract.md), and the steps to turn it on are in [Pause and resume unattended](how-to/pause-and-resume-unattended.md).
+
 
 ---
 
@@ -1075,6 +1096,7 @@ the mapper. See [Post-Execute Codebase Drift Detection](FEATURES.md#27a-post-exe
 **What counts as drift:** additions are drift outside mapped territory;
 modifications and deletions are drift inside it.
 - New directory outside mapped paths (`new_dir`)
+- New file at the repository root, unmapped (`new_file`)
 - New barrel export at `(packages|apps)/*/src/index.*` (`barrel`)
 - New migration file (supabase/prisma/drizzle/src/migrations/…) (`migration`)
 - New route module under `routes/` or `api/` (`route`)
@@ -1346,6 +1368,7 @@ fix(03-01): correct auth token expiry
 - REQ-HOOK-06: All hooks MUST fail silently on any error
 - REQ-HOOK-07: The context meter's 100% MUST be the token count at which Claude Code auto-compacts — the window from `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else the `autoCompactWindow` setting `/autocompact` saves (per model under `modelSettings`, or top-level), else the model window, minus the 33k auto-compact buffer and lowered by `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` — and MUST be the model window when auto-compact is off (`autoCompactEnabled: false` in settings, or `DISABLE_AUTO_COMPACT` / `DISABLE_COMPACT`). The bridge's `remaining_percentage` MUST count down to the same point, so the context monitor warns before compaction
 - REQ-HOOK-08: Update banner MUST be opt-in and silent unless an update is available (PR #2795)
+- REQ-HOOK-09: The autopause hooks (`gsd-pause-hook.js` on `Stop`, `gsd-resume-hook.js` on `SessionStart(clear)`) are registered through `hooks/hooks.json` like every other managed hook, declare crash policy ALLOW, and MUST print nothing and write nothing unless `autopause.enabled` is true (ADR-7025). While it is on, the context monitor MUST give one signal instead of a prompt to tell the user (see [Autopause](autopause.md))
 
 **Statusline Display:**
 ```text
@@ -2508,7 +2531,7 @@ defaulting to `open`:
 
 `open` means recorded but not yet triaged, and it is the only value the gate assigns on its own.
 
-**Reconciliation and identity (the arguments are in [About the code-review pipeline's design choices](explanation/review-pipeline-design.md#how-the-disposition-ledger-reconciles-and-what-it-cannot-prove)).** The in-phase gate runs before `<NN>-REVIEW-FIX.md` exists, so every row it writes is `open`; `/gsd-code-review <N> --fix` records `fixed` and `skipped`. `--auto` iterations are reconciled from the `<NN>-REVIEW-FIX.iterN.md` backups, newest first, which are removed after the ledger has read them. A decision is carried forward only while the ID still names the same finding (the ledger records each title); a reused ID is recorded `open` and the earlier decision loses its row, reported on the console (#5802).
+**Reconciliation and identity (the arguments are in [About the code-review pipeline's design choices](explanation/review-pipeline-design.md#how-the-disposition-ledger-reconciles-and-what-it-cannot-prove)).** The in-phase gate runs before `<NN>-REVIEW-FIX.md` exists, so every row it writes is `open`; `/gsd-code-review <N> --fix` records `fixed` and `skipped`. `--auto` iterations are reconciled from the `<NN>-REVIEW-FIX.iterN.md` backups, newest first, which are removed after the ledger has read them. With `commit_docs` on, the backups of a degraded run are committed and kept, and a later converged run commits their removal, unless a per-phase override or a gitignored `.planning` skips the commit. A decision is carried forward only while the ID still names the same finding (the ledger records each title); a reused ID is recorded `open` and the earlier decision loses its row, reported on the console (#5802).
 
 **Ids with a review-scoped prefix are refused loudly, never skipped (#5802).** The id grammar is
 `<CR|BL|WR|IN>-NN`. A review heading such as `### W6-CR-01: …` is not read as a finding; it is counted
@@ -3002,8 +3025,11 @@ ADR-443 first. See [Configuration](CONFIGURATION.md#tdd-gate-models-executortdd-
 
 `check tdd-red-evidence` selects a parser by the captured report format. Node's
 built-in runner and Vitest (`tap` and `tap-flat`) share the TAP adapter; Maven
-Surefire and Failsafe share the JUnit XML adapter; `swift test` (swift-testing),
-Python `unittest` and `go test` text output have their own adapters. The command name does not
+Surefire and Failsafe and pytest (`--junitxml`) share the JUnit XML adapter; `swift test`
+(swift-testing), Python `unittest` and `go test` text output have their own adapters. In a pytest
+report, an `<error>` that pytest writes for a collection crash or a fixture failing in setup or
+teardown (`collection failure`, `failed on setup|teardown with "…"` from pytest 6.0, `test setup|teardown failure` before it) is a load
+failure, refused as `fixture_or_load_failure` and never a RED target (#6641). The command name does not
 select or bypass validation. Reports from other producers can use these same
 formats. Unsupported or malformed reports return `INVALID_RED` with
 `evidence.report_errors`; configure a supported reporter before proceeding.
@@ -3035,10 +3061,11 @@ not exist yet. The whole run is refused as `build_failure`, ahead of the generic
 Which paths count as test files is one list, `src/tdd-test-files.cts`, shared by the
 behavior-adding check and the RED-commit pathspec in `execute-phase.md` (a test pins the
 two together): `*.test.*`, `*.spec.*`, `tests/` or `test/` and `__tests__/` directories,
-`*_test.go`, `test_*.py`, `*_test.py`, `*_test.exs`, `*_spec.rb` and `*_test.rb`. Letter case
-is ignored on both sides: the router folds case itself and the gate passes the same list behind
-git's `:(icase)` pathspec magic, so a RED commit made only of `Tests/foo.rs` or `Foo.TEST.js` is
-found (#5766).
+`*_test.go`, `test_*.py`, `*_test.py`, `*_test.exs`, `*_spec.rb` and `*_test.rb`. The gate also
+matches a nested twin of each root-anchored entry (`tests/`, `__tests__/`, `test_*.py`), as the
+router does (#5181). Letter case is ignored on both sides: the router folds case itself and the
+gate passes the list behind git's `:(icase)` pathspec magic, so a RED commit made only of
+`Tests/foo.rs` or `Foo.TEST.js` is found (#5766).
 
 The upstream parsers (`tap-parser` and `saxes`) ship as reproducible bundles,
 including license notices, so installed runtimes need no `node_modules`.
@@ -3284,7 +3311,7 @@ Under an explicit project `resolve_model_ids: "omit"` on Claude Code, routing st
 
 **Requirements:**
 - REQ-DYNROUTE-01: `dynamic_routing.enabled` acts as a master switch; when `false` or block is absent, zero behavior change.
-- REQ-DYNROUTE-02: New resolver `resolveModelForTier(cwd, agent, attempt)` in `core.cjs` is the single call-site for orchestrator integration.
+- REQ-DYNROUTE-02: New resolver `resolveModelForTier(ctx, agent, attempt)` in `core.cjs` is the single call-site for orchestrator integration.
 - REQ-DYNROUTE-03: `max_escalations` caps the escalation chain to prevent runaway cost.
 
 **Reference issue:** [#3024](https://github.com/open-gsd/gsd-core/pull/3031)
@@ -4036,12 +4063,13 @@ See [Resolve verify-command path findings](how-to/resolve-verify-command-path-fi
 - REQ-INSP-03: Unknown or conflicting evidence serializes as `null` / `"unknown"` with a coded entry in `diagnostics[]` — never inferred, reconciled, or defaulted. Every key is always present; a key is never omitted to signal absence.
 - REQ-INSP-04: Argument errors fail loud (non-zero exit, typed `ERROR_REASON`); data gaps do not. v1 takes no arguments, and a stray positional or unknown flag is a usage error rather than a silently-ignored one.
 - REQ-INSP-05: Roadmap acceptance, verification status, and UAT items are reported side by side per phase and are never folded into a single verdict. A ROADMAP checkbox carries `authoritative: false` — completion is derived from disk state.
-- REQ-INSP-06: `accepted_phases` and `completed_plans` are independent fractions. `percent` is `null` whenever the scope is not `complete`, per the same rule the roadmap and progress surfaces follow.
+- REQ-INSP-06: `accepted_phases`, `completed_plans` and `halted_plans` are independent fractions. `percent` is `null` whenever the scope is not `complete`, per the same rule the roadmap and progress surfaces follow.
 - REQ-INSP-07: Payloads over ~50 KB use the existing `@file:` spill channel, resolved transparently before stdout.
+- REQ-INSP-08: A plan that stopped at a designed halt (`status: halted`, #2830) is reported beside the counts that include it: `halted` and `blocked_by` on each plan row (computed the way `phase-plan-index` computes them; CLI Tools lists where the two differ), `halted_count` beside `summary_count`, and `progress.halted_plans` beside `progress.completed_plans`. `hasSummary`, `summary_count` and `completed_plans` are unchanged. `halted: false` is meaningful only when no `summary_unreadable` diagnostic names the same SUMMARY file.
 
 The reason `planning inspect` maps into its own flat schema rather than serializing the internal snapshot is in [Why the planning read surfaces have separate schemas](explanation/planning-surface-schemas.md).
 
-**Composed, never re-derived.** Milestone identity and phase enumeration arrive via `buildPlanningSnapshot`; completion from `isPhaseComplete` (disk-strict); live-plan counting from `scanPhasePlans`; the percentage arithmetic from `clampPercent`; STATE fields from `stateFieldValue`; plan bodies from the Plan Document Module; requirement IDs from `parseRequirements`; UAT items from `parseUatItems`. Markdown structure is read through the Markdown Sectionizer and Markdown Table Model seams, so the Traceability table is resolved by column name against its registered schema rather than by a position-anchored regex.
+**Composed, never re-derived.** Milestone identity and phase enumeration arrive via `buildPlanningSnapshot`; completion from `isPhaseComplete` (disk-strict); live-plan counting from `scanPhasePlans`; the percentage arithmetic from `clampPercent`; STATE fields from `stateFieldValue`; plan bodies from the Plan Document Module; requirement IDs from `parseRequirements`; UAT items from `parseUatItems`; and the REQ-INSP-08 halt fields from `phase-plan-index`'s own halt read (its SUMMARY pairing, the halt predicate, `computeHaltPropagation` and its `depends_on` resolver). Markdown structure is read through the Markdown Sectionizer and Markdown Table Model seams, so the Traceability table is resolved by column name against its registered schema rather than by a position-anchored regex.
 
 **Known limit — task-scoped file provenance.** A `<task>` declares the files it plans to touch, but `SUMMARY.md`'s `## Files Created/Modified` describes the whole plan. Spreading that list across a plan's tasks would be inference, so a task's `changed_files` is populated only where the summary attributes files to that specific task; otherwise it is `null` with `provenance: "plan_scoped"`. Closing this needs a change to the SUMMARY format, not to the reader.
 
@@ -4107,7 +4135,7 @@ The reason the contract does not reuse `planning inspect`'s schema is in [Why th
 
 **It costs up to three bounded git calls per boundary.** Deriving `next` from the smart-entry classifier means inheriting its git signals — `git status --porcelain`, and `git log @{u}..HEAD`. Each is timeout-bounded and swallows every error, so nothing can hang or fail because of it, but a command like `phase add` did not previously touch git at all. "Invisible to the parent command" is exact about exit code and output; it is not a claim about latency.
 
-**Known limits:** an empty `phases: []` cannot be told apart from "no `ROADMAP.md`" or "roadmap unreadable" — the `1.0` schema carries no diagnostic channel, and `planning inspect` is the surface that does. `status` is read from the roadmap's Progress-table Status cell by its leading word (prose after it is ignored): `Complete` → `complete`, `In Progress` / `Planned` → `in_progress`, and `Not started`, `Deferred` or no recognized word → `pending`. A roadmap phase marked `Deferred` is reported as `pending`, because the roadmap vocabulary has five words and this contract has three values; inventing a fourth wire value would break every existing reader. `phases[]` is not milestone-scoped, so a long-running project lists every phase it has ever had.
+**Known limits:** an empty `phases: []` cannot be told apart from "no `ROADMAP.md`" or "roadmap unreadable" — the `1.0` schema carries no diagnostic channel, and `planning inspect` is the surface that does. `status` is read from the roadmap's Progress-table Status cell by its leading word (prose after it is ignored): `Complete` (also spelled `Completed`) → `complete`, `In Progress` / `Planned` → `in_progress`, and `Not started`, `Deferred` or no recognized word → `pending`. A roadmap phase marked `Deferred` is reported as `pending`, because the roadmap vocabulary has five words and this contract has three values; inventing a fourth wire value would break every existing reader. `phases[]` is not milestone-scoped, so a long-running project lists every phase it has ever had.
 
 **Reference:** [Consume the state contract](how-to/consume-the-state-contract.md) · [Consume the planning snapshot](how-to/consume-the-planning-snapshot.md)
 

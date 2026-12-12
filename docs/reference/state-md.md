@@ -114,17 +114,17 @@ paused_at: null
 
 ### Status values
 
-`normalizeStateStatus()` in `gsd-core/bin/lib/state-document.cjs` maps raw body text to these canonical values:
+`normalizeStateStatus()` in `gsd-core/bin/lib/state-document.cjs` maps the whole raw `Status` value to these canonical values. Matching is on the whole value, ignoring case and extra spaces; text that merely contains a status word is not matched and is returned unchanged (#4186):
 
-| Canonical value | Matched text (case-insensitive) |
+| Canonical value | Matched value (whole field, case-insensitive) |
 |---|---|
-| `discussing` | contains `discussing` |
-| `planning` | contains `planning` or `ready to plan` |
-| `executing` | contains `executing`, `in progress`, or `ready to execute` |
-| `verifying` | contains `verif` |
-| `completed` | contains `complete` or `done` |
-| `paused` | contains `paused` or `stopped`, or `paused_at` is present |
-| `unknown` | none of the above |
+| `discussing` | `discussing` |
+| `planning` | `planning`, `ready to plan`, `planning complete`, or `planning phase N` |
+| `executing` | `executing`, `in progress`, `ready to execute`, or `executing phase N` |
+| `verifying` | `verifying`, `phase complete — ready for verification`, or `verifying phase N` |
+| `completed` | `completed`, `complete`, `done`, `phase complete`, `phase N complete`, `all phases complete`, `milestone complete`, `<version> milestone complete`, `awaiting next milestone`, or `complete ✓` |
+| `paused` | `paused`, `stopped`, or `paused_at` is present |
+| `unknown` | `unknown` or an empty value |
 
 A frontmatter `status: paused` that nothing clears can be repaired with `state session-resume`: when no `Paused At:` line (and no frontmatter `paused_at`) claims the pause and the body `Status:` line names a non-paused status, it rewrites the frontmatter `status` to that status through the ordinary write path. It reports `status: { before, after, cleared }` and leaves a project with a `Paused At:` line untouched. See [CLI-TOOLS.md](../CLI-TOOLS.md) for the per-session pause verbs.
 
@@ -236,6 +236,8 @@ Updated after each plan completion.
 **Pending Todos** — one bullet per pending todo (`- [date] [area] title — [todo file](repo-relative path) — Needs ...`, capped at 240 characters; repo-relative link keeps the cap independent of checkout path length). Captured via `/gsd-capture`.
 
 **Blockers/Concerns** — issues affecting future work, prefixed with the originating phase. Added via `gsd-tools state add-blocker`; resolved via `gsd-tools state resolve-blocker`.
+
+**What a plan executor reads (#6388).** Plan execution — the `gsd-executor` agent and inline execution through `execute-plan.md` — does not load the whole file. Through the shared block in `gsd-core/references/executor-state-sections.md` it reads three sections with `gsd-tools query state.get <name> --raw`, each taking the first name that returns text: `Current Position`; `Decisions`, then `Decisions Made`; `Blockers/Concerns`, then `Blockers` (the heading `state add-blocker` creates when none exists), then `Concerns`. Quick-task history, Performance Metrics and the other sections stay out of its context, however large they grow. `state.get` matches a heading of level 2 or deeper and stops at the next heading of its own level or higher, or at a level-3 heading (where the state writers end a section), so `####` and deeper subheadings stay in the section; it ignores `#` lines inside fenced code, and it checks for a `**Name:**` or `Name:` field line before it looks for a heading — so a stray `Blockers:` line anywhere in the file is returned instead of a `### Blockers` section. A writer-accepted `### Accumulated … Decisions` heading cannot be named this way; when no decisions section is found, the executor falls back to reading STATE.md for its decisions section. It also reads the whole file when a task's `<read_first>` or action names STATE.md, or names another section. The reads resolve the project and workstream exactly as `state.load` does; a spawned executor takes a `--ws` workstream from the `<workstream>GSD_WS="…"</workstream>` line of its spawn prompt (execute-phase, `execute-plan.md`'s Pattern A and segment spawns, quick, quick-batch), its only source for it. A plan's `@`-reference to its own scope's STATE.md is covered by the section reads; one to another workstream's STATE.md is read as usual. `state.load`'s own output is unchanged.
 
 ### Session Continuity
 

@@ -490,7 +490,7 @@ const COVERED = {
     // local was 69.7% — timeout inflation. Floor = 54 - 2 margin.
     // CI run 33012034388 (2026-08-25, #3881 ratchet): measured 75.51%. Floor =
     // floor(75.51) - 1 = 74.
-    minScore: 74,
+    minScore: 79,
   },
   'active-workstream-store': {
     cjs: 'gsd-core/bin/lib/active-workstream-store.cjs',
@@ -663,12 +663,12 @@ const COVERED = {
   },
   // #4998 review (trek-e 5563202317 Nit 6, 5608265301 Minor 4): the STATE.md and
   // planning-document field readers and writers #4998 grew.
-  // state-document: CI run 39742269013 (job 119702274448) measured 50.47% in a 94-minute
-  // job. floor(50.47) - 1 = 49 is below the range minimum, so minScore stays at 50.
+  // state-document: #7010 (PR #7034, CI run 47688007074, job 146261770457) measured 55.02%;
+  // floor(55.02) - 1 = 54 (up from #4998's 50.47% / floor 50 in a 94-minute job).
   // 140 is about 1.5x the measured job time.
   'state-document': {
     cjs: 'gsd-core/bin/lib/state-document.cjs',
-    minScore: 50,
+    minScore: 54,
     timeoutMinutes: 140,
   },
   // planning-document.test.cjs requires the module through a MODULE_PATH constant, which

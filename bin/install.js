@@ -634,7 +634,7 @@ const {
 // #5759: bounded config.json reader shared with the runtime (non-blocking open, regular file, 1 MiB cap).
 const { readConfigFileBounded } = require(path.join(_gsdLibDir, 'config-file-read.cjs'));
 // #6032: the owner names the project config path; the installer's walk-up probe takes it from there.
-const { rootConfigPath: gsdRootConfigPath } = require(path.join(_gsdLibDir, 'planning-workspace.cjs'));
+const { rootConfigPathFrom: gsdRootConfigPath } = require(path.join(_gsdLibDir, 'planning-workspace.cjs'));
 let _capabilityRegistry;
 try {
   _capabilityRegistry = require(path.join(_gsdLibDir, 'capability-registry.cjs'));
@@ -666,6 +666,13 @@ try {
   });
 } catch (_) {
   _installedCapabilityRegistry = _capabilityRegistry;
+}
+
+/** Whether the frozen registry lists `runtime` in a capability's `runtimeCompat.supported` (false when unknown). */
+function _capabilitySupportsRuntime(capabilityId, runtime) {
+  const cap = _capabilityRegistry && _capabilityRegistry.capabilities && _capabilityRegistry.capabilities[capabilityId];
+  const supported = cap && cap.runtimeCompat && cap.runtimeCompat.supported;
+  return Array.isArray(supported) && supported.includes(runtime);
 }
 
 /**
@@ -4927,13 +4934,20 @@ function stripCodexGsdAgentSections(content) {
     return false;
   });
 
-  return removeContentRanges(
-    content,
-    sections.map((section) => ({
-      start: section.start,
-      end: managedTomlSectionRemovalEnd(content, section),
-    })),
-  );
+  const removedAgentsTable = sections.find((section) => !section.array && section.path === 'agents');
+  const preservedScalars = removedAgentsTable
+    ? extractCodexUserAgentsScalars(content.slice(removedAgentsTable.start, removedAgentsTable.end))
+    : [];
+  return {
+    content: removeContentRanges(
+      content,
+      sections.map((section) => ({
+        start: section.start,
+        end: managedTomlSectionRemovalEnd(content, section),
+      })),
+    ),
+    preservedScalars,
+  };
 }
 
 /** Standalone managed-marker lines, ignoring marker text inside multiline strings. */
@@ -4994,8 +5008,9 @@ function stripGsdFromCodexConfig(content) {
     // [features], and only a table with an empty body loses its header.
     let cleaned = stripCodexHooksFeatureAssignments(content, codexHooksOwnership);
     cleaned = stripInjectedCodexFeatureKeys(cleaned);
-    const preservedScalars = extractCodexUserAgentsScalars(cleaned);
-    cleaned = stripCodexGsdAgentSections(cleaned);
+    // Restore scalars only from a removed table. Mixed user tables stay in place.
+    const { content: withoutGsdAgents, preservedScalars } = stripCodexGsdAgentSections(cleaned);
+    cleaned = withoutGsdAgents;
     cleaned = stripEmptyManagedCodexTables(cleaned);
     cleaned = cleaned.replace(/^(?:\r?\n)+/, '').trimEnd();
     if (preservedScalars.length > 0) {
@@ -5052,7 +5067,7 @@ function stripGsdFromCodexConfig(content) {
   }
 
   // Remove [agents.gsd-*] sections + the managed known-scalar [agents] table.
-  cleaned = stripCodexGsdAgentSections(cleaned);
+  cleaned = stripCodexGsdAgentSections(cleaned).content;
 
   // Remove truly empty managed tables, never look-alike headers in user strings.
   cleaned = stripEmptyManagedCodexTables(cleaned);
@@ -9141,6 +9156,21 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     }
   }
 
+  // #6522: Kimi's native config.toml is stripped last, so a symlink the strip refuses, or a directory it
+  // cannot write its temp file into, used to surface as an uncaught throw after the profile marker,
+  // agents, skills and hooks were already removed. Refuse here, before anything is removed.
+  if (resolveInstallPlan(runtime).hooksSurface === 'kimi-hooks-toml') {
+    const kimiRefusal = hooksSurface.kimiHooksTomlRemovalRefusal(
+      path.join(resolveKimiHooksTomlDir({ runtime }), 'config.toml'),
+    );
+    if (kimiRefusal) {
+      console.error(`  ${yellow}⚠${reset} ${kimiRefusal}`);
+      console.error('  Nothing was uninstalled.\n');
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   let removedCount = 0;
 
   // #5716: the config.toml strip further down refuses a symlinked config.toml it would
@@ -11981,6 +12011,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // symlinked one is refused HERE, before this install writes its shared hooks and skills, when
   // the install would have to write the managed block into a file that does not hold it yet. A
   // link whose target already carries the block proceeds: the writer refuses only if it changes.
+  // #6524: the Windsurf hooks.json refusals (symlink policy, a directory that cannot take the temp file)
+  // run HERE, before the first file of this install is written, instead of inside writeWindsurfHooksJson.
+  if (plan.hooksSurface === 'windsurf-hooks-json') {
+    hooksSurface.windsurfHooksJsonInstallPreflight(targetDir, src, { platform: process.platform });
+  }
+
   if (plan.hooksSurface === 'kimi-hooks-toml') {
     const kimiConfigToml = path.join(resolveKimiHooksTomlDir({ runtime }), 'config.toml');
     let current = '';
@@ -14548,6 +14584,19 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   const configReloadCommand = isGlobal
     ? buildHookCommand(targetDir, 'gsd-config-reload.js', hookOpts)
     : localCmd('gsd-config-reload.js');
+  // #7027: the autopause Stop hook. Inert unless autopause.enabled; registered like every other managed hook.
+  // Claude-only (runtimeCompat of the autopause capability): every other runtime omits the key, so its row is skipped.
+  const pauseHookCommand = !_capabilitySupportsRuntime('autopause', runtime)
+    ? undefined
+    : isGlobal
+      ? buildHookCommand(targetDir, 'gsd-pause-hook.js', hookOpts)
+      : localCmd('gsd-pause-hook.js');
+  // #7028: the autopause SessionStart(clear) resume hook, gated like the Stop hook above.
+  const resumeHookCommand = !_capabilitySupportsRuntime('autopause', runtime)
+    ? undefined
+    : isGlobal
+      ? buildHookCommand(targetDir, 'gsd-resume-hook.js', hookOpts)
+      : localCmd('gsd-resume-hook.js');
 
   // #3002 CR: when resolveNodeRunner() returns null, every dependent JS-hook
   // command is null too. Emit one warning here so the operator sees the cause
@@ -14582,6 +14631,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     readGuardCommand,
     readInjectionScannerCommand,
     configReloadCommand,
+    pauseHookCommand,
+    resumeHookCommand,
     hookOpts,
     localCmd,
     localShellCmd,

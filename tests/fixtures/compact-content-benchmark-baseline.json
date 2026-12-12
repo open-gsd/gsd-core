@@ -8,39 +8,39 @@
   "label": "PROXY-TOKENIZER DELTA — gpt-tokenizer is a stand-in; Anthropic publishes no tokenizer for Claude 3+. The on/off COMPARISON is exact under this pinned tokenizer; absolute counts are not Claude's real token counts.",
   "splits": {
     "complete-milestone": {
-      "offTokens": 14276,
-      "onTokens": 9313,
-      "reductionPct": 34.76
+      "offTokens": 14500,
+      "onTokens": 9425,
+      "reductionPct": 35
     },
     "docs-update": {
-      "offTokens": 14993,
-      "onTokens": 12541,
-      "reductionPct": 16.35
+      "offTokens": 15105,
+      "onTokens": 12653,
+      "reductionPct": 16.23
     },
     "execute-phase": {
-      "offTokens": 26292,
-      "onTokens": 24024,
-      "reductionPct": 8.63
+      "offTokens": 26469,
+      "onTokens": 24089,
+      "reductionPct": 8.99
     },
     "new-project": {
-      "offTokens": 15030,
-      "onTokens": 13086,
-      "reductionPct": 12.93
+      "offTokens": 15514,
+      "onTokens": 13570,
+      "reductionPct": 12.53
     },
     "plan-phase": {
-      "offTokens": 30122,
-      "onTokens": 25854,
-      "reductionPct": 14.17
+      "offTokens": 30290,
+      "onTokens": 25910,
+      "reductionPct": 14.46
     },
     "verify-work": {
-      "offTokens": 15667,
-      "onTokens": 12942,
-      "reductionPct": 17.39
+      "offTokens": 15847,
+      "onTokens": 13122,
+      "reductionPct": 17.2
     }
   },
   "aggregate": {
-    "offTokens": 116380,
-    "onTokens": 97760,
-    "reductionPct": 16
+    "offTokens": 117725,
+    "onTokens": 98769,
+    "reductionPct": 16.1
   }
 }

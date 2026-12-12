@@ -26,6 +26,7 @@ const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
 const {
   ResolverFailedError,
 } = require('../gsd-core/bin/lib/task-content-resolution.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 /**
  * NOT a subprocess spawn timeout. Fixture DATA inside a fakeCapabilities
@@ -80,7 +81,7 @@ describe('task resolve-content (rows 17-19)', () => {
     t.after(() => readMock.mock.restore());
 
     assert.throws(
-      () => routeResolveContent({ args: ['task', 'resolve-content'], cwd: dir, raw: false }),
+      () => routeResolveContent({ args: ['task', 'resolve-content'], ctx: resolveProjectContext(dir), raw: false }),
       ExitError,
     );
   });
@@ -93,7 +94,7 @@ describe('task resolve-content (rows 17-19)', () => {
       () =>
         routeResolveContent({
           args: ['task', 'resolve-content', '--plan', '01-PLAN.md'],
-          cwd: dir,
+          ctx: resolveProjectContext(dir),
           raw: false,
         }),
       ExitError,
@@ -109,7 +110,7 @@ describe('task resolve-content (rows 17-19)', () => {
       () =>
         routeResolveContent({
           args: ['task', 'resolve-content', '--plan', '01-PLAN.md', '--task-id', 'nope:999'],
-          cwd: dir,
+          ctx: resolveProjectContext(dir),
           raw: false,
         }),
       (err) => {
@@ -154,7 +155,7 @@ describe('task resolve-content (rows 17-19)', () => {
       routeResolveContent(
         {
           args: ['task', 'resolve-content', '--plan', '01-PLAN.md', '--task-id', 'test:1'],
-          cwd: dir,
+          ctx: resolveProjectContext(dir),
           raw: true,
         },
         { loadCapabilities: () => fakeCapabilities, resolveTaskContentFn },
@@ -194,7 +195,7 @@ describe('task resolve-content (rows 17-19)', () => {
         routeResolveContent(
           {
             args: ['task', 'resolve-content', '--plan', '01-PLAN.md', '--task-id', 'test:1'],
-            cwd: dir,
+            ctx: resolveProjectContext(dir),
             raw: true,
           },
           {
@@ -221,7 +222,7 @@ describe('task resolve-content (rows 17-19)', () => {
     const stderr = captureStderr(() => {
       try {
         routeResolveContent(
-          { args: ['task', 'resolve-content', '--plan', '01-PLAN.md', '--task-id', 'test:--flag'], cwd: dir, raw: true },
+          { args: ['task', 'resolve-content', '--plan', '01-PLAN.md', '--task-id', 'test:--flag'], ctx: resolveProjectContext(dir), raw: true },
           { loadCapabilities: () => caps },
         );
       } catch (err) {
@@ -242,7 +243,7 @@ describe('task resolve-content (rows 17-19)', () => {
       try {
         routeResolveContent({
           args: ['task', 'resolve-content', '--plan', escapingPath, '--task-id', 'test:1'],
-          cwd: dir,
+          ctx: resolveProjectContext(dir),
           raw: false,
         });
       } catch (err) {
@@ -266,7 +267,7 @@ describe('task resolve-content (rows 17-19)', () => {
       routeResolveContent(
         {
           args: ['task', 'resolve-content', '--plan', '01-PLAN.md', '--task-id', 'notrackerprefix'],
-          cwd: dir,
+          ctx: resolveProjectContext(dir),
           raw: true,
         },
         { loadCapabilities: () => [] },

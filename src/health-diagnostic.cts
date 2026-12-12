@@ -160,6 +160,7 @@ const { rebuildStateTransaction } = stateTransitionMod;
 import { realClock } from './clock.cjs';
 import { platformReadSync as safeReadFile, platformWriteSync } from './shell-command-projection.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Evaluator ──────────────────────────────────────────────────────────────
 
@@ -237,13 +238,13 @@ interface RepairPaths {
  * `milestone complete` archives to and `init.complete-milestone` reports, and the same pair the
  * W018 detection (`buildMilestoneArchiveStatusField`, `planning-snapshot.cts`) compares.
  */
-function repairPaths(cwd: string): RepairPaths {
+function repairPaths(ctx: ProjectContext): RepairPaths {
   // #3749: the config base is PROJECT-aware but deliberately NOT workstream-scoped — under
   // GSD_PROJECT, config.json belongs to `.planning/<project>/` (the same base
   // init.new-project's config_path names). planningDir(cwd, null) is exactly that base: project
   // env honored, ws env suppressed. MILESTONES.md and milestones/ follow the workstream (#5881).
-  const rootBase = planningDir(cwd, null);
-  const wsBase = planningDir(cwd);
+  const rootBase = planningDir(ctx, null);
+  const wsBase = planningDir(ctx);
   return {
     rootBase,
     configPath: path.join(rootBase, 'config.json'),
@@ -336,11 +337,12 @@ interface RepairOutcome {
  * caller).
  */
 function runRepairAction(
-  cwd: string,
+  ctx: ProjectContext,
   action: RemedyAction,
   paths: RepairPaths,
   args: Record<string, unknown> = {},
 ): RepairOutcome {
+  const cwd = ctx.projectRoot;
   const { rootBase, configPath, statePath, milestonesPath, milestonesArchiveDir } = paths;
 
   switch (action) {
@@ -369,7 +371,7 @@ function runRepairAction(
 
     case REMEDY_ACTION.REGENERATE_STATE: {
       const extraDetails: { action: string; success: boolean; path?: string }[] = [];
-      const milestone = getMilestoneInfo(cwd).value;
+      const milestone = getMilestoneInfo(ctx).value;
       const projectRef = path
         .relative(cwd, path.join(rootBase, 'PROJECT.md'))
         .split(path.sep)
@@ -404,7 +406,7 @@ function runRepairAction(
       }
       writeStateMd(statePath, stateContent, rebuildStateTransaction({
         snapshot: extractFrontmatter(priorState, statePath),
-      }), cwd);
+      }), ctx);
       return { success: true, path: 'STATE.md', extraDetails };
     }
 
@@ -498,15 +500,16 @@ function runRepairAction(
  * it.
  */
 function applyRepairs(
-  cwd: string,
+  ctx: ProjectContext,
   diagnostics: Diagnostic[],
   repair: boolean,
   backfill: boolean,
 ): { applied: string[]; refused: string[]; details: RepairDetail[] } {
+  requireProjectContext(ctx, 'applyRepairs');
   const applied: string[] = [];
   const refused: string[] = [];
   const details: RepairDetail[] = [];
-  const paths = repairPaths(cwd);
+  const paths = repairPaths(ctx);
 
   // #5291: a legacy-status repair is the CURE for the refusal the pre-check
   // below enforces, so it runs first (a report edit is its only write and it
@@ -518,7 +521,7 @@ function applyRepairs(
       if (remedy.action !== REMEDY_ACTION.REPAIR_VERIFICATION_STATUS || remedy.risk === REMEDY_RISK.DESTRUCTIVE) continue;
       statusRepairs.add(diagnostic);
       try {
-        const outcome = runRepairAction(cwd, remedy.action, paths, remedy.args);
+        const outcome = runRepairAction(ctx, remedy.action, paths, remedy.args);
         details.push({
           code,
           action: remedy.action,
@@ -547,7 +550,7 @@ function applyRepairs(
   let abortMessage: string | null = null;
   if (regenerateRequested) {
     try {
-      assertVerificationReportsReadable('', cwd);
+      assertVerificationReportsReadable('', ctx);
     } catch (err) {
       abortMessage = err instanceof Error ? err.message : String(err);
     }
@@ -586,7 +589,7 @@ function applyRepairs(
     }
 
     try {
-      const outcome = runRepairAction(cwd, remedy.action, paths);
+      const outcome = runRepairAction(ctx, remedy.action, paths);
       if (outcome.extraDetails) {
         for (const extra of outcome.extraDetails) {
           details.push({ code, action: extra.action, success: extra.success, ...(extra.path ? { path: extra.path } : {}) });

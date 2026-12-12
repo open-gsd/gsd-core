@@ -1,7 +1,7 @@
 {
   "id": "advisor-prefilter",
   "role": "feature",
-  "version": "1.24.0",
+  "version": "1.25.0",
   "title": "Advisor pre-filter",
   "description": "Opt-in, advisory consult of the Claude Code session advisor before the next review gate: asks whether the phase output is final and internally consistent given everything already reviewed this session. A same-context pre-filter that runs before the cold-subagent reviewers (gsd-code-reviewer, gsd-verifier, gsd-security-auditor, gsd-plan-checker) and never replaces or blocks them. Silent no-op when the session has no advisor tool.",
   "tier": "full",

@@ -13,8 +13,7 @@
  * `GSD_REQUIRE_BASH_TOOLS` is set (docs/how-to/make-a-missing-test-tool-fail.md).
  */
 
-const { spawnSync } = require('node:child_process');
-const { PROBE_TIMEOUT_MS } = require('./timeouts.cjs');
+const { runHook, OUTCOME } = require('./process-seam.cjs');
 
 /**
  * The switches under which a missing tool is a failure, never a skip: a skipped suite there would
@@ -24,16 +23,31 @@ const REQUIRE_ENV_KEYS = ['CI', 'GSD_REQUIRE_BASH_TOOLS'];
 
 /** True when `cmd` resolves on PATH under bash. `cmd` is an argument to the probe, never part of its shell text. */
 function have(cmd) {
-  const r = spawnSync('bash', ['-c', 'command -v -- "$1"', 'bash', cmd], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
-  return !r.error && r.status === 0;
+  // Through the process seam (#7179): the seam's default backstop applies. A bash that cannot start
+  // (including win32 with no Git Bash, where runHook returns spawn_failed) is not an EXITED outcome,
+  // so it reads as "tool absent": off CI a skip, under CI or GSD_REQUIRE_BASH_TOOLS a load-time throw
+  // from skipUnless. A seam that cannot run at all (win32 with gsd-core/bin/lib unbuilt) throws its
+  // own "run npm run build:lib" error, which is not caught here and surfaces as itself.
+  const r = runHook('-c', ['command -v -- "$1"', 'bash', cmd], { interpreter: 'bash' });
+  return r.outcome === OUTCOME.EXITED && r.exitCode === 0;
 }
 
+const FAIL_INSTEAD_HINT = '; set GSD_REQUIRE_BASH_TOOLS=1 to fail instead of skipping';
+
 /** Register the skip as a named skipped test, so it shows in the run summary and the reporter events. */
-function announceSkip(reason) {
+function announceSkip(reason, hint = FAIL_INSTEAD_HINT) {
   const { test } = require('node:test');
-  test(`bash-block behavior tests skipped on this host: ${reason}`, {
-    skip: `${reason}; set GSD_REQUIRE_BASH_TOOLS=1 to fail instead of skipping`,
-  }, () => {});
+  const title = `bash-block behavior tests skipped on this host: ${reason}`;
+  test(title, { skip: `${reason}${hint}` }, () => {});
+}
+
+/**
+ * A skip for a host fact no switch can change (the fence is POSIX bash, so win32 never runs it):
+ * announced like a missing tool, without the GSD_REQUIRE_BASH_TOOLS hint, which would not help.
+ */
+function platformSkip(reason, announce = announceSkip) {
+  announce(reason, '');
+  return reason;
 }
 
 /**
@@ -57,4 +71,4 @@ function createSkipUnless({ have: haveTool = have, env = process.env, announce =
  */
 const skipUnless = createSkipUnless();
 
-module.exports = { have, skipUnless, createSkipUnless, REQUIRE_ENV_KEYS };
+module.exports = { have, skipUnless, createSkipUnless, platformSkip, REQUIRE_ENV_KEYS };

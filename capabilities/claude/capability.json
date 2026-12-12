@@ -1,7 +1,7 @@
 {
   "id": "claude",
   "role": "runtime",
-  "version": "1.24.0",
+  "version": "1.25.0",
   "title": "Claude Code",
   "description": "Anthropic Claude Code — primary development runtime; tier-1 support with full hook surface and skills-based global install.",
   "tier": "core",
@@ -35,6 +35,9 @@
           "prefix": "gsd-",
           "nesting": "flat",
           "recursive": false,
+          "excludeSuffixes": [
+            ".compact.md"
+          ],
           "converter": null
         }
       ],
@@ -53,6 +56,9 @@
           "prefix": "gsd-",
           "nesting": "flat",
           "recursive": false,
+          "excludeSuffixes": [
+            ".compact.md"
+          ],
           "converter": null
         }
       ]
@@ -115,7 +121,6 @@
       "legacyCommandsGsdInstallMigration": true,
       "legacyCommandsGsdUninstall": "global",
       "hyphenNameAgentBody": true,
-      "skipCompactAgents": true,
       "omitBashRunnerOnWindows": true,
       "powershellHooksOnWindows": true,
       "specRootSkillPass": true,

@@ -16,6 +16,7 @@ const {
   providerAvailability,
   planResearch,
 } = require('../gsd-core/bin/lib/research-provider.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ---------------------------------------------------------------------------
 // Shared fake-store helpers
@@ -46,7 +47,7 @@ describe('research-provider: TRACER — docs question, store miss', () => {
     const result = await planResearch({
       questions: [{ text: 'How does React useState work?', kind: 'docs' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: FULL_CONFIG,
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -71,7 +72,7 @@ describe('research-provider: fresh cache hit', () => {
     const result = await planResearch({
       questions: [{ text: 'lodash chunk docs', kind: 'docs' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: FULL_CONFIG,
       store: makeFakeStore({ hit: true, stale: false }),
     });
@@ -91,7 +92,7 @@ describe('research-provider: stale cache', () => {
     const result = await planResearch({
       questions: [{ text: 'lodash chunk docs', kind: 'docs' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: FULL_CONFIG,
       store: makeFakeStore({ hit: true, stale: true }),
     });
@@ -185,7 +186,7 @@ describe('research-provider: providerAvailability', () => {
     const result = await planResearch({
       questions: [{ text: 'latest trends in AI', kind: 'web' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: { exa_search: false, tavily_search: true },
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -247,7 +248,7 @@ describe('research-provider: terminal fallback to websearch', () => {
     const result = await planResearch({
       questions: [{ text: 'current js bundler comparison', kind: 'web' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: noPremiConfig,
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -275,7 +276,7 @@ describe('research-provider: serply is opt-in (#4942)', () => {
     const result = await planResearch({
       questions: [{ text: 'current js bundler comparison', kind }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config,
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -324,6 +325,79 @@ describe('research-provider: serply is opt-in (#4942)', () => {
 });
 
 // ---------------------------------------------------------------------------
+// #7005: WebRouter is an opt-in web-discovery provider (no key to detect)
+// ---------------------------------------------------------------------------
+
+describe('research-provider: webrouter is opt-in (#7005)', () => {
+  const NO_PREMIUM = {
+    exa_search: false,
+    tavily_search: false,
+    brave_search: false,
+    firecrawl: false,
+    ref_search: false,
+    perplexity: false,
+    serply_search: false,
+  };
+
+  async function pickWeb(config, kind = 'web') {
+    const result = await planResearch({
+      questions: [{ text: 'current js bundler comparison', kind }],
+      ecosystem: 'npm',
+      cwd: '/tmp',
+      config,
+      store: makeFakeStore({ hit: false, stale: false }),
+    });
+    return result.items[0].fetch.provider;
+  }
+
+  test('webrouter sits after serply and immediately before the websearch terminal', () => {
+    const web = PROVIDER_WATERFALL.web;
+    assert.ok(web.includes('webrouter'));
+    assert.ok(web.indexOf('serply') < web.indexOf('webrouter'));
+    assert.equal(web.indexOf('webrouter') + 1, web.indexOf('websearch'));
+    assert.equal(web[web.length - 1], 'websearch');
+  });
+
+  test('webrouter is not in the docs or scrape waterfalls (control)', () => {
+    assert.ok(!PROVIDER_WATERFALL.docs.includes('webrouter'));
+    assert.ok(!PROVIDER_WATERFALL.scrape.includes('webrouter'));
+  });
+
+  test('webrouter is unavailable unless webrouter_search is truthy', () => {
+    for (const unset of [undefined, null, false, 0, '']) {
+      assert.equal(providerAvailability({ webrouter_search: unset }).webrouter, false);
+    }
+    assert.equal(providerAvailability(NO_PREMIUM).webrouter, false);
+    assert.equal(providerAvailability({}).webrouter, false);
+    assert.equal(providerAvailability().webrouter, false);
+    assert.equal(providerAvailability({ webrouter_search: true }).webrouter, true);
+  });
+
+  test('unset webrouter_search falls through to websearch (nothing sent to WebRouter) (control)', async () => {
+    assert.equal(await pickWeb(NO_PREMIUM), 'websearch');
+    assert.equal(await pickWeb({}), 'websearch');
+  });
+
+  test('only webrouter_search enabled picks webrouter for web questions', async () => {
+    assert.equal(await pickWeb({ ...NO_PREMIUM, webrouter_search: true }), 'webrouter');
+  });
+
+  test('every earlier web provider still wins over webrouter (control)', async () => {
+    assert.equal(await pickWeb({ ...NO_PREMIUM, exa_search: true, webrouter_search: true }), 'exa');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, tavily_search: true, webrouter_search: true }), 'tavily');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, perplexity: true, webrouter_search: true }), 'perplexity');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, brave_search: true, webrouter_search: true }), 'brave');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, serply_search: true, webrouter_search: true }), 'serply');
+  });
+
+  test('docs and scrape questions never route to webrouter (control)', async () => {
+    const config = { ...NO_PREMIUM, webrouter_search: true };
+    assert.notEqual(await pickWeb(config, 'docs'), 'webrouter');
+    assert.notEqual(await pickWeb(config, 'scrape'), 'webrouter');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // FINDING 5 REGRESSION: planResearch skips questions with missing/non-string text
 // ---------------------------------------------------------------------------
 
@@ -337,7 +411,7 @@ describe('FINDING-5: planResearch skips questions without non-empty string text'
         { text: 'use zod', kind: 'docs' },   // valid — must be emitted
       ],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: FULL_CONFIG,
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -355,7 +429,7 @@ describe('FINDING-5: planResearch skips questions without non-empty string text'
     const result = await planResearch({
       questions: [{ text: null, kind: 'docs' }, { text: 'valid', kind: 'docs' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: FULL_CONFIG,
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -368,7 +442,7 @@ describe('FINDING-5: planResearch skips questions without non-empty string text'
     const result = await planResearch({
       questions: [{ text: '', kind: 'docs' }, { text: 'valid2', kind: 'docs' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: FULL_CONFIG,
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -381,7 +455,7 @@ describe('FINDING-5: planResearch skips questions without non-empty string text'
     const result = await planResearch({
       questions: [{ kind: 'docs' }, { kind: 'web' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: FULL_CONFIG,
       store: makeFakeStore({ hit: false, stale: false }),
     });

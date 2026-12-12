@@ -24,6 +24,7 @@ const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const registry = require('../gsd-core/bin/lib/capability-registry.cjs');
 const { routeAuditUat, routeAuditOpen } = require('../gsd-core/bin/lib/audit-command-router.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -38,37 +39,38 @@ function makeErrorRecorder() {
 
 describe('audit routers: unit tests via recording mocks', () => {
   const CWD = '/fake/cwd';
+  const CTX = { projectRoot: CWD };
   const RAW = false;
 
   // ── routeAuditUat ──────────────────────────────────────────────────────────
 
-  test('routeAuditUat: calls _uat.cmdAuditUat(cwd, raw) exactly once', () => {
+  test('routeAuditUat: calls _uat.cmdAuditUat(ctx, raw) exactly once', () => {
     const uatCalls = [];
     const mockUat = {
-      cmdAuditUat: (cwd, raw) => uatCalls.push({ cwd, raw }),
+      cmdAuditUat: (ctx, raw) => uatCalls.push({ ctx, raw }),
     };
     const errFn = makeErrorRecorder();
 
     routeAuditUat({
       args: ['audit-uat'],
-      cwd: CWD, raw: RAW, error: errFn,
+      cwd: CWD, ctx: CTX, raw: RAW, error: errFn,
       _uat: mockUat,
     });
 
     assert.strictEqual(errFn.calls.length, 0, 'error must not be called');
     assert.strictEqual(uatCalls.length, 1, 'cmdAuditUat must be called exactly once');
-    assert.strictEqual(uatCalls[0].cwd, CWD, 'cwd passed through correctly');
+    assert.strictEqual(uatCalls[0].ctx, CTX, 'ctx passed through correctly');
     assert.strictEqual(uatCalls[0].raw, RAW, 'raw passed through correctly');
   });
 
   test('routeAuditUat: raw=true is forwarded correctly', () => {
     const uatCalls = [];
     const mockUat = {
-      cmdAuditUat: (cwd, raw) => uatCalls.push({ cwd, raw }),
+      cmdAuditUat: (ctx, raw) => uatCalls.push({ ctx, raw }),
     };
     routeAuditUat({
       args: ['audit-uat'],
-      cwd: CWD, raw: true, error: makeErrorRecorder(),
+      cwd: CWD, ctx: CTX, raw: true, error: makeErrorRecorder(),
       _uat: mockUat,
     });
     assert.strictEqual(uatCalls[0].raw, true, 'raw=true must be forwarded');
@@ -81,8 +83,9 @@ describe('audit routers: unit tests via recording mocks', () => {
     const coreCalls = [];
     const FAKE_RESULT = { fake: true };
     const FAKE_REPORT = 'REPORT TEXT';
+    const ctx = { sentinel: 'resolved-context' };
     const mockAudit = {
-      auditOpenArtifacts: (cwd) => { auditCalls.push({ fn: 'auditOpenArtifacts', cwd }); return FAKE_RESULT; },
+      auditOpenArtifacts: (ctxArg) => { auditCalls.push({ fn: 'auditOpenArtifacts', ctx: ctxArg }); return FAKE_RESULT; },
       formatAuditReport: (res) => { auditCalls.push({ fn: 'formatAuditReport', res }); return FAKE_REPORT; },
     };
     // Inject a recording _core stub so no bytes reach the real process stdout.
@@ -91,14 +94,14 @@ describe('audit routers: unit tests via recording mocks', () => {
     };
     routeAuditOpen({
       args: ['audit-open'],
-      cwd: CWD, raw: RAW, error: makeErrorRecorder(),
+      cwd: CWD, raw: RAW, error: makeErrorRecorder(), ctx,
       _audit: mockAudit,
       _core: mockCore,
     });
     // auditOpenArtifacts called first, then formatAuditReport with its result
     assert.strictEqual(auditCalls.length, 2, 'must call auditOpenArtifacts then formatAuditReport');
     assert.strictEqual(auditCalls[0].fn, 'auditOpenArtifacts', 'first call must be auditOpenArtifacts');
-    assert.strictEqual(auditCalls[0].cwd, CWD, 'auditOpenArtifacts cwd must match');
+    assert.strictEqual(auditCalls[0].ctx, ctx, 'auditOpenArtifacts must receive the resolved context');
     assert.strictEqual(auditCalls[1].fn, 'formatAuditReport', 'second call must be formatAuditReport');
     assert.strictEqual(auditCalls[1].res, FAKE_RESULT, 'formatAuditReport must receive auditOpenArtifacts result');
     // Assert the exact 3-arg core.output call form for text mode:
@@ -113,8 +116,9 @@ describe('audit routers: unit tests via recording mocks', () => {
     const auditCalls = [];
     const coreCalls = [];
     const FAKE_RESULT = { fake: true };
+    const ctx = { sentinel: 'resolved-context' };
     const mockAudit = {
-      auditOpenArtifacts: (cwd) => { auditCalls.push({ fn: 'auditOpenArtifacts', cwd }); return FAKE_RESULT; },
+      auditOpenArtifacts: (ctxArg) => { auditCalls.push({ fn: 'auditOpenArtifacts', ctx: ctxArg }); return FAKE_RESULT; },
       formatAuditReport: (res) => { auditCalls.push({ fn: 'formatAuditReport', res }); return 'REPORT'; },
     };
     // Inject a recording _core stub so no bytes reach the real process stdout.
@@ -123,7 +127,7 @@ describe('audit routers: unit tests via recording mocks', () => {
     };
     routeAuditOpen({
       args: ['audit-open', '--json'],
-      cwd: CWD, raw: RAW, error: makeErrorRecorder(),
+      cwd: CWD, raw: RAW, error: makeErrorRecorder(), ctx,
       _audit: mockAudit,
       _core: mockCore,
     });
@@ -132,6 +136,7 @@ describe('audit routers: unit tests via recording mocks', () => {
     assert.strictEqual(fmtCalls.length, 0, '--json mode must NOT call formatAuditReport');
     const artifactCalls = auditCalls.filter(c => c.fn === 'auditOpenArtifacts');
     assert.strictEqual(artifactCalls.length, 1, '--json mode must call auditOpenArtifacts once');
+    assert.strictEqual(artifactCalls[0].ctx, ctx, '--json mode must pass the resolved context');
     // Assert the exact 2-arg core.output call form for JSON mode:
     //   core.output(result, raw)
     assert.strictEqual(coreCalls.length, 1, 'core.output must be called exactly once');
@@ -1075,7 +1080,7 @@ describe('bug #2836: audit-open quick-task summary filename + UAT terminal statu
         'utf-8'
       );
 
-      const result = auditOpenArtifacts(cwd);
+      const result = auditOpenArtifacts(stubProjectContext(cwd));
       const realQuickTasks = result.items.quick_tasks.filter(
         i => !i.scan_error && !i._remainder_count
       );
@@ -1102,7 +1107,7 @@ describe('bug #2836: audit-open quick-task summary filename + UAT terminal statu
         'utf-8'
       );
 
-      const result = auditOpenArtifacts(cwd);
+      const result = auditOpenArtifacts(stubProjectContext(cwd));
       const realUatGaps = result.items.uat_gaps.filter(i => !i.scan_error);
 
       assert.equal(
@@ -1127,7 +1132,7 @@ describe('bug #2836: audit-open quick-task summary filename + UAT terminal statu
         'utf-8'
       );
 
-      const result = auditOpenArtifacts(cwd);
+      const result = auditOpenArtifacts(stubProjectContext(cwd));
       const realUatGaps = result.items.uat_gaps.filter(i => !i.scan_error);
       assert.equal(realUatGaps.length, 0);
     } finally {
@@ -1146,7 +1151,7 @@ describe('bug #2836: audit-open quick-task summary filename + UAT terminal statu
         'utf-8'
       );
 
-      const result = auditOpenArtifacts(cwd);
+      const result = auditOpenArtifacts(stubProjectContext(cwd));
       const realUatGaps = result.items.uat_gaps.filter(i => !i.scan_error);
       assert.equal(realUatGaps.length, 1, 'pending UAT must still be flagged');
       assert.equal(realUatGaps[0].status, 'pending');
@@ -1173,7 +1178,7 @@ describe('bug #2836: audit-open quick-task summary filename + UAT terminal statu
         'utf-8',
       );
 
-      const result = auditOpenArtifacts(cwd);
+      const result = auditOpenArtifacts(stubProjectContext(cwd));
       const realUatGaps = result.items.uat_gaps.filter(i => !i.scan_error);
 
       assert.equal(realUatGaps.length, 1,
@@ -1206,7 +1211,7 @@ describe('bug #2836: audit-open quick-task summary filename + UAT terminal statu
         'utf-8',
       );
 
-      const result = auditOpenArtifacts(cwd);
+      const result = auditOpenArtifacts(stubProjectContext(cwd));
       const realVerificationGaps = result.items.verification_gaps.filter(i => !i.scan_error);
 
       assert.equal(realVerificationGaps.length, 1,
@@ -1239,7 +1244,7 @@ describe('bug #2836: audit-open quick-task summary filename + UAT terminal statu
         'utf-8',
       );
 
-      const result = auditOpenArtifacts(cwd);
+      const result = auditOpenArtifacts(stubProjectContext(cwd));
       const realUatGaps = result.items.uat_gaps.filter(i => !i.scan_error);
       const realVerificationGaps = result.items.verification_gaps.filter(i => !i.scan_error);
 
@@ -1260,7 +1265,7 @@ describe('bug #2836: audit-open quick-task summary filename + UAT terminal statu
       fs.mkdirSync(taskDir, { recursive: true });
       // No SUMMARY file at all.
 
-      const result = auditOpenArtifacts(cwd);
+      const result = auditOpenArtifacts(stubProjectContext(cwd));
       const realQuickTasks = result.items.quick_tasks.filter(
         i => !i.scan_error && !i._remainder_count
       );
@@ -1417,7 +1422,7 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
         'utf-8'
       );
 
-      const result = auditOpenArtifacts(cwd);
+      const result = auditOpenArtifacts(stubProjectContext(cwd));
       const realQuickTasks = result.items.quick_tasks.filter(
         i => !i.scan_error && !i._remainder_count
       );
@@ -1457,7 +1462,7 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
         'utf-8'
       );
 
-      const result = auditOpenArtifacts(cwd);
+      const result = auditOpenArtifacts(stubProjectContext(cwd));
       const realQuickTasks = result.items.quick_tasks.filter(
         i => !i.scan_error && !i._remainder_count
       );
@@ -1483,7 +1488,7 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
       fs.mkdirSync(taskDir, { recursive: true });
       // No SUMMARY file at all.
 
-      const result = auditOpenArtifacts(cwd);
+      const result = auditOpenArtifacts(stubProjectContext(cwd));
       const realQuickTasks = result.items.quick_tasks.filter(
         i => !i.scan_error && !i._remainder_count
       );
@@ -1508,7 +1513,7 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
         'utf-8'
       );
 
-      const result = auditOpenArtifacts(cwd);
+      const result = auditOpenArtifacts(stubProjectContext(cwd));
       const realQuickTasks = result.items.quick_tasks.filter(
         i => !i.scan_error && !i._remainder_count
       );

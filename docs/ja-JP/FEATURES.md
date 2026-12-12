@@ -209,7 +209,7 @@
 **機能要件:**
 - 質問は検出されたプロジェクトタイプ（Web アプリ、CLI、モバイル、API など）に応じて適応する
 - リサーチエージェントは最新のエコシステム情報を取得するための Web 検索機能を持つ
-- 粒度設定によりフェーズ数を制御: `coarse`（3-5）、`standard`（5-8）、`fine`（8-12）
+- 粒度設定によりフェーズ数を制御: `coarse`（2-4）、`standard`（4-6）、`fine`（6-10）
 - `--auto` モードではインタラクティブな質問なしで提供されたドキュメントからすべての情報を抽出
 - 既存のコードベースコンテキスト（`/gsd-map-codebase` から取得）がある場合は読み込む
 
@@ -2727,7 +2727,7 @@ capture_thought({
 
 **要件:**
 - REQ-DYNROUTE-01: `dynamic_routing.enabled` はマスタースイッチとして機能；`false` またはブロックが存在しない場合、動作変更はゼロ。
-- REQ-DYNROUTE-02: 新しいリゾルバー `resolveModelForTier(cwd, agent, attempt)`（`core.cjs` 内）はオーケストレーター統合の単一コールサイト。
+- REQ-DYNROUTE-02: 新しいリゾルバー `resolveModelForTier(ctx, agent, attempt)`（`core.cjs` 内）はオーケストレーター統合の単一コールサイト。
 - REQ-DYNROUTE-03: `max_escalations` はランナウェイコストを防ぐためにエスカレーションチェーンをキャップ。
 
 **参照 issue:** [#3024](https://github.com/open-gsd/gsd-core/pull/3031)

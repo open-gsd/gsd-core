@@ -4,7 +4,7 @@
  * Property-based tests for smart-entry's `last_activity` staleness detection.
  *
  * Module: src/smart-entry.cts (built to gsd-core/bin/lib/smart-entry.cjs)
- * Exercised surface: detectSignals(cwd, now) -> { stale_activity, ... }
+ * Exercised surface: detectSignals(ctx, now) -> { stale_activity, ... }
  *
  * These drive the REAL frontmatter -> fmScalar -> parseActivityTimestamp ->
  * staleActivity chain rather than the parser in isolation, because that whole
@@ -47,6 +47,7 @@ const { cleanup, createTempProject } = require('./helpers.cjs');
 
 const { detectSignals, classifyProject } = require('../gsd-core/bin/lib/smart-entry.cjs');
 const { comparePhaseNum } = require('../gsd-core/bin/lib/phase-id.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const FIXED_NOW = () => Date.parse('2026-08-01T00:00:00Z');
 const HOUR_MS = 3600 * 1000;
@@ -147,7 +148,7 @@ describe('smart-entry stale_activity — properties (#2570)', () => {
         descriptionSuffix,
         (hoursAgo, suffix) => {
           const signals = detectSignals(
-            makeProject(`${dateOffsetHours(hoursAgo)}${suffix}`),
+            stubProjectContext(makeProject(`${dateOffsetHours(hoursAgo)}${suffix}`)),
             FIXED_NOW,
           );
           assert.equal(
@@ -169,7 +170,7 @@ describe('smart-entry stale_activity — properties (#2570)', () => {
         descriptionSuffix,
         (hoursAgo, suffix) => {
           const signals = detectSignals(
-            makeProject(`${dateOffsetHours(hoursAgo)}${suffix}`),
+            stubProjectContext(makeProject(`${dateOffsetHours(hoursAgo)}${suffix}`)),
             FIXED_NOW,
           );
           assert.equal(
@@ -199,7 +200,7 @@ describe('smart-entry stale_activity — properties (#2570)', () => {
         (hoursAgo, hod, zone, suffix) => {
           const hh = String(hod).padStart(2, '0');
           const value = `${dateOffsetHours(hoursAgo)}T${hh}:30:00 ${zone}${suffix}`;
-          const signals = detectSignals(makeProject(value), FIXED_NOW);
+          const signals = detectSignals(stubProjectContext(makeProject(value)), FIXED_NOW);
           assert.equal(
             typeof signals.stale_activity,
             'boolean',
@@ -221,7 +222,7 @@ describe('smart-entry stale_activity — properties (#2570)', () => {
       fc.property(
         fc.string({ maxLength: 80 }).filter((s) => !s.includes('\n')),
         (junk) => {
-          const signals = detectSignals(makeProject(junk), FIXED_NOW);
+          const signals = detectSignals(stubProjectContext(makeProject(junk)), FIXED_NOW);
           assert.equal(
             typeof signals.stale_activity,
             'boolean',
@@ -242,7 +243,7 @@ describe('smart-entry stale_activity — properties (#2570)', () => {
         descriptionSuffix,
         (hoursAgo, suffix) => {
           const instant = new Date(FIXED_NOW() - hoursAgo * HOUR_MS).toISOString();
-          const signals = detectSignals(makeProject(`${instant}${suffix}`), FIXED_NOW);
+          const signals = detectSignals(stubProjectContext(makeProject(`${instant}${suffix}`)), FIXED_NOW);
           assert.equal(
             signals.stale_activity,
             hoursAgo * HOUR_MS > IDLE_STALE_MS,
@@ -263,7 +264,7 @@ describe('smart-entry stale_activity — properties (#2570)', () => {
         fc.constantFrom(...IMPOSSIBLE_DAYS),
         descriptionSuffix,
         (date, suffix) => {
-          const signals = detectSignals(makeProject(`${date}${suffix}`), FIXED_NOW);
+          const signals = detectSignals(stubProjectContext(makeProject(`${date}${suffix}`)), FIXED_NOW);
           assert.equal(
             signals.stale_activity,
             false,
@@ -298,7 +299,7 @@ describe('smart-entry: phase ordinal property (#5228)', () => {
               path.join(dir, '.planning', 'STATE.md'),
               `---\nstatus: planning\ncurrent_phase: ${ids[at]}\ntotal_phases: ${count}\n---\n\n# State\n`,
             );
-            const { summary } = classifyProject(dir);
+            const { summary } = classifyProject(stubProjectContext(dir));
             assert.equal(summary, `Phase ${at + 1} of ${count} — needs a plan`);
           } finally {
             cleanup(dir);
@@ -337,7 +338,7 @@ describe('smart-entry: mixed-scope summary property (#4890)', () => {
             '|-------|---------------|--------|-----------|',
             ...rows,
           ].join('\n'));
-          const result = classifyProject(dir);
+          const result = classifyProject(stubProjectContext(dir));
           assert.equal(result.signals.roadmap_total_phases, total);
           assert.ok(comparePhaseNum(phase, total) > 0);
           assert.ok(result.summary.startsWith(`Phase ${phase} (`), result.summary);

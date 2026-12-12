@@ -182,25 +182,25 @@ Do not write a bare numeric `timeout`/`timeoutMs` option value at a test call si
 const r = runHookSeam(WORKER_PATH, [], { timeoutMs: 15000 });
 ```
 
-**Compliant — same class of subprocess as an existing class-norm:**
+**Compliant — a seam call with no `timeoutMs` (the 60000 ms backstop is the only bound):**
 
 ```javascript
-const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-
-const r = runHookSeam(WORKER_PATH, [], { timeoutMs: GIT_TIMEOUT_MS });
+const r = requireExited(runHookSeam(WORKER_PATH, [], { input }), 'worker');
 ```
 
-**Compliant — a genuinely distinct class, declared locally with a margin over the thing it wraps** (the actual fix in PR #4428 — the worker's inner `npm view` call is bounded by its own named `NPM_VIEW_TIMEOUT_MS`, so the outer test imports it and adds explicit headroom instead of re-guessing a number):
+**Compliant — a bound ABOVE the backstop, declared locally with evidence and a margin over what it wraps** (the margin pattern from PR #4428: import the inner bound and add explicit headroom instead of re-guessing a number; the bound must be at least the 60000 ms backstop, or the spawn omits `timeoutMs`):
 
 ```javascript
-const { NPM_VIEW_TIMEOUT_MS } = require('../gsd-core/bin/check-latest-version.cjs');
+// Worst observed worker run: 95 s on win32 (windows-latest; run <id>, job <id>; 12 samples).
+const WORKER_INNER_TIMEOUT_MS = 100_000; // the worker's own bound, not below the worst observation
+const WORKER_TEARDOWN_MARGIN_MS = 100_000; // headroom beyond it: 200 s total, 2.1x the worst run
 
-const WORKER_TEARDOWN_MARGIN_MS = 10_000; // real headroom beyond the inner timeout it wraps
-
-const r = runHookSeam(WORKER_PATH, [], { timeoutMs: NPM_VIEW_TIMEOUT_MS + WORKER_TEARDOWN_MARGIN_MS });
+const r = runHookSeam(WORKER_PATH, [], { timeoutMs: WORKER_INNER_TIMEOUT_MS + WORKER_TEARDOWN_MARGIN_MS });
 ```
 
-Import an existing class-norm constant from `tests/helpers/timeouts.cjs` (`PROBE_TIMEOUT_MS`, `GIT_TIMEOUT_MS`, `BUILD_TIMEOUT_MS`, `INSTALL_TIMEOUT_MS`, and the rest of its exports) when the call is the same class of subprocess. Otherwise declare a local one with a comment justifying why it is a distinct class — see CONTRIBUTING.md's "Use Centralized Test Helpers" section. A local constant must not reuse a `timeouts.cjs` export name. A file-local `GIT_TIMEOUT_MS` holding thirty seconds reads as the shared fifteen-second norm while meaning something else. Give it its own name, such as `QUICK_BRANCHING_GIT_TIMEOUT_MS`. A coincidental *value* is fine; a reused *name* is not.
+`local/spawn-timeout-below-backstop` resolves literals, same-file constants and `timeouts.cjs` bindings only: a constant imported from another module (such as `NPM_VIEW_TIMEOUT_MS`, 15000 ms, which the #4428 fix wrapped) is not resolved, so the rule cannot vouch that the sum clears the backstop. Do the arithmetic yourself.
+
+The class-norm constants in `tests/helpers/timeouts.cjs` (`PROBE_TIMEOUT_MS`, `GIT_TIMEOUT_MS`, `BUILD_TIMEOUT_MS`, `INSTALL_TIMEOUT_MS`, and the rest) that sit below the backstop are grandfathered by the baseline pending #7152: new spawn code omits `timeoutMs` (see "A spawn's timeout is a hang backstop, not a budget"), and a local constant is only for a bound above the backstop, with a comment citing the evidence that the command needs it. Declare it with a comment justifying why it is a distinct class — see CONTRIBUTING.md's "Use Centralized Test Helpers" section. A local constant must not reuse a `timeouts.cjs` export name. A file-local `GIT_TIMEOUT_MS` holding thirty seconds reads as the shared fifteen-second norm while meaning something else. Give it its own name, such as `QUICK_BRANCHING_GIT_TIMEOUT_MS`. A coincidental *value* is fine; a reused *name* is not.
 
 #### Every new or changed timeout constant states its evidence
 
@@ -237,6 +237,33 @@ The fields of a `measured` entry:
 - `unseenSites`: required. The number of call sites of this constant that the process seam cannot see, so the log says nothing about them. When it is above 0, `unseenSitesTrackedBy` names the issue that moves them, written `#6058` or `#6058 #6059`.
 
 **Enforcement:** `local/no-adhoc-timeout-literal` (ESLint, `error`) for literals; `tests/timeout-evidence.test.cjs` for the evidence in `tests/helpers/timeouts.cjs`; code review for the comment shape of file-local constants. A non-literal value (an `Identifier`, `MemberExpression`, or `CallExpression`) is trusted; only a resolvable numeric literal is flagged. There is no marker-comment escape — the fix is always to extract a named constant. There is no allowlist. `eslint-rules/no-adhoc-timeout-literal.allowlist.json` grandfathered pre-existing legacy violations; the epic that introduced it (#4445) migrated every site across seventeen batches and deleted the file in its terminal batch, so `local/no-adhoc-timeout-literal` now runs with **no exemption surface**.
+
+#### A spawn's timeout is a hang backstop, not a budget
+
+Do not give a test spawn a `timeout` or `timeoutMs` below the process seam's `DEFAULT_TIMEOUT_MS` (`tests/helpers/process-seam.cjs`, 60000 ms). A tight wall clock kills a healthy child on a slow or loaded runner, and a caller that swallows the kill reads empty stdout. In Tests run 48613816260 (job 149393349514) a Windows shard's hook spawn ran 8240 ms against an 8000 ms bound (sibling hook spawns in the same job ran 60-95 ms), the child ran past its bound, and the kill was swallowed: the failure read `Unexpected end of JSON input` with no sign a child had been killed (#7148).
+
+Completion decides: the payload goes in `input`, stdin closes, and the child exits. The seam default is the only bound, so a seam call omits `timeoutMs`. `local/no-unbounded-spawn` still requires every spawn to be bounded; the seam's default satisfies it.
+
+A helper that spawns must not hide a child that did not finish. Wrap the result in `requireExited(result, label)` from `tests/helpers/process-seam.cjs`: it throws, with `formatSeamResult` and the stderr tail, unless the child exited (any exit code), so a killed or failed child names itself. Do not `catch` an `execFileSync` error and return its empty `stdout`.
+
+**Non-compliant:**
+
+```js
+const HOOK_TIMEOUT_MS = 8000;
+let stdout = '';
+try { stdout = execFileSync(process.execPath, [HOOK], { input, timeout: HOOK_TIMEOUT_MS }); }
+catch (e) { stdout = e.stdout || ''; }
+JSON.parse(stdout);
+```
+
+**Compliant:**
+
+```js
+const r = requireExited(runHook(HOOK, [], { input }), 'hook');
+JSON.parse(r.stdout);
+```
+
+**Enforcement:** `local/spawn-timeout-below-backstop` (ESLint, `error`). It resolves each call by its imports: a callee is a spawn site only when it binds, by `require` or destructure (aliases, member access, `util.promisify` and `fork` included), to a `child_process` function, a `process-seam.cjs` export (`runNode`, `runGit`, `runHook`), or an export named in the rule's `SPAWN_WRAPPERS` set (helpers that forward a caller's timeout, such as `gitOrThrow`). A name alone never counts, and a local binding or mocked parameter of the same name is not a spawn. It reports a `timeout`/`timeoutMs` in an options object passed to such a call (a literal, or a single-write `const` holding one), and a sub-floor default on a `timeout`/`timeoutMs` binding (`{ timeoutMs = 8000 }`, `opts.timeoutMs ?? 15000`) only inside a function that reaches a spawn site directly or transitively within the file, or that is a `SPAWN_WRAPPERS` export of its own helper file; a sub-floor default at module scope counts when the file contains any resolved spawn call. `node:test` options, polling helpers (`waitFor*`, `poll*`) and nested fixture data (a hook entry's `timeout`, in seconds) are never reported. It resolves numeric literals, unary `+`/`-`, `*` `+` `-` `/`, a ternary (its smaller positive branch), same-file `const` identifiers, names destructured from `require('./helpers/timeouts.cjs')`, and `<binding>.NAME` on a whole-module require of it; anything else is not reported (known boundaries: method calls (`obj.fn()`) are not followed for transitive reach, spread options, `let` bindings, local-wrapper call sites, constants from other modules). Existing sites are counted per file in `eslint-rules/spawn-timeout-below-backstop.baseline.json`. A file may not exceed its entry: a file not in the baseline, or over its count, reports every site. A file under its count reports nothing, so headroom left by a removed site stays usable until `node scripts/gen-spawn-timeout-baseline.cjs --write` lowers the entry (the comment-ratchet precedent in `eslint-rules/lib/comment-ratchet.cjs`); `--check` lists the stale entries and is not wired into CI. #7152 drives the entries to zero. There is no `eslint-disable` escape (`tests/spawn-timeout-below-backstop-no-disable.test.cjs`).
 
 ### One installer run per runtime configuration per run
 
@@ -503,6 +530,22 @@ Three things are different, and a test must not depend on the old behavior:
 
 Do not write into a template (`gitTemplateRoot`). A test process that changes one fails at exit.
 
+### A lint rule over source is paired with a control that measures behavior
+
+A syntactic rule sees spelled-out code and nothing else, so the property it protects also gets a
+test that runs the code (#6047, ADR-4908 §6). `local/no-raw-root-resolution` rejects a raw root
+resolver in source; `tests/worktree-subdir-controls.test.cjs` runs every verb of `verbUniverse()`
+from a linked-worktree subdirectory and requires the main checkout's HEAD, status and file digest
+to be byte-identical afterwards.
+
+- A verb not named in `CONTROLS` or `EXEMPT` is swept with no arguments, so adding a verb adds
+  coverage without an edit. Do not add a verb to `EXEMPT` to make the test pass: an entry needs a
+  reason that says why the verb cannot run, and an entry naming no verb fails.
+- A `CONTROLS` entry also requires the worktree to change (`acts`) or a non-zero exit (`refuses`).
+  A control that cannot fail is removed, not kept.
+- A rule's known limit (an argv assembled at run time) is stated in the rule's header and covered
+  by the control, not by widening the rule until it flags unrelated code.
+
 ---
 
 ## ESLint rule reference
@@ -513,7 +556,9 @@ Do not write into a template (`gitTemplateRoot`). A test process that changes on
 | `local/no-magic-sleep-in-tests` | `error` | `setTimeout`/`sleep`/`delay` calls inside `test()`/`it()`/`describe()` bodies |
 | `local/no-elapsed-assertion` | `error` (promoted by #3331, precondition delivered by #3314) | Assertions on `Date.now()` delta, `process.hrtime()`, `performance.now()` comparisons |
 | `local/no-adhoc-timeout-literal` | `error` | Bare numeric `timeout`/`timeoutMs` option literal in `tests/**/*.cjs` (PR #4428) |
+| `local/spawn-timeout-below-backstop` | `error` (#7148; per-file baseline, entries driven to zero by #7152) | A `timeout`/`timeoutMs` in an import-resolved spawn call's options, or a default on a `timeout`/`timeoutMs` binding inside a function that reaches one (or at module scope in a file with a resolved spawn call), resolving to a number above 0 and below the process seam `DEFAULT_TIMEOUT_MS` in `tests/**/*.cjs` |
 | `local/no-adhoc-env-isolation` | `error` (no options; allowlist retired by #6040) | A hand-written PATH split/filter or HOME/USERPROFILE env in `tests/**/*.cjs`; `tests/helpers/isolated-env.cjs` is the only route and the only exempt file |
+| `local/no-raw-root-resolution` | `error` (#6047) | In `src/`, `bin/`, `gsd-core/bin/` and `hooks/` outside `src/project-context.cts`: a call to a retired root resolver, or an argv array holding `rev-parse` with `--show-toplevel` or `--git-common-dir` |
 | `no-only-tests/no-only-tests` | `error` | `test.only`/`describe.only`/`it.only` committed to non-scratch files |
 | `no-restricted-syntax` (ban 1) | `error` | Top-level `setTimeout` in `ExpressionStatement` |
 | `no-restricted-syntax` (ban 2) | `error` | `.only` member access on `test`/`it`/`describe` (belt-and-suspenders) |

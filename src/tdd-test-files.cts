@@ -9,8 +9,8 @@
  *
  * `TEST_FILE_PATHSPECS` is the list in git-pathspec spelling; `isTestFilePath` evaluates it for a task's `<files>`,
  * ignoring letter case (`Tests/foo.rs` and `Foo.TEST.js` are test files). `TEST_FILE_GIT_PATHSPECS` is what the
- * workflow passes to `evaluation-scope --pathspec`: the same list behind git's `:(icase)` magic, because a plain git
- * pathspec is case-sensitive and the gate would otherwise miss a RED commit made only of such files (#5766).
+ * workflow passes to `evaluation-scope --pathspec`: the same list behind git's `:(icase)` magic (a plain git pathspec
+ * is case-sensitive, #5766), plus a nested twin of each root-anchored entry (#5181).
  * A test pins the workflow's pathspec flags to this array, so the two cannot drift apart again.
  */
 
@@ -28,8 +28,18 @@ export function gitPathspec(spec: string, magic: readonly string[] = ['icase']):
   return `:(${magic.join(',')})${spec}`;
 }
 
-/** The list as the gate hands it to git: case-insensitive, matching what `isTestFilePath` already decides. */
-export const TEST_FILE_GIT_PATHSPECS: readonly string[] = TEST_FILE_PATHSPECS.map((spec) => gitPathspec(spec));
+/**
+ * Git reads a spec that does not start with `*` as a prefix of the repo root, so `tests/`, `__tests__/` and `test_*.py`
+ * miss `crates/core/tests/x_test.rs` (#5181). Those entries get a nested twin. A directory spec becomes `*\/tests/*`
+ * (a trailing `/` matches no file). A file spec becomes `:(glob,icase)**\/test_*.py`, where `*` stays inside one
+ * segment, so a `test_`-prefixed directory does not count, as for `isTestFilePath`.
+ */
+const nestedTwin = (spec: string): string =>
+  spec.endsWith('/') ? gitPathspec(`*/${spec}*`) : gitPathspec(`**/${spec}`, ['glob', 'icase']);
+
+/** The list as the gate hands it to git: case-insensitive, at the root and nested, matching what `isTestFilePath` decides. */
+export const TEST_FILE_GIT_PATHSPECS: readonly string[] = TEST_FILE_PATHSPECS.flatMap((spec) =>
+  spec.startsWith('*') ? [gitPathspec(spec)] : [gitPathspec(spec), nestedTwin(spec)]);
 
 /** Directory names a `<files>` entry may sit under. `test/` is the singular spelling many projects use. */
 const TEST_DIRECTORY_NAMES: ReadonlySet<string> = new Set([

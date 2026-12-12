@@ -174,9 +174,15 @@ describe('a guarded suite, run for real (fixture under node --test)', () => {
     ].join('\n'));
     const base = { PATH: process.env.PATH };
     if (process.env.SystemRoot) base.SystemRoot = process.env.SystemRoot;
+    // win32 resolves Git Bash from these (src/runtime-hooks-surface.cts resolveBashExecutable).
+    for (const key of ['ProgramFiles', 'ProgramFiles(x86)', 'SystemDrive']) {
+      if (process.env[key] !== undefined) base[key] = process.env[key];
+    }
+    // isolatedEnv strips every GSD_* key from `base`; `override` is applied last and keeps it.
+    const passthrough = process.env.GSD_BASH_PATH !== undefined ? { GSD_BASH_PATH: process.env.GSD_BASH_PATH } : {};
     // tap is the reporter scripts/run-tests.cjs gives its own chunks; the seam's default bound applies.
     const result = runNode(['--test', '--test-reporter=tap', file], {
-      env: isolatedEnv({ home: dir, base, override: extra }),
+      env: isolatedEnv({ home: dir, base, override: { ...passthrough, ...extra } }),
     });
     assert.strictEqual(result.outcome, OUTCOME.EXITED, result.stderr);
     return result;
@@ -213,5 +219,15 @@ describe('a guarded suite, run for real (fixture under node --test)', () => {
     assert.strictEqual(r.exitCode, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /^# skipped 0$/m);
     assert.match(r.stdout, /^# pass 1$/m);
+  });
+});
+
+describe('platformSkip: a host fact no switch changes', () => {
+  test('returns the reason and announces it once, without the GSD_REQUIRE_BASH_TOOLS hint', () => {
+    const calls = [];
+    const why = 'the fence is POSIX bash, not Windows';
+    const reason = probe.platformSkip(why, (...args) => calls.push(args));
+    assert.strictEqual(reason, why);
+    assert.deepStrictEqual(calls, [[why, '']]);
   });
 });
