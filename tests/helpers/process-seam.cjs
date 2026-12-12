@@ -128,8 +128,8 @@ const SEAM_ENV_DEFAULTS = Object.freeze({
   https_proxy: 'http://127.0.0.1:1',
   NO_PROXY: 'localhost,127.0.0.1,::1',
   no_proxy: 'localhost,127.0.0.1,::1',
-  // Node 24.5+ honours the proxy variables only with this flag; older Node ignores it.
-  NODE_USE_ENV_PROXY: '1',
+  // NODE_USE_ENV_PROXY is deliberately not a default: it makes Node load `os` at bootstrap, so a child that
+  // spoofs process.platform keeps POSIX os.EOL, os.tmpdir() and os.devNull (#7184). HTTP(S)_PROXY still blocks git/npm/curl.
 });
 
 // #7174: the proxy group, lowercase. A base env carrying ANY of these names in
@@ -237,8 +237,8 @@ function requireExited(r, label) {
  * duplicate, so a default is skipped when the base has the same name in ANY
  * casing (the defaults are checked against the base only, so both casings of a
  * proxy name are added together). Three rules sit on top of the per-name
- * rule: the proxy group (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NODE_USE_ENV_PROXY)
- * is added whole or not at all, so a base carrying any of those names keeps its
+ * rule: the proxy group (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NODE_USE_ENV_PROXY; the last is
+ * never added, only honoured when a caller sets it) is added whole or not at all, so a base carrying any of those names keeps its
  * own proxy setup and gets no proxy default, NO_PROXY included; without such a
  * name, a NO_PROXY the base carries (any casing) gets the missing loopback
  * entries appended after its own (an undefined or null one becomes the loopback list) and no

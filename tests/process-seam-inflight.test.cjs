@@ -47,7 +47,7 @@ const lower = (s) => s.toLowerCase();
 
 // process.env without any key SEAM_ENV_DEFAULTS sets (any casing). A runner may already export
 // some of them, which a caller's env rightly keeps, so asserting the defaults needs a base without them.
-const DEFAULT_NAMES = new Set(Object.keys(SEAM_ENV_DEFAULTS).map(lower));
+const DEFAULT_NAMES = new Set([...Object.keys(SEAM_ENV_DEFAULTS).map(lower), 'all_proxy', 'node_use_env_proxy']);
 const envWithoutDefaults = () =>
   Object.fromEntries(Object.entries(process.env).filter(([k]) => !DEFAULT_NAMES.has(lower(k))));
 
@@ -92,7 +92,7 @@ describe('withSeamEnvDefaults (#7174)', () => {
     assert.equal('no_proxy' in env, false);
     assert.equal(env.HTTP_PROXY, SEAM_ENV_DEFAULTS.HTTP_PROXY);
     assert.equal(env.https_proxy, SEAM_ENV_DEFAULTS.https_proxy);
-    assert.equal(env.NODE_USE_ENV_PROXY, '1');
+    assert.equal('NODE_USE_ENV_PROXY' in env, false);
   });
 
   test('a NO_PROXY already listing a loopback entry only gains the missing ones', () => {
@@ -240,6 +240,16 @@ describe('seam spawns apply the defaults (#7174)', () => {
     const r = requireExited(runNode(['-e', "process.stdout.write(JSON.stringify('CI' in process.env))"], { env }), 'print CI');
     assertSeamExit(assert, r);
     assert.equal(JSON.parse(r.stdout), false);
+  });
+
+  test('a child that spoofs win32 before loading os sees the win32 os.EOL (#7184)', () => {
+    // A default NODE_USE_ENV_PROXY=1 made Node load `os` at bootstrap, before this spoof, so EOL stayed "\n".
+    const source =
+      "Object.defineProperty(process, 'platform', { value: 'win32' });" +
+      "process.stdout.write(JSON.stringify(require('os').EOL))";
+    const r = requireExited(runNode(['-e', source], { env: envWithoutDefaults() }), 'win32 os.EOL');
+    assertSeamExit(assert, r);
+    assert.equal(JSON.parse(r.stdout), '\r\n');
   });
 
   test('the held-stdin path applies the defaults too', async () => {
