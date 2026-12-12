@@ -648,11 +648,21 @@ function wordBackslashIsSeparator(word) {
 // so each whitespace-separated piece is classified on its own. The Read tool
 // and Grep glob arms call namesSecret directly and keep reading `\` as a
 // separator.
+//
+// A word with whitespace that also holds a `/` and is not Windows-shaped is a
+// script, not a Windows command line: a sed or perl expression over source
+// code (`'s/a\(c\.env as X\)/b/'`, `'print if /c\.env/'`). Its `\` is an
+// escape unless the piece itself is Windows-shaped; `/` still separates, so
+// `bash -c 'cat ./config/.env'` stays caught. Stated cost: a drive-less
+// `\`-path in another interpreter's command string that also holds a `/`
+// (`powershell -c "type .\.env; echo a/b"`) is not caught.
 function namesSecretOperand(tok) {
   if (typeof tok !== 'string') return false;
   const named = (w) => namesSecret(w, wordBackslashIsSeparator(w));
   if (!/\s/.test(tok)) return named(tok);
-  return named(tok) || tok.split(/\s+/).some((w) => w.includes('\\') && named(w));
+  const script = tok.includes('/') && !WINDOWS_SHAPED_RE.test(tok);
+  const inWord = script ? (w) => namesSecret(w, WINDOWS_SHAPED_RE.test(w)) : named;
+  return inWord(tok) || tok.split(/\s+/).some((w) => w.includes('\\') && inWord(w));
 }
 
 // ---------------------------------------------------------------------------

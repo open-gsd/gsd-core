@@ -68,6 +68,12 @@ describe('gsd-secret-read-guard: a regex escape in a quoted operand is not a pat
     // there is allowed.
     "grep '\\.env' list.txt",
     "grep -E 'foo\\.env' list.txt",
+    // A sed or perl script word holds a `/` and is not Windows-shaped, so the
+    // `\` of `\.env` inside it is an escape, not a path separator.
+    "perl -pi -e 's/if \\(named === \"\" \\|\\| hasKeyMaterial\\(named, configuredSecrets\\(c\\.env as Cloudflare\\.Env\\)\\)\\)/if (named === \"\")/' src/operator.ts",
+    "perl -pi -e 's/configuredSecrets\\(c\\.env as X\\)/y/' src/operator.ts",
+    "sed -i '' 's/configuredSecrets\\(c\\.env as X\\)/y/' src/operator.ts",
+    "perl -ne 'print if /c\\.env/' src/operator.ts",
   ];
   for (const cmd of allows) {
     test(`allows ${JSON.stringify(cmd)}`, () => {
@@ -100,6 +106,12 @@ describe('gsd-secret-read-guard: a regex escape in a quoted operand is not a pat
     // (A grep pattern operand is a name, not a read, since #5884: see allows.)
     "cat 'config(1)\\.env'",
     "cat 'a+b\\.env'",
+    // Real secret files stay blocked next to the script allows above.
+    'sed -n 1p .env.local',
+    "bash -c 'cat ./config/.env'",
+    'powershell -c "type sub\\.env"',
+    // A Windows-shaped piece inside a script word keeps the backslash split.
+    'powershell -c "Get-Content x/y C:\\proj\\.env"',
   ];
   for (const cmd of blocks) {
     test(`still blocks ${JSON.stringify(cmd)}`, () => {
