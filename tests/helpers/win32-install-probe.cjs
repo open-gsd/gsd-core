@@ -75,6 +75,9 @@ function runWin32InstallerChild(t, source, { preamble = '', env = {}, isolateWsl
     env: installSpawnEnv(isolatedEnv({
       home,
       override: {
+        // #7184: the seam's proxy defaults make Node load `os` at bootstrap, before the child spoofs
+        // win32, so os.tmpdir() takes its POSIX branch and reads TMPDIR (the run root), not TEMP/TMP.
+        TMPDIR: home,
         PROBE_REPO: REPO_ROOT,
         GSD_TEST_MODE: '1',
         ...(typeof env === 'function' ? env(home) : env),
