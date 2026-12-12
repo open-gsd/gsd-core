@@ -362,10 +362,11 @@ describe('#5143 the capture block treats hostile text as data (real bash)', () =
 
   // zsh is the macOS default shell; the capture must behave the same there.
   const SHELLS = ['bash', 'zsh'].filter((sh) => {
-    // Excluded unless the shell ran and exited 0: SPAWN_FAILED (shell missing), a timeout and a
-    // non-zero exit all mean the shell is not usable here.
+    // A shell that is not installed (SPAWN_FAILED) or exits non-zero is skipped. A shell that ran
+    // but did not exit is not "unavailable": requireExited fails and names its outcome.
     const r = runHook('--version', [], { interpreter: sh });
-    return r.outcome === OUTCOME.EXITED && r.exitCode === 0;
+    if (r.outcome === OUTCOME.SPAWN_FAILED) return false;
+    return requireExited(r, `${sh} --version probe`).exitCode === 0;
   });
 
   function runCapture(shell, typed, tail) {
