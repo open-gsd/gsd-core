@@ -38,6 +38,7 @@ const {
   classifyMacosTree,
   CATEGORIES,
   MACOS_CATEGORIES,
+  CANONICAL_TMPDIR_HELPERS,
   walkTestFiles,
   readTestFile,
   ALWAYS_REAL_OS,
@@ -878,7 +879,7 @@ describe('conformance tier narrowing (#4641)', () => {
   test('macOS signal set is untouched by the Windows narrowing (#4641)', () => {
     assert.deepEqual(
       MACOS_CATEGORIES.map((c) => c.name),
-      ['darwin-literal', 'zsh-dispatch', 'case-sensitivity', 'chmod-mode-bit', 'symlink-keyword', 'realpath'],
+      ['darwin-literal', 'zsh-dispatch', 'case-sensitivity', 'chmod-mode-bit', 'symlink-keyword', 'realpath', 'canonical-tmpdir'],
     );
   });
 
@@ -1488,6 +1489,37 @@ describe('#6002: detectors match platform behavior, not text', () => {
   test('realpath in code is a macOS signal; in a comment it is not (#6002)', () => {
     assert.ok(classifyMacosContent('fs.realpathSync(os.tmpdir())').signals.includes('realpath'));
     assert.equal(classifyMacosContent('// realpathSync on the tmpdir').needsRealOs, false);
+  });
+
+  test('canonical-tmpdir names refer to exported test helpers (#5798)', () => {
+    const helpers = { ...require('./helpers.cjs'), ...require('./helpers/fs-failure.cjs') };
+    for (const name of CANONICAL_TMPDIR_HELPERS) {
+      assert.equal(typeof helpers[name], 'function', name);
+    }
+  });
+
+  test('a call to the canonicalizing tmpdir helpers is a macOS signal (#5798)', () => {
+    assert.ok(classifyMacosContent('const root = canonicalizePath(os.tmpdir());').signals.includes('canonical-tmpdir'));
+    assert.ok(classifyMacosContent('const dir = h.createCanonicalTempDir("x");').signals.includes('canonical-tmpdir'));
+    assert.ok(classifyMacosContent('const out = runGateWithStatFailure(t, dir, "g", "EACCES", opts);').signals.includes('canonical-tmpdir'));
+  });
+
+  test('canonicalizing helper names only count as a call, in code (#5798)', () => {
+    assert.equal(classifyMacosContent('// canonicalizePath(os.tmpdir()) is described here').needsRealOs, false);
+    assert.equal(classifyMacosContent('const { canonicalizePath } = require("./helpers.cjs");').needsRealOs, false);
+    assert.equal(classifyMacosContent('const x = notcanonicalizePath(a);').needsRealOs, false);
+  });
+
+  // Documented static-classifier limits (#5798): the regex matches direct calls to the exported
+  // helper names, so destructured aliases and uninvoked callback references are known misses rather
+  // than required exclusions; tightening the classifier to catch them is an improvement, not a regression.
+  test('known limit: aliased canonicalizing helper calls are missed by the static classifier', () => {
+    const source = 'const { runGateWithStatFailure: invoke } = require("./helpers/fs-failure.cjs"); invoke(t, dir, "g", "EACCES", opts);';
+    assert.equal(classifyMacosContent(source).needsRealOs, false);
+  });
+
+  test('known limit: canonicalizing helper callback references are missed by the static classifier', () => {
+    assert.equal(classifyMacosContent('values.map(canonicalizePath);').needsRealOs, false);
   });
 
   // Property: comments never add or remove signals.
