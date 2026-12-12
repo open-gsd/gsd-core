@@ -914,6 +914,7 @@ const UAT_RECORD_REFUSAL = Object.freeze({
   FRONTMATTER_UNPARSEABLE: 'frontmatter_unparseable',
   UNTERMINATED_COMMENT: 'unterminated_comment',
   MALFORMED_SECTION: 'malformed_section',
+  WRITE_CHECK_FAILED: 'write_check_failed',
 });
 type UatRecordRefusalValue = typeof UAT_RECORD_REFUSAL[keyof typeof UAT_RECORD_REFUSAL];
 
@@ -952,9 +953,14 @@ interface RecordUatResultOutcome {
  */
 const TEXT_LINE_BREAKS_RE = /[\r\n\u2028\u2029]+/g;
 
-/** User text as a one-line YAML double-quoted scalar: `\` and `"` escaped, line breaks flattened. */
+/**
+ * User text as a one-line YAML double-quoted scalar: `\` and `"` escaped, line breaks flattened,
+ * and (inferred) the HTML comment delimiters written as entities (`<!--` → `&lt;!--`, `-->` →
+ * `--&gt;`), which Markdown renders the same, so the text can never open or close a comment.
+ */
 function serializeUatText(text: string): string {
-  return `"${text.replace(TEXT_LINE_BREAKS_RE, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  const flat = text.replace(TEXT_LINE_BREAKS_RE, ' ').replace(/<!--/g, '&lt;!--').replace(/-->/g, '--&gt;');
+  return `"${flat.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
 /** An inline scalar read back by `extractScalarField`, unquoted (used for `expected:` → gap `truth`). */
@@ -1042,6 +1048,27 @@ function locateTestRows(content: string): TestRowBlock[] | null {
     rows.push({ number: parts.number, name: parts.name, start: tests.bodyStart + h.offset, end: tests.bodyStart + end });
   });
   return rows;
+}
+
+/**
+ * The `### N.` rows as `audit-uat` (parseUatItemsWithStats) finds them in the text it reads: every
+ * column-0 row heading in the document, each running to the next column-0 heading of any level.
+ */
+function auditTestRows(content: string): TestRowBlock[] {
+  const headings = tokenizeHeadings(blankIndentedFenceDelimiters(content)).filter((h) => isColumnZeroHeading(content, h));
+  const rows: TestRowBlock[] = [];
+  headings.forEach((h, i) => {
+    const parts = h.level === 3 ? parseTestRowHeadingText(h.text) : null;
+    if (parts) rows.push({ number: parts.number, name: parts.name, start: h.offset, end: i + 1 < headings.length ? headings[i + 1].offset : content.length });
+  });
+  return rows;
+}
+
+/** `end` moved past the blank (or, in the masked view, blanked-comment) text that follows it. */
+function pastBlank(text: string, end: number): number {
+  let at = end;
+  while (at < text.length && /\s/.test(text[at])) at += 1;
+  return at;
 }
 
 const ROW_RESULT_TOKEN_RE = /^result:[ \t]*\[?([\w-]+)\]?/i;
@@ -1194,12 +1221,12 @@ function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis 
     owned.set(key, { start: i, end });
     i = end - 1;
   }
+  // The raw text (what audit-uat reads) and the masked view must name the same owned fields on the same lines.
   for (let i = 1; i < lines.length; i += 1) {
-    const raw = lines[i].replace(/\r$/, '');
-    if (/^#{1,6}(?:[ \t]|$)/.test(raw)) break;
-    const key = raw.match(OWNED_KEY_AT_COLUMN_0_RE)?.[1];
-    if (key && !OWNED_KEY_AT_COLUMN_0_RE.test(masked[i])) {
-      malformed(`a commented-out \`${key}:\` line inside an HTML comment, which audit-uat reads as a field`);
+    const rawKey = lines[i].match(OWNED_KEY_AT_COLUMN_0_RE)?.[1];
+    const maskedKey = masked[i].match(OWNED_KEY_AT_COLUMN_0_RE)?.[1];
+    if (rawKey !== maskedKey) {
+      malformed(`a commented-out \`${rawKey ?? maskedKey}:\` line inside an HTML comment, which audit-uat (reading the raw text) takes as a field`);
     }
   }
   const resultSpan = owned.get('result');
@@ -1436,19 +1463,47 @@ function localDateStamp(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** The six counts over `rows`, each row's result token read from `text` (masked or raw). */
+function countRowsIn(rows: TestRowBlock[], text: string): UatSummaryCounts {
+  const counts: UatSummaryCounts = { total: 0, passed: 0, issues: 0, pending: 0, skipped: 0, blocked: 0 };
+  for (const row of rows) {
+    counts.total += 1;
+    const token = rowResultToken(text.slice(row.start, row.end));
+    if (token === 'pass' || token === 'passed') counts.passed += 1;
+    else if (token === 'issue') counts.issues += 1;
+    else if (token === 'pending') counts.pending += 1;
+    else if (token === 'skipped') counts.skipped += 1;
+    else if (token === 'blocked') counts.blocked += 1;
+  }
+  return counts;
+}
+
+/** A section's position and, for test `n`, its entries, as a reader of `text` finds them. */
+function sectionReading(text: string, heading: (h: { text: string; level: number }) => boolean, deferred: boolean, n: number): string {
+  const section = collectSection(text, heading, { levelBounded: true });
+  if (!section) return 'absent';
+  const markers = deferred ? DEFERRED_BULLET_MARKERS : undefined;
+  const entries = splitGapsEntriesWithSpans(section.body, markers)
+    .map((e) => extractGapEntryFields(e.lines, markers, e.opener))
+    .filter((f) => entryTest(f) === n);
+  return JSON.stringify([section.heading.offset, entries]);
+}
+
+interface ValidatedDocument {
+  target: TestRowBlock;
+  block: string;
+  maskedBlock: string;
+  row: RowAnalysis;
+}
+
 /**
- * #6390 — pure core of `uat.record-result`: the document after recording one
- * result, or a `UatRecordRefusal`. `changed: false` returns `content` itself
- * (nothing is written, not even `updated`).
+ * Every check `uat.record-result` makes on a document before it writes, run on the input and again
+ * on the candidate. (inferred) The masked view and the raw text (what `audit-uat` reads, without
+ * stripping comments) must agree wherever the verb writes or counts: test `n`'s row boundaries and
+ * owned fields, the Summary counts and count lines, and test `n`'s Gaps and Deferred Follow-Ups
+ * entries. Where they disagree the verb refuses instead of writing.
  */
-function recordUatResult(
-  content: string,
-  input: RecordUatResultInput,
-  options: { clock?: () => Date } = {},
-): RecordUatResultOutcome {
-  const clock = options.clock || (() => new Date());
-  validateRecordInput(input);
-  const n = input.test;
+function validateRecordDocument(content: string, n: number): ValidatedDocument {
   // The frontmatter is checked before anything is written: an opening fence with no closer, or a
   // block `spliceFrontmatter` refuses to rewrite, is refused as uat.complete-session refuses it.
   const fence = locateFrontmatterFence(content);
@@ -1464,7 +1519,7 @@ function recordUatResult(
     }
   }
   // Every read below goes through the masked view (comments blanked, offsets kept); a `<!--` that
-  // is never closed is refused first, so nothing the verb writes can land inside a comment.
+  // is never closed is refused first.
   refuseUnterminatedComment(content);
   const masked = maskHtmlComments(content);
   const testsSections = tokenizeHeadings(blankIndentedFenceDelimiters(masked))
@@ -1477,10 +1532,77 @@ function recordUatResult(
   const matches = rows.filter((r) => r.number === n);
   if (matches.length === 0) throw new UatRecordRefusal(UAT_RECORD_REFUSAL.UNKNOWN_TEST, `the UAT file has no test ${n}`);
   if (matches.length > 1) throw new UatRecordRefusal(UAT_RECORD_REFUSAL.DUPLICATE_TEST, `the UAT file has more than one test ${n}`);
-  const target = matches[0];
+  // The row runs to the next heading: past its trailing blank text, a trailing comment included.
+  const target = { ...matches[0], end: pastBlank(masked, matches[0].end) };
+  const rawMatches = auditTestRows(content).filter((r) => r.number === n);
+  if (rawMatches.length !== 1 || rawMatches[0].start !== target.start || rawMatches[0].end !== target.end) {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_ROW,
+      `test ${n} is malformed (audit-uat, reading the raw text, finds its row elsewhere or with other bounds: a heading inside an HTML comment, or a heading below level 3 inside the row); fix the row by hand first`);
+  }
   const block = content.slice(target.start, target.end);
   const maskedBlock = masked.slice(target.start, target.end);
   const row = analyzeRow(block, maskedBlock, n);
+  const disagree = (what: string): never => {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_SECTION,
+      `${what} reads differently in the raw text (as audit-uat reads it) than with HTML comments removed; fix the comment by hand first`);
+  };
+  if (JSON.stringify(countRowsIn(rows, masked)) !== JSON.stringify(countRowsIn(auditTestRows(content), content))) {
+    disagree('the `## Summary` count of the test rows');
+  }
+  const summaryRaw = collectSection(content, SUMMARY_HEADING, { levelBounded: true });
+  const summaryMasked = maskedSection(content, SUMMARY_HEADING);
+  if ((summaryRaw?.heading.offset ?? -1) !== (summaryMasked?.section.heading.offset ?? -1)) disagree('the `## Summary` section');
+  if (summaryMasked) {
+    const countRe = new RegExp(`^(?:${SUMMARY_KEYS.join('|')}):`);
+    const rawLines = summaryMasked.section.body.split('\n');
+    if (summaryMasked.maskedBody.split('\n').some((line, i) => countRe.test(line) !== countRe.test(rawLines[i]))) {
+      disagree('a `## Summary` count line');
+    }
+  }
+  for (const [heading, deferred, name] of [[GAPS_HEADING, false, 'Gaps'], [DEFERRED_HEADING, true, 'Deferred Follow-Ups']] as const) {
+    if (sectionReading(content, heading, deferred, n) !== sectionReading(masked, heading, deferred, n)) {
+      disagree(`the \`## ${name}\` section or test ${n}'s entry in it`);
+    }
+  }
+  return { target, block, maskedBlock, row };
+}
+
+/**
+ * The safety net: the candidate passes every check the input passed, and holds the same rows in
+ * both views. Any failure refuses the write (`write_check_failed`); the file stays unchanged.
+ */
+function checkRecordCandidate(before: string, after: string, n: number): void {
+  const fail = (why: string): never => {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.WRITE_CHECK_FAILED,
+      `the document the verb would write fails its own checks (${why}); nothing was written`);
+  };
+  try {
+    validateRecordDocument(after, n);
+  } catch (err) {
+    if (!(err instanceof UatRecordRefusal)) throw err;
+    fail(err.message);
+  }
+  const shape = (text: string): string => JSON.stringify([
+    (locateTestRows(maskHtmlComments(text)) ?? []).map((r) => [r.number, r.name]),
+    auditTestRows(text).map((r) => [r.number, r.name]),
+  ]);
+  if (shape(before) !== shape(after)) fail('its test rows differ from the input\'s');
+}
+
+/**
+ * #6390 — pure core of `uat.record-result`: the document after recording one
+ * result, or a `UatRecordRefusal`. `changed: false` returns `content` itself
+ * (nothing is written, not even `updated`).
+ */
+function recordUatResult(
+  content: string,
+  input: RecordUatResultInput,
+  options: { clock?: () => Date } = {},
+): RecordUatResultOutcome {
+  const clock = options.clock || (() => new Date());
+  validateRecordInput(input);
+  const n = input.test;
+  const { target, maskedBlock, row } = validateRecordDocument(content, n);
   const newLines = ownedRowLines(input);
 
   const oldText = ownedText(row.lines, row.owned);
@@ -1531,7 +1653,7 @@ function recordUatResult(
       // a reader that does not strip comments must never see two entries with one id.
       const taken = new Set([
         ...gaps.map((e) => entryValue(e.fields, 'gap_id')),
-        ...[...next.matchAll(/gap_id:[ \t]*"?([\w.-]+)"?/g)].map((m) => m[1]),
+        ...[...next.matchAll(/gap_id:[ \t]*["']?([\w.-]+)["']?/g)].map((m) => m[1]),
       ]);
       const base = `G-${input.phaseNum}-${n}`;
       const regression = forTest.some((e) => entryValue(e.fields, 'status')?.toLowerCase() === 'resolved');
@@ -1556,7 +1678,7 @@ function recordUatResult(
   }
 
   if (next === content) {
-    const pending = parseFirstPendingTest(masked);
+    const pending = parseFirstPendingTest(maskHtmlComments(content));
     return { changed: false, content, gapId: null, summary: countRows(content), nextTest: pending ? { number: pending.number!, name: pending.name! } : null };
   }
 
@@ -1574,6 +1696,7 @@ function recordUatResult(
   const pending = parseFirstPendingTest(maskHtmlComments(next));
   if (pending) next = writeCurrentTest(next, pending);
   next = setFrontmatterUpdated(next, clock().toISOString());
+  checkRecordCandidate(content, next, n);
   return { changed: true, content: next, gapId, summary, nextTest: pending ? { number: pending.number!, name: pending.name! } : null };
 }
 
@@ -5414,6 +5537,8 @@ export = {
   cmdUatCompleteSession,
   // #6390: the pure core (property tests) and the CLI handler of uat.record-result.
   recordUatResult,
+  // Exported for tests: the pre-write check on the candidate document (#6390).
+  checkRecordCandidate,
   cmdUatRecordResult,
   UAT_RECORD_REFUSAL,
   parseCurrentTest,
