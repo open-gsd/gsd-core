@@ -334,8 +334,9 @@ The H1 carries the PROJECT name only — never a version and never a milestone n
 # Roadmap: [Project Name]
 ```
 
-Milestone identity (version + name) lives in milestone headings (`## vX.Y — [Name]`) or
-`## Milestones` bullets (`🚧 **vX.Y [Name]**`), never in the H1. A trailing version in the
+Milestone identity (version + name) lives in a milestone heading (`## vX.Y — [Name]`) above
+its phases, never in the H1. The `## Milestones` bullets (`🚧 **vX.Y [Name]**`) are a summary
+only: the parser reads headings, so a bullet alone leaves progress updates declined (#6907). A trailing version in the
 H1 (`# Roadmap: [Project] — [Name] (vX.Y)`) corrupts milestone-name extraction (#4134).
 `~/.claude/gsd-core/templates/roadmap.md` is the canonical shape.
 
