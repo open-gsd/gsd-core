@@ -108,8 +108,10 @@ const MAX_ARG_CHARS = 80;
 const STDERR_TAIL_CHARS = 4000;
 
 // #7174: non-interactive, offline defaults for every spawn. The proxy values
-// point at a closed local port so a test that reaches for the network fails at
-// once instead of waiting; NO_PROXY keeps local test servers reachable.
+// point at a local port so a test that reaches for the network fails at once
+// instead of waiting; NO_PROXY keeps local test servers reachable. No port is
+// guaranteed closed; port 1 has no common listener (port 9 is the discard
+// service, which can accept a connection and never reply).
 const SEAM_ENV_DEFAULTS = Object.freeze({
   CI: '1',
   GIT_TERMINAL_PROMPT: '0',
@@ -119,13 +121,26 @@ const SEAM_ENV_DEFAULTS = Object.freeze({
   NO_UPDATE_NOTIFIER: '1',
   npm_config_update_notifier: 'false',
   npm_config_offline: 'true',
-  HTTP_PROXY: 'http://127.0.0.1:9',
-  HTTPS_PROXY: 'http://127.0.0.1:9',
-  http_proxy: 'http://127.0.0.1:9',
-  https_proxy: 'http://127.0.0.1:9',
+  // Proxy group: withSeamEnvDefaults adds all of these or none of them.
+  HTTP_PROXY: 'http://127.0.0.1:1',
+  HTTPS_PROXY: 'http://127.0.0.1:1',
+  http_proxy: 'http://127.0.0.1:1',
+  https_proxy: 'http://127.0.0.1:1',
   NO_PROXY: 'localhost,127.0.0.1,::1',
   no_proxy: 'localhost,127.0.0.1,::1',
+  // Node 24.5+ honours the proxy variables only with this flag; older Node ignores it.
+  NODE_USE_ENV_PROXY: '1',
 });
+
+// #7174: the proxy group, lowercase. A base env carrying ANY of these names in
+// any casing keeps its own proxy setup whole: no proxy default is added.
+const PROXY_GROUP_NAMES = new Set([
+  'http_proxy',
+  'https_proxy',
+  'all_proxy',
+  'no_proxy',
+  'node_use_env_proxy',
+]);
 
 // #7174: in-flight spawn markers. When this env var names a directory, each
 // real spawn writes `<dir>/<pid>-<n>.json` before it starts and removes it once
@@ -207,18 +222,27 @@ function requireExited(r, label) {
 }
 
 /**
- * #7174: `baseEnv` plus every SEAM_ENV_DEFAULTS key the base does not already
- * carry. Windows env keys are case-insensitive and Node picks the
- * lexicographically-first duplicate, so a default is skipped when the base has
- * the same name in ANY casing (the defaults themselves are checked against the
- * base only, so both casings of a proxy name are added together). Pure: returns
- * a new object, never mutates `baseEnv` or process.env.
+ * #7174: `baseEnv` plus the SEAM_ENV_DEFAULTS the base does not already carry.
+ * Windows env keys are case-insensitive and Node picks the lexicographically-first
+ * duplicate, so a default is skipped when the base has the same name in ANY
+ * casing (the defaults are checked against the base only, so both casings of a
+ * proxy name are added together). Two group rules sit on top of the per-name
+ * rule: the proxy group (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY,
+ * NODE_USE_ENV_PROXY) is added whole or not at all, so a base carrying any of
+ * those names keeps its own proxy setup; and a base carrying GIT_SSH gets no
+ * GIT_SSH_COMMAND, which would override it. Pure: returns a new object, never
+ * mutates `baseEnv` or process.env.
  */
 function withSeamEnvDefaults(baseEnv) {
   const env = { ...(baseEnv || {}) };
   const baseNames = new Set(Object.keys(env).map((k) => k.toLowerCase()));
+  const proxyGroupPresent = [...baseNames].some((n) => PROXY_GROUP_NAMES.has(n));
+  const gitSshPresent = baseNames.has('git_ssh');
   for (const [key, value] of Object.entries(SEAM_ENV_DEFAULTS)) {
-    if (!baseNames.has(key.toLowerCase())) env[key] = value;
+    const lower = key.toLowerCase();
+    if (PROXY_GROUP_NAMES.has(lower) && proxyGroupPresent) continue;
+    if (key === 'GIT_SSH_COMMAND' && gitSshPresent) continue;
+    if (!baseNames.has(lower)) env[key] = value;
   }
   return env;
 }
@@ -399,11 +423,11 @@ function finishSeamResult(result, timing) {
  * resolution — settling waits for stdio close, so a killed child whose
  * descendant holds the inherited pipes can outlive the bound.
  */
-function spawnSeamHeld(command, args, options, timeoutMs) {
+function spawnSeamHeld(command, args, options, timeoutMs, recordArgs) {
   return new Promise((resolve) => {
     const startedAtMs = Date.now();
     const t0 = process.hrtime.bigint();
-    const markerPath = writeInflightMarker(command, args, options);
+    const markerPath = writeInflightMarker(command, recordArgs, options);
     let child;
     try {
       child = spawn(command, args, {
@@ -428,7 +452,7 @@ function spawnSeamHeld(command, args, options, timeoutMs) {
         durationMs: Math.round(Number(process.hrtime.bigint() - t0) / 1e6),
       };
       const seamResult = finishSeamResult(raw, timing);
-      recordSpawnIfNoteworthy(command, args, timeoutMs, seamResult);
+      recordSpawnIfNoteworthy(command, recordArgs, timeoutMs, seamResult);
       resolve(seamResult);
     };
     let stdout = '';
@@ -500,6 +524,15 @@ function spawnSeamHeld(command, args, options, timeoutMs) {
  *   endedAt:string|null, summary:string}}
  */
 function spawnSeam(command, args, options = {}) {
+  return spawnSeamWith(command, args, options, args);
+}
+
+/**
+ * spawnSeam's body. `recordArgs` is what the in-flight marker and the #5473
+ * stall record show as argv; it differs from `args` only when a wrapper (runGit)
+ * prefixes the spawned argv with flags that would crowd the real head out.
+ */
+function spawnSeamWith(command, args, options, recordArgs) {
   if (!Array.isArray(args)) {
     throw new TypeError('process-seam: args must be an argv array, not a shell string');
   }
@@ -516,7 +549,7 @@ function spawnSeam(command, args, options = {}) {
         'process-seam: holdStdin leaves stdin unwritten-then-open; it cannot be combined with input',
       );
     }
-    return spawnSeamHeld(command, args, options, timeoutMs);
+    return spawnSeamHeld(command, args, options, timeoutMs, recordArgs);
   }
 
   const spawnOptions = {
@@ -534,7 +567,7 @@ function spawnSeam(command, args, options = {}) {
   // under the 60000ms default. The seam therefore leaves stdio at its default.
   const startedAtMs = Date.now();
   const t0 = process.hrtime.bigint();
-  const markerPath = writeInflightMarker(command, args, options);
+  const markerPath = writeInflightMarker(command, recordArgs, options);
   let result;
   try {
     result = spawnSync(command, args, spawnOptions);
@@ -544,7 +577,7 @@ function spawnSeam(command, args, options = {}) {
   const durationMs = Math.round(Number(process.hrtime.bigint() - t0) / 1e6);
   const endedAtMs = Date.now();
   const seamResult = finishSeamResult(result, { startedAtMs, endedAtMs, durationMs });
-  recordSpawnIfNoteworthy(command, args, timeoutMs, seamResult);
+  recordSpawnIfNoteworthy(command, recordArgs, timeoutMs, seamResult);
   return seamResult;
 }
 
@@ -564,7 +597,8 @@ function runNode(args, options = {}) {
  */
 function runGit(args, options = {}) {
   // #7174: never let git wait on a credential prompt.
-  return spawnSeam('git', ['-c', 'credential.interactive=false', ...args], options);
+  // Markers and stall records keep the caller's argv, not the prefix.
+  return spawnSeamWith('git', ['-c', 'credential.interactive=false', ...args], options, args);
 }
 
 const GIT_BASH_NOT_FOUND =

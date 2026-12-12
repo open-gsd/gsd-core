@@ -2478,6 +2478,17 @@ async function main() {
       console.error(
         `run-tests: chunk ${i + 1}/${chunks.length} failed after ${elapsedMs.toFixed(0)}ms`,
       );
+      // #3889: a chunk that did not finish on its own (killed from outside, or
+      // the child never ran) still names the file(s) in flight.
+      if (result.signal || result.error) {
+        const { files: inFlightFiles } = analyzeChunkEvents(chunkEventsPath);
+        if (inFlightFiles.length > 0) {
+          console.error(
+            `run-tests: chunk ${i + 1}/${chunks.length}: in flight when the chunk ended ` +
+              `(test:dequeue with no matching pass/fail): ${inFlightFiles.map((f) => basename(f)).join(', ')}`,
+          );
+        }
+      }
       // #7174: a timed-out chunk already printed this from reportChunkTimeout.
       const inflightText = formatInflightMarkers(
         `${i + 1}/${chunks.length}`,
@@ -2573,9 +2584,10 @@ function readInflightMarkers(dir) {
   }
   const found = [];
   for (const name of names) {
+    if (!name.endsWith('.json')) continue;
     try {
       const marker = JSON.parse(readFileSync(join(dir, name), 'utf8'));
-      if (marker && typeof marker === 'object') found.push({ name, marker });
+      if (marker && typeof marker === 'object' && marker.type === 'seam:inflight') found.push({ name, marker });
     } catch {
       // Unreadable or half-written: skip.
     }

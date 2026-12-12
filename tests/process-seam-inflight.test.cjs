@@ -28,6 +28,8 @@ const {
   SEAM_ENV_DEFAULTS,
   withSeamEnvDefaults,
   INFLIGHT_DIR_ENV,
+  SPAWN_LOG_ENV,
+  SLOW_SPAWN_ENV,
 } = seam;
 
 const PRINT_ENV_SCRIPT =
@@ -65,19 +67,39 @@ describe('withSeamEnvDefaults (#7174)', () => {
     assert.equal(env.GCM_INTERACTIVE, 'never');
   });
 
-  test('a differently-cased caller proxy suppresses both casings of that name', () => {
-    const env = withSeamEnvDefaults({ https_proxy: 'x' });
+  const PROXY_GROUP = ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'NO_PROXY', 'no_proxy', 'NODE_USE_ENV_PROXY'];
+  const assertNoProxyDefaults = (env, base) => {
+    for (const k of PROXY_GROUP) assert.equal(k in env, k in base, `proxy default ${k} was added beside a caller proxy setup`);
+    assert.equal(env.CI, SEAM_ENV_DEFAULTS.CI, 'non-proxy defaults are still added');
+  };
+
+  test('a differently-cased caller proxy suppresses the whole proxy group', () => {
+    const base = { https_proxy: 'x' };
+    const env = withSeamEnvDefaults(base);
     assert.equal(env.https_proxy, 'x');
-    assert.equal('HTTPS_PROXY' in env, false);
-    assert.equal(env.HTTP_PROXY, SEAM_ENV_DEFAULTS.HTTP_PROXY);
-    assert.equal(env.http_proxy, SEAM_ENV_DEFAULTS.http_proxy);
+    assertNoProxyDefaults(env, base);
   });
 
-  test('a mixed-case NO_PROXY is kept and nothing is added beside it', () => {
-    const env = withSeamEnvDefaults({ No_Proxy: 'a' });
+  test('a mixed-case NO_PROXY is kept and no proxy default is added beside it', () => {
+    const base = { No_Proxy: 'a' };
+    const env = withSeamEnvDefaults(base);
     assert.equal(env.No_Proxy, 'a');
-    assert.equal('NO_PROXY' in env, false);
-    assert.equal('no_proxy' in env, false);
+    assertNoProxyDefaults(env, base);
+  });
+
+  test('a caller ALL_PROXY suppresses the whole proxy group', () => {
+    const base = { all_proxy: 'y' };
+    const env = withSeamEnvDefaults(base);
+    assert.equal(env.all_proxy, 'y');
+    assertNoProxyDefaults(env, base);
+  });
+
+  test('a caller GIT_SSH suppresses GIT_SSH_COMMAND only', () => {
+    const env = withSeamEnvDefaults({ GIT_SSH: '/x' });
+    assert.equal(env.GIT_SSH, '/x');
+    assert.equal('GIT_SSH_COMMAND' in env, false);
+    assert.equal(env.GIT_TERMINAL_PROMPT, SEAM_ENV_DEFAULTS.GIT_TERMINAL_PROMPT);
+    assert.equal(env.HTTP_PROXY, SEAM_ENV_DEFAULTS.HTTP_PROXY);
   });
 
   test('the base env is not mutated', () => {
@@ -95,10 +117,20 @@ describe('withSeamEnvDefaults (#7174)', () => {
     assert.equal(JSON.stringify(process.env), before);
   });
 
-  test('property: every base entry survives and no added key collides case-insensitively with a base key', () => {
+  test('property: base entries survive, no added key collides case-insensitively with a base key, and every applicable default is added', () => {
     const names = Object.keys(SEAM_ENV_DEFAULTS);
+    const proxyGroup = new Set(['http_proxy', 'https_proxy', 'all_proxy', 'no_proxy', 'node_use_env_proxy']);
     const keyArb = fc.oneof(
-      fc.constantFrom(...names, ...names.map(lower), ...names.map((n) => n.toUpperCase()), 'No_Proxy', 'Https_Proxy'),
+      fc.constantFrom(
+        ...names,
+        ...names.map(lower),
+        ...names.map((n) => n.toUpperCase()),
+        'No_Proxy',
+        'Https_Proxy',
+        'GIT_SSH',
+        'All_Proxy',
+        'NODE_USE_ENV_PROXY',
+      ),
       fc.string({ unit: fc.constantFrom(...'abcXYZ_01'), minLength: 1, maxLength: 6 }),
     );
     const envArb = fc
@@ -109,10 +141,19 @@ describe('withSeamEnvDefaults (#7174)', () => {
         const out = withSeamEnvDefaults(base);
         for (const [k, v] of Object.entries(base)) assert.equal(out[k], v);
         const baseNames = new Set(Object.keys(base).map(lower));
-        for (const k of Object.keys(out)) {
-          if (Object.hasOwn(base, k)) continue;
+        const added = Object.keys(out).filter((k) => !Object.hasOwn(base, k));
+        for (const k of added) {
           assert.ok(Object.hasOwn(SEAM_ENV_DEFAULTS, k), `unexpected added key ${k}`);
+          // An added key may share a lowercase name with another ADDED key (both proxy
+          // casings), never with a base key.
           assert.equal(baseNames.has(lower(k)), false, `added ${k} beside a base key of another casing`);
+        }
+        const groupPresent = [...baseNames].some((n) => proxyGroup.has(n));
+        for (const [k, v] of Object.entries(SEAM_ENV_DEFAULTS)) {
+          if (proxyGroup.has(lower(k)) && groupPresent) continue;
+          if (k === 'GIT_SSH_COMMAND' && baseNames.has('git_ssh')) continue;
+          if (baseNames.has(lower(k))) continue;
+          assert.equal(out[k], v, `default ${k} was not added`);
         }
       }),
     );
@@ -169,6 +210,42 @@ describe('runGit disables credential prompts (#7174)', () => {
   });
 });
 
+describe('runGit records the caller argv, not the credential prefix (#7174)', () => {
+  let tmpDir;
+  let logFile;
+  let savedLog;
+  let savedSlow;
+
+  beforeEach(() => {
+    tmpDir = createTempDir('seam-git-record-');
+    logFile = path.join(tmpDir, 'spawns.jsonl');
+    savedLog = process.env[SPAWN_LOG_ENV];
+    savedSlow = process.env[SLOW_SPAWN_ENV];
+    process.env[SPAWN_LOG_ENV] = logFile;
+    process.env[SLOW_SPAWN_ENV] = '0'; // every spawn is noteworthy
+  });
+
+  afterEach(() => {
+    if (savedLog === undefined) delete process.env[SPAWN_LOG_ENV];
+    else process.env[SPAWN_LOG_ENV] = savedLog;
+    if (savedSlow === undefined) delete process.env[SLOW_SPAWN_ENV];
+    else process.env[SLOW_SPAWN_ENV] = savedSlow;
+    cleanup(tmpDir);
+  });
+
+  test('the stall record shows the caller args', () => {
+    const r = requireExited(runGit(['--version']), 'git --version');
+    assertSeamExit(assert, r);
+    const records = fs.readFileSync(logFile, 'utf8')
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+    assert.equal(records.length, 1);
+    assert.equal(records[0].command, 'git');
+    assert.deepEqual(records[0].argv, ['--version']);
+  });
+});
+
 describe('in-flight markers (#7174)', () => {
   let tmpDir;
   let markerDir;
@@ -189,20 +266,22 @@ describe('in-flight markers (#7174)', () => {
 
   const filesIn = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir) : []);
 
+  // The marker keeps 80 chars per argv entry and the absolute marker dir is longer than that
+  // on macOS and Windows, so the child gets the RELATIVE name and resolves it against its cwd.
   function assertOwnMarker(markers) {
     assert.equal(markers.length, 1);
     const [m] = markers;
     assert.equal(m.type, 'seam:inflight');
     assert.equal(m.command, path.basename(process.execPath));
     assert.equal(m.argv[0], '-e');
-    assert.equal(m.argv[2], markerDir);
+    assert.equal(m.argv[2], 'markers');
     assert.equal(m.testPid, process.pid);
-    assert.equal(m.cwd, process.cwd());
+    assert.equal(m.cwd, tmpDir);
     assert.ok(Number.isFinite(Date.parse(m.startedAt)));
   }
 
   test('the sync path lists its own marker while the child runs and removes it after', () => {
-    const r = requireExited(runNode(['-e', PRINT_MARKERS_SCRIPT, markerDir]), 'sync marker');
+    const r = requireExited(runNode(['-e', PRINT_MARKERS_SCRIPT, 'markers'], { cwd: tmpDir }), 'sync marker');
     assertSeamExit(assert, r);
     assertOwnMarker(JSON.parse(r.stdout));
     assert.deepEqual(filesIn(markerDir), []);
@@ -210,7 +289,7 @@ describe('in-flight markers (#7174)', () => {
 
   test('the held-stdin path lists its own marker while the child runs and removes it after', async () => {
     const r = requireExited(
-      await runNode(['-e', PRINT_MARKERS_SCRIPT, markerDir], { holdStdin: true }),
+      await runNode(['-e', PRINT_MARKERS_SCRIPT, 'markers'], { holdStdin: true, cwd: tmpDir }),
       'held marker',
     );
     assertSeamExit(assert, r);
@@ -223,6 +302,7 @@ describe('in-flight markers (#7174)', () => {
     const r = requireExited(runNode(['-e', 'process.exitCode = 0'], { cwd: tmpDir }), 'unset');
     assertSeamExit(assert, r);
     assert.deepEqual(fs.readdirSync(tmpDir), []);
+    assert.equal(fs.existsSync(markerDir), false);
   });
 
   test('an empty env writes nothing', () => {
@@ -230,12 +310,19 @@ describe('in-flight markers (#7174)', () => {
     const r = requireExited(runNode(['-e', 'process.exitCode = 0'], { cwd: tmpDir }), 'empty');
     assertSeamExit(assert, r);
     assert.deepEqual(fs.readdirSync(tmpDir), []);
+    assert.equal(fs.existsSync(markerDir), false);
   });
 
   test('a spawn that throws synchronously leaves no marker', () => {
     // runHook forwards `interpreter` as the command verbatim; a non-string
     // command passes the seam's own checks and is thrown on by spawnSync.
     assert.throws(() => seam.runHook('x.js', [], { interpreter: 12345 }), TypeError);
+    assert.deepEqual(filesIn(markerDir), []);
+  });
+
+  test('a held-path spawn that throws leaves no marker', async () => {
+    // spawn() throws inside the Promise executor, so the promise rejects.
+    await assert.rejects(seam.runHook('x.js', [], { interpreter: 12345, holdStdin: true }), TypeError);
     assert.deepEqual(filesIn(markerDir), []);
   });
 
@@ -284,6 +371,13 @@ describe('readInflightMarkers / formatInflightMarkers (#7174)', () => {
       readInflightMarkers(tmpDir).map((m) => m.command),
       ['tie-a', 'tie-b', 'late'],
     );
+  });
+
+  test('files that are not seam markers are ignored', () => {
+    fs.writeFileSync(path.join(tmpDir, '1-1.json'), JSON.stringify(marker({})));
+    fs.writeFileSync(path.join(tmpDir, 'foreign.json'), JSON.stringify({ type: 'seam:spawn-stall', command: 'other' }));
+    fs.writeFileSync(path.join(tmpDir, 'note.txt'), JSON.stringify(marker({ command: 'text-file' })));
+    assert.deepEqual(readInflightMarkers(tmpDir), [marker({})]);
   });
 
   test('zero markers format to the empty string', () => {
