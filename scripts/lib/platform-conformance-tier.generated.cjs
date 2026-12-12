@@ -264,6 +264,7 @@ module.exports = {
   "tests/pr-branch-planning-filter.test.cjs",
   "tests/precommit-alias-drift-hook.test.cjs",
   "tests/prepush-enterprise-email-hook.test.cjs",
+  "tests/process-seam-inflight.test.cjs",
   "tests/process-seam.process.test.cjs",
   "tests/profile-output.test.cjs",
   "tests/prohibition-enforcement.test.cjs",

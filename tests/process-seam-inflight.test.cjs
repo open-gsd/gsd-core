@@ -80,10 +80,29 @@ describe('withSeamEnvDefaults (#7174)', () => {
     assertNoProxyDefaults(env, base);
   });
 
-  test('a mixed-case NO_PROXY is kept and no proxy default is added beside it', () => {
-    const base = { No_Proxy: 'a' };
+  test('a lone mixed-case NO_PROXY keeps the offline defaults on and gains the loopback entries', () => {
+    const env = withSeamEnvDefaults({ No_Proxy: 'corp.example' });
+    assert.equal(env.No_Proxy, 'corp.example,localhost,127.0.0.1,::1');
+    assert.equal('NO_PROXY' in env, false);
+    assert.equal('no_proxy' in env, false);
+    assert.equal(env.HTTP_PROXY, SEAM_ENV_DEFAULTS.HTTP_PROXY);
+    assert.equal(env.https_proxy, SEAM_ENV_DEFAULTS.https_proxy);
+    assert.equal(env.NODE_USE_ENV_PROXY, '1');
+  });
+
+  test('a NO_PROXY already listing a loopback entry only gains the missing ones', () => {
+    assert.equal(withSeamEnvDefaults({ NO_PROXY: 'localhost' }).NO_PROXY, 'localhost,127.0.0.1,::1');
+  });
+
+  test('a NO_PROXY with every loopback entry is left as is', () => {
+    const value = '::1, localhost ,127.0.0.1';
+    assert.equal(withSeamEnvDefaults({ NO_PROXY: value }).NO_PROXY, value);
+  });
+
+  test('a NO_PROXY beside a caller proxy is left alone', () => {
+    const base = { NO_PROXY: 'corp.example', https_proxy: 'x' };
     const env = withSeamEnvDefaults(base);
-    assert.equal(env.No_Proxy, 'a');
+    assert.equal(env.NO_PROXY, 'corp.example');
     assertNoProxyDefaults(env, base);
   });
 
@@ -119,7 +138,8 @@ describe('withSeamEnvDefaults (#7174)', () => {
 
   test('property: base entries survive, no added key collides case-insensitively with a base key, and every applicable default is added', () => {
     const names = Object.keys(SEAM_ENV_DEFAULTS);
-    const proxyGroup = new Set(['http_proxy', 'https_proxy', 'all_proxy', 'no_proxy', 'node_use_env_proxy']);
+    const proxyGroup = new Set(['http_proxy', 'https_proxy', 'all_proxy', 'node_use_env_proxy']);
+    const loopback = ['localhost', '127.0.0.1', '::1'];
     const keyArb = fc.oneof(
       fc.constantFrom(
         ...names,
@@ -139,8 +159,17 @@ describe('withSeamEnvDefaults (#7174)', () => {
     fc.assert(
       fc.property(envArb, (base) => {
         const out = withSeamEnvDefaults(base);
-        for (const [k, v] of Object.entries(base)) assert.equal(out[k], v);
         const baseNames = new Set(Object.keys(base).map(lower));
+        const groupPresent = [...baseNames].some((n) => proxyGroup.has(n));
+        for (const [k, v] of Object.entries(base)) {
+          if (lower(k) === 'no_proxy' && !groupPresent) {
+            // A lone NO_PROXY keeps its own entries first and gains the loopback ones.
+            assert.ok(out[k].startsWith(v), `${k} lost its own entries`);
+            for (const e of loopback) assert.ok(out[k].split(',').map((x) => x.trim()).includes(e), `${k} lacks ${e}`);
+          } else {
+            assert.equal(out[k], v);
+          }
+        }
         const added = Object.keys(out).filter((k) => !Object.hasOwn(base, k));
         for (const k of added) {
           assert.ok(Object.hasOwn(SEAM_ENV_DEFAULTS, k), `unexpected added key ${k}`);
@@ -148,9 +177,8 @@ describe('withSeamEnvDefaults (#7174)', () => {
           // casings), never with a base key.
           assert.equal(baseNames.has(lower(k)), false, `added ${k} beside a base key of another casing`);
         }
-        const groupPresent = [...baseNames].some((n) => proxyGroup.has(n));
         for (const [k, v] of Object.entries(SEAM_ENV_DEFAULTS)) {
-          if (proxyGroup.has(lower(k)) && groupPresent) continue;
+          if ((proxyGroup.has(lower(k)) || lower(k) === 'no_proxy') && groupPresent) continue;
           if (k === 'GIT_SSH_COMMAND' && baseNames.has('git_ssh')) continue;
           if (baseNames.has(lower(k))) continue;
           assert.equal(out[k], v, `default ${k} was not added`);
@@ -193,8 +221,7 @@ describe('runGit disables credential prompts (#7174)', () => {
   });
   afterEach(() => cleanup(tmpDir));
 
-  test('credential.interactive is false for every git the seam runs', () => {
-    const emptyGlobal = path.join(tmpDir, 'gitconfig');
+  test('credential.interactive is false for every git the seam runs', () => {    const emptyGlobal = path.join(tmpDir, 'gitconfig');
     fs.writeFileSync(emptyGlobal, '');
     const r = requireExited(
       runGit(['config', '--get', 'credential.interactive'], {
@@ -277,6 +304,8 @@ describe('in-flight markers (#7174)', () => {
     assert.equal(m.argv[2], 'markers');
     assert.equal(m.testPid, process.pid);
     assert.equal(m.cwd, tmpDir);
+    // macOS can spell the same directory /private/var/... or /var/... (#6002).
+    assert.equal(fs.realpathSync(m.cwd), fs.realpathSync(tmpDir));
     assert.ok(Number.isFinite(Date.parse(m.startedAt)));
   }
 
@@ -324,6 +353,49 @@ describe('in-flight markers (#7174)', () => {
     // spawn() throws inside the Promise executor, so the promise rejects.
     await assert.rejects(seam.runHook('x.js', [], { interpreter: 12345, holdStdin: true }), TypeError);
     assert.deepEqual(filesIn(markerDir), []);
+  });
+
+  test('a git spawn marker carries the caller argv, not the credential prefix', () => {
+    const scriptPath = path.join(tmpDir, 'peek.cjs');
+    fs.writeFileSync(
+      scriptPath,
+      [
+        "const fs = require('fs'), path = require('path');",
+        'const dir = process.env.GSD_SEAM_INFLIGHT_DIR;',
+        "const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));",
+        "process.stdout.write(JSON.stringify(files.map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')))));",
+      ].join('\n'),
+    );
+    const toSh = (p) => p.replace(/\\/g, '/');
+    const alias = `alias.peek=!"${toSh(process.execPath)}" "${toSh(scriptPath)}"`;
+    const r = requireExited(
+      runGit(['-c', alias, 'peek'], {
+        cwd: tmpDir,
+        env: isolatedEnv({
+          home: tmpDir,
+          override: { [INFLIGHT_DIR_ENV]: markerDir, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(tmpDir, 'none') },
+        }),
+      }),
+      'git alias peek',
+    );
+    assertSeamExit(assert, r);
+    const markers = JSON.parse(r.stdout);
+    assert.equal(markers.length, 1);
+    const [m] = markers;
+    assert.equal(m.command, 'git');
+    assert.equal(m.argv[0], '-c');
+    assert.ok(m.argv[1].startsWith('alias.peek='), `argv[1] was ${m.argv[1]}`);
+    assert.equal(m.argv[2], 'peek');
+  });
+
+  test('runGit and runHook reject a shell string before spawning', () => {
+    const message = 'process-seam: args must be an argv array, not a shell string';
+    const rejects = { name: 'TypeError', message };
+    assert.throws(() => runGit('status --short'), rejects);
+    assert.throws(() => seam.runHook('x.js', 'a b'), rejects);
+    // The missing-Git-Bash path validates too, so the contract holds on every host.
+    assert.throws(() => seam.runHook('x.js', 'a b', { interpreter: 'bash' }), rejects);
+    assert.equal(fs.existsSync(markerDir), false);
   });
 
   test('an unwritable marker directory never changes the spawn outcome', () => {

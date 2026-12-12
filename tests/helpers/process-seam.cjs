@@ -133,14 +133,17 @@ const SEAM_ENV_DEFAULTS = Object.freeze({
 });
 
 // #7174: the proxy group, lowercase. A base env carrying ANY of these names in
-// any casing keeps its own proxy setup whole: no proxy default is added.
+// any casing keeps its own proxy setup whole: no proxy default is added. NO_PROXY
+// is not a member: it only lists exceptions, so a lone NO_PROXY gets the loopback
+// entries merged into it (see withSeamEnvDefaults) and the offline defaults stay on.
 const PROXY_GROUP_NAMES = new Set([
   'http_proxy',
   'https_proxy',
   'all_proxy',
-  'no_proxy',
   'node_use_env_proxy',
 ]);
+const NO_PROXY_NAME = 'no_proxy';
+const LOOPBACK_ENTRIES = ['localhost', '127.0.0.1', '::1'];
 
 // #7174: in-flight spawn markers. When this env var names a directory, each
 // real spawn writes `<dir>/<pid>-<n>.json` before it starts and removes it once
@@ -158,6 +161,13 @@ const OUTCOME = Object.freeze({
 });
 
 const BUFFER_OVERFLOW_CODES = new Set(['ENOBUFS', 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER']);
+
+/** The seam's one argv-array contract check; every spawn entry point calls it. */
+function assertArgv(args) {
+  if (!Array.isArray(args)) {
+    throw new TypeError('process-seam: args must be an argv array, not a shell string');
+  }
+}
 
 /**
  * Resolve and validate `timeoutMs`. `undefined` means "use the bounded
@@ -226,25 +236,43 @@ function requireExited(r, label) {
  * Windows env keys are case-insensitive and Node picks the lexicographically-first
  * duplicate, so a default is skipped when the base has the same name in ANY
  * casing (the defaults are checked against the base only, so both casings of a
- * proxy name are added together). Two group rules sit on top of the per-name
- * rule: the proxy group (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY,
- * NODE_USE_ENV_PROXY) is added whole or not at all, so a base carrying any of
- * those names keeps its own proxy setup; and a base carrying GIT_SSH gets no
- * GIT_SSH_COMMAND, which would override it. Pure: returns a new object, never
- * mutates `baseEnv` or process.env.
+ * proxy name are added together). Three rules sit on top of the per-name
+ * rule: the proxy group (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NODE_USE_ENV_PROXY)
+ * is added whole or not at all, so a base carrying any of those names keeps its
+ * own proxy setup and gets no proxy default, NO_PROXY included; without such a
+ * name, a NO_PROXY the base carries (any casing) gets the missing loopback
+ * entries appended after its own and no other-casing key is added; and a base
+ * carrying GIT_SSH gets no GIT_SSH_COMMAND, which would override it. Pure:
+ * returns a new object, never mutates `baseEnv` or process.env.
  */
 function withSeamEnvDefaults(baseEnv) {
   const env = { ...(baseEnv || {}) };
-  const baseNames = new Set(Object.keys(env).map((k) => k.toLowerCase()));
+  const baseKeys = Object.keys(env);
+  const baseNames = new Set(baseKeys.map((k) => k.toLowerCase()));
   const proxyGroupPresent = [...baseNames].some((n) => PROXY_GROUP_NAMES.has(n));
   const gitSshPresent = baseNames.has('git_ssh');
   for (const [key, value] of Object.entries(SEAM_ENV_DEFAULTS)) {
     const lower = key.toLowerCase();
-    if (PROXY_GROUP_NAMES.has(lower) && proxyGroupPresent) continue;
+    if ((PROXY_GROUP_NAMES.has(lower) || lower === NO_PROXY_NAME) && proxyGroupPresent) continue;
     if (key === 'GIT_SSH_COMMAND' && gitSshPresent) continue;
     if (!baseNames.has(lower)) env[key] = value;
   }
+  if (!proxyGroupPresent) {
+    for (const key of baseKeys) {
+      if (key.toLowerCase() === NO_PROXY_NAME) env[key] = mergeLoopbackNoProxy(env[key]);
+    }
+  }
   return env;
+}
+
+// Append the loopback entries `value` does not already list; its own entries stay first.
+function mergeLoopbackNoProxy(value) {
+  const text = String(value);
+  const listed = new Set(text.split(',').map((e) => e.trim().toLowerCase()));
+  const missing = LOOPBACK_ENTRIES.filter((e) => !listed.has(e));
+  if (missing.length === 0) return text;
+  if (text === '') return missing.join(',');
+  return `${text}${text.endsWith(',') ? '' : ','}${missing.join(',')}`;
 }
 
 /**
@@ -533,9 +561,7 @@ function spawnSeam(command, args, options = {}) {
  * prefixes the spawned argv with flags that would crowd the real head out.
  */
 function spawnSeamWith(command, args, options, recordArgs) {
-  if (!Array.isArray(args)) {
-    throw new TypeError('process-seam: args must be an argv array, not a shell string');
-  }
+  assertArgv(args);
   const timeoutMs = resolveTimeoutMs(options.timeoutMs);
 
   // #5837: holdStdin opts into the async hold path (see spawnSeamHeld). The
@@ -596,6 +622,7 @@ function runNode(args, options = {}) {
  * @param {object} [options] - see spawnSeam.
  */
 function runGit(args, options = {}) {
+  assertArgv(args);
   // #7174: never let git wait on a credential prompt.
   // Markers and stall records keep the caller's argv, not the prefix.
   return spawnSeamWith('git', ['-c', 'credential.interactive=false', ...args], options, args);
@@ -670,6 +697,7 @@ function resolveInterpreter(interpreter) {
  */
 function runHook(target, args = [], options = {}) {
   const { interpreter = process.execPath, ...spawnOptions } = options;
+  assertArgv(args);
   const command = resolveInterpreter(interpreter);
   if (command === null) {
     // Validate as spawnSeam would, so a contract violation throws on every
