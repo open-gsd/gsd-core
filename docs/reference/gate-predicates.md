@@ -92,6 +92,63 @@ The guard checks literal spellings; it does not parse arithmetic expansions such
 
 The replacement is ordinary shell expansion of environment data, not a GSD
 placeholder syntax. GSD does not provide a command-text substitution language.
+The evaluator throws (`unevaluable`) unless every use of a phase variable is in plain
+double quotes and in an allowed position (next section).
+
+**Allowed positions.** A used phase variable whose value starts with `-` is refused, because the command would read it as an option. The check accepts a double-quoted variable only here; every other
+position is refused, so a command that the list does not name is refused. A text of more than 4096
+characters after the variables are cut out, a path run of more than 200 bytes beside a variable, more than 200 variables in one
+quoted word and a variable name of more than 128 characters are refused too:
+
+- Assignment value or redirection target: `d="${GSD_GATE_PHASE_DIR}"`. The assignment stands
+  alone (`d="${GSD_GATE_PHASE_DIR}" cmd` is refused: Windows reads `path=` as `PATH`) and its name is
+  lowercase letters and digits (`d`, `data`): bash and its children read the value of `PS4`, `BASH_ENV`,
+  `PROMPT_COMMAND`, `IFS`, `PATH` and the like, so `PS4="${GSD_GATE_PHASE_DIR}"` is refused. Redirection
+  target: `cat < "${GSD_GATE_PHASE_DIR}"`, `echo x > "${GSD_GATE_PHASE_DIR}"`. A copy (`$d`) is refused
+  wherever it stands, so every later use of the value is the double-quoted placeholder itself.
+- Data commands: `test`, `[`, `echo`, `printf`, `cat`, `head`, `tail`, `wc`, `ls`, `stat`, `cd`, `touch`, `grep`, `diff`, `cmp`.
+  The variable is any argument. `test` and `[` refuse `-v` and `-R`, and `printf` refuses `-v`, as a
+  word of its own or glued to the variable (`printf -v"${GSD_GATE_PHASE_DIR}"`,
+  `printf "-v${GSD_GATE_PHASE_DIR}"`): bash reads that word as a name with a subscript.
+- Path operand of `find`: `find "${GSD_GATE_PHASE_DIR}" -maxdepth 0`. Only `-H`, `-L` or `-P` may stand before it (`-exec` runs a command).
+- Script runners: `sh`, `bash`, `dash`, `ksh`, `zsh`, `node`, `python`, `python3`, `perl`, `ruby`, `php`, `Rscript`. The variable is an argument after the script
+  word: `node checks/pre-ship.js "${GSD_GATE_PHASE_DIR}"`, `sh check.sh "${GSD_GATE_PHASE_DIR}"`.
+  The runner takes no option before its script word (`sh -c`, `node -e` and the like are refused). Python has one exception, the next item.
+- Python flags: `-I`, `-E`, `-s`, `-B`, `-u`, `-S`, `-O`. They take no argument and run no code, so
+  `python3 -I check.py "${GSD_GATE_PHASE_DIR}"` is allowed.
+
+A command may stand behind `if`, `then`, `elif`, `else`, `while`, `until`, `do`, `!`, `exec` and `NAME=value` words.
+A wrapper (`env`, `timeout`, `command`, `sudo`, `nice`) is no allowed command. `eval`, `trap`, `awk`, `ssh`, `watch`,
+`parallel`, `xargs` (with the variable in its arguments), `let`, `unset`, `[[`, `find` (except as
+its path operand, above), an interpreter option (`node -e`, `node -r m -e`, `ruby -C d -e`, `perl
+-e`, `php -r`) and the
+command word itself take no variable.
+
+The check cuts each `"${GSD_GATE_PHASE_DIR}"` out of the command (a path may stand beside the variable
+inside its quotes: `"${GSD_GATE_PHASE_DIR}/ok"`) and judges what remains by one list of bytes: letters,
+digits, blanks, newlines, `_ . / : = , + @ % ~ ! [ ] -`, `;`, `&`, `||`, `<` and `>`. A backslash, a
+quote, a backtick, `$`, a parenthesis, a brace, a lone `|`, `<<` or any other byte refuses the whole
+text, wherever it stands. The check reads no quote and no escape. So a variable that is unquoted,
+single-quoted, escaped, in a comment or inside `${...}`, a pipe (`echo "${GSD_GATE_PHASE_DIR}" | sh`), a
+group (`(echo "${GSD_GATE_PHASE_DIR}") | sh`), `source <(echo "${GSD_GATE_PHASE_DIR}")`, `$(`, a backtick,
+`<<` and `$'` are all refused, whatever reads the variable. `;`, `&&`, `||`, `&`, a newline and a
+redirection (`>`, `2>&1`) stay allowed: they hand no word to another command. A text without a
+variable is never refused.
+
+The check is conservative, so it also refuses some correct commands. Move the refused part into a
+script and pass the variable as its argument (`sh check.sh "${GSD_GATE_PHASE_DIR}"`). Each row below is
+tested:
+
+| Refused | Accepted |
+|---|---|
+| `for id in $GSD_GATE_PHASE_REQ_IDS; do ...; done` | `sh check.sh "${GSD_GATE_PHASE_REQ_IDS}"` |
+| `sh -c 'test -d $GSD_GATE_PHASE_DIR'` | `sh check.sh "${GSD_GATE_PHASE_DIR}"` |
+| `sh -c "test -d ${GSD_GATE_PHASE_DIR}"` | `sh check.sh "${GSD_GATE_PHASE_DIR}"` |
+| `eval "test -d \"${GSD_GATE_PHASE_DIR}\""` | `sh check.sh "${GSD_GATE_PHASE_DIR}"` |
+| `trap "rm ${GSD_GATE_PHASE_DIR}" EXIT` | `sh check.sh "${GSD_GATE_PHASE_DIR}"` |
+| `echo "${GSD_GATE_PHASE_DIR}" \| xargs ls` | `ls "${GSD_GATE_PHASE_DIR}"` |
+| `test -d "${GSD_GATE_PHASE_DIR}" # exists` (a comment) | `test -d "${GSD_GATE_PHASE_DIR}"` |
+| `test -z "$(ls -A "${GSD_GATE_PHASE_DIR}")"` (a command substitution) | `sh check.sh "${GSD_GATE_PHASE_DIR}"` |
 
 **`--phase-dir` is confined to the project.** The value is validated to resolve
 inside the project root before either predicate kind is evaluated; one that
@@ -124,6 +181,8 @@ ADR-2008 "Trust model".
 - `command` longer than 4096 chars.
 - Literal retired `$PHASE_*`, `${PHASE_*}`, other braced parameter, length and indirect spellings listed under "Breaking migration", even when a manifest declares its own variable of that name. Arithmetic and backslash-newline spellings are outside this literal guard.
 - `timeout` present but not a positive finite number.
+- A phase variable that is not provably in plain double quotes in an allowed position (see "Allowed positions" above).
+- A phase variable used in the command whose value starts with `-`, because the command would read it as an option.
 - Unknown `kind`.
 
 ### `artifact-frontmatter-equals`

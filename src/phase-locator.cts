@@ -42,6 +42,7 @@ const {
   customPhaseDirectoryParts,
   customPhaseQuery,
   foldBracketId,
+  isForeignPrefixedPhaseQuery,
   isSentinelPhaseId,
   matchPhaseDirs,
   normalizePhaseName,
@@ -936,7 +937,21 @@ function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
   return out;
 }
 
+// #2104: findPhaseInternal behind the #2056 foreign-prefix guard: a query that carries another project's code
+// resolves only to a phase whose own number equals the query. One owner for init and the milestone ship gate.
+function guardedFindPhase(
+  ctx: ProjectContext,
+  phase: string,
+  projectCode: unknown,
+  phaseNaming: unknown,
+): PhaseSearchResult | null {
+  const found = findPhaseInternal(ctx, phase, undefined, phaseDirectoryOptions(ctx, { phase_naming: phaseNaming, project_code: projectCode }));
+  if (isForeignPrefixedPhaseQuery(phase, projectCode) && String(found?.phase_number).toUpperCase() !== phase.toUpperCase()) return null;
+  return found;
+}
+
 export = {
+  guardedFindPhase,
   createPhaseDirectories,
   phaseDirectoryOptions,
   phaseDirectoryContextForRoot,

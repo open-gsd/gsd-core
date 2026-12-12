@@ -178,17 +178,9 @@ void stripShippedMilestones;
 
 // #2056/#2104: isForeignPrefixedPhaseQuery is imported from phase-id.cts
 // (the canonical predicate). parsePhasePrefix is no longer needed locally.
-// phaseInfoMatchesExactPrefix and roadmapPhaseMatchesExactPrefix are local
-// helpers that post-filter the lookup results for foreign-prefix queries.
-
-function phaseInfoMatchesExactPrefix(
-  phaseInfo: Record<string, unknown> | null,
-  phase: string,
-): boolean {
-  const num = phaseInfo?.['phase_number'];
-  const numStr = typeof num === 'string' ? num : (typeof num === 'number' ? String(num) : '');
-  return numStr.toUpperCase() === phase.toUpperCase();
-}
+// roadmapPhaseMatchesExactPrefix is a local helper that post-filters the
+// roadmap lookup result for foreign-prefix queries (the phase lookup guard
+// lives in phase-locator.cts).
 
 // #4906 Phase 5 (#4984): NOT migrated onto the heading-baseline selector —
 // this site was never one of the five ADR-4910 §8 call sites this phase owns
@@ -217,11 +209,7 @@ function guardedFindPhase(
   projectCode: unknown,
   phaseNaming: unknown,
 ): Record<string, unknown> | null {
-  let phaseInfo = findPhaseInternal(ctx, phase, undefined, phaseDirectoryOptions(ctx, { phase_naming: phaseNaming, project_code: projectCode })) as unknown as Record<string, unknown> | null;
-  if (isForeignPrefixedPhaseQuery(phase, projectCode) && !phaseInfoMatchesExactPrefix(phaseInfo, phase)) {
-    phaseInfo = null;
-  }
-  return phaseInfo;
+  return phaseLocator.guardedFindPhase(ctx, phase, projectCode, phaseNaming) as unknown as Record<string, unknown> | null;
 }
 
 function guardedGetRoadmapPhase(

@@ -30,7 +30,7 @@ import auditMod = require('./audit.cjs');
 const { resolveQuickTaskSummaryFile } = auditMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { output, error } = ioMod;
+const { output, error, ERROR_REASON, formatDiagnosticToken } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitMod = require('./cli-exit.cjs');
 const { ExitError } = cliExitMod;
@@ -39,8 +39,10 @@ import stateContract = require('./state-contract.cjs');
 const { publishStateContract } = stateContract;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
-const { isSentinelPhaseId, isSentinelPhaseDir, buildPhaseHeadingScanRegex, PHASE_HEADING_BASELINE } = phaseIdMod;
+const { isSentinelPhaseId, isSentinelPhaseDir, buildPhaseHeadingScanRegex, PHASE_HEADING_BASELINE, extractPhaseToken } = phaseIdMod;
 import { escapeRegex } from './pattern.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5482 gate-predicate-evaluator.cjs is an export= CommonJS module
+import gatePredicateEvaluator = require('./gate-predicate-evaluator.cjs');
 import {
   loadReleaseMapFile,
   renderReleaseMapMarkdown,
@@ -52,9 +54,8 @@ import {
 import roadmapParserMod = require('./roadmap-parser.cjs');
 const {
   getMilestonePhaseFilter,
-  extractCurrentMilestone,
   getMilestoneInfo,
-  sliceMilestoneWindow,
+  milestoneWindow,
   classifyMilestoneScalar,
   readStateMilestoneScalar,
   sameMilestoneVersion,
@@ -70,6 +71,8 @@ import planScanMod = require('./plan-scan.cjs');
 const { scanPhasePlans } = planScanMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
 import phaseLocatorMod = require('./phase-locator.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module (#5482)
+import configLoader = require('./config-loader.cjs');
 const { phaseDirectoryOptions, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
 const { planningPaths, resolvePhaseIdConvention } = planningWorkspace;
 const { extractFrontmatter } = frontmatterMod;
@@ -95,6 +98,8 @@ interface MilestoneCompleteOptions {
   force?: boolean;
   archivePhases?: boolean;
   dryRun?: boolean;
+  // #5482: with --dry-run, also run the blocking ship:pre gate commands (third-party shell). Plain --dry-run runs none and stays read-only.
+  checkGates?: boolean;
   // #3726: explicit mutation opt-in. `milestone complete` is a one-way door
   // (ROADMAP/REQUIREMENTS archived, every phase directory in the milestone
   // MOVED, STATE.md rewritten) that used to run unconditionally on first
@@ -562,6 +567,131 @@ function applyQuickTasksReset(content: string): { content: string; warning: { fi
   return { content, warning: null };
 }
 
+// reason: why the close refuses. Tests and callers branch on it, never on gate_message (raw gate output).
+const SHIP_GATE_REASON = Object.freeze({ UNEVALUABLE: 'unevaluable', WINDOW_UNREADABLE: 'window_unreadable', PREDICATE_BLOCKED: 'predicate_blocked' } as const);
+const SHIP_GATE_WARNING_KIND = Object.freeze({ NOT_CHECK_PREDICATE: 'not_check_predicate', SKIPPED_PHASE: 'skipped_phase', SCOPE_UNREADABLE: 'scope_unreadable', NO_PHASE_DIRS: 'no_phase_dirs', CAPABILITY_LOAD_FAILED: 'capability_load_failed' } as const);
+type ShipGateBlock = { cap_id: string; phase: string; reason: (typeof SHIP_GATE_REASON)[keyof typeof SHIP_GATE_REASON]; gate_message: string; details: Record<string, unknown> | null };
+type ShipGateWarning =
+  | { kind: typeof SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE; cap_id: string }
+  | { kind: typeof SHIP_GATE_WARNING_KIND.SKIPPED_PHASE; cap_id: string; phase: string; detail: string }
+  | { kind: typeof SHIP_GATE_WARNING_KIND.SCOPE_UNREADABLE }
+  | { kind: typeof SHIP_GATE_WARNING_KIND.NO_PHASE_DIRS }
+  | { kind: typeof SHIP_GATE_WARNING_KIND.CAPABILITY_LOAD_FAILED; cap_id: string; detail: string };
+
+function renderShipGateWarning(w: ShipGateWarning): string {
+  if (w.kind === SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE) return `warning: ship:pre gate of ${formatDiagnosticToken(w.cap_id)} is not a check.predicate; ship.md enforces it, milestone complete cannot\n`;
+  if (w.kind === SHIP_GATE_WARNING_KIND.SKIPPED_PHASE) return `warning: ship:pre gate of ${formatDiagnosticToken(w.cap_id)} skipped for phase ${formatDiagnosticToken(w.phase)}: ${formatDiagnosticToken(w.detail)}\n`;
+  if (w.kind === SHIP_GATE_WARNING_KIND.CAPABILITY_LOAD_FAILED) return `warning: ship:pre gate of ${formatDiagnosticToken(w.cap_id)} not enforced: ${formatDiagnosticToken(w.detail)}\n`;
+  if (w.kind === SHIP_GATE_WARNING_KIND.NO_PHASE_DIRS) return `warning: ship:pre gates not run: the milestone has no phase directory\n`;
+  return `warning: ship:pre gates not re-checked: milestone window scope is "${SCOPE.UNREADABLE}"\n`;
+}
+
+// ship.md step 6 owns these two: their bespoke fail-closed branches are not the declared predicate.
+// Matching by id is safe: both are first-party ids, and the loader refuses an overlay that reuses one (capability-lifecycle isFirstPartyCapabilityId).
+const SHIP_MD_OWNED_GATE_CAPS = new Set<string>(['security', 'broken-windows']);
+
+// Aggregate wall-clock budget for all gate runs (one per gate and phase) of one close; a run that starts after it is unevaluable,
+// and a command that starts before it is cut to the time left. 300 s holds 10 runs at the 30 s COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS.
+const SHIP_GATE_RUN_BUDGET_MS = 300_000;
+
+/**
+ * #5482: engine backstop for the one-way door. Re-runs every blocking ship:pre
+ * check.predicate gate once per milestone phase dir (when the phases are
+ * readable; else only an onError:'halt' gate blocks, once) through
+ * evaluateCheckPredicate (gate-predicate.cts, the one owner ship.md step 6's
+ * generic arm uses, incl. project-root confinement). Returns every block; gate
+ * output is untrusted, so callers render it via formatDiagnosticToken.
+ * `now` and `deps` are the test seams (clock, predicate shell).
+ */
+function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs: string[], scope: string, version: string, now: () => number = Date.now, deps?: Parameters<typeof import('./gate-predicate.cjs').evaluateCheckPredicate>[1]): { blocked: ShipGateBlock[]; warnings: ShipGateWarning[] } {
+  /* eslint-disable @typescript-eslint/no-require-imports -- #5482 lazy: loop-resolver pulls in the capability registry */
+  const { resolveActiveHooksForPoint } = require('./loop-resolver.cjs') as typeof import('./loop-resolver.cjs');
+  const { evaluateCheckPredicate } = require('./gate-predicate.cjs') as typeof import('./gate-predicate.cjs');
+  const { isGateUsageFailure } = require('./gate-verdict.cjs') as typeof import('./gate-verdict.cjs');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const blocked: ShipGateBlock[] = [];
+  const warnings: ShipGateWarning[] = [];
+  const { activeHooks, loadFailedGates } = resolveActiveHooksForPoint(ctx, 'ship:pre', { quiet: true });
+  // A capability that failed to load fails open here as in the loop (ADR-1244 D2): warn for each skipped gate.
+  for (const g of loadFailedGates) warnings.push({ kind: SHIP_GATE_WARNING_KIND.CAPABILITY_LOAD_FAILED, cap_id: g.capId, detail: g.message });
+  const predicateOf = (check: unknown) => (check as { predicate?: unknown } | undefined)?.predicate;
+  const gates = activeHooks.filter((hook) => hook.kind === 'gate' && hook.blocking === true && !SHIP_MD_OWNED_GATE_CAPS.has(hook.capId));
+  // UNREADABLE: the phase set is unresolvable, so each gate is unevaluable: halt blocks, else it warns (once).
+  if (scope === SCOPE.UNREADABLE) {
+    for (const hook of gates) {
+      if (predicateOf(hook.check) === undefined) warnings.push({ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: hook.capId });
+      else if (hook.onError === 'halt') blocked.push({ cap_id: hook.capId, phase: '*', reason: SHIP_GATE_REASON.WINDOW_UNREADABLE, gate_message: `milestone window scope is "${SCOPE.UNREADABLE}": the phase set cannot be resolved, so this gate was not run`, details: null });
+      else if (!warnings.some((w) => w.kind === SHIP_GATE_WARNING_KIND.SCOPE_UNREADABLE)) warnings.push({ kind: SHIP_GATE_WARNING_KIND.SCOPE_UNREADABLE });
+    }
+    return { blocked, warnings };
+  }
+  // Same token `init` hands ship.md as phase_number: findPhaseInternal on each roadmap id of the window
+  // (init.cts guardedFindPhase); a dir no roadmap id reaches keeps the literal dir token.
+  const tokenByDir = new Map<string, string>();
+  if (gates.length > 0 && phaseDirs.length > 0) {
+    const roadmapPath = planningPaths(ctx).roadmap;
+    const roadmap = fs.existsSync(roadmapPath) ? fs.readFileSync(roadmapPath, 'utf-8') : '';
+    const window = milestoneWindow(ctx, roadmap, version);
+    const config = configLoader.loadConfig(ctx);
+    for (const id of roadmapParserMod.scanMilestonePhaseIds(window, resolvePhaseIdConvention(ctx))) {
+      const found = phaseLocatorMod.guardedFindPhase(ctx, id, config.project_code, config.phase_naming);
+      if (found) tokenByDir.set(path.basename(found.directory), found.phase_number);
+    }
+  }
+  // No phase directory: the loop below never runs, so say so instead of reading as a clean preview.
+  if (gates.length > 0 && phaseDirs.length === 0) warnings.push({ kind: SHIP_GATE_WARNING_KIND.NO_PHASE_DIRS });
+  const deadline = now() + SHIP_GATE_RUN_BUDGET_MS;
+  for (const hook of gates) {
+    const predicate = predicateOf(hook.check);
+    if (predicate === undefined) {
+      // check.query is enforced by ship.md alone (a blocking agentVerdict gate cannot exist: the registry validator rejects it).
+      warnings.push({ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: hook.capId });
+      continue;
+    }
+    for (const dir of phaseDirs) {
+      const phase = tokenByDir.get(dir) ?? extractPhaseToken(dir);
+      const phaseDirPath = path.join(phasesDir, dir);
+      // An unevaluable gate blocks under onError:'halt', else warns.
+      const failGate = (detail: string): void => {
+        if (hook.onError === 'halt') blocked.push({ cap_id: hook.capId, phase, reason: SHIP_GATE_REASON.UNEVALUABLE, gate_message: detail, details: null });
+        else warnings.push({ kind: SHIP_GATE_WARNING_KIND.SKIPPED_PHASE, cap_id: hook.capId, phase, detail });
+      };
+      if (now() > deadline) {
+        failGate(`the ${SHIP_GATE_RUN_BUDGET_MS / 1000} s budget for all gate runs of this close was used up before this phase`);
+        continue;
+      }
+      // gate-args reads a `--`-prefixed value as the next flag, so the gate would run with an empty GSD_GATE_PHASE_NUMBER.
+      if (phase.startsWith('--')) {
+        failGate(`phase token "${phase}" starts with "--" and cannot be passed as a flag value`);
+        continue;
+      }
+      // A running command gets at most the time left, so one slow gate cannot overrun the budget.
+      const gatePredicate = gatePredicateEvaluator.capCommandTimeout(predicate, deadline - now());
+      const result = evaluateCheckPredicate({
+        ctx,
+        args: ['--predicate', JSON.stringify(gatePredicate), '--phase-dir', phaseDirPath, '--phase-number', phase],
+      }, deps);
+      // A timeout the budget forced says nothing about the gate, so `onError` decides it like any unevaluable run.
+      const budgetCut = (gatePredicate as { timeout?: number }).timeout !== (gatePredicateEvaluator.capCommandTimeout(predicate, Infinity) as { timeout?: number }).timeout;
+      if (isGateUsageFailure(result)) {
+        failGate(result.failure.message);
+      } else if (budgetCut && (result.payload['details'] as { timedOut?: boolean } | undefined)?.timedOut === true) {
+        failGate(`the ${SHIP_GATE_RUN_BUDGET_MS / 1000} s budget for all gate runs of this close cut this gate run short`);
+      } else if (result.block) {
+        const message = result.payload['message'];
+        blocked.push({
+          cap_id: hook.capId,
+          phase,
+          reason: SHIP_GATE_REASON.PREDICATE_BLOCKED,
+          gate_message: typeof message === 'string' && message !== '' ? message : 'gate blocked without a message',
+          details: (result.payload['details'] as Record<string, unknown> | undefined) ?? null,
+        });
+      }
+    }
+  }
+  return { blocked, warnings };
+}
+
 function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: MilestoneCompleteOptions, raw: boolean): void {
   requireProjectContext(ctx, 'cmdMilestoneComplete');
   const cwd = ctx.projectRoot;
@@ -587,7 +717,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
   // the milestone with no confirmation. The prefix is an intentional
   // invocation-compatibility mechanism, not a permission boundary, so the
   // gate lives on the destructive command itself and covers every invocation
-  // path. --dry-run needs no confirmation (it mutates nothing and is the
+  // path. --dry-run needs no confirmation (it archives nothing and is the
   // recommended first step); --force does NOT imply it (see
   // MilestoneCompleteOptions.confirm).
   if (!options.dryRun && !options.confirm) {
@@ -773,7 +903,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
       // free-form (no versioned milestones anywhere) shape, where both
       // windows converge to the same value regardless of which version drove
       // the lookup.
-      const scopedContent = sliceMilestoneWindow(roadmapContent, version) ?? extractCurrentMilestone(roadmapContent, ctx);
+      const scopedContent = milestoneWindow(ctx, roadmapContent, version);
       // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag, owned
       // by buildPhaseHeadingScanRegex (phase-id.cts) so this guard also
       // recognizes bracket-convention headings instead of hand-rolling a
@@ -956,7 +1086,26 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
     ? `milestone window scope is "${milestonePhaseScope}" — refusing to archive phase directories until the window can be resolved (ADR-3180)`
     : null;
 
-  // #2118: --dry-run preview — compute what WOULD happen without mutating.
+  // #5482: re-check blocking ship:pre predicate gates before the first write;
+  // --force never bypasses (#3726 AC4), --dry-run --check-gates previews instead of refusing; plain --dry-run runs no gate command.
+  const gatesRun = !options.dryRun || options.checkGates === true;
+  const { blocked: gateBlocks, warnings: gateWarnings } = gatesRun
+    ? findBlockingShipGates(ctx, phasesDir, milestonePhaseDirs, milestonePhaseScope, version)
+    : { blocked: [], warnings: [] };
+  if (gateBlocks.length > 0 && !options.dryRun) {
+    const list = gateBlocks
+      .map((b) => `${formatDiagnosticToken(b.cap_id)} (phase ${formatDiagnosticToken(b.phase)}): ${formatDiagnosticToken(b.gate_message)}`)
+      .join('; ');
+    error(
+      `milestone complete refused: blocking ship:pre gate(s) refuse the close: ${list}. Nothing has been changed. --force does not bypass it.`,
+      ERROR_REASON.MILESTONE_GATE_BLOCKED,
+      { blocked: gateBlocks },
+    );
+  }
+  // After the refusal: under --json-errors a refused close prints exactly one JSON line (ADR-2619).
+  for (const w of gateWarnings) process.stderr.write(renderShipGateWarning(w));
+
+  // #2118: --dry-run preview — compute what WOULD happen without archiving. #5482: only --check-gates runs the blocking ship:pre gate commands above.
   // The stats above are read-only; all mutations start at the archive section below.
   if (options.dryRun) {
     const phaseDirsToArchive: string[] = [];
@@ -977,6 +1126,12 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
     const quickDirsToArchive: string[] = options.archiveQuick ? listQuickTaskDirsForArchive(ctx).map((d) => d.name) : [];
     const dryRunResult = {
       dry_run: true,
+      // #5482, --check-gates only (absent otherwise, so no gate result reads as "no open work"): what --confirm would refuse with MILESTONE_GATE_BLOCKED ([] when nothing blocks).
+      ...(gatesRun ? {
+        would_refuse: gateBlocks,
+        // Typed warnings: a gate skipped WITHOUT refusing (so `would_refuse: []` with warnings is not 'no open work').
+        gate_warnings: gateWarnings,
+      } : {}),
       version,
       name: milestoneName,
       stats: { phases: phaseCount, plans: totalPlans, tasks: totalTasks },
@@ -1331,6 +1486,8 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
     milestones_updated: milestonesUpdated,
     state_updated: stateUpdated,
     preservation_warnings: preservationWarnings,
+    // CONTEXT.md: a mutation verb returns its advisory warnings; the same typed entries the --check-gates dry-run lists.
+    ...(gateWarnings.length > 0 ? { gate_warnings: gateWarnings } : {}),
     ...(movedPositionLines.length > 0 ? { moved_current_position_lines: movedPositionLines } : {}),
     ...(releaseMapReport ? { release_map: releaseMapReport } : {}),
   };
@@ -1991,6 +2148,11 @@ export = {
   cmdRequirementsReadyIds,
   cmdRequirementsRevertPhase,
   cmdMilestoneComplete,
+  findBlockingShipGates,
+  SHIP_MD_OWNED_GATE_CAPS,
+  SHIP_GATE_RUN_BUDGET_MS,
+  SHIP_GATE_REASON,
+  SHIP_GATE_WARNING_KIND,
   cmdPhasesClear,
   cmdQuickArchive,
   buildQuickArchiveIndex,

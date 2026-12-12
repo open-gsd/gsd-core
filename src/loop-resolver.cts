@@ -500,6 +500,8 @@ interface ResolvedActiveHooks {
   point: string;
   activeHooks: ActiveHook[];
   warnings: string[];
+  /** #5482: gates at `point` dropped because their capability failed to load. A gate of a copy whose id also loaded is not listed. */
+  loadFailedGates: Array<{ capId: string; reason: string; removeCommand: string | null; message: string }>;
 }
 
 /**
@@ -513,7 +515,7 @@ interface ResolvedActiveHooks {
  *
  * Throws on an invalid `point` (mirrors `resolveLoopHooks`); callers convert to their own error
  * channel. Emits the same loud stderr load-failure warnings `cmdLoopRenderHooks` always has,
- * regardless of caller — a skipped gate must never be silently invisible.
+ * unless the caller passes `quiet: true` — a skipped gate must never be silently invisible.
  */
 function resolveActiveHooksForPoint(
   ctx: ProjectContext,
@@ -585,7 +587,9 @@ function resolveActiveHooksForPoint(
   // so an injected advisory gate would be silently dropped or mis-dispatched. A
   // stderr warning is the channel that is actually surfaced. (See #2009 review.)
   const overlayMeta = (registry as { _overlay?: { blockedGates?: Array<{ point: string; capId: string; reason: string }> } })['_overlay'];
+  const loadedCaps = (registry['capabilities'] ?? {}) as Record<string, unknown>;
   const loadFailWarnings: string[] = [];
+  const loadFailedGates: ResolvedActiveHooks['loadFailedGates'] = [];
   if (overlayMeta && Array.isArray(overlayMeta.blockedGates)) {
     for (const blocked of overlayMeta.blockedGates) {
       if (blocked.point !== point) continue;
@@ -597,26 +601,30 @@ function resolveActiveHooksForPoint(
       const capLabel = idValid
         ? `"${blocked.capId}"`
         : 'with an invalid id (withheld) under .gsd/capabilities/';
-      const remediation = idValid
-        ? `Run \`gsd capability remove ${blocked.capId}\` to remove it, or fix the load error.`
+      const removeCommand = idValid ? `gsd capability remove ${blocked.capId}` : null;
+      const remediation = removeCommand
+        ? `Run \`${removeCommand}\` to remove it, or fix the load error.`
         : 'Remove the offending capability directory under .gsd/capabilities/, or fix the load error.';
-      loadFailWarnings.push(
-        `capability ${capLabel} failed to load (${sanitizeLoadFailReason(blocked.reason)}); ` +
-        `its gate at ${point} is SKIPPED and NOT enforced (failing open). ${remediation}`,
-      );
+      const reason = sanitizeLoadFailReason(blocked.reason);
+      const failure = `capability ${capLabel} failed to load (${reason})`;
+      loadFailWarnings.push(`${failure}; its gate at ${point} is SKIPPED and NOT enforced (failing open). ${remediation}`);
+      if (!Object.hasOwn(loadedCaps, blocked.capId)) loadFailedGates.push({ capId: idValid ? String(blocked.capId) : '(invalid id)', reason, removeCommand, message: `${failure}, so its ${point} gate was not run. ${remediation}` });
     }
   }
-  // Emit loudly to stderr in EVERY output mode (including --active-cap), so a
+  // Emit loudly to stderr in every output mode (including --active-cap) unless `quiet`, so a
   // skipped gate is never silently invisible to the operator/agent.
-  for (const w of loadFailWarnings) {
-    process.stderr.write(`gsd: warning — ${w}\n`);
+  // `quiet`: milestone complete reports `loadFailedGates` itself, so a refusal for another gate stays one JSON line on stderr.
+  if (options['quiet'] !== true) {
+    for (const w of loadFailWarnings) {
+      process.stderr.write(`gsd: warning — ${w}\n`);
+    }
   }
 
   // Surface capability-state warnings and the #2009 load-failure fail-open warnings together
   // (in addition to the stderr emission above, which is the channel host workflows actually see).
   const combinedWarnings = [...(state.warnings || []), ...loadFailWarnings];
 
-  return { point: resolved.point, activeHooks: resolved.activeHooks, warnings: combinedWarnings };
+  return { point: resolved.point, activeHooks: resolved.activeHooks, warnings: combinedWarnings, loadFailedGates };
 }
 
 // ─── #5105 R2: post-fingerprint hook gating ────────────────────────────────
@@ -740,7 +748,7 @@ function cmdLoopRenderHooks(
       coreError(`--after-fingerprint phase directory not found or unreadable: ${afterFingerprintDir} (${msg})`);
       return;
     }
-    result = { point: result.point, activeHooks: partition.activeHooks, warnings: result.warnings };
+    result = { ...result, activeHooks: partition.activeHooks };
     skippedHooks = partition.skippedHooks;
   }
 

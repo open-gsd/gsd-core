@@ -2119,7 +2119,8 @@ describe('regressions: workflows forward the started workstream to agent-skills 
   test('every workflow parses --ws with the byte-identical canonical line (no divergent copies)', () => {
     const variants = new Map();
     for (const file of corpus) {
-      for (const line of splitLines(fs.readFileSync(file, 'utf-8'))) {
+      // A copy inside an indented fence counts too, so leading blanks are trimmed.
+      for (const line of splitLines(fs.readFileSync(file, 'utf-8')).map((l) => l.trimStart())) {
         if (line.startsWith('GSD_WS=$(echo " $GSD_ARGS"')) {
           // A trailing ` # ...` note is allowed (Read-loaded files, and disjointness from their spine).
           const key = line.replace(/ # .*$/, '');
@@ -2129,6 +2130,8 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     }
     assert.deepStrictEqual([...variants.keys()], [CANONICAL_PARSE]);
     assert.ok([...variants.values()][0].length >= 30, 'the canonical parse must be used across the workflow corpus');
+    const indentedCopy = path.join('gsd-core', 'workflows', 'complete-milestone', 'steps', 'release-map.md');
+    assert.ok([...variants.values()][0].includes(indentedCopy), 'the copy inside an indented fence must be counted');
   });
 
   // Linux/Windows benches may have no zsh, and a Windows `bash` can resolve to a

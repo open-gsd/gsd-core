@@ -179,6 +179,8 @@ const DOCS_GUARD_TESTS = {
     'docs/reference/capability-manifest.md',
     'docs/reference/capability-matrix.md',
     'docs/registries/README.md',
+    // #5482: the gate-allow-rule-names contract.
+    'docs/reference/gate-predicates.md',
   ],
   // #6566: the same, for the batch 8 contracts (tests/text-contracts.batch8.test.cjs copies these docs).
   'tests/text-contracts.batch8.test.cjs': [
