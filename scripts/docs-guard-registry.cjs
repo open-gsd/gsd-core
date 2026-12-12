@@ -160,6 +160,7 @@ const DOCS_GUARD_TESTS = {
   // #4647: the closed seed status must be named beside the open values in the CLI, user and command docs.
   'tests/seed-close.test.cjs': ['docs/CLI-TOOLS.md', 'docs/USER-GUIDE.md', 'docs/COMMANDS.md'],
   'tests/pi-unsupported-skill-docs.test.cjs': ['docs/how-to/start-a-gsd-workflow-from-pi.md'],
+  'tests/agent-model-guard-vocabulary.test.cjs': ['docs/CONFIGURATION.md'],
   'tests/pi-parity-matrix.test.cjs': ['docs/reference/pi-parity-matrix.md'],
   // #6337: copies the docs the shipped text contracts read into a temporary root to show a
   // contract fails when a contracted phrase is removed; a reword of any of them can break it.

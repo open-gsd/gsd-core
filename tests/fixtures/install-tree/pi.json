@@ -593,6 +593,7 @@
   "gsd-hooks/gsd-workflow-guard.js",
   "gsd-hooks/gsd-worktree-path-guard.js",
   "gsd-hooks/gsd-write-guard.js",
+  "gsd-hooks/lib/agent-model-check.js",
   "gsd-hooks/lib/autopause-cli.js",
   "gsd-hooks/lib/autopause-shared.js",
   "gsd-hooks/lib/cli-exit.js",

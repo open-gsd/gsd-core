@@ -1903,7 +1903,7 @@ Resolves the model, effort and fast-mode settings for an agent type and prints t
 |------|-------------|
 | `--effort <level>` | Override the effort from the configuration cascade. |
 | `--fast-mode true\|false` | Override fast mode. Any other value leaves the resolved setting. |
-| `--attempt <n>` | A non-negative integer: resolve the model and effort for retry `n`, so dynamic routing can escalate both. |
+| `--attempt <n>` | A non-negative integer: resolve the model and effort for retry `n`, so dynamic routing can escalate both. Where the [Agent Model Guard](FEATURES.md#5328-agent-model-guard) applies, a resolved tier that differs from the baseline is also written to `.gsd/model-escalation-<agent>.json`, and a write that fails prints one line on stderr. |
 | `--failure-class <class>` | Why the previous attempt failed: `quota-exceeded`, `classify-handoff-bug` or `unknown-failure`. Only `quota-exceeded` consults the provider-escalation ladder, and the result adds an `escalation` object. |
 | `--host <name>` | Also render the invocation-time effort argument for that host. Adds `host`, `effort_surface`, `effort_argv`, `effort_argv_string` and `effort_argv_value`. |
 

@@ -13,6 +13,8 @@ tests/adr-parser.property.test.cjs	baseline (#6551)
 tests/adr-parser.unit.test.cjs	baseline (#6551)
 tests/agent-install-check.test.cjs	baseline (#6551)
 tests/agent-install-validation.test.cjs	baseline (#6551)
+tests/agent-model-check.process.test.cjs	#5328: holds the symlinked-config and FIFO hook-process cases that ADR-6315 puts in a process file
+tests/agent-model-check.test.cjs	#5328: joins the tier: its symlink cases are real macOS signal for the guard's non-following reads
 tests/agent-skills.test.cjs	baseline (#6551)
 tests/api-coverage.test.cjs	baseline (#6551)
 tests/args-terminator-nonce.test.cjs	baseline (#6551)

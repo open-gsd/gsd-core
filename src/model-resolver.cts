@@ -9,10 +9,10 @@
  * the module boundary moved. The core.cjs re-export spine was retired in
  * epic #1267; callers import resolvers from model-resolver.cjs directly.
  *
- * Dependencies (leaf modules only):
+ * Dependencies:
  *   - node:path (project config path for the #2297 omit gate; read via config-loader's bounded reader, #5759)
- *   - ./runtime-name-policy.cjs (resolveRuntimeNameFromCandidates — canonicalize the active runtime)
- *   - ./planning-workspace.cjs  (planningDir — workstream/project-aware project-config path)
+ *   - ./runtime-name-policy.cjs (canonicalizeRuntimeName, hostBehaviorsFor — the active runtime and its native-alias behaviour)
+ *   - ./runtime-slash.cjs    (resolveActiveRuntime; imports further modules)
  *   - ./config-loader.cjs    (loadConfig)
  *   - ./project-context.cjs  (requireProjectContext, ProjectContext — every resolver takes the resolved context, #6934)
  *   - ./configuration.cjs    (CONFIG_DEFAULTS as CANONICAL_CONFIG_DEFAULTS)
@@ -89,9 +89,9 @@ function hasNativeModelAliases(runtime: string): boolean {
 // defaults is ignored by native-alias runtimes. Workstream/project-scope aware
 // via the Config Value Resolution Module (#6030): the producing layer says whether the
 // "omit" came from the project (workstream or root) or only from the global defaults.
-function projectExplicitlySetsOmit(ctx: ProjectContext): boolean {
+function projectExplicitlySetsOmit(ctx: ProjectContext, workstream?: string | null): boolean {
   const cwd = ctx.projectRoot;
-  const resolved = resolveConfigValue('resolve_model_ids', { cwd, family: 'A' });
+  const resolved = resolveConfigValue('resolve_model_ids', { cwd, family: 'A', workstream });
   return resolved.found && (resolved.layer === 'workstream' || resolved.layer === 'root') && resolved.value === 'omit';
 }
 
@@ -571,9 +571,10 @@ function resolveModelOverride(config: Record<string, unknown>, agentType: string
   return mapClaudeOverrideForRuntime(override as string, activeRuntime(), agentType);
 }
 
-function resolveModelInternal(ctx: ProjectContext, agentType: string): string {
+// `loadOptions` reaches loadConfig: a read-only caller (the #5328 hook) passes `{ persist: false }`.
+function resolveModelInternal(ctx: ProjectContext, agentType: string, loadOptions: Record<string, unknown> = {}): string {
   requireProjectContext(ctx, 'resolveModelInternal');
-  const config = loadConfig(ctx);
+  const config = loadConfig(ctx, loadOptions);
 
   // 1. Per-agent override (#2041: map Claude full IDs → Agent-tool aliases on
   // the claude runtime, mirroring the model_policy path #1144; non-Claude
@@ -655,7 +656,7 @@ function resolveModelInternal(ctx: ProjectContext, agentType: string): string {
   // materialized by the #4717 fill: step 3 reads the active runtime's tier
   // map, but only outranks the omit gate when that key canonicalizes to a
   // recognised non-Claude runtime.
-  const omitApplies = omitAppliesFor(ctx, config, activeRuntime);
+  const omitApplies = omitAppliesFor(ctx, config, activeRuntime, loadOptions['workstream'] as string | null | undefined);
   // CANONICALIZED, not the raw field. Comparing the raw value against the literal
   // 'claude' made every spelling that is not exactly that string count as a
   // non-Claude opt-in and outrank the omit gate: `runtime:"Claude"`,
@@ -883,9 +884,9 @@ function dynamicRoutingModel(
  * native-alias runtime ignores an "omit" that came only from the shared
  * ~/.gsd/defaults.json (#2297).
  */
-function omitAppliesFor(ctx: ProjectContext, config: Record<string, unknown>, activeRuntime: string): boolean {
+function omitAppliesFor(ctx: ProjectContext, config: Record<string, unknown>, activeRuntime: string, workstream?: string | null): boolean {
   return config['resolve_model_ids'] === 'omit'
-    && (projectExplicitlySetsOmit(ctx) || !hasNativeModelAliases(activeRuntime));
+    && (projectExplicitlySetsOmit(ctx, workstream) || !hasNativeModelAliases(activeRuntime));
 }
 
 /**
@@ -1000,8 +1001,8 @@ function sanitizeProviderEscalation(raw: unknown): string[] {
  *
  * `applicable` is the caller's policy decision (only a quota-exceeded
  * classification should consult this ladder). It is a parameter rather than a
- * class check here so this module keeps depending only on leaf modules, per
- * CONTEXT.md's Model Resolution module contract.
+ * class check here so this module takes no dependency on the failure
+ * classifier.
  *
  * Attempt 0 — and every non-applicable call — stays on the source model.
  * `exhausted` reports that the ladder is spent so the caller can fail loudly
@@ -1254,6 +1255,7 @@ export = {
   hasNativeModelAliases,
   resolveTierEntry,
   CLAUDE_AGENT_ALIASES,
+  CLAUDE_POLICY_ID_TO_ALIAS,
   resolveModelPolicy,
   resolveModelInternal,
   resolveModelOverride,

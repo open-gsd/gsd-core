@@ -26,6 +26,7 @@ const {
   _unusableInputWarningCountForTests,
   _unusableInputEmissionCountForTests,
   _sanitizeSourceForTests,
+  _displaySourceForTests,
 } = require('../gsd-core/bin/lib/unusable-input.cjs');
 
 const { extractFrontmatter, UNTERMINATED_KEY_THRESHOLD } = require('../gsd-core/bin/lib/frontmatter.cjs');
@@ -72,7 +73,7 @@ describe('UNUSABLE_REASON', () => {
     // (enum + call site + this assertion) instead of a silent widening.
     assert.deepStrictEqual(
       Object.keys(UNUSABLE_REASON).sort(),
-      ['CONFIG_SECTION_NOT_OBJECT', 'CONFIG_UNREADABLE', 'FRONTMATTER_UNTERMINATED', 'LAST_ACTIVITY_UNPARSEABLE', 'PROJECT_UNREADABLE', 'ROADMAP_UNREADABLE', 'STATE_UNREADABLE'],
+      ['CONFIG_SECTION_NOT_OBJECT', 'CONFIG_UNREADABLE', 'ESCALATION_RECORD_UNUSABLE', 'FRONTMATTER_UNTERMINATED', 'LAST_ACTIVITY_UNPARSEABLE', 'PROJECT_UNREADABLE', 'ROADMAP_UNREADABLE', 'STATE_UNREADABLE', 'WORKSTREAM_CARRY_UNUSABLE'],
     );
     assert.strictEqual(UNUSABLE_REASON.FRONTMATTER_UNTERMINATED, 'frontmatter_unterminated');
   });
@@ -559,6 +560,10 @@ describe('hostile input', () => {
     const [, genuine] = parseUnder(TRUNCATED_LF, '/u/collide');
     assert.strictEqual(forged, 1);
     assert.strictEqual(genuine, 1, 'a crafted path must not suppress a real report');
+  });
+
+  test('the named path escapes C1 controls and format characters (#5328)', () => {
+    assert.strictEqual(_displaySourceForTests('p\u0000/u/c1\u009b31m\u{202e}.json'), '/u/c1\\x9b31m\\u202e.json');
   });
 
   test('control characters are stripped from the source before it is used', () => {

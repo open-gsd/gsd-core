@@ -186,10 +186,10 @@ function keyFamily(key: string, capabilitySchema: () => Record<string, unknown>)
 /**
  * The files of one ladder, highest first.
  */
-function fileLayers(cwd: string, family: ConfigFamily, io?: RuntimeIo): Array<{ layer: ConfigLayer; file: string }> {
+function fileLayers(cwd: string, family: ConfigFamily, io?: RuntimeIo, workstream?: string | null): Array<{ layer: ConfigLayer; file: string }> {
   if (family === 'A') {
     const result: Array<{ layer: ConfigLayer; file: string }> = [];
-    const ws = resolveEnvWorkstream();
+    const ws = workstream === undefined ? resolveEnvWorkstream() : workstream;
     if (ws) result.push({ layer: 'workstream', file: path.join(planning.planningDirFrom(cwd, ws), 'config.json') });
     result.push({ layer: 'root', file: path.join(ws ? planning.planningRootFrom(cwd) : planning.planningDirFrom(cwd, null), 'config.json') });
     result.push({ layer: 'global-defaults', file: path.join(resolveGsdHome(), '.gsd', 'defaults.json') });
@@ -226,6 +226,8 @@ function resolveConfigValue(
      * not declare; this keeps that read inside the one precedence implementation.
      */
     allowUndeclared?: boolean;
+    /** Family A: the workstream whose layer to read, as the loader's option of that name; unset means GSD_WORKSTREAM. */
+    workstream?: string | null;
   },
 ): ConfigValueResolution {
   // `configSchema` lets a caller that already holds a capability registry snapshot resolve
@@ -258,7 +260,7 @@ function resolveConfigValue(
   const typeMismatchRanks: number[] = [];
   let detected: string[] | undefined;
   const runtimeIo = family === 'B' ? opts.io : undefined;
-  const layers = fileLayers(opts.cwd, family, runtimeIo);
+  const layers = fileLayers(opts.cwd, family, runtimeIo, opts.workstream);
   for (const [rank, { layer, file }] of layers.entries()) {
     if (layer === 'global-defaults' && opts.honorGlobal && !opts.honorGlobal(key)) continue;
     const read = readConfigLayer(file, family, runtimeIo?.readFile);
