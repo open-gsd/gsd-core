@@ -16,7 +16,7 @@ const { spawnSync } = require('node:child_process');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, waitFor } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runNode, runGit, requireExited } = require('./helpers/process-seam.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -865,6 +865,34 @@ function hostLookupVerdict() {
 }
 const unsupported = hostLookupVerdict();
 const e2e = unsupported === null ? {} : { skip: unsupported };
+
+describe('the end-to-end support probe (#7081)', () => {
+  test('hostLookupVerdictSameProcess: the launcher itself resolved as the host supports the block', () => {
+    assert.equal(hostLookupVerdict({ platform: 'linux', found: { pid: 4321 }, launcherPid: 4321 }), null);
+  });
+
+  test('hostLookupVerdictOtherProcess: an outer claude resolved instead of the launcher skips, naming the pid found', () => {
+    assert.deepEqual(hostLookupVerdict({ platform: 'linux', found: { pid: 1234 }, launcherPid: 4321 }), { kind: HOST_VERDICT.OTHER_PROCESS, foundPid: 1234 });
+  });
+
+  test('hostLookupVerdictNotFound: no host, or a probe that printed no pid, skips', () => {
+    for (const found of [null, undefined, {}, { pid: '4321' }]) {
+      assert.deepEqual(hostLookupVerdict({ platform: 'linux', found, launcherPid: 4321 }), { kind: HOST_VERDICT.NOT_FOUND, foundPid: null });
+    }
+  });
+
+  test('hostLookupVerdictWin32: the documented degraded mode skips', () => {
+    assert.deepEqual(hostLookupVerdict({ platform: 'win32', found: null, launcherPid: 4321 }), { kind: HOST_VERDICT.WIN32, foundPid: null });
+  });
+
+  const psRuns = process.platform === 'linux' && spawnSync('ps', ['-o', 'comm=', '-p', String(process.pid)], { stdio: 'ignore', timeout: SEAM_DEFAULT_TIMEOUT_MS }).status === 0;
+  test('linuxLauncherIsTheHost: on Linux the real lookup resolves the test launcher itself, so the block runs', { skip: psRuns ? false : 'Linux with a working ps only' }, () => {
+    const probe = probeHostLookup();
+    assert.equal(probe.status, 0, probe.stderr);
+    assert.equal(Number.isInteger(probe.launcherPid), true);
+    assert.equal(probe.found?.pid, probe.launcherPid);
+  });
+});
 
 describe('end to end: pause, clear, resume on a scratch git project', e2e, () => {
   /** The detached clear stub appends its line after the pause hook returns; read until it has, in bounded attempts. */
