@@ -4859,16 +4859,19 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     }
   });
 
-  // The two twins the template writes flat are the loader's FLAT_WRITTEN_TWIN_KEYS:
-  // a new project writes each of them flat.
-  test('the flat-written twins are the ones a new project writes flat', (t) => {
-    const { FLAT_WRITTEN_TWIN_KEYS } = require('../gsd-core/bin/lib/config-loader.cjs');
+  // The twins the template writes flat are the loader's FLAT_WRITTEN_TWIN_KEYS, in
+  // both directions: a new project writes each of them flat, and every flat key a
+  // new project writes that has a nested twin is one of them.
+  test('the flat-written twins are exactly the twins a new project writes flat', (t) => {
+    const { FLAT_WRITTEN_TWIN_KEYS, NESTED_TWINS } = require('../gsd-core/bin/lib/config-loader.cjs');
     const projectDir = tempProject(t);
     const { gsdHome } = defaultsHome(t);
     assert.ok(runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome }).success);
     const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
     assert.deepStrictEqual([...FLAT_WRITTEN_TWIN_KEYS].sort(), ['commit_docs', 'search_gitignored']);
-    for (const key of FLAT_WRITTEN_TWIN_KEYS) assert.ok(Object.prototype.hasOwnProperty.call(written, key), key);
+    for (const key of FLAT_WRITTEN_TWIN_KEYS) assert.ok(Object.hasOwn(written, key), key);
+    const writtenFlatTwins = NESTED_TWINS.map(({ key }) => key).filter((key) => Object.hasOwn(written, key));
+    assert.deepStrictEqual(writtenFlatTwins.sort(), [...FLAT_WRITTEN_TWIN_KEYS].sort());
   });
 
   test('check-commit refuses planning files when a string "false" was chosen over a stored false', (t) => {

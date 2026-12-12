@@ -19,7 +19,7 @@ const { ExitError } = cliExitMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoader = require('./config-loader.cjs');
 const {
-  CONFIG_DEFAULTS, CONFIG_KEY_ALIASES, NESTED_TWINS, FLAT_WRITTEN_TWIN_KEYS, resolvePlannerStallDetectionEnabled,
+  CONFIG_DEFAULTS, CONFIG_KEY_ALIASES, NESTED_TWINS, TEMPLATE_FLAT_KEYS, FLAT_WRITTEN_TWIN_KEYS, resolvePlannerStallDetectionEnabled,
   _getGlobalTwinValue, _getConfigNested, isUnreadGlobalDefault,
 } = configLoader;
 import { platformWriteSync, platformEnsureDir, retryRenameSync, openExclusiveTempSync } from './shell-command-projection.cjs';
@@ -344,19 +344,17 @@ function migrateDepthToGranularity(store: Record<string, unknown>): Record<strin
 }
 
 /**
- * The flat top-level settings a new project's template starts from. Two of
- * them have a nested twin (TEMPLATE_FLAT_TWINS).
+ * The flat top-level settings a new project's template starts from
+ * (config-loader's TEMPLATE_FLAT_KEYS, each at its default). Those with a
+ * nested twin are TEMPLATE_FLAT_TWINS.
  */
-const TEMPLATE_FLAT_SETTINGS: Readonly<Record<string, unknown>> = Object.freeze({
-  model_profile: CONFIG_DEFAULTS.model_profile,
-  commit_docs: CONFIG_DEFAULTS.commit_docs,
-  parallelization: CONFIG_DEFAULTS.parallelization,
-  search_gitignored: CONFIG_DEFAULTS.search_gitignored,
-});
+const TEMPLATE_FLAT_SETTINGS: Readonly<Record<string, unknown>> = Object.freeze(Object.fromEntries(
+  TEMPLATE_FLAT_KEYS.map((key) => [key, (CONFIG_DEFAULTS as Record<string, unknown>)[key]]),
+));
 
 /**
  * The twins whose flat key the template writes (config-loader's
- * FLAT_WRITTEN_TWIN_KEYS: `commit_docs`, `search_gitignored`). The loader reads
+ * FLAT_WRITTEN_TWIN_KEYS, derived from TEMPLATE_FLAT_KEYS). The loader reads
  * a flat key before its nested twin, so new-project creation reads each layer's
  * nested spelling into the flat key itself (#5681).
  */

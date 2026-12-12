@@ -301,15 +301,6 @@ function nestedTwinOf(key: string): { key: string; section: string; field: strin
 }
 
 /**
- * The twins new-project creation writes under their flat key (config.cts's
- * template): it copies a layer's nested value into that flat key. Their nested
- * value is read only when it has the setting's default type, because copied
- * flat, a string "false" reads as false to config-get but as true to
- * check-commit. config.cts derives TEMPLATE_FLAT_TWINS from this list.
- */
-const FLAT_WRITTEN_TWIN_KEYS: readonly string[] = Object.freeze(['commit_docs', 'search_gitignored']);
-
-/**
  * A NESTED_TWINS setting as `defaults.json` gives it: the flat spelling as
  * stored (a null included), else the nested spelling (not a null), else
  * undefined. For FLAT_WRITTEN_TWIN_KEYS a nested value of another type than
@@ -658,6 +649,26 @@ const NESTED_TWINS: readonly { key: string; section: string; field: string }[] =
     .map(({ key, section, field }) => ({ key, section, field })),
   ...Object.entries(_NESTED_ONLY_GLOBAL_KEYS).map(([key, { section, field }]) => ({ key, section, field })),
 ]);
+
+/**
+ * The flat settings a new project's template starts with (config.cts's
+ * TEMPLATE_FLAT_SETTINGS, each at its CONFIG_DEFAULTS value). config.cts builds
+ * TEMPLATE_FLAT_SETTINGS from this list and FLAT_WRITTEN_TWIN_KEYS is derived
+ * from it, so the two do not keep separate lists of the twins (#5681).
+ */
+const TEMPLATE_FLAT_KEYS: readonly string[] = Object.freeze(['model_profile', 'commit_docs', 'parallelization', 'search_gitignored']);
+
+/**
+ * The twins new-project creation writes under their flat key: every
+ * TEMPLATE_FLAT_KEYS setting that has a NESTED_TWINS entry. New-project
+ * creation copies a layer's nested value into that flat key, so their nested
+ * value is read only when it has the setting's default type: copied flat, a
+ * string "false" reads as false to config-get but as true to check-commit.
+ * config.cts derives TEMPLATE_FLAT_TWINS from this list.
+ */
+const FLAT_WRITTEN_TWIN_KEYS: readonly string[] = Object.freeze(
+  NESTED_TWINS.map(({ key }) => key).filter((key) => TEMPLATE_FLAT_KEYS.includes(key)),
+);
 
 /**
  * A `parallelization` value in ~/.gsd/defaults.json that is neither a boolean nor an object (a
@@ -1637,6 +1648,7 @@ export = {
   _getConfigNested,
   _getGlobalTwinValue,
   isUnreadGlobalDefault,
+  TEMPLATE_FLAT_KEYS,
   FLAT_WRITTEN_TWIN_KEYS,
   resolvePlannerStallDetectionEnabled,
   _deepMergeConfig,
