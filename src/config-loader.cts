@@ -1635,6 +1635,8 @@ export = {
   CONFIG_REASON,
   CONFIG_MAX_BYTES,
   readConfigFileBounded,
+  _readConfigFile,
+  _warnUnusableConfig,
   _warnedUnusableConfig,
   isGitIgnored,
   CONFIG_DEFAULTS,

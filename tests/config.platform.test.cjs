@@ -753,6 +753,7 @@ describe('#5681: the defaults store is read bounded and replaced through an excl
     assert.strictEqual(r.outcome, OUTCOME.EXITED, `project creation must return, not block on the FIFO: ${r.summary}`);
     assert.strictEqual(r.exitCode, 0, r.summary);
     assert.ok(fs.existsSync(path.join(projectDir, '.planning', 'config.json')), 'the project config is written');
+    assert.ok(r.stderr.includes('its settings were NOT applied'), `the loader's warning is printed: ${r.stderr}`);
     assert.ok(fs.lstatSync(defaultsPath).isFIFO(), 'the FIFO is left as it was');
   });
 

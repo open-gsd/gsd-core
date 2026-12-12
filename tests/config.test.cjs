@@ -5884,6 +5884,30 @@ describe('#5681: config-new-project reads the store under the #5759 config cap',
   }
 });
 
+// New-project creation reads the store through the loader's reader, so a store it
+// cannot use gets the loader's warning, and a store it reads gets none.
+describe('#5681: config-new-project warns about a store it cannot use, as the loader does', () => {
+  const { CONFIG_MAX_BYTES } = require('../gsd-core/bin/lib/config-file-read.cjs');
+
+  for (const [label, store, warned] of [
+    ['over the cap', () => storeOfSize(CONFIG_MAX_BYTES + 1, 'yolo'), true],
+    ['that is not valid JSON', () => '{"mode":', true],
+    ['holding an array', () => '[1,2]', true],
+    ['holding an object', () => '{"mode":"yolo"}', false],
+  ]) {
+    test(`a store ${label} ${warned ? 'is' : 'is not'} reported on stderr`, (t) => {
+      const { gsdHome, defaultsPath } = defaultsHome(t, store());
+      const projectDir = tempProject(t);
+
+      const r = runGsdToolsCaptured(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome });
+
+      assert.strictEqual(r.exitCode, 0, r.stderr);
+      const reported = r.stderr.includes(defaultsPath) && r.stderr.includes('its settings were NOT applied');
+      assert.strictEqual(reported, warned, r.stderr);
+    });
+  }
+});
+
 // ─── config-set hooks.secret_read_exempt (#4432) ────────────────────────────
 //
 // Matrix rows covered (50-test-matrix.md, suite C): 26 39 40.

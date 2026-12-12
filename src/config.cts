@@ -394,14 +394,14 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
   const globalDefaultsPath = configLoader.globalDefaultsPath(gsdHome);
   let userDefaults: Record<string, unknown> = {};
   try {
-    // Read as the loader and config-save-defaults read it (#5759, #5681): a
-    // bounded regular file holding a JSON object. A FIFO, a store over
-    // CONFIG_MAX_BYTES or one that is not an object seeds nothing, as the
-    // loader reads nothing from it.
-    const text = configLoader.readConfigFileBounded(globalDefaultsPath);
-    const parsed: unknown = text === null ? null : JSON.parse(text);
-    if (isPlainObject(parsed)) {
-      userDefaults = parsed;
+    // Read through the loader's own reader (#5759, #5681): a bounded regular
+    // file holding a JSON object. A store it cannot use (a FIFO, a file over
+    // CONFIG_MAX_BYTES, invalid JSON, a JSON value that is not an object)
+    // seeds nothing and gets the loader's warning, as it does outside a project.
+    const read = configLoader._readConfigFile(globalDefaultsPath);
+    if (read.kind === 'fault') configLoader._warnUnusableConfig(read.fault);
+    if (read.kind === 'ok') {
+      userDefaults = read.data;
       // Migrate deprecated "depth" key to "granularity". The migrated value is
       // used for this build whether or not the rewrite is ever persisted.
       const migrated = migrateDepthToGranularity(userDefaults);
