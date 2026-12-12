@@ -53,7 +53,6 @@
   "tests/codex-config-hooks.test.cjs": 4,
   "tests/codex-config-install.test.cjs": 4,
   "tests/codex-config.test.cjs": 1,
-  "tests/command-arguments-block.test.cjs": 4,
   "tests/command-contract.test.cjs": 1,
   "tests/commands.platform.test.cjs": 1,
   "tests/commands.test.cjs": 1,
