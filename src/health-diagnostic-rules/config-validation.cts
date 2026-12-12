@@ -61,6 +61,8 @@ type Diagnostic = healthDiagnosticMod.Diagnostic;
 type Rule = healthDiagnosticMod.Rule;
 
 import { VALID_PROFILES, VALID_TIERS, VALID_PHASE_TYPES } from '../model-catalog.cjs';
+import { sanitizeLabel } from '../security.cjs';
+import { quoteShellArg } from '../shell-command-projection.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('../planning-scope.cjs');
@@ -310,6 +312,65 @@ function checkW029(snapshot: PlanningSnapshot): Diagnostic[] {
   ];
 }
 
+// ─── W034 — derived state.json still tracked by git (#5505 Case B) ──────────
+//
+// publishStateContract rewrites state.json at every boundary command and lists
+// it in .git/info/exclude, but an exclude cannot hide a tracked file: a copy
+// committed earlier is left modified, so /gsd-ship's clean-tree preflight
+// refuses. publishStateContract untracks such a copy itself (staged, file kept) when commit_docs
+// keeps planning in git and the repo owns the project; W034 reports the copies it left: a
+// commit_docs false project, an enclosing repo, a user `!` rule, a `.gitignore` beside the copy that is a
+// symlink, not a regular file, over 1 MiB or holds an uncommitted edit of the user's, a `.git/info/exclude`
+// that is a symlink or not a regular file, or a git call that failed.
+// ADVISE-only, like W029, because `--repair` never edits an index. The fix uses --ignore-unmatch
+// so rerunning it is a no-op, and --literal-pathspecs so a tracked directory named with `*`, `?`
+// or `[` untracks only itself, never a sibling's state.json.
+
+// The message names at most this many tracked paths, each cut at this many characters; the
+// command keeps every path.
+const W034_MAX_PATHS = 5;
+const W034_MAX_NAME = 120;
+
+// A tracked name is repository content and health output is read by agents and people: cut it,
+// escape control characters (sanitizeLabel) and format characters (Cf, U+2028/2029), which can
+// reorder the displayed path.
+function w034Label(name: string): string {
+  const chars = [...name];
+  const cut = chars.length > W034_MAX_NAME ? `${chars.slice(0, W034_MAX_NAME).join('')}…` : name;
+  return sanitizeLabel(cut).replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => `\\u{${(c.codePointAt(0) as number).toString(16)}}`);
+}
+
+/** The labels the W034 message names and how many tracked paths it leaves out (typed, so tests assert on values, not prose). */
+function w034Listing(paths: readonly string[]): { shown: string[]; more: number } {
+  return { shown: paths.slice(0, W034_MAX_PATHS).map(w034Label), more: Math.max(0, paths.length - W034_MAX_PATHS) };
+}
+
+/** The one command W034 advises for these tracked paths; `remedy.args.paths` and `remedy.args.untrack` carry the paths and this command as typed values. */
+function w034UntrackCommand(paths: readonly string[]): string {
+  return `git --literal-pathspecs rm --cached --ignore-unmatch -- ${paths.map(quoteShellArg).join(' ')}`;
+}
+
+function checkW034(snapshot: PlanningSnapshot): Diagnostic[] {
+  const field = snapshot.stateJsonTracked;
+  // A listing git could not answer is not "nothing tracked": it stays silent like W029's unreadable scope.
+  if (!field || field.scope !== SCOPE.COMPLETE || field.value.length === 0) return [];
+  const paths = field.value;
+  const { shown, more } = w034Listing(paths);
+  const listed = `${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  const untrack = w034UntrackCommand(paths);
+  const advice = adviseRemedy(
+    `From the project directory (the one holding \`.planning/\`), run \`${untrack}\` once and commit the removal; the file stays on disk, and with commit_docs on GSD's .git/info/exclude entry keeps it ignored from then on. GSD runs this itself at the next boundary command when commit_docs is on, the repo owns the project, and neither the .gitignore beside the copy nor .git/info/exclude blocks it (a symlink, a file that is not a regular file, a .gitignore over 1 MiB or with an edit of yours that is not committed)`,
+  );
+  return [
+    {
+      code: 'W034',
+      severity: SEVERITY.WARNING,
+      message: `Tracked by git: ${listed}. state.json is a derived cache rewritten at every boundary command, so a tracked copy stays modified and /gsd-ship refuses the dirty tree`,
+      remedy: { ...advice, args: { ...advice.args, paths, untrack, shown, more } },
+    },
+  ];
+}
+
 // ─── Exports ────────────────────────────────────────────────────────────────
 
 const RULES: Rule[] = [
@@ -373,6 +434,13 @@ const RULES: Rule[] = [
     repairable: false,
     check: checkW029,
   },
+  {
+    code: 'W034',
+    severity: SEVERITY.WARNING,
+    description: 'Derived .planning/state.json is tracked by git, so each boundary command leaves it modified',
+    repairable: false,
+    check: checkW034,
+  },
 ];
 
-export = { RULES };
+export = { RULES, w034Listing };

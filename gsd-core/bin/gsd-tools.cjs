@@ -1275,7 +1275,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // unquoted (multi word msg) invocations from different shells
           const head = firstListFlag !== -1 ? args.slice(0, firstListFlag) : args;
           const message = positionalWords(head, spec).join(' ') || undefined;
-          commands.cmdCommit(ctx, message, parsed.files, raw, parsed.amend, parsed['no-verify'], parsed['files-removed']);
+          commands.cmdCommit(ctx, message, parsed.files, raw, parsed.amend, parsed['no-verify'], parsed['files-removed'], parsed['staged-migration']);
   }
 
   function routeCheckCommit({ args, raw, error, ctx }) {

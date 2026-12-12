@@ -224,9 +224,8 @@ const RATCHET_BASELINE = {
                                    // floor(75.26)-1. Supersedes the #3007 59.62% measurement
                                    // (248 killed / 168 survived) — see scripts/mutation-matrix.cjs
                                    // for the RuntimeError classification-change diagnosis.
-  'state-contract':          69,  // #5764: CI run 40800623930, job 123207881000,
-                                   // `Stryker (state-contract)`: measured 70.43%; floor(70.43)-1.
-                                   // (#3227 set 65 from a measured 66.25%.)
+  'state-contract':          73,  // #5505: floor(74.86)-1; run record in
+                                   // docs/research/data/2026-11-30-state-contract-mutation-score.tsv.
                                    // Below TARGET_MUTATION_SCORE (80) — ratchet candidate like
                                    // planning-inspect / model-catalog above; raise as tests improve.
   'state-document':          54,  // #7010 (PR #7034): CI run 47688007074, job 146261770457:

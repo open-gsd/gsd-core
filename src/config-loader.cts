@@ -28,6 +28,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execGit, platformWriteSync } from './shell-command-projection.cjs';
+import { GIT_PROBE_TIMEOUT_MS } from './git-info-exclude.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configFileReadMod = require('./config-file-read.cjs');
 const { CONFIG_MAX_BYTES, readConfigFileBounded, printablePath } = configFileReadMod;
@@ -402,8 +403,19 @@ interface ParsedConfig {
 
 const _gitIgnoredCache = new Map<string, boolean>();
 
+/** `probeGitIgnored` for a caller that treats an unanswered probe as "not ignored". */
 function isGitIgnored(ctx: ProjectContext, targetPath: string, env?: Record<string, string>): boolean {
   requireProjectContext(ctx, 'isGitIgnored');
+  return probeGitIgnored(ctx, targetPath, env) ?? false;
+}
+
+/**
+ * Whether the ignore rules hide `targetPath`; undefined when git did not answer in GIT_PROBE_TIMEOUT_MS
+ * (git-info-exclude.cts), which is not cached. A caller that writes on "not ignored" must treat undefined as
+ * unknown and do nothing (#5505: the state-contract publisher's exclude and migration path).
+ */
+function probeGitIgnored(ctx: ProjectContext, targetPath: string, env?: Record<string, string>): boolean | undefined {
+  requireProjectContext(ctx, 'probeGitIgnored');
   const cwd = ctx.projectRoot;
   // #2206: strip trailing slashes — `git check-ignore` has a quirk where a
   // CRLF .gitignore with blank lines falsely reports a trailing-slash path
@@ -412,10 +424,23 @@ function isGitIgnored(ctx: ProjectContext, targetPath: string, env?: Record<stri
   const key = cwd + '::' + normalized + (env ? '::env:' + JSON.stringify(Object.entries(env).sort()) : '');
   if (_gitIgnoredCache.has(key)) return _gitIgnoredCache.get(key)!;
   // --no-index checks .gitignore rules regardless of whether the file is tracked.
-  const result = execGit(['check-ignore', '-q', '--no-index', '--', normalized], { cwd, env });
+  const result = execGit(['check-ignore', '-q', '--no-index', '--', normalized], { cwd, env, timeout: GIT_PROBE_TIMEOUT_MS });
+  if (result.timedOut) return undefined; // a bound hit says nothing about the rules: not cached
   const ignored = result.exitCode === 0;
   _gitIgnoredCache.set(key, ignored);
   return ignored;
+}
+
+/** The commit_docs tiers for one decision: phase override, then commit_docs, then an ignored `.planning/`, then the default (#3587, #5505). */
+function resolveCommitDocsTiers(
+  phaseOverride: boolean | undefined,
+  commitDocs: unknown,
+  isPlanningGitIgnored: () => boolean,
+): { resolved: boolean; source: 'phase' | 'config' | 'gitignore' | 'default' } {
+  if (phaseOverride !== undefined) return { resolved: phaseOverride, source: 'phase' };
+  if (!commitDocs) return { resolved: false, source: 'config' };
+  if (isPlanningGitIgnored()) return { resolved: false, source: 'gitignore' };
+  return { resolved: true, source: 'default' };
 }
 
 // ─── Model alias resolution ───────────────────────────────────────────────────
@@ -638,17 +663,18 @@ function globalDefaultsPath(home: string = resolveGsdHome()): string {
 /**
  * The project config a quiet reader should see: the loader's own file-selection branches without its
  * warnings, normalization or write-back (#6032, moved from `phase-locator.cts`, which mirrored them).
- * A reader of flat keys that have no legacy aliases and are not inherited from global defaults (the
- * phase naming policy) calls this instead of walking the workstream and root files itself, so the
- * selection lives beside the code it must agree with. `ws` undefined means the environment's
+ * A quiet reader calls this instead of walking the workstream and root files itself, so the selection
+ * lives beside the code it must agree with. It applies no legacy alias and no global default: a caller
+ * of such a key (`commitDocsOptedOut`) adds both. `ws` undefined means the environment's
  * workstream. A usable workstream config is merged over a usable root; a missing or broken
  * workstream with a usable root falls back to the project-scoped config rather than the flat root,
  * as `loadConfig` does. An unusable file never throws: it is named in `configError`, and an absent
- * one is silent.
+ * one is silent. `project` names the project scope as `projectConfigPath` does (#5505).
  */
 function readConfigFilesQuiet(
   ctx: ProjectContext,
   ws?: string | null,
+  project?: string | null,
 ): { config: Record<string, unknown> | null; configError?: { path: string; message: string } } {
   requireProjectContext(ctx, 'readConfigFilesQuiet');
   let configError: { path: string; message: string } | undefined;
@@ -669,10 +695,32 @@ function readConfigFilesQuiet(
   };
   const activeWs = ws === undefined ? planningWorkspace.resolveEnvWorkstream() : ws?.trim() || null;
   const root = activeWs ? readConfig(planningWorkspace.rootConfigPath(ctx)) : null;
-  const scoped = readConfig(planningWorkspace.projectConfigPath(ctx, activeWs));
+  const scoped = readConfig(planningWorkspace.projectConfigPath(ctx, activeWs, project));
   const config = scoped ? (root ? _deepMergeConfig(root, scoped) as Record<string, unknown> : scoped)
-    : root ? readConfig(planningWorkspace.projectConfigPath(ctx, null)) : null;
+    : root ? readConfig(planningWorkspace.projectConfigPath(ctx, null, project)) : null;
   return configError ? { config, configError } : { config };
+}
+
+/**
+ * #5505: true when the named scope's config over the global defaults reads `commit_docs` as off, as `resolveCommitDocsTiers`
+ * does (parity-tested against `loadConfig`). An absent key never opts out. The scope is a path: both names are explicit.
+ */
+function commitDocsOptedOut(ctx: ProjectContext, workstream: string | null, project: string | null): boolean {
+  requireProjectContext(ctx, 'commitDocsOptedOut');
+  let config: Record<string, unknown> | null;
+  try {
+    config = readConfigFilesQuiet(ctx, workstream, project).config;
+  } catch {
+    return false; // planningDir rejects a traversal-shaped name: no config, no opt-out
+  }
+  if (!config) return false; // a `.planning/` with no config takes no global default in `loadConfig` either
+  const merged = _underGlobalDefaults(config) as Record<string, unknown>;
+  // A non-object `planning` is the loader's inheritance barrier (BLOCKED_SECTION_PROJECTIONS): it drops the
+  // commit_docs projection, and every reader takes the absent value as off.
+  if (merged['commit_docs'] === undefined && merged['planning'] !== undefined && !isConfigSection(merged['planning'])) return true;
+  const { section, field } = CONFIG_KEY_ALIASES.find((alias) => alias.key === 'commit_docs')!;
+  const value = _getConfigValue(merged, 'commit_docs', { section, field });
+  return value !== undefined && !value;
 }
 
 /**
@@ -1017,6 +1065,9 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
   // Opt-OUT, not opt-in: omitting the option must preserve the historical
   // write-back for every existing caller.
   const persist = options['persist'] !== false;
+  const quiet = options['quiet'] === true;
+  // The one place `quiet` is honoured: every stderr diagnostic of this read goes through it.
+  const warn = (emit: () => void): void => { if (!quiet) emit(); };
   // NOTE: loadConfigResolved resolves from cwd AS-IS (no walk-up).
   // Callers that need ancestor-anchoring (e.g. cmdAgentSkills) must do so
   // themselves via findProjectRoot() before calling this function.
@@ -1067,13 +1118,13 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
       if (rootRead.kind === 'fault') {
         configFault = rootRead.fault;
         // The workstream config below may still apply, so no replacement is claimed.
-        _warnUnusableConfig(rootRead.fault, null);
+        warn(() => _warnUnusableConfig(rootRead.fault, null));
       }
       if (rootRead.kind !== 'ok') throw new Error('root config absent or unusable');
       rootParsed = rootRead.data;
       const { parsed: rootNormalized, normalizations: rootNorms, skipped: rootSkipped } = normalizeLegacyKeys(rootParsed);
       if (rootSkipped.length > 0) {
-        _warnUnusableInput({ reason: _UNUSABLE_REASON.CONFIG_SECTION_NOT_OBJECT, source: rootConfigPath });
+        warn(() => _warnUnusableInput({ reason: _UNUSABLE_REASON.CONFIG_SECTION_NOT_OBJECT, source: rootConfigPath }));
       }
       if (rootNorms.length > 0) {
         for (const norm of rootNorms as unknown as NormalizationEntry[]) {
@@ -1117,7 +1168,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
       // unusable. This outranks any earlier root-config fault for reporting.
       configFault = read.fault;
       // With a workstream active and a usable root config, the root config is what applies.
-      _warnUnusableConfig(read.fault, ws && rootParsed ? 'root' : 'defaults');
+      warn(() => _warnUnusableConfig(read.fault, ws && rootParsed ? 'root' : 'defaults'));
     }
     if (read.kind !== 'ok') throw new Error('config absent or unusable');
     const fileData: ParsedConfig = read.data;
@@ -1128,7 +1179,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
     {
       const { parsed: normalized, normalizations, skipped } = normalizeLegacyKeys(fileData);
       if (skipped.length > 0) {
-        _warnUnusableInput({ reason: _UNUSABLE_REASON.CONFIG_SECTION_NOT_OBJECT, source: configPath });
+        warn(() => _warnUnusableInput({ reason: _UNUSABLE_REASON.CONFIG_SECTION_NOT_OBJECT, source: configPath }));
       }
       if (normalizations.length > 0) {
         Object.keys(fileData).forEach(k => delete (fileData as Record<string, unknown>)[k]);
@@ -1208,14 +1259,16 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
     if (unknownKeys.length > 0) {
       const warnKey = unknownKeys.join(',');
       if (!_warnedUnknownConfigKeys.has(warnKey)) {
-        _warnedUnknownConfigKeys.add(warnKey);
-        process.stderr.write(
-          `gsd-tools: warning: unknown config key(s) in .planning/config.json: ${unknownKeys.join(', ')} — these will be ignored\n`
-        );
+        warn(() => {
+          _warnedUnknownConfigKeys.add(warnKey);
+          process.stderr.write(
+            `gsd-tools: warning: unknown config key(s) in .planning/config.json: ${unknownKeys.join(', ')} — these will be ignored\n`
+          );
+        });
       }
     }
 
-    _warnUnknownProfileOverrides(projectParsed, '.planning/config.json');
+    warn(() => _warnUnknownProfileOverrides(projectParsed, '.planning/config.json'));
 
     // One spelling only: a key read from a second spelling goes through
     // `getAliased` and CONFIG_KEY_ALIASES, so config-get can answer it (#5470).
@@ -1255,8 +1308,9 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
         // global defaults supply, which would otherwise commit docs the user keeps out of git (#4071).
         const projectExplicit = _getConfigValue(projectParsed, 'commit_docs', { section: 'planning', field: 'commit_docs' });
         if (projectExplicit !== undefined) return projectExplicit;
-        if (isGitIgnored(ctx, '.planning/')) return false;
-        return getAliased('commit_docs') ?? defaults.commit_docs;
+        // tiers 3-4 through the one tier resolver (tier 2 is the default value, so a false default stays false)
+        // An unanswered probe reads as ignored: do not commit docs the user may keep out of git (#5505).
+        return resolveCommitDocsTiers(undefined, getAliased('commit_docs') ?? defaults.commit_docs, () => probeGitIgnored(ctx, '.planning/') ?? true).resolved;
       })(),
       search_gitignored: getAliased('search_gitignored') ?? defaults.search_gitignored,
       branching_strategy: getAliased('branching_strategy') ?? defaults.branching_strategy,
@@ -1265,7 +1319,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
       allow_default_branch_commits: getNested('git', 'allow_default_branch_commits'),
       commit_timeout_ms: (() => {
         const configured = getNested('git', 'commit_timeout_ms');
-        _warnInvalidCommitTimeout(configured, '.planning/config.json');
+        warn(() => { _warnInvalidCommitTimeout(configured, '.planning/config.json'); });
         return configured;
       })(),
       repo_tagging: resolveRepoTagging(getNested('git', 'repo_tagging')),
@@ -1414,7 +1468,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
         // project config did not already fail — the nearer file is the one the
         // user is most likely to be able to act on.
         if (!configFault) configFault = globalRead.fault;
-        _warnUnusableConfig(globalRead.fault);
+        warn(() => _warnUnusableConfig(globalRead.fault));
       }
       if (globalRead.kind !== 'ok') throw new Error('global defaults absent or unusable');
       const globalDefaults = globalRead.data;
@@ -1547,6 +1601,8 @@ export = {
   readConfigFileBounded,
   _warnedUnusableConfig,
   isGitIgnored,
+  probeGitIgnored,
+  resolveCommitDocsTiers,
   CONFIG_DEFAULTS,
   CONFIG_KEY_ALIASES,
   configKeyAliasFor,
@@ -1559,6 +1615,7 @@ export = {
   _deepMergeConfig,
   globalDefaultsPath,
   readConfigFilesQuiet,
+  commitDocsOptedOut,
   // #6032: defined beside `planningDir` (their owner); re-exported so the loader names every layer file.
   projectConfigPath: planningWorkspace.projectConfigPath,
   rootConfigPath: planningWorkspace.rootConfigPath,

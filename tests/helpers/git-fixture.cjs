@@ -37,6 +37,8 @@
  * underneath.
  */
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { runGit, OUTCOME } = require('./process-seam.cjs');
 
 /**
@@ -173,8 +175,169 @@ function toLegacyResult(result) {
   return { status: result.exitCode, stdout: result.stdout, stderr: result.stderr };
 }
 
+/**
+ * True when `name` can be a directory name on this platform: Windows rejects
+ * `< > : " | ? * \` and control characters and strips a trailing space or dot;
+ * POSIX filesystems accept them.
+ * @param {string} name
+ * @returns {boolean}
+ */
+function isFsLegalName(name) {
+  return process.platform !== 'win32'
+    || (!/[<>:"|?*\\]|[ .]$/.test(name) && [...name].every((c) => c.charCodeAt(0) > 0x1f));
+}
+
+/** What `execFileSync` makes of a spawn result: its stdout, or a throw carrying `status`, `stdout` and `stderr`. */
+function stdoutOrThrow(result) {
+  throwIfFailed({ outcome: OUTCOME.EXITED, exitCode: result.status, stdout: result.stdout, stderr: result.stderr, signal: result.signal, timedOut: false }, 'git');
+  return result.stdout;
+}
+
+/**
+ * Watch (and optionally fake) every `git` child the code under test spawns, through the
+ * `child_process` module object, restored by the test context. `intercept(args, opts, fn)`
+ * returns a fake `spawnSync` result to replace the call, or `undefined` to run it for real. An
+ * `execFileSync` caller gets what the real call gives: the fake's stdout, or a thrown error that carries
+ * `status`, `stdout` and `stderr` when the fake exited non-zero.
+ * `childProcess` defaults to the real module; a file that has Windows-sensitive branches passes
+ * its own `require('node:child_process')`, so the conformance-tier classifier still sees it spawn git.
+ * @param {{mock: {method: Function}}} t - the node:test context
+ * @param {(args: string[], opts: object|undefined, fn: string) => (object|undefined)} intercept
+ * @param {typeof import('node:child_process')} [childProcess]
+ */
+function interceptGit(t, intercept, childProcess = require('node:child_process')) {
+  for (const fn of ['spawnSync', 'execFileSync']) {
+    const real = childProcess[fn];
+    t.mock.method(childProcess, fn, function (cmd, args, opts, ...rest) {
+      if (path.basename(String(cmd)).replace(/\.exe$/, '') === 'git') {
+        const fake = intercept(args, opts, fn);
+        if (fake !== undefined) return fn === 'spawnSync' ? fake : stdoutOrThrow(fake);
+      }
+      return real.call(this, cmd, args, opts, ...rest);
+    });
+  }
+}
+
+/**
+ * The fake result of a `git` spawn, for an `interceptGit` callback: the one owner of the result shape.
+ * @param {string} [stdout]
+ * @param {number} [status]
+ * @param {string} [stderr]
+ * @returns {{ status: number, stdout: string, stderr: string, signal: null, pid: number, output: [null, string, string] }}
+ */
+function fakeGit(stdout = '', status = 0, stderr = '') {
+  return { status, stdout, stderr, signal: null, pid: 0, output: [null, stdout, stderr] };
+}
+
+/**
+ * The fake result of a `git` spawn that exited 1 with `stderr`.
+ * @param {string} stderr
+ */
+function failedGit(stderr) {
+  return fakeGit('', 1, stderr);
+}
+
+/**
+ * A repo `info/<name>` path, as git resolves it (worktrees and `GIT_DIR` included), with its
+ * directory created: a repo made without template files has no `info/`, and a write would throw.
+ * @param {string} cwd
+ * @param {string} name
+ * @returns {string}
+ */
+function infoFile(cwd, name) {
+  const file = path.resolve(cwd, gitOrThrow(['rev-parse', '--git-path', `info/${name}`], { cwd }).trim());
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  return file;
+}
+
+/**
+ * The repo's `info/exclude` path, with its directory created.
+ * @param {string} cwd
+ * @returns {string}
+ */
+function excludeFile(cwd) {
+  return infoFile(cwd, 'exclude');
+}
+
+/**
+ * The text of `info/exclude`, or '' when the file does not exist.
+ * @param {string} cwd
+ * @returns {string}
+ */
+function readExclude(cwd) {
+  const file = excludeFile(cwd);
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+}
+
+/**
+ * Git's own answer on whether a path is ignored, tracked or not: the proof that a rule was written,
+ * in place of reading the rule file back. Exit 1 is git's "not ignored"; any other failure (128, a
+ * timeout) is no answer and throws.
+ * @param {string} cwd
+ * @param {string} rel
+ * @returns {boolean}
+ */
+function isIgnored(cwd, rel) {
+  try {
+    gitOrThrow(['check-ignore', '--no-index', '-q', '--', rel], { cwd });
+  } catch (err) {
+    if (err.status === 1) return false;
+    throw err;
+  }
+  return true;
+}
+
+/**
+ * The size of `info/exclude` in bytes, 0 when the file does not exist: a size that did not move
+ * proves nothing was appended, and one that grew proves a write, without reading the text back.
+ * @param {string} cwd
+ * @returns {number}
+ */
+function excludeSize(cwd) {
+  const file = excludeFile(cwd);
+  return fs.existsSync(file) ? fs.statSync(file).size : 0;
+}
+
+/**
+ * Write the repo's `info/attributes` (path from `infoFile`, directory created).
+ * @param {string} cwd
+ * @param {string} text
+ */
+function writeInfoAttributes(cwd, text) {
+  fs.writeFileSync(infoFile(cwd, 'attributes'), text);
+}
+
+/** Write each `rels` path under `cwd` with an empty JSON object and commit the tree (#5505: a tracked state.json). */
+function commitJsonFiles(cwd, rels) {
+  for (const rel of rels) {
+    fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
+    fs.writeFileSync(path.join(cwd, rel), '{}\n');
+  }
+  gitOrThrow(['add', '-A'], { cwd });
+  gitOrThrow(['commit', '-m', 'track state.json'], { cwd });
+}
+
+/** Create a symlink; false when the host forbids it (unprivileged Windows raises EPERM), so the caller skips with `SYMLINK_SKIP`. */
+function canSymlink(target, link, type) {
+  try { fs.symlinkSync(target, link, type); } catch (err) { if (err.code === 'EPERM') return false; throw err; }
+  return true;
+}
+const SYMLINK_SKIP = 'creating a symlink needs a privilege on this platform';
+
 module.exports = {
+  canSymlink,
+  SYMLINK_SKIP,
+  commitJsonFiles,
+  excludeFile,
+  excludeSize,
+  isIgnored,
+  fakeGit,
+  failedGit,
+  writeInfoAttributes,
   gitOrThrow,
+  interceptGit,
+  readExclude,
+  isFsLegalName,
   throwIfFailed,
   toLegacyResult,
   DEFAULT_GIT_TIMEOUT_MS,

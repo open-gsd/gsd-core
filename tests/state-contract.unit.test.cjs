@@ -55,6 +55,8 @@ const path = require('node:path');
 const fc = require('fast-check');
 
 const { createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
+const { setEnvForTest } = require('./helpers/isolated-env.cjs');
+const { interceptGit, fakeGit } = require('./helpers/git-fixture.cjs');
 
 const {
   buildStateContract,
@@ -70,6 +72,8 @@ const {
 const { deriveProgressFromRoadmap } = require('../gsd-core/bin/lib/phase-lifecycle.cjs');
 const { locateRoadmapProgress } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
 const { classifyProject } = require('../gsd-core/bin/lib/smart-entry.cjs');
+const { inspectIgnoreRule } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
+const { isStateJsonPublishPath } = require('../gsd-core/bin/lib/core-utils.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
@@ -1254,6 +1258,148 @@ describe('state contract — write mechanics', () => {
   });
 });
 
+// ─── 14b. Exclude and untrack branches with git faked (#5505) ─────────────────
+// The real-git band lives in tests/tracked-state-json.process.test.cjs, which the Stryker shard excludes. These cases
+// answer every git call from a table instead of spawning, so the shard still kills mutants in the new branches.
+
+describe('state contract — exclude and untrack branches, git faked (#5505)', () => {
+  // A project whose `.git` exists; `tracked` is the NUL-separated `ls-files` answer, `rm` and `add` the exit statuses of
+  // `git rm` and `git add`, `removed` the NUL-separated staged removals, `show` the status of `git show :<rule file>`
+  // and `ruleDiff` the `git diff` text of that rule file (status 0).
+  const fakeRepo = (t, { tracked = '', rm = 0, add = 0, removed = '', show = 1, ruleDiff = null, config, excludeName = 'exclude' } = {}) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    fs.mkdirSync(path.join(tmpDir, '.git'));
+    if (config) fs.writeFileSync(path.join(planningDirOf(tmpDir), 'config.json'), JSON.stringify(config));
+    const calls = [];
+    interceptGit(t, (args) => {
+      calls.push(args);
+      if (args[0] === 'rev-parse') return fakeGit(`../.git/info/${excludeName}\n.planning/\n`);
+      if (args[0] === 'ls-files') return fakeGit(tracked);
+      if (args.includes('rm')) return fakeGit('', rm);
+      if (args.includes('--diff-filter=D')) return fakeGit(removed);
+      if (args.includes('show')) return fakeGit('', show);
+      if (args.includes('diff')) return ruleDiff === null ? fakeGit('', 1) : fakeGit(ruleDiff);
+      if (args.includes('add')) return fakeGit('', add);
+      if (args.includes('reset')) return fakeGit('');
+      return fakeGit('', 1); // check-ignore: no rule speaks, nothing is ignored
+    });
+    return { tmpDir, calls, exclude: path.join(tmpDir, '.git', 'info', excludeName) };
+  };
+  const ruleFile = (tmpDir) => path.join(planningDirOf(tmpDir), '.gitignore');
+  // Captured from real git: `git diff --no-color --no-ext-diff --no-textconv --text -U0 -- .planning/.gitignore` after
+  // appending one line (`/state.json`) and two lines (`/state.json`, `mine/`) to a committed `scratch/` rule file.
+  const ONE_APPEND = 'diff --git a/.planning/.gitignore b/.planning/.gitignore\nindex e8ee010..5ee0a4a 100644\n--- a/.planning/.gitignore\n+++ b/.planning/.gitignore\n@@ -1,0 +2 @@ scratch/\n+/state.json\n';
+  const TWO_APPENDS = 'diff --git a/.planning/.gitignore b/.planning/.gitignore\nindex e8ee010..a57e557 100644\n--- a/.planning/.gitignore\n+++ b/.planning/.gitignore\n@@ -1,0 +2,2 @@ scratch/\n+/state.json\n+mine/\n';
+
+  // This file stays spawn-free, so git's own answer on the entry is asserted in tests/tracked-state-json.process.test.cjs
+  // (`writesTheRepoExcludeFile`). Here the entry goes where git said, not where a hand-built path would put it.
+  test('writesTheExcludeFileGitNamed', (t) => {
+    const { tmpDir, exclude } = fakeRepo(t, { excludeName: 'named-by-git' });
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.ok(fs.existsSync(exclude));
+    assert.ok(!fs.existsSync(path.join(tmpDir, '.git', 'info', 'exclude')));
+  });
+
+  test('aCommitDocsOffConfigWritesNoEntryAndRunsNoExcludeProbe', (t) => {
+    const { tmpDir, calls, exclude } = fakeRepo(t, { config: { commit_docs: false } });
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.ok(!fs.existsSync(exclude));
+    // The exclude and untrack machinery asks git nothing; the smart-entry classifier's own read-only probes (`status`, `log`, `rev-parse --is-inside-work-tree`) are not its.
+    assert.ok(!calls.some((args) => args[0] === 'ls-files' || args.includes('--git-path')));
+  });
+
+  test('aTrackedCopyIsUntrackedAndGetsItsRuleStaged', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0' });
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.deepStrictEqual(calls.find((args) => args.includes('rm')),
+      ['--literal-pathspecs', 'rm', '--cached', '--ignore-unmatch', '-q', '--', '.planning/state.json']);
+    assert.deepStrictEqual(calls.find((args) => args.includes('add')), ['--literal-pathspecs', 'add', '--', ruleFile(tmpDir)]);
+    assert.strictEqual(inspectIgnoreRule(planningDirOf(tmpDir), 'state.json').state, 'present', 'the rule file holds the entry the `add` stages');
+    assert.ok(!calls.some((args) => args.includes('reset')), 'a staged rule needs no rollback');
+  });
+
+  test('aFailedStagingRollsTheRemovalBack', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0', add: 1 });
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.deepStrictEqual(calls.find((args) => args.includes('reset')),
+      ['--literal-pathspecs', 'reset', '-q', '--', '.planning/state.json']);
+  });
+
+  // A staged removal whose rule file holds our line and nothing else is a migration an index.lock stopped halfway.
+  test('aStagedRemovalWithOurRuleFileIsFinishedWhateverTheTrackedListingSays', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { removed: '.planning/state.json\0' });
+    fs.writeFileSync(ruleFile(tmpDir), '/state.json\n');
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.ok(calls.some((args) => args.includes('rm')), 'the removal is repeated');
+    assert.deepStrictEqual(calls.find((args) => args.includes('add')), ['--literal-pathspecs', 'add', '--', ruleFile(tmpDir)]);
+  });
+
+  for (const [label, text] of [['aRuleFileWithAnExtraLine', '/state.json\nscratch/\n'], ['noRuleFile', null]]) {
+    test(`aStagedRemovalIsLeftAloneWith:${label}`, (t) => {
+      const { tmpDir, calls } = fakeRepo(t, { removed: '.planning/state.json\0' });
+      if (text !== null) fs.writeFileSync(ruleFile(tmpDir), text);
+      assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+      assert.ok(!calls.some((args) => args.includes('rm') || args.includes('add')), 'the user\'s own removal is not ours to finish');
+    });
+  }
+
+  // An untracked rule file is ours only when it holds our line and nothing else.
+  test('anUntrackedRuleFileWithOnlyOurLineLetsTheCopyMigrate', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0' });
+    fs.writeFileSync(ruleFile(tmpDir), '/state.json\n');
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.ok(calls.some((args) => args.includes('rm')));
+    assert.ok(calls.some((args) => args.includes('add')));
+  });
+
+  test('anUntrackedRuleFileWithTheUsersOwnLineKeepsTheCopyTracked', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0' });
+    fs.writeFileSync(ruleFile(tmpDir), 'scratch/\n');
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.ok(!calls.some((args) => args.includes('rm')));
+    assert.strictEqual(fs.readFileSync(ruleFile(tmpDir), 'utf8'), 'scratch/\n');
+  });
+
+  // A tracked rule file is judged by its diff against the index: one added `/state.json` line is ours.
+  test('aTrackedRuleFileWhoseOnlyChangeIsOurLineLetsTheCopyMigrate', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0', show: 0, ruleDiff: ONE_APPEND });
+    fs.writeFileSync(ruleFile(tmpDir), 'scratch/\n');
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.ok(calls.some((args) => args.includes('rm')));
+  });
+
+  test('aTrackedRuleFileWithAnotherChangeKeepsTheCopyTracked', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0', show: 0, ruleDiff: TWO_APPENDS });
+    fs.writeFileSync(ruleFile(tmpDir), 'scratch/\n');
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.ok(!calls.some((args) => args.includes('rm')));
+  });
+
+  test('aNegatedRuleKeepsTheCopyTracked', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0' });
+    fs.writeFileSync(ruleFile(tmpDir), '!/state.json\n');
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.ok(!calls.some((args) => args.includes('rm')));
+    assert.strictEqual(fs.readFileSync(ruleFile(tmpDir), 'utf8'), '!/state.json\n');
+  });
+
+  test('aCopyOutsideTheCommitPolicyOfItsScopeStaysTracked', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/workstreams/ws/state.json\0', config: { commit_docs: true } });
+    fs.mkdirSync(path.join(planningDirOf(tmpDir), 'workstreams', 'ws'), { recursive: true });
+    fs.writeFileSync(path.join(planningDirOf(tmpDir), 'workstreams', 'ws', 'config.json'), JSON.stringify({ commit_docs: false }));
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.ok(!calls.some((args) => args.includes('rm')));
+  });
+
+  test('aFailedRemovalStagesNoRuleFile', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0', rm: 1 });
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.ok(calls.some((args) => args.includes('rm')));
+    assert.ok(!calls.some((args) => args.includes('add')));
+  });
+});
+
 // ─── 15. Property-based (fast-check, seeded + bounded) ────────────────────────
 
 describe('state contract — property-based', () => {
@@ -1459,5 +1605,41 @@ describe('state contract — milestone-prefixed phase ids (#5626)', () => {
     writeProgressRoadmap(tmpDir, TABLE_ROWS);
     const numbers = buildStateContract(stubProjectContext(tmpDir), fixedDeps()).phases.map((p) => p.number);
     assert.deepStrictEqual(numbers, ['3', '10', '3', '3', '2.1', '4']);
+  });
+});
+
+// Whatever the publisher writes, isStateJsonPublishPath must recognise (W034 and `commit --files` rely on it).
+describe('publisher output satisfies isStateJsonPublishPath (#5505)', () => {
+  const scopes = {
+    none: {},
+    project: { project: 'proj', projectDoc: true },
+    workstream: { ws: 'ws1' },
+    'project+workstream': { project: 'proj', ws: 'ws1', projectDoc: true },
+    'workstreams-only project': { project: 'proj', ws: 'ws1' },
+  };
+  for (const [name, { project, ws, projectDoc }] of Object.entries(scopes)) {
+    test(`publisherOutputIsAPublishPath:${name}`, (t) => {
+      const tmpDir = createTempProject();
+      t.after(() => cleanup(tmpDir));
+      setEnvForTest(t, { GSD_PROJECT: project });
+      setEnvForTest(t, { GSD_WORKSTREAM: ws });
+      const base = path.join(tmpDir, '.planning', ...(project ? [project] : []));
+      fs.mkdirSync(path.join(base, ...(ws ? ['workstreams', ws] : [])), { recursive: true });
+      if (projectDoc) fs.writeFileSync(path.join(base, 'STATE.md'), '# State\n');
+      assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+      const written = path.join(base, ...(ws ? ['workstreams', ws] : []), 'state.json');
+      assert.ok(fs.existsSync(written), 'publisher wrote state.json');
+      assert.strictEqual(isStateJsonPublishPath(stubProjectContext(tmpDir), path.relative(tmpDir, written)), true);
+    });
+  }
+
+  test('aStateJsonNextToNoProjectFilesOrInGsdsOwnDirectoryIsNotAPublishPath', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'intel'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams', 'workstreams'), { recursive: true });
+    for (const rel of ['.planning/intel/state.json', '.planning/workstreams/state.json']) {
+      assert.strictEqual(isStateJsonPublishPath(stubProjectContext(tmpDir), rel), false, rel);
+    }
   });
 });

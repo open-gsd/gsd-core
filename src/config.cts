@@ -19,6 +19,7 @@ const { ExitError } = cliExitMod;
 import configLoader = require('./config-loader.cjs');
 const { CONFIG_DEFAULTS, resolvePlannerStallDetectionEnabled } = configLoader;
 import { platformWriteSync, platformEnsureDir } from './shell-command-projection.cjs';
+import { ignoreInTree } from './git-info-exclude.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir, resolveEnvWorkstream, withPlanningLock } = planningWorkspace;
@@ -707,6 +708,17 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
     platformWriteSync(configPath, JSON.stringify(config, null, 2));
   } catch (err) {
     error('Failed to write config.json: ' + (err as Error).message);
+  }
+  // #5505: state.json is a derived cache that never belongs in a commit. A project that keeps
+  // planning in git ships the ignore rule from its first commit (new-project.md commits the file
+  // with config.json); with commit_docs false the whole directory is ignored already.
+  if (configLoader.resolveCommitDocsTiers(undefined, config['commit_docs'], () => configLoader.isGitIgnored(ctx, '.planning/')).resolved) {
+    ignoreInTree(planningBase, 'state.json');
+    // The workstream copies' rule sits at the project's planning root, not in the active workstream's directory; the
+    // sub-path comes from the layout owner, like the publish globs (STATE_JSON_SCOPES).
+    const projectBase = planningDir(ctx, null);
+    ignoreInTree(projectBase, 'state.json');
+    ignoreInTree(projectBase, 'state.json', `${path.relative(projectBase, planningDir(ctx, '*')).split(path.sep).join('/')}/`);
   }
   // The user defaults rewrite follows the config it was planned for: a
   // creation that fails before here leaves the defaults file as it was.

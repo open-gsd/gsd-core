@@ -140,7 +140,7 @@ function writeClaim(ctx: ProjectContext, claim: MilestoneClaim): void {
   // of `git status` (the ship preflight refuses a dirty tree). Every write, not
   // only the first, so a claim file that predates this fix is covered too; the
   // helper is idempotent and best-effort.
-  excludeFromGit(path.dirname(lockPath), MILESTONE_LOCK_FILENAME);
+  excludeFromGit(ctx.projectRoot, path.dirname(lockPath), MILESTONE_LOCK_FILENAME);
 }
 
 // planningWorkspace.planningDir targets .planning (or the workstream-scoped

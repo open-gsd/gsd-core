@@ -35,15 +35,17 @@
  * throws MODULE_NOT_FOUND until this batch's implementation lands.
  */
 
-const { test, describe } = require('node:test');
+const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const childProcess = require('node:child_process');
 
-const { createTempDir, createTempGitProject, cleanup } = require('../helpers.cjs');
-const { gitOrThrow } = require('../helpers/git-fixture.cjs');
+const { createTempDir, createTempGitProject, cleanup, isolateGitConfigEnv } = require('../helpers.cjs');
+const { commitJsonFiles, gitOrThrow } = require('../helpers/git-fixture.cjs');
 
+const fc = require('fast-check');
+const { PLANNING_PROJECT_MARKERS, isStateJsonPublishPath } = require('../../gsd-core/bin/lib/core-utils.cjs');
 const configValidation = require('../../gsd-core/bin/lib/health-diagnostic-rules/config-validation.cjs');
 const { RULES } = configValidation;
 
@@ -89,16 +91,16 @@ function ruleFor(code) {
 // ─── RULES shape ────────────────────────────────────────────────────────────
 
 describe('RULES (config-validation group)', () => {
-  test('exports exactly 11 rules: W003, E005, W004, W008, W016, W012, W013, W014, W015, W022, W029', () => {
+  test('exports exactly 12 rules: W003, E005, W004, W008, W016, W012, W013, W014, W015, W022, W029, W034', () => {
     assert.deepEqual(
       RULES.map((r) => r.code).sort(),
-      ['E005', 'W003', 'W004', 'W008', 'W012', 'W013', 'W014', 'W015', 'W016', 'W022', 'W029'].sort(),
+      ['E005', 'W003', 'W004', 'W008', 'W012', 'W013', 'W014', 'W015', 'W016', 'W022', 'W029', 'W034'].sort(),
     );
   });
 
   test('E005 is severity ERROR; the rest are severity WARNING', () => {
     assert.equal(ruleFor('E005').severity, SEVERITY.ERROR);
-    for (const code of ['W003', 'W004', 'W008', 'W012', 'W013', 'W014', 'W015', 'W016', 'W022', 'W029']) {
+    for (const code of ['W003', 'W004', 'W008', 'W012', 'W013', 'W014', 'W015', 'W016', 'W022', 'W029', 'W034']) {
       assert.equal(ruleFor(code).severity, SEVERITY.WARNING, `${code} should be WARNING`);
     }
   });
@@ -856,5 +858,152 @@ describe('W029 — .planning/ ignored but still tracked', () => {
     // The tracked file must still be in the index — nothing was untracked.
     const trackedAfter = gitOrThrow(['ls-files', '--', '.planning'], { cwd }).trim();
     assert.ok(trackedAfter.length > 0, '.planning/ must still be tracked after a --repair run');
+  });
+});
+
+// ─── W034 — derived state.json still tracked by git (#5505 Case B) ─────────
+//
+// Pure predicate over `snapshot.stateJsonTracked`, which runs its own bounded
+// `git ls-files` probe (`buildStateJsonTracked`), separate from W029's. Driven through the REAL buildPlanningSnapshot against
+// a REAL temp git repo, like the W029 group above.
+
+describe('W034 — derived state.json still tracked by git', () => {
+  let restoreGitConfig;
+  beforeEach(() => { restoreGitConfig = isolateGitConfigEnv(); });
+  afterEach(() => restoreGitConfig());
+
+  test('W034 is silent when state.json is untracked, or only an unrelated state.json is tracked', (t) => {
+    const cwd = createTempGitProject('gsd-5505-w034-silent-');
+    t.after(() => cleanup(cwd));
+    commitJsonFiles(cwd, ['.planning/phases/01-x/state.json']);
+    fs.writeFileSync(path.join(cwd, '.planning', 'state.json'), '{}\n'); // untracked publish
+
+    assert.deepEqual(ruleFor('W034').check(buildPlanningSnapshot(resolveProjectContext(cwd))), []);
+  });
+
+  test('W034 ignores a state.json in a directory that is not a project (no planning files beside it)', (t) => {
+    const cwd = createTempGitProject('gsd-5505-w034-reserved-');
+    t.after(() => cleanup(cwd));
+    commitJsonFiles(cwd, ['phases', 'milestones', 'codebase', 'workstreams', 'quick', 'todos', 'debug', 'research', 'intel', 'archive', 'seeds'].map((d) => `.planning/${d}/state.json`));
+
+    assert.deepEqual(ruleFor('W034').check(buildPlanningSnapshot(resolveProjectContext(cwd))), []);
+  });
+
+  test('W034 names a project-scoped copy, with and without a workstream, once the project holds planning files', (t) => {
+    const cwd = createTempGitProject('gsd-5505-w034-project-');
+    t.after(() => cleanup(cwd));
+    commitJsonFiles(cwd, ['.planning/proj/state.json', '.planning/proj/ROADMAP.md', '.planning/proj/workstreams/ws1/state.json']);
+
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
+    assert.equal(ruleFor('W034').check(snapshot).length, 1);
+    assert.deepEqual(configValidation.w034Listing(snapshot.stateJsonTracked.value).shown, ['.planning/proj/state.json', '.planning/proj/workstreams/ws1/state.json']);
+  });
+
+  // Property: for any single-segment name, `.planning/<name>[/workstreams/ws1]/state.json` is a publish path
+  // exactly when `<name>` holds a marker file or directory from the owner's own export (a workstream
+  // directory is itself the `workstreams` marker). The owner reserves `workstreams` and `phases` (never a
+  // project), so the generator leaves those two names out.
+  test('W034 property: publish-path matcher over the owner\'s markers', (t) => {
+    const cwd = createTempGitProject('gsd-5505-w034-prop-');
+    t.after(() => cleanup(cwd));
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[a-z][a-z0-9_-]{0,11}$/).filter((n) => n !== 'workstreams' && n !== 'phases'), // the two directories GSD owns are never a project
+        fc.subarray([...PLANNING_PROJECT_MARKERS]),
+        fc.boolean(),
+        (name, markers, ws) => {
+          const dir = path.join(cwd, '.planning', name);
+          cleanup(dir);
+          const rel = ws ? `.planning/${name}/workstreams/ws1/state.json` : `.planning/${name}/state.json`;
+          fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
+          fs.writeFileSync(path.join(cwd, rel), '{}\n');
+          for (const m of markers) {
+            if (m === 'phases' || m === 'workstreams') fs.mkdirSync(path.join(dir, m), { recursive: true });
+            else fs.writeFileSync(path.join(dir, m), '# s\n');
+          }
+          gitOrThrow(['add', '-f', '--', `.planning/${name}`], { cwd });
+          const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
+          const named = ruleFor('W034').check(snapshot).length > 0 && snapshot.stateJsonTracked.value.includes(rel);
+          gitOrThrow(['rm', '-rq', '--cached', '--', `.planning/${name}`], { cwd });
+          return named === (markers.length > 0 || ws);
+        },
+      ),
+      { numRuns: 40, seed: 5505 },
+    );
+  });
+
+  test('W034 lists one path and several the same way', () => {
+    for (const value of [['.planning/state.json'], ['.planning/state.json', '.planning/workstreams/ws1/state.json']]) {
+      assert.deepEqual(configValidation.w034Listing(value), { shown: value, more: 0 });
+    }
+  });
+
+  // Boundaries of the two caps: 4, 5 and 6 paths (the "and N more" suffix starts at 6) and names of
+  // 119, 120 and 121 characters (the cut and its ellipsis start at 121).
+  test('W034 path-count cap: 4 and 5 paths list all, 6 adds "and 1 more"', () => {
+    for (const count of [4, 5, 6]) {
+      const value = Array.from({ length: count }, (_, i) => `.planning/w${i}/state.json`);
+      assert.deepEqual(configValidation.w034Listing(value), { shown: value.slice(0, 5), more: count === 6 ? 1 : 0 });
+    }
+  });
+
+  test('W034 remedy carries the first five paths and "more: 1" when six paths are tracked', (t) => {
+    const cwd = createTempGitProject('gsd-5505-w034-more-');
+    t.after(() => cleanup(cwd));
+    const rels = Array.from({ length: 6 }, (_, i) => `.planning/workstreams/w${i}/state.json`);
+    commitJsonFiles(cwd, rels);
+
+    const [diagnostic] = ruleFor('W034').check(buildPlanningSnapshot(resolveProjectContext(cwd)));
+    assert.deepEqual(diagnostic.remedy.args.shown, rels.slice(0, 5));
+    assert.equal(diagnostic.remedy.args.more, 1);
+  });
+
+  test('W034 name cap: 119 and 120 characters stay whole, 121 is cut with an ellipsis', () => {
+    for (const length of [119, 120, 121]) {
+      const name = `.planning/${'a'.repeat(length - '/state.json'.length - '.planning/'.length)}/state.json`;
+      assert.equal([...name].length, length);
+      assert.deepEqual(configValidation.w034Listing([name]).shown, [length > 120 ? `${[...name].slice(0, 120).join('')}…` : name]);
+    }
+  });
+
+  test('W034 grammar: a directory GSD owns is never a project, however many markers it holds', (t) => {
+    const cwd = createTempDir('gsd-5505-w034-reserved-');
+    t.after(() => cleanup(cwd));
+    for (const dir of ['workstreams', 'phases']) fs.mkdirSync(path.join(cwd, '.planning', dir, 'phases'), { recursive: true });
+    fs.mkdirSync(path.join(cwd, '.planning', 'workstreams', 'workstreams'), { recursive: true });
+    assert.equal(isStateJsonPublishPath(resolveProjectContext(cwd), '.planning/workstreams/state.json'), false);
+    assert.equal(isStateJsonPublishPath(resolveProjectContext(cwd), '.planning/phases/state.json'), false);
+    assert.equal(isStateJsonPublishPath(resolveProjectContext(cwd), '.planning/workstreams/workstreams/state.json'), true, 'a workstream named workstreams is still a workstream');
+  });
+
+  test('W034 listing escapes format characters, cuts a long name and caps the list', () => {
+    const rlo = String.fromCodePoint(0x202e);
+
+    assert.deepEqual(configValidation.w034Listing([`.planning/a${rlo}b/state.json`]).shown[0], '.planning/a\\u{202e}b/state.json');
+
+    const long = `.planning/${'n'.repeat(300)}/state.json`;
+    assert.deepEqual(configValidation.w034Listing([long]).shown, [`${[...long].slice(0, 120).join('')}…`]);
+
+    const many = Array.from({ length: 8 }, (_, i) => `.planning/p${i}/state.json`);
+    assert.deepEqual(configValidation.w034Listing(many), { shown: many.slice(0, 5), more: 3 });
+  });
+
+  test('W034 is silent when git could not list the tracked files (a failed listing is not a finding)', () => {
+    const field = { value: ['.planning/state.json'], scope: SCOPE.UNREADABLE, reason: 'git_list_failed' };
+    assert.deepEqual(ruleFor('W034').check({ stateJsonTracked: field }), []);
+  });
+
+  test('W034: no git repo, or the field absent, produces zero findings', (t) => {
+    const cwd = createTempDir('gsd-5505-w034-nogit-');
+    t.after(() => cleanup(cwd));
+    fs.mkdirSync(path.join(cwd, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.planning', 'state.json'), '{}\n');
+
+    assert.deepEqual(ruleFor('W034').check(buildPlanningSnapshot(resolveProjectContext(cwd))), []);
+    assert.deepEqual(ruleFor('W034').check({}), []);
+  });
+
+  test('W034 is non-repairable — --repair never untracks', () => {
+    assert.equal(ruleFor('W034').repairable, false);
   });
 });

@@ -1306,7 +1306,7 @@ describe('project-context CLI: workspace and verb', () => {
 
   const CONFIG_FAMILY = [
     ...['setConfigValue', 'setConfigValues'].map((v) => [v, config]),
-    ...['isGitIgnored', 'readConfigFilesQuiet', 'claudeSettingsLayers', 'loadConfigResolved', 'loadConfig'].map((v) => [v, configLoader]),
+    ...['isGitIgnored', 'readConfigFilesQuiet', 'commitDocsOptedOut', 'claudeSettingsLayers', 'loadConfigResolved', 'loadConfig'].map((v) => [v, configLoader]),
     ['migrateOnDisk', configuration],
     ...[
       'resolveTierInternal', 'resolveModelInternal', 'resolveGranularityInternal', 'resolveModelForTier',
