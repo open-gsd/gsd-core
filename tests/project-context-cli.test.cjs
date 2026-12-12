@@ -1050,7 +1050,7 @@ describe('project-context CLI: workspace and verb', () => {
 
   const CONFIG_VERBS = [
     'cmdConfigNewProject', 'cmdConfigEnsureSection', 'cmdConfigSet', 'cmdConfigGet', 'cmdConfigSetModelProfile',
-    'cmdConfigPath', 'cmdMigrateConfig',
+    'cmdConfigPath', 'cmdConfigSaveDefaults', 'cmdMigrateConfig',
   ];
   const WORKSTREAM_VERBS = [
     'cmdWorkstreamCreate', 'cmdWorkstreamList', 'cmdWorkstreamStatus', 'cmdWorkstreamComplete', 'cmdWorkstreamSet',

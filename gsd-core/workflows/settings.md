@@ -579,22 +579,20 @@ AskUserQuestion([
 ])
 ```
 
-If "Yes": write the same config object (minus project-specific fields like `brave_search`) to the global defaults store, `${GSD_HOME:-$HOME}/.gsd/defaults.json` (`~/.gsd/defaults.json` unless `GSD_HOME` is set):
+If "Yes": `config-save-defaults` merges into `${GSD_HOME:-$HOME}/.gsd/defaults.json`; never write it. Fill `<current>` as JSON from the answer, else `read_current`'s value (default included). Drop a valueless line and any comma before `}`. No `null`: it deletes the key.
 
 ```bash
-mkdir -p "${GSD_HOME:-$HOME}/.gsd"
-```
-
-Write `${GSD_HOME:-$HOME}/.gsd/defaults.json` with:
-```json
+DEFAULTS_JSON=$(cat <<'JSON'
 {
   "mode": <current>,
   "granularity": <current>,
   "model_profile": <current>,
   "commit_docs": <current>,
   "parallelization": <current>,
-  "branching_strategy": <current>,
-  "quick_branch_template": <current>,
+  "git": {
+    "branching_strategy": <current>,
+    "quick_branch_template": <current>
+  },
   "workflow": {
     "research": <current>,
     "plan_check": <current>,
@@ -624,7 +622,12 @@ Write `${GSD_HOME:-$HOME}/.gsd/defaults.json` with:
     "auto_update": <current>
   }
 }
+JSON
+)
+gsd_run query config-save-defaults "$DEFAULTS_JSON"
 ```
+
+On non-zero exit show the error; set Saved as Defaults: No unless it reads "Error: Saved".
 </step>
 
 <step name="confirm">
