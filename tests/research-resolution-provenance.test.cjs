@@ -404,13 +404,14 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     assert.match(read('gsd-core/workflows/discuss-phase-assumptions/steps/auto-advance-dispatch.md'), /Handle return: PHASE COMPLETE \/ PLANNING COMPLETE \/ PLANNING STOPPED \/ INCONCLUSIVE \/ GAPS FOUND/);
   });
 
-  test('both stops end plan-phase with a marker line, and autonomous never executes plans whose run carries it', () => {
+  test('both stops end plan-phase with a marker line, and autonomous routes a run that carries it to handle_blocker instead of executing its plans', () => {
     assert.match(resolve(), /This stop and leaving the loop both end plan-phase with the line `PLANNING STOPPED: research questions need a user ruling`, which `\/gsd:autonomous`, `\/gsd:manager`, transition's `mode: yolo` hand-off and the `\/gsd:progress --next --auto` chain read so that they do not execute the plans\. The plans stay on disk, as after the cap gate's Abandon, so a `\/gsd:progress --next` or `\/gsd:execute-phase` the user starts can still run them\./);
     assert.doesNotMatch(resolve(), /a caller never executes/, 'the line names the callers that execute plans, not every caller');
     const auto = read('gsd-core/workflows/autonomous.md').replace(/\s+/g, ' ');
-    // Each plan run reads the stop where it checks its plans: 3b, the INTERACTIVE wait at 3c, and gap closure.
-    const stop = 'go to handle_blocker with that line and never execute its plans.';
-    assert.ok(auto.includes(`check \`has_plans\`. If false → go to handle_blocker: "Plan phase \${PHASE_NUM} did not produce any plans." If plan-phase printed \`PLANNING STOPPED\`, ${stop}`), '3b');
+    // Each plan run reads the stop where it checks its plans: 3b, the INTERACTIVE wait at 3c, and gap closure. At 3b a
+    // convergence run displays the stop its plan-phase run printed, so 3b reads it from either.
+    const stop = 'go to handle_blocker with that line instead of executing its plans.';
+    assert.ok(auto.includes(`check \`has_plans\`. If false → go to handle_blocker: "Plan phase \${PHASE_NUM} did not produce any plans." If plan-phase or its convergence run printed \`PLANNING STOPPED\`, ${stop}`), '3b');
     assert.ok(auto.includes(`Wait for the plan agent to complete (if not already) and verify plans exist; if it printed \`PLANNING STOPPED\`, ${stop}`), '3c wait');
     assert.ok(auto.includes(`Check \`has_context\`. If false → go to handle_blocker: "Discuss for phase \${PHASE_NUM} did not produce CONTEXT.md." If discuss printed \`PLANNING STOPPED\` (its chain runs plan-phase with \`--auto\`), ${stop}`), '3a discuss');
     // The gap-closure attempt lives in a step file; autonomous.md reads it on "Run gap closure".
