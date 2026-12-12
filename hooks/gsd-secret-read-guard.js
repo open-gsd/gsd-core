@@ -4443,14 +4443,9 @@ function findSecretReadUnderOtherReadings(command) {
     heredocPrefixEnds = prefixEnds;
     orphanBodies = false;
     inHeredocPass = true;
-    // #4432: each of these readings judges the line again under its own flags (a tag read the other way can show a
-    // command the first pass took as a tag), as the shell readings do (findSecretReadUnderEachShellReading).
-    const readOnlyBefore = exemption.bashReadOnly;
-    exemption.bashReadOnly = null;
     try {
       return findSecretRead(command, 0);
     } finally {
-      exemption.bashReadOnly = readOnlyBefore;
       heredocBodiesSkippedInSpans = true;
       heredocTagsAsWords = true;
       heredocBraceTags = true;
