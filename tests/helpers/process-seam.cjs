@@ -5,6 +5,13 @@
  * back a typed, discriminated-union result: a sync spawnSync path and, since
  * #5837, an async hold path selected by `holdStdin`.
  *
+ * #7174: every spawn runs with a non-interactive, offline environment
+ * (SEAM_ENV_DEFAULTS via withSeamEnvDefaults: a prompt or a network wait
+ * cannot hang a test, and a caller's own value always wins), `runGit` turns
+ * git's credential prompt off, and, when GSD_SEAM_INFLIGHT_DIR is set (the
+ * runner sets it per chunk), a marker file names each spawn from start until
+ * its child has finished, so a hung chunk can name the spawn it hung on.
+ *
  * Design contract: .gsd/phase/test-3055-process-seam-module/40-design.md
  * Test matrix:      .gsd/phase/test-3055-process-seam-module/50-test-matrix.md
  *
@@ -100,6 +107,33 @@ const MAX_ARGV_RECORDED = 3;
 const MAX_ARG_CHARS = 80;
 const STDERR_TAIL_CHARS = 4000;
 
+// #7174: non-interactive, offline defaults for every spawn. The proxy values
+// point at a closed local port so a test that reaches for the network fails at
+// once instead of waiting; NO_PROXY keeps local test servers reachable.
+const SEAM_ENV_DEFAULTS = Object.freeze({
+  CI: '1',
+  GIT_TERMINAL_PROMPT: '0',
+  GCM_INTERACTIVE: 'never',
+  GIT_SSH_COMMAND: 'ssh -o BatchMode=yes',
+  npm_config_yes: 'true',
+  NO_UPDATE_NOTIFIER: '1',
+  npm_config_update_notifier: 'false',
+  npm_config_offline: 'true',
+  HTTP_PROXY: 'http://127.0.0.1:9',
+  HTTPS_PROXY: 'http://127.0.0.1:9',
+  http_proxy: 'http://127.0.0.1:9',
+  https_proxy: 'http://127.0.0.1:9',
+  NO_PROXY: 'localhost,127.0.0.1,::1',
+  no_proxy: 'localhost,127.0.0.1,::1',
+});
+
+// #7174: in-flight spawn markers. When this env var names a directory, each
+// real spawn writes `<dir>/<pid>-<n>.json` before it starts and removes it once
+// the child has finished.
+const INFLIGHT_DIR_ENV = 'GSD_SEAM_INFLIGHT_DIR';
+const INFLIGHT_RECORD_TYPE = 'seam:inflight';
+let inflightCounter = 0;
+
 const OUTCOME = Object.freeze({
   EXITED: 'exited',
   KILLED: 'killed',
@@ -170,6 +204,61 @@ function requireExited(r, label) {
   throw new Error(
     `${label} did not run to completion: ${formatSeamResult(r)}\nstderr: ${String(r.stderr).slice(-STDERR_TAIL_CHARS)}`,
   );
+}
+
+/**
+ * #7174: `baseEnv` plus every SEAM_ENV_DEFAULTS key the base does not already
+ * carry. Windows env keys are case-insensitive and Node picks the
+ * lexicographically-first duplicate, so a default is skipped when the base has
+ * the same name in ANY casing (the defaults themselves are checked against the
+ * base only, so both casings of a proxy name are added together). Pure: returns
+ * a new object, never mutates `baseEnv` or process.env.
+ */
+function withSeamEnvDefaults(baseEnv) {
+  const env = { ...(baseEnv || {}) };
+  const baseNames = new Set(Object.keys(env).map((k) => k.toLowerCase()));
+  for (const [key, value] of Object.entries(SEAM_ENV_DEFAULTS)) {
+    if (!baseNames.has(key.toLowerCase())) env[key] = value;
+  }
+  return env;
+}
+
+/**
+ * #7174: write the in-flight marker for a spawn about to start. Returns the
+ * marker path, or null when no directory is configured or the write failed.
+ * Best-effort and silent: this observes the run, it must never change its outcome.
+ */
+function writeInflightMarker(command, args, options) {
+  const dir = process.env[INFLIGHT_DIR_ENV];
+  if (typeof dir !== 'string' || dir === '') return null;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    inflightCounter += 1;
+    const file = path.join(dir, `${process.pid}-${inflightCounter}.json`);
+    const marker = {
+      type: INFLIGHT_RECORD_TYPE,
+      file: currentTestFile(),
+      command: path.basename(String(command)),
+      argv: args.slice(0, MAX_ARGV_RECORDED).map((a) => String(a).slice(0, MAX_ARG_CHARS)),
+      cwd: options.cwd ?? process.cwd(),
+      testPid: process.pid,
+      startedAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(file, JSON.stringify(marker));
+    return file;
+  } catch {
+    return null;
+  }
+}
+
+/** #7174: remove a marker written by writeInflightMarker; silent on any error. */
+function clearInflightMarker(markerPath) {
+  if (markerPath === null) return;
+  try {
+    fs.unlinkSync(markerPath);
+  } catch {
+    // Observation only.
+  }
 }
 
 function slowThresholdMs() {
@@ -314,17 +403,25 @@ function spawnSeamHeld(command, args, options, timeoutMs) {
   return new Promise((resolve) => {
     const startedAtMs = Date.now();
     const t0 = process.hrtime.bigint();
-    const child = spawn(command, args, {
-      ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
-      ...(options.env !== undefined ? { env: options.env } : {}),
-      ...(options.killSignal !== undefined ? { killSignal: options.killSignal } : {}),
-      stdio: 'pipe', // stdin exists and stays open: never written, never ended
-    });
+    const markerPath = writeInflightMarker(command, args, options);
+    let child;
+    try {
+      child = spawn(command, args, {
+        ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+        env: withSeamEnvDefaults(options.env ?? process.env),
+        ...(options.killSignal !== undefined ? { killSignal: options.killSignal } : {}),
+        stdio: 'pipe', // stdin exists and stays open: never written, never ended
+      });
+    } catch (err) {
+      clearInflightMarker(markerPath);
+      throw err;
+    }
     // One settle shape for both settle sites: timing -> finishSeamResult ->
     // recordSpawnIfNoteworthy -> resolve. A synchronous throw from spawn()
     // (invalid command type) propagates on purpose, symmetric with the sync
     // path where spawnSync throws on the same contract violation.
     const settle = (raw) => {
+      clearInflightMarker(markerPath);
       const timing = {
         startedAtMs,
         endedAtMs: Date.now(),
@@ -427,7 +524,7 @@ function spawnSeam(command, args, options = {}) {
     timeout: timeoutMs,
   };
   if (options.cwd !== undefined) spawnOptions.cwd = options.cwd;
-  if (options.env !== undefined) spawnOptions.env = options.env;
+  spawnOptions.env = withSeamEnvDefaults(options.env ?? process.env);
   if (options.input !== undefined) spawnOptions.input = options.input;
   if (options.killSignal !== undefined) spawnOptions.killSignal = options.killSignal;
 
@@ -437,7 +534,13 @@ function spawnSeam(command, args, options = {}) {
   // under the 60000ms default. The seam therefore leaves stdio at its default.
   const startedAtMs = Date.now();
   const t0 = process.hrtime.bigint();
-  const result = spawnSync(command, args, spawnOptions);
+  const markerPath = writeInflightMarker(command, args, options);
+  let result;
+  try {
+    result = spawnSync(command, args, spawnOptions);
+  } finally {
+    clearInflightMarker(markerPath);
+  }
   const durationMs = Math.round(Number(process.hrtime.bigint() - t0) / 1e6);
   const endedAtMs = Date.now();
   const seamResult = finishSeamResult(result, { startedAtMs, endedAtMs, durationMs });
@@ -460,7 +563,8 @@ function runNode(args, options = {}) {
  * @param {object} [options] - see spawnSeam.
  */
 function runGit(args, options = {}) {
-  return spawnSeam('git', args, options);
+  // #7174: never let git wait on a credential prompt.
+  return spawnSeam('git', ['-c', 'credential.interactive=false', ...args], options);
 }
 
 const GIT_BASH_NOT_FOUND =
@@ -564,4 +668,7 @@ module.exports = {
   DEFAULT_TIMEOUT_MS,
   NEAR_MISS_BOUND_FRACTION,
   recordSpawnIfNoteworthy,
+  SEAM_ENV_DEFAULTS,
+  withSeamEnvDefaults,
+  INFLIGHT_DIR_ENV,
 };

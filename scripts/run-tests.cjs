@@ -2194,6 +2194,8 @@ async function main() {
   const ledgerArgs = ['--require', ledgerPreloadPath];
   const ledgerOverhead = ledgerArgs.reduce((sum, a) => sum + a.length + 1, 0);
   const ledgerPathFor = (i) => join(eventsDir, `chunk-${String(i).padStart(3, '0')}.ledger.ndjson`);
+  // #7174: per-chunk directory of in-flight spawn markers (see process-seam.cjs).
+  const inflightDirFor = (i) => join(eventsDir, `chunk-${String(i).padStart(3, '0')}.inflight`);
 
   const FIXED_OVERHEAD = process.execPath.length + '--test'.length + concurrency.length + (forceExit ? '--test-force-exit'.length + 1 : 0) + reporterOverhead + ledgerOverhead + 8;
 
@@ -2290,6 +2292,7 @@ async function main() {
     }
     const chunkEventsPath = eventsPathFor(i);
     const chunkLedgerPath = ledgerPathFor(i);
+    const chunkInflightDir = inflightDirFor(i);
     const chunkStartedAt = process.hrtime.bigint();
     // #4936: the timeout diagnostic is printed from runChunk's own timer the
     // moment the bound is exceeded — not from the result, which only arrives
@@ -2300,6 +2303,11 @@ async function main() {
       const elapsedMs = Number(process.hrtime.bigint() - chunkStartedAt) / 1e6;
       console.error(
         `run-tests: chunk ${i + 1}/${chunks.length} was killed after ${elapsedMs.toFixed(0)}ms`,
+      );
+      // #7174: spawns the seam started that never exited name the hang by evidence.
+      const killedInflightText = formatInflightMarkers(
+        `${i + 1}/${chunks.length}`,
+        readInflightMarkers(chunkInflightDir),
       );
       // #3889: name the file(s) in flight when the kill fired, using the
       // ndjson companion reporter's destination file (stdio:'inherit' means
@@ -2363,6 +2371,7 @@ async function main() {
           `(table last regenerated 2026-08-07; real Windows cost runs ~2.2x the recorded ` +
           `figure, so treat every number as a floor):\n${ranked}`,
       );
+      if (killedInflightText) console.error(killedInflightText);
     };
     const result = await runChunk(
       process.execPath,
@@ -2379,6 +2388,8 @@ async function main() {
           ...process.env,
           GSD_RUN_TESTS_EVENTS_FILE: chunkEventsPath,
           GSD_RUN_TESTS_LEDGER_FILE: chunkLedgerPath,
+          // #7174: process-seam writes one marker per spawn here while it runs.
+          GSD_SEAM_INFLIGHT_DIR: chunkInflightDir,
           // #5473: lets tests/helpers/process-seam.cjs append a record for any
           // slow or killed spawn to the same jsonl artifact CI already uploads.
           // Absent when no export file is configured, so local runs write nothing.
@@ -2436,6 +2447,11 @@ async function main() {
       } catch {
         // Best-effort; a missing/already-gone file is not an error here.
       }
+      try {
+        rmSync(chunkInflightDir, { recursive: true, force: true });
+      } catch {
+        // Best-effort (#7174); the final eventsDir sweep removes any remainder.
+      }
       // #4020: bound peak temp usage to ONE chunk, not the whole run — sweep
       // the leaked fixture trees the chunk's tests left behind, then fail fast
       // if residue persists (a fixture nothing cleans, wedged open), before the
@@ -2462,6 +2478,12 @@ async function main() {
       console.error(
         `run-tests: chunk ${i + 1}/${chunks.length} failed after ${elapsedMs.toFixed(0)}ms`,
       );
+      // #7174: a timed-out chunk already printed this from reportChunkTimeout.
+      const inflightText = formatInflightMarkers(
+        `${i + 1}/${chunks.length}`,
+        readInflightMarkers(chunkInflightDir),
+      );
+      if (inflightText) console.error(inflightText);
     } else if (!result.exitObserved) {
       // #4936: the kill was sent but the child's exit was never reported back
       // within the grace window — the state that used to hold the runner
@@ -2536,11 +2558,60 @@ async function main() {
   if (firstFailureExit !== 0) return firstFailureExit;
 }
 
+/**
+ * #7174: read the in-flight spawn markers tests/helpers/process-seam.cjs writes
+ * into `dir` (one JSON file per spawn that has started and not yet exited).
+ * Sorted by startedAt then file name. A missing dir yields []; an unreadable or
+ * unparseable file is skipped. Never throws: this observes a run.
+ */
+function readInflightMarkers(dir) {
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const name of names) {
+    try {
+      const marker = JSON.parse(readFileSync(join(dir, name), 'utf8'));
+      if (marker && typeof marker === 'object') found.push({ name, marker });
+    } catch {
+      // Unreadable or half-written: skip.
+    }
+  }
+  const startedOf = (m) => (typeof m.startedAt === 'string' ? m.startedAt : '');
+  found.sort((a, b) => {
+    const sa = startedOf(a.marker);
+    const sb = startedOf(b.marker);
+    if (sa !== sb) return sa < sb ? -1 : 1;
+    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  });
+  return found.map((f) => f.marker);
+}
+
+/** #7174: the operator-facing account of spawns still in flight; '' when none. */
+function formatInflightMarkers(chunkLabel, markers) {
+  if (!Array.isArray(markers) || markers.length === 0) return '';
+  const lines = [
+    `run-tests: chunk ${chunkLabel}: ${markers.length} spawn(s) still in flight (started, never exited):`,
+  ];
+  for (const m of markers) {
+    const argv = Array.isArray(m.argv) ? m.argv.join(' ') : '';
+    lines.push(
+      `  ${m.command} ${argv} (${m.file}) — started ${m.startedAt}, cwd ${m.cwd}, test pid ${m.testPid}`,
+    );
+  }
+  return lines.join('\n');
+}
+
 if (require.main === module) {
   runMain(main);
 }
 
 module.exports = {
+  readInflightMarkers,
+  formatInflightMarkers,
   suiteOf,
   ensureBuiltArtifacts,
   ensureBuiltHooks,
