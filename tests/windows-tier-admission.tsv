@@ -259,6 +259,7 @@ tests/platform-guard.unit.test.cjs	baseline (#6551)
 tests/plugin-manifest.test.cjs	baseline (#6551)
 tests/policy-160-route0-resume.test.cjs	baseline (#6551)
 tests/policy-shell-pinning.test.cjs	baseline (#6551)
+tests/post-merge-gate-cadence.test.cjs	#5822: runs the post-merge gate's bash blocks, which run under Git Bash on Windows
 tests/post-merge-gate-install-6511.test.cjs	#6511: runs the shipped post-merge gate blocks under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/pr-branch-gh-base.test.cjs	baseline (#6551)
 tests/pr-branch-planning-filter.test.cjs	baseline (#6551)
