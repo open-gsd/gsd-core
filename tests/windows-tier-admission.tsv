@@ -237,6 +237,7 @@ tests/pause-work-context-detection.test.cjs	baseline (#6551)
 tests/pause-work-improvements.test.cjs	baseline (#6551)
 tests/perf-317-context-monitor-fs.test.cjs	baseline (#6551)
 tests/phase.platform.test.cjs	baseline (#6551)
+tests/phase.process.test.cjs	#5995: executes the shipped threat-ID gate through the real shell
 tests/phase6-capstone-conformance.test.cjs	baseline (#6551)
 tests/pi-config-dir-env-override.test.cjs	baseline (#6551)
 tests/pi-dispatch-install.test.cjs	baseline (#6551)
