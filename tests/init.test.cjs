@@ -5054,7 +5054,9 @@ describe('init section manifest', () => {
       });
 
       const execute = parseOkJson(runSectionManifestCli(['init.execute-phase', '1'], dir), 'blocked-execute');
-      assert.equal(execute.verifier_enabled, false);
+      // #6943: only an explicit `workflow.verifier: false` turns the verifier off; a null
+      // `workflow` section is not that choice, so verification stays on.
+      assert.equal(execute.verifier_enabled, true);
       assert.equal(execute.commit_docs, false);
 
       const mapResult = runGsdTools('init map-codebase', dir);
