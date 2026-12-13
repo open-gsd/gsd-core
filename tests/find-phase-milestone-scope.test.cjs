@@ -1,0 +1,178 @@
+'use strict';
+
+/**
+ * #6978: `find-phase <N> --milestone <version>` searches only that milestone's phases: its archive
+ * `milestones/v<version>-phases/`, plus the active `phases/` only when `<version>` is the current milestone. The
+ * version is written `1.0` or `v1.0`. `ambiguous_matches` and `searched_directories` cover that scope only. Without
+ * the flag the lookup is unchanged. An invalid `--milestone` is a usage error that searches nothing.
+ *
+ * Every row runs the real CLI in a child process on a fixture. Cases 1-3 are the issue's: after
+ * --reset-phase-numbers, (1) an older archive shadows the audited one, (2) an older archive's ambiguity stops a phase
+ * that has no directory, (3) an active phase of the next milestone answers for an archived one.
+ */
+
+const { describe, test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createTempProject, cleanup } = require('./helpers.cjs');
+const { runTools } = require('./helpers/gsd-tools-cli.cjs');
+const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
+
+const OLD = '.planning/milestones/v1.0-phases/01-old';
+const NEW = '.planning/milestones/v2.0-phases/01-new';
+const ARCHIVED = '.planning/milestones/v1.0-phases/01-setup';
+const ACTIVE = '.planning/phases/01-next';
+// A ROADMAP whose current milestone is `version`.
+const roadmap = (version) => `# Roadmap\n\n## ${version} Current\n\n### Phase 1: Setup\n\n**Goal**: g\n`;
+
+// A project with the given directories (relative, posix) and a ROADMAP naming `current` (null: no milestone heading).
+function project(t, dirs, { current = 'v2.0' } = {}) {
+  const dir = createTempProject('gsd-find-phase-milestone-');
+  t.after(() => cleanup(dir));
+  for (const rel of dirs) fs.mkdirSync(path.join(dir, ...rel.split('/')), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.planning', 'ROADMAP.md'), current === null ? '# Roadmap\n\n### Phase 1: Setup\n' : roadmap(current));
+  return dir;
+}
+
+// find-phase's JSON answer, which must exit 0.
+function find(dir, ...args) {
+  const r = runTools(['find-phase', ...args], dir);
+  assert.equal(r.exitCode, 0, r.stderr);
+  return JSON.parse(r.stdout);
+}
+
+const norm = (list) => list.map((p) => path.posix.normalize(p));
+
+describe('find-phase --milestone scopes the lookup to one milestone (#6978)', () => {
+  describe('case 1: an older archive no longer shadows the audited one', () => {
+    for (const version of ['2.0', 'v2.0']) {
+      test(`--milestone ${version} answers v2.0's phase 01, not v1.0's`, (t) => {
+        const dir = project(t, [OLD, NEW]);
+        const out = find(dir, '01', '--milestone', version);
+        assert.equal(out.found, true);
+        assert.equal(out.directory, NEW);
+      });
+    }
+
+    test('--milestone 1.0 answers v1.0\'s phase 01', (t) => {
+      const dir = project(t, [OLD, NEW]);
+      assert.equal(find(dir, '01', '--milestone', '1.0').directory, OLD);
+    });
+  });
+
+  describe("case 2: an older archive's ambiguity does not stop a phase that has no directory", () => {
+    test('--milestone 2.0 answers none, with no ambiguous_matches, and searched only v2.0\'s archive', (t) => {
+      const dir = project(t, ['.planning/milestones/v1.0-phases/01-old', '.planning/milestones/v1.0-phases/01-dup', '.planning/milestones/v2.0-phases/02-other'], { current: 'v3.0' });
+      const out = find(dir, '01', '--milestone', '2.0');
+      assert.equal(out.found, false);
+      assert.equal(out.directory, null);
+      assert.equal(Object.hasOwn(out, 'ambiguous_matches'), false);
+      assert.deepEqual(norm(out.searched_directories), ['.planning/milestones/v2.0-phases']);
+    });
+
+    test('a number that matches several directories inside the scope is still ambiguous', (t) => {
+      const dir = project(t, ['.planning/milestones/v2.0-phases/01-a', '.planning/milestones/v2.0-phases/01-b', OLD], { current: 'v3.0' });
+      const out = find(dir, '01', '--milestone', 'v2.0');
+      assert.equal(out.found, false);
+      assert.deepEqual([...out.ambiguous_matches].sort(), ['01-a', '01-b']);
+      assert.deepEqual(norm(out.searched_directories), ['.planning/milestones/v2.0-phases']);
+    });
+  });
+
+  describe("case 3: the active phases are searched only for the current milestone", () => {
+    test('auditing an archived v1.0 while phases/ holds v2.0\'s phase 01 answers v1.0\'s archive', (t) => {
+      const dir = project(t, [ARCHIVED, ACTIVE], { current: 'v2.0' });
+      assert.equal(find(dir, '01', '--milestone', '1.0').directory, ARCHIVED);
+    });
+
+    test('the current milestone searches phases/ first, then its own archive', (t) => {
+      const dir = project(t, [ARCHIVED, ACTIVE, '.planning/milestones/v2.0-phases/02-done'], { current: 'v2.0' });
+      assert.equal(find(dir, '01', '--milestone', 'v2.0').directory, ACTIVE);
+      const none = find(dir, '07', '--milestone', 'v2.0');
+      assert.equal(none.found, false);
+      assert.deepEqual(norm(none.searched_directories), ['.planning/phases', '.planning/milestones/v2.0-phases']);
+    });
+
+    test('a milestone that is not current and has no archive searches nothing', (t) => {
+      const dir = project(t, [ARCHIVED, ACTIVE], { current: 'v2.0' });
+      const out = find(dir, '01', '--milestone', '1.5');
+      assert.equal(out.found, false);
+      assert.deepEqual(out.searched_directories, []);
+    });
+
+    test('with no current milestone to compare, the active phases are not searched', (t) => {
+      const dir = project(t, [ACTIVE], { current: null });
+      const out = find(dir, '01', '--milestone', '1.0');
+      assert.equal(out.found, false);
+      assert.deepEqual(out.searched_directories, []);
+    });
+  });
+
+  describe('without --milestone the lookup is unchanged', () => {
+    test('the active phases first, then each archive, oldest first', (t) => {
+      const dir = project(t, [OLD, NEW]);
+      assert.equal(find(dir, '01').directory, OLD);
+      const withActive = project(t, [ARCHIVED, ACTIVE]);
+      assert.equal(find(withActive, '01').directory, ACTIVE);
+    });
+
+    test("an older archive's ambiguity still answers ambiguous_matches, and every place is searched", (t) => {
+      const dir = project(t, ['.planning/milestones/v1.0-phases/01-old', '.planning/milestones/v1.0-phases/01-dup', '.planning/milestones/v2.0-phases/02-other', '.planning/phases/03-x']);
+      const out = find(dir, '01');
+      assert.deepEqual([...out.ambiguous_matches].sort(), ['01-dup', '01-old']);
+      assert.deepEqual(norm(out.searched_directories), ['.planning/phases', '.planning/milestones/v1.0-phases', '.planning/milestones/v2.0-phases']);
+    });
+  });
+
+  describe('an invalid --milestone is a usage error that searches nothing', () => {
+    // The structured refusal on stderr (--json-errors), and nothing on stdout.
+    function refused(t, args) {
+      const dir = project(t, [OLD, NEW]);
+      const before = fs.readdirSync(dir).sort();
+      const r = runTools(['--json-errors', 'find-phase', ...args], dir);
+      assert.notEqual(r.exitCode, 0, `${JSON.stringify(args)} must be refused`);
+      assert.equal(r.stdout, '', `${JSON.stringify(args)} must answer nothing`);
+      const body = JSON.parse(r.stderr.split('\n').filter((l) => l.startsWith('{')).pop());
+      assert.equal(body.ok, false);
+      assert.equal(body.reason, ERROR_REASON.USAGE);
+      assert.equal(/\n\s+at /.test(r.stderr), false, 'no stack trace');
+      assert.deepEqual(fs.readdirSync(dir).sort(), before, 'nothing written');
+      return dir;
+    }
+
+    for (const [label, args] of [
+      ['a missing value', ['01', '--milestone']],
+      ['an empty value', ['01', '--milestone', '']],
+      ['a whitespace-only value', ['01', '--milestone', '   ']],
+      ['a value that looks like a flag', ['01', '--milestone', '--json']],
+      ['the =-form, which the verb does not accept', ['01', '--milestone=2.0']],
+      ['a malformed =-form', ['01', '--milestone==2.0']],
+      ['two different milestones', ['01', '--milestone', '1.0', '--milestone', '2.0']],
+      ['the same milestone twice', ['01', '--milestone', '2.0', '--milestone', '2.0']],
+      ['a version with no number', ['01', '--milestone', 'next']],
+      ['a bare v', ['01', '--milestone', 'v']],
+      ['a path traversal', ['01', '--milestone', '../v1.0']],
+      ['a path separator', ['01', '--milestone', 'v1.0/../../x']],
+      ['a backslash path', ['01', '--milestone', 'v1.0\\..\\x']],
+      ['an archive directory name', ['01', '--milestone', 'v1.0-phases/01-old']],
+      // argv cannot carry a NUL byte, so a control character stands for it.
+      ['a control character', ['01', '--milestone', 'v1.0\u0007']],
+      ['a Unicode digit', ['01', '--milestone', 'v١.٠']],
+      ['a very long value', ['01', '--milestone', `1.${'0'.repeat(300)}`]],
+      ['an undeclared flag', ['01', '--milestone', '2.0', '--zz-undeclared']],
+      ['a stray positional after the phase', ['01', 'extra', '--milestone', '2.0']],
+    ]) {
+      test(`${label} is refused`, (t) => {
+        refused(t, args);
+      });
+    }
+
+    for (const hostile of ['1.0;touch pwned', '1.0 && touch pwned', '$(touch pwned)', '`touch pwned`', '1.0"\'']) {
+      test(`shell metacharacters (${hostile}) are refused and never run`, (t) => {
+        const dir = refused(t, ['01', '--milestone', hostile]);
+        assert.equal(fs.existsSync(path.join(dir, 'pwned')), false);
+      });
+    }
+  });
+});
