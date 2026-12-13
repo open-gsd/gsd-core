@@ -285,10 +285,21 @@ describe('properties of the refusal rule (#5933)', () => {
   // it reaches a later value flag, which must not then take the word after it.
   const GLOBAL_FLAG_VALUES = [...VALUE_FLAGS, '--raw', '--json-errors', '--help'];
 
-  const dashedValue = fc.oneof(
-    fc.stringMatching(/^[a-z0-9-]{0,8}$/).map((rest) => `--${rest}`),
-    fc.constantFrom(...GLOBAL_FLAG_VALUES),
-  );
+  // main() judges --cwd, --project-dir and --ws, and then checks their values
+  // (a directory, a workstream name), before it judges --pick and --default. As
+  // the value of --pick or --default, `--cwd word` would end in that earlier
+  // usage error and pass without reaching the refusal under test, so those three
+  // are not drawn for them.
+  const JUDGED_EARLIER = ['--cwd', '--project-dir', '--ws'];
+  const dashedValueFor = (flag) =>
+    fc.oneof(
+      fc.stringMatching(/^[a-z0-9-]{0,8}$/).map((rest) => `--${rest}`),
+      fc.constantFrom(
+        ...GLOBAL_FLAG_VALUES.filter(
+          (value) => JUDGED_EARLIER.includes(flag) || !JUDGED_EARLIER.includes(value),
+        ),
+      ),
+    );
   // Led by a letter and not true/false/null, so the ADR 1411 parsing leaves it a
   // string and `--raw` prints it back unchanged; the table above covers the
   // values that parse to something else.
@@ -299,10 +310,11 @@ describe('properties of the refusal rule (#5933)', () => {
   test('property: a missing or --led value is refused with the usage reason, wherever the flag sits', () => {
     fc.assert(
       fc.property(
-        fc.constantFrom(...VALUE_FLAGS),
-        fc.option(dashedValue, { nil: undefined }),
+        fc
+          .constantFrom(...VALUE_FLAGS)
+          .chain((flag) => fc.tuple(fc.constant(flag), fc.option(dashedValueFor(flag), { nil: undefined }))),
         fc.boolean(),
-        (flag, value, flagFirst) => {
+        ([flag, value], flagFirst) => {
           // A missing value means the flag is the last token. Otherwise a plain
           // word follows the value: it is what the flag would wrongly take if
           // the value were skipped over.
