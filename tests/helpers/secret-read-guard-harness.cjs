@@ -176,7 +176,6 @@ function runHook(payload, { cwd, env: extraEnv } = {}) {
   const r = runHookSeam(HOOK_PATH, [], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     env: hookEnv(extraEnv),
-    timeoutMs: QUICK_SPAWN_TIMEOUT_MS,
     ...(cwd === undefined ? {} : { cwd }),
   });
   return { status: r.exitCode, stdout: r.stdout, stderr: r.stderr };

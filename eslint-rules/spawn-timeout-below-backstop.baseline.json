@@ -159,7 +159,7 @@
   "tests/helpers/hooks-dist.cjs": 1,
   "tests/helpers/isolation-sentinel-read.cjs": 1,
   "tests/helpers/opencode-real.cjs": 1,
-  "tests/helpers/secret-read-guard-harness.cjs": 2,
+  "tests/helpers/secret-read-guard-harness.cjs": 1,
   "tests/helpers/stall-leftovers.cjs": 4,
   "tests/helpers/worktree-subdir-controls.cjs": 1,
   "tests/hinted-executor-record.test.cjs": 1,
