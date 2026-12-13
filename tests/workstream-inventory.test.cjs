@@ -1972,9 +1972,8 @@ describe('#3057 B3: inspectWorkstream — verification staleness-check indetermi
   });
 });
 
-// The alias cases live here, not in decisions.test.cjs. This file is already in
-// the Windows and macOS conformance tiers; adding the same signal to
-// decisions.test.cjs pushed the Windows tier over its 33% ceiling.
+// The alias cases live here, not in decisions.test.cjs, because this file is
+// already in both the Windows and macOS conformance tiers.
 describe('#5798: decision-coverage stat injection follows an alias of the phase directory', () => {
   function runAliasedGate(t, subcommand) {
     const tmpDir = createTempProject('gsd-5798-alias-');
