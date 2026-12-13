@@ -128,6 +128,13 @@ describe('find-phase --milestone scopes the lookup to one milestone (#6978)', ()
       });
     }
 
+    test('a flag-shaped phase is still looked up, and found nowhere', (t) => {
+      const dir = project(t, [OLD, NEW]);
+      const out = find(dir, '--foo');
+      assert.equal(out.found, false);
+      assert.equal(out.directory, null);
+    });
+
     test("an older archive's ambiguity still answers ambiguous_matches, and every place is searched", (t) => {
       const dir = project(t, ['.planning/milestones/v1.0-phases/01-old', '.planning/milestones/v1.0-phases/01-dup', '.planning/milestones/v2.0-phases/02-other', '.planning/phases/03-x']);
       const out = find(dir, '01');
@@ -190,6 +197,10 @@ describe('find-phase --milestone scopes the lookup to one milestone (#6978)', ()
       ['a bare --milestone before a valid one', ['01', '--milestone', '--milestone', '2.0']],
       ['a valid --milestone before a bare one', ['01', '--milestone', '2.0', '--milestone']],
       ['the space form and the =-form together', ['01', '--milestone', '2.0', '--milestone=2.0']],
+      // With --milestone the phase must be a phase: the flag itself or another flag in its slot is no phase.
+      ['--milestone with no phase', ['--milestone', 'v1.0']],
+      ['--milestone= with no phase', ['--milestone=v1.0']],
+      ['a flag-shaped phase', ['--foo', '--milestone', 'v1.0']],
       ['a version with no number', ['01', '--milestone', 'next']],
       ['a bare v', ['01', '--milestone', 'v']],
       ['a path traversal', ['01', '--milestone', '../v1.0']],
