@@ -5,7 +5,8 @@ step and inline execution through `execute-plan.md`'s `init_context` both run th
 only the STATE.md sections execution uses — Current Position, Decisions and Blockers — never the
 whole file, whose Quick Tasks table can be most of it.
 
-Run it after the `gsd_run` resolver (`gsd-run-resolver.md`), in the same shell that set `GSD_WS`
+Run it after `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"` (which
+defines `gsd_run`; never source `gsd-run-resolver.md`), in the same shell that set `GSD_WS`
 (`--ws <name>`, or empty), so the reads use that workstream. Inline, in `execute-plan.md`, that is
 the `init_context` block. A spawned executor gets the workstream only from its prompt: every
 executor spawn prompt of a workstream-scoped workflow (execute-phase, `execute-plan.md`'s Pattern A
