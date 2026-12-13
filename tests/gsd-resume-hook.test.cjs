@@ -17,7 +17,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, waitFor } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { runNode, runGit, requireExited, OUTCOME, toSeamResult } = require('./helpers/process-seam.cjs');
+const { runNode, runGit, runHook, requireExited, assertSeamExit, toSeamResult } = require('./helpers/process-seam.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const HOOK = path.join(ROOT, 'hooks', 'gsd-resume-hook.js');
@@ -851,6 +851,8 @@ describe('registration', () => {
  * the symlink's name, so the launcher keeps its default title there (#7081).
  */
 const SHARED_LIB = path.join(ROOT, 'hooks', 'lib', 'autopause-shared.js');
+/** The launcher scripts spawn their own children through the process seam too, so a child that did not finish fails. */
+const PROCESS_SEAM = path.join(__dirname, 'helpers', 'process-seam.cjs');
 
 const LAUNCHER_PRELUDE = process.platform === 'linux' ? "process.title = 'claude';\n" : '';
 
@@ -864,32 +866,35 @@ function launcher(body) {
 }
 
 /**
- * What the real `hostProcess()` resolves for a child of a `claude` launcher on this machine: `{ launcherPid, found }`
- * plus the launcher's exit status and stderr. Never throws.
+ * What the real `hostProcess()` resolves for a child of a `claude` launcher on this machine: `{ launcherPid, found }`.
+ * Both spawns go through the process seam with its default backstop as the only bound, and a child that did not finish
+ * or failed throws, which fails the file: a broken probe must not read as "no host" and skip the block.
  */
 function probeHostLookup() {
   const { claude, script } = launcher(`
-    const { spawnSync } = require('node:child_process');
-    const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(require(process.argv[1]).hostProcess()))', ${JSON.stringify(SHARED_LIB)}], { encoding: 'utf8' });
-    let found = null;
-    try { found = JSON.parse(r.stdout || 'null'); } catch {}
-    process.stdout.write(JSON.stringify({ launcherPid: process.pid, found }));
+    const { runNode, requireExited } = require(${JSON.stringify(PROCESS_SEAM)});
+    const r = requireExited(runNode(['-e', 'process.stdout.write(JSON.stringify(require(process.argv[1]).hostProcess()))', ${JSON.stringify(SHARED_LIB)}]), 'the hostProcess() child');
+    if (r.exitCode !== 0) throw new Error('the hostProcess() child exited ' + r.exitCode + ': ' + r.stderr);
+    process.stdout.write(JSON.stringify({ launcherPid: process.pid, found: JSON.parse(r.stdout) }));
   `);
-  return readHostProbe(toSeamResult(spawnSync(claude, [script], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: tmp() }) })));
+  return readHostProbe(runHook(script, [], { interpreter: claude, env: isolatedEnv({ home: tmp() }) }));
 }
 
-/** The probe's answer from the launcher's process-seam result. */
+/** The probe's answer from the launcher's process-seam result; throws unless the launcher exited 0. */
 function readHostProbe(r) {
-  let out = {};
-  try { out = r.exitCode === 0 ? JSON.parse(r.stdout) : {}; } catch {}
-  return { launcherPid: out.launcherPid ?? null, found: out.found ?? null, status: r.exitCode, stderr: r.stderr };
+  assertSeamExit(assert, requireExited(r, 'the claude launcher probe'), 0, 'the claude launcher probe');
+  const out = JSON.parse(r.stdout);
+  return { launcherPid: out.launcherPid ?? null, found: out.found ?? null };
 }
 
-/** Whether a `psReadProc(pid)` child's process-seam result shows a readable process-table row. */
+/**
+ * Whether a `psReadProc(pid)` child's process-seam result shows a readable process-table row. The reader returns null
+ * when it cannot read the table, so a parsed row without `ppid` or `started` is the one skip; a reader that did not
+ * finish, failed or printed no JSON throws.
+ */
 function tableReadableFrom(r) {
-  if (r.outcome !== OUTCOME.EXITED || r.exitCode !== 0) return false;
-  let row = null;
-  try { row = JSON.parse(r.stdout); } catch {}
+  assertSeamExit(assert, requireExited(r, 'the process-table reader'), 0, 'the process-table reader');
+  const row = JSON.parse(r.stdout);
   return row !== null && typeof row === 'object' && Number.isInteger(row.ppid) && Number.isFinite(row.started);
 }
 
@@ -909,14 +914,14 @@ function hostLookupVerdict({ platform, found, launcherPid }) {
 }
 
 function skipReason(verdict, probe) {
-  if (verdict.kind === HOST_VERDICT.WIN32) return 'hostProcess returns null on win32 (documented degraded mode)';
+  if (verdict.kind === HOST_VERDICT.WIN32) return 'hostProcess returns null on win32: ADR-7025 Decision 3 fails closed and win32 has no process-table reader, so the cycle degrades to the pause request and the unclaimed-handoff listing';
   if (verdict.kind === HOST_VERDICT.OTHER_PROCESS) return `hostProcess() resolved pid ${verdict.foundPid}, not the claude launcher (pid ${probe.launcherPid}), on ${process.platform}: an outer claude process is the host`;
-  return `hostProcess() resolved no host under a launcher named claude on ${process.platform} (launcher exit ${probe.status}${probe.stderr ? `: ${probe.stderr}` : ''})`;
+  return `hostProcess() resolved no host under a launcher named claude on ${process.platform}`;
 }
 
-const hostProbe = process.platform === 'win32' ? { launcherPid: null, found: null, status: null, stderr: '' } : probeHostLookup();
+const hostProbe = process.platform === 'win32' ? { launcherPid: null, found: null } : probeHostLookup();
 const verdict = hostLookupVerdict({ platform: process.platform, found: hostProbe.found, launcherPid: hostProbe.launcherPid });
-const e2e = verdict === null ? {} : { skip: skipReason(verdict, hostProbe) };
+const e2eSkip = verdict === null ? false : skipReason(verdict, hostProbe);
 
 describe('the end-to-end support probe (#7081)', () => {
   test('hostLookupVerdictSameProcess: the launcher itself resolved as the host supports the block', () => {
@@ -987,13 +992,15 @@ describe('the end-to-end support probe (#7081)', () => {
   const tableReadable = processTableReadable();
   test('linuxLauncherIsTheHost: on Linux the real lookup resolves the test launcher itself, so the block runs', { skip: tableReadable ? false : 'Linux with a readable process table only' }, () => {
     const probe = probeHostLookup();
-    assert.equal(probe.status, 0, probe.stderr);
     assert.equal(Number.isInteger(probe.launcherPid), true);
     assert.equal(probe.found?.pid, probe.launcherPid);
   });
 });
 
-describe('end to end: pause, clear, resume on a scratch git project', e2e, () => {
+// A skipped describe registers none of its children, so the skip is announced as a named skipped test (TESTING-STANDARDS.md).
+if (e2eSkip) test(`end-to-end resume-hook tests skipped on this host: ${e2eSkip}`, { skip: e2eSkip }, () => {});
+
+describe('end to end: pause, clear, resume on a scratch git project', { skip: e2eSkip }, () => {
   /** The detached clear stub appends its line after the pause hook returns; read until it has, in bounded attempts. */
   async function clearedRoles(log, count) {
     const read = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split(/\r?\n/).filter(Boolean).sort() : []);
@@ -1033,19 +1040,19 @@ describe('end to end: pause, clear, resume on a scratch git project', e2e, () =>
    */
   function underClaude(steps) {
     const { claude, script } = launcher(`
-      const { spawnSync } = require('node:child_process');
+      const { runNode, requireExited } = require(${JSON.stringify(PROCESS_SEAM)});
       const fs = require('node:fs');
       const out = [];
       for (const s of JSON.parse(process.argv[2])) {
         const later = new Date(Date.now() + 5000);
         for (const f of s.touch || []) fs.utimesSync(f, later, later);
-        const r = spawnSync(process.execPath, [s.script], { input: JSON.stringify(s.payload), encoding: 'utf8', cwd: s.cwd, env: s.env });
-        out.push({ status: r.status, stdout: r.stdout, stderr: r.stderr });
+        const r = requireExited(runNode([s.script], { input: JSON.stringify(s.payload), cwd: s.cwd, env: s.env }), s.script);
+        out.push({ status: r.exitCode, stdout: r.stdout, stderr: r.stderr });
       }
       process.stdout.write(JSON.stringify({ pid: process.pid, out }));
     `);
-    const r = spawnSync(claude, [script, JSON.stringify(steps)], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: steps[0].env });
-    assert.equal(r.status, 0, r.stderr);
+    const r = requireExited(runHook(script, [JSON.stringify(steps)], { interpreter: claude, env: steps[0].env }), 'the claude launcher');
+    assertSeamExit(assert, r, 0, 'the claude launcher');
     return JSON.parse(r.stdout);
   }
 
