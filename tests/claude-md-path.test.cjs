@@ -104,7 +104,7 @@ describe('cmdGenerateClaudeProfile reads claude_md_path from config', () => {
     assert.ok(result.success, `Expected success but got error: ${result.error}`);
 
     const parsed = JSON.parse(result.output);
-    const realTmpDir = fs.realpathSync.native(tmpDir);
+    const realTmpDir = fs.realpathSync(tmpDir);
     const expectedPath = path.join(realTmpDir, customPath);
     assert.strictEqual(parsed.claude_md_path, expectedPath);
     assert.ok(fs.existsSync(expectedPath), `Expected file at ${expectedPath}`);
@@ -134,7 +134,7 @@ describe('cmdGenerateClaudeProfile reads claude_md_path from config', () => {
     assert.ok(result.success, `Expected success but got error: ${result.error}`);
 
     const parsed = JSON.parse(result.output);
-    const realTmpDir = fs.realpathSync.native(tmpDir);
+    const realTmpDir = fs.realpathSync(tmpDir);
     assert.strictEqual(parsed.claude_md_path, path.join(realTmpDir, outputFile));
   });
 });
@@ -169,7 +169,7 @@ describe('cmdGenerateClaudeMd reads claude_md_path from config', () => {
     assert.ok(result.success, `Expected success but got error: ${result.error}`);
 
     const parsed = JSON.parse(result.output);
-    const realTmpDir = fs.realpathSync.native(tmpDir);
+    const realTmpDir = fs.realpathSync(tmpDir);
     const expectedPath = path.join(realTmpDir, customPath);
     assert.strictEqual(parsed.claude_md_path, expectedPath);
     assert.ok(fs.existsSync(expectedPath), `Expected file at ${expectedPath}`);
@@ -185,7 +185,7 @@ describe('cmdGenerateClaudeMd reads claude_md_path from config', () => {
     assert.ok(result.success, `Expected success but got error: ${result.error}`);
 
     const parsed = JSON.parse(result.output);
-    const realTmpDir = fs.realpathSync.native(tmpDir);
+    const realTmpDir = fs.realpathSync(tmpDir);
     assert.strictEqual(parsed.claude_md_path, path.join(realTmpDir, outputFile));
   });
 
@@ -198,7 +198,7 @@ describe('cmdGenerateClaudeMd reads claude_md_path from config', () => {
     assert.ok(result.success, `Expected success but got error: ${result.error}`);
 
     const parsed = JSON.parse(result.output);
-    const realTmpDir = fs.realpathSync.native(tmpDir);
+    const realTmpDir = fs.realpathSync(tmpDir);
     assert.strictEqual(parsed.claude_md_path, path.join(realTmpDir, '.claude', 'CLAUDE.md'));
   });
 });
@@ -336,7 +336,7 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
 
   test('#7037: --auto regenerates link sections holding the project-root-relative import earlier versions wrote', () => {
     writeConfig({ claude_md_assembly: { mode: 'link' } });
-    const output = path.join(fs.realpathSync.native(tmpDir), '.claude', 'CLAUDE.md');
+    const output = path.join(fs.realpathSync(tmpDir), '.claude', 'CLAUDE.md');
     fs.mkdirSync(path.dirname(output), { recursive: true });
 
     fs.writeFileSync(output, ROOT_RELATIVE_LINK_FILE, 'utf-8');
@@ -355,13 +355,13 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
   test('#7037: a nested claude_md_path imports ../../.planning', () => {
     writeConfig({ claude_md_path: 'team/agents/CLAUDE.md', claude_md_assembly: { mode: 'link' } });
     const output = generate([]).claude_md_path;
-    assert.strictEqual(output, path.join(fs.realpathSync.native(tmpDir), 'team', 'agents', 'CLAUDE.md'));
+    assert.strictEqual(output, path.join(fs.realpathSync(tmpDir), 'team', 'agents', 'CLAUDE.md'));
     assert.deepStrictEqual(importLines(output), ['@../../.planning/PROJECT.md', '@../../.planning/codebase/STACK.md']);
     assertImportsResolve(output);
   });
 
   test('#7037: an absolute claude_md_path inside the project imports from its own directory', () => {
-    const configured = path.join(fs.realpathSync.native(tmpDir), '.claude', 'CLAUDE.md');
+    const configured = path.join(fs.realpathSync(tmpDir), '.claude', 'CLAUDE.md');
     writeConfig({ claude_md_path: configured, claude_md_assembly: { mode: 'link' } });
     const output = generate([]).claude_md_path;
     assert.strictEqual(output, configured);
@@ -374,7 +374,7 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
     const linkParent = createTempProject();
     try {
       const linkedRoot = path.join(linkParent, 'linked');
-      fs.symlinkSync(fs.realpathSync.native(tmpDir), linkedRoot, 'junction');
+      fs.symlinkSync(fs.realpathSync(tmpDir), linkedRoot, 'junction');
       const output = path.join(linkedRoot, '.claude', 'CLAUDE.md');
       generate(['--output', output]);
       assert.deepStrictEqual(importLines(output), ['@../.planning/PROJECT.md', '@../.planning/codebase/STACK.md']);
@@ -386,7 +386,7 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
 
   test('#7037: a symlinked .claude directory imports from the directory as spelled', () => {
     writeConfig({ claude_md_assembly: { mode: 'link' } });
-    const target = path.join(fs.realpathSync.native(tmpDir), 'config', 'claude');
+    const target = path.join(fs.realpathSync(tmpDir), 'config', 'claude');
     fs.mkdirSync(target, { recursive: true });
     fs.symlinkSync(target, path.join(tmpDir, '.claude'), 'junction');
     const output = generate([]).claude_md_path;
@@ -398,7 +398,7 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
     writeConfig({ claude_md_assembly: { mode: 'link' } });
     const outside = createTempProject();
     try {
-      fs.symlinkSync(fs.realpathSync.native(outside), path.join(tmpDir, '.claude'), 'junction');
+      fs.symlinkSync(fs.realpathSync(outside), path.join(tmpDir, '.claude'), 'junction');
       const output = generate([]).claude_md_path;
       assert.deepStrictEqual(importLines(output), ['@../.planning/PROJECT.md', '@../.planning/codebase/STACK.md']);
       assertImportsResolve(output);
@@ -429,7 +429,7 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
   test('#7037: the copilot instruction file imports from .github', () => {
     writeConfig({ runtime: 'copilot', claude_md_assembly: { mode: 'link' } });
     const output = generate([]).claude_md_path;
-    assert.strictEqual(output, path.join(fs.realpathSync.native(tmpDir), '.github', 'copilot-instructions.md'));
+    assert.strictEqual(output, path.join(fs.realpathSync(tmpDir), '.github', 'copilot-instructions.md'));
     assert.deepStrictEqual(importLines(output), ['@../.planning/PROJECT.md', '@../.planning/codebase/STACK.md']);
     assertImportsResolve(output);
   });
@@ -461,7 +461,7 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
       fc.property(location, (loc) => {
         const dir = createTempProject();
         try {
-          const root = fs.realpathSync.native(dir);
+          const root = fs.realpathSync(dir);
           const output = path.join(root, ...loc.dirs, loc.file);
           // A case-insensitive file system would write the output over a source document.
           fc.pre(Object.values(documents).every(([doc]) => path.join(root, doc).toLowerCase() !== output.toLowerCase()));
@@ -529,9 +529,9 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
   test('#7037: an output outside the project keeps @.planning imports', () => {
     writeConfig({ claude_md_assembly: { mode: 'link' } });
     const elsewhere = createTempProject();
-    const sibling = path.join(path.dirname(fs.realpathSync.native(tmpDir)), `${path.basename(tmpDir)}-sibling`);
+    const sibling = path.join(path.dirname(fs.realpathSync(tmpDir)), `${path.basename(tmpDir)}-sibling`);
     try {
-      const outside = path.join(fs.realpathSync.native(elsewhere), 'CLAUDE.md');
+      const outside = path.join(fs.realpathSync(elsewhere), 'CLAUDE.md');
       generate(['--output', outside]);
       assert.deepStrictEqual(importLines(outside), ['@.planning/PROJECT.md', '@.planning/codebase/STACK.md']);
 
