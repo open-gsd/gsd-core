@@ -37,6 +37,7 @@ interface ProviderAvailabilityConfig {
   perplexity?: unknown;
   jina?: unknown;
   serply_search?: unknown;
+  keenable_search?: unknown;
   webrouter_search?: unknown;
   tinyfish_search?: unknown;
   [key: string]: unknown;
@@ -108,7 +109,7 @@ interface PlanResearchResult {
 
 const PROVIDER_WATERFALL: ProviderWaterfall = {
   docs: ['context7', 'ref', 'jina', 'websearch'],
-  web: ['exa', 'tavily', 'perplexity', 'brave', 'serply', 'webrouter', 'tinyfish', 'websearch'],
+  web: ['exa', 'tavily', 'perplexity', 'brave', 'serply', 'keenable', 'webrouter', 'tinyfish', 'websearch'],
   scrape: ['firecrawl', 'jina'],
 };
 
@@ -146,6 +147,7 @@ function authorityOf(provider: unknown): ProviderAuthority {
     case 'perplexity':
     case 'brave':
     case 'serply':
+    case 'keenable':
     case 'webrouter':
     case 'tinyfish':
     case 'websearch':
@@ -207,6 +209,7 @@ function providerAvailability(config?: ProviderAvailabilityConfig): Record<strin
     ref: Boolean(cfg.ref_search),
     perplexity: Boolean(cfg.perplexity),
     serply: Boolean(cfg.serply_search),
+    keenable: Boolean(cfg.keenable_search),
     webrouter: Boolean(cfg.webrouter_search),
     tinyfish: Boolean(cfg.tinyfish_search),
   };
