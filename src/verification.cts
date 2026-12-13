@@ -2547,6 +2547,7 @@ function recordGatesForPhase(phaseDir: string, ctx: ProjectContext, seams?: Gate
   let existing: fs.Stats | null = null;
   try { existing = fs.lstatSync(file); } catch { /* no record yet */ }
   if (existing !== null && !existing.isFile()) return refuse('gates_record_not_a_file');
+  seams?.afterRecordCheck?.();
   const content = `${JSON.stringify({ plan_set_digest: digest }, null, 2)}\n`;
   let current: string | null = null;
   try { current = fs.readFileSync(file, 'utf-8'); } catch { /* no record yet */ }
