@@ -1,7 +1,7 @@
 {
   "id": "autopause",
   "role": "feature",
-  "version": "1.24.0",
+  "version": "1.25.0",
   "title": "Autopause (unattended pause, clear and resume)",
   "description": "Default-off, claude-only capability for the unattended pause, /clear and resume cycle of a long GSD run (#4846, ADR-7025). At a context threshold a Stop hook asks the session to pause through /gsd-pause-work; once the session's own role-keyed handoff is written, a project-supplied clear_command types /clear; a SessionStart(clear) hook then claims that handoff and injects it, so no human runs /gsd-resume-work. While it is on the context monitor gives one signal, and /gsd-autopause shows status, requests a pause and lists records. The capability owns its activation key and its eight autopause.* config keys; the hooks are registered through hooks/hooks.json like every other managed hook, so this manifest declares no hooks (ADR-7025 Decision 1). Every executable key (guard_command, clear_command, claim_command, context_command) is honored only from the user's ~/.gsd/defaults.json and the environment, never from a project's .planning/config.json (ADR-7025 Decision 4). Runtime-bound to Claude Code: it rides on the Stop and SessionStart(clear) events and the statusline bridge file that only gsd-statusline.js writes.",
   "tier": "full",
