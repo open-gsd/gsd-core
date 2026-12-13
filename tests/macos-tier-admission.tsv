@@ -85,6 +85,7 @@ tests/effort-sync-installed-runtime.test.cjs	baseline (#6551)
 tests/emitted-attribution.test.cjs	baseline (#6551)
 tests/eslint-no-verification-status-literal.test.cjs	baseline (#6551)
 tests/execute-mvp-tdd-gate.test.cjs	baseline (#6551)
+tests/execute-phase-cross-block-state.test.cjs	#6813: joins the tier: its symlinked phases directory and symlinked phase directory cases are real macOS signal for the gate's find -H walk and its -ef exclusion
 tests/execute-plan-update-codebase-map-diff-base.test.cjs	baseline (#6551)
 tests/executed-plan.test.cjs	baseline (#6551)
 tests/execution-target-containment.test.cjs	#6045: joins the tier: it creates a real linked git worktree and a symlinked directory, path behavior only a real macOS lane proves
