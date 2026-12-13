@@ -3276,6 +3276,7 @@ const verificationModule = {
   verificationCompletesPhase,
   workflowVerifierOff,
   GATES_RECORD_FILE,
+  planSetDigest,
   gatesRecordedForPlanSet,
   recordGatesForPhase,
   cmdVerificationStatus,

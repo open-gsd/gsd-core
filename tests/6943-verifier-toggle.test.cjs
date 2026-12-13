@@ -16,7 +16,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { runGsdTools, createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
+const fc = require('./helpers/fast-check-setup.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 // The check-then-use races below need a seam between the check and the use, so they call the owner in process.
 const verification = require('../gsd-core/bin/lib/verification.cjs');
@@ -466,6 +467,65 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     const r = runGsdTools(['--json-errors', 'verification', 'status', phaseDir], root);
     assert.equal(r.success, false, 'a report carrying status: skipped must be refused');
     assert.equal(JSON.parse(r.error).reason, 'verification_status_invalid');
+  });
+});
+
+/**
+ * Minor 1 on #7070: the gates record's plan-set digest is a function of the plan and summary files' names and
+ * contents, with CRLF read as LF: equal for two phases exactly when they hold the same names with the same
+ * LF-folded contents.
+ */
+describe('#6943: planSetDigest is keyed on names and LF-folded contents', () => {
+  const NAMES = ['01-01-PLAN.md', '01-02-PLAN.md', '01-01-SUMMARY.md', '01-02-SUMMARY.md'];
+  const HEAD = '---\nphase: 01\n---\n';
+  const fold = (text) => text.replace(/\r\n/g, '\n');
+  /** A phase directory holding `files` (name → body), each file the fixed frontmatter plus its body. */
+  function phaseDirOf(t, files) {
+    const dir = path.join(createTempDir('gsd-6943-digest-'), '01-alpha');
+    t.after(() => cleanup(path.dirname(dir)));
+    fs.mkdirSync(dir);
+    for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), HEAD + body);
+    return dir;
+  }
+  /** The same files with the i-th one (if any) renamed to the j-th unused name (if any). */
+  function renamed(files, i, j) {
+    const names = Object.keys(files);
+    const unused = NAMES.filter((n) => !(n in files));
+    if (names.length === 0 || unused.length === 0) return files;
+    const from = names[i % names.length];
+    const { [from]: moved, ...rest } = files;
+    return { ...rest, [unused[j % unused.length]]: moved };
+  }
+  /** The same files with every bare LF of their bodies written as CRLF. */
+  const crlf = (files) => Object.fromEntries(Object.entries(files).map(([name, text]) => [name, text.replace(/(?<!\r)\n/g, '\r\n')]));
+
+  test('a CRLF checkout of the same plans and summaries has the same digest; a content change moves it', (t) => {
+    const files = { '01-01-PLAN.md': '# Plan\n\n- step\n', '01-01-SUMMARY.md': '# Summary\n\ndone\n' };
+    const lf = verification.planSetDigest(phaseDirOf(t, files));
+    assert.match(lf, /^sha256:[0-9a-f]{64}$/);
+    // The whole file in CRLF, frontmatter included.
+    const crlfDir = phaseDirOf(t, {});
+    for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(crlfDir, name), (HEAD + body).replace(/\n/g, '\r\n'));
+    assert.equal(verification.planSetDigest(crlfDir), lf, 'CRLF is read as LF');
+    assert.notEqual(verification.planSetDigest(phaseDirOf(t, { ...files, '01-01-SUMMARY.md': '# Summary\n\nredone\n' })), lf);
+    assert.notEqual(verification.planSetDigest(phaseDirOf(t, { ...files, '01-01-SUMMARY.md': '# Summary\r\rdone\r' })), lf, 'a lone CR is content');
+  });
+
+  // Small bodies over a small alphabet, so equal and unequal pairs both occur often.
+  const body = fc.array(fc.constantFrom('a', 'b', '\n', '\r\n', '\r'), { maxLength: 4 }).map((parts) => parts.join(''));
+  const fileSet = fc.dictionary(fc.constantFrom(...NAMES), body, { maxKeys: NAMES.length });
+
+  test('property: two phases have the same digest exactly when their names and LF-folded contents are the same', (t) => {
+    // b is drawn on its own, or is a written in CRLF, or is a with one file renamed to an unused name.
+    fc.assert(fc.property(fileSet, fileSet, fc.constantFrom('drawn', 'crlf', 'renamed'), fc.nat(), fc.nat(), (a, drawn, mode, i, j) => {
+      const b = mode === 'drawn' ? drawn : mode === 'crlf' ? crlf(a) : renamed(a, i, j);
+      const same = JSON.stringify(Object.keys(a).sort().map((n) => [n, fold(HEAD + a[n])]))
+        === JSON.stringify(Object.keys(b).sort().map((n) => [n, fold(HEAD + b[n])]));
+      const da = verification.planSetDigest(phaseDirOf(t, a));
+      const db = verification.planSetDigest(phaseDirOf(t, b));
+      assert.ok(da !== null && db !== null, 'a readable phase directory always has a digest');
+      assert.equal(da === db, same, JSON.stringify({ a, b }));
+    }), { numRuns: 100 });
   });
 });
 
