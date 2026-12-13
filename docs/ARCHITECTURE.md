@@ -292,7 +292,7 @@ Both paths share the same guards: prototype-pollution-safe command keys, an own-
 
 The Research Module implements an **L2-hybrid seam**: code owns the cache, provider policy, and package legitimacy verdicts; MCP owns the actual network fetch.
 
-Three compiled modules (generated to `gsd-core/bin/lib/*.cjs` per ADR-457) are reachable via `gsd-tools query research-plan | research-store | package-legitimacy`: a content-addressed Research Store, a Research Provider with one provider waterfall, and Package Legitimacy registry verdicts. The cache key, TTL tiers and waterfall are in [ADR-0656](adr/0656-research-module-seam.md) and the provider tiers are in [CLI Tools](CLI-TOOLS.md).
+Three compiled modules (generated to `gsd-core/bin/lib/*.cjs` per ADR-457) are reachable via `gsd-tools query research-plan | research-store | package-legitimacy`: a content-addressed Research Store, a Research Provider with one provider waterfall, and Package Legitimacy registry verdicts. The cache key, TTL tiers and waterfall are in [ADR-0656](adr/0656-research-module-seam.md) and the provider tiers are in [CLI Tools](CLI-TOOLS.md). `PROVIDER_WATERFALL` in code: docs `Context7→Ref→Jina→websearch`; web `Exa→Tavily→Perplexity→Brave→Serply→Keenable→websearch`; scrape `Firecrawl→Jina` (scrape-only).
 
 **Data flow:**
 
