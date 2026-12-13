@@ -253,7 +253,8 @@ Manage phases — directories, numbering, and roadmap sync.
 
 ```bash
 # Find phase directory by number
-node gsd-tools.cjs find-phase <phase>
+# (--milestone: only that milestone's phases, see "find-phase --milestone" below)
+node gsd-tools.cjs find-phase <phase> [--milestone <version>]
 
 # Calculate next decimal phase number for insertions
 # (bracket convention: canonical two-digit sub-phase, see below)
@@ -382,6 +383,28 @@ directory. It excludes both `999.*` (backlog) and `0-*` (pre-milestone)
 directories via the same canonical sentinel predicate `phases list` uses —
 previously its own regex excluded `999` but not `0`, so a `0-*` directory was
 archived with the rest.
+
+### `find-phase --milestone` (one milestone's phases)
+
+Without the flag, `find-phase` searches the active `phases/`, then every
+`milestones/v*-phases/` archive, oldest first, and answers the first directory
+that matches. After `--reset-phase-numbers` several milestones reuse the same
+numbers, so that answer can belong to another milestone.
+
+`--milestone <version>` (written `1.0` or `v1.0`) searches only that
+milestone's phases:
+
+- its archive, `milestones/v<version>-phases/`;
+- the active `phases/`, only when `<version>` is the current milestone (the one
+  `STATE.md` / `ROADMAP.md` name). When no current milestone can be read, the
+  active phases are not searched.
+
+`ambiguous_matches` and `searched_directories` cover that scope only; a scope
+with no directory on disk searches nothing and answers `found: false` with
+`searched_directories: []`. A value that is not a milestone version (no leading
+digit after the optional `v`, a path separator, whitespace), an empty value, or
+`--milestone` given twice is a `usage` error and nothing is searched.
+`/gsd-audit-milestone` resolves each phase with `--milestone "v${VERSION#v}"`.
 
 ### `find-phase` plan/summary counts (live vs physical)
 

@@ -310,6 +310,19 @@
       ]
     },
     {
+      "verb": "find-phase",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "milestone": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "milestone"
+      ]
+    },
+    {
       "verb": "frontmatter.get",
       "aliases": [],
       "positionals": 3,
@@ -1276,7 +1289,6 @@
     "eval",
     "eval.score",
     "extract-messages",
-    "find-phase",
     "from-gsd2",
     "gap-analysis",
     "generate-claude-md",

@@ -249,6 +249,8 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   },
   // `--json` is accepted and ignored: the index is JSON either way and callers pass it.
   'phase-plan-index': { positionals: 2, booleanFlags: JSON_FLAG },
+  // #6978: `--milestone` scopes the lookup to one milestone. Repeatable only so the handler can refuse a second one.
+  'find-phase': { positionals: 2, valueFlags: ['milestone'], repeatableFlags: ['milestone'], nonEmptyFlags: ['milestone'] },
   'state-snapshot': { positionals: 1 },
   'summary-extract': { positionals: 2, valueFlags: ['fields'] },
   websearch: { positionals: 2, valueFlags: ['freshness', 'limit'] },
@@ -428,7 +430,6 @@ export const UNDECLARED_VERBS: readonly string[] = deepFreeze([
   'eval',
   'eval.score',
   'extract-messages',
-  'find-phase',
   'from-gsd2',
   'gap-analysis',
   'generate-claude-md',
