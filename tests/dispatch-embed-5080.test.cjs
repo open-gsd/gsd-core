@@ -130,12 +130,14 @@ function runBlockThenWrite(pin, cwd, marker, prefix = '', src = pinStepSrc) {
 }
 
 describe('#5080 workflow.dispatch_embed config key', () => {
-  test('defaults to inline in a project that does not set it', (t) => {
+  test("defaults to the defaults manifest's value, inline, in a project that does not set it", (t) => {
+    const manifest = JSON.parse(read('gsd-core', 'bin', 'shared', 'config-defaults.manifest.json'));
+    assert.equal(manifest.workflow.dispatch_embed, 'inline');
     const project = createTempProject('gsd-5080-cfg-');
     t.after(() => cleanup(project));
     const r = runGsdTools(['config-get', 'workflow.dispatch_embed', '--raw'], project);
     assert.equal(r.exitCode, 0, r.output);
-    assert.equal(r.output.trim(), 'inline');
+    assert.equal(r.output.trim(), manifest.workflow.dispatch_embed, 'the schema default must match the manifest');
   });
 
   test('accepts path and inline and round-trips them', (t) => {
