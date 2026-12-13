@@ -850,8 +850,10 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
             const visible = [...body.matchAll(/\S/gu)].map((m) => m.index);
             const first = visible[0];
             const last = visible[visible.length - 1];
+            // Insert at a code-point boundary, so no surrogate pair is split.
+            const boundaries = visible.filter((index) => index > first && index <= last);
             const at = e.kind === 'insert'
-              ? first + 1 + (e.at % Math.max(1, last - first))
+              ? (boundaries.length === 0 ? last + String.fromCodePoint(body.codePointAt(last)).length : boundaries[e.at % boundaries.length])
               : visible[e.at % visible.length];
             const width = e.kind === 'insert' ? 0 : String.fromCodePoint(body.codePointAt(at)).length;
             edited = body.slice(0, at) + (e.kind === 'delete' ? '' : e.char) + body.slice(at + width);
