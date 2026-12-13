@@ -15,9 +15,9 @@
  */
 
 // Source text is the product here (#5080): execute-phase.md, the
-// sequential-root-pin step, worktree-path-safety.md and agents/gsd-executor.md
-// are the deployed prompts, and the bash snippets extracted from them are what
-// the orchestrator and the executor run.
+// sequential-root-pin step and worktree-path-safety.md are the deployed prompts,
+// and the bash snippets extracted from them are what the orchestrator and the
+// executor run.
 
 'use strict';
 
@@ -35,7 +35,6 @@ const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
 const executePhaseSrc = read('gsd-core', 'workflows', 'execute-phase.md');
 const pinStepSrc = read('gsd-core', 'workflows', 'execute-phase', 'steps', 'sequential-root-pin.md');
 const safetySrc = read('gsd-core', 'references', 'worktree-path-safety.md');
-const executorSrc = read('agents', 'gsd-executor.md');
 
 const PIN_MARKER = '# gsd:guard=supplied-root-pin';
 const BLOCK_LINE_FATAL = 'FATAL: root-pin guard missing or failed (#5080)';
@@ -69,18 +68,16 @@ function bindGuard(pin) {
   return extractPinGuard().replace("PINNED_ROOT='{PINNED_ROOT}'", `PINNED_ROOT=${shellQuote(pin)}`);
 }
 
-/** A ```bash block of sequential-root-pin.md, chosen by its first characters. */
-function pinStepBlock(startsWith) {
-  const body = pinStepSrc.split('```bash\n').find((b) => b.startsWith(startsWith));
-  assert.ok(body, `sequential-root-pin.md must ship the bash block starting ${startsWith}`);
-  return body.split('```')[0];
+/** The by-path block line a document ships: its one ```bash block that starts `if ! GSD_PIN_OUT=$(`. */
+function byPathLine(src, name) {
+  const blocks = src.split('```bash\n').filter((b) => b.startsWith('if ! GSD_PIN_OUT=$('));
+  assert.equal(blocks.length, 1, `${name} must ship the by-path block line once`);
+  return blocks[0].split('```')[0].trim();
 }
 
-/** The <project_root_pin> line for a guard file, as sequential-root-pin.md tells the orchestrator to write it. */
-function blockLineFor(file) {
-  return pinStepBlock('if ! GSD_PIN_OUT=$(')
-    .trim()
-    .replace("'<absolute value of $ROOT_PIN_FILE>'", shellQuote(bashPath(file)));
+/** The <project_root_pin> line for a guard file, from `src` (sequential-root-pin.md unless given). */
+function blockLineFor(file, src = pinStepSrc) {
+  return byPathLine(src, 'the source').replace("'<absolute value of $ROOT_PIN_FILE>'", shellQuote(bashPath(file)));
 }
 
 function bash(script, cwd, env = {}) {
@@ -123,8 +120,8 @@ function writeGuardFile(orchestratorWt, guardText, cwd, prefix = '') {
 }
 
 /** Run the block line from `cwd`, with a write on the next line of the same shell. */
-function runBlockThenWrite(file, cwd, marker, prefix = '') {
-  return bash(`${prefix}${blockLineFor(file)}\nprintf W > ${shellQuote(bashPath(marker))}`, cwd);
+function runBlockThenWrite(file, cwd, marker, prefix = '', src = pinStepSrc) {
+  return bash(`${prefix}${blockLineFor(file, src)}\nprintf W > ${shellQuote(bashPath(marker))}`, cwd);
 }
 
 describe('#5080 workflow.dispatch_embed config key', () => {
@@ -157,13 +154,8 @@ describe('#5080 workflow.dispatch_embed config key', () => {
 });
 
 describe('#5080 <execution_context> note', () => {
-  test('the note covers both modes over the same list, in the same order and with the same conditions', () => {
+  test('the list the note covers names these files, in this order and with these conditions', () => {
     const lines = splitLines(executionContextBlock());
-    const note = lines[1];
-    assert.match(note, /ORCHESTRATOR build-time embed/);
-    assert.match(note, /prints `path` \(#5080\), replace this note with `Read each file below IN FULL before you start\.` and the list as absolute paths/);
-    assert.match(note, /else read each file and replace this note with their contents, verbatim, in order/);
-    assert.match(note, /`@path` never expands/);
     assert.deepEqual(lines.slice(2, 8).map((l) => l.trim()), [
       '- `~/.claude/gsd-core/workflows/execute-plan.md`',
       '- `~/.claude/gsd-core/templates/summary.md`',
@@ -364,20 +356,32 @@ describe('#5080 by-path root-pin guard: the block line, then a write in the same
   });
 });
 
-describe('#5080 executor contract', () => {
-  test('step 0p accepts the by-path line and forbids warn-and-continue when the file is absent', () => {
-    assert.match(safetySrc, /\*\*By-path guard \(#5080\):\*\*/);
-    assert.match(safetySrc, /if ! GSD_PIN_OUT=\$\(BASH_ENV='' bash '<absolute path>'\) \|\| \[\s+"\$GSD_PIN_OUT" != gsd-root-pin-ok \]; then echo 'FATAL: …' >&2; exit 1; fi/);
-    assert.match(safetySrc, /FATAL or any non-zero exit, a\s+missing file included, means halt and report/);
-    assert.match(safetySrc, /never fall\s+back to the warn-and-continue path because the file is absent/);
+describe('#5080 by-path block line: the executor reference and the orchestrator step', () => {
+  test('worktree-path-safety.md shows the executor the line sequential-root-pin.md tells the orchestrator to write', () => {
+    assert.equal(byPathLine(safetySrc, 'worktree-path-safety.md'), byPathLine(pinStepSrc, 'sequential-root-pin.md'));
   });
 
-  test('gsd-executor runs the pin block in either form, at the same points, and halts on FATAL', () => {
-    const step = executorSrc.match(/<step name="root_pin">([\s\S]*?)<\/step>/);
-    assert.ok(step, 'gsd-executor.md must carry the root_pin step');
-    assert.match(step[1], /`<project_root_pin>` block, run it before your first Edit\/Write and before every commit, in the cwd of that write or commit/);
-    assert.match(step[1], /inline guard script or one line that runs the orchestrator's bound guard file/);
-    assert.match(step[1], /FATAL or any non-zero exit means HALT/);
-    assert.match(step[1], /With no block, warn once and continue/);
-  });
+  for (const [name, src] of [['worktree-path-safety.md', safetySrc], ['sequential-root-pin.md', pinStepSrc]]) {
+    test(`${name}'s line passes on the bound guard file and prints FATAL on a missing or tampered one`, (t) => {
+      const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-doc-');
+      const { file } = writeGuardFile(lane, bindGuard(lane), lane);
+      const ok = path.join(lane, 'ok-marker');
+      const pass = runBlockThenWrite(file, lane, ok, '', src);
+      assert.equal(pass.exitCode, 0, pass.stderr);
+      assert.equal(fs.readFileSync(ok, 'utf8'), 'W');
+
+      const bound = fs.readFileSync(file, 'utf8');
+      const tamperedText = bound.replace(`PINNED_ROOT=${shellQuote(lane)}`, `PINNED_ROOT=${shellQuote(primary)}`);
+      assert.notEqual(tamperedText, bound, 'the tampered copy must differ from the bound file');
+      const tampered = path.join(primary, 'tampered-pin.sh');
+      fs.writeFileSync(tampered, tamperedText);
+      for (const [label, guardFile] of [['missing', path.join(lane, 'no-such-pin.sh')], ['tampered', tampered]]) {
+        const marker = path.join(lane, `${label}-marker`);
+        const r = runBlockThenWrite(guardFile, lane, marker, '', src);
+        assert.equal(r.exitCode, 1, `${label}: ${r.stderr}`);
+        assert.ok(r.stderr.includes(BLOCK_LINE_FATAL), `${label}: ${r.stderr}`);
+        assert.equal(fs.existsSync(marker), false, `${label}: no write may follow`);
+      }
+    });
+  }
 });

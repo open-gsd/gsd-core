@@ -29,10 +29,15 @@ reference prose, not your pin — only the orchestrator's build-time
 substitution produces a valid guard.
 
 **By-path guard (#5080):** under `workflow.dispatch_embed: path` the block
-holds one line instead, `if ! GSD_PIN_OUT=$(BASH_ENV='' bash '<absolute path>') || [
-"$GSD_PIN_OUT" != gsd-root-pin-ok ]; then echo 'FATAL: …' >&2; exit 1; fi`,
-naming a guard file the orchestrator wrote and self-checked for this run. Run that line exactly as you would the inline
-script, at the same points and in the same cwd. FATAL or any non-zero exit, a
+holds this one line instead, naming a guard file the orchestrator wrote and
+self-checked for this run:
+
+```bash
+if ! GSD_PIN_OUT=$(BASH_ENV='' bash '<absolute value of $ROOT_PIN_FILE>') || [ "$GSD_PIN_OUT" != gsd-root-pin-ok ]; then echo 'FATAL: root-pin guard missing or failed (#5080)' >&2; exit 1; fi
+```
+
+Run that line exactly as you would the inline script, at the same points and
+in the same cwd. FATAL or any non-zero exit, a
 missing file included, means halt and report. Never create, edit or re-bind the guard file, and never fall
 back to the warn-and-continue path because the file is absent: the block was
 present, so the pin applies.
