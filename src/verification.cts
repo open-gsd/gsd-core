@@ -1010,27 +1010,42 @@ function phaseRelocationCandidates(ctx: ProjectContext, phaseDir: string): Phase
 
 /**
  * #4623/#6811: every shared-root set an emitter of `version` could have used
- * for the phase directory before `relocation`, the one of its `.planning`
- * spelling first. A v3+ emitter adds its mapped `.planning` spelling, so its
- * set does not depend on how its argument was spelled: one set. A v2 emitter
- * took the root from the argument's spelling alone: `<scope>/phases/<dir>`
- * under the project root names `<scope>`, while a real path in an external
- * `.planning` store (#4894), or any spelling outside `.planning/`, names none
- * and hashes the scope's direct children. The checker's own spelling says
- * nothing about the emitter's, so a v2 relocation is tried under both. Every
- * set validates each declared path; the sets differ only in which documents'
- * bytes are hashed, so only the set the emitter used can reproduce its digest.
+ * for the phase directory spelled `phaseRel` (root-relative, `.planning`
+ * spelling), that spelling's set first. A v3+ emitter adds its mapped
+ * `.planning` spelling, so its set does not depend on how its argument was
+ * spelled: one set. A v2 emitter took the root from the argument's spelling
+ * alone: `<scope>/phases/<dir>` under the project root names `<scope>`, while
+ * a real path in an external `.planning` store (#4894), or any spelling
+ * outside `.planning/`, names none and hashes the scope's direct children.
+ * The checker's own spelling says nothing about the emitter's, so a v2 digest
+ * is tried under both, moved or not. Every set validates each declared path;
+ * the sets differ only in which documents' bytes are hashed, so only the set
+ * the emitter used can reproduce its digest.
  */
-function relocatedSharedRootSets(ctx: ProjectContext, relocation: PhaseRelocation, version: number): string[][] {
+function emitterSharedRootSets(ctx: ProjectContext, phaseRel: string, version: number): string[][] {
   if (version < 2) return [[]];
-  const planningSpelled = sharedRootsFor(ctx, path.join(ctx.projectRoot, relocation.from), relocation.from, version);
+  const planningSpelled = sharedRootsFor(ctx, path.join(ctx.projectRoot, phaseRel), phaseRel, version);
   return version === 2 && planningSpelled.length > 1 ? [planningSpelled, ['.planning']] : [planningSpelled];
 }
 
 /**
+ * #6811: the shared-root sets an unmoved phase's v2 digest is also tried
+ * under, beyond the checker's own spelling (`emittedSharedRoots`): those of
+ * its `.planning` spelling (`emitterSharedRootSets`). None for another
+ * version, whose checker set already holds its mapped spelling, or for a
+ * phase directory that cannot be placed under the project.
+ */
+function unmovedEmitterSharedRootSets(ctx: ProjectContext, phaseDir: string, version: number): string[][] {
+  if (version !== 2) return [];
+  const current = mappedPhaseDirOf(phaseDir, resolveContainmentRoots(ctx));
+  return current === null ? [] : emitterSharedRootSets(ctx, current, version);
+}
+
+/**
  * #4623/#6811: the shared planning roots a digest of `version` is recomputed
- * under. Unmoved: those of `phaseDir` and, v3+, its mapped spelling. Under
- * `relocation`: the first of `relocatedSharedRootSets`.
+ * under when the caller names none. Unmoved: those of `phaseDir` and, v3+,
+ * its mapped spelling. Under `relocation`: the first of
+ * `emitterSharedRootSets` for its old spelling.
  */
 function emittedSharedRoots(
   ctx: ProjectContext,
@@ -1039,7 +1054,7 @@ function emittedSharedRoots(
   relocation: PhaseRelocation | null,
   version: number,
 ): string[] {
-  if (relocation !== null) return relocatedSharedRootSets(ctx, relocation, version)[0];
+  if (relocation !== null) return emitterSharedRootSets(ctx, relocation.from, version)[0];
   return version < 2 ? [] : sharedRootsFor(ctx, phaseDir, mappedPhaseDir, version);
 }
 
@@ -1125,9 +1140,9 @@ function deriveCoveredDigest(
   // (`sharedPlanningRoots`); without it only `.planning/` itself is shared.
   // #6811: `opts.relocation` (check side only) recomputes a moved phase's
   // digest as it was emitted: every path keeps its pre-move spelling in the
-  // hash, its bytes are read where it lives now, and the shared roots are the
-  // ones its old directory had: `opts.sharedRoots`, one of
-  // `relocatedSharedRootSets`, else the first of them.
+  // hash, and its bytes are read where it lives now. `opts.sharedRoots`
+  // (check side only), moved or not, names the shared roots: one of
+  // `emitterSharedRootSets`; else `emittedSharedRoots` derives them.
   if (!KNOWN_FINGERPRINT_VERSIONS.has(version)) return { ok: true, digest: null, files: [], mappedPhaseDir: null };
   const relocation = opts.relocation ?? null;
 
@@ -1162,7 +1177,7 @@ function deriveCoveredDigest(
   }
   if (declared.length === 0) return { ok: true, digest: null, files: declared, mappedPhaseDir: artifactMappedPhaseDir };
 
-  const sharedRoots = relocation !== null && opts.sharedRoots
+  const sharedRoots = opts.sharedRoots
     ? [...opts.sharedRoots]
     : emittedSharedRoots(ctx, opts.phaseDir, artifactMappedPhaseDir, relocation, version);
   let hashed = 0;
@@ -1288,9 +1303,11 @@ function computeCoveredDigest(
 }
 
 /**
- * #6811: the stored digest checked where the phase lives now, then, when that
- * misses, under each relocation a mover could have made (in order) and each
- * shared-root set an emitter could have used (`relocatedSharedRootSets`). A
+ * #6811: the stored digest checked where the phase lives now, under the
+ * checker's own shared roots, then each other set a v2 emitter could have
+ * used there (`unmovedEmitterSharedRootSets`); when those miss, under each
+ * relocation a mover could have made (in order) and each shared-root set an
+ * emitter could have used before it (`emitterSharedRootSets`). A set or
  * relocation counts only when it reproduces the stored digest exactly. Also
  * returns the candidates, so the stale diagnostic can name files where they
  * live now.
@@ -1302,15 +1319,16 @@ function storedDigestMatches(
   version: number,
   storedDigest: string,
 ): { matches: boolean; relocations: PhaseRelocation[] } {
-  if (computeCoveredDigest(ctx, coveredFiles, version, { phaseDir }) === storedDigest) {
+  const reproduces = (relocation: PhaseRelocation | null, sets: readonly string[][]): boolean =>
+    sets.some((sharedRoots) => computeCoveredDigest(ctx, coveredFiles, version, { phaseDir, relocation, sharedRoots }) === storedDigest);
+  if (
+    computeCoveredDigest(ctx, coveredFiles, version, { phaseDir }) === storedDigest ||
+    reproduces(null, unmovedEmitterSharedRootSets(ctx, phaseDir, version))
+  ) {
     return { matches: true, relocations: [] };
   }
   const relocations = phaseRelocationCandidates(ctx, phaseDir);
-  const matches = relocations.some((relocation) =>
-    relocatedSharedRootSets(ctx, relocation, version).some(
-      (sharedRoots) => computeCoveredDigest(ctx, coveredFiles, version, { phaseDir, relocation, sharedRoots }) === storedDigest,
-    ),
-  );
+  const matches = relocations.some((relocation) => reproduces(relocation, emitterSharedRootSets(ctx, relocation.from, version)));
   return { matches, relocations };
 }
 
@@ -1447,8 +1465,8 @@ function defaultPhaseCleanCommitTimesMs(
  * #4857: which declared covered files changed since the report was written.
  * `covered_digest` is one aggregate hash, so it can say THAT something moved
  * but not what; this names the files by time instead — each covered file
- * (report paths and, for v2+, shared planning documents excluded, exactly as
- * the digest excludes them) whose clean commit time, or mtime when it is
+ * (report paths and, for v2+, documents shared under every set an emitter
+ * could have used excluded) whose clean commit time, or mtime when it is
  * uncommitted or edited since, is newer than the report's own. A file that
  * can no longer be statted counts as moved. Advisory only: it never decides
  * staleness (the digest does), and an unreadable clock yields fewer names,
@@ -1482,8 +1500,15 @@ function coveredFilesMovedSinceReport(
       bestClaims = n;
     }
   }
-  const sharedRoots = emittedSharedRoots(ctx, phaseDir, null, relocation, version);
-  const kept = declared.filter((f) => !isVerificationReportPath(f) && !isSharedPlanningDoc(f, sharedRoots));
+  // The digest was tried under every shared-root set an emitter could have
+  // used, and none reproduced it, so which one the emitter used is unknown: a
+  // file hashed under any of them may be what moved it.
+  const sharedRootSets = relocation !== null
+    ? emitterSharedRootSets(ctx, relocation.from, version)
+    : [emittedSharedRoots(ctx, phaseDir, null, null, version), ...unmovedEmitterSharedRootSets(ctx, phaseDir, version)];
+  const kept = declared.filter(
+    (f) => !isVerificationReportPath(f) && !sharedRootSets.every((roots) => isSharedPlanningDoc(f, roots)),
+  );
   // A v1 report can declare both a planning document and its archived copy,
   // which `relocatedRel` reads in its place.
   const files = relocation === null

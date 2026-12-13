@@ -767,7 +767,10 @@ describe('#6811: a phase directory argument spelled through a symlinked checkout
       editLater(path.join(p.root, 'src', 'a.js'), 'export const a = 2;\n');
       const r = status(p.root, archived);
       assert.equal(r.status, 'stale');
-      assert.deepEqual(r.moved_files, ['src/a.js']);
+      // A v2 emitter given a spelling outside `.planning/` hashed the ROADMAP,
+      // so v2 names it too: until the move is committed, the report is timed by
+      // its mtime and the ROADMAP was committed after it.
+      assert.deepEqual(r.moved_files, version === 2 ? [p.roadmapRel, 'src/a.js'] : ['src/a.js']);
     });
   }
 
