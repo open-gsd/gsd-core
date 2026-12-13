@@ -516,6 +516,24 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
     assert.ok(readClaude(tmpDir).includes('- hand edit 7040'));
   });
 
+  test('#7040: an unedited section the write re-spaces on more than 400 lines leaves every other byte of the file alone', () => {
+    // 410 headings, each followed by a bullet: the write puts a blank line at 820 junctions,
+    // more than the 400 line edits within which it re-spaces only what a write changed.
+    const bigStack = '# Technology Stack\n' + Array.from({ length: 410 }, (_, i) => `## Area ${i}\n- item ${i}`).join('\n') + '\n';
+    writePlanning(tmpDir, 'codebase/STACK.md', bigStack);
+    writePlanning(tmpDir, 'codebase/CONVENTIONS.md', CONVENTIONS);
+    generate(tmpDir);
+    // Hand edits: a blank line removed under a heading of another section, and text above the
+    // managed sections whose heading has no blank line after it.
+    editSection(tmpDir, 'conventions', (body) => body.replace('## Naming\n\n- camelCase', '## Naming\n- camelCase'));
+    const edited = '# Team notes\n- written by hand\n\n' + readClaude(tmpDir);
+    fs.writeFileSync(claudePath(tmpDir), edited);
+    assert.ok(edited.includes('## Naming\n- camelCase'), 'the hand edit applied');
+    const auto = generate(tmpDir, '--auto');
+    assert.ok(!auto.sections_skipped.includes('stack'), 'the unedited stack section was skipped');
+    assert.strictEqual(readClaude(tmpDir), edited);
+  });
+
   test('#7040: a hand-added bullet in the embedded stack section skips exactly that section and keeps it', () => {
     writePlanning(tmpDir, 'codebase/STACK.md', PLAIN_STACK);
     generate(tmpDir);
