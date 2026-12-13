@@ -416,6 +416,50 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.equal(read, false, 'a record read from a directory swapped out of the tree after the check is no evidence');
   });
 
+  // Nit 2 on #7070: record-gates reads an existing record the way the reader does, so its answer never disagrees with
+  // the reader's. A link to a copy with the same bytes, outside the phase or beside the record, is no record: it is
+  // replaced by a record of its own.
+  for (const [where, targetOf] of [
+    ['outside the phase', (root) => path.join(root, 'elsewhere', 'GATES.json')],
+    ['beside the record', (root, phaseDir) => path.join(phaseDir, 'GATES.copy.json')],
+  ]) {
+    test(`record-gates: a record swapped for a link to a copy ${where} after its check is replaced, and the answer agrees with the reader`, NO_NOFOLLOW, (t) => {
+      const { root, phaseDir } = project(t, OFF);
+      assert.equal(recordGates(root, phaseDir).recorded, true);
+      const record = path.join(phaseDir, 'GATES.json');
+      const target = targetOf(root, phaseDir);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(record, target);
+      let swapped = null;
+      const result = verification.recordGatesForPhase(phaseDir, resolveProjectContext(root), {
+        afterRecordCheck: () => {
+          fs.unlinkSync(record);
+          swapped = linked(t, target, record, 'file');
+        },
+      });
+      assert.notEqual(swapped, null, 'the seam between the check and the read ran');
+      if (!swapped) return;
+      const read = verification.gatesRecordedForPlanSet(phaseDir, resolveProjectContext(root));
+      assert.equal(result.recorded, read, `record-gates answered ${JSON.stringify(result)}; the reader answers ${read}`);
+      // The no-follow read takes no record through the link, so record-gates writes its own in the link's place.
+      assert.deepEqual({ recorded: result.recorded, link: fs.lstatSync(record).isSymbolicLink() }, { recorded: true, link: false });
+    });
+  }
+
+  // Nit 1 on #7070: the record is size-checked before it is parsed. The writer's record is under 100 bytes.
+  test('a gates record over the size cap is no record, and record-gates rewrites it', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    const { plan_set_digest: digest } = recordGates(root, phaseDir);
+    const record = path.join(phaseDir, 'GATES.json');
+    // Valid JSON with the matching digest, padded past the cap.
+    fs.writeFileSync(record, `{"plan_set_digest": ${JSON.stringify(digest)}${' '.repeat(8192)}}\n`);
+    assert.equal(status(root, phaseDir).status, 'missing', 'an oversized record is not parsed');
+    assert.equal(verification.gatesRecordedForPlanSet(phaseDir, resolveProjectContext(root)), false);
+    assert.equal(recordGates(root, phaseDir).recorded, true);
+    assert.ok(fs.statSync(record).size < 200, 'record-gates wrote its own record in place of the oversized one');
+    assert.equal(status(root, phaseDir).status, 'skipped');
+  });
+
   test('no agent may write skipped: a report claiming it is refused as out of the closed set', (t) => {
     const { root, phaseDir } = project(t, OFF);
     writeReport(phaseDir, 'status: skipped');
