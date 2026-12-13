@@ -17,7 +17,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, waitFor } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { runNode, runGit, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runNode, runGit, requireExited, OUTCOME, toSeamResult } = require('./helpers/process-seam.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const HOOK = path.join(ROOT, 'hooks', 'gsd-resume-hook.js');
@@ -875,10 +875,22 @@ function probeHostLookup() {
     try { found = JSON.parse(r.stdout || 'null'); } catch {}
     process.stdout.write(JSON.stringify({ launcherPid: process.pid, found }));
   `);
-  const r = spawnSync(claude, [script], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: tmp() }) });
+  return readHostProbe(toSeamResult(spawnSync(claude, [script], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: tmp() }) })));
+}
+
+/** The probe's answer from the launcher's process-seam result. */
+function readHostProbe(r) {
   let out = {};
-  try { out = r.status === 0 ? JSON.parse(r.stdout) : {}; } catch {}
-  return { launcherPid: out.launcherPid ?? null, found: out.found ?? null, status: r.status, stderr: r.stderr };
+  try { out = r.exitCode === 0 ? JSON.parse(r.stdout) : {}; } catch {}
+  return { launcherPid: out.launcherPid ?? null, found: out.found ?? null, status: r.exitCode, stderr: r.stderr };
+}
+
+/** Whether a `psReadProc(pid)` child's process-seam result shows a readable process-table row. */
+function tableReadableFrom(r) {
+  if (r.outcome !== OUTCOME.EXITED || r.exitCode !== 0) return false;
+  let row = null;
+  try { row = JSON.parse(r.stdout); } catch {}
+  return row !== null && typeof row === 'object' && Number.isInteger(row.ppid) && Number.isFinite(row.started);
 }
 
 const HOST_VERDICT = Object.freeze({ WIN32: 'win32', NOT_FOUND: 'not-found', OTHER_PROCESS: 'other-process' });
@@ -925,6 +937,44 @@ describe('the end-to-end support probe (#7081)', () => {
     assert.deepEqual(hostLookupVerdict({ platform: 'win32', found: null, launcherPid: 4321 }), { kind: HOST_VERDICT.WIN32, foundPid: null });
   });
 
+  /** Process-seam results in the shapes a real spawn returns. */
+  const seam = Object.freeze({
+    exited: (status, stdout = '', stderr = '') => toSeamResult({ status, signal: null, stdout, stderr }),
+    killed: () => toSeamResult({ status: null, signal: 'SIGKILL', stdout: '', stderr: '' }),
+    timedOut: () => toSeamResult({ status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }), stdout: '', stderr: '' }),
+  });
+
+  test('hostProbeLauncherNotFinished: a killed or timed-out launcher fails the probe instead of reading as no host', () => {
+    for (const r of [seam.killed(), seam.timedOut()]) {
+      assert.throws(() => readHostProbe(r), /did not run to completion/);
+    }
+  });
+
+  test('hostProbeLauncherFailed: a launcher that exits non-zero fails the probe instead of reading as no host', () => {
+    assert.throws(() => readHostProbe(seam.exited(1, '', 'the hostProcess() child did not run to completion')), /expected exit 0/);
+  });
+
+  test('hostProbeLauncherAnswered: a launcher that exits 0 reports its own pid and the host found', () => {
+    for (const found of [{ pid: 4321 }, null]) {
+      const probe = readHostProbe(seam.exited(0, JSON.stringify({ launcherPid: 4321, found })));
+      assert.equal(probe.launcherPid, 4321);
+      assert.deepEqual(probe.found, found);
+    }
+  });
+
+  test('tableReadableReaderNotFinished: a process-table reader that did not finish, failed or printed no JSON fails instead of skipping', () => {
+    for (const r of [seam.killed(), seam.timedOut(), seam.exited(1), seam.exited(0, 'not json')]) {
+      assert.throws(() => tableReadableFrom(r));
+    }
+  });
+
+  test('tableReadableRow: a parsed row skips only when it lacks ppid or started', () => {
+    assert.equal(tableReadableFrom(seam.exited(0, JSON.stringify({ ppid: 1, comm: 'claude', started: 5 }))), true);
+    for (const row of [null, { ppid: 1, comm: 'claude', started: null }, { comm: 'claude', started: 5 }]) {
+      assert.equal(tableReadableFrom(seam.exited(0, JSON.stringify(row))), false);
+    }
+  });
+
   /**
    * Whether the hooks' own process-table reader sees a process here: the lookup reads each ancestor's parent, start and
    * command name through it, so a machine where it cannot cannot resolve any host. It runs in a child behind the
@@ -932,11 +982,7 @@ describe('the end-to-end support probe (#7081)', () => {
    */
   function processTableReadable() {
     if (process.platform !== 'linux') return false;
-    const r = runNode(['-e', 'process.stdout.write(JSON.stringify(require(process.argv[1]).psReadProc(process.pid)))', SHARED_LIB], { env: isolatedEnv({ home: tmp() }) });
-    if (r.outcome !== OUTCOME.EXITED || r.exitCode !== 0) return false;
-    let row = null;
-    try { row = JSON.parse(r.stdout); } catch {}
-    return row !== null && typeof row === 'object' && Number.isInteger(row.ppid) && Number.isFinite(row.started);
+    return tableReadableFrom(runNode(['-e', 'process.stdout.write(JSON.stringify(require(process.argv[1]).psReadProc(process.pid)))', SHARED_LIB], { env: isolatedEnv({ home: tmp() }) }));
   }
   const tableReadable = processTableReadable();
   test('linuxLauncherIsTheHost: on Linux the real lookup resolves the test launcher itself, so the block runs', { skip: tableReadable ? false : 'Linux with a readable process table only' }, () => {
