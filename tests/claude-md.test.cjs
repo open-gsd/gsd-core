@@ -523,8 +523,9 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
     writePlanning(tmpDir, 'codebase/STACK.md', bigStack);
     writePlanning(tmpDir, 'codebase/CONVENTIONS.md', CONVENTIONS);
     generate(tmpDir);
-    // Hand edits: a blank line removed under a heading of another section, and text above the
-    // managed sections whose heading has no blank line after it.
+    // Text the write must leave alone: a blank line removed under a heading of another section
+    // (a junction the scoped write keeps), and hand text above the managed sections whose
+    // heading has no blank line after it.
     editSection(tmpDir, 'conventions', (body) => body.replace('## Naming\n\n- camelCase', '## Naming\n- camelCase'));
     const edited = '# Team notes\n- written by hand\n\n' + readClaude(tmpDir);
     fs.writeFileSync(claudePath(tmpDir), edited);
@@ -532,6 +533,40 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
     const auto = generate(tmpDir, '--auto');
     assert.ok(!auto.sections_skipped.includes('stack'), 'the unedited stack section was skipped');
     assert.strictEqual(readClaude(tmpDir), edited);
+  });
+
+  for (const [label, edit] of [
+    ['a second empty line under a heading', (body) => body.replace('## Languages\n\n', '## Languages\n\n\n')],
+    ['spaces at the start of the section', (body) => body.replace(/^\n/, '\n  ')],
+  ]) {
+    test(`#7040: ${label} of a section the write re-spaced does not count as a hand edit`, () => {
+      writePlanning(tmpDir, 'codebase/STACK.md', ISSUE_STACK);
+      generate(tmpDir);
+      editSection(tmpDir, 'stack', edit);
+      assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, []);
+    });
+  }
+
+  test('#7040: an unedited section holding runs of empty lines leaves hand text outside the markers alone', () => {
+    // 410 paragraphs three newlines apart: writing the section again would add back more than
+    // 400 empty lines, past the scope in which the write re-spaces only what changed.
+    const paragraphs = Array.from({ length: 410 }, (_, i) => `Paragraph ${i} of the project.`).join('\n\n\n');
+    writePlanning(tmpDir, 'PROJECT.md', `# Demo Project\n\n## What This Is\n\n${paragraphs}\n`);
+    generate(tmpDir);
+    const edited = '# Team notes\n- written by hand\n\n' + readClaude(tmpDir);
+    fs.writeFileSync(claudePath(tmpDir), edited);
+    assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, []);
+    assert.strictEqual(readClaude(tmpDir), edited);
+  });
+
+  test('#7040: an unedited section whose source moved gets the marker of the new source', () => {
+    writePlanning(tmpDir, 'research/STACK.md', ISSUE_STACK);
+    generate(tmpDir);
+    assert.ok(readClaude(tmpDir).includes('<!-- GSD:stack-start source:research/STACK.md -->'));
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'codebase'), { recursive: true });
+    fs.renameSync(path.join(tmpDir, '.planning', 'research', 'STACK.md'), path.join(tmpDir, '.planning', 'codebase', 'STACK.md'));
+    assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, []);
+    assert.strictEqual(readClaude(tmpDir), plainRunOfCopy(tmpDir).content);
   });
 
   test('#7040: a hand-added bullet in the embedded stack section skips exactly that section and keeps it', () => {

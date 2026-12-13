@@ -365,18 +365,16 @@ function updateSection(fileContent: string, sectionName: string, newContent: str
 
 /**
  * What `--auto` does with a managed section (#7040): `edited` keeps a hand edit, `replace`
- * writes the body generated now, `current` leaves a section that already holds that body
- * as the write persists it, so the undone re-spacing cannot widen the write's scope. A
- * section is unedited when it matches one of `references` (the body generated now, then
- * the fallback body written while the source was missing) by either of:
- *   (a) the comparison `--auto` always made (trim, collapse 3+ newlines); first, so no
- *       section regenerated before is skipped now;
- *   (b) the persisted form: the reference replaces the section in the file as read, the
- *       whole document is normalized as `platformWriteSync` normalizes it against the file
- *       (`prior`), and the section read back equals the section on disk, line endings
- *       aside. Only the reference is normalized, so a blank line added or removed by hand
- *       still counts; a section normalized alone can differ from it inside the file. Bad
- *       markers keep comparison (a) only.
+ * writes the body generated now, `current` leaves a section that already holds that body,
+ * byte for byte as the write persists it under the marker written now, so the undone
+ * re-spacing cannot widen the write's scope. A section is unedited when it matches one of
+ * `references` (the body generated now, then the fallback body written while the source
+ * was missing), after trimming and collapsing 3+ newlines, either as written or in its
+ * persisted form: the reference replaces the section in the file as read and the whole
+ * document is normalized as `platformWriteSync` normalizes it against the file (`prior`),
+ * line endings aside. Only the reference is normalized, so a hand edit still counts; a
+ * blank line the write added and a person removed is a junction the scoped write keeps,
+ * so it counts as unedited. Bad markers keep the comparison as written only.
  */
 function classifyAutoSection(
   fileContent: string,
@@ -384,17 +382,18 @@ function classifyAutoSection(
   outputPath: string,
   sectionName: string,
   references: string[],
+  startTag: string,
 ): 'edited' | 'replace' | 'current' {
   const currentContent = extractSectionContent(fileContent, sectionName);
   if (currentContent === null) return 'replace';
   const normalize = (s: string) => s.trim().replace(/\n{3,}/g, '\n\n');
-  if (references.some((reference) => normalize(currentContent) === normalize(reference))) return 'replace';
+  const asWritten = references.some((reference) => normalize(currentContent) === normalize(reference));
 
   const endMarker = `<!-- GSD:${sectionName}-end -->`;
   const startIdx = persistedContent.indexOf(`<!-- GSD:${sectionName}-start`);
   const endIdx = persistedContent.indexOf(endMarker);
   const startTagEnd = startIdx === -1 ? -1 : persistedContent.indexOf('-->', startIdx);
-  if (startIdx === -1 || endIdx === -1 || startTagEnd === -1 || startTagEnd + 3 > endIdx) return 'edited';
+  if (startIdx === -1 || endIdx === -1 || startTagEnd === -1 || startTagEnd + 3 > endIdx) return asWritten ? 'replace' : 'edited';
   const before = persistedContent.substring(0, startTagEnd + 3);
   const after = persistedContent.substring(endIdx);
 
@@ -405,13 +404,15 @@ function classifyAutoSection(
   // The section on disk as written: the file normalized against itself only has CRLF
   // turned into LF.
   const current = persist(persistedContent);
-  if (current === null) return 'edited';
+  if (current === null) return asWritten ? 'replace' : 'edited';
   // A reference holding the end-marker text cannot be read back from the file; it keeps
-  // comparison (a) only, as before #7040.
-  const matched = references.findIndex((reference) => !reference.includes(endMarker)
-    && persist(`${before}\n${reference}\n${after}`) === current);
-  if (matched === -1) return 'edited';
-  return matched === 0 ? 'current' : 'replace';
+  // the comparison as written only, as before #7040.
+  const persisted = references.map((reference) => (reference.includes(endMarker)
+    ? null
+    : persist(`${before}\n${reference}\n${after}`)));
+  if (persisted[0] === current && persistedContent.substring(startIdx, startTagEnd + 3) === startTag) return 'current';
+  if (asWritten) return 'replace';
+  return persisted.some((form) => form !== null && normalize(form) === normalize(current)) ? 'replace' : 'edited';
 }
 
 function extractMarkdownSection(content: string | null, sectionName: string): string | null {
@@ -1377,7 +1378,9 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
           const references = fallbackText === undefined || `${heading}\n\n${fallbackText}` === expectedBody
             ? [expectedBody]
             : [expectedBody, `${heading}\n\n${fallbackText}`];
-          const disposition = classifyAutoSection(fileContent, existingContent, outputPath, name, references);
+          const disposition = classifyAutoSection(
+            fileContent, existingContent, outputPath, name, references, `<!-- GSD:${name}-start source:${gen.source} -->`,
+          );
           if (disposition === 'edited') {
             sectionsSkipped.push(name);
             const genIdx = sectionsGenerated.indexOf(name);
