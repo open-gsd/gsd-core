@@ -39,8 +39,6 @@ import {
   appendQuickTaskRow,
   parseMarkdownTable,
   matchTableSchema,
-  escapeCell,
-  splitTableRow,
 } from './markdown-table.cjs';
 import type { Result } from './write-set.cjs';
 import { collectSections } from './markdown-sectionizer.cjs';
@@ -139,7 +137,7 @@ interface QuickBatchItem {
   // a schema-1 loader rebuilds items from the fields it knows, so a record stored
   // under schema 1 would vanish on its next rewrite. They are always the last
   // four keys of an item, in this order, so an in-place upgrade writes the same
-  // bytes the loader would; only `state_row_description` (#6389) follows them.
+  // bytes the loader would.
   /** Set once the `quick-batch update` that persists this item's `depends_on` and `planned_files` lands. */
   planned?: boolean;
   /** The merged record: the item's work is in the checkout and `commit` holds the commit that brought it in. */
@@ -148,13 +146,6 @@ interface QuickBatchItem {
   merge_in_flight?: QuickBatchMergeInFlight | null;
   /** The verifier's status for this item (`--validate`), in the verifier's own vocabulary. */
   verifier_status?: VerifierStatus | null;
-  /**
-   * #6389: the description `completeQuickItem` passes to `appendQuickTaskRow` for this item's row, written to the
-   * manifest before the row (it can differ from `description`). With the id, it identifies the item's row for
-   * `findUnprunableBatchItems`. Absent until a completion writes a row. A schema-2 field: a schema-1 manifest
-   * drops it like any field it does not know, and the completion that records it upgrades the manifest first.
-   */
-  state_row_description?: string;
 }
 
 /** #6531: an item's merge-in-flight record. Both are commit ids, opaque to this module. */
@@ -717,15 +708,11 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
       return { ok: false, reason: `item ${it.quick_id} has an invalid failure_reason field` };
     }
     // #6531: a schema-1 item keeps today's shape (unknown fields are dropped, as
-    // a v1.21.0 loader drops them); a schema-2 item carries its recovery records
-    // and, once its completion recorded it, `state_row_description` (#6389).
+    // a v1.21.0 loader drops them); a schema-2 item carries its recovery records.
     let records: Result<SchemaTwoRecords> | null = null;
     if (schemaVersion === 2) {
       records = validateSchemaTwoRecords(it, it.quick_id);
       if (!records.ok) return records;
-      if (it.state_row_description !== undefined && typeof it.state_row_description !== 'string') {
-        return { ok: false, reason: `item ${it.quick_id} has an invalid state_row_description field` };
-      }
     }
     items.push({
       quick_id: it.quick_id,
@@ -743,7 +730,6 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
       commit: typeof it.commit === 'string' ? it.commit : null,
       failure_reason: typeof it.failure_reason === 'string' ? it.failure_reason : null,
       ...(records ? records.value : {}),
-      ...(records && typeof it.state_row_description === 'string' ? { state_row_description: it.state_row_description } : {}),
     });
   }
 
@@ -917,13 +903,9 @@ const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
  * Mirrors `appendQuickTaskRow`'s own section/table resolution (heading match
  * -> parseMarkdownTable -> matchTableSchema) without modifying it, so the two
  * can never silently diverge on what counts as "the" Quick Tasks table.
- * Given a `description`, the row's Description cell must also be the one
- * `appendQuickTaskRow` writes for it: quick ids are 2 s time blocks, so a row
- * with the id can be another task's (#7006 review).
  */
-function hasQuickTaskRow(stateContent: string, quickId: string, description?: string): boolean {
+function hasQuickTaskRow(stateContent: string, quickId: string): boolean {
   if (!stateContent) return false;
-  const cell = description === undefined ? undefined : splitTableRow(`| ${escapeCell(description)} |`)[0];
   const sections = collectSections(stateContent, (h: HeadingToken) => QUICK_TASKS_HEADING_RE.test(h.text.trim()));
   for (const section of sections) {
     const parsed = parseMarkdownTable(section.body);
@@ -931,7 +913,7 @@ function hasQuickTaskRow(stateContent: string, quickId: string, description?: st
     const match = matchTableSchema(parsed.value.columns);
     if (!match || match.id !== 'QuickTasks') continue;
     for (const row of parsed.value.rows) {
-      if (row['#'] === quickId && (cell === undefined || row.Description === cell)) return true;
+      if (row['#'] === quickId) return true;
     }
   }
   return false;
@@ -949,10 +931,9 @@ interface CompleteQuickItemFields {
  * Completed" row (idempotency key = `quickId`, checked via `hasQuickTaskRow`
  * BEFORE calling `appendQuickTaskRow` — that function itself has no
  * idempotency of its own), then marks the item `complete` in `BATCH.json`.
- * Both steps run inside ONE `withPlanningLock` transaction; before the row it
- * records the row's description on the item (`state_row_description`, #6389).
- * A repeat call for an already-complete item is a no-op (no re-append, no
- * re-write).
+ * Both steps run inside ONE `withPlanningLock` transaction. A repeat call for
+ * an already-complete item is a no-op (no re-append, no re-write), checked
+ * before its row is looked for (#6389).
  *
  * `warnings` passes through `appendQuickTaskRow`'s advisory warnings (#5830:
  * a description over `QUICK_TASK_DESCRIPTION_MAX_CHARS` is written in full
@@ -983,16 +964,19 @@ function completeQuickItem(
         return { ok: true, value: { appended: false, manifest, warnings: [] } };
       }
 
-      // #6531: every write below is prepared (upgraded and size-checked) before the first
-      // one lands, so a refused write leaves both files as they were. The item this call
-      // completes counts as planned if the call upgrades the batch.
+      // #6531: the manifest write is prepared (upgraded and size-checked) before
+      // the STATE row is appended, so a refused write leaves both files as they were.
+      // The item this write completes counts as planned if the write upgrades.
       if (manifest.schema_version === 1) upgradeToSchemaTwo(manifest, plannedAtUpgrade(manifest).add(quickId));
-      const manifestPath = batchManifestPath(ctx, batchId);
+      item.status = 'complete';
+      item.commit = fields.commit;
+      const manifestText = serializeManifest(manifest);
+      if (!manifestText.ok) return manifestText;
 
       const statePath = planningPaths(ctx).state;
       const stateContent = fs.existsSync(statePath) ? fs.readFileSync(statePath, 'utf-8') : '';
 
-      let rowWrite: { recordText: string; stateText: string } | null = null;
+      let appended = false;
       let warnings: string[] = [];
       if (!hasQuickTaskRow(stateContent, quickId)) {
         const appendResult = appendQuickTaskRow(stateContent, {
@@ -1003,27 +987,12 @@ function completeQuickItem(
           quickId,
         });
         if (!appendResult.ok) return appendResult;
-        // #6389: the row's description is recorded on the item (status unchanged) before the row is written,
-        // so a row whose status write fails stays identifiable (findUnprunableBatchItems).
-        item.state_row_description = fields.description;
-        const record = serializeManifest(manifest);
-        if (!record.ok) return record;
-        rowWrite = { recordText: record.value, stateText: appendResult.value.content };
+        platformWriteSync(statePath, appendResult.value.content);
+        appended = true;
         warnings = appendResult.value.warnings;
       }
 
-      item.status = 'complete';
-      item.commit = fields.commit;
-      const text = serializeManifest(manifest);
-      if (!text.ok) return text;
-
-      if (rowWrite !== null) {
-        // A failed record write throws before STATE.md is touched.
-        platformWriteSync(manifestPath, rowWrite.recordText);
-        platformWriteSync(statePath, rowWrite.stateText);
-      }
-      platformWriteSync(manifestPath, text.value);
-      const appended = rowWrite !== null;
+      platformWriteSync(batchManifestPath(ctx, batchId), manifestText.value);
 
       return { ok: true, value: { appended, manifest, warnings } };
     }, clock);
@@ -1295,11 +1264,12 @@ interface UnprunableBatchItem {
  * The items of every batch under `<planning dir>/quick-batches/` (the directory `createBatch` writes, workstream-
  * and project-aware through `planningDir`) that `state prune --keep-recent-quick` (#6389) must not run past, in
  * directory-name order: every `pending` item (it can still run and append its row), and every `failed` or `blocked`
- * item whose own row (its id and the `state_row_description` a schema-2 manifest records; the id alone without one)
- * is already in `stateContent`. `completeQuickItem` completes either status too, and when its STATE write lands but its status
- * write fails the item keeps its status with its row in STATE.md; `resumeBatch` completes it from that row, and a
- * retried completion reads STATE.md only, so a pruned row would be appended again (#7006 review). A failed or blocked
- * item without a row does not count, so such a batch never blocks the prune for good.
+ * item with a row already in `stateContent`. `completeQuickItem` completes either status too, and when its STATE
+ * write lands but its status write fails the item keeps its status with its row in STATE.md; `resumeBatch` completes
+ * it from that row, and a retried completion reads STATE.md only, so a pruned row would be appended again (#7006
+ * review). The row is matched by quick id alone, as `resumeBatch` and `completeQuickItem` match it: another task's
+ * row with that id (quick ids are 2 s time blocks) counts too, so a collision refuses and no row is lost. A failed or
+ * blocked item without a row does not count, so such a batch never blocks the prune for good.
  *
  * Fails closed (`{ok:false}`) on a manifest that cannot be read (a FIFO, device or directory there, or a link to
  * one, is never opened for a blocking read; an absent `BATCH.json` is not a batch), is not JSON, has no `items`
@@ -1342,19 +1312,13 @@ function findUnprunableBatchItems(ctx: ProjectContext, stateContent: string): Re
       return { ok: false, reason: `${manifestPath} is not a readable batch manifest` };
     }
     const batchId = typeof (obj as Record<string, unknown>).batch_id === 'string' ? (obj as Record<string, string>).batch_id : name;
-    // #6531: the record is a schema-2 field; loadBatch drops it from a schema-1 manifest, and so does this read.
-    const schemaTwo = (obj as Record<string, unknown>).schema_version === 2;
     for (const it of (obj as { items: unknown[] }).items) {
       const item = it as Record<string, unknown> | null;
       if (item === null || typeof item !== 'object' || typeof item.status !== 'string' || !VALID_STATUSES.has(item.status)) {
         return { ok: false, reason: `${manifestPath} has an item without a valid status` };
       }
       const quickId = typeof item.quick_id === 'string' ? item.quick_id : '?';
-      // Its own row: the id and the description its completion recorded before writing the row (#7006 review). An
-      // item without the record (a schema-1 manifest, or no completion yet) falls back to the id alone: it blocks
-      // rather than lose a row.
-      const description = schemaTwo && typeof item.state_row_description === 'string' ? item.state_row_description : undefined;
-      if (item.status === 'pending' || (item.status !== 'complete' && hasQuickTaskRow(stateContent, quickId, description))) {
+      if (item.status === 'pending' || (item.status !== 'complete' && hasQuickTaskRow(stateContent, quickId))) {
         unprunable.push({ batchId, quickId, status: item.status });
       }
     }
