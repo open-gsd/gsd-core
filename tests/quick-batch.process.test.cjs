@@ -14,7 +14,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { cleanup, TOOLS_PATH } = require('./helpers.cjs');
-const { runNode, runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runNode, runHook, assertSeamExit, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
 
 const QUICK_BATCH_LIB = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'quick-batch.cjs');
 const PROJECT_CONTEXT_LIB = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs');
@@ -29,11 +29,20 @@ function mkTmpProject(t) {
   return dir;
 }
 
-/** A FIFO at `p`, or false (and the case skipped) where the platform cannot make one. */
+/**
+ * A FIFO at `p`, or false (and the case skipped) where the platform cannot make one: no `mkfifo` binary
+ * (SPAWN_FAILED), one that exits non-zero, or one that exits 0 and creates nothing. A `mkfifo` that did not run to
+ * completion (killed, timed out) is not
+ * "unavailable": requireExited fails the case and names its outcome (TESTING-STANDARDS.md, a helper that spawns).
+ */
 function plantFifo(t, p) {
   const r = runHook(p, [], { interpreter: 'mkfifo' });
-  if (r.outcome !== OUTCOME.EXITED || r.exitCode !== 0) {
-    t.skip(`mkfifo unavailable: outcome ${r.outcome}, exit ${r.exitCode}: ${String(r.stderr).trim()}`);
+  if (r.outcome === OUTCOME.SPAWN_FAILED) {
+    t.skip(`mkfifo unavailable: outcome ${r.outcome}: ${String(r.stderr).trim()}`);
+    return false;
+  }
+  if (requireExited(r, 'mkfifo').exitCode !== 0) {
+    t.skip(`mkfifo cannot make a FIFO here: exit ${r.exitCode}: ${String(r.stderr).trim()}`);
     return false;
   }
   // Some Windows runners resolve `mkfifo` to a binary that exits 0 and creates nothing.
