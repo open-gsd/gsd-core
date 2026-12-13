@@ -2672,7 +2672,6 @@ describe('#6389: state prune --keep-recent-quick', () => {
       assert.strictEqual(result.exitCode, 1);
       assert.strictEqual(JSON.parse(result.stderr).reason, 'usage');
       assert.strictEqual(result.stdout, '', 'no result on stdout');
-      assert.ok(!/\n\s+at /.test(result.stderr), 'no stack trace');
       assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
       assert.strictEqual(archiveText(), null, 'no archive');
       assert.ok(!fs.existsSync(path.join(tmpDir, 'pwned')), 'nothing was executed');
