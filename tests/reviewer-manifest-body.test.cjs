@@ -2159,13 +2159,27 @@ describe('L. Closed hostBehaviors vocabulary (#2801)', () => {
     );
   });
 
-  test('deprecatedHostBehaviorsAreKnownAndShippedByNoManifest', () => {
-    // The set is empty between deprecation windows; the loop then checks nothing.
-    const shipped = shippedHostBehaviorKeys();
-    for (const key of DEPRECATED_HOST_BEHAVIORS) {
-      assert.ok(KNOWN_HOST_BEHAVIORS.has(key), `${key} stays in the vocabulary until it is removed`);
-      assert.ok(!shipped.has(key), `${key} is declared by no shipped manifest`);
+  /**
+   * What is wrong with a deprecated-key set: a key outside the vocabulary
+   * (`unknown`; it must stay until its removal release) or one a shipped
+   * manifest declares (`shipped`). Empty when the set is sound.
+   */
+  function deprecatedHostBehaviorProblems(deprecated, known, shipped) {
+    const problems = [];
+    for (const key of deprecated) {
+      if (!known.has(key)) problems.push({ key, problem: 'unknown' });
+      if (shipped.has(key)) problems.push({ key, problem: 'shipped' });
     }
+    return problems;
+  }
+
+  test('deprecatedHostBehaviorsAreKnownAndShippedByNoManifest', () => {
+    // The real set is empty between deprecation windows; the control rows
+    // below keep the check itself honest while it is.
+    assert.deepEqual(
+      deprecatedHostBehaviorProblems(DEPRECATED_HOST_BEHAVIORS, KNOWN_HOST_BEHAVIORS, shippedHostBehaviorKeys()), [],
+      'every deprecated key stays in the vocabulary and is declared by no shipped manifest',
+    );
   });
 
   test('theDeprecatedKeyCheckPassesAKnownUnshippedKeyAndFailsAnUnknownOrShippedOne', () => {

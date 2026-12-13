@@ -2049,9 +2049,10 @@ const KNOWN_HOST_BEHAVIORS = new Set([
  * `KNOWN_HOST_BEHAVIORS` keys that are deprecated: still honored, so an
  * out-of-tree descriptor that sets one keeps working and draws no warning, but
  * no shipped manifest declares one, and each is removed from the vocabulary in
- * a later release. `tests/reviewer-manifest-body.test.cjs` pins both halves:
- * every key here is in the vocabulary, and none is declared by a shipped
- * manifest.
+ * a later release. `tests/reviewer-manifest-body.test.cjs` checks both halves
+ * for every key here: it is in the vocabulary, and no shipped manifest
+ * declares it. While the set is empty that check runs on nothing; control
+ * rows with a synthetic set keep the check itself tested.
  *
  * Empty between deprecation windows; kept, and exported, so the next alias has
  * a place to go. List each entry with the issue that deprecates it and the one
