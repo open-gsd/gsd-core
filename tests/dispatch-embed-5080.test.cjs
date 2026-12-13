@@ -360,6 +360,31 @@ describe('#5080 by-path root-pin guard: the block line, then a write in the same
     assert.equal(fs.readFileSync(marker, 'utf8'), 'W');
   });
 
+  test("git dir whose path holds a space and a ': the write step writes there and the block line passes", (t) => {
+    const { lane } = makeOrchestratorLane(t, "gsd-5080-git dir it's-");
+    const pin = writeGuardFile(lane, bindGuard(lane), lane);
+    assert.equal(pin.res.exitCode, 0, pin.res.stderr);
+    assert.ok(pin.file.includes(" it's"), pin.file);
+    const marker = path.join(lane, 'gitdir-marker');
+    const r = runBlockThenWrite(pin, lane, marker);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(fs.readFileSync(marker, 'utf8'), 'W');
+  });
+
+  test("guard file whose path holds a space and a ': passes", (t) => {
+    const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-spacefile-');
+    const pin = writeGuardFile(lane, bindGuard(lane), lane);
+    assert.equal(pin.res.exitCode, 0, pin.res.stderr);
+    const dir = path.join(primary, "guard dir it's");
+    fs.mkdirSync(dir);
+    const file = path.join(dir, 'gsd-root-pin.sh');
+    fs.copyFileSync(pin.file, file);
+    const marker = path.join(lane, 'space-marker');
+    const r = runBlockThenWrite({ file, ok: pin.ok }, lane, marker);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(fs.readFileSync(marker, 'utf8'), 'W');
+  });
+
   test('other checkout: prints FATAL, exits 1, and the write does not run', (t) => {
     const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-foreign-');
     const pin = writeGuardFile(lane, bindGuard(lane), lane);
