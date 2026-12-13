@@ -412,7 +412,7 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
       }
     }
   } catch {
-    // Ignore malformed or unreadable global defaults
+    // Best effort: a throw here keeps what was read before it.
   }
 
   const hardcoded: Record<string, unknown> = {

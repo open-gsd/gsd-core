@@ -659,8 +659,8 @@ const NESTED_TWINS: readonly { key: string; section: string; field: string }[] =
 const TEMPLATE_FLAT_KEYS: readonly string[] = Object.freeze(['model_profile', 'commit_docs', 'parallelization', 'search_gitignored']);
 
 /**
- * The twins new-project creation writes under their flat key: every
- * TEMPLATE_FLAT_KEYS setting that has a NESTED_TWINS entry. New-project
+ * The twins the template writes under their flat key: the TEMPLATE_FLAT_KEYS
+ * settings that have a NESTED_TWINS entry. New-project
  * creation copies a layer's nested value into that flat key, so their nested
  * value is read only when it has the setting's default type: copied flat, a
  * string "false" reads as false to config-get but as true to check-commit.

@@ -4860,8 +4860,8 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
   });
 
   // The twins the template writes flat are the loader's FLAT_WRITTEN_TWIN_KEYS, in
-  // both directions: a new project writes each of them flat, and every flat key a
-  // new project writes that has a nested twin is one of them.
+  // both directions: a new project made with no store and no choices writes each
+  // of them flat, and each flat key it writes that has a nested twin is one of them.
   test('the flat-written twins are exactly the twins a new project writes flat', (t) => {
     const { FLAT_WRITTEN_TWIN_KEYS, NESTED_TWINS } = require('../gsd-core/bin/lib/config-loader.cjs');
     const projectDir = tempProject(t);
@@ -5288,9 +5288,9 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
     });
   }
 
-  // The key checks are config-new-project's, and each refusal names the verb that
-  // was run, so a dotted key or a value given to a whole section points the user
-  // at config-save-defaults, not at project creation.
+  // The key checks are config-new-project's, and the dotted-key and section
+  // refusals name the verb that was run, so they point the user at
+  // config-save-defaults, not at project creation.
   for (const [label, settings, opening] of [
     ['a dotted key', { 'workflow.research': true }, 'Invalid choice key "workflow.research" for config-save-defaults.'],
     ['a value given to a section', { workflow: true }, 'Invalid choice "workflow" for config-save-defaults: it is a section'],
@@ -5861,7 +5861,7 @@ describe('#5681: config-new-project reads the store under the #5759 config cap',
 
       assert.ok(created.success, created.error);
       const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
-      // The template has no `mode`, so only a store that is read gives one.
+      // With no choices, the template gives no `mode`: only a store that is read gives one.
       assert.strictEqual(written.mode, seeded ? 'yolo' : undefined);
       assert.strictEqual(Object.hasOwn(written, 'pad'), seeded, 'a key only the store holds');
       assert.strictEqual(readText(), before, 'the store is left as it was');
