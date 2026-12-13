@@ -232,7 +232,7 @@ Research, plan, and verify a phase.
 
 **Smart-zone estimate report (#2631).** Every generated PLAN.md carries an optional `estimate` block (`{tokens, tasks, confidence}`). During the plan-check pass, `gsd-plan-checker` runs each plan's `estimate.tokens` through `estimate-check` against the configurable `workflow.smart_zone_tokens` budget (default `100000`) and reports the result; a plan above budget gets a concrete split recommendation. The report is **advisory and never blocks planning**, and it is skipped with `--skip-verify` since it runs inside the verification pass. `confidence` is derived from how many completed phases carry recorded actuals — `low` means fewer than three, so the figure is not yet calibrated for your project. See [ADR-2629](adr/2629-phase-effort-estimation-calibration.md).
 
-**Prerequisites:** `.planning/ROADMAP.md` exists
+**Prerequisites:** `.planning/ROADMAP.md` exists, `jq` installed (the requirements coverage gate reads each plan's `requirements` frontmatter through it; without it the gate stops instead of reporting coverage)
 **Produces:** `{phase}-RESEARCH.md`, `{phase}-{N}-PLAN.md`, `{phase}-VALIDATION.md`; `{phase}/SKELETON.md` when Walking Skeleton mode fires
 
 **Research-only mode (`--research-phase <N>`):**
@@ -629,7 +629,8 @@ CRUD for phases in ROADMAP.md — add, insert, remove, or edit phases with a sin
 | Flag | Description |
 |------|-------------|
 | (none) | Append a new integer phase to the end of the current milestone |
-| `--insert <N>` | Insert urgent work as a decimal phase (e.g., 3.1) after phase N |
+| `--insert <N>` | Insert urgent work as a decimal phase (e.g., 3.1) after phase N. After a decimal phase N it nests by default (`15.2` → `15.2.1`); bracket phase ids refuse a nested insert after a decimal phase (use `--sibling`) |
+| `--sibling` | With `--insert`, join the parent level instead of nesting (`--insert 15.2 --sibling` → `15.3`) |
 | `--remove <N>` | Remove a future phase and renumber subsequent phases |
 | `--edit <N>` | Edit any field of an existing phase in place |
 | `--force` | Allow editing in-progress or completed phases (used with `--edit`) |
@@ -640,6 +641,7 @@ CRUD for phases in ROADMAP.md — add, insert, remove, or edit phases with a sin
 ```bash
 /gsd-phase "Add authentication system"          # Append new phase with description
 /gsd-phase --insert 3 "Fix auth race condition" # Insert between phase 3 and 4 → creates 3.1
+/gsd-phase --insert 15.2 --sibling "x"          # After a decimal phase: peer 15.3 (default nests as 15.2.1; bracket phase ids refuse that nested form)
 /gsd-phase --remove 7               # Remove phase 7, renumber 8→7, 9→8, etc.
 /gsd-phase --edit 5                 # Edit any field of phase 5
 /gsd-phase --edit 5 --force         # Edit phase 5 even if in-progress or completed
