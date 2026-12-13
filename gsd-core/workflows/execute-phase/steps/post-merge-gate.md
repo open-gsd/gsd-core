@@ -137,7 +137,7 @@ fi # #5822 post_merge_gate
 
 **If the dependency install failed (`✗ Post-merge dependency install failed`):** the block above recorded it in the wave-failure handoff file and skipped the build and test gates. Present the install output as its own failure — a lockfile or registry problem, not a code failure — and offer "Fix now" or "Continue" (same as step 5.8); do not present build or test output.
 
-**If `BUILD_EXIT` is 0 (pass):** `✓ Build gate passed` → proceed to Test gate. (When the dependency install failed, the block printed `⚠ Post-merge build gate skipped` instead and no build ran: that is not a pass — the install failure above is the result.)
+**If `BUILD_EXIT` is 0 and the block printed no `○` skip line (pass):** `✓ Build gate passed` → proceed to Test gate. (When the dependency install failed, the block printed `⚠ Post-merge build gate skipped` instead and no build ran: that is not a pass — the install failure above is the result.)
 
 **If `BUILD_EXIT` is 124 (timeout):** Log warning, treat as non-blocking, continue to Test gate.
 
@@ -232,7 +232,7 @@ fi # #5822 post_merge_gate
 
 **If the block printed the `○` skip line:** report the test gate as skipped, not passed. `TEST_EXIT` is 0, no tests ran, and nothing was recorded in the wave-failure handoff file → continue to orchestrator tracking update.
 
-**If `TEST_EXIT` is 0 (pass):** `✓ Post-merge test gate: {N} tests passed — no cross-plan conflicts` → continue to orchestrator tracking update.
+**If `TEST_EXIT` is 0 and the block printed no `○` skip line (pass):** `✓ Post-merge test gate: {N} tests passed — no cross-plan conflicts` → continue to orchestrator tracking update.
 
 **If `TEST_EXIT` is 124 (timeout):** The runner did not exit within the budget — surface the printed message clearly (watch/dev mode is the likely cause; #1857). Treated as non-blocking (a genuinely long suite may just need a larger `workflow.test_gate_timeout`), but it is NEVER silently ignored — the watch-mode cause is named so the user can fix it (one-shot command / `workflow.test_command` / larger timeout).
 
