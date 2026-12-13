@@ -867,7 +867,7 @@ stale value cannot keep winning or be copied into new projects. Outside a projec
 symlink is written through to its target, so the link survives; a link whose target is missing
 is refused. These keys are never saved: the search flags that new projects detect from this machine
 (`brave_search`, `firecrawl`, `exa_search`, `tavily_search`, `ref_search`, `perplexity`,
-`jina`, `serply_search`). A save that gives one leaves it out and lists it in the result's `skipped`
+`jina`, `serply_search`, `keenable_search`). A save that gives one leaves it out and lists it in the result's `skipped`
 array (`[]` when none was given). Every other key the `config-set` rules accept is saved,
 project-specific settings such as `project_code` or `git.base_branch` included. The store is read the
 way the loader reads every config file: one that cannot be read, is not a regular file (a FIFO
@@ -2477,7 +2477,7 @@ node gsd-tools.cjs learnings prune --older-than 90d
 
 The research cache keeps fetched research so a repeated question is not fetched again. A key is a 64-character lowercase hex SHA-256 of the lower-cased, trimmed `ecosystem`, `library`, `version`, `query` and `kind`; `research-plan` computes it, and the store rejects any other key shape.
 
-`research-plan --input <file>` reads a JSON file `{"questions": [{"text", "kind", "library"?, "version"?}], "ecosystem"?}` and prints `{items: [{question, key, cache?, fetch?}]}`. A question with a fresh cache entry yields `{question, key, cache: {hit: true, stale: false}}` and no `fetch`. A cache miss yields `{question, key, fetch: {provider, query}}`; a stale entry yields the same plus `cache: {hit: true, stale: true}`. A question whose `text` is missing or empty is dropped from `items`. `fetch.provider` is the first available provider in the waterfall for the question's `kind`: `docs` → `context7`, `ref`, `jina`, `websearch`; `web` → `exa`, `tavily`, `perplexity`, `brave`, `serply`, `webrouter`, `websearch`; `scrape` → `firecrawl`, `jina`. Any other `kind` uses the `web` waterfall, and `websearch` is the fallback. `context7`, `jina` (unless the `jina` config value is falsy) and `websearch` are always available; `exa`, `tavily`, `brave`, `firecrawl`, `ref`, `perplexity`, `serply` and `webrouter` are available when the config keys `exa_search`, `tavily_search`, `brave_search`, `firecrawl`, `ref_search`, `perplexity`, `serply_search` and `webrouter_search` respectively are truthy.
+`research-plan --input <file>` reads a JSON file `{"questions": [{"text", "kind", "library"?, "version"?}], "ecosystem"?}` and prints `{items: [{question, key, cache?, fetch?}]}`. A question with a fresh cache entry yields `{question, key, cache: {hit: true, stale: false}}` and no `fetch`. A cache miss yields `{question, key, fetch: {provider, query}}`; a stale entry yields the same plus `cache: {hit: true, stale: true}`. A question whose `text` is missing or empty is dropped from `items`. `fetch.provider` is the first available provider in the waterfall for the question's `kind`: `docs` → `context7`, `ref`, `jina`, `websearch`; `web` → `exa`, `tavily`, `perplexity`, `brave`, `serply`, `keenable`, `webrouter`, `websearch`; `scrape` → `firecrawl`, `jina`. Any other `kind` uses the `web` waterfall, and `websearch` is the fallback. `context7`, `jina` (unless the `jina` config value is falsy) and `websearch` are always available; `exa`, `tavily`, `brave`, `firecrawl`, `ref`, `perplexity`, `serply`, `keenable` and `webrouter` are available when the config keys `exa_search`, `tavily_search`, `brave_search`, `firecrawl`, `ref_search`, `perplexity`, `serply_search`, `keenable_search` and `webrouter_search` respectively are truthy.
 
 | Verb | Arguments | Output |
 |------|-----------|--------|
@@ -2498,7 +2498,7 @@ node gsd-tools.cjs query classify-confidence --provider <id> [--package <name> -
 | `--package <name>`, `--ecosystem <npm\|pypi\|crates>` | Together or not at all | Look up the package's legitimacy verdict (`OK`, `SUS`, `SLOP`) on its registry and use it as ground truth; giving only one of the two is a usage error |
 | `--verified` | No | The finding was corroborated against the official source |
 
-Output: `{provider, package, ecosystem, legitimacyVerdict, verified, confidence}`, with `confidence` one of `HIGH`, `MEDIUM`, `LOW`. Provider authority: `context7` and `ref` are `official`; `jina` and `firecrawl` are `scrape`; `exa`, `tavily`, `perplexity`, `brave`, `serply`, `webrouter` and `websearch` are `web`; any other id is `none`. The first matching rule wins:
+Output: `{provider, package, ecosystem, legitimacyVerdict, verified, confidence}`, with `confidence` one of `HIGH`, `MEDIUM`, `LOW`. Provider authority: `context7` and `ref` are `official`; `jina` and `firecrawl` are `scrape`; `exa`, `tavily`, `perplexity`, `brave`, `serply`, `keenable`, `webrouter` and `websearch` are `web`; any other id is `none`. The first matching rule wins:
 
 | Rule | Confidence |
 |------|------------|

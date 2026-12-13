@@ -322,6 +322,7 @@ const DETECTED_SEARCH_INTEGRATIONS: readonly { key: string; envVar: string; keyF
   { key: 'perplexity', envVar: 'PERPLEXITY_API_KEY', keyFile: 'perplexity_api_key' },
   { key: 'jina', envVar: 'JINA_API_KEY', keyFile: 'jina_api_key' },
   { key: 'serply_search', envVar: 'SERPLY_API_KEY', keyFile: 'serply_api_key' },
+  { key: 'keenable_search', envVar: 'KEENABLE_API_KEY', keyFile: 'keenable_api_key' },
 ];
 
 /** Legacy `depth` values and the `granularity` each one became. */
