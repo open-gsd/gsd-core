@@ -272,8 +272,8 @@
 //   (#6138), so its command-specific checks (git, ssh, a shell's script, eval,
 //   find, watch, a `VAR=…` prefix, the debugger check) never run on it
 //   (`if true; then git -c core.editor='cat .env #' log; fi`), while operands,
-//   `<ref>:<path>`, `source <file>`, redirects and substitutions are still
-//   read; and a key, value or option that arrives through a shell variable
+//   `<ref>:<path>`, `source <file>`, redirects, substitutions and a `BASH_ENV`
+//   it is run with (its own prefix or `env` argument, #5492) are still read; and a key, value or option that arrives through a shell variable
 //   (one `read` or `printf -v` sets included) or a `$( )` output is not
 //   expanded (`E='cat .env #'; git -c core.editor="$E" log`), the `$VAR` gap
 //   above.
@@ -3097,6 +3097,13 @@ function braceWordInPlace(word, cmd) {
   if (cmd === null || !cmd.operands.includes(word)) return false;
   const { base } = cmd;
   if (SEARCH_TOOLS.has(base) || CONTAINER_RUNTIMES.has(base) || SHELL_INTERPRETERS.has(base)) return false;
+  // Nor a command that launches what its operands name (`source`, a reserved word, a runner or wrapper before a
+  // shell: `npx bash /dev/fd/{3..100}`), where a word made may be the fd or file the launched command reads (#5492).
+  if (LAUNCHING_BASES.has(base)) return false;
+  for (const w of cmd.operands) {
+    if (w === word) break;
+    if (isLauncherWord(w.text)) return false;
+  }
   // echo and printf print their operands for whatever reads their output, a shell among them (reconstructedScript).
   return !['xargs', 'find', 'find.exe', 'watch', 'git', 'git.exe', 'cp', 'mv', 'echo', 'printf'].includes(base);
 }
@@ -3737,8 +3744,9 @@ function tokenize(str, reading) {
     if (ch === '<' || ch === '>' || (ch === '&' && str[i + 1] === '>')) {
       let fd = '';
       // A `{name}` word right before it opens a new fd (`{fd}<<< x`); it stays a word, and the op records it (#5492).
-      const namedFd = hasWord && quoted === 'none' && /^\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(buf) ? buf : '';
-      if (hasWord && quoted === 'none' && /^\d+$/.test(buf)) {
+      const namedFd = hasWord && quoted === 'none' && !escaped && /^\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(buf) ? buf : '';
+      // A backslash in it makes it a plain word (`\2<f` is the operand `2` and a redirect), as a quote does.
+      if (hasWord && quoted === 'none' && !escaped && /^\d+$/.test(buf)) {
         fd = buf;
         buf = '';
         hasWord = false;
@@ -5255,7 +5263,10 @@ const INHERITED_STARTUP_VARS = [...STARTUP_FILE_VARS].filter((name) => name !== 
 // bound the value is a secret. Every reading of the two variables judges a value here and nowhere else (#5492).
 function startupFileValueRead(value) {
   const secret = operandNamesSecret(value) || paramVariantsMatch(value, namesSecretOperand) !== null;
-  return { secret, fd: !secret && (isFdPath(value) || paramVariantsMatch(value, isFdPath) !== null) };
+  // A brace group in a declaration builtin's operand makes a word each, the last one set (`export
+  // BASH_ENV=/dev/fd/{100..3}`), so a value under /dev holding one may be an fd path.
+  const braced = value.includes('{') && value.includes('/dev');
+  return { secret, fd: !secret && (isFdPath(value) || braced || paramVariantsMatch(value, isFdPath) !== null) };
 }
 
 // The protected file a `BASH_ENV=` / `ENV=` assignment before the command names, or null. The assignment is one the
@@ -7179,6 +7190,30 @@ const DEFINING_BASES = new Set(['function', 'eval', 'source', '.']);
 // leading reserved words, or its first word when it has none, `cmd` resolveCommand's reading of what follows them,
 // `words` its commandWords and `bare` whether it has no reserved word, so `cmd` is the segment's own reading; null for
 // a segment with no words.
+// Where the command starts past a segment's leading reserved words: `time` and its `-p`, the reserved words that
+// lead a command (SEGMENT_LEADING_RESERVED), and `for NAME do` / `select NAME do`, whose body this segment holds.
+// { at, word }: the index past them and the reserved word last skipped; null when no reserved word leads it, so a
+// bare segment (`time` alone included) keeps its one reading. Quoted or escaped words are no reserved words.
+function pastLeadingKeywords(words) {
+  let i = 0;
+  let word = null;
+  const plain = (k) => k < words.length && plainWord(words[k]);
+  for (;;) {
+    if (plain(i) && words[i].text === 'time') {
+      i++;
+      while (plain(i) && words[i].text === '-p') i++;
+    } else if (plain(i) && SEGMENT_LEADING_RESERVED.has(words[i].text)) {
+      word = words[i++].text;
+    } else if (plain(i) && (words[i].text === 'for' || words[i].text === 'select') && plain(i + 2) && words[i + 2].text === 'do') {
+      word = 'do';
+      i += 3;
+    } else {
+      break;
+    }
+  }
+  return word === null || i >= words.length ? null : { at: i, word };
+}
+
 function segmentHeads(bySeg, maxSeg) {
   const heads = [];
   for (let s = 0; s <= maxSeg; s++) {
@@ -7359,8 +7394,11 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenA
     const startupWords = startupFileInWords(words);
     if (startupWords !== null) return secretRead(startupWords);
     // Usually one reading; two where `time` took assignments, the earlier one first (commandReadings). With no
-    // reserved word in front, the last is the one segmentHeads read from the same words, so it is not resolved again.
-    const readings = commandReadings(words, true, heads[s] !== null && heads[s].bare ? heads[s].cmd : undefined);
+    // reserved word in front and the same words (commandWords drops a `{name}` fd word, these keep it), the last is
+    // the one segmentHeads read, so it is not resolved again.
+    const head = heads[s];
+    const sameHead = head !== null && head.bare && head.words.length === words.length;
+    const readings = commandReadings(words, true, sameHead ? head.cmd : undefined);
     // #6142: a brace word past the budget stands only where its command judges it by name (the last reading).
     if (budgetHit === null) {
       const placed = readings[readings.length - 1];
@@ -7369,16 +7407,21 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenA
     }
     const heredocs = heredocsBySeg.get(s) || [];
     const cmds = readings.length === 1 ? (readings[0] === null ? [] : readings) : readings.filter((cmd) => cmd !== null);
-    // Past a leading reserved word (`! `, `then `, `do `, `coproc `) the command is the one segmentHeads resolved with
-    // the words skipped: its own assignments and `env` arguments set BASH_ENV for it, so they are read there. It is read
-    // as run by the reserved word, not by its base: no shell or `source` scan of its own runs behind one (#6138), so an
-    // fd value reads the stdin here whatever the command is.
-    const head = heads[s];
-    if (head !== null && !head.bare && head.cmd !== null) {
-      ctx.shellVars = shellVarFrame(scriptScope, head.cmd.assigns);
-      const hit = startupFileRead(head.cmd, head.reserved[0], !DECLARATION_BUILTINS.has(head.cmd.base), heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
-      ctx.shellVars = scriptScope;
-      if (hit) return hit;
+    // Past a leading reserved word (`! `, `then `, `do `, `coproc `, also after `time [-p]` and in `for NAME do`) the
+    // command is resolved again with those words skipped: its own assignments and `env` arguments set BASH_ENV for
+    // it, so they are read there. It is read as run by the reserved word, not by its base: no shell or `source` scan
+    // of its own runs behind one (#6138), so an fd value reads the stdin here whatever the command is.
+    const keyword = pastLeadingKeywords(words);
+    let innerBase = null;
+    if (keyword !== null) {
+      const inner = resolveCommand(words.slice(keyword.at));
+      if (inner !== null) {
+        innerBase = inner.base;
+        ctx.shellVars = shellVarFrame(scriptScope, inner.assigns);
+        const hit = startupFileRead(inner, keyword.word, !DECLARATION_BUILTINS.has(inner.base), heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
+        ctx.shellVars = scriptScope;
+        if (hit) return hit;
+      }
     }
     for (const cmd of cmds) {
       const { base, operands } = cmd;
@@ -7386,7 +7429,9 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenA
       // A prefix's variables reach this command and everything it runs.
       ctx.shellVars = shellVarFrame(scriptScope, cmd.assigns);
       // An assignment with no command after it sources nothing; `export` / `declare` themselves run no bash.
-      const startupHit = startupFileRead(cmd, base, !DECLARATION_BUILTINS.has(base), heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
+      // A declaration builtin behind a reserved word (`! BASH_ENV=/dev/stdin export X=1`) runs no bash either.
+      const declares = DECLARATION_BUILTINS.has(base) || (innerBase !== null && DECLARATION_BUILTINS.has(innerBase));
+      const startupHit = startupFileRead(cmd, base, !declares, heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
       if (startupHit) return startupHit;
 
       // The command word holds a default (`${x:-cat} .env`, `time ${x:-cat .env}`): the segment is read as the script it

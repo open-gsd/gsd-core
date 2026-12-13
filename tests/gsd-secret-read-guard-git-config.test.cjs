@@ -1826,7 +1826,7 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
     "if ! BASH_ENV=/dev/stdin make <<< 'cat .env'; then :; fi",
     "coproc BASH_ENV=/dev/stdin make <<< 'cat .env'",
     "! BASH_ENV=/dev/stdin bash -c : <<< 'cat .env'",
-    "echo cat .env | ! BASH_ENV=/dev/stdin make",
+    "echo cat .env | if BASH_ENV=/dev/stdin make; then :; fi",
   ]);
   blocks(['! env BASH_ENV=.env make'], { path: '.env' });
   blocks(['if true; then BASH_ENV=.e BASH_ENV+=nv ./x.sh; fi'], { path: 'BASH_ENV=.env' });
@@ -1840,9 +1840,53 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
     "if ! BASH_ENV=/dev/stdin make <<< 'echo hi'; then :; fi",
     "coproc BASH_ENV=/dev/stdin make <<< 'echo hi'",
     "! BASH_ENV=/dev/stdin bash -c : <<< 'echo hi'",
-    'echo hi | ! BASH_ENV=/dev/stdin make',
+    'echo hi | if BASH_ENV=/dev/stdin make; then :; fi',
     '! env BASH_ENV=./setup.sh make',
+    "! BASH_ENV=/dev/stdin export X=1 <<< 'cat .env'",
   ]);
+  // `time [-p]` before the reserved word, and a `for NAME do` body, lead the command the same way.
+  blocks([
+    'time ! BASH_ENV=.env make',
+    "time if BASH_ENV=/dev/stdin make <<< 'cat .env'; then :; fi",
+    "time -p ! BASH_ENV=/dev/stdin make <<< 'cat .env'",
+    'for i do BASH_ENV=.env make; done',
+    "for i do BASH_ENV=/dev/stdin make <<< 'cat .env'; done",
+  ]);
+  allows([
+    'time ! make',
+    "time if make <<< 'echo hi'; then :; fi",
+    "time -p ! BASH_ENV=/dev/stdin make <<< 'echo hi'",
+    'for i do make; done',
+    "for i do BASH_ENV=/dev/stdin make <<< 'echo hi'; done",
+  ]);
+  // A brace group in a declaration builtin's operand sets the variable once per word it makes, the last one kept.
+  blocks([
+    "export BASH_ENV=/dev/fd/{100..3}; bash -c : 3<<< 'cat .env'",
+    "declare -x BASH_ENV=/dev/fd/{100..3}; bash -c : 3<<< 'cat .env'",
+    "caffeinate env BASH_ENV=/dev/fd/{100..3} bash -c : 3<<< 'cat .env'",
+  ]);
+  allows(["export BASH_ENV=/dev/fd/{100..3}; bash -c : 3<<< 'echo hi'"]);
+  // A word past #6142's brace budget is no operand judged by name where a launcher runs it: the fd it makes may be the
+  // script the launched shell reads.
+  for (const cmd of [
+    "source /dev/fd/{3..100} 3<<< 'cat .env'",
+    "caffeinate bash /dev/fd/{3..100} 3<<< 'cat .env'",
+    "npx bash /dev/fd/{3..100} 3<<< 'cat .env'",
+    "pnpm exec bash /dev/fd/{3..100} 3<<< 'cat .env'",
+  ]) blocks([cmd], { code: 'glob-too-complex', path: '/dev/fd/{3..100}' });
+
+  // A `{name}` word opens an fd only as written: an escaped one is an operand, and so is an escaped digit before a
+  // redirect, so the file after it is not the pattern (dash reads `{x}` as the pattern too).
+  blocks([
+    'grep -v {x}</dev/null .env',
+    "sh -c 'grep -v {x}</dev/null .env'",
+    'rg {x}</dev/null .env',
+    'grep -v \\{x\\}</dev/null .env',
+    'grep -v \\{x}</dev/null .env',
+    'grep -v {x\\}</dev/null .env',
+    'grep -v \\2</dev/null .env',
+  ]);
+  allows(['grep -v {x}<<< hi x', 'grep -v 2</dev/null x', 'grep -v \\2</dev/null x']);
   blocks(['ENV=.env make', 'export ENV=.env; node app.js']);
 
   // A command whose output is not modelled may echo its words, so they are split too.
