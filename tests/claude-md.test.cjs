@@ -537,7 +537,7 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
 
   for (const [label, edit] of [
     ['a second empty line under a heading', (body) => body.replace('## Languages\n\n', '## Languages\n\n\n')],
-    ['spaces at the start of the section', (body) => body.replace(/^\n/, '\n  ')],
+    ['spaces before the first line', (body) => body.replace(/^\n/, '\n  ')],
   ]) {
     test(`#7040: ${label} of a section the write re-spaced does not count as a hand edit`, () => {
       writePlanning(tmpDir, 'codebase/STACK.md', ISSUE_STACK);

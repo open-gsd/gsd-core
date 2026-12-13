@@ -2225,7 +2225,7 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
   opts.writeSeams?.afterPathWalk?.();
   // #5165: a Markdown write is scoped to what it changed relative to the file it replaces.
   let prior = opts.prior;
-  if (prior === undefined && opts.verbatim !== true) {
+  if (prior === undefined && opts.verbatim !== true && path.extname(filePath).toLowerCase() === '.md') {
     prior = markdownWritePrior(filePath, opts.encoding ?? 'utf-8');
   }
   const { content: normalized, encoding } = normalizeContent(filePath, content, { ...opts, prior });
