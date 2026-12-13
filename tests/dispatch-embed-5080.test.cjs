@@ -329,6 +329,11 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     // The fixture's premise, checked in the same kind of shell: the guard text fits, and 40 more bytes do not.
     const probe = path.join(lane, 'limit-probe');
     const pre = bash(`${limit}printf '%s\\n' ${shellQuote(guard)} > ${shellQuote(bashPath(probe))} && ! printf '%040d\\n' 0 | cat >> ${shellQuote(bashPath(probe))}`, lane);
+    if (pre.exitCode !== 0 && process.platform === 'darwin') {
+      // On macos-latest (bash 3.2.57) this probe exits 1 with nothing on stderr, so the fixture cannot set up its case there.
+      t.skip('the ulimit -f fixture cannot set up its case on this macOS');
+      return;
+    }
     assert.equal(pre.exitCode, 0, `the guard text must fit the limit and the ok line must not:\n${pre.stderr}`);
     const { res, file } = writeGuardFile(lane, guard, lane, limit);
     assert.equal(res.exitCode, 1, res.stderr);
