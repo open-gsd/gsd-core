@@ -40,7 +40,7 @@ function extractBashBlocks(content) {
 }
 const os = require('os');
 const { runGsdTools, createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
-const { runNode, runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runNode, runHook, assertSeamExit, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
@@ -919,15 +919,14 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
           '--run-dir', tmpDir, '--cwd', tmpDir, '--explicit', 'claude',
           '--cap-id', 'code-review', '--point', 'execute:post', '--raw']
         : ['invoke', '--slug', 'claude', '--run-dir', tmpDir, '--repo-root', tmpDir, '--json'];
-      const result = runNode(
+      const result = requireExited(runNode(
         [GSD_TOOLS_BIN, 'review-lane', ...routeArgs],
         {
           cwd: tmpDir,
-          timeoutMs: PROBE_TIMEOUT_MS,
           input: 'src/foo.ts\n',
           env: { ...process.env, PATH: `${shimDir}${path.delimiter}${process.env.PATH}` },
         },
-      );
+      ), `review-lane ${route}`);
       assert.strictEqual(result.exitCode, 0, `review-lane ${route} failed, stderr: ${result.stderr || ''}`);
       assert.ok(fs.existsSync(seenArgv), `review-lane ${route} never ran the claude shim; stdout was: ${result.stdout}`);
       // The run dir is per-call temp state; normalise it so two routes' argv compare.
