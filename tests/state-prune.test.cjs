@@ -2832,8 +2832,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
   // and its BATCH.json status write fails, the item keeps its status and its row is in STATE.md, the state
   // resumeBatch completes. Pruning that row would let a retried completion append it a second time (its check reads
   // STATE.md only), so such an item blocks the quick prune until a resume completes it; then the prune runs. The
-  // completion's description differs from the manifest's (the CLI accepts any): the row's identity is the one
-  // completeQuickItem records on the item before it writes the row.
+  // completion's description differs from the manifest's (the CLI accepts any): the row is found by its quick id.
   for (const status of ['failed', 'blocked']) {
     test(`a ${status} item whose completion wrote its row but not its manifest blocks the quick prune until a resume completes it`, () => {
       write(stateDoc({ phase: null }));
@@ -2872,56 +2871,33 @@ describe('#6389: state prune --keep-recent-quick', () => {
   }
 
   // #7006 review (Codex): quick ids are 2 s time blocks, and /gsd-quick's init never checks the ids a batch reserved,
-  // so an unrelated task can carry a failed item's id. Once completeQuickItem has recorded the description of the row
-  // it writes for the item, only a row with that id and that description protects it; another task's row must not
-  // block the prune. Here the completion recorded its description and then failed before writing the row.
+  // so an unrelated task can carry a failed item's id. The prune matches rows by quick id alone, as resumeBatch and
+  // completeQuickItem do, and BATCH.json records nothing more (#7006 review of 2026-12-13, Major 1): a row with the
+  // item's id blocks even when it is another task's, so a collision refuses instead of losing a row. Here the
+  // completion failed before writing the row, and an unrelated /gsd-quick task then logged a row with the same id.
   for (const status of ['failed', 'blocked']) {
-    test(`a ${status} item does not block the quick prune because an unrelated task's row shares its id`, () => {
+    test(`a ${status} item blocks the quick prune on any row with its quick id, an unrelated task's included (fails closed)`, () => {
       write(stateDoc({ phase: null }));
       const { batchId, manifestPath } = batchWith([status]);
       const quickId = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')).items[0].quick_id;
+      const manifestBefore = fs.readFileSync(manifestPath);
       failWritesTo(statePath, 'EIO');
       const done = completeQuickItem(stubProjectContext(tmpDir), batchId, quickId, { description: 'recovered', date: DAY, commit: 'c' });
       endFaults();
       assert.strictEqual(done.ok, false, 'the STATE.md write failed');
-      assert.strictEqual(JSON.parse(fs.readFileSync(manifestPath, 'utf-8')).items[0].state_row_description, 'recovered');
+      assert.deepStrictEqual(fs.readFileSync(manifestPath), manifestBefore, 'the failed completion left BATCH.json as it was');
       const appended = appendQuickTaskRow(fs.readFileSync(statePath, 'utf-8'),
         { description: 'an unrelated /gsd-quick task', date: DAY, commit: 'c', quickId });
       assert.strictEqual(appended.ok, true, appended.reason);
       fs.writeFileSync(statePath, appended.value.content);
-      const result = cli('--keep-recent-quick', '0');
-      assert.strictEqual(result.exitCode, 0, result.error);
-      assert.deepStrictEqual(tableIds(), []);
-      assert.strictEqual(archiveText().split(quickId).length - 1, 1, 'the unrelated row is archived');
+      const before = fs.readFileSync(statePath);
+      const refused = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent-quick', '0'], tmpDir);
+      assert.strictEqual(refused.exitCode, 1);
+      assert.strictEqual(JSON.parse(refused.error).reason, 'quick_batch_unfinished');
+      assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
+      assert.strictEqual(archiveText(), null, 'no archive');
     });
   }
-
-  test('completeQuickItem records the row description on the item before it writes the row: a failed record write leaves STATE.md untouched', () => {
-    write(stateDoc({ phase: null }));
-    const { batchId, manifestPath } = batchWith(['failed']);
-    const quickId = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')).items[0].quick_id;
-    const before = fs.readFileSync(statePath);
-    failWritesTo(manifestPath, 'EIO');
-    const done = completeQuickItem(stubProjectContext(tmpDir), batchId, quickId, { description: 'recovered', date: DAY, commit: 'c' });
-    endFaults();
-    assert.strictEqual(done.ok, false);
-    assert.deepStrictEqual(fs.readFileSync(statePath), before, 'no row without its record');
-    assert.strictEqual(JSON.parse(fs.readFileSync(manifestPath, 'utf-8')).items[0].state_row_description, undefined);
-  });
-
-  // A manifest written before completeQuickItem recorded the row's description has no record: the item's id alone
-  // then counts, so a row with its id blocks even when it is another task's (no row is lost; a collision refuses).
-  test('a failed item without a recorded row description blocks the quick prune on any row with its id', () => {
-    write(stateDoc({ phase: null }));
-    const { manifestPath } = batchWith(['failed']);
-    const quickId = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')).items[0].quick_id;
-    const appended = appendQuickTaskRow(fs.readFileSync(statePath, 'utf-8'),
-      { description: 'an unrelated /gsd-quick task', date: DAY, commit: 'c', quickId });
-    fs.writeFileSync(statePath, appended.value.content);
-    const refused = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent-quick', '0'], tmpDir);
-    assert.strictEqual(refused.exitCode, 1);
-    assert.strictEqual(JSON.parse(refused.error).reason, 'quick_batch_unfinished');
-  });
 
   test('a batch item with a status outside the batch schema blocks the quick prune (it cannot be shown not pending)', () => {
     write(stateDoc());
