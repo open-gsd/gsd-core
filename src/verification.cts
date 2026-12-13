@@ -1972,6 +1972,19 @@ function verifierTurnedOff(phaseDir: string, ctx: ProjectContext): boolean {
  */
 const GATES_RECORD_FILE = 'GATES.json';
 
+/** #6943 (Nit 1 on #7070): the most bytes a gates record may hold. The writer's record is under 100 bytes. */
+const GATES_RECORD_MAX_BYTES = 4096;
+
+/**
+ * The gates record's bytes as the reader and the writer both take them (Nit 2 on #7070): an
+ * `O_NOFOLLOW` open checked with fstat, refused past GATES_RECORD_MAX_BYTES before it is read
+ * (`platformReadBytesSync`). Throws on a link (ELOOP), a non-regular file or an oversized one;
+ * null when there is no record.
+ */
+function readGatesRecordBytes(file: string): Buffer | null {
+  return platformReadBytesSync(file, { noFollow: true, maxBytes: GATES_RECORD_MAX_BYTES });
+}
+
 /**
  * The phase's plan set as the gates saw it: every plan and summary file on
  * disk (superseded ones included), by phase-relative name and content (CRLF
@@ -2003,8 +2016,9 @@ interface GatesRecordSeams { afterConfinementCheck?: () => void; afterRecordChec
  * set. It is read from the validated directory's realpath, never through a
  * symlink: lstat first (where the platform has no `O_NOFOLLOW`, this is the
  * only link check), then an `O_NOFOLLOW` open checked with fstat and read
- * through that descriptor (`platformReadBytesSync`), so a record swapped for a
- * link after the lstat fails the open. The directory is re-validated after the
+ * through that descriptor (`readGatesRecordBytes`), so a record swapped for a
+ * link after the lstat fails the open. A record over GATES_RECORD_MAX_BYTES is
+ * never parsed. The directory is re-validated after the
  * read (`samePhaseDir`), so one swapped for a link after the check is caught.
  */
 function gatesRecordedForPlanSet(phaseDir: string, ctx: ProjectContext, seams?: GatesRecordSeams): boolean {
@@ -2012,14 +2026,15 @@ function gatesRecordedForPlanSet(phaseDir: string, ctx: ProjectContext, seams?: 
   if (validated === null) return false;
   const file = path.join(validated.real, GATES_RECORD_FILE);
   try {
-    if (!fs.lstatSync(file).isFile()) return false;
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.size > GATES_RECORD_MAX_BYTES) return false;
   } catch {
     return false;
   }
   seams?.afterRecordCheck?.();
   let recorded: unknown;
   try {
-    const bytes = platformReadBytesSync(file, { noFollow: true });
+    const bytes = readGatesRecordBytes(file);
     if (bytes === null) return false;
     recorded = JSON.parse(bytes.toString('utf-8'));
   } catch {
@@ -2531,7 +2546,10 @@ function cmdVerificationRecordGates(ctx: ProjectContext, phaseDirArg: string | u
  * and the directory is re-validated after the write. A swap the write or the re-check catches
  * answers `phase_directory_changed`; a record the re-check finds is removed only when this run
  * wrote it and the file at that path still has the `dev`/`ino` taken right after the write. Remaining limit: a swap landing between the
- * guard's last stat and the rename is caught only by the re-check, after the rename.
+ * guard's last stat and the rename is caught only by the re-check, after the rename. An existing
+ * record is read the way the reader reads it (`readGatesRecordBytes`): one that became a link,
+ * grew past the cap or cannot be read is rewritten, so `recorded: true` never names a record the
+ * reader would not take.
  */
 function recordGatesForPhase(phaseDir: string, ctx: ProjectContext, seams?: GatesRecordSeams): Record<string, unknown> {
   const refuse = (reason: string) => ({ recorded: false, reason });
@@ -2549,8 +2567,10 @@ function recordGatesForPhase(phaseDir: string, ctx: ProjectContext, seams?: Gate
   if (existing !== null && !existing.isFile()) return refuse('gates_record_not_a_file');
   seams?.afterRecordCheck?.();
   const content = `${JSON.stringify({ plan_set_digest: digest }, null, 2)}\n`;
+  // Read as the reader reads it, so the answer cannot disagree with it: a record that became a link,
+  // grew past the cap or cannot be read counts as none, and is rewritten (Nit 2 on #7070).
   let current: string | null = null;
-  try { current = fs.readFileSync(file, 'utf-8'); } catch { /* no record yet */ }
+  try { current = readGatesRecordBytes(file)?.toString('utf-8') ?? null; } catch { /* rewritten below */ }
   seams?.afterConfinementCheck?.();
   // The file this run wrote (its dev/ino taken right after the write), or null when it wrote nothing.
   let written: fs.BigIntStats | null = null;
