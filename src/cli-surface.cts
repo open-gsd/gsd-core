@@ -249,8 +249,16 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   },
   // `--json` is accepted and ignored: the index is JSON either way and callers pass it.
   'phase-plan-index': { positionals: 2, booleanFlags: JSON_FLAG },
-  // #6978: `--milestone` scopes the lookup to one milestone. Repeatable only so the handler can refuse a second one.
-  'find-phase': { positionals: 2, valueFlags: ['milestone'], repeatableFlags: ['milestone'], nonEmptyFlags: ['milestone'] },
+  // #6978: `--milestone` (or `--milestone=`) scopes the lookup to one milestone; a second one is refused. Tokens past
+  // the phase were always ignored, so `rest` keeps that (Hyrum's Law); only `--milestone` is read from them.
+  'find-phase': {
+    positionals: 'rest',
+    valueFlags: ['milestone'],
+    eqFlags: ['milestone'],
+    nonEmptyFlags: ['milestone'],
+    singleFlags: ['milestone'],
+    workstreamScoped: true,
+  },
   'state-snapshot': { positionals: 1 },
   'summary-extract': { positionals: 2, valueFlags: ['fields'] },
   websearch: { positionals: 2, valueFlags: ['freshness', 'limit'] },

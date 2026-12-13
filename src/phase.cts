@@ -622,25 +622,22 @@ function cmdPhaseTddApplicable(ctx: ProjectContext, args: string[], raw: boolean
 const FIND_PHASE_MILESTONE_RE = /^[vV]?\d[A-Za-z0-9._-]{0,62}$/;
 
 /**
- * #6978: the one milestone a `find-phase --milestone` names, or null without the flag. The CLI seam declares the flag
- * repeatable only so a second milestone is refused here instead of silently dropped.
+ * #6978: the milestone a `find-phase --milestone` names, or null without the flag. The CLI seam has already refused a
+ * missing, empty or second value.
  */
-function findPhaseMilestone(milestone: string | readonly string[] | null | undefined): string | null {
-  const values = milestone == null ? [] : typeof milestone === 'string' ? [milestone] : [...milestone];
-  if (values.length === 0) return null;
-  if (values.length > 1) error('find-phase: --milestone given more than once; name one milestone', ERROR_REASON.USAGE);
-  const value = values[0];
-  if (!FIND_PHASE_MILESTONE_RE.test(value)) {
-    error(`find-phase: --milestone ${JSON.stringify(value.slice(0, 80))} is not a milestone version; write it 1.0 or v1.0`, ERROR_REASON.USAGE);
+function findPhaseMilestone(milestone: string | null | undefined): string | null {
+  if (milestone == null) return null;
+  if (!FIND_PHASE_MILESTONE_RE.test(milestone)) {
+    error(`find-phase: --milestone ${JSON.stringify(milestone.slice(0, 80))} is not a milestone version; write it 1.0 or v1.0`, ERROR_REASON.USAGE);
   }
-  return value;
+  return milestone;
 }
 
 function cmdFindPhase(
   ctx: ProjectContext,
   phase: string,
   raw: boolean,
-  options: { milestone?: string | readonly string[] | null } = {},
+  options: { milestone?: string | null } = {},
 ): void {
   requireProjectContext(ctx, 'cmdFindPhase');
   const cwd = ctx.projectRoot;

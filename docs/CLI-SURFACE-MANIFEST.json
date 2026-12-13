@@ -312,13 +312,19 @@
     {
       "verb": "find-phase",
       "aliases": [],
-      "positionals": 2,
+      "positionals": "rest",
       "flags": {
-        "milestone": "repeatable"
+        "milestone": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "workstreamScoped": true,
+      "eq": [
+        "milestone"
+      ],
       "nonEmpty": [
+        "milestone"
+      ],
+      "single": [
         "milestone"
       ]
     },

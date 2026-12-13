@@ -391,8 +391,8 @@ Without the flag, `find-phase` searches the active `phases/`, then every
 that matches. After `--reset-phase-numbers` several milestones reuse the same
 numbers, so that answer can belong to another milestone.
 
-`--milestone <version>` (written `1.0` or `v1.0`) searches only that
-milestone's phases:
+`--milestone <version>` (or `--milestone=<version>`, written `1.0` or `v1.0`)
+searches only that milestone's phases:
 
 - its archive, `milestones/v<version>-phases/`;
 - the active `phases/`, only when `<version>` is the current milestone (the one
@@ -403,7 +403,8 @@ milestone's phases:
 with no directory on disk searches nothing and answers `found: false` with
 `searched_directories: []`. A value that is not a milestone version (no leading
 digit after the optional `v`, a path separator, whitespace), an empty value, or
-`--milestone` given twice is a `usage` error and nothing is searched.
+`--milestone` given twice is a `usage` error and nothing is searched. Other
+tokens after the phase are ignored, with or without the flag, as before.
 `/gsd-audit-milestone` resolves each phase with `--milestone "v${VERSION#v}"`.
 
 ### `find-phase` plan/summary counts (live vs physical)
