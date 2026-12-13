@@ -696,6 +696,9 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
 
   describe('#7040: properties over generated source documents', () => {
     const fc = require('./helpers/fast-check-setup.cjs');
+    // Each case runs generate-claude-md two to four times on a fresh project, so these
+    // properties run 50 cases instead of the shared 200; the seed stays pinned.
+    const RUNS = { numRuns: 50 };
     // Source documents are built here, line by line, never from the generator or the write
     // under test (fixture provenance, #2371). Marker text (`<!--`, `-->`) inside a source
     // document is outside #7040 and is excluded.
@@ -747,7 +750,7 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
         } finally {
           cleanup(dir);
         }
-      }));
+      }), RUNS);
     });
 
     test('#7040: plain runs over changing sources and then --auto with nothing edited skip no section', () => {
@@ -766,7 +769,7 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
         } finally {
           cleanup(dir);
         }
-      }));
+      }), RUNS);
     });
 
     test('#7040: a line added by hand to one section is kept and skips exactly that section', () => {
@@ -788,7 +791,7 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
         } finally {
           cleanup(dir);
         }
-      }));
+      }), RUNS);
     });
   });
 });
