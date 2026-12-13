@@ -114,9 +114,10 @@ describe('handoff-grammar-readers-registered (#6797)', () => {
  * `verification.status` once, with a hard stop on a failure, takes the status and the owner's next step from that one
  * answer, each with a hard stop, and lists exactly the owner's closed set; nothing in the workflow reads the report's
  * own status, the owner is called once, and `VERIFICATION` and `VERIFICATION_STATUS` are each assigned once. The 5d
- * matrix keys every row on that set, with a row per member, satisfied from `passed` rows alone and, under `passed`, a
- * row for a `? NEEDS HUMAN` requirement that no catch-all `passed` row above it shadows; the schema lists the same set
- * plus `orphaned`.
+ * matrix keys every row on that set, with a row per member, satisfied only from a member that completes the phase
+ * (`verificationCompletesPhase`: `passed`, and #6943's `skipped`, which has no report, so only where its SUMMARY lists
+ * the requirement) and, under `passed`, a row for a `? NEEDS HUMAN` requirement that no catch-all `passed` row above it
+ * shadows; the schema lists the same set plus `orphaned`.
  * The real workflow passes; each edit below breaks one rule and must be a finding. The `(control)` rows pass without
  * #6812 too: they pin the contract's own plumbing, not the fix.
  */
@@ -192,6 +193,8 @@ describe('audit-milestone-verification-owner (#6812)', () => {
     ['the unparseable row gives partial', verdictIn('unparseable', 'partial'), MATRIX],
     ['the phase_dir_not_found row gives partial', verdictIn('phase_dir_not_found', 'partial'), MATRIX],
     ['a missing row gives satisfied', verdictIn('missing', 'satisfied'), MATRIX],
+    // #6943 (ADR-3180 Amendment 11): a skipped phase has no report, so its SUMMARY is the only evidence for a requirement.
+    ['the skipped row for a missing SUMMARY gives satisfied', replaceLine(/^(\| skipped +\| any +\| missing +\|.*)\*\*[a-z]+\*\*/m, '$1**satisfied**'), MATRIX],
     ['a matrix row is keyed on a status outside the set', replaceLine(/^(\| phase_dir_not_found .*\n)/m, '$1| verified | any | any | any | **satisfied** |\n'), MATRIX],
     ['the ? NEEDS HUMAN row is removed', replaceLine(/^\| passed +\| `\? NEEDS HUMAN`.*\n/m, ''), MATRIX],
     ['the ? NEEDS HUMAN row gives satisfied', replaceLine(reportRow('? NEEDS HUMAN'), '$1**satisfied**$2'), MATRIX],

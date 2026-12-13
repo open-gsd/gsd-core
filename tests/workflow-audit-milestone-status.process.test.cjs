@@ -4,7 +4,8 @@
  * #6812: /gsd-audit-milestone step 2 takes each phase's verification status from its owner, `verification.status`,
  * never from the report's own `status:`, and step 5c reads the SUMMARY files of the directory step 2 resolved. The
  * blocks are run here as written, under a real bash: with the real CLI on fixtures (a passed report whose covered file
- * changed reads `stale`; an archived, decimal or workstream phase is read where it lies; an ambiguous number stops the
+ * changed reads `stale`; an executed phase with `workflow.verifier: false` and its gates recorded reads `skipped`,
+ * #6943; an archived, decimal or workstream phase is read where it lies; an ambiguous number stops the
  * audit; another milestone's archive or an active phase is not this milestone's, and stops the audit when this
  * milestone has an archive of its own; each stop has its own exit status), and with a stub CLI for the exit-status property (a failed, refused or unreadable read stops the block
  * before anything reads its answer; an answer is recorded as given). The `(control)` row is the stale row's baseline:
@@ -110,6 +111,18 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
     return { dir, home };
   }
 
+  // #6943: an executed phase with workflow.verifier false and no report, after the verify step recorded its gates.
+  function skippedPhase(t) {
+    const { dir, home } = project(t, {
+      '.planning/config.json': JSON.stringify({ workflow: { verifier: false } }),
+      [`${PHASE_DIR}/01-01-PLAN.md`]: '---\nphase: 01\nplan: 01\n---\n\n# Plan\n',
+      [`${PHASE_DIR}/01-01-SUMMARY.md`]: '---\nphase: 01\nplan: 01\n---\n\n# Summary\n',
+    });
+    const recorded = runGsdTools(['verification', 'record-gates', PHASE_DIR], dir);
+    assert.ok(recorded.success, recorded.error);
+    return { dir, home };
+  }
+
   const at = (dir, name = '01-VERIFICATION.md') => `${dir}/${name}`;
   const S = VERIFICATION_STATUS;
   for (const [title, make, options, expected, expectedDir] of [
@@ -119,6 +132,7 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
     ['a gaps_found report records gaps_found', (t) => project(t, { [at(PHASE_DIR)]: report('status: gaps_found') }), {}, S.GAPS_FOUND, PHASE_DIR],
     ['a report with broken frontmatter records unparseable', (t) => project(t, { [at(PHASE_DIR)]: report('status: [unclosed') }), {}, S.UNPARSEABLE, PHASE_DIR],
     ['a phase with no report records missing', (t) => project(t, { [`${PHASE_DIR}/`]: '' }), {}, S.MISSING, PHASE_DIR],
+    ['an executed phase with workflow.verifier false and its gates recorded records skipped (#6943)', (t) => skippedPhase(t), {}, S.SKIPPED, PHASE_DIR],
     ['a report without a status records missing', (t) => project(t, { [at(PHASE_DIR)]: report('phase: 01') }), {}, S.MISSING, PHASE_DIR],
     ['a phase with no directory records phase_dir_not_found, not a refusal', (t) => project(t, { [at(PHASE_DIR)]: report('status: passed') }), { phase: '07' }, S.PHASE_DIR_NOT_FOUND, undefined],
     ["an archived phase of the audited milestone is read in its archive directory", (t) => project(t, { [at(ARCHIVED_DIR)]: report('status: passed') }), { version: '1.0' }, S.PASSED, ARCHIVED_DIR],
