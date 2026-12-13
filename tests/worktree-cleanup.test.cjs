@@ -1762,27 +1762,28 @@ describe('durable wave worktree manifest contract (#4853)', () => {
   const os = require('node:os');
   const { cleanup, readFileNormalized } = require('./helpers.cjs');
   const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-  const { runHook, runGit, runNode } = require('./helpers/process-seam.cjs');
-  const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+  const { requireExited, runHook, runGit, runNode } = require('./helpers/process-seam.cjs');
 
   // Measured constant: unseenSites is 0, so these spawns go through the seam.
   function runBashFile(scriptPath, options = {}) {
-    const result = runHook(scriptPath, [], {
+    const result = requireExited(runHook(scriptPath, [], {
       interpreter: 'bash',
       cwd: options.cwd,
       env: options.env,
-      timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
-    });
+    }), `bash ${path.basename(scriptPath)}`);
     return { status: result.exitCode, stdout: result.stdout, stderr: result.stderr };
   }
 
   function runNodeFile(args, options = {}) {
-    const result = runNode(args, {
+    const result = requireExited(runNode(args, {
       cwd: options.cwd,
       env: options.env,
-      timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
-    });
+    }), `node ${args.join(' ')}`);
     return { status: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+  }
+
+  function runGitChecked(args, options = {}) {
+    return requireExited(runGit(args, options), `git ${args.join(' ')}`);
   }
   const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
   const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -2284,7 +2285,7 @@ ${creationBash}
     const dirRes = runFor('01-directory', (manifestPath) => {
       fs.mkdirSync(manifestPath);
     });
-    assert.notEqual(dirRes.exitCode, 0, `a directory at the manifest path must fail. stderr: ${dirRes.stderr}`);
+    assert.notEqual(dirRes.status, 0, `a directory at the manifest path must fail. stderr: ${dirRes.stderr}`);
     assert.match(String(dirRes.stderr), /BLOCKED: pre-existing wave manifest found at/);
     assert.equal(fs.statSync(path.join(repo, '.planning', 'phases', '01-directory', 'wave-1-manifest.json')).isDirectory(), true);
 
@@ -2303,7 +2304,7 @@ ${creationBash}
       }
     });
     if (symlinkBlocked === null) {
-      assert.notEqual(linkRes.exitCode, 0, `a symlink at the manifest path must fail. stderr: ${linkRes.stderr}`);
+      assert.notEqual(linkRes.status, 0, `a symlink at the manifest path must fail. stderr: ${linkRes.stderr}`);
       assert.match(String(linkRes.stderr), /BLOCKED: pre-existing wave manifest found at/);
       assert.equal(fs.lstatSync(path.join(repo, '.planning', 'phases', '02-symlink', 'wave-1-manifest.json')).isSymbolicLink(), true);
     }
@@ -2498,7 +2499,7 @@ ${creationBash}
     const res1 = runNodeFile([GSD_TOOLS, 'commit', '-m', 'docs(01): update plan 1'], { cwd: root });
     assert.equal(res1.status, 0, `implicit commit should succeed: ${res1.stderr?.toString()}`);
     assert.notEqual(
-      runGit(['ls-files', '--error-unmatch', '.planning/phases/01-sample/wave-1-manifest.json'], { cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).exitCode,
+      runGitChecked(['ls-files', '--error-unmatch', '.planning/phases/01-sample/wave-1-manifest.json'], { cwd: root }).exitCode,
       0,
       'wave-1-manifest.json must NOT be tracked after implicit commit',
     );
@@ -2527,12 +2528,12 @@ ${creationBash}
     const res2 = runNodeFile([GSD_TOOLS, 'commit', '-m', 'docs(02): update plan 2', '--files', '.planning/phases/02-dir'], { cwd: root });
     assert.equal(res2.status, 0, `explicit dir commit should succeed: ${res2.stderr?.toString()}`);
     assert.notEqual(
-      runGit(['ls-files', '--error-unmatch', '.planning/phases/02-dir/wave-1-manifest.json'], { cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).exitCode,
+      runGitChecked(['ls-files', '--error-unmatch', '.planning/phases/02-dir/wave-1-manifest.json'], { cwd: root }).exitCode,
       0,
       'wave-1-manifest.json must NOT be tracked after explicit directory commit',
     );
     assert.equal(
-      runGit(['ls-files', '--error-unmatch', '.planning/phases/02-dir/PLAN.md'], { cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).exitCode,
+      runGitChecked(['ls-files', '--error-unmatch', '.planning/phases/02-dir/PLAN.md'], { cwd: root }).exitCode,
       0,
       'PLAN.md must be tracked after explicit directory commit',
     );
@@ -2561,12 +2562,12 @@ ${creationBash}
     const res = runNodeFile([GSD_TOOLS, 'commit', '-m', 'docs(01): add plan'], { cwd: app });
     assert.equal(res.status, 0, `subdirectory commit should succeed: ${res.stderr?.toString()}`);
     assert.notEqual(
-      runGit(['--literal-pathspecs', 'ls-files', '--error-unmatch', 'app/[id]/.planning/phases/01-a/wave-1-manifest.json'], { cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).exitCode,
+      runGitChecked(['--literal-pathspecs', 'ls-files', '--error-unmatch', 'app/[id]/.planning/phases/01-a/wave-1-manifest.json'], { cwd: root }).exitCode,
       0,
       'the wave manifest under app/[id]/.planning must not be committed',
     );
     assert.equal(
-      runGit(['--literal-pathspecs', 'ls-files', '--error-unmatch', 'app/[id]/.planning/phases/01-a/PLAN.md'], { cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).exitCode,
+      runGitChecked(['--literal-pathspecs', 'ls-files', '--error-unmatch', 'app/[id]/.planning/phases/01-a/PLAN.md'], { cwd: root }).exitCode,
       0,
       'the plan next to it must be committed',
     );
@@ -2594,7 +2595,7 @@ ${creationBash}
     const res3 = runNodeFile([GSD_TOOLS, 'commit', '-m', 'docs(02): update state', '--files', '.planning/phases/02-dir/STATE.md', '.planning/phases/02-dir/wave-1-manifest.json'], { cwd: root });
     assert.equal(res3.status, 0, `explicit file commit should succeed: ${res3.stderr?.toString()}`);
     assert.notEqual(
-      runGit(['ls-files', '--error-unmatch', '.planning/phases/02-dir/wave-1-manifest.json'], { cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).exitCode,
+      runGitChecked(['ls-files', '--error-unmatch', '.planning/phases/02-dir/wave-1-manifest.json'], { cwd: root }).exitCode,
       0,
       'wave-1-manifest.json must NOT be tracked even when explicitly passed in --files',
     );
@@ -2634,7 +2635,7 @@ ${creationBash}
     assert.equal(json.committed, false);
     assert.equal(json.reason, 'nothing_to_commit');
     assert.notEqual(
-      runGit(['ls-files', '--error-unmatch', '.planning/phases/01-sample/wave-1-manifest.json'], { cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).exitCode,
+      runGitChecked(['ls-files', '--error-unmatch', '.planning/phases/01-sample/wave-1-manifest.json'], { cwd: root }).exitCode,
       0,
       'manifest must not be tracked',
     );
@@ -2660,7 +2661,7 @@ ${creationBash}
     gitOrThrow(['add', '-f', '.planning/phases/03-tracked/wave-1-manifest.json'], { cwd: root });
     gitOrThrow(['commit', '-q', '-m', 'track manifest explicitly'], { cwd: root });
     assert.equal(
-      runGit(['ls-files', '--error-unmatch', '.planning/phases/03-tracked/wave-1-manifest.json'], { cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).exitCode,
+      runGitChecked(['ls-files', '--error-unmatch', '.planning/phases/03-tracked/wave-1-manifest.json'], { cwd: root }).exitCode,
       0,
       'manifest3 must initially be tracked',
     );
@@ -2674,12 +2675,12 @@ ${creationBash}
     assert.equal(res4.status, 0, `commit should succeed: ${res4.stderr?.toString()}`);
     // Check that manifest3 is STILL tracked in git (NOT deleted/untracked by cmdCommit)
     assert.equal(
-      runGit(['ls-files', '--error-unmatch', '.planning/phases/03-tracked/wave-1-manifest.json'], { cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).exitCode,
+      runGitChecked(['ls-files', '--error-unmatch', '.planning/phases/03-tracked/wave-1-manifest.json'], { cwd: root }).exitCode,
       0,
       'manifest3 must remain tracked in git (no accidental git rm --cached)',
     );
     // Check that the modified working tree changes were NOT committed (git diff shows modification against HEAD)
-    const diff = runGit(['diff', 'HEAD', '--', '.planning/phases/03-tracked/wave-1-manifest.json'], { cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).stdout;
+    const diff = runGitChecked(['diff', 'HEAD', '--', '.planning/phases/03-tracked/wave-1-manifest.json'], { cwd: root }).stdout;
     assert.match(diff, /modified/, 'working tree modification must NOT have been committed to git history');
   });
 
@@ -2755,7 +2756,7 @@ ${creationBash}
     assert.equal(isWaveManifestPath(nestedPlanningManifest, rootCtx), false);
 
     // Git pathspec exclude check: git ls-files with WAVE_MANIFEST_PATHSPEC_EXCLUDES should exclude wave manifests
-    const lsFiles = runGit(['ls-files', '--others', '--', ...WAVE_MANIFEST_PATHSPEC_EXCLUDES], { cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).stdout.split('\n').filter(Boolean);
+    const lsFiles = runGitChecked(['ls-files', '--others', '--', ...WAVE_MANIFEST_PATHSPEC_EXCLUDES], { cwd: root }).stdout.split('\n').filter(Boolean);
 
     assert.ok(!lsFiles.includes('.planning/wave-1-manifest.json'), 'git pathspec must exclude .planning/wave-1-manifest.json');
     assert.ok(!lsFiles.includes('.planning/phases/01-foo/wave-2-manifest.json'), 'git pathspec must exclude .planning/phases/01-foo/wave-2-manifest.json');
