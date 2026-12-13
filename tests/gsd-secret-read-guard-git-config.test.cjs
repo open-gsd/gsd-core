@@ -1864,8 +1864,18 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
     "export BASH_ENV=/dev/fd/{100..3}; bash -c : 3<<< 'cat .env'",
     "declare -x BASH_ENV=/dev/fd/{100..3}; bash -c : 3<<< 'cat .env'",
     "caffeinate env BASH_ENV=/dev/fd/{100..3} bash -c : 3<<< 'cat .env'",
+    "export BASH_ENV=/de{v,x}/fd/{100..3}; bash -c : 3<<< 'cat .env'",
+    "export BASH_ENV=/proc/self/fd/{100..3}; make 3<<< 'cat .env'",
+    "export BASH_ENV=/dev/fd/${n}; make 3<<< 'cat .env'",
+    "BASH_ENV=/dev/fd/$n make 3<<< 'cat .env'",
+    "export BASH_ENV=${d}/stdin; make <<< 'cat .env'",
   ]);
-  allows(["export BASH_ENV=/dev/fd/{100..3}; bash -c : 3<<< 'echo hi'"]);
+  allows([
+    "export BASH_ENV=/dev/fd/{100..3}; bash -c : 3<<< 'echo hi'",
+    "export BASH_ENV=x{1..100}; make <<< 'echo hi'",
+    'BASH_ENV=$HOME/.bashrc make',
+    "export BASH_ENV=/dev/fd/${n}; make 3<<< 'echo hi'",
+  ]);
   // A word past #6142's brace budget is no operand judged by name where a launcher runs it: the fd it makes may be the
   // script the launched shell reads.
   for (const cmd of [

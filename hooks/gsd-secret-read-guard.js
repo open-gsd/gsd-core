@@ -5264,9 +5264,12 @@ const INHERITED_STARTUP_VARS = [...STARTUP_FILE_VARS].filter((name) => name !== 
 function startupFileValueRead(value) {
   const secret = operandNamesSecret(value) || paramVariantsMatch(value, namesSecretOperand) !== null;
   // A brace group in a declaration builtin's operand makes a word each, the last one set (`export
-  // BASH_ENV=/dev/fd/{100..3}`), so a value under /dev holding one may be an fd path.
-  const braced = value.includes('{') && value.includes('/dev');
-  return { secret, fd: !secret && (isFdPath(value) || braced || paramVariantsMatch(value, isFdPath) !== null) };
+  // BASH_ENV=/dev/fd/{100..3}`), and past #6142's budget the word stands as written, so a value holding one may be
+  // an fd path whatever the group spells (`/de{v,x}/fd/{100..3}`, `/proc/self/fd/{100..3}`): it fails closed.
+  const braced = value.includes('{') && (value.includes(',') || value.includes('..'));
+  // A `$` the reader does not resolve (`/dev/fd/$n`, `${d}/stdin`) may make one too, so it fails closed the same way.
+  const unresolved = value.includes('$');
+  return { secret, fd: !secret && (isFdPath(value) || braced || unresolved || paramVariantsMatch(value, isFdPath) !== null) };
 }
 
 // The protected file a `BASH_ENV=` / `ENV=` assignment before the command names, or null. The assignment is one the
