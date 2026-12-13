@@ -2168,6 +2168,19 @@ describe('L. Closed hostBehaviors vocabulary (#2801)', () => {
     }
   });
 
+  test('theDeprecatedKeyCheckPassesAKnownUnshippedKeyAndFailsAnUnknownOrShippedOne', () => {
+    // Control rows for the check above: the real set is empty between
+    // deprecation windows, so a synthetic set proves the check still fails.
+    const known = new Set(['liveKey', 'oldAlias']);
+    const shipped = new Set(['liveKey']);
+    assert.deepEqual(deprecatedHostBehaviorProblems(new Set(['oldAlias']), known, shipped), [],
+      'a known key no manifest ships passes');
+    assert.deepEqual(deprecatedHostBehaviorProblems(new Set(['ghostAlias']), known, shipped),
+      [{ key: 'ghostAlias', problem: 'unknown' }], 'a key outside the vocabulary fails');
+    assert.deepEqual(deprecatedHostBehaviorProblems(new Set(['oldAlias']), known, new Set(['liveKey', 'oldAlias'])),
+      [{ key: 'oldAlias', problem: 'shipped' }], 'a key a shipped manifest declares fails');
+  });
+
   test('noShippedCapabilityDrawsAHostBehaviorWarning', () => {
     // The closure must be inert for everything that ships today. If this fails,
     // closing the vocabulary broke a real capability rather than a hypothetical one.
