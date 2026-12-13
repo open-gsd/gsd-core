@@ -1725,7 +1725,7 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     assert.deepEqual(JSON.parse(envRun.stdout).plans.map((plan) => plan.id), ['01-01'], 'the block reads the workstream its arguments name');
   });
 
-  test('every phase-plan-index read of the run passes --ws as the host\'s other queries do', () => {
+  test('the step 1, --wave and refresh reads of phase-plan-index carry the --ws token', () => {
     const ws = 'phase-plan-index ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}"';
     const steps = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps');
     for (const file of [WORKFLOW_PATH, path.join(steps, 'wave-refresh.md'), path.join(steps, 'partial-wave.md')]) {

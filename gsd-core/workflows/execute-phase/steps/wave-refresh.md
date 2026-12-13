@@ -48,7 +48,7 @@ change at a refresh.
    - every plan of the finished wave failed: `failure_handling`'s systemic stop, whatever was chosen.
 3. **Re-read the index** from the orchestrator's worktree with the block below. Fenced blocks are separate
    shells, so it sets the phase number again, parses the run's `--ws` from its arguments as
-   `parse_args` and `steps/verify-phase-goal.md` do, and re-pins the root the way the `execute_waves`
+   `initialize` and `steps/verify-phase-goal.md` do, and re-pins the root the way the `execute_waves`
    cwd-drift guard does (#48). It fails closed: it stops on a failed read, and on an answer that carries a
    top-level `error` or no plans, which is how `phase-plan-index` reports a phase it cannot find or that
    matches more than one directory, with exit 0.
