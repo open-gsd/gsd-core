@@ -19,9 +19,7 @@ const path = require('node:path');
 
 const { createTempGitProject, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const conversion = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { runHook, runGit, requireExited } = require('./helpers/process-seam.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const TOOLS_PATH = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -51,24 +49,30 @@ function configPath(dir) {
   return path.join(dir, '.planning', 'config.json');
 }
 
+// Runs one fixture git command through the seam with its default bound and returns its stdout.
+function git(dir, args) {
+  const r = requireExited(runGit(args, { cwd: dir }), `git ${args[0]}`);
+  assert.equal(r.exitCode, 0, `git ${args.join(' ')} exited ${r.exitCode}\n${r.stderr}`);
+  return r.stdout;
+}
+
 // Writes and commits the config, so HEAD is an ordinary one-parent commit (the fixture's first commit is a root).
 function writeWorkflowConfig(dir, workflow) {
   const config = { workflow: { build_command: 'touch build.ran', test_command: 'touch test.ran', ...workflow } };
   fs.writeFileSync(configPath(dir), JSON.stringify(config, null, 2));
-  gitOrThrow(['add', '-f', '.planning/config.json'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-  gitOrThrow(['commit', '-q', '-m', 'config'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+  git(dir, ['add', '-f', '.planning/config.json']);
+  git(dir, ['commit', '-q', '-m', 'config']);
 }
 
 // Leaves HEAD at a two-parent merge, the shape step 5.5's `--no-ff` merge of a worktree branch produces.
 function mergeABranch(dir) {
-  const git = (args) => gitOrThrow(args, { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-  const base = git(['rev-parse', '--abbrev-ref', 'HEAD']).trim();
-  git(['checkout', '-q', '-b', 'executor-branch']);
+  const base = git(dir, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+  git(dir, ['checkout', '-q', '-b', 'executor-branch']);
   fs.writeFileSync(path.join(dir, 'executor-work.txt'), 'work\n');
-  git(['add', 'executor-work.txt']);
-  git(['commit', '-q', '-m', 'executor work']);
-  git(['checkout', '-q', base]);
-  git(['merge', '-q', '--no-ff', '-m', 'merge executor-branch', 'executor-branch']);
+  git(dir, ['add', 'executor-work.txt']);
+  git(dir, ['commit', '-q', '-m', 'executor work']);
+  git(dir, ['checkout', '-q', base]);
+  git(dir, ['merge', '-q', '--no-ff', '-m', 'merge executor-branch', 'executor-branch']);
 }
 
 function gateEnv(dir) {
@@ -81,7 +85,7 @@ function gateEnv(dir) {
 function runBlock(dir, name, body, exitVar) {
   const scriptPath = path.join(dir, `.${name}.sh`);
   fs.writeFileSync(scriptPath, `${body}\nprintf '\\nGATE-RESULT ${exitVar}=%s\\n' "$${exitVar}"\n`);
-  const r = runHook(scriptPath, [], { interpreter: 'bash', cwd: dir, env: gateEnv(dir), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+  const r = requireExited(runHook(scriptPath, [], { interpreter: 'bash', cwd: dir, env: gateEnv(dir) }), name);
   assert.equal(r.exitCode, 0, `${name} exited ${r.exitCode}\n${r.summary}`);
   return r.stdout;
 }
