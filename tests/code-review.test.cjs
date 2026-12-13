@@ -40,7 +40,7 @@ function extractBashBlocks(content) {
 }
 const os = require('os');
 const { runGsdTools, createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
-const { runNode, runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runNode, runHook, assertSeamExit, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
@@ -1243,10 +1243,13 @@ describe('CR-INTEGRATION: workflow integration points', () => {
 // #6926: the reviewer-lane point read, the lane dispatch and the reviewer hook
 // render resolved from the AMBIENT workstream, dropping the --ws the run was
 // started with. Fences share no shell state, so each affected fence re-derives
-// GSD_WS from $ARGUMENTS itself and forwards ${GSD_WS:+--ws=${GSD_WS##* }}.
+// GSD_WS from $ARGUMENTS itself and forwards it. The dispatch fence runs `review-lane dispatch-step`,
+// which declares --ws as a spaced value flag, so it uses ${GSD_WS:+--ws} ${GSD_WS:+"${GSD_WS##* }"};
+// the reviewer-rules fence keeps the file's `--ws=` form (${GSD_WS:+--ws=${GSD_WS##* }}).
 // ────────────────────────────────────────────────────────────────────────
 describe('#6926: code-review.md forwards --ws to the point read, lane dispatch and hook render', () => {
-  const WS_FLAG = '${GSD_WS:+--ws=${GSD_WS##* }}';
+  const WS_SPACED = '${GSD_WS:+--ws} ${GSD_WS:+"${GSD_WS##* }"}';
+  const WS_EQ = '${GSD_WS:+--ws=${GSD_WS##* }}';
   const workflowSrc = fs.readFileSync(path.join(WORKFLOWS_DIR, 'code-review.md'), 'utf-8');
 
   /** Raw text of every closed ```bash fence (content lines only). */
@@ -1313,7 +1316,11 @@ describe('#6926: code-review.md forwards --ws to the point read, lane dispatch a
         `printf '%s' "$CODE_REVIEW_POINT" > ${JSON.stringify(out('point.txt'))}`,
         `printf '%s' "$REVIEWER_POINT" > ${JSON.stringify(out('rules-point.txt'))}`,
       ].join('\n');
-      const result = runHook('-c', [driver], { interpreter: 'bash', cwd: tmpDir, timeoutMs: PROBE_TIMEOUT_MS });
+      // The driver is multi-line: write it to a file and run `bash <file>` so no
+      // newline or quote survives a `-c` argv round-trip (Windows mangles it).
+      const driverPath = out('driver.sh');
+      fs.writeFileSync(driverPath, driver);
+      const result = requireExited(runHook(driverPath, [], { interpreter: 'bash', cwd: tmpDir }), 'the #6926 fence driver');
       assertSeamExit(assert, result, 0, `driver failed: stdout=${result.stdout} stderr=${result.stderr}`);
       const lines = (name) => (fs.existsSync(out(name)) ? splitLines(fs.readFileSync(out(name), 'utf8')).filter(Boolean) : []);
       return {
@@ -1332,6 +1339,8 @@ describe('#6926: code-review.md forwards --ws to the point read, lane dispatch a
     for (const fence of bashFences(workflowSrc)) {
       const fenceLines = splitLines(fence);
       const derives = fenceLines.some((l) => /^\s*GSD_WS=/.test(l));
+      // dispatch-step declares --ws as a spaced value flag (src/cli-surface.cts), so its fence uses the spaced form.
+      const WS_FLAG = fenceLines.some((l) => l.includes('review-lane dispatch-step')) ? WS_SPACED : WS_EQ;
       for (const l of fenceLines) {
         const isCall = /\bgsd_run (?:loop render-hooks|query config-get workflow\.code_review_point|review-lane dispatch-step)(?![\w-])/.test(l)
           && !/^\s*#/.test(l);
@@ -1354,10 +1363,12 @@ describe('#6926: code-review.md forwards --ws to the point read, lane dispatch a
 
   test('the dispatch_reviewer_lanes fence forwards --ws to the point read and to dispatch-step', () => {
     const { calls, dispatchArgs, point } = runFence(substituteArgs(dispatchFence(), '--codex --ws B'), { argv: ['--codex', '--ws', 'B'] });
-    assert.ok(calls.includes('query config-get workflow.code_review_point --ws=B --raw'),
+    assert.ok(calls.includes('query config-get workflow.code_review_point --ws B --raw'),
       `the point read must carry the started workstream, got calls: ${calls.join(' | ')}`);
     assert.equal(point, 'execute:post');
-    assert.deepStrictEqual(dispatchArgs.filter((a) => a.startsWith('--ws')), ['--ws=B'],
+    assert.deepStrictEqual(dispatchArgs.filter((a) => a.startsWith('--ws')), ['--ws'],
+      `dispatch-step must carry exactly one --ws, got argv: ${dispatchArgs.join(' ')}`);
+    assert.equal(dispatchArgs[dispatchArgs.indexOf('--ws') + 1], 'B',
       `dispatch-step resolves hooks and lane effort, so it must carry the started workstream, got argv: ${dispatchArgs.join(' ')}`);
     assert.equal(dispatchArgs[dispatchArgs.indexOf('--point') + 1], 'execute:post');
   });

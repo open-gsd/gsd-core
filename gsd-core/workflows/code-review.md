@@ -671,7 +671,7 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 CODE_REVIEW_POINT_STDERR=$(mktemp)
-CODE_REVIEW_POINT=$(gsd_run query config-get workflow.code_review_point ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>"$CODE_REVIEW_POINT_STDERR") || {
+CODE_REVIEW_POINT=$(gsd_run query config-get workflow.code_review_point ${GSD_WS:+--ws} ${GSD_WS:+"${GSD_WS##* }"} --raw 2>"$CODE_REVIEW_POINT_STDERR") || {
   # #4209 RQ-03: `config-get` already resolves capabilities/code-review/capability.json's own
   # declared schema default (execute:post) in the normal case — this fallback is reached only
   # when the config-get COMMAND ITSELF fails, an already-anomalous state that must be visible,
@@ -722,7 +722,7 @@ elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
   # second dispatch must not overwrite them. commit_review removes it once the reviewer has read the evidence; an
   # early exit leaves it on disk, the same accepted trade-off as review.md's gather_context/cleanup pair.
   LANE_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gsd-review-lanes-XXXXXX")
-  DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step ${GSD_WS:+--ws=${GSD_WS##* }} \
+  DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step ${GSD_WS:+--ws} ${GSD_WS:+"${GSD_WS##* }"} \
     --repo-root "$REPO_ROOT" --depth "$REVIEW_DEPTH" --base-sha "$DIFF_BASE" \
     --run-dir "$LANE_RUN_DIR" --explicit "$EXPLICIT_JOINED" \
     --cap-id code-review --point "$CODE_REVIEW_POINT" --raw)
@@ -845,9 +845,9 @@ fi
 ```
 
 Gather the capability review rules for this reviewer (#4790): active `contribution` hooks with `into: code-reviewer`
-at the review's loop point (`workflow.code_review_point`, default `execute:post`), in the run's workstream (#6926;
-`GSD_WS` is re-derived because fences share no state). Advisory: any failure leaves them out and never blocks the
-review. They go in once, beside — never instead of — `${AGENT_SKILLS_REVIEWER}`:
+at the review's loop point (`workflow.code_review_point`, default `execute:post`), in the run's workstream (#6926).
+Advisory: any failure leaves them out and never blocks the review. They go in once, beside — never instead of —
+`${AGENT_SKILLS_REVIEWER}`:
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
