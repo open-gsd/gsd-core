@@ -75,33 +75,60 @@ function mergeABranch(dir) {
   git(dir, ['merge', '-q', '--no-ff', '-m', 'merge executor-branch', 'executor-branch']);
 }
 
-function gateEnv(dir) {
+// Commits a lockfile change after recording the pre-merge HEAD where #6511's dependency install reads it. Step 5.5
+// writes that record on its worktree merge path, which a serial run does not take, so the rows write it themselves.
+function changeLockfileAcrossWave(dir) {
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ packageManager: 'npm@10.0.0' }));
+  fs.writeFileSync(path.join(dir, 'package-lock.json'), '{"lockfileVersion":3}\n');
+  git(dir, ['add', 'package.json', 'package-lock.json']);
+  git(dir, ['commit', '-q', '-m', 'manifest']);
+  const handoff = path.join(git(dir, ['rev-parse', '--absolute-git-dir']).trim(), 'gsd-handoff');
+  fs.mkdirSync(handoff, { recursive: true });
+  fs.writeFileSync(path.join(handoff, 'pre-merge-head'), git(dir, ['rev-parse', 'HEAD']));
+  fs.writeFileSync(path.join(dir, 'package-lock.json'), '{"lockfileVersion":3,"wave":1}\n');
+  git(dir, ['add', 'package-lock.json']);
+  git(dir, ['commit', '-q', '-m', 'lockfile']);
+}
+
+// An `npm` shell function that appends one line of its arguments to GSD_TEST_NPM_LOG, so a row sees whether the gate
+// ran the install (`npm ci`). The install runs as `bash -c "$INSTALL_CMD"`, and a non-interactive bash sources
+// BASH_ENV first, so the function wins.
+function stubNpm(dir) {
+  const file = path.join(dir, '.npm-stub.sh');
+  fs.writeFileSync(file, 'npm() { printf \'%s\\n\' "$*" >> "$GSD_TEST_NPM_LOG"; }\n');
+  return { BASH_ENV: file, GSD_TEST_NPM_LOG: path.join(dir, 'install.ran') };
+}
+
+function gateEnv(dir, extraEnv) {
   const env = { ...process.env, ...homeSandboxEnv(dir), RUNTIME_DIR: ROOT, GSD_TEST_TOOLS: TOOLS_PATH };
   delete env.CLAUDE_ENV_FILE;
-  return env;
+  delete env.BASH_ENV; // a host's own BASH_ENV would run in every block; only stubNpm's may
+  return { ...env, ...extraEnv };
 }
 
 // Runs one fenced block in its own bash process, as the orchestrator does, and reports its exit variable.
-function runBlock(dir, name, body, exitVar) {
+function runBlock(dir, name, body, exitVar, extraEnv) {
   const scriptPath = path.join(dir, `.${name}.sh`);
   fs.writeFileSync(scriptPath, `${body}\nprintf '\\nGATE-RESULT ${exitVar}=%s\\n' "$${exitVar}"\n`);
-  const r = requireExited(runHook(scriptPath, [], { interpreter: 'bash', cwd: dir, env: gateEnv(dir) }), name);
+  const r = requireExited(runHook(scriptPath, [], { interpreter: 'bash', cwd: dir, env: gateEnv(dir, extraEnv) }), name);
   assert.equal(r.exitCode, 0, `${name} exited ${r.exitCode}\n${r.summary}`);
   return r.stdout;
 }
 
-function runGate(dir) {
+function runGate(dir, extraEnv) {
   const content = fs.readFileSync(POST_MERGE_GATE, 'utf-8');
   const stepA = bashFenceAfter(content, STEP_A, STEP_B);
   // Step B runs after Step A in the orchestrator's session and uses its gsd_run; a fresh shell needs one.
   const stepB = `gsd_run() { node "$GSD_TEST_TOOLS" "$@"; }\n${bashFenceAfter(content, STEP_B, null)}`;
-  const build = runBlock(dir, 'step-a', stepA, 'BUILD_EXIT');
-  const testOut = runBlock(dir, 'step-b', stepB, 'TEST_EXIT');
+  const build = runBlock(dir, 'step-a', stepA, 'BUILD_EXIT', extraEnv);
+  const testOut = runBlock(dir, 'step-b', stepB, 'TEST_EXIT', extraEnv);
+  const installLog = path.join(dir, 'install.ran');
   return {
     build,
     test: testOut,
     built: fs.existsSync(path.join(dir, 'build.ran')),
     tested: fs.existsSync(path.join(dir, 'test.ran')),
+    installs: fs.existsSync(installLog) ? fs.readFileSync(installLog, 'utf-8') : '',
   };
 }
 
@@ -150,6 +177,36 @@ describe('#5822: post-merge gate cadence, run from the shipped step file', () =>
       assert.ok(!r.test.includes('gate skipped'), r.test);
       assert.ok(r.build.includes('GATE-RESULT BUILD_EXIT=0'), r.build);
       assert.ok(r.test.includes('GATE-RESULT TEST_EXIT=0'), r.test);
+    });
+  }
+});
+
+describe('#5822: the gate-off path skips #6511\'s dependency install', () => {
+  let tmpDir;
+  beforeEach(() => { tmpDir = createTempGitProject('gsd-pmg-dep-'); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  test('on_merge with use_worktrees false and a lockfile changed across the wave skips the install', () => {
+    writeWorkflowConfig(tmpDir, { post_merge_gate: 'on_merge', use_worktrees: false });
+    changeLockfileAcrossWave(tmpDir);
+    const r = runGate(tmpDir, stubNpm(tmpDir));
+    assert.equal(r.installs, '', `the dependency install must not run:\n${r.build}`);
+    assert.ok(r.build.includes(BUILD_SKIP), `Step A must print its skip line:\n${r.build}`);
+    assert.equal(r.built, false, 'the build command must not run');
+  });
+
+  for (const [label, workflow, merge] of [
+    ['always with use_worktrees false', { post_merge_gate: 'always', use_worktrees: false }, false],
+    ['on_merge with use_worktrees false when HEAD^2 resolves', { post_merge_gate: 'on_merge', use_worktrees: false }, true],
+  ]) {
+    test(`${label} and a lockfile changed across the wave runs the install (control)`, () => {
+      writeWorkflowConfig(tmpDir, workflow);
+      changeLockfileAcrossWave(tmpDir);
+      if (merge) mergeABranch(tmpDir);
+      const r = runGate(tmpDir, stubNpm(tmpDir));
+      assert.equal(r.installs, 'ci\n', `the dependency install must run once, as npm ci:\n${r.build}`);
+      assert.equal(r.built, true, `the build command must run:\n${r.build}`);
+      assert.equal(r.tested, true, `the test command must run:\n${r.test}`);
     });
   }
 });
