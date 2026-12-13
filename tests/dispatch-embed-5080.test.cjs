@@ -10,7 +10,7 @@
  *     that output and otherwise prints FATAL and exits 1.
  *
  * The rows run the shipped config read in a temp project, and the write step (without its shared gsd_run
- * preamble) and the block line against real git fixtures; each block-line row runs a write on the next line of
+ * preamble) and the block line against real git fixtures; each block-line row puts a write on the next line of
  * the same shell, as an executor running the pin and a commit in one call would.
  */
 
