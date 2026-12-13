@@ -7369,6 +7369,17 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenA
     }
     const heredocs = heredocsBySeg.get(s) || [];
     const cmds = readings.length === 1 ? (readings[0] === null ? [] : readings) : readings.filter((cmd) => cmd !== null);
+    // Past a leading reserved word (`! `, `then `, `do `, `coproc `) the command is the one segmentHeads resolved with
+    // the words skipped: its own assignments and `env` arguments set BASH_ENV for it, so they are read there. It is read
+    // as run by the reserved word, not by its base: no shell or `source` scan of its own runs behind one (#6138), so an
+    // fd value reads the stdin here whatever the command is.
+    const head = heads[s];
+    if (head !== null && !head.bare && head.cmd !== null) {
+      ctx.shellVars = shellVarFrame(scriptScope, head.cmd.assigns);
+      const hit = startupFileRead(head.cmd, head.reserved[0], !DECLARATION_BUILTINS.has(head.cmd.base), heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
+      ctx.shellVars = scriptScope;
+      if (hit) return hit;
+    }
     for (const cmd of cmds) {
       const { base, operands } = cmd;
       for (const file of cmd.reads) if (namesSecret(file)) return secretRead(file);

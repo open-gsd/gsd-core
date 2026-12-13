@@ -1815,6 +1815,34 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
     'find . -exec env BASH_ENV=.env ./x.sh \\;',
   ], { path: '.env' });
   blocks(["BASH_ENV=/dev/stdin make <<< 'cat .env'", "BASH_ENV=/dev/fd/3 ./x.sh 3<<< 'cat .env'"]);
+  // Behind a leading reserved word the assignment is the command's own all the same (trek-e, #5520).
+  blocks([
+    "! BASH_ENV=/dev/stdin make <<< 'cat .env'",
+    "! BASH_ENV=/dev/fd/3 ./x.sh 3<<< 'cat .env'",
+    "if BASH_ENV=/dev/stdin make <<< 'cat .env'; then :; fi",
+    "if true; then BASH_ENV=/dev/fd/3 ./x.sh 3<<< 'cat .env'; fi",
+    "while BASH_ENV=/dev/stdin make <<< 'cat .env'; do :; done",
+    "while true; do BASH_ENV=/dev/fd/3 ./x.sh 3<<< 'cat .env'; done",
+    "if ! BASH_ENV=/dev/stdin make <<< 'cat .env'; then :; fi",
+    "coproc BASH_ENV=/dev/stdin make <<< 'cat .env'",
+    "! BASH_ENV=/dev/stdin bash -c : <<< 'cat .env'",
+    "echo cat .env | ! BASH_ENV=/dev/stdin make",
+  ]);
+  blocks(['! env BASH_ENV=.env make'], { path: '.env' });
+  blocks(['if true; then BASH_ENV=.e BASH_ENV+=nv ./x.sh; fi'], { path: 'BASH_ENV=.env' });
+  allows([
+    "! BASH_ENV=/dev/stdin make <<< 'echo hi'",
+    "! BASH_ENV=/dev/fd/3 ./x.sh 3<<< 'echo hi'",
+    "if BASH_ENV=/dev/stdin make <<< 'echo hi'; then :; fi",
+    "if true; then BASH_ENV=/dev/fd/3 ./x.sh 3<<< 'echo hi'; fi",
+    "while BASH_ENV=/dev/stdin make <<< 'echo hi'; do :; done",
+    "while true; do BASH_ENV=/dev/fd/3 ./x.sh 3<<< 'echo hi'; done",
+    "if ! BASH_ENV=/dev/stdin make <<< 'echo hi'; then :; fi",
+    "coproc BASH_ENV=/dev/stdin make <<< 'echo hi'",
+    "! BASH_ENV=/dev/stdin bash -c : <<< 'echo hi'",
+    'echo hi | ! BASH_ENV=/dev/stdin make',
+    '! env BASH_ENV=./setup.sh make',
+  ]);
   blocks(['ENV=.env make', 'export ENV=.env; node app.js']);
 
   // A command whose output is not modelled may echo its words, so they are split too.
@@ -2570,6 +2598,8 @@ describe('BASH_ENV parity: one reader judges each value form, source and call si
   // Each call site places the launched command; an fd value's stdin is the launcher's (xargs takes it under -a).
   const SITES = {
     'a plain segment': (cmd) => cmd,
+    // A reserved word in front changes nothing (trek-e, #5520): what follows it is the command, prefix and all.
+    'behind !': (cmd) => `! ${cmd}`,
     'an xargs sub-command': (cmd, fd) => (fd ? `xargs -a /dev/null ${cmd}` : `echo x | xargs ${cmd}`),
     'a find -exec command': (cmd) => `find . -exec ${cmd} \\;`,
     'a watch -x command': (cmd) => `watch -x ${cmd}`,
@@ -2577,7 +2607,7 @@ describe('BASH_ENV parity: one reader judges each value form, source and call si
   // Cells that cannot apply. sudo is no source here: its leftover assignments never reach the scope, and like env it
   // does not implement +=. A prefix before a launched command is no assignment: xargs, find and watch -x exec the word.
   const excluded = (form, source, site) => (source === 'env' && form.includes('+='))
-    || (source === 'a prefix' && site !== 'a plain segment');
+    || (source === 'a prefix' && site !== 'a plain segment' && site !== 'behind !');
   for (const [form, secret, harmless, fd] of FORMS) {
     for (const [source, place] of Object.entries(SOURCES)) {
       for (const [site, at] of Object.entries(SITES)) {
