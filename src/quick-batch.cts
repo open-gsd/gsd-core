@@ -168,6 +168,11 @@ const BATCH_SCHEMA_VERSION = 2;
  * leaves a batch it cannot read.
  */
 const BATCH_JSON_MAX_LENGTH = 1048576;
+/**
+ * #6389: the most UTF-8 bytes a `BATCH.json` within `BATCH_JSON_MAX_LENGTH` code units can take (3 per code unit),
+ * the bound `findUnprunableBatchItems` checks before it reads a manifest.
+ */
+const BATCH_JSON_MAX_BYTES = 3 * BATCH_JSON_MAX_LENGTH;
 
 /** The full `BATCH.json` document. */
 interface QuickBatchManifest {
@@ -1298,6 +1303,24 @@ function findUnprunableBatchItems(ctx: ProjectContext, stateContent: string): Re
     const manifestPath = path.join(entryPath, 'BATCH.json');
     let raw: string;
     try {
+      // The size is checked before the read (#7006 review). The cap counts UTF-16 code units, as loadBatch counts
+      // them, and one code unit takes at most 3 UTF-8 bytes: a file over 3 x the cap in bytes is over the cap in code
+      // units too, so it is refused unread, and no file loadBatch reads is refused here.
+      let size: number;
+      try {
+        const st = fs.statSync(manifestPath);
+        size = st.isFile() ? st.size : 0;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw err;
+      }
+      if (size > BATCH_JSON_MAX_BYTES) {
+        return {
+          ok: false,
+          reason: `${manifestPath} is ${size} bytes, over the ${BATCH_JSON_MAX_BYTES} a BATCH.json within the loader's ` +
+            `${BATCH_JSON_MAX_LENGTH}-character cap can have; it was not read`,
+        };
+      }
       // Non-blocking: a FIFO or device (or a link to one) is refused as unreadable instead of blocking the prune. A
       // link to a regular file is read through, as loadBatch reads it, so a batch resumeBatch would see is seen here.
       const bytes = platformReadBytesSync(manifestPath);
