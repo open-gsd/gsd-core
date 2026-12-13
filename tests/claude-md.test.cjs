@@ -793,6 +793,44 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
         }
       }), RUNS);
     });
+
+    test('#7040: one character inserted, deleted or replaced by hand inside a section is kept byte for byte', () => {
+      const sections = ['project', 'stack', 'conventions', 'architecture', 'skills', 'workflow'];
+      // A visible character, never whitespace, edited between the first and the last visible
+      // character of the section: no trim or blank-line rule can make the edit disappear.
+      const edit = fc.record({
+        kind: fc.constantFrom('insert', 'delete', 'replace'),
+        at: fc.nat(),
+        char: fc.constantFrom('x', 'Q', '9', 'é', '漢'),
+      });
+      fc.assert(fc.property(project, fc.constantFrom(...sections), edit, (p, name, e) => {
+        const dir = createTempProject();
+        try {
+          setUp(dir, p);
+          generate(dir);
+          let original = null;
+          let edited = null;
+          editSection(dir, name, (body) => {
+            original = body;
+            const visible = [...body.matchAll(/\S/gu)].map((m) => m.index);
+            const first = visible[0];
+            const last = visible[visible.length - 1];
+            const at = e.kind === 'insert'
+              ? first + 1 + (e.at % Math.max(1, last - first))
+              : visible[e.at % visible.length];
+            const width = e.kind === 'insert' ? 0 : String.fromCodePoint(body.codePointAt(at)).length;
+            edited = body.slice(0, at) + (e.kind === 'delete' ? '' : e.char) + body.slice(at + width);
+            return edited;
+          });
+          fc.pre(edited !== original && !edited.includes('<!--') && !edited.includes('-->'));
+          const auto = generate(dir, '--auto');
+          assert.deepStrictEqual(auto.sections_skipped, [name]);
+          assert.strictEqual(sectionBody(readClaude(dir), name), edited);
+        } finally {
+          cleanup(dir);
+        }
+      }), RUNS);
+    });
   });
 });
 
