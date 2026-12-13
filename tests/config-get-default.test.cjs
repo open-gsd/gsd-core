@@ -2169,19 +2169,20 @@ describe('parseConfigGetArgs agrees with the CLI on --default (#5933)', () => {
     cleanup(tmpDir);
   });
 
+  // The accepted values were accepted on `next` too: those rows are controls.
   const rows = [
-    ['config-get', 'absent.key', '--default'],
-    ['config-get', 'absent.key', '--raw', '--default'],
-    ['config-get', 'absent.key', '--default', '--x'],
-    ['config-get', 'absent.key', '--default', '--'],
-    ['config-get', 'absent.key', '--default', ''],
-    ['config-get', 'absent.key', '--default', 'x'],
-    ['config-get', 'absent.key', '--default', '-x'],
-    ['config-get', 'absent.key', '--default', '[]', '--raw'],
+    [['config-get', 'absent.key', '--default'], ''],
+    [['config-get', 'absent.key', '--raw', '--default'], ''],
+    [['config-get', 'absent.key', '--default', '--x'], ''],
+    [['config-get', 'absent.key', '--default', '--'], ''],
+    [['config-get', 'absent.key', '--default', ''], ' (control)'],
+    [['config-get', 'absent.key', '--default', 'x'], ' (control)'],
+    [['config-get', 'absent.key', '--default', '-x'], ' (control)'],
+    [['config-get', 'absent.key', '--default', '[]', '--raw'], ' (control)'],
   ];
 
-  for (const argv of rows) {
-    test(`${argv.map((arg) => JSON.stringify(arg)).join(' ')}`, () => {
+  for (const [argv, label] of rows) {
+    test(`${argv.map((arg) => JSON.stringify(arg)).join(' ')}${label}`, () => {
       let mirror = null;
       try {
         mirror = parseConfigGetArgs(argv);

@@ -66,7 +66,21 @@ describe('--default refuses a missing or flag-shaped value (#5933)', () => {
     cleanup(tmpDir);
   });
 
-  test('migrate-config --default --dry-run is refused and the config is not rewritten', () => {
+  // config-set honours --dry-run and is not one of the verbs the #5286 rule
+  // refuses --default for, so on `next` --default took --dry-run and the set wrote.
+  test('config-set <key> <value> --default --dry-run is refused and the config is not rewritten', () => {
+    const configPath = path.join(tmpDir, '.planning', 'config.json');
+    fs.writeFileSync(configPath, JSON.stringify({ mode: 'interactive' }, null, 2), 'utf-8');
+    const before = fs.readFileSync(configPath);
+
+    const result = run(['config-set', 'mode', 'yolo', '--default', '--dry-run'], tmpDir);
+
+    assertUsageRefusal(result);
+    assert.deepEqual(fs.readFileSync(configPath), before, 'the config must be byte-for-byte unchanged');
+  });
+
+  // The #5286 rule already refuses --default for migrate-config on `next`.
+  test('migrate-config --default --dry-run is refused and the config is not rewritten (control)', () => {
     const configPath = path.join(tmpDir, '.planning', 'config.json');
     fs.writeFileSync(configPath, JSON.stringify({ depth: 'comprehensive' }, null, 2), 'utf-8');
     const before = fs.readFileSync(configPath);
@@ -108,7 +122,8 @@ describe('--default keeps accepting real values (#5933)', () => {
 
   // Boundary rows: "" (limit - 1), "x" (limit), "--x" (limit + 1, refused above
   // and in the parity block below). Single-dash and whitespace-only values are
-  // values: only the `--` prefix is refused, as for the sibling options.
+  // values: only the `--` prefix is refused, as for the sibling options. `next`
+  // accepted all of them too, so every row here is a control.
   // [argv value, value the JSON output decodes to (ADR 1411 encoding, unchanged)]
   const accepted = [
     ['', ''],
@@ -124,13 +139,13 @@ describe('--default keeps accepting real values (#5933)', () => {
   ];
 
   for (const [value, decoded] of accepted) {
-    test(`--raw prints ${JSON.stringify(value)} for an absent key`, () => {
+    test(`--raw prints ${JSON.stringify(value)} for an absent key (control)`, () => {
       const result = run(['config-get', 'absent.key', '--default', value, '--raw'], tmpDir);
       assert.equal(result.status, 0, `stderr: ${result.stderr}`);
       assert.equal(result.stdout, value);
     });
 
-    test(`JSON output carries ${JSON.stringify(value)} for an absent key`, () => {
+    test(`JSON output carries ${JSON.stringify(value)} for an absent key (control)`, () => {
       const result = run(['config-get', 'absent.key', '--default', value], tmpDir);
       assert.equal(result.status, 0, `stderr: ${result.stderr}`);
       assert.deepEqual(JSON.parse(result.stdout), decoded);
@@ -149,13 +164,16 @@ describe('the value-taking global options share one refusal rule (#5933)', () =>
     cleanup(tmpDir);
   });
 
+  // --cwd, --project-dir and --pick already refused these on `next`.
+  const control = (flag) => (['--cwd', '--project-dir', '--pick'].includes(flag) ? ' (control)' : '');
+
   for (const flag of ['--cwd', '--project-dir', '--ws', '--pick', '--default']) {
-    test(`${flag} refuses a following --x with the usage reason`, () => {
+    test(`${flag} refuses a following --x with the usage reason${control(flag)}`, () => {
       const result = run(['config-get', 'absent.key', flag, '--x'], tmpDir);
       assertUsageRefusal(result);
     });
 
-    test(`${flag} with no value at all is refused with the usage reason`, () => {
+    test(`${flag} with no value at all is refused with the usage reason${control(flag)}`, () => {
       const result = run(['config-get', 'absent.key', flag], tmpDir);
       assertUsageRefusal(result);
     });
@@ -163,7 +181,7 @@ describe('the value-taking global options share one refusal rule (#5933)', () =>
 
   // `--default ""` is the one empty value that is accepted (see above).
   for (const flag of ['--cwd', '--project-dir', '--ws', '--pick']) {
-    test(`${flag} "" is refused with the usage reason`, () => {
+    test(`${flag} "" is refused with the usage reason${control(flag)}`, () => {
       const result = run(['config-get', 'absent.key', flag, ''], tmpDir);
       assertUsageRefusal(result);
     });
@@ -182,20 +200,21 @@ describe('the value-taking global options share one refusal rule (#5933)', () =>
   // main() removes --raw, --cwd, --project-dir, --ws and --pick before it reads
   // the later value flags. A value is judged on the argv as given, so a flag
   // that was removed first can't be skipped over and the word after it taken.
-  for (const argv of [
-    ['--default', '--raw', 'config-get', 'absent.key'],
-    ['config-get', 'absent.key', '--default', '--pick', 'f'],
-    ['--pick', '--raw', 'f', 'config-get', 'absent.key'],
-    ['--ws', '--cwd', '.', 'config-get', 'absent.key'],
-    ['--project-dir', '--cwd', '.', 'config-get', 'absent.key'],
-    ['config-get', 'absent.key', '--default', '--help'],
+  // `next` refused the --project-dir row already (--cwd is removed after it).
+  for (const [argv, label] of [
+    [['--default', '--raw', 'config-get', 'absent.key'], ''],
+    [['config-get', 'absent.key', '--default', '--pick', 'f'], ''],
+    [['--pick', '--raw', 'f', 'config-get', 'absent.key'], ''],
+    [['--ws', '--cwd', '.', 'config-get', 'absent.key'], ''],
+    [['--project-dir', '--cwd', '.', 'config-get', 'absent.key'], ' (control)'],
+    [['config-get', 'absent.key', '--default', '--help'], ''],
   ]) {
-    test(`${argv.join(' ')} is refused with the usage reason`, () => {
+    test(`${argv.join(' ')} is refused with the usage reason${label}`, () => {
       assertUsageRefusal(run(argv, tmpDir));
     });
   }
 
-  test('--ws=--x is judged as a workstream name, like any other invalid name', () => {
+  test('--ws=--x is judged as a workstream name, like any other invalid name (control)', () => {
     const dashed = run(['config-get', 'absent.key', '--ws=--x'], tmpDir);
     const invalid = run(['config-get', 'absent.key', '--ws=bad/name'], tmpDir);
     assert.notEqual(invalid.status, 0);
@@ -223,7 +242,8 @@ describe('--ws keeps its parse order and its trimming (#5933)', () => {
   });
 
   // `state json` reads the selected workstream's STATE.md, so `status` shows
-  // which workstream the CLI resolved.
+  // which workstream the CLI resolved. `next` resolved these rows the same way:
+  // they pin that the refusal rule leaves them alone.
   const rows = [
     [['--ws', 'beta'], 'Beta active'],
     [['--ws=alpha'], 'Alpha active'],
@@ -236,7 +256,7 @@ describe('--ws keeps its parse order and its trimming (#5933)', () => {
   ];
 
   for (const [wsArgs, status] of rows) {
-    test(`${wsArgs.map((arg) => JSON.stringify(arg)).join(' ')} selects the workstream with status ${status}`, () => {
+    test(`${wsArgs.map((arg) => JSON.stringify(arg)).join(' ')} selects the workstream with status ${status} (control)`, () => {
       const result = run(['state', 'json', '--raw', ...wsArgs], tmpDir);
       assert.equal(result.status, 0, `stderr: ${result.stderr}`);
       assert.equal(JSON.parse(result.stdout).status, status);
@@ -303,7 +323,7 @@ describe('properties of the refusal rule (#5933)', () => {
     );
   });
 
-  test('property: any other --default value is accepted and printed as given, wherever it sits', () => {
+  test('property: any other --default value is accepted and printed as given, wherever it sits (control)', () => {
     fc.assert(
       fc.property(plainValue, (value) => {
         const after = runInProcess(['config-get', 'absent.key', '--default', value, '--raw'], tmpDir);
