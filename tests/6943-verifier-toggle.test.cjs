@@ -461,12 +461,61 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.equal(status(root, phaseDir).status, 'skipped');
   });
 
+  test('a gates record that grows past the size cap after its lstat is not parsed (the cap holds on the descriptor)', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    const { plan_set_digest: digest } = recordGates(root, phaseDir);
+    const record = path.join(phaseDir, 'GATES.json');
+    let grown = false;
+    const read = verification.gatesRecordedForPlanSet(phaseDir, resolveProjectContext(root), {
+      afterRecordCheck: () => {
+        fs.writeFileSync(record, `{"plan_set_digest": ${JSON.stringify(digest)}${' '.repeat(8192)}}\n`);
+        grown = true;
+      },
+    });
+    assert.equal(grown, true, 'the seam between the lstat and the read ran');
+    assert.equal(read, false, 'the record past the cap is refused on the open descriptor, not parsed');
+  });
+
   test('no agent may write skipped: a report claiming it is refused as out of the closed set', (t) => {
     const { root, phaseDir } = project(t, OFF);
     writeReport(phaseDir, 'status: skipped');
     const r = runGsdTools(['--json-errors', 'verification', 'status', phaseDir], root);
     assert.equal(r.success, false, 'a report carrying status: skipped must be refused');
     assert.equal(JSON.parse(r.error).reason, 'verification_status_invalid');
+  });
+});
+
+/**
+ * Nit 1 on #7070: `platformReadBytesSync`'s optional `maxBytes`, which both gates-record reads use. A file at the cap
+ * is read whole; one past it fails with EFBIG before the read; a file whose fstat size understates its content (a
+ * procfs file reports 0, the shape of a file that grows after the fstat) fails the same way, from the bounded read.
+ */
+describe('#6943: platformReadBytesSync refuses a file past maxBytes', () => {
+  const { platformReadBytesSync } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+  const fileOf = (t, bytes) => {
+    const dir = createTempDir('gsd-6943-cap-');
+    t.after(() => cleanup(dir));
+    const file = path.join(dir, 'f');
+    fs.writeFileSync(file, bytes);
+    return file;
+  };
+
+  test('at the cap the file is read whole; one byte past it is EFBIG; without maxBytes nothing changes', (t) => {
+    const at = fileOf(t, Buffer.alloc(16, 'a'));
+    assert.deepEqual(platformReadBytesSync(at, { maxBytes: 16 }), Buffer.alloc(16, 'a'));
+    const past = fileOf(t, Buffer.alloc(17, 'a'));
+    assert.throws(() => platformReadBytesSync(past, { maxBytes: 16 }), { code: 'EFBIG' });
+    assert.deepEqual(platformReadBytesSync(past), Buffer.alloc(17, 'a'), 'no cap without maxBytes');
+    assert.deepEqual(platformReadBytesSync(fileOf(t, Buffer.alloc(0))), Buffer.alloc(0));
+    assert.deepEqual(platformReadBytesSync(fileOf(t, Buffer.alloc(0)), { maxBytes: 16 }), Buffer.alloc(0));
+    assert.equal(platformReadBytesSync(path.join(path.dirname(at), 'absent'), { maxBytes: 16 }), null);
+  });
+
+  test('a file whose content outgrows its fstat size is refused by the bounded read', { skip: !fs.existsSync('/proc/self/status') && 'no procfs here' }, () => {
+    // procfs reports size 0 for a file with content: the fstat check passes and only the bounded read can refuse it.
+    assert.equal(fs.statSync('/proc/self/status').size, 0, 'precondition: procfs reports size 0');
+    assert.throws(() => platformReadBytesSync('/proc/self/status', { maxBytes: 16 }), { code: 'EFBIG' });
+    assert.ok(platformReadBytesSync('/proc/self/status', { maxBytes: 1 << 20 }).length > 16, 'under a large cap it reads');
   });
 });
 
