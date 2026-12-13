@@ -26,9 +26,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { runGsdTools, createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
+const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -85,12 +84,14 @@ function blockLineFor(file) {
 }
 
 function bash(script, cwd, env = {}) {
-  return runHook('-c', [script], {
-    interpreter: 'bash',
-    cwd,
-    timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env },
-  });
+  return requireExited(
+    runHook('-c', [script], {
+      interpreter: 'bash',
+      cwd,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env },
+    }),
+    'bash',
+  );
 }
 
 function makeOrchestratorLane(t, prefix, laneSuffix = '-orchestrator-wt') {
