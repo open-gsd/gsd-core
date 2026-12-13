@@ -641,8 +641,12 @@ function cmdFindPhase(
 ): void {
   requireProjectContext(ctx, 'cmdFindPhase');
   const cwd = ctx.projectRoot;
-  // #6978: refused before anything is searched.
+  // #6978: refused before anything is searched. With --milestone the phase slot must hold a phase, not the flag (no
+  // phase given) or another flag; without it a flag-shaped phase is looked up as before.
   const milestone = findPhaseMilestone(options.milestone);
+  if (milestone !== null && (!phase || phase.startsWith('--'))) {
+    error('find-phase: --milestone needs a phase first: find-phase <phase> --milestone <version>', ERROR_REASON.USAGE);
+  }
   if (!phase) {
     error('phase identifier required');
   }

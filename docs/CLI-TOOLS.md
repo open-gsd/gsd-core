@@ -403,7 +403,8 @@ searches only that milestone's phases:
 with no directory on disk searches nothing and answers `found: false` with
 `searched_directories: []`. A value that is not a milestone version (no leading
 digit after the optional `v`, a path separator, whitespace), an empty value, or
-`--milestone` given twice is a `usage` error and nothing is searched. Other
+`--milestone` given twice, or `--milestone` with no phase before it, is a
+`usage` error and nothing is searched. Other
 tokens after the phase are ignored, with or without the flag, as before.
 `/gsd-audit-milestone` resolves each phase with `--milestone "v${VERSION#v}"`.
 
