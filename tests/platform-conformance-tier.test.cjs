@@ -1511,16 +1511,9 @@ describe('#6002: detectors match platform behavior, not text', () => {
   });
 
   // Documented static-classifier limits (#5798): the regex matches direct calls to the exported
-  // helper names, so destructured aliases and uninvoked callback references are known misses rather
+  // helper names, so destructured aliases (e.g. `{ runGateWithStatFailure: invoke }`) and
+  // uninvoked callback references (e.g. `values.map(canonicalizePath)`) are known misses rather
   // than required exclusions; tightening the classifier to catch them is an improvement, not a regression.
-  test('known limit: aliased canonicalizing helper calls are missed by the static classifier', () => {
-    const source = 'const { runGateWithStatFailure: invoke } = require("./helpers/fs-failure.cjs"); invoke(t, dir, "g", "EACCES", opts);';
-    assert.equal(classifyMacosContent(source).needsRealOs, false);
-  });
-
-  test('known limit: canonicalizing helper callback references are missed by the static classifier', () => {
-    assert.equal(classifyMacosContent('values.map(canonicalizePath);').needsRealOs, false);
-  });
 
   // Property: comments never add or remove signals.
   test('property: comment-only content has no signals (#6002)', () => {

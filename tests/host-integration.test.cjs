@@ -2906,7 +2906,6 @@ describe('#3714 dispatch-isolation CLI — model policy end-to-end (RED pre-fix 
 describe('#2627 dispatch-isolation CLI route', () => {
   const { runNode } = require('./helpers/process-seam.cjs');
   const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
   const { before, after } = require('node:test');
   // Its own cwd, not REPO_ROOT. The query writes the run sentinel into its cwd's
@@ -2937,7 +2936,7 @@ describe('#2627 dispatch-isolation CLI route', () => {
     }
     const r = runNode(
       [GSD_TOOLS, 'query', 'dispatch-isolation', ...extraArgs],
-      { cwd: queryCwd, env, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: queryCwd, env },
     );
     throwIfFailed(r, `gsd-tools query dispatch-isolation ${extraArgs.join(' ')}`);
     return r.stdout;
