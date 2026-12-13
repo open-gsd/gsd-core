@@ -516,7 +516,7 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
     assert.ok(readClaude(tmpDir).includes('- hand edit 7040'));
   });
 
-  test('#7040: an unedited section the write re-spaces on more than 400 lines leaves every other byte of the file alone', () => {
+  test('#7040: an unedited section that holds its persisted form leaves every other byte of the file alone, past 400 re-spaced lines', () => {
     // 410 headings, each followed by a bullet: the write puts a blank line at 820 junctions,
     // more than the 400 line edits within which it re-spaces only what a write changed.
     const bigStack = '# Technology Stack\n' + Array.from({ length: 410 }, (_, i) => `## Area ${i}\n- item ${i}`).join('\n') + '\n';
@@ -567,6 +567,18 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
     fs.renameSync(path.join(tmpDir, '.planning', 'research', 'STACK.md'), path.join(tmpDir, '.planning', 'codebase', 'STACK.md'));
     assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, []);
     assert.strictEqual(readClaude(tmpDir), plainRunOfCopy(tmpDir).content);
+  });
+
+  test('#7040: above the 2 MiB prior bound, a section whose spacing an earlier write left is not a hand edit', () => {
+    // The second plain run re-spaces only the lines it changed, so the project section keeps
+    // spacing that the whole-document pass of a file over 2 MiB would not give it.
+    writePlanning(tmpDir, 'PROJECT.md', '# Demo Project\n\n## What This Is\n\nLine B\n### A\n### A\nLine B\n');
+    generate(tmpDir);
+    writePlanning(tmpDir, 'PROJECT.md', '# Demo Project\n\n## What This Is\n\nLine B\n\n\n\n### B\nLine A\n### B\n');
+    generate(tmpDir);
+    const padding = '# Notes\n\n' + 'Hand-written note line kept above the managed sections.\n'.repeat(40000) + '\n';
+    fs.writeFileSync(claudePath(tmpDir), padding + readClaude(tmpDir));
+    assert.deepStrictEqual(generate(tmpDir, '--auto').sections_skipped, []);
   });
 
   test('#7040: a hand-added bullet in the embedded stack section skips exactly that section and keeps it', () => {
@@ -831,8 +843,9 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
 
     test('#7040: one character inserted, deleted or replaced by hand inside a section is kept byte for byte', () => {
       const sections = ['project', 'stack', 'conventions', 'architecture', 'skills', 'workflow'];
-      // A visible character, never whitespace, edited between the first and the last visible
-      // character of the section: no trim or blank-line rule can make the edit disappear.
+      // A visible character, never whitespace, inserted before a visible character or deleted or
+      // replaced, between the first and the last visible character of the section: no trim or
+      // blank-line rule can make the edit disappear.
       const edit = fc.record({
         kind: fc.constantFrom('insert', 'delete', 'replace'),
         at: fc.nat(),

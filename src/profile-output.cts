@@ -22,7 +22,7 @@ const { output, error } = io;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
-import { platformReadSync as safeReadFile, platformWriteSync, platformEnsureDir, normalizeContent } from './shell-command-projection.cjs';
+import { platformReadSync as safeReadFile, platformWriteSync, platformEnsureDir, normalizeContent, markdownWritePrior } from './shell-command-projection.cjs';
 import { getGlobalSkillDir, getGlobalConfigDir } from './runtime-homes.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveRuntimeNameFromCandidates, getProjectInstructionFile } from './runtime-name-policy.cjs';
@@ -371,7 +371,7 @@ function updateSection(fileContent: string, sectionName: string, newContent: str
  * `references` (the body generated now, then the fallback body written while the source
  * was missing), after trimming and collapsing 3+ newlines, either as written or in its
  * persisted form: the reference replaces the section in the file as read and the whole
- * document is normalized as `platformWriteSync` normalizes it against the file (`prior`),
+ * document is normalized as `platformWriteSync` normalizes it (`prior` from `markdownWritePrior`),
  * line endings aside. Only the reference is normalized, so a hand edit still counts; a
  * blank line the write added and a person removed is a junction the scoped write keeps,
  * so it counts as unedited. Bad markers keep the comparison as written only.
@@ -383,6 +383,7 @@ function classifyAutoSection(
   sectionName: string,
   references: string[],
   startTag: string,
+  writePrior: string | undefined,
 ): 'edited' | 'replace' | 'current' {
   const currentContent = extractSectionContent(fileContent, sectionName);
   if (currentContent === null) return 'replace';
@@ -398,11 +399,11 @@ function classifyAutoSection(
   const after = persistedContent.substring(endIdx);
 
   const persist = (document: string): string | null => extractSectionContent(
-    normalizeContent(outputPath, document, { prior: persistedContent }).content,
+    normalizeContent(outputPath, document, { prior: writePrior }).content,
     sectionName,
   );
-  // The section on disk as written: the file normalized against itself only has CRLF
-  // turned into LF.
+  // The section as the write leaves it when nothing changes: against the file itself only
+  // CRLF turns into LF; with no prior (a file over 2 MiB) the whole document is normalized.
   const current = persist(persistedContent);
   if (current === null) return asWritten ? 'replace' : 'edited';
   // A reference holding the end-marker text cannot be read back from the file; it keeps
@@ -1359,6 +1360,8 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
     action = 'updated';
     let fileContent = existingContent;
     const autoFallbacks = buildClaudeMdFallbacks(resolveRuntime(cwd));
+    // The prior the write below normalizes against, read by the same rule (#7040).
+    const writePrior = options.auto ? markdownWritePrior(outputPath) : undefined;
 
     for (const name of MANAGED_SECTIONS) {
       const gen = generated[name];
@@ -1379,7 +1382,7 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
             ? [expectedBody]
             : [expectedBody, `${heading}\n\n${fallbackText}`];
           const disposition = classifyAutoSection(
-            fileContent, existingContent, outputPath, name, references, `<!-- GSD:${name}-start source:${gen.source} -->`,
+            fileContent, existingContent, outputPath, name, references, `<!-- GSD:${name}-start source:${gen.source} -->`, writePrior,
           );
           if (disposition === 'edited') {
             sectionsSkipped.push(name);
