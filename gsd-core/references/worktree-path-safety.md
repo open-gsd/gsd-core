@@ -30,10 +30,10 @@ substitution produces a valid guard.
 
 **By-path guard (#5080):** under `workflow.dispatch_embed: path` the block
 holds this one line instead, naming a guard file the orchestrator wrote and
-self-checked for this run:
+self-checked for this run and the ok line that file prints:
 
 ```bash
-if ! GSD_PIN_OUT=$(BASH_ENV='' bash '<absolute value of $ROOT_PIN_FILE>') || [ "$GSD_PIN_OUT" != gsd-root-pin-ok ]; then echo 'FATAL: root-pin guard missing or failed (#5080)' >&2; exit 1; fi
+if ! GSD_PIN_OUT=$(BASH_ENV='' bash '<absolute value of $ROOT_PIN_FILE>') || [ "$GSD_PIN_OUT" != '<value of ROOT_PIN_OK>' ]; then echo 'FATAL: root-pin guard missing or failed (#5080)' >&2; exit 1; fi
 ```
 
 Run that line exactly as you would the inline script, at the same points and

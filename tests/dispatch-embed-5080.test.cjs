@@ -4,10 +4,10 @@
  * `path` mode replaces two per-dispatch verbatim copies with references:
  *   - the <execution_context> procedure files become an absolute-path list the
  *     executor is told to Read in full;
- *   - the bound sequential root-pin guard is written once per run to a file in
- *     the checkout's git dir, followed by a line printing `gsd-root-pin-ok`, and
- *     each <project_root_pin> block carries one line that requires exit 0 and
- *     that output and otherwise prints FATAL and exits 1.
+ *   - the bound sequential root-pin guard is written once per run to a file in the
+ *     checkout's git dir, ending in a line that prints its ok line
+ *     (`gsd-root-pin-ok-<cksum of the guard text>`); each <project_root_pin> block carries one line that
+ *     requires exit 0 and that output and otherwise prints FATAL and exits 1.
  *
  * The rows run the shipped config read in a temp project, and the write step (without its shared gsd_run
  * preamble) and the block line against real git fixtures; each block-line row puts a write on the next line of
@@ -75,9 +75,11 @@ function byPathLine(src, name) {
   return blocks[0].split('```')[0].trim();
 }
 
-/** The <project_root_pin> line for a guard file, from `src` (sequential-root-pin.md unless given). */
-function blockLineFor(file, src = pinStepSrc) {
-  return byPathLine(src, 'the source').replace("'<absolute value of $ROOT_PIN_FILE>'", shellQuote(bashPath(file)));
+/** The <project_root_pin> line for a guard file and its ok line, from `src` (sequential-root-pin.md unless given). */
+function blockLineFor({ file, ok }, src = pinStepSrc) {
+  return byPathLine(src, 'the source')
+    .replace("'<absolute value of $ROOT_PIN_FILE>'", shellQuote(bashPath(file)))
+    .replace("'<value of ROOT_PIN_OK>'", shellQuote(ok));
 }
 
 function bash(script, cwd, env = {}) {
@@ -115,13 +117,16 @@ function writeGuardFile(orchestratorWt, guardText, cwd, prefix = '') {
     .join('\n')
     .replace('{the bound step-0p guard}', guardText);
   const res = bash(`${prefix}${snippet}`, cwd, { ORCHESTRATOR_WT: orchestratorWt });
-  const line = splitLines(res.stdout).find((l) => l.startsWith('ROOT_PIN_FILE='));
-  return { res, file: line ? line.slice('ROOT_PIN_FILE='.length) : null };
+  const printed = (key) => {
+    const line = splitLines(res.stdout).find((l) => l.startsWith(`${key}=`));
+    return line ? line.slice(key.length + 1) : null;
+  };
+  return { res, file: printed('ROOT_PIN_FILE'), ok: printed('ROOT_PIN_OK') };
 }
 
-/** Run the block line from `cwd`, with a write on the next line of the same shell. */
-function runBlockThenWrite(file, cwd, marker, prefix = '', src = pinStepSrc) {
-  return bash(`${prefix}${blockLineFor(file, src)}\nprintf W > ${shellQuote(bashPath(marker))}`, cwd);
+/** Run the block line for `pin` ({ file, ok }) from `cwd`, with a write on the next line of the same shell. */
+function runBlockThenWrite(pin, cwd, marker, prefix = '', src = pinStepSrc) {
+  return bash(`${prefix}${blockLineFor(pin, src)}\nprintf W > ${shellQuote(bashPath(marker))}`, cwd);
 }
 
 describe('#5080 workflow.dispatch_embed config key', () => {
@@ -187,12 +192,21 @@ describe('#5080 <execution_context> note', () => {
 
 describe('#5080 by-path root-pin guard: the write step', () => {
   test('writes the bound guard into the git dir, self-checks it and prints its path', (t) => {
-    const { lane } = makeOrchestratorLane(t, 'gsd-5080-write-');
-    const { res, file } = writeGuardFile(lane, bindGuard(lane), lane);
+    const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-write-');
+    const { res, file, ok } = writeGuardFile(lane, bindGuard(lane), lane);
     assert.equal(res.exitCode, 0, `bound guard must pass its self-check:\n${res.stderr}`);
     const gitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
     assert.equal(bashPath(file), bashPath(`${gitDir}/gsd-root-pin.sh`));
-    assert.equal(splitLines(fs.readFileSync(file, 'utf8').trimEnd()).pop(), 'echo gsd-root-pin-ok');
+    assert.match(ok, /^gsd-root-pin-ok-\d+-\d+$/, res.stdout);
+    const written = fs.readFileSync(file, 'utf8');
+    assert.ok(written.endsWith(`\necho ${ok}\n`), 'the file must end with the ok line');
+    // The ok line carries cksum's CRC and byte count of the guard text above it.
+    const guardCopy = path.join(primary, 'guard-text-copy');
+    fs.writeFileSync(guardCopy, written.slice(0, written.length - `echo ${ok}\n`.length));
+    const sum = bash(`cksum < ${shellQuote(bashPath(guardCopy))}`, lane);
+    assert.equal(sum.exitCode, 0, sum.stderr);
+    const [crc, size] = sum.stdout.trim().split(/\s+/);
+    assert.equal(ok, `gsd-root-pin-ok-${crc}-${size}`);
     const leftovers = fs.readdirSync(path.dirname(file)).filter((n) => n.startsWith('gsd-root-pin.') && n !== 'gsd-root-pin.sh');
     assert.deepEqual(leftovers, [], 'no temp file may be left beside the guard file');
     // In this fixture's git dir, not its work tree: `git status` stays clean.
@@ -219,6 +233,30 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     const { res, file } = writeGuardFile(lane, bindGuard(lane), lane, `export GIT_CONFIG_GLOBAL=${shellQuote(bashPath(globalCfg))}\n`);
     assert.equal(res.exitCode, 0, res.stderr);
     assert.ok(file && fs.existsSync(file), res.stdout);
+  });
+
+  test('writes the guard in a shell with noclobber set', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-noclobber-');
+    const { res, file } = writeGuardFile(lane, bindGuard(lane), lane, 'set -C\n');
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.ok(file && fs.existsSync(file), res.stdout);
+  });
+
+  test('halts, leaving no temp file, when cksum prints anything but one line of two numbers, or fails', (t) => {
+    for (const [label, prefix] of [
+      ['malformed', "cksum() { echo '123x 456y'; }\n"],
+      ['two numbers and a second line', "cksum() { printf '123 456\\nextra\\n'; }\n"],
+      ['two numbers, then a failing exit', "cksum() { echo '123 456'; return 7; }\n"],
+      ['failing, under errexit and pipefail', 'set -eo pipefail\ncksum() { return 127; }\n'],
+    ]) {
+      const { lane } = makeOrchestratorLane(t, 'gsd-5080-cksum-');
+      const { res, file } = writeGuardFile(lane, bindGuard(lane), lane, prefix);
+      assert.equal(res.exitCode, 1, `${label}: ${res.stderr}`);
+      assert.match(res.stderr, /could not be written/, label);
+      assert.equal(file, null, label);
+      const gitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
+      assert.deepEqual(fs.readdirSync(gitDir).filter((n) => n.startsWith('gsd-root-pin')), [], label);
+    }
   });
 
   test('halts when the written guard is unbound', (t) => {
@@ -276,14 +314,32 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     assert.match(res.stderr, /could not be written/);
     assert.equal(file, null);
   });
+  test('halts, leaving no temp file, when the guard text fits but its ok line cannot be appended', { skip: process.platform === 'win32' ? 'ulimit -f is POSIX-only' : false }, (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-append-');
+    // bash's `ulimit -f` counts 1024-byte blocks: the heredoc's output (guard text plus a newline) ends 10 bytes short
+    // of the 4-block limit, so the guard text is written and the ok line that follows it is not.
+    const head = `${PIN_MARKER}\n#`;
+    const guard = head + 'x'.repeat(4 * 1024 - 10 - 1 - head.length);
+    const limit = 'set +o posix\nulimit -f 4\n';
+    // The fixture's premise, checked in the same kind of shell: the guard text fits, and 40 more bytes do not.
+    const probe = path.join(lane, 'limit-probe');
+    const pre = bash(`${limit}printf '%s\\n' ${shellQuote(guard)} > ${shellQuote(bashPath(probe))} && ! printf '%040d\\n' 0 | cat >> ${shellQuote(bashPath(probe))}`, lane);
+    assert.equal(pre.exitCode, 0, `the guard text must fit the limit and the ok line must not:\n${pre.stderr}`);
+    const { res, file } = writeGuardFile(lane, guard, lane, limit);
+    assert.equal(res.exitCode, 1, res.stderr);
+    assert.match(res.stderr, /could not be written/);
+    assert.equal(file, null);
+    const gitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
+    assert.deepEqual(fs.readdirSync(gitDir).filter((n) => n.startsWith('gsd-root-pin')), []);
+  });
 });
 
 describe('#5080 by-path root-pin guard: the block line, then a write in the same shell', () => {
   test('pinned checkout: passes and the write runs', (t) => {
     const { lane } = makeOrchestratorLane(t, 'gsd-5080-ok-');
-    const { file } = writeGuardFile(lane, bindGuard(lane), lane);
+    const pin = writeGuardFile(lane, bindGuard(lane), lane);
     const marker = path.join(lane, 'ok-marker');
-    const r = runBlockThenWrite(file, lane, marker);
+    const r = runBlockThenWrite(pin, lane, marker);
     assert.equal(r.exitCode, 0, r.stderr);
     assert.doesNotMatch(r.stderr, /FATAL/);
     assert.equal(fs.readFileSync(marker, 'utf8'), 'W');
@@ -291,19 +347,19 @@ describe('#5080 by-path root-pin guard: the block line, then a write in the same
 
   test("pinned checkout whose path holds a space and a ': passes", (t) => {
     const { lane } = makeOrchestratorLane(t, 'gsd-5080-quote-', " it's wt");
-    const { res, file } = writeGuardFile(lane, bindGuard(lane), lane);
-    assert.equal(res.exitCode, 0, res.stderr);
+    const pin = writeGuardFile(lane, bindGuard(lane), lane);
+    assert.equal(pin.res.exitCode, 0, pin.res.stderr);
     const marker = path.join(lane, 'ok-marker');
-    const r = runBlockThenWrite(file, lane, marker);
+    const r = runBlockThenWrite(pin, lane, marker);
     assert.equal(r.exitCode, 0, r.stderr);
     assert.equal(fs.readFileSync(marker, 'utf8'), 'W');
   });
 
   test('other checkout: prints FATAL, exits 1, and the write does not run', (t) => {
     const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-foreign-');
-    const { file } = writeGuardFile(lane, bindGuard(lane), lane);
+    const pin = writeGuardFile(lane, bindGuard(lane), lane);
     const marker = path.join(primary, 'bad-marker');
-    const r = runBlockThenWrite(file, primary, marker);
+    const r = runBlockThenWrite(pin, primary, marker);
     assert.equal(r.exitCode, 1, r.stderr);
     assert.match(r.stderr, /Guard stage: root-mismatch/);
     assert.ok(r.stderr.includes(BLOCK_LINE_FATAL), r.stderr);
@@ -312,23 +368,50 @@ describe('#5080 by-path root-pin guard: the block line, then a write in the same
 
   test('other checkout with BASH_ENV printing the ok line: prints FATAL, exits 1, and the write does not run', (t) => {
     const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-bashenv-');
-    const { file } = writeGuardFile(lane, bindGuard(lane), lane);
+    const pin = writeGuardFile(lane, bindGuard(lane), lane);
     const startup = path.join(primary, 'startup.sh');
-    fs.writeFileSync(startup, 'echo gsd-root-pin-ok\nexit 0\n');
+    fs.writeFileSync(startup, `echo ${pin.ok}\nexit 0\n`);
     const marker = path.join(primary, 'bad-marker');
     // Exported inside the shell: the outer bash -c has started, so the line's child bash is what would source it.
-    const r = runBlockThenWrite(file, primary, marker, `export BASH_ENV=${shellQuote(bashPath(startup))}\n`);
+    const r = runBlockThenWrite(pin, primary, marker, `export BASH_ENV=${shellQuote(bashPath(startup))}\n`);
     assert.equal(r.exitCode, 1, r.stderr);
     assert.ok(r.stderr.includes(BLOCK_LINE_FATAL), r.stderr);
     assert.equal(fs.existsSync(marker), false);
   });
 
+  test('guard file holding other guard text than this run wrote: prints FATAL, exits 1, and the write does not run', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-stale-');
+    const current = writeGuardFile(lane, bindGuard(lane), lane);
+    // An older gsd-core's guard text, left in place by a run whose write step this run did not repeat.
+    const older = writeGuardFile(lane, `${bindGuard(lane)}\n# guard text of an older gsd-core`, lane);
+    assert.equal(older.file, current.file, 'both writes use the same path');
+    assert.notEqual(older.ok, current.ok, 'other guard text prints another ok line');
+    const marker = path.join(lane, 'stale-marker');
+    const r = runBlockThenWrite(current, lane, marker);
+    assert.equal(r.exitCode, 1, r.stderr);
+    assert.ok(r.stderr.includes(BLOCK_LINE_FATAL), r.stderr);
+    assert.equal(fs.existsSync(marker), false);
+  });
+
+  test('the same guard written by a second run: the same ok line, and a line composed before it still passes', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-rewrite-');
+    const first = writeGuardFile(lane, bindGuard(lane), lane);
+    const second = writeGuardFile(lane, bindGuard(lane), lane);
+    assert.equal(second.res.exitCode, 0, second.res.stderr);
+    assert.equal(second.ok, first.ok);
+    const marker = path.join(lane, 'rewrite-marker');
+    const r = runBlockThenWrite(first, lane, marker);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(fs.readFileSync(marker, 'utf8'), 'W');
+  });
+
+  const OK = 'gsd-root-pin-ok-1234567890-4096';
   const badFiles = {
-    'file that prints the ok line but exits non-zero': () => 'echo gsd-root-pin-ok\nexit 23\n',
-    'unbound guard file': () => `${extractPinGuard()}\necho gsd-root-pin-ok\n`,
+    'file that prints the ok line but exits non-zero': () => `echo ${OK}\nexit 23\n`,
+    'unbound guard file': () => `${extractPinGuard()}\necho ${OK}\n`,
     'empty file': () => '',
     'file cut short': (lane) => {
-      const text = `${bindGuard(lane)}\necho gsd-root-pin-ok\n`;
+      const text = `${bindGuard(lane)}\necho ${OK}\n`;
       return text.slice(0, Math.floor(text.length / 2));
     },
   };
@@ -338,7 +421,7 @@ describe('#5080 by-path root-pin guard: the block line, then a write in the same
       const file = path.join(primary, 'pin.sh');
       fs.writeFileSync(file, content(lane));
       const marker = path.join(lane, 'marker');
-      const r = runBlockThenWrite(file, lane, marker);
+      const r = runBlockThenWrite({ file, ok: OK }, lane, marker);
       assert.equal(r.exitCode, 1, r.stderr);
       assert.ok(r.stderr.includes(BLOCK_LINE_FATAL), r.stderr);
       assert.equal(fs.existsSync(marker), false);
@@ -349,7 +432,7 @@ describe('#5080 by-path root-pin guard: the block line, then a write in the same
     const { lane } = makeOrchestratorLane(t, 'gsd-5080-missing-');
     const missing = path.join(lane, '.git-does-not-exist', 'gsd-root-pin.sh');
     const marker = path.join(lane, 'marker');
-    const r = runBlockThenWrite(missing, lane, marker);
+    const r = runBlockThenWrite({ file: missing, ok: OK }, lane, marker);
     assert.equal(r.exitCode, 1, r.stderr);
     assert.ok(r.stderr.includes(BLOCK_LINE_FATAL), `a missing guard file must print FATAL:\n${r.stderr}`);
     assert.equal(fs.existsSync(marker), false);
@@ -364,20 +447,20 @@ describe('#5080 by-path block line: the executor reference and the orchestrator 
   for (const [name, src] of [['worktree-path-safety.md', safetySrc], ['sequential-root-pin.md', pinStepSrc]]) {
     test(`${name}'s line passes on the bound guard file and prints FATAL on a missing or tampered one`, (t) => {
       const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-doc-');
-      const { file } = writeGuardFile(lane, bindGuard(lane), lane);
+      const pin = writeGuardFile(lane, bindGuard(lane), lane);
       const ok = path.join(lane, 'ok-marker');
-      const pass = runBlockThenWrite(file, lane, ok, '', src);
+      const pass = runBlockThenWrite(pin, lane, ok, '', src);
       assert.equal(pass.exitCode, 0, pass.stderr);
       assert.equal(fs.readFileSync(ok, 'utf8'), 'W');
 
-      const bound = fs.readFileSync(file, 'utf8');
+      const bound = fs.readFileSync(pin.file, 'utf8');
       const tamperedText = bound.replace(`PINNED_ROOT=${shellQuote(lane)}`, `PINNED_ROOT=${shellQuote(primary)}`);
       assert.notEqual(tamperedText, bound, 'the tampered copy must differ from the bound file');
       const tampered = path.join(primary, 'tampered-pin.sh');
       fs.writeFileSync(tampered, tamperedText);
       for (const [label, guardFile] of [['missing', path.join(lane, 'no-such-pin.sh')], ['tampered', tampered]]) {
         const marker = path.join(lane, `${label}-marker`);
-        const r = runBlockThenWrite(guardFile, lane, marker, '', src);
+        const r = runBlockThenWrite({ file: guardFile, ok: pin.ok }, lane, marker, '', src);
         assert.equal(r.exitCode, 1, `${label}: ${r.stderr}`);
         assert.ok(r.stderr.includes(BLOCK_LINE_FATAL), `${label}: ${r.stderr}`);
         assert.equal(fs.existsSync(marker), false, `${label}: no write may follow`);
