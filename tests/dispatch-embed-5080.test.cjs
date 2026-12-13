@@ -305,6 +305,9 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     assert.equal(res.exitCode, 1, res.stderr);
     assert.match(res.stderr, /could not be written/);
     assert.equal(file, null);
+    assert.deepEqual(fs.readdirSync(path.join(gitDir, 'gsd-root-pin.sh')), [], 'nothing may be left inside the directory');
+    const left = fs.readdirSync(gitDir).filter((n) => n.startsWith('gsd-root-pin.') && n !== 'gsd-root-pin.sh');
+    assert.deepEqual(left, [], 'no temp file may be left beside it');
   });
 
   test('halts when the file cannot be written', { skip: process.platform === 'win32' ? 'ulimit -f is POSIX-only' : false }, (t) => {

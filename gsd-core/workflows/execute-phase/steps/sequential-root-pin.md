@@ -31,6 +31,7 @@ GSD_PIN_GIT_DIR=""
 if [ -n "$ORCHESTRATOR_WT" ]; then GSD_PIN_GIT_DIR=$(git -C "$ORCHESTRATOR_WT" rev-parse --absolute-git-dir) || GSD_PIN_GIT_DIR=""; fi
 if [ -z "$GSD_PIN_GIT_DIR" ]; then echo "FATAL: no git dir for ORCHESTRATOR_WT, root-pin guard file not written (#5080)" >&2; exit 1; fi
 ROOT_PIN_FILE="$GSD_PIN_GIT_DIR/gsd-root-pin.sh"
+if [ -e "$ROOT_PIN_FILE" ] && [ ! -f "$ROOT_PIN_FILE" ]; then echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
 GSD_PIN_TMP=$(mktemp "$GSD_PIN_GIT_DIR/gsd-root-pin.XXXXXX") || { echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; }
 if ! cat > "$GSD_PIN_TMP" <<'GSD_ROOT_PIN'
 {the bound step-0p guard}
