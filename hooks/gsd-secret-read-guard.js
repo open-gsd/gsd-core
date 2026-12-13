@@ -518,6 +518,10 @@ let envDashAfterEndSeen = false;
 // word, so it is kept out of the pass whose denials it could otherwise lose.
 let subscriptJoins = false;
 let joinCandidate = false;
+// After a command word zsh takes `{fd}` before `&>` or `&>>` as a named fd (`env {fd}&>f cmd`), where bash keeps
+// it a word. For a command with a `}` right before `&>`, the further reading runs once more taking that named fd
+// (namedFdBeforeAmp), so its denials add to those of the passes that keep the word.
+let namedFdBeforeAmp = false;
 
 // Runs `read` with this file's further-reading state off, then restores it.
 // #4432 decides once per command whether every command on the line is a
@@ -3153,12 +3157,14 @@ function tokenize(str, reading) {
     if (ch === '<' || ch === '>' || (ch === '&' && str[i + 1] === '>')) {
       let fd = '';
       // bash also takes a named fd, `{fd}>file`, under the further reading, and
-      // only right before `<` or `>` (`{fd}&>f` keeps `{fd}` a word). bash tests
-      // the raw word, so a quote, a backslash or a substitution in it (`{f\d}`)
-      // leaves a word.
+      // only right before `<` or `>` (`{fd}&>f` keeps `{fd}` a word); zsh takes
+      // `{fd}&>f` too, with no subscript, in the pass namedFdBeforeAmp marks. bash
+      // tests the raw word, so a quote, a backslash or a substitution in it
+      // (`{f\d}`) leaves a word.
       if (hasWord && quoted === 'none'
           && (/^\d+$/.test(buf)
-            || (furtherReading && ch !== '&' && isNamedFd(buf) && isRawWordBefore(str, i, buf)))) {
+            || (furtherReading && (ch !== '&' || (namedFdBeforeAmp && !buf.includes('[')))
+              && isNamedFd(buf) && isRawWordBefore(str, i, buf)))) {
         fd = buf;
         buf = '';
         hasWord = false;
@@ -3303,7 +3309,7 @@ function tokenize(str, reading) {
 
 // Whether a word is a named fd to bash: `{name}`, or `{name[sub]}` with a
 // non-empty subscript whose `]` is the last one (valid_array_reference), so
-// `{a[]}`, `{a[0]]}` and `{a[0][1]}` are words.
+// `{a[]}`, `{a[0]]}`, `{a[0][1]}` and `{a[[0]}` are words.
 function isNamedFd(word) {
   const m = /^\{([A-Za-z_][A-Za-z0-9_]*)(\[[\s\S]*\])?\}$/.exec(word);
   if (!m) return false;
@@ -5979,9 +5985,10 @@ function scanBashByGrammar(command) {
 // walk stops at. main runs it after scanBashReadings allowed, so it can add a
 // denial and cannot lose one. It reads an `env -S` string unsplit, then split by each
 // splitting reading once it met a split option, judging the #4432 line under each.
-// It runs once without bash's subscript joins and, only when that pass saw where a
-// join could start, once more with them, both on one budget of its own the size
-// the plain scans get (`budget` and `separatorBudget` are for tests). Each pass that
+// It runs once without bash's subscript joins and, when that pass saw where a
+// join could start, once more with them, and for a command with a `}` right before `&>`
+// both again taking zsh's named fd before `&>` (namedFdBeforeAmp), the passes
+// on one budget of their own the size the plain scans get (`budget` and `separatorBudget` are for tests). Each pass that
 // met a span ends with the grammar scan (#5267), as a reading does. Its verdict:
 //   - a stack overflow or a spent budget is `command-too-complex` (an overflow in
 //     the spawn scan is thrown, as from scanDebuggerSpawn);
@@ -6000,6 +6007,10 @@ function underGnuEnvDash(read) {
   }
 }
 function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS) {
+  // Each pair is [namedFdBeforeAmp, subscriptJoins]; the two passes taking zsh's named fd
+  // before `&>` need a raw `}` right before `&>` (backslash-newlines between are gone to the shell).
+  const passes = [[false, false], [false, true]];
+  if (/\}(?:\\\n)*&>/.test(command)) passes.push([true, false], [true, true]);
   setCommandBudget(budget, separatorBudget);
   furtherThrew = false;
   budgetHeld = true;
@@ -6020,8 +6031,9 @@ function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudg
     }
   };
   try {
-    for (const joins of [false, true]) {
-      if (joins && !joinCandidate) break;
+    for (const [ampFd, joins] of passes) {
+      if (joins && !joinCandidate) continue;
+      namedFdBeforeAmp = ampFd;
       subscriptJoins = joins;
       spanSeen = false;
       splitSeen = false;
@@ -6052,6 +6064,7 @@ function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudg
     budgetHeld = false;
     furtherReading = false;
     subscriptJoins = false;
+    namedFdBeforeAmp = false;
     envSReading = ENV_S_READINGS[1];
   }
 }
