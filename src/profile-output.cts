@@ -372,9 +372,11 @@ function updateSection(fileContent: string, sectionName: string, newContent: str
  * was missing), after trimming and collapsing 3+ newlines, either as written or in its
  * persisted form: the reference replaces the section in the file as read and the whole
  * document is normalized as `platformWriteSync` normalizes it (`prior` from `markdownWritePrior`),
- * line endings aside. Only the reference is normalized, so a hand edit still counts; a
- * blank line the write added and a person removed is a junction the scoped write keeps,
- * so it counts as unedited. Bad markers keep the comparison as written only.
+ * line endings aside. With a prior only the reference is re-spaced, so a hand edit still
+ * counts, except a blank line the write added and a person removed: the scoped write keeps
+ * that junction, so it counts as unedited. Without a prior (a file over 2 MiB) the section
+ * on disk is re-spaced too, as the write will do, so a change only to blank lines counts
+ * as unedited. Bad markers keep the comparison as written only.
  */
 function classifyAutoSection(
   fileContent: string,
