@@ -245,6 +245,7 @@ tests/pi-dispatch.test.cjs	baseline (#6551)
 tests/pi-hook-bridge.test.cjs	baseline (#6551)
 tests/pi-package.test.cjs	baseline (#6551)
 tests/plan-count-single-owner.test.cjs	baseline (#6551)
+tests/plan-phase-coverage-gate.process.test.cjs	#6814: joins the tier through ALWAYS_REAL_OS: it runs plan-phase's documented requirements-coverage line under a real `bash` against the real CLI, and the line strips the CR a native Windows jq.exe writes
 tests/plan-phase-drift-guard.test.cjs	baseline (#6551)
 tests/plan-phase-stall-detection.test.cjs	baseline (#6551)
 tests/plan-pre-hook-e2e.test.cjs	baseline (#6551)
