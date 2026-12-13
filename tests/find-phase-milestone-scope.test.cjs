@@ -4,7 +4,9 @@
  * #6978: `find-phase <N> --milestone <version>` searches only that milestone's phases: its archive
  * `milestones/v<version>-phases/`, plus the active `phases/` only when `<version>` is the current milestone. The
  * version is written `1.0` or `v1.0`. `ambiguous_matches` and `searched_directories` cover that scope only. Without
- * the flag the lookup is unchanged. An invalid `--milestone` is a usage error that searches nothing.
+ * the flag the lookup is unchanged, and so is its argument handling: tokens past the phase are still ignored. An
+ * invalid `--milestone`, or a second one, is a usage error that searches nothing. The result depends on the active
+ * workstream, so the registry declares the verb workstream scoped.
  *
  * Every row runs the real CLI in a child process on a fixture. Cases 1-3 are the issue's: after
  * --reset-phase-numbers, (1) an older archive shadows the audited one, (2) an older archive's ambiguity stops a phase
@@ -18,6 +20,7 @@ const path = require('node:path');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 const { runTools } = require('./helpers/gsd-tools-cli.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
+const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
 
 const OLD = '.planning/milestones/v1.0-phases/01-old';
 const NEW = '.planning/milestones/v2.0-phases/01-new';
@@ -117,11 +120,44 @@ describe('find-phase --milestone scopes the lookup to one milestone (#6978)', ()
       assert.equal(find(withActive, '01').directory, ACTIVE);
     });
 
+    // Tokens past the phase were ignored before #6978 and still are: the answer is the bare lookup's.
+    for (const [label, extra] of [['an unknown flag', ['--json']], ['a stray positional', ['extra']], ['an unknown flag with a value', ['--foo', 'bar']]]) {
+      test(`${label} after the phase is still ignored`, (t) => {
+        const dir = project(t, [OLD, NEW, ACTIVE]);
+        assert.deepEqual(find(dir, '01', ...extra), find(dir, '01'));
+      });
+    }
+
     test("an older archive's ambiguity still answers ambiguous_matches, and every place is searched", (t) => {
       const dir = project(t, ['.planning/milestones/v1.0-phases/01-old', '.planning/milestones/v1.0-phases/01-dup', '.planning/milestones/v2.0-phases/02-other', '.planning/phases/03-x']);
       const out = find(dir, '01');
       assert.deepEqual([...out.ambiguous_matches].sort(), ['01-dup', '01-old']);
       assert.deepEqual(norm(out.searched_directories), ['.planning/phases', '.planning/milestones/v1.0-phases', '.planning/milestones/v2.0-phases']);
+    });
+  });
+
+  describe('--milestone among other tokens', () => {
+    test('the =-form names the milestone too', (t) => {
+      const dir = project(t, [OLD, NEW]);
+      assert.equal(find(dir, '01', '--milestone=v2.0').directory, NEW);
+    });
+
+    test('a stray positional or an unknown flag next to --milestone is ignored, as without it', (t) => {
+      const dir = project(t, [OLD, NEW]);
+      assert.equal(find(dir, '01', 'extra', '--milestone', '2.0', '--json').directory, NEW);
+    });
+  });
+
+  describe('the registry declares the verb workstream scoped, and its answer is the workstream\'s', () => {
+    test('CLI_SURFACE marks find-phase workstreamScoped', () => {
+      assert.equal(CLI_SURFACE['find-phase'].workstreamScoped, true);
+    });
+
+    test('--ws resolves the workstream\'s phase, scoped to the workstream\'s current milestone', (t) => {
+      const dir = project(t, ['.planning/phases/01-root', '.planning/workstreams/alpha/phases/01-ws']);
+      fs.writeFileSync(path.join(dir, '.planning', 'workstreams', 'alpha', 'ROADMAP.md'), roadmap('v2.0'));
+      assert.equal(find(dir, '01', '--ws', 'alpha', '--milestone', '2.0').directory, '.planning/workstreams/alpha/phases/01-ws');
+      assert.equal(find(dir, '01', '--milestone', '2.0').directory, '.planning/phases/01-root');
     });
   });
 
@@ -146,10 +182,14 @@ describe('find-phase --milestone scopes the lookup to one milestone (#6978)', ()
       ['an empty value', ['01', '--milestone', '']],
       ['a whitespace-only value', ['01', '--milestone', '   ']],
       ['a value that looks like a flag', ['01', '--milestone', '--json']],
-      ['the =-form, which the verb does not accept', ['01', '--milestone=2.0']],
+      ['an empty =-form', ['01', '--milestone=']],
       ['a malformed =-form', ['01', '--milestone==2.0']],
       ['two different milestones', ['01', '--milestone', '1.0', '--milestone', '2.0']],
       ['the same milestone twice', ['01', '--milestone', '2.0', '--milestone', '2.0']],
+      ['an empty --milestone before a valid one', ['01', '--milestone', '', '--milestone', '2.0']],
+      ['a bare --milestone before a valid one', ['01', '--milestone', '--milestone', '2.0']],
+      ['a valid --milestone before a bare one', ['01', '--milestone', '2.0', '--milestone']],
+      ['the space form and the =-form together', ['01', '--milestone', '2.0', '--milestone=2.0']],
       ['a version with no number', ['01', '--milestone', 'next']],
       ['a bare v', ['01', '--milestone', 'v']],
       ['a path traversal', ['01', '--milestone', '../v1.0']],
@@ -160,8 +200,6 @@ describe('find-phase --milestone scopes the lookup to one milestone (#6978)', ()
       ['a control character', ['01', '--milestone', 'v1.0\u0007']],
       ['a Unicode digit', ['01', '--milestone', 'v١.٠']],
       ['a very long value', ['01', '--milestone', `1.${'0'.repeat(300)}`]],
-      ['an undeclared flag', ['01', '--milestone', '2.0', '--zz-undeclared']],
-      ['a stray positional after the phase', ['01', 'extra', '--milestone', '2.0']],
     ]) {
       test(`${label} is refused`, (t) => {
         refused(t, args);

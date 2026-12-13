@@ -1170,3 +1170,38 @@ describe('#6087 list runs and value flags agree', () => {
     });
   });
 });
+
+// #6978: a `singleFlags` member may occur once. A second occurrence in any form, with or without a value, is a usage
+// rejection naming the flag, also under positionals 'rest' (which skips the undeclared-token walk).
+describe('parseNamedArgs singleFlags (#6978)', () => {
+  const base = { valueFlags: ['m'], eqFlags: ['m'], nonEmptyFlags: ['m'], singleFlags: ['m'] };
+  for (const positionals of [0, 'rest']) {
+    const spec = { ...base, positionals };
+    test(`one occurrence is the value, absent is null (positionals ${positionals})`, () => {
+      assert.deepStrictEqual(parseNamedArgs(['--m', 'v'], spec), { ok: true, data: { m: 'v' } });
+      assert.deepStrictEqual(parseNamedArgs(['--m=v'], spec), { ok: true, data: { m: 'v' } });
+      assert.deepStrictEqual(parseNamedArgs([], spec), { ok: true, data: { m: null } });
+    });
+
+    test(`a second occurrence is rejected naming the flag (positionals ${positionals})`, () => {
+      for (const argv of [['--m', 'a', '--m', 'b'], ['--m', 'a', '--m', 'a'], ['--m', '', '--m', 'a'], ['--m', '--m', 'a'], ['--m', 'a', '--m'], ['--m', 'a', '--m=a']]) {
+        const result = parseNamedArgs(argv, spec);
+        assert.strictEqual(result.ok, false, JSON.stringify(argv));
+        assert.strictEqual(result.kind, 'InvalidArgs', JSON.stringify(argv));
+        assert.strictEqual(result.arg, '--m', JSON.stringify(argv));
+        assert.strictEqual(result.exitReason, 'usage', JSON.stringify(argv));
+      }
+    });
+  }
+
+  test('singleFlags must be a subset of valueFlags and cannot be repeatable', () => {
+    assert.throws(
+      () => parseNamedArgs([], { valueFlags: ['m'], singleFlags: ['n'], positionals: 0 }),
+      (err) => err instanceof TypeError && err.message.includes('singleFlags'),
+    );
+    assert.throws(
+      () => parseNamedArgs([], { valueFlags: ['m'], singleFlags: ['m'], repeatableFlags: ['m'], positionals: 0 }),
+      (err) => err instanceof TypeError && err.message.includes('singleFlags'),
+    );
+  });
+});
