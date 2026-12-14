@@ -1647,9 +1647,10 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // #4906 Phase 2 (#4917/ADR-4910): migrated off the one-capture-group
     // regex that replaced to end of line onto the PlanningDoc `boldField`
     // write seam. `withPhaseSection` scopes the match to phase N's OWN
-    // detail section (heading + body up to the next phase heading) and the
-    // callback below runs parse -> classify -> (maybe) mutate -> serialize
-    // entirely within that section text, mirroring phase.cts's `writePlansField`.
+    // detail section and hands the callback its body only (the lines after the
+    // heading, up to the next phase heading; the heading line is not part of
+    // it). The callback below runs parse -> classify -> (maybe) mutate ->
+    // serialize entirely within that body, mirroring phase.cts's `writePlansField`.
     const planCountText = isComplete
       ? `${summaryCount}/${planCount} plans complete`
       : `${summaryCount}/${planCount} plans executed`;
@@ -1725,7 +1726,10 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // fenced `#` line inside the phase no longer ends it early; `phasePattern` keeps a
     // custom id (`SETUP-2`) literal (#5186).
     roadmapContent = withPhaseSection(roadmapContent, phaseNum, (sectionText: string): string => {
-      const parsed = parsePlanningDoc(sectionText, 'ROADMAP.md');
+      // The body starts on the line after the heading, so a `---` rule there would sit
+      // at byte 0 and parse as a frontmatter fence. A leading newline keeps the parse
+      // reading it as body text; it is stripped from the serialized result below.
+      const parsed = parsePlanningDoc(`\n${sectionText}`, 'ROADMAP.md');
       if (!parsed.ok) {
         // Unreadable section (e.g. an unterminated frontmatter fence) —
         // leave it byte-identical rather than throwing.
@@ -1800,7 +1804,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
         // splice. Never throw; leave the section unchanged.
         return sectionText;
       }
-      return out.value;
+      return out.value.slice(1);
     }, true, phasePattern);
 
     // If complete: check checkbox
