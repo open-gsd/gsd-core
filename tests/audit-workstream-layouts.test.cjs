@@ -336,7 +336,9 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
     assert.equal('out_of_set' in byFile['13-VERIFICATION.md'], false);
 
     const human = runGsdTools(['query', 'audit-open'], tmpDir).output.split('\n');
-    assert.match(human.find((l) => l.includes('12-VERIFICATION.md')), /not an exact gaps_found\/human_needed\/passed/);
+    // The label names the closed set as its owner holds it, so a new member shows up here too.
+    const closedSet = [...VERIFIER_STATUSES].sort().join('/');
+    assert.ok(human.find((l) => l.includes('12-VERIFICATION.md')).endsWith(` — status is not an exact ${closedSet}`));
     assert.doesNotMatch(human.find((l) => l.includes('13-VERIFICATION.md')), /not an exact/);
   });
 
@@ -376,10 +378,14 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
   test('#6172 property: over arbitrary raw status strings, archived never throws; active throws VerificationStatusError iff the trimmed status is non-empty and outside the closed set', () => {
     // The oracle is the closed set itself, sourced from the owner, and the
     // rule "empty after trim is no status" — not a re-run of the scanner.
-    const statusArb = fc.string({
+    const noiseArb = fc.string({
       unit: fc.constantFrom(...'abcxyzABCXYZ_ \t"\'\\:#'.split(''), '\u0001', '\u001b', '\u007f'),
       maxLength: 12,
     });
+    // Closed-set members, bare or padded, so the in-set branch of the oracle runs too.
+    const padArb = fc.constantFrom('', ' ', '\t', '  ');
+    const memberArb = fc.tuple(padArb, fc.constantFrom(...VERIFIER_STATUSES), padArb).map(([a, m, b]) => `${a}${m}${b}`);
+    const statusArb = fc.oneof(noiseArb, memberArb);
     const scan = (root, status) => {
       const tmpDir = createTempProject('gsd-6172-prop-');
       try {
