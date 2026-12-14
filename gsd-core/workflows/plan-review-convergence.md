@@ -608,7 +608,7 @@ After plan-phase completes → go back to **step 5a** (review again).
 - [ ] Initial planning via inline Skill("gsd-plan-phase") if no plans exist — NOT wrapped in Agent() (bug #936: depth-1 Agent has no Agent tool)
 - [ ] Review via Agent → Skill("gsd-review") — isolated Agent is correct; gsd-review is a Bash leaf with no sub-agent spawns; {GSD_WS} forwarded
 - [ ] Replan via inline Skill("gsd-plan-phase --reviews") — NOT wrapped in Agent(); inline lets plan-phase spawn gsd-planner/gsd-plan-checker at depth 1
-- [ ] A plan-phase run that prints `PLANNING STOPPED` (step 4 or 5d) ends the workflow; it never converges
+- [ ] A plan-phase run that prints `PLANNING STOPPED` (step 4 or 5d) ends this run without converging and displays the replan line; a later run skips step 4 while the plans it left exist
 - [ ] Orchestrator only does: init, config gate, loop control, parse CYCLE_SUMMARY for HIGH and actionable non-HIGH counts, stall detection, escalation
 - [ ] HIGH and actionable non-HIGH counts extracted from review agent's CYCLE_SUMMARY return message (not by grepping REVIEWS.md)
 - [ ] Review agent prompt passes `--cycle-summary` to gsd-review and states the `CYCLE_SUMMARY: current_high=<N> current_actionable=<M>` return shape; the counting rules (the resolved/unresolved definitions, the actionable classification and the consensus gate) are owned by gsd-review's `cycle_summary` step and are not restated here (#4617)

@@ -387,7 +387,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     const replan = span(conv, '### 5d. Replan (Inline)', /\n<\/process>/).replace(/\s+/g, ' ');
     assert.match(replan, /\*\*If plan-phase printed `PLANNING STOPPED` instead:\*\* stop as step 4 does: display that line and step 4's replan line, and exit this workflow without converging; never go back to step 5a\./);
     assert.ok(replan.indexOf('PLANNING STOPPED') < replan.indexOf('go back to **step 5a**'), '5d reads the stop before it loops');
-    assert.match(conv, /- \[ \] A plan-phase run that prints `PLANNING STOPPED` \(step 4 or 5d\) ends the workflow; it never converges/);
+    assert.match(conv, /- \[ \] A plan-phase run that prints `PLANNING STOPPED` \(step 4 or 5d\) ends this run without converging and displays the replan line; a later run skips step 4 while the plans it left exist/);
     // Step 4 skips planning, and with it the plan checker, while plans exist, and the stop leaves them on disk, so
     // the stop names the plan-phase replan to make before this workflow runs again.
     assert.match(step4, /\*\*If `has_plans` is true:\*\* Skip to step 5\./);
