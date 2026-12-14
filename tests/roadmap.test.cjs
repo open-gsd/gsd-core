@@ -2799,6 +2799,34 @@ describe('#6169: plan-row insertion and count rewrite use the detection scope', 
     assert.ok(out.includes('**Plans:** 0/3 plans executed'), `count not rewritten\n${out}`);
   });
 
+  // The phase body handed to the count rewrite starts on the line after the heading,
+  // so a `---` rule there must not be read as a frontmatter fence: one rule alone
+  // (an unterminated fence) and a rule closed by a later one both still get the count.
+  for (const [label, rules] of [['alone', 1], ['closed by a later ---', 2]]) {
+    test(`a **Plans:** count line is rewritten when the line under the heading is a --- rule (${label})`, () => {
+      const out = run([
+        '# ROADMAP',
+        '',
+        '### Phase 12: Test phase',
+        '---',
+        '',
+        '**Goal**: build something',
+        '',
+        '**Plans:** 3 plans',
+        '',
+        ...(rules === 2 ? ['---', ''] : []),
+        'Plans:',
+        '',
+        '- [ ] 12-01-PLAN.md',
+        '- [ ] 12-02-PLAN.md',
+        '- [ ] 12-03-PLAN.md',
+        '',
+      ].join('\n'));
+      assert.ok(out.includes('**Plans:** 0/3 plans executed'), `count not rewritten\n${out}`);
+      assert.equal(out.match(/^---$/gm).length, rules, `the --- rules stay as written\n${out}`);
+    });
+  }
+
   test('(control) the next phase heading still ends the scope: a sibling phase is byte-unchanged', () => {
     const roadmap = [
       '# ROADMAP',
