@@ -4939,6 +4939,45 @@ describe('#6175: milestone complete accomplishments', () => {
     } finally { cleanup(t); }
   });
 
+  // Writes `content` to a fresh temp file, runs the loader on it, and cleans up.
+  const loadText = (content) => {
+    const t = createTempProject('gsd-6175-bound-');
+    try {
+      const f = path.join(t, 'a.json');
+      fs.writeFileSync(f, content);
+      return milestoneMod.loadAccomplishmentsFile(f);
+    } finally { cleanup(t); }
+  };
+
+  test('boundary: an entry of MAX-1 and MAX characters is accepted, MAX+1 is refused', () => {
+    const max = milestoneMod.MAX_ACCOMPLISHMENT_LENGTH;
+    for (const n of [max - 1, max]) {
+      const r = loadText(JSON.stringify(['a'.repeat(n)]));
+      assert.equal(r.ok, true, `${n} characters must be accepted`);
+      assert.equal(r.accomplishments[0].length, n);
+    }
+    const r = loadText(JSON.stringify(['a'.repeat(max + 1)]));
+    assert.equal(r.ok, false, `${max + 1} characters must be refused`);
+    assert.match(r.errors[0], new RegExp(`is ${max + 1} characters; the maximum is ${max}`));
+  });
+
+  test('boundary: a file of MAX-1 and MAX bytes is accepted, MAX+1 is refused', () => {
+    const max = milestoneMod.MAX_ACCOMPLISHMENTS_FILE_BYTES;
+    // A valid JSON array padded with trailing whitespace to exactly `n` bytes.
+    const fileOf = (n) => {
+      const body = JSON.stringify(['Shipped the thing']);
+      return body + ' '.repeat(n - Buffer.byteLength(body));
+    };
+    for (const n of [max - 1, max]) {
+      assert.equal(Buffer.byteLength(fileOf(n)), n);
+      const r = loadText(fileOf(n));
+      assert.equal(r.ok, true, `${n} bytes must be accepted: ${JSON.stringify(r.errors)}`);
+    }
+    const r = loadText(fileOf(max + 1));
+    assert.equal(r.ok, false, `${max + 1} bytes must be refused`);
+    assert.match(r.errors[0], new RegExp(`is ${max + 1} bytes; the maximum is ${max}`));
+  });
+
   test('property: dedupe is idempotent, order-preserving, drops only exact repeats', () => {
     fc.assert(fc.property(fc.array(fc.string({ maxLength: 6 }), { maxLength: 30 }), (list) => {
       const once = milestoneMod.dedupeAccomplishments(list);
