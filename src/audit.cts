@@ -46,7 +46,7 @@ import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
 // #5118: the verification-status owner's report reader and closed enum.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
-const { reportStatusOf, VERIFICATION_STATUS, VerificationStatusError } = verificationMod;
+const { reportStatusOf, VERIFICATION_STATUS, VERIFIER_STATUSES, VerificationStatusError } = verificationMod;
 import { realClock } from './clock.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
@@ -1532,6 +1532,9 @@ function auditOpenArtifacts(ctx: ProjectContext): AuditResult {
  * @param auditResult - Result from auditOpenArtifacts()
  * @returns Formatted report
  */
+/** The closed verifier set as the human report names it, built from its owner (#6172). */
+const OUT_OF_SET_STATUS_LIST = [...VERIFIER_STATUSES].sort().join('/');
+
 function formatAuditReport(auditResult: AuditResult): string {
   const { counts, items, has_open_items, acknowledged } = auditResult;
   const lines: string[] = [];
@@ -1585,7 +1588,7 @@ function formatAuditReport(auditResult: AuditResult): string {
     lines.push(`🔴 Verification Gaps (${counts.verification_gaps} unresolved${ackSuffix(acknowledged.verification_gaps)})`);
     for (const item of items.verification_gaps.filter(i => !i.scan_error)) {
       const archived = item.archived_milestone ? ` (archived ${item.archived_milestone})` : '';
-      const outOfSet = item.out_of_set ? ' — status is not an exact gaps_found/human_needed/passed' : '';
+      const outOfSet = item.out_of_set ? ` — status is not an exact ${OUT_OF_SET_STATUS_LIST}` : '';
       lines.push(`   • Phase ${item.phase}${archived}: ${item.file} [${item.status}]${outOfSet}`);
     }
   }
