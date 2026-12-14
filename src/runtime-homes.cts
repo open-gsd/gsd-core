@@ -665,7 +665,15 @@ export function resolveSkillsBaseFromDescriptor(
   skillsDestSubpath = 'skills',
 ): string {
   const baseDescriptor = configHome.skillsHome ?? configHome;
-  const base = resolveConfigHomeFromDescriptor(baseDescriptor, opts);
+  let resolveOpts = opts;
+  if (baseDescriptor.kind === 'xdg' && baseDescriptor.env[1]) {
+    // env[1] (e.g. OPENCODE_CONFIG) names an extra config FILE the host merges in; it does not move the
+    // runtime's global skills directory, so it is left out of the skills lookup (#7019).
+    const env = { ...(opts.env ?? process.env) };
+    delete env[baseDescriptor.env[1]];
+    resolveOpts = { ...opts, env };
+  }
+  const base = resolveConfigHomeFromDescriptor(baseDescriptor, resolveOpts);
   return path.join(base, skillsDestSubpath);
 }
 
