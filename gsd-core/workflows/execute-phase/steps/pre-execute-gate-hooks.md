@@ -60,8 +60,8 @@ If the check command failed (non-zero `CHECK_EXIT`, empty output, or unparseable
 
 ## After `state.begin-phase`: commit the `state.json` migration
 
-Run this once, right after the host's `state.begin-phase` and before any plan runs. The wave merge needs a clean index. `--staged-migration` stages nothing, so `--files` adds no file:
+Run this once, right after the host's `state.begin-phase` and before any plan runs. The wave merge needs a clean index:
 
 ```bash
-gsd_run query commit "docs: untrack state.json" --staged-migration ${GSD_WS:+--ws=${GSD_WS##* }} --files .planning/state.json
+gsd_run query commit "docs: untrack state.json" --staged-migration ${GSD_WS:+--ws=${GSD_WS##* }}
 ```

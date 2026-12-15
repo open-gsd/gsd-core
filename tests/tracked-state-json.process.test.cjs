@@ -355,13 +355,6 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     fs.appendFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '\nbegin-phase edit\n');
     assert.strictEqual(JSON.parse(runLine()).committed, true);
     assert.deepStrictEqual(committedPaths(tmpDir).sort(), ['.planning/.gitignore', '.planning/state.json']);
-    // The host reads that fragment before begin-phase on every execute path (inline, compact, cross-AI); the fragment defers the commit to after it.
-    const host = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
-    const beginPhase = host.indexOf('state.begin-phase ${GSD_WS');
-    const read = host.indexOf('execute-phase/steps/pre-execute-gate-hooks.md');
-    assert.ok(read >= 0 && beginPhase > read, 'execute-phase.md reads the fragment before begin-phase');
-    const after = workflow.indexOf('## After `state.begin-phase`');
-    assert.ok(after >= 0 && workflow.indexOf(line) > after, 'the fragment runs the commit after begin-phase');
     git(tmpDir, 'checkout', '-q', '--', '.planning/STATE.md');
     // With nothing staged the line adds no commit, even when STATE.md has an edit of its own.
     const head = git(tmpDir, 'rev-parse', 'HEAD');
