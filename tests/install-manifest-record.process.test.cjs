@@ -5,8 +5,9 @@
  *
  * A process-contract test: each row runs its subject in a child, because the failure it guards
  * against is a hang (a blocking read of a FIFO, a read loop with no end-of-file exit). Only a
- * child killed by SIGKILL on a timeout turns that hang into a failed row instead of a stuck
- * test file; the child installs SIGTERM handlers it cannot run while blocked.
+ * child killed on a timeout turns that hang into a failed row instead of a stuck test file. The
+ * rows kill with SIGKILL, which a process cannot catch or ignore, so the kill does not depend on
+ * how the child handles SIGTERM.
  */
 
 const { describe, test } = require('node:test');
