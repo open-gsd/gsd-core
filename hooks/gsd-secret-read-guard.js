@@ -551,9 +551,11 @@ let envDashAfterEndSeen = false;
 let subscriptJoins = false;
 let joinCandidate = false;
 // After a command word zsh takes `{fd}` before `&>` or `&>>` as a named fd (`env {fd}&>f cmd`), where bash keeps
-// it a word. For a command with a `}` right before `&>`, the further reading runs once more taking that named fd
-// (namedFdBeforeAmp), so its denials add to those of the passes that keep the word.
+// it a word. When a pass that keeps the word met such a word (namedFdAmpSeen), the further reading runs each pass
+// that kept the word again taking that named fd (namedFdBeforeAmp), so their denials add to those of the passes
+// that keep it. When none met one, the command reads the same in them, so they are not run.
 let namedFdBeforeAmp = false;
+let namedFdAmpSeen = false;
 
 // Runs `read` with this file's further-reading state off, then restores it.
 // #4432 decides once per command whether every command on the line is a
@@ -3655,10 +3657,13 @@ function tokenize(str, reading) {
       // `{fd}&>f` too, with no subscript, in the pass namedFdBeforeAmp marks. bash
       // tests the raw word, so a quote, a backslash or a substitution in it
       // (`{f\d}`) leaves a word.
+      const ampNamedFd = ch === '&' && hasWord && quoted === 'none' && furtherReading && !buf.includes('[')
+        && isNamedFd(buf) && isRawWordBefore(str, i, buf);
+      if (ampNamedFd && !namedFdBeforeAmp) namedFdAmpSeen = true;
       if (hasWord && quoted === 'none'
           && (/^\d+$/.test(buf)
-            || (furtherReading && (ch !== '&' || (namedFdBeforeAmp && !buf.includes('[')))
-              && isNamedFd(buf) && isRawWordBefore(str, i, buf)))) {
+            || (furtherReading && ch !== '&' && isNamedFd(buf) && isRawWordBefore(str, i, buf))
+            || (namedFdBeforeAmp && ampNamedFd))) {
         fd = buf;
         buf = '';
         hasWord = false;
@@ -6541,10 +6546,10 @@ function scanBracesByGrammar(command) {
 // walk stops at. main runs it after scanBashReadings allowed, so it can add a
 // denial and cannot lose one. It reads an `env -S` string unsplit, then split by each
 // splitting reading once it met a split option, judging the #4432 line under each.
-// It runs once without bash's subscript joins and, when that pass saw where a
-// join could start, once more with them, and for a command with a `}` right before `&>`
-// both again taking zsh's named fd before `&>` (namedFdBeforeAmp), the passes
-// on one budget of their own the size the plain scans get (`budget` and `separatorBudget` are for tests). Each pass that
+// It runs without bash's subscript joins, then with them if that pass saw where a join could
+// start; when one met a raw `{name}` right before `&>` (namedFdAmpSeen), each that ran again,
+// taking zsh's named fd there (namedFdBeforeAmp). The passes run on one budget of their own the size
+// the plain scans get (`budget` and `separatorBudget` are for tests). Each pass that
 // met a span ends with the grammar scan (#5267), as a reading does. Its verdict:
 //   - a stack overflow or a spent budget is `command-too-complex` (an overflow in
 //     the spawn scan is thrown, as from scanDebuggerSpawn);
@@ -6563,10 +6568,8 @@ function underGnuEnvDash(read) {
   }
 }
 function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS) {
-  // Each pair is [namedFdBeforeAmp, subscriptJoins]; the two passes taking zsh's named fd
-  // before `&>` need a raw `}` right before `&>` (backslash-newlines between are gone to the shell).
-  const passes = [[false, false], [false, true]];
-  if (/\}(?:\\\n)*&>/.test(command)) passes.push([true, false], [true, true]);
+  // Each pair is [namedFdBeforeAmp, subscriptJoins].
+  const passes = [[false, false], [false, true], [true, false], [true, true]];
   setCommandBudget(budget, separatorBudget);
   furtherThrew = false;
   budgetHeld = true;
@@ -6574,6 +6577,7 @@ function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudg
   exemption.bashReadOnly = null;
   furtherReading = true;
   joinCandidate = false;
+  namedFdAmpSeen = false;
   envDashAfterEndSeen = false;
   // Each scan runs under its own catch, as scanBashReadings runs its own, so one
   // that throws leaves the scans and the pass after it their say.
@@ -6588,7 +6592,7 @@ function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudg
   };
   try {
     for (const [ampFd, joins] of passes) {
-      if (joins && !joinCandidate) continue;
+      if ((joins && !joinCandidate) || (ampFd && !namedFdAmpSeen)) continue;
       namedFdBeforeAmp = ampFd;
       subscriptJoins = joins;
       spanSeen = false;
