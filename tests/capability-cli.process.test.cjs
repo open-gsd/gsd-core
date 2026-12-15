@@ -18,7 +18,7 @@ const path = require('node:path');
 
 const { cleanup, createTempDir } = require('./helpers.cjs');
 const { copyRuntimeFixture, runMinimalInstall } = require('./helpers/install-shared.cjs');
-const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runNode, requireExited } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { MATERIALIZE_SKIPPED_UNVERIFIED_SOURCE } = require('../gsd-core/bin/lib/capability-writer.cjs');
 
@@ -56,8 +56,8 @@ function installed(t, scope = 'global') {
   fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), '{}');
   const tools = path.join(configDir, 'gsd-core', 'bin', 'gsd-tools.cjs');
   const run = (args) => {
-    const r = runNode([tools, ...args], { cwd, env: isolatedEnv({ home: root }) });
-    assert.equal(r.outcome, OUTCOME.EXITED, `gsd-tools ${args.join(' ')}: ${r.stderr}`);
+    // Each caller asserts the exit code it expects.
+    const r = requireExited(runNode([tools, ...args], { cwd, env: isolatedEnv({ home: root }) }), `gsd-tools ${args.join(' ')}`);
     return { exitCode: r.exitCode, out: JSON.parse(r.stdout) };
   };
   const set = (id, flag) => run(['capability', 'set', id, flag, '--runtime', 'claude', '--scope', scope, '--config-dir', configDir, '--raw']);

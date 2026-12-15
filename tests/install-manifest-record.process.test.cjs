@@ -19,7 +19,7 @@ const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { copyRuntimeFixture } = require('./helpers/install-shared.cjs');
-const { runNode, runHook } = require('./helpers/process-seam.cjs');
+const { runNode, runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 
 const LIB = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
@@ -58,8 +58,10 @@ describe('#6331 (real process: a hang must fail the row, not the file): tryFileH
         { surfaceState: ${JSON.stringify(FULL)} });
       process.stdout.write('applied');
     `;
-    const r = runNode(['-e', script], { timeoutMs: INSTALL_TIMEOUT_MS, killSignal: 'SIGKILL', env: process.env });
-    assert.equal(r.timedOut, false, `the apply returned: ${r.summary}`);
+    const r = requireExited(
+      runNode(['-e', script], { timeoutMs: INSTALL_TIMEOUT_MS, killSignal: 'SIGKILL', env: process.env }),
+      'the apply over a FIFO manifest key',
+    );
     assert.equal(r.exitCode, 0, r.summary);
     assert.equal(r.stdout, 'applied');
     const files = JSON.parse(fs.readFileSync(manifestPath, 'utf8')).files;
@@ -89,8 +91,7 @@ describe('#6331 (real process: a hang must fail the row, not the file): tryFileH
       fs.fstatSync = realFstat;
       process.stdout.write(JSON.stringify({ h }));
     `;
-    const r = runNode(['-e', script], { killSignal: 'SIGKILL' });
-    assert.equal(r.timedOut, false, `the read returned: ${r.summary}`);
+    const r = requireExited(runNode(['-e', script], { killSignal: 'SIGKILL' }), 'the read of a file shorter than fstat says');
     assert.equal(r.exitCode, 0, r.summary);
     // An early end of file means the file changed while it was read, so no partial hash is
     // returned, even when the size is back to what fstat said.
