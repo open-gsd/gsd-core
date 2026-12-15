@@ -8,8 +8,8 @@
  * review file, never in the project or its git metadata. Content: `<suffix>\n<auto|once>\n<block>`,
  * where `<suffix>` is the 6-char mktemp suffix of the lane scratch dir
  * `${TMPDIR}/gsd-review-lanes-<suffix>` and `auto` keeps both for the `--fix --auto` loop.
- * STATE_RE is the only parser of the file; persist checks each argument against the same two
- * patterns, anchored. The suffix is data read back from disk, never a path: only a 6-char
+ * STATE_RE is the only parser of the file; persist checks the header it would write against
+ * STATE_RE, whole. The suffix is data read back from disk, never a path: only a 6-char
  * alphanumeric value names a directory, and a symlinked or foreign-owned entry is skipped, so no
  * value reaches outside TMPDIR.
  */
@@ -29,8 +29,6 @@ export const LANE_EVIDENCE_USAGE = 'LANE_EVIDENCE_USAGE';
 
 // The header only; the block is the rest of the file.
 const STATE_RE = /^([A-Za-z0-9]{6})\n(auto|once)\n/;
-const SUFFIX_RE = /^[A-Za-z0-9]{6}$/; // a lone argument, anchored
-const MODE_RE = /^(?:auto|once)$/;
 const MAX_AGE_MS = 360 * 60000; // a state idle for 6h is a crashed earlier run's leftover
 const LANES = 'gsd-review-lanes-';
 
@@ -73,7 +71,8 @@ function loadState(file: string): { suffix: string; mode: string; block: string;
 }
 
 export function persistLaneEvidence(reviewPath: string, suffix: string, mode: string, block: string, tmpDir: string = defaultTmp()): void {
-  if (!SUFFIX_RE.test(suffix) || !MODE_RE.test(mode)) {
+  const header = `${suffix}\n${mode}\n`;
+  if (STATE_RE.exec(header)?.[0] !== header) {
     throw Object.assign(new Error('Usage: lane-evidence-persist <review-path> <suffix: 6 alphanumeric chars> <auto|once>, block on stdin'), { code: LANE_EVIDENCE_USAGE });
   }
   // no evidence cites the dir, so nothing may keep it
@@ -81,7 +80,7 @@ export function persistLaneEvidence(reviewPath: string, suffix: string, mode: st
   const file = laneStatePath(reviewPath, tmpDir);
   const tmp = `${file}.${crypto.randomBytes(6).toString('hex')}.tmp`;
   try {
-    fs.writeFileSync(tmp, `${suffix}\n${mode}\n${block}`, { mode: 0o600, flag: 'wx' });
+    fs.writeFileSync(tmp, `${header}${block}`, { mode: 0o600, flag: 'wx' });
     retryRenameSync(tmp, file);
   } catch {
     // The initial reviewer still cites the lane dir, so keep it.
