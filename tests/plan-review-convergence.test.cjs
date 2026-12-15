@@ -34,7 +34,7 @@ const path = require('path');
 const { execFileSync } = require('node:child_process');
 const { readFileNormalized, readWorkflowCombined, createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runHook, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS, QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('fast-check');
 
@@ -2815,7 +2815,9 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
       `PHASE='08'; phase_name='demo'; PLAN_COUNT='${staleCount}'`,
       convergedFence(),
     ].join('\n');
-    return execFileSync('bash', ['-c', script], { cwd: project, encoding: 'utf8', env: { ...process.env, GSD_TOOLS_PATH }, timeout: NESTED_BASH_GSD_TOOLS_TIMEOUT_MS }).trim();
+    const r = requireExited(runHook('-c', [script], { interpreter: 'bash', cwd: project, env: isolatedEnv({ home: project, override: { GSD_TOOLS_PATH } }) }), 'the converged branch');
+    assert.equal(r.exitCode, 0);
+    return r.stdout.trim();
   }
 
   function phaseProject(t, planSpecs) {
@@ -2841,11 +2843,11 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
 
   test('a failed live-count read stops the converged branch before it records anything', (t) => {
     const project = phaseProject(t, [['08-01-PLAN.md', null]]);
-    const script = ['gsd_run() { if [ "$1" = state ]; then printf "STATE:%s\\n" "$*"; else node "$GSD_TOOLS_PATH" "$@"; fi; }', 'PHASE=99; phase_name=demo', convergedFence()].join('\n');
-    const r = runHook('-c', [script], { interpreter: 'bash', cwd: project, env: isolatedEnv({ home: project, override: { GSD_TOOLS_PATH } }) });
-    assert.equal(r.outcome, OUTCOME.EXITED);
+    const calls = path.join(project, 'calls.log');
+    const script = [`gsd_run() { if [ "$1" = state ]; then printf "%s\\n" "$*" >> '${calls}'; else node "$GSD_TOOLS_PATH" "$@"; fi; }`, 'PHASE=99; phase_name=demo', convergedFence()].join('\n');
+    const r = requireExited(runHook('-c', [script], { interpreter: 'bash', cwd: project, env: isolatedEnv({ home: project, override: { GSD_TOOLS_PATH } }) }), 'the converged branch');
     assert.equal(r.exitCode, 1);
-    assert.equal(r.stdout, '', 'the state stand-in printed nothing: no --plans 0 is recorded for a phase find-phase cannot read');
+    assert.equal(fs.existsSync(calls), false, 'no state call was made: no --plans 0 is recorded for a phase find-phase cannot read');
   });
 
   test('a run that changed no plan records the same count as before', (t) => {
