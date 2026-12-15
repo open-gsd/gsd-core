@@ -18,6 +18,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs');
+const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { git, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY } = require('./helpers/gate-tdd-git.cjs');
 
 const fc = require('fast-check');
@@ -176,7 +178,7 @@ function squashed(message, subjects = RG, { touchPhase = true, refs = false, kee
 }
 
 /** A project whose history never tracked `.planning`: the record sits in a commit that touched no plan file. */
-function untrackedHistory(source) {
+function untrackedHistory(source, committed) {
   const dir = createTempGitProject('gate-5354-untracked-');
   dirs.push(dir);
   writeTddPlan(dir);
@@ -184,7 +186,13 @@ function untrackedHistory(source) {
   const message = git(source, 'log', '--format=%B', '--grep=## TDD Audit', '-1');
   w(dir, 'code.txt', 'code\n');
   git(dir, 'add', 'code.txt');
-  git(dir, 'commit', '-q', '--cleanup=verbatim', '-m', message);
+  if (committed === undefined) git(dir, 'commit', '-q', '--cleanup=verbatim', '-m', message);
+  else {
+    // The commit date is the only input of the bound, so the fixture sets it: a past record needs no sleep.
+    gitOrThrow(['-c', 'user.name=gate-test', '-c', 'user.email=gate-test@example.invalid', 'commit', '-q', '--cleanup=verbatim', '-m', message], {
+      cwd: dir, env: { ...isolatedEnv({ home: dir }), GIT_COMMITTER_DATE: committed }, timeoutMs: GIT_FIXTURE_TIMEOUT_MS,
+    });
+  }
   return dir;
 }
 
@@ -199,6 +207,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     { name: 'a record passes when the rows of parallel plans pair across plans', dir: () => squashed(audit([['test(01-02): red', GREEN], [RED, 'feat(01-02): green']])), expect: PASS },
     { name: 'a record passes after the phase directory is archived', dir: () => { const d = squashed(audit([[RED, GREEN]])); fs.mkdirSync(path.join(d, '.planning', 'milestones', 'v1.0-phases'), { recursive: true }); git(d, 'mv', PHASE, '.planning/milestones/v1.0-phases/01-x'); git(d, 'commit', '-q', '-m', 'docs: archive'); return d; }, expect: PASS },
     { name: 'a record passes when .planning is not tracked', dir: () => { const d = squashed(audit([[RED, GREEN]]), RG, { touchPhase: false }); git(d, 'rm', '-rq', '--cached', '.planning'); git(d, 'commit', '-q', '-m', 'chore: untrack planning'); return untrackedHistory(d); }, expect: PASS },
+    { name: 'a record older than the plan files gives no credit when .planning is not tracked (reset phase numbers)', dir: () => { const d = squashed(audit([[RED, GREEN]]), RG, { touchPhase: false }); git(d, 'rm', '-rq', '--cached', '.planning'); git(d, 'commit', '-q', '-m', 'chore: untrack planning'); return untrackedHistory(d, '2000-01-01T00:00:00Z'); }, expect: NONE },
     { name: 'known SUMMARY commits with the plan\'s test subject are not evaluable while the branch exists', dir: () => squashed('feat: squashed', RG, { refs: 'test', keep: true }), expect: NONE },
     { name: 'a record with CRLF lines is read', dir: () => squashed(audit([[RED, GREEN]]).replace(/\n/g, '\r\n')), expect: PASS },
     { name: 'no record and no reachable commit is not evaluable', dir: () => squashed('feat: squashed'), expect: NONE },

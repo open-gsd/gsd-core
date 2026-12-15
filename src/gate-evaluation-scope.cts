@@ -539,8 +539,10 @@ export function auditEntries(message: string, patterns: readonly { planId: strin
  * The commits the ship step recorded in the `## TDD Audit` table (ship.md steps 8-9), so a squash merge keeps them
  * (#5354): the entries of the plans in `planIds`, oldest commit first, over every repo of `commitGits`. In a repo
  * that tracks any of `planFiles`, only messages of commits in their history count, followed through exact moves
- * (an archived or migrated phase), so a same-named phase elsewhere earns nothing; a repo that tracks none of them
- * (`commit_docs` false) reads every message. `null` when git could not answer, which is not "no record".
+ * (an archived or migrated phase), so a same-named phase elsewhere, or an earlier milestone with reset phase
+ * numbers, earns nothing; a repo that tracks none of them (`commit_docs` false) reads only messages newer than the
+ * oldest plan file on disk, and none when the file system gives no creation time. `null` when git could not answer,
+ * which is not "no record".
  */
 export function recordedPlanCommits(ctx: ProjectContext, planIds: readonly string[], planFiles: readonly string[]): RecordedCommit[] | null {
   requireProjectContext(ctx, 'recordedPlanCommits');
@@ -551,7 +553,10 @@ export function recordedPlanCommits(ctx: ProjectContext, planIds: readonly strin
   // `%x1e` opens a record, so the `--name-status` lines of a followed log stay with their commit.
   const format = '--format=%x1e%H%x1f%ct%x1f%B%x1f';
   // Git reads history by path, so a file that exists but cannot be stat'ed is still asked about.
-  const files = planFiles.filter((file) => statEvidence(file).kind !== 'none').map((file) => toPosixPath(path.relative(ctx.projectRoot, file)));
+  const present = planFiles.map((file) => ({ file, stat: statEvidence(file) })).filter(({ stat }) => stat.kind !== 'none');
+  const files = present.map(({ file }) => toPosixPath(path.relative(ctx.projectRoot, file)));
+  const births = present.map(({ stat }) => (stat.kind === 'found' ? Math.floor(stat.value.birthtimeMs / 1000) : 0));
+  const born = births.length > 0 && births.every((b) => b > 0) ? Math.min(...births) : 0;
   const recorded: RecordedCommit[] = [];
   try {
     for (const git of commitGits(ctx, execGitSeam)) {
@@ -568,10 +573,12 @@ export function recordedPlanCommits(ctx: ProjectContext, planIds: readonly strin
         for (const [sha, commit] of records.reverse()) commits.set(sha, commit);
         return records.length > 0;
       };
-      let tracked = false;
       // `--follow` takes one path; `-M100%` follows a moved file, never a merely similar one.
+      let tracked = false;
       for (const file of files) tracked = collect(['--follow', '-M100%', '--name-status', 'HEAD', '--', file]) || tracked;
-      if (!tracked) collect(['--fixed-strings', '--grep=## TDD Audit', 'HEAD']);
+      // No plan file has history: the record is in a commit made after the plan files first existed on disk.
+      // Without a birth time nothing proves that, so nothing is read.
+      if (!tracked && born > 0) collect(['--fixed-strings', '--grep=## TDD Audit', `--since=${born} +0000`, 'HEAD']);
       for (const { message } of [...commits.values()].sort((a, b) => a.time - b.time)) recorded.push(...auditEntries(message, patterns));
     }
   } catch (error) {
