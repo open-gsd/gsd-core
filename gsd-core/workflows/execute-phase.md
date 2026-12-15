@@ -472,7 +472,7 @@ if printf '%s' "$ORCH_BRANCH" | grep -Eq '^((worktree-)?agent-|worktree-wf_)'; t
   # the orchestrator's worktree" silently means abandoning them. Report exactly
   # what is stranded and how to integrate it. Every command here is DIAGNOSTIC:
   # each is `|| true`-guarded so a failure degrades to the plain refusal above
-  # rather than crashing.
+  # rather than crashing before the message prints.
   _WT_BASE=""
   for _ref in "$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)" \
               origin/next origin/main next main; do
