@@ -551,7 +551,7 @@ Recompute `PER_REPO_TAGGING` and `git_create_tag` from the latest `init.complete
 Commit the REQUIREMENTS.md deletion (archive files and ROADMAP.md were already committed in the safety commit in `reorganize_roadmap_and_delete_originals`).
 
 ```bash
-git commit -m "chore: remove REQUIREMENTS.md for v[X.Y] milestone"  # gsd-scan-ignore: #5211 the staged REQUIREMENTS.md deletion is the only change staged here
+git commit -m "chore: remove REQUIREMENTS.md for v[X.Y] milestone"  # gsd-scan-ignore: #5211 the commit records the whole index by design
 ```
 
 Confirm: "Committed: chore: remove REQUIREMENTS.md for v[X.Y] milestone"
