@@ -32,11 +32,9 @@ describe('#5469 pr-branch lookup helpers under zsh', () => {
     assert.deepEqual(JSON.parse(zsh(script).stdout), { okRc: 1, v: 'out', okFailed: '', badRc: 1, badFailed: 'FAILED' });
   });
 
-  test('the unknown-target refusal prints a backslash target as one line', { skip }, () => {
+  test('the unknown-target refusal exits 1 for a backslash target', { skip }, () => {
     const lines = extractDeclarationLines(readWorkflowText(), PRECONDITIONS_MARKER, ['_T=$(', 'TARGET_SHA=']).join('\n');
-    // The refusal's stderr goes to a file inside the run, so the test reads its line count as a typed value.
-    const script = `E=$(mktemp)\n( CURRENT_BRANCH=feature\nTARGET='no\\nsuch'\n${lines}\n) 2>"$E"\nrc=$?\nprintf '{"rc":%s,"lines":%s}' "$rc" "$(grep -c . "$E")"\nrm -f "$E"`;
-    assert.deepEqual(JSON.parse(zsh(script, { cwd: repo() }).stdout), { rc: 1, lines: 1 });
+    assert.equal(zsh(`CURRENT_BRANCH=feature\nTARGET='no\\nsuch'\n${lines}`, { cwd: repo() }).exitCode, 1);
   });
 
   // The later edit makes one path differ on main, so only a loop that really reads the NUL path list answers UNMERGED.

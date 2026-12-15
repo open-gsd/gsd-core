@@ -145,7 +145,7 @@ PR_BRANCH_TIP=$(git rev-parse -q --verify "refs/heads/$PR_BRANCH")
 shq() { case "$1" in ''|*[!A-Za-z0-9._/@%+=:,-]*) printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")" ;; *) printf %s "$1" ;; esac; }
 
 # _to CMD... — CMD capped at ${TO:-10}s by gsd_run run-with-timeout; walks and checkout use TO=60.
-# 10s is over 10x the slowest lookup seen on Linux (patch-id of 300 commits, 0.7s); 60s is over 10x the slowest checkout seen there (4751 files, 0.2s).
+# 10s is over 10x the slowest lookup seen on Linux (gh pr list, 0.5s); 60s is over 10x the slowest walk or checkout seen there (patch-id of 300 commits, 0.7s).
 _to() { gsd_run run-with-timeout "${TO:-10}" -- "$@"; }
 # rel — strips the project's subdirectory prefix (the cwd is the project root, see the cd above) from repo-top paths, so they match ^\.planning/ like the filter paths.
 rel() { P=$(git rev-parse --show-prefix 2>/dev/null) awk 'index($0,ENVIRON["P"])==1{$0=substr($0,length(ENVIRON["P"])+1)}1'; }
