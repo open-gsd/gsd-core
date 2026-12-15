@@ -1615,7 +1615,7 @@ const { splitLines: refreshSplitLines } = require('../gsd-core/bin/lib/text-line
 const REFRESH_FRAGMENT = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'wave-refresh.md');
 const REAL_GSD_RUN = `gsd_run() { node '${REFRESH_TOOLS}' "$@"; }`;
 // a workstream the test runner's own environment names must not decide which index a row reads
-const { GSD_WORKSTREAM: _runnerWorkstream, ...REFRESH_ENV } = process.env;
+const { GSD_WORKSTREAM: _runnerWorkstream, GSD_WS: _runnerWs, ...REFRESH_ENV } = process.env;
 
 function refreshFence() {
   const text = fs.readFileSync(REFRESH_FRAGMENT, 'utf8');
@@ -1723,26 +1723,35 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     assert.deepEqual(JSON.parse(envRun.stdout).plans.map((plan) => plan.id), ['01-01'], 'the block reads the workstream its arguments name');
   });
 
-  test('the step 1, --wave and refresh reads of phase-plan-index carry the --ws token', () => {
-    const ws = 'phase-plan-index ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}"';
-    const steps = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps');
-    for (const file of [WORKFLOW_PATH, path.join(steps, 'wave-refresh.md'), path.join(steps, 'partial-wave.md')]) {
-      const text = fs.readFileSync(file, 'utf8');
-      assert.ok(text.includes(ws), `${path.basename(file)} reads the index of the run's workstream`);
-      assert.ok(!text.includes('phase-plan-index "${PHASE_NUMBER}"'), `${path.basename(file)} has no read without --ws`);
+  // The step 1 read and the --wave re-read, each as the fenced block that holds it.
+  const HOST_READS = [[WORKFLOW_PATH, 'PLAN_INDEX=$(gsd_run query phase-plan-index'],
+    [path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'partial-wave.md'), 'POST_PLAN_INDEX=$(gsd_run query phase-plan-index']];
+  function hostReadFence(file, assigned) {
+    const text = fs.readFileSync(file, 'utf8');
+    const at = text.indexOf(assigned);
+    assert.ok(at >= 0, `${path.basename(file)} reads the index`);
+    const open = text.lastIndexOf('```bash\n', at);
+    return refreshSplitLines(text.slice(open + 8, text.indexOf('\n```', at)))
+      .filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+  }
+
+  test('the step 1 read and the --wave re-read read the workstream GSD_WS names', (t) => {
+    const proj = refreshFixture(t);
+    const wsPhase = path.join(proj, '.planning', 'workstreams', 'other', 'phases', '01-alpha');
+    fs.mkdirSync(wsPhase, { recursive: true });
+    fs.writeFileSync(path.join(wsPhase, '01-02-PLAN.md'), '---\nphase: 01\nplan: 02\nwave: 1\n---\n# Plan 02\n');
+    for (const [file, assigned] of HOST_READS) {
+      const fence = hostReadFence(file, assigned);
+      const r = refreshExited(runRefreshShell('-c', [[REAL_GSD_RUN, "PHASE_NUMBER='1'", "GSD_WS='--ws other'", fence].join('\n')], { interpreter: 'bash', cwd: proj, env: REFRESH_ENV }), `${path.basename(file)} --ws read`);
+      assert.equal(r.exitCode, 0, `${path.basename(file)}: ${r.stderr}`);
+      assert.deepEqual(JSON.parse(r.stdout).plans.map((plan) => plan.id), ['01-02'], `${path.basename(file)} reads the workstream's index, not the flat one`);
     }
   });
 
   test('the step 1 read and the --wave re-read print the index they read too', (t) => {
     const proj = refreshFixture(t);
-    const steps = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps');
-    for (const [file, assigned] of [[WORKFLOW_PATH, 'PLAN_INDEX=$(gsd_run query phase-plan-index'], [path.join(steps, 'partial-wave.md'), 'POST_PLAN_INDEX=$(gsd_run query phase-plan-index']]) {
-      const text = fs.readFileSync(file, 'utf8');
-      const at = text.indexOf(assigned);
-      assert.ok(at >= 0, `${path.basename(file)} reads the index`);
-      const open = text.lastIndexOf('```bash\n', at);
-      const fence = refreshSplitLines(text.slice(open + 8, text.indexOf('\n```', at)))
-        .filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+    for (const [file, assigned] of HOST_READS) {
+      const fence = hostReadFence(file, assigned);
       const r = refreshExited(runRefreshShell('-c', [[REAL_GSD_RUN, "PHASE_NUMBER='1'", fence].join('\n')], { interpreter: 'bash', cwd: proj, env: REFRESH_ENV }), `${path.basename(file)} read`);
       assert.equal(r.exitCode, 0, `${path.basename(file)}: ${r.stderr}`);
       assert.deepEqual(JSON.parse(r.stdout).plans.map((plan) => plan.id), ['01-01'], `${path.basename(file)} prints the index, not only assigns it`);
