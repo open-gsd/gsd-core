@@ -391,7 +391,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     // Step 4 skips planning, and with it the plan checker, while plans exist, and the stop leaves them on disk, so
     // the stop names the plan-phase replan to make before this workflow runs again.
     assert.match(step4, /\*\*If `has_plans` is true:\*\* Skip to step 5\./);
-    assert.match(step4, /This stop, and 5d's, leaves the plans on disk, and a later run of this workflow skips step 4 while they exist, so no plan checker would raise the question again\. With that line, also display: `Rule the open question, then run \/gsd:plan-phase \{PHASE\} \{GSD_WS\} and choose Replan from scratch before you run this workflow again\.`/);
+    assert.match(step4, /This stop, and 5d's, leaves the plans on disk, and a later run of this workflow skips step 4 while they exist, so a run whose review finds nothing to replan converges with no plan checker raising the question again\. With that line, also display: `Rule the open question, then run \/gsd:plan-phase \{PHASE\} \{GSD_WS\} and choose Replan from scratch before you run this workflow again\.`/);
     // The on-escalation note names exits that print no CONVERGENCE_STATUS line; these stops are among them.
     assert.match(conv.replace(/\s+/g, ' '), /an unreadable REVIEWS\.md, or a `PLANNING STOPPED` stop at step 4 or 5d ends earlier and emits none/);
     // The unattended how-to is where a caller learns what a missing status line means, so it names this exit and
