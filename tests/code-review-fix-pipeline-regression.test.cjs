@@ -18,7 +18,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { runNode, runGit, runHook, requireExited } = require('./helpers/process-seam.cjs');
+const { runNode, runGit, runHook, requireExited, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { createSkipUnless, platformSkip, skipUnless } = require('./helpers/bash-probe.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
@@ -307,7 +307,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
           OUTCOME_PROBE,
         ].join('\n');
         const res = runHook('-c', [script], { interpreter: 'bash' });
-        assert.strictEqual(res.exitCode, 0, 'the cleanup step must never abort: ' + res.stderr);
+        assertSeamExit(assert, res, 0, 'the cleanup step must never abort');
         return {
           review: fs.existsSync(path.join(dir, '01-REVIEW.iter2.md')),
           fix: fs.existsSync(path.join(dir, '01-REVIEW-FIX.iter2.md')),
@@ -858,7 +858,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
         FIX_REPORT_PATH: '"' + fixPath + '"',
       }, ['gsd_run() { { printf "%s\\n" "$@"; echo "--"; } >> "' + log + '"; }']);
       const res = runHook('-c', [script], { interpreter: 'bash' });
-      assert.strictEqual(res.exitCode, 0, 'step must not abort: ' + res.stderr);
+      assertSeamExit(assert, res, 0, 'step must not abort');
       const calls = (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '').split('--\n').filter(Boolean);
       assert.ok(calls.length <= 1, 'at most one query commit call');
       return { argv: calls.length ? calls[0].split('\n') : null, reviewPath, fixPath };
@@ -921,7 +921,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
         'printf "\\n@@DIRTY=%s@@" "${FIX_REPORT_DIRTY-UNSET}"',
       ]);
       const res = runHook('-c', [script], { interpreter: 'bash', timeoutMs: SEAM_DEFAULT_TIMEOUT_MS });
-      assert.strictEqual(res.exitCode, 0, 'step must not abort: ' + res.stderr);
+      assertSeamExit(assert, res, 0, 'step must not abort');
       return { status: git(dir, 'status', '--porcelain'), dirty: /@@DIRTY=(.*)@@/.exec(res.stdout)[1] };
     };
 
@@ -957,7 +957,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       const file = path.join(dir, 'snippet.sh');
       fs.writeFileSync(file, script);
       const syntax = runHook('-n', [file], { interpreter: 'bash' });
-      assert.strictEqual(syntax.exitCode, 0, `extracted snippet is not complete shell: ${syntax.stderr}`);
+      assertSeamExit(assert, syntax, 0, 'extracted snippet is not complete shell');
       return requireExited(runHook(file, [], { interpreter: 'bash', env: isolatedEnv({ home: dir, override: env }) }), 'snippet');
     } finally { cleanup(dir); }
   };
@@ -1382,7 +1382,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
       const res = runHook('-c', [script], {
         interpreter: 'bash', env: isolatedEnv({ home: dir, override: { P: report } }),
       });
-      assert.strictEqual(res.exitCode, 0, 'the helper must never abort the loop: ' + res.stderr);
+      assertSeamExit(assert, res, 0, 'the helper must never abort the loop');
       return { verdict: res.stdout.trim(), pwned: fs.existsSync(path.join(dir, 'pwned')) };
     } finally { cleanup(dir); }
   }
