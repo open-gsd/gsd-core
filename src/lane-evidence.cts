@@ -27,12 +27,10 @@ type Report = (msg: string, reason?: (typeof ERROR_REASON)[keyof typeof ERROR_RE
 /** `code` of the error persistLaneEvidence throws for a bad suffix or mode. */
 export const LANE_EVIDENCE_USAGE = 'LANE_EVIDENCE_USAGE';
 
-const SUFFIX_SRC = '[A-Za-z0-9]{6}';
-const MODE_SRC = 'auto|once';
 // The header only; the block is the rest of the file.
-const STATE_RE = new RegExp(`^(${SUFFIX_SRC})\\n(${MODE_SRC})\\n`);
-const SUFFIX_RE = new RegExp(`^${SUFFIX_SRC}$`); // a lone argument, anchored
-const MODE_RE = new RegExp(`^(?:${MODE_SRC})$`);
+const STATE_RE = /^([A-Za-z0-9]{6})\n(auto|once)\n/;
+const SUFFIX_RE = /^[A-Za-z0-9]{6}$/; // a lone argument, anchored
+const MODE_RE = /^(?:auto|once)$/;
 const MAX_AGE_MS = 360 * 60000; // a state idle for 6h is a crashed earlier run's leftover
 const LANES = 'gsd-review-lanes-';
 

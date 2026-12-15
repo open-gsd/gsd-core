@@ -781,7 +781,7 @@ SAME value the Tier-3 file-scope step and (#4209) the external reviewer-lane dis
 the reviewer agent consumes `diff_base` exactly when `files:` is empty, i.e. the same fail-closed
 scenario Tier 3 protects, so a second, divergent recomputation here would silently re-arm the
 mis-scoping one tier down AND make the external lane review a different diff than the internal
-reviewer (a latent bug #4209 made observable).
+reviewer (a previously-latent bug #4209 made observable — see B3 in `.wolf/buglog.json`).
 
 Build required_reading block for agent:
 ```bash

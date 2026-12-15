@@ -6,6 +6,7 @@
 // usage: shipped.cjs dispatch|commit|prompt <worktree> <project> [head|base]
 const fs = require('node:fs');
 const path = require('node:path');
+const { splitLines } = require('../../../../gsd-core/bin/lib/text-lines.cjs');
 const [, , verb, wt, project, arm = 'head'] = process.argv;
 const rd = (f) => fs.readFileSync(path.join(wt, 'gsd-core', 'workflows', f), 'utf8');
 const FIX = rd('code-review-fix.md'), REVIEW = rd('code-review.md');
@@ -13,7 +14,7 @@ const GSD_TOOLS = path.join(wt, 'gsd-core', 'bin', 'gsd-tools.cjs');
 const fail = (m) => { throw new Error(m); };
 
 const lines = (src, from, to) => {
-  const l = src.replace(/\r\n/g, '\n').split('\n'), a = l.findIndex((x) => x.includes(from));
+  const l = splitLines(src), a = l.findIndex((x) => x.includes(from));
   if (a < 0) fail(`marker "${from}" not found`);
   const b = l.findIndex((x, k) => k >= a && x.trim() === to);
   if (b < 0) fail(`end "${to}" not found`);
@@ -25,7 +26,7 @@ const stepRegion = (src, name) => {
   return src.slice(open, close + 7);
 };
 const stepFence = (src, name) => {
-  const m = stepRegion(src, name).replace(/\r\n/g, '\n').split('\n'), a = m.findIndex((x) => /^```bash\s*$/.test(x));
+  const m = splitLines(stepRegion(src, name)), a = m.findIndex((x) => /^```bash\s*$/.test(x));
   const b = m.findIndex((x, k) => k > a && /^```\s*$/.test(x));
   if (a < 0 || b < 0) fail(`step "${name}" carries no bash fence`);
   return m.slice(a + 1, b).join('\n');
