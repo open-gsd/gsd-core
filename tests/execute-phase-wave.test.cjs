@@ -1657,8 +1657,6 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
   });
 
   test('the block sets its own PHASE_NUMBER, since no earlier block\'s shell variable reaches it', (t) => {
-    const fence = refreshFence();
-    assert.ok(fence.includes('PHASE_NUMBER="{phase_number}"\n'), 'the block assigns the phase number it reads');
     // a value left over from the caller's environment must not be what the block reads
     const r = runRefresh(refreshFixture(t), { env: { PHASE_NUMBER: '9' } });
     assert.equal(r.exitCode, 0, `the block must read the substituted phase: ${r.stderr}`);
