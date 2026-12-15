@@ -10,20 +10,20 @@
 const { after, describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { cleanup } = require('./helpers.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
+const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { createHermeticRoot } = require('./helpers/isolated-env.cjs');
 const { gitChildEnv, extractDeclarationLines, readWorkflowText, PRECONDITIONS_MARKER } = require('./helpers/pr-branch-filter.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { lookupHelperLines, prMergedFns, useRepos, commitRound, publish, squashMerge } = require('./helpers/pr-branch-published-fixture.cjs');
 
 // Every zsh run, the probe included, gets a fixture home: the developer's .zshenv never loads.
 const home = createHermeticRoot('gsd-prb-zsh-home-');
-const zsh = (script, options) => runHook('-c', [script], { interpreter: 'zsh', env: gitChildEnv(home), ...options });
+const runZsh = (script, options) => runHook('-c', [script], { interpreter: 'zsh', env: gitChildEnv(home), ...options });
+const zsh = (script, options) => requireExited(runZsh(script, options), 'zsh');
 
 describe('#5469 pr-branch lookup helpers under zsh', () => {
   after(() => cleanup(home));
   // The ubuntu and windows CI images have no zsh; the skip is dropped in the PR that closes open-gsd/gsd-core#7012, which installs zsh in those images.
-  const skip = zsh('exit 0').code === 'ENOENT' ? 'zsh is not installed (tracked in #7012)' : false;
+  const skip = runZsh('exit 0').code === 'ENOENT' ? 'zsh is not installed (tracked in #7012)' : false;
   const repo = useRepos();
 
   test('_lkv keeps its output and sets LOOKUP_FAILED for a status outside LK_OK', { skip }, () => {
@@ -34,9 +34,9 @@ describe('#5469 pr-branch lookup helpers under zsh', () => {
 
   test('the unknown-target refusal prints a backslash target as one line', { skip }, () => {
     const lines = extractDeclarationLines(readWorkflowText(), PRECONDITIONS_MARKER, ['_T=$(', 'TARGET_SHA=']).join('\n');
-    const r = zsh(`CURRENT_BRANCH=feature\nTARGET='no\\nsuch'\n${lines}`, { cwd: repo() });
-    assert.equal(r.exitCode, 1);
-    assert.equal(splitLines(r.stderr).filter(Boolean).length, 1);
+    // The refusal's stderr goes to a file inside the run, so the test reads its line count as a typed value.
+    const script = `E=$(mktemp)\n( CURRENT_BRANCH=feature\nTARGET='no\\nsuch'\n${lines}\n) 2>"$E"\nrc=$?\nprintf '{"rc":%s,"lines":%s}' "$rc" "$(grep -c . "$E")"\nrm -f "$E"`;
+    assert.deepEqual(JSON.parse(zsh(script, { cwd: repo() }).stdout), { rc: 1, lines: 1 });
   });
 
   // The later edit makes one path differ on main, so only a loop that really reads the NUL path list answers UNMERGED.
