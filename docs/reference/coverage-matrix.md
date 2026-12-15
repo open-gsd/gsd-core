@@ -264,6 +264,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `hooks.secret_read_exempt` | [CONFIGURATION.md#hook-settings](../CONFIGURATION.md#hook-settings) (table) | Reference | 3/3 | — |
 | `hooks.workflow_guard` | [CONFIGURATION.md#hook-settings](../CONFIGURATION.md#hook-settings) (table) | Reference | 3/3 | — |
 | `jina` | [CONFIGURATION.md#core-settings](../CONFIGURATION.md#core-settings) (table) | Reference | 3/3 | — |
+| `keenable_search` | [CONFIGURATION.md#core-settings](../CONFIGURATION.md#core-settings) (table) | Reference | 3/3 | — |
 | `learnings.max_inject` | [CONFIGURATION.md#feature-flags](../CONFIGURATION.md#feature-flags) (table) | Reference | 3/3 | — |
 | `manager.flags.discuss` | [CONFIGURATION.md#manager-passthrough-flags](../CONFIGURATION.md#manager-passthrough-flags) (table) | Reference | 3/3 | — |
 | `manager.flags.execute` | [CONFIGURATION.md#manager-passthrough-flags](../CONFIGURATION.md#manager-passthrough-flags) (table) | Reference | 3/3 | — |

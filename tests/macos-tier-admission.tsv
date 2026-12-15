@@ -87,6 +87,7 @@ tests/effort-sync-installed-runtime.test.cjs	baseline (#6551)
 tests/emitted-attribution.test.cjs	baseline (#6551)
 tests/eslint-no-verification-status-literal.test.cjs	baseline (#6551)
 tests/execute-mvp-tdd-gate.test.cjs	baseline (#6551)
+tests/execute-phase-cross-block-state.test.cjs	#6813: joins the tier: its symlinked phases directory and symlinked phase directory cases are real macOS signal for the gate's find -H walk and its -ef exclusion
 tests/execute-plan-update-codebase-map-diff-base.test.cjs	baseline (#6551)
 tests/executed-plan.test.cjs	baseline (#6551)
 tests/execution-target-containment.test.cjs	#6045: joins the tier: it creates a real linked git worktree and a symlinked directory, path behavior only a real macOS lane proves
@@ -125,6 +126,7 @@ tests/gsd-mcp-server.test.cjs	#6146: joins the tier: its confinement cases creat
 tests/gsd-path-export-hook.test.cjs	baseline (#6551)
 tests/gsd-pause-hook.test.cjs	#7027: joins the tier: it runs the shipped Stop hook script and the `ps` host-process lookup and creates a real directory symlink, behavior only a real macOS lane proves
 tests/gsd-resume-hook.test.cjs	#7028: joins the tier: it runs the shipped SessionStart hook script and the `ps` host-process lookup under a `claude`-named launcher and creates a real executable symlink, behavior only a real macOS lane proves
+tests/gsd-secret-read-guard-brace-expansion.test.cjs	#6142: pins zsh's own brace-range readings (macOS's default shell), the zsh-dispatch signal the tier exists for
 tests/gsd-secret-read-guard-exempt-readings-6560.test.cjs	#6560: spawns the shipped hook and a real git repo through the process seam, shell and git behavior only a real macOS lane proves
 tests/gsd-secret-read-guard-part-2.test.cjs	#7102: carries a describe block split out of tests/gsd-secret-read-guard.test.cjs, which was already in the tier (the hook spawns real subprocesses and reads real paths, shell and path behavior only a real macOS lane proves)
 tests/gsd-secret-read-guard-part-3.test.cjs	#7102: carries a describe block split out of tests/gsd-secret-read-guard.test.cjs, which was already in the tier (the hook spawns real subprocesses and reads real paths, shell and path behavior only a real macOS lane proves)
