@@ -394,6 +394,11 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     assert.match(step4, /This stop, and 5d's, leaves the plans on disk, and a later run of this workflow skips step 4 while they exist, so no plan checker would raise the question again\. With that line, also display: `Rule the open question, then run \/gsd:plan-phase \{PHASE\} \{GSD_WS\} and choose Replan from scratch before you run this workflow again\.`/);
     // The on-escalation note names exits that print no CONVERGENCE_STATUS line; these stops are among them.
     assert.match(conv.replace(/\s+/g, ' '), /an unreadable REVIEWS\.md, or a `PLANNING STOPPED` stop at step 4 or 5d ends earlier and emits none/);
+    // The unattended how-to is where a caller learns what a missing status line means, so it names this exit and
+    // the replan the caller must make before running the workflow again.
+    const howto = read('docs/how-to/run-plan-review-convergence-unattended.md').replace(/\s+/g, ' ');
+    assert.match(howto, /\*\*A research stop also ends the run with no status line\.\*\* If plan-phase prints `PLANNING STOPPED: research questions need a user ruling`/);
+    assert.match(howto, /Rule the question, then run `\/gsd-plan-phase 3` and choose Replan from scratch before you run `\/gsd-plan-review-convergence` again\./);
   });
 
   // discuss-phase's chain runs plan-phase with --auto, so a research question stops it at once; its return table

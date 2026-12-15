@@ -429,8 +429,8 @@ const DOCS_GUARD_TESTS = {
     'docs/FEATURES.md',
     'docs/features/response-language-config.md',
   ],
-  // #5438: pins the Research Gate's no-one-can-be-asked sentence and its command spellings in both the
-  // feature page and the FEATURES.md projection.
+  // #5438: pins the Research Gate's wording in the feature page, FEATURES.md, the plan-md reference and
+  // ARCHITECTURE.md (with their translations), and the unattended convergence how-to's research stop.
   'tests/research-resolution-provenance.test.cjs': [
     'docs/features/research-gate.md',
     'docs/FEATURES.md',
@@ -448,6 +448,7 @@ const DOCS_GUARD_TESTS = {
     'docs/zh-CN/ARCHITECTURE.md',
     'docs/ko-KR/ARCHITECTURE.md',
     'docs/pt-BR/ARCHITECTURE.md',
+    'docs/how-to/run-plan-review-convergence-unattended.md',
   ],
   'tests/reversibility-tagging.test.cjs': ['docs/reference/plan-md.md'],
   'tests/reviewer-docs-parity.test.cjs': [
