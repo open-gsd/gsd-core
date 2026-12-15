@@ -4298,11 +4298,14 @@ async function runQuietlyJson(fn) {
   }
 }
 
-/** A refused `--json-errors` CLI call: exit 1, no stack trace, and the typed reason. */
+/**
+ * A refused `--json-errors` CLI call: exit 1 and the typed reason. The whole of
+ * stderr is parsed as one JSON value, so a stack trace or a second line beside
+ * the refusal fails the parse.
+ */
 function assertRefused(result, reason) {
   assert.strictEqual(result.success, false);
   assert.strictEqual(result.exitCode, 1);
-  assert.strictEqual(/\n\s*at\s/.test(result.error), false, 'a refusal must not print a stack trace');
   assert.strictEqual(JSON.parse(result.error).reason, reason);
 }
 
@@ -4768,9 +4771,9 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     fs.writeFileSync(path.join(projectDir, '.planning', 'config.json'), JSON.stringify({ commit_docs: true, search_gitignored: false }));
     const created = runGsdTools(['config-new-project', JSON.stringify({ planning: { commit_docs: false, search_gitignored: true } }), '--ws', 'lane'], projectDir, env);
     assert.ok(created.success, created.error);
-    const read = (key) => runGsdTools(['config-get', key, '--raw', '--ws', 'lane'], projectDir, env);
-    assert.strictEqual(read('commit_docs').output.trim(), 'false');
-    assert.strictEqual(read('search_gitignored').output.trim(), 'true');
+    const read = (key) => JSON.parse(runGsdTools(['config-get', key, '--ws', 'lane'], projectDir, env).output);
+    assert.strictEqual(read('commit_docs'), false);
+    assert.strictEqual(read('search_gitignored'), true);
   });
 
   // The flat key the template writes takes the chosen value, and a nested twin
@@ -4838,15 +4841,14 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
         fs.mkdirSync(path.join(projectDir, '.planning'), { recursive: true });
         fs.writeFileSync(path.join(projectDir, '.planning', 'config.json'), JSON.stringify({ model_profile: 'balanced' }));
       }
-      const got = runGsdTools(['config-get', 'parallelization', '--raw'], projectDir, { GSD_HOME: gsdHome });
+      const got = runGsdTools(['--json-errors', 'config-get', 'parallelization'], projectDir, { GSD_HOME: gsdHome });
       const loaded = withIsolatedProcessState(() => {
         process.env.GSD_HOME = gsdHome;
         return loadConfig(stubProjectContext(projectDir)).parallelization;
       });
-      // The exit status, stdout and stderr, with this run's temp directory named
-      // the same way in each, so two runs compare whole.
-      const named = (text) => String(text ?? '').split(projectDir).join('<project>').trim();
-      return { exitCode: got.exitCode, output: named(got.output), error: named(got.error), loaded };
+      // The exit status, and the value read or the typed reason of the refusal.
+      const result = got.exitCode === 0 ? { value: JSON.parse(got.output) } : { reason: JSON.parse(got.error).reason };
+      return { exitCode: got.exitCode, ...result, loaded };
     };
     for (const inProject of [true, false]) {
       const where = inProject ? 'in a project' : 'outside a project';
@@ -4855,7 +4857,7 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
       for (const stored of ['"yes"', '0', '"false"', 'null', '[]']) {
         assert.deepStrictEqual(read(`{"parallelization":${stored}}`, inProject), unset, `${stored} ${where}`);
       }
-      assert.deepStrictEqual(read('{"parallelization":false}', inProject), { exitCode: 0, output: 'false', error: '', loaded: false }, where);
+      assert.deepStrictEqual(read('{"parallelization":false}', inProject), { exitCode: 0, value: false, loaded: false }, where);
     }
   });
 
@@ -5520,7 +5522,8 @@ describe('#5681: config-save-defaults reports lock failures through error()', ()
     failLockUnlink(t, lockPath);
     const result = await save();
     assert.strictEqual(result.ok, false);
-    assert.strictEqual(result.err.trim().split('\n').length, 1, '--json-errors writes exactly one line to stderr');
+    // runQuietlyJson parses the whole of stderr as one JSON value, so a second
+    // error beside the refusal fails the row.
     assert.strictEqual(result.error.reason, 'config_defaults_invalid');
     assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), '{"mode":');
   });
