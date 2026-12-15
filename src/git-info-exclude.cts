@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execGit } from './shell-command-projection.cjs';
 import { splitLines } from './text-lines.cjs';
+import { probeGitTopLevel } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5505 `export =` module, as above
 import worktreeSafetyMod = require('./worktree-safety.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5505 CJS interop import, as in the sibling config modules
@@ -32,16 +33,15 @@ function escapeGitignore(s: string): string {
   return s.replace(/[\\*?[]/g, '\\$&');
 }
 
-/** True when the repo that git-ignores via info/exclude owns the project: a `.git` entry between `dir` and the project root, else a tracked file under the project. */
-function repoOwnsProject(projectRoot: string, dir: string): boolean {
+/** True when the repo that git-ignores via info/exclude owns the project: its work tree root is the project root or below it (git's own answer, `toplevel`), else a tracked file sits under the project. */
+function repoOwnsProject(projectRoot: string, toplevel: string): boolean {
   const root = path.resolve(projectRoot);
-  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
-    if (fs.existsSync(path.join(d, '.git'))) return true;
-    if (d === root || d === path.dirname(d)) break;
-  }
-  // One byte of output answers the question: git is killed at the first tracked path (ENOBUFS), so a large repo costs one path, not a listing.
-  const r = execGit(['ls-files', '-z', '--', '.'], { cwd: root, timeout: GIT_PROBE_TIMEOUT_MS, maxBuffer: 1 });
-  return (r.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS' || (r.exitCode === 0 && r.stdout.length > 0);
+  const rel = path.relative(fs.realpathSync(root), toplevel);
+  if (!rel.startsWith('..') && !path.isAbsolute(rel)) return true;
+  // `-s` output starts with the mode digits, never a character `execGit` trims, so one byte of stdout means a tracked path. git is killed at
+  // that byte (maxBuffer 1), so a large repo costs one entry, not a listing. Stderr has the same cap: only stdout counts, or a user's GIT_TRACE would read as ownership.
+  const r = execGit(['ls-files', '-s', '-z', '--', '.'], { cwd: root, timeout: GIT_PROBE_TIMEOUT_MS, maxBuffer: 1 });
+  return r.stdout.length > 0;
 }
 
 /**
@@ -86,12 +86,13 @@ export function excludeFromGit(projectRoot: string, dir: string, filename: strin
   try {
     // gitignore cannot express a newline in a pattern, and git's line output could not be split.
     if (/[\r\n]/.test(dir)) return false;
-    if (!repoOwnsProject(projectRoot, dir)) return false;
     // The prefix goes last: stdout is trimmed, and a non-empty prefix ends in `/`, so only an
     // empty prefix (dir is the git root) loses its line; a leading space survives.
-    const revParse = execGit(['rev-parse', '--git-path', 'info/exclude', '--show-prefix'], { cwd: dir, timeout: GIT_PROBE_TIMEOUT_MS });
-    const [excludeRel, prefix = ''] = splitLines(String(revParse.stdout));
-    if (revParse.exitCode !== 0 || !excludeRel) return false;
+    const revParse = probeGitTopLevel(dir, execGit, { timeout: GIT_PROBE_TIMEOUT_MS, queries: ['--git-path', 'info/exclude', '--show-prefix'] });
+    // LF only: an empty prefix is an empty line between the two paths, which a line splitter would drop
+    const [excludeRel, prefix = '', toplevel] = String(revParse.stdout).split('\n');
+    if (revParse.exitCode !== 0 || !excludeRel || !toplevel) return false;
+    if (!repoOwnsProject(projectRoot, toplevel)) return false;
     // git resolves the path (a linked worktree uses the shared file); nothing here builds a `.git/...` path by hand.
     const exclude = path.resolve(dir, excludeRel);
     const entry = `/${escapeGitignore(prefix)}${escapeGitignore(filename)}`;

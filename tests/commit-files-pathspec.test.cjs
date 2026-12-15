@@ -1445,6 +1445,8 @@ describe('workflow call sites declare --files (#2269)', () => {
     tokens.forEach((t, i) => {
       if (COMMIT_LIST_FLAGS.has(t)) starts.push(i);
     });
+    // `--staged-migration` (#5505) commits the index as it is and ignores --files: its own scope, so the default-mode sweep cannot happen.
+    if (tokens.includes('--staged-migration')) return true;
     return starts.some((start, k) => {
       const end = k + 1 < starts.length ? starts[k + 1] : tokens.length;
       return tokens.slice(start + 1, end).some((t) => !t.startsWith('--'));
@@ -1908,6 +1910,7 @@ describe('workflow call sites declare --files (#2269)', () => {
     // Unquoted messages reach the same cmdCommit and must behave identically.
     assert.strictEqual(hasScopedFiles('gsd_run query commit plan --files'), false);
     assert.strictEqual(hasScopedFiles('gsd_run query commit plan --files .planning/PLAN.md'), true);
+    assert.strictEqual(hasScopedFiles('gsd_run query commit plan --staged-migration'), true);
 
     // The tokenizer's two backslash-escape branches, hand-pinned — an escaped
     // quote inside a double-quoted message must not close it (so a --files

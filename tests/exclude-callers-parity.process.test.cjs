@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { createTempGitProject, cleanup, isolateGitConfigEnv } = require('./helpers.cjs');
-const { gitOrThrow, excludeFile, readExclude, isIgnored, canSymlink, SYMLINK_SKIP } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow, excludeFile, readExclude, isIgnored, canSymlink, symlinkSkip } = require('./helpers/git-fixture.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 const { excludeFromGit, ignoreInTree, inspectIgnoreRule } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
@@ -81,6 +81,19 @@ describe('excludeFromGit callers agree, as real git judges it (#5505, #5551)', (
     fs.mkdirSync(planningDirOf(sub), { recursive: true });
     const before = readExclude(tmpDir);
     assert.strictEqual(publishStateContract(stubProjectContext(sub), fixedDeps()).published, true);
+    assert.strictEqual(readExclude(tmpDir), before);
+  });
+
+  // The probe caps both streams at one byte: git's trace on stderr must not read as a tracked file.
+  test('aGitTraceOnStderrNeverMakesAnEnclosingRepoOwnTheProject', (t) => {
+    const tmpDir = createTempGitProject();
+    t.after(() => cleanup(tmpDir));
+    const sub = path.join(tmpDir, 'sub');
+    fs.mkdirSync(planningDirOf(sub), { recursive: true });
+    const before = readExclude(tmpDir);
+    process.env.GIT_TRACE = '1';
+    t.after(() => { delete process.env.GIT_TRACE; });
+    publishStateContract(stubProjectContext(sub), fixedDeps());
     assert.strictEqual(readExclude(tmpDir), before);
   });
 
@@ -156,7 +169,7 @@ describe('excludeFromGit callers agree, as real git judges it (#5505, #5551)', (
     const target = path.join(outside, 'target.txt');
     fs.writeFileSync(target, 'outside-original\n');
     cleanup(exclude);
-    if (!canSymlink(target, exclude)) return t.skip(SYMLINK_SKIP);
+    if (!canSymlink(target, exclude)) return t.skip(symlinkSkip());
     assert.strictEqual(excludeFromGit(tmpDir, planningDirOf(tmpDir), 'state.json'), false);
     publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     claimMilestonePhase(stubProjectContext(tmpDir), '1');
@@ -176,7 +189,7 @@ describe('excludeFromGit callers agree, as real git judges it (#5505, #5551)', (
     const target = path.join(outside, 'target.txt');
     fs.writeFileSync(target, 'outside-original\n');
     const rule = path.join(planningDirOf(dir), '.gitignore');
-    if (!canSymlink(target, rule)) return t.skip(SYMLINK_SKIP);
+    if (!canSymlink(target, rule)) return t.skip(symlinkSkip());
     assert.strictEqual(ignoreInTree(planningDirOf(dir), 'state.json'), false);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'outside-original\n');
     // control: the same call writes the rule once the link is gone

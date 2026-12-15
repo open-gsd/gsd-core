@@ -2156,21 +2156,19 @@ function commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown
   );
 }
 
-/** Every path the index of the worktree rooted at `cwd` changes against HEAD. */
-function listIndexChanges(cwd: string): Set<string> {
-  return new Set(
-    execGit(['diff', '--cached', '--name-only', '-z', '--no-renames', '--relative'], { cwd })
-      .stdout.split('\0').filter(Boolean),
-  );
+/** Every path the index of the worktree rooted at `cwd` changes against HEAD; null when git could not list it. */
+function listIndexChanges(cwd: string): Set<string> | null {
+  const listed = execGit(['diff', '--cached', '--name-only', '-z', '--no-renames', '--relative'], { cwd });
+  return listed.exitCode === 0 ? new Set(listed.stdout.split('\0').filter(Boolean)) : null;
 }
 
 /**
  * The staged paths that are the #5505 state.json migration's, named from the worktree root.
  * The git call runs only when something is staged. Names come from git's own output and may hold
  * glob characters, so they are literal pathspecs downstream. A probe git cannot answer (non-zero
- * exit, timeout) lists nothing: the migration stays staged and the next `commit` carries it.
+ * exit, timeout) is null, not an empty list: the migration stays staged and the next `commit` carries it.
  */
-function listStagedMigration(ctx: ProjectContext, preStaged: Set<string>): string[] {
+function listStagedMigration(ctx: ProjectContext, preStaged: Set<string>): string[] | null {
   if (preStaged.size === 0) return [];
   const probe = execGit(
     ['diff', '--cached', '--name-status', '-z', '--no-renames', '--diff-filter=ADM', '--relative', '--', ...STATE_JSON_PATHSPECS, ...STATE_JSON_IGNORE_PATHSPECS],
@@ -2178,7 +2176,7 @@ function listStagedMigration(ctx: ProjectContext, preStaged: Set<string>): strin
   );
   if (probe.exitCode !== 0) {
     process.stderr.write(`warning: could not list the staged state.json migration (${(probe.stderr || 'git timed out').trim()}); it stays staged for the next \`commit\`.\n`);
-    return [];
+    return null;
   }
   return probe.stdout.split('\0').filter(Boolean)
     // status, path pairs: the migration only removes a state.json, so a staged edit of one (a copy a `!` rule keeps tracked) is the user's
@@ -2235,8 +2233,13 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // #5505 `--staged-migration`: commit only when the index holds a state.json removal and nothing but
   // the migration's paths. Anything else is a skip, before any branch switch or staging.
   if (stagedMigrationOnly) {
-    const staged = listIndexChanges(cwd);
-    const migration = listStagedMigration(ctx, staged);
+    // outside a git repository there is no index: nothing staged, the plain skip
+    const staged = ctx.gitCommonDir === null ? new Set<string>() : listIndexChanges(cwd);
+    const migration = staged && listStagedMigration(ctx, staged);
+    if (!staged || !migration) {
+      output({ committed: false, skipped: true, hash: null, reason: 'staged_migration_unreadable' }, raw, 'skipped');
+      return;
+    }
     if (!migration.some((p) => p.endsWith('state.json')) || ![...staged].every((p) => migration.includes(p))) {
       output({ committed: false, skipped: true, hash: null, reason: 'no_staged_migration' }, raw, 'skipped');
       return;
@@ -2463,7 +2466,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // fixture: a caller-staged deletion vanished from `diff --cached` after an
   // unrelated declaration failed. Pre-existing -- it governs the `--files` side
   // too -- and a no-op when the project IS the repo root.
-  const preStaged = listIndexChanges(cwd);
+  const preStaged = listIndexChanges(cwd) ?? new Set<string>();
   for (const file of filesToStage) {
     const fullPath = path.resolve(cwd, file);
     if (!fs.existsSync(fullPath)) {
@@ -2529,7 +2532,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // So when nothing but those paths was staged before this call, the commit takes the index as it is.
   // The git call runs only when something was pre-staged. Names come from git's own output and may
   // hold glob characters, so they are literal pathspecs downstream.
-  const migrationStaged = explicitFiles || stagedMigrationOnly ? listStagedMigration(ctx, preStaged) : [];
+  const migrationStaged = (explicitFiles || stagedMigrationOnly ? listStagedMigration(ctx, preStaged) : null) ?? [];
   // #4208: caller-declared removals -- see stageDeclaredRemovals.
   const declaredRemovals = stageDeclaredRemovals(cwd, removedDeclared);
   const removedEntries = declaredRemovals.removedEntries;

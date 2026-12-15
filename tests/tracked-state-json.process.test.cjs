@@ -16,7 +16,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, runGsdToolsCaptured, homeSandboxEnv, isolateGitConfigEnv, toPosixPath, TOOLS_PATH } = require('./helpers.cjs');
 const { skipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
 const { runHook, requireExited } = require('./helpers/process-seam.cjs');
-const { gitOrThrow, excludeFile, excludeSize, isIgnored, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName, canSymlink, SYMLINK_SKIP } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow, excludeFile, excludeSize, isIgnored, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName, canSymlink, symlinkSkip } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { excludeFromGit, inspectIgnoreRule, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { resolveCommitDocsPolicy } = require('../gsd-core/bin/lib/commands.cjs');
@@ -353,6 +353,8 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     assert.strictEqual(JSON.parse(skip.output).reason, 'no_staged_migration');
     // The commit holds the migration alone: the begin-phase edit of STATE.md and any other planning edit stay out.
     fs.appendFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '\nbegin-phase edit\n');
+    // The default path: no `execute:pre` hook is active, the fragment hands back to the host, and the migration still commits.
+    assert.deepStrictEqual(JSON.parse(runGsdTools(['loop', 'render-hooks', 'execute:pre', '--raw'], tmpDir).output).activeHooks, []);
     assert.strictEqual(JSON.parse(runLine()).committed, true);
     assert.deepStrictEqual(committedPaths(tmpDir).sort(), ['.planning/.gitignore', '.planning/state.json']);
     git(tmpDir, 'checkout', '-q', '--', '.planning/STATE.md');
@@ -505,7 +507,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     cleanup(path.join(tmpDir, '.planning', 'config.json'));
     const target = path.join(outside, 'missing.txt');
     const rule = path.join(tmpDir, '.planning', '.gitignore');
-    if (!canSymlink(target, rule)) return t.skip(SYMLINK_SKIP);
+    if (!canSymlink(target, rule)) return t.skip(symlinkSkip());
     const r = runGsdTools(['config-new-project', '{}'], tmpDir, homeSandboxEnv(tmpDir));
     assert.ok(r.success, r.error || r.output);
     assert.strictEqual(fs.existsSync(target), false, 'the link target is still absent');
@@ -524,7 +526,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const target = path.join(outside, 'target.txt');
     fs.writeFileSync(target, 'outside-original\n');
     const rule = path.join(tmpDir, '.planning', '.gitignore');
-    if (!canSymlink(target, rule)) return t.skip(SYMLINK_SKIP);
+    if (!canSymlink(target, rule)) return t.skip(symlinkSkip());
     const r = runGsdTools(['config-new-project', '{}'], tmpDir, homeSandboxEnv(tmpDir));
     assert.ok(r.success, r.error || r.output);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'outside-original\n', 'the link target is untouched');
@@ -614,7 +616,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
       t.after(() => cleanup(`${tmpDir}-link`));
       editStateMd(tmpDir, rel);
       const given = spell(`${rel}/state.json`, tmpDir);
-      if (given === null) return t.skip(SYMLINK_SKIP);
+      if (given === null) return t.skip(symlinkSkip());
       const c = runGsdTools(['commit', 'docs: spelling', '--files', given, `${rel}/STATE.md`], tmpDir);
       const out = commitResult(c);
       assert.strictEqual(out.committed, true, c.output);
@@ -631,7 +633,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     fs.writeFileSync(outside, '{}\n');
     const link = path.join(tmpDir, rel, 'state.json');
     cleanup(link);
-    if (!canSymlink(outside, link, 'file')) return t.skip(SYMLINK_SKIP);
+    if (!canSymlink(outside, link, 'file')) return t.skip(symlinkSkip());
     editStateMd(tmpDir, rel);
     const out = commitResult(runGsdTools(['commit', 'docs: link', '--files', `${rel}/state.json`, `${rel}/STATE.md`], tmpDir));
     assert.strictEqual(out.committed, true, JSON.stringify(out));
@@ -939,6 +941,16 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
       assert.deepStrictEqual(stagedPaths(tmpDir), []);
     });
   }
+
+  // ADR-3473: a probe git cannot answer is not an empty migration.
+  test('aStagedMigrationCommitOnAnIndexGitCannotReadSaysSoNotNoMigration', (t) => {
+    const tmpDir = createTempGitProject();
+    t.after(() => cleanup(tmpDir));
+    fs.writeFileSync(path.join(tmpDir, '.git', 'index'), 'not an index\n');
+    const run = runGsdTools(['commit', 'docs: x', '--staged-migration'], tmpDir);
+    assert.strictEqual(run.success, true, run.error);
+    assert.strictEqual(JSON.parse(run.output).reason, 'staged_migration_unreadable');
+  });
 
   test('aMigrationRuleFileThatCannotBeWrittenKeepsTheCopyTrackedAndPublishes', (t) => {
     const tmpDir = createTempGitProject();
@@ -1441,7 +1453,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
       // empty, so the user-edit gate (aRuleFileWithTheUsersOwnEditIsNotStaged) cannot be what refuses the link
       const target = path.join(outside, 'target.txt');
       fs.writeFileSync(target, '');
-      if (!canSymlink(target, rulePathOf(tmpDir))) return t.skip(SYMLINK_SKIP);
+      if (!canSymlink(target, rulePathOf(tmpDir))) return t.skip(symlinkSkip());
       publishStateContract(stubProjectContext(tmpDir));
       assert.strictEqual(fs.readFileSync(target, 'utf8'), '', 'the link target is untouched');
       assert.ok(isTracked(tmpDir), 'the copy stays tracked');
@@ -1458,7 +1470,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
       const outside = createTempDir('gsd-5505-dangling-');
       t.after(() => cleanup(outside));
       const target = path.join(outside, 'missing.txt');
-      if (!canSymlink(target, rulePathOf(tmpDir))) return t.skip(SYMLINK_SKIP);
+      if (!canSymlink(target, rulePathOf(tmpDir))) return t.skip(symlinkSkip());
       publishStateContract(stubProjectContext(tmpDir));
       assert.strictEqual(fs.existsSync(target), false, 'the link target is still absent');
       assert.ok(isTracked(tmpDir), 'the copy stays tracked');

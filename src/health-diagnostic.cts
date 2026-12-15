@@ -67,7 +67,7 @@ type Rule = healthDiagnosticTypesMod.Rule;
 // Populated by concatenating each rule group's exported `RULES` array (design
 // doc, "Rule table organization" section) — the rule functions extracted
 // from `cmdValidateHealth` in `src/verify.cts`, plus the rules added since
-// (W028, W029, W030, W031, W032, W033). The count is asserted only by
+// (W028, W029, W030, W031, W032, W033, W034). The count is asserted only by
 // `tests/health-diagnostic.test.cjs`'s frozen RULES test;
 // `scripts/lint-health-diagnostic-rule-table.cjs` checks that every code is
 // unique, every severity is valid and every code has a fixture test (except
