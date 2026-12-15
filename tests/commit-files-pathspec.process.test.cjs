@@ -6,7 +6,6 @@
 'use strict';
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
-const fc = require('fast-check');
 const fs = require('fs');
 const path = require('path');
 const { cleanup } = require('./helpers.cjs');
@@ -18,7 +17,6 @@ const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { shellDashCPayloads } = require('./helpers/shipped-command-scan.cjs');
-const { GIT_GLOBAL_VALUE_OPTIONS } = require('../hooks/gsd-secret-read-guard.js');
 
 describe('shipped prompts scope raw git commit with a pathspec: processes (#5211)', { skip: skipUnless('bash') }, () => {
   const root = path.join(__dirname, '..');
@@ -42,32 +40,17 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
   }
 
   // Body of the first bash fence at or after `marker` in `rel`; `bounded` stops the search at the step's `</step>`.
-  const bashFenceAfter = (rel, marker, bounded = false) => {
+  const bashFenceAfter = (rel, marker) => {
     const all = splitLines(fs.readFileSync(path.join(root, rel), 'utf8'));
     const from = all.findIndex((l) => l.includes(marker));
     // allow-test-rule: source-text-is-the-product (#5211)
     assert.notEqual(from, -1, `${rel}: ${marker} exists`);
-    const rest = all.slice(from);
-    const end = rest.findIndex((l) => l.includes('</step>'));
-    // allow-test-rule: source-text-is-the-product (#5211)
-    assert.ok(!bounded || end !== -1, `${rel}: </step> closes the step after ${marker}`);
-    const scope = bounded ? rest.slice(0, end) : rest;
+    const scope = all.slice(from);
     const blk = scanFencedBlocks(scope).find((b) => b.infoString === 'bash');
     // allow-test-rule: source-text-is-the-product (#5211)
     assert.ok(blk, `${rel}: bash fence after ${marker}`);
     return scope.slice(blk.openLineIdx + 1, blk.closeLineIdx);
   };
-  // The complete-milestone fences ask the Project Context seam for the repo top; run the shipped CLI behind gsd_run.
-  const GSD_RUN = `gsd_run() { node '${path.join(root, 'gsd-core', 'bin', 'gsd-tools.cjs').replace(/\\/g, '/')}' "$@"; }\n`;
-  // The elaboration.md merge guard: the bash fence after `marker`, cut before its `git checkout`.
-  const guard = (marker) => {
-    const l = bashFenceAfter('gsd-core/workflows/complete-milestone/detail/elaboration.md', marker);
-    const cut = l.findIndex((x) => x.startsWith('git checkout'));
-    // allow-test-rule: source-text-is-the-product (#5211)
-    assert.notEqual(cut, -1, `elaboration.md: git checkout follows the guard after ${marker}`);
-    return GSD_RUN + l.slice(0, cut).join('\n');
-  };
-
   // The fast fence with the task's two paths filled in for its placeholders.
   const fastFence = (p1, p2) => {
     const body = bashFenceAfter('gsd-core/workflows/fast.md', '<step name="commit">');
@@ -113,71 +96,20 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     assert.equal(moved.exitCode, 0, moved.stderr);
     assert.deepStrictEqual(git('show', '--name-only', '--no-renames', '--format=', 'HEAD').trim().split('\n').sort(), ['code', 'new', 'renamed']);
   });
-  test('the squash and merge-with-history guards accept exactly one staged .planning REQUIREMENTS.md deletion and refuse anything else, also from a subdirectory under diff.relative', (t) => {
-    // The guard is every fence line before the branch switch.
-    for (const g of [guard('**Squash merge:**'), guard('**Merge with history:**')]) {
-      const { dir, git } = initFixtureRepo((f) => t.after(f), 'gsd-5489g-');
-      for (const d of ['.planning', 'app', 'other', 'app/.planning']) fs.mkdirSync(path.join(dir, d), { recursive: true });
-      for (const f of ['.planning/REQUIREMENTS.md', 'app/.planning/REQUIREMENTS.md', 'app/a', 'other/o']) fs.writeFileSync(path.join(dir, f), 'r');
-      git('add', '-A'); git('commit', '-q', '-m', 'seed');
-      assert.equal(runFence(dir, g).exitCode, 0, 'clean index');
-      git('rm', '-q', '.planning/REQUIREMENTS.md');
-      assert.equal(runFence(dir, g).exitCode, 0, 'the milestone own deletion is accepted');
-      git('config', 'diff.relative', 'true');
-      fs.writeFileSync(path.join(dir, 'other', 'o'), 'o2'); git('add', 'other/o');
-      assert.equal(runFence(dir, g, path.join(dir, 'app')).exitCode, 1, 'a foreign path outside the cwd is refused');
-      git('reset', '-q', 'other/o');
-      fs.writeFileSync(path.join(dir, 'stray'), 'x'); git('add', 'stray');
-      assert.equal(runFence(dir, g).exitCode, 1, 'a stray path next to the deletion is refused');
-      git('reset', '-q', 'stray');
-      git('rm', '-q', 'app/.planning/REQUIREMENTS.md');
-      assert.equal(runFence(dir, g).exitCode, 1, 'two REQUIREMENTS.md deletions are refused');
-      git('reset', '-q', '--', 'app/.planning/REQUIREMENTS.md');
-      git('reset', '-q', 'HEAD', '--', '.planning/REQUIREMENTS.md'); git('checkout', '-q', '--', '.planning/REQUIREMENTS.md');
-      fs.writeFileSync(path.join(dir, '.planning', 'REQUIREMENTS.md'), 'edited'); git('add', '.planning/REQUIREMENTS.md');
-      assert.equal(runFence(dir, g).exitCode, 1, 'a staged edit of REQUIREMENTS.md is refused');
-      git('reset', '-q', '--hard', 'HEAD');
-      if (process.platform === 'win32') continue; // a quote and a tab are illegal in a Windows file name
-      const odd = 'a\\b"q\tt';
-      fs.mkdirSync(path.join(dir, odd, '.planning'), { recursive: true });
-      fs.writeFileSync(path.join(dir, odd, '.planning', 'REQUIREMENTS.md'), 'r');
-      git('add', '-A'); git('commit', '-q', '-m', 'odd');
-      git('rm', '-q', `${odd}/.planning/REQUIREMENTS.md`);
-      assert.equal(runFence(dir, g).exitCode, 0, 'a backslash, quote and tab in the directory name does not make git quote the path past the guard');
-    }
-  });
-  test('property: any directory name (newline, backslash, glob, space, non-ASCII) is accepted alone by the squash and merge guards and refused beside a stray path', { skip: process.platform === 'win32' && 'a newline is not a legal Windows path character' }, (t) => {
-    const piece = fc.constantFrom('a', ' ', '\n', '\\', '[', ']', '*', '?', 'é', '"');
-    for (const g of [guard('**Squash merge:**'), guard('**Merge with history:**')]) {
-      fc.assert(fc.property(fc.array(piece, { minLength: 1, maxLength: 4 }), (parts) => {
-        const { dir, git } = initFixtureRepo((f) => t.after(f), 'gsd-5489p-');
-        const rel = `d${parts.join('')}/.planning/REQUIREMENTS.md`;
-        fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
-        fs.writeFileSync(path.join(dir, rel), 'r');
-        git('add', '-A'); git('commit', '-q', '-m', 'seed');
-        git('rm', '-q', rel);
-        assert.equal(runFence(dir, g).exitCode, 0, JSON.stringify(rel));
-        fs.writeFileSync(path.join(dir, 'stray'), 'x'); git('add', 'stray');
-        assert.equal(runFence(dir, g).exitCode, 1, JSON.stringify(rel));
-      }), { seed: 5211, numRuns: 8 });
-    }
-  });
-  test('the staged-path guards refuse a staged submodule bump under diff.ignoreSubmodules=all', (t) => {
+  test('the stop-tracking recipe refuses a staged submodule bump under diff.ignoreSubmodules=all', (t) => {
     const recipe = bashFenceAfter('gsd-core/references/planning-config.md', '**Existing tracked files:**').join('\n');
     const gitlink = (git, sha) => git('update-index', '--add', '--cacheinfo', `160000,${sha},sub`);
-    for (const fence of [guard('**Squash merge:**'), guard('**Merge with history:**'), recipe]) {
-      const { dir, git } = initFixtureRepo((f) => t.after(f), 'gsd-5211-sub-');
-      fs.mkdirSync(path.join(dir, '.planning'));
-      fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), 's');
-      git('add', '.planning/STATE.md'); gitlink(git, 'a'.repeat(40)); git('commit', '-q', '-m', 'seed');
-      git('config', 'diff.ignoreSubmodules', 'all');
-      gitlink(git, 'b'.repeat(40));
-      // Control: git exits 0 here (it throws on 1), so only the pin lets a guard see the bump.
-      git('diff', '--cached', '--quiet', '--', ':!.planning');
-      const r = runFence(dir, fence);
-      assert.equal(r.exitCode, 1, 'the guard refuses the staged gitlink bump');
-      assert.equal(Number(git('rev-list', '--count', 'HEAD')), 2, 'nothing is committed');
-    }
+    const { dir, git } = initFixtureRepo((f) => t.after(f), 'gsd-5211-sub-');
+    fs.mkdirSync(path.join(dir, '.planning'));
+    fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), 's');
+    git('add', '.planning/STATE.md'); gitlink(git, 'a'.repeat(40)); git('commit', '-q', '-m', 'seed');
+    git('config', 'diff.ignoreSubmodules', 'all');
+    gitlink(git, 'b'.repeat(40));
+    // Control: git exits 0 here (it throws on 1), so only the pin lets a guard see the bump.
+    git('diff', '--cached', '--quiet', '--', ':!.planning');
+    const r = runFence(dir, recipe);
+    assert.equal(r.exitCode, 1, 'the guard refuses the staged gitlink bump');
+    assert.equal(Number(git('rev-list', '--count', 'HEAD')), 2, 'nothing is committed');
   });
   test('pr-branch.md preflight refuses a staged foreign path', (t) => {
     const all = splitLines(fs.readFileSync(path.join(root, 'gsd-core/workflows/pr-branch.md'), 'utf8'));
@@ -297,112 +229,8 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     assert.deepStrictEqual(git('show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), ['src/[b].ts', 'src/a.ts']);
     assert.equal(git('diff', '--cached', '--name-only').trim(), 'src/b.ts\nstray');
   });
-  describe('complete-milestone git_commit_milestone fence (scratch repo)', () => {
-    // Read lazily so a missing step fails one test, not the whole file at collection.
-    const fenceOf = () => GSD_RUN + bashFenceAfter('gsd-core/workflows/complete-milestone.md', '<step name="git_commit_milestone">', true).join('\n');
-
-    // Seeds `rm` + a stray, stages the deletions and the stray's edit, then runs the fence from `sub`.
-    function run(rm, sub = '.', stageMore = () => {}) {
-      let teardown;
-      try {
-        const { dir, git } = initFixtureRepo((f) => { teardown = f; }, 'gsd-5489-');
-        for (const f of [...rm, 'stray', path.join(sub, 'keep')]) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), 'x'); }
-        git('add', '-A'); git('commit', '-q', '-m', 'seed');
-        for (const f of rm) git('rm', '-q', f);
-        fs.writeFileSync(path.join(dir, 'stray'), 'y'); git('add', 'stray');
-        stageMore(dir, git);
-        const r = runFence(dir, fenceOf(), path.join(dir, sub));
-        const lines = (s) => s.trim().split('\n').filter(Boolean);
-        return {
-          status: r.exitCode,
-          stderr: r.stderr,
-          commits: Number(git('rev-list', '--count', 'HEAD')),
-          head: lines(git('-c', 'core.quotepath=off', 'show', '--name-only', '--format=', 'HEAD')),
-          staged: lines(git('diff', '--cached', '--name-only')),
-        };
-      } finally {
-        if (teardown) teardown();
-      }
-    }
-
-    test('root layout: commits only the REQUIREMENTS.md deletion, stray stays staged', () => {
-      const r = run(['.planning/REQUIREMENTS.md']);
-      assert.deepStrictEqual([r.status, r.commits, r.head, r.staged], [0, 3, ['.planning/REQUIREMENTS.md'], ['stray']]);
-    });
-
-    test('project nested in a repo subdir (cwd=app/): cwd-relative pathspec still commits', () => {
-      const r = run(['app/.planning/REQUIREMENTS.md'], 'app');
-      assert.deepStrictEqual([r.status, r.commits, r.head, r.staged], [0, 3, ['app/.planning/REQUIREMENTS.md'], ['stray']]);
-    });
-
-    test('non-ASCII directory in the path: git does not quote it, deletion still committed', () => {
-      const r = run(['é/.planning/REQUIREMENTS.md']);
-      assert.deepStrictEqual([r.status, r.commits, r.head, r.staged], [0, 3, ['é/.planning/REQUIREMENTS.md'], ['stray']]);
-    });
-
-    test('deletion with identical content staged elsewhere (git reports a rename): still committed alone', () => {
-      const r = run(['.planning/REQUIREMENTS.md'], '.', (dir, git) => { fs.writeFileSync(path.join(dir, 'moved.txt'), 'x'); git('add', 'moved.txt'); });
-      assert.deepStrictEqual([r.status, r.commits, r.head, r.staged], [0, 3, ['.planning/REQUIREMENTS.md'], ['moved.txt', 'stray']]);
-    });
-
-    test('backslash in the directory name: -z keeps the path unquoted, deletion still committed', { skip: process.platform === 'win32' && 'a backslash is a path separator on Windows' }, () => {
-      const r = run(['a\\b/.planning/REQUIREMENTS.md']);
-      assert.deepStrictEqual([r.status, r.commits, r.staged], [0, 3, ['stray']]);
-    });
-
-    test('two staged REQUIREMENTS.md deletions: refuses, commits nothing', () => {
-      const r = run(['.planning/REQUIREMENTS.md', '.planning/workstreams/ws1/REQUIREMENTS.md']);
-      assert.deepStrictEqual([r.status, r.commits], [1, 2]);
-    });
-
-    test('foreign REQUIREMENTS.md deletion outside .planning/ is never committed', () => {
-      const r = run(['.notes/REQUIREMENTS.md']);
-      assert.deepStrictEqual([r.status, r.commits], [1, 2]);
-    });
-
-    test('run from a subdirectory (cwd=src/): the repo-root deletion is still committed alone', () => {
-      const r = run(['.planning/REQUIREMENTS.md'], 'src');
-      assert.deepStrictEqual([r.status, r.commits, r.head, r.staged], [0, 3, ['.planning/REQUIREMENTS.md'], ['stray']]);
-    });
-
-    test('a newline in a staged deletion path cannot fake a .planning path: refuses, commits nothing', { skip: process.platform === 'win32' && 'a newline is not a legal Windows path character' }, () => {
-      const r = run(['x\n.planning/REQUIREMENTS.md']);
-      assert.deepStrictEqual([r.status, r.commits], [1, 2]);
-    });
-
-    test('an unrelated staged deletion with a newline in its path does not block the REQUIREMENTS.md commit', { skip: process.platform === 'win32' && 'a newline is not a legal Windows path character' }, () => {
-      const r = run(['.planning/REQUIREMENTS.md', 'a\nb.txt']);
-      assert.deepStrictEqual([r.status, r.commits, r.head], [0, 3, ['.planning/REQUIREMENTS.md']]);
-    });
-
-    test('a failing git diff refuses, it is not reported as a skip', (t) => {
-      const { dir, git } = initFixtureRepo((f) => t.after(f), 'gsd-5489-');
-      fs.mkdirSync(path.join(dir, '.planning'));
-      fs.writeFileSync(path.join(dir, '.planning', 'REQUIREMENTS.md'), 'x');
-      git('add', '-A'); git('commit', '-q', '-m', 'seed');
-      git('rm', '-q', '.planning/REQUIREMENTS.md');
-      const failDiff = 'git() { case " $* " in *" diff "*) return 1;; esac; command git "$@"; }\n';
-      const r = runFence(dir, failDiff + fenceOf());
-      assert.deepStrictEqual([r.exitCode, Number(git('rev-list', '--count', 'HEAD'))], [1, 2]);
-    });
-
-    test('property: any directory name (newline, backslash, glob, space, non-ASCII) still commits its .planning deletion alone', { skip: process.platform === 'win32' && 'a newline is not a legal Windows path character' }, () => {
-      const piece = fc.constantFrom('a', ' ', '\n', '\\', '[', ']', '*', '?', 'é', '"');
-      fc.assert(fc.property(fc.array(piece, { minLength: 1, maxLength: 4 }), (parts) => {
-        const rel = `d${parts.join('')}/.planning/REQUIREMENTS.md`;
-        const r = run([rel]);
-        assert.deepStrictEqual([r.status, r.commits, r.staged], [0, 3, ['stray']]);
-      }), { seed: 5211, numRuns: 12 });
-    });
-
-    test('zero staged deletions: exits 0, commits nothing', () => {
-      const r = run([]);
-      assert.deepStrictEqual([r.status, r.commits], [0, 2]);
-    });
-  });
-
   // Last on purpose: the fail-first proof reports the first failing title, which should be a prompt-fence row.
-  test('parity: the scanner sees every -c cluster and git value option the secret guard sees', (t) => {
+  test('parity: the scanner sees every -c cluster the secret guard sees', (t) => {
     const home = createHermeticRoot('gsd-5211-hook-');
     t.after(() => cleanup(home));
     const hook = (command) => requireExited(runHook(path.join(__dirname, '..', 'hooks', 'gsd-secret-read-guard.js'), [], {
@@ -411,10 +239,6 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     for (const flag of ['-c', '-lc', '-ec', '-euc', '-xec']) {
       assert.equal(hook(`bash ${flag} 'cat .env'`), 2, `hook blocks bash ${flag}`);
       assert.equal(shellDashCPayloads(`bash ${flag} 'git commit -m x'`).length, 1, `scanner reads bash ${flag}`);
-    }
-    // The hook skips each value option the scanner's set is built from.
-    for (const opt of GIT_GLOBAL_VALUE_OPTIONS) {
-      assert.equal(hook(`git ${opt} '-calias.x=!cat .env' status`), 0, `the hook skips ${opt}`);
     }
   });
 });

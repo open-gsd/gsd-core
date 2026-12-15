@@ -1,7 +1,7 @@
 'use strict';
 
 const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
-const { GIT_GLOBAL_VALUE_OPTIONS } = require('../../hooks/gsd-secret-read-guard.js');
+const { skipToSubcommand } = require('../../hooks/lib/git-cmd.js');
 
 /**
  * Extracted from tests/commit-files-pathspec.test.cjs (#2269) so the #3585
@@ -301,7 +301,7 @@ const isUntrackedDeclaration = (line, quote = null) => {
   return reason !== null && !ISSUE_REF_RE.test(reason);
 };
 // True when the gap `text[a, b)` between two tokens holds a command-ending newline.
-const newlineBetween = (text, a, b) => /(?<!\\)\n/.test(text.slice(a, b));
+const newlineBetween = (text, a, b) => splitLines(text.slice(a, b).replace(/\\\n/g, '')).length > 1;
 
 // A shell invoked with -c runs its next argument AS A COMMAND, so the
 // invocation lives inside a quoted token and no amount of markup-stripping
@@ -389,16 +389,17 @@ const commentWalk = (raw) => {
 };
 
 const isGit = (t) => { const b = bareCommandName(t); return b === 'git' || /\/git$/.test(b); };
-// The secret-read guard owns git's value options; the scanner also skips `--super-prefix`.
-// Built per call: a base checkout without the export must still load this module (fail-first proof).
-const gitValueFlags = () => new Set([...GIT_GLOBAL_VALUE_OPTIONS, '--super-prefix']);
-// Index of the git subcommand after the git word at `gi`: redirections are skipped, a value option skips its separate value, every other `-option` is skipped (a safety guard fails closed: an option it does not know must not hide the subcommand); -1 when there is none.
+// Index of the git subcommand after the git word at `gi`, or -1. The hook's `skipToSubcommand` owns the walk over git's global options. An option it does not know stops it; a safety guard fails closed, so this loop skips that option and walks on: an unknown option must not hide the subcommand.
 const gitSubcommandIdx = (toks, gi) => {
-  let c = gi + 1;
-  while (c < toks.length && !toks[c].op) {
-    if (toks[c].redir) { c += 1; continue; }
-    if (!toks[c].value.startsWith('-')) return c;
-    c += gitValueFlags().has(toks[c].value) ? 2 : 1;
+  const at = [];
+  for (let c = gi + 1; c < toks.length && !toks[c].op; c += 1) if (!toks[c].redir) at.push(c);
+  let s = 0;
+  while (s < at.length) {
+    const n = s + skipToSubcommand(['git', ...at.slice(s).map((c) => toks[c].value)]) - 1;
+    if (n >= at.length) return -1;
+    const v = toks[at[n]].value;
+    if (!v.startsWith('-')) return at[n];
+    s = n + 1;
   }
   return -1;
 };
@@ -413,6 +414,8 @@ const isExcludeMagic = (a) => /^:(?:\([^)]{0,64}\bexclude\b[^)]{0,64}\)|\/{0,64}
 // `inline`: a bare `git commit` in a prose code span names the command, it is not an invocation.
 // An `echo`/`printf` word that holds `git ... commit` (recovery advice), or an `eval` word, is scanned as a script; other quoted prose is not.
 // `lines`, when given, receives each hit's [first, last] 0-based line of `raw`, in the order of the result; `last` closes the quoted word that holds a script.
+// A commit option whose next word is its value: a short cluster ending in m, F, C, c or t, or the long spelling.
+const GIT_VALUE_OPTION_RE = /^(?:-[^-]{0,16}[mFCct]|--(?:message|file|reuse-message|reedit-message|template))$/;
 const unscopedGitCommits = (raw, inline = false, lines = []) => {
   const out = [];
   // A commit whose source lines carry a declaration is a deliberate unscoped commit.
@@ -463,8 +466,8 @@ const unscopedGitCommits = (raw, inline = false, lines = []) => {
     const onlyExpansions = ONLY_EXPANSIONS_RE.test(pathText) || (/[)`]$/.test(pathText) && ONLY_EXPANSIONS_RE.test(pathText.slice(0, -1)));
     const wholeTree = dd !== -1 && dd < argv.length - 1 && (spec.length === 0 || spec.some(isWholeTree) || onlyExpansions);
     // -i/--include, also bundled as in -qi, commits the whole index plus the named paths.
-    // A word after -m, -F, -C, -c or -t is that option's value (a message may start with `- `), not an option.
-    const include = argv.slice(0, dd === -1 ? argv.length : dd).some((a, n, all) => !/^-[mFCct]$/.test(all[n - 1] ?? '') && ((a.length > 4 && '--include'.startsWith(a)) || /^-[^-mFcCtuS]{0,16}i/.test(a)));
+    // A word after an option that takes a value (`-m`, `-am`, `--message`, ...) is that value (a message may start with `- `), not an option.
+    const include = argv.slice(0, dd === -1 ? argv.length : dd).some((a, n, all) => !GIT_VALUE_OPTION_RE.test(all[n - 1] ?? '') && ((a.length > 4 && '--include'.startsWith(a)) || /^-[^-mFcCtuS]{0,16}i/.test(a)));
     const fromFile = argv.some((a) => a === '--pathspec-from-file' || a.startsWith('--pathspec-from-file='));
     if (((dd === -1 && !fromFile && (argv.length > 0 || !inline)) || (dd !== -1 && dd === argv.length - 1) || wholeTree || include) && !isDeclaredSpan(toks[i].start, prev.end)) hit(toks[i].start, prev.end, text.slice(toks[i].start, prev.end));
   }

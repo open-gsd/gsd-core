@@ -51,6 +51,7 @@ const ARGUMENT_TAKING_FLAGS = new Set([
   '--list-cmds',
   '--config-env',      // config from an env var: `--config-env=k=V` or `--config-env k=V` (#5821)
   '--attr-source',     // tree-ish for attributes: `--attr-source=T` or `--attr-source T` (#5821)
+  '--shallow-file',    // shallow-graft file; `git --shallow-file f commit` runs the commit (#5211)
 ]);
 
 /**
