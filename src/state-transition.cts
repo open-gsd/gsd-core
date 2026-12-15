@@ -1834,6 +1834,10 @@ type PlanFieldName = 'Plan' | 'Current Plan';
 
 const PLAN_SHAPE_N = /^(\d+)((?:\s.*)?)$/;
 const PLAN_SHAPE_N_OF_M = /^(\d+)\s+of\s+(\d+)((?:\s.*)?)$/;
+/** A bare `N`'s tail that opens with ` of` (any case) has no readable total: `2 of 5.5`, `2 OF 5`. */
+const PLAN_SHAPE_OF_TAIL = /^\s+of/i;
+/** A value that starts with a digit; unread by the shapes above, it still holds recorded progress. */
+const PLAN_SHAPE_DIGIT_LED = /^\d/;
 
 /**
  * Parse a decimal group into a plan number, or `null` if it is not a value we
@@ -1860,8 +1864,10 @@ type PlanPosition = {
   bareTail: boolean;
   /** Inline total of an `N of M` value; `null` for a bare `N` or past the safe range. */
   m: number | null;
-  /** The value with its total slot cut out: text before, digit width, text after. */
-  slot: readonly [string, number, string];
+  /** A bare `N` whose tail opens with ` of` but holds no readable total. */
+  ofTail: boolean;
+  /** The value with its total slot cut out: text before, text after. */
+  slot: readonly [string, string];
 };
 
 /**
@@ -1869,7 +1875,7 @@ type PlanPosition = {
  * `Total Plans in Phase` value. `readPlanLines` calls this reader; `advancePlanCore`, `planLinesForPlanned`,
  * `readPlanPosition` and `readRecordedPlanTotal` consume it through `readPlanLines`. `null` when the value is absent or neither `N` nor `N of M` leads it.
  * The slot is where a new total goes: an `N of M` value swaps only M (keeping
- * trailing text and, when M has a leading zero, its width), an unfilled total
+ * trailing text), an unfilled total
  * (`1 of ?`) is swapped for the count, and a bare `N` gains ` of M` and drops
  * the template's unfilled `TBD` (`0 TBD in current phase`).
  */
@@ -1878,16 +1884,15 @@ function readPlanValue(raw: string | null | undefined): PlanPosition | null {
   const ofM = PLAN_SHAPE_N_OF_M.exec(raw);
   if (ofM) {
     const mAt = ofM[0].length - ofM[3].length - ofM[2].length;
-    // Only an M written with a leading zero is padded; `10` shrinking to `9` is not `09`.
-    return { n: planNumberFrom(ofM[1]), ofM: true, bareTail: false, m: planNumberFrom(ofM[2]), slot: [raw.slice(0, mAt), /^0\d/.test(ofM[2]) ? ofM[2].length : 1, ofM[3]] };
+    return { n: planNumberFrom(ofM[1]), ofM: true, bareTail: false, ofTail: false, m: planNumberFrom(ofM[2]), slot: [raw.slice(0, mAt), ofM[3]] };
   }
   const bare = PLAN_SHAPE_N.exec(raw);
   if (!bare) return null;
   const n = planNumberFrom(bare[1]);
-  // `N of ?` (begin-phase without --plans) holds an unfilled total: a `?` or a lone capital letter (`N of M`, not `A/B`) is the slot, so no second " of" is written.
-  const unfilled = /^(\s+of\s+)(?:\?|[A-Z])(?=\s|$)/.exec(bare[2]);
-  if (unfilled) return { n, ofM: false, bareTail: false, m: null, slot: [`${bare[1]}${unfilled[1]}`, 1, bare[2].slice(unfilled[0].length)] };
-  return { n, ofM: false, bareTail: !/^\s+TBD\b/.test(bare[2]), m: null, slot: [`${bare[1]} of `, 1, bare[2].replace(/^\s+TBD\b/, '') || ' in current phase'] };
+  // `N of ?` (begin-phase without --plans) holds an unfilled total: a `?` is the slot, so no second " of" is written.
+  const unfilled = /^(\s+of\s+)\?(?=\s|$)/.exec(bare[2]);
+  if (unfilled) return { n, ofM: false, bareTail: false, ofTail: false, m: null, slot: [`${bare[1]}${unfilled[1]}`, bare[2].slice(unfilled[0].length)] };
+  return { n, ofM: false, bareTail: !/^\s+TBD\b/.test(bare[2]), ofTail: PLAN_SHAPE_OF_TAIL.test(bare[2]), m: null, slot: [`${bare[1]} of `, bare[2].replace(/^\s+TBD\b/, '') || ' in current phase'] };
 }
 
 /**
@@ -1989,7 +1994,7 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean)
   // `N of` with no readable total (`2 of 5.5`, `1 of ?x`, `2 of`): the count has no slot, and rewriting would leave a second " of" in the line.
   // A new phase discards the old position and writes `0 of M in current phase`, so only a same-phase replan refuses.
   for (const [name, value, pos] of [['Plan', lines.plan, planPos], ['Current Plan', lines.currentPlan, legacy]] as const) {
-    if (samePhase && pos?.bareTail && /^\d+\s+of/i.test(value ?? '')) {
+    if (samePhase && pos?.ofTail) {
       return { error: {
         reason: ERROR_REASON.STATE_PLANS_NO_LINE,
         message: `state planned-phase: --plans cannot replace the total in ${echoPlanText(`${name}: ${value}`)}. ` +
@@ -1998,14 +2003,6 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean)
     }
   }
   if (samePhase) {
-    // A recorded position past the safe-integer range (`n` is null) is above every count that can be written.
-    if ((legacy && legacy.n === null) || (planPos && planPos.n === null)) {
-      return { error: {
-        reason: ERROR_REASON.PLANS_BELOW_POSITION,
-        message: `state planned-phase: the recorded plan position is above ${Number.MAX_SAFE_INTEGER}, ` +
-          'so no --plans count can hold it. Correct the position line.',
-      } };
-    }
     if (lines.ambiguous) {
       return { error: {
         reason: ERROR_REASON.AMBIGUOUS_PLAN_POSITION,
@@ -2026,7 +2023,7 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean)
   const carry = (pos: PlanPosition): string => renderPlanTotal(samePhase ? pos : null, count);
   const fresh = renderPlanTotal(null, count);
   // On a same-phase replan, a value that starts with digits but reads no position (`3/5`, `3.`) holds recorded progress: leave it as written, as advance-plan does.
-  const startsDigit = (v: string | null): boolean => /^\d/.test(v ?? '');
+  const startsDigit = (v: string | null): boolean => PLAN_SHAPE_DIGIT_LED.test(v ?? '');
   const digitLed = (v: string | null): boolean => samePhase && startsDigit(v);
   let currentPlan: string | undefined;
   if (lines.currentPlan !== null) {
@@ -2053,8 +2050,8 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean)
  */
 function renderPlanTotal(pos: PlanPosition | null, total: number): string {
   if (!pos) return `0 of ${total} in current phase`;
-  const [before, width, after] = pos.slot;
-  return `${before}${String(total).padStart(width, '0')}${after}`;
+  const [before, after] = pos.slot;
+  return `${before}${total}${after}`;
 }
 
 /**

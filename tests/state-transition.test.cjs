@@ -5372,7 +5372,7 @@ describe('#5320 planned-phase and advance-plan read the same plan position', () 
     );
   });
 
-  test('a shrinking total keeps its width and an unfilled total is replaced', () => {
+  test('a shrinking total and an unfilled total are replaced', () => {
     const planned = (line, planCount) => transitionCore(
       ['# Project State', '', '## Current Position', '', 'Phase: 19', line, 'Status: Ready', ''].join('\n'),
       { kind: 'plannedPhase', phaseNumber: 19, phaseName: 'Tbd', planCount },
@@ -5380,9 +5380,7 @@ describe('#5320 planned-phase and advance-plan read the same plan position', () 
     ).content;
     const planOf = (line, planCount) => stateExtractField(planned(line, planCount), 'Plan');
     assert.strictEqual(planOf('Plan: 1 of 10', 9), '1 of 9');
-    assert.strictEqual(planOf('Plan: 1 of 010', 9), '1 of 009');
     assert.strictEqual(planOf('Plan: 1 of ?', 3), '1 of 3');
-    assert.strictEqual(planOf('Plan: 1 of B in current phase', 3), '1 of 3 in current phase');
   });
 });
 
