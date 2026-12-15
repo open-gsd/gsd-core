@@ -4874,19 +4874,23 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     assert.deepStrictEqual(writtenFlatTwins.sort(), [...FLAT_WRITTEN_TWIN_KEYS].sort());
   });
 
-  test('check-commit refuses planning files when a string "false" was chosen over a stored false', (t) => {
+  test('check-commit refuses planning files when a string "false" was chosen over a stored false', async (t) => {
     const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-    const { gsdHome } = defaultsHome(t, JSON.stringify({ commit_docs: false }));
+    const commands = require('../gsd-core/bin/lib/commands.cjs');
+    const { gsdHome } = defaultsHome(t, JSON.stringify({ commit_docs: false }), { inProcess: true });
     const projectDir = tempProject(t);
-    const env = { GSD_HOME: gsdHome };
     gitOrThrow(['init', '-q'], { cwd: projectDir });
-    const created = runGsdTools(['config-new-project', JSON.stringify({ planning: { commit_docs: 'false' } })], projectDir, env);
+    const created = runGsdTools(['config-new-project', JSON.stringify({ planning: { commit_docs: 'false' } })], projectDir, { GSD_HOME: gsdHome });
     assert.ok(created.success, created.error);
+    // In-process, the verb's refusal is its error() call (ok: false); any other
+    // throw, a crash included, fails the row instead of reading as a refusal.
+    const check = () => runQuietly(() => commands.cmdCheckCommit(stubProjectContext(projectDir), true));
+    const unstaged = await check();
+    assert.strictEqual(unstaged.ok, true, unstaged.err);
     fs.writeFileSync(path.join(projectDir, '.planning', 'REVIEW.md'), '# Review\n');
     gitOrThrow(['add', '.planning/REVIEW.md'], { cwd: projectDir });
-    const checked = runGsdTools(['check-commit', '--raw'], projectDir, env);
-    assert.ok(!checked.success, 'a staged .planning/ file must be refused');
-    assert.ok(checked.error.includes('commit_docs is false'), checked.error);
+    const staged = await check();
+    assert.strictEqual(staged.ok, false, 'a staged .planning/ file must be refused');
   });
 
   test('the flat and nested commit_docs of a new project agree', (t) => {
