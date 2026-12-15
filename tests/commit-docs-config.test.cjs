@@ -9,7 +9,7 @@
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const fc = require('fast-check');
+const fc = require('./helpers/fast-check-setup.cjs');
 const fs = require('fs');
 const path = require('path');
 

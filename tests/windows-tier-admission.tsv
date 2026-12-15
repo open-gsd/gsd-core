@@ -123,7 +123,8 @@ tests/gate-tdd-review-order-5275.test.cjs	baseline (#6551)
 tests/gate-ui-safety.unit.test.cjs	baseline (#6551)
 tests/gemini-runtime-removed.test.cjs	baseline (#6551)
 tests/git-base-branch.test.cjs	baseline (#6551)
-tests/git-fixture.test.cjs	#5505: runs the real `git` binary through raw child processes and carries the win32 literals
+tests/git-fixture-real-git.process.test.cjs	#5505: runs the real `git` binary through raw child processes
+tests/git-fixture.test.cjs	#5505: carries the win32 literals
 tests/git-head-tree.test.cjs	baseline (#6551)
 tests/git-layout-parity.process.test.cjs	baseline (#6551)
 tests/git-location-env-scrub.test.cjs	baseline (#6551)

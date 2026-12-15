@@ -44,7 +44,7 @@ const childProcess = require('node:child_process');
 const { createTempDir, createTempGitProject, cleanup, isolateGitConfigEnv } = require('../helpers.cjs');
 const { commitJsonFiles, gitOrThrow } = require('../helpers/git-fixture.cjs');
 
-const fc = require('fast-check');
+const fc = require('../helpers/fast-check-setup.cjs');
 const { PLANNING_PROJECT_MARKERS, isStateJsonPublishPath } = require('../../gsd-core/bin/lib/core-utils.cjs');
 const configValidation = require('../../gsd-core/bin/lib/health-diagnostic-rules/config-validation.cjs');
 const { RULES } = configValidation;

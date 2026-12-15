@@ -40,6 +40,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { runGit, OUTCOME } = require('./process-seam.cjs');
+const { platformSkip } = require('./bash-probe.cjs');
 
 /**
  * Default timeout for `gitOrThrow` calls, in milliseconds.
@@ -317,16 +318,17 @@ function commitJsonFiles(cwd, rels) {
   gitOrThrow(['commit', '-m', 'track state.json'], { cwd });
 }
 
-/** Create a symlink; false when the host forbids it (unprivileged Windows raises EPERM), so the caller skips with `SYMLINK_SKIP`. */
+/** Create a symlink; false when the host forbids it (unprivileged Windows raises EPERM), so the caller skips with `symlinkSkip()`. */
 function canSymlink(target, link, type) {
   try { fs.symlinkSync(target, link, type); } catch (err) { if (err.code === 'EPERM') return false; throw err; }
   return true;
 }
-const SYMLINK_SKIP = 'creating a symlink needs a privilege on this platform';
+/** The skip reason for a host that forbids symlinks, announced as a named skipped test like every host-capability skip. */
+const symlinkSkip = () => platformSkip('creating a symlink needs a privilege on this platform');
 
 module.exports = {
   canSymlink,
-  SYMLINK_SKIP,
+  symlinkSkip,
   commitJsonFiles,
   excludeFile,
   excludeSize,
