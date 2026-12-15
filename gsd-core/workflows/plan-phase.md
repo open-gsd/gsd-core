@@ -1301,25 +1301,17 @@ For each `*-PLAN.md`: back it up to `*-PLAN.pre-bounce.md`, invoke `${BOUNCE_SCR
 
 ## 13. Requirements Coverage Gate
 
-After plans pass the checker (or checker is skipped), verify that all phase requirements are covered by at least one plan.
+Verify each phase requirement has a plan. **Skip if:** `phase_req_ids` is null or TBD.
 
-**Skip if:** `phase_req_ids` is null or TBD (no requirements mapped to this phase).
-
-**Step 1: Extract requirement IDs claimed by plans**
+**Step 1: Collect the IDs live plans claim**
 ```bash
-# Collect all requirement IDs from plan frontmatter
-PLAN_REQS=$(grep -h "requirements_addressed\|requirements:" ${PHASE_DIR}/*-PLAN.md 2>/dev/null | tr -d '[]' | tr ',' '\n' | sed 's/^[[:space:]]*//' | sort -u)
+PLAN_REQS=$(set -o pipefail; gsd_run query phase.list-plans ${GSD_WS:+--ws=${GSD_WS##* }} "{phase_number}" | jq -r '.plans[]' | tr -d '\r' | while IFS= read -r p; do FM=$(gsd_run query frontmatter.get "{project_root}/$p" --field requirements --raw) || exit; case $FM in (*'"error":'*) echo "$p" >&2; esac; jq -r '(arrays|.[]),.|strings|splits("[,[:space:]]+")|select(.!="")' <<<"$FM" || exit; done | tr -d '\r' | sort -u) || { echo "Could not read the plans" >&2; exit 1; }
 ```
+Exit 1: surface the error and stop; it is not a gap. A path on stderr: a plan whose `requirements` did not read; name it.
 
-**Step 2: Compare against phase requirements from ROADMAP**
+**Step 2: Compare.** A REQ-ID in `phase_req_ids` is covered ✓ only if it equals a `PLAN_REQS` line exactly, else uncovered ✗.
 
-For each REQ-ID in `phase_req_ids`:
-- If REQ-ID appears in `PLAN_REQS` → covered ✓
-- If REQ-ID does NOT appear in any plan → uncovered ✗
-
-**Step 3: Check CONTEXT.md features against plan objectives**
-
-Read CONTEXT.md `<decisions>` section. Extract feature/capability names. Check each against plan `<objective>` blocks. Features not mentioned in any plan objective → potentially dropped.
+**Step 3: Check CONTEXT.md features.** A `<decisions>` feature no plan `<objective>` mentions is potentially dropped.
 
 **Step 4: Report**
 
@@ -1348,7 +1340,7 @@ Options:
 3. Proceed anyway — accept coverage gaps
 ```
 
-If `TEXT_MODE` is true, present as a plain-text numbered list (options already shown in the block above). Otherwise use AskUserQuestion to present the options.
+If `TEXT_MODE` is true, present the options as a plain-text numbered list, else with AskUserQuestion.
 
 ## 13a. Decision Coverage Gate
 

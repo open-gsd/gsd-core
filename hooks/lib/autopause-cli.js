@@ -30,6 +30,7 @@ const ACTIVATION_HINT = 'autopause is off: set autopause.enabled to true in .pla
   '(see docs/how-to/pause-and-resume-unattended.md)';
 const LOG_FIELDS = Object.freeze([
   'mode', 'at', 'host_pid', 'role_id', 'old_session_id', 'session_id', 'created_at', 'resumed_at', 'session_resume', 'commit',
+  'commit_reason',
 ]);
 
 const line = (body) => ({ exitCode: 0, stdout: `${JSON.stringify(body)}\n` });
