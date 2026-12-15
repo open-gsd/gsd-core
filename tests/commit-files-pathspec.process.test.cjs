@@ -39,7 +39,7 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     return requireExited(runHook(file, [], { interpreter: 'bash', cwd, env: isolatedEnv({ home }) }), 'bash fence');
   }
 
-  // Body of the first bash fence at or after `marker` in `rel`; `bounded` stops the search at the step's `</step>`.
+  // Body of the first bash fence at or after `marker` in `rel`.
   const bashFenceAfter = (rel, marker) => {
     const all = splitLines(fs.readFileSync(path.join(root, rel), 'utf8'));
     const from = all.findIndex((l) => l.includes(marker));
