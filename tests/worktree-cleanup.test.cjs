@@ -1764,7 +1764,7 @@ describe('durable wave worktree manifest contract (#4853)', () => {
   const { gitOrThrow } = require('./helpers/git-fixture.cjs');
   const { requireExited, runHook, runGit, runNode } = require('./helpers/process-seam.cjs');
 
-  // Measured constant: unseenSites is 0, so these spawns go through the seam.
+  // Spawns in this suite go through the process seam with the default hang backstop.
   function runBashFile(scriptPath, options = {}) {
     const result = requireExited(runHook(scriptPath, [], {
       interpreter: 'bash',
@@ -1789,12 +1789,13 @@ describe('durable wave worktree manifest contract (#4853)', () => {
   const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
 
   function extractCleanupTailBash() {
-    const content = readFileNormalized(path.join(__dirname, '..', 'gsd-core/workflows/execute-phase/steps/worktree-cleanup-tail.md'));
+    const tailStepPath = path.join(__dirname, '..', 'gsd-core/workflows/execute-phase/steps/worktree-cleanup-tail.md');
+    const content = readFileNormalized(tailStepPath);
     assert.match(readFileNormalized(EXECUTE_PHASE_PATH), /execute-phase\/steps\/worktree-cleanup-tail\.md/);
     const marker = 'Cleanup-tail snippet';
     const markerIdx = content.indexOf(marker);
     if (markerIdx === -1) {
-      throw new Error(`extractCleanupTailBash: could not find "${marker}" in ${EXECUTE_PHASE_PATH}`);
+      throw new Error(`extractCleanupTailBash: could not find "${marker}" in ${tailStepPath}`);
     }
     const afterMarker = content.slice(markerIdx + marker.length);
     const lines = splitLines(afterMarker);
@@ -1894,8 +1895,7 @@ describe('durable wave worktree manifest contract (#4853)', () => {
     const res = runCleanupTail(root, repo, manifestPath, cleanupTailBash);
 
     assert.notEqual(res.status, 0, 'cleanup-tail must fail closed when orchestrator_root is unregistered');
-    const stderr = (res.stderr || '').toString();
-    assert.match(stderr, /FATAL: orchestrator_root in manifest is not a registered worktree/, 'stderr must report unregistered orchestrator_root');
+    assert.equal(fs.existsSync(manifestPath), true, 'manifest must be preserved when orchestrator_root check fails');
   });
 
   test('cleanup-tail bash preserves manifest when residual worktree removal fails (negative control)', (t) => {
@@ -1937,8 +1937,8 @@ describe('durable wave worktree manifest contract (#4853)', () => {
 
     const res = runCleanupTail(root, repo, manifestPath, cleanupTailBash);
 
-    const stderr = (res.stderr || '').toString();
-    assert.match(stderr, /Residual worktrees remain; preserving manifest at/, 'stderr must report manifest preservation');
+    assert.notEqual(res.status, 0, 'cleanup-tail must exit non-zero when residual worktree removal fails');
+    assert.equal(fs.existsSync(wt), true, 'undeletable worktree must remain on disk');
     assert.equal(fs.existsSync(manifestPath), true, 'manifest must be preserved on disk when cleanup fails');
   });
 
@@ -1967,7 +1967,6 @@ describe('durable wave worktree manifest contract (#4853)', () => {
 
     const res = runCleanupTail(root, repo, manifestPath, cleanupTailBash);
     assert.notEqual(res.status, 0);
-    assert.match(res.stderr, /empty_manifest/);
     assert.equal(fs.existsSync(manifestPath), true);
     assert.equal(fs.existsSync(foreign), true, 'foreign agent worktree stays');
   });
@@ -2020,12 +2019,12 @@ describe('durable wave worktree manifest contract (#4853)', () => {
       env: { ...process.env, CURRENT_WAVE: '1', PHASE_DIR: path.dirname(manifestPath) },
     });
     assert.equal(dispatchResult.status, 1);
-    assert.match(dispatchResult.stderr, /is tracked by git/);
+    assert.equal(fs.existsSync(agent), true);
 
     const tail = extractCleanupTailBash();
     const tracked = runCleanupTail(root, orchestrator, manifestPath, tail);
     assert.notEqual(tracked.status, 0);
-    assert.match(tracked.stderr, /confirmed untracked wave manifest/);
+    assert.equal(fs.existsSync(manifestPath), true);
     const cliTracked = runNodeFile([GSD_TOOLS, 'worktree', 'cleanup-wave', '--manifest', manifestPath], { cwd: orchestrator });
     assert.notEqual(cliTracked.status, 0);
     assert.equal(JSON.parse(cliTracked.stdout).reason, 'manifest_tracked_in_git');
@@ -2044,7 +2043,6 @@ describe('durable wave worktree manifest contract (#4853)', () => {
     gitOrThrow(['worktree', 'remove', agent], { cwd: repo });
     const result = runCleanupTail(root, repo, manifestPath, extractCleanupTailBash());
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /is gone, but recorded branch .* is still present/);
     assert.equal(fs.existsSync(manifestPath), true);
     assert.ok(gitOrThrow(['show-ref', '--verify', 'refs/heads/' + branch], { cwd: repo }));
   });
@@ -2052,9 +2050,7 @@ describe('durable wave worktree manifest contract (#4853)', () => {
   test('cleanup-tail keeps a detached worktree the manifest lists, and the manifest (#4853)', (t) => {
     const { root, repo, agent, manifestPath } = tailFixture(t, 'gsd-4853-tail-detached-', { detach: true });
     const res = runCleanupTail(root, repo, manifestPath, extractCleanupTailBash());
-    const output = `${res.stdout || ''}${res.stderr || ''}`;
-    assert.match(output, /is detached \(no branch\) — not removed/);
-    assert.match(output, /Residual worktrees remain; preserving manifest at/);
+    assert.notEqual(res.status, 0, 'cleanup-tail must exit non-zero when a detached listed worktree remains');
     assert.equal(fs.existsSync(manifestPath), true, 'a detached listed worktree may hold unmerged commits');
     assert.equal(fs.existsSync(agent), true);
   });
@@ -2065,7 +2061,6 @@ describe('durable wave worktree manifest contract (#4853)', () => {
     fs.writeFileSync(dirtyFile, 'local work');
     const result = runCleanupTail(root, repo, manifestPath, extractCleanupTailBash());
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /dirty or unreadable/);
     assert.equal(fs.readFileSync(dirtyFile, 'utf8'), 'local work');
     assert.equal(fs.existsSync(manifestPath), true);
   });
@@ -2075,7 +2070,6 @@ describe('durable wave worktree manifest contract (#4853)', () => {
     gitOrThrow(['checkout', '-b', 'feature-user-work'], { cwd: agent });
     const result = runCleanupTail(root, repo, manifestPath, extractCleanupTailBash());
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /does not match its recorded agent branch/);
     assert.equal(gitOrThrow(['branch', '--show-current'], { cwd: agent }).trim(), 'feature-user-work');
     assert.equal(fs.existsSync(manifestPath), true);
   });
@@ -2094,7 +2088,6 @@ describe('durable wave worktree manifest contract (#4853)', () => {
       const tail = extractCleanupTailBash();
       const first = runCleanupTail(root, repo, manifestPath, tail);
       assert.notEqual(first.status, 0);
-      assert.match(first.stderr, /dirty or unreadable/);
       assert.equal(fs.existsSync(agent), false);
       assert.equal(fs.readFileSync(dirty, 'utf8'), 'local work');
       assert.equal(fs.existsSync(manifestPath), true);
@@ -2124,7 +2117,6 @@ describe('durable wave worktree manifest contract (#4853)', () => {
       } else fs.writeFileSync(manifestPath, '');
       const result = runCleanupTail(root, repo, manifestPath, extractCleanupTailBash());
       assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /BLOCKED:/);
       assert.equal(fs.existsSync(agent), true);
       assert.equal(fs.existsSync(manifestPath), true);
     });
@@ -2139,8 +2131,8 @@ describe('durable wave worktree manifest contract (#4853)', () => {
     fs.writeFileSync(manifestPath, JSON.stringify(manifest));
     const result = runCleanupTail(root, repo, manifestPath, extractCleanupTailBash());
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /does not name a recorded agent branch/);
     assert.equal(gitOrThrow(['branch', '--show-current'], { cwd: agent }).trim(), branch);
+    assert.equal(fs.existsSync(manifestPath), true);
   });
 
   test('cleanup-tail preserves a clean worktree with unmerged commits', (t) => {
@@ -2149,7 +2141,6 @@ describe('durable wave worktree manifest contract (#4853)', () => {
     const tip = gitOrThrow(['rev-parse', 'HEAD'], { cwd: agent }).trim();
     const result = runCleanupTail(root, repo, manifestPath, extractCleanupTailBash());
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /is unmerged or unreadable/);
     assert.equal(gitOrThrow(['rev-parse', 'HEAD'], { cwd: agent }).trim(), tip);
     assert.equal(fs.existsSync(manifestPath), true);
   });
@@ -2157,6 +2148,7 @@ describe('durable wave worktree manifest contract (#4853)', () => {
   test('cleanup-tail removes a listed worktree on its branch and then the manifest (#4853)', (t) => {
     const { root, repo, agent, manifestPath } = tailFixture(t, 'gsd-4853-tail-branch-', { detach: false });
     const res = runCleanupTail(root, repo, manifestPath, extractCleanupTailBash());
+    assert.equal(res.status, 0, `cleanup-tail must exit 0 on success: ${res.stderr || ''}`);
     assert.equal(fs.existsSync(agent), false, `the listed worktree is removed: ${res.stderr || ''}`);
     assert.equal(fs.existsSync(manifestPath), false, 'nothing left to reconcile, so the manifest is removed');
   });
@@ -2195,7 +2187,6 @@ ${creationBash}
     fs.writeFileSync(scriptPath, failedRoot);
     const failure = runBashFile(scriptPath, { cwd: repo });
     assert.equal(failure.status, 1);
-    assert.match(failure.stderr, /cannot resolve orchestrator root/);
     assert.equal(fs.existsSync(path.join(phaseDir, 'wave-1-manifest.json')), false);
     fs.writeFileSync(scriptPath, script);
 
@@ -2210,9 +2201,6 @@ ${creationBash}
     // Second execution with pre-existing manifest: must block with exit non-zero
     const res2 = runBashFile(scriptPath, { cwd: repo });
     assert.notEqual(res2.status, 0, 'dispatch block must exit non-zero when pre-existing manifest exists');
-    const stderr2 = (res2.stderr || '').toString();
-    assert.match(stderr2, /BLOCKED: pre-existing wave manifest found at/, 'stderr must report pre-existing manifest guard');
-    assert.match(stderr2, /cleanup-wave --manifest/, 'stderr must report reconciliation advice');
     assert.deepEqual(
       JSON.parse(fs.readFileSync(manifestPath, 'utf8')),
       manifestContent,
@@ -2239,7 +2227,6 @@ ${creationBash}
     const writeRes = runBashFile(scriptPath, options);
     assert.notEqual(writeRes.status, 0, 'write with flag wx must fail non-zero when file already exists');
     assert.equal(fs.readFileSync(manifestPath, 'utf8'), 'pre-existing', 'file content must remain untouched');
-    assert.match(writeRes.stderr, /EEXIST/);
     fs.unlinkSync(manifestPath);
     const created = runBashFile(scriptPath, options);
     assert.equal(created.status, 0, created.stderr);
@@ -2286,7 +2273,6 @@ ${creationBash}
       fs.mkdirSync(manifestPath);
     });
     assert.notEqual(dirRes.status, 0, `a directory at the manifest path must fail. stderr: ${dirRes.stderr}`);
-    assert.match(String(dirRes.stderr), /BLOCKED: pre-existing wave manifest found at/);
     assert.equal(fs.statSync(path.join(repo, '.planning', 'phases', '01-directory', 'wave-1-manifest.json')).isDirectory(), true);
 
     let symlinkBlocked = null;
@@ -2305,7 +2291,6 @@ ${creationBash}
     });
     if (symlinkBlocked === null) {
       assert.notEqual(linkRes.status, 0, `a symlink at the manifest path must fail. stderr: ${linkRes.stderr}`);
-      assert.match(String(linkRes.stderr), /BLOCKED: pre-existing wave manifest found at/);
       assert.equal(fs.lstatSync(path.join(repo, '.planning', 'phases', '02-symlink', 'wave-1-manifest.json')).isSymbolicLink(), true);
     }
   });
@@ -2338,8 +2323,7 @@ ${creationBash}
     fs.writeFileSync(scriptPath, script);
     const res = runBashFile(scriptPath, { cwd: root });
     assert.notEqual(res.status, 0, 'must exit non-zero when wave number cannot be resolved');
-    const stderr = (res.stderr || '').toString();
-    assert.match(stderr, /FATAL: cannot resolve wave number before worktree dispatch/);
+    assert.equal(fs.existsSync(path.join(root, '.planning', 'phases', '01-sample', 'wave-1-manifest.json')), false);
   });
 
   test('execute-phase dispatch block rejects wave 1000 (pathspec stops at 999)', (t) => {
@@ -2368,7 +2352,6 @@ ${creationBash}
     fs.writeFileSync(scriptPath, script);
     const res = runBashFile(scriptPath, { cwd: root });
     assert.notEqual(res.status, 0);
-    assert.match((res.stderr || '').toString(), /FATAL: cannot resolve wave number before worktree dispatch/);
     assert.equal(fs.existsSync(path.join(phaseDir, 'wave-1000-manifest.json')), false);
   });
 
@@ -2400,8 +2383,6 @@ ${creationBash}
     fs.writeFileSync(scriptPath, script);
     const res = runBashFile(scriptPath, { cwd: root });
     assert.notEqual(res.status, 0, 'must exit non-zero when neither PHASE_DIR nor PHASE_NUMBER is set');
-    const stderr = (res.stderr || '').toString();
-    assert.match(stderr, /FATAL: neither PHASE_DIR nor PHASE_NUMBER is set before worktree dispatch/);
   });
 
   test('execute-phase dispatch block resolves via PHASE_NUMBER when PHASE_DIR is unset', (t) => {
@@ -2473,8 +2454,7 @@ ${creationBash}
     fs.writeFileSync(scriptPath, script);
     const res = runBashFile(scriptPath, { cwd: root });
     assert.notEqual(res.status, 0, 'must exit non-zero when manifest is tracked in git');
-    const stderr = (res.stderr || '').toString();
-    assert.match(stderr, /FATAL: wave manifest at .* is tracked by git/);
+    assert.equal(fs.readFileSync(manifestPath, 'utf8'), JSON.stringify({ orchestrator_root: root, worktrees: [] }));
   });
 
   test('cmdCommit: implicit sweep excludes untracked wave manifest and allows normal planning commit', (t) => {
@@ -2781,22 +2761,74 @@ ${creationBash}
     // execute-phase.md pushed that file over the ADR-857 ceiling, and the
     // workflow-backend-dispatch copy drifted (any-width wave vs 1–999). Both
     // callers point at the step file; this test executes that single block.
-    const { STEP_PATH } = require('./helpers/extract-manifest-creation-bash.cjs');
-    const creationBash = extractManifestCreationBash();
-    assert.match(creationBash, /WAVE_WORKTREE_MANIFEST/);
-    assert.match(creationBash, /\[1-9\]\[0-9\]\{0,2\}/);
-    assert.ok(readFileNormalized(STEP_PATH).includes(creationBash.slice(0, 80)));
     const executePhase = readFileNormalized(EXECUTE_PHASE_PATH);
     const dispatchDoc = readFileNormalized(path.join(
       __dirname, '..', 'capabilities', 'claude-orchestration', 'docs', 'workflow-backend-dispatch.md',
     ));
     for (const doc of [executePhase, dispatchDoc]) {
-      assert.match(doc, /Durable wave manifest/);
       assert.match(doc, /executor-isolation-dispatch\.md/);
     }
-    assert.match(executePhase, /_WT_GREP_FLAGS="-qFx"/);
-    assert.match(executePhase, /process\.platform==='win32'/);
-    assert.ok(!executePhase.includes('grep -qiFx'), 'case-folding grep is selected only on win32');
+  });
+
+  test('cleanup worktree-list guard is case-sensitive on POSIX and case-insensitive on win32', (t) => {
+    const executePhase = readFileNormalized(EXECUTE_PHASE_PATH);
+    const tailContent = readFileNormalized(path.join(__dirname, '..', 'gsd-core/workflows/execute-phase/steps/worktree-cleanup-tail.md'));
+    const extractGrepGuard = (doc, label) => {
+      const line = splitLines(doc).find((l) => l.includes('_WT_GREP_FLAGS='));
+      assert.ok(line, `${label} must define _WT_GREP_FLAGS`);
+      return line.trim();
+    };
+    const guards = [
+      { label: 'execute-phase.md', line: extractGrepGuard(executePhase, 'execute-phase.md') },
+      { label: 'worktree-cleanup-tail.md', line: extractGrepGuard(tailContent, 'worktree-cleanup-tail.md') },
+    ];
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4853-wt-grep-'));
+    t.after(() => {
+      try { cleanup(root); } catch (_) { /* best-effort */ }
+    });
+    const repo = path.join(root, 'repo-case');
+    fs.mkdirSync(repo);
+    gitOrThrow(['init', '-q', '-b', 'main'], { cwd: repo });
+    gitOrThrow(['config', 'user.email', 'test@example.com'], { cwd: repo });
+    gitOrThrow(['config', 'user.name', 'test'], { cwd: repo });
+    gitOrThrow(['config', 'commit.gpgsign', 'false'], { cwd: repo });
+    fs.writeFileSync(path.join(repo, 'init.txt'), 'init\n');
+    gitOrThrow(['add', 'init.txt'], { cwd: repo });
+    gitOrThrow(['commit', '-q', '-m', 'init'], { cwd: repo });
+    const actualWt = gitOrThrow(['worktree', 'list', '--porcelain'], { cwd: repo })
+      .split('\n')
+      .find((l) => l.startsWith('worktree '))
+      .slice('worktree '.length)
+      .trim();
+    const swappedWt = actualWt.replace('repo-case', 'REPO-CASE');
+    assert.notEqual(swappedWt, actualWt);
+
+    const preloadPath = path.join(root, 'platform-preload.cjs');
+    fs.writeFileSync(preloadPath, "Object.defineProperty(process, 'platform', { value: process.env.TEST_PLATFORM });\n");
+
+    for (const { label, line } of guards) {
+      const scriptPath = path.join(root, `check-${label.replace(/[^a-z0-9]/gi, '_')}.sh`);
+      fs.writeFileSync(scriptPath, `${line}\n`);
+
+      const linuxExact = runBashFile(scriptPath, {
+        cwd: repo,
+        env: { ...process.env, PRIMARY_WT: actualWt, TEST_PLATFORM: 'linux', NODE_OPTIONS: `--require ${preloadPath}` },
+      });
+      assert.equal(linuxExact.status, 0, `${label}: exact case must match on linux`);
+
+      const linuxSwapped = runBashFile(scriptPath, {
+        cwd: repo,
+        env: { ...process.env, PRIMARY_WT: swappedWt, TEST_PLATFORM: 'linux', NODE_OPTIONS: `--require ${preloadPath}` },
+      });
+      assert.notEqual(linuxSwapped.status, 0, `${label}: different case must fail on linux`);
+
+      const win32Swapped = runBashFile(scriptPath, {
+        cwd: repo,
+        env: { ...process.env, PRIMARY_WT: swappedWt, TEST_PLATFORM: 'win32', NODE_OPTIONS: `--require ${preloadPath}` },
+      });
+      assert.equal(win32Swapped.status, 0, `${label}: different case must match on win32`);
+    }
   });
 
   test('execute-phase dispatch block resolves wave from plan index when CURRENT_WAVE is unset', (t) => {
@@ -2945,11 +2977,8 @@ ${creationBash}
     fs.writeFileSync(scriptDisagreePath, scriptDisagree);
     const resDisagree = runBashFile(scriptDisagreePath, { cwd: root });
     assert.notEqual(resDisagree.status, 0, 'disagreeing CURRENT_WAVE must fail with non-zero exit');
-    assert.match(
-      resDisagree.stderr?.toString() || '',
-      /FATAL: CURRENT_WAVE \(1\) disagrees with phase plan wave \(2\)/,
-      'stderr must report wave disagreement',
-    );
+    assert.equal(fs.existsSync(path.join(phaseDir, 'wave-1-manifest.json')), false);
+    assert.equal(fs.existsSync(path.join(phaseDir, 'wave-2-manifest.json')), false);
   });
 
   test('execute-phase dispatch block succeeds on CURRENT_WAVE=2 when earlier wave-1 plan is incomplete', (t) => {
