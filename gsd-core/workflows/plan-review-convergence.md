@@ -442,7 +442,7 @@ The total recorded is the LIVE plan set at this moment (`plan_count`, `status: s
 
 ```bash
 LIVE_PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plan_count)
-[[ "$LIVE_PLAN_COUNT" =~ ^[0-9]+$ ]] || { echo "could not read phase ${PHASE} plan count" >&2; exit 1; }
+[[ "$LIVE_PLAN_COUNT" =~ ^[0-9]+$ ]] || { echo "could not read phase ${PHASE}'s plan count" >&2; exit 1; }
 gsd_run state planned-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}" --name "${phase_name}" --plans "${LIVE_PLAN_COUNT}"
 ```
 

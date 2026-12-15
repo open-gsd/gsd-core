@@ -35,6 +35,7 @@ const { execFileSync } = require('node:child_process');
 const { readFileNormalized, readWorkflowCombined, createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { PROBE_TIMEOUT_MS, QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('fast-check');
 
@@ -2794,7 +2795,7 @@ describe('#3899 REVIEWS.md path resolution is path-safe and fails closed', () =>
 });
 
 // ─── #6122 — the converged branch records the LIVE plan count ────────────────
-describe('plan-review-convergence workflow: converged planned-phase records the live plan count (#6122)', () => {
+describe('plan-review-convergence workflow: converged planned-phase records the live plan count (#6122)', { skip: skipUnless('bash') }, () => {
   const { splitLines: splitWorkflowLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
   function convergedFence() {
