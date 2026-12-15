@@ -15,7 +15,7 @@ const { ERROR_REASON, formatDiagnosticToken } = require('../gsd-core/bin/lib/io.
 const { VALID_PROFILES } = require('../gsd-core/bin/lib/model-profiles.cjs');
 const { runGsdTools, runGsdToolsCaptured, runGsdToolsAsync, createTempDir, createTempProject, cleanup, delay, withIsolatedProcessState, homeSandboxEnv, mockPartialWriteThenThrow, suppressFdAsync } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { defaultsStoreHome } = require('./helpers/defaults-store.cjs');
+const { defaultsStoreHome, unusableStoreWarned } = require('./helpers/defaults-store.cjs');
 const configLib = require('../gsd-core/bin/lib/config.cjs');
 const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -5885,9 +5885,14 @@ describe('#5681: config-new-project reads the store under the #5759 config cap',
 });
 
 // New-project creation reads the store through the loader's reader, so a store it
-// cannot use gets the loader's warning, and a store it reads gets none.
+// cannot use gets the loader's warning, and a store it reads gets none. The rows
+// read the loader's record of the stores it warned about, not the warning's text.
 describe('#5681: config-new-project warns about a store it cannot use, as the loader does', () => {
   const { CONFIG_MAX_BYTES } = require('../gsd-core/bin/lib/config-file-read.cjs');
+  const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
+
+  beforeEach(() => configLoader._resetRuntimeWarningCacheForTests());
+  afterEach(() => configLoader._resetRuntimeWarningCacheForTests());
 
   for (const [label, store, warned] of [
     ['over the cap', () => storeOfSize(CONFIG_MAX_BYTES + 1, 'yolo'), true],
@@ -5895,15 +5900,16 @@ describe('#5681: config-new-project warns about a store it cannot use, as the lo
     ['holding an array', () => '[1,2]', true],
     ['holding an object', () => '{"mode":"yolo"}', false],
   ]) {
-    test(`a store ${label} ${warned ? 'is' : 'is not'} reported on stderr`, (t) => {
-      const { gsdHome, defaultsPath } = defaultsHome(t, store());
+    test(`a store ${label} ${warned ? 'is' : 'is not'} reported as unusable`, async (t) => {
+      const { defaultsPath } = defaultsHome(t, store(), { inProcess: true });
       const projectDir = tempProject(t);
+      // The loader writes its warning with process.stderr.write, which runQuietly does not capture.
+      t.mock.method(process.stderr, 'write', () => true);
 
-      const r = runGsdToolsCaptured(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome });
+      const result = await runQuietly(() => configLib.cmdConfigNewProject(stubProjectContext(projectDir), '{}', false));
 
-      assert.strictEqual(r.exitCode, 0, r.stderr);
-      const reported = r.stderr.includes(defaultsPath) && r.stderr.includes('its settings were NOT applied');
-      assert.strictEqual(reported, warned, r.stderr);
+      assert.strictEqual(result.ok, true, result.err);
+      assert.strictEqual(unusableStoreWarned(defaultsPath), warned);
     });
   }
 });

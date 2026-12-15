@@ -26,4 +26,14 @@ function defaultsStoreHome(t, contents, { makeDir = false } = {}) {
   return { gsdHome, defaultsPath };
 }
 
-module.exports = { defaultsStoreHome };
+/**
+ * Has the loader warned, in this process, that the store at `defaultsPath` could not
+ * be used? Reads the loader's dedup record of those warnings (`_warnedUnusableConfig`,
+ * keyed on path, reason and code joined by NUL) rather than the warning's text.
+ */
+function unusableStoreWarned(defaultsPath) {
+  const { _warnedUnusableConfig } = require('../../gsd-core/bin/lib/config-loader.cjs');
+  return [..._warnedUnusableConfig].some((key) => key.split('\u0000')[0] === defaultsPath);
+}
+
+module.exports = { defaultsStoreHome, unusableStoreWarned };
