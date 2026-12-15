@@ -94,9 +94,12 @@ const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { runGsdTools, createTempProject, createTempDir, cleanup, homeSandboxEnv, installSpawnEnv, TOOLS_PATH } = require('./helpers.cjs');
+const { runGsdTools, createTempProject, createTempDir, cleanup, homeSandboxEnv, installSpawnEnv, suppressFdAsync, TOOLS_PATH } = require('./helpers.cjs');
 const { runNode, OUTCOME, requireExited } = require('./helpers/process-seam.cjs');
-const { defaultsStoreHome } = require('./helpers/defaults-store.cjs');
+const { defaultsStoreHome, unusableStoreWarned } = require('./helpers/defaults-store.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const configLib = require('../gsd-core/bin/lib/config.cjs');
+const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
@@ -774,13 +777,18 @@ describe('#5681: the defaults store is read bounded and replaced through an excl
   });
 
   // New-project creation reads the store as the save does, so a FIFO there
-  // cannot block project creation either.
-  test('a FIFO at defaults.json does not block config-new-project', (t) => {
+  // cannot block project creation either, and is reported as a store it cannot use.
+  test('a FIFO at defaults.json does not block config-new-project, and is reported as unusable', async (t) => {
     const { gsdHome, defaultsPath } = seedStore(t);
     makeFifo(defaultsPath);
-    const projectDir = createTempDir('gsd-5681-proj-');
-    t.after(() => cleanup(projectDir));
+    const newProjectDir = () => {
+      const dir = createTempDir('gsd-5681-proj-');
+      t.after(() => cleanup(dir));
+      return dir;
+    };
 
+    // In a child first: a read that blocked on the FIFO would hang this process.
+    const projectDir = newProjectDir();
     const r = runNode([TOOLS_PATH, 'config-new-project', '{}'], {
       cwd: projectDir,
       env: installSpawnEnv({ GSD_HOME: gsdHome }),
@@ -789,8 +797,24 @@ describe('#5681: the defaults store is read bounded and replaced through an excl
     assert.strictEqual(r.outcome, OUTCOME.EXITED, `project creation must return, not block on the FIFO: ${r.summary}`);
     assert.strictEqual(r.exitCode, 0, r.summary);
     assert.ok(fs.existsSync(path.join(projectDir, '.planning', 'config.json')), 'the project config is written');
-    assert.ok(r.stderr.includes('its settings were NOT applied'), `the loader's warning is printed: ${r.stderr}`);
     assert.ok(fs.lstatSync(defaultsPath).isFIFO(), 'the FIFO is left as it was');
+
+    // Then in-process, where the loader's record of the stores it warned about can be read.
+    const savedGsdHome = process.env.GSD_HOME;
+    process.env.GSD_HOME = gsdHome;
+    configLoader._resetRuntimeWarningCacheForTests();
+    t.after(() => {
+      if (savedGsdHome === undefined) delete process.env.GSD_HOME;
+      else process.env.GSD_HOME = savedGsdHome;
+      configLoader._resetRuntimeWarningCacheForTests();
+    });
+    // The verb's result goes to fd 1; the loader's warning goes through process.stderr.write.
+    t.mock.method(process.stderr, 'write', () => true);
+    await suppressFdAsync(1, () => {
+      configLib.cmdConfigNewProject(stubProjectContext(newProjectDir()), '{}', false);
+    });
+
+    assert.strictEqual(unusableStoreWarned(defaultsPath), true, 'the FIFO is reported as a store that could not be used');
   });
 
   // The pre-fix temp name was `<store>.tmp-<pid>`, so the child plants its own
