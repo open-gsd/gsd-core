@@ -79,7 +79,7 @@ const WORKTREE_INFO_TIMEOUT_MS = 5000;
 function createGitRepo(opts = {}) {
   const { prefix = 'gsd-1146-', defaultBranch = 'master' } = opts;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  const g = gitIn(dir, GIT_TIMEOUT_MS);
+  const g = gitIn(dir);
   g(['init', '-b', defaultBranch]);
   g(['config', 'user.email', 'test@test.com']);
   g(['config', 'user.name', 'Test']);
@@ -2498,7 +2498,7 @@ const EXECUTE_PHASE_PATH = path.join(
 );
 
 function git(cwd, ...args) {
-  return gitIn(cwd, GIT_TIMEOUT_MS)(args).trim();
+  return gitIn(cwd)(args).trim();
 }
 
 /**
@@ -2795,7 +2795,7 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
   const PENDING_REF = 'refs/gsd/pr-built/default/main/feature';
   // `to` stands in for the preconditions' bounded runner `_to` (default: run the command unbounded).
   // Returns `{ out, gates, exitCode }`: stdout and stderr, the `GATE_*` lines of stdout by name, and the exit status.
-  function runVerify(repo, to = '_to() { "$@"; }', prBranch = 'pr') {
+  function runVerify(repo, to = '_to() { "$@"; }', prBranch = 'pr', cwd = repo) {
     const workflowText = readFileNormalized(PR_BRANCH_MD); // read here, so a failure fails the named test
     const script = [
       'set -u',
@@ -2810,14 +2810,14 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       // The shipped declarations: the regexes, the mode's projections and the ref names.
       extractBashBlockContaining(workflowText, TRANSIENT_DIRS_MARKER),
       extractBashBlockContaining(workflowText, FILTER_PATHS_MARKER),
-      ...extractDeclarationLines(workflowText, PRECONDITIONS_MARKER, ['shq() {', '_P=', 'refkey() {', 'REF_KEY=', 'PENDING_REF=', 'PR_TIP_REF=']),
+      ...extractDeclarationLines(workflowText, PRECONDITIONS_MARKER, ['shq() {', 'rel() {', '_P=', 'refkey() {', 'REF_KEY=', 'PENDING_REF=', 'PR_TIP_REF=']),
       'echo "PENDING_REF=$PENDING_REF"',
       extractStepBash('verify'),
       'echo "GATE_FORBIDDEN=$FORBIDDEN"',
       'echo "GATE_PLANNING_DELETIONS=${PLANNING_DELETIONS:-unset}"',
       'echo "GATE_COMMITS=${PR_COMMITS:-unset}"',
     ].join('\n');
-    const r = requireExited(runBashFile(script, { prefix: 'gsd-verify-', cwd: repo, env: () => gitChildEnv(repo) }), 'fixture script');
+    const r = requireExited(runBashFile(script, { prefix: 'gsd-verify-', cwd, env: () => gitChildEnv(repo) }), 'fixture script');
     assert.ok(splitLines(r.stdout).includes(`PENDING_REF=${PENDING_REF}`), 'the shipped ref name is the one these tests read');
     const gates = Object.fromEntries(splitLines(r.stdout).filter((l) => l.startsWith('GATE_')).map((l) => l.slice('GATE_'.length).split('=')));
     return { out: r.stdout + r.stderr, gates, exitCode: r.exitCode };
@@ -2845,6 +2845,25 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     const { gates } = runVerify(repo);
     assert.equal(gates.FORBIDDEN, '1');
     assert.equal(pendingRef(repo), '', 'a failed gate records no pending build');
+  });
+
+  test('verify counts the planning paths of a project in a package subdirectory', (t) => {
+    const repo = createGitRepo({ prefix: 'gsd-3679-verify-pkg-', defaultBranch: 'main' });
+    t.after(() => cleanup(repo));
+    const g = gitIn(repo);
+    fs.mkdirSync(path.join(repo, 'pkg', '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'pkg', '.planning', 'STATE.md'), 'state\n');
+    g(['add', '-A']);
+    g(['commit', '-qm', 'base']);
+    g(['checkout', '-qb', 'pr']);
+    fs.mkdirSync(path.join(repo, 'pkg', '.planning', 'phases'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'pkg', '.planning', 'phases', 'PLAN.md'), 'plan\n');
+    g(['rm', '-q', 'pkg/.planning/STATE.md']);
+    g(['add', '-A']);
+    g(['commit', '-qm', 'a transient planning file in, a tracked one out']);
+    const { gates } = runVerify(repo, undefined, undefined, path.join(repo, 'pkg'));
+    assert.equal(gates.FORBIDDEN, '1');
+    assert.equal(gates.PLANNING_DELETIONS, '1');
   });
 
   // the shipped path split must run under LC_ALL=C or the locale-strict `tr` fails and verify stops on a good branch.

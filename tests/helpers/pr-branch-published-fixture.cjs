@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const { cleanup, createTempDir } = require('../helpers.cjs');
 const { toLegacyResult } = require('./git-fixture.cjs');
+const { requireExited } = require('./process-seam.cjs');
 const { createFixture } = require('../fixtures/index.cjs');
 const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
 const { gitChildEnv, gitIn, refOf } = require('./pr-branch-filter.cjs');
@@ -76,7 +77,7 @@ function commitRound(dir, n, file = 'code.txt') {
 }
 
 // Runs the shipped blocks in workflow order under pr_strict.
-function publish(dir, target = 'main', { branch = 'feature', mode = 'true', gh = 'return 1', prelude = '', arms = '', afterPre = '', cwd = dir, skipTemplate = false } = {}) {
+function publish(dir, target = 'main', { branch = 'feature', mode = 'true', gh = 'return 1', prelude = '', arms = '', afterPre = '', cwd = dir, root = cwd, skipTemplate = false } = {}) {
   const text = readWorkflowText();
   const b = (marker) => extractBashBlockContaining(text, marker);
   const script = [
@@ -85,7 +86,7 @@ function publish(dir, target = 'main', { branch = 'feature', mode = 'true', gh =
     splitLines(text).find((l) => l.startsWith('PR_BASE=$(git remote')), // the one resolver; its fence also loads gsd-tools, so only this line runs
     // run-with-timeout <secs> -- cmd...: log the call, then exec cmd (the real verb bounds it; the log proves it was used).
     // `arms` are case arms matched against the command (after the bound), to make one call fail, time out or lose output.
-    `gsd_run() { if [ "$1" = run-with-timeout ]; then _gd=$(git rev-parse --git-dir); echo "$*" >> "$_gd/rwt.log"; echo "$2" >> "$_gd/rwt.bound"; shift 3; case "$*" in ${arms} esac; "$@"; elif [ "$2" = project-context ]; then git rev-parse --show-toplevel; else echo ${mode}; fi; }`,
+    `gsd_run() { if [ "$1" = run-with-timeout ]; then _gd=$(git rev-parse --git-dir); echo "$*" >> "$_gd/rwt.log"; echo "$2" >> "$_gd/rwt.bound"; shift 3; case "$*" in ${arms} esac; "$@"; elif [ "$2" = project-context ]; then (cd '${root}' && pwd); else echo ${mode}; fi; }`,
     prelude || `gh() { ${gh}; }`, // hermetic: no network lookup unless a test supplies one
     b('PR_STRICT=$(gsd_run query config-get'), // the mode and the filter projections come first; the preconditions read them
     b(TRANSIENT_DIRS_MARKER),
@@ -105,10 +106,10 @@ function publish(dir, target = 'main', { branch = 'feature', mode = 'true', gh =
   return runSh(script, cwd);
 }
 
-// `status` is null for a killed or timed-out run, so a fail-closed test cannot pass on one. Without `cwd` the script
+// A killed or timed-out run throws, so a fail-closed test cannot pass on one. Without `cwd` the script
 // runs in the dir that holds `files` (name -> content).
 function runSh(script, cwd, files) {
-  return toLegacyResult(runBashFile(script, { prefix: 'gsd-prmarker-script-', cwd, files, env: (dir) => gitChildEnv(cwd ?? dir) }));
+  return toLegacyResult(requireExited(runBashFile(script, { prefix: 'gsd-prmarker-script-', cwd, files, env: (dir) => gitChildEnv(cwd ?? dir) }), 'runSh'));
 }
 
 // Keys for `inputs`, one per line, through the shipped refkey function `fn`.

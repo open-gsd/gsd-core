@@ -365,4 +365,14 @@ describe('#5469 pr-branch published marker (real git): matcher', { skip: skipUnl
     assert.deepEqual(changed(dir), ['r2.txt', 'two.txt']);
   });
 
+  test('diff.relative=true, run from .planning/phases: the rebased round still matches; only round 2 is replayed', () => {
+    const { dir, prelude } = publishedWhileMainMoves(repo);
+    git(dir, 'rebase', '-q', 'main');
+    commitRound(dir, 2, 'two.txt');
+    git(dir, 'config', 'diff.relative', 'true');
+    const r = publish(dir, 'main', { prelude, cwd: path.join(dir, '.planning', 'phases'), root: dir });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(changed(dir), ['r2.txt', 'two.txt']);
+  });
+
 });
