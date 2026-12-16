@@ -1274,7 +1274,7 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
     const calls = [];
     interceptGit(t, (args) => {
       calls.push(args);
-      if (args[0] === 'rev-parse') return fakeGit(`../.git/info/${excludeName}\n.planning/\n`);
+      if (args[0] === 'rev-parse') return fakeGit(`../.git/info/${excludeName}\n.planning/\n${fs.realpathSync(tmpDir)}`);
       if (args[0] === 'ls-files') return fakeGit(tracked);
       if (args.includes('rm')) return fakeGit('', rm);
       if (args.includes('--diff-filter=D')) return fakeGit(removed);
