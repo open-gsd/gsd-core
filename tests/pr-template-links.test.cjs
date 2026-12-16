@@ -261,6 +261,9 @@ describe('PR template links (#5427)', () => {
       ['<? a\n<!-- ?>\n[t](r1.md)\n-->[t](r2.md)', [['relative', 'r1.md'], ['relative', 'r2.md']]],
       ['<http://a/`> [t](r1.md) `', [['relative', 'r1.md']]],
       ['[a](b(<!--)) [t](r1.md) -->', [['relative', 'b(<!--'], ['relative', 'r1.md']]],
+      [`${'- '.repeat(17)}\`\`\`\n<!-- a\n\`\`\`\n[c](z.md)\n-->`, z],
+      ['x ``` y\n<!-- a [c](z.md) -->', z],
+      ['x ~~~ y\n<!-- a [c](z.md) -->', z],
     ]) {
       assert.deepEqual(kinds(md), expected, JSON.stringify(md));
     }
@@ -307,6 +310,16 @@ describe('PR template links (#5427)', () => {
       ['<img srcset="r1.md,, r2.md 2x">', [['relative', 'r1.md'], ['relative', 'r2.md']]],
       ['<img srcset="r1.md (a,b) 2x, r2.md">', [['relative', 'r1.md'], ['relative', 'r2.md']]],
       ['[^a]: r1.md\n\n[x][^a] y[^a]', []],
+      ['[^a b]: r1.md\n\n[x][^a b]', r1],
+      ['[^a\tb]: r1.md\n\n[x][^a\tb]', r1],
+      ['[^a\nb]: r1.md\n\n[x][^a b]', r1],
+      ['[^]: r1.md\n\n[^]', r1],
+      ['[a\\[^b]: r1.md\n\n[a\\[^b]', r1],
+      ['[\\[^]: r1.md\n\n[\\[^]', r1],
+      ['[a]: [r1.md]\n\n[a]', [['relative', '[r1.md]']]],
+      ['[a]: <[r1.md]>\n\n[a]', [['relative', '[r1.md]']]],
+      ['[a]: <]r1.md>\n\n[a]', [['relative', ']r1.md']]],
+      ['[a]([r1.md])', [['relative', '[r1.md]']]],
     ]) {
       assert.deepEqual(kinds(md), expected, JSON.stringify(md));
     }
