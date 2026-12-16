@@ -3035,7 +3035,7 @@ describe('#4863: a closed block whose root is not a mapping carries FRONTMATTER_
 
   // A sequence or a non-null scalar: no keys, and the marker says it was not an empty block. The quoted and tagged spellings
   // of null are strings; `null#x` has no comment (a `#` opens one only after whitespace); a no-break space is part of the scalar.
-  for (const root of ['- a', '[a]', 'hello', '42', 'true', '"null"', "'~'", '"~"', '" null "', '!!str null', 'nULL', 'null#x', '~#x', 'null ', 'null　']) {
+  for (const root of ['- a', '[a]', 'hello', '42', 'true', '"null"', "'~'", '"~"', '" null "', '!!str null', 'nULL', 'null#x', '~#x', 'null\u00a0', 'null\u3000']) {
     test(`root ${JSON.stringify(root)} is marked, has no keys, and the marker is not enumerable`, () => {
       const fm = extractRoot(root);
       assert.equal(fm[FRONTMATTER_NON_MAPPING_ROOT], true);
@@ -3063,14 +3063,32 @@ describe('#4863: a closed block whose root is not a mapping carries FRONTMATTER_
   });
 
   test('a `!!null` root is unparseable to the failsafe reader, so it is never read as a null or non-mapping root', () => {
+    const { FRONTMATTER_UNPARSEABLE } = require('../gsd-core/bin/lib/frontmatter.cjs');
     const fm = extractRoot('!!null');
+    assert.equal(fm[FRONTMATTER_UNPARSEABLE], true);
+    assert.equal(extractRoot('null')[FRONTMATTER_UNPARSEABLE], undefined);
     assert.equal(fm[FRONTMATTER_NON_MAPPING_ROOT], undefined);
     assert.deepEqual(Object.keys(fm), []);
   });
 
+  test('property: the marker is set exactly for a sequence or non-null scalar root', () => {
+    const word = fc.stringMatching(/^[a-z][a-z0-9]{0,7}$/);
+    const root = fc.oneof(
+      word.map((k) => ({ marked: false, text: `${k}: 1` })),
+      fc.constantFrom('', '~', 'null', 'Null', 'NULL', '~ # a comment', '{}', '# only a comment', 'null\n...').map((text) => ({ marked: false, text })),
+      fc.array(word, { minLength: 1, maxLength: 4 }).map((items) => ({ marked: true, text: items.map((i) => `- ${i}`).join('\n') })),
+      word.filter((w) => w !== 'null').map((text) => ({ marked: true, text })),
+      fc.constantFrom('"null"', "'~'", '"~"', '!!str null', 'null#x', '~#x', 'nULL').map((text) => ({ marked: true, text })),
+    );
+    fc.assert(fc.property(root, ({ marked, text }) => {
+      const fm = extractRoot(text);
+      return (fm[FRONTMATTER_NON_MAPPING_ROOT] === true) === marked && Object.prototype.propertyIsEnumerable.call(fm, FRONTMATTER_NON_MAPPING_ROOT) === false;
+    }));
+  });
+
   test('CRLF and a leading BOM do not change the null-root reading', () => {
     assert.equal(quiet(() => extractFrontmatter('---\r\nnull\r\n---\r\n'))[FRONTMATTER_NON_MAPPING_ROOT], undefined);
-    assert.equal(quiet(() => extractFrontmatter('﻿---\nnull\n---\n'))[FRONTMATTER_NON_MAPPING_ROOT], undefined);
+    assert.equal(quiet(() => extractFrontmatter('\ufeff---\nnull\n---\n'))[FRONTMATTER_NON_MAPPING_ROOT], undefined);
     assert.equal(quiet(() => extractFrontmatter('---\r\n"null"\r\n---\r\n'))[FRONTMATTER_NON_MAPPING_ROOT], true);
   });
 });

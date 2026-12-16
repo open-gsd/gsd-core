@@ -2376,9 +2376,7 @@ describe('#4863 frontmatter is parsed only when it is closed and within its cap'
     assert.equal(parserCalls(() => planFacts('/x/12-01-PLAN.md', plan)), 0);
   });
 
-  // The reader's unterminated-block probe (MAX_PREFIX_RETRIES = 32). A region of two quoted keys then N malformed lines: the
-  // textual key count cannot see quoted keys, so only a prefix the parser recovers (the first two lines) makes it warn, and
-  // the probe reaches that prefix only when it is within 32 retries of the end.
+  // The reader's unterminated-block probe (MAX_PREFIX_RETRIES = 32) bounds the number of parser loads counted by the plan-selection rows below.
   const { MAX_PREFIX_RETRIES } = frontmatterModule;
 
   test('readFrontmatter: only a block the reader marks unparseable, or one that never closes, is unreadable', () => {

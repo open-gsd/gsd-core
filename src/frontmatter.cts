@@ -589,8 +589,7 @@ function repairAmbiguousColonValues(yaml: string): string {
  */
 function isCoreNullRoot(escaped: string): boolean {
   try {
-    const value: unknown = yamlLoad(escaped, { schema: CORE_SCHEMA, json: true });
-    return value === null || value === undefined;
+    return yamlLoad(escaped, { schema: CORE_SCHEMA }) === null;
   } catch {
     return false;
   }
@@ -607,9 +606,8 @@ function parseGuardedYamlRegion(yaml: string): Frontmatter {
       ? (normalized as Record<string, unknown>)
       : (Object.create(null) as Record<string, unknown>);
   const restored = restoreNullBytesDeep(root) as Frontmatter;
-  const nonMappingRoot = normalized !== null && normalized !== undefined
-    && (Array.isArray(normalized) || typeof normalized !== 'object')
-    && !(typeof normalized === 'string' && isCoreNullRoot(escaped));
+  // `normalizeParsedValue` turns a null or empty root into `{}`, so `normalized` is a mapping, a sequence, or (FAILSAFE) a string scalar.
+  const nonMappingRoot = Array.isArray(normalized) || (typeof normalized !== 'object' && !isCoreNullRoot(escaped));
 
   const commentChannel = extractCommentChannel(yaml, Object.keys(restored));
   if (commentChannel) {
