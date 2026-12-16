@@ -265,6 +265,8 @@ tests/review-parallel-lanes.test.cjs	baseline (#6551)
 tests/review-plan-coverage-manifest.test.cjs	baseline (#6551)
 tests/review-read-check.test.cjs	#5491: joins the tier: its symlink-out-of-repo and FIFO plan cases are real macOS signal for the read check's containment
 tests/review-reviewer-selection.test.cjs	baseline (#6551)
+tests/review-scope-workflow.test.cjs	#4863: joins the tier: it runs the shipped review.md scope and carry fences under zsh, the macOS default shell, real macOS signal for the noglob argv split
+tests/review-scope.test.cjs	#4863: joins the tier: its plan ids match case-sensitively while the candidates come from a phase-directory listing, real macOS signal on a case-insensitive filesystem
 tests/reviewed-or-maintainer-policy.test.cjs	baseline (#6551)
 tests/reviewer-manifest-body.test.cjs	baseline (#6551)
 tests/reviewer-step-dispatch.test.cjs	baseline (#6551)

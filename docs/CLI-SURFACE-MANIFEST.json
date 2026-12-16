@@ -941,6 +941,37 @@
       "workstreamScoped": false
     },
     {
+      "verb": "review-scope.carry",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "reviews-file": "value"
+      },
+      "required": [
+        "reviews-file"
+      ],
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "reviews-file"
+      ]
+    },
+    {
+      "verb": "review-scope.select",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase-dir": "value"
+      },
+      "required": [
+        "phase-dir"
+      ],
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "phase-dir"
+      ],
+      "passthroughAfter": "--"
+    },
+    {
       "verb": "runtime-identity",
       "aliases": [],
       "positionals": 1,

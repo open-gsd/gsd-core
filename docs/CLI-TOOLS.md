@@ -1940,6 +1940,27 @@ The lane roster is the first-party lanes plus installed third-party lanes. Witho
 - **`dispatch-step`** is what a capability step calls to run the reviewer lanes a caller asked for. `--explicit` is a comma-separated list of lane flags; `--depth` and `--base-sha` are passed through to the dispatch. `--cap-id` and `--point` together name the capability and loop point whose `supportsReviewerLanes` trait is resolved; giving only one of them prints a warning and leaves the trait off. The changed file paths are read from stdin, one per line (none when stdin is a terminal).
 - **`invoke`** runs the lane named by `--slug` and prints its result as JSON; an unknown or not-ok lane prints `{ slug, ok: false, reason, detail }`. `--as <name>` runs the lane as a [reviewer instance](CONFIGURATION.md#review-settings) of that name, writing `gsd-review-<name>.md` under `--run-dir`, with `--model` and `--agent` supplying the instance's model and agent. `--prompt-file` substitutes a different prompt. `--explicit` marks the lane as explicitly requested. A prompt over the lane's cap is refused, never trimmed.
 
+### Review scope
+
+```bash
+gsd-tools review-scope select --phase-dir <dir> [--raw] -- <review arguments>
+gsd-tools review-scope carry --reviews-file <path> [--raw]
+```
+
+Picks the plans a `/gsd-review` run covers and carries the previous `REVIEWS.md` forward (#4863). Neither subcommand needs a `.planning/` root or writes a file.
+
+- **`select`** reads only `--plans <id,...>`, `--gaps` and `--unexecuted` from the tokens after `--` and ignores every other token, so the whole review argument list can be passed through. The candidates are the phase's live plans in phase order: root `*-PLAN.md` files and nested `plans/PLAN-NN.md` files, minus superseded plans, with the `executed` and `gap_closure` facts `phase-plan-index` reports. It prints `{ scope, total, plans: [{ id, file, path, gap_closure, executed }], excluded: [{ id, reason }] }`, where `scope` is `full`, `plans`, `gaps`, `unexecuted` or `gaps+unexecuted`, `path` is absolute with `/` separators, and `reason` is `not-named`, `not-gap-closure`, `executed` or `unsafe-name` (a file name holding a control character, which never reaches the prompt). A `--plans` id matches a full id exactly, or else the part after its last `-` (`.md` removed).
+
+  | Reason | When | Extra JSON fields |
+  |---|---|---|
+  | `usage` | `--plans` with no list, an empty list item, `--plans` twice, `--plans` with `--gaps` or `--unexecuted`, a value on `--gaps=`/`--unexecuted=`, a token starting with `,` | |
+  | `review_scope_plan_not_found` | a named id matches no plan | `missing`, `available` |
+  | `review_scope_plan_ambiguous` | a short id matches more than one plan | `token`, `matches` |
+  | `review_scope_empty` | `--gaps`/`--unexecuted` leave no plan | `scope` |
+  | `review_scope_unreadable` | the phase directory, its `plans/` directory or a plan file cannot be read | |
+
+- **`carry`** prints the prior-review block a scoped run appends to `REVIEWS.md`: the current file's body (its live Plan-Revision Conflicts block removed, since the workflow keeps that separately) inside a fence longer than any backtick run it holds, labelled from its `reviewed_at`, `scope` and `plans_reviewed`, followed by the older cycles that file already carried, so the chain stays flat and newest first. A missing file prints nothing. A path that exists but cannot be read as a file exits with `review_scope_unreadable`. Without `--raw` the result is `{ carried, block }`.
+
 ### Loop hooks
 
 ```bash

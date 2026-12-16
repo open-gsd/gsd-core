@@ -102,9 +102,12 @@ function planHeaders(prompt: string, inFence: boolean): string[] {
 function planHeaderPath(line: string): string | null {
   const m = /^#### (\S+)\s*$/.exec(line);
   if (!m || m[1].includes('\0')) return null; // no file name holds a NUL (#6286 Nit 3)
-  // plan-scan owns which filenames are plans (lint-plan-count-drift). review.md's glob is
-  // `*-PLAN.md`, so a bare PLAN.md, which has no id to restate, is not one of its plans.
-  const base = m[1].split(/[\\/]/).pop() ?? '';
+  // plan-scan owns which filenames are plans (lint-plan-count-drift). A root plan is `*-PLAN.md`; a bare
+  // PLAN.md has no id to restate. Nested `plans/<file>` plans reach the prompt since #4863; their id is
+  // the file name, as the manifest's `plans/<file>` id minus the directory, which parseReadCheckLines strips.
+  const segments = m[1].split(/[\\/]/);
+  const base = segments.pop() ?? '';
+  if (segments.pop() === 'plans' && planScan.isNestedPlanFile(base)) return m[1];
   return planScan.isCanonicalPlanFile(base) && planIdOf(base) !== base.normalize('NFC') ? m[1] : null;
 }
 

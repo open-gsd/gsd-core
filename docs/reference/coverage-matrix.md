@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 101 | 101 | 101 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 100 | 100 | 100 | 0 | 0 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 32 | 32 | 32 | 0 | 0 |
@@ -78,7 +78,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-quick` | [COMMANDS.md#gsd-quick](../COMMANDS.md#gsd-quick) | Reference | 4/4 | — |
 | `/gsd-quick-batch` | [COMMANDS.md#gsd-quick-batch](../COMMANDS.md#gsd-quick-batch) | Reference | 5/5 | — |
 | `/gsd-resume-work` | [COMMANDS.md#gsd-resume-work](../COMMANDS.md#gsd-resume-work) | Reference | n/a | — |
-| `/gsd-review` | [COMMANDS.md#gsd-review](../COMMANDS.md#gsd-review) | Reference | 9/9 | — |
+| `/gsd-review` | [COMMANDS.md#gsd-review](../COMMANDS.md#gsd-review) | Reference | 12/12 | — |
 | `/gsd-review-backlog` | [COMMANDS.md#gsd-review-backlog](../COMMANDS.md#gsd-review-backlog) | Reference | n/a | — |
 | `/gsd-secure-phase` | [COMMANDS.md#gsd-secure-phase](../COMMANDS.md#gsd-secure-phase) | Reference | n/a | — |
 | `/gsd-settings` | [COMMANDS.md#gsd-settings](../COMMANDS.md#gsd-settings) | Reference | n/a | — |
@@ -137,9 +137,6 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `frontmatter.validate` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 1/1 | — |
 | `history-digest` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
 | `inspect-dispatch-isolation` | [CLI-TOOLS.md#executor-routing-and-dispatch-identity](../CLI-TOOLS.md#executor-routing-and-dispatch-identity) | Reference | 6/6 | — |
-| `lane-evidence-clear` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | 1/1 | — |
-| `lane-evidence-persist` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | n/a | — |
-| `lane-evidence-read` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | n/a | — |
 | `learnings.copy` | [CLI-TOOLS.md#learnings--the-global-knowledge-store](../CLI-TOOLS.md#learnings--the-global-knowledge-store) | Reference | n/a | — |
 | `learnings.delete` | [CLI-TOOLS.md#learnings--the-global-knowledge-store](../CLI-TOOLS.md#learnings--the-global-knowledge-store) | Reference | n/a | — |
 | `learnings.list` | [CLI-TOOLS.md#learnings--the-global-knowledge-store](../CLI-TOOLS.md#learnings--the-global-knowledge-store) | Reference | n/a | — |
@@ -179,6 +176,8 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `review-lane.invoke` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 10/10 | — |
 | `review-lane.plan` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 3/3 | — |
 | `review-lane.sections` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 3/3 | — |
+| `review-scope.carry` | [CLI-TOOLS.md#review-scope](../CLI-TOOLS.md#review-scope) | Reference | 1/1 | — |
+| `review-scope.select` | [CLI-TOOLS.md#review-scope](../CLI-TOOLS.md#review-scope) | Reference | 1/1 | — |
 | `runtime-identity` | [COMMANDS.md#runtime-identity](../COMMANDS.md#runtime-identity) | Reference | n/a | — |
 | `scaffold` | [CLI-TOOLS.md#scaffold-commands](../CLI-TOOLS.md#scaffold-commands) | Reference | 2/2 | — |
 | `select-revert-commits` | [CLI-TOOLS.md#select-revert-commits---range-git-range---phase-id----plan-id](../CLI-TOOLS.md#select-revert-commits---range-git-range---phase-id----plan-id) | Reference | 3/3 | — |

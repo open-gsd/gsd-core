@@ -1508,7 +1508,7 @@ When verification returns `human_needed`, items are persisted as a trackable HUM
 
 ### 42. Cross-AI Peer Review
 
-**Command:** `/gsd-review --phase N [--claude] [--codex] [--coderabbit] [--opencode] [--qwen] [--cursor] [--agy] [--antigravity] [--ollama] [--lm-studio] [--llama-cpp] [--kimi-code] [--all]`
+**Command:** `/gsd-review --phase N [--claude] [--codex] [--coderabbit] [--opencode] [--qwen] [--cursor] [--agy] [--antigravity] [--ollama] [--lm-studio] [--llama-cpp] [--kimi-code] [--all] [--plans <id,...> | --gaps | --unexecuted]`
 
 **Purpose:** Invoke external AI CLIs (Claude, Codex, CodeRabbit, OpenCode, Qwen Code, Cursor, Antigravity, Kimi Code) and local OpenAI-compatible servers (Ollama, LM Studio, llama.cpp) to independently review phase plans. Produces structured REVIEWS.md with per-reviewer feedback.
 
@@ -1522,6 +1522,8 @@ Each reviewer is a **declared lane**: its binary, prompt and output channels, ti
 - REQ-REVIEW-05: Reviews MUST be consumable by `/gsd-plan-phase --reviews`
 - REQ-REVIEW-06: System MUST support project-level no-flag defaults via `review.default_reviewers`
 - REQ-REVIEW-07: Reviewer precedence MUST be explicit flags > `--all` > `review.default_reviewers` > all detected reviewers
+- REQ-REVIEW-11: `--plans <id,...>`, `--gaps` and `--unexecuted` MUST limit the prompt to the selected plans; an unknown or ambiguous id, or an empty selection, MUST stop the run before any reviewer is dispatched (#4863)
+- REQ-REVIEW-12: A scoped run MUST keep the previous `REVIEWS.md` under `## Prior Review Cycles`; a run with no scope flag MUST review every live plan (#4863)
 
 **Produces:** `{phase}-REVIEWS.md` — Per-reviewer structured feedback
 

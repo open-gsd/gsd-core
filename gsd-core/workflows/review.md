@@ -81,7 +81,8 @@ Parse flags from `$ARGUMENTS`:
 - `--llama-cpp` → include llama.cpp (local server, OpenAI-compatible)
 - `--all` → include all available (CLIs + running local servers)
 - `--cycle-summary` → not a reviewer: end the run with the machine-readable `CYCLE_SUMMARY` counters (step `cycle_summary`, #4617); it never changes which lanes run
-- No flags (a lone `--cycle-summary` still counts as no reviewer flags) → if `review.default_reviewers` is set, include only configured reviewers that are detected; otherwise include all available
+- `--plans <id,...>`, `--gaps`, `--unexecuted` → not reviewers: they choose which of the phase's plans this run reviews (#4863, step `gather_context`), never which lanes run. `--plans` names plans by full id (`12-03`) or by the part after the last `-` (`03`); `--gaps` keeps gap-closure plans; `--unexecuted` keeps plans with no summary; `--gaps --unexecuted` keeps plans that are both. `--plans` cannot be combined with the other two. A named id no plan has, a short id two plans share, or a filter that leaves no plan stops the run before any lane is dispatched — like a named reviewer lane that cannot run, the selection is an assertion, not a preference (ADR-2782 D4). With none of the three, every live plan of the phase is reviewed.
+- No flags (a lone `--cycle-summary` or plan-scope flag still counts as no reviewer flags) → if `review.default_reviewers` is set, include only configured reviewers that are detected; otherwise include all available
 
 Reviewer-selection precedence:
 1. Individual reviewer flags (`--claude`, `--codex`, etc.)
@@ -178,10 +179,45 @@ placeholder and `$RUN_DIR`/`${RUN_DIR}` reference within a bash block. Do NOT
 re-run `mktemp -d` later — every block must resolve to this same directory, or
 `build_prompt`'s writes and `invoke_reviewers`' reads split.
 
+Select the plans this run reviews (#4863). `review-scope select` reads only `--plans`, `--gaps` and
+`--unexecuted` from the arguments and writes the selection to `{run_dir}/.review-scope.json`:
+`scope` (`full`, `plans`, `gaps`, `unexecuted` or `gaps+unexecuted`), `total` (live plans in the
+phase), `plans` (the selected plans in phase order, each with `id`, `file`, absolute `path`,
+`gap_closure`, `executed`) and `excluded` (each skipped plan's `id` and `reason`). The candidate set
+is the phase's live plans: root `*-PLAN.md` files and nested `plans/PLAN-NN.md` files, minus plans
+marked superseded.
+
+```bash
+RUN_DIR="{run_dir}"     # from the block above
+PHASE_DIR="{phase_dir}" # from init
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+# Split the argument string into words with globbing off, so a `*` stays a literal word under bash
+# and zsh alike (bash globs an unquoted command substitution; zsh does not).
+set -o noglob
+# shellcheck disable=SC2046 # splitting the argument string into words is the point; globbing is off
+set -- $(printf '%s' "$GSD_ARGS")
+set +o noglob
+if ! gsd_run review-scope select --phase-dir "$PHASE_DIR" --raw -- "$@" > "${RUN_DIR}/.review-scope.json"; then
+  rm -f "${RUN_DIR}/.review-scope.json"
+  echo "REVIEW_SCOPE_REFUSED: the plan selection above cannot be honored; no reviewer was dispatched. Fix the --plans/--gaps/--unexecuted arguments and run again." >&2
+  false
+else
+  node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const ids=s.plans.map((p)=>p.id);process.stdout.write("REVIEW_SCOPE: "+s.scope+", "+ids.length+" of "+s.total+" plans: "+(ids.join(", ")||"(none)")+"\n")' "${RUN_DIR}/.review-scope.json"
+fi
+```
+
+**If this block prints `REVIEW_SCOPE_REFUSED`, stop the run here.** Relay the error above it
+verbatim (it lists the valid plan ids) and do not continue to `build_prompt`: a review of a
+different set of plans than the user named is not a review of what was asked for. A phase with no
+plans at all and no scope flag is not refused; it has nothing to review, so report that and stop.
+
 Then read:
 1. `.planning/PROJECT.md` (first 80 lines — project context)
 2. Phase section from `{planning_root}/ROADMAP.md` (`{planning_root}`: the active scope's root, from `planning.inspect`)
-3. All `*-PLAN.md` files in the phase directory
+3. The selected plans only: each `plans[].path` in `{run_dir}/.review-scope.json`. A plan the selection excludes is not read and does not reach the prompt
 4. `*-CONTEXT.md` if present (user decisions)
 5. `*-RESEARCH.md` if present (domain research)
 6. `{planning_root}/REQUIREMENTS.md` (requirements this phase addresses)
@@ -213,7 +249,7 @@ Provide structured feedback on plan quality, completeness, and risks.
 {research if present}
 
 ### Plans to Review
-For each `*-PLAN.md` in the phase directory, in glob order, include its full content preceded by a `####` header carrying the plan's **repo-relative path** (e.g. `#### .planning/phases/<phase>/<NN>-PLAN.md`). The path header is the citable anchor for findings about the plan itself — cite it as `<repo-relative plan path>:<line>` (name the heading in prose beside the citation if it helps the reader); reserve `path:line` for repo files the plan references.
+For each plan in `{run_dir}/.review-scope.json`'s `plans` list, in that order, include the full content of its `path` preceded by a `####` header carrying the plan's **repo-relative path**, `{phase_dir}/{file}` (e.g. `#### .planning/phases/<phase>/<NN>-PLAN.md`, or `#### .planning/phases/<phase>/plans/PLAN-NN.md` for a nested plan). No other plan's content goes in the prompt. When `scope` is not `full`, put one line before the first plan: `This review covers {len(plans)} of {total} plans of the phase (scope: {scope}); the others are not part of this review.` The path header is the citable anchor for findings about the plan itself — cite it as `<repo-relative plan path>:<line>` (name the heading in prose beside the citation if it helps the reader); reserve `path:line` for repo files the plan references.
 {per-plan: `#### <repo-relative plan path>` + full plan contents}
 
 ## Review Instructions
@@ -257,50 +293,42 @@ Write to a temp file: `{run_dir}/gsd-review-prompt.md`
 Append the plan coverage manifest to the prompt:
 
 ```bash
-# #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
-shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
-
 RUN_DIR="{run_dir}"   # from gather_context
 
-# #3301: plan coverage manifest — tell reviewers exactly which plan ids exist and
-# how many there are, so a review that silently covers 6 of 7 plans is no longer
-# indistinguishable from one that covers all 7. The id is the plan file's own
-# basename with the `-PLAN.md` suffix stripped (e.g. `12.6-01-PLAN.md` ->
-# `12.6-01`) — NOT the `plan:` frontmatter key, which holds only the bare
-# in-phase sequence number ("01") and can never reconstruct the phase-qualified
-# id reviewers need to cite. The filename is guaranteed present for every plan,
-# so no plan is ever dropped from the manifest for lacking a key.
-# Count and bullets are both derived directly from the glob loop below, never
-# from re-splitting an accumulated string: bash word-splits an unquoted `$VAR`
-# on IFS by default, but zsh does not (no `setopt SH_WORD_SPLIT` here), so a
-# prior `PLAN_IDS="$PLAN_IDS $id"` + `for x in $PLAN_IDS` round-trip silently
-# collapsed every id onto one iteration under zsh whenever there were 2+ plans
-# (gsd-core#4099). Direct glob iteration (`for f in "${PHASE_DIR}"/*-PLAN.md`)
-# is identical under both shells, so this never needs word-splitting at all.
-PLAN_COUNT=0
-PLAN_ID_BULLETS=""
-for PLAN_FILE in "${PHASE_DIR}"/*-PLAN.md; do
-  PLAN_BASENAME=$(basename "$PLAN_FILE")
-  PLAN_ID="${PLAN_BASENAME%-PLAN.md}"
-  PLAN_COUNT=$((PLAN_COUNT + 1))
-  PLAN_ID_BULLETS="${PLAN_ID_BULLETS}- ${PLAN_ID}
+# #3301: plan coverage manifest — tell reviewers exactly which plan ids this review covers and how
+# many there are, so a review that silently covers 6 of 7 plans is no longer indistinguishable from
+# one that covers all 7. #4863: the ids are the selection gather_context wrote to
+# .review-scope.json (the plan file's basename minus `-PLAN.md`, e.g. `12.6-01`, or
+# `plans/<file>` for a nested plan), so a scoped run lists only the plans it sends. Ids are read one
+# per line by `while read`, which splits identically under bash and zsh (gsd-core#4099: an
+# accumulated `$VAR` re-split collapsed every id onto one iteration under zsh).
+if ! node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(!Array.isArray(s.plans))throw new Error("no plans list");process.stdout.write(s.plans.map((p)=>String(p.id)+"\n").join(""))' "${RUN_DIR}/.review-scope.json" > "${RUN_DIR}/.plan-ids"; then
+  echo "ERROR: cannot read the review selection ${RUN_DIR}/.review-scope.json (written by gather_context); the plan coverage manifest was not written and the review cannot continue." >&2
+  false
+else
+  PLAN_COUNT=0
+  PLAN_ID_BULLETS=""
+  while IFS= read -r PLAN_ID; do
+    PLAN_COUNT=$((PLAN_COUNT + 1))
+    PLAN_ID_BULLETS="${PLAN_ID_BULLETS}- ${PLAN_ID}
 "
-done
+  done < "${RUN_DIR}/.plan-ids"
 
-# Dot-prefixed so the `gsd-review-*.md` glob over RUN_DIR (reviewer reports,
-# invoke_reviewers) can never pick it up as a report.
-{
-  echo ""
-  echo "## Plan Coverage Manifest"
-  echo ""
-  echo "Total plans in this review: ${PLAN_COUNT}"
-  echo ""
-  echo "Plan ids (give each one its own \`##\`-level section, headed verbatim):"
-  printf '%s' "$PLAN_ID_BULLETS"
-} > "${RUN_DIR}/.plans-manifest.md"
+  # Dot-prefixed so the `gsd-review-*.md` glob over RUN_DIR (reviewer reports,
+  # invoke_reviewers) can never pick it up as a report.
+  {
+    echo ""
+    echo "## Plan Coverage Manifest"
+    echo ""
+    echo "Total plans in this review: ${PLAN_COUNT}"
+    echo ""
+    echo "Plan ids (give each one its own \`##\`-level section, headed verbatim):"
+    printf '%s' "$PLAN_ID_BULLETS"
+  } > "${RUN_DIR}/.plans-manifest.md"
 
-# #3301: append the manifest to the one prompt file every lane reads.
-cat "${RUN_DIR}/.plans-manifest.md" >> "${RUN_DIR}/gsd-review-prompt.md"
+  # #3301: append the manifest to the one prompt file every lane reads.
+  cat "${RUN_DIR}/.plans-manifest.md" >> "${RUN_DIR}/gsd-review-prompt.md"
+fi
 ```
 
 Append the capability review rules addressed to external reviewers (#3997). The `review:pre` loop point
@@ -653,6 +681,33 @@ plan_coverage:        # only present if at least one graded lane is incomplete
     missing: ["12.6-07"]
 ```
 
+Carry the previous review forward when this run is scoped (#4863). A scoped run reviews only some
+of the phase's plans, so rewriting `REVIEWS.md` from this cycle alone would delete the findings
+recorded for every plan outside the selection. `review-scope carry` turns the current file into one
+marked prior-review block: this cycle's predecessor first, then the older cycles it carried, each
+verbatim. A full run carries nothing: it reviews every plan, so it replaces the whole record.
+
+```bash
+RUN_DIR="{run_dir}"   # from gather_context
+REVIEWS_FILE="{phase_dir}/{padded_phase}-REVIEWS.md"
+PRIOR_BLOCK="${RUN_DIR}/.prior-review-block.md"
+REVIEW_SCOPE=$(node -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).scope;if(typeof s==="string")process.stdout.write(s)}catch(e){}' "${RUN_DIR}/.review-scope.json" 2>/dev/null || true)
+: > "$PRIOR_BLOCK"
+if [ -z "$REVIEW_SCOPE" ]; then
+  rm -f "$PRIOR_BLOCK"
+  echo "REVIEW_SCOPE_CARRY_FAILED: cannot read the review scope from ${RUN_DIR}/.review-scope.json; REVIEWS.md was not written." >&2
+  false
+elif [ "$REVIEW_SCOPE" != full ] && [ -e "$REVIEWS_FILE" ] && ! gsd_run review-scope carry --reviews-file "$REVIEWS_FILE" --raw > "$PRIOR_BLOCK"; then
+  rm -f "$PRIOR_BLOCK"
+  echo "REVIEW_SCOPE_CARRY_FAILED: the previous ${REVIEWS_FILE} could not be carried forward; REVIEWS.md was not written, so its findings are intact." >&2
+  false
+fi
+```
+
+**If this block prints `REVIEW_SCOPE_CARRY_FAILED`, do NOT write `REVIEWS.md` and do NOT run the
+commit below.** Relay the error verbatim and keep the run directory, as for a total lane failure:
+overwriting the file now would lose the earlier findings the carry exists to keep.
+
 Combine all review responses into `{phase_dir}/{padded_phase}-REVIEWS.md`:
 
 Capture only the existing conflict entry bytes after the exact `## Plan-Revision Conflicts`
@@ -688,7 +743,8 @@ a lane, its `value` already carries a `(reasoning=<level>)` suffix (e.g.
 phase: {N}
 reviewers: [claude, codex, coderabbit, opencode, qwen, cursor, antigravity, ollama, lm_studio, llama_cpp]  # populate at runtime with only the reviewers actually invoked
 reviewed_at: {ISO timestamp}
-plans_reviewed: [{list of PLAN.md files}]
+scope: {scope from {run_dir}/.review-scope.json}          # full | plans | gaps | unexecuted | gaps+unexecuted (#4863)
+plans_reviewed: [{ids of {run_dir}/.review-scope.json plans, in order}]   # e.g. [12-03, 12-04]
 models:                   # resolved model per reviewer; `unknown` when not recoverable
   codex: "gpt-5.6-sol (reasoning=low)"
   antigravity: "unknown"
@@ -754,7 +810,15 @@ read_check:               # only present if a lane failed its proof-of-reading c
 
 ### Divergent Views
 {where reviewers disagreed — worth investigating}
+
+{contents of {run_dir}/.prior-review-block.md, verbatim — only when that file is non-empty}
 ```
+
+**The prior-review block (#4863) is the last content of the file.** When
+`{run_dir}/.prior-review-block.md` is non-empty, append it byte for byte after everything else, with
+nothing after it: the next scoped run finds it by its closing marker on the file's last non-blank
+line, and flattens it into its own block instead of nesting it. Never edit, summarize or re-order its
+entries. When the file is empty (a full run, or no earlier review), write no prior-review section.
 
 Commit (only reached when `TOTAL_LANE_FAILURE` and `ALL_LANES_SKIPPED` are both `false` — the
 gate above):
@@ -785,6 +849,7 @@ Otherwise (at least one lane succeeded), display summary:
 ### GSD ► REVIEW COMPLETE
 
 Phase {N} reviewed by {count} AI systems.
+{When scope is not `full`: "Scope: {scope}, {len(plans)} of {total} plans ({ids}); earlier findings for the other plans are kept under Prior Review Cycles."}
 
 Consensus concerns:
 {top 3 shared concerns}
@@ -911,6 +976,7 @@ Your final response MUST include a machine-readable line of exactly this form:
 
 Where <N> is the integer count of HIGH-severity concerns that REMAIN UNRESOLVED in this cycle's findings.
 Where <M> is the integer count of actionable MEDIUM/LOW concerns that REMAIN UNRESOLVED because the latest PLAN.md files do not yet incorporate them or explicitly defer/reject them.
+Both counts cover this cycle's reviews only (#4863): the `## Prior Review Cycles` block of a scoped run is carried history, never counted, and a scoped cycle counts the plans it reviewed.
 
 Consensus gate (applies to NEWLY RAISED HIGHs only; evaluate before the counting rules below):
   This gate engages ONLY when 2 or more reviewers actually ran and produced a review section this

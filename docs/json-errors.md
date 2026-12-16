@@ -307,6 +307,10 @@ text (unstable).
 | `summary_no_planning` | Summary operation when no `.planning/` directory exists |
 | `quick_resume_not_found` | `init.quick --resume <slug>` found no quick task directory named `<quick_id>-<slug>` (or a legacy `YYYYMMDD-<slug>` or three-digit `NNN-<slug>`) |
 | `quick_resume_ambiguous` | `init.quick --resume <slug>` found more than one task directory for the slug; `matches` lists them, sorted, and nothing is picked |
+| `review_scope_plan_not_found` | `review-scope select` was given a `--plans` id that no live plan of the phase has; `missing` lists every such id and `available` the phase's plan ids |
+| `review_scope_plan_ambiguous` | `review-scope select` was given a short plan id that matches more than one plan; `token` is the id and `matches` the plans it names |
+| `review_scope_empty` | `review-scope select` with `--gaps` and/or `--unexecuted` selected no plan; `scope` names the filter |
+| `review_scope_unreadable` | `review-scope select` could not list or read the phase's plans, or `review-scope carry` could not read an existing `--reviews-file` |
 | `plans_no_line` | `state begin-phase --plans N` on a STATE.md with no `Total Plans in Phase:` field and no `Plan:` line in `## Current Position` to record the count; nothing is written. Add the field, or run without `--plans`. |
 | `verification_status_invalid` | A phase's `*-VERIFICATION.md` frontmatter `status` is outside the closed set `passed \| gaps_found \| human_needed` (for example `verified`, `Passed`, `stale`, or a non-string value). Emitted, with stdout empty, by every surface that reads the report — `verification status`, `phase uat-passed`, `phase complete`, `roadmap analyze`, `state sync`, `planning inspect`, `init *`, `smart-entry`, `audit-open`, `audit-uat`. The message names the report file, the value, and the accepted values, and states the recovery: set the report's `status:` to an accepted value, or delete the report and re-run the phase's verification. `validate health` reports the file as warning `W030` instead (#5118) |
 

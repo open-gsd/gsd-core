@@ -1711,6 +1711,69 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   /**
+   * #4863 — `review-scope select|carry`: the plan subset a `/gsd-review` run covers, and the
+   * prior-review block a scoped run appends to REVIEWS.md. Reads only the paths it is given.
+   */
+  function routeReviewScope({ args, cwd, raw, error }) {
+    const sub = args[1];
+    if (sub !== 'select' && sub !== 'carry') {
+      error('Usage: review-scope <select --phase-dir <dir> -- <review argv> | carry --reviews-file <path>>', ERROR_REASON.USAGE);
+      return;
+    }
+    const parsed = parseNamedArgsOrExit(args, specFor(`review-scope.${sub}`), error);
+    const lib = require('./lib/review-scope.cjs');
+    if (sub === 'select') {
+      const phaseDir = path.resolve(cwd, parsed['phase-dir']);
+      const tokens = parsed['--'] || [];
+      const request = lib.parseReviewScopeArgs(tokens);
+      if (!request.ok) {
+        error('review-scope: ' + request.detail, ERROR_REASON.USAGE);
+        return;
+      }
+      const collected = lib.collectReviewPlanCandidates(phaseDir);
+      if (!collected.ok) {
+        error('review-scope: cannot read the phase directory ' + formatDiagnosticToken(phaseDir) + ': ' + collected.detail, ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
+        return;
+      }
+      const { candidates } = collected;
+      const sel = lib.selectReviewPlans(candidates, request.request);
+      if (!sel.ok) {
+        if (sel.reason === 'plan_not_found') {
+          const { missing, available } = sel;
+          error('review-scope: no plan in this phase has the id ' + missing.map(formatDiagnosticToken).join(', ') + '. Plan ids: ' + (available.join(', ') || '(none)'), ERROR_REASON.REVIEW_SCOPE_PLAN_NOT_FOUND, { missing, available });
+        } else if (sel.reason === 'plan_ambiguous') {
+          const { token, matches } = sel;
+          error('review-scope: the plan id ' + formatDiagnosticToken(token) + ' matches more than one plan: ' + matches.map(formatDiagnosticToken).join(', ') + '. Name the full id.', ERROR_REASON.REVIEW_SCOPE_PLAN_AMBIGUOUS, { token, matches });
+        } else {
+          const { scope, detail } = sel;
+          error('review-scope: ' + detail, ERROR_REASON.REVIEW_SCOPE_EMPTY, { scope });
+        }
+        return;
+      }
+      const payload = {
+        scope: sel.scope,
+        total: candidates.length,
+        plans: sel.plans.map((c) => ({ id: c.id, file: c.file, path: path.join(phaseDir, c.file).replace(/\\/g, '/'), gap_closure: c.gapClosure, executed: c.executed })),
+        excluded: sel.excluded,
+      };
+      output(payload, raw, JSON.stringify(payload));
+      return;
+    }
+    const file = path.resolve(cwd, parsed['reviews-file']);
+    let text = '';
+    try {
+      text = require('node:fs').readFileSync(file, 'utf-8');
+    } catch (e) {
+      if (!e || (e.code !== 'ENOENT' && e.code !== 'ENOTDIR')) {
+        error('review-scope carry: cannot read ' + formatDiagnosticToken(file) + ': ' + ((e && (e.code || e.message)) || String(e)), ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
+        return;
+      }
+    }
+    const block = lib.buildPriorReviewBlock(text);
+    output({ carried: block !== '', block }, raw, block);
+  }
+
+  /**
    * ADR-2782 Phase 5b (#2799) — the seam that lets `invoke_reviewers` iterate declared lanes.
    *
    * Replaces ~640 lines of hand-authored per-CLI bash with three subcommands:
@@ -5513,6 +5576,7 @@ const HOST_COMMAND_ROUTERS = {
     'prompt-budget': routePromptBudget,
     'context-predicates': routeContextPredicates,
     'review-lane': routeReviewLane,
+    'review-scope': routeReviewScope,
     'update-context': routeUpdateContext,
     'classify-confidence': routeClassifyConfidence,
     'package-legitimacy': routePackageLegitimacy,
@@ -5860,7 +5924,7 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   'capability, classify-confidence, git, learnings, list-seeds, list-todos, loop, milestone, package-legitimacy, phase, phase-plan-index, phases, planning, profile-questionnaire, ' +
   'profile-sample, progress, project-instruction-file, prompt-budget, quick-batch, quick-tasks-append, quick-tasks-migrate, requirements, research-plan, research-store, resolve-granularity, resolve-model, restore-custom-files, roadmap, runtime-identity, scaffold, smart-entry, state, ' +
   'config-set-model-profile, dispatch-capacity, dispatch-isolation, dispatch-should-flatten, inspect-dispatch-isolation, record-dispatch-isolation, estimate-calibrate, estimate-calibration, estimate-check, resolve-agent, resolve-dispatch-type, ' +
-  'resolve-execution, review-lane, select-revert-commits, skill-manifest, skills-root, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, uat, update-context, verification, websearch, windows, ' +
+  'resolve-execution, review-lane, review-scope, select-revert-commits, skill-manifest, skills-root, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, uat, update-context, verification, websearch, windows, ' +
   'task, template, user-story, validate, verify, verify-path-exists, verify-summary, eval, workstream, worktree\n\n' +
   'Global flags:\n' +
   '  --raw              Emit raw output without post-processing\n' +
@@ -5920,6 +5984,8 @@ const SKIP_ROOT_RESOLUTION = new Set([
   // #1579: eval.score is pure arithmetic (covered/total + infra weights); it
   // needs no .planning/ access, so skip the resolveProjectContext traversal.
   'eval',
+  // #4863: review-scope reads only the --phase-dir / --reviews-file it is given.
+  'review-scope',
 ]);
 
 // Read-only accessor for SKIP_ROOT_RESOLUTION (DEFECT.MUTABLE-EXPORTED-SET,

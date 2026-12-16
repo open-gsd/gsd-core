@@ -811,6 +811,8 @@ For each current actionable finding in REVIEWS.md, the planner MUST either:
 - explicitly document a deferral/rejection rationale in the relevant PLAN.md, using the Review Dispositions Ledger in `gsd-core/references/planner-reviews.md`.
 
 Historical findings already incorporated, explicitly deferred/rejected in PLAN.md, or marked fully resolved do not require new plan changes.
+
+A scoped review (`/gsd:review --plans`, `--gaps` or `--unexecuted`, #4863) records its `scope` and `plans_reviewed` in REVIEWS.md's frontmatter and carries the previous reviews under `## Prior Review Cycles`, newest first. For a plan listed in `plans_reviewed`, the current cycle's findings replace every prior-cycle finding about that plan. For any other plan, the newest prior cycle that reviewed it holds its current findings, and those stay actionable on the same terms as above.
 </review_incorporation_contract>
 
 **Phase requirement IDs (every ID MUST appear in a plan's `requirements` field):** {phase_req_ids}

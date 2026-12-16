@@ -2037,6 +2037,9 @@ Reviewers are prompted to verify the plan's claims against the actual repository
 | `--llama-cpp` | Include llama.cpp server review |
 | `--all` | Include all available reviewers (CLI + local model servers) |
 | `--cycle-summary` | Not a reviewer: end the run with the machine-readable `CYCLE_SUMMARY: current_high=<N> current_actionable=<M>` line and both concern sections. Never changes which lanes run; a lone `--cycle-summary` counts as no reviewer flags. Emits nothing when no review ran |
+| `--plans <id,...>` | Not a reviewer: review only the named plans. Name a plan by its full id (`12-03`, `plans/PLAN-03.md`) or by the part after the last `-` (`03`). Cannot be combined with `--gaps` or `--unexecuted` |
+| `--gaps` | Not a reviewer: review only the gap-closure plans (`gap_closure: true`) |
+| `--unexecuted` | Not a reviewer: review only the plans with no summary yet. With `--gaps`, only plans that are both |
 
 **No `jq`, `curl`, or `timeout` prerequisite.** Reviewer lanes used to shell out to these for JSON parsing, HTTP calls, and wall-clock bounding, which made five lanes unavailable on a stock Windows/Git-Bash host (no `jq`) and left one lane unbounded on stock macOS (no `timeout` or `gtimeout`). GSD now does all three itself, so every lane runs with nothing on your `PATH` but the reviewer's own CLI. A lane that declares an external tool it genuinely needs still reports itself unavailable with an install hint rather than running into an empty review.
 
@@ -2055,6 +2058,10 @@ Reviewers reached through `--all` or `review.default_reviewers` behave different
 - `--all` always overrides config and runs the full detected set.
 - Explicit flags (for example `--cursor`) override both `--all` and config defaults for that run.
 
+**Reviewing a subset of plans (#4863):** without a scope flag, `/gsd-review` reviews every live plan of the phase: the root `*-PLAN.md` files and nested `plans/PLAN-NN.md` files, minus plans marked superseded (the same set `phase-plan-index` schedules). With `--plans`, `--gaps` or `--unexecuted` only the selected plans are read into the prompt and listed in the coverage manifest, so the prompt every reviewer receives grows with the selection, not with the phase. A gap-closure cycle on a phase whose first plans already ran is `/gsd-review --phase N --gaps` (or `--gaps --unexecuted`): the executed plans are not sent again. The selection is an assertion, like a named reviewer: an id no plan has, a short id that matches two plans, or a filter that matches no plan stops the run before any reviewer is dispatched, and the error lists the phase's plan ids. Scope flags never change which reviewers run.
+
+A scoped run keeps the earlier findings. It writes this cycle's reviews with `scope:` and `plans_reviewed:` in the frontmatter, then appends the previous `REVIEWS.md` under `## Prior Review Cycles`: the cycle it replaced first, followed by the older cycles that file already carried, each verbatim. `/gsd-plan-phase --reviews` treats a prior-cycle finding as superseded for every plan in `plans_reviewed`, and as still current for the others. A full run (no scope flag) reviews every plan and writes no prior cycles.
+
 **Produces:** `{phase}-REVIEWS.md` — consumable by `/gsd-plan-phase --reviews`
 
 Its frontmatter records the model each reviewer resolved to, as `models:` (the model id, or `unknown`, with a `(reasoning=<level>)` suffix when GSD applied a reasoning effort to that lane) and `model_sources:` (how each value was determined — `pinned`, `served`, `requested`, `banner`, `transcript`, or `unknown`). See [Resolved model recording](CONFIGURATION.md#resolved-model-recording-2295).
@@ -2069,6 +2076,8 @@ gsd config-set review.default_reviewers '["codex","claude"]'
 
 /gsd-review --phase 2             # runs codex+claude from config
 /gsd-review --phase 3 --all
+/gsd-review --phase 3 --gaps      # only the gap-closure plans
+/gsd-review --phase 3 --plans 04,05 --codex
 /gsd-review --phase 2 --codex
 /gsd-review --phase 2 --cursor    # one-off override
 ```

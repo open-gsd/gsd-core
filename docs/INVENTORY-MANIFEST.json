@@ -600,6 +600,7 @@
       "review-lane-runner.cjs",
       "review-read-check.cjs",
       "review-reviewer-selection.cjs",
+      "review-scope.cjs",
       "reviewer-step-dispatch.cjs",
       "roadmap-command-router.cjs",
       "roadmap-parser.cjs",
