@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeEol } from './text-lines.cjs';
+import type { Result } from './write-set.cjs';
 import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync } from './shell-command-projection.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { commitTimeoutMs } from './git-commit-timeout.cjs';
@@ -2157,16 +2158,14 @@ function commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown
 }
 
 /** A failed probe is a value, not an empty answer (ADR-3473): the reason names what git said. */
-type Listed<T> = { ok: true; value: T } | { ok: false; reason: string };
-
-const unlisted = (what: string, git: { stderr: string }): Listed<never> => {
+const unlisted = (what: string, git: { stderr: string }): Result<never> => {
   const reason = (git.stderr || 'git timed out').trim();
-  process.stderr.write(`warning: could not list ${what} (${reason}); the migration stays staged for the next \`commit\`.\n`);
+  process.stderr.write(`warning: could not list ${what} (${reason}).\n`);
   return { ok: false, reason };
 };
 
 /** Every path the index of the worktree rooted at `cwd` changes against HEAD. */
-function listIndexChanges(cwd: string): Listed<Set<string>> {
+function listIndexChanges(cwd: string): Result<Set<string>> {
   const listed = execGit(['diff', '--cached', '--name-only', '-z', '--no-renames', '--relative'], { cwd });
   return listed.exitCode === 0 ? { ok: true, value: new Set(listed.stdout.split('\0').filter(Boolean)) } : unlisted('the staged index', listed);
 }
@@ -2177,7 +2176,7 @@ function listIndexChanges(cwd: string): Listed<Set<string>> {
  * glob characters, so they are literal pathspecs downstream. A probe git cannot answer (non-zero
  * exit, timeout) is a failure, not an empty list: the migration stays staged and the next `commit` carries it.
  */
-function listStagedMigration(ctx: ProjectContext, preStaged: Set<string>): Listed<string[]> {
+function listStagedMigration(ctx: ProjectContext, preStaged: Set<string>): Result<string[]> {
   if (preStaged.size === 0) return { ok: true, value: [] };
   const probe = execGit(
     ['diff', '--cached', '--name-status', '-z', '--no-renames', '--diff-filter=ADM', '--relative', '--', ...STATE_JSON_PATHSPECS, ...STATE_JSON_IGNORE_PATHSPECS],

@@ -293,6 +293,7 @@ tests/skill-manifest.test.cjs	baseline (#6551)
 tests/skip-root-resolution-invoking-dir.test.cjs	#6898: joins the tier: it creates a real linked git worktree and runs the file-path verbs and research-store from it, git behavior only a real macOS lane proves
 tests/smart-entry.unit.test.cjs	baseline (#6551)
 tests/stall-leftovers.test.cjs	baseline (#6551)
+tests/state-contract.unit.test.cjs	#5505: compares the fs.realpathSync spelling of a temp root that git's toplevel answer must match (the macOS /var to /private/var symlink)
 tests/state-document.test.cjs	baseline (#6551)
 tests/state-io.test.cjs	#6146: joins the tier: its confinement cases create file, directory, dangling and symlinked-root links, real macOS signal for the realpath containment (/var vs /private/var temp roots)
 tests/state-transition.test.cjs	baseline (#6551)
