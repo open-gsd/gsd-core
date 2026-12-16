@@ -320,8 +320,8 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
   test('an annotated hook with a shape no quick host supports is an error; without "quick" it is valid for the phase loop', () => {
     const unsupported = [
       { contributions: [contribution('execute:post', 'verifier', 'X', BOTH)] },
-      { contributions: [contribution('execute:post', 'planner', 'X', BOTH)] },
-      { contributions: [contribution('plan:pre', 'verifier', 'X', BOTH)] },
+      { contributions: [contribution('execute:post', 'executor', 'X', BOTH)] },
+      { contributions: [contribution('plan:pre', 'checker', 'X', BOTH)] },
       { steps: [step('plan:post', 'demo plan-post', BOTH)] },
       { gates: [gate('ship:pre', 'demo-ship-gate', BOTH)] },
     ];
@@ -447,7 +447,10 @@ describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178
   test('a resumed run renders no annotated hook and makes no quick-tasks-task-json call', () => {
     for (const modes of ['none', 'discuss,research,validate']) {
       const { renders, others } = run({ modes, resumed: true });
-      assert.deepEqual(renders.filter((r) => r.envelope.activeHooks.some((h) => h.capId === 'quick-demo' || h.capId === 'quick-only')).map((r) => r.argv.join(' ')), []);
+      // /gsd-quick resume <slug> runs the quick host only; the quick-batch call is another command's.
+      const quick = renders.filter((r) => r.call.host === 'quick');
+      assert.ok(quick.length > 0);
+      assert.deepEqual(quick.filter((r) => r.envelope.activeHooks.some((h) => h.capId === 'quick-demo' || h.capId === 'quick-only')).map((r) => r.argv.join(' ')), []);
       assert.deepEqual(others.filter((o) => o.argv[0] === 'quick-tasks-task-json'), []);
     }
   });
