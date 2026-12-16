@@ -197,6 +197,9 @@ ALLOWLIST=(
   # it ever reaches an external-reviewer prompt. Discusses/detects the attack pattern
   # as test data, never performs it. Same class as the entries above.
   'tests/reviewer-step-dispatch.test.cjs'
+  # #6208 — hostile advisorModel fixtures prove the value is rejected and never
+  # echoed into a notice or host_modifiers. Same class as the entries above.
+  'tests/session-advisor.test.cjs'
 )
 
 is_allowlisted() {
