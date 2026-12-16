@@ -32,7 +32,8 @@
  *   node scripts/benchmark-compact-content.cjs --write             # write the committed baseline
  *   node scripts/benchmark-compact-content.cjs --check             # recompute, diff vs committed baseline, print drift
  *   node scripts/benchmark-compact-content.cjs --check --baseline-path=<path>
- *                                                                   # --check against a DIFFERENT baseline
+ *   node scripts/benchmark-compact-content.cjs --write --baseline-path=<path>
+ *                                                                   # --check or --write a DIFFERENT baseline
  *                                                                   # file (testability seam; defaults to the
  *                                                                   # committed path when omitted)
  *
@@ -360,9 +361,9 @@ function main() {
 
   if (opts.write) {
     const baseline = toBaseline(buildReport());
-    fs.mkdirSync(path.dirname(BASELINE_PATH), { recursive: true });
-    fs.writeFileSync(BASELINE_PATH, JSON.stringify(baseline, null, 2) + '\n');
-    process.stdout.write(`Wrote ${BASELINE_PATH}\n`);
+    fs.mkdirSync(path.dirname(opts.baselinePath), { recursive: true });
+    fs.writeFileSync(opts.baselinePath, JSON.stringify(baseline, null, 2) + '\n');
+    process.stdout.write(`Wrote ${opts.baselinePath}\n`);
     return;
   }
 

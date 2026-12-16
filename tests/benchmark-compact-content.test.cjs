@@ -480,15 +480,7 @@ describe('baseline shape parity across the two benchmark scripts (#6904)', () =>
       const tmp = createTempDir('gsd-bench-write-');
       t.after(() => cleanup(tmp));
       const writtenPath = path.join(tmp, 'written.json');
-      // The script's --write path is the committed fixture; the preload sends writes of that path to writtenPath.
-      const preload = path.join(tmp, 'redirect-baseline-write.cjs');
-      fs.writeFileSync(
-        preload,
-        "const fs = require('node:fs');\n" +
-        'const write = fs.writeFileSync;\n' +
-        `fs.writeFileSync = (p, ...rest) => write.call(fs, p === ${JSON.stringify(mod.BASELINE_PATH)} ? ${JSON.stringify(writtenPath)} : p, ...rest);\n`,
-      );
-      const run = requireExited(runNode(['--require', preload, script, '--write'], { cwd: ROOT }), `${name} --write`);
+      const run = requireExited(runNode([script, '--write', `--baseline-path=${writtenPath}`], { cwd: ROOT }), `${name} --write`);
       assert.strictEqual(run.exitCode, 0, `stderr: ${run.stderr}`);
       const written = JSON.parse(fs.readFileSync(writtenPath, 'utf8'));
       assert.ok(!('aggregate' in written), 'the written baseline stores no aggregate block');

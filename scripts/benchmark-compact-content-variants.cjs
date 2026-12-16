@@ -32,6 +32,7 @@
  *   node scripts/benchmark-compact-content-variants.cjs --write         # write the committed baseline
  *   node scripts/benchmark-compact-content-variants.cjs --check         # recompute, diff vs committed baseline
  *   node scripts/benchmark-compact-content-variants.cjs --check --baseline-path=<path>
+ *   node scripts/benchmark-compact-content-variants.cjs --write --baseline-path=<path>
  *
  * Same CRITICAL contract as the sibling script: this — and `--check` especially — MUST NEVER
  * exit non-zero because a baseline is drifted, stale, or missing. Only a genuine I/O error
@@ -292,9 +293,9 @@ function main() {
 
   if (opts.write) {
     const baseline = toBaseline(buildReport());
-    fs.mkdirSync(path.dirname(BASELINE_PATH), { recursive: true });
-    fs.writeFileSync(BASELINE_PATH, JSON.stringify(baseline, null, 2) + '\n');
-    process.stdout.write(`Wrote ${BASELINE_PATH}\n`);
+    fs.mkdirSync(path.dirname(opts.baselinePath), { recursive: true });
+    fs.writeFileSync(opts.baselinePath, JSON.stringify(baseline, null, 2) + '\n');
+    process.stdout.write(`Wrote ${opts.baselinePath}\n`);
     return;
   }
 
