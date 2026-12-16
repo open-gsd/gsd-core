@@ -24,7 +24,7 @@ const { git, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY } = requi
 
 const fc = require('fast-check');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
-const { auditEntries, recordedPlanCommits, AUDIT_SKIP_REASON, auditSkipDetail } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { auditEntries, recordedPlanCommits, AUDIT_SKIP_REASON } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
@@ -328,7 +328,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
       const dir = squashed(['Phase 1 (#1)', '', '## TDD Audit', '', ...table].join('\n'));
       const { rows: [row], notes } = run(dir).payload;
       assert.equal(row.status, TDD_ROW_STATUS.NOT_EVALUABLE);
-      assert.deepEqual(notes.map((n) => [n.input, n.detail]), [[TDD_UNREAD.AUDIT_INPUT, auditSkipDetail({ reason: AUDIT_SKIP_REASON.UNREAD_AUDIT_TABLE })]]);
+      assert.deepEqual(notes.map((n) => [n.input, n.detail]), [[TDD_UNREAD.AUDIT_INPUT, 'a TDD Audit section has no readable table with the Test commit and Impl commit columns']]);
     });
   }
 
