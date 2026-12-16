@@ -472,8 +472,8 @@ const ERROR_REASON = Object.freeze({
   // `YYYYMMDD-<slug>` / `NNN-<slug>`), or more than one is; the ambiguity carries the candidates in `matches`.
   QUICK_RESUME_NOT_FOUND: 'quick_resume_not_found',
   QUICK_RESUME_AMBIGUOUS: 'quick_resume_ambiguous',
-  // executor.ledger (#6216, ADR-6216 §2): the plan commit ledger's refusals. A path outside any git
-  // worktree refuses with COMMIT_NOT_GIT_REPO's `not_git_repo`.
+  // executor.ledger (#6216, ADR-6216 §2): the plan commit ledger's refusals. A directory git places in no work
+  // tree refuses with COMMIT_NOT_GIT_REPO's `not_git_repo`.
   LEDGER_NO_RECORD: 'ledger_no_record',
   LEDGER_RECORD_INVALID: 'ledger_record_invalid',
   LEDGER_PATH_UNSAFE: 'ledger_path_unsafe',
@@ -633,9 +633,10 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   // the reader accepts — a broken prerequisite of the query, the same shape
   // as SUMMARY_EXTRACT_UNPARSEABLE just above.
   [ERROR_REASON.VERIFICATION_STATUS_INVALID]: 'UNAVAILABLE',
-  // #6216: the plan's ledger record exists but cannot be used (not a regular file, over the size cap,
-  // another plan's, or a base that is not a commit or not an ancestor of HEAD), or a filesystem read or
-  // write, or a git read, that the ledger needs gave no answer — a broken prerequisite, as above.
+  // #6216: the plan's ledger record exists but cannot be used (not a regular file, over the size cap, not a
+  // record of this phase and plan, or a base that is not a commit or not an ancestor of HEAD), or a filesystem
+  // read or write, or a git read, that the ledger needs failed (a HEAD that does not resolve to a commit
+  // included) — a broken prerequisite, as above.
   [ERROR_REASON.LEDGER_RECORD_INVALID]: 'UNAVAILABLE',
   [ERROR_REASON.LEDGER_IO_FAILED]: 'UNAVAILABLE',
 

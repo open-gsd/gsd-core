@@ -228,11 +228,12 @@ export function resolveLanding(
 interface WorktreeFacts {
   /** Top level of the worktree, or null when the directory is not in one. */
   root: string | null;
-  /** The worktree reads the seam stopped (a timeout or a signal), so a failed check names the cause. */
+  /** The worktree reads that gave no answer (a timeout, a signal or a spawn error), so a failed check names the cause. */
   stops: { toplevel: string | null; layout: string | null };
   /**
-   * git answered that the directory is in no work tree: its "not a git repository", or no top level.
-   * Any other failure of the top-level read says nothing about the directory.
+   * git answered that the directory is in no work tree: "not a git repository", "this operation must be run in a
+   * work tree" (a bare repository or a git dir), or no top level. Another failure of the top-level read, such as
+   * dubious ownership, is not taken as an answer about the directory.
    */
   outsideWorktree: boolean;
   /** The git layout could be read: `.git` entry and git dir vs common dir. */
@@ -247,7 +248,7 @@ function readWorktree(deps: ExecutorGuardDeps | undefined, from: string): Worktr
   stops.toplevel = gitStopped(top, topArgs);
   if (top.exitCode !== 0 || top.stdout === '') {
     const outsideWorktree = stops.toplevel === null &&
-      (top.exitCode === 0 || /not a git repository/i.test(String(top.stderr || '')));
+      (top.exitCode === 0 || /not a git repository|must be run in a work tree/i.test(String(top.stderr || '')));
     return { root: null, stops, outsideWorktree, layoutKnown: false, isolatedLayout: false };
   }
   // Native form: git prints `C:/…` on Windows.
@@ -501,7 +502,7 @@ type LedgerReason = (typeof ERROR_REASON)[keyof typeof ERROR_REASON];
 
 /**
  * Refuse a ledger call through `error()`: `reason` is the typed reason a `--json-errors` caller reads
- * (exit 1 under the v1 exit contract). A git read the seam stopped is also carried as `stopped_read`.
+ * (exit 1 under the v1 exit contract), and `extra` joins the payload (`failStopped` puts `stopped_read` there).
  */
 function fail(message: string, reason: LedgerReason, extra?: Record<string, unknown>): never {
   return error(`executor.ledger: ${message}`, reason, extra);
@@ -676,7 +677,7 @@ export function cmdExecutorLedgerRecord(
   const head = gitOrFail(deps, invokedFrom, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'],
     (r) => r.exitCode === 0 && SHA_RE.test(r.stdout), 'HEAD does not resolve to a commit; nothing to record',
     ERROR_REASON.LEDGER_IO_FAILED);
-  // `symbolic-ref --quiet` answers 1 for a detached HEAD, which records an empty branch; any other failure fails the record.
+  // `symbolic-ref --quiet` answers 1 for a detached HEAD, which records an empty branch; another failure fails the record.
   const symbolic = gitOrFail(deps, invokedFrom, ['symbolic-ref', '--quiet', '--short', 'HEAD'],
     (r) => r.exitCode === 0 || r.exitCode === 1, 'cannot read the branch', ERROR_REASON.LEDGER_IO_FAILED);
   const record: LedgerRecord = {
@@ -728,7 +729,7 @@ export function cmdExecutorLedgerRead(
     );
   }
   const base = record.plan_head_before;
-  // `rev-parse --verify --quiet` answers 1 for "no such commit"; any other failure is a read that failed.
+  // `rev-parse --verify --quiet` answers 1 for "no such commit"; another failure is a read that failed.
   const baseRead = gitOrFail(deps, invokedFrom, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`],
     (r) => r.exitCode === 0 || r.exitCode === 1, `git rev-parse of the recorded base ${base} failed`,
     ERROR_REASON.LEDGER_IO_FAILED);
@@ -737,7 +738,7 @@ export function cmdExecutorLedgerRead(
   }
   const head = gitOrFail(deps, invokedFrom, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'],
     (r) => r.exitCode === 0 && r.stdout !== '', 'HEAD does not resolve', ERROR_REASON.LEDGER_IO_FAILED);
-  // `merge-base --is-ancestor` answers 1 for "not an ancestor"; any other failure is a read that failed.
+  // `merge-base --is-ancestor` answers 1 for "not an ancestor"; another failure is a read that failed.
   const ancestry = gitOrFail(deps, invokedFrom, ['merge-base', '--is-ancestor', base, head.stdout],
     (r) => r.exitCode === 0 || r.exitCode === 1, 'git merge-base --is-ancestor failed', ERROR_REASON.LEDGER_IO_FAILED);
   if (ancestry.exitCode === 1) {

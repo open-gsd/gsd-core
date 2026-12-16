@@ -977,6 +977,16 @@ describe('#6216: separators, layouts, ledger ignore file, fail-closed exit', () 
     assert.deepEqual(fs.readdirSync(escaped), []);
   });
 
+  test('record run inside a bare repository refuses as outside a git worktree', (t) => {
+    const { tmp, main } = mkFixture(t);
+    const bare = path.join(tmp, 'bare.git');
+    git(['clone', '-q', '--bare', main, bare], tmp);
+    const res = refusal(['executor.ledger', 'record', '--phase', '01', '--plan', '01'], bare, tmp);
+    assert.equal(res.exitCode, 1);
+    assert.equal(res.reason, 'not_git_repo');
+    assert.ok(!fs.existsSync(path.join(bare, '.gsd')));
+  });
+
   test("read refuses a record whose own phase and plan are another plan's", (t) => {
     const { tmp, wt } = mkFixture(t);
     run(['executor.ledger', 'record', '--phase', '01', '--plan', '01'], wt, tmp);
@@ -1055,6 +1065,7 @@ describe('#6216: seams and properties', () => {
     const outside = at('fatal: not a git repository (or any of the parent directories): .git');
     assert.equal(outside.ok, false);
     assert.equal(outside.detail, '/w is not inside a git worktree');
+    assert.equal(at('fatal: this operation must be run in a work tree').detail, '/w is not inside a git worktree');
     const dubious = at("fatal: detected dubious ownership in repository at '/w'");
     assert.equal(dubious.ok, false);
     assert.equal(dubious.detail, 'the worktree of /w could not be read: git rev-parse --show-toplevel failed');
@@ -1131,7 +1142,8 @@ describe('#6216: seams and properties', () => {
     assert.equal(noRoot.payload.reason, 'ledger_io_failed');
     assert.equal(noRoot.payload.stopped_read, "'git rev-parse --show-toplevel' timed out");
 
-    // git's own "not a git repository" places the directory outside any worktree; another failure says nothing about it.
+    // git's "not a git repository" and "must be run in a work tree" place the directory outside any worktree;
+    // dubious ownership is a failed read.
     const answer = stubGit(root);
     const topAt = (stderr) => call((args, opts) => (args.slice(0, 2).join(' ') === 'rev-parse --show-toplevel'
       ? { exitCode: 128, stdout: '', stderr, timedOut: false, signal: null }
@@ -1140,6 +1152,9 @@ describe('#6216: seams and properties', () => {
     assert.equal(outside.code, 1);
     assert.equal(outside.payload.reason, 'not_git_repo');
     assert.equal(outside.payload.stopped_read, undefined);
+    const noWorkTree = topAt('fatal: this operation must be run in a work tree');
+    assert.equal(noWorkTree.code, 1);
+    assert.equal(noWorkTree.payload.reason, 'not_git_repo');
     const dubious = topAt(`fatal: detected dubious ownership in repository at '${root}'`);
     assert.equal(dubious.code, 1);
     assert.equal(dubious.payload.reason, 'ledger_io_failed');
