@@ -304,6 +304,17 @@ With a single reviewer configured — the common case — behavior is unchanged.
 
 **What this gate does not do.** It weighs *evidence*, not correctness. A reviewer that had repo access, proved it read the plans and cites source evidence anywhere in its review is never discount-marked, so a **judgment-class finding it invents still counts on its own** — the markers catch "cited nothing", "had no repo access" and "could not prove it read the plans", not "drew the wrong conclusion from a real citation". That is the deliberate side of the trade: the alternative is requiring corroboration for design findings, which suppresses the genuine architectural concern only one reviewer noticed, and would make adding reviewers *weaken* the gate. Existence-class claims are the ones tightened here.
 
+**Citations that do not resolve.** A reviewer that receives several plans joined into one prompt can report a line number that only makes sense as an offset into that prompt, such as `02-32-PLAN.md:2489` for a 386-line plan. After each source-grounded lane runs, on both spawned CLIs and OpenAI-compatible HTTP lanes, every cited file is read from the repo. A review that cites a line past the end of its file, or a file the repo does not have, gets a trailing `[unresolved-citations]` note. The note lists each such citation with the file's real line count. It is not a discount marker: the reviewer's verdict keeps full weight, because a wrong line number is a location error, not missing grounding. Re-locate those findings before acting on their line numbers. A review whose citations all resolve is written unchanged. A bare filename is looked up at the repo root, then among the reviewed plans, then among the files git lists for the repo (tracked, and untracked but not ignored): one match is checked, none is noted as "no file of that name in the repo", and several are noted with a request for the repo-relative path. Prose such as `example.com:443` reads as a bare filename and is noted the same way; the verdict keeps full weight.
+
+| What the check cannot see | Why |
+|---|---|
+| A wrong line that is still inside the file | Only lines past the end of the file (and line 0) are provably wrong |
+| A bare filename, when git cannot list the repo's files or the listing is over 64 MiB | Without the listing the name cannot be matched to a file, so it is not checked |
+| A bare filename in a different letter case from the file | The listing match is case-sensitive; only a file at the repo root can match another case, and only on a filesystem that ignores case |
+| A file over 1 MiB, past 8 MiB read in all, or past 100 distinct cited files | Reads stay bounded; those citations are not checked |
+| A path outside the repo | It is listed as not in the repo and is never read |
+| Diff-only lanes (CodeRabbit) | Exempt, as they are from the `[reviewed-without-source-citations]` check |
+
 ```bash
 /gsd-plan-review-convergence 3                    # Default reviewers, 3 cycles
 /gsd-plan-review-convergence 3 --codex            # Codex-only review
@@ -1070,7 +1081,7 @@ Granular flags are composable: `--discuss --research --validate` is equivalent t
 |------------|-------------|
 | `list` | List all quick tasks with status |
 | `status <slug>` | Show status of a specific quick task |
-| `resume <slug>` | Resume a specific quick task by slug |
+| `resume <slug>` | Resume a specific quick task by slug, keeping its quick id, directory and branch; a slug that names more than one task directory stops with the list |
 
 ```bash
 /gsd-quick                          # Basic quick task
@@ -2570,6 +2581,35 @@ Mark the current phase as COMPLETE in STATE.md — updates the body `Status`, `L
 ```bash
 node gsd-tools.cjs state complete-phase --phase 3
 ```
+
+---
+
+### `lane-evidence-persist`, `lane-evidence-read`, `lane-evidence-clear`
+
+Persist, re-read and remove the external-reviewer lane evidence that `/gsd-code-review` carries into
+`code-review-fix --auto` re-reviews (#5019). The state is a file under `$TMPDIR` (`/tmp` when unset, `os.tmpdir()` on Windows) keyed to the
+review file, `<suffix>\n<auto|once>\n<block>`; nothing is written into the project or its git metadata.
+A `--fix --auto` `code-review` run persists at dispatch (an empty block persists nothing and removes the lane directory), and clears at
+`check_empty_scope` (any `--fix` run), in `commit_review` (`--keep-auto` keeps an `--auto` state for the fixer loop only when REVIEW.md is valid; otherwise `commit_review` clears it) and when the
+reviewer agent fails. The first two clears run only when their shell holds `FIX_FLAG=true` or `FIX_AUTO=true` respectively. A run without `--fix --auto` persists nothing and keeps the single lane-directory removal in `commit_review` it had before; `code-review-fix` reads before each re-review and clears at every exit after `REVIEW_PATH`
+is computed (its phase-validation exits precede that, and a nonexistent phase has no evidence to remove).
+
+The key is `sha256(path.resolve(reviewPath))`, resolved against the verb's working directory. A failed state write keeps the lane directory, because the initial reviewer still cites it. `commit_review` and a `--fix --auto` reviewer failure remove it only while their shell still holds `LANE_RUN_DIR`; otherwise it stays in `$TMPDIR`. The same holds when a `--fix --auto` run with a valid REVIEW.md finds no readable state. The reviewer-failure clear is skipped only when its shell holds `FIX_AUTO=false`.
+`lane-evidence-clear` removes a malformed state. It leaves the lane directory that state may name, because the suffix of a malformed state cannot be trusted.
+The state is bound to the review path, not to one REVIEW.md; the stored block carries its own UNVERIFIED framing, written at dispatch.
+
+**Prerequisites:** none — they read no project state and need no resolvable project root
+**Produces:** `lane-evidence-read` prints the block exactly as stored, or nothing; the others print nothing. All exit 0 whether or not there was anything to do; non-zero only for a usage error (an empty `<review-path>`, an invalid `<suffix>` or mode, an unknown flag or an extra argument) and, for `lane-evidence-persist`, an unreadable stdin block (the lane directory is kept under a `once` state that `commit_review` then clears)
+
+```bash
+printf '%s' "$EXTERNAL_EVIDENCE_BLOCK" | gsd_run lane-evidence-persist "$REVIEW_PATH" "$SUFFIX" auto
+gsd_run lane-evidence-read "$REVIEW_PATH"
+gsd_run lane-evidence-clear "$REVIEW_PATH" --keep-auto
+```
+
+The suffix is data, not a path: only a 6-character alphanumeric value names a `$TMPDIR/gsd-review-lanes-<suffix>`
+directory. A symlinked or foreign-owned state or lane directory is never followed. A malformed state, a state that is not
+`auto`, a state whose lane directory is missing, or one idle for 6 hours is not read (read prints a warning); only a usable read refreshes the state's mtime.
 
 ---
 

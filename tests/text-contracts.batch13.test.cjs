@@ -17,6 +17,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const textContracts = require('../scripts/static-checks/text-contracts.cjs');
+const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const CONTRACT = 'handoff-grammar-readers-registered';
@@ -211,7 +212,7 @@ describe('audit-milestone-verification-owner (#6812)', () => {
   const afterAmbiguousStop = (line) => replaceLine(/^(\[ -z "\$AMBIGUOUS" \] \|\|.*\n)/m, (_, stop) => `${stop}${line}\n`);
   const afterOwnerRead = (line) => replaceLine(/^(VERIFICATION_STATUS=\$\(_gsd_field "\$VERIFICATION" status\).*\n)/m, `$1${line}\n`);
   const matrixRow = (status) => new RegExp(`^\\| ${status} +\\|.*\\n`, 'gm');
-  const reportRow = (row) => new RegExp(`^(\\| passed +\\| \`${row.replace(/[?]/g, '\\?')}\` *\\|.*)\\*\\*[a-z]+\\*\\*(.*)$`, 'm');
+  const reportRow = (row) => new RegExp(`^(\\| passed +\\| \`${escapeRegex(row)}\` *\\|.*)\\*\\*[a-z]+\\*\\*(.*)$`, 'm');
   const aboveReportRows = (line) => replaceLine(/^(\| passed +\| `\? NEEDS HUMAN`)/m, `${line}\n$1`);
   const listLine = /^`VERIFICATION_STATUS` is one of [^\n]*$/m;
   const schemaLine = /^( *verification_status: ")([^"\n]*)("$)/m;
@@ -283,6 +284,22 @@ describe('audit-milestone-verification-owner (#6812)', () => {
       const findings = findingsFor(t, edited(label, fn));
       assert.ok(findings.length > 0, label);
       assert.deepEqual([...new Set(findings.map((f) => f.file))], [scope]);
+    });
+  }
+
+  const rowFor = (label) => `| passed | \`${label}\` | any | **satisfied** |`;
+  // A label holding a regex metacharacter matches its own row, and no row its unescaped pattern would match (#7216).
+  for (const label of ['a\\d', 'a.b', 'a*b', 'a+b', 'a?b', 'a{2}', '[ab]', '(a)', 'a^b', 'a$b', 'a|b']) {
+    test(`reportRowMatchesItsLabelLiterally: ${JSON.stringify(label)}`, () => {
+      assert.match(rowFor(label), reportRow(label));
+    });
+  }
+  for (const [label, decoy] of [
+    ['a\\d', 'a1'], ['a.b', 'aXb'], ['a*b', 'aab'], ['a+b', 'aab'],
+    ['a?b', 'b'], ['a{2}', 'aa'], ['[ab]', 'a'], ['(a)', 'a'],
+  ]) {
+    test(`reportRowDoesNotReadItsLabelAsAPattern: ${JSON.stringify(label)} is not ${JSON.stringify(decoy)}`, () => {
+      assert.doesNotMatch(rowFor(decoy), reportRow(label));
     });
   }
 

@@ -37,9 +37,10 @@ const VERSIONS = [1, 2, 3, 4, 5];
 // test makes; an edit after the move is dated after every commit.
 const INPUTS_AT = new Date('2001-01-01T00:00:00Z');
 const REPORT_AT = new Date('2001-01-01T00:01:00Z');
-const EDITED_AT = new Date('2100-01-01T00:00:00Z');
+// Both stay before 2038-01-19T03:14:07Z: XFS without bigtime (a bench's Docker backing store) clamps a later mtime to it.
+const EDITED_AT = new Date('2037-06-01T00:00:00Z');
 // A report in an external store, which git does not track: after every commit, before any edit.
-const STORE_REPORT_AT = new Date('2090-01-01T00:00:00Z');
+const STORE_REPORT_AT = new Date('2037-01-01T00:00:00Z');
 
 // The issue's ROADMAP: after `milestone complete`, phase 1 resolves to its archive.
 const ROADMAP = '# Roadmap\n\n## v1.0\n\n- [x] Phase 1: Foo\n';
