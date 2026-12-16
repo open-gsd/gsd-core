@@ -131,7 +131,7 @@
   "tests/gsd-path-export-hook.test.cjs": 2,
   "tests/gsd-pause-hook.test.cjs": 2,
   "tests/gsd-quick-batch-merge-integration.test.cjs": 1,
-  "tests/gsd-resume-hook.test.cjs": 4,
+  "tests/gsd-resume-hook.test.cjs": 2,
   "tests/gsd-secret-read-guard-exempt-readings-6560.test.cjs": 2,
   "tests/gsd-secret-read-guard-part-3.test.cjs": 3,
   "tests/gsd-secret-read-guard-part-4.test.cjs": 1,

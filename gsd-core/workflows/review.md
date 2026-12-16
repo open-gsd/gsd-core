@@ -220,7 +220,7 @@ For each `*-PLAN.md` in the phase directory, in glob order, include its full con
 
 **Verify against source — do not review the plan text in isolation.** The plans reference real files, migrations, routes, and tests in this repo.
 1. Open the referenced files and check each claim against the actual code.
-2. For every strength or concern, cite concrete `path/to/file:line` evidence plus the mechanism.
+2. For every strength or concern, cite concrete `path/to/file:line` evidence plus the mechanism. The line number counts within the file the citation names — never an offset into this assembled prompt, which joins several files into one document.
 3. When a plan asserts a mechanism works (a guard, a query filter, a test that exercises a path), trace whether it actually does what is claimed — do not take the plan's word for it.
 4. If you cannot read the repo (no file access), say so and downgrade that finding to an open question rather than asserting it.
 
@@ -744,7 +744,7 @@ read_check:               # only present if a lane failed its proof-of-reading c
 
 ## Consensus Summary
 
-{synthesize common concerns across all reviewers. CodeRabbit is a diff-only reviewer (it never received the source-grounding prompt), so do not weight its verdict as a grounded plan review — fold in its diff findings, but base plan-level consensus on the prompt-fed reviewers. A reviewer output carrying the `[reviewed-without-repo-access]` marker (or beginning with `REVIEWED-WITHOUT-REPO-ACCESS`) ran without repo access (#2176) — treat it the same way: note its concerns, but do not count its verdict at full consensus weight. A reviewer output carrying the `[reviewed-without-source-citations]` marker (#3194) declared source-grounded evidence but cited no `file:line` evidence, so it reviewed the plan text only — treat it the same way: note its concerns, but do not count its verdict at full consensus weight. A reviewer output carrying the `[incomplete-read]` marker (#5491) may not rest on a full read of the plans (a missing or wrong READ-CHECK line, truncated input, or a compacted session) — treat it the same way: note its concerns, but do not count its verdict at full consensus weight.}
+{synthesize common concerns across all reviewers. CodeRabbit is a diff-only reviewer (it never received the source-grounding prompt), so do not weight its verdict as a grounded plan review — fold in its diff findings, but base plan-level consensus on the prompt-fed reviewers. A reviewer output carrying the `[reviewed-without-repo-access]` marker (or beginning with `REVIEWED-WITHOUT-REPO-ACCESS`) ran without repo access (#2176) — treat it the same way: note its concerns, but do not count its verdict at full consensus weight. A reviewer output carrying the `[reviewed-without-source-citations]` marker (#3194) declared source-grounded evidence but cited no `file:line` evidence, so it reviewed the plan text only — treat it the same way: note its concerns, but do not count its verdict at full consensus weight. A reviewer output carrying the `[incomplete-read]` marker (#5491) may not rest on a full read of the plans (a missing or wrong READ-CHECK line, truncated input, or a compacted session) — treat it the same way: note its concerns, but do not count its verdict at full consensus weight. A reviewer output ending with an `[unresolved-citations]` note (#4811) cites lines that do not resolve against the named files — count its verdict at full weight, but re-locate those findings before quoting their locations.}
 
 ### Agreed Strengths
 {strengths mentioned by 2+ reviewers}
@@ -937,7 +937,9 @@ Consensus gate (applies to NEWLY RAISED HIGHs only; evaluate before the counting
       diff-only lane (CodeRabbit). The marker must be one of the LEADING marker blockquotes of that
       reviewer's section (markers stack, one blockquote each) — a review that merely quotes a
       marker while discussing it is NOT marked. Corroboration by another reviewer overrides the
-      marker and the HIGH counts.
+      marker and the HIGH counts. A trailing `[unresolved-citations]` note is not a discount marker
+      (#4811): it lists citations whose line is past the end of the named file, or whose file the
+      repo does not have. The reviewer's HIGH keeps full weight; re-locate those findings.
 
   Judgment-class findings are deliberately NOT subject to corroboration. Different reviewers catch
   materially different classes of issue, so requiring two of them to independently raise the same
