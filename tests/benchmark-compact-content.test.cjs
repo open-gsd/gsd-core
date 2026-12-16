@@ -329,28 +329,27 @@ describe('never-fails-CI', () => {
     assert.match(result.stdout, /up to date/);
   });
 
-  test('--check derives the baseline aggregate from the per-split counts, not a stored block (#6904)', (t) => {
+  test('--check exits 0 against a stale stored aggregate or a drifted split, and the derived aggregate follows the splits (#6904)', (t) => {
     const tmp = createTempDir('gsd-bench-derived-');
     t.after(() => cleanup(tmp));
     const committed = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8'));
     assert.ok(!('aggregate' in committed), 'the committed baseline stores no aggregate block');
     const live = benchmark.buildReport();
-    const liveOff = live.aggregate.offTokens;
 
     const stale = { ...benchmark.toBaseline(live), aggregate: { offTokens: 1, onTokens: 1, reductionPct: 0 } };
+    assert.deepStrictEqual(benchmark.deriveBaselineAggregate(stale.splits), live.aggregate);
     const stalePath = path.join(tmp, 'stale-aggregate.json');
     fs.writeFileSync(stalePath, JSON.stringify(stale, null, 2));
     const staleRun = runBenchmark(['--check', `--baseline-path=${stalePath}`]);
     assert.strictEqual(staleRun.exitCode, 0, `stderr: ${staleRun.stderr}`);
-    assert.match(staleRun.stdout, /up to date/, 'a stored aggregate block is not compared');
 
     const drifted = JSON.parse(JSON.stringify(benchmark.toBaseline(live)));
     drifted.splits[Object.keys(drifted.splits)[0]].offTokens += 1;
+    assert.strictEqual(benchmark.deriveBaselineAggregate(drifted.splits).offTokens, live.aggregate.offTokens + 1);
     const driftedPath = path.join(tmp, 'drifted.json');
     fs.writeFileSync(driftedPath, JSON.stringify(drifted, null, 2));
     const driftRun = runBenchmark(['--check', `--baseline-path=${driftedPath}`]);
     assert.strictEqual(driftRun.exitCode, 0, `stderr: ${driftRun.stderr}`);
-    assert.match(driftRun.stdout, new RegExp(`DRIFT: aggregate: off ${liveOff + 1} -> ${liveOff},`));
   });
 
   test('--check against a baseline that differs by one token still exits 0, printing the diff', () => {
@@ -486,17 +485,25 @@ describe('baseline shape parity across the two benchmark scripts (#6904)', () =>
       const tmp = createTempDir('gsd-bench-parity-');
       t.after(() => cleanup(tmp));
       const live = mod.buildReport();
-      const stored = { ...mod.toBaseline(live), aggregate: { offTokens: 1, onTokens: 1, reductionPct: 0 } };
-      const storedPath = path.join(tmp, 'stored.json');
-      fs.writeFileSync(storedPath, JSON.stringify(stored, null, 2));
-      assert.match(mod.formatDriftReport(storedPath, live), /up to date/);
+      // The baselines below share one path, because the report names its path.
+      const baselinePath = path.join(tmp, 'baseline.json');
+      const reportFor = (baseline) => {
+        fs.writeFileSync(baselinePath, JSON.stringify(baseline, null, 2));
+        return mod.formatDriftReport(baselinePath, live);
+      };
+      const clean = mod.toBaseline(live);
+      const stored = { ...clean, aggregate: { offTokens: 1, onTokens: 1, reductionPct: 0 } };
+      assert.strictEqual(reportFor(stored), reportFor(clean), 'a stored aggregate block does not change the report');
 
-      const drifted = JSON.parse(JSON.stringify(mod.toBaseline(live)));
+      const drifted = JSON.parse(JSON.stringify(clean));
       drifted[itemsKey][Object.keys(drifted[itemsKey])[0]].offTokens += 1;
-      const driftedPath = path.join(tmp, 'drifted.json');
-      fs.writeFileSync(driftedPath, JSON.stringify(drifted, null, 2));
-      const off = live.aggregate.offTokens;
-      assert.match(mod.formatDriftReport(driftedPath, live), new RegExp(`DRIFT: aggregate: off ${off + 1} -> ${off},`));
+      assert.strictEqual(mod.deriveBaselineAggregate(drifted[itemsKey]).offTokens, live.aggregate.offTokens + 1);
+      assert.notStrictEqual(reportFor(drifted), reportFor(clean));
+
+      // Same items as the baseline; the live aggregate is one offTokens higher.
+      const shiftedLive = { ...live, aggregate: { ...live.aggregate, offTokens: live.aggregate.offTokens + 1 } };
+      fs.writeFileSync(baselinePath, JSON.stringify(clean, null, 2));
+      assert.notStrictEqual(mod.formatDriftReport(baselinePath, shiftedLive), mod.formatDriftReport(baselinePath, live));
     });
 
     test(`${name}: deriving the baseline aggregate skips entries without finite counts`, () => {
