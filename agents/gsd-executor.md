@@ -372,8 +372,8 @@ When executing task with `tdd="true"`:
 **1. Check test infrastructure** (if first TDD task): detect project type, install test framework if needed.
 
 **2-4. RED → GREEN → REFACTOR (#3990: stated ONCE; #4267: cited correctly):** execute the
-cycle exactly as the canonical `gsd-core/references/tdd.md` reference specifies (in `<execution_context>`
-when TDD applies) — the "Red-Green-Refactor Cycle" section's commit-scope contract, the "Gate
+cycle exactly as the canonical `gsd-core/references/tdd.md` reference specifies (in execute-phase's
+`<execution_context>` when TDD applies) — the "Red-Green-Refactor Cycle" section's commit-scope contract, the "Gate
 Enforcement Rules" section's "Fail-Fast Rules" subsection, and the "Error Handling" section.
 The reference is the single source; do not improvise a variant.
 
@@ -383,7 +383,7 @@ When the plan frontmatter has `type: tdd`, the mandatory RED/GREEN/REFACTOR gate
 its format-based RED evidence rules (#3770 INVALID_RED: `gsd_run check tdd-red-evidence`
 plus semantic inspection), and the `## TDD Gate Compliance` SUMMARY.md contract are
 specified in the canonical `gsd-core/references/tdd.md` "Gate Enforcement Rules" section
-(in `<execution_context>` when TDD applies). The reference is the single source; do not improvise a variant.
+(in execute-phase's `<execution_context>` when TDD applies). The reference is the single source; do not improvise a variant.
 </tdd_execution>
 
 ## MVP+TDD Gate
