@@ -328,7 +328,9 @@ describe('#5354 tdd review checkpoint after a squash', () => {
       const dir = squashed(['Phase 1 (#1)', '', '## TDD Audit', '', ...table].join('\n'));
       const { rows: [row], notes } = run(dir).payload;
       assert.equal(row.status, TDD_ROW_STATUS.NOT_EVALUABLE);
-      assert.deepEqual(notes.map((n) => [n.input, n.reason]), [[TDD_UNREAD.AUDIT_INPUT, AUDIT_SKIP_REASON.UNREAD_AUDIT_TABLE]]);
+      assert.deepEqual(notes.map((n) => n.input), [TDD_UNREAD.AUDIT_INPUT]);
+      const read = recordedPlanCommits(resolveProjectContext(dir), ['01-01'], [path.join(dir, SUMMARY)]);
+      assert.deepEqual(read.value.skipped, [{ reason: AUDIT_SKIP_REASON.UNREAD_AUDIT_TABLE }]);
     });
   }
 

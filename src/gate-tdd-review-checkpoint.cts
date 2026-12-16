@@ -35,7 +35,7 @@ import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from
 import type { GateResult } from './gate-verdict.cjs';
 import { resolvePhaseDir } from './gate-phase-context.cjs';
 import { readDirEvidence, readPlanSetEvidence, readTextEvidence } from './gate-evidence.cjs';
-import type { AuditSkip, RecordedCommit } from './gate-evaluation-scope.cjs';
+import type { RecordedCommit } from './gate-evaluation-scope.cjs';
 import type { GitRunner } from './gate-evaluation-scope.cjs';
 import { resolveEvaluationScope, commitIsAncestor, recordedPlanCommits, auditSkipDetail, extractTaskCommitRefs, commitSubject, subjectKind, planSubjectMatcher } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -67,8 +67,6 @@ interface TddNote {
   planId: string;
   input: typeof TDD_UNREAD[keyof typeof TDD_UNREAD];
   detail: string;
-  /** The `AUDIT_SKIP_REASON` code of an `audit_input` note; callers and tests compare it, `detail` renders it. */
-  reason?: AuditSkip['reason'];
 }
 
 const TDD_UNREAD_WHY: Readonly<Record<TddNote['input'], string>> = Object.freeze({
@@ -409,7 +407,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     const recorded = read?.kind === 'found' ? read.value.entries : null;
     const record = recorded === null ? undefined : recordedEvidence(planId, recorded);
     if (read?.kind === 'unreadable') notes.push({ planId, input: TDD_UNREAD.AUDIT_RECORD, detail: read.reason });
-    if (read?.kind === 'found') for (const skipped of read.value.skipped) notes.push({ planId, input: TDD_UNREAD.AUDIT_INPUT, detail: auditSkipDetail(skipped), reason: skipped.reason });
+    if (read?.kind === 'found') for (const skipped of read.value.skipped) notes.push({ planId, input: TDD_UNREAD.AUDIT_INPUT, detail: auditSkipDetail(skipped) });
     const recordPass = record !== undefined && record.greenBy.length > 0;
     const noEvidence = answered && commits.length === 0 && recorded !== null && !recorded.some((c) => c.planId === planId)
       && ranWithoutReachableCommits(ctx, phaseDir, planPath, planId, notes, input.execGit);
