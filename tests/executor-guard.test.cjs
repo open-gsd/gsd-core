@@ -877,6 +877,7 @@ describe('#6216: separators, layouts, ledger ignore file, fail-closed exit', () 
     const file = path.join(wt, '.gsd', 'executor-ledger', '01+01.json');
     fs.writeFileSync(file, ' '.repeat(RECORD_MAX_BYTES + 1));
     const close = fs.closeSync;
+    t.after(() => { fs.closeSync = close; });
     fs.closeSync = (fd) => {
       close(fd);
       throw Object.assign(new Error('close failed'), { code: 'EIO' });
