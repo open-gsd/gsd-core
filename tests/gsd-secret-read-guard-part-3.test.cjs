@@ -1513,12 +1513,20 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       assert.equal(checkBashCommand(nested(3, 'a')), null, nested(3, 'a'));
     });
 
-    // The readings pair the braces of nested `${…}` words on the command's reader budget. The guard allowed both
-    // commands before #6115.
+    // The readings pair the braces of nested `${…}` words on the command's reader budget, MAX_SCAN_CHARACTERS
+    // steps: 682 levels fit in it and 683 do not, so the rows sit at limit-1, limit and limit+1. The guard
+    // allowed these commands before #6115.
     test('deeply nested `${…}` words spend the reader budget and are denied as command-too-complex', () => {
+      const { workSpent, MAX_SCAN_CHARACTERS } = hookApi;
       const deep = (levels) => `echo ${'${x:-'.repeat(levels)}a${'}'.repeat(levels)}`;
-      assert.equal(checkBashCommand(deep(100)), null, '100 levels');
-      assert.deepEqual(checkBashCommand(deep(700)), { code: 'command-too-complex', text: '' }, '700 levels');
+      const LIMIT = 683;
+      assert.equal(checkBashCommand(deep(LIMIT - 1)), null, `${LIMIT - 1} levels`);
+      assert.equal(workSpent().exhausted, false, `${LIMIT - 1} levels fit in the budgets`);
+      for (const levels of [LIMIT, LIMIT + 1]) {
+        assert.deepEqual(checkBashCommand(deep(levels)), { code: 'command-too-complex', text: '' }, `${levels} levels`);
+        const spent = workSpent();
+        assert.ok(spent.exhausted && spent.scan < MAX_SCAN_CHARACTERS / 8, `${levels} levels spend the reader budget`);
+      }
     });
 
     const WORD = fc.string({ unit: fc.constantFrom(...'abxyz09 ./_-'), maxLength: 8 });
