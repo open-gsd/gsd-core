@@ -70,7 +70,7 @@ describe('#6925 loop render-hooks calls forward the named workstream', () => {
   const calls = renderHookCalls();
 
   test('the scan finds exactly the known call sites (a new call site updates this count and must forward --ws)', () => {
-    assert.equal(calls.length, 32, `expected 32 render-hooks calls, saw ${calls.length}`);
+    assert.equal(calls.length, 34, `expected 34 render-hooks calls, saw ${calls.length}`);
     assert.ok(calls.some((c) => c.file === 'gsd-core/references/autonomous-ui-design-contract.md'), 'the references directory is scanned');
   });
 

@@ -6,6 +6,8 @@
  *
  * `quick-legacy-hook-dispatch` is the text half of the compatibility test (tests/quick-hooks-compat.test.cjs): the
  * legacy render calls of /gsd-quick and /gsd-quick-batch, where they sit and which kinds they dispatch.
+ * `quick-annotated-hook-dispatch` holds the annotated call sites (their guards, places, arguments and stop report)
+ * and `quick-executor-commit-subject` the executor prompt's commit-subject rule.
  */
 
 const { test, describe } = require('node:test');
@@ -18,6 +20,7 @@ const textContracts = require('../scripts/static-checks/text-contracts.cjs');
 const ROOT = path.join(__dirname, '..');
 const WORKFLOWS = path.join('gsd-core', 'workflows');
 const COPIED = ['quick.md', 'quick', 'quick-batch.md', 'quick-batch'];
+const REFERENCE = path.join('gsd-core', 'references', 'loop-hook-dispatch.md');
 
 /** A tree holding `contract` and the quick workflows, with `edits` ({ file: (text) => text }) applied. */
 function makeTree(t, contract, edits) {
@@ -29,6 +32,7 @@ function makeTree(t, contract, edits) {
   for (const entry of COPIED) {
     fs.cpSync(path.join(ROOT, WORKFLOWS, entry), path.join(root, WORKFLOWS, entry), { recursive: true });
   }
+  fs.cpSync(path.join(ROOT, REFERENCE), path.join(root, REFERENCE));
   for (const [rel, edit] of Object.entries(edits)) {
     const abs = path.join(root, ...rel.split('/'));
     const before = fs.readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
@@ -114,3 +118,97 @@ describe('quick-legacy-hook-dispatch (#6533)', () => {
     assert.deepEqual(found, []);
   });
 });
+
+/** Each contract's shipped-tree pass, its mutations (each exactly one finding) and their expected messages. */
+function contractSuite(contract, summary, mutations) {
+  describe(`${contract} (#6533)`, () => {
+    test(`theShippedTreePasses: ${summary}`, () => {
+      assert.deepEqual(textContracts.run({ root: ROOT, only: [contract], minContracts: 1 }), []);
+    });
+    for (const [name, edits, expected] of mutations) {
+      test(`${name} is exactly one finding`, (t) => {
+        const found = messages(makeTree(t, contract, edits));
+        assert.equal(found.length, 1, found.join('\n'));
+        assert.match(found[0], expected);
+      });
+    }
+  });
+}
+
+const VERIFICATION = 'gsd-core/workflows/quick/steps/quick-verification.md';
+const CHECKER = 'gsd-core/workflows/quick/steps/plan-checker-loop.md';
+const PLANNER_WAVE = 'gsd-core/workflows/quick-batch/steps/planner-wave.md';
+const DISPATCH_REFERENCE = 'gsd-core/references/loop-hook-dispatch.md';
+const ANNOTATED_EXECUTE_POST_LINE = /^QUICK_EXECUTE_POST_JSON=""; [^\n]*$/m;
+const ANNOTATED_PLAN_PRE_LINE = /^QUICK_PLAN_PRE_JSON=""; [^\n]*$/m;
+const TASK_JSON_LINE = /^QUICK_TASK_JSON=""; [^\n]*$/m;
+const QUICK_RESUMED_LINE = /^QUICK_RESUMED=[^\n]*$/m;
+const PLANNER_PROMPT_LINE = /^\{If `QUICK_PLAN_PRE_JSON` has an active entry[^\n]*$/m;
+const ARGUMENTS = 'giving a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`';
+const withLine = (re, edit) => (text) => replaceOnce(lineOf(text, re), edit(lineOf(text, re)))(text);
+
+contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call sites keep their guards, places and arguments', [
+  ['aLegacyQuickCallWithoutContext', {
+    [QUICK]: withLine(LEGACY_PLAN_PRE_LINE, (l) => l.replace(' --context quick-legacy', '')),
+  }, /every legacy \/gsd-quick render call must name --context quick-legacy \(unnamed: plan:pre\)/],
+  ['theBatchCallWithoutContext', {
+    [PLANNER_WAVE]: replaceOnce(' --context quick-batch-legacy', ''),
+  }, /must name --context quick-batch-legacy \(unnamed: plan:pre\)/],
+  ['resumeReadFromTheSlug', {
+    [QUICK]: withLine(QUICK_RESUMED_LINE, () => 'QUICK_RESUMED="$RESUME_SLUG"'),
+  }, /Step 2 must derive QUICK_RESUMED .* \(no QUICK_RESUMED from the resume key\)/],
+  ['anUnguardedExecutePost', {
+    [QUICK]: withLine(ANNOTATED_EXECUTE_POST_LINE, (l) => l.replace('QUICK_EXECUTE_POST_JSON=""; [ -n "$QUICK_RESUMED" ] || ', '')),
+  }, /skipped when \$QUICK_RESUMED is set.* \(not skipped when \$QUICK_RESUMED is set: /],
+  ['aFailedPlanPreRenderContinues', {
+    [QUICK]: withLine(ANNOTATED_PLAN_PRE_LINE, (l) => l.replace(/ \|\| \{ .*exit 1; \}.*$/, ' || true')),
+  }, /stop the task when it fails \(a failed call does not stop the task: /],
+  ['theTaskJsonOnArgv', {
+    [QUICK]: withLine(TASK_JSON_LINE, (l) => l.replace(`printf '%s' "$DESCRIPTION" | gsd_run quick-tasks-task-json`, 'gsd_run quick-tasks-task-json --task "$DESCRIPTION"')),
+  }, /with the description on stdin \(the description is not on stdin\)/],
+  ['aSecondTaskJsonCall', {
+    [VERIFICATION]: (text) => `${text}\n\`\`\`bash\nQUICK_TASK_JSON=""; [ -n "$QUICK_RESUMED" ] || QUICK_TASK_JSON=$(printf '%s' "$DESCRIPTION" | gsd_run quick-tasks-task-json --quick-id "\${quick_id}" --quick-modes "$QUICK_MODES" --raw) || { echo x >&2; exit 1; }\n\`\`\`\n`,
+  }, /quick-tasks-task-json exactly once \(2 calls\)/],
+  ['planPreStepsAfterThePlanner', {
+    [QUICK]: replaceOnce('In registry order, before the planner spawns:', 'In registry order, after the planner returns:'),
+  }, /steps and gates before the planner, contributions into it \(steps and gates are not dispatched before the planner\)/],
+  ['thePlannerPromptLosesThem', {
+    [QUICK]: withLine(PLANNER_PROMPT_LINE, () => ''),
+  }, /contributions into it \(the planner prompt does not inject them\)/],
+  ['theRevisionPlannerLosesThem', {
+    [CHECKER]: withLine(PLANNER_PROMPT_LINE, () => ''),
+  }, /the revision planner prompt must carry the annotated planner contributions/],
+  ['executePostUnderFull', {
+    [QUICK]: replaceOnce('<!-- gsd:quick-cell host=quick point=execute:post', 'Skip this block if `$FULL_MODE` is false.\n<!-- gsd:quick-cell host=quick point=execute:post'),
+  }, /whatever the flags, before Step 6\.25 \(gated on \$FULL_MODE\)/],
+  ['executePostAfterAFailedMerge', {
+    [QUICK]: replaceOnce('When the executor or the merge-back failed, dispatch nothing.', ''),
+  }, /whatever the flags, before Step 6\.25 \(no success condition\)/],
+  ['executePostPassesPhase', {
+    [QUICK]: (text) => {
+      const at = text.indexOf('QUICK_EXECUTE_POST_JSON=""');
+      const from = text.indexOf(ARGUMENTS, at);
+      assert.ok(from !== -1);
+      return text.slice(0, from) + 'giving a command step or query gate `--phase "${quick_id}"`' + text.slice(from + ARGUMENTS.length);
+    },
+  }, /quick arguments in place of --phase.* \(execute:post: no quick arguments\)/],
+  ['theStopReportOffersResume', {
+    [QUICK]: replaceOnce('does not offer `/gsd-quick resume', 'offers `/gsd-quick resume'),
+  }, /offer no resume and skip Steps 6\.25 to 8 \(missing: does not offer/],
+  ['theGapsRerunUndefined', {
+    [VERIFICATION]: replaceOnce('run Step 6 again under the same isolation', 'run the executor again'),
+  }, /the gaps_found re-run must be Step 6 again/],
+  ['anEmptyScopeIsAFailure', {
+    [DISPATCH_REFERENCE]: replaceOnce('nothing to evaluate', 'a failure'),
+  }, /an empty resolved scope is nothing to evaluate.* \(missing: nothing to evaluate\)/],
+]);
+
+const COMMIT_RULE = '- Every commit subject names this task as `<type>(quick-${quick_id}): <description>`: put `quick-${quick_id}` where your commit format puts `{phase}-{plan}`';
+contractSuite('quick-executor-commit-subject', 'the executor prompt requires the quick commit subject', [
+  ['theRuleRemoved', {
+    [QUICK]: replaceOnce(`${COMMIT_RULE}\n`, ''),
+  }, /must require the `<type>\(quick-<quick_id>\): …` commit subject \(the rule is not in the executor constraints\)/],
+  ['theRuleNamesThePhase', {
+    [QUICK]: replaceOnce(COMMIT_RULE, COMMIT_RULE.replace('`<type>(quick-${quick_id}): <description>`', '`<type>({phase}-{plan}): <description>`')),
+  }, /\(the rule is not in the executor constraints\)/],
+]);

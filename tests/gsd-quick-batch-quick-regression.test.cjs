@@ -90,6 +90,23 @@ function isRenewHeldSweepLine(sign, body, addedBodies, removedBodies) {
   return false;
 }
 
+// #6533 (ADR-6178 D1): every quick render call names its context, so the legacy quick-batch call in planner-wave.md
+// gains the literal `--context quick-batch-legacy` token (and quick.md's legacy calls `--context quick-legacy`).
+// That is the context sweep, not quick-batch phase work, recognized like the sweeps above: an added line counts
+// only when stripping the one token from it yields a removed line, or the reverse.
+const RENDER_CONTEXT_FLAGS = [' --context quick-batch-legacy', ' --context quick-legacy'];
+function isRenderContextSweepLine(sign, body, addedBodies, removedBodies) {
+  for (const flag of RENDER_CONTEXT_FLAGS) {
+    if (sign === '+' && body.includes(flag) && removedBodies.has(body.split(flag).join(''))) return true;
+    if (sign === '-') {
+      for (const added of addedBodies) {
+        if (added.includes(flag) && added.split(flag).join('') === body) return true;
+      }
+    }
+  }
+  return false;
+}
+
 // #5861: the scoped-planning-path sweep replaces every root `.planning/` literal in a shell
 // fence or prose line with the scope-resolved root (`PLANNING_ROOT` from `planning.inspect`,
 // `{planning_root}` in prose, `${STATE_PATH}`/`init` placeholders), so a project or workstream
@@ -181,6 +198,7 @@ function editsBeyondSharedDirective(base, file) {
     const body = line.slice(1).trim();
     if (isWorkstreamForwardingSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (isRenewHeldSweepLine(line[0], body, addedBodies, removedBodies)) return false;
+    if (isRenderContextSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (isScopedPlanningSweepLine(line[0], body, addedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isQuickTaskTitleSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isExecutorStateReadingSweepLine(line[0], body)) return false;
@@ -286,6 +304,23 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     assert.equal(isRenewHeldSweepLine('+', edited, new Set([edited]), removed), false);
     // An ordinary quick line is untouched by this carve-out.
     assert.equal(isRenewHeldSweepLine('+', 'Run the planner once.', new Set(['Run the planner once.']), removed), false);
+  });
+
+  test('the #6533 render-context carve-out accepts only the context token added to an otherwise unchanged call', () => {
+    const before = 'PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw)';
+    const after = 'PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --context quick-batch-legacy --raw)';
+    const added = new Set([after]);
+    const removed = new Set([before]);
+    assert.equal(isRenderContextSweepLine('+', after, added, removed), true, 'the added side of the pair');
+    assert.equal(isRenderContextSweepLine('-', before, added, removed), true, 'the removed side of the pair');
+    // The token on a line that was not there before is new content, not the sweep.
+    assert.equal(isRenderContextSweepLine('+', after, added, new Set()), false);
+    // The token plus any other change to the line is not the sweep either.
+    const edited = after.replace('--raw', '--json');
+    assert.equal(isRenderContextSweepLine('+', edited, new Set([edited]), removed), false);
+    // An annotated render (`--context quick`) is quick work, never the sweep.
+    const annotated = before.replace(' --raw', ' --context quick --raw');
+    assert.equal(isRenderContextSweepLine('+', annotated, new Set([annotated]), removed), false);
   });
 
   test('positive control: the #5830 TASK_TITLE carve-out exempts only its own lines', () => {

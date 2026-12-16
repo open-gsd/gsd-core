@@ -1,0 +1,184 @@
+'use strict';
+
+// #6533 (ADR-6178 D1, D2, D3): the /gsd-quick call sites for annotated hooks (`executionContexts` listing "quick").
+// tests/quick-execution-contexts.test.cjs runs the call lines; this contract holds what only the text decides.
+//  - Every legacy call names its context: `--context quick-legacy` in /gsd-quick, `--context quick-batch-legacy` in
+//    /gsd-quick-batch (D1).
+//  - Step 2 derives `QUICK_RESUMED` from the `resume` key of the init.quick result, and `QUICK_MODES`; every
+//    annotated render and the `quick-tasks-task-json` call is skipped when `QUICK_RESUMED` is set, passes the quick
+//    id and the mode set (never `--phase`), and stops the task when it fails (D2, D3).
+//  - `quick-tasks-task-json` runs once, after Step 4 and before the first stage, with the description on stdin (D3).
+//  - The annotated `plan:pre` call sits in Step 5 before the legacy one: steps and gates before the planner,
+//    contributions into the planner prompts behind a `<quick_context>` block, the revision planner included.
+//  - The annotated `execute:post` call sits after Step 6's merge-back and summary check and before Step 6.25, under
+//    no flag, and dispatches nothing after a failed executor or merge-back. A gate stop has its stop report (D2).
+//  - The `gaps_found` re-run is Step 6 again, and the reference states the quick contract (D2, D3).
+
+const CALL_RE = /loop render-hooks\s+([a-z:]+)[^\n]*/g;
+const ANNOTATED_RE = /--context[ =]quick(?=\s|$)/;
+const TASK_JSON_RE = /gsd_run quick-tasks-task-json\b[^\n]*/g;
+
+const QUICK = 'gsd-core/workflows/quick.md';
+const VERIFICATION = 'gsd-core/workflows/quick/steps/quick-verification.md';
+const CHECKER = 'gsd-core/workflows/quick/steps/plan-checker-loop.md';
+const REFERENCE = 'gsd-core/references/loop-hook-dispatch.md';
+const STEP_2 = '**Step 2: Initialize**';
+const STEP_25 = '**Step 2.5: Handle quick-task branching**';
+const STEP_4 = '**Step 4: Create quick task directory**';
+const DISCUSSION = '<!-- gsd:section id="discussion-phase"';
+const STEP_5 = '**Step 5: Spawn planner (quick mode)**';
+const STEP_6 = '**Step 6: Spawn executor**';
+const STEP_625 = '**Step 6.25: Code review (auto)**';
+const STOP = '**Gate stop (ADR-6178 D2):**';
+
+const squash = (s) => s.replace(/\s+/g, ' ');
+const lineAt = (text, index) => text.slice(text.lastIndexOf('\n', index) + 1, (text.indexOf('\n', index) + 1 || text.length + 1) - 1);
+
+function calls(text) {
+  return [...text.matchAll(CALL_RE)].map((m) => ({ point: m[1], index: m.index, annotated: ANNOTATED_RE.test(m[0]), line: lineAt(text, m.index) }));
+}
+
+/** The guard every annotated call line carries: `VAR=""; [ -n "$QUICK_RESUMED" ] || VAR=$(…) || { …; exit 1; }`. */
+function guardProblem(line) {
+  const m = /^\s*([A-Z_]+)=""; \[ -n "\$QUICK_RESUMED" \] \|\| ([A-Z_]+)=\$\(/.exec(line);
+  if (!m || m[1] !== m[2]) return 'not skipped when $QUICK_RESUMED is set';
+  if (!/\) \|\| \{ .*exit 1; \}(?:\s*#.*)?$/.test(line)) return 'a failed call does not stop the task';
+  if (/--phase\b/.test(line)) return 'passes --phase';
+  return null;
+}
+
+/** The text from an annotated call to the next render call (its dispatch text). */
+function dispatchText(text, call) {
+  const next = calls(text).find((c) => c.index > call.index);
+  return text.slice(call.index, next ? next.index : text.length);
+}
+
+module.exports = {
+  id: 'quick-annotated-hook-dispatch',
+  issue: '#6533',
+  check(ctx) {
+    const quickFiles = [QUICK, ...ctx.list('gsd-core/workflows/quick', '.md', 'the quick host has step files')];
+    const batchFiles = ['gsd-core/workflows/quick-batch.md', ...ctx.list('gsd-core/workflows/quick-batch', '.md', 'the quick-batch host has step files')];
+
+    ctx.docs(quickFiles).satisfies((text) => {
+      const bad = calls(text).filter((c) => !c.annotated && !/--context quick-legacy(?=\s)/.test(c.line));
+      return bad.length === 0 || `unnamed: ${bad.map((c) => c.point).join(', ')}`;
+    }, 'every legacy /gsd-quick render call must name --context quick-legacy');
+
+    ctx.docs(batchFiles).satisfies((text) => {
+      const all = calls(text);
+      const bad = all.filter((c) => c.annotated || !/--context quick-batch-legacy(?=\s)/.test(c.line));
+      return (all.length > 0 && bad.length === 0) || `unnamed: ${bad.map((c) => c.point).join(', ') || 'no call'}`;
+    }, 'the /gsd-quick-batch legacy render call must name --context quick-batch-legacy');
+
+    ctx.doc(QUICK).satisfies((text) => {
+      const start = text.indexOf(STEP_2);
+      const end = text.indexOf(STEP_25, start);
+      if (start === -1 || end === -1) return 'no Step 2';
+      const step2 = text.slice(start, end);
+      const resumed = step2.split('\n').find((l) => l.startsWith('QUICK_RESUMED='));
+      if (!resumed || !resumed.includes('"$INIT"') || !resumed.includes("'resume' in JSON.parse(")) return 'no QUICK_RESUMED from the resume key';
+      return step2.split('\n').some((l) => l.startsWith('QUICK_MODES=')) || 'no QUICK_MODES';
+    }, 'Step 2 must derive QUICK_RESUMED from the presence of the resume key in the init.quick result, and QUICK_MODES');
+
+    ctx.docs(quickFiles).satisfies((text) => {
+      const lines = [
+        ...calls(text).filter((c) => c.annotated).map((c) => c.line),
+        ...[...text.matchAll(TASK_JSON_RE)].map((m) => lineAt(text, m.index)),
+      ];
+      if (lines.length === 0) return 'no annotated call';
+      for (const line of lines) {
+        const problem = guardProblem(line);
+        if (problem) return `${problem}: ${line.trim().slice(0, 80)}`;
+        if (/render-hooks/.test(line) && !line.includes('--quick "${quick_id}" --quick-modes "$QUICK_MODES"')) return `no quick id and modes: ${line.trim().slice(0, 80)}`;
+      }
+      return true;
+    }, 'every annotated render call and the quick-tasks-task-json call must be skipped when $QUICK_RESUMED is set, pass the quick id and modes, and stop the task when it fails');
+
+    ctx.docs(quickFiles).satisfies((text) => {
+      const found = [...text.matchAll(TASK_JSON_RE)];
+      return found.length === 1 || `${found.length} calls`;
+    }, 'the quick host must call quick-tasks-task-json exactly once');
+
+    ctx.doc(QUICK).satisfies((text) => {
+      const m = new RegExp(TASK_JSON_RE.source).exec(text);
+      if (!m) return 'no call in quick.md';
+      const step4 = text.indexOf(STEP_4);
+      const discussion = text.indexOf(DISCUSSION);
+      if (!(step4 !== -1 && step4 < m.index && discussion !== -1 && m.index < discussion)) return 'not between Step 4 and the discussion stage';
+      const line = lineAt(text, m.index);
+      if (!line.includes(`printf '%s' "$DESCRIPTION" | gsd_run quick-tasks-task-json`)) return 'the description is not on stdin';
+      if (!line.includes('--quick-id "${quick_id}" --quick-modes "$QUICK_MODES"')) return 'no quick id and modes';
+      return !/quick-tasks-task-json[^|]*DESCRIPTION/.test(line) || 'the description is on argv';
+    }, 'quick-tasks-task-json must run after Step 4 and before the first stage, with the description on stdin');
+
+    ctx.doc(QUICK).satisfies((text) => {
+      const all = calls(text);
+      const annotated = all.filter((c) => c.annotated && c.point === 'plan:pre');
+      if (annotated.length !== 1) return `${annotated.length} annotated plan:pre calls`;
+      const legacy = all.find((c) => !c.annotated && c.point === 'plan:pre');
+      const step5 = text.indexOf(STEP_5);
+      if (!(step5 !== -1 && step5 < annotated[0].index && legacy && annotated[0].index < legacy.index)) return 'not in Step 5 before the legacy call';
+      const block = squash(dispatchText(text, annotated[0]));
+      if (!/before the planner spawns/.test(block) || !/`kind == "step"`/.test(block) || !/`kind == "gate"`/.test(block)) return 'steps and gates are not dispatched before the planner';
+      if (!/`kind == "contribution"` and `into == "planner"`/.test(block) || !block.includes('<quick_context>')) return 'contributions do not reach the planner behind a <quick_context> block';
+      const spawn = text.indexOf('subagent_type="gsd-planner"', legacy.index);
+      const prompt = text.slice(legacy.index, spawn === -1 ? text.length : spawn);
+      return (prompt.includes('<quick_context>') && /active entry in `QUICK_PLAN_PRE_JSON` where `kind == "contribution"` and `into == "planner"`/.test(squash(prompt))) || 'the planner prompt does not inject them';
+    }, 'the annotated plan:pre call must sit in Step 5 before the legacy one: steps and gates before the planner, contributions into it');
+
+    ctx.doc(CHECKER).satisfies((text) => (/active entry in `QUICK_PLAN_PRE_JSON` where `kind == "contribution"` and `into == "planner"`/.test(squash(text)) && text.includes('<quick_context>')) || 'no annotated contributions',
+      'the revision planner prompt must carry the annotated planner contributions');
+
+    ctx.doc(QUICK).satisfies((text) => {
+      const annotated = calls(text).filter((c) => c.annotated && c.point === 'execute:post');
+      if (annotated.length !== 1) return `${annotated.length} annotated execute:post calls`;
+      const at = annotated[0].index;
+      const step6 = text.indexOf(STEP_6);
+      const step625 = text.indexOf(STEP_625);
+      const merge = text.indexOf('worktree.cleanup-wave', step6);
+      const summary = text.indexOf('Executor failed to create', step6);
+      if (!(step6 !== -1 && merge !== -1 && summary !== -1 && merge < at && summary < at && at < step625)) return 'not after the merge-back and summary check, before Step 6.25';
+      if (/FULL_MODE/.test(text.slice(summary, at))) return 'gated on $FULL_MODE';
+      const intro = squash(text.slice(summary, at));
+      if (!/whatever the flags/.test(intro) || !/When the executor or the merge-back failed, dispatch nothing/.test(intro)) return 'no success condition';
+      const block = squash(dispatchText(text, annotated[0]));
+      return (/`kind == "step"`/.test(block) && /`kind == "gate"`/.test(block)) || 'steps and gates are not dispatched';
+    }, 'the annotated execute:post call must run after every successful Step 6 run, whatever the flags, before Step 6.25');
+
+    ctx.docs(quickFiles).satisfies((text) => {
+      for (const call of calls(text).filter((c) => c.annotated)) {
+        const block = squash(dispatchText(text, call));
+        if (!block.includes('`--quick "${quick_id}" --quick-modes "${QUICK_MODES}"`') || !block.includes('in place of `--phase`')) return `${call.point}: no quick arguments`;
+        if (/--phase "/.test(block)) return `${call.point}: passes --phase`;
+        if (!block.includes(STOP)) return `${call.point}: no gate stop`;
+      }
+      return true;
+    }, 'annotated command steps and query gates must get the quick arguments in place of --phase, and a gate stop its stop report');
+
+    ctx.doc(QUICK).satisfies((text) => {
+      const at = text.indexOf(`${STOP} A failing`);
+      if (at === -1) return 'no stop report';
+      const paragraph = squash(text.slice(at, text.indexOf('\n\n', at) === -1 ? text.length : text.indexOf('\n\n', at)));
+      for (const part of ['names the gate', 'its message', '`${QUICK_DIR}`', 'the commits left behind', 'not recorded', 'does not offer `/gsd-quick resume', 'Skip Steps 6.25, 6.5, 7 and 8']) {
+        if (!paragraph.includes(part)) return `missing: ${part}`;
+      }
+      return true;
+    }, 'a gate stop must report the gate, its message, the task directory and commits, say the task was not recorded, offer no resume and skip Steps 6.25 to 8');
+
+    ctx.doc(VERIFICATION).satisfies((text) => {
+      const s = squash(text);
+      return (s.includes('run Step 6 again under the same isolation') && s.includes('the annotated `execute:post` dispatch')) || 'no re-run definition';
+    }, 'the gaps_found re-run must be Step 6 again under the same isolation, with the annotated execute:post dispatch');
+
+    ctx.doc(REFERENCE).satisfies((text) => {
+      const at = text.indexOf('## Quick tasks');
+      if (at === -1) return 'no Quick tasks section';
+      const s = squash(text.slice(at));
+      for (const part of ['`no-matching-commits`', '`merge-only`', '`empty-after-exclusions`', 'nothing to evaluate', 'exit 69', '`--context quick-batch-legacy`', '<quick_context>']) {
+        if (!s.includes(part)) return `missing: ${part}`;
+      }
+      return true;
+    }, 'loop-hook-dispatch.md must state the quick contract: an empty resolved scope is nothing to evaluate, exit 69 is a hook error');
+  },
+};

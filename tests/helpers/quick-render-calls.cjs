@@ -96,4 +96,48 @@ function recordInvocations(calls, vars = {}) {
   return byCall;
 }
 
-module.exports = { quickHostFiles, quickHookCallLines, recordInvocations };
+/**
+ * Run the first `quick.md` line that assigns each of `names`, in file order, under a POSIX shell with `vars` set,
+ * and return each name's value (`undefined` for a name no line assigns). Step 2 derives the run's resume state and
+ * mode set this way, so a test measures the derivation instead of restating it.
+ *
+ * @param {string[]} names
+ * @param {Record<string, string>} vars
+ * @returns {Record<string, string | undefined>}
+ */
+function evalAssignments(names, vars = {}) {
+  const lines = fs.readFileSync(path.join(WORKFLOWS, 'quick.md'), 'utf8').split(/\r?\n/);
+  const found = [];
+  for (const name of names) {
+    const i = lines.findIndex((l) => l.startsWith(`${name}=`));
+    if (i !== -1 && !found.includes(i)) found.push(i);
+  }
+  const result = Object.fromEntries(names.map((n) => [n, undefined]));
+  if (found.length === 0) return result;
+  const dir = createTempDir('gsd-6533-assign-');
+  const quote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
+  const outFile = posix(path.join(dir, 'values.txt'));
+  const script = [
+    ...Object.entries(vars).map(([k, v]) => `${k}=${quote(v)}`),
+    ...found.sort((a, b) => a - b).map((i) => lines[i]),
+    ...names.map((n) => `printf '%s=%s\\n' ${n} "\${${n}-}" >> "${outFile}"`),
+  ].join('\n');
+  let out;
+  try {
+    const scriptFile = path.join(dir, 'assign.sh');
+    fs.writeFileSync(scriptFile, `${script}\n`);
+    const r = runHook(posix(scriptFile), [], { interpreter: 'sh', cwd: dir, env: { ...process.env, ...TEST_ENV_BASE } });
+    assertSeamExit(assert, r);
+    out = fs.readFileSync(outFile, 'utf8');
+  } finally {
+    cleanup(dir);
+  }
+  const assigned = new Set(found.map((i) => lines[i].split('=')[0]));
+  for (const l of out.split(/\r?\n/)) {
+    const eq = l.indexOf('=');
+    if (eq > 0 && assigned.has(l.slice(0, eq))) result[l.slice(0, eq)] = l.slice(eq + 1);
+  }
+  return result;
+}
+
+module.exports = { quickHostFiles, quickHookCallLines, recordInvocations, evalAssignments };
