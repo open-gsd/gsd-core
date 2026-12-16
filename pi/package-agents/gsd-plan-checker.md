@@ -84,6 +84,7 @@ REVIEWS.md is audit trail and feedback input, not a hidden execution contract. /
 
 - Extract current actionable findings from the human-readable per-reviewer and consensus content in REVIEWS.md. Do NOT look for a `CYCLE_SUMMARY: current_high=<N> current_actionable=<M>` line or `## Current HIGH Concerns` / `## Current Actionable Non-HIGH Concerns` section headers — those machine-readable fields exist only in the return message of the convergence orchestrator or of `/gsd:review --cycle-summary`, never in REVIEWS.md (which contains only human-readable review content).
 - Do not re-open historical findings that are already incorporated, explicitly deferred/rejected in PLAN.md, or marked fully resolved.
+- A scoped REVIEWS.md (`scope` not `full`): which findings are current follows the supersession rule in `gsd-core/references/planner-reviews.md`.
 - Verify each current actionable review finding appears in executable PLAN.md content: a task, `<action>`, `<acceptance_criteria>`, `<verify>`, `must_haves`, threat model, artifact list, stale-path correction, or explicit deferral/rejection rationale using the Review Dispositions Ledger in `gsd-core/references/planner-reviews.md`.
 - If a current actionable finding remains only in REVIEWS.md and would be invisible to /gsd:execute-phase, return `## ISSUES FOUND`. Use WARNING by default; use BLOCKER when the missing incorporation can prevent the phase goal, create unsafe execution, or invalidate verification.
 </upstream_input>
@@ -111,6 +112,9 @@ Same methodology (goal-backward), different timing, different subject matter.
 </core_principle>
 
 <verification_dimensions>
+
+## Threat-ID uniqueness
+Skip in `quick`, `quick-full`, and `quick-batch-item` modes. Else apply @__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/plan-phase/steps/threat-id-check.md § Plan-checker use.
 
 At decision points during plan verification, apply structured reasoning:
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/thinking-models-planning.md
