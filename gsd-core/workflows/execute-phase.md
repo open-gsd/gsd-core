@@ -471,7 +471,7 @@ if printf '%s' "$ORCH_BRANCH" | grep -Eq '^((worktree-)?agent-|worktree-wf_)'; t
   # this worktree may hold committed fixes AND uncommitted work, and "re-run from
   # the orchestrator's worktree" silently means abandoning them. Report exactly
   # what is stranded and how to integrate it. Every command here is DIAGNOSTIC:
-  # each is `|| true`-guarded: a failure degrades to the plain refusal above, never crashes before the message prints.
+  # each is `|| true`-guarded: a failure degrades to the plain refusal above.
   _WT_BASE=""
   for _ref in "$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)" \
               origin/next origin/main next main; do
