@@ -174,16 +174,47 @@ function shortId(id: string): string | null {
   return tail === '' ? null : tail;
 }
 
+interface PlanClash {
+  plan: string;
+  matches: string[];
+  files: string[];
+}
+
+/** The first two plans whose ids are equal after NFC normalization (the form `--plans` is matched in), or null. */
+function nfcClash(items: readonly { id: string; file: string }[]): PlanClash | null {
+  const seen = new Map<string, { id: string; file: string }>();
+  for (const item of items) {
+    const key = item.id.normalize('NFC');
+    const twin = seen.get(key);
+    if (twin !== undefined) return { plan: twin.id, matches: [twin.id, item.id], files: [twin.file, item.file] };
+    seen.set(key, item);
+  }
+  return null;
+}
+
+/** A plan file named so two that look alike can be told apart: its path, the same with every non-ASCII code unit as \uXXXX, and its normalization form. */
+function describePlanFile(file: string): string {
+  let escaped = '';
+  for (let i = 0; i < file.length; i++) {
+    const code = file.charCodeAt(i);
+    escaped += code >= 0x20 && code <= 0x7e ? file[i] : `\\u${code.toString(16).padStart(4, '0')}`;
+  }
+  const form = file === file.normalize('NFC') ? 'NFC' : file === file.normalize('NFD') ? 'NFD' : 'mixed';
+  return `${formatDiagnosticToken(file)} = ${escaped} (${form})`;
+}
+
 export function selectReviewPlans(candidates: readonly ReviewPlanCandidate[], request: ReviewScopeRequest): SelectReviewPlansResult {
   const excluded: ExcludedPlan[] = [];
 
   if (request.plans !== null) {
+    const clash = nfcClash(candidates);
+    if (clash !== null) return { ok: false, reason: 'plan_ambiguous', token: clash.plan, matches: clash.matches };
     const chosen = new Set<ReviewPlanCandidate>();
     const missing: string[] = [];
     // Compared in NFC, so a decomposed file name matches a composed token and the reverse; ids are reported as written.
     for (const token of request.plans) {
       const want = token.normalize('NFC');
-      // collectReviewPlanCandidates refuses two ids equal in NFC, so at most one candidate matches.
+      // No two candidates are NFC-equal (checked above), so at most one matches.
       const exact = candidates.find((c) => c.id.normalize('NFC') === want);
       if (exact) {
         chosen.add(exact);
@@ -276,28 +307,26 @@ export function collectReviewPlanCandidates(
       file,
     });
     const candidates: ReviewPlanCandidate[] = [];
-    const byNormalizedId = new Map<string, string>();
     for (const file of planFiles) {
       const id = planIdFromFile(file) || file;
       const idProblem = planIdProblem(id);
       if (idProblem !== null) return refuse(file, idProblem);
-      // Ids are matched in NFC (selectReviewPlans), so two ids that differ only in normalization name no plan uniquely.
-      const twin = byNormalizedId.get(id.normalize('NFC'));
-      if (twin !== undefined) {
-        return {
-          ok: false,
-          reason: 'ambiguous',
-          detail: 'two plan files have the same id after Unicode normalization; rename one so each id is distinct',
-          plan: twin,
-          matches: [twin, id],
-        };
-      }
-      byNormalizedId.set(id.normalize('NFC'), id);
       const planPath = path.join(phaseDir, file);
       const read = readCheckedFile(planPath, root, maxBytes);
       if ('why' in read) return refuse(file, read.why);
       const doc = parsePlanDocument(read.text, planPath);
       candidates.push({ id, file, gapClosure: doc.gapClosure, executed: !unsummarized.has(file) });
+    }
+    // Ids are matched in NFC (selectReviewPlans), so two ids that differ only in normalization name no plan uniquely.
+    const clash = nfcClash(candidates);
+    if (clash !== null) {
+      return {
+        ok: false,
+        reason: 'ambiguous',
+        detail: `two plan files have the same id after Unicode normalization; rename one so each id is distinct: ${clash.files.map(describePlanFile).join('; ')}`,
+        plan: clash.plan,
+        matches: clash.matches,
+      };
     }
     return { ok: true, candidates };
   } catch (e) {
@@ -522,9 +551,14 @@ export function buildPriorReviewBlock(previous: unknown): string {
  * that one `\r` goes; a `\r` of the body's own, before it, stays.
  */
 function entryBody(doc: Located, open: number, close: number): string {
+  return entryBodyLines(doc, open, close).join('\n');
+}
+
+/** The lines of an entry's body, the frame's half of the final terminator already taken off the last one. */
+function entryBodyLines(doc: Located, open: number, close: number): string[] {
   const lines = doc.raw.slice(open + 1, close);
   if (lines.length > 0 && doc.raw[close].endsWith('\r')) lines[lines.length - 1] = lines[lines.length - 1].replace(/\r$/, '');
-  return lines.join('\n');
+  return lines;
 }
 
 /** The entries of the prior-review section `doc` ends in, newest first; none without one. */
@@ -590,10 +624,15 @@ function frameLineEndings(block: string, eol: string): string {
   const doc = locate(block);
   const inBody = new Uint8Array(doc.raw.length);
   const lastOfBody = new Uint8Array(doc.raw.length);
+  const raw = doc.raw.slice();
   if (doc.prior) {
     for (const b of doc.blocks) {
       if (b.openLineIdx > doc.prior.entries && b.closeLineIdx !== -1 && b.closeLineIdx < doc.prior.end) {
         inBody.fill(1, b.openLineIdx + 1, b.closeLineIdx);
+        // A block that is itself CRLF ended its last body line with the frame's `\r`: off it goes, as on a read.
+        entryBodyLines(doc, b.openLineIdx, b.closeLineIdx).forEach((line, n) => {
+          raw[b.openLineIdx + 1 + n] = line;
+        });
         if (b.closeLineIdx > b.openLineIdx + 1) lastOfBody[b.closeLineIdx - 1] = 1;
       }
     }
@@ -601,7 +640,7 @@ function frameLineEndings(block: string, eol: string): string {
   const last = doc.raw.length - 1;
   // A body line keeps its bytes and ends in `\n`; the last one ends in the frame's own terminator, so a
   // `\r` the body itself ends in stays apart from the one that belongs to the frame.
-  return doc.raw.map((line, i) => {
+  return raw.map((line, i) => {
     if (i === last) return line;
     if (inBody[i]) return lastOfBody[i] ? `${line}${eol}` : `${line}\n`;
     return `${line.replace(/\r$/, '')}${eol}`;

@@ -1732,7 +1732,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       }
       const collected = lib.collectReviewPlanCandidates(phaseDir);
       if (!collected.ok && collected.reason === 'ambiguous') {
-        error('review-scope: ' + collected.detail + ': ' + collected.matches.map(formatDiagnosticToken).join(', '), ERROR_REASON.REVIEW_SCOPE_PLAN_AMBIGUOUS, { plan: collected.plan, matches: collected.matches });
+        error('review-scope: ' + collected.detail, ERROR_REASON.REVIEW_SCOPE_PLAN_AMBIGUOUS, { plan: collected.plan, matches: collected.matches });
         return;
       }
       if (!collected.ok) {

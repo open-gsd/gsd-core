@@ -594,7 +594,10 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
       // Plan files are listed in sorted order, and the decomposed name sorts first.
       assert.equal(r.plan, ids.nfd);
       assert.deepEqual(r.matches, [ids.nfd, ids.nfc]);
-      assert.equal(r.detail, 'two plan files have the same id after Unicode normalization; rename one so each id is distinct');
+      assert.ok(r.detail.startsWith('two plan files have the same id after Unicode normalization; rename one so each id is distinct: '), r.detail);
+      // Each plan is named by its file and by an escaped form no renderer can fold, with its normalization form.
+      assert.ok(r.detail.includes('= 12-cafe\\u0301-PLAN.md (NFD)'), r.detail);
+      assert.ok(r.detail.includes('= 12-caf\\u00e9-PLAN.md (NFC)'), r.detail);
     });
   });
 
@@ -612,7 +615,18 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
       assert.deepEqual(err.matches, [ids.nfd, ids.nfc]);
       assert.ok(!err.message.includes('Name the full id'), err.message);
       assert.ok(err.message.includes('same id after Unicode normalization'), err.message);
+      assert.ok(err.message.includes('= 12-cafe\\u0301-PLAN.md (NFD)'), err.message);
+      assert.ok(err.message.includes('= 12-caf\\u00e9-PLAN.md (NFC)'), err.message);
     });
+  });
+
+  test('selectReviewPlans itself refuses NFC-equal candidates as plan_ambiguous, naming the first and both as written', () => {
+    const nfc = '12-caf\u00e9';
+    const nfd = '12-cafe\u0301';
+    const r = select([cand(nfd), cand(nfc)], ['--plans', '12-caf\u00e9']);
+    assert.deepEqual(r, { ok: false, reason: 'plan_ambiguous', token: nfd, matches: [nfd, nfc] });
+    // Not a --plans run: nothing is matched, so nothing is ambiguous.
+    assert.equal(select([cand(nfd), cand(nfc)], []).ok, true);
   });
 
   test('a plan of 63, 64 and 65 bytes with maxBytes 64: ok, ok, refused', (t) => {
@@ -886,11 +900,15 @@ function reviewsFile({ reviewedAt = '2026-12-01T00:00:00Z', scope, plans = '[12-
  * terminator (`\n` or `\r\n`); inner terminators and trailing spaces on the last line stay.
  */
 function bodyOf(text) {
+  // Written out plainly as the rule reads, not shared with the module.
   const lines = text.split('\n');
+  // Drop the trailing lines that hold only whitespace (an `\r` alone counts).
   while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
-  const last = lines.length - 1;
-  if (last >= 0 && /^[^\n]*\r\n/.test(text)) lines[last] = lines[last].replace(/\r$/, '');
-  return lines.join('\n');
+  // Joining with `\n` leaves no final `\n`. A file whose first line ends in `\r\n` also loses the `\r` before it.
+  let body = lines.join('\n');
+  const crlfFile = text.split('\n')[0].endsWith('\r');
+  if (crlfFile && body.endsWith('\r')) body = body.slice(0, -1);
+  return body;
 }
 
 /** Unfenced lines of `text` equal to `marker`. */
@@ -1266,10 +1284,15 @@ describe('#4863 appendPriorReviewBlock', () => {
     assert.equal(r.ok, true);
     // Frame lines (markers, headings, fences, blanks) in CRLF; the lines between the entry's fences untouched,
     // the last of them ended by the frame's own CRLF.
-    const lines = block1.split('\n');
-    const open = lines.indexOf('```markdown');
-    const close = lines.lastIndexOf('```');
-    const framed = lines.map((l, i) => (i === lines.length - 1 ? l : i > open && i < close - 1 ? `${l}\n` : `${l}\r\n`)).join('');
+    // Only the heading and the paragraph are taken from the block; every other byte is written out here.
+    const [, heading, , paragraph] = block1.split('\n');
+    const framed = [
+      `${PRIOR_REVIEW_BEGIN}\r\n${heading}\r\n\r\n${paragraph}\r\n\r\n${PRIOR_REVIEW_ENTRIES}\r\n`,
+      `### Cycle ${CYCLE1.label}\r\n\r\n\`\`\`markdown\r\n`,
+      '---\nphase: 12\nreviewed_at: 2026-12-01T00:00:00Z\nscope: full\nplans_reviewed: [12-01, 12-02]\n---\n\n',
+      '# Cross-AI Plan Review \u2014 Phase 12\n\nFIRST CYCLE\r\n',
+      `\`\`\`\r\n${PRIOR_REVIEW_END}\r\n`,
+    ].join('');
     assert.equal(r.text, `# T\r\n\r\nnew findings\r\n\r\n${framed}`);
     assert.deepEqual(parsePriorReviewEntries(r.text), [entryOf(CYCLE1)]);
     // The next scoped run carries that CRLF file forward: the older entry keeps the bytes it had, flat.
@@ -1279,6 +1302,55 @@ describe('#4863 appendPriorReviewBlock', () => {
       { label: 'reviewed_at unknown · scope unknown · plans unknown', body: '# T\r\n\r\nnew findings' },
       entryOf(CYCLE1),
     ]);
+  });
+
+  for (const [label, fresh] of [['an LF', '# T\n\nnew findings\n'], ['a CRLF', '# T\r\n\r\nnew findings\r\n']]) {
+    test(`a block that is itself CRLF (frame lines and body) appends into ${label} fresh file and reads back as the block's entries`, () => {
+      const crlfBlock = block1.replace(/\n/g, '\r\n');
+      const want = parsePriorReviewEntries(crlfBlock);
+      assert.equal(want.length, 1);
+      // The body of the CRLF block: every line ends in \r except the last, whose \r belongs to the frame.
+      assert.equal(want[0].body, bodyOf(CYCLE1.text.replace(/\n/g, '\r\n')));
+      const r = appendPriorReviewBlock(fresh, crlfBlock);
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.deepEqual(parsePriorReviewEntries(r.text), want);
+    });
+  }
+
+  test('property: over 2-4 cycles of carry then append, with an LF or CRLF fresh file each cycle, every older entry body is its source body by the literal rule, and stays so on the next carry', () => {
+    const bodyLine = fc.constantFrom(
+      'plain text', '', '  ', 'x  ', '\r', 'text\r', 'a ``` b', '````', '```', '```js', '~~~', '### Cycle x',
+      `> ${PRIOR_REVIEW_BEGIN}`, `> ${PRIOR_REVIEW_END}`, '    ```', 'tail \r',
+    );
+    const cycleArb = fc.record({ lines: fc.array(bodyLine, { maxLength: 8 }), crlf: fc.boolean() });
+    // The source text of a cycle: a heading, then its lines, each ended by that cycle's own line ending.
+    const sourceOf = (c) => {
+      const eol = c.crlf ? '\r\n' : '\n';
+      return ['# Cross-AI Plan Review — Phase 12', '', ...c.lines, ''].join(eol);
+    };
+    for (const seed of [4863, 20261215]) {
+      let chains = 0;
+      let skipped = 0;
+      fc.assert(fc.property(fc.array(cycleArb, { minLength: 2, maxLength: 4 }), (cycles) => {
+        const sources = cycles.map(sourceOf);
+        let text = sources[0];
+        for (let k = 1; k < sources.length; k++) {
+          const r = appendPriorReviewBlock(sources[k], buildPriorReviewBlock(text));
+          if (!r.ok) {
+            skipped++;
+            return true;
+          }
+          text = r.text;
+        }
+        chains++;
+        const older = parsePriorReviewEntries(text).map((e) => e.body);
+        const wanted = sources.slice(0, -1).reverse().map(bodyOf);
+        if (JSON.stringify(older) !== JSON.stringify(wanted)) return false;
+        const carried = parsePriorReviewEntries(buildPriorReviewBlock(text)).map((e) => e.body);
+        return JSON.stringify(carried) === JSON.stringify([bodyOf(sources[sources.length - 1]), ...wanted]);
+      }), { seed, numRuns: 200 });
+      assert.ok(chains >= 50, `seed ${seed}: only ${chains} chains completed (${skipped} refused)`);
+    }
   });
 
   test('carry keeps the bytes append kept: a hard break on the last line survives append, carry, append, carry', () => {
