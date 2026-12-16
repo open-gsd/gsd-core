@@ -12,7 +12,6 @@ const path = require('node:path');
 
 const { runMain } = require('./lib/cli-exit.cjs');
 const { slugify } = require('./gen-features.cjs');
-const { maskCode } = require('./gen-adr-index.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 const { repoSlug } = require('../gsd-core/bin/lib/package-identity.cjs');
 const { tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
@@ -25,18 +24,120 @@ const CONTRIBUTING_ANCHOR = new RegExp(
   `^${REPO_URL}/blob/[^#?]{1,255}/CONTRIBUTING\\.md#(.{1,2048})$`,
 );
 
-// Every Markdown link and image closes with `](dest`, also when its text wraps or nests brackets.
-// The other two are reference definitions and HTML `<a>`/`<img>`.
-const DESTINATIONS = [
-  /\]\([ \t]{0,64}\n?[ \t]{0,64}<?([^\s>)]{0,2048})/g,
-  /^ {0,3}\[(?!\^)[^\]\n]{1,999}\]:[ \t]{0,64}\n?[ \t]{0,64}<?([^\s>]{1,2048})/gm,
-  /<(?:a|img)\b[^<>]{0,2048}?\s(?:href|src)\s{0,64}=\s{0,64}["']?([^"'\s>]{0,2048})/gi,
-];
+// A Markdown link or image ends its text with `](`, and a reference definition its label with `]:`, also when the label wraps lines, escapes a bracket or follows list and quote markers.
+// An HTML URL attribute is read in any tag and any quoting. Between a marker and its destination the guard skips any whitespace and quote markers, more than GitHub allows: it may report a link GitHub drops, but never misses one it renders.
+// A destination is read up to a bracket, or an unquoted value up to `=`, so no read crosses the next marker; a shorter prefix keeps a destination's scheme, so it is still judged relative or not.
+const LINK_TEXT_END = /\]\(/g;
+const DEFINITION_LABEL_END = /(?<!\[\^[^[\]]{0,999})\]:/g;
+const URL_ATTRIBUTE = /(?:^|[\s/"'])(?:href|src|srcset|cite|poster|longdesc|background|action|formaction)(?=[\s=])/gim;
+const LINK_DESTINATION = /<?([^\s>)[\]]{0,2048})/y;
+const DEFINITION_DESTINATION = /<?([^\s>[\]]{0,2048})/y;
+const UNQUOTED_VALUE = /[^\s>=]{0,2048}/y;
+const isSpace = (ch) => /\s/.test(ch);
 
-// Quote markers go first, so a quoted fence is masked as code. A comment renders no link.
+// The index of the first character at or after `at` that `skip` does not accept.
+function skipWhile(text, at, skip) {
+  let i = at;
+  while (i < text.length && skip(text[i])) i += 1;
+  return i;
+}
+
+function captureAt(re, text, at) {
+  re.lastIndex = at;
+  const match = re.exec(text);
+  return match[1] ?? match[0];
+}
+
+// An attribute's value after `name`, or null when no `=` follows. Quotes are taken as a browser takes them.
+function attributeValue(text, at) {
+  const equals = skipWhile(text, at, isSpace);
+  if (text[equals] !== '=') return null;
+  const start = skipWhile(text, equals + 1, isSpace);
+  const quote = text[start];
+  if (quote !== '"' && quote !== "'") return captureAt(UNQUOTED_VALUE, text, start);
+  const end = text.indexOf(quote, start + 1);
+  return text.slice(start + 1, end === -1 ? text.length : end).trim();
+}
+
+// The URLs of a srcset value, read as the HTML standard reads image candidates: a URL runs to whitespace,
+// trailing commas end it, and its descriptors run to the next comma outside parentheses.
+function srcsetUrls(value) {
+  const urls = [];
+  let at = 0;
+  while (at < value.length) {
+    at = skipWhile(value, at, (ch) => ch === ',' || isSpace(ch));
+    const end = skipWhile(value, at, (ch) => !isSpace(ch));
+    let url = value.slice(at, end);
+    at = end;
+    if (url.endsWith(',')) {
+      while (url.endsWith(',')) url = url.slice(0, -1);
+    } else {
+      let depth = 0;
+      while (at < value.length && (depth > 0 || value[at] !== ',')) {
+        if (value[at] === '(') depth += 1;
+        else if (value[at] === ')' && depth > 0) depth -= 1;
+        at += 1;
+      }
+    }
+    if (url) urls.push(url);
+  }
+  return urls;
+}
+
+// GitHub renders a PR template with cmark-gfm, and the browser parses the HTML that comes out (#7217).
+// The guard hides only a comment both certainly hide: one that opens a line, while no earlier line holds
+// `<` or may open a fenced code block, as either could change how the browser reads it. It hides from
+// `<!--` to where the browser ends the comment: `<!-->`, `<!--->`, or the first `-->` or `--!>`. Every
+// other link stays visible, in other comments, code spans and fences too: a reported link GitHub hides
+// costs an edit, a hidden link GitHub renders ships a 404. A space stands in for each hidden character
+// and line breaks are kept, so the text on either side of a comment never joins into a link.
+const MAX_COMMENT = 65536;
+const LINE = /[^\r\n]*(?:\r\n|\r|\n)?/y;
+const OPENS_COMMENT = /^ {0,3}<!--/;
+const MAY_OPEN_FENCE = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t>]+){0,16}(?:`{3}|~{3})/;
+const COMMENT = new RegExp(`<!--(?:>|->|[\\s\\S]{0,${MAX_COMMENT}}?--!?>)`, 'y');
+
+// The template with every comment the guard can be sure GitHub hides blanked out.
+function visibleText(md) {
+  const lineAt = (at) => { LINE.lastIndex = at; return LINE.exec(md)[0]; };
+  const hidden = new Uint8Array(md.length);
+  for (let at = 0; at < md.length;) {
+    const line = lineAt(at);
+    const opener = OPENS_COMMENT.exec(line);
+    if (!opener) {
+      if (line.includes('<') || MAY_OPEN_FENCE.test(line)) break;
+      at += line.length;
+      continue;
+    }
+    COMMENT.lastIndex = at + opener[0].length - '<!--'.length;
+    const comment = COMMENT.exec(md);
+    if (!comment) break;
+    hidden.fill(1, comment.index, COMMENT.lastIndex);
+    const rest = lineAt(COMMENT.lastIndex);
+    if (rest.includes('<')) break;
+    at = COMMENT.lastIndex + rest.length;
+  }
+  return md.replace(/[^\r\n]/g, (ch, k) => (hidden[k] ? ' ' : ch));
+}
+
 function destinationsOf(md) {
-  const text = maskCode(md.replace(/^(?: {0,3}> ?){1,16}/gm, '')).replace(/<!--[\s\S]{0,65536}?-->/g, '');
-  return [...new Set(DESTINATIONS.flatMap((re) => [...text.matchAll(re)].map((m) => m[1])))];
+  const text = visibleText(md);
+  const isGap = (ch) => ch === '>' || isSpace(ch);
+  const found = [];
+  for (const m of text.matchAll(LINK_TEXT_END)) {
+    found.push(captureAt(LINK_DESTINATION, text, skipWhile(text, m.index + 2, isGap)));
+  }
+  for (const m of text.matchAll(DEFINITION_LABEL_END)) {
+    const dest = captureAt(DEFINITION_DESTINATION, text, skipWhile(text, m.index + 2, isGap));
+    if (dest) found.push(dest);
+  }
+  for (const m of text.matchAll(URL_ATTRIBUTE)) {
+    const value = attributeValue(text, m.index + m[0].length);
+    if (value === null) continue;
+    if (/srcset$/i.test(m[0])) found.push(...srcsetUrls(value));
+    else found.push(value);
+  }
+  return [...new Set(found)];
 }
 
 const isRelative = (dest) =>
