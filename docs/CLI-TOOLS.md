@@ -1064,6 +1064,8 @@ node gsd-tools.cjs query resolve-model <agent-name> --fallback-agent gsd-executo
 |---|---|
 | `--fallback-agent <name>` | When `<agent-name>` has no usable `model_overrides` entry and no catalog tier, `model` and `tier` resolve as `<name>` instead of the generic profile default. `effort` stays resolved by `<agent-name>`. A missing value (the flag as the last token, followed by another flag, or an empty value) is a usage error (`Missing value for --fallback-agent`, exit code 1), as for the other value flags. `<name>` must be a GSD agent; a value that is not one is ignored. JSON output adds `fallback_agent: "<name>"` when the fallback applied. Without the flag, output is unchanged. |
 
+**Session advisor (`host_modifiers`, #6208).** On Claude Code, when an advisor is active, the JSON output adds `host_modifiers: { "advisor": "<model>" }`. Every agent the run spawns inherits that advisor. An advisor is active when Claude Code's `advisorModel` setting is set in managed, project-local, project or user settings (the first file in that order that sets it wins) and `CLAUDE_CODE_DISABLE_ADVISOR_TOOL` is not set. The key is absent when no advisor is set, when the advisor is turned off, on any other runtime, and when GSD cannot read the value: a settings file it cannot parse, or a value outside the model-id characters `A-Za-z0-9._:/@-`. `--raw` output is unchanged. An advisor set for one session with the `--advisor` launch flag is not visible to GSD.
+
 ---
 
 ## Executor Routing and Dispatch Identity
@@ -1603,6 +1605,7 @@ node gsd-tools.cjs init new-project
 node gsd-tools.cjs init new-milestone
 node gsd-tools.cjs init onboard [--fast] [--text]
 node gsd-tools.cjs init quick <description>
+node gsd-tools.cjs init quick --resume <slug>
 node gsd-tools.cjs init resume
 node gsd-tools.cjs init verify-work <phase>
 node gsd-tools.cjs init phase-op <phase>
@@ -2065,6 +2068,10 @@ node gsd-tools.cjs quick-tasks-append --task "<description>" --directory "[<id>-
 # $VALIDATE_MODE row shape workflows/quick.md renders) — omitted, the Status cell falls back to
 # `appendQuickTaskRow`'s own '—' default, unchanged for every caller that never sets it:
 node gsd-tools.cjs quick-tasks-append --task "<description>" --quick-id <id> --slug <slug> --status PASS
+# With --quick-id and --slug, a row keyed by that id whose Directory names `<id>-<slug>` (that
+# task's own row) means nothing is written: `{"ok":true,"skipped":true,"reason":"row_exists"}`,
+# exit 0, so a resumed `/gsd-quick` task keeps one row (#6530). The id alone never matches: two
+# tasks started in one two-second block share a quick id, and same-day legacy tasks a date.
 # This append touches only the body table — it no longer forces a re-derive of the disk-derived
 # `progress.*` frontmatter, which previously overwrote curated values (#3356).
 # A --task over 240 characters (the #2618 todo-bullet bound; "characters" are UTF-16 code units,
