@@ -182,9 +182,10 @@ export function selectReviewPlans(candidates: readonly ReviewPlanCandidate[], re
     // Compared in NFC, so a decomposed file name matches a composed token and the reverse; ids are reported as written.
     for (const token of request.plans) {
       const want = token.normalize('NFC');
-      const exact = candidates.find((c) => c.id.normalize('NFC') === want);
-      if (exact) {
-        chosen.add(exact);
+      const exact = candidates.filter((c) => c.id.normalize('NFC') === want);
+      if (exact.length > 1) return { ok: false, reason: 'plan_ambiguous', token, matches: exact.map((c) => c.id) };
+      if (exact.length === 1) {
+        chosen.add(exact[0]);
         continue;
       }
       const matches = candidates.filter((c) => shortId(c.id)?.normalize('NFC') === want);
@@ -415,6 +416,13 @@ function dropConflictsBlock(doc: Located, headLen: number): string[] {
   return head.slice(0, next).concat(head.slice(close + 1));
 }
 
+/** `lines` without its trailing whitespace-only lines; spaces and a `\r` ending the last non-blank line stay (a hard break, a CRLF file). */
+function dropTrailingBlankLines(lines: readonly string[]): string[] {
+  let end = lines.length;
+  while (end > 0 && lines[end - 1].trim() === '') end--;
+  return lines.slice(0, end);
+}
+
 function labelField(value: unknown): string {
   let text = '';
   if (Array.isArray(value)) text = value.map((v) => String(v)).join(', ');
@@ -462,7 +470,7 @@ export function buildPriorReviewBlock(previous: unknown): string {
     while (older.length > 0 && older[older.length - 1].trim() === '') older.pop();
     headLen = doc.prior.begin;
   }
-  const body = dropConflictsBlock(doc, headLen).join('\n').replace(/\s+$/, '');
+  const body = dropTrailingBlankLines(dropConflictsBlock(doc, headLen)).join('\n');
   const fence = '`'.repeat(Math.max(3, longestBacktickRun(body) + 1));
   const lines = [
     PRIOR_REVIEW_BEGIN,
@@ -546,9 +554,7 @@ export function appendPriorReviewBlock(fresh: string, block: string): AppendPrio
   const carried = crlf ? block.replace(/\r?\n/g, '\r\n') : block;
   const expected = parsePriorReviewEntries(carried);
   if (expected.length === 0) return { ok: false, detail: 'the carried block holds no prior-review entry' };
-  const lines = fresh.split('\n');
-  while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
-  const text = `${lines.join('\n').replace(/\r$/, '')}${eol}${eol}${carried}`;
+  const text = `${dropTrailingBlankLines(fresh.split('\n')).join('\n').replace(/\r$/, '')}${eol}${eol}${carried}`;
   const got = parsePriorReviewEntries(text);
   const same = got.length === expected.length && got.every((e, n) => e.label === expected[n].label && e.body === expected[n].body);
   if (!same) return { ok: false, detail: 'the result would not read back with exactly the carried entries' };

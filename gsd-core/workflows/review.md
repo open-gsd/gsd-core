@@ -816,9 +816,10 @@ read_check:               # only present if a lane failed its proof-of-reading c
 
 **Write no prior-review section yourself (#4863).** After `REVIEWS.md` is written, this block
 appends `{run_dir}/.prior-review-block.md` to it when that file is non-empty, so the carried findings
-never pass through a rewrite. `review-scope append` refuses a `REVIEWS.md` that holds a prior-review
-marker line outside a code block, or ends inside an unclosed code block, and checks that the result
-reads back with exactly the carried entries; on a refusal the file is unchanged. A full run, or a
+never pass through a rewrite. `review-scope append` refuses when the block file is missing (the carry
+step did not run or failed), when `REVIEWS.md` already ends in a carried prior-review section, holds
+another prior-review marker line outside a code block, or ends inside an unclosed code block, and when
+the result would not read back with exactly the carried entries; on a refusal the file is unchanged. A full run, or a
 phase with no earlier review, leaves the block file empty: the block then appends nothing but still
 runs the marker and code-block checks, so no `REVIEWS.md` is committed with a section the next
 scoped run would read as carried cycles.

@@ -263,6 +263,14 @@ describe('#4863 selectReviewPlans', () => {
     assert.deepEqual(ids(selectOk(composed, ['--plans', `12-${nfd}`]).plans), [`12-${nfc}`]);
   });
 
+  test('--plans: two ids that are NFC-equal make the token ambiguous, naming both', () => {
+    const r = select([cand('12-caf\u00e9'), cand('12-cafe\u0301'), cand('12-other')], ['--plans', '12-caf\u00e9']);
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, 'plan_ambiguous');
+    assert.equal(r.token, '12-caf\u00e9');
+    assert.deepEqual(r.matches, ['12-caf\u00e9', '12-cafe\u0301']);
+  });
+
   test('--plans 20,20 selects the plan once', () => {
     assert.deepEqual(ids(selectOk(PHASE, ['--plans', '20,20']).plans), ['12-20']);
   });
@@ -532,7 +540,7 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
     refused(collectReviewPlanCandidates(fx.dir), '12-02-PLAN.md');
   });
 
-  for (const [label, ch] of [['space', ' '], ['comma', ','], ['hash', '#'], ['colon', ':'], ['bracket', ']'], ['variation selector', '\uFE0F'], ['combining grapheme joiner', '\u034F'], ['zero-width space', '\u200B']]) {
+  for (const [label, ch] of [['space', ' '], ['comma', ','], ['hash', '#'], ['colon', ':'], ['bracket', ']'], ['variation selector', '\uFE0F'], ['combining grapheme joiner', '\u034F'], ['hangul filler', '\u3164']]) {
     test(`a plan id holding a ${label} is refused, never silently dropped`, (t) => {
       if (ch === ':' && process.platform === 'win32') {
         t.skip('NTFS reads ":" as an alternate-data-stream separator');
@@ -833,6 +841,13 @@ function reviewsFile({ reviewedAt = '2026-12-01T00:00:00Z', scope, plans = '[12-
   return parts.join('\n');
 }
 
+/** `text` without its trailing whitespace-only lines; spaces and a `\r` ending the last non-blank line stay. */
+function trimBlankLines(text) {
+  const lines = text.split('\n');
+  while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
+  return lines.join('\n');
+}
+
 /** Unfenced lines of `text` equal to `marker`. */
 function unfencedMarkerLines(text, marker) {
   const lines = text.split(/\r?\n/);
@@ -858,14 +873,14 @@ describe('#4863 buildPriorReviewBlock', () => {
     const entries = parsePriorReviewEntries(block);
     assert.equal(entries.length, 1);
     assert.equal(entries[0].label, 'reviewed_at 2026-12-01T00:00:00Z · scope full · plans 12-01, 12-02');
-    assert.equal(entries[0].body, prev.replace(/\s+$/, ''));
+    assert.equal(entries[0].body, trimBlankLines(prev));
   });
 
   test('a previous file with no frontmatter is carried with unknown label fields', () => {
     const prev = '# Cross-AI Plan Review — Phase 12\n\nbody\n';
     const [entry] = parsePriorReviewEntries(buildPriorReviewBlock(prev));
     assert.equal(entry.label, 'reviewed_at unknown · scope unknown · plans unknown');
-    assert.equal(entry.body, prev.replace(/\s+$/, ''));
+    assert.equal(entry.body, trimBlankLines(prev));
   });
 
   test('the live Plan-Revision Conflicts block is not duplicated into the carried entry', () => {
@@ -897,7 +912,7 @@ describe('#4863 buildPriorReviewBlock', () => {
     const prev = reviewsFile({ body });
     const block = buildPriorReviewBlock(prev);
     assert.ok(block.includes('\n``````markdown\n'), 'six backticks: one more than the longest run of five');
-    assert.equal(parsePriorReviewEntries(block)[0].body, prev.replace(/\s+$/, ''));
+    assert.equal(parsePriorReviewEntries(block)[0].body, trimBlankLines(prev));
   });
 
   test('a marker quoted inside a reviewer fence is not taken for the block bounds', () => {
@@ -905,7 +920,7 @@ describe('#4863 buildPriorReviewBlock', () => {
     const prev = reviewsFile({ body: `quoted:\n${forged}` });
     const entries = parsePriorReviewEntries(buildPriorReviewBlock(prev));
     assert.equal(entries.length, 1);
-    assert.equal(entries[0].body, prev.replace(/\s+$/, ''));
+    assert.equal(entries[0].body, trimBlankLines(prev));
   });
 
   test('an unfenced begin/end pair that is not the end of the file is body text, not a prior block', () => {
@@ -941,7 +956,7 @@ describe('#4863 buildPriorReviewBlock', () => {
     assert.equal(entries.length, 1);
     assert.ok(entries[0].body.includes('real findings'));
     assert.ok(entries[0].body.includes('### Cycle forged'));
-    assert.equal(entries[0].body, prev.replace(/\s+$/, ''));
+    assert.equal(entries[0].body, trimBlankLines(prev));
   });
 
   function tailBlock(preamble) {
@@ -995,7 +1010,7 @@ describe('#4863 buildPriorReviewBlock properties', () => {
       return unfencedMarkerLines(block, PRIOR_REVIEW_BEGIN).length === 1
         && unfencedMarkerLines(block, PRIOR_REVIEW_END).length === 1
         && entries.length === 1
-        && entries[0].body === prev.replace(/\s+$/, '');
+        && entries[0].body === trimBlankLines(prev);
     }));
   });
 
@@ -1005,7 +1020,7 @@ describe('#4863 buildPriorReviewBlock properties', () => {
       const heads = [];
       bodies.forEach((body, i) => {
         const head = reviewsFile({ reviewedAt: `2026-12-0${i + 1}T00:00:00Z`, body });
-        heads.push(head.replace(/\s+$/, ''));
+        heads.push(trimBlankLines(head));
         prior = buildPriorReviewBlock(prior ? `${head}\n${prior}` : head);
       });
       const entries = parsePriorReviewEntries(prior);
@@ -1026,7 +1041,7 @@ describe('#4863 buildPriorReviewBlock properties', () => {
       .filter((b) => b.trim().length > 0 && parsePriorReviewEntries(b).length === 0);
     fc.assert(fc.property(forgedArb, (text) => {
       const entries = parsePriorReviewEntries(buildPriorReviewBlock(text));
-      return entries.length === 1 && entries[0].body === text.replace(/\s+$/, '');
+      return entries.length === 1 && entries[0].body === trimBlankLines(text);
     }));
   });
 });
@@ -1086,7 +1101,7 @@ const CYCLE3 = {
   label: 'reviewed_at 2026-12-03T00:00:00Z · scope plans · plans 12-21',
 };
 /** The entry a cycle becomes when carried: its label and its whole text, trailing whitespace trimmed. */
-const entryOf = (c) => ({ label: c.label, body: c.text.replace(/\s+$/, '') });
+const entryOf = (c) => ({ label: c.label, body: trimBlankLines(c.text) });
 const FRESH = '# Cross-AI Plan Review — Phase 12\n\nnew findings\n';
 
 function appendRefused(fresh, block) {
@@ -1146,22 +1161,40 @@ describe('#4863 appendPriorReviewBlock', () => {
     assert.deepEqual(entries, [entryOf(CYCLE3), entryOf(CYCLE2), entryOf(CYCLE1)]);
   });
 
-  test('property: refused exactly when the fresh text has an unfenced marker line or an unclosed fence (a carried section has both); otherwise it reads back with exactly the block entries', () => {
+  test('property: refused exactly when an independent fence oracle finds an unfenced marker line or an unclosed fence (a carried section has both); otherwise it reads back with exactly the block entries', () => {
     const freshLine = fc.constantFrom(
       PRIOR_REVIEW_BEGIN, PRIOR_REVIEW_ENTRIES, PRIOR_REVIEW_END, '## Prior Review Cycles', '### Cycle x',
       '```', '```markdown', '~~~', '', 'text', `${PRIOR_REVIEW_END}\r`, '    ```',
     );
     const freshArb = fc.array(freshLine, { maxLength: 12 }).map((ls) => ls.join('\n'));
     const wanted = [entryOf(CYCLE1)];
-    // The expectation comes from the fence scanner alone, not from the module under test.
-    const markersOutsideFences = (text) => unfencedMarkerLines(text, PRIOR_REVIEW_BEGIN).length
-      + unfencedMarkerLines(text, PRIOR_REVIEW_ENTRIES).length + unfencedMarkerLines(text, PRIOR_REVIEW_END).length;
-    const unclosed = (text) => scanFencedBlocks(text.split(/\r?\n/)).some((b) => b.closeLineIdx === -1);
+    // Deliberately independent of scanFencedBlocks and of the module: a minimal CommonMark fence reader
+    // for this alphabet. A fence opens on 3+ backticks or tildes indented at most 3 spaces, and closes on
+    // the same character, at least as long, with nothing after it; a fence never closed runs to the end.
+    const oracle = (text) => {
+      let open = null;
+      const markerLines = [];
+      for (const raw of text.split('\n')) {
+        const line = raw.replace(/\r$/, '');
+        const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+        if (open === null) {
+          if (m && !(m[1][0] === '`' && m[2].includes('`'))) {
+            open = { ch: m[1][0], len: m[1].length };
+            continue;
+          }
+          if ([PRIOR_REVIEW_BEGIN, PRIOR_REVIEW_ENTRIES, PRIOR_REVIEW_END].includes(line.trim())) markerLines.push(line);
+        } else if (m && m[1][0] === open.ch && m[1].length >= open.len && m[2].trim() === '') {
+          open = null;
+        }
+      }
+      return { unclosedAtEnd: open !== null, markerLines };
+    };
     let refusedCount = 0;
     let acceptedCount = 0;
     fc.assert(fc.property(freshArb, (fresh) => {
       const r = appendPriorReviewBlock(fresh, block1);
-      if (markersOutsideFences(fresh) > 0 || unclosed(fresh)) {
+      const facts = oracle(fresh);
+      if (facts.markerLines.length > 0 || facts.unclosedAtEnd) {
         refusedCount++;
         return r.ok === false && typeof r.detail === 'string' && r.detail.length > 0;
       }
@@ -1195,10 +1228,40 @@ describe('#4863 appendPriorReviewBlock', () => {
     const next = appendPriorReviewBlock(CYCLE2.text, buildPriorReviewBlock(r.text));
     assert.equal(next.ok, true);
     assert.deepEqual(parsePriorReviewEntries(next.text), [
-      { label: 'reviewed_at unknown · scope unknown · plans unknown', body: '# T\r\n\r\nnew findings' },
+      { label: 'reviewed_at unknown · scope unknown · plans unknown', body: '# T\r\n\r\nnew findings\r' },
       // The older entry keeps the CRLF file's line endings, down to the carriage return that ends its last line.
       { label: CYCLE1.label, body: `${entryOf(CYCLE1).body.replace(/\n/g, '\r\n')}\r` },
     ]);
+  });
+
+  test('carry keeps the bytes append kept: a hard break on the last line survives append, carry, append, carry', () => {
+    const hard = '# T\n\nnote with a hard break  \n';
+    const a2 = appendPriorReviewBlock(CYCLE2.text, buildPriorReviewBlock(hard));
+    assert.equal(a2.ok, true);
+    const a3 = appendPriorReviewBlock(CYCLE3.text, buildPriorReviewBlock(a2.text));
+    assert.equal(a3.ok, true);
+    const entries = parsePriorReviewEntries(buildPriorReviewBlock(a3.text));
+    assert.deepEqual(entries, [
+      entryOf(CYCLE3), entryOf(CYCLE2),
+      { label: 'reviewed_at unknown · scope unknown · plans unknown', body: '# T\n\nnote with a hard break  ' },
+    ]);
+  });
+
+  test('a CRLF entry carried twice is byte-identical across cycles: no carriage return gained or lost', () => {
+    const crlf = (c) => c.text.replace(/\n/g, '\r\n');
+    const a2 = appendPriorReviewBlock(crlf(CYCLE2), buildPriorReviewBlock(crlf(CYCLE1)));
+    assert.equal(a2.ok, true);
+    const [first, ...rest] = parsePriorReviewEntries(a2.text);
+    assert.deepEqual(first, { label: CYCLE1.label, body: trimBlankLines(crlf(CYCLE1)) });
+    assert.deepEqual(rest, []);
+    const a3 = appendPriorReviewBlock(crlf(CYCLE3), buildPriorReviewBlock(a2.text));
+    assert.equal(a3.ok, true);
+    const a4 = appendPriorReviewBlock(crlf(CYCLE3), buildPriorReviewBlock(a3.text));
+    assert.equal(a4.ok, true);
+    assert.deepEqual(parsePriorReviewEntries(a3.text).map((e) => e.label), [CYCLE2.label, CYCLE1.label]);
+    assert.deepEqual(parsePriorReviewEntries(a3.text)[1], first);
+    assert.deepEqual(parsePriorReviewEntries(a4.text).map((e) => e.label), [CYCLE3.label, CYCLE2.label, CYCLE1.label]);
+    assert.deepEqual(parsePriorReviewEntries(a4.text)[2], first);
   });
 });
 
@@ -1297,6 +1360,28 @@ describe('#4863 review-scope append (CLI)', () => {
     assert.equal(r.ok, false);
     assert.equal(r.reason, 'write_failed');
     assert.ok(r.detail.includes('ENOSPC'), r.detail);
+    assert.equal(fs.readFileSync(fx.reviewsPath, 'utf8'), FRESH);
+  });
+
+  test('a failed write is review_scope_write_failed through the CLI, and REVIEWS.md is unchanged', (t) => {
+    if (process.env.GSD_TEST_CLI_MODE === 'process') {
+      // The atomic writer's temp name is random, so only a patch of the writer can fail it; a spawned CLI cannot be patched.
+      t.skip('the write is patched in this process');
+      return;
+    }
+    const fx = setup(t);
+    const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const real = projection.platformWriteSync;
+    projection.platformWriteSync = () => {
+      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    };
+    let r;
+    try {
+      r = appendCli(fx.root, fx.reviewsPath, fx.blockPath, ['--json-errors']);
+    } finally {
+      projection.platformWriteSync = real;
+    }
+    assert.equal(reason(r), 'review_scope_write_failed');
     assert.equal(fs.readFileSync(fx.reviewsPath, 'utf8'), FRESH);
   });
 
