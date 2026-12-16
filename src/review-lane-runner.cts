@@ -37,6 +37,7 @@ import {
 import path from 'node:path';
 import { MAX_PLAN_BYTES, MAX_TOTAL_PLAN_BYTES, planPathsFromPrompt, readCheckInstruction, runReadCheck, stampIncompleteRead, type ReadCheck } from './review-read-check.cjs';
 import { tryWithinRoot, PathAcceptance, type PathAcceptancePolicy } from './security.cjs';
+import { execGit } from './shell-command-projection.cjs';
 
 /* ------------------------------------------------------------------ *
  * Injected seams
@@ -65,6 +66,8 @@ export interface RunnerDeps {
   exists: (p: string) => boolean;
   /** A regular file of at most `maxBytes` bytes, read through one descriptor; null otherwise (#5491 read check). */
   readPlanBounded: (p: string, maxBytes: number) => string | null;
+  /** Every file git lists under the repo root (tracked, plus untracked files not ignored), repo-relative with `/`; null when git cannot list them (#4811 bare-filename citations). */
+  repoFiles?: (root: string) => readonly string[] | null;
   /** `command -v` equivalent. */
   hasBinary: (name: string) => boolean;
   /** Resolved config lookup, for the egress-host re-verification. */
@@ -1259,8 +1262,9 @@ export const MAX_TOTAL_CITED_BYTES = MAX_TOTAL_PLAN_BYTES;
 export const UNRESOLVED_SHOWN = 10;
 
 // Wrapping punctuation around a citation: a path starts after one of these (or whitespace, or the
-// start of the text) and never contains one.
-const WRAP = '()[\\]{}<>"\'`*|,;';
+// start of the text) and never contains one. Control characters are included, so an escape
+// sequence never reaches the note that echoes the path.
+const WRAP = '()[\\]{}<>"\'`*|,;\\x00-\\x1f\\x7f';
 // A whole path token, then `:<line>` and an optional `-<end>` (or en dash) range. The token class
 // excludes `:` and the wrap characters, and a token may only start where one ends, so each token
 // is scanned once: linear on any input. Whether the token is a path is decided in code
@@ -1326,9 +1330,45 @@ const UNCHECKED: CitedFile = { kind: 'unchecked' };
 interface CitationScope {
   root: string;
   realRoot: string;
-  deps: Pick<RunnerDeps, 'exists' | 'readPlanBounded'>;
+  deps: Pick<RunnerDeps, 'exists' | 'readPlanBounded' | 'repoFiles'>;
   planPaths: readonly string[];
   bytesLeft: number;
+  /** Repo files by basename, built on first use; undefined = not built, null = no listing. */
+  byName?: Map<string, string[]> | null;
+}
+
+/** The production `repoFiles` seam: `git ls-files` over the repo, or null on any failure (#4811). Output past spawnSync's default buffer fails, so a very large repo is null (unchecked) rather than unbounded. */
+export function listRepoFiles(root: string): string[] | null {
+  try {
+    const r = execGit(['-c', 'core.quotepath=off', '-c', 'credential.interactive=false', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root });
+    if (r.error || r.exitCode !== 0) return null;
+    return r.stdout.split('\0').filter((p) => p.length > 0).map((p) => p.replace(/\\/g, '/'));
+  } catch {
+    return null;
+  }
+}
+
+/** The repo files with this basename, or null when the repo's files cannot be listed. Lists once per review. */
+function filesNamed(name: string, scope: CitationScope): string[] | null {
+  if (scope.byName === undefined) {
+    scope.byName = null;
+    try {
+      const files = scope.deps.repoFiles?.(scope.root);
+      if (files) {
+        const index = new Map<string, string[]>();
+        for (const f of files) {
+          const base = f.split('/').pop() as string;
+          const list = index.get(base);
+          if (list) list.push(f);
+          else index.set(base, [f]);
+        }
+        scope.byName = index;
+      }
+    } catch {
+      scope.byName = null;
+    }
+  }
+  return scope.byName === null ? null : (scope.byName.get(name) ?? []);
 }
 
 /** Read one repo file's line count, only when it stays inside the repo after symlinks resolve. */
@@ -1350,8 +1390,9 @@ function readCitedFile(rel: string, policy: PathAcceptancePolicy, scope: Citatio
 
 /**
  * Resolve a cited path. A path with a separator is read from the repo. A bare filename is read at
- * the repo root, then as the one reviewed plan of that name; one that is neither names no file the
- * check can find, so it is reported with a request for the repo-relative path.
+ * the repo root, then as the one reviewed plan of that name, then as the one file of that name git
+ * lists for the repo. No such file is reported as missing; several are reported with a request for
+ * the repo-relative path; when git cannot list the repo's files the name is unchecked.
  */
 function resolveCitedFile(cited: string, scope: CitationScope): CitedFile {
   if (cited.includes('/')) {
@@ -1361,11 +1402,17 @@ function resolveCitedFile(cited: string, scope: CitationScope): CitedFile {
   if (atRoot.kind !== 'missing') return atRoot;
   const plans = scope.planPaths.filter((p) => p.split('/').pop() === cited);
   if (plans.length === 1) return readCitedFile(plans[0], PathAcceptance.RelativeOnly, scope);
+  if (plans.length > 1) {
+    return { kind: 'missing', why: 'names more than one reviewed plan; cite the repo-relative path' };
+  }
+  const named = filesNamed(cited, scope);
+  if (named === null) return UNCHECKED;
+  if (named.length === 1) return readCitedFile(named[0], PathAcceptance.RelativeOnly, scope);
   return {
     kind: 'missing',
-    why: plans.length === 0
-      ? 'not at the repo root or among the reviewed plans; cite the repo-relative path'
-      : 'names more than one reviewed plan; cite the repo-relative path',
+    why: named.length === 0
+      ? 'no file of that name in the repo'
+      : 'names more than one file in the repo; cite the repo-relative path',
   };
 }
 
@@ -1404,7 +1451,7 @@ function unresolvedNote(entries: readonly string[]): string {
 export function noteUnresolvedCitations(
   review: string,
   repoRoot: string,
-  deps: Pick<RunnerDeps, 'exists' | 'readPlanBounded'>,
+  deps: Pick<RunnerDeps, 'exists' | 'readPlanBounded' | 'repoFiles'>,
   opts: { planPaths?: readonly string[] } = {},
 ): string {
   if (isEmptyReview(review)) return review;
