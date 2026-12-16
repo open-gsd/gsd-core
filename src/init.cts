@@ -1094,12 +1094,6 @@ function flagOrFalse<T extends object>(config: T, key: keyof T): T[keyof T] | fa
   return value === undefined ? false : value;
 }
 
-/** The lower-cased `model_profile` of a loaded config, `balanced` when unset (#6208/#4796). */
-function advisorProfile(config: { model_profile?: unknown }): string {
-  const p = config.model_profile;
-  return typeof p === 'string' && p.length > 0 ? p.toLowerCase() : 'balanced';
-}
-
 function cmdInitExecutePhase(
   ctx: ProjectContext,
   phase: string,
@@ -1304,7 +1298,7 @@ function cmdInitExecutePhase(
   result['section_manifest'] = buildSectionManifestField(ctx, phaseInfo, options, 'execute-phase');
 
   // #6208/#4796: Claude Code session-advisor preamble line (null when none applies).
-  result['advisor_notice'] = advisorNoticeFor(ctx, 'execute-phase', advisorProfile(config));
+  result['advisor_notice'] = advisorNoticeFor(ctx, 'execute-phase', config);
 
   output(withProjectRoot(ctx, result), raw);
 }
@@ -1576,7 +1570,7 @@ function cmdInitPlanPhase(
   result['section_manifest'] = buildSectionManifestField(ctx, phaseInfo, options, 'plan-phase');
 
   // #6208/#4796: Claude Code session-advisor preamble line (null when none applies).
-  result['advisor_notice'] = advisorNoticeFor(ctx, 'plan-phase', advisorProfile(config));
+  result['advisor_notice'] = advisorNoticeFor(ctx, 'plan-phase', config);
 
   // #2401: prior-phase verify commands, surfaced UNGATED — additive field, never
   // conditioned on context_window. Before this, the planner only inherited
@@ -4000,7 +3994,7 @@ function cmdInitDebug(ctx: ProjectContext, raw: boolean, options: Record<string,
   result['section_manifest'] = buildSectionManifestField(ctx, null, options, 'debug', {});
 
   // #6208/#4796: Claude Code session-advisor preamble line (null when none applies).
-  result['advisor_notice'] = advisorNoticeFor(ctx, 'debug', advisorProfile(config));
+  result['advisor_notice'] = advisorNoticeFor(ctx, 'debug', config);
 
   output(withProjectRoot(ctx, result), raw);
 }

@@ -113,13 +113,34 @@ describe('#6208 A: resolveSessionAdvisor reads advisorModel by Claude Code prece
     }
   });
 
-  test('length boundary: 127 and 128 characters are accepted, 129 is not', () => {
+  test('length boundary: MAX-1 and MAX characters are accepted, MAX+1 is not', () => {
     const MAX = advisor.ADVISOR_MODEL_ID_MAX_LENGTH;
-    assert.equal(MAX, 128);
+    assert.equal(MAX, require('../gsd-core/bin/gsd-tools.cjs').MODEL_ID_MAX_LENGTH);
     for (const [len, state] of [[MAX - 1, 'active'], [MAX, 'active'], [MAX + 1, 'unknown']]) {
       const value = 'a'.repeat(len);
       assert.equal(resolveSessionAdvisor({ env: {}, sources: srcs({ user: { advisorModel: value } }) }).state, state, String(len));
     }
+  });
+
+  test('property: a value is active exactly when it is a trimmed 1..MAX id in the model-id charset', () => {
+    fc.assert(fc.property(
+      fc.oneof(
+        fc.string(),
+        fc.string({ unit: 'grapheme' }),
+        fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,210}$/),
+        fc.constantFrom(' opus ', 'opus\n', 'аpus', 'op​us'),
+      ),
+      (v) => {
+        const r = resolveSessionAdvisor({ env: {}, sources: srcs({ user: { advisorModel: v } }) });
+        const t = v.trim();
+        const ok = t.length >= 1 && t.length <= advisor.ADVISOR_MODEL_ID_MAX_LENGTH && /^[A-Za-z0-9][A-Za-z0-9._:/@-]*$/.test(t);
+        assert.equal(r.state, ok ? 'active' : 'unknown');
+        if (ok) {
+          assert.equal(r.model, t);
+          assert.ok([...r.model].every((c) => c.trim() !== '' && c.charCodeAt(0) > 0x1f && c.charCodeAt(0) !== 0x7f));
+        }
+      },
+    ), { seed: 62081, numRuns: 500 });
   });
 
   test('surrounding whitespace is trimmed', () => {
@@ -313,9 +334,10 @@ describe('#6208 D: detectSessionAdvisor never throws', () => {
     const ctx = resolveProjectContext(dir, { explicit: dir });
     assert.deepEqual(detectSessionAdvisor(ctx, { env }), { state: 'active', model: 'opus', scope: 'user' });
 
+    const userSettings = path.join(home, 'settings.json');
     const realStat = fs.statSync;
     fs.statSync = (p, ...rest) => {
-      if (String(p).endsWith('settings.json')) {
+      if (path.resolve(String(p)) === path.resolve(userSettings)) {
         const e = new Error('EACCES: permission denied');
         e.code = 'EACCES';
         throw e;

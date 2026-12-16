@@ -17,6 +17,7 @@ import configLoader = require('./config-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6208: shell-command-projection.cjs is an export= CommonJS module
 import shellProjection = require('./shell-command-projection.cjs');
 import { resolveProjectContext } from './project-context.cjs';
+import type { ProjectContext } from './project-context.cjs';
 
 /**
  * Documented managed-settings directory per platform (#4747;
@@ -29,14 +30,17 @@ export function managedSettingsDir(platform: string): string {
   return '/etc/claude-code';
 }
 
+/** The four settings layers in precedence order, highest first. */
+export const CLAUDE_SETTINGS_SCOPES = ['managed', 'projectLocal', 'project', 'user'] as const;
+
 export type SettingsSource = {
-  scope: 'managed' | 'projectLocal' | 'project' | 'user';
+  scope: (typeof CLAUDE_SETTINGS_SCOPES)[number];
   status: 'absent' | 'ok' | 'unreadable';
   settings?: Record<string, unknown>;
 };
 
 // #4747: a repo-controlled .claude/settings*.json must not hang or exhaust the CLI.
-export const MAX_SETTINGS_FILE_BYTES = 1024 * 1024;
+const MAX_SETTINGS_FILE_BYTES = 1024 * 1024;
 
 type JsonFileRead =
   | { status: 'absent' }
@@ -106,6 +110,8 @@ function readManagedSource(dir: string): SettingsSource {
  */
 export function readClaudeSettingsSources(opts: {
   cwd: string;
+  /** An already-resolved project context; when present it is used instead of re-resolving `cwd`. */
+  ctx?: ProjectContext;
   env?: Record<string, string | undefined>;
   platform?: string;
   homedir?: string;
@@ -128,7 +134,8 @@ export function readClaudeSettingsSources(opts: {
     userDir = path.join(opts.homedir, '.claude');
   }
   // The loader names the layers and their order (#6032); this reads each one and reports its status.
-  const files = new Map(configLoader.claudeSettingsLayers(resolveProjectContext(opts.cwd, { explicit: opts.cwd }), userDir).map((layer) => [layer.scope, layer.file]));
+  const projectCtx = opts.ctx ?? resolveProjectContext(opts.cwd, { explicit: opts.cwd });
+  const files = new Map(configLoader.claudeSettingsLayers(projectCtx, userDir).map((layer) => [layer.scope, layer.file]));
   const sourceFor = (scope: 'projectLocal' | 'project' | 'user'): SettingsSource => {
     const file = files.get(scope);
     return file === undefined ? { scope, status: 'unreadable' } : fileSource(scope, file);
@@ -147,12 +154,14 @@ export function isClaudeEnvFlagSet(raw: unknown): boolean {
 }
 
 /**
- * Resolve the four Claude settings sources for a project root: the homedir
- * lookup plus the test-only managed-directory seam, both read from `env`.
+ * Resolve the four Claude settings sources for a project context. `env` supplies
+ * `CLAUDE_CONFIG_DIR` and the test-only managed-directory seam (`GSD_TEST_MODE`
+ * plus `GSD_TEST_MANAGED_SETTINGS_DIR`); the home directory comes from
+ * `os.homedir()` and the platform from `process.platform`.
  * Never throws; on any failure returns the four sources as `unreadable`.
  */
 export function resolveClaudeSettingsSources(
-  cwd: string,
+  ctx: ProjectContext,
   env: Record<string, string | undefined> = process.env,
 ): SettingsSource[] {
   try {
@@ -164,13 +173,14 @@ export function resolveClaudeSettingsSources(
       : undefined;
     const testManagedDir = typeof injectedManagedDir === 'string' && injectedManagedDir.length > 0 ? injectedManagedDir : undefined;
     return readClaudeSettingsSources({
-      cwd,
+      cwd: ctx.projectRoot,
+      ctx,
       env,
       platform: process.platform,
       homedir: home,
       ...(testManagedDir ? { managedDir: testManagedDir } : {}),
     });
   } catch {
-    return (['managed', 'projectLocal', 'project', 'user'] as const).map((scope) => ({ scope, status: 'unreadable' as const }));
+    return CLAUDE_SETTINGS_SCOPES.map((scope) => ({ scope, status: 'unreadable' as const }));
   }
 }

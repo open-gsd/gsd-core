@@ -129,7 +129,7 @@ function resolveDetectionArgs(args: string[], ctx: ProjectContext): { runtimeId:
   const runtimeId = argValue(args, '--runtime') || runtimeSlash.resolveRuntime(cwd);
   const workflowAvailability = core.resolveWorkflowAvailability({
     env: { CLAUDE_CODE_DISABLE_WORKFLOWS: shellProjection.envGet(process.env, 'CLAUDE_CODE_DISABLE_WORKFLOWS') },
-    sources: settingsSources.resolveClaudeSettingsSources(cwd, process.env),
+    sources: settingsSources.resolveClaudeSettingsSources(ctx, process.env),
   });
   const noNested = args.includes('--no-nested-dispatch');
   const hostIntegration = noNested ? { dispatch: { nested: false, background: true } } : CAPABLE_HOST;

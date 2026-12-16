@@ -13,12 +13,13 @@
  */
 
 import { resolveReportedRuntime } from './host-runtime-detection.cjs';
-import { isClaudeEnvFlagSet, resolveClaudeSettingsSources } from './claude-settings-sources.cjs';
+import { CLAUDE_SETTINGS_SCOPES, isClaudeEnvFlagSet, resolveClaudeSettingsSources } from './claude-settings-sources.cjs';
 import type { ProjectContext } from './project-context.cjs';
 
 /** Shared with gsd-tools' MODEL_ID_CHARSET_BODY (parity-tested). */
 export const ADVISOR_MODEL_ID_CHARSET_BODY = 'A-Za-z0-9._:/@-';
-export const ADVISOR_MODEL_ID_MAX_LENGTH = 128;
+/** Parity with gsd-tools' MODEL_ID_MAX_LENGTH (parity-tested). */
+export const ADVISOR_MODEL_ID_MAX_LENGTH = 200;
 
 const ADVISOR_MODEL_ID_RE = new RegExp('^[A-Za-z0-9][' + ADVISOR_MODEL_ID_CHARSET_BODY + ']*$');
 
@@ -30,7 +31,8 @@ export type AdvisorState =
   | { state: 'none' }
   | { state: 'unknown'; reason: 'settings_unreadable' | 'invalid_value' | 'malformed_input' };
 
-const SCOPE_RANK: Record<string, number> = { managed: 0, projectLocal: 1, project: 2, user: 3 };
+/** Precedence rank per scope: the index in `CLAUDE_SETTINGS_SCOPES` (lower wins). */
+const SCOPE_RANK: Record<string, number> = Object.fromEntries(CLAUDE_SETTINGS_SCOPES.map((s, i) => [s, i]));
 const STATUSES = new Set<string>(['absent', 'ok', 'unreadable']);
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -87,7 +89,9 @@ export function resolveSessionAdvisor(input: unknown): AdvisorState {
   }
 }
 
-const NOTICE_WORKFLOWS = new Set<string>(['plan-phase', 'execute-phase', 'debug']);
+const NOTICE_WORKFLOW_LIST = ['plan-phase', 'execute-phase', 'debug'] as const;
+export type NoticeWorkflow = (typeof NOTICE_WORKFLOW_LIST)[number];
+const NOTICE_WORKFLOWS = new Set<string>(NOTICE_WORKFLOW_LIST);
 
 /**
  * The one-line preamble notice for `{ workflow, advisor, profile }`, or null.
@@ -129,27 +133,30 @@ export function detectSessionAdvisor(
   try {
     const env = opts.env ?? process.env;
     if (resolveReportedRuntime(ctx.projectRoot, { env }) !== 'claude') return { state: 'not_claude' };
-    return resolveSessionAdvisor({ env, sources: resolveClaudeSettingsSources(ctx.projectRoot, env) });
+    return resolveSessionAdvisor({ env, sources: resolveClaudeSettingsSources(ctx, env) });
   } catch {
     return { ...MALFORMED };
   }
 }
 
-/** The preamble notice for `workflow` under `ctx`, or null. Never throws. */
-export function advisorNoticeFor(ctx: ProjectContext, workflow: string, profile: unknown): string | null {
-  try {
-    return advisorNotice({ workflow, advisor: detectSessionAdvisor(ctx), profile });
-  } catch {
-    return null;
-  }
+/**
+ * The preamble notice for `workflow` under `ctx`, or null. Never throws.
+ * `balanced` is the default profile, as `computeProfileTier` in
+ * `src/model-resolver.cts` uses.
+ */
+export function advisorNoticeFor(
+  ctx: ProjectContext,
+  workflow: NoticeWorkflow,
+  config: { model_profile?: unknown },
+): string | null {
+  const profile = typeof config.model_profile === 'string' && config.model_profile.length > 0
+    ? config.model_profile
+    : 'balanced';
+  return advisorNotice({ workflow, advisor: detectSessionAdvisor(ctx), profile });
 }
 
 /** `{ advisor: <model> }` when an advisor is active, else null. Never throws. */
 export function advisorHostModifiers(ctx: ProjectContext): { advisor: string } | null {
-  try {
-    const s = detectSessionAdvisor(ctx);
-    return s.state === 'active' ? { advisor: s.model } : null;
-  } catch {
-    return null;
-  }
+  const s = detectSessionAdvisor(ctx);
+  return s.state === 'active' ? { advisor: s.model } : null;
 }
