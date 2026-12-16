@@ -1462,6 +1462,19 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       for (const cmd of ['echo ${x:-a}; cat .env', 'cat .env']) assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
     });
 
+    // The readings of the flagged `${…}` word below spend the probe budget, and after each reading it is set back to
+    // the value probeBudgetLent saved, so the read and the debugger launch after the word are still found. The guard
+    // denied both commands before #6115 too (control).
+    test('a read, and a debugger launch, after a flagged `${…}` word stay denied (control)', () => {
+      const levels = 100;
+      let nest = `: ${' '.repeat(Math.ceil((1.2 * MAX_COMMAND_LENGTH) / levels))}`;
+      for (let i = 0; i < levels; i++) nest = `(( ${nest} ) ; : )`;
+      const upTo = `x=1; : \${x:-$( ${nest} )}; : $( # (\n (( 1 << 2 ))\n ); `;
+      assert.deepEqual(checkBashCommand(`${upTo}cat .env`), SECRET_READ, 'the read after the word');
+      const launch = checkBashCommand(`${upTo}claude --agent gsd-debugger`);
+      assert.equal(launch && launch.code, 'debugger-cli-spawn', 'the debugger launch after the word');
+    });
+
     // Benign expansions keep the scan cost they had before #6115 (control).
     test('an expansion that does not call for the readings keeps its scan cost (control)', () => {
       for (const [cmd, passes] of [
