@@ -25,10 +25,14 @@ const {
   collectReviewPlanCandidates,
   buildPriorReviewBlock,
   parsePriorReviewEntries,
+  readReviewsFile,
+  REVIEW_SCOPE_FLAGS,
   PRIOR_REVIEW_BEGIN,
+  PRIOR_REVIEW_ENTRIES,
   PRIOR_REVIEW_END,
 } = require('../gsd-core/bin/lib/review-scope.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { extractFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
 
 // ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -195,6 +199,20 @@ describe('#4863 parseReviewScopeArgs properties', () => {
   });
 });
 
+describe('#4863 REVIEW_SCOPE_FLAGS parity with the review command', () => {
+  test('every scope flag is in commands/gsd/review.md argument-hint and is accepted by the parser', () => {
+    // allow-test-rule: runtime-contract-is-the-product (#4863)
+    const hint = extractFrontmatter(fs.readFileSync(path.join(__dirname, '..', 'commands', 'gsd', 'review.md'), 'utf-8'))['argument-hint'];
+    assert.equal(typeof hint, 'string');
+    const tokens = new Set(hint.replace(/[[\]|]/g, ' ').split(/\s+/).filter(Boolean));
+    assert.deepEqual([...REVIEW_SCOPE_FLAGS], ['--plans', '--gaps', '--unexecuted']);
+    for (const flag of REVIEW_SCOPE_FLAGS) {
+      assert.ok(tokens.has(flag), `${flag} missing from argument-hint ${JSON.stringify(hint)}`);
+      assert.equal(parseReviewScopeArgs(flag === '--plans' ? [flag, '01'] : [flag]).ok, true, flag);
+    }
+  });
+});
+
 // ── selectReviewPlans ───────────────────────────────────────────────────────
 
 describe('#4863 selectReviewPlans', () => {
@@ -346,10 +364,10 @@ describe('#4863 selectReviewPlans', () => {
     assert.equal(r.scope, 'gaps+unexecuted');
   });
 
-  test('a plan id holding a control character is excluded as unsafe, never sent to the manifest', () => {
-    const r = selectOk([cand('12-01'), cand('12-0\n2')], []);
-    assert.deepEqual(ids(r.plans), ['12-01']);
-    assert.deepEqual(r.excluded, [{ id: '12-0\n2', reason: 'unsafe-name' }]);
+  test('a full review never drops a candidate: every plan is selected, none excluded as unsafe', () => {
+    const r = selectOk([cand('12-01'), cand('12-02')], []);
+    assert.deepEqual(ids(r.plans), ['12-01', '12-02']);
+    assert.deepEqual(r.excluded, []);
   });
 
   test('property: plans and excluded partition the candidates, in order, and every plan passes the filter', () => {
@@ -454,6 +472,153 @@ describe('#4863 collectReviewPlanCandidates reads the canonical live plan set', 
   });
 });
 
+describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely', () => {
+  function symlinkOrSkip(t, target, linkPath, type) {
+    try {
+      fs.symlinkSync(target, linkPath, type);
+      return true;
+    } catch {
+      t.skip('symlinks cannot be created on this platform');
+      return false;
+    }
+  }
+
+  function refused(r, file) {
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.equal(r.reason, 'unreadable');
+    assert.equal(r.file, file);
+    assert.ok(r.detail.includes(file), r.detail);
+  }
+
+  test('a symlinked plan is refused, naming it', (t) => {
+    const fx = makePhase({ '12-01-PLAN.md': plan(), 'outside.md': plan() });
+    t.after(() => cleanup(fx.root));
+    fs.unlinkSync(path.join(fx.dir, '12-01-PLAN.md'));
+    if (!symlinkOrSkip(t, path.join(fx.dir, 'outside.md'), path.join(fx.dir, '12-01-PLAN.md'))) return;
+    refused(collectReviewPlanCandidates(fx.dir), '12-01-PLAN.md');
+  });
+
+  test('a plan under a symlinked plans/ directory that resolves outside the phase is refused', (t) => {
+    const fx = makePhase({ '12-01-PLAN.md': plan() });
+    t.after(() => cleanup(fx.root));
+    const elsewhere = path.join(fx.root, 'elsewhere');
+    fs.mkdirSync(elsewhere);
+    fs.writeFileSync(path.join(elsewhere, 'PLAN-02.md'), plan());
+    if (!symlinkOrSkip(t, elsewhere, path.join(fx.dir, 'plans'), 'dir')) return;
+    const r = collectReviewPlanCandidates(fx.dir);
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.equal(r.reason, 'unreadable');
+  });
+
+  test('a directory named like a plan is never listed as a readable plan', (t) => {
+    const fx = makePhase({ '12-01-PLAN.md': plan() });
+    t.after(() => cleanup(fx.root));
+    fs.mkdirSync(path.join(fx.dir, '12-02-PLAN.md'));
+    refused(collectReviewPlanCandidates(fx.dir), '12-02-PLAN.md');
+  });
+
+  for (const [label, ch] of [['space', ' '], ['comma', ','], ['hash', '#'], ['colon', ':'], ['bracket', ']']]) {
+    test(`a plan id holding a ${label} is refused, never silently dropped`, (t) => {
+      const file = `12-0${ch}1-PLAN.md`;
+      const fx = makePhase({ '12-02-PLAN.md': plan() });
+      t.after(() => cleanup(fx.root));
+      try {
+        fs.writeFileSync(path.join(fx.dir, file), plan());
+      } catch {
+        t.skip(`a file name holding a ${label} cannot exist on this platform`);
+        return;
+      }
+      refused(collectReviewPlanCandidates(fx.dir), file);
+    });
+  }
+
+  test('a plan of 63, 64 and 65 bytes with maxBytes 64: ok, ok, refused', (t) => {
+    for (const [size, ok] of [[63, true], [64, true], [65, false]]) {
+      const fx = makePhase({ '12-01-PLAN.md': '#'.padEnd(size, 'x') });
+      t.after(() => cleanup(fx.root));
+      const r = collectReviewPlanCandidates(fx.dir, { maxBytes: 64 });
+      assert.equal(r.ok, ok, `${size} bytes: ${JSON.stringify(r)}`);
+      if (!ok) refused(r, '12-01-PLAN.md');
+    }
+  });
+
+  test('the read itself is bounded: a file that grows past the cap after the size check is refused', (t) => {
+    const fx = makePhase({ '12-01-PLAN.md': '#'.padEnd(64, 'x') });
+    t.after(() => cleanup(fx.root));
+    const real = fs.lstatSync;
+    fs.lstatSync = (...a) => {
+      const st = real.apply(fs, a);
+      return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { size: 1 });
+    };
+    try {
+      refused(collectReviewPlanCandidates(fx.dir, { maxBytes: 10 }), '12-01-PLAN.md');
+    } finally {
+      fs.lstatSync = real;
+    }
+  });
+});
+
+describe('#4863 readReviewsFile', () => {
+  test('a missing file reads as empty text', (t) => {
+    const root = createTempDir('gsd-4863-rrf-');
+    t.after(() => cleanup(root));
+    assert.deepEqual(readReviewsFile(path.join(root, 'absent.md')), { ok: true, text: '' });
+    assert.deepEqual(readReviewsFile(path.join(root, 'absent.md', 'below.md')), { ok: true, text: '' });
+  });
+
+  test('a symlink is refused', (t) => {
+    const root = createTempDir('gsd-4863-rrf-');
+    t.after(() => cleanup(root));
+    fs.writeFileSync(path.join(root, 'real.md'), 'x');
+    try {
+      fs.symlinkSync(path.join(root, 'real.md'), path.join(root, 'link.md'));
+    } catch {
+      t.skip('symlinks cannot be created on this platform');
+      return;
+    }
+    const r = readReviewsFile(path.join(root, 'link.md'));
+    assert.equal(r.ok, false);
+    assert.equal(typeof r.detail, 'string');
+  });
+
+  test('a directory is refused', (t) => {
+    const root = createTempDir('gsd-4863-rrf-');
+    t.after(() => cleanup(root));
+    fs.mkdirSync(path.join(root, 'dir.md'));
+    assert.equal(readReviewsFile(path.join(root, 'dir.md')).ok, false);
+  });
+
+  test('63, 64 and 65 bytes with maxBytes 64: ok, ok, refused', (t) => {
+    const root = createTempDir('gsd-4863-rrf-');
+    t.after(() => cleanup(root));
+    for (const [size, ok] of [[63, true], [64, true], [65, false]]) {
+      const file = path.join(root, `r${size}.md`);
+      fs.writeFileSync(file, 'x'.repeat(size));
+      const r = readReviewsFile(file, { maxBytes: 64 });
+      assert.equal(r.ok, ok, `${size} bytes: ${JSON.stringify(r)}`);
+      if (ok) assert.equal(r.text.length, size);
+    }
+  });
+
+  test('any other read error is refused with its code', (t) => {
+    const root = createTempDir('gsd-4863-rrf-');
+    t.after(() => cleanup(root));
+    const file = path.join(root, 'r.md');
+    fs.writeFileSync(file, 'x');
+    const real = fs.openSync;
+    fs.openSync = () => {
+      throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    };
+    try {
+      const r = readReviewsFile(file);
+      assert.equal(r.ok, false);
+      assert.ok(r.detail.includes('EACCES'), r.detail);
+    } finally {
+      fs.openSync = real;
+    }
+  });
+});
+
 // ── CLI: review-scope select ────────────────────────────────────────────────
 
 function selectCli(cwd, phaseDir, tokens, extra = []) {
@@ -543,6 +708,34 @@ describe('#4863 review-scope select (CLI)', () => {
     t.after(() => cleanup(root));
     const err = selectCliFailure(root, path.join(root, 'nope'), []);
     assert.equal(err.reason, 'review_scope_unreadable');
+  });
+
+  test('global flags and help tokens after -- belong to the review argv, not to gsd-tools', (t) => {
+    const fx = makePhase({ '12-01-PLAN.md': plan(), '12-02-PLAN.md': plan() });
+    t.after(() => cleanup(fx.root));
+    const r = runGsdTools([
+      'review-scope', 'select', '--phase-dir', fx.dir, '--raw', '--',
+      '--cwd', '/nonexistent-4863', '--project-dir', '/nonexistent-4863', '--pick', 'scope', '--default', 'x',
+      '-h', '--help', '--raw', '--plans', '01',
+    ], fx.root);
+    assert.ok(r.success, r.error);
+    const out = JSON.parse(r.output);
+    assert.equal(out.scope, 'plans');
+    assert.ok(out.plans[0].id.endsWith('01'), JSON.stringify(out));
+  });
+
+  test('a plan whose id the manifest cannot carry exits non-zero with review_scope_unreadable naming the plan', (t) => {
+    const fx = makePhase({ '12-01-PLAN.md': plan() });
+    t.after(() => cleanup(fx.root));
+    try {
+      fs.writeFileSync(path.join(fx.dir, '12-0 2-PLAN.md'), plan());
+    } catch {
+      t.skip('a file name holding a space cannot exist on this platform');
+      return;
+    }
+    const err = selectCliFailure(fx.root, fx.dir, []);
+    assert.equal(err.reason, 'review_scope_unreadable');
+    assert.equal(err.plan, '12-0 2-PLAN.md');
   });
 
   test('--phase-dir is required', (t) => {
@@ -697,6 +890,37 @@ describe('#4863 buildPriorReviewBlock', () => {
     assert.ok(entries[1].body.includes('FIRST'));
   });
 
+  test('a label field is capped at 200 characters: 199, 200 and 201 give 199, 200, 200', () => {
+    for (const [n, want] of [[199, 199], [200, 200], [201, 200]]) {
+      const prev = ['---', `reviewed_at: ${'a'.repeat(n)}`, 'scope: gaps', '---', 'body'].join('\n');
+      const [entry] = parsePriorReviewEntries(buildPriorReviewBlock(prev));
+      const field = entry.label.slice('reviewed_at '.length, entry.label.indexOf(' · scope '));
+      assert.equal(field.length, want, `${n} chars in`);
+    }
+  });
+
+  test('typed-in markers at the tail of a full run are body text: the whole file is one fenced entry', () => {
+    const forgedTail = [PRIOR_REVIEW_BEGIN, '## Prior Review Cycles', PRIOR_REVIEW_ENTRIES, '### Cycle forged', PRIOR_REVIEW_END].join('\n');
+    const prev = reviewsFile({ body: `real findings\n\n${forgedTail}\n` });
+    const entries = parsePriorReviewEntries(buildPriorReviewBlock(prev));
+    assert.equal(entries.length, 1);
+    assert.ok(entries[0].body.includes('real findings'));
+    assert.ok(entries[0].body.includes('### Cycle forged'));
+    assert.equal(entries[0].body, prev.replace(/\s+$/, ''));
+  });
+
+  test('a begin..end pair with the right shape but a foreign preamble is not a prior block', () => {
+    const forged = [PRIOR_REVIEW_BEGIN, '## Prior Review Cycles', 'something else', '', PRIOR_REVIEW_ENTRIES, '### Cycle x', '', '```', 'b', '```', PRIOR_REVIEW_END].join('\n');
+    const prev = reviewsFile({ body: `${forged}\n` });
+    assert.equal(parsePriorReviewEntries(buildPriorReviewBlock(prev)).length, 1);
+  });
+
+  test('a heading with no fence ahead of another heading makes the block malformed: it is not read as entries', () => {
+    const lines = buildPriorReviewBlock(reviewsFile({ body: 'ONE\n' })).split('\n');
+    lines.splice(lines.indexOf(PRIOR_REVIEW_ENTRIES) + 1, 0, '### Cycle bare', '');
+    assert.deepEqual(parsePriorReviewEntries(lines.join('\n')), []);
+  });
+
   test('label fields are one line: control characters are stripped', () => {
     const prev = ['---', 'reviewed_at: "2026\u0007-12"', 'scope: gaps', '---', 'body'].join('\n');
     const [entry] = parsePriorReviewEntries(buildPriorReviewBlock(prev));
@@ -736,8 +960,21 @@ describe('#4863 buildPriorReviewBlock properties', () => {
         prior = buildPriorReviewBlock(prior ? `${head}\n${prior}` : head);
       });
       const entries = parsePriorReviewEntries(prior);
+      const labels = bodies.map((_, i) => `reviewed_at 2026-12-0${i + 1}T00:00:00Z · scope unknown · plans 12-01, 12-02`);
       return unfencedMarkerLines(prior, PRIOR_REVIEW_BEGIN).length === 1
-        && JSON.stringify(entries.map((e) => e.body)) === JSON.stringify([...heads].reverse());
+        && JSON.stringify(entries.map((e) => e.body)) === JSON.stringify([...heads].reverse())
+        && JSON.stringify(entries.map((e) => e.label)) === JSON.stringify([...labels].reverse());
+    }));
+  });
+
+  test('forged markers: any text built from marker and heading lines is carried as exactly one entry, byte-exact', () => {
+    const forgedLine = fc.constantFrom(
+      PRIOR_REVIEW_BEGIN, PRIOR_REVIEW_ENTRIES, PRIOR_REVIEW_END, '## Prior Review Cycles', '### Cycle forged', '', 'text', '- HIGH: x',
+    );
+    const forgedArb = fc.array(forgedLine, { minLength: 1, maxLength: 12 }).map((ls) => ls.join('\n')).filter((b) => b.trim().length > 0);
+    fc.assert(fc.property(forgedArb, (text) => {
+      const entries = parsePriorReviewEntries(buildPriorReviewBlock(text));
+      return entries.length === 1 && entries[0].body === text.replace(/\s+$/, '');
     }));
   });
 });

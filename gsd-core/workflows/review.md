@@ -212,7 +212,8 @@ fi
 **If this block prints `REVIEW_SCOPE_REFUSED`, stop the run here.** Relay the error above it
 verbatim (it lists the valid plan ids) and do not continue to `build_prompt`: a review of a
 different set of plans than the user named is not a review of what was asked for. A phase with no
-plans at all and no scope flag is not refused; it has nothing to review, so report that and stop.
+plans at all and no scope flag is not refused: it continues as before, with no plan content and a
+manifest that reads `Total plans in this review: 0`.
 
 Then read:
 1. `.planning/PROJECT.md` (first 80 lines — project context)
@@ -811,14 +812,32 @@ read_check:               # only present if a lane failed its proof-of-reading c
 ### Divergent Views
 {where reviewers disagreed — worth investigating}
 
-{contents of {run_dir}/.prior-review-block.md, verbatim — only when that file is non-empty}
 ```
 
-**The prior-review block (#4863) is the last content of the file.** When
-`{run_dir}/.prior-review-block.md` is non-empty, append it byte for byte after everything else, with
-nothing after it: the next scoped run finds it by its closing marker on the file's last non-blank
-line, and flattens it into its own block instead of nesting it. Never edit, summarize or re-order its
-entries. When the file is empty (a full run, or no earlier review), write no prior-review section.
+**Write no prior-review section yourself (#4863).** After `REVIEWS.md` is written, this block
+appends `{run_dir}/.prior-review-block.md` to it byte for byte when that file is non-empty, so the
+carried findings never pass through a rewrite. The block must be the last content of the file: the
+next scoped run finds it by its closing marker on the last non-blank line and flattens it into its own
+block. A full run, or a phase with no earlier review, leaves the file empty and appends nothing.
+
+```bash
+RUN_DIR="{run_dir}"   # from gather_context
+REVIEWS_FILE="{phase_dir}/{padded_phase}-REVIEWS.md"
+PRIOR_BLOCK="${RUN_DIR}/.prior-review-block.md"
+if [ -s "$PRIOR_BLOCK" ]; then
+  if [ ! -f "$REVIEWS_FILE" ] || grep -qxF '<!-- gsd:prior-review:begin -->' "$REVIEWS_FILE"; then
+    echo "REVIEW_SCOPE_CARRY_FAILED: ${REVIEWS_FILE} is missing or already holds a prior-review section; write it again from this cycle's reviews alone, then rerun this block." >&2
+    false
+  elif ! { printf '\n' >> "$REVIEWS_FILE" && cat "$PRIOR_BLOCK" >> "$REVIEWS_FILE"; }; then
+    echo "REVIEW_SCOPE_CARRY_FAILED: the carried prior-review block could not be appended to ${REVIEWS_FILE}." >&2
+    false
+  fi
+fi
+```
+
+**If this block prints `REVIEW_SCOPE_CARRY_FAILED`, do NOT run the commit below.** Rewrite
+`REVIEWS.md` from this cycle's reviews alone (no prior-review section) and run this block again, or
+relay the error verbatim and keep the run directory.
 
 Commit (only reached when `TOTAL_LANE_FAILURE` and `ALL_LANES_SKIPPED` are both `false` — the
 gate above):

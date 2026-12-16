@@ -309,6 +309,7 @@ tests/review-parallel-lanes.test.cjs	baseline (#6551)
 tests/review-plan-coverage-manifest.test.cjs	baseline (#6551)
 tests/review-read-check.test.cjs	#5491: joins the tier: it spawns `mkfifo` through the process seam (runHook interpreter) for its FIFO-plan containment cases, which carry the win32 skip
 tests/review-scope-workflow.test.cjs	#4863: joins the tier: it runs the shipped review.md scope and carry fences under bash (Git Bash on win32) through the process seam, real Windows signal for the argv split, the gsd_run passthrough and the temp-file script transport
+tests/review-scope.test.cjs	#4863: joins the tier: it refuses symlinked plans, a symlinked plans/ directory and REVIEWS.md symlinks (symlink creation needs privilege on Windows, those rows skip there) and file names holding `:` or `#`, which Windows cannot create
 tests/reviewer-step-dispatch.test.cjs	baseline (#6551)
 tests/revision-remediation-binding.test.cjs	baseline (#6551)
 tests/roadmap-upgrade-bracket.test.cjs	baseline (#6551)

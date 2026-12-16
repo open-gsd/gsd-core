@@ -118,7 +118,7 @@ function extractAllBashBlocks() {
  * block expects from prompt assembly. cwd is a dir with no .planning/, so the
  * literal-path `[ -f .planning/... ]` guards take their absent branch.
  */
-function buildFixture(phaseFiles) {
+function buildFixture(phaseFiles, selectedIds) {
   const root = createTempDir('gsd-3300-');
   const phaseDir = path.join(root, 'phase');
   const runDir = path.join(root, 'run');
@@ -128,7 +128,9 @@ function buildFixture(phaseFiles) {
     fs.writeFileSync(path.join(phaseDir, name), body);
   }
   // #4863: the manifest ids come from the `review-scope select` output (`.review-scope.json`).
-  const ids = Object.keys(phaseFiles).filter((n) => n.endsWith('-PLAN.md')).map((n) => n.replace(/-PLAN\.md$/, ''));
+  // `selectedIds` narrows the selection below the phase directory's plans (a scoped run).
+  const ids = selectedIds
+    ?? Object.keys(phaseFiles).filter((n) => n.endsWith('-PLAN.md')).map((n) => n.replace(/-PLAN\.md$/, ''));
   fs.writeFileSync(
     path.join(runDir, '.review-scope.json'),
     JSON.stringify({
@@ -210,12 +212,6 @@ function runBlockWithOpenStdin(shell, body, fx) {
 const readIfPresent = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
 
 describe('#3300 build_prompt optional-section guards under nullglob', () => {
-  test('the manifest block reads the review selection, not a phase-directory glob (#4863)', () => {
-    const body = extractBuildPromptBlock();
-    assert.ok(body.includes('.review-scope.json'), 'block must read the review selection from .review-scope.json');
-    assert.ok(!body.includes('*-PLAN.md'), 'block must not glob *-PLAN.md in the phase directory');
-  });
-
   for (const shell of SHELLS) {
     test(`[${shell.name}] absent optional sources: no context/research output file is created at all`, (t) => {
       const fx = buildFixture({ '01-PLAN.md': 'plan\n' }); // the common case: PLAN only
@@ -251,6 +247,17 @@ describe('#3300 build_prompt optional-section guards under nullglob', () => {
       assert.strictEqual(readIfPresent(path.join(fx.runDir, 'gsd-review-research.md')), null);
       // The plans manifest is the one thing the block still owns.
       assert.match(readIfPresent(path.join(fx.runDir, '.plans-manifest.md')), /Total plans in this review: 1/);
+    });
+
+    test(`[${shell.name}] the manifest lists the selected plans, not every plan in the phase directory (#4863)`, (t) => {
+      const fx = buildFixture({ '01-PLAN.md': 'plan one\n', '02-PLAN.md': 'plan two\n' }, ['01']);
+      t.after(() => cleanup(fx.root));
+      const res = runBlock(shell, extractBuildPromptBlock(), fx);
+      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      const manifest = readIfPresent(path.join(fx.runDir, '.plans-manifest.md'));
+      assert.match(manifest, /^- 01$/m);
+      assert.doesNotMatch(manifest, /^- 02$/m);
+      assert.match(manifest, /Total plans in this review: 1/);
     });
 
     test(`[${shell.name}] open, unconsumed stdin pipe: block completes within ${STDIN_BOUND_MS}ms`, async (t) => {

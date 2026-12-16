@@ -923,6 +923,20 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
     assert.strictEqual(result.stdout.trim(), 'antigravity,codex');
   });
 
+  test('review-lane explicit-from-argv reads a help token after -- as a candidate flag, not a request for help (#4863)', () => {
+    const withHelp = runNode(
+      [GSD_TOOLS_BIN, 'review-lane', 'explicit-from-argv', '--raw', '--', '--claude', '-h'],
+      { cwd: REPO_ROOT },
+    );
+    const without = runNode(
+      [GSD_TOOLS_BIN, 'review-lane', 'explicit-from-argv', '--raw', '--', '--claude'],
+      { cwd: REPO_ROOT },
+    );
+    assert.strictEqual(withHelp.exitCode, 0, `expected exit 0, stderr: ${withHelp.stderr || ''}`);
+    assert.strictEqual(without.exitCode, 0, `expected exit 0, stderr: ${without.stderr || ''}`);
+    assert.strictEqual(withHelp.stdout, without.stdout);
+  });
+
   test('review-lane explicit-from-argv resolves to empty when no known flag is present', () => {
     const result = runNode(
       [GSD_TOOLS_BIN, 'review-lane', 'explicit-from-argv', '--'],

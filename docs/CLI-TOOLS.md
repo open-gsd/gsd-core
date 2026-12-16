@@ -32,7 +32,7 @@ node gsd-tools.cjs <command> [args] [--raw] [--cwd <path>]
 | `--ws <name>`       | Workstream context for `.planning/workstreams/<name>` paths |
 | `--pick <field>`    | Extract one field from a command's JSON output — see [`--pick <field>` contract](#--pick-field-contract) below |
 
-These global flags are read once, before the command runs, and are never passed on to the command. The full global set is recorded under `global` in [`CLI-SURFACE-MANIFEST.json`](CLI-SURFACE-MANIFEST.json). Besides the flags above, it includes `--project-dir`, `--default`, `--json-errors` and `--exit-contract=<v>`.
+These global flags are read once, before the command runs, and are never passed on to the command. The full global set is recorded under `global` in [`CLI-SURFACE-MANIFEST.json`](CLI-SURFACE-MANIFEST.json). Besides the flags above, it includes `--project-dir`, `--default`, `--json-errors` and `--exit-contract=<v>`. Global flags are read only before a bare `--`: every token after it belongs to the command (`run-with-timeout 30 -- <child command>`, `review-scope select … -- <review arguments>`), so a `--cwd`, `--pick`, `--raw` or `-h` there is passed through instead of being taken by gsd-tools (#4863).
 
 ---
 
@@ -1949,7 +1949,7 @@ gsd-tools review-scope carry --reviews-file <path> [--raw]
 
 Picks the plans a `/gsd-review` run covers and carries the previous `REVIEWS.md` forward (#4863). Neither subcommand needs a `.planning/` root or writes a file.
 
-- **`select`** reads only `--plans <id,...>`, `--gaps` and `--unexecuted` from the tokens after `--` and ignores every other token, so the whole review argument list can be passed through. The candidates are the phase's live plans in phase order: root `*-PLAN.md` files and nested `plans/PLAN-NN.md` files, minus superseded plans, with the `executed` and `gap_closure` facts `phase-plan-index` reports. It prints `{ scope, total, plans: [{ id, file, path, gap_closure, executed }], excluded: [{ id, reason }] }`, where `scope` is `full`, `plans`, `gaps`, `unexecuted` or `gaps+unexecuted`, `path` is absolute with `/` separators, and `reason` is `not-named`, `not-gap-closure`, `executed` or `unsafe-name` (a file name holding a control character, which never reaches the prompt). A `--plans` id matches a full id exactly, or else the part after its last `-` (`.md` removed).
+- **`select`** reads only `--plans <id,...>`, `--gaps` and `--unexecuted` from the tokens after `--` and ignores every other token, so the whole review argument list can be passed through. The candidates are the phase's live plans in phase order: root `*-PLAN.md` files and nested `plans/PLAN-NN.md` files, minus superseded plans, with the `executed` and `gap_closure` facts `phase-plan-index` reports. It prints `{ scope, total, plans: [{ id, file, path, gap_closure, executed }], excluded: [{ id, reason }] }`, where `scope` is `full`, `plans`, `gaps`, `unexecuted` or `gaps+unexecuted`, `path` is absolute with `/` separators, and `reason` is `not-named`, `not-gap-closure` or `executed`. A plan is never dropped silently: a plan the review cannot send safely stops the run with `review_scope_unreadable` instead (see the table). A `--plans` id matches a full id exactly, or else the part after its last `-` (`.md` removed).
 
   | Reason | When | Extra JSON fields |
   |---|---|---|
@@ -1957,9 +1957,9 @@ Picks the plans a `/gsd-review` run covers and carries the previous `REVIEWS.md`
   | `review_scope_plan_not_found` | a named id matches no plan | `missing`, `available` |
   | `review_scope_plan_ambiguous` | a short id matches more than one plan | `token`, `matches` |
   | `review_scope_empty` | `--gaps`/`--unexecuted` leave no plan | `scope` |
-  | `review_scope_unreadable` | the phase directory, its `plans/` directory or a plan file cannot be read | |
+  | `review_scope_unreadable` | the phase directory, its `plans/` directory or a plan file cannot be read; or a plan is a symbolic link, resolves outside the phase directory, is not a regular file, is larger than 4 MiB, or has an id holding a character other than a letter, digit, `.`, `_`, `/` or `-` | `plan` when one plan is named |
 
-- **`carry`** prints the prior-review block a scoped run appends to `REVIEWS.md`: the current file's body (its live Plan-Revision Conflicts block removed, since the workflow keeps that separately) inside a fence longer than any backtick run it holds, labelled from its `reviewed_at`, `scope` and `plans_reviewed`, followed by the older cycles that file already carried, so the chain stays flat and newest first. A missing file prints nothing. A path that exists but cannot be read as a file exits with `review_scope_unreadable`. Without `--raw` the result is `{ carried, block }`.
+- **`carry`** prints the prior-review block a scoped run appends to `REVIEWS.md`: the current file's body (its live Plan-Revision Conflicts block removed, since the workflow keeps that separately) inside a fence longer than any backtick run it holds, labelled from its `reviewed_at`, `scope` and `plans_reviewed`, followed by the older cycles that file already carried, so the chain stays flat and newest first. A missing file prints nothing. A symbolic link, a path that is not a regular file, a file larger than 4 MiB, or one that cannot be read exits with `review_scope_unreadable`. Without `--raw` the result is `{ carried, block }`.
 
 ### Loop hooks
 

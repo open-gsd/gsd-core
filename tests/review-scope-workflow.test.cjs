@@ -13,6 +13,9 @@
  *   2. write_reviews carry fence: writes `{run_dir}/.prior-review-block.md`
  *      (empty for a full run or a missing REVIEWS file) and stops with
  *      REVIEW_SCOPE_CARRY_FAILED when carry fails.
+ *   3. write_reviews append fence: appends that block to the freshly written
+ *      REVIEWS.md, and stops with REVIEW_SCOPE_CARRY_FAILED rather than write a
+ *      second prior-review section or a file that does not exist.
  * Scripts travel as temp files, never `bash -c <script>` (#2650), through the
  * process seam.
  */
@@ -28,7 +31,7 @@ const {
 } = require('./helpers.cjs');
 const { runHook, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
-const { buildPriorReviewBlock, PRIOR_REVIEW_BEGIN } = require('../gsd-core/bin/lib/review-scope.cjs');
+const { buildPriorReviewBlock, parsePriorReviewEntries, PRIOR_REVIEW_BEGIN } = require('../gsd-core/bin/lib/review-scope.cjs');
 
 const REVIEW_WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'review.md');
 const TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -67,6 +70,11 @@ const scopeFence = () => bashFence(
 const carryFence = () => bashFence(
   (body) => body.includes('review-scope carry'),
   'no ```bash fence of review.md (+steps) calls `review-scope carry` — carry fence anchor drifted',
+);
+
+const appendFence = () => bashFence(
+  (body) => body.includes('cat "$PRIOR_BLOCK" >> "$REVIEWS_FILE"'),
+  'no ```bash fence of review.md (+steps) appends "$PRIOR_BLOCK" to "$REVIEWS_FILE" — append fence anchor drifted',
 );
 
 const GSD_RUN_STUB = `gsd_run() { node '${TOOLS.replace(/'/g, "'\\''")}' "$@"; }\n`;
@@ -226,6 +234,73 @@ describe('#4863 write_reviews carry fence', () => {
         `stderr must name REVIEW_SCOPE_CARRY_FAILED: ${res.stderr}`,
       );
       assert.ok(!fs.existsSync(blockPath(fx)), '.prior-review-block.md must not exist after a failure');
+    });
+  }
+});
+
+describe('#4863 write_reviews append fence', () => {
+  const PREV = '---\nphase: 12\nreviewed_at: 2026-12-01T00:00:00Z\nplans_reviewed: [12-01]\n---\n\n# Cross-AI Plan Review — Phase 12\n\n## Claude Review\n\nok\n';
+  const FRESH = '---\nphase: 12\nreviewed_at: 2026-12-02T00:00:00Z\nplans_reviewed: [12-02]\n---\n\n# Cross-AI Plan Review — Phase 12\n\n## Claude Review\n\nnew findings\n';
+  const BLOCK = buildPriorReviewBlock(PREV);
+
+  const runAppend = (shell, fx) => runFence(shell, appendFence(), fx.root, {
+    runDir: fx.runDir, phaseDir: fx.phaseDir, paddedPhase: '12',
+  });
+  const blockPath = (fx) => path.join(fx.runDir, '.prior-review-block.md');
+  const reviewsPath = (fx) => path.join(fx.phaseDir, '12-REVIEWS.md');
+
+  for (const shell of SHELLS) {
+    test(`[${shell.name}] a non-empty block is appended after the fresh REVIEWS.md`, (t) => {
+      const fx = makeFixture({});
+      t.after(() => cleanup(fx.root));
+      fs.writeFileSync(blockPath(fx), BLOCK);
+      fs.writeFileSync(reviewsPath(fx), FRESH);
+      const res = runAppend(shell, fx);
+      assert.strictEqual(res.status, 0, `fence exited ${res.status}: ${res.stderr}`);
+      const result = fs.readFileSync(reviewsPath(fx), 'utf8');
+      assert.strictEqual(result, `${FRESH}\n${BLOCK}`);
+      // Parity: the fence's literal begin marker must be the module's PRIOR_REVIEW_BEGIN.
+      const entries = parsePriorReviewEntries(result);
+      assert.ok(entries.length > 0, 'the module must find the carried entries in the appended file');
+      assert.deepEqual(entries, parsePriorReviewEntries(`${PREV}\n${BLOCK}`));
+    });
+
+    test(`[${shell.name}] a REVIEWS.md that already holds a prior-review section stops the run`, (t) => {
+      const fx = makeFixture({});
+      t.after(() => cleanup(fx.root));
+      fs.writeFileSync(blockPath(fx), BLOCK);
+      const already = `${FRESH}\n${PRIOR_REVIEW_BEGIN}\nstale\n`;
+      fs.writeFileSync(reviewsPath(fx), already);
+      const res = runAppend(shell, fx);
+      assert.notStrictEqual(res.status, 0, 'a duplicate prior-review section must exit non-zero');
+      assert.ok(
+        res.stderr.includes('REVIEW_SCOPE_CARRY_FAILED'),
+        `stderr must name REVIEW_SCOPE_CARRY_FAILED: ${res.stderr}`,
+      );
+      assert.strictEqual(fs.readFileSync(reviewsPath(fx), 'utf8'), already, 'REVIEWS.md must be unchanged');
+    });
+
+    test(`[${shell.name}] a missing REVIEWS.md stops the run and creates nothing`, (t) => {
+      const fx = makeFixture({});
+      t.after(() => cleanup(fx.root));
+      fs.writeFileSync(blockPath(fx), BLOCK);
+      const res = runAppend(shell, fx);
+      assert.notStrictEqual(res.status, 0, 'a missing REVIEWS.md must exit non-zero');
+      assert.ok(
+        res.stderr.includes('REVIEW_SCOPE_CARRY_FAILED'),
+        `stderr must name REVIEW_SCOPE_CARRY_FAILED: ${res.stderr}`,
+      );
+      assert.ok(!fs.existsSync(reviewsPath(fx)), 'REVIEWS.md must not be created');
+    });
+
+    test(`[${shell.name}] an empty block (full run) leaves REVIEWS.md untouched`, (t) => {
+      const fx = makeFixture({});
+      t.after(() => cleanup(fx.root));
+      fs.writeFileSync(blockPath(fx), '');
+      fs.writeFileSync(reviewsPath(fx), FRESH);
+      const res = runAppend(shell, fx);
+      assert.strictEqual(res.status, 0, `fence exited ${res.status}: ${res.stderr}`);
+      assert.strictEqual(fs.readFileSync(reviewsPath(fx), 'utf8'), FRESH);
     });
   }
 });

@@ -15,6 +15,7 @@ import frontmatter from './frontmatter.cjs';
 import planScan from './plan-scan.cjs';
 import { scanFencedBlocks } from './markdown-sectionizer.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
+import { tryWithinRoot, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4863 CJS interop import, as in the sibling modules
 import io = require('./io.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4863 CJS interop import, as in the sibling modules
@@ -39,6 +40,22 @@ const CONFLICTS_BEGIN = '<!-- gsd:plan-revision-conflicts:begin -->';
 const CONFLICTS_END = '<!-- gsd:plan-revision-conflicts:end -->';
 
 const LABEL_FIELD_CAP = 200;
+
+/** The review flags `parseReviewScopeArgs` reads; `commands/gsd/review.md` must list each in its argument-hint. */
+export const REVIEW_SCOPE_FLAGS = Object.freeze(['--plans', '--gaps', '--unexecuted'] as const);
+const [PLANS_FLAG, GAPS_FLAG, UNEXECUTED_FLAG] = REVIEW_SCOPE_FLAGS;
+
+/** The most bytes of one plan file or REVIEWS.md this module reads. */
+export const REVIEW_SCOPE_READ_CAP_BYTES = 4 * 1024 * 1024;
+
+/** A plan id is written into YAML flow sequences, `while read` loops and `####` headers: letters, digits and `. _ / -` only. */
+const SAFE_PLAN_ID = /^[\p{L}\p{N}._/-]+$/u;
+
+const SCOPE_FLAG_TEXT: Readonly<Record<'gaps' | 'unexecuted' | 'gaps+unexecuted', string>> = {
+  gaps: GAPS_FLAG,
+  unexecuted: UNEXECUTED_FLAG,
+  'gaps+unexecuted': `${GAPS_FLAG} ${UNEXECUTED_FLAG}`,
+};
 
 export interface ReviewScopeRequest {
   plans: string[] | null;
@@ -72,7 +89,11 @@ export type SelectReviewPlansResult =
 
 export type CollectReviewPlanCandidatesResult =
   | { ok: true; candidates: ReviewPlanCandidate[] }
-  | { ok: false; reason: 'unreadable'; detail: string };
+  | { ok: false; reason: 'unreadable'; detail: string; file?: string };
+
+export type ReadReviewsFileResult =
+  | { ok: true; text: string }
+  | { ok: false; detail: string };
 
 export interface PriorReviewEntry {
   label: string;
@@ -90,7 +111,7 @@ function splitPlanList(value: string): string[] | null {
   return [...new Set(parts)];
 }
 
-const PLANS_NEEDS_LIST = '--plans needs a comma-separated list of plan ids';
+const PLANS_NEEDS_LIST = `${PLANS_FLAG} needs a comma-separated list of plan ids`;
 
 export function parseReviewScopeArgs(tokens: readonly string[]): ParseReviewScopeResult {
   let plans: string[] | null = null;
@@ -98,41 +119,43 @@ export function parseReviewScopeArgs(tokens: readonly string[]): ParseReviewScop
   let unexecuted = false;
   for (let i = 0; i < tokens.length; i++) {
     const tok = String(tokens[i]);
-    if (tok === '--gaps') {
+    if (tok === GAPS_FLAG) {
       gaps = true;
-    } else if (tok === '--unexecuted') {
+    } else if (tok === UNEXECUTED_FLAG) {
       unexecuted = true;
-    } else if (tok.startsWith('--gaps=') || tok.startsWith('--unexecuted=')) {
-      return usage(`${formatDiagnosticToken(tok)}: ${tok.startsWith('--gaps=') ? '--gaps' : '--unexecuted'} takes no value`);
-    } else if (tok === '--plans' || tok.startsWith('--plans=')) {
-      if (plans !== null) return usage('--plans given more than once');
+    } else if (tok.startsWith(`${GAPS_FLAG}=`) || tok.startsWith(`${UNEXECUTED_FLAG}=`)) {
+      return usage(`${formatDiagnosticToken(tok)}: ${tok.startsWith(`${GAPS_FLAG}=`) ? GAPS_FLAG : UNEXECUTED_FLAG} takes no value`);
+    } else if (tok === PLANS_FLAG || tok.startsWith(`${PLANS_FLAG}=`)) {
+      if (plans !== null) return usage(`${PLANS_FLAG} given more than once`);
       let value: string | undefined;
-      if (tok === '--plans') {
+      if (tok === PLANS_FLAG) {
         value = i + 1 < tokens.length ? String(tokens[i + 1]) : undefined;
         i++;
         if (value === undefined || value.startsWith('-')) {
           return usage(value === undefined ? PLANS_NEEDS_LIST : `${PLANS_NEEDS_LIST}, got ${formatDiagnosticToken(value)}`);
         }
       } else {
-        value = tok.slice('--plans='.length);
+        value = tok.slice(`${PLANS_FLAG}=`.length);
       }
       const list = splitPlanList(value);
       if (list === null) return usage(`${PLANS_NEEDS_LIST}, got ${formatDiagnosticToken(value)}`);
       plans = list;
     } else if (tok.startsWith(',')) {
-      return usage(`stray plan id list fragment ${formatDiagnosticToken(tok)}: write the whole list as one token, --plans 20,21`);
+      return usage(`stray plan id list fragment ${formatDiagnosticToken(tok)}: write the whole list as one token, ${PLANS_FLAG} 20,21`);
     }
   }
-  if (plans !== null && (gaps || unexecuted)) return usage('--plans cannot be combined with --gaps or --unexecuted');
+  if (plans !== null && (gaps || unexecuted)) return usage(`${PLANS_FLAG} cannot be combined with ${GAPS_FLAG} or ${UNEXECUTED_FLAG}`);
   return { ok: true, request: { plans, gaps, unexecuted } };
 }
 
-function hasControlChar(text: string): boolean {
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (c < 0x20 || c === 0x7f) return true;
-  }
-  return false;
+function isControlCode(c: number): boolean {
+  return c < 0x20 || c === 0x7f;
+}
+
+/** Why a plan id cannot be written into a review prompt, or null when it is safe. */
+function planIdProblem(id: string): string | null {
+  const bad = !SAFE_PLAN_ID.test(id) || id.startsWith('/') || id.split('/').includes('..');
+  return bad ? 'its id holds a character a plan id may not contain' : null;
 }
 
 /** The short id of a plan id: the text after its last `-`, minus a trailing `.md`; none without a `-`. */
@@ -145,29 +168,24 @@ function shortId(id: string): string | null {
 
 export function selectReviewPlans(candidates: readonly ReviewPlanCandidate[], request: ReviewScopeRequest): SelectReviewPlansResult {
   const excluded: ExcludedPlan[] = [];
-  const safe: ReviewPlanCandidate[] = [];
-  for (const c of candidates) {
-    if (hasControlChar(c.id)) excluded.push({ id: c.id, reason: 'unsafe-name' });
-    else safe.push(c);
-  }
 
   if (request.plans !== null) {
     const chosen = new Set<ReviewPlanCandidate>();
     const missing: string[] = [];
     for (const token of request.plans) {
-      const exact = safe.find((c) => c.id === token);
+      const exact = candidates.find((c) => c.id === token);
       if (exact) {
         chosen.add(exact);
         continue;
       }
-      const matches = safe.filter((c) => shortId(c.id) === token);
+      const matches = candidates.filter((c) => shortId(c.id) === token);
       if (matches.length === 0) missing.push(token);
       else if (matches.length > 1) return { ok: false, reason: 'plan_ambiguous', token, matches: matches.map((c) => c.id) };
       else chosen.add(matches[0]);
     }
-    if (missing.length > 0) return { ok: false, reason: 'plan_not_found', missing, available: safe.map((c) => c.id) };
+    if (missing.length > 0) return { ok: false, reason: 'plan_not_found', missing, available: candidates.map((c) => c.id) };
     const plans: ReviewPlanCandidate[] = [];
-    for (const c of safe) {
+    for (const c of candidates) {
       if (chosen.has(c)) plans.push(c);
       else excluded.push({ id: c.id, reason: 'not-named' });
     }
@@ -175,9 +193,9 @@ export function selectReviewPlans(candidates: readonly ReviewPlanCandidate[], re
   }
 
   if (request.gaps || request.unexecuted) {
-    const scope: ReviewScopeName = request.gaps && request.unexecuted ? 'gaps+unexecuted' : request.gaps ? 'gaps' : 'unexecuted';
+    const scope: 'gaps' | 'unexecuted' | 'gaps+unexecuted' = request.gaps && request.unexecuted ? 'gaps+unexecuted' : request.gaps ? 'gaps' : 'unexecuted';
     const plans: ReviewPlanCandidate[] = [];
-    for (const c of safe) {
+    for (const c of candidates) {
       if (request.gaps && !c.gapClosure) excluded.push({ id: c.id, reason: 'not-gap-closure' });
       else if (request.unexecuted && c.executed) excluded.push({ id: c.id, reason: 'executed' });
       else plans.push(c);
@@ -186,15 +204,49 @@ export function selectReviewPlans(candidates: readonly ReviewPlanCandidate[], re
       const filter = request.gaps && request.unexecuted
         ? 'gap-closure plans with no completion record'
         : request.gaps ? 'gap-closure plans' : 'plans with no completion record';
-      return { ok: false, reason: 'empty', scope, detail: `--${scope.replace('+', ' --')} selects no plan: this phase has no ${filter}` };
+      return { ok: false, reason: 'empty', scope, detail: `${SCOPE_FLAG_TEXT[scope]} selects no plan: this phase has no ${filter}` };
     }
     return { ok: true, scope, plans, excluded };
   }
 
-  return { ok: true, scope: 'full', plans: safe, excluded };
+  return { ok: true, scope: 'full', plans: [...candidates], excluded };
 }
 
-export function collectReviewPlanCandidates(phaseDir: string): CollectReviewPlanCandidatesResult {
+/**
+ * Read `file` through one fd bounded to `maxBytes + 1` bytes, so a file that grows or is a device
+ * cannot be read whole. Throws `RangeError` past the cap; any fs error propagates.
+ */
+function readBounded(file: string, maxBytes: number): string {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(maxBytes + 1);
+    let total = 0;
+    while (total < buf.length) {
+      const n = fs.readSync(fd, buf, total, buf.length - total, total);
+      if (n === 0) break;
+      total += n;
+    }
+    if (total > maxBytes) throw new RangeError(`is larger than ${maxBytes} bytes`);
+    return buf.toString('utf8', 0, total);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** Why `file` is not a regular, in-tree, capped file, or null when it is. `root` is the realpath of the allowed tree, or null for none. */
+function notReadableFile(file: string, root: string | null, maxBytes: number): string | null {
+  const st = fs.lstatSync(file);
+  if (st.isSymbolicLink()) return 'is a symbolic link';
+  if (root !== null && tryWithinRoot(file, root, PathAcceptance.AbsoluteInsideRoot) === null) return 'resolves outside the phase directory';
+  if (!st.isFile()) return 'is not a regular file';
+  if (st.size > maxBytes) return `is larger than ${maxBytes} bytes`;
+  return null;
+}
+
+export function collectReviewPlanCandidates(
+  phaseDir: string,
+  { maxBytes = REVIEW_SCOPE_READ_CAP_BYTES }: { maxBytes?: number } = {},
+): CollectReviewPlanCandidatesResult {
   try {
     const scan = planScan.scanPhasePlans(phaseDir);
     if (scan.scope !== SCOPE.COMPLETE) {
@@ -204,15 +256,52 @@ export function collectReviewPlanCandidates(phaseDir: string): CollectReviewPlan
     const planFiles = scan.planFiles.filter(planScan.isCanonicalPlanFile).sort();
     const countable = scan.summaryFiles.filter((f) => !isSummaryFileBlocked(path.join(phaseDir, f)));
     const unsummarized = new Set(findUnsummarizedPlans(planFiles, countable));
-    const candidates: ReviewPlanCandidate[] = planFiles.map((file) => {
-      const planPath = path.join(phaseDir, file);
-      const doc = parsePlanDocument(fs.readFileSync(planPath, 'utf-8'), planPath);
-      return { id: planIdFromFile(file) || file, file, gapClosure: doc.gapClosure, executed: !unsummarized.has(file) };
+    const root = fs.realpathSync(phaseDir);
+    const refuse = (file: string, why: string): CollectReviewPlanCandidatesResult => ({
+      ok: false,
+      reason: 'unreadable',
+      detail: `plan ${formatDiagnosticToken(file)} ${why}, so it cannot be scoped`,
+      file,
     });
+    const candidates: ReviewPlanCandidate[] = [];
+    for (const file of planFiles) {
+      const id = planIdFromFile(file) || file;
+      if (planIdProblem(id) !== null) return refuse(file, 'has an id holding a character a plan id may not contain');
+      const planPath = path.join(phaseDir, file);
+      const why = notReadableFile(planPath, root, maxBytes);
+      if (why !== null) return refuse(file, why);
+      let text: string;
+      try {
+        text = readBounded(planPath, maxBytes);
+      } catch (e) {
+        if (e instanceof RangeError) return refuse(file, e.message);
+        throw e;
+      }
+      const doc = parsePlanDocument(text, planPath);
+      candidates.push({ id, file, gapClosure: doc.gapClosure, executed: !unsummarized.has(file) });
+    }
     return { ok: true, candidates };
   } catch (e) {
     const err = e as { code?: string; message?: string };
     return { ok: false, reason: 'unreadable', detail: String(err.code || err.message || e) };
+  }
+}
+
+/** Read the previous REVIEWS.md: `''` when absent; refused for a symlink, a non-regular file, a file over the cap or a read error. */
+export function readReviewsFile(
+  file: string,
+  { maxBytes = REVIEW_SCOPE_READ_CAP_BYTES }: { maxBytes?: number } = {},
+): ReadReviewsFileResult {
+  const named = formatDiagnosticToken(file);
+  try {
+    const why = notReadableFile(file, null, maxBytes);
+    if (why !== null) return { ok: false, detail: `cannot read ${named}: it ${why}` };
+    return { ok: true, text: readBounded(file, maxBytes) };
+  } catch (e) {
+    const err = e as { code?: string; message?: string };
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return { ok: true, text: '' };
+    if (e instanceof RangeError) return { ok: false, detail: `cannot read ${named}: it ${err.message}` };
+    return { ok: false, detail: `cannot read ${named}: ${String(err.code || err.message || e)}` };
   }
 }
 
@@ -226,8 +315,42 @@ interface Located {
   prior: { begin: number; entries: number; end: number } | null;
 }
 
-function markerLine(L: Pick<Located, 'bare' | 'fenced'>, i: number, marker: string): boolean {
-  return !L.fenced[i] && L.bare[i].trim() === marker;
+const PRIOR_REVIEW_HEADING = '## Prior Review Cycles';
+const PRIOR_REVIEW_PARAGRAPH =
+  'Earlier review cycles of this phase, newest first, carried forward by scoped `/gsd-review` runs. ' +
+  'A finding here is superseded for every plan the current cycle lists in `plans_reviewed`; for any other plan it is still current.';
+const CYCLE_HEADING = '### Cycle ';
+
+function markerLine(doc: Pick<Located, 'bare' | 'fenced'>, i: number, marker: string): boolean {
+  return !doc.fenced[i] && doc.bare[i].trim() === marker;
+}
+
+/**
+ * True when begin..entries holds only the fixed preamble (heading and paragraph, blanks aside) and
+ * entries..end holds only `### Cycle` headings, each followed by one closed fenced block, blanks aside.
+ * Anything else means the markers were typed into the text rather than written by `buildPriorReviewBlock`.
+ */
+function priorRegionsExact(doc: Located, begin: number, entries: number, end: number): boolean {
+  const preamble = doc.bare.slice(begin + 1, entries).filter((l) => l.trim() !== '').map((l) => l.trim());
+  if (preamble.length !== 2 || preamble[0] !== PRIOR_REVIEW_HEADING || preamble[1] !== PRIOR_REVIEW_PARAGRAPH) return false;
+  for (let k = begin + 1; k < entries; k++) if (doc.fenced[k]) return false;
+  let pending = false;
+  for (let i = entries + 1; i < end; i++) {
+    if (doc.fenced[i]) {
+      const block = doc.blocks.find((b) => b.openLineIdx === i);
+      if (!block || !pending || block.closeLineIdx === -1 || block.closeLineIdx >= end) return false;
+      pending = false;
+      i = block.closeLineIdx;
+    } else if (doc.bare[i].trim() === '') {
+      continue;
+    } else if (doc.bare[i].startsWith(CYCLE_HEADING)) {
+      if (pending) return false;
+      pending = true;
+    } else {
+      return false;
+    }
+  }
+  return !pending;
 }
 
 function locate(text: string): Located {
@@ -236,26 +359,27 @@ function locate(text: string): Located {
   const blocks = scanFencedBlocks(bare);
   const fenced = new Uint8Array(bare.length);
   for (const b of blocks) fenced.fill(1, b.openLineIdx, b.closeLineIdx === -1 ? bare.length : b.closeLineIdx + 1);
-  const L: Located = { raw, bare, fenced, blocks, prior: null };
+  const doc: Located = { raw, bare, fenced, blocks, prior: null };
 
   let end = bare.length - 1;
   while (end >= 0 && bare[end].trim() === '') end--;
-  if (end < 0 || !markerLine(L, end, PRIOR_REVIEW_END)) return L;
+  if (end < 0 || !markerLine(doc, end, PRIOR_REVIEW_END)) return doc;
   let begin = end - 1;
-  while (begin >= 0 && !markerLine(L, begin, PRIOR_REVIEW_BEGIN)) begin--;
-  if (begin < 0) return L;
+  while (begin >= 0 && !markerLine(doc, begin, PRIOR_REVIEW_BEGIN)) begin--;
+  if (begin < 0) return doc;
   let entries = begin + 1;
-  while (entries < end && !markerLine(L, entries, PRIOR_REVIEW_ENTRIES)) entries++;
-  if (entries >= end) return L;
-  L.prior = { begin, entries, end };
-  return L;
+  while (entries < end && !markerLine(doc, entries, PRIOR_REVIEW_ENTRIES)) entries++;
+  if (entries >= end) return doc;
+  if (!priorRegionsExact(doc, begin, entries, end)) return doc;
+  doc.prior = { begin, entries, end };
+  return doc;
 }
 
 /** Remove the live Plan-Revision Conflicts block that follows the title of `head`, if there is one. */
-function dropConflictsBlock(L: Located, headLen: number): string[] {
-  const head = L.raw.slice(0, headLen);
+function dropConflictsBlock(doc: Located, headLen: number): string[] {
+  const head = doc.raw.slice(0, headLen);
   // The frontmatter's closing fence line, as the shared fence locator finds it; -1 without one.
-  const text = L.raw.join('\n');
+  const text = doc.raw.join('\n');
   const fence = locateFrontmatterFence(text);
   let fmEnd = -1;
   if (fence && fence.closed) {
@@ -264,17 +388,17 @@ function dropConflictsBlock(L: Located, headLen: number): string[] {
   }
   let title = -1;
   for (let i = fmEnd + 1; i < headLen; i++) {
-    if (!L.fenced[i] && L.bare[i].startsWith('# ')) {
+    if (!doc.fenced[i] && doc.bare[i].startsWith('# ')) {
       title = i;
       break;
     }
   }
   if (title === -1) return head;
   let next = title + 1;
-  while (next < headLen && L.bare[next].trim() === '') next++;
-  if (next >= headLen || !markerLine(L, next, CONFLICTS_BEGIN)) return head;
+  while (next < headLen && doc.bare[next].trim() === '') next++;
+  if (next >= headLen || !markerLine(doc, next, CONFLICTS_BEGIN)) return head;
   let close = next + 1;
-  while (close < headLen && !markerLine(L, close, CONFLICTS_END)) close++;
+  while (close < headLen && !markerLine(doc, close, CONFLICTS_END)) close++;
   if (close >= headLen) return head;
   return head.slice(0, next).concat(head.slice(close + 1));
 }
@@ -285,8 +409,7 @@ function labelField(value: unknown): string {
   else if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') text = String(value);
   let kept = '';
   for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (c >= 0x20 && c !== 0x7f) kept += text[i];
+    if (!isControlCode(text.charCodeAt(i))) kept += text[i];
   }
   const clean = kept.replace(/\s+/g, ' ').trim().slice(0, LABEL_FIELD_CAP);
   return clean === '' ? 'unknown' : clean;
@@ -318,26 +441,25 @@ function longestBacktickRun(text: string): number {
 
 export function buildPriorReviewBlock(previous: unknown): string {
   if (typeof previous !== 'string' || previous.trim() === '') return '';
-  const L = locate(previous);
+  const doc = locate(previous);
   let older: string[] = [];
-  let headLen = L.raw.length;
-  if (L.prior) {
-    older = L.raw.slice(L.prior.entries + 1, L.prior.end);
+  let headLen = doc.raw.length;
+  if (doc.prior) {
+    older = doc.raw.slice(doc.prior.entries + 1, doc.prior.end);
     while (older.length > 0 && older[0].trim() === '') older.shift();
     while (older.length > 0 && older[older.length - 1].trim() === '') older.pop();
-    headLen = L.prior.begin;
+    headLen = doc.prior.begin;
   }
-  const body = dropConflictsBlock(L, headLen).join('\n').replace(/\s+$/, '');
+  const body = dropConflictsBlock(doc, headLen).join('\n').replace(/\s+$/, '');
   const fence = '`'.repeat(Math.max(3, longestBacktickRun(body) + 1));
   const lines = [
     PRIOR_REVIEW_BEGIN,
-    '## Prior Review Cycles',
+    PRIOR_REVIEW_HEADING,
     '',
-    'Earlier review cycles of this phase, newest first, carried forward by scoped `/gsd-review` runs. ' +
-      'A finding here is superseded for every plan the current cycle lists in `plans_reviewed`; for any other plan it is still current.',
+    PRIOR_REVIEW_PARAGRAPH,
     '',
     PRIOR_REVIEW_ENTRIES,
-    `### Cycle ${cycleLabel(body)}`,
+    `${CYCLE_HEADING}${cycleLabel(body)}`,
     '',
     `${fence}markdown`,
     body,
@@ -350,16 +472,21 @@ export function buildPriorReviewBlock(previous: unknown): string {
 
 export function parsePriorReviewEntries(text: unknown): PriorReviewEntry[] {
   if (typeof text !== 'string') return [];
-  const L = locate(text);
-  if (!L.prior) return [];
-  const { entries, end } = L.prior;
-  const out: PriorReviewEntry[] = [];
-  const heading = '### Cycle ';
+  const doc = locate(text);
+  if (!doc.prior) return [];
+  const { entries, end } = doc.prior;
+  const headings: number[] = [];
   for (let i = entries + 1; i < end; i++) {
-    if (L.fenced[i] || !L.bare[i].startsWith(heading)) continue;
-    const label = L.bare[i].slice(heading.length);
-    const block = L.blocks.find((b) => b.openLineIdx > i && b.closeLineIdx !== -1 && b.closeLineIdx < end);
-    out.push({ label, body: block ? L.raw.slice(block.openLineIdx + 1, block.closeLineIdx).join('\n') : '' });
+    if (!doc.fenced[i] && doc.bare[i].startsWith(CYCLE_HEADING)) headings.push(i);
   }
-  return out;
+  return headings.map((i, n) => {
+    const nextHeading = n + 1 < headings.length ? headings[n + 1] : end;
+    // The body is the first closed fence that opens after this heading and before the next one.
+    const block = doc.blocks.find((b) => b.openLineIdx > i);
+    const owns = block !== undefined && block.openLineIdx < nextHeading && block.closeLineIdx !== -1 && block.closeLineIdx < end;
+    return {
+      label: doc.bare[i].slice(CYCLE_HEADING.length),
+      body: owns ? doc.raw.slice(block.openLineIdx + 1, block.closeLineIdx).join('\n') : '',
+    };
+  });
 }

@@ -1732,7 +1732,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       }
       const collected = lib.collectReviewPlanCandidates(phaseDir);
       if (!collected.ok) {
-        error('review-scope: cannot read the phase directory ' + formatDiagnosticToken(phaseDir) + ': ' + collected.detail, ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
+        error('review-scope: cannot read the phase directory ' + formatDiagnosticToken(phaseDir) + ': ' + collected.detail, ERROR_REASON.REVIEW_SCOPE_UNREADABLE, collected.file === undefined ? undefined : { plan: collected.file });
         return;
       }
       const { candidates } = collected;
@@ -1760,16 +1760,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       return;
     }
     const file = path.resolve(cwd, parsed['reviews-file']);
-    let text = '';
-    try {
-      text = require('node:fs').readFileSync(file, 'utf-8');
-    } catch (e) {
-      if (!e || (e.code !== 'ENOENT' && e.code !== 'ENOTDIR')) {
-        error('review-scope carry: cannot read ' + formatDiagnosticToken(file) + ': ' + ((e && (e.code || e.message)) || String(e)), ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
-        return;
-      }
+    const read = lib.readReviewsFile(file);
+    if (!read.ok) {
+      error('review-scope carry: ' + read.detail, ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
+      return;
     }
-    const block = lib.buildPriorReviewBlock(text);
+    const block = lib.buildPriorReviewBlock(read.text);
     output({ carried: block !== '', block }, raw, block);
   }
 
@@ -6051,6 +6047,9 @@ function captureTranslatingVerificationStatus(run) {
 // it dispatched did, so a synchronous command finishes before it returns.
 function main() {
   let args = process.argv.slice(2);
+  // #4863: global flags are read only before a bare `--`; tokens after it belong to the verb.
+  const ddIdx = args.indexOf('--');
+  const passthrough = ddIdx === -1 ? [] : args.splice(ddIdx);
 
   // These two global-flag blocks (--json-errors, --exit-contract) MUST run
   // BEFORE the run-with-timeout interception below. run-with-timeout treats
@@ -6098,7 +6097,7 @@ function main() {
   // name). Splice EVERY occurrence, not just the first — findExitContractFlag
   // only consults the first match, so a stray second token would otherwise
   // survive into the dispatcher and reproduce the same "Unknown command".
-  resolveContractVersion({ argv: process.argv, env: process.env });
+  resolveContractVersion({ argv: process.argv.slice(0, 2).concat(args), env: process.env });
   for (let i = args.length - 1; i >= 0; i--) {
     // eslint-disable-next-line local/named-args-spec-from-registry -- global flags are parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts)
     if (typeof args[i] === 'string' && args[i].startsWith('--exit-contract=')) {
@@ -6118,7 +6117,7 @@ function main() {
     if (rwt[0] === 'run-with-timeout') {
       refuseAsyncInSyncCall('run-with-timeout', true);
       // Return the child's exit code; runMain() maps it to process.exitCode.
-      return runWithTimeout(rwt.slice(1));
+      return runWithTimeout(rwt.slice(1).concat(passthrough));
     }
   }
 
@@ -6328,6 +6327,9 @@ function main() {
       error(`Unknown flag: ${arg}\ngsd-tools does not accept version flags. Run "gsd-tools" with no arguments for usage.`, ERROR_REASON.USAGE);
     }
   }
+
+  // #4863: the verb's own parser sees `--` and its tail unchanged; no global-flag scan runs after this.
+  args.push(...passthrough);
 
   // #3881: an explicit --project-dir already IS the resolved project root
   // (validated above); the resolver reports it as `explicit` without a walk.
