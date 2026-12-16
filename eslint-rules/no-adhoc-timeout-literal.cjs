@@ -87,7 +87,7 @@ const rule = {
         '`bin/check-latest-version.cjs`\'s `timeout: 15_000` and this suite\'s independent ' +
         '`timeoutMs: 15000` could SIGKILL the whole tree at the same instant, PR #4428). ' +
         'Extract a named constant: import an existing one from `tests/helpers/timeouts.cjs` ' +
-        '(`PROBE_TIMEOUT_MS`, `GIT_TIMEOUT_MS`, `BUILD_TIMEOUT_MS`, `INSTALL_TIMEOUT_MS`) if this ' +
+        '(`GIT_TIMEOUT_MS`,`BUILD_TIMEOUT_MS`, `INSTALL_TIMEOUT_MS`) if this ' +
         'call is the same class of subprocess, or declare a local one with a comment justifying ' +
         'why it is a distinct class, per CONTRIBUTING.md\'s "Use Centralized Test Helpers" section.',
       staleAllowlistEntry:
