@@ -141,6 +141,9 @@ export default tseslint.config(
       'gsd-core/bin/lib/settings-jsonc.cjs',
       'gsd-core/bin/lib/claude-orchestration.cjs',
       'gsd-core/bin/lib/claude-orchestration-command-router.cjs',
+      // #6208: tsc-generated — lint src/claude-settings-sources.cts and src/session-advisor.cts.
+      'gsd-core/bin/lib/claude-settings-sources.cjs',
+      'gsd-core/bin/lib/session-advisor.cjs',
       'gsd-core/bin/lib/semver-compare.cjs',
       'gsd-core/bin/lib/host-integration.cjs',
       'gsd-core/bin/lib/host-runtime-detection.cjs',
