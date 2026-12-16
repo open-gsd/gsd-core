@@ -111,6 +111,9 @@ Same methodology (goal-backward), different timing, different subject matter.
 
 <verification_dimensions>
 
+## Threat-ID uniqueness
+Skip in `quick`, `quick-full`, and `quick-batch-item` modes. Else apply @~/.claude/gsd-core/workflows/plan-phase/steps/threat-id-check.md § Plan-checker use.
+
 At decision points during plan verification, apply structured reasoning:
 @~/.claude/gsd-core/references/thinking-models-planning.md
 
