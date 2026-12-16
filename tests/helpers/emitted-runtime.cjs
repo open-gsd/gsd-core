@@ -1166,12 +1166,15 @@ function extractSquashBuriedTrailers(rawBody, { cwd, timeoutMs }) {
     // A single malformed/unparseable chunk must not abort the whole scan — the
     // existing whole-message pass and every OTHER chunk still stand. `ackTrailersIn`
     // fails closed (recovers nothing from it), never the whole function.
-    const found = [ackTrailersIn(chunk, { cwd, timeoutMs })];
+    const asIs = ackTrailersIn(chunk, { cwd, timeoutMs });
+    hash.push(...asIs.hash);
+    growth.push(...asIs.growth);
+    // #7231: a chunk ending in a co-author-only paragraph is also read without it.
     const head = bodyBeforeCoAuthorTail(chunk);
-    if (head !== null && head.trim()) found.push(ackTrailersIn(`${head}\n`, { cwd, timeoutMs }));
-    for (const f of found) {
-      hash.push(...f.hash);
-      growth.push(...f.growth);
+    if (head !== null && head.trim()) {
+      const shadowed = ackTrailersIn(`${head}\n`, { cwd, timeoutMs });
+      hash.push(...shadowed.hash);
+      growth.push(...shadowed.growth);
     }
   }
   return { hash, growth };

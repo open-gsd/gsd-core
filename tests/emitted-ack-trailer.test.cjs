@@ -691,12 +691,12 @@ describe('real fixture reads via readAckTrailers', () => {
     assert.equal(r.growth.get('some-workflow.md')?.reason, ACK_REASON_5993);
   });
 
-  test('a no-co-author squash with the ack on the LAST commit is read exactly once — #5993', (t) => {
+  test('a no-co-author squash with the ack on the LAST commit is read without a conflict — #5993', (t) => {
     const r = readSquash5993(t, noCoauthorSquash('fix(#5993): example (#1000)', [
       'fix(#5993): first commit\n\nBody.',
       `fix(#5993): second commit\n\nMore body.\n\n${ackLine5993}`,
     ]));
-    assert.equal(r.errors.length, 0, 'the whole-message pass and the chunk pass must not double-declare it');
+    assert.equal(r.errors.length, 0, 'the whole-message pass and the chunk pass must not declare it with two reasons');
     assert.equal(r.growth.get('some-workflow.md')?.reason, ACK_REASON_5993);
   });
 
@@ -732,7 +732,7 @@ describe('real fixture reads via readAckTrailers', () => {
     assert.equal(r.growth.size, 0);
   });
 
-  test('an ack in the same block as the co-author lines is read exactly once — #6925', (t) => {
+  test('an ack in the same block as the co-author lines is read without a conflict — #6925', (t) => {
     const r = readSquash5993(t, `fix(#6925): example\n\nBody.\n\n${ackLine5993}\nCo-authored-by: a <a@example.com>\n`);
     assert.equal(r.errors.length, 0);
     assert.equal(r.growth.get('some-workflow.md')?.reason, ACK_REASON_5993);
@@ -763,7 +763,7 @@ describe('real fixture reads via readAckTrailers', () => {
     assert.equal(r.growth.get('some-workflow.md')?.reason, ACK_REASON_5993);
   });
 
-  test('an ack above a Co-Authored-By paragraph on the LAST chunk is read exactly once — #7231', (t) => {
+  test('an ack above a Co-Authored-By paragraph on the LAST chunk is read without a conflict — #7231', (t) => {
     const r = readSquash5993(t, `${noCoauthorSquash('fix(#7231): example (#1000)', [
       'fix(#7231): first commit\n\nBody.',
       coauthorTailChunk7231('fix(#7231): second commit'),
@@ -792,7 +792,7 @@ describe('real fixture reads via readAckTrailers', () => {
   });
 
   test('a chunk-local co-author paragraph with no blank line above it is not stripped — #7231', (t) => {
-    // The ack and the co-author line share one paragraph: the as-is chunk parse reads it, once.
+    // The ack and the co-author line share one paragraph: the as-is chunk parse reads it.
     const r = readSquash5993(t, `${noCoauthorSquash('fix(#7231): example (#1000)', [
       `fix(#7231): first commit\n\nBody.\n\n${ackLine5993}\nCo-Authored-By: Claude <noreply@example.com>`,
       'fix(#7231): second commit\n\nMore body.',
