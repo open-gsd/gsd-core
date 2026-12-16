@@ -2380,7 +2380,6 @@ describe('#4863 frontmatter is parsed only when it is closed and within its cap'
   // textual key count cannot see quoted keys, so only a prefix the parser recovers (the first two lines) makes it warn, and
   // the probe reaches that prefix only when it is within 32 retries of the end.
   const { MAX_PREFIX_RETRIES } = frontmatterModule;
-  const { _resetUnusableInputWarningsForTests: resetWarnings } = require('../gsd-core/bin/lib/unusable-input.cjs');
 
   test('readFrontmatter: only a block the reader marks unparseable, or one that never closes, is unreadable', () => {
     const { readFrontmatter } = require('../gsd-core/bin/lib/review-read-check.cjs');
@@ -2409,83 +2408,9 @@ describe('#4863 frontmatter is parsed only when it is closed and within its cap'
     assert.ok(quietLoads(`---\nnull # ${'\u0000'.repeat(30000)}\n---\n`) <= 3);
   });
 
-  test('MAX_PREFIX_RETRIES is the 32 the changeset documents', () => {
-    assert.equal(MAX_PREFIX_RETRIES, 32);
-  });
-
+  // The probe's own boundary rows (the 32-retry limit, the cap cut, bytes not characters) and the non-mapping-root marker
+  // live in tests/frontmatter.unit.test.cjs, the file the frontmatter mutation shard runs; the rows here cover the readers.
   const quotedRegion = (malformedLines) => `---\n  "a": 1\n  "b": 2\n${'  ]\n'.repeat(malformedLines - 1)}  ]`;
-  const neverClosesWarnings = (text) => {
-    resetWarnings(); // the warning is shown once per input in a process: every row starts with none shown
-    const original = process.stderr.write;
-    let warnings = 0;
-    process.stderr.write = (chunk) => { if (String(chunk).includes('never closes')) warnings++; return true; };
-    try { frontmatterModule.extractFrontmatter(text); } finally { process.stderr.write = original; }
-    return warnings;
-  };
-  for (const [name, delta, warns] of [['limit - 1', -1, true], ['limit', 0, true], ['limit + 1', 1, false]]) {
-    test(`an unterminated region whose parseable prefix is MAX_PREFIX_RETRIES ${name} lines back ${warns ? 'warns' : 'does not warn (the textual lower bound is 0)'}`, () => {
-      const text = quotedRegion(MAX_PREFIX_RETRIES + delta);
-      assert.equal(neverClosesWarnings(text), warns ? 1 : 0);
-      // Two loads per attempt (the colon repair is the second), the whole region first; never more than 32 retries.
-      assert.equal(loadInputs(text).length, 2 + 2 * Math.min(MAX_PREFIX_RETRIES + delta, MAX_PREFIX_RETRIES));
-    });
-  }
-
-  test('an unterminated 70 KB region of quoted keys that ends in a malformed line still warns (the retry is one line back)', () => {
-    let text = '---\n';
-    for (let i = 0; Buffer.byteLength(text) < 70 * 1024; i++) text += `  "k${i}": v${i}\n`;
-    text += '  bad: [a, b\n';
-    assert.ok(Buffer.byteLength(text) > FRONTMATTER_PARSE_CAP_BYTES);
-    assert.equal(neverClosesWarnings(text), 1);
-  });
-
-  // Malformed lines `  ]` after a first key padded to the exact region size. The first load is the whole region; the third
-  // (after the whole region's own colon-repair load) is the first retry: the region minus its last line, or, for a region over
-  // the cap, the region cut at a line boundary within the cap, minus its last line.
-  const paddedRegion = (regionBytes) => {
-    const rest = '  "b": 2\n' + '  ]\n'.repeat(15000) + '  ]';
-    const pad = regionBytes - Buffer.byteLength('  "a": \n') - Buffer.byteLength(rest);
-    return `---\n  "a": ${'x'.repeat(pad)}\n${rest}`;
-  };
-  const loadInputs = (text) => {
-    const original = yaml.load;
-    const inputs = [];
-    yaml.load = function recording(source, ...rest) { inputs.push(Buffer.byteLength(source)); return original.call(this, source, ...rest); };
-    const writer = process.stderr.write;
-    process.stderr.write = () => true;
-    try { frontmatterModule.extractFrontmatter(text); } finally { yaml.load = original; process.stderr.write = writer; }
-    return inputs;
-  };
-  // [name, delta from the cap, bytes the first retry parses less than the cap]: a last line is 4 bytes with its newline; a
-  // region over the cap loses its last line to the cut, and the retry drops one more.
-  for (const [name, delta, firstRetryShortBy] of [['limit - 1', -1, 5], ['limit', 0, 4], ['limit + 1', 1, 7]]) {
-    test(`the unterminated region of FRONTMATTER_PARSE_CAP_BYTES ${name} bytes: first retry parses ${FRONTMATTER_PARSE_CAP_BYTES - firstRetryShortBy} bytes`, () => {
-      const text = paddedRegion(FRONTMATTER_PARSE_CAP_BYTES + delta);
-      assert.equal(Buffer.byteLength(text) - 4, FRONTMATTER_PARSE_CAP_BYTES + delta);
-      const inputs = loadInputs(text);
-      assert.equal(inputs[0], FRONTMATTER_PARSE_CAP_BYTES + delta);
-      assert.equal(inputs[2], FRONTMATTER_PARSE_CAP_BYTES - firstRetryShortBy);
-      assert.ok(inputs.every((bytes, n) => n < 2 || bytes <= FRONTMATTER_PARSE_CAP_BYTES));
-      assert.ok(inputs.length <= 2 + 2 * MAX_PREFIX_RETRIES, `${inputs.length} parser loads`);
-    });
-  }
-
-  test('a 1 MB unterminated region makes at most MAX_PREFIX_RETRIES retries, each within the cap', () => {
-    const text = `---\n  "a": 1\n${'  ]\n'.repeat(262144)}`;
-    const inputs = loadInputs(text);
-    assert.equal(inputs[0] > 1024 * 1024 - 8, true);
-    assert.ok(inputs.every((bytes, n) => n < 2 || bytes <= FRONTMATTER_PARSE_CAP_BYTES));
-    assert.equal(inputs.length, 2 + 2 * MAX_PREFIX_RETRIES);
-  });
-
-  test('extractFrontmatter on an unterminated region counts its bytes, not its characters', () => {
-    // 2-byte characters: under the cap by characters, over it by bytes.
-    const filler = 'é'.repeat(FRONTMATTER_PARSE_CAP_BYTES / 2 - 8);
-    const text = `---\n  "a": ${filler}\n${'  ]\n'.repeat(40)}  ]`;
-    assert.ok(text.length < FRONTMATTER_PARSE_CAP_BYTES && Buffer.byteLength(text) > FRONTMATTER_PARSE_CAP_BYTES);
-    const inputs = loadInputs(text);
-    assert.ok(inputs.every((bytes, n) => n < 2 || bytes <= FRONTMATTER_PARSE_CAP_BYTES));
-  });
 
   describe('plan selection reads gap_closure from a closed block only', () => {
     const { collectReviewPlanCandidates } = require('../gsd-core/bin/lib/review-scope.cjs');
