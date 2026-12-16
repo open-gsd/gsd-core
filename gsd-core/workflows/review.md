@@ -161,18 +161,19 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-# `--phase N` / `--phase=N` and `--ws name` / `--ws=name`; a value starting with `-` is no value (`--phase --codex`).
-PHASE_ARG=$(echo "$GSD_ARGS" | sed -nE 's/.*--phase[[:space:]]+([A-Za-z0-9._-]+).*/\1/p')
-GSD_PHASE_EQ=$(echo " $GSD_ARGS" | sed -nE 's/.*[[:space:]]--phase=([A-Za-z0-9][A-Za-z0-9._-]*).*/\1/p' | head -1)
-case "$PHASE_ARG" in -*) PHASE_ARG="" ;; esac
-[ -n "$PHASE_ARG" ] || PHASE_ARG=$GSD_PHASE_EQ
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.*[[:space:]]--ws(=| +)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
-if [ -z "$PHASE_ARG" ] && echo " $GSD_ARGS" | grep -Eq '[[:space:]]--phase([=[:space:]]|$)'; then
-  echo "ERROR: --phase needs a phase number (--phase N or --phase=N); a value starting with - is not one." >&2; exit 1
-fi
-if [ -z "$GSD_WS" ] && echo " $GSD_ARGS" | grep -Eq '[[:space:]]--ws([=[:space:]]|$)'; then
-  echo "ERROR: --ws needs a workstream name (--ws name or --ws=name); a value starting with - is not one." >&2; exit 1
-fi
+GSD_ARGS=$(printf '%s' "$GSD_ARGS" | tr '\t\r\n' '   ')
+# `--phase N|--phase=N` and `--ws <name>`: each once, the whole value token checked below.
+PHASE_ARG=$(echo "$GSD_ARGS" | sed -nE 's/.*--phase(=|[[:space:]]+)([A-Za-z0-9][A-Za-z0-9._-]*).*/\2/p')
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+for _f in phase ws; do
+  read -r _k _c _t <<< "$(printf ' %s\n' "$GSD_ARGS" | awk -v f="--$_f" 'function e(c,x){if(!k){k=c;o=x}}BEGIN{N="[A-Za-z0-9][A-Za-z0-9._-]*";w="^(" N "|\"" N "\"|\047" N "\047)$";v="^" N "$"}{for(i=1;i<=NF;i++){t=$i;if(!index(t,f))continue;if(index(t,f)>1){e("glued",t);continue};if(t==f){n++;x=$(i+1);if(x!~(f=="--ws"?w:v))e("value",t" "x);else a=x}else if(index(t,f"=")==1){n++;x=substr(t,length(f)+2);if(f=="--ws"||x!~v)e("value",t);else a=x}else e("misspelt",t)}}END{if(!k&&n>1)e("repeated",f);gsub(/["\047]/,"",a);print (k?k:"ok"),n+0,(k?o:a)}')"
+  if [ "$_f" = phase ]; then _v=$PHASE_ARG; else _v=${GSD_WS#--ws }; fi
+  if [ "$_k" != ok ] || { [ "$_c" -eq 1 ] && [ "$_v" != "$_t" ]; }; then
+    case $_k in glued|misspelt) _m="\"$_t\" is misspelt or glued to a word";; repeated) _m="given more than once";; value) _m="\"$_t\" has a missing or bad value";; *) _m="its value was not read back";; esac
+    echo "ERROR: --$_f: $_m. Each flag once; a value is letters, digits, . _ - starting with a letter or digit: --phase X or --phase=X; --ws <name> after a plain space, in one pair of quotes if you like, never --ws=name." >&2
+    exit 1
+  fi
+done
 INIT=$(gsd_run query init.review ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 
@@ -180,6 +181,8 @@ if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 # runs never collide or read each other's stale files.
 RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gsd-review-XXXXXX")
 echo "RUN_DIR=$RUN_DIR"
+printf '%s' "$INIT" > "${RUN_DIR}/.init.json"
+printf '%s' "$PHASE_ARG" > "${RUN_DIR}/.phase-arg"
 ```
 
 Read from init: `phase_dir`, `phase_number`, `padded_phase`.
@@ -189,41 +192,7 @@ placeholder and `$RUN_DIR`/`${RUN_DIR}` reference within a bash block. Do NOT
 re-run `mktemp -d` later — every block must resolve to this same directory, or
 `build_prompt`'s writes and `invoke_reviewers`' reads split.
 
-Select the plans this run reviews (#4863). `review-scope select` reads only `--plans`, `--gaps` and
-`--unexecuted` from the arguments and writes the selection to `{run_dir}/.review-scope.json`:
-`scope` (`full`, `plans`, `gaps`, `unexecuted` or `gaps+unexecuted`), `total` (live plans in the
-phase), `plans` (the selected plans in phase order, each with `id`, `file`, absolute `path`,
-`gap_closure`, `executed`) and `excluded` (each skipped plan's `id` and `reason`). The candidate set
-is the phase's live plans: root `*-PLAN.md` files and nested `plans/PLAN-NN.md` files, minus plans
-marked superseded.
-
-```bash
-RUN_DIR="{run_dir}"     # from the block above
-PHASE_DIR="{phase_dir}" # from init
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-# Split the argument string into words with globbing off, so a `*` stays a literal word under bash
-# and zsh alike (bash globs an unquoted command substitution; zsh does not).
-set -o noglob
-# shellcheck disable=SC2046 # splitting the argument string into words is the point; globbing is off
-set -- $(printf '%s' "$GSD_ARGS")
-set +o noglob
-if ! gsd_run review-scope select --phase-dir "$PHASE_DIR" --raw -- "$@" > "${RUN_DIR}/.review-scope.json"; then
-  rm -f "${RUN_DIR}/.review-scope.json"
-  echo "REVIEW_SCOPE_REFUSED: the plan selection above cannot be honored; no reviewer was dispatched. Fix the --plans/--gaps/--unexecuted arguments and run again." >&2
-  false
-else
-  node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const ids=s.plans.map((p)=>p.id);process.stdout.write("REVIEW_SCOPE: "+s.scope+", "+ids.length+" of "+s.total+" plans: "+(ids.join(", ")||"(none)")+"\n")' "${RUN_DIR}/.review-scope.json"
-fi
-```
-
-**If this block prints `REVIEW_SCOPE_REFUSED`, stop the run here.** Relay the error above it
-verbatim (it lists the valid plan ids) and do not continue to `build_prompt`: a review of a
-different set of plans than the user named is not a review of what was asked for. A phase with no
-plans at all and no scope flag is not refused: it continues as before, with no plan content and a
-manifest that reads `Total plans in this review: 0`.
+Select the plans this run reviews (#4863): read and execute `gsd-core/workflows/review/steps/scope-select.md` now. If it prints `REVIEW_SCOPE_REFUSED`, stop the run and relay its error verbatim.
 
 Then read:
 1. `.planning/PROJECT.md` (first 80 lines — project context)
@@ -260,7 +229,7 @@ Provide structured feedback on plan quality, completeness, and risks.
 {research if present}
 
 ### Plans to Review
-For each plan in `{run_dir}/.review-scope.json`'s `plans` list, in that order, include the full content of its `path` preceded by a `####` header carrying the plan's **repo-relative path**, `{phase_dir}/{file}` (e.g. `#### .planning/phases/<phase>/<NN>-PLAN.md`, or `#### .planning/phases/<phase>/plans/PLAN-NN.md` for a nested plan). No other plan's content goes in the prompt. When `scope` is not `full`, put one line before the first plan: `This review covers {len(plans)} of {total} plans of the phase (scope: {scope}); the others are not part of this review.` The path header is the citable anchor for findings about the plan itself — cite it as `<repo-relative plan path>:<line>` (name the heading in prose beside the citation if it helps the reader); reserve `path:line` for repo files the plan references.
+For each plan in `{run_dir}/.review-scope.json`'s `plans` list, in that order, include the full content of its `path` preceded by a `####` header carrying the plan's **repo-relative path**, its `rel` field (e.g. `#### .planning/phases/<phase>/<NN>-PLAN.md`, or `#### .planning/phases/<phase>/plans/PLAN-NN.md` for a nested plan). No other plan's content goes in the prompt. When `scope` is not `full`, put one line before the first plan: `This review covers {len(plans)} of {total} plans of the phase (scope: {scope}); the others are not part of this review.` The path header is the citable anchor for findings about the plan itself — cite it as `<repo-relative plan path>:<line>` (name the heading in prose beside the citation if it helps the reader); reserve `path:line` for repo files the plan references.
 {per-plan: `#### <repo-relative plan path>` + full plan contents}
 
 ## Review Instructions
@@ -692,8 +661,8 @@ plan_coverage:        # only present if at least one graded lane is incomplete
     missing: ["12.6-07"]
 ```
 
-When `.review-scope.json`'s `scope` is not `full` (#4863), read and execute `gsd-core/workflows/review/steps/scope-carry.md`
-(its `## Carry` section) at this point; a full run carries nothing and skips it.
+When `.review-scope.json`'s `scope` is not `full`, or cannot be read (#4863), read and execute `gsd-core/workflows/review/steps/scope-carry.md`
+(its `## Carry` section) at this point: it carries the scoped run's prior review, and stops the run when the scope is unreadable. A full run carries nothing.
 
 Combine all review responses into `{phase_dir}/{padded_phase}-REVIEWS.md`:
 
@@ -797,22 +766,25 @@ read_check:               # only present if a lane failed its proof-of-reading c
 
 ### Divergent Views
 {where reviewers disagreed — worth investigating}
-
 ```
 
-When `.review-scope.json`'s `scope` is not `full` (#4863), read and execute `gsd-core/workflows/review/steps/scope-carry.md`
+When `.review-scope.json`'s `scope` is not `full`, or cannot be read (#4863), read and execute `gsd-core/workflows/review/steps/scope-carry.md`
 (its `## Append` section) here, after `REVIEWS.md` is written and before the commit below.
 
 Full run: check the file just written before the commit (#4863). A refusal means a prior-review marker
 line outside a code block, an unclosed code block, or a carried section: fix that in the file (quote the
-marker inside a code block, close the block, drop the carried section), then run this block again.
+marker inside a code block, close the block, drop the carried section), then run this block again. Any other refusal (an unreadable scope or file): relay the error verbatim, do not edit `REVIEWS.md`.
 
 ```bash
-RUN_DIR="{run_dir}"; REVIEWS_FILE="{phase_dir}/{padded_phase}-REVIEWS.md"; PRIOR_BLOCK="${RUN_DIR}/.prior-review-block.md"
-REVIEW_SCOPE=$(node -e 'try{process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).scope))}catch(e){}' "${RUN_DIR}/.review-scope.json" 2>/dev/null || true)
-if [ "$REVIEW_SCOPE" = full ]; then
+RUN_DIR="{run_dir}"; REVIEWS_FILE=$(cat "${RUN_DIR}/.reviews-file" 2>/dev/null); PHASE_DIR=$(cat "${RUN_DIR}/.phase-dir" 2>/dev/null); PRIOR_BLOCK="${RUN_DIR}/.prior-review-block.md"
+REVIEW_SCOPE=$(node -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).scope;if(typeof s==="string")process.stdout.write(s)}catch(e){}' "${RUN_DIR}/.review-scope.json" 2>/dev/null || true)
+if [ -z "$REVIEWS_FILE" ] || [ -z "$PHASE_DIR" ]; then
+  echo "REVIEW_SCOPE_CARRY_FAILED: the REVIEWS.md name was not saved by the plan selection; the file was not checked." >&2; false
+elif [ "$REVIEW_SCOPE" = full ]; then
   : > "$PRIOR_BLOCK"
-  gsd_run review-scope append --reviews-file "$REVIEWS_FILE" --block-file "$PRIOR_BLOCK" || { echo "REVIEW_SCOPE_CARRY_FAILED: ${REVIEWS_FILE} failed the prior-review check (reason above); the file is unchanged." >&2; false; }
+  gsd_run review-scope append --phase-dir "$PHASE_DIR" --reviews-file "$REVIEWS_FILE" --block-file "$PRIOR_BLOCK" || { echo "REVIEW_SCOPE_CARRY_FAILED: REVIEWS.md failed the prior-review check (reason above); the file is unchanged." >&2; false; }
+elif [ -z "$REVIEW_SCOPE" ]; then
+  echo "REVIEW_SCOPE_CARRY_FAILED: cannot read the review scope from ${RUN_DIR}/.review-scope.json; REVIEWS.md was not checked." >&2; false
 fi
 ```
 
@@ -821,7 +793,12 @@ fi
 Commit (only reached when `TOTAL_LANE_FAILURE` and `ALL_LANES_SKIPPED` are both `false` — the
 gate above):
 ```bash
-gsd_run query commit "docs: cross-AI review for phase {N}" --files {phase_dir}/{padded_phase}-REVIEWS.md
+RUN_DIR="{run_dir}"
+if [ -s "${RUN_DIR}/.phase-num" ] && [ -s "${RUN_DIR}/.reviews-file" ]; then
+  gsd_run query commit "docs: cross-AI review for phase $(cat "${RUN_DIR}/.phase-num")" --files "$(cat "${RUN_DIR}/.reviews-file")"
+else
+  echo "REVIEW_SCOPE_CARRY_FAILED: the phase number or REVIEWS.md name was not saved by the plan selection; nothing was committed." >&2; false
+fi
 ```
 </step>
 
@@ -888,7 +865,8 @@ the un-preserved evidence — a leftover temp directory is far cheaper than dest
 shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 
 RUN_DIR="{run_dir}"
-DIAG_DIR="{phase_dir}/.review-diagnostics"
+DIAG_DIR=""
+[ -s "${RUN_DIR}/.phase-dir" ] && DIAG_DIR="$(cat "${RUN_DIR}/.phase-dir")/.review-diagnostics"
 
 # #4097: `gsd-review-*.md` matches BOTH lane outputs (reports, diagnostic stubs) and the
 # run's own assembled input copies (see the #4097 note above). Filter by basename against
@@ -926,10 +904,14 @@ if [ ${#_DIAG_MD[@]} -gt 0 ] || [ ${#_DIAG_ERR[@]} -gt 0 ]; then
   # correlates back to its lane, and nothing inside $RUN_DIR is renamed (the
   # lane invocation resolver depends on those exact basenames).
   _DIAG_STAMP="$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null || true)"
-  _DIAG_RUN_DIR="$DIAG_DIR/${_DIAG_STAMP:+${_DIAG_STAMP}-}$(basename "$RUN_DIR")"
+  _DIAG_RUN_DIR=""
+  [ -n "$DIAG_DIR" ] && _DIAG_RUN_DIR="$DIAG_DIR/${_DIAG_STAMP:+${_DIAG_STAMP}-}$(basename "$RUN_DIR")"
   # `mkdir -p` still creates $DIAG_DIR itself, so a plain FILE sitting at
   # $DIAG_DIR still fails here and still skips the `rm -rf` (#3885).
-  if mkdir -p "$_DIAG_RUN_DIR"; then
+  if [ -z "$DIAG_DIR" ]; then
+    echo "REVIEW_DIAGNOSTICS_FAILED: the phase directory was not saved by the plan selection, so the evidence cannot be preserved." >&2
+    _PRESERVE_OK=false
+  elif mkdir -p "$_DIAG_RUN_DIR"; then
     if [ ${#_DIAG_MD[@]} -gt 0 ] && ! cp "${_DIAG_MD[@]}" "$_DIAG_RUN_DIR/"; then
       _PRESERVE_OK=false
     fi
@@ -944,8 +926,10 @@ fi
 if [ "$_PRESERVE_OK" = "true" ]; then
   rm -rf "$RUN_DIR"
 else
-  echo "WARNING: evidence preservation to ${_DIAG_RUN_DIR:-$DIAG_DIR} failed — leaving the un-preserved run directory intact at: $RUN_DIR" >&2
+  echo "WARNING: evidence preservation to ${_DIAG_RUN_DIR:-${DIAG_DIR:-the phase directory}} failed — leaving the un-preserved run directory intact at: $RUN_DIR" >&2
 fi
+# Non-zero when the phase directory was not saved: the run directory is kept and the failure is not silent.
+[ -n "$DIAG_DIR" ]
 ```
 </step>
 
@@ -956,7 +940,6 @@ is matched in `plan-review-convergence.md` — `--cycle-summary-x`, or the text 
 Without the flag, skip this step entirely: `/gsd:review` output is unchanged.
 
 When the flag is present, read and execute `gsd-core/workflows/review/steps/cycle-summary.md`; it holds the whole CYCLE_SUMMARY contract.
-
 
 </step>
 

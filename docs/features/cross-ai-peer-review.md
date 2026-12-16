@@ -19,7 +19,7 @@ Each reviewer is a **declared lane**: its binary, prompt and output channels, ti
 - REQ-REVIEW-06: System MUST support project-level no-flag defaults via `review.default_reviewers`
 - REQ-REVIEW-07: Reviewer precedence MUST be explicit flags > `--all` > `review.default_reviewers` > all detected reviewers
 - REQ-REVIEW-11: `--plans <id,...>`, `--gaps` and `--unexecuted` MUST limit the prompt to the selected plans; an unknown or ambiguous id, or an empty selection, MUST stop the run before any reviewer is dispatched (#4863)
-- REQ-REVIEW-12: A scoped run MUST keep the previous `REVIEWS.md` under `## Prior Review Cycles`; a run with no scope flag MUST review every live plan (#4863)
+- REQ-REVIEW-12: A scoped run MUST keep the previous `REVIEWS.md` under `## Prior Review Cycles`, newest cycles first while their review text totals at most 1 MiB, with older cycles counted in one line naming the plan ids only they reviewed, and MUST mark the carried text as quoted data; a run with no scope flag MUST review every live plan (#4863)
 
 **Produces:** `{phase}-REVIEWS.md` — Per-reviewer structured feedback
 

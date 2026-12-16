@@ -99,7 +99,7 @@ After gap-closure planning adds plans to a phase whose first plans already ran, 
 
 Only the selected plans go into the prompt, so the reviewers do not spend their context on work that is already done. If an id matches no plan, or matches two, or a filter leaves no plan, the run stops before any reviewer starts and prints the phase's plan ids. Pick from that list and run again.
 
-A scoped run keeps the findings for the plans it did not review. `REVIEWS.md` gets this cycle's reviews first, then a `## Prior Review Cycles` section that holds the previous file verbatim. A run with no scope flag reviews every plan and starts the file fresh.
+A scoped run keeps the findings for the plans it did not review. `REVIEWS.md` gets this cycle's reviews first, then a `## Prior Review Cycles` section that holds the previous file verbatim, keeping the newest earlier cycles whose review text totals at most 1 MiB (older cycles are counted in one line and stay in git history), quoted as data about earlier cycles. A run with no scope flag reviews every plan and starts the file fresh.
 
 ---
 

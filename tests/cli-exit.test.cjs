@@ -1224,6 +1224,24 @@ describe('#3912: gsd-tools dispatcher splices --exit-contract=<v> regardless of 
     assert.equal(trailingV1.status, 0, `trailing v1 must exit 0; stderr: ${trailingV1.stderr}`);
   });
 
+  test('an unrecognized --exit-contract value in any position is a clean usage error: exit 1, no stack trace', () => {
+    for (const argv of [['config-path', '--exit-contract=v9'], ['--exit-contract=v9', 'config-path'], ['config-path', '--exit-contract=']]) {
+      const r = run(argv);
+      assert.equal(r.status, 1, `${argv.join(' ')}: expected exit 1; stderr: ${r.stderr}`);
+      assert.ok(/unrecognized exit-contract version/.test(r.stderr), r.stderr);
+      assert.ok(!/\n\s+at /.test(r.stderr), `no stack trace; got: ${r.stderr}`);
+    }
+  });
+
+  test('an unrecognized --exit-contract value with --json-errors is a JSON usage error', () => {
+    const r = run(['config-path', '--exit-contract=v9', '--json-errors']);
+    assert.equal(r.status, 1, r.stderr);
+    const err = JSON.parse(r.stderr.trim().split('\n').pop());
+    assert.equal(err.ok, false);
+    assert.equal(err.reason, 'usage');
+    assert.match(err.message, /unrecognized exit-contract version/);
+  });
+
   test('an invalid leading value (v3) fails loudly rather than silently defaulting to v1', () => {
     const r = run(['--exit-contract=v3', 'state-snapshot']);
     assert.notEqual(r.status, 80, 'an invalid contract version must not silently resolve to a valid v2 exit code');

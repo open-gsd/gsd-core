@@ -28,12 +28,12 @@ const { output, error } = ioMod;
 import { platformReadSync as safeReadFile, platformWriteSync } from './shell-command-projection.cjs';
 import { textEncodingError } from './validate.cjs';
 import { splitLines } from './text-lines.cjs';
-import { locateFrontmatterFence } from './frontmatter-fence.cjs';
+import { locateFrontmatterFence, FRONTMATTER_PARSE_CAP_BYTES } from './frontmatter-fence.cjs';
 import { escapeRegex } from './pattern.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import unusableInputMod = require('./unusable-input.cjs');
 const { UNUSABLE_REASON, warnUnusableInput } = unusableInputMod;
-import { load as yamlLoad, dump as yamlDump, FAILSAFE_SCHEMA, YAMLException } from './vendor/js-yaml.cjs';
+import { load as yamlLoad, dump as yamlDump, FAILSAFE_SCHEMA, CORE_SCHEMA, YAMLException } from './vendor/js-yaml.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -164,6 +164,17 @@ function channelKeyLine(line: string): { indent: number; key: string } | null {
  * the marker; the callers consume it.
  */
 const FRONTMATTER_UNPARSEABLE = Symbol('frontmatterUnparseable');
+
+/**
+ * #4863: a Symbol-keyed, NON-enumerable marker carried on the `{}` `extractFrontmatter` returns for a closed block whose YAML
+ * parsed to something other than a mapping: a sequence or a non-null scalar (`- a`, `[a]`, `hello`, `42`, and the quoted or
+ * tagged spellings `"null"`, `'~'`, `!!str null`). Such a block has no keys and says nothing, which is not the same as an empty
+ * block (`{}`, an unquoted `null`/`~`, nothing, only comments: a null root, unmarked). A `!!null` tag parses as an error and so
+ * reads as unparseable.
+ * A reader that needs "a mapping of facts" (`review-read-check`'s `readFrontmatter`) consults it; every other caller never
+ * sees it (not enumerable: invisible to keys, JSON, spread, `Object.assign` and deep equality).
+ */
+const FRONTMATTER_NON_MAPPING_ROOT = Symbol('frontmatterNonMappingRoot');
 
 function unparseableResult(): Frontmatter {
   // Plain-prototype (post-remote-runner-fix, #3881): the PUBLIC parse surface must keep
@@ -566,6 +577,25 @@ function repairAmbiguousColonValues(yaml: string): string {
     .join('\n');
 }
 
+/**
+ * Whether a region whose FAILSAFE parse is the string `value` is a YAML null document (`null`, `Null`, `NULL`, `~`, with
+ * any comment or `...` the grammar allows). `FAILSAFE_SCHEMA` has no null: it hands back the string for `null`, `"null"`,
+ * `'~'`, `!!str null`, `null#x` and `null` followed by a non-YAML space alike, so the one place that can tell them apart
+ * is YAML's own Core Schema. The same escaped region is loaded once more under `CORE_SCHEMA` (no second grammar, linear, and
+ * only for a scalar root, so the FAILSAFE load that already bounded the region bounds this one; the NUL escape triples a NUL
+ * byte, so no size is measured on the escaped text): it is null iff that load returns null without throwing; any throw, or
+ * any other value, is not null. A `!!null` tag is not known to FAILSAFE, so such a region already failed the FAILSAFE parse and
+ * reads as unparseable, never as null (fail-safe).
+ */
+function isCoreNullRoot(escaped: string): boolean {
+  try {
+    const value: unknown = yamlLoad(escaped, { schema: CORE_SCHEMA, json: true });
+    return value === null || value === undefined;
+  } catch {
+    return false;
+  }
+}
+
 function parseGuardedYamlRegion(yaml: string): Frontmatter {
   refuseAnchorsAndAliases(yaml);
   refuseIfSentinelPresent(yaml);
@@ -577,6 +607,9 @@ function parseGuardedYamlRegion(yaml: string): Frontmatter {
       ? (normalized as Record<string, unknown>)
       : (Object.create(null) as Record<string, unknown>);
   const restored = restoreNullBytesDeep(root) as Frontmatter;
+  const nonMappingRoot = normalized !== null && normalized !== undefined
+    && (Array.isArray(normalized) || typeof normalized !== 'object')
+    && !(typeof normalized === 'string' && isCoreNullRoot(escaped));
 
   const commentChannel = extractCommentChannel(yaml, Object.keys(restored));
   if (commentChannel) {
@@ -584,7 +617,9 @@ function parseGuardedYamlRegion(yaml: string): Frontmatter {
   }
   // Plain-prototype at the public-surface boundary (post-remote-runner-fix, #3881): see
   // `toPlainValueTree`'s docblock. Everything above this line stays null-prototype internally.
-  return toPlainValueTree(restored) as Frontmatter;
+  const result = toPlainValueTree(restored) as Frontmatter;
+  if (nonMappingRoot) Object.defineProperty(result, FRONTMATTER_NON_MAPPING_ROOT, { value: true, enumerable: false });
+  return result;
 }
 
 /**
@@ -634,20 +669,39 @@ function countKeysBeforeTruncation(region: string): number {
   return Math.max(parsed, textual);
 }
 
+/** The most prefixes `parsedKeyCount` re-parses after the whole region fails to parse. */
+const MAX_PREFIX_RETRIES = 32;
+
 /** How many keys the real parser recovers from the longest line-prefix of `region` that parses
- * cleanly (the whole region itself, when it parses outright). Bounded to at most `region`'s own
- * line count re-parses — no worse than the whole-region parse already paid for on the caller's
- * unterminated-region path, which is itself bounded by ordinary `.planning/` document sizes (the
- * huge-bounded fixture parses successfully on the FIRST try and never reaches the shrink loop).
+ * cleanly (the whole region itself, when it parses outright). When the whole region does not parse
+ * it retries at most `MAX_PREFIX_RETRIES` prefixes, newest first (the region minus its last line,
+ * then minus its last two, and so on), over the region cut at a line boundary to at most
+ * `FRONTMATTER_PARSE_CAP_BYTES` UTF-8 bytes. Why bounded: the retries are the quadratic part (each
+ * re-reads a prefix as long as the region), and a hostile or merely broken block of many malformed
+ * lines took seconds at 64 KiB and minutes at 1 MB; a truncation as the probe means it is a few
+ * malformed lines at the end of the block, so the nearest prefixes are where the answer is. A region
+ * whose parseable prefix is further back than that (or is cut off by the cap) reports 0 parsed keys,
+ * and `countKeysBeforeTruncation` falls back to its textual lower bound, one linear pass over the text.
  */
 function parsedKeyCount(region: string): number {
   try {
     return Object.keys(parseGuardedYamlRegion(region)).length;
   } catch {
-    const lines = splitLines(region);
-    for (let n = lines.length - 1; n >= 1; n--) {
+    let lines = splitLines(region);
+    if (Buffer.byteLength(region) > FRONTMATTER_PARSE_CAP_BYTES) {
+      let bytes = 0;
+      let keep = 0;
+      while (keep < lines.length && bytes + Buffer.byteLength(lines[keep]) + 1 <= FRONTMATTER_PARSE_CAP_BYTES) {
+        bytes += Buffer.byteLength(lines[keep]) + 1;
+        keep++;
+      }
+      lines = lines.slice(0, keep);
+    }
+    let tried = 0;
+    for (let n = lines.length - 1; n >= 1 && tried < MAX_PREFIX_RETRIES; n--) {
       const prefix = lines.slice(0, n).join('\n');
       if (prefix.trim() === '') continue;
+      tried++;
       try {
         return Object.keys(parseGuardedYamlRegion(prefix)).length;
       } catch {
@@ -1888,6 +1942,9 @@ export = {
   frontmatterBlock,
   // #7010 / #5038: single owner of YAML Core Schema null-scalar classification under FAILSAFE_SCHEMA.
   isYamlNullScalar,
+  FRONTMATTER_NON_MAPPING_ROOT,
+  // #4863: the most line prefixes an unterminated block's key probe re-parses (a parity test pins the documented 32).
+  MAX_PREFIX_RETRIES,
   // #5105: the reader internals the writer (`frontmatter-splice.cts`) builds on. Not public
   // API — one bag, so the reader's public surface does not grow by eight names.
   spliceSeam: Object.freeze({

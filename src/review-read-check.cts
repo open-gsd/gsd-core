@@ -17,6 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import frontmatter from './frontmatter.cjs';
+import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import planScan from './plan-scan.cjs';
 import { tryWithinRoot, PathAcceptance } from './security.cjs';
 import { scanFencedBlocks, stripFencedCode, stripInlineCode } from './markdown-sectionizer.cjs';
@@ -220,9 +221,46 @@ function countTaskOpenings(prose: string): number {
   return n;
 }
 
+export type ReadFrontmatterResult = { status: 'none' | 'ok' | 'unreadable'; fm: Record<string, unknown> };
+
+/** `text` cut to at most `capBytes` UTF-8 bytes (a character cut in two is replaced, which only matters past the closing fence). */
+function withinBytes(text: string, capBytes: number): string {
+  if (text.length * 3 <= capBytes || Buffer.byteLength(text) <= capBytes) return text;
+  return Buffer.from(text).subarray(0, capBytes).toString('utf8');
+}
+
+/**
+ * The frontmatter of `text`, parsed only when it is a CLOSED block (that ends within `capBytes` UTF-8 bytes when given): the
+ * parser re-reads a growing prefix when a value is malformed, so a block that never closes takes quadratic time.
+ * `none`: the text has no frontmatter fence; `unreadable`: it has one that never closes within the cap, or whose parse the reader
+ * marked unparseable (`FRONTMATTER_UNPARSEABLE`) or whose root is a sequence or non-null scalar (`FRONTMATTER_NON_MAPPING_ROOT`).
+ * A closed block that parses to nothing (`{}`, `~`, only comments, empty) is `ok`.
+ */
+export function readFrontmatter(text: string, capBytes?: number): ReadFrontmatterResult {
+  const head = capBytes === undefined ? text : withinBytes(text, capBytes);
+  const fence = locateFrontmatterFence(head);
+  if (!fence) return { status: 'none', fm: {} };
+  if (!fence.closed) return { status: 'unreadable', fm: {} };
+  try {
+    const fm = frontmatter.extractFrontmatter(head.slice(0, fence.closingFenceEnd));
+    // The reader answers `{}` for a block it cannot parse, or one whose root is a sequence or a non-null scalar, and marks that
+    // answer; a block that parses to nothing (`{}`, `~`, empty, only comments) is a null root and not marked.
+    const marked = fm as unknown as Record<symbol, unknown>;
+    if (marked[frontmatter.FRONTMATTER_UNPARSEABLE] === true || marked[frontmatter.FRONTMATTER_NON_MAPPING_ROOT] === true) return { status: 'unreadable', fm: {} };
+    return { status: 'ok', fm };
+  } catch {
+    return { status: 'unreadable', fm: {} };
+  }
+}
+
+/** `readFrontmatter`'s fields; `{}` for no frontmatter and for an unreadable block. */
+export function closedFrontmatter(text: string, capBytes?: number): Record<string, unknown> {
+  return readFrontmatter(text, capBytes).fm;
+}
+
 /** The expected facts for one plan file's content. */
 export function planFacts(planPath: string, content: string): PlanFacts {
-  const fm = frontmatter.extractFrontmatter(content) as Record<string, unknown>;
+  const fm = closedFrontmatter(content);
   // The plan parser's task grammar (`<task>` elements, else plan-document's `## Task N` heading
   // regex), run over the plan's prose only: a fenced example, an HTML comment or an inline-code
   // `<task>` is not a task a reader would count (#6286 Minor 5a). Counted here rather than by

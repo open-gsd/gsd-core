@@ -1714,16 +1714,19 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * #4863 — `review-scope select|carry|append`: the plan subset a `/gsd-review` run covers, the
    * prior-review block a scoped run carries, and the append of that block to REVIEWS.md. Touches only the paths it is given.
    */
-  function routeReviewScope({ args, cwd, raw, error }) {
+  // File-path flags (--phase-dir, --reviews-file, --block-file) keep the invoking directory as the base a relative path resolves
+  // against (#2844); `cwd` here is the project root, used for containment and the repo-relative `rel`.
+  function routeReviewScope({ args, cwd, raw, error, invokingCwd }) {
+    const base = invokingCwd || cwd;
     const sub = args[1];
     if (sub !== 'select' && sub !== 'carry' && sub !== 'append') {
-      error('Usage: review-scope <select --phase-dir <dir> -- <review argv> | carry --reviews-file <path> | append --reviews-file <path> --block-file <path>>', ERROR_REASON.USAGE);
+      error('Usage: review-scope <select --phase-dir <dir> -- <review argv> | carry --phase-dir <dir> --reviews-file <path> | append --phase-dir <dir> --reviews-file <path> --block-file <path>>', ERROR_REASON.USAGE);
       return;
     }
     const parsed = parseNamedArgsOrExit(args, specFor(`review-scope.${sub}`), error);
     const lib = require('./lib/review-scope.cjs');
     if (sub === 'select') {
-      const phaseDir = path.resolve(cwd, parsed['phase-dir']);
+      const phaseDir = path.resolve(base, parsed['phase-dir']);
       const tokens = parsed['--'] || [];
       const request = lib.parseReviewScopeArgs(tokens);
       if (!request.ok) {
@@ -1765,14 +1768,20 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       const payload = {
         scope: sel.scope,
         total: candidates.length,
-        plans: sel.plans.map((c) => ({ id: c.id, file: c.file, path: path.join(phaseDir, c.file).replace(/\\/g, '/'), gap_closure: c.gapClosure, executed: c.executed })),
+        plans: sel.plans.map((c) => ({ id: c.id, file: c.file, path: path.join(phaseDir, c.file).replace(/\\/g, '/'), rel: lib.repoRelativePath(cwd, path.join(phaseDir, c.file), phaseDir, c.file), gap_closure: c.gapClosure, executed: c.executed })),
         excluded: sel.excluded,
       };
       output(payload, raw, JSON.stringify(payload));
       return;
     }
+    const allowed = lib.checkReviewsFilePath(path.resolve(base, parsed['reviews-file']), path.resolve(base, parsed['phase-dir']), cwd);
+    if (!allowed.ok) {
+      error('review-scope ' + sub + ': ' + allowed.detail, ERROR_REASON.USAGE);
+      return;
+    }
+    const reviewsPath = allowed.path;
     if (sub === 'append') {
-      const done = lib.appendPriorReviewBlockToFile(path.resolve(cwd, parsed['reviews-file']), path.resolve(cwd, parsed['block-file']));
+      const done = lib.appendPriorReviewBlockToFile(reviewsPath, path.resolve(base, parsed['block-file']));
       if (!done.ok) {
         error('review-scope append: ' + done.detail, done.reason === 'refused' ? ERROR_REASON.REVIEW_SCOPE_APPEND_REFUSED : done.reason === 'write_failed' ? ERROR_REASON.REVIEW_SCOPE_WRITE_FAILED : ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
         return;
@@ -1781,8 +1790,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       output(payload, raw, JSON.stringify(payload));
       return;
     }
-    const file = path.resolve(cwd, parsed['reviews-file']);
-    const read = lib.readReviewsFile(file);
+    const read = lib.readReviewsFile(reviewsPath);
     if (!read.ok) {
       error('review-scope carry: ' + read.detail, ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
       return;
@@ -5958,6 +5966,7 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
 // Multi-repo guard: resolve project root for commands that read/write .planning/.
 // Skip for pure-utility commands that don't touch .planning/ to avoid unnecessary
 // filesystem traversal on every invocation.
+// 'review-scope' is intentionally NOT in SKIP_ROOT_RESOLUTION (#4863): it needs the project root from a subdirectory.
 // 'loop' and 'capability' are intentionally NOT in SKIP_ROOT_RESOLUTION.
 // Both are registry/config queries that resolve activation via
 // .planning/config.json; they need the project root (cwd) for correct
@@ -6002,8 +6011,6 @@ const SKIP_ROOT_RESOLUTION = new Set([
   // #1579: eval.score is pure arithmetic (covered/total + infra weights); it
   // needs no .planning/ access, so skip the resolveProjectContext traversal.
   'eval',
-  // #4863: review-scope reads only the --phase-dir / --reviews-file it is given.
-  'review-scope',
 ]);
 
 // Read-only accessor for SKIP_ROOT_RESOLUTION (DEFECT.MUTABLE-EXPORTED-SET,
@@ -6070,6 +6077,25 @@ function captureTranslatingVerificationStatus(run) {
 function main() {
   let args = process.argv.slice(2);
 
+  // #4863: a verb whose spec declares `passthroughAfter: '--'` (review-scope select, review-lane explicit-from-argv)
+  // owns every token after a bare `--`: the user's own argv, which may hold `--json-errors` or `--exit-contract=...`.
+  // Split it off BEFORE the two position-independent global-flag blocks below, for these verbs only.
+  let passthrough = [];
+  {
+    const dd = args.indexOf('--');
+    if (dd !== -1) {
+      const words = [];
+      const head = args.slice(0, dd);
+      for (let i = 0; i < head.length && words.length < 3; i++) {
+        if (head[i] === 'query' && words.length === 0) continue;
+        if (head[i].startsWith('-')) { if (GLOBAL_FLAGS.valueFlags.includes(head[i].slice(2))) i++; continue; }
+        words.push(head[i]);
+      }
+      const owns = (key) => Object.prototype.hasOwnProperty.call(CLI_SURFACE, key) && CLI_SURFACE[key].passthroughAfter === '--';
+      if ((words.length >= 2 && owns(`${words[0]}.${words[1]}`)) || (words.length >= 1 && owns(words[0]))) passthrough = args.splice(dd);
+    }
+  }
+
   // These two global-flag blocks (--json-errors, --exit-contract) MUST run
   // BEFORE the run-with-timeout interception below. run-with-timeout treats
   // args[0] (post `query` stripping) as the sentinel and otherwise passes the
@@ -6105,8 +6131,10 @@ function main() {
 
   // --exit-contract=<v> / GSD_EXIT_CONTRACT: resolve FIRST, before the splice
   // below, so an invalid value (e.g. `v3`, or an empty `--exit-contract=`)
-  // throws EARLY — matching the --json-errors block's own "detect early,
-  // before any flag parsing that can fire error()" rationale above. This also
+  // is caught EARLY — matching the --json-errors block's own "detect early,
+  // before any flag parsing that can fire error()" rationale above. The catch
+  // below turns the rejection into a usage error (v1 pinned so error() can
+  // project its exit code); nothing escapes as an uncaught throw. This also
   // memoizes the resolved version into the shared contract-version cell so a
   // later terminateNow()/runMain() call projects against it correctly.
   //
@@ -6116,7 +6144,14 @@ function main() {
   // name). Splice EVERY occurrence, not just the first — findExitContractFlag
   // only consults the first match, so a stray second token would otherwise
   // survive into the dispatcher and reproduce the same "Unknown command".
-  resolveContractVersion({ argv: process.argv, env: process.env });
+  try {
+    resolveContractVersion({ argv: ['', ''].concat(args), env: process.env });
+  } catch (e) {
+    // An unrecognized --exit-contract / GSD_EXIT_CONTRACT value is a usage error, not a crash. Pin the default contract
+    // first: error() projects its exit code through the contract version, which would throw the same rejection again.
+    resolveContractVersion({ argv: ['', ''], env: {} });
+    error(String(e && e.message).replace(/^resolveContractVersion: /, ''), ERROR_REASON.USAGE);
+  }
   for (let i = args.length - 1; i >= 0; i--) {
     // eslint-disable-next-line local/named-args-spec-from-registry -- global flags are parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts)
     if (typeof args[i] === 'string' && args[i].startsWith('--exit-contract=')) {
@@ -6127,7 +6162,7 @@ function main() {
   // #4863: --json-errors and --exit-contract (above) stay position-independent, so they are read from the whole
   // argv; every other global flag is read only before a bare `--`, and the tokens after it belong to the verb.
   const ddIdx = args.indexOf('--');
-  const passthrough = ddIdx === -1 ? [] : args.splice(ddIdx);
+  if (passthrough.length === 0 && ddIdx !== -1) passthrough = args.splice(ddIdx);
 
   // #2351: run-with-timeout bounds a spawned command's wall clock portably
   // (coreutils-independent). It MUST intercept HERE, before the remaining

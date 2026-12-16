@@ -6428,6 +6428,12 @@ describe('gsd-tools.cjs dispatch/help/skip-list parity (DEFECT.GENERATIVE-FIX, #
     }
   });
 
+  test('review-scope is routed, listed in --help and resolves the project root (#4863)', () => {
+    assert.ok(Object.prototype.hasOwnProperty.call(HOST_COMMAND_ROUTERS, 'review-scope'), 'review-scope must be routed');
+    assert.ok(parseHelpCommandNames(TOP_LEVEL_USAGE).includes('review-scope'), 'review-scope must be listed in TOP_LEVEL_USAGE');
+    assert.equal(skipsRootResolution('review-scope'), false, 'review-scope must not skip root resolution: rel and the REVIEWS.md containment are relative to the project root');
+  });
+
   test('lane-evidence-clear accepts --keep-auto and keeps an auto state (#5019)', (t) => {
     const dir = createTempDir('gsd-5019-');
     t.after(() => cleanup(dir));
