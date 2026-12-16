@@ -25,18 +25,23 @@ const CONTRIBUTING_ANCHOR = new RegExp(
 );
 
 // A Markdown link or image ends its text with `](`, and a reference definition its label with `]:`, also when the label wraps lines, escapes a bracket or follows list and quote markers.
-// An HTML URL attribute is read in any tag and any quoting. Between a marker and its destination the guard skips any whitespace and quote markers, more than GitHub allows: it may report a link GitHub drops, but never misses one it renders.
+// An HTML URL attribute is read in any tag and any quoting. Between a marker and its destination the guard skips any whitespace, and quote markers after a line break, more than GitHub allows: it may report a link GitHub drops, but never misses one it renders.
 // A destination is read up to a bracket that opens `(` or `:`, or an unquoted value up to `=`, so no read crosses the next marker; a shorter prefix keeps a destination's scheme, so it is still judged relative or not.
 // A label that starts with an unescaped `^` and holds no whitespace, bracket or backslash is a footnote, not a link.
 const LINK_TEXT_END = /\]\(/g;
 const DEFINITION_LABEL_END = /(?<!(?:^|[^\\])\[\^[^[\]\s\\]{1,999})\]:/gm;
 const URL_ATTRIBUTE = /(?:^|[\s/"'])(?:href|src|srcset|cite|poster|longdesc|background|action|formaction)(?=[\s=])/gim;
-const LINK_DESTINATION = /((?:\\(?:[^\s[\]]|[[\]](?![(:]))|[^\s>)[\]\\]|[[\]](?![(:])){0,2048})/y;
-const DEFINITION_DESTINATION = /((?:\\(?:[^\s[\]]|[[\]](?![(:]))|[^\s>[\]\\]|[[\]](?![(:])){0,2048})/y;
+// A destination is read up to whitespace, a bracket that opens `(` or `:` (so no read crosses the next marker),
+// and the characters in `stops`; a backslash escapes the next character unless that would open a marker.
+const destinationPattern = (stops) => new RegExp(
+  `((?:\\\\(?:[^\\s[\\]]|[[\\]](?![(:]))|[^\\s[\\]\\\\${stops}]|[[\\]](?![(:])){0,2048})`, 'y');
+const LINK_DESTINATION = destinationPattern(')');
+const LINK_ANGLE_DESTINATION = destinationPattern(')>');
+const DEFINITION_DESTINATION = destinationPattern('');
+const DEFINITION_ANGLE_DESTINATION = destinationPattern('>');
 const UNQUOTED_VALUE = /[^\s>=]{0,2048}/y;
 const SPACE = /\s/;
 const isSpace = (ch) => SPACE.test(ch);
-const isGap = (ch) => ch === '>' || isSpace(ch);
 // A backslash before ASCII punctuation is an escape GitHub removes from a destination.
 const unescape = (dest) => dest.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 
@@ -54,11 +59,24 @@ function captureAt(re, text, at) {
   return match[1] ?? match[0];
 }
 
-// The destination after a link marker: past any gap, an opening `<` and the space after it.
-function destinationAt(re, text, at) {
-  let start = skipWhile(text, at, isGap);
-  if (text[start] === '<') start = skipWhile(text, start + 1, isSpace);
-  return unescape(captureAt(re, text, start));
+// The index after the gap before a destination: whitespace, and quote markers once a line break is crossed.
+function skipGap(text, at) {
+  let i = at;
+  let crossedLine = false;
+  for (; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\n' || ch === '\r') crossedLine = true;
+    else if (!isSpace(ch) && !(crossedLine && ch === '>')) break;
+  }
+  return i;
+}
+
+// The destination after a link marker: past the gap, then either an angle destination (an opening `<`, the
+// space after it, and a read that ends at `>`) or a plain one, which keeps `>`.
+function destinationAt(plain, angle, text, at) {
+  const start = skipGap(text, at);
+  if (text[start] === '<') return unescape(captureAt(angle, text, skipWhile(text, start + 1, isSpace)));
+  return unescape(captureAt(plain, text, start));
 }
 
 // An attribute's value after `name`, or null when no `=` follows. Quotes are taken as a browser takes them.
@@ -138,10 +156,10 @@ function destinationsOf(md) {
   const text = visibleText(md);
   const found = [];
   for (const m of text.matchAll(LINK_TEXT_END)) {
-    found.push(destinationAt(LINK_DESTINATION, text, m.index + 2));
+    found.push(destinationAt(LINK_DESTINATION, LINK_ANGLE_DESTINATION, text, m.index + 2));
   }
   for (const m of text.matchAll(DEFINITION_LABEL_END)) {
-    const dest = destinationAt(DEFINITION_DESTINATION, text, m.index + 2);
+    const dest = destinationAt(DEFINITION_DESTINATION, DEFINITION_ANGLE_DESTINATION, text, m.index + 2);
     if (dest) found.push(dest);
   }
   for (const m of text.matchAll(URL_ATTRIBUTE)) {
