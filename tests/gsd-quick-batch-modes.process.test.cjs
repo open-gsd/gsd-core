@@ -23,9 +23,8 @@ const {
   cleanup,
   readFileNormalized,
 } = require('./helpers.cjs');
-const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { writeTasks, manifestPath, readManifest, createOk } = require('./helpers/quick-batch-modes.cjs');
 
@@ -55,7 +54,8 @@ function shellQuote(value) {
  * Run shipped workflow bash blocks in one bash process against the real
  * gsd-tools (RUNTIME_DIR points the workflow's own launcher at this checkout).
  * `vars` are the workflow variables the blocks read; `print` names the ones to
- * report back. Returns the reported values plus the process outcome.
+ * report back. Returns the reported values plus the exit code; a child that
+ * did not run to completion throws through `requireExited`.
  */
 function runBlocks(t, cwd, blocks, vars, print) {
   const scriptDir = createTempDir('gsd-6532-script-');
@@ -67,18 +67,16 @@ function runBlocks(t, cwd, blocks, vars, print) {
   const script = ['#!/usr/bin/env bash', ...assignments, ...blocks, ...report].join('\n');
   const scriptPath = path.join(scriptDir, 'run.sh');
   fs.writeFileSync(scriptPath, script);
-  const r = runHook(scriptPath, [], {
-    interpreter: 'bash',
-    cwd,
-    env: isolatedEnv({ home, override: { RUNTIME_DIR: REPO_ROOT } }),
-    timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
-  });
+  const r = requireExited(
+    runHook(scriptPath, [], { interpreter: 'bash', cwd, env: isolatedEnv({ home, override: { RUNTIME_DIR: REPO_ROOT } }) }),
+    'quick-batch blocks',
+  );
   const values = {};
   for (const line of (r.stdout || '').split('\n')) {
     const m = /^VAR:([A-Z_]+)=(.*)$/.exec(line);
     if (m) values[m[1]] = m[2];
   }
-  return { outcome: r.outcome, exitCode: r.exitCode, stderr: r.stderr, values };
+  return { exitCode: r.exitCode, stderr: r.stderr, values };
 }
 
 /** The launcher block that defines `gsd_run` (Step 1 of quick-batch.md). */
@@ -141,7 +139,6 @@ describe('#6532 item 1, real bash (the shipped batch-init.md blocks run by a she
         { TASK_FILE: tasks, VALIDATE_MODE: String(validate), RESEARCH_MODE: String(research) },
         [],
       );
-      assert.equal(res.outcome, OUTCOME.EXITED, res.stderr);
       assert.equal(res.exitCode, 0, res.stderr);
       assert.ok(res.values.BATCH, `no batch id reported: ${res.stderr}`);
       assert.deepEqual(readManifest(dir, res.values.BATCH).options, { modes: expected });
@@ -206,7 +203,6 @@ describe('#6532 item 4, real bash (the exit status of the shipped init block run
         validate: flags.includes('--validate'),
         research: flags.includes('--research'),
       });
-      assert.equal(res.outcome, OUTCOME.EXITED, res.stderr);
       assert.equal(res.exitCode, 1, 'the workflow block stops on the refusal');
       assert.equal(res.values.SECTIONS, undefined, 'nothing after the refusal runs');
       assert.deepEqual(fs.readFileSync(manifestPath(dir, batchId)), before);
@@ -260,7 +256,6 @@ describe('#6532, real bash (the exit status of the shipped init block run by a s
       const dir = createTempProject('gsd-6532-no-modes-');
       t.after(() => cleanup(dir));
       const res = runInitModes(t, dir, { validate: true, stubInit });
-      assert.equal(res.outcome, OUTCOME.EXITED, res.stderr);
       assert.equal(res.exitCode, 1, 'the workflow block stops when init carries no modes array');
       assert.equal(res.values.VALIDATE_MODE, undefined, 'no mode variable is reported after the stop');
     });
@@ -274,7 +269,6 @@ describe('#6532, real bash (shell quoting of the shipped init block is the subje
     const dir = createTempProject('gsd-6532-hostile-');
     t.after(() => cleanup(dir));
     const res = runInitModes(t, dir, { resumeId: 'x $(touch pwned) ; touch pwned2' });
-    assert.equal(res.outcome, OUTCOME.EXITED, res.stderr);
     assert.equal(res.exitCode, 1);
     assert.equal(fs.existsSync(path.join(dir, 'pwned')), false);
     assert.equal(fs.existsSync(path.join(dir, 'pwned2')), false);
