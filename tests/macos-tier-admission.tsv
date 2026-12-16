@@ -5,6 +5,7 @@
 tests/5100-win32-bare-bash-sentinel.property.test.cjs	baseline (#6551)
 tests/6420-plan-document-linear.test.cjs	#6420: joins the tier
 tests/6503-api-coverage-probe-install-lookup.test.cjs	#6503: joins the tier: spawns POSIX sh through the process seam, carries the win32 skip
+tests/6811-moved-phase-verification.test.cjs	#6811: joins the tier: its symlinked `.planning` store and symlinked covered inputs are real macOS signal for the realpath containment
 tests/active-workstream-store.unit.test.cjs	baseline (#6551)
 tests/adr-612-bracket-phase-remove.test.cjs	baseline (#6551)
 tests/adr-612-bracket-write-path.test.cjs	baseline (#6551)
@@ -85,6 +86,7 @@ tests/effort-sync-installed-runtime.test.cjs	baseline (#6551)
 tests/emitted-attribution.test.cjs	baseline (#6551)
 tests/eslint-no-verification-status-literal.test.cjs	baseline (#6551)
 tests/execute-mvp-tdd-gate.test.cjs	baseline (#6551)
+tests/execute-phase-cross-block-state.test.cjs	#6813: joins the tier: its symlinked phases directory and symlinked phase directory cases are real macOS signal for the gate's find -H walk and its -ef exclusion
 tests/execute-plan-update-codebase-map-diff-base.test.cjs	baseline (#6551)
 tests/executed-plan.test.cjs	baseline (#6551)
 tests/execution-target-containment.test.cjs	#6045: joins the tier: it creates a real linked git worktree and a symlinked directory, path behavior only a real macOS lane proves
@@ -214,6 +216,7 @@ tests/phase-id-drift-guard.test.cjs	baseline (#6551)
 tests/phase-id.test.cjs	baseline (#6551)
 tests/phase-status.test.cjs	baseline (#6551)
 tests/phase.platform.test.cjs	baseline (#6551)
+tests/phase.process.test.cjs	#5995: executes the shipped threat-ID gate through the real shell
 tests/phase.test.cjs	baseline (#6551)
 tests/pi-dispatch.test.cjs	baseline (#6551)
 tests/pi-package.test.cjs	baseline (#6551)
@@ -242,6 +245,7 @@ tests/quick-batch.test.cjs	baseline (#6551)
 tests/quick-branching.test.cjs	baseline (#6551)
 tests/quick-commit-boundary.test.cjs	baseline (#6551)
 tests/quick-research.test.cjs	baseline (#6551)
+tests/quick-resume.test.cjs	#6530: joins the tier: its symlink-named-like-a-task case is real macOS signal for the resume lookup's real-directory filter
 tests/quick-review-scope-tip-bound.test.cjs	baseline (#6551)
 tests/reapply-verify-hunks.test.cjs	baseline (#6551)
 tests/refactor-1390-t3-characterization.test.cjs	baseline (#6551)
