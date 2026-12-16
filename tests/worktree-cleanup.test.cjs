@@ -2796,16 +2796,17 @@ ${creationBash}
     fs.writeFileSync(path.join(repo, 'init.txt'), 'init\n');
     gitOrThrow(['add', 'init.txt'], { cwd: repo });
     gitOrThrow(['commit', '-q', '-m', 'init'], { cwd: repo });
-    const actualWt = gitOrThrow(['worktree', 'list', '--porcelain'], { cwd: repo })
-      .split('\n')
+    const actualWt = splitLines(gitOrThrow(['worktree', 'list', '--porcelain'], { cwd: repo }))
       .find((l) => l.startsWith('worktree '))
       .slice('worktree '.length)
       .trim();
     const swappedWt = actualWt.replace('repo-case', 'REPO-CASE');
     assert.notEqual(swappedWt, actualWt);
 
-    const preloadPath = path.join(root, 'platform-preload.cjs');
+    const preloadPath = path.join(root, 'platform preload.cjs');
     fs.writeFileSync(preloadPath, "Object.defineProperty(process, 'platform', { value: process.env.TEST_PLATFORM });\n");
+
+    const nodeOptions = `--require ${JSON.stringify(preloadPath)}`;
 
     for (const { label, line } of guards) {
       const scriptPath = path.join(root, `check-${label.replace(/[^a-z0-9]/gi, '_')}.sh`);
@@ -2813,19 +2814,19 @@ ${creationBash}
 
       const linuxExact = runBashFile(scriptPath, {
         cwd: repo,
-        env: { ...process.env, PRIMARY_WT: actualWt, TEST_PLATFORM: 'linux', NODE_OPTIONS: `--require ${preloadPath}` },
+        env: { ...process.env, PRIMARY_WT: actualWt, TEST_PLATFORM: 'linux', NODE_OPTIONS: nodeOptions },
       });
       assert.equal(linuxExact.status, 0, `${label}: exact case must match on linux`);
 
       const linuxSwapped = runBashFile(scriptPath, {
         cwd: repo,
-        env: { ...process.env, PRIMARY_WT: swappedWt, TEST_PLATFORM: 'linux', NODE_OPTIONS: `--require ${preloadPath}` },
+        env: { ...process.env, PRIMARY_WT: swappedWt, TEST_PLATFORM: 'linux', NODE_OPTIONS: nodeOptions },
       });
       assert.notEqual(linuxSwapped.status, 0, `${label}: different case must fail on linux`);
 
       const win32Swapped = runBashFile(scriptPath, {
         cwd: repo,
-        env: { ...process.env, PRIMARY_WT: swappedWt, TEST_PLATFORM: 'win32', NODE_OPTIONS: `--require ${preloadPath}` },
+        env: { ...process.env, PRIMARY_WT: swappedWt, TEST_PLATFORM: 'win32', NODE_OPTIONS: nodeOptions },
       });
       assert.equal(win32Swapped.status, 0, `${label}: different case must match on win32`);
     }
