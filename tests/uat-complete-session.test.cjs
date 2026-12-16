@@ -980,10 +980,8 @@ function setup(t, content, { git = false } = {}) {
 }
 
 function record(dir, args) {
-  const before = Date.now();
   const r = runGsdTools(['query', 'uat.record-result', ...args, '--json-errors'], dir);
-  const after = Date.now();
-  return { ...r, before, after, json: r.success ? JSON.parse(r.output) : null };
+  return { ...r, json: r.success ? JSON.parse(r.output) : null };
 }
 
 /** The JSON error payload `error()` writes in --json-errors mode. */
@@ -998,17 +996,21 @@ function messageOf(r) {
   return JSON.parse(line).message;
 }
 
-/** Assert `updated` is the real time of the call, and return it. */
-function realUpdated(content, r) {
+/**
+ * A CLI row reads the real clock, so it only checks that `updated` is present and an ISO-8601 UTC
+ * timestamp, and returns it; the exact value is asserted through the library with a fixed clock.
+ */
+function stampedUpdated(content) {
   const updated = frontmatterOf(content).updated;
-  const t = Date.parse(updated);
-  assert.ok(t >= r.before && t <= r.after, `updated ${updated} must be the call's real time`);
+  assert.match(String(updated), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, 'updated must be an ISO-8601 UTC timestamp');
   return updated;
 }
-function localDate(iso) {
-  const d = new Date(iso);
-  const p = (x) => String(x).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+/** The `deferred_at:` date a CLI deferral wrote, checked for presence and format only. */
+function stampedDeferredAt(content) {
+  const m = content.match(/^ {2}deferred_at: (.*)$/m);
+  assert.ok(m, 'a deferral writes deferred_at');
+  assert.match(m[1], /^\d{4}-\d{2}-\d{2}$/, 'deferred_at must be a YYYY-MM-DD date');
+  return m[1];
 }
 
 function uatPassedCheck(phaseDir, n) {
@@ -1027,7 +1029,7 @@ describe('#6390 each outcome writes the process_response row and the readers agr
     const r = record(s.dir, [REL, '1', '--result', 'pass']);
     assert.ok(r.success, r.error);
     const out = s.read();
-    const updated = realUpdated(out, r);
+    const updated = stampedUpdated(out);
     assert.equal(out, doc({ updated, current: 2, rows: { 1: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0] }));
     assert.deepEqual(r.json, {
       test: 1, result: 'pass', changed: true,
@@ -1043,7 +1045,7 @@ describe('#6390 each outcome writes the process_response row and the readers agr
     const r = record(s.dir, [REL, '1', '--result', 'skipped', '--reason', 'not relevant on this setup']);
     assert.ok(r.success, r.error);
     const out = s.read();
-    const updated = realUpdated(out, r);
+    const updated = stampedUpdated(out);
     assert.equal(out, doc({ updated, current: 2, rows: { 1: ['result: skipped', 'reason: "not relevant on this setup"'] }, sum: [3, 1, 0, 1, 1, 0] }));
     assert.equal(uatPassedCheck(s.phaseDir, 1).passing, false, 'a plain skip blocks phase uat-passed');
     assert.equal(auditItem(out, 1).category, 'skipped_unresolved');
@@ -1054,12 +1056,12 @@ describe('#6390 each outcome writes the process_response row and the readers agr
     const r = record(s.dir, [REL, '1', '--result', 'skipped', '--deferred', '--reason', 'nice to have, next version']);
     assert.ok(r.success, r.error);
     const out = s.read();
-    const updated = realUpdated(out, r);
+    const updated = stampedUpdated(out);
     assert.equal(out, doc({
       updated, current: 2,
       rows: { 1: ['result: skipped', 'reason: "Deferred follow-up: nice to have, next version"'] },
       sum: [3, 1, 0, 1, 1, 0],
-      tail: deferredTail(1, 'nice to have, next version', localDate(updated)),
+      tail: deferredTail(1, 'nice to have, next version', stampedDeferredAt(out)),
     }));
     assert.equal(r.json.gap_id, undefined, 'a deferral writes no gap');
     const check = uatPassedCheck(s.phaseDir, 1);
@@ -1073,7 +1075,7 @@ describe('#6390 each outcome writes the process_response row and the readers agr
     const r = record(s.dir, [REL, '1', '--result', 'blocked', '--reason', 'waiting on staging']);
     assert.ok(r.success, r.error);
     let out = s.read();
-    let updated = realUpdated(out, r);
+    let updated = stampedUpdated(out);
     assert.equal(out, doc({ updated, current: 2, rows: { 1: ['result: blocked', 'blocked_by: other', 'reason: "waiting on staging"'] }, sum: [3, 1, 0, 1, 0, 1] }));
     assert.equal(uatPassedCheck(s.phaseDir, 1).passing, false);
     assert.equal(auditItem(out, 1).category, 'blocked');
@@ -1081,7 +1083,7 @@ describe('#6390 each outcome writes the process_response row and the readers agr
     const r2 = record(s.dir, [REL, '2', '--result', 'blocked', '--blocked-by', 'server']);
     assert.ok(r2.success, r2.error);
     out = s.read();
-    updated = realUpdated(out, r2);
+    updated = stampedUpdated(out);
     assert.equal(out, doc({
       updated, current: 2,
       rows: { 1: ['result: blocked', 'blocked_by: other', 'reason: "waiting on staging"'], 2: ['result: blocked', 'blocked_by: server'] },
@@ -1096,7 +1098,7 @@ describe('#6390 each outcome writes the process_response row and the readers agr
     const r = record(s.dir, [REL, '1', '--result', 'issue', '--reason', 'Button does nothing']);
     assert.ok(r.success, r.error);
     const out = s.read();
-    const updated = realUpdated(out, r);
+    const updated = stampedUpdated(out);
     assert.equal(out, doc({
       updated, current: 2,
       rows: { 1: ['result: issue', 'reported: "Button does nothing"', 'severity: major'] },
@@ -1113,7 +1115,7 @@ describe('#6390 each outcome writes the process_response row and the readers agr
     const r = record(s.dir, [REL, '2', '--result', 'issue', '--reason', 'Spacing is off', '--severity', 'cosmetic']);
     assert.ok(r.success, r.error);
     const out = s.read();
-    const updated = realUpdated(out, r);
+    const updated = stampedUpdated(out);
     assert.equal(out, doc({
       updated,
       rows: { 2: ['result: issue', 'reported: "Spacing is off"', 'severity: cosmetic'] },
@@ -1127,8 +1129,24 @@ describe('#6390 each outcome writes the process_response row and the readers agr
     const r = record(s.dir, [REL, '3', '--result', 'pending', '--replace']);
     assert.ok(r.success, r.error);
     const out = s.read();
-    const updated = realUpdated(out, r);
+    const updated = stampedUpdated(out);
     assert.equal(out, doc({ updated, rows: { 3: ['result: [pending]', 'source: automated', 'coverage_id: D-03'] }, sum: [3, 0, 0, 3, 0, 0] }));
+  });
+
+  test('the library stamps `updated` and `deferred_at` from the clock it is given', () => {
+    const { recordUatResult } = lib();
+    const pass = recordUatResult(BASE, { test: 1, result: 'pass', phaseNum: '05' }, { clock: () => new Date('2026-11-20T12:34:56.789Z') });
+    assert.equal(pass.content, doc({ updated: '2026-11-20T12:34:56.789Z', current: 2, rows: { 1: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0] }));
+    // deferred_at is the clock's local date: local noon reads 2026-11-20 in every time zone.
+    const localNoon = new Date(2026, 10, 20, 12, 0, 0);
+    const later = { test: 1, result: 'skipped', deferred: true, reason: 'nice to have, next version', phaseNum: '05' };
+    const deferred = recordUatResult(BASE, later, { clock: () => localNoon });
+    assert.equal(deferred.content, doc({
+      updated: localNoon.toISOString(), current: 2,
+      rows: { 1: ['result: skipped', 'reason: "Deferred follow-up: nice to have, next version"'] },
+      sum: [3, 1, 0, 1, 1, 0],
+      tail: deferredTail(1, 'nice to have, next version', '2026-11-20'),
+    }));
   });
 });
 
