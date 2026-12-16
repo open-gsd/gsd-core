@@ -2030,8 +2030,6 @@ const KNOWN_HOST_BEHAVIORS = new Set([
   'skillPriorityFrontmatter',
   'skillsGlobalOnboarding',
   'skillsManifestPrefix',
-  // DEPRECATED (#6973), see DEPRECATED_HOST_BEHAVIORS below.
-  'skipCompactAgents',
   'skipHomePrefixSubstitution',
   'skipRuntimeDefaultsStamp',
   'skipSettingsUi',
@@ -2051,18 +2049,16 @@ const KNOWN_HOST_BEHAVIORS = new Set([
  * `KNOWN_HOST_BEHAVIORS` keys that are deprecated: still honored, so an
  * out-of-tree descriptor that sets one keeps working and draws no warning, but
  * no shipped manifest declares one, and each is removed from the vocabulary in
- * a later release. `tests/reviewer-manifest-body.test.cjs` pins both halves:
- * every key here is in the vocabulary, and none is declared by a shipped
- * manifest.
+ * a later release. `tests/reviewer-manifest-body.test.cjs` checks both halves
+ * for every key here: it is in the vocabulary, and no shipped manifest
+ * declares it. While the set is empty that check runs on nothing; control
+ * rows with a synthetic set keep the check itself tested.
  *
- * - `skipCompactAgents` (#6973): superseded by `excludeSuffixes: [".compact.md"]`
- *   on the runtime's `artifactLayout` agents entries, which claude and pi
- *   declare. `agentExcludeSuffixes` (`src/runtime-artifact-layout.cts`) still
- *   reads the flag for one release; removal is tracked by #6997.
+ * Empty between deprecation windows; kept, and exported, so the next alias has
+ * a place to go. List each entry with the issue that deprecates it and the one
+ * that removes it.
  */
-const DEPRECATED_HOST_BEHAVIORS = new Set([
-  'skipCompactAgents',
-]);
+const DEPRECATED_HOST_BEHAVIORS = new Set([]);
 
 /**
  * Frozen reason codes for the non-fatal reviewer diagnostics (ADR-2782 D4.3).
