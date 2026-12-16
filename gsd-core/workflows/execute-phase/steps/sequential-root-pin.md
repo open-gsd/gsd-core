@@ -29,25 +29,25 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 [ -n "$ORCHESTRATOR_WT" ] || ORCHESTRATOR_WT=$(gsd_run query project-context --raw 2>/dev/null)
 GSD_PIN_GIT_DIR=""
 if [ -n "$ORCHESTRATOR_WT" ]; then GSD_PIN_GIT_DIR=$(git -C "$ORCHESTRATOR_WT" rev-parse --absolute-git-dir) || GSD_PIN_GIT_DIR=""; fi
-if [ -z "$GSD_PIN_GIT_DIR" ]; then echo "FATAL: no git dir for ORCHESTRATOR_WT, root-pin guard file not written (#5080)" >&2; exit 1; fi
+if [ -z "$GSD_PIN_GIT_DIR" ]; then echo "ROOT_PIN_HALT=git-dir"; echo "FATAL: no git dir for ORCHESTRATOR_WT, root-pin guard file not written (#5080)" >&2; exit 1; fi
 ROOT_PIN_FILE="$GSD_PIN_GIT_DIR/gsd-root-pin.sh"
-if [ -e "$ROOT_PIN_FILE" ] && [ ! -f "$ROOT_PIN_FILE" ]; then echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
-GSD_PIN_TMP=$(mktemp "$GSD_PIN_GIT_DIR/gsd-root-pin.XXXXXX") || { echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; }
+if [ -e "$ROOT_PIN_FILE" ] && [ ! -f "$ROOT_PIN_FILE" ]; then echo "ROOT_PIN_HALT=path"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
+GSD_PIN_TMP=$(mktemp "$GSD_PIN_GIT_DIR/gsd-root-pin.XXXXXX") || { echo "ROOT_PIN_HALT=write"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; }
 if ! cat >| "$GSD_PIN_TMP" <<'GSD_ROOT_PIN'
 {the bound step-0p guard}
 GSD_ROOT_PIN
-then rm -f "$GSD_PIN_TMP"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
+then rm -f "$GSD_PIN_TMP"; echo "ROOT_PIN_HALT=write"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
 GSD_PIN_SUM=$(cksum < "$GSD_PIN_TMP") || GSD_PIN_SUM=""
 ROOT_PIN_OK=$(printf '%s\n' "$GSD_PIN_SUM" | awk 'NR == 1 && NF == 2 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { ok = "gsd-root-pin-ok-" $1 "-" $2 } END { if (NR == 1 && ok != "") print ok }') || ROOT_PIN_OK=""
-if [ -z "$ROOT_PIN_OK" ]; then rm -f "$GSD_PIN_TMP"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
-if ! printf 'echo %s\n' "$ROOT_PIN_OK" | cat >> "$GSD_PIN_TMP"; then rm -f "$GSD_PIN_TMP"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
-GSD_PIN_OTHER=$(mktemp -d) || { rm -f "$GSD_PIN_TMP"; echo "FATAL: root-pin self-check could not run (#5080)" >&2; exit 1; }
+if [ -z "$ROOT_PIN_OK" ]; then rm -f "$GSD_PIN_TMP"; echo "ROOT_PIN_HALT=checksum"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
+if ! printf 'echo %s\n' "$ROOT_PIN_OK" | cat >> "$GSD_PIN_TMP"; then rm -f "$GSD_PIN_TMP"; echo "ROOT_PIN_HALT=append"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
+GSD_PIN_OTHER=$(mktemp -d) || { rm -f "$GSD_PIN_TMP"; echo "ROOT_PIN_HALT=self-check"; echo "FATAL: root-pin self-check could not run (#5080)" >&2; exit 1; }
 if ! git init -q "$GSD_PIN_OTHER" || ! git -C "$GSD_PIN_OTHER" -c core.hooksPath=/dev/null -c user.name=gsd -c user.email=gsd@localhost -c commit.gpgsign=false commit -q --no-verify --allow-empty -m pin || ! GSD_PIN_OUT=$(cd "$ORCHESTRATOR_WT" && BASH_ENV='' bash "$GSD_PIN_TMP") || [ "$GSD_PIN_OUT" != "$ROOT_PIN_OK" ] || [ "$(cd "$GSD_PIN_OTHER" && BASH_ENV='' bash "$GSD_PIN_TMP" 2>/dev/null)" = "$ROOT_PIN_OK" ]; then
-  rm -rf "$GSD_PIN_OTHER" "$GSD_PIN_TMP"; echo "FATAL: root-pin guard file failed its bound self-check (#5080)" >&2; exit 1
+  rm -rf "$GSD_PIN_OTHER" "$GSD_PIN_TMP"; echo "ROOT_PIN_HALT=self-check"; echo "FATAL: root-pin guard file failed its bound self-check (#5080)" >&2; exit 1
 fi
 rm -rf "$GSD_PIN_OTHER"
 if ! mv -f "$GSD_PIN_TMP" "$ROOT_PIN_FILE" || [ ! -f "$ROOT_PIN_FILE" ] || [ -e "$GSD_PIN_TMP" ]; then
-  rm -f "$GSD_PIN_TMP"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1
+  rm -f "$GSD_PIN_TMP"; echo "ROOT_PIN_HALT=install"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1
 fi
 echo "ROOT_PIN_FILE=$ROOT_PIN_FILE"
 echo "ROOT_PIN_OK=$ROOT_PIN_OK"
@@ -56,10 +56,11 @@ echo "ROOT_PIN_OK=$ROOT_PIN_OK"
 A shell that did not inherit `ORCHESTRATOR_WT` re-pins it with `gsd_run query project-context --raw`. The
 self-check runs the temp file from the pinned checkout, where it must exit 0 with
 `ROOT_PIN_OK` as its output, and from a new checkout with one empty commit, where its output must differ; only a
-file that passes both is renamed into place. A failed self-check halts the phase (surface a blocker); never
-dispatch against that file. The quoted heredoc stops anything expanding at write time. Rewrite
-the file on every run and reuse it for every later sequential dispatch in the run. Each
-dispatch's `<project_root_pin>` block then holds this one line, with the printed
+file that passes both is renamed into place. When the write step halts, it prints `ROOT_PIN_HALT=` and the stage
+that stopped it (`git-dir`, `path`, `write`, `checksum`, `append`, `self-check` or `install`) before its FATAL line. A failed
+self-check halts the phase (surface a blocker); never dispatch against that file. The quoted heredoc stops anything
+expanding at write time. Rewrite the file on every run and reuse it for each later dispatch this step composes in the
+run. Each dispatch's `<project_root_pin>` block then holds this one line, with the printed
 `ROOT_PIN_FILE` path and `ROOT_PIN_OK` value single-quoted per the same contract:
 
 ```bash

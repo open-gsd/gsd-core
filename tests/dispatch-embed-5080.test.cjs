@@ -116,11 +116,12 @@ function writeGuardFile(orchestratorWt, guardText, cwd, prefix = '') {
     .join('\n')
     .replace('{the bound step-0p guard}', guardText);
   const res = bash(`${prefix}${snippet}`, cwd, { ORCHESTRATOR_WT: orchestratorWt });
+  // Every value printed for `key`, comma-joined, so a second line for the same key shows in the comparison.
   const printed = (key) => {
-    const line = splitLines(res.stdout).find((l) => l.startsWith(`${key}=`));
-    return line ? line.slice(key.length + 1) : null;
+    const values = splitLines(res.stdout).filter((l) => l.startsWith(`${key}=`)).map((l) => l.slice(key.length + 1));
+    return values.length ? values.join(',') : null;
   };
-  return { res, file: printed('ROOT_PIN_FILE'), ok: printed('ROOT_PIN_OK') };
+  return { res, file: printed('ROOT_PIN_FILE'), ok: printed('ROOT_PIN_OK'), halt: printed('ROOT_PIN_HALT') };
 }
 
 /** Run the block line for `pin` ({ file, ok }) from `cwd`, with a write on the next line of the same shell. */
@@ -196,8 +197,9 @@ describe('#5080 <execution_context> note', () => {
 describe('#5080 by-path root-pin guard: the write step', () => {
   test('writes the bound guard into the git dir, self-checks it and prints its path', (t) => {
     const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-write-');
-    const { res, file, ok } = writeGuardFile(lane, bindGuard(lane), lane);
+    const { res, file, ok, halt } = writeGuardFile(lane, bindGuard(lane), lane);
     assert.equal(res.exitCode, 0, `bound guard must pass its self-check:\n${res.stderr}`);
+    assert.equal(halt, null);
     const gitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
     assert.equal(bashPath(file), bashPath(`${gitDir}/gsd-root-pin.sh`));
     assert.match(ok, /^gsd-root-pin-ok-\d+-\d+$/, res.stdout);
@@ -245,6 +247,13 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     assert.ok(file && fs.existsSync(file), res.stdout);
   });
 
+  test('self-checks from the pinned checkout when the step runs from another directory', (t) => {
+    const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-othercwd-');
+    const { res, file } = writeGuardFile(lane, bindGuard(lane), primary);
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.ok(file && fs.existsSync(file), res.stdout);
+  });
+
   test('halts, leaving no temp file, when cksum prints anything but one line of two numbers, or fails', (t) => {
     for (const [label, prefix] of [
       ['malformed', "cksum() { echo '123x 456y'; }\n"],
@@ -253,42 +262,58 @@ describe('#5080 by-path root-pin guard: the write step', () => {
       ['failing, under errexit and pipefail', 'set -eo pipefail\ncksum() { return 127; }\n'],
     ]) {
       const { lane } = makeOrchestratorLane(t, 'gsd-5080-cksum-');
-      const { res, file } = writeGuardFile(lane, bindGuard(lane), lane, prefix);
+      const { res, file, halt } = writeGuardFile(lane, bindGuard(lane), lane, prefix);
       assert.equal(res.exitCode, 1, `${label}: ${res.stderr}`);
+      assert.equal(halt, 'checksum', label);
       assert.equal(file, null, label);
       const gitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
       assert.deepEqual(fs.readdirSync(gitDir).filter((n) => n.startsWith('gsd-root-pin')), [], label);
     }
   });
 
-  test('halts when the written guard is unbound', (t) => {
-    const { lane } = makeOrchestratorLane(t, 'gsd-5080-writeunbound-');
-    const { res } = writeGuardFile(lane, extractPinGuard(), lane);
-    assert.equal(res.exitCode, 1, 'an unbound guard file must fail the orchestrator self-check');
-  });
-
-  test('halts when the written file passes in any git checkout (no root comparison in it)', (t) => {
-    const { lane } = makeOrchestratorLane(t, 'gsd-5080-writeanygit-');
-    const { res, file } = writeGuardFile(lane, `${PIN_MARKER}\ngit rev-parse --verify -q HEAD >/dev/null || exit 1`, lane);
+  /** Assert a write-step run halted at `stage`, printed no guard path, and left nothing gsd-root-pin* in the git dir. */
+  function assertHalted(lane, { res, file, halt }, stage) {
     assert.equal(res.exitCode, 1, res.stderr);
+    assert.equal(halt, stage, res.stdout);
     assert.equal(file, null);
     const gitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
-    const left = fs.readdirSync(gitDir).filter((n) => n.startsWith('gsd-root-pin'));
-    assert.deepEqual(left, [], 'a file that fails its self-check is never put in place');
+    assert.deepEqual(fs.readdirSync(gitDir).filter((n) => n.startsWith('gsd-root-pin')), []);
+  }
+
+  test('halts at the self-check when the written guard is unbound', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-writeunbound-');
+    assertHalted(lane, writeGuardFile(lane, extractPinGuard(), lane), 'self-check');
   });
 
-  test('halts when the written file passes from any directory (no comparison in it)', (t) => {
+  test('halts at the self-check when the written file passes in any git checkout (no root comparison in it)', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-writeanygit-');
+    assertHalted(lane, writeGuardFile(lane, `${PIN_MARKER}\ngit rev-parse --verify -q HEAD >/dev/null || exit 1`, lane), 'self-check');
+  });
+
+  test('halts at the self-check when the written file passes from any directory (no comparison in it)', (t) => {
     const { lane } = makeOrchestratorLane(t, 'gsd-5080-writeshort-');
-    const { res } = writeGuardFile(lane, `${PIN_MARKER}\nPINNED_ROOT=${shellQuote(lane)}`, lane);
-    assert.equal(res.exitCode, 1, res.stderr);
+    assertHalted(lane, writeGuardFile(lane, `${PIN_MARKER}\nPINNED_ROOT=${shellQuote(lane)}`, lane), 'self-check');
+  });
+
+  test('halts at the self-check when its scratch checkout cannot be made', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-nockdir-');
+    const noTempDir = 'mktemp() { if [ "$1" = -d ]; then return 1; fi; command mktemp "$@"; }\n';
+    assertHalted(lane, writeGuardFile(lane, bindGuard(lane), lane, noTempDir), 'self-check');
+  });
+
+  test('halts at install when the renamed file is not in place', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-nomv-');
+    // A rename that reports success and moves nothing: the checks after it must catch the missing file.
+    assertHalted(lane, writeGuardFile(lane, bindGuard(lane), lane, 'mv() { return 0; }\n'), 'install');
   });
 
   test('halts, writing nothing, when ORCHESTRATOR_WT is empty and cannot be re-pinned, or is not a git checkout', (t) => {
     const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-writenogit-');
     const noRepin = 'gsd_run() { return 1; }\n';
     for (const wt of ['', path.join(primary, 'no-such-dir')]) {
-      const { res, file } = writeGuardFile(wt, bindGuard(lane), lane, noRepin);
+      const { res, file, halt } = writeGuardFile(wt, bindGuard(lane), lane, noRepin);
       assert.equal(res.exitCode, 1, `ORCHESTRATOR_WT=${JSON.stringify(wt)}: ${res.stderr}`);
+      assert.equal(halt, 'git-dir');
       assert.equal(file, null);
     }
     const laneGitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
@@ -299,20 +324,25 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     const { lane } = makeOrchestratorLane(t, 'gsd-5080-writedir-');
     const gitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
     fs.mkdirSync(path.join(gitDir, 'gsd-root-pin.sh'));
-    const { res, file } = writeGuardFile(lane, bindGuard(lane), lane);
+    const { res, file, halt } = writeGuardFile(lane, bindGuard(lane), lane);
     assert.equal(res.exitCode, 1, res.stderr);
+    assert.equal(halt, 'path');
     assert.equal(file, null);
     assert.deepEqual(fs.readdirSync(path.join(gitDir, 'gsd-root-pin.sh')), [], 'nothing may be left inside the directory');
     const left = fs.readdirSync(gitDir).filter((n) => n.startsWith('gsd-root-pin.') && n !== 'gsd-root-pin.sh');
     assert.deepEqual(left, [], 'no temp file may be left beside it');
   });
 
-  test('halts when the file cannot be written', { skip: process.platform === 'win32' ? 'ulimit -f is POSIX-only' : false }, (t) => {
+  test('halts at write, leaving no temp file, when the file cannot be written', { skip: process.platform === 'win32' ? 'ulimit -f is POSIX-only' : false }, (t) => {
     const { lane } = makeOrchestratorLane(t, 'gsd-5080-writefail-');
-    const { res, file } = writeGuardFile(lane, bindGuard(lane), lane, 'ulimit -f 0\n');
-    assert.equal(res.exitCode, 1, res.stderr);
-    assert.equal(file, null);
+    assertHalted(lane, writeGuardFile(lane, bindGuard(lane), lane, 'ulimit -f 0\n'), 'write');
   });
+
+  test('halts at write when the temp file cannot be made', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-notemp-');
+    assertHalted(lane, writeGuardFile(lane, bindGuard(lane), lane, 'mktemp() { return 1; }\n'), 'write');
+  });
+
   // On macos-latest the premise probe below exits 1 with nothing on stderr, so the fixture cannot set up its case
   // there; the row is skipped by name on macOS, and on Linux its probe is asserted.
   const appendLimitSkip = process.platform === 'win32' ? 'ulimit -f is POSIX-only'
@@ -328,11 +358,7 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     const probe = path.join(lane, 'limit-probe');
     const pre = bash(`${limit}printf '%s\\n' ${shellQuote(guard)} > ${shellQuote(bashPath(probe))} && ! printf '%040d\\n' 0 | cat >> ${shellQuote(bashPath(probe))}`, lane);
     assert.equal(pre.exitCode, 0, `the guard text must fit the limit and the ok line must not:\n${pre.stderr}`);
-    const { res, file } = writeGuardFile(lane, guard, lane, limit);
-    assert.equal(res.exitCode, 1, res.stderr);
-    assert.equal(file, null);
-    const gitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
-    assert.deepEqual(fs.readdirSync(gitDir).filter((n) => n.startsWith('gsd-root-pin')), []);
+    assertHalted(lane, writeGuardFile(lane, guard, lane, limit), 'append');
   });
 });
 
@@ -426,6 +452,7 @@ describe('#5080 by-path root-pin guard: the block line, then a write in the same
   test('the same guard written by a second run: the same ok line, and a line composed before it still passes', (t) => {
     const { lane } = makeOrchestratorLane(t, 'gsd-5080-rewrite-');
     const first = writeGuardFile(lane, bindGuard(lane), lane);
+    assert.equal(first.res.exitCode, 0, first.res.stderr);
     const second = writeGuardFile(lane, bindGuard(lane), lane);
     assert.equal(second.res.exitCode, 0, second.res.stderr);
     assert.equal(second.ok, first.ok);
