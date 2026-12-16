@@ -1776,6 +1776,8 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
     // in code units too: it is refused without being read. A file over the cap in bytes but within it in code units
     // (multi-byte text, which serializeManifest writes and loadBatch reads) is still read.
     const BATCH_JSON_CAP = 1048576;
+    const tooLarge = (manifestPath) => `${manifestPath} is larger than the ${3 * BATCH_JSON_CAP} bytes a BATCH.json within `
+      + `the loader's ${BATCH_JSON_CAP}-character cap can have; it was not parsed`;
     // The reads `fn` makes, tracked with node:test call-through mocks of fs.readFileSync and fs.readSync.
     function readsDuring(t, fn) {
       const mocks = [t.mock.method(fs, 'readFileSync'), t.mock.method(fs, 'readSync')];
@@ -1796,8 +1798,26 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       fs.truncateSync(manifestPath, 3 * BATCH_JSON_CAP + 1);
       const ctx = resolveProjectContext(dir);
       const { result, calls } = readsDuring(t, () => findUnprunableBatchItems(ctx, ''));
-      assert.deepEqual(result, { ok: false, reason: `${manifestPath} is ${3 * BATCH_JSON_CAP + 1} bytes, over the `
-        + `${3 * BATCH_JSON_CAP} a BATCH.json within the loader's ${BATCH_JSON_CAP}-character cap can have; it was not read` });
+      assert.deepEqual(result, { ok: false, reason: tooLarge(manifestPath) });
+      assert.deepEqual(calls, [], 'no read call');
+    });
+
+    // #7006 review (2026-12-16, Nit 1): the size is checked on the descriptor that is read, not on the path. The
+    // path check here sees the small file that was there before an oversized one replaced it.
+    test(`a BATCH.json replaced by one over ${3 * BATCH_JSON_CAP} bytes after a path check is refused on the descriptor, unread`, (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const manifestPath = path.join(dir, '.planning', 'quick-batches', 'b1', 'BATCH.json');
+      fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
+      fs.writeFileSync(manifestPath, '');
+      fs.truncateSync(manifestPath, 3 * BATCH_JSON_CAP + 1);
+      const before = path.join(dir, 'before-the-swap.json');
+      fs.writeFileSync(before, '{"items":[]}\n');
+      const realStat = fs.statSync;
+      t.mock.method(fs, 'statSync', (p, ...rest) => realStat.call(fs, p === manifestPath ? before : p, ...rest));
+      const ctx = resolveProjectContext(dir);
+      const { result, calls } = readsDuring(t, () => findUnprunableBatchItems(ctx, ''));
+      assert.deepEqual(result, { ok: false, reason: tooLarge(manifestPath) });
       assert.deepEqual(calls, [], 'no read call');
     });
 

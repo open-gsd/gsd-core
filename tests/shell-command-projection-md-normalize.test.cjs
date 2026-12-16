@@ -843,6 +843,33 @@ describe('#5831: atomic write, restore and byte read in the shell-projection sea
     assert.throws(() => scp.platformReadBytesSync(dir), (err) => err.code === 'EISDIR');
   });
 
+  // #6389 (#7006 review, 2026-12-16 Nit 1): the optional `maxBytes` checks the size with fstat on the descriptor it
+  // reads and never reads more than `maxBytes + 1` bytes. Rows at limit-1, limit and limit+1.
+  test('a byte read with maxBytes reads a file at or one byte under the cap whole and refuses one past it (EFBIG) unread', () => {
+    const cap = 16;
+    for (const size of [cap - 1, cap]) {
+      fs.writeFileSync(target, Buffer.alloc(size, 0x61));
+      assert.deepStrictEqual(scp.platformReadBytesSync(target, { maxBytes: cap }), Buffer.alloc(size, 0x61), `${size} bytes`);
+    }
+    fs.writeFileSync(target, Buffer.alloc(cap + 1, 0x61));
+    const reads = [mock.method(fs, 'readFileSync'), mock.method(fs, 'readSync')];
+    assert.throws(() => scp.platformReadBytesSync(target, { maxBytes: cap }), (err) => err.code === 'EFBIG');
+    assert.deepStrictEqual(reads.map((m) => m.mock.callCount()), [0, 0], 'refused from fstat, before any read');
+    mock.restoreAll();
+    assert.deepStrictEqual(scp.platformReadBytesSync(target), Buffer.alloc(cap + 1, 0x61), 'no cap without maxBytes');
+    fs.writeFileSync(target, '');
+    assert.deepStrictEqual(scp.platformReadBytesSync(target, { maxBytes: cap }), Buffer.alloc(0), 'an empty file');
+    assert.strictEqual(scp.platformReadBytesSync(path.join(dir, 'missing.md'), { maxBytes: cap }), null);
+  });
+
+  test('a byte read with maxBytes refuses a file whose content outgrows its fstat size', { skip: !fs.existsSync('/proc/self/status') && 'no procfs here' }, () => {
+    // procfs reports size 0 for a file with content, the shape of a file that grows after the fstat: only the
+    // bounded read can refuse it.
+    assert.strictEqual(fs.statSync('/proc/self/status').size, 0, 'precondition: procfs reports size 0');
+    assert.throws(() => scp.platformReadBytesSync('/proc/self/status', { maxBytes: 16 }), (err) => err.code === 'EFBIG');
+    assert.ok(scp.platformReadBytesSync('/proc/self/status', { maxBytes: 1 << 20 }).length > 16, 'under a large cap it reads');
+  });
+
   // ── hostile names and special files ────────────────────────────────────
 
   const posixOnly = { skip: process.platform === 'win32' ? 'POSIX symlinks and FIFOs' : false };
