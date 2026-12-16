@@ -2156,29 +2156,35 @@ function commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown
   );
 }
 
-/** Every path the index of the worktree rooted at `cwd` changes against HEAD; null when git could not list it. */
-function listIndexChanges(cwd: string): Set<string> | null {
+/** A failed probe is a value, not an empty answer (ADR-3473): the reason names what git said. */
+type Listed<T> = { ok: true; value: T } | { ok: false; reason: string };
+
+const unlisted = (what: string, git: { stderr: string }): Listed<never> => {
+  const reason = (git.stderr || 'git timed out').trim();
+  process.stderr.write(`warning: could not list ${what} (${reason}); the migration stays staged for the next \`commit\`.\n`);
+  return { ok: false, reason };
+};
+
+/** Every path the index of the worktree rooted at `cwd` changes against HEAD. */
+function listIndexChanges(cwd: string): Listed<Set<string>> {
   const listed = execGit(['diff', '--cached', '--name-only', '-z', '--no-renames', '--relative'], { cwd });
-  return listed.exitCode === 0 ? new Set(listed.stdout.split('\0').filter(Boolean)) : null;
+  return listed.exitCode === 0 ? { ok: true, value: new Set(listed.stdout.split('\0').filter(Boolean)) } : unlisted('the staged index', listed);
 }
 
 /**
  * The staged paths that are the #5505 state.json migration's, named from the worktree root.
  * The git call runs only when something is staged. Names come from git's own output and may hold
  * glob characters, so they are literal pathspecs downstream. A probe git cannot answer (non-zero
- * exit, timeout) is null, not an empty list: the migration stays staged and the next `commit` carries it.
+ * exit, timeout) is a failure, not an empty list: the migration stays staged and the next `commit` carries it.
  */
-function listStagedMigration(ctx: ProjectContext, preStaged: Set<string>): string[] | null {
-  if (preStaged.size === 0) return [];
+function listStagedMigration(ctx: ProjectContext, preStaged: Set<string>): Listed<string[]> {
+  if (preStaged.size === 0) return { ok: true, value: [] };
   const probe = execGit(
     ['diff', '--cached', '--name-status', '-z', '--no-renames', '--diff-filter=ADM', '--relative', '--', ...STATE_JSON_PATHSPECS, ...STATE_JSON_IGNORE_PATHSPECS],
     { cwd: ctx.projectRoot, timeout: GIT_PROBE_TIMEOUT_MS, env: STATE_JSON_GIT_ENV },
   );
-  if (probe.exitCode !== 0) {
-    process.stderr.write(`warning: could not list the staged state.json migration (${(probe.stderr || 'git timed out').trim()}); it stays staged for the next \`commit\`.\n`);
-    return null;
-  }
-  return probe.stdout.split('\0').filter(Boolean)
+  if (probe.exitCode !== 0) return unlisted('the staged state.json migration', probe);
+  const migration = probe.stdout.split('\0').filter(Boolean)
     // status, path pairs: the migration only removes a state.json, so a staged edit of one (a copy a `!` rule keeps tracked) is the user's
     .flatMap((x, i, all) => (i % 2 === 1 && (all[i - 1] === 'D') === !isStateJsonRuleFile(ctx, x) ? [x] : []))
     // the ignore-rule pathspecs also match `.planning/<dir>/.gitignore` of a non-project dir: keep the rule file of a publish path only
@@ -2188,6 +2194,7 @@ function listStagedMigration(ctx: ProjectContext, preStaged: Set<string>): strin
     .filter((p) => !isStateJsonRuleFile(ctx, p) || ruleFileChange(ctx.projectRoot, p, 'state.json', true) === 'ours')
     // listed from the project; the index and the commit run in the worktree root
     .map((p) => toPosixPath(path.join(path.relative(canonicalPath(ctx.worktreeRoot), canonicalPath(ctx.projectRoot)), p)));
+  return { ok: true, value: migration };
 }
 
 function cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[], stagedMigrationOnly?: boolean): void {
@@ -2234,13 +2241,14 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // the migration's paths. Anything else is a skip, before any branch switch or staging.
   if (stagedMigrationOnly) {
     // outside a git repository there is no index: nothing staged, the plain skip
-    const staged = ctx.gitCommonDir === null ? new Set<string>() : listIndexChanges(cwd);
-    const migration = staged && listStagedMigration(ctx, staged);
-    if (!staged || !migration) {
+    const listed = ctx.gitCommonDir === null ? { ok: true as const, value: new Set<string>() } : listIndexChanges(cwd);
+    const migrationListed = listed.ok ? listStagedMigration(ctx, listed.value) : listed;
+    if (!listed.ok || !migrationListed.ok) {
       output({ committed: false, skipped: true, hash: null, reason: 'staged_migration_unreadable' }, raw, 'skipped');
       return;
     }
-    if (!migration.some((p) => p.endsWith('state.json')) || ![...staged].every((p) => migration.includes(p))) {
+    const migration = migrationListed.value;
+    if (!migration.some((p) => p.endsWith('state.json')) || ![...listed.value].every((p) => migration.includes(p))) {
       output({ committed: false, skipped: true, hash: null, reason: 'no_staged_migration' }, raw, 'skipped');
       return;
     }
@@ -2466,7 +2474,8 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // fixture: a caller-staged deletion vanished from `diff --cached` after an
   // unrelated declaration failed. Pre-existing -- it governs the `--files` side
   // too -- and a no-op when the project IS the repo root.
-  const preStaged = listIndexChanges(cwd) ?? new Set<string>();
+  const preStagedListed = listIndexChanges(cwd);
+  const preStaged = preStagedListed.ok ? preStagedListed.value : new Set<string>(); // unreadable (warned): nothing to protect or carry
   for (const file of filesToStage) {
     const fullPath = path.resolve(cwd, file);
     if (!fs.existsSync(fullPath)) {
@@ -2532,7 +2541,8 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // So when nothing but those paths was staged before this call, the commit takes the index as it is.
   // The git call runs only when something was pre-staged. Names come from git's own output and may
   // hold glob characters, so they are literal pathspecs downstream.
-  const migrationStaged = (explicitFiles || stagedMigrationOnly ? listStagedMigration(ctx, preStaged) : null) ?? [];
+  const migrationListed = explicitFiles || stagedMigrationOnly ? listStagedMigration(ctx, preStaged) : null;
+  const migrationStaged = migrationListed?.ok ? migrationListed.value : [];
   // #4208: caller-declared removals -- see stageDeclaredRemovals.
   const declaredRemovals = stageDeclaredRemovals(cwd, removedDeclared);
   const removedEntries = declaredRemovals.removedEntries;

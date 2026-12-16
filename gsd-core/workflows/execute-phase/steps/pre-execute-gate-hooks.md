@@ -9,7 +9,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 EXECUTE_PRE_HOOKS_JSON=$(gsd_run loop render-hooks execute:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 ```
 
-Read `activeHooks` in-context. When it is empty, return to the host step silently.
+Read `activeHooks` in-context. When it is empty, skip the dispatch below and return to the host step silently; the last section still runs there, after `state.begin-phase`.
 
 **Contribution dispatch:** inject every `kind == "contribution"` fragment per @gsd-core/references/loop-hook-dispatch.md (skip when none).
 

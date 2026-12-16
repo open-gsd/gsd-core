@@ -84,6 +84,17 @@ describe('excludeFromGit callers agree, as real git judges it (#5505, #5551)', (
     assert.strictEqual(readExclude(tmpDir), before);
   });
 
+  // A repo rooted at a child named `..cache` is below the project root, not outside it.
+  test('aRepoRootedAtADotDotNamedChildOwnsTheProject', (t) => {
+    const root = createTempGitProject();
+    t.after(() => cleanup(root));
+    const nested = path.join(root, '..cache');
+    fs.mkdirSync(planningDirOf(nested), { recursive: true });
+    git(nested, 'init', '-q');
+    assert.strictEqual(excludeFromGit(root, planningDirOf(nested), 'state.json'), true);
+    assert.ok(isIgnored(nested, '.planning/state.json'));
+  });
+
   // The probe caps both streams at one byte: git's trace on stderr must not read as a tracked file.
   test('aGitTraceOnStderrNeverMakesAnEnclosingRepoOwnTheProject', (t) => {
     const tmpDir = createTempGitProject();

@@ -17,6 +17,7 @@ import path from 'node:path';
 import { execGit } from './shell-command-projection.cjs';
 import { splitLines } from './text-lines.cjs';
 import { probeGitTopLevel } from './project-context.cjs';
+import { isContainedIn } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5505 `export =` module, as above
 import worktreeSafetyMod = require('./worktree-safety.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5505 CJS interop import, as in the sibling config modules
@@ -36,8 +37,7 @@ function escapeGitignore(s: string): string {
 /** True when the repo that git-ignores via info/exclude owns the project: its work tree root is the project root or below it (git's own answer, `toplevel`), else a tracked file sits under the project. */
 function repoOwnsProject(projectRoot: string, toplevel: string): boolean {
   const root = path.resolve(projectRoot);
-  const rel = path.relative(fs.realpathSync(root), toplevel);
-  if (!rel.startsWith('..') && !path.isAbsolute(rel)) return true;
+  if (isContainedIn(toplevel, fs.realpathSync(root))) return true;
   // `-s` output starts with the mode digits, never a character `execGit` trims, so one byte of stdout means a tracked path. git is killed at
   // that byte (maxBuffer 1), so a large repo costs one entry, not a listing. Stderr has the same cap: only stdout counts, or a user's GIT_TRACE would read as ownership.
   const r = execGit(['ls-files', '-s', '-z', '--', '.'], { cwd: root, timeout: GIT_PROBE_TIMEOUT_MS, maxBuffer: 1 });
