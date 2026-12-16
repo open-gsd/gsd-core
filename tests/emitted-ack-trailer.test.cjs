@@ -738,6 +738,95 @@ describe('real fixture reads via readAckTrailers', () => {
     assert.equal(r.growth.get('some-workflow.md')?.reason, ACK_REASON_5993);
   });
 
+  // #7231: a squashed commit whose own message ends `<ack>\n\nCo-Authored-By: …` keeps that shape as one
+  // bullet chunk. The chunk's last paragraph is then co-author lines only, so a per-chunk trailer parse
+  // misses the ack above it (the PR's own run passed; the merge group failed and the queue removed it).
+  const coauthorTailChunk7231 = (subject) => `${subject}\n\nBody.\n\n${ackLine5993}\n\nCo-Authored-By: Claude <noreply@example.com>`;
+  const GITHUB_SUFFIX_7231 = '\n---------\n\nCo-authored-by: a <a@example.com>\nCo-authored-by: Claude <noreply@example.com>\n';
+
+  test('an ack above a Co-Authored-By paragraph on a non-final chunk is recovered — #7231', (t) => {
+    const r = readSquash5993(t, `${noCoauthorSquash('fix(#7231): example (#1000)', [
+      'fix(#7231): first commit\n\nBody.\n\nCo-Authored-By: Claude <noreply@example.com>',
+      coauthorTailChunk7231('fix(#7231): second commit'),
+      'fix(#7231): third commit\n\nMore body.\n\nCo-Authored-By: Claude <noreply@example.com>',
+    ])}${GITHUB_SUFFIX_7231}`);
+    assert.equal(r.errors.length, 0, JSON.stringify(r.errors));
+    assert.equal(r.growth.get('some-workflow.md')?.reason, ACK_REASON_5993);
+  });
+
+  test('an ack above a Co-Authored-By paragraph on the FIRST chunk is recovered — #7231', (t) => {
+    const r = readSquash5993(t, `${noCoauthorSquash('fix(#7231): example (#1000)', [
+      coauthorTailChunk7231('fix(#7231): first commit'),
+      'fix(#7231): second commit\n\nMore body.',
+    ])}${GITHUB_SUFFIX_7231}`);
+    assert.equal(r.errors.length, 0, JSON.stringify(r.errors));
+    assert.equal(r.growth.get('some-workflow.md')?.reason, ACK_REASON_5993);
+  });
+
+  test('an ack above a Co-Authored-By paragraph on the LAST chunk is read exactly once — #7231', (t) => {
+    const r = readSquash5993(t, `${noCoauthorSquash('fix(#7231): example (#1000)', [
+      'fix(#7231): first commit\n\nBody.',
+      coauthorTailChunk7231('fix(#7231): second commit'),
+    ])}${GITHUB_SUFFIX_7231}`);
+    assert.equal(r.errors.length, 0, JSON.stringify(r.errors));
+    assert.equal(r.growth.get('some-workflow.md')?.reason, ACK_REASON_5993);
+  });
+
+  test('a no-co-author-suffix squash recovers an ack above a chunk-local Co-Authored-By paragraph — #7231', (t) => {
+    const r = readSquash5993(t, noCoauthorSquash('fix(#7231): example (#1000)', [
+      coauthorTailChunk7231('fix(#7231): first commit'),
+      'fix(#7231): second commit\n\nMore body.',
+      'fix(#7231): third commit, last bullet',
+    ]));
+    assert.equal(r.errors.length, 0, JSON.stringify(r.errors));
+    assert.equal(r.growth.get('some-workflow.md')?.reason, ACK_REASON_5993);
+  });
+
+  test('a mention followed by prose then a chunk-local Co-Authored-By paragraph stays inert — #7231', (t) => {
+    const r = readSquash5993(t, `${noCoauthorSquash('fix(#7231): example (#1000)', [
+      `fix(#7231): first commit\n\n${ackLine5993}\nThis prose follows the line, so it is a mention.\n\nCo-Authored-By: Claude <noreply@example.com>`,
+      'fix(#7231): second commit\n\nMore body.',
+    ])}${GITHUB_SUFFIX_7231}`);
+    assert.equal(r.growth.size, 0);
+    assert.equal(r.errors.length, 0);
+  });
+
+  test('a chunk-local co-author paragraph with no blank line above it is not stripped — #7231', (t) => {
+    // The ack and the co-author line share one paragraph: the as-is chunk parse reads it, once.
+    const r = readSquash5993(t, `${noCoauthorSquash('fix(#7231): example (#1000)', [
+      `fix(#7231): first commit\n\nBody.\n\n${ackLine5993}\nCo-Authored-By: Claude <noreply@example.com>`,
+      'fix(#7231): second commit\n\nMore body.',
+    ])}${GITHUB_SUFFIX_7231}`);
+    assert.equal(r.errors.length, 0, JSON.stringify(r.errors));
+    assert.equal(r.growth.get('some-workflow.md')?.reason, ACK_REASON_5993);
+  });
+
+  test('property: an ack above a chunk-local Co-Authored-By paragraph is recovered at any chunk position — #7231', () => {
+    fc.assert(fc.property(
+      fc.integer({ min: 2, max: 4 }),
+      fc.nat(3),
+      fc.boolean(),
+      (count, rawAt, withSuffix) => {
+        const at = rawAt % count;
+        const chunks = Array.from({ length: count }, (_, i) => (i === at
+          ? coauthorTailChunk7231(`fix(#7231): commit ${i}`)
+          : `fix(#7231): commit ${i}\n\nBody ${i}.\n\nCo-Authored-By: Claude <noreply@example.com>`));
+        const message = `${noCoauthorSquash('fix(#7231): example (#1000)', chunks)}${withSuffix ? GITHUB_SUFFIX_7231 : ''}`;
+        const dir = makeTempRepo('gsd-ack-trailer-7231-');
+        try {
+          commitMessage(dir, 'base\n\nno trailer\n');
+          const baseSha = headSha(dir);
+          commitMessage(dir, message);
+          const r = readAckTrailers({ baseRef: baseSha, headRef: 'HEAD', cwd: dir });
+          assert.equal(r.errors.length, 0, JSON.stringify(r.errors));
+          assert.equal(r.growth.get('some-workflow.md')?.reason, ACK_REASON_5993, JSON.stringify({ count, at, withSuffix }));
+        } finally {
+          cleanup(dir);
+        }
+      },
+    ), { seed: 7231, numRuns: 12 });
+  });
+
   test('an ordinary commit with markdown bullets is unaffected — #5993', (t) => {
     // No ` (#<pr>)` on the subject: not a squash, so the chunk pass never runs.
     const r = readSquash5993(t, noCoauthorSquash('fix(#5993): an ordinary commit', [
