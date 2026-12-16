@@ -791,7 +791,7 @@ function buildEvidence({ lanes, runDirectories, view, names, evidenceNames, valu
     unmatchedRecords: attribution.unmatched.length,
     narrowedByArgv: attribution.narrowed,
     viaHelper: attribution.viaHelper,
-    minDurationMs: durations.length ? Math.min(...durations) : null,
+    minDurationMs: durations.length ? durations.reduce((a, b) => (b < a ? b : a)) : null,
     census: { fileCount: census.fileCount, parseFailures: census.parseFailures, propRows: census.propRows.length, keptSites: built.sites.length, droppedSites: built.dropped.length, localRedefs: census.localRedefs },
     unresolvedSites: built.unresolvedSites,
     unusedResolutions: built.unusedResolutions,
