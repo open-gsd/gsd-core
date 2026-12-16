@@ -952,6 +952,16 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
     assert.strictEqual(JSON.parse(run.output).reason, 'staged_migration_unreadable');
   });
 
+  test('aPlainCommitOnAnIndexGitCannotReadWarnsAndGoesOn', (t) => {
+    const tmpDir = createTempGitProject();
+    t.after(() => cleanup(tmpDir));
+    fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), 'edit\n');
+    fs.writeFileSync(path.join(tmpDir, '.git', 'index'), 'not an index\n');
+    const run = runGsdToolsCaptured(['commit', 'docs: x', '--files', '.planning/STATE.md'], tmpDir);
+    assert.match(run.stderr, /warning: could not list the staged index/);
+    assert.ok(JSON.parse(run.stdout), 'the commit still answers');
+  });
+
   test('aMigrationRuleFileThatCannotBeWrittenKeepsTheCopyTrackedAndPublishes', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
