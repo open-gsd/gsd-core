@@ -1801,19 +1801,22 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       assert.deepEqual(calls, [], 'no read call');
     });
 
-    test(`a BATCH.json of exactly ${3 * BATCH_JSON_CAP} bytes passes the size check and reaches the parser (control)`, (t) => {
-      const dir = mkTmpProject();
-      t.after(() => cleanupDir(dir));
-      const manifestPath = path.join(dir, '.planning', 'quick-batches', 'b1', 'BATCH.json');
-      fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
-      fs.writeFileSync(manifestPath, '');
-      fs.truncateSync(manifestPath, 3 * BATCH_JSON_CAP);
-      const ctx = resolveProjectContext(dir);
-      const { result, calls } = readsDuring(t, () => findUnprunableBatchItems(ctx, ''));
-      assert.deepEqual(result, { ok: false, reason: `${manifestPath} is not a readable batch manifest` },
-        'read, then refused by the parser: over the cap in code units');
-      assert.notDeepEqual(calls, [], 'the manifest was read');
-    });
+    // The rows at and one below the byte bound (#7006 review, 2026-12-16 Nit 2: limit-1, limit and limit+1).
+    for (const [label, size] of [['exactly', 3 * BATCH_JSON_CAP], ['one byte under', 3 * BATCH_JSON_CAP - 1]]) {
+      test(`a BATCH.json of ${label} ${3 * BATCH_JSON_CAP} bytes (${size}) passes the size check and reaches the parser (control)`, (t) => {
+        const dir = mkTmpProject();
+        t.after(() => cleanupDir(dir));
+        const manifestPath = path.join(dir, '.planning', 'quick-batches', 'b1', 'BATCH.json');
+        fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
+        fs.writeFileSync(manifestPath, '');
+        fs.truncateSync(manifestPath, size);
+        const ctx = resolveProjectContext(dir);
+        const { result, calls } = readsDuring(t, () => findUnprunableBatchItems(ctx, ''));
+        assert.deepEqual(result, { ok: false, reason: `${manifestPath} is not a readable batch manifest` },
+          'read, then refused by the parser: over the cap in code units');
+        assert.notDeepEqual(calls, [], 'the manifest was read');
+      });
+    }
 
     test(`a BATCH.json over ${BATCH_JSON_CAP} bytes but within the character cap is read (control: bytes are not checked against the bare cap)`, (t) => {
       const dir = mkTmpProject();
