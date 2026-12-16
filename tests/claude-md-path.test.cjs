@@ -257,69 +257,17 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
     return splitLines(sectionOf(fs.readFileSync(file, 'utf-8'), name)).filter((line) => line.startsWith('@'));
   }
 
-  // A `.claude/CLAUDE.md` that the generator wrote in link mode before #7037 was fixed,
-  // copied from such a run, not produced by the writer under test: its link sections
-  // import `.planning/...` from the project root.
-  const ROOT_RELATIVE_LINK_FILE = [
-    '<!-- GSD:project-start source:PROJECT.md -->',
-    '',
-    '## Project',
-    '',
-    '@.planning/PROJECT.md',
-    '<!-- GSD:project-end -->',
-    '',
-    '<!-- GSD:stack-start source:codebase/STACK.md -->',
-    '',
-    '## Technology Stack',
-    '',
-    '@.planning/codebase/STACK.md',
-    '<!-- GSD:stack-end -->',
-    '',
-    '<!-- GSD:conventions-start source:CONVENTIONS.md -->',
-    '',
-    '## Conventions',
-    '',
-    'Conventions not yet established. Will populate as patterns emerge during development.',
-    '<!-- GSD:conventions-end -->',
-    '',
-    '<!-- GSD:architecture-start source:ARCHITECTURE.md -->',
-    '',
-    '## Architecture',
-    '',
-    'Architecture not yet mapped. Follow existing patterns found in the codebase.',
-    '<!-- GSD:architecture-end -->',
-    '',
-    '<!-- GSD:skills-start source:skills/ -->',
-    '',
-    '## Project Skills',
-    '',
-    'No project skills found. Add skills to any of: `.claude/skills/`, `.agents/skills/`, `.cursor/skills/`, `.github/skills/`, or `.codex/skills/` with a `SKILL.md` index file.',
-    '<!-- GSD:skills-end -->',
-    '',
-    '<!-- GSD:workflow-start source:GSD defaults -->',
-    '',
-    '## GSD Workflow Enforcement',
-    '',
-    'Before using Edit, Write, or other file-changing tools, start work through a GSD command so planning artifacts and execution context stay in sync.',
-    '',
-    'Use these entry points:',
-    '- `/gsd-fast` for a trivial task inline, with no subagents and no PLAN.md',
-    '- `/gsd-quick` for small fixes, doc updates, and ad-hoc tasks',
-    '- `/gsd-debug` for investigation and bug fixing',
-    '- `/gsd-execute-phase` for planned phase work',
-    '',
-    'Do not make direct repo edits outside a GSD workflow unless the user explicitly asks to bypass it.',
-    '<!-- GSD:workflow-end -->',
-    '',
-    '<!-- GSD:profile-start -->',
-    '',
-    '## Developer Profile',
-    '',
-    '> Profile not yet configured. Run `/gsd-profile-user` to generate your developer profile.',
-    '> This section is managed by `generate-claude-profile` -- do not edit manually.',
-    '<!-- GSD:profile-end -->',
-    '',
-  ].join('\n');
+  // A `.claude/CLAUDE.md` as the generator wrote it in link mode before #7037 was fixed:
+  // a fresh run with its two link imports put back to the project-root-relative form,
+  // so every other section is today's generator text.
+  function writeRootRelativeLinkFile(output) {
+    generate(['--output', output]);
+    const content = fs.readFileSync(output, 'utf-8');
+    const rootRelative = content.replace(/^@\.\.\/\.planning\//gm, '@.planning/');
+    assert.deepStrictEqual(importLines(output), ['@../.planning/PROJECT.md', '@../.planning/codebase/STACK.md']);
+    fs.writeFileSync(output, rootRelative, 'utf-8');
+    assert.deepStrictEqual(importLines(output), ['@.planning/PROJECT.md', '@.planning/codebase/STACK.md']);
+  }
 
   test('#7037: the default .claude/CLAUDE.md imports ../.planning and --auto then changes nothing', () => {
     writeConfig({ claude_md_assembly: { mode: 'link' } });
@@ -337,9 +285,8 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
   test('#7037: --auto regenerates link sections holding the project-root-relative import earlier versions wrote', () => {
     writeConfig({ claude_md_assembly: { mode: 'link' } });
     const output = path.join(fs.realpathSync(tmpDir), '.claude', 'CLAUDE.md');
-    fs.mkdirSync(path.dirname(output), { recursive: true });
 
-    fs.writeFileSync(output, ROOT_RELATIVE_LINK_FILE, 'utf-8');
+    writeRootRelativeLinkFile(output);
     const auto = generate(['--auto']);
     assert.ok(!auto.sections_skipped.includes('project'), 'the project section was skipped as hand-edited');
     assert.ok(!auto.sections_skipped.includes('stack'), 'the stack section was skipped as hand-edited');
@@ -347,7 +294,7 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
     assertImportsResolve(output);
     const regenerated = fs.readFileSync(output);
 
-    fs.writeFileSync(output, ROOT_RELATIVE_LINK_FILE, 'utf-8');
+    writeRootRelativeLinkFile(output);
     generate([]);
     assert.ok(regenerated.equals(fs.readFileSync(output)), '--auto wrote other bytes than a run without --auto');
   });

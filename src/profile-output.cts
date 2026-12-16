@@ -1291,9 +1291,7 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
     const body = `${heading}\n\n@${linkImportPath(linkPath)}`;
     const earlierBody = `${heading}\n\n@${linkPath}`;
     if (body === earlierBody) return body;
-    const current = extractSectionContent(fileContent, name);
-    const normalize = (s: string) => s.replace(/\r\n/g, '\n').trim().replace(/\n{3,}/g, '\n\n');
-    return current !== null && normalize(current) === normalize(earlierBody) ? earlierBody : body;
+    return detectManualEdit(fileContent, name, earlierBody) ? body : earlierBody;
   }
 
   // Return the assembled content for a section, respecting link vs embed mode.
