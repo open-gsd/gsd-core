@@ -275,6 +275,22 @@ describe('audit-milestone-verification-owner (#6812)', () => {
     });
   }
 
+  const rowFor = (label) => `| passed | \`${label}\` | any | **satisfied** |`;
+  // A label holding a regex metacharacter matches its own row, and no row its unescaped pattern would match (#7216).
+  for (const label of ['a\\d', 'a.b', 'a*b', 'a+b', 'a?b', 'a{2}', '[ab]', '(a)', 'a^b', 'a$b', 'a|b']) {
+    test(`reportRowMatchesItsLabelLiterally: ${JSON.stringify(label)}`, () => {
+      assert.match(rowFor(label), reportRow(label));
+    });
+  }
+  for (const [label, decoy] of [
+    ['a\\d', 'a1'], ['a.b', 'aXb'], ['a*b', 'aab'], ['a+b', 'aab'],
+    ['a?b', 'b'], ['a{2}', 'aa'], ['[ab]', 'a'], ['(a)', 'a'],
+  ]) {
+    test(`reportRowDoesNotReadItsLabelAsAPattern: ${JSON.stringify(label)} is not ${JSON.stringify(decoy)}`, () => {
+      assert.doesNotMatch(rowFor(decoy), reportRow(label));
+    });
+  }
+
   test('aRemovedWorkflowIsExactlyOneFindingForIt (control)', (t) => {
     const findings = findingsFor(t, null);
     assert.equal(findings.length, 1);
