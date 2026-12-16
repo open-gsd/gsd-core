@@ -913,10 +913,19 @@ function hostLookupVerdict({ platform, found, launcherPid }) {
   return foundPid === launcherPid ? null : { kind: HOST_VERDICT.OTHER_PROCESS, foundPid };
 }
 
-function skipReason(verdict, probe) {
+/**
+ * Why the end-to-end block skips for a non-null verdict. Under `CI` on Linux it must run, so a lookup that resolved no
+ * host or another process throws, which fails the file at load: a skip there would report green having executed
+ * nothing (TESTING-STANDARDS.md, "A skip for a missing host tool is announced, and a host can make it fail"). Local
+ * runs, macOS and win32 keep the announced skip.
+ */
+function skipReason(verdict, probe, { platform = process.platform, env = process.env } = {}) {
   if (verdict.kind === HOST_VERDICT.WIN32) return 'hostProcess returns null on win32: ADR-7025 Decision 3 fails closed and win32 has no process-table reader, so the cycle degrades to the pause request and the unclaimed-handoff listing';
-  if (verdict.kind === HOST_VERDICT.OTHER_PROCESS) return `hostProcess() resolved pid ${verdict.foundPid}, not the claude launcher (pid ${probe.launcherPid}), on ${process.platform}: an outer claude process is the host`;
-  return `hostProcess() resolved no host under a launcher named claude on ${process.platform}`;
+  const reason = verdict.kind === HOST_VERDICT.OTHER_PROCESS
+    ? `hostProcess() resolved pid ${verdict.foundPid}, not the claude launcher (pid ${probe.launcherPid}), on ${platform}: an outer claude process is the host`
+    : `hostProcess() resolved no host under a launcher named claude on ${platform}`;
+  if (platform === 'linux' && env.CI) throw new Error(`${reason}, under CI on linux: the end-to-end block must run, not skip`);
+  return reason;
 }
 
 const hostProbe = process.platform === 'win32' ? { launcherPid: null, found: null } : probeHostLookup();
