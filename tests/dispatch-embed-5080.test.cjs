@@ -301,10 +301,22 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     assertHalted(lane, writeGuardFile(lane, bindGuard(lane), lane, noTempDir), 'self-check');
   });
 
-  test('halts at install when the renamed file is not in place', (t) => {
-    const { lane } = makeOrchestratorLane(t, 'gsd-5080-nomv-');
-    // A rename that reports success and moves nothing: the checks after it must catch the missing file.
-    assertHalted(lane, writeGuardFile(lane, bindGuard(lane), lane, 'mv() { return 0; }\n'), 'install');
+  test('halts at install when the rename reports a failure, loses the file, or leaves the temp file behind', (t) => {
+    // Each stub leaves one check after the rename to catch it: its exit status, the file in place, the temp file gone.
+    for (const [label, stub] of [
+      ['reports a failure', 'mv() { command mv "$@"; return 1; }\n'],
+      ['loses the file', 'mv() { [ "$1" = -f ] && shift; command rm -f -- "$1"; return 0; }\n'],
+      ['leaves the temp file', 'mv() { [ "$1" = -f ] && shift; command cp -- "$1" "$2"; }\n'],
+    ]) {
+      const { lane } = makeOrchestratorLane(t, 'gsd-5080-nomv-');
+      const run = writeGuardFile(lane, bindGuard(lane), lane, stub);
+      assert.equal(run.halt, 'install', `${label}: ${run.res.stdout}`);
+      assert.equal(run.res.exitCode, 1, `${label}: ${run.res.stderr}`);
+      assert.equal(run.file, null, label);
+      const gitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
+      const left = fs.readdirSync(gitDir).filter((n) => n.startsWith('gsd-root-pin.') && n !== 'gsd-root-pin.sh');
+      assert.deepEqual(left, [], `${label}: no temp file may be left`);
+    }
   });
 
   test('halts, writing nothing, when ORCHESTRATOR_WT is empty and cannot be re-pinned, or is not a git checkout', (t) => {
@@ -361,8 +373,6 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     assert.equal(file, null);
     assert.deepEqual(fs.readdirSync(gitDir).filter((n) => n.startsWith('gsd-root-pin')), []);
   });
-  // On macos-latest the premise probe below exits 1 with nothing on stderr, so the fixture cannot set up its case
-  // there; the row is skipped by name on macOS, and on Linux its probe is asserted.
   const appendLimitSkip = process.platform === 'win32' ? 'ulimit -f is POSIX-only'
     : process.platform === 'darwin' ? 'macOS: the ulimit -f premise probe fails on macos-latest' : false;
   test('halts, leaving no temp file, when the guard text fits but its ok line cannot be appended', { skip: appendLimitSkip }, (t) => {
@@ -430,8 +440,8 @@ describe('#5080 by-path root-pin guard: the block line, then a write in the same
     const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-foreign-');
     const pin = writeGuardFile(lane, bindGuard(lane), lane);
     assert.equal(pin.res.exitCode, 0, pin.res.stderr);
-    // The same line passes from the pinned checkout, so the exit below comes from the checkout it runs in.
-    const home = runBlockThenWrite(pin, lane, path.join(lane, 'home-marker'));
+    // The same line, with its marker in the same directory, passes from the pinned checkout; the run below changes the cwd.
+    const home = runBlockThenWrite(pin, lane, path.join(primary, 'home-marker'));
     assert.equal(home.exitCode, 0, home.stderr);
     const marker = path.join(primary, 'bad-marker');
     const r = runBlockThenWrite(pin, primary, marker);
