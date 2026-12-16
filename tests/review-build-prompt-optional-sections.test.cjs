@@ -252,7 +252,7 @@ describe('#3300 build_prompt optional-section guards under nullglob', () => {
       const fx = buildFixture({ '01-PLAN.md': 'plan one\n', '02-PLAN.md': 'plan two\n' }, ['01']);
       t.after(() => cleanup(fx.root));
       const res = runBlock(shell, extractBuildPromptBlock(), fx);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, 'block failed');
       const manifest = readIfPresent(path.join(fx.runDir, '.plans-manifest.md'));
       assert.match(manifest, /^- 01$/m);
       assert.doesNotMatch(manifest, /^- 02$/m);

@@ -342,7 +342,7 @@ describe('#3301 build_prompt derives and appends a plan coverage manifest', () =
       const fx = buildPlanCopyFixture([], { scopeIds: ['12-01', 'plans/PLAN-02.md'] });
       t.after(() => cleanup(fx.root));
       const res = runScript(shell, extractPlanCopyBlock(), fx.root, fx.runDir, fx.env);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, 'block failed');
       const manifest = readIfPresent(path.join(fx.runDir, '.plans-manifest.md'));
       assert.match(manifest, /Total plans in this review: 2/);
       assert.match(manifest, /^- 12-01$/m);
@@ -353,7 +353,7 @@ describe('#3301 build_prompt derives and appends a plan coverage manifest', () =
       const fx = buildPlanCopyFixture(['12-01-PLAN.md', '12-02-PLAN.md', '12-03-PLAN.md'], { scopeIds: ['12-02'] });
       t.after(() => cleanup(fx.root));
       const res = runScript(shell, extractPlanCopyBlock(), fx.root, fx.runDir, fx.env);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, 'block failed');
       const manifest = readIfPresent(path.join(fx.runDir, '.plans-manifest.md'));
       assert.match(manifest, /Total plans in this review: 1/);
       assert.match(manifest, /^- 12-02$/m);
@@ -366,7 +366,8 @@ describe('#3301 build_prompt derives and appends a plan coverage manifest', () =
       t.after(() => cleanup(fx.root));
       fs.unlinkSync(path.join(fx.runDir, '.review-scope.json'));
       const res = runScript(shell, extractPlanCopyBlock(), fx.root, fx.runDir, fx.env);
-      assert.notStrictEqual(res.status, 0, 'block must exit non-zero without .review-scope.json');
+      assert.equal(res.outcome, OUTCOME.EXITED, `block must run to completion: ${res.summary}`);
+      assert.notStrictEqual(res.exitCode, 0, 'block must exit non-zero without .review-scope.json');
       assert.ok(res.stderr.includes('.review-scope.json'), `stderr must name .review-scope.json: ${res.stderr}`);
     });
 
