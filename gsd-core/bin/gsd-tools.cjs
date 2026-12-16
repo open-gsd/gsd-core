@@ -1630,6 +1630,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           const commit = hashResult.exitCode === 0 && hashResult.stdout ? hashResult.stdout : '—';
 
           const { appendQuickTaskRow } = require('./lib/markdown-table.cjs');
+          // #6530: a quick id that already has its row gets no second one (a resumed task),
+          // checked inside the STATE.md lock below, so it holds however the caller carried state.
+          const { quickTaskRowExists } = require('./lib/quick-resume.cjs');
+          let qtaSkipped = false;
 
           // #2242 review fix: route the read -> mutate -> write cycle through
           // state.readModifyWriteStateMd (lib/state.cjs) instead of a raw
@@ -1651,6 +1655,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // docstring on `readModifyWriteStateMd` prescribes it); this route
           // was the lone outlier still passing no options at all.
           state.readModifyWriteStateMd(statePath, (content) => {
+            if (qtaQuickId && quickTaskRowExists(content, qtaQuickId, qtaSlug)) {
+              qtaSkipped = true;
+              return content;
+            }
             const result = appendQuickTaskRow(content, {
               description: qtaTask,
               date,
@@ -1675,6 +1683,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // the warning rides in the JSON `warnings` (prose string[], the
           // repo-wide meaning of that field) and, in --raw mode where stdout
           // carries only the row, goes to stderr.
+          if (qtaSkipped) {
+            output({ ok: true, skipped: true, reason: 'row_exists', row: null, warnings: [] }, raw, '');
+            return;
+          }
           if (raw) {
             for (const w of mutation.warnings) process.stderr.write(`⚠ quick-tasks-append: ${w}\n`);
           }

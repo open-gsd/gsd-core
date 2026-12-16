@@ -248,6 +248,7 @@ tests/quick-batch.test.cjs	baseline (#6551)
 tests/quick-branching.test.cjs	baseline (#6551)
 tests/quick-commit-boundary.test.cjs	baseline (#6551)
 tests/quick-research.test.cjs	baseline (#6551)
+tests/quick-resume.test.cjs	#6530: joins the tier: its symlink-named-like-a-task case is real macOS signal for the resume lookup's real-directory filter
 tests/quick-review-scope-tip-bound.test.cjs	baseline (#6551)
 tests/reapply-verify-hunks.test.cjs	baseline (#6551)
 tests/refactor-1390-t3-characterization.test.cjs	baseline (#6551)
