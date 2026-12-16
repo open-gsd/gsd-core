@@ -35,7 +35,7 @@ import {
   configString,
 } from './review-lane-invocation.cjs';
 import path from 'node:path';
-import { planPathsFromPrompt, readCheckInstruction, runReadCheck, stampIncompleteRead, type ReadCheck } from './review-read-check.cjs';
+import { MAX_PLAN_BYTES, MAX_TOTAL_PLAN_BYTES, planPathsFromPrompt, readCheckInstruction, runReadCheck, stampIncompleteRead, type ReadCheck } from './review-read-check.cjs';
 import { tryWithinRoot, PathAcceptance, type PathAcceptancePolicy } from './security.cjs';
 
 /* ------------------------------------------------------------------ *
@@ -1175,8 +1175,14 @@ export function stampBlindReview(review: string): string {
   );
 }
 
+// Each maximal run of non-space, non-`:` characters that ends at `:<digit>`. A run may only start
+// after whitespace, a `:`, or the start of the text, so each run is scanned once: linear on any
+// input (#4811 — the former single pattern backtracked cubically on a long `a/a/a…` token).
+const COLON_LINE_RUN_RE = /(?<![^\s:])[^\s:]*:(?=[0-9])/g;
+const RUN_EXTENSION_RE = /\.[A-Za-z0-9]{1,16}$/;
+
 /**
- * A `path/to/file:line`-shaped source citation (#3194).
+ * Whether a review contains a `path/to/file:line`-shaped source citation (#3194).
  *
  * The Review Instructions (review.md) require every reviewer to "cite concrete
  * `path/to/file:line` evidence"; this recognizes that shape in review output. Two anchors
@@ -1184,13 +1190,25 @@ export function stampBlindReview(review: string): string {
  *   - the token before the colon must contain a path separator (`/` or `\`) or end in a
  *     `.extension`, so a bare PLAN-line reference — "see line 42", "L12-L18", the invented
  *     references measured in #3194 — does not match;
- *   - the token may not itself contain `:` and may not start immediately after `/` or `:`,
- *     so a URL (`http://localhost:8080`) and its host:port do not match either.
- *
- * Presence only: this decides whether a review cites anything. Whether a present citation
- * resolves against the file it names is `noteUnresolvedCitations` (#4811), which reads the repo.
+ *   - the token may not contain `:` and may not start immediately after `/` or `:`, so a
+ *     URL (`http://localhost:8080`) and its host:port do not match either.
+ * Presence only: whether a present citation resolves is `noteUnresolvedCitations` (#4811).
  */
-const SOURCE_CITATION_RE = /(?<![/:])(?:[^\s:]*[/\\][^\s:]*|[^\s:]*\.[A-Za-z0-9]{1,16}):[0-9]+/;
+export function hasSourceCitation(review: string): boolean {
+  const text = typeof review === 'string' ? review : '';
+  for (const m of text.matchAll(COLON_LINE_RUN_RE)) {
+    const run = m[0].slice(0, -1);
+    // The latest token start that still keeps a separator, or the whole extension, in the token.
+    const ext = RUN_EXTENSION_RE.exec(run);
+    const reach = Math.max(run.lastIndexOf('/'), run.lastIndexOf('\\'), ext ? ext.index : -1);
+    if (reach < 0) continue;
+    // The run's own start is a valid token start unless a `:` precedes it.
+    if (m.index === 0 || text[m.index - 1] !== ':') return true;
+    // Otherwise a start inside the run is valid when the character before it is not `/`.
+    for (let i = 0; i < reach; i += 1) if (run[i] !== '/') return true;
+  }
+  return false;
+}
 
 /** The marker the Consensus Summary step recognizes and down-weights (#3194). */
 const UNGROUNDED_MARKER = '[reviewed-without-source-citations]';
@@ -1211,7 +1229,7 @@ const UNGROUNDED_MARKER = '[reviewed-without-source-citations]';
 export function stampUngroundedReview(review: string): string {
   if (isEmptyReview(review)) return review;
   if (review.startsWith(`> ${UNGROUNDED_MARKER}`)) return review;
-  if (SOURCE_CITATION_RE.test(review)) return review;
+  if (hasSourceCitation(review)) return review;
   return (
     `> ${UNGROUNDED_MARKER} This reviewer declared source-grounded evidence but cited no ` +
     'file:line source evidence, so it reviewed the pasted plan text only — down-weight its ' +
@@ -1229,37 +1247,38 @@ export const UNRESOLVED_CITATIONS_MARKER = '[unresolved-citations]';
 
 /**
  * The citation names come from reviewer output, so neither their number nor the size of the files
- * they name is ours to trust: at most this many distinct files are looked up, one is read at most
- * this large, and at most this many bytes are read in all. A citation past any bound is unchecked.
+ * they name is ours to trust: at most this many distinct files are looked up, and reads share the
+ * read check's bounds (one file at most `MAX_PLAN_BYTES`, `MAX_TOTAL_PLAN_BYTES` in all). A
+ * citation past any bound is unchecked.
  */
 export const MAX_CITED_FILES = 100;
-export const MAX_CITED_FILE_BYTES = 1024 * 1024;
-export const MAX_TOTAL_CITED_BYTES = 8 * MAX_CITED_FILE_BYTES;
+export const MAX_CITED_FILE_BYTES = MAX_PLAN_BYTES;
+export const MAX_TOTAL_CITED_BYTES = MAX_TOTAL_PLAN_BYTES;
 
-// How many unresolved citations the note names before it counts the rest.
-const UNRESOLVED_SHOWN = 10;
+/** How many unresolved citations the note names before it counts the rest. */
+export const UNRESOLVED_SHOWN = 10;
 
-/**
- * A `file:line` citation, found by a stricter scan than `SOURCE_CITATION_RE`.
- *
- * `SOURCE_CITATION_RE` answers "is there any citation at all" and may match from the middle of a
- * token (`ost/a.ts:12` inside a URL). Resolving a citation reads the file it names, so the path must
- * be the whole token:
- *   - it starts at the start of the text, after whitespace, or after wrapping punctuation
- *     (backtick, quote, bracket, `*`, `|`, `,`, `;`, `>`) — never after `/` or `:`, so a URL's
- *     interior and a `host:port` are not citations;
- *   - it contains no whitespace, `:`, or wrapping punctuation, so `` `a.ts:3` `` names `a.ts`;
- *   - it has a path separator or ends in an extension that contains a letter (`v1.2:3` and
- *     `12.30:45` are not citations);
- *   - `:<line>` follows, with an optional `-<end>` (or en dash) range.
- * Every token found here is one `SOURCE_CITATION_RE` also matches at the same position, so a review
- * this check reads is never one #3194 stamps as uncited.
- */
-const CITATION_RE =
-  /(?<![^\s([{<"'`*|,;>])((?:[^\s:()[\]{}<>"'`*|,;]*[/\\][^\s:()[\]{}<>"'`*|,;]*|[^\s:()[\]{}<>"'`*|,;]*\.(?=[0-9]*[A-Za-z])[A-Za-z0-9]{1,16})):([0-9]+)(?:[-–]([0-9]+))?(?![0-9])/g;
+// Wrapping punctuation around a citation: a path starts after one of these (or whitespace, or the
+// start of the text) and never contains one.
+const WRAP = '()[\\]{}<>"\'`*|,;';
+// A whole path token, then `:<line>` and an optional `-<end>` (or en dash) range. The token class
+// excludes `:` and the wrap characters, and a token may only start where one ends, so each token
+// is scanned once: linear on any input. Whether the token is a path is decided in code
+// (`isCitedPath`), not by alternation inside the pattern, which is what backtracks.
+const CITATION_RE = new RegExp(
+  `(?<![^\\s${WRAP}>])([^\\s:${WRAP}]+):([0-9]+)(?:[-\\u2013]([0-9]+))?(?![0-9])`,
+  'g',
+);
+// A token is a path when it has a separator or ends in an extension holding a letter
+// (`v1.2:3` and `12.30:45` are not citations).
+const CITED_EXTENSION_RE = /\.(?=[0-9]*[A-Za-z])[A-Za-z0-9]{1,16}$/;
+
+function isCitedPath(token: string): boolean {
+  return /[/\\]/.test(token) || CITED_EXTENSION_RE.test(token);
+}
 
 export interface Citation {
-  /** The citation as reported in the note: normalized path, line, and range end when present. */
+  /** The citation as the note reports it: normalized path, line, and range end when present. */
   text: string;
   /** The cited path, backslashes normalized to `/`. */
   path: string;
@@ -1268,16 +1287,21 @@ export interface Citation {
   end: number | null;
 }
 
-/** Every `file:line` citation in a review, in order. Total: never throws on any string. */
+/**
+ * Every `file:line` citation in a review, in order. Stricter than `hasSourceCitation`: the path is
+ * a whole token, never the tail of a URL (`ost/a.ts:12` inside `https://host/a.ts:12`), because a
+ * resolved citation is read from disk. Every citation found here is one `hasSourceCitation` also
+ * counts, so a review this check reads is never one #3194 stamps as uncited. Total and linear.
+ */
 export function extractCitations(review: string): Citation[] {
   const out: Citation[] = [];
   const text = typeof review === 'string' ? review : '';
   for (const m of text.matchAll(CITATION_RE)) {
+    if (!isCitedPath(m[1])) continue;
     // Unconditional: a backslash path reaches Linux too (CONTEXT.md path-separator rule).
     const p = m[1].replace(/\\/g, '/');
-    const line = Number(m[2]);
     const end = m[3] === undefined ? null : Number(m[3]);
-    out.push({ text: `${p}:${m[2]}${end === null ? '' : `-${m[3]}`}`, path: p, line, end });
+    out.push({ text: `${p}:${m[2]}${end === null ? '' : `-${m[3]}`}`, path: p, line: Number(m[2]), end });
   }
   return out;
 }
@@ -1289,29 +1313,93 @@ function lineCount(content: string): number {
   return /(?:\r\n|\r|\n)$/.test(content) ? parts - 1 : parts;
 }
 
-/** The plan paths the lane's prompt named, for resolving a bare plan filename; empty on any failure. */
-function promptPlanPaths(promptPath: string, deps: Pick<RunnerDeps, 'exists' | 'readFile'>): string[] {
+/** What a cited path resolves to: its line count, a reason it is not a repo file, or unchecked. */
+type CitedFile =
+  | { kind: 'lines'; count: number }
+  | { kind: 'missing'; why: string }
+  | { kind: 'unchecked' };
+
+const NOT_IN_REPO: CitedFile = { kind: 'missing', why: 'no such file in the repo' };
+const UNCHECKED: CitedFile = { kind: 'unchecked' };
+
+/** Everything one review's citation check reads with: the repo, its seams, and the shared byte budget. */
+interface CitationScope {
+  root: string;
+  realRoot: string;
+  deps: Pick<RunnerDeps, 'exists' | 'readPlanBounded'>;
+  planPaths: readonly string[];
+  bytesLeft: number;
+}
+
+/** Read one repo file's line count, only when it stays inside the repo after symlinks resolve. */
+function readCitedFile(rel: string, policy: PathAcceptancePolicy, scope: CitationScope): CitedFile {
+  const resolved = tryWithinRoot(rel, scope.root, policy);
+  if (resolved === null) return NOT_IN_REPO;
+  const abs = `${scope.root}/${path.relative(scope.realRoot, resolved).split(path.sep).join('/')}`;
   try {
-    return deps.exists(promptPath) ? planPathsFromPrompt(deps.readFile(promptPath)) : [];
+    if (!scope.deps.exists(abs)) return NOT_IN_REPO;
+    if (scope.bytesLeft <= 0) return UNCHECKED;
+    const content = scope.deps.readPlanBounded(abs, Math.min(MAX_CITED_FILE_BYTES, scope.bytesLeft));
+    if (content === null) return UNCHECKED;
+    scope.bytesLeft -= Buffer.byteLength(content, 'utf8');
+    return { kind: 'lines', count: lineCount(content) };
   } catch {
-    return [];
+    return UNCHECKED;
   }
 }
 
 /**
+ * Resolve a cited path. A path with a separator is read from the repo. A bare filename is read at
+ * the repo root, then as the one reviewed plan of that name; one that is neither names no file the
+ * check can find, so it is reported with a request for the repo-relative path.
+ */
+function resolveCitedFile(cited: string, scope: CitationScope): CitedFile {
+  if (cited.includes('/')) {
+    return readCitedFile(cited, path.isAbsolute(cited) ? PathAcceptance.AbsoluteInsideRoot : PathAcceptance.RelativeOnly, scope);
+  }
+  const atRoot = readCitedFile(cited, PathAcceptance.RelativeOnly, scope);
+  if (atRoot.kind !== 'missing') return atRoot;
+  const plans = scope.planPaths.filter((p) => p.split('/').pop() === cited);
+  if (plans.length === 1) return readCitedFile(plans[0], PathAcceptance.RelativeOnly, scope);
+  return {
+    kind: 'missing',
+    why: plans.length === 0
+      ? 'not at the repo root or among the reviewed plans; cite the repo-relative path'
+      : 'names more than one reviewed plan; cite the repo-relative path',
+  };
+}
+
+/** Why a citation does not resolve against its file, or null when it does. */
+function unresolvedReason(c: Citation, file: CitedFile): string | null {
+  if (file.kind === 'unchecked') return null;
+  if (file.kind === 'missing') return file.why;
+  const outside = (n: number): boolean => n < 1 || n > file.count;
+  if (!outside(c.line) && (c.end === null || !outside(c.end))) return null;
+  return `${c.path} has ${file.count} ${file.count === 1 ? 'line' : 'lines'}`;
+}
+
+/** The trailing note: the first `UNRESOLVED_SHOWN` entries, then a count of the rest. */
+function unresolvedNote(entries: readonly string[]): string {
+  const shown = entries.slice(0, UNRESOLVED_SHOWN).join('; ');
+  const more = entries.length > UNRESOLVED_SHOWN ? `; and ${entries.length - UNRESOLVED_SHOWN} more` : '';
+  return (
+    `> ${UNRESOLVED_CITATIONS_MARKER} These citations do not resolve against the repo — a line ` +
+    'past the end of the cited file, or a file the check cannot find — so their locations are ' +
+    'wrong even where the finding is right. Re-locate them before acting on them; this is not a ' +
+    `discount marker, and the verdict keeps full weight: ${shown}${more}.`
+  );
+}
+
+/**
  * Append a note to a review whose `file:line` citations do not resolve against the repo (#4811).
- * A combined-prompt lane receives several files concatenated into one document, and a reviewer can
- * report a line number that is only an offset into that document (`02-32-PLAN.md:2489` for a
- * 386-line plan). Each cited file is read from the repo; a citation whose line is past the end of
- * its file (or is line 0), or whose file the repo does not have, is listed with the file's real
- * line count. The note goes AFTER the review, never among its leading discount markers: a wrong
- * line number is a location error, not missing grounding, so the verdict keeps full consensus
- * weight (maintainer ruling on #4811). A review whose citations all resolve is returned unchanged.
- * A path is read only when it stays inside the repo after symlinks resolve; a path outside it is
- * reported as not in the repo and never read. A bare filename is looked up at the repo root and
- * then among the prompt's plan headers (`planPaths`); one that is neither, or that matches two
- * plans, could exist anywhere, so it is not checked. A file that cannot be read within bounds, or
- * past the file cap, is not checked either. Never throws.
+ * A combined-prompt lane receives several files joined into one document, and a reviewer can
+ * report a line that is only an offset into it (`02-32-PLAN.md:2489` for a 386-line plan). A
+ * citation past the end of its file (or line 0), or to a file the check cannot find, is listed
+ * with the file's real line count. The note goes AFTER the review, never among its leading
+ * discount markers: a wrong line number is a location error, not missing grounding, so the verdict
+ * keeps full consensus weight (maintainer ruling on #4811). A review whose citations all resolve
+ * is returned unchanged. A path outside the repo is reported and never read; a file past the file
+ * cap, or that cannot be read within bounds, is not checked. Never throws.
  */
 export function noteUnresolvedCitations(
   review: string,
@@ -1325,72 +1413,50 @@ export function noteUnresolvedCitations(
   const root = String(repoRoot).replace(/[\\/]+$/, '');
   const realRoot = tryWithinRoot('.', root, PathAcceptance.RelativeOnly);
   if (realRoot === null) return review;
-  const planPaths = (opts.planPaths ?? []).map((p) => p.replace(/\\/g, '/'));
-
-  // Keyed by the cited path: a line count, 'missing' (not a file in the repo), or null (unchecked).
-  const counts = new Map<string, number | 'missing' | null>();
-  let budget = MAX_TOTAL_CITED_BYTES;
-  const lookup = (cited: string): number | 'missing' | null => {
-    if (counts.has(cited)) return counts.get(cited) ?? null;
-    let result: number | 'missing' | null = null;
-    if (counts.size < MAX_CITED_FILES) {
-      result = resolveCount(cited);
-    }
-    counts.set(cited, result);
-    return result;
+  const scope: CitationScope = {
+    root,
+    realRoot,
+    deps,
+    planPaths: (opts.planPaths ?? []).map((p) => p.replace(/\\/g, '/')),
+    bytesLeft: MAX_TOTAL_CITED_BYTES,
   };
-  const readCount = (rel: string, policy: PathAcceptancePolicy): number | 'missing' | null => {
-    const resolved = tryWithinRoot(rel, root, policy);
-    if (resolved === null) return 'missing';
-    const abs = `${root}/${path.relative(realRoot, resolved).split(path.sep).join('/')}`.replace(/\/$/, '');
-    try {
-      if (!deps.exists(abs)) return 'missing';
-      if (budget <= 0) return null;
-      const content = deps.readPlanBounded(abs, Math.min(MAX_CITED_FILE_BYTES, budget));
-      if (content === null) return null;
-      budget -= Buffer.byteLength(content, 'utf8');
-      return lineCount(content);
-    } catch {
-      return null;
-    }
-  };
-  const resolveCount = (cited: string): number | 'missing' | null => {
-    if (cited.includes('/')) {
-      return readCount(cited, path.isAbsolute(cited) ? PathAcceptance.AbsoluteInsideRoot : PathAcceptance.RelativeOnly);
-    }
-    // A bare filename: the repo root first, then a unique plan of that name in the prompt.
-    const atRoot = readCount(cited, PathAcceptance.RelativeOnly);
-    if (atRoot !== 'missing') return atRoot;
-    const plans = planPaths.filter((p) => p.split('/').pop() === cited);
-    return plans.length === 1 ? readCount(plans[0], PathAcceptance.RelativeOnly) : null;
-  };
-
-  const unresolved: string[] = [];
+  const files = new Map<string, CitedFile>();
+  const entries: string[] = [];
   const listed = new Set<string>();
   for (const c of citations) {
-    const count = lookup(c.path);
-    if (count === null || listed.has(c.text)) continue;
-    let why: string | null = null;
-    if (count === 'missing') {
-      why = 'no such file in the repo';
-    } else if (c.line < 1 || c.line > count || (c.end !== null && (c.end < 1 || c.end > count))) {
-      why = `${c.path} has ${count} ${count === 1 ? 'line' : 'lines'}`;
+    let file = files.get(c.path);
+    if (file === undefined) {
+      file = files.size < MAX_CITED_FILES ? resolveCitedFile(c.path, scope) : UNCHECKED;
+      files.set(c.path, file);
     }
-    if (why === null) continue;
+    const why = unresolvedReason(c, file);
+    if (why === null || listed.has(c.text)) continue;
     listed.add(c.text);
-    unresolved.push(`${c.text} (${why})`);
+    entries.push(`${c.text} (${why})`);
   }
-  if (unresolved.length === 0) return review;
-
-  const shown = unresolved.slice(0, UNRESOLVED_SHOWN).join('; ');
-  const more = unresolved.length > UNRESOLVED_SHOWN ? `; and ${unresolved.length - UNRESOLVED_SHOWN} more` : '';
-  const note =
-    `> ${UNRESOLVED_CITATIONS_MARKER} These citations do not resolve against the repo — a line ` +
-    'past the end of the cited file, or a file the repo does not have — so their locations are ' +
-    'wrong even where the finding is right. Re-locate them before acting on them; this is not a ' +
-    `discount marker, and the verdict keeps full weight: ${shown}${more}.`;
+  if (entries.length === 0) return review;
   const sep = review.endsWith('\n\n') ? '' : review.endsWith('\n') ? '\n' : '\n\n';
-  return `${review}${sep}${note}\n`;
+  return `${review}${sep}${unresolvedNote(entries)}\n`;
+}
+
+/** The plan paths the lane's prompt named, for resolving a bare plan filename; empty on any failure. */
+function promptPlanPaths(promptPath: string, deps: Pick<RunnerDeps, 'exists' | 'readFile'>): string[] {
+  try {
+    return deps.exists(promptPath) ? planPathsFromPrompt(deps.readFile(promptPath)) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Verify a source-grounded lane's review against its declared evidence class, the same way on both
+ * transports: stamp one that cites nothing (#3194), note citations that do not resolve (#4811).
+ * diff-only lanes are exempt — their verdict is already folded in as a diff observation.
+ */
+function verifyEvidence(review: string, plan: LanePlan, deps: RunnerDeps, repoRoot: string): string {
+  if (plan.evidenceClass === 'diff-only') return review;
+  const planPaths = promptPlanPaths(plan.promptPath, deps);
+  return noteUnresolvedCitations(stampUngroundedReview(review), repoRoot, deps, { planPaths });
 }
 
 /**
@@ -1585,17 +1651,8 @@ function runSpawnLane(plan: SpawnPlan, deps: RunnerDeps, repoRoot: string): Lane
     if (readCheck) review = stampIncompleteRead(review, readCheck);
   }
 
-  // #3194: verify the declared evidence class against the review's actual output. A
-  // source-grounded lane whose review cites no file:line evidence reviewed the plan text
-  // only; stamp it so the Consensus Summary down-weights the verdict instead of silently
-  // trusting the lane's declaration. diff-only lanes are exempt — their verdict is already
-  // folded in as a diff observation, and the citation check must not change that surface.
-  // #4811: a present citation must also resolve against the file it names; one that does not gets a
-  // trailing note (not a discount marker). Same diff-only exemption as #3194.
-  if (plan.evidenceClass !== 'diff-only') {
-    review = stampUngroundedReview(review);
-    review = noteUnresolvedCitations(review, repoRoot, deps, { planPaths: promptPlanPaths(plan.promptPath, deps) });
-  }
+  // #3194 + #4811: stamp an uncited review, note citations that do not resolve — see verifyEvidence.
+  review = verifyEvidence(review, plan, deps, repoRoot);
 
   const { stubbed } = writeReviewOrStub(plan, review, deps, extra, out);
   return { slug: plan.slug, ok: true, stubbed, model, reviewPath: plan.reviewPath, errPath: plan.errPath, ...(readCheck ? { readCheck } : {}) };
@@ -1604,13 +1661,8 @@ function runSpawnLane(plan: SpawnPlan, deps: RunnerDeps, repoRoot: string): Lane
 async function runHttpLane(plan: HttpPlan, deps: RunnerDeps, repoRoot: string): Promise<LaneRunResult> {
   const promptText = deps.exists(plan.promptPath) ? deps.readFile(plan.promptPath) : '';
   const { review, rawBody, model } = await runOpenAiCompatible(plan, promptText, deps);
-  // #3194 and #4811: same verification on the http path — see runSpawnLane.
-  const stamped =
-    plan.evidenceClass !== 'diff-only'
-      ? noteUnresolvedCitations(stampUngroundedReview(review), repoRoot, deps, {
-          planPaths: planPathsFromPrompt(promptText),
-        })
-      : review;
+  // #3194 and #4811: same verification on the http path — see verifyEvidence.
+  const stamped = verifyEvidence(review, plan, deps, repoRoot);
   deps.writeFile(plan.errPath, '');
   const { stubbed } = writeReviewOrStub(plan, stamped, deps, rawBody);
   return { slug: plan.slug, ok: true, stubbed, model, reviewPath: plan.reviewPath, errPath: plan.errPath };

@@ -309,7 +309,7 @@ With a single reviewer configured — the common case — behavior is unchanged.
 | What the check cannot see | Why |
 |---|---|
 | A wrong line that is still inside the file | Only lines past the end of the file (and line 0) are provably wrong |
-| A bare filename that is neither at the repo root nor a plan named in the prompt | The file could exist anywhere in the repo, so it is not checked |
+| Which file a bare filename means, when it is neither at the repo root nor one plan named in the prompt | The file could be anywhere in the repo, so the note asks for the repo-relative path instead of a line count |
 | A file over 1 MiB, past 8 MiB read in all, or past 100 distinct cited files | Reads stay bounded; those citations are not checked |
 | A path outside the repo | It is listed as not in the repo and is never read |
 | Diff-only lanes (CodeRabbit) | Exempt, as they are from the `[reviewed-without-source-citations]` check |
