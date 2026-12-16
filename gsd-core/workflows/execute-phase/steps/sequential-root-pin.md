@@ -60,7 +60,8 @@ self-check runs the temp file from the pinned checkout, where it must exit 0 wit
 `ROOT_PIN_OK` as its output, and from a new checkout with one empty commit, where its output must differ; only a
 file that passes both is renamed into place. When the write step halts, it prints `ROOT_PIN_HALT=` and the stage
 that stopped it (`git-dir`, `path`, `write`, `checksum`, `append`, `self-check` or `install`) before its FATAL line;
-a git dir whose path holds a newline halts at `git-dir`, since the printed path could not be read back. A failed
+when the git dir path it reads holds a newline (a checkout's own `.git` under a path that holds one, say), it halts at
+`git-dir`, since the printed path could not be read back. A failed
 self-check halts the phase (surface a blocker); never dispatch against that file. The quoted heredoc stops anything
 expanding at write time. Rewrite the file on every run and reuse it for each later dispatch this step composes in the
 run. Each dispatch's `<project_root_pin>` block then holds this one line, with the printed
