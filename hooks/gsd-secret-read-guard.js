@@ -309,7 +309,12 @@ const MAX_NESTING_DEPTH = 3;
 // `((` or `$[`; readsEachWay) is scanned under four readings and then, when
 // they find nothing, four more times by readAsBefore, so its text costs 8 times
 // its length (a `${…}` paramWordNeedsReading flags starts them too, #6115, and
-// such a command can cost more, as each reading reads the word again); a nested body that holds one (`$( )`, backticks, `<( )`,
+// such a command can cost more: for example, `echo ${x:-'a'}` followed by 2,000
+// plain words costs about 9 times its length, and one whose word holds a `$( )`
+// as long as the command about 25 times. The readings' pairing of the braces of
+// nested `${…}` words is charged to readerSteps, the reader budget
+// setCommandBudget sets to this size, so `echo` with 700 nested `${x:-` words
+// (4,206 characters) spends it and is denied as `command-too-complex`); a nested body that holds one (`$( )`, backticks, `<( )`,
 // `eval`, `bash -c`, a heredoc or here-string fed to a shell) costs 8 times its
 // own length on top, at each level; and a command holding `<<` is scanned
 // again under #5513's other heredoc readings (findSecretReadUnderOtherReadings),
