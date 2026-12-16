@@ -67,8 +67,12 @@ export interface ReviewScopeRequest {
   plans: string[] | null;
   gaps: boolean;
   unexecuted: boolean;
-  /** The bare token right after the `--plans` value, when there is one: `02 03` may be a list written with a space. */
-  plansNext?: string;
+  /**
+   * The bare words after the `--plans` value, when there are any: `02 03,04` may be a list written with spaces. Other flags
+   * are passed over (a flag in `REVIEW_VALUE_FLAGS` together with its value word); a second `--plans` or a word starting
+   * with `,` ends the scan.
+   */
+  plansTrailing?: string[];
 }
 
 export type ParseReviewScopeResult =
@@ -122,13 +126,19 @@ function splitPlanList(value: string): string[] | null {
   return [...new Set(parts)];
 }
 
+/**
+ * The review flags that take a value (review.md `gather_context` reads `--phase N` and `--ws <name>`, each also as
+ * `--flag=value`); the value word of the space form is not a plan id. A parity test holds this to the workflow's parsing.
+ */
+export const REVIEW_VALUE_FLAGS: readonly string[] = ['--phase', '--ws'];
+
 const PLANS_NEEDS_LIST = `${PLANS_FLAG} needs a comma-separated list of plan ids`;
 
 export function parseReviewScopeArgs(tokens: readonly string[]): ParseReviewScopeResult {
   let plans: string[] | null = null;
   let gaps = false;
   let unexecuted = false;
-  let plansNext: string | undefined;
+  let plansTrailing: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const tok = String(tokens[i]);
     if (tok === GAPS_FLAG) {
@@ -152,15 +162,22 @@ export function parseReviewScopeArgs(tokens: readonly string[]): ParseReviewScop
       const list = splitPlanList(value);
       if (list === null) return usage(`${PLANS_NEEDS_LIST}, got ${formatDiagnosticToken(value)}`);
       plans = list;
-      // Whether it is a second plan id is for selectReviewPlans, which knows the plan ids.
-      const next = i + 1 < tokens.length ? String(tokens[i + 1]) : undefined;
-      if (next !== undefined && !next.startsWith('-') && !next.startsWith(',')) plansNext = next;
+      // Whether a word is a plan id is for selectReviewPlans, which knows the plan ids.
+      // The words after the value, across the other review flags: a value-less flag (`--codex`, `--all`) is skipped,
+      // a flag that takes a value (`--phase 03`, `--ws name`) is skipped with its value, and a second `--plans` ends it.
+      plansTrailing = [];
+      for (let j = i + 1; j < tokens.length; j++) {
+        const word = String(tokens[j]);
+        if (word === PLANS_FLAG || word.startsWith(`${PLANS_FLAG}=`) || word.startsWith(',')) break;
+        if (REVIEW_VALUE_FLAGS.includes(word)) j++;
+        else if (!word.startsWith('-')) plansTrailing.push(word);
+      }
     } else if (tok.startsWith(',')) {
       return usage(`stray plan id list fragment ${formatDiagnosticToken(tok)}: write the whole list as one token, ${PLANS_FLAG} 20,21`);
     }
   }
   if (plans !== null && (gaps || unexecuted)) return usage(`${PLANS_FLAG} cannot be combined with ${GAPS_FLAG} or ${UNEXECUTED_FLAG}`);
-  return { ok: true, request: plansNext === undefined ? { plans, gaps, unexecuted } : { plans, gaps, unexecuted, plansNext } };
+  return { ok: true, request: plansTrailing.length === 0 ? { plans, gaps, unexecuted } : { plans, gaps, unexecuted, plansTrailing } };
 }
 
 function isControlCode(c: number): boolean {
@@ -200,13 +217,19 @@ function nfcClash(items: readonly { id: string; file: string }[]): PlanClash | n
   return null;
 }
 
+/** `text` with every code unit outside printable ASCII written as \\uXXXX, so no mark renders as nothing. */
+function escapeCodeUnits(text: string): string {
+  let escaped = '';
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    escaped += code >= 0x20 && code <= 0x7e ? text[i] : `\\u${code.toString(16).padStart(4, '0')}`;
+  }
+  return escaped;
+}
+
 /** A plan file named so two that look alike can be told apart: its path, the same with every non-ASCII code unit as \uXXXX, and its normalization form. */
 function describePlanFile(file: string): string {
-  let escaped = '';
-  for (let i = 0; i < file.length; i++) {
-    const code = file.charCodeAt(i);
-    escaped += code >= 0x20 && code <= 0x7e ? file[i] : `\\u${code.toString(16).padStart(4, '0')}`;
-  }
+  const escaped = escapeCodeUnits(file);
   const form = file === file.normalize('NFC') ? 'NFC' : file === file.normalize('NFD') ? 'NFD' : 'neither NFC nor NFD';
   return `${formatDiagnosticToken(file)} = ${escaped} (${form})`;
 }
@@ -226,12 +249,38 @@ export function selectReviewPlans(candidates: readonly ReviewPlanCandidate[], re
   const excluded: ExcludedPlan[] = [];
 
   if (request.plans !== null) {
-    // `--plans 02 03` names one plan and leaves `03` as a stray word; when that word is a plan id, it was meant as part of the list.
-    if (request.plansNext !== undefined) {
-      const next = request.plansNext.normalize('NFC');
-      if (candidates.some((c) => c.id.normalize('NFC') === next || shortId(c.id)?.normalize('NFC') === next)) {
-        const list = [...request.plans, request.plansNext].join(',');
-        const shown = /^[\p{L}\p{N}._+/,-]+$/u.test(list) ? list : formatDiagnosticToken(list);
+    // `--plans 02 03,04` names one plan and leaves `03,04` as stray words; the items of them that are plan ids were meant as part of the list.
+    if (request.plansTrailing !== undefined) {
+      // The plans a token names: the exact id, else every plan with that short id.
+      const resolve = (item: string): ReviewPlanCandidate[] => {
+        const want = item.normalize('NFC');
+        const exact = candidates.filter((c) => c.id.normalize('NFC') === want);
+        return exact.length > 0 ? exact : candidates.filter((c) => shortId(c.id)?.normalize('NFC') === want);
+      };
+      const items = request.plansTrailing.flatMap((word) => splitPlanList(word) ?? word.split(',').map((x) => x.trim()).filter(Boolean));
+      const ids = items.filter((item) => resolve(item).length > 0);
+      // The plans a token names, as one key; a token that names none is its own.
+      const keyOf = (item: string): string => {
+        const named = resolve(item);
+        return named.length > 0 ? named.map((c) => c.id.normalize('NFC')).join('\n') : `\0${item.normalize('NFC')}`;
+      };
+      const listed = new Set(request.plans.map(keyOf));
+      // A word that only repeats a plan already in the list (`--plans 01 12-01`) adds nothing to the selection.
+      if (ids.some((item) => !listed.has(keyOf(item)))) {
+        // In typed order, once per plan: `01` and `12-01` are one plan.
+        const seen = new Set<string>();
+        const typed: string[] = [];
+        for (const item of [...request.plans, ...ids]) {
+          const key = keyOf(item);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          typed.push(item);
+        }
+        // Pasteable as written: only the marks that render as nothing, and control characters, are spelled out.
+        const shown = typed.join(',').replace(/[\p{Default_Ignorable_Code_Point}\p{Cc}]/gu, (ch) => {
+          const code = ch.codePointAt(0) as number;
+          return code > 0xffff ? `\\u{${code.toString(16)}}` : `\\u${code.toString(16).padStart(4, '0')}`;
+        });
         return { ok: false, reason: 'usage', detail: `${PLANS_FLAG} takes one comma-separated list; write ${PLANS_FLAG} ${shown}` };
       }
     }

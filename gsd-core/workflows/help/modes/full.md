@@ -492,8 +492,7 @@ Cross-AI peer review — invoke external AI CLIs to independently review phase p
 - Detects available CLIs (claude, codex, coderabbit, agy)
 - Each CLI reviews plans independently with the same structured prompt
 - CodeRabbit reviews the current git diff (not a prompt) — may take up to 5 minutes
-- Produces REVIEWS.md with per-reviewer feedback and consensus summary
-- `--plans <id,...>`, `--gaps`, `--unexecuted`: review only the named plans, the gap-closure plans, or the plans not yet executed; earlier findings for the other plans are kept in REVIEWS.md
+- Produces REVIEWS.md with per-reviewer feedback and consensus summary; `--plans <id,...>`, `--gaps` or `--unexecuted` review only the named, gap-closure or not-yet-executed plans and keep earlier findings for the rest
 - Feed reviews back into planning: `/gsd:plan-phase N --reviews`
 
 Usage: `/gsd:review --phase 3 --all`

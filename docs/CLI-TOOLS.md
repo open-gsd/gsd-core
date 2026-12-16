@@ -1954,7 +1954,7 @@ Picks the plans a `/gsd-review` run covers and carries the previous `REVIEWS.md`
 
   | Reason | When | Extra JSON fields |
   |---|---|---|
-  | `usage` | `--plans` with no list, an empty list item, `--plans` twice, `--plans` with `--gaps` or `--unexecuted`, a value on `--gaps=`/`--unexecuted=`, a token starting with `,`, a `--plans` item starting with `-`, a word right after the `--plans` list that is itself a plan id (`--plans 02 03`: write `--plans 02,03`) | |
+  | `usage` | `--plans` with no list, an empty list item, `--plans` twice, `--plans` with `--gaps` or `--unexecuted`, a value on `--gaps=`/`--unexecuted=`, a token starting with `,`, a `--plans` item starting with `-`, a plan id among the other bare words after the `--plans` list, skipping value-less flags and not counting a value-taking flag's value (`--plans 02 03` or `--plans 02 --codex 03`: write `--plans 02,03`) | |
   | `review_scope_plan_not_found` | a named id matches no plan | `missing`, `available` |
   | `review_scope_plan_ambiguous` | a short id matches more than one plan | `token`, `matches` |
   | `review_scope_plan_name_clash` | two plan files have the same id after Unicode (NFC) normalization (any run, scoped or not, checked before any plan is read; the message names each file with non-ASCII escaped as `\uXXXX` and tagged `NFC`, `NFD` or `neither NFC nor NFD`, so the one to rename can be told apart) | `plan`, `matches` |

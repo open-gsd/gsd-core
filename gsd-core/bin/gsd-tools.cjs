@@ -6069,9 +6069,6 @@ function captureTranslatingVerificationStatus(run) {
 // it dispatched did, so a synchronous command finishes before it returns.
 function main() {
   let args = process.argv.slice(2);
-  // #4863: global flags are read only before a bare `--`; tokens after it belong to the verb.
-  const ddIdx = args.indexOf('--');
-  const passthrough = ddIdx === -1 ? [] : args.splice(ddIdx);
 
   // These two global-flag blocks (--json-errors, --exit-contract) MUST run
   // BEFORE the run-with-timeout interception below. run-with-timeout treats
@@ -6119,13 +6116,18 @@ function main() {
   // name). Splice EVERY occurrence, not just the first — findExitContractFlag
   // only consults the first match, so a stray second token would otherwise
   // survive into the dispatcher and reproduce the same "Unknown command".
-  resolveContractVersion({ argv: process.argv.slice(0, 2).concat(args), env: process.env });
+  resolveContractVersion({ argv: process.argv, env: process.env });
   for (let i = args.length - 1; i >= 0; i--) {
     // eslint-disable-next-line local/named-args-spec-from-registry -- global flags are parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts)
     if (typeof args[i] === 'string' && args[i].startsWith('--exit-contract=')) {
       args.splice(i, 1);
     }
   }
+
+  // #4863: --json-errors and --exit-contract (above) stay position-independent, so they are read from the whole
+  // argv; every other global flag is read only before a bare `--`, and the tokens after it belong to the verb.
+  const ddIdx = args.indexOf('--');
+  const passthrough = ddIdx === -1 ? [] : args.splice(ddIdx);
 
   // #2351: run-with-timeout bounds a spawned command's wall clock portably
   // (coreutils-independent). It MUST intercept HERE, before the remaining

@@ -717,10 +717,10 @@ describe('plan-review-convergence workflow: convergence loop (#2306)', () => {
 
 describe('plan-review-convergence workflow: CYCLE_SUMMARY contract definition (#2306-v2, owned by gsd-review since #4617)', () => {
   // #4617: the counting rules moved out of the wrapper's spawn prompt into gsd-review's
-  // `cycle_summary` step, so the contract is read from review.md. The wrapper keeps only the
-  // return shape it parses.
+  // `cycle_summary` step, so the contract is read from review.md and its lazily loaded step file
+  // (review/steps/cycle-summary.md). The wrapper keeps only the return shape it parses.
   const workflow = fs.readFileSync(WORKFLOW_PATH, 'utf8');
-  const reviewWorkflow = fs.readFileSync(WORKFLOW_REVIEW_PATH, 'utf8');
+  const reviewWorkflow = readWorkflowCombined(WORKFLOW_REVIEW_PATH);
 
   test('review agent prompt states the CYCLE_SUMMARY current_high/current_actionable format', () => {
     assert.ok(

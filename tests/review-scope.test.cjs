@@ -28,6 +28,7 @@ const {
   readReviewsFile,
   appendPriorReviewBlock,
   appendPriorReviewBlockToFile,
+  REVIEW_VALUE_FLAGS,
   REVIEW_SCOPE_FLAGS,
   PRIOR_REVIEW_BEGIN,
   PRIOR_REVIEW_ENTRIES,
@@ -134,12 +135,20 @@ describe('#4863 parseReviewScopeArgs reads only the scope flags', () => {
     parseRefused(['--plans', '20', ',21']);
   });
 
-  test('the bare word right after the --plans value is recorded, for selectReviewPlans to check against the plan ids', () => {
-    assert.equal(parseOk(['--plans', '02', '03']).plansNext, '03');
-    assert.equal(parseOk(['--plans=02', '03']).plansNext, '03');
-    assert.equal('plansNext' in parseOk(['--plans', '02']), false);
-    assert.equal('plansNext' in parseOk(['--plans', '02', '--codex', '03']), false);
-    assert.equal('plansNext' in parseOk(['03', '--plans', '02']), false);
+  test('the bare words after the --plans value are recorded, passing over other flags (a value flag with its value word), for selectReviewPlans to check against the plan ids', () => {
+    assert.deepEqual(parseOk(['--plans', '02', '03']).plansTrailing, ['03']);
+    assert.deepEqual(parseOk(['--plans=02', '03']).plansTrailing, ['03']);
+    assert.deepEqual(parseOk(['--plans', '01', '03,02', '04', '--codex', '05']).plansTrailing, ['03,02', '04', '05']);
+    // Value-less flags are skipped over, a flag that takes a value (--phase N, --ws name; review.md gather_context) is skipped with its value.
+    assert.deepEqual(parseOk(['--plans', '01', '--codex', '02']).plansTrailing, ['02']);
+    assert.deepEqual(parseOk(['--plans', '01', '--phase', '03', '--ws', 'foo', '--all', '04']).plansTrailing, ['04']);
+    // The `=` form is one word, a flag like any other: nothing after it is skipped.
+    assert.deepEqual(parseOk(['--plans', '01', '--phase=03', '04']).plansTrailing, ['04']);
+    assert.deepEqual(parseOk(['--plans', '01', '--ws=foo', '04']).plansTrailing, ['04']);
+    assert.equal('plansTrailing' in parseOk(['--plans', '02']), false);
+    assert.equal('plansTrailing' in parseOk(['--plans', '02', '--codex']), false);
+    assert.equal('plansTrailing' in parseOk(['--plans', '02', '--phase', '03']), false);
+    assert.equal('plansTrailing' in parseOk(['03', '--plans', '02']), false);
   });
 
   test('--plans given twice is refused', () => {
@@ -191,7 +200,7 @@ describe('#4863 parseReviewScopeArgs properties', () => {
     }));
   });
 
-  test('flag-shaped non-scope tokens inserted anywhere but right after --plans or its value never change the result', () => {
+  test('flag-shaped non-scope tokens inserted anywhere but between --plans and its value never change the request (bar the trailing words)', () => {
     fc.assert(fc.property(
       fc.array(scopeTok, { maxLength: 8 }),
       fc.array(fc.tuple(fc.nat(), fc.constantFrom(...NOISE)), { maxLength: 6 }),
@@ -199,16 +208,55 @@ describe('#4863 parseReviewScopeArgs properties', () => {
         const noisy = [...tokens];
         for (const [at, tok] of inserts) {
           const i = at % (noisy.length + 1);
-          // Not between `--plans` and its value, nor right after the value: the next word there may be a second plan id.
-          if (i > 0 && (noisy[i - 1] === '--plans' || String(noisy[i - 1]).startsWith('--plans='))) continue;
-          if (i > 1 && noisy[i - 2] === '--plans') continue;
+          // Not between `--plans` and its value: there the noise would be taken as the value.
+          if (i > 0 && noisy[i - 1] === '--plans') continue;
           noisy.splice(i, 0, tok);
         }
         const a = parseReviewScopeArgs(tokens);
         const b = parseReviewScopeArgs(noisy);
-        return a.ok === b.ok && (!a.ok || JSON.stringify(a.request) === JSON.stringify(b.request));
+        // The words that may be more plan ids are checked by the next property; everything else is the same request.
+        const bare = (r) => (r.ok ? { ...r.request, plansTrailing: undefined } : r.reason);
+        return a.ok === b.ok && JSON.stringify(bare(a)) === JSON.stringify(bare(b));
       },
-    ));
+    ), { seed: 4863, numRuns: 500 });
+  });
+});
+
+describe('#4863 a flag after the --plans value never adds a plan to the selection silently', () => {
+  const phase = ['12-01', '12-02', '12-03', '12-04', '03', 'foo'].map((id) => cand(id));
+  const word = fc.constantFrom('01', '02', '03', '04,05', '12', 'foo', '12-01', '--codex', '--all', '--phase', '--ws', '--phase=03', '--cycle-summary');
+  // Most runs start with a --plans value, so the selection branch is what is exercised.
+  const tokensArb = fc.tuple(fc.constantFrom('01', '02,03', '12-01', 'foo', '99'), fc.array(word, { maxLength: 7 })).map(([value, rest]) => ['--plans', value, ...rest]);
+  const flags = ['--codex', '--claude', '--all', '--cycle-summary', '--gaps-only', '--agy'];
+
+  test('inserting a value-less flag anywhere after the value keeps the selection, or refuses as usage (or as the un-noised request refuses)', () => {
+    let selected = 0;
+    let refused = 0;
+    fc.assert(fc.property(
+      tokensArb,
+      fc.array(fc.tuple(fc.nat(), fc.constantFrom(...flags)), { maxLength: 4 }),
+      (tokens, inserts) => {
+        const noisy = [...tokens];
+        for (const [at, tok] of inserts) {
+          const i = 2 + (at % (noisy.length - 1));
+          // Not between a value flag and its value: there the noise would be taken as the value.
+          if (REVIEW_VALUE_FLAGS.includes(noisy[i - 1])) continue;
+          noisy.splice(i, 0, tok);
+        }
+        const a = parseReviewScopeArgs(tokens);
+        const b = parseReviewScopeArgs(noisy);
+        if (!b.ok) return true;
+        const before = a.ok ? selectReviewPlans(phase, a.request) : null;
+        const after = selectReviewPlans(phase, b.request);
+        if (!after.ok) {
+          refused++;
+          return after.reason === 'usage' || (before !== null && !before.ok && before.reason === after.reason);
+        }
+        selected++;
+        return before !== null && before.ok && JSON.stringify(ids(before.plans)) === JSON.stringify(ids(after.plans));
+      },
+    ), { seed: 4863, numRuns: 500 });
+    assert.ok(selected > 100 && refused > 100, `both branches must be reached: ${selected} selected, ${refused} refused`);
   });
 });
 
@@ -330,8 +378,86 @@ describe('#4863 selectReviewPlans', () => {
       assert.ok(r.detail.startsWith('--plans takes one comma-separated list; write --plans 20,'), r.detail);
     }
     assert.equal(select(PHASE, ['--plans', '20', '21']).detail, '--plans takes one comma-separated list; write --plans 20,21');
-    // A flag between the value and the word means the word is not part of the list.
-    assert.equal(select(PHASE, ['--plans', '20', '--codex', '21']).ok, true);
+    // A value-less flag between the value and the word does not hide it.
+    const afterFlag = select(PHASE, ['--plans', '20', '--codex', '21']);
+    assert.equal(afterFlag.reason, 'usage');
+    assert.equal(afterFlag.detail, '--plans takes one comma-separated list; write --plans 20,21');
+  });
+
+  test('`--plans 01 --codex 02` is refused suggesting `--plans 01,02`, whichever value-less flag sits between', () => {
+    const phase = [cand('12-01'), cand('12-02'), cand('03'), cand('foo')];
+    for (const flag of ['--codex', '--all', '--cycle-summary', '--claude']) {
+      const r = select(phase, ['--plans', '01', flag, '02']);
+      assert.equal(r.ok, false, flag);
+      assert.equal(r.reason, 'usage', flag);
+      assert.equal(r.detail, '--plans takes one comma-separated list; write --plans 01,02', flag);
+    }
+  });
+
+  test('the value of --phase and --ws is not a plan id, even when a plan has that id; value-less review flags after the list are fine', () => {
+    const phase = [cand('12-01'), cand('12-02'), cand('03'), cand('foo')];
+    assert.deepEqual(ids(selectOk(phase, ['--plans', '01', '--phase', '03']).plans), ['12-01']);
+    assert.deepEqual(ids(selectOk(phase, ['--plans', '01', '--ws', 'foo']).plans), ['12-01']);
+    assert.deepEqual(ids(selectOk(phase, ['--phase', '03', '--plans', '01,02', '--claude']).plans), ['12-01', '12-02']);
+    assert.deepEqual(ids(selectOk(phase, ['--plans', '01,02', '--claude', '--codex', '--cycle-summary', '--all']).plans), ['12-01', '12-02']);
+  });
+
+  test('a word with an empty item (`03,`) still has its ids read: the suggestion drops the empty item', () => {
+    const phase = [cand('12-01'), cand('12-02'), cand('12-03')];
+    for (const [tokens, want] of [[['--plans', '01', '03,'], '01,03'], [['--plans', '01', '03,,02'], '01,03,02']]) {
+      const r = select(phase, tokens);
+      assert.equal(r.reason, 'usage', JSON.stringify(tokens));
+      assert.equal(r.detail, `--plans takes one comma-separated list; write --plans ${want}`, JSON.stringify(tokens));
+    }
+  });
+
+  test('the suggestion names each plan once, as first typed: `01` and `12-01` are one plan', () => {
+    const phase = [cand('12-01'), cand('12-02')];
+    assert.equal(select(phase, ['--plans', '12-01', '01', '02']).detail, '--plans takes one comma-separated list; write --plans 12-01,02');
+    assert.equal(select(phase, ['--plans', '02', '12-01', '01']).detail, '--plans takes one comma-separated list; write --plans 02,12-01');
+  });
+
+  test('words that only repeat a plan already in the list are not refused, and the selection is unchanged', () => {
+    const phase = [cand('12-01'), cand('12-02')];
+    for (const tokens of [['--plans', '12-01', '12-01'], ['--plans', '01', '12-01'], ['--plans', '12-01', '01'], ['--plans', '01,02', '12-02', '--codex', '01']]) {
+      const r = selectOk(phase, tokens);
+      assert.deepEqual(ids(r.plans), tokens[1] === '01,02' ? ['12-01', '12-02'] : ['12-01'], JSON.stringify(tokens));
+    }
+  });
+
+  test('the suggestion is pasteable: only default-ignorable marks and control characters are spelled out, visible non-ASCII stays as typed, nothing is quoted', () => {
+    const phase = [cand('12-02'), cand('12-caf\u00e9'), cand('12-a\ufe0f'), cand('12-b\u0001')];
+    assert.equal(select(phase, ['--plans', '02', 'caf\u00e9', 'a\ufe0f']).detail, '--plans takes one comma-separated list; write --plans 02,caf\u00e9,a\\ufe0f');
+    assert.equal(select(phase, ['--plans', '02', 'b\u0001']).detail, '--plans takes one comma-separated list; write --plans 02,b\\u0001');
+  });
+
+  test('`--plans 01 03,02` and `--plans 01 02 03` are refused with a suggestion holding every id the words named, in typed order', () => {
+    const phase = [cand('12-01'), cand('12-02'), cand('12-03')];
+    for (const [tokens, want] of [
+      [['--plans', '01', '03,02'], '01,03,02'],
+      [['--plans', '01', '02', '03'], '01,02,03'],
+      [['--plans=01', '03,02', '12'], '01,03,02'],
+      [['--plans', '01', '12', '03'], '01,03'],
+    ]) {
+      const r = select(phase, tokens);
+      assert.equal(r.ok, false, JSON.stringify(tokens));
+      assert.equal(r.reason, 'usage');
+      assert.equal(r.detail, `--plans takes one comma-separated list; write --plans ${want}`, JSON.stringify(tokens));
+    }
+  });
+
+  test('a word after the --plans value that names no plan (a phase number) leaves the request alone, even beside other words', () => {
+    const phase = [cand('12-01'), cand('12-02'), cand('12-03')];
+    assert.deepEqual(ids(selectOk(phase, ['--plans', '01', '12']).plans), ['12-01']);
+    assert.deepEqual(ids(selectOk(phase, ['--plans', '01', '12', '13,14']).plans), ['12-01']);
+    assert.deepEqual(ids(selectOk(phase, ['--plans', '02', '--phase', '03']).plans), ['12-02']);
+  });
+
+  test('a decomposed (NFD) id in the suggestion is printed as written, not escaped', () => {
+    const nfd = '12-cafe\u0301';
+    const r = select([cand('12-01'), cand(nfd)], ['--plans', '01', 'cafe\u0301']);
+    assert.equal(r.ok, false);
+    assert.equal(r.detail, '--plans takes one comma-separated list; write --plans 01,cafe\u0301');
   });
 
   test('a bare word after the --plans value that is no plan id (a phase number) is not refused', () => {
@@ -890,6 +1016,20 @@ describe('#4863 review-scope select (CLI)', () => {
     const out = JSON.parse(r.output);
     assert.equal(out.scope, 'plans');
     assert.ok(out.plans[0].id.endsWith('01'), JSON.stringify(out));
+  });
+
+  test('--json-errors and --exit-contract are position-independent: still applied when they come after --', (t) => {
+    const root = createTempDir('gsd-4863-cli-late-flags-');
+    t.after(() => cleanup(root));
+    const missing = path.join(root, 'nope');
+    const json = runGsdTools(['review-scope', 'select', '--phase-dir', missing, '--', '--json-errors'], root);
+    assert.equal(json.success, false);
+    assert.equal(JSON.parse(json.error.trim().split('\n').pop()).reason, 'review_scope_unreadable');
+    // UNAVAILABLE is a distinct exit code only under the v2 contract; v1 exits 1.
+    const v1 = runGsdTools(['review-scope', 'select', '--phase-dir', missing, '--', '--json-errors'], root);
+    const v2 = runGsdTools(['review-scope', 'select', '--phase-dir', missing, '--', '--exit-contract=v2'], root);
+    assert.equal(v1.exitCode, 1);
+    assert.notEqual(v2.exitCode, 1);
   });
 
   test('a plan whose id the manifest cannot carry exits non-zero with review_scope_unreadable naming the plan', (t) => {

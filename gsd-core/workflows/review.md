@@ -81,7 +81,7 @@ Parse flags from `$ARGUMENTS`:
 - `--llama-cpp` → include llama.cpp (local server, OpenAI-compatible)
 - `--all` → include all available (CLIs + running local servers)
 - `--cycle-summary` → not a reviewer: end the run with the machine-readable `CYCLE_SUMMARY` counters (step `cycle_summary`, #4617); it never changes which lanes run
-- `--plans <id,...>`, `--gaps`, `--unexecuted` → not reviewers: they choose which of the phase's plans this run reviews (#4863, step `gather_context`), never which lanes run. `--plans` names plans by full id (`12-03`) or by the part after the last `-` (`03`); `--gaps` keeps gap-closure plans; `--unexecuted` keeps plans with no summary; `--gaps --unexecuted` keeps plans that are both. `--plans` cannot be combined with the other two. A named id no plan has, a short id two plans share, a space-separated list (`--plans 02 03`; write `--plans 02,03`), two plan files whose ids are the same after Unicode normalization (this one stops every run, scoped or not), or a filter that leaves no plan stops the run before any lane is dispatched — like a named reviewer lane that cannot run, the selection is an assertion, not a preference (ADR-2782 D4). With none of the three, every live plan of the phase is reviewed.
+- `--plans <id,...>`, `--gaps`, `--unexecuted` → not reviewers: they choose which of the phase's plans this run reviews (#4863, step `gather_context`), never which lanes run. `--plans` names plans by full id (`12-03`) or by the part after the last `-` (`03`); `--gaps` keeps gap-closure plans; `--unexecuted` keeps plans with no summary; `--gaps --unexecuted` keeps plans that are both. `--plans` cannot be combined with the other two. A named id no plan has, a short id two plans share, a plan id written after the `--plans` list instead of in it (`--plans 02 03` or `--plans 02 --codex 03`; write `--plans 02,03`), two plan files whose ids are the same after Unicode normalization (this one stops every run, scoped or not), or a filter that leaves no plan stops the run before any lane is dispatched — like a named reviewer lane that cannot run, the selection is an assertion, not a preference (ADR-2782 D4). With none of the three, every live plan of the phase is reviewed.
 - No flags (a lone `--cycle-summary` or plan-scope flag still counts as no reviewer flags) → if `review.default_reviewers` is set, include only configured reviewers that are detected; otherwise include all available
 
 Reviewer-selection precedence:
@@ -161,8 +161,18 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
+# `--phase N` / `--phase=N` and `--ws name` / `--ws=name`; a value starting with `-` is no value (`--phase --codex`).
 PHASE_ARG=$(echo "$GSD_ARGS" | sed -nE 's/.*--phase[[:space:]]+([A-Za-z0-9._-]+).*/\1/p')
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_PHASE_EQ=$(echo " $GSD_ARGS" | sed -nE 's/.*[[:space:]]--phase=([A-Za-z0-9][A-Za-z0-9._-]*).*/\1/p' | head -1)
+case "$PHASE_ARG" in -*) PHASE_ARG="" ;; esac
+[ -n "$PHASE_ARG" ] || PHASE_ARG=$GSD_PHASE_EQ
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.*[[:space:]]--ws(=| +)["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \2/p' | head -1)
+if [ -z "$PHASE_ARG" ] && echo " $GSD_ARGS" | grep -Eq '[[:space:]]--phase([=[:space:]]|$)'; then
+  echo "ERROR: --phase needs a phase number (--phase N or --phase=N); a value starting with - is not one." >&2; exit 1
+fi
+if [ -z "$GSD_WS" ] && echo " $GSD_ARGS" | grep -Eq '[[:space:]]--ws([=[:space:]]|$)'; then
+  echo "ERROR: --ws needs a workstream name (--ws name or --ws=name); a value starting with - is not one." >&2; exit 1
+fi
 INIT=$(gsd_run query init.review ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 
@@ -682,32 +692,8 @@ plan_coverage:        # only present if at least one graded lane is incomplete
     missing: ["12.6-07"]
 ```
 
-Carry the previous review forward when this run is scoped (#4863). A scoped run reviews only some
-of the phase's plans, so rewriting `REVIEWS.md` from this cycle alone would delete the findings
-recorded for every plan outside the selection. `review-scope carry` turns the current file into one
-marked prior-review block: this cycle's predecessor first, then the older cycles it carried, each
-verbatim. A full run carries nothing: it reviews every plan, so it replaces the whole record.
-
-```bash
-RUN_DIR="{run_dir}"   # from gather_context
-REVIEWS_FILE="{phase_dir}/{padded_phase}-REVIEWS.md"
-PRIOR_BLOCK="${RUN_DIR}/.prior-review-block.md"
-REVIEW_SCOPE=$(node -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).scope;if(typeof s==="string")process.stdout.write(s)}catch(e){}' "${RUN_DIR}/.review-scope.json" 2>/dev/null || true)
-: > "$PRIOR_BLOCK"
-if [ -z "$REVIEW_SCOPE" ]; then
-  rm -f "$PRIOR_BLOCK"
-  echo "REVIEW_SCOPE_CARRY_FAILED: cannot read the review scope from ${RUN_DIR}/.review-scope.json; REVIEWS.md was not written." >&2
-  false
-elif [ "$REVIEW_SCOPE" != full ] && [ -e "$REVIEWS_FILE" ] && ! gsd_run review-scope carry --reviews-file "$REVIEWS_FILE" --raw > "$PRIOR_BLOCK"; then
-  rm -f "$PRIOR_BLOCK"
-  echo "REVIEW_SCOPE_CARRY_FAILED: the previous ${REVIEWS_FILE} could not be carried forward; REVIEWS.md was not written, so its findings are intact." >&2
-  false
-fi
-```
-
-**If this block prints `REVIEW_SCOPE_CARRY_FAILED`, do NOT write `REVIEWS.md` and do NOT run the
-commit below.** Relay the error verbatim and keep the run directory, as for a total lane failure:
-overwriting the file now would lose the earlier findings the carry exists to keep.
+When `.review-scope.json`'s `scope` is not `full` (#4863), read and execute `gsd-core/workflows/review/steps/scope-carry.md`
+(its `## Carry` section) at this point; a full run carries nothing and skips it.
 
 Combine all review responses into `{phase_dir}/{padded_phase}-REVIEWS.md`:
 
@@ -814,38 +800,23 @@ read_check:               # only present if a lane failed its proof-of-reading c
 
 ```
 
-**Write no prior-review section yourself (#4863).** After `REVIEWS.md` is written, this block
-appends `{run_dir}/.prior-review-block.md` to it when that file is non-empty, so the carried findings
-never pass through a rewrite. `review-scope append` refuses when the block file is missing (the carry
-step did not run or failed), when `REVIEWS.md` already ends in a carried prior-review section, holds
-another prior-review marker line outside a code block, or ends inside an unclosed code block, and when
-the result would not read back with exactly the carried entries; on a refusal the file is unchanged. A full run, or a
-phase with no earlier review, leaves the block file empty: the block then appends nothing but still
-runs the marker and code-block checks, so no `REVIEWS.md` is committed with a section the next
-scoped run would read as carried cycles.
+When `.review-scope.json`'s `scope` is not `full` (#4863), read and execute `gsd-core/workflows/review/steps/scope-carry.md`
+(its `## Append` section) here, after `REVIEWS.md` is written and before the commit below.
+
+Full run: check the file just written before the commit (#4863). A refusal means a prior-review marker
+line outside a code block, an unclosed code block, or a carried section: fix that in the file (quote the
+marker inside a code block, close the block, drop the carried section), then run this block again.
 
 ```bash
-RUN_DIR="{run_dir}"   # from gather_context
-REVIEWS_FILE="{phase_dir}/{padded_phase}-REVIEWS.md"
-PRIOR_BLOCK="${RUN_DIR}/.prior-review-block.md"
-if ! gsd_run review-scope append --reviews-file "$REVIEWS_FILE" --block-file "$PRIOR_BLOCK"; then
-  echo "REVIEW_SCOPE_CARRY_FAILED: the carried prior-review block was not appended to ${REVIEWS_FILE} (reason above); the file is unchanged." >&2
-  false
+RUN_DIR="{run_dir}"; REVIEWS_FILE="{phase_dir}/{padded_phase}-REVIEWS.md"; PRIOR_BLOCK="${RUN_DIR}/.prior-review-block.md"
+REVIEW_SCOPE=$(node -e 'try{process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).scope))}catch(e){}' "${RUN_DIR}/.review-scope.json" 2>/dev/null || true)
+if [ "$REVIEW_SCOPE" = full ]; then
+  : > "$PRIOR_BLOCK"
+  gsd_run review-scope append --reviews-file "$REVIEWS_FILE" --block-file "$PRIOR_BLOCK" || { echo "REVIEW_SCOPE_CARRY_FAILED: ${REVIEWS_FILE} failed the prior-review check (reason above); the file is unchanged." >&2; false; }
 fi
 ```
 
-**If this block prints `REVIEW_SCOPE_CARRY_FAILED`, do NOT run the commit below.** Act on the reason
-printed above it:
-- `REVIEWS.md` already ends in a carried prior-review section: rewrite `REVIEWS.md` from this cycle's
-  reviews alone (no `## Prior Review Cycles` section, nothing copied from the old file), then run this
-  block once.
-- a prior-review marker line outside a code block, or an unclosed code block: fix only that in the file
-  you just wrote (put a quoted marker inside a code block or inline backticks; close the open code
-  block), then run this block again.
-- `REVIEWS.md` is missing: write it as described above, then run this block again.
-- anything else (the block file is missing because the carry step failed, the result would not read
-  back with exactly the carried entries, a file cannot be read or written): relay the error verbatim,
-  do not edit `REVIEWS.md` further, and keep the run directory.
+**If this prints `REVIEW_SCOPE_CARRY_FAILED`, do NOT run the commit below.**
 
 Commit (only reached when `TOTAL_LANE_FAILURE` and `ALL_LANES_SKIPPED` are both `false` — the
 gate above):
@@ -984,97 +955,8 @@ space-delimited token (`(^|[[:space:]])--cycle-summary([[:space:]]|$)`), the way
 is matched in `plan-review-convergence.md` — `--cycle-summary-x`, or the text inside another argument's value, does not enable it.
 Without the flag, skip this step entirely: `/gsd:review` output is unchanged.
 
-This step is the single owner of the CYCLE_SUMMARY contract. A caller that drives
-`/gsd:review` + `/gsd:plan-phase --reviews` itself (a board worker, a CI job) and
-`/gsd:plan-review-convergence` (which passes this flag to its review agent) all read the same
-counters, produced by the same rules, from this one place. Do not copy these rules into another
-workflow.
+When the flag is present, read and execute `gsd-core/workflows/review/steps/cycle-summary.md`; it holds the whole CYCLE_SUMMARY contract.
 
-**If `write_reviews` set `TOTAL_LANE_FAILURE=true` or `ALL_LANES_SKIPPED=true`, emit no
-CYCLE_SUMMARY line.** Nothing was reviewed, so there is nothing to count; the REVIEW FAILED report
-above stands, and the caller's "did not honor the CYCLE_SUMMARY contract" abort is the correct
-outcome. Never emit `current_high=0 current_actionable=0` for a cycle in which no review ran.
-
-Otherwise, after `present_results` completes:
-
-Your final response MUST include a machine-readable line of exactly this form:
-
-  CYCLE_SUMMARY: current_high=<N> current_actionable=<M>
-
-Where <N> is the integer count of HIGH-severity concerns that REMAIN UNRESOLVED in this cycle's findings.
-Where <M> is the integer count of actionable MEDIUM/LOW concerns that REMAIN UNRESOLVED because the latest PLAN.md files do not yet incorporate them or explicitly defer/reject them.
-Both counts cover this cycle's reviews only (#4863): the `## Prior Review Cycles` block of a scoped run is carried history, never counted, and a scoped cycle counts the plans it reviewed.
-
-Consensus gate (applies to NEWLY RAISED HIGHs only; evaluate before the counting rules below):
-  This gate engages ONLY when 2 or more reviewers actually ran and produced a review section this
-  cycle. With exactly one reviewer, skip this entire gate — a single reviewer's HIGH always counts.
-
-  Classify each newly raised HIGH by what the claim ASSERTS, not by whether it happens to contain a
-  file:line citation:
-    - EXISTENCE-CLASS — asserts that a named symbol, file, path, flag, commit, or ID exists,
-      is absent, or says something specific ("X does not exist", "the plan cites Y which is missing",
-      "file Z contains Q").
-    - JUDGMENT-CLASS — asserts a design or correctness property ("no idempotency on retried writes",
-      "race between A and B", "missing rate limit"). A judgment-class HIGH stays judgment-class even
-      when it cites a file for context.
-
-  A HIGH raised by 2+ reviewers is corroborated and always counts.
-
-  For a HIGH raised by exactly ONE reviewer:
-    - EXISTENCE-CLASS — counts only if the source-grounding pass independently confirms it against
-      real project source, or another reviewer raised the same or a materially overlapping concern
-      (i.e. it lands in REVIEWS.md's Consensus Summary "Agreed Concerns").
-    - JUDGMENT-CLASS — counts UNLESS that reviewer's own section OPENS with an evidence-quality
-      discount marker blockquote: `[reviewed-without-source-citations]`,
-      `[reviewed-without-repo-access]` or `[incomplete-read]` (#5491), or the reviewer is a
-      diff-only lane (CodeRabbit). The marker must be one of the LEADING marker blockquotes of that
-      reviewer's section (markers stack, one blockquote each) — a review that merely quotes a
-      marker while discussing it is NOT marked. Corroboration by another reviewer overrides the
-      marker and the HIGH counts. A trailing `[unresolved-citations]` note is not a discount marker
-      (#4811): it lists citations whose line is past the end of the named file, or whose file the
-      repo does not have. The reviewer's HIGH keeps full weight; re-locate those findings.
-
-  Judgment-class findings are deliberately NOT subject to corroboration. Different reviewers catch
-  materially different classes of issue, so requiring two of them to independently raise the same
-  architectural concern would suppress exactly the findings a multi-reviewer setup exists to surface.
-
-  FAIL OPEN: if EVERY reviewer that ran this cycle carries a discount marker, this gate does not
-  apply at all — count as if it were absent. `[incomplete-read]` counts here like the other
-  markers. A gate must never manufacture convergence out of a cycle in which nothing was verified.
-
-  A HIGH suppressed by this gate is still listed under "## Current HIGH Concerns", tagged
-  `(single-reviewer, unconfirmed)`. It is excluded from current_high only — never silently dropped,
-  and never removed from the report.
-
-  This gate governs current_high only. current_actionable is unaffected.
-
-Counting rules:
-  INCLUDE in the count:
-    - Newly raised HIGHs in this cycle (subject to the consensus gate above)
-    - PARTIALLY RESOLVED HIGHs: concern acknowledged and a mitigation is in progress, but not yet verified/completed
-    - Previously raised HIGHs that are still unresolved
-
-  EXCLUDE from the count:
-    - FULLY RESOLVED HIGHs: concern addressed with verification complete (closed ticket, verification log, or reviewer sign-off)
-    - HIGH mentions in retrospective/summary tables comparing cycles
-    - Quoted excerpts from prior reviews referencing past HIGH items
-    - MEDIUM/LOW concerns that are already incorporated into a PLAN.md task, action, acceptance_criteria, verify command, must_haves item, threat model, artifact list, or explicit deferral/rejection rationale
-
-Definitions:
-  PARTIALLY RESOLVED — concern acknowledged and mitigation is in progress but not yet verified/completed (e.g., open ticket exists but fix not landed).
-  FULLY RESOLVED — concern addressed with verification complete (closed ticket, verification log, or explicit reviewer sign-off confirming closure).
-  ACTIONABLE — a non-HIGH review finding that would be invisible to /gsd:execute-phase unless it is incorporated into PLAN.md or explicitly deferred/rejected in PLAN.md.
-
-Your final response MUST also include this section immediately after the CYCLE_SUMMARY line:
-
-## Current HIGH Concerns
-[List each unresolved HIGH with a brief description, one per bullet]
-[If none: write exactly 'None.']
-
-## Current Actionable Non-HIGH Concerns
-[List each unresolved actionable MEDIUM/LOW with a brief description and the PLAN.md change still needed, one per bullet]
-[If none: write exactly 'None.']
-These two sections MUST be the final content of your response, in this exact order, with no additional "## " headings after them (the source-grounding "Verification coverage" block is appended to REVIEWS.md, not to this return message).
 
 </step>
 
