@@ -1731,6 +1731,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         return;
       }
       const collected = lib.collectReviewPlanCandidates(phaseDir);
+      if (!collected.ok && collected.reason === 'ambiguous') {
+        error('review-scope: ' + collected.detail + ': ' + collected.matches.map(formatDiagnosticToken).join(', '), ERROR_REASON.REVIEW_SCOPE_PLAN_AMBIGUOUS, { plan: collected.plan, matches: collected.matches });
+        return;
+      }
       if (!collected.ok) {
         if (collected.file === undefined) {
           error('review-scope: cannot read the phase directory ' + formatDiagnosticToken(phaseDir) + ': ' + collected.detail, ERROR_REASON.REVIEW_SCOPE_UNREADABLE);

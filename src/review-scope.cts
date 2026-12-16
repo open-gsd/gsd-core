@@ -95,7 +95,8 @@ export type SelectReviewPlansResult =
 
 export type CollectReviewPlanCandidatesResult =
   | { ok: true; candidates: ReviewPlanCandidate[] }
-  | { ok: false; reason: 'unreadable'; detail: string; file?: string };
+  | { ok: false; reason: 'unreadable'; detail: string; file?: string }
+  | { ok: false; reason: 'ambiguous'; detail: string; plan: string; matches: string[] };
 
 export type ReadReviewsFileResult =
   | { ok: true; text: string }
@@ -182,10 +183,10 @@ export function selectReviewPlans(candidates: readonly ReviewPlanCandidate[], re
     // Compared in NFC, so a decomposed file name matches a composed token and the reverse; ids are reported as written.
     for (const token of request.plans) {
       const want = token.normalize('NFC');
-      const exact = candidates.filter((c) => c.id.normalize('NFC') === want);
-      if (exact.length > 1) return { ok: false, reason: 'plan_ambiguous', token, matches: exact.map((c) => c.id) };
-      if (exact.length === 1) {
-        chosen.add(exact[0]);
+      // collectReviewPlanCandidates refuses two ids equal in NFC, so at most one candidate matches.
+      const exact = candidates.find((c) => c.id.normalize('NFC') === want);
+      if (exact) {
+        chosen.add(exact);
         continue;
       }
       const matches = candidates.filter((c) => shortId(c.id)?.normalize('NFC') === want);
@@ -275,10 +276,23 @@ export function collectReviewPlanCandidates(
       file,
     });
     const candidates: ReviewPlanCandidate[] = [];
+    const byNormalizedId = new Map<string, string>();
     for (const file of planFiles) {
       const id = planIdFromFile(file) || file;
       const idProblem = planIdProblem(id);
       if (idProblem !== null) return refuse(file, idProblem);
+      // Ids are matched in NFC (selectReviewPlans), so two ids that differ only in normalization name no plan uniquely.
+      const twin = byNormalizedId.get(id.normalize('NFC'));
+      if (twin !== undefined) {
+        return {
+          ok: false,
+          reason: 'ambiguous',
+          detail: 'two plan files have the same id after Unicode normalization; rename one so each id is distinct',
+          plan: twin,
+          matches: [twin, id],
+        };
+      }
+      byNormalizedId.set(id.normalize('NFC'), id);
       const planPath = path.join(phaseDir, file);
       const read = readCheckedFile(planPath, root, maxBytes);
       if ('why' in read) return refuse(file, read.why);
@@ -416,11 +430,23 @@ function dropConflictsBlock(doc: Located, headLen: number): string[] {
   return head.slice(0, next).concat(head.slice(close + 1));
 }
 
-/** `lines` without its trailing whitespace-only lines; spaces and a `\r` ending the last non-blank line stay (a hard break, a CRLF file). */
-function dropTrailingBlankLines(lines: readonly string[]): string[] {
+/** True when the first line of `text` ends in CRLF: the file's line ending. */
+function usesCrlf(text: string): boolean {
+  return /^[^\n]*\r\n/.test(text);
+}
+
+/**
+ * `lines` (a text split on `\n`) without its trailing whitespace-only lines and without the final
+ * line terminator: in a CRLF text the `\r` ending the last non-blank line is half of that
+ * terminator, so it goes too. Trailing spaces on the last line (a hard break) and every `\r`
+ * before it stay.
+ */
+function dropTrailingBlankLines(lines: readonly string[], crlf: boolean): string[] {
   let end = lines.length;
   while (end > 0 && lines[end - 1].trim() === '') end--;
-  return lines.slice(0, end);
+  const kept = lines.slice(0, end);
+  if (crlf && kept.length > 0) kept[kept.length - 1] = kept[kept.length - 1].replace(/\r$/, '');
+  return kept;
 }
 
 function labelField(value: unknown): string {
@@ -462,15 +488,12 @@ function longestBacktickRun(text: string): number {
 export function buildPriorReviewBlock(previous: unknown): string {
   if (typeof previous !== 'string' || previous.trim() === '') return '';
   const doc = locate(previous);
-  let older: string[] = [];
   let headLen = doc.raw.length;
-  if (doc.prior) {
-    older = doc.raw.slice(doc.prior.entries + 1, doc.prior.end);
-    while (older.length > 0 && older[0].trim() === '') older.shift();
-    while (older.length > 0 && older[older.length - 1].trim() === '') older.pop();
-    headLen = doc.prior.begin;
-  }
-  const body = dropTrailingBlankLines(dropConflictsBlock(doc, headLen)).join('\n');
+  if (doc.prior) headLen = doc.prior.begin;
+  // Older entries are written afresh from their parsed label and body, so each frame is this module's own
+  // and a body keeps exactly the bytes it was carried with.
+  const older = doc.prior ? entriesOf(doc) : [];
+  const body = dropTrailingBlankLines(dropConflictsBlock(doc, headLen), usesCrlf(previous)).join('\n');
   const fence = '`'.repeat(Math.max(3, longestBacktickRun(body) + 1));
   const lines = [
     PRIOR_REVIEW_BEGIN,
@@ -485,14 +508,27 @@ export function buildPriorReviewBlock(previous: unknown): string {
     body,
     fence,
   ];
-  if (older.length > 0) lines.push('', ...older);
+  for (const entry of older) {
+    const olderFence = '`'.repeat(Math.max(3, longestBacktickRun(entry.body) + 1));
+    lines.push('', `${CYCLE_HEADING}${entry.label}`, '', `${olderFence}markdown`, entry.body, olderFence);
+  }
   lines.push(PRIOR_REVIEW_END);
   return `${lines.join('\n')}\n`;
 }
 
-export function parsePriorReviewEntries(text: unknown): PriorReviewEntry[] {
-  if (typeof text !== 'string') return [];
-  const doc = locate(text);
+/**
+ * The lines between an entry's fences, joined. A body excludes its final line terminator. In a CRLF
+ * frame (the closing fence line ends in `\r`) the last body line is ended by `\r\n`, and exactly
+ * that one `\r` goes; a `\r` of the body's own, before it, stays.
+ */
+function entryBody(doc: Located, open: number, close: number): string {
+  const lines = doc.raw.slice(open + 1, close);
+  if (lines.length > 0 && doc.raw[close].endsWith('\r')) lines[lines.length - 1] = lines[lines.length - 1].replace(/\r$/, '');
+  return lines.join('\n');
+}
+
+/** The entries of the prior-review section `doc` ends in, newest first; none without one. */
+function entriesOf(doc: Located): PriorReviewEntry[] {
   if (!doc.prior) return [];
   const { entries, end } = doc.prior;
   const headings: number[] = [];
@@ -506,9 +542,13 @@ export function parsePriorReviewEntries(text: unknown): PriorReviewEntry[] {
     const owns = block !== undefined && block.openLineIdx < nextHeading && block.closeLineIdx !== -1 && block.closeLineIdx < end;
     return {
       label: doc.bare[i].slice(CYCLE_HEADING.length),
-      body: owns ? doc.raw.slice(block.openLineIdx + 1, block.closeLineIdx).join('\n') : '',
+      body: owns ? entryBody(doc, block.openLineIdx, block.closeLineIdx) : '',
     };
   });
+}
+
+export function parsePriorReviewEntries(text: unknown): PriorReviewEntry[] {
+  return typeof text === 'string' ? entriesOf(locate(text)) : [];
 }
 
 export type AppendPriorReviewBlockResult = { ok: true; text: string } | { ok: false; detail: string };
@@ -542,6 +582,33 @@ export function checkFreshReviews(fresh: string): CheckFreshReviewsResult {
 }
 
 /**
+ * `block` with the line ending of its frame lines (markers, headings, fences, blank separators)
+ * set to `eol`. The lines inside each entry's fence are the carried review's own bytes and stay as
+ * they are, a `\r` included, so an entry reads back the same whatever the file it lands in.
+ */
+function frameLineEndings(block: string, eol: string): string {
+  const doc = locate(block);
+  const inBody = new Uint8Array(doc.raw.length);
+  const lastOfBody = new Uint8Array(doc.raw.length);
+  if (doc.prior) {
+    for (const b of doc.blocks) {
+      if (b.openLineIdx > doc.prior.entries && b.closeLineIdx !== -1 && b.closeLineIdx < doc.prior.end) {
+        inBody.fill(1, b.openLineIdx + 1, b.closeLineIdx);
+        if (b.closeLineIdx > b.openLineIdx + 1) lastOfBody[b.closeLineIdx - 1] = 1;
+      }
+    }
+  }
+  const last = doc.raw.length - 1;
+  // A body line keeps its bytes and ends in `\n`; the last one ends in the frame's own terminator, so a
+  // `\r` the body itself ends in stays apart from the one that belongs to the frame.
+  return doc.raw.map((line, i) => {
+    if (i === last) return line;
+    if (inBody[i]) return lastOfBody[i] ? `${line}${eol}` : `${line}\n`;
+    return `${line.replace(/\r$/, '')}${eol}`;
+  }).join('');
+}
+
+/**
  * `fresh` (the REVIEWS.md just written) followed by `block` (from `buildPriorReviewBlock`), or why
  * that would not read back. Only trailing blank lines of `fresh` go (a trailing hard break on its
  * last line stays); a CRLF `fresh` gets the separator and the block in CRLF.
@@ -549,12 +616,11 @@ export function checkFreshReviews(fresh: string): CheckFreshReviewsResult {
 export function appendPriorReviewBlock(fresh: string, block: string): AppendPriorReviewBlockResult {
   const checked = checkFreshReviews(fresh);
   if (!checked.ok) return checked;
-  const crlf = /^[^\n]*\r\n/.test(fresh);
-  const eol = crlf ? '\r\n' : '\n';
-  const carried = crlf ? block.replace(/\r?\n/g, '\r\n') : block;
-  const expected = parsePriorReviewEntries(carried);
+  const expected = parsePriorReviewEntries(block);
   if (expected.length === 0) return { ok: false, detail: 'the carried block holds no prior-review entry' };
-  const text = `${dropTrailingBlankLines(fresh.split('\n')).join('\n').replace(/\r$/, '')}${eol}${eol}${carried}`;
+  const crlf = usesCrlf(fresh);
+  const eol = crlf ? '\r\n' : '\n';
+  const text = `${dropTrailingBlankLines(fresh.split('\n'), crlf).join('\n')}${eol}${eol}${frameLineEndings(block, eol)}`;
   const got = parsePriorReviewEntries(text);
   const same = got.length === expected.length && got.every((e, n) => e.label === expected[n].label && e.body === expected[n].body);
   if (!same) return { ok: false, detail: 'the result would not read back with exactly the carried entries' };

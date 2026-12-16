@@ -81,7 +81,7 @@ Parse flags from `$ARGUMENTS`:
 - `--llama-cpp` → include llama.cpp (local server, OpenAI-compatible)
 - `--all` → include all available (CLIs + running local servers)
 - `--cycle-summary` → not a reviewer: end the run with the machine-readable `CYCLE_SUMMARY` counters (step `cycle_summary`, #4617); it never changes which lanes run
-- `--plans <id,...>`, `--gaps`, `--unexecuted` → not reviewers: they choose which of the phase's plans this run reviews (#4863, step `gather_context`), never which lanes run. `--plans` names plans by full id (`12-03`) or by the part after the last `-` (`03`); `--gaps` keeps gap-closure plans; `--unexecuted` keeps plans with no summary; `--gaps --unexecuted` keeps plans that are both. `--plans` cannot be combined with the other two. A named id no plan has, a short id two plans share, or a filter that leaves no plan stops the run before any lane is dispatched — like a named reviewer lane that cannot run, the selection is an assertion, not a preference (ADR-2782 D4). With none of the three, every live plan of the phase is reviewed.
+- `--plans <id,...>`, `--gaps`, `--unexecuted` → not reviewers: they choose which of the phase's plans this run reviews (#4863, step `gather_context`), never which lanes run. `--plans` names plans by full id (`12-03`) or by the part after the last `-` (`03`); `--gaps` keeps gap-closure plans; `--unexecuted` keeps plans with no summary; `--gaps --unexecuted` keeps plans that are both. `--plans` cannot be combined with the other two. A named id no plan has, a short id two plans share, two plan files whose ids are the same after Unicode normalization (this one stops every run, scoped or not), or a filter that leaves no plan stops the run before any lane is dispatched — like a named reviewer lane that cannot run, the selection is an assertion, not a preference (ADR-2782 D4). With none of the three, every live plan of the phase is reviewed.
 - No flags (a lone `--cycle-summary` or plan-scope flag still counts as no reviewer flags) → if `review.default_reviewers` is set, include only configured reviewers that are detected; otherwise include all available
 
 Reviewer-selection precedence:
@@ -842,8 +842,10 @@ printed above it:
 - a prior-review marker line outside a code block, or an unclosed code block: fix only that in the file
   you just wrote (put a quoted marker inside a code block or inline backticks; close the open code
   block), then run this block again.
-- anything else (the block file is missing, a file cannot be read or written): relay the error
-  verbatim and keep the run directory.
+- `REVIEWS.md` is missing: write it as described above, then run this block again.
+- anything else (the block file is missing because the carry step failed, the result would not read
+  back with exactly the carried entries, a file cannot be read or written): relay the error verbatim,
+  do not edit `REVIEWS.md` further, and keep the run directory.
 
 Commit (only reached when `TOTAL_LANE_FAILURE` and `ALL_LANES_SKIPPED` are both `false` — the
 gate above):
