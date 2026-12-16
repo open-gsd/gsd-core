@@ -913,24 +913,31 @@ function hostLookupVerdict({ platform, found, launcherPid }) {
   return foundPid === launcherPid ? null : { kind: HOST_VERDICT.OTHER_PROCESS, foundPid };
 }
 
-/**
- * Why the end-to-end block skips for a non-null verdict. Under `CI` on Linux it must run, so a lookup that resolved no
- * host or another process throws, which fails the file at load: a skip there would report green having executed
- * nothing (TESTING-STANDARDS.md, "A skip for a missing host tool is announced, and a host can make it fail"). Local
- * runs, macOS and win32 keep the announced skip.
- */
-function skipReason(verdict, probe, { platform = process.platform, env = process.env } = {}) {
+function skipReason(verdict, probe) {
   if (verdict.kind === HOST_VERDICT.WIN32) return 'hostProcess returns null on win32: ADR-7025 Decision 3 fails closed and win32 has no process-table reader, so the cycle degrades to the pause request and the unclaimed-handoff listing';
-  const reason = verdict.kind === HOST_VERDICT.OTHER_PROCESS
-    ? `hostProcess() resolved pid ${verdict.foundPid}, not the claude launcher (pid ${probe.launcherPid}), on ${platform}: an outer claude process is the host`
-    : `hostProcess() resolved no host under a launcher named claude on ${platform}`;
-  if (platform === 'linux' && env.CI) throw new Error(`${reason}, under CI on linux: the end-to-end block must run, not skip`);
-  return reason;
+  if (verdict.kind === HOST_VERDICT.OTHER_PROCESS) return `hostProcess() resolved pid ${verdict.foundPid}, not the claude launcher (pid ${probe.launcherPid}), on ${process.platform}: an outer claude process is the host`;
+  return `hostProcess() resolved no host under a launcher named claude on ${process.platform}`;
+}
+
+const E2E_DISPOSITION = Object.freeze({ RUN: 'run', SKIP: 'skip', FAIL: 'fail' });
+
+/**
+ * What the file does with the end-to-end block for a verdict. Under `CI` on Linux the block must run, so a lookup that
+ * resolved no host or another process is FAIL, which throws at load: a skip there would report green having executed
+ * nothing (TESTING-STANDARDS.md, "A skip for a missing host tool is announced, and a host can make it fail"). Local
+ * runs, an empty `CI`, macOS and win32 keep the announced skip.
+ */
+function e2eDisposition(verdict, { platform = process.platform, env = process.env } = {}) {
+  if (verdict === null) return E2E_DISPOSITION.RUN;
+  if (verdict.kind !== HOST_VERDICT.WIN32 && platform === 'linux' && env.CI) return E2E_DISPOSITION.FAIL;
+  return E2E_DISPOSITION.SKIP;
 }
 
 const hostProbe = process.platform === 'win32' ? { launcherPid: null, found: null } : probeHostLookup();
 const verdict = hostLookupVerdict({ platform: process.platform, found: hostProbe.found, launcherPid: hostProbe.launcherPid });
-const e2eSkip = verdict === null ? false : skipReason(verdict, hostProbe);
+const disposition = e2eDisposition(verdict);
+if (disposition === E2E_DISPOSITION.FAIL) throw new Error(`${skipReason(verdict, hostProbe)}, under CI on linux: the end-to-end block must run, not skip`);
+const e2eSkip = disposition === E2E_DISPOSITION.SKIP ? skipReason(verdict, hostProbe) : false;
 
 describe('the end-to-end support probe (#7081)', () => {
   test('hostLookupVerdictSameProcess: the launcher itself resolved as the host supports the block', () => {
@@ -951,27 +958,32 @@ describe('the end-to-end support probe (#7081)', () => {
     assert.deepEqual(hostLookupVerdict({ platform: 'win32', found: null, launcherPid: 4321 }), { kind: HOST_VERDICT.WIN32, foundPid: null });
   });
 
-  const probeOf = Object.freeze({ launcherPid: 4321, found: null });
   const notFound = Object.freeze({ kind: HOST_VERDICT.NOT_FOUND, foundPid: null });
   const otherProcess = Object.freeze({ kind: HOST_VERDICT.OTHER_PROCESS, foundPid: 1234 });
 
-  test('skipReasonCiLinux: under CI on Linux a lookup that resolved no host or another process fails the file instead of skipping', () => {
+  test('e2eDispositionCiLinux: under CI on Linux a lookup that resolved no host or another process fails the file instead of skipping', () => {
     for (const v of [notFound, otherProcess]) {
-      assert.throws(() => skipReason(v, probeOf, { platform: 'linux', env: { CI: 'true' } }), /under CI on linux: the end-to-end block must run, not skip/);
+      assert.equal(e2eDisposition(v, { platform: 'linux', env: { CI: 'true' } }), E2E_DISPOSITION.FAIL);
     }
   });
 
-  test('skipReasonAnnouncedSkip: off CI, with an empty CI, on macOS and on win32 the block keeps its announced skip', () => {
+  test('e2eDispositionAnnouncedSkip: off CI, with an empty CI, on macOS and on win32 the block keeps its announced skip', () => {
     const cases = [
-      [notFound, 'linux', {}, /resolved no host under a launcher named claude on /],
-      [otherProcess, 'linux', {}, /resolved pid 1234, not the claude launcher \(pid 4321\)/],
-      [notFound, 'linux', { CI: '' }, /resolved no host under a launcher named claude on /],
-      [notFound, 'darwin', { CI: 'true' }, /resolved no host under a launcher named claude on /],
-      [otherProcess, 'darwin', { CI: 'true' }, /resolved pid 1234, not the claude launcher/],
-      [{ kind: HOST_VERDICT.WIN32, foundPid: null }, 'win32', { CI: 'true' }, /hostProcess returns null on win32/],
+      [notFound, 'linux', {}],
+      [otherProcess, 'linux', {}],
+      [notFound, 'linux', { CI: '' }],
+      [notFound, 'darwin', { CI: 'true' }],
+      [otherProcess, 'darwin', { CI: 'true' }],
+      [{ kind: HOST_VERDICT.WIN32, foundPid: null }, 'win32', { CI: 'true' }],
     ];
-    for (const [v, platform, env, reason] of cases) {
-      assert.match(skipReason(v, probeOf, { platform, env }), reason);
+    for (const [v, platform, env] of cases) {
+      assert.equal(e2eDisposition(v, { platform, env }), E2E_DISPOSITION.SKIP);
+    }
+  });
+
+  test('e2eDispositionRun: the launcher resolved as the host runs the block, under CI or not', () => {
+    for (const env of [{}, { CI: 'true' }]) {
+      assert.equal(e2eDisposition(null, { platform: 'linux', env }), E2E_DISPOSITION.RUN);
     }
   });
 
