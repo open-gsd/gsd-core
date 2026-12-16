@@ -2841,9 +2841,11 @@ describe('#4811 — citation check bounds, parity and linearity', () => {
       cites.push(`big${i}.md:${perFile}`);
     }
     const maxes = [];
+    const misses = [];
     const d = deps({ files });
-    d.readPlanBounded = (p, max) => { maxes.push(max); return files[p].length <= max ? files[p] : null; };
+    d.readPlanBounded = (p, max) => { if (!(p in files)) { misses.push(p); return null; } maxes.push(max); return files[p].length <= max ? files[p] : null; };
     const out = noteUnresolvedCitations(cites.join(' '), ROOT, d);
+    assert.deepEqual(misses, [], 'every read names a fake file');
     assert.equal(maxes.length, fit, 'the file past the budget is not read');
     assert.ok(maxes.every((m) => m <= perFile));
     assert.ok(out.includes(`big${fit - 1}.md:${perFile} (big${fit - 1}.md has ${perFile / 2} lines)`), out.slice(-400));
@@ -2921,12 +2923,15 @@ describe('#4811 — citation check bounds, parity and linearity', () => {
     files[`${ROOT}/c1.md`] = sized(1);
     order.push('rest.md', 'a11.md', 'b10.md', 'c1.md');
     const maxes = {};
+    const misses = [];
     const d = deps({ files });
     d.readPlanBounded = (p, max) => {
+      if (!(p in files)) { misses.push(p); return null; }
       maxes[p] = max;
       return Buffer.byteLength(files[p], 'utf8') > max ? null : files[p];
     };
     const out = noteUnresolvedCitations(order.map((n) => `${n}:2`).join(' '), ROOT, d);
+    assert.deepEqual(misses, [], 'every read names a fake file');
     assert.equal(maxes[`${ROOT}/a11.md`], 10);
     assert.ok(!out.includes('a11.md:2 ('), 'a file over the remaining budget is unchecked');
     assert.ok(out.includes('b10.md:2 (b10.md has 1 line)'), out.slice(-300));
