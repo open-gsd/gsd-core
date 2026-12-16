@@ -443,8 +443,8 @@ describe('never-fails-CI', () => {
 
 describe('baseline shape parity across the two benchmark scripts (#6904)', () => {
   const SCRIPTS = [
-    { name: 'spine/detail', mod: benchmark, itemsKey: 'splits' },
-    { name: 'variant-swap', mod: variants, itemsKey: 'pairs' },
+    { name: 'spine/detail', mod: benchmark, itemsKey: 'splits', script: SCRIPT },
+    { name: 'variant-swap', mod: variants, itemsKey: 'pairs', script: path.join(ROOT, 'scripts', 'benchmark-compact-content-variants.cjs') },
   ];
   const shapeOf = (obj, itemsKey) => Object.keys(obj).map((k) => (k === itemsKey ? '<items>' : k));
 
@@ -470,10 +470,29 @@ describe('baseline shape parity across the two benchmark scripts (#6904)', () =>
     assert.strictEqual(shapes[0].length, 1, 'each items map holds one item shape');
   });
 
-  for (const { name, mod, itemsKey } of SCRIPTS) {
+  for (const { name, mod, itemsKey, script } of SCRIPTS) {
     test(`${name}: the committed baseline has the shape its script builds`, () => {
       const committed = JSON.parse(fs.readFileSync(mod.BASELINE_PATH, 'utf8'));
       assert.deepStrictEqual(shapeOf(committed, itemsKey), shapeOf(mod.toBaseline(mod.buildReport()), itemsKey));
+    });
+
+    test(`${name}: --write stores the baseline without an aggregate block`, (t) => {
+      const tmp = createTempDir('gsd-bench-write-');
+      t.after(() => cleanup(tmp));
+      const writtenPath = path.join(tmp, 'written.json');
+      // The script's --write path is the committed fixture; the preload sends writes of that path to writtenPath.
+      const preload = path.join(tmp, 'redirect-baseline-write.cjs');
+      fs.writeFileSync(
+        preload,
+        "const fs = require('node:fs');\n" +
+        'const write = fs.writeFileSync;\n' +
+        `fs.writeFileSync = (p, ...rest) => write.call(fs, p === ${JSON.stringify(mod.BASELINE_PATH)} ? ${JSON.stringify(writtenPath)} : p, ...rest);\n`,
+      );
+      const run = requireExited(runNode(['--require', preload, script, '--write'], { cwd: ROOT }), `${name} --write`);
+      assert.strictEqual(run.exitCode, 0, `stderr: ${run.stderr}`);
+      const written = JSON.parse(fs.readFileSync(writtenPath, 'utf8'));
+      assert.ok(!('aggregate' in written), 'the written baseline stores no aggregate block');
+      assert.deepStrictEqual(written, mod.toBaseline(mod.buildReport()));
     });
 
     test(`${name}: the report keeps an aggregate computed from its items (control)`, () => {
