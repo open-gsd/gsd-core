@@ -134,7 +134,7 @@ describe('#4619 — execute-phase decimal/N-segment phase-number arithmetic', ()
     const results = matchAll(re, cases);
     cases.forEach(([subject, expected], i) => {
       assert.equal(results[i], expected, `expected ${subject} match=${expected} against ${re}`);
-});
+    });
   });
 
   test('the resulting anchored ERE matches a plain padded-integer phase and rejects near-miss scopes', () => {
@@ -150,7 +150,7 @@ describe('#4619 — execute-phase decimal/N-segment phase-number arithmetic', ()
     const results = matchAll(re, cases);
     cases.forEach(([subject, expected], i) => {
       assert.equal(results[i], expected, `expected ${subject} match=${expected} against ${re}`);
-});
+    });
   });
 
   describe('source parity — the one remaining shell site carries the fixed logic; the workflow sites ask the resolver (#5164)', () => {
