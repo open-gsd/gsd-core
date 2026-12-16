@@ -84,15 +84,16 @@ const SHELLS = detectShells();
 function extractBuildPromptBlock() {
   // #4559: the per-section run-dir copies (context, research, instructions, plan-N, ...) existed only
   // to feed per-lane trimming and are gone, so the old anchor (`gsd-review-context.md`) no longer
-  // exists. The block is bound by what it still owns: deriving `.plans-manifest.md` from the
-  // `*-PLAN.md` files and appending it to the combined prompt.
+  // exists. The block is bound by what it still owns: deriving `.plans-manifest.md` and appending it
+  // to the combined prompt. #4863 moved the id source from the `*-PLAN.md` glob to the
+  // `review-scope select` output (`.review-scope.json`).
   const content = readWorkflowCombined(REVIEW_WORKFLOW);
   const lines = content.split(/\r?\n/);
   const body = scanFencedBlocks(lines)
     .filter((b) => b.closeLineIdx !== -1 && (b.infoString || '').trim() === 'bash')
     .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
-    .find((blockBody) => blockBody.includes('> "${RUN_DIR}/.plans-manifest.md"') && blockBody.includes('-PLAN.md'));
-  assert.ok(body, 'no ```bash fence of review.md (+steps) derives .plans-manifest.md from *-PLAN.md');
+    .find((blockBody) => blockBody.includes('> "${RUN_DIR}/.plans-manifest.md"') && blockBody.includes('.review-scope.json'));
+  assert.ok(body, 'no ```bash fence of review.md (+steps) derives .plans-manifest.md from .review-scope.json');
   assert.ok(
     body.includes('gsd-review-prompt.md'),
     'the manifest-deriving block must append the manifest to gsd-review-prompt.md — wrong block',
@@ -126,6 +127,17 @@ function buildFixture(phaseFiles) {
   for (const [name, body] of Object.entries(phaseFiles)) {
     fs.writeFileSync(path.join(phaseDir, name), body);
   }
+  // #4863: the manifest ids come from the `review-scope select` output (`.review-scope.json`).
+  const ids = Object.keys(phaseFiles).filter((n) => n.endsWith('-PLAN.md')).map((n) => n.replace(/-PLAN\.md$/, ''));
+  fs.writeFileSync(
+    path.join(runDir, '.review-scope.json'),
+    JSON.stringify({
+      scope: 'full',
+      total: ids.length,
+      plans: ids.map((id) => ({ id, file: `${id}-PLAN.md`, path: '', gap_closure: false, executed: false })),
+      excluded: [],
+    }),
+  );
   fs.writeFileSync(path.join(root, 'instr.md'), 'instructions\n');
   fs.writeFileSync(path.join(root, 'roadmap.md'), 'roadmap\n');
   return {
@@ -198,10 +210,10 @@ function runBlockWithOpenStdin(shell, body, fx) {
 const readIfPresent = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
 
 describe('#3300 build_prompt optional-section guards under nullglob', () => {
-  test('extracts the build_prompt block and keeps the #2962 nullglob shim (out-of-scope guard)', () => {
+  test('the manifest block reads the review selection, not a phase-directory glob (#4863)', () => {
     const body = extractBuildPromptBlock();
-    assert.ok(body.includes('nullglob'), 'block must keep the shopt nullglob half of the #2962 shim');
-    assert.ok(body.includes('NULL_GLOB'), 'block must keep the setopt NULL_GLOB half of the #2962 shim');
+    assert.ok(body.includes('.review-scope.json'), 'block must read the review selection from .review-scope.json');
+    assert.ok(!body.includes('*-PLAN.md'), 'block must not glob *-PLAN.md in the phase directory');
   });
 
   for (const shell of SHELLS) {
