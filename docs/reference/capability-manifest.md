@@ -51,7 +51,7 @@ The `skills` stems declared here are disclosed by name as **instruction surfaces
 
 ### `hooks`
 
-Non-loop lifecycle hooks.
+Non-loop lifecycle hooks. They run outside the loop, so `executionContexts` is refused on them.
 
 | Sub-field | Type | Description |
 |---|---|---|
@@ -82,6 +82,7 @@ Steps run at a loop extension point as independent units. Ordering within a poin
 | `onError` | `"skip"` \| `"halt"` | Yes | Behaviour on failure; must be present and one of `"skip"` or `"halt"` (an omitted `onError` fails validation). Steps are purely additive — they never halt or redirect the host workflow on their own; a blocking precondition is expressed as a `gate`. |
 | `when` | string | No | Dotted config key; the step is active only when the key is truthy. Evaluated deterministically at render time; phase-context applicability is the skill's own responsibility. |
 | `fragment` | object | No | Optional inline-or-file prompt fragment attached to the step, with the **same** `{ "path": "<relative path>" }` or `{ "inline": "<string>" }` semantics as a contribution's `fragment`. A `path` is materialised (read and inlined) at load time, resolved against the capability directory and confined to it (`..` traversal is rejected). |
+| `executionContexts` | string[] | No | Where the step may run: `"phase"`, `"quick"`, or both. See [`executionContexts`](#executioncontexts). |
 | `supportsReviewerLanes` | boolean | No | Strict opt-in trait (#4209): declares that this step's dispatch target accepts external reviewer-lane evidence. Only a literal `true` opts in — every other type fails validation, and `false`/omitted are inert (no reviewer-lane behaviour, no key on the projected active hook). Step-scoped, not capability-wide. |
 
 ### `contributions`
@@ -97,6 +98,7 @@ Contributions inject a fragment into a named agent role's prompt at a loop exten
 | `fragment` | object | Yes | Either `{ "path": "<relative path>" }` (file content) or `{ "inline": "<string>" }` (literal text). |
 | `when` | string | No | Dotted config key; activates the contribution conditionally. |
 | `onError` | `"skip"` \| `"halt"` | No | Behaviour on failure. |
+| `executionContexts` | string[] | No | Where the contribution may run. See [`executionContexts`](#executioncontexts). |
 
 ### `gates`
 
@@ -109,6 +111,7 @@ Gates check a condition at a loop extension point and optionally block progressi
 | `blocking` | boolean | Yes | Must be present and a boolean; an omitted `blocking` fails validation. When `true`, a failed check halts the loop at this point. |
 | `onError` | `"skip"` \| `"halt"` | Yes | Behaviour when the check itself errors; must be present and one of `"skip"` or `"halt"` (an omitted `onError` fails validation). |
 | `when` | string | No | Dotted config key; activates the gate conditionally. |
+| `executionContexts` | string[] | No | Where the gate may run. See [`executionContexts`](#executioncontexts). |
 
 **`check` forms:**
 
@@ -117,6 +120,19 @@ Gates check a condition at a loop extension point and optionally block progressi
 | Query | `{ "query": "<gsd_run query>" }` | Yes | Deterministic first-party code. |
 | Predicate | `{ "predicate": { "kind": "artifact-exists" \| "config-equals" \| …, … } }` | Yes | Declarative; no code path. |
 | Agent verdict | `{ "agentVerdict": { "ref": …, "prompt": … } }` | No (forced advisory) | LLM evaluation; non-deterministic checks may not halt the loop. |
+
+### `executionContexts`
+
+Optional on any `steps`, `contributions` or `gates` entry ([ADR-6178](../adr/6178-quick-hook-execution-contexts.md) D1). It is a non-empty array of distinct values from `"phase"` and `"quick"`:
+
+| Value | The hook runs |
+|---|---|
+| absent | In the phase loop and at the legacy `/gsd-quick` call sites (the behavior before the field existed). |
+| `["phase"]` | In the phase loop only; no `/gsd-quick` or quick-batch call site renders it. |
+| `["quick"]` | At the logical `quick` host's cells only (an *annotated* hook), with `--quick <quick_id> --quick-modes <set>` in place of `--phase`. |
+| `["phase", "quick"]` | In both. |
+
+An empty array, a repeated value, any other value or a non-array fails validation, and so does the field on a lifecycle `hooks` entry. An annotated hook must use a point, kind and target the quick host publishes (the generated quick matrix in [`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md#quick-tasks)); any other shape is an error. Its `engines.gsd` range must also exclude every version older than the first one any quick host supports that cell: a range admitting an older one is an error, and a range admitting a version before one particular host's cell is a registry-build warning. Annotated hooks may run more than once for the same task (a re-run after `gaps_found`), so they must be idempotent.
 
 ### `taskContentResolver`
 

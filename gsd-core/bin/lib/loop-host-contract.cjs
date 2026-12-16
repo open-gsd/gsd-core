@@ -6,6 +6,7 @@
  * ADR-894 §3 — Loop Host Contract, generated from workflow markers.
  * 13 points: discuss:pre/post, plan:pre/post, execute:pre/wave:pre/wave:post/post,
  * verify:pre/post, ship:pre/post, review:pre. Per-step agentRoles and coreArtifacts.
+ * QUICK_HOST_CONTRACT (ADR-6178 D5): the logical quick hosts' cells, from gsd:quick-cell markers.
  */
 
 const LOOP_HOST_CONTRACT = [
@@ -118,4 +119,47 @@ const LOOP_HOST_CONTRACT = [
   }
 ];
 
-module.exports = { LOOP_HOST_CONTRACT };
+const QUICK_HOST_CONTRACT = [
+  {
+    "host": "quick",
+    "cells": [
+      {
+        "point": "plan:pre",
+        "kind": "step",
+        "into": null,
+        "mode": "always",
+        "file": "quick.md"
+      },
+      {
+        "point": "plan:pre",
+        "kind": "gate",
+        "into": null,
+        "mode": "always",
+        "file": "quick.md"
+      },
+      {
+        "point": "plan:pre",
+        "kind": "contribution",
+        "into": "planner",
+        "mode": "always",
+        "file": "quick.md"
+      },
+      {
+        "point": "execute:post",
+        "kind": "step",
+        "into": null,
+        "mode": "always",
+        "file": "quick.md"
+      },
+      {
+        "point": "execute:post",
+        "kind": "gate",
+        "into": null,
+        "mode": "always",
+        "file": "quick.md"
+      }
+    ]
+  }
+];
+
+module.exports = { LOOP_HOST_CONTRACT, QUICK_HOST_CONTRACT };

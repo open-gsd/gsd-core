@@ -74,6 +74,7 @@ const {
   validateArtifactLayout,
   validateRuntimeBody,
   collectReviewerWarnings,
+  collectQuickCellWarnings,
   materializeHookFragments,
   validateAgainstContract,
   validateConsumesGlobal,
@@ -446,6 +447,8 @@ function loadAndValidate(centralKeys, capabilitiesDir, centralPatterns) {
     // Collected BEFORE the error short-circuit below so a manifest that is both
     // forward-built and invalid still reports why it looked unfamiliar.
     for (const w of collectReviewerWarnings(cap)) warnings.push(folderId + '/capability.json: ' + w);
+    // #6533 (ADR-6178 D1): an engines.gsd floor below one quick host's cell is a warning, not an error.
+    for (const w of collectQuickCellWarnings(cap)) warnings.push(folderId + '/capability.json: ' + w);
 
     const capErrors = validateCapability(cap, folderId);
     if (capErrors.length > 0) {

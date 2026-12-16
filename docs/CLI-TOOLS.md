@@ -1944,9 +1944,13 @@ The lane roster is the first-party lanes plus installed third-party lanes. Witho
 
 ```bash
 gsd-tools loop render-hooks <point> [--config-dir <path>] [--runtime <runtime>] [--active-cap <id>] [--after-fingerprint <phase-dir>]
+gsd-tools loop render-hooks <point> --context <quick-legacy|quick-batch-legacy> [...]
+gsd-tools loop render-hooks <point> --context quick --quick <quick_id> --quick-modes <set> [...]
 ```
 
 Renders the active loop extension-point hooks for `<point>` (for example `plan:pre`) and prints `{ point, activeHooks, rendered }`, plus `warnings` and `skippedHooks` when there are any. `--config-dir` selects the runtime config directory; `--runtime` names the runtime explicitly instead of using the persisted one; `--active-cap <id>` makes the command print only `true` or `false`, whether that capability has an active hook at the point; `--after-fingerprint` drops `verify:post` steps whose declared artifact already exists in that phase directory, and errors when the directory cannot be read. Any other `loop` subcommand is an error.
+
+`--context` filters by a hook's `executionContexts` (ADR-6178). Without it the render is the phase loop's: hooks with no field or one listing `phase`. `quick-legacy` returns hooks with no field (the legacy `/gsd-quick` call sites); `quick-batch-legacy` returns hooks with no field or one listing `quick`, never a `["phase"]` hook (the quick-batch planner site only). `quick` returns hooks listing `quick` and adds `quickContext`: `{ quick_id, task_dir, task_file, cwd, modes, batch_id, planning, items }` for the one task directory `<planning_root>/quick/<quick_id>-*/`, or `null` when no such hook is active, in which case no file is read. `--quick` (`^\d{6}-[0-9a-z]{3}$`) and `--quick-modes` (`discuss`, `research`, `validate` in that order, comma-separated, or `none`) are required with `--context quick` and refused without it. Any other `--context` value, a malformed id or mode set, and, with an annotated hook active, no task directory or more than one, are errors.
 
 ### Package legitimacy
 
@@ -2186,6 +2190,14 @@ Puts a sub-repository's tracked changes on a new branch and pushes it, ready for
 | Pushed | `{ok: true, repo, branch, committed: true, files, commit_hash, remote_url, remote_slug}`; `remote_slug` is the `owner/repo` of a GitHub `origin`, else `null` |
 | Staging or commit fails | The branch is deleted and the previous branch restored; the verb exits with an error |
 | Push fails | The error names the retry command; the local branch and its commit are kept |
+
+### `quick-tasks-task-json`
+
+```bash
+printf '%s' "$DESCRIPTION" | node gsd-tools.cjs quick-tasks-task-json --quick-id <quick_id> --quick-modes <set> --raw
+```
+
+Decides whether a `/gsd-quick` task schedules an annotated hook (one whose `executionContexts` lists `quick`, ADR-6178 D3) and writes `<quick_id>-TASK.json` in its task directory only when it does. For every quick-host cell the mode set enables (the `always` cells, plus `discuss` and `validate` cells when those modes are set), the hooks the quick context resolves at the cell's point that match its kind and target count as scheduled. With at least one, it writes `{ schema_version: 1, quick_id, slug, batch_id: null, description, description_truncated }` atomically and prints `{ written: true, task_file, scheduled }`; with none it writes nothing and prints `{ written: false, task_file: null, scheduled: 0 }`. The description is read from stdin, never from argv. Past 16 KiB of UTF-8 it is cut at a character boundary, `description_truncated` is `true`, and the full text is written first to `<quick_id>-DESCRIPTION.md`. A malformed id or mode set, a missing flag, and a task directory that does not exist (or more than one) are errors.
 
 ### `quick-tasks-migrate`
 
