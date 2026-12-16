@@ -12,6 +12,7 @@ import { normalizeEol } from './text-lines.cjs';
 import type { Result } from './write-set.cjs';
 import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync } from './shell-command-projection.cjs';
 import { escapeRegex } from './pattern.cjs';
+import { advisorHostModifiers } from './session-advisor.cjs';
 import { commitTimeoutMs } from './git-commit-timeout.cjs';
 import { stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { recordManifestFileHashes, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
@@ -627,7 +628,11 @@ function cmdResolveModel(ctx: ProjectContext, agentType: string | undefined, raw
   const result = agentModels
     ? { model, profile, effort, tier }
     : { model, profile, effort, tier, unknown_agent: true };
-  output(appliedFallback ? { ...result, fallback_agent: appliedFallback } : result, raw, model);
+  const payload: Record<string, unknown> = appliedFallback ? { ...result, fallback_agent: appliedFallback } : { ...result };
+  // #6208: report an active Claude Code advisor; absent otherwise so existing payloads are unchanged.
+  const hostModifiers = advisorHostModifiers(ctx);
+  if (hostModifiers) payload['host_modifiers'] = hostModifiers;
+  output(payload, raw, model);
 }
 
 function cmdResolveGranularity(ctx: ProjectContext, phaseType: string | undefined, raw: boolean, override?: string): void {

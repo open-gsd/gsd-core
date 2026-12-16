@@ -61,6 +61,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- file-overlap-partitioner.cjs is an export= CommonJS module
 import fileOverlapPartitionerMod = require('./file-overlap-partitioner.cjs');
+import { isClaudeEnvFlagSet } from './claude-settings-sources.cjs';
 const { partitionByFileOverlap } = fileOverlapPartitionerMod;
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -146,12 +147,7 @@ function resolveWorkflowAvailability(input: unknown): AvailabilityResult {
   }
   const env = isPlainObject(input['env']) ? input['env'] : {};
   const raw = env['CLAUDE_CODE_DISABLE_WORKFLOWS'];
-  if (typeof raw === 'string') {
-    const v = raw.trim().toLowerCase();
-    if (v !== '' && v !== '0' && v !== 'false') {
-      return { disabled: true, reason: 'workflows_disabled_by_env' };
-    }
-  }
+  if (isClaudeEnvFlagSet(raw)) return { disabled: true, reason: 'workflows_disabled_by_env' };
 
   const sources = input['sources'];
   if (!Array.isArray(sources)) {
