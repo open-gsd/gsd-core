@@ -24,7 +24,7 @@ const { git, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY } = requi
 
 const fc = require('fast-check');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
-const { auditEntries, recordedPlanCommits } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { auditEntries, recordedPlanCommits, AUDIT_SKIPPED } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
@@ -310,13 +310,13 @@ describe('#5354 tdd review checkpoint after a squash', () => {
   test('a fallback with no plan file creation time says it was skipped', () => {
     const dir = squashed(audit([[RED, GREEN]]));
     const read = recordedPlanCommits(resolveProjectContext(dir), ['01-01'], [path.join(dir, 'missing-PLAN.md')]);
-    assert.deepEqual([read.kind, read.value.entries, read.value.skipped], ['found', [], ['no plan file creation time for the fallback']]);
+    assert.deepEqual([read.kind, read.value.entries, read.value.skipped], ['found', [], [AUDIT_SKIPPED.NO_BIRTH_TIME]]);
   });
 
   test('a plan id no commit subject can match is named as skipped', () => {
     const dir = squashed(audit([[RED, GREEN]]));
     const read = recordedPlanCommits(resolveProjectContext(dir), ['01-01', 'a b'], [path.join(dir, SUMMARY)]);
-    assert.deepEqual(read.value.skipped, ['plan id a b matches no commit subject']);
+    assert.deepEqual(read.value.skipped, [AUDIT_SKIPPED.noPlanSubject('a b')]);
     assert.deepEqual(read.value.entries.map((e) => e.kind), ['test', 'feat']);
   });
 
@@ -328,7 +328,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
       const dir = squashed(['Phase 1 (#1)', '', '## TDD Audit', '', ...table].join('\n'));
       const { rows: [row], notes } = run(dir).payload;
       assert.equal(row.status, TDD_ROW_STATUS.NOT_EVALUABLE);
-      assert.deepEqual(notes.map((n) => [n.input, n.detail]), [[TDD_UNREAD.AUDIT_INPUT, 'a TDD Audit section has no readable table with the Test commit and Impl commit columns']]);
+      assert.deepEqual(notes.map((n) => [n.input, n.detail]), [[TDD_UNREAD.AUDIT_INPUT, AUDIT_SKIPPED.UNREAD_AUDIT_TABLE]]);
     });
   }
 

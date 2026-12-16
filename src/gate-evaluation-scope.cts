@@ -520,8 +520,12 @@ export interface RecordedCommit {
 /** The Test and Impl columns of the `## TDD Audit` table, named by the registry the ship.md header is pinned to; each cell is `` `sha` subject`` or `—`. */
 const [AUDIT_TEST_COLUMN, AUDIT_IMPL_COLUMN] = TABLE_SCHEMAS.TddAudit[0].columns;
 
-const NO_BIRTH_TIME = 'no plan file creation time for the fallback';
-const UNREAD_AUDIT_TABLE = `a TDD Audit section has no readable table with the ${AUDIT_TEST_COLUMN} and ${AUDIT_IMPL_COLUMN} columns`;
+/** The reasons `recordedPlanCommits` and the gate name for an audit input they did not read; callers and tests compare against these. */
+export const AUDIT_SKIPPED = Object.freeze({
+  NO_BIRTH_TIME: 'no plan file creation time for the fallback',
+  UNREAD_AUDIT_TABLE: `a TDD Audit section has no readable table with the ${AUDIT_TEST_COLUMN} and ${AUDIT_IMPL_COLUMN} columns`,
+  noPlanSubject: (planId: string): string => `plan id ${planId} matches no commit subject`,
+});
 
 /** The subject of a `` `sha` subject`` cell, or null for an empty one (`—`). */
 const auditCellSubject = (cell: string | undefined): string | null => /^`[0-9a-f]{4,40}`\s+(.+)$/.exec(cell ?? '')?.[1] ?? null;
@@ -567,7 +571,7 @@ export function recordedPlanCommits(
   const skipped: string[] = [];
   const patterns = planIds.flatMap((planId) => {
     const anchored = planSubjectMatcher(ctx, planId);
-    if (anchored === null) skipped.push(`plan id ${planId} matches no commit subject`);
+    if (anchored === null) skipped.push(AUDIT_SKIPPED.noPlanSubject(planId));
     return anchored === null ? [] : [{ planId, anchored }];
   });
   // `%x1e` opens a record, so the `--name-status` lines of a followed log stay with their commit.
@@ -599,11 +603,11 @@ export function recordedPlanCommits(
       // No plan file has history: the record is in a commit made after the plan files first existed on disk.
       // Without a birth time nothing proves that, so nothing is read.
       if (!tracked && born > 0) collect(['--fixed-strings', '--grep=## TDD Audit', `--since=${born} +0000`, 'HEAD']);
-      else if (!tracked && !skipped.includes(NO_BIRTH_TIME)) skipped.push(NO_BIRTH_TIME);
+      else if (!tracked && !skipped.includes(AUDIT_SKIPPED.NO_BIRTH_TIME)) skipped.push(AUDIT_SKIPPED.NO_BIRTH_TIME);
       for (const { message } of [...commits.values()].sort((a, b) => a.time - b.time)) {
         const read = auditEntries(message, patterns);
         recorded.push(...read.entries);
-        if (read.unreadSections > 0 && !skipped.includes(UNREAD_AUDIT_TABLE)) skipped.push(UNREAD_AUDIT_TABLE);
+        if (read.unreadSections > 0 && !skipped.includes(AUDIT_SKIPPED.UNREAD_AUDIT_TABLE)) skipped.push(AUDIT_SKIPPED.UNREAD_AUDIT_TABLE);
       }
     }
   } catch (error) {
