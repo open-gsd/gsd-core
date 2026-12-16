@@ -648,6 +648,25 @@ describe('evidence report', () => {
     assert.ok(lines.includes('| CLASS_A_MS | 15000 | 1 | 0 | 2/0/1 | 0/0/0 | win32 | 5000 | 3 | 0 | 0 |'));
     assert.ok(lines.includes('| CLASS_A_MS | linux | 1 | 2500 | 2500 | 2500 |'));
   });
+
+  test('buildEvidence summarizes a window too large to spread into one call (RangeError regression)', () => {
+    const COUNT = 400_000;
+    const lines = [];
+    for (let i = 0; i < COUNT; i++) {
+      lines.push(stall({ durationMs: i === 7 ? 2000 : 2000 + (i % 997) }));
+    }
+    const view = viewOf(files);
+    let ev;
+    assert.doesNotThrow(() => {
+      ev = script.buildEvidence({
+        lanes: [lane('linux', lines)], runDirectories: 1, view, names: NAMES, evidenceNames: NAMES, values: { CLASS_A_MS: BOUND_SMALL },
+        census: script.censusRepo(view, NAMES),
+      });
+    });
+    assert.equal(ev.minDurationMs, 2000);
+    assert.equal(ev.totalRecords, COUNT);
+    assert.equal(ev.creditedRecords + ev.unmatchedRecords + ev.ambiguousRecords, COUNT);
+  });
 });
 
 describe('repository drift guard', () => {
