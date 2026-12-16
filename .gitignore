@@ -129,6 +129,8 @@ build/
 /gsd-core/bin/lib/assumption-delta.cjs
 /gsd-core/bin/lib/claude-orchestration.cjs
 /gsd-core/bin/lib/claude-orchestration-command-router.cjs
+/gsd-core/bin/lib/claude-settings-sources.cjs
+/gsd-core/bin/lib/session-advisor.cjs
 /gsd-core/bin/lib/external-job.cjs
 /gsd-core/bin/lib/runtime-artifact-install-plan.cjs
 /gsd-core/bin/lib/state-transition.cjs
