@@ -1094,19 +1094,22 @@ describe('the batch 11 contracts hold on the real files, and fail when a contrac
     findsOne('an opening fence indented by four blanks is not a fence', REVIEW, swap('\n```markdown', '\n    ```markdown'), 'review-default-reviewers-workflow', 'build_prompt must contain a ```markdown prompt block');
     findsOne('a line separator after the markdown info string is not the prompt block', REVIEW, swap('```markdown\n', '```markdown\u2028\n'), 'review-default-reviewers-workflow', 'build_prompt must contain a ```markdown prompt block');
     findsOne('a paragraph separator after the markdown info string is not the prompt block', REVIEW, swap('```markdown\n', '```markdown\u2029\n'), 'review-default-reviewers-workflow', 'build_prompt must contain a ```markdown prompt block');
-    findsOne('a line separator after the closing fence is not a closing fence', REVIEW, (text) => {
-      const end = 'Output your review in markdown format.\n```';
-      return text.slice(0, text.indexOf(end) + end.length) + '\u2028\n';
-    }, 'review-default-reviewers-workflow', 'build_prompt markdown fence must be closed');
-    findsOne('a paragraph separator after the closing fence is not a closing fence', REVIEW, (text) => {
-      const end = 'Output your review in markdown format.\n```';
-      return text.slice(0, text.indexOf(end) + end.length) + '\u2029\n';
-    }, 'review-default-reviewers-workflow', 'build_prompt markdown fence must be closed');
+    // The cut keeps the fence open to the end of the file, so it also drops the consensus gate after the
+    // prompt block: its #4811 phrase is the one other finding.
+    for (const [kind, sep] of [['line', '\u2028'], ['paragraph', '\u2029']]) {
+      test(`a ${kind} separator after the closing fence is not a closing fence`, (t) => {
+        const end = 'Output your review in markdown format.\n```';
+        const findings = runEdits(t, [[REVIEW, (text) => text.slice(0, text.indexOf(end) + end.length) + sep + '\n']], 'review-default-reviewers-workflow');
+        assert.equal(findings.length, 2, messagesOf(findings));
+        assert.ok(findings.some((f) => /build_prompt markdown fence must be closed/.test(f.message)), messagesOf(findings));
+        assert.ok(findings.some((f) => /unresolved-citations/.test(f.message)), messagesOf(findings));
+      });
+    }
     findsOne('a tilde opener is not the prompt block', REVIEW, swap('\n```markdown', '\n~~~markdown'), 'review-default-reviewers-workflow', 'build_prompt must contain a ```markdown prompt block');
     findsOne('text after the markdown info string is not the prompt block', REVIEW, swap('```markdown\n', '```markdown x\n'), 'review-default-reviewers-workflow', 'build_prompt must contain a ```markdown prompt block');
     test('instructions after the next heading of the prompt are outside the region', (t) => {
       const findings = runEdits(t, [[REVIEW, swap('## Review Instructions\n', '## Review Instructions\n\n## Interlude\n')]], 'review-default-reviewers-workflow');
-      assert.equal(findings.length, 2, messagesOf(findings));
+      assert.equal(findings.length, 3, messagesOf(findings)); // three region phrase sets, #4811's included
       assert.ok(findings.every((f) => /missing \[/.test(f.message)), messagesOf(findings));
     });
 

@@ -129,6 +129,8 @@ build/
 /gsd-core/bin/lib/assumption-delta.cjs
 /gsd-core/bin/lib/claude-orchestration.cjs
 /gsd-core/bin/lib/claude-orchestration-command-router.cjs
+/gsd-core/bin/lib/claude-settings-sources.cjs
+/gsd-core/bin/lib/session-advisor.cjs
 /gsd-core/bin/lib/external-job.cjs
 /gsd-core/bin/lib/runtime-artifact-install-plan.cjs
 /gsd-core/bin/lib/state-transition.cjs
@@ -298,6 +300,8 @@ build/
 # src/quick-batch-command-router.cts (ADR-457 build-at-publish).
 /gsd-core/bin/lib/quick-batch-dispatch.cjs
 /gsd-core/bin/lib/quick-batch-command-router.cjs
+# #6530: compiled from src/quick-resume.cts (ADR-457 build-at-publish).
+/gsd-core/bin/lib/quick-resume.cjs
 /gsd-core/bin/lib/phase-estimation.cjs
 /gsd-core/bin/lib/estimate-cli.cjs
 /gsd-core/bin/lib/roadmap-parser.cjs

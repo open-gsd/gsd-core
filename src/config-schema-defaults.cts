@@ -35,6 +35,8 @@ const SCHEMA_DEFAULTS: Record<string, unknown> = {
   // sequential root-pin guard. `inline` is the verbatim build-time embed; `path`
   // is opt-in.
   'workflow.dispatch_embed': 'inline',
+  // #5822: the post-merge gate runs after every wave unless a project opts into `on_merge`.
+  'workflow.post_merge_gate': 'always',
   // #4401: Compact Content mode gate — derived from the defaults manifest via
   // CONFIG_DEFAULTS (added in config-loader.cts) so the manifest stays the
   // single source of truth, matching workflow.smart_zone_tokens /
