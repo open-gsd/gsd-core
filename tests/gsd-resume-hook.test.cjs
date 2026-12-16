@@ -929,14 +929,14 @@ const E2E_DISPOSITION = Object.freeze({ RUN: 'run', SKIP: 'skip', FAIL: 'fail' }
  */
 function e2eDisposition(verdict, { platform = process.platform, env = process.env } = {}) {
   if (verdict === null) return E2E_DISPOSITION.RUN;
-  if (verdict.kind !== HOST_VERDICT.WIN32 && platform === 'linux' && env.CI) return E2E_DISPOSITION.FAIL;
+  if (platform === 'linux' && env.CI) return E2E_DISPOSITION.FAIL;
   return E2E_DISPOSITION.SKIP;
 }
 
 const hostProbe = process.platform === 'win32' ? { launcherPid: null, found: null } : probeHostLookup();
 const verdict = hostLookupVerdict({ platform: process.platform, found: hostProbe.found, launcherPid: hostProbe.launcherPid });
 const disposition = e2eDisposition(verdict);
-if (disposition === E2E_DISPOSITION.FAIL) throw new Error(`${skipReason(verdict, hostProbe)}, under CI on linux: the end-to-end block must run, not skip`);
+if (disposition === E2E_DISPOSITION.FAIL) throw new Error(`under CI on linux the end-to-end block must run, not skip: ${skipReason(verdict, hostProbe)}`);
 const e2eSkip = disposition === E2E_DISPOSITION.SKIP ? skipReason(verdict, hostProbe) : false;
 
 describe('the end-to-end support probe (#7081)', () => {
