@@ -420,6 +420,8 @@ RECORDED=$(gsd_run query uat.record-result "$uat_path" {N} --result {outcome} {f
 
 A refusal names its reason: fix the flags, never the file. To change a recorded result, add `--replace`.
 
+Delete `{reply_file}` once `uat.record-result` returns with the result recorded; after a refusal, keep it for the corrected run.
+
 `next_test` in `$RECORDED` is a test → `present_test`; `null` → `complete_session`.
 </step>
 
