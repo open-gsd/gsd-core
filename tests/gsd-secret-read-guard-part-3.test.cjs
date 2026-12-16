@@ -1497,6 +1497,30 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       }
     });
 
+    // A command, process or arithmetic substitution in a flagged `${…}` word is one more level under the readings,
+    // so inside three `$( )` levels it is past the nesting limit. The guard allowed each of these before #6115.
+    test('a substitution in a flagged `${…}` word counts toward the nesting limit', () => {
+      const nested = (levels, inner) => {
+        let cmd = `echo \${x:-${inner}}`;
+        for (let i = 0; i < levels; i++) cmd = `echo $(${cmd})`;
+        return cmd;
+      };
+      for (const inner of ['$(echo a)', '`echo a`', '<(echo a)', '>(echo a)', '$((1+1))']) {
+        for (const levels of [1, 2]) assert.equal(checkBashCommand(nested(levels, inner)), null, nested(levels, inner));
+        assert.deepEqual(checkBashCommand(nested(3, inner)), { code: 'nesting-too-deep', text: '' }, nested(3, inner));
+      }
+      // A plain word at the same depth adds no level (control).
+      assert.equal(checkBashCommand(nested(3, 'a')), null, nested(3, 'a'));
+    });
+
+    // The readings pair the braces of nested `${…}` words on the command's reader budget. The guard allowed both
+    // commands before #6115.
+    test('deeply nested `${…}` words spend the reader budget and are denied as command-too-complex', () => {
+      const deep = (levels) => `echo ${'${x:-'.repeat(levels)}a${'}'.repeat(levels)}`;
+      assert.equal(checkBashCommand(deep(100)), null, '100 levels');
+      assert.deepEqual(checkBashCommand(deep(700)), { code: 'command-too-complex', text: '' }, '700 levels');
+    });
+
     const WORD = fc.string({ unit: fc.constantFrom(...'abxyz09 ./_-'), maxLength: 8 });
     const OPTIONS = { seed: 6115, numRuns: 100 };
 
