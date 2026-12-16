@@ -15,6 +15,7 @@ const fc = require('fast-check');
 const os = require('node:os');
 const { runGit } = require('./helpers/process-seam.cjs');
 const { cleanup } = require('./helpers.cjs');
+const { scrubGitLocationEnv } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 
 const { REVIEWER_LANES } = require('../gsd-core/bin/lib/review-lane-descriptor.cjs');
 const { resolveLanePlan, resolveLaneEffort, LANE_UNAVAILABLE } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
@@ -2716,6 +2717,27 @@ describe('#4811 — citation-resolution check', () => {
     for (const c of extractCitations('src/a\x1b[31m.ts:99 \x07b.ts:1 \x7fc.ts:2')) {
       assert.ok([...c.path].every((ch) => ch.charCodeAt(0) > 0x1f && ch.charCodeAt(0) !== 0x7f), JSON.stringify(c));
     }
+    const c1 = noteUnresolvedCitations('see src/a\u009bb.ts:99 src/c\u202ed.ts:98', ROOT, deps({ files: repoFiles() }));
+    const note1 = c1.slice(c1.indexOf(`> ${UNRESOLVED_CITATIONS_MARKER}`));
+    assert.ok(note1.startsWith('> '), c1);
+    assert.ok(!note1.includes('\u009b') && !note1.includes('\u202e'), JSON.stringify(note1));
+  });
+
+  test('a path git lists once per merge stage is one file, not several', () => {
+    const d = deps({
+      files: repoFiles({ [`${ROOT}/src/index.ts`]: lines(3) }),
+      repoFiles: () => ['src/index.ts', 'src/index.ts', 'src/index.ts'],
+    });
+    assert.equal(noteUnresolvedCitations('see index.ts:2', ROOT, d), 'see index.ts:2');
+    const out = noteUnresolvedCitations('see index.ts:9', ROOT, d);
+    assert.ok(out.includes('index.ts has 3 lines'), out);
+    assert.ok(!out.includes('names more than one file'), out);
+  });
+
+  test('a listed path containing a backslash is matched verbatim', () => {
+    const d = deps({ files: repoFiles(), repoFiles: () => ['dir/a\\b.ts'] });
+    const out = noteUnresolvedCitations('see b.ts:1', ROOT, d);
+    assert.ok(out.includes('b.ts:1 (no file of that name in the repo)'), out);
   });
 
   test('the note never becomes a leading discount marker', async () => {
@@ -2839,7 +2861,7 @@ describe('#4811 — citation check bounds, parity and linearity', () => {
 
   // The pre-#4811 presence pattern, kept here as the oracle the linear scan must agree with.
   const PRESENCE_ORACLE = /(?<![/:])(?:[^\s:]*[/\\][^\s:]*|[^\s:]*\.[A-Za-z0-9]{1,16}):[0-9]+/;
-  const alphabet = fc.constantFrom('a', 'b', '/', '\\', '.', ':', '1', '9', '-', ' ', '\n', '`', '(', ')', 'ts', 'md', 'h', 'p', '–', '*');
+  const alphabet = fc.constantFrom('a', 'b', '/', '\\', '.', ':', '1', '9', '-', ' ', '\n', '`', '(', ')', 'ts', 'md', 'h', 'p', '–', '*', '\x1b', '\x07', '\x7f', '\u009b', '\u202e', '[');
   const shortText = fc.array(alphabet, { maxLength: 40 }).map((a) => a.join(''));
 
   test('hasSourceCitation agrees with the former presence pattern on every input', () => {
@@ -2913,7 +2935,7 @@ describe('#4811 — citation check bounds, parity and linearity', () => {
 });
 
 describe('#4811 — listRepoFiles against a real git repo', () => {
-  const git = (cwd, args) => runGit(args, { cwd });
+  const git = (cwd, args) => runGit(args, { cwd, env: { ...scrubGitLocationEnv(process.env), GIT_TERMINAL_PROMPT: '0' } });
 
   test('lists tracked and untracked-not-ignored files, and is null outside a repo', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4811-'));
@@ -2925,11 +2947,15 @@ describe('#4811 — listRepoFiles against a real git repo', () => {
       fs.writeFileSync(path.join(dir, 'src', 'a.ts'), 'a\n');
       fs.writeFileSync(path.join(dir, 'ignored.txt'), 'x\n');
       fs.writeFileSync(path.join(dir, 'untracked.md'), 'u\n');
+      const unborn = listRepoFiles(dir);
+      assert.ok(Array.isArray(unborn) && unborn.includes('untracked.md'), JSON.stringify(unborn));
       assert.equal(git(dir, ['add', 'src/a.ts', '.gitignore']).exitCode, 0);
       const listed = listRepoFiles(dir);
       assert.ok(Array.isArray(listed));
       for (const f of ['src/a.ts', '.gitignore', 'untracked.md']) assert.ok(listed.includes(f), `${f} in ${JSON.stringify(listed)}`);
       assert.ok(!listed.includes('ignored.txt'));
+      const sub = listRepoFiles(path.join(dir, 'src'));
+      assert.ok(Array.isArray(sub) && sub.includes('a.ts'), JSON.stringify(sub));
       assert.equal(listRepoFiles(plain), null);
     } finally {
       cleanup(dir);

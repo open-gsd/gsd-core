@@ -1262,9 +1262,9 @@ export const MAX_TOTAL_CITED_BYTES = MAX_TOTAL_PLAN_BYTES;
 export const UNRESOLVED_SHOWN = 10;
 
 // Wrapping punctuation around a citation: a path starts after one of these (or whitespace, or the
-// start of the text) and never contains one. Control characters are included, so an escape
+// start of the text) and never contains one. Control and bidi characters are included, so an escape
 // sequence never reaches the note that echoes the path.
-const WRAP = '()[\\]{}<>"\'`*|,;\\x00-\\x1f\\x7f';
+const WRAP = '()[\\]{}<>"\'`*|,;\\x00-\\x1f\\x7f\\x80-\\x9f\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069';
 // A whole path token, then `:<line>` and an optional `-<end>` (or en dash) range. The token class
 // excludes `:` and the wrap characters, and a token may only start where one ends, so each token
 // is scanned once: linear on any input. Whether the token is a path is decided in code
@@ -1337,12 +1337,15 @@ interface CitationScope {
   byName?: Map<string, string[]> | null;
 }
 
-/** The production `repoFiles` seam: `git ls-files` over the repo, or null on any failure (#4811). Output past spawnSync's default buffer fails, so a very large repo is null (unchecked) rather than unbounded. */
+/** The largest `git ls-files` listing read, in bytes (#4811); a larger repo's bare filenames go unchecked. */
+export const REPO_LISTING_MAX_BYTES = 64 * 1024 * 1024;
+
+/** The production `repoFiles` seam: `git ls-files` over the repo, or null on any failure (#4811). A listing over `REPO_LISTING_MAX_BYTES` is null (unchecked), never unbounded. Paths are git's own, verbatim. */
 export function listRepoFiles(root: string): string[] | null {
   try {
-    const r = execGit(['-c', 'core.quotepath=off', '-c', 'credential.interactive=false', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root });
+    const r = execGit(['-c', 'core.quotepath=off', '-c', 'credential.interactive=false', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, maxBuffer: REPO_LISTING_MAX_BYTES });
     if (r.error || r.exitCode !== 0) return null;
-    return r.stdout.split('\0').filter((p) => p.length > 0).map((p) => p.replace(/\\/g, '/'));
+    return r.stdout.split('\0').filter((p) => p.length > 0);
   } catch {
     return null;
   }
@@ -1359,8 +1362,9 @@ function filesNamed(name: string, scope: CitationScope): string[] | null {
         for (const f of files) {
           const base = f.split('/').pop() as string;
           const list = index.get(base);
-          if (list) list.push(f);
-          else index.set(base, [f]);
+          if (list) {
+            if (!list.includes(f)) list.push(f);
+          } else index.set(base, [f]);
         }
         scope.byName = index;
       }

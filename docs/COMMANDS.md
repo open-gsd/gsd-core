@@ -309,7 +309,8 @@ With a single reviewer configured — the common case — behavior is unchanged.
 | What the check cannot see | Why |
 |---|---|
 | A wrong line that is still inside the file | Only lines past the end of the file (and line 0) are provably wrong |
-| A bare filename, when git cannot list the repo's files | Without the listing the name cannot be matched to a file, so it is not checked |
+| A bare filename, when git cannot list the repo's files or the listing is over 64 MiB | Without the listing the name cannot be matched to a file, so it is not checked |
+| A bare filename in a different letter case from the file | The listing match is case-sensitive; only a file at the repo root can match another case, and only on a filesystem that ignores case |
 | A file over 1 MiB, past 8 MiB read in all, or past 100 distinct cited files | Reads stay bounded; those citations are not checked |
 | A path outside the repo | It is listed as not in the repo and is never read |
 | Diff-only lanes (CodeRabbit) | Exempt, as they are from the `[reviewed-without-source-citations]` check |
