@@ -569,19 +569,22 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
 
   // APFS merges NFC and NFD names on disk, so two such plan files cannot be told apart there: the plan scan is
   // patched (and restored in finally) to list both names, and both are written so every read finds a file.
-  function withTwinPlanScan(fx, run) {
+  function withScanList(fx, files, run) {
     const planScan = require('../gsd-core/bin/lib/plan-scan.cjs');
     const real = planScan.scanPhasePlans;
-    const nfc = '12-caf\u00e9-PLAN.md';
-    const nfd = '12-cafe\u0301-PLAN.md';
-    fs.writeFileSync(path.join(fx.dir, nfc), plan());
-    fs.writeFileSync(path.join(fx.dir, nfd), plan());
-    planScan.scanPhasePlans = (dir) => ({ ...real(dir), planFiles: [nfc, nfd] });
+    for (const [name, content] of files) fs.writeFileSync(path.join(fx.dir, name), content);
+    planScan.scanPhasePlans = (dir) => ({ ...real(dir), planFiles: files.map(([name]) => name) });
     try {
-      return run({ nfc: '12-caf\u00e9', nfd: '12-cafe\u0301' });
+      return run();
     } finally {
       planScan.scanPhasePlans = real;
     }
+  }
+
+  function withTwinPlanScan(fx, run, extra = []) {
+    const nfc = '12-caf\u00e9-PLAN.md';
+    const nfd = '12-cafe\u0301-PLAN.md';
+    return withScanList(fx, [...extra, [nfc, plan()], [nfd, plan()]], () => run({ nfc: '12-caf\u00e9', nfd: '12-cafe\u0301' }));
   }
 
   test('two plan files whose ids are equal after NFC normalization are refused as ambiguous, naming both as written', (t) => {
@@ -598,6 +601,29 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
       // Each plan is named by its file and by an escaped form no renderer can fold, with its normalization form.
       assert.ok(r.detail.includes('= 12-cafe\\u0301-PLAN.md (NFD)'), r.detail);
       assert.ok(r.detail.includes('= 12-caf\\u00e9-PLAN.md (NFC)'), r.detail);
+    });
+  });
+
+  test('the clash is settled before any plan is read: an NFC pair beside an oversize plan is plan_ambiguous, not unreadable', (t) => {
+    const fx = makePhase({});
+    t.after(() => cleanup(fx.root));
+    withTwinPlanScan(fx, (ids) => {
+      const r = collectReviewPlanCandidates(fx.dir, { maxBytes: 64 });
+      assert.equal(r.reason, 'ambiguous', JSON.stringify(r));
+      assert.deepEqual(r.matches, [ids.nfd, ids.nfc]);
+    }, [['12-01-PLAN.md', '#'.padEnd(65, 'x')]]);
+  });
+
+  test('a file name that is neither NFC nor NFD (U+212B ANGSTROM SIGN) is tagged as such, beside its NFC twin', (t) => {
+    const fx = makePhase({});
+    t.after(() => cleanup(fx.root));
+    const angstrom = '12-\u212b-PLAN.md';
+    const composed = '12-\u00c5-PLAN.md';
+    withScanList(fx, [[angstrom, plan()], [composed, plan()]], () => {
+      const r = collectReviewPlanCandidates(fx.dir);
+      assert.equal(r.reason, 'ambiguous', JSON.stringify(r));
+      assert.ok(r.detail.includes('= 12-\\u212b-PLAN.md (neither NFC nor NFD)'), r.detail);
+      assert.ok(r.detail.includes('= 12-\\u00c5-PLAN.md (NFC)'), r.detail);
     });
   });
 
@@ -620,13 +646,25 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
     });
   });
 
-  test('selectReviewPlans itself refuses NFC-equal candidates as plan_ambiguous, naming the first and both as written', () => {
+  test('selectReviewPlans refuses a token whose matches are NFC-equal with the collect payload shape, by full id and by short id', () => {
     const nfc = '12-caf\u00e9';
     const nfd = '12-cafe\u0301';
-    const r = select([cand(nfd), cand(nfc)], ['--plans', '12-caf\u00e9']);
-    assert.deepEqual(r, { ok: false, reason: 'plan_ambiguous', token: nfd, matches: [nfd, nfc] });
+    for (const token of [nfc, nfd, 'caf\u00e9']) {
+      const r = select([cand(nfd), cand(nfc)], ['--plans', token]);
+      assert.equal(r.ok, false, token);
+      assert.deepEqual(Object.keys(r).sort(), ['detail', 'matches', 'ok', 'plan', 'reason'], JSON.stringify(r));
+      assert.equal(r.reason, 'ambiguous');
+      assert.equal(r.plan, nfd);
+      assert.deepEqual(r.matches, [nfd, nfc]);
+      assert.ok(r.detail.includes('= 12-cafe\\u0301-PLAN.md (NFD)') && r.detail.includes('= 12-caf\\u00e9-PLAN.md (NFC)'), r.detail);
+    }
     // Not a --plans run: nothing is matched, so nothing is ambiguous.
     assert.equal(select([cand(nfd), cand(nfc)], []).ok, true);
+  });
+
+  test('a clash among plans the tokens do not name does not refuse an unambiguous --plans token', () => {
+    const r = selectOk([cand('12-01'), cand('12-cafe\u0301'), cand('12-caf\u00e9')], ['--plans', '12-01']);
+    assert.deepEqual(ids(r.plans), ['12-01']);
   });
 
   test('a plan of 63, 64 and 65 bytes with maxBytes 64: ok, ok, refused', (t) => {
@@ -1317,41 +1355,63 @@ describe('#4863 appendPriorReviewBlock', () => {
     });
   }
 
-  test('property: over 2-4 cycles of carry then append, with an LF or CRLF fresh file each cycle, every older entry body is its source body by the literal rule, and stays so on the next carry', () => {
+  test('property: over 2-4 cycles of carry then append (the block LF or hand-made CRLF, the fresh file LF or CRLF), no append is refused and every older entry body is its source body by the literal rule', () => {
     const bodyLine = fc.constantFrom(
       'plain text', '', '  ', 'x  ', '\r', 'text\r', 'a ``` b', '````', '```', '```js', '~~~', '### Cycle x',
       `> ${PRIOR_REVIEW_BEGIN}`, `> ${PRIOR_REVIEW_END}`, '    ```', 'tail \r',
     );
-    const cycleArb = fc.record({ lines: fc.array(bodyLine, { maxLength: 8 }), crlf: fc.boolean() });
-    // The source text of a cycle: a heading, then its lines, each ended by that cycle's own line ending.
-    const sourceOf = (c) => {
-      const eol = c.crlf ? '\r\n' : '\n';
-      return ['# Cross-AI Plan Review — Phase 12', '', ...c.lines, ''].join(eol);
+    const cycleArb = fc.record({ lines: fc.array(bodyLine, { maxLength: 8 }), crlf: fc.boolean(), crlfBlock: fc.boolean() });
+    // Close a code block the lines leave open, so every generated file is one `checkFreshReviews` accepts. A minimal
+    // reader for this alphabet: a fence opens on 3+ backticks or tildes (a backtick fence takes no backtick in its
+    // info string) and closes on the same character, at least as long, with nothing after it.
+    const balanced = (lines) => {
+      let open = null;
+      for (const raw of lines) {
+        const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(raw.replace(/\r$/, ''));
+        if (open === null) {
+          if (m && !(m[1][0] === '`' && m[2].includes('`'))) open = { ch: m[1][0], len: m[1].length };
+        } else if (m && m[1][0] === open.ch && m[1].length >= open.len && m[2].trim() === '') {
+          open = null;
+        }
+      }
+      return open === null ? lines : [...lines, open.ch.repeat(open.len)];
     };
+    // The source text of a cycle: a heading, then its lines, each ended by that cycle's own line ending.
+    const sourceOf = (c) => ['# Cross-AI Plan Review — Phase 12', '', ...balanced(c.lines), ''].join(c.crlf ? '\r\n' : '\n');
+    const toCrlf = (text) => text.replace(/\n/g, '\r\n');
     for (const seed of [4863, 20261215]) {
-      let chains = 0;
-      let skipped = 0;
       fc.assert(fc.property(fc.array(cycleArb, { minLength: 2, maxLength: 4 }), (cycles) => {
         const sources = cycles.map(sourceOf);
         let text = sources[0];
+        // Newest first: what each older entry's body must be. A CRLF block turns every line ending in every entry into \r\n.
+        let wanted = [];
         for (let k = 1; k < sources.length; k++) {
-          const r = appendPriorReviewBlock(sources[k], buildPriorReviewBlock(text));
-          if (!r.ok) {
-            skipped++;
-            return true;
-          }
+          const block = buildPriorReviewBlock(text);
+          const r = appendPriorReviewBlock(sources[k], cycles[k].crlfBlock ? toCrlf(block) : block);
+          if (!r.ok) return false;
           text = r.text;
+          wanted = [bodyOf(sources[k - 1]), ...wanted];
+          if (cycles[k].crlfBlock) wanted = wanted.map(toCrlf);
         }
-        chains++;
-        const older = parsePriorReviewEntries(text).map((e) => e.body);
-        const wanted = sources.slice(0, -1).reverse().map(bodyOf);
-        if (JSON.stringify(older) !== JSON.stringify(wanted)) return false;
+        if (JSON.stringify(parsePriorReviewEntries(text).map((e) => e.body)) !== JSON.stringify(wanted)) return false;
         const carried = parsePriorReviewEntries(buildPriorReviewBlock(text)).map((e) => e.body);
         return JSON.stringify(carried) === JSON.stringify([bodyOf(sources[sources.length - 1]), ...wanted]);
       }), { seed, numRuns: 200 });
-      assert.ok(chains >= 50, `seed ${seed}: only ${chains} chains completed (${skipped} refused)`);
     }
   });
+
+  for (const [label, tail] of [['no final newline', ''], ['a lone carriage return as its last byte', '\r']]) {
+    for (const [fileLabel, fresh, eol] of [['an LF', '# T\n\nnew findings\n', '\n'], ['a CRLF', '# T\r\n\r\nnew findings\r\n', '\r\n']]) {
+      test(`a hand-made block with ${label} appended to ${fileLabel} fresh file ends in that file's line terminator and reads back exactly`, () => {
+        const handMade = block1.replace(/\n$/, '') + tail;
+        assert.ok(!handMade.endsWith('\n'), 'precondition: no final newline');
+        const r = appendPriorReviewBlock(fresh, handMade);
+        assert.equal(r.ok, true, JSON.stringify(r));
+        assert.ok(r.text.endsWith(`${PRIOR_REVIEW_END}${eol}`), JSON.stringify(r.text.slice(-40)));
+        assert.deepEqual(parsePriorReviewEntries(r.text), parsePriorReviewEntries(handMade));
+      });
+    }
+  }
 
   test('carry keeps the bytes append kept: a hard break on the last line survives append, carry, append, carry', () => {
     const hard = '# T\n\nnote with a hard break  \n';

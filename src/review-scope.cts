@@ -91,6 +91,7 @@ export type SelectReviewPlansResult =
   | { ok: true; scope: ReviewScopeName; plans: ReviewPlanCandidate[]; excluded: ExcludedPlan[] }
   | { ok: false; reason: 'plan_not_found'; missing: string[]; available: string[] }
   | { ok: false; reason: 'plan_ambiguous'; token: string; matches: string[] }
+  | { ok: false; reason: 'ambiguous'; detail: string; plan: string; matches: string[] }
   | { ok: false; reason: 'empty'; scope: ReviewScopeName; detail: string };
 
 export type CollectReviewPlanCandidatesResult =
@@ -199,28 +200,41 @@ function describePlanFile(file: string): string {
     const code = file.charCodeAt(i);
     escaped += code >= 0x20 && code <= 0x7e ? file[i] : `\\u${code.toString(16).padStart(4, '0')}`;
   }
-  const form = file === file.normalize('NFC') ? 'NFC' : file === file.normalize('NFD') ? 'NFD' : 'mixed';
+  const form = file === file.normalize('NFC') ? 'NFC' : file === file.normalize('NFD') ? 'NFD' : 'neither NFC nor NFD';
   return `${formatDiagnosticToken(file)} = ${escaped} (${form})`;
+}
+
+/** The refusal for two plan files whose ids are equal after NFC; one shape for the scan and for a selection. */
+function ambiguousPlans(clash: PlanClash): { ok: false; reason: 'ambiguous'; detail: string; plan: string; matches: string[] } {
+  return {
+    ok: false,
+    reason: 'ambiguous',
+    detail: `two plan files have the same id after Unicode normalization; rename one so each id is distinct: ${clash.files.map(describePlanFile).join('; ')}`,
+    plan: clash.plan,
+    matches: clash.matches,
+  };
 }
 
 export function selectReviewPlans(candidates: readonly ReviewPlanCandidate[], request: ReviewScopeRequest): SelectReviewPlansResult {
   const excluded: ExcludedPlan[] = [];
 
   if (request.plans !== null) {
-    const clash = nfcClash(candidates);
-    if (clash !== null) return { ok: false, reason: 'plan_ambiguous', token: clash.plan, matches: clash.matches };
     const chosen = new Set<ReviewPlanCandidate>();
     const missing: string[] = [];
     // Compared in NFC, so a decomposed file name matches a composed token and the reverse; ids are reported as written.
     for (const token of request.plans) {
       const want = token.normalize('NFC');
-      // No two candidates are NFC-equal (checked above), so at most one matches.
-      const exact = candidates.find((c) => c.id.normalize('NFC') === want);
-      if (exact) {
-        chosen.add(exact);
+      // Two plans equal in NFC that this token names cannot be told apart; a clash among plans it does not name is not its concern.
+      const exacts = candidates.filter((c) => c.id.normalize('NFC') === want);
+      const exactClash = nfcClash(exacts);
+      if (exactClash !== null) return ambiguousPlans(exactClash);
+      if (exacts.length > 0) {
+        chosen.add(exacts[0]);
         continue;
       }
       const matches = candidates.filter((c) => shortId(c.id)?.normalize('NFC') === want);
+      const shortClash = nfcClash(matches);
+      if (shortClash !== null) return ambiguousPlans(shortClash);
       if (matches.length === 0) missing.push(token);
       else if (matches.length > 1) return { ok: false, reason: 'plan_ambiguous', token, matches: matches.map((c) => c.id) };
       else chosen.add(matches[0]);
@@ -306,27 +320,24 @@ export function collectReviewPlanCandidates(
       detail: `${why}, so the review cannot send it`,
       file,
     });
-    const candidates: ReviewPlanCandidate[] = [];
+    const named: { id: string; file: string }[] = [];
     for (const file of planFiles) {
       const id = planIdFromFile(file) || file;
       const idProblem = planIdProblem(id);
       if (idProblem !== null) return refuse(file, idProblem);
+      named.push({ id, file });
+    }
+    // The ids are matched in NFC (selectReviewPlans), so two that differ only in normalization name no plan uniquely.
+    // That depends on names alone, so it is settled before any plan is read.
+    const clash = nfcClash(named);
+    if (clash !== null) return ambiguousPlans(clash);
+    const candidates: ReviewPlanCandidate[] = [];
+    for (const { id, file } of named) {
       const planPath = path.join(phaseDir, file);
       const read = readCheckedFile(planPath, root, maxBytes);
       if ('why' in read) return refuse(file, read.why);
       const doc = parsePlanDocument(read.text, planPath);
       candidates.push({ id, file, gapClosure: doc.gapClosure, executed: !unsummarized.has(file) });
-    }
-    // Ids are matched in NFC (selectReviewPlans), so two ids that differ only in normalization name no plan uniquely.
-    const clash = nfcClash(candidates);
-    if (clash !== null) {
-      return {
-        ok: false,
-        reason: 'ambiguous',
-        detail: `two plan files have the same id after Unicode normalization; rename one so each id is distinct: ${clash.files.map(describePlanFile).join('; ')}`,
-        plan: clash.plan,
-        matches: clash.matches,
-      };
     }
     return { ok: true, candidates };
   } catch (e) {
@@ -641,7 +652,9 @@ function frameLineEndings(block: string, eol: string): string {
   // A body line keeps its bytes and ends in `\n`; the last one ends in the frame's own terminator, so a
   // `\r` the body itself ends in stays apart from the one that belongs to the frame.
   return raw.map((line, i) => {
-    if (i === last) return line;
+    // The empty piece after the block's final newline stays empty; a last line with text (a block with no final newline,
+    // or ending in a lone `\r`) is a frame line like any other and gets the file's terminator.
+    if (i === last && line === '') return line;
     if (inBody[i]) return lastOfBody[i] ? `${line}${eol}` : `${line}\n`;
     return `${line.replace(/\r$/, '')}${eol}`;
   }).join('');
