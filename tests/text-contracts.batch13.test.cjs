@@ -17,6 +17,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const textContracts = require('../scripts/static-checks/text-contracts.cjs');
+const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const CONTRACT = 'handoff-grammar-readers-registered';
@@ -207,7 +208,7 @@ describe('audit-milestone-verification-owner (#6812)', () => {
   const fieldLine = (field) => new RegExp(`^([A-Z_]+=\\$\\(_gsd_field "\\$VERIFICATION" ${field}\\)) \\|\\| \\{.*\\}$`, 'm');
   const afterOwnerRead = (line) => replaceLine(/^(VERIFICATION_STATUS=\$\(_gsd_field "\$VERIFICATION" status\).*\n)/m, `$1${line}\n`);
   const matrixRow = (status) => new RegExp(`^\\| ${status} +\\|.*\\n`, 'gm');
-  const reportRow = (row) => new RegExp(`^(\\| passed +\\| \`${row.replace(/[?]/g, '\\?')}\` *\\|.*)\\*\\*[a-z]+\\*\\*(.*)$`, 'm');
+  const reportRow = (row) => new RegExp(`^(\\| passed +\\| \`${escapeRegex(row)}\` *\\|.*)\\*\\*[a-z]+\\*\\*(.*)$`, 'm');
   const aboveReportRows = (line) => replaceLine(/^(\| passed +\| `\? NEEDS HUMAN`)/m, `${line}\n$1`);
   const listLine = /^`VERIFICATION_STATUS` is one of [^\n]*$/m;
   const schemaLine = /^( *verification_status: ")([^"\n]*)("$)/m;
