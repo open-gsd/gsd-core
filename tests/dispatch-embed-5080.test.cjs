@@ -343,6 +343,24 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     assertHalted(lane, writeGuardFile(lane, bindGuard(lane), lane, 'mktemp() { return 1; }\n'), 'write');
   });
 
+  test('halts at git-dir, writing nothing, when the git dir path holds a newline', { skip: process.platform === 'win32' ? 'a path cannot hold a newline on Windows' : false }, (t) => {
+    // A checkout whose own path holds a newline (a linked worktree's git dir name is sanitised by git).
+    const base = createTempProject('gsd-5080-newline-');
+    const lane = `${base}\nsecond-line`;
+    t.after(() => {
+      cleanup(lane);
+      cleanup(base);
+    });
+    fs.mkdirSync(lane);
+    gitOrThrow(['init', '-q'], { cwd: lane });
+    const gitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).replace(/\n$/, '');
+    assert.ok(gitDir.includes('\n'), 'the fixture git dir must hold a newline');
+    const { res, file, halt } = writeGuardFile(lane, bindGuard(lane), lane);
+    assert.equal(res.exitCode, 1, res.stderr);
+    assert.equal(halt, 'git-dir');
+    assert.equal(file, null);
+    assert.deepEqual(fs.readdirSync(gitDir).filter((n) => n.startsWith('gsd-root-pin')), []);
+  });
   // On macos-latest the premise probe below exits 1 with nothing on stderr, so the fixture cannot set up its case
   // there; the row is skipped by name on macOS, and on Linux its probe is asserted.
   const appendLimitSkip = process.platform === 'win32' ? 'ulimit -f is POSIX-only'

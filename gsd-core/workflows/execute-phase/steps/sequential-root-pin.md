@@ -29,7 +29,9 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 [ -n "$ORCHESTRATOR_WT" ] || ORCHESTRATOR_WT=$(gsd_run query project-context --raw 2>/dev/null)
 GSD_PIN_GIT_DIR=""
 if [ -n "$ORCHESTRATOR_WT" ]; then GSD_PIN_GIT_DIR=$(git -C "$ORCHESTRATOR_WT" rev-parse --absolute-git-dir) || GSD_PIN_GIT_DIR=""; fi
-if [ -z "$GSD_PIN_GIT_DIR" ]; then echo "ROOT_PIN_HALT=git-dir"; echo "FATAL: no git dir for ORCHESTRATOR_WT, root-pin guard file not written (#5080)" >&2; exit 1; fi
+case "$GSD_PIN_GIT_DIR" in *'
+'*) GSD_PIN_GIT_DIR="" ;; esac
+if [ -z "$GSD_PIN_GIT_DIR" ]; then echo "ROOT_PIN_HALT=git-dir"; echo "FATAL: no usable git dir for ORCHESTRATOR_WT, root-pin guard file not written (#5080)" >&2; exit 1; fi
 ROOT_PIN_FILE="$GSD_PIN_GIT_DIR/gsd-root-pin.sh"
 if [ -e "$ROOT_PIN_FILE" ] && [ ! -f "$ROOT_PIN_FILE" ]; then echo "ROOT_PIN_HALT=path"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
 GSD_PIN_TMP=$(mktemp "$GSD_PIN_GIT_DIR/gsd-root-pin.XXXXXX") || { echo "ROOT_PIN_HALT=write"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; }
@@ -57,7 +59,8 @@ A shell that did not inherit `ORCHESTRATOR_WT` re-pins it with `gsd_run query pr
 self-check runs the temp file from the pinned checkout, where it must exit 0 with
 `ROOT_PIN_OK` as its output, and from a new checkout with one empty commit, where its output must differ; only a
 file that passes both is renamed into place. When the write step halts, it prints `ROOT_PIN_HALT=` and the stage
-that stopped it (`git-dir`, `path`, `write`, `checksum`, `append`, `self-check` or `install`) before its FATAL line. A failed
+that stopped it (`git-dir`, `path`, `write`, `checksum`, `append`, `self-check` or `install`) before its FATAL line;
+a git dir whose path holds a newline halts at `git-dir`, since the printed path could not be read back. A failed
 self-check halts the phase (surface a blocker); never dispatch against that file. The quoted heredoc stops anything
 expanding at write time. Rewrite the file on every run and reuse it for each later dispatch this step composes in the
 run. Each dispatch's `<project_root_pin>` block then holds this one line, with the printed
