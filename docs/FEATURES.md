@@ -225,6 +225,7 @@
 - [v1.23.0 Features](#v1230-features)
   - [Review-Prompt Capability Contributions](#3997-review-prompt-capability-contributions)
   - [Advisor Pre-filter](#4795-advisor-pre-filter)
+  - [Session Advisor Notice](#6208-session-advisor-notice)
 
 ---
 
@@ -812,7 +813,7 @@ not migrated or flagged.
 
 **Requirements:**
 - REQ-COVGATE-01: System MUST extract all requirement IDs assigned to the phase from ROADMAP.md
-- REQ-COVGATE-02: System MUST verify each requirement appears in at least one PLAN.md
+- REQ-COVGATE-02: System MUST verify each requirement exactly matches an ID listed in the `requirements` frontmatter of at least one live PLAN.md
 - REQ-COVGATE-03: Uncovered requirements MUST block planning completion
 - REQ-COVGATE-04: System MUST report which specific requirements lack plan coverage
 
@@ -4765,6 +4766,28 @@ See [ADR-3997](adr/3997-review-prompt-capability-contributions.md), the [capabil
 **Cost and limits:** Each consult sends the full session transcript to the advisor model, billed at the advisor's rate, so the key is off by default. The advisor is a single session-wide model (per-agent control is tracked upstream in anthropics/claude-code#73072) and may share a family with the executor, so the answer is an early warning rather than decorrelated review. The Claude Code advisor is an experimental host feature; GSD takes no dependency on its interface beyond the tool being present.
 
 See [ADR-4795](adr/4795-advisor-prefilter-in-review-pipeline.md), [Enable the advisor pre-filter](how-to/enable-the-advisor-prefilter.md) and the [advisor caveats](../gsd-core/references/model-profiles.md).
+
+---
+
+### 6208. Session Advisor Notice
+
+**Config:** none. GSD reads Claude Code's own `advisorModel` setting and `CLAUDE_CODE_DISABLE_ADVISOR_TOOL`. It never writes either.
+
+**Purpose:** A Claude Code session advisor is inherited by every agent a GSD run spawns. Each advisor call re-sends the calling agent's full transcript to the advisor model, uncached. Nothing in a run said so, so a user could pay for an advisor on every subagent without knowing one was set (#6208). The reverse case is a long `budget` or `balanced` run with no advisor, where the model-profiles guidance recommends one (#4796). Both now get one line at the start of the run.
+
+**Seam:** The Session Advisor Module (`src/session-advisor.cts`) reads `advisorModel` through the Claude Settings Sources Module (`src/claude-settings-sources.cts`). That module is the settings reader the #4747 workflow kill switches already used, moved out of the orchestration router so both consumers share it. `init.plan-phase`, `init.execute-phase` and `init.debug` carry the line as `advisor_notice`, and each workflow prints it verbatim. `resolve-model` carries an active advisor as `host_modifiers.advisor`.
+
+**Requirements:**
+- REQ-ADVNOTE-01: On Claude Code with an advisor set, plan-phase, execute-phase and debug print one line. It names the advisor model, says every spawned agent inherits it (subject to the pairing check), says each call re-sends the agent's full transcript uncached, and names `/advisor off` and `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`.
+- REQ-ADVNOTE-02: On Claude Code with no advisor set, execute-phase and debug print one line under the `budget` or `balanced` profile. It points to "When it's worth enabling" in model-profiles.md, states the same per-call cost, and makes no cache-amortization claim. Plan-phase and other profiles print nothing.
+- REQ-ADVNOTE-03: `advisorModel` is read in Claude Code's precedence order: managed (including `managed-settings.d/*.json`), project-local, project, user. `CLAUDE_CODE_DISABLE_ADVISOR_TOOL` (anything but empty, `0` or `false`) counts as no advisor and prints nothing.
+- REQ-ADVNOTE-04: The line is suppressed in three cases: a settings file at or above the winning scope cannot be parsed, the winning value is not a 1–200 character model id (the same id rule `gsd-tools` applies to model pins) in `A-Za-z0-9._:/@-`, or the runtime is not Claude Code. The value is never echoed.
+- REQ-ADVNOTE-05: `resolve-model` adds `host_modifiers: {advisor}` only when an advisor is active. `--raw` output and every payload without an advisor are unchanged.
+- REQ-ADVNOTE-06: The line never blocks a run and never sets anything.
+
+**Limits:** These cannot be seen from files, so GSD does not see them: an advisor set for one session with `--advisor`, a `--settings` file, and managed settings delivered by MDM or the Windows registry. Claude Code's pairing check, which skips an advisor ranked below a subagent's model, is not evaluated.
+
+See [Configuration: Claude Code session advisor](CONFIGURATION.md#claude-code-session-advisor-6208-4796) and the [advisor caveats](../gsd-core/references/model-profiles.md).
 
 ---
 

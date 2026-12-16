@@ -232,7 +232,7 @@ Research, plan, and verify a phase.
 
 **Smart-zone estimate report (#2631).** Every generated PLAN.md carries an optional `estimate` block (`{tokens, tasks, confidence}`). During the plan-check pass, `gsd-plan-checker` runs each plan's `estimate.tokens` through `estimate-check` against the configurable `workflow.smart_zone_tokens` budget (default `100000`) and reports the result; a plan above budget gets a concrete split recommendation. The report is **advisory and never blocks planning**, and it is skipped with `--skip-verify` since it runs inside the verification pass. `confidence` is derived from how many completed phases carry recorded actuals — `low` means fewer than three, so the figure is not yet calibrated for your project. See [ADR-2629](adr/2629-phase-effort-estimation-calibration.md).
 
-**Prerequisites:** `.planning/ROADMAP.md` exists
+**Prerequisites:** `.planning/ROADMAP.md` exists, `jq` installed (the requirements coverage gate reads each plan's `requirements` frontmatter through it; without it the gate stops instead of reporting coverage)
 **Produces:** `{phase}-RESEARCH.md`, `{phase}-{N}-PLAN.md`, `{phase}-VALIDATION.md`; `{phase}/SKELETON.md` when Walking Skeleton mode fires
 
 **Research-only mode (`--research-phase <N>`):**
@@ -303,6 +303,17 @@ Judgment-class findings are deliberately exempt from corroboration: reviewers ca
 With a single reviewer configured — the common case — behavior is unchanged. See [reviewer instances](../gsd-core/references/reviewer-instances.md) for how this interacts with `review.reviewer_instances`.
 
 **What this gate does not do.** It weighs *evidence*, not correctness. A reviewer that had repo access, proved it read the plans and cites source evidence anywhere in its review is never discount-marked, so a **judgment-class finding it invents still counts on its own** — the markers catch "cited nothing", "had no repo access" and "could not prove it read the plans", not "drew the wrong conclusion from a real citation". That is the deliberate side of the trade: the alternative is requiring corroboration for design findings, which suppresses the genuine architectural concern only one reviewer noticed, and would make adding reviewers *weaken* the gate. Existence-class claims are the ones tightened here.
+
+**Citations that do not resolve.** A reviewer that receives several plans joined into one prompt can report a line number that only makes sense as an offset into that prompt, such as `02-32-PLAN.md:2489` for a 386-line plan. After each source-grounded lane runs, on both spawned CLIs and OpenAI-compatible HTTP lanes, every cited file is read from the repo. A review that cites a line past the end of its file, or a file the repo does not have, gets a trailing `[unresolved-citations]` note. The note lists each such citation with the file's real line count. It is not a discount marker: the reviewer's verdict keeps full weight, because a wrong line number is a location error, not missing grounding. Re-locate those findings before acting on their line numbers. A review whose citations all resolve is written unchanged. A bare filename is looked up at the repo root, then among the reviewed plans, then among the files git lists for the repo (tracked, and untracked but not ignored): one match is checked, none is noted as "no file of that name in the repo", and several are noted with a request for the repo-relative path. Prose such as `example.com:443` reads as a bare filename and is noted the same way; the verdict keeps full weight.
+
+| What the check cannot see | Why |
+|---|---|
+| A wrong line that is still inside the file | Only lines past the end of the file (and line 0) are provably wrong |
+| A bare filename, when git cannot list the repo's files or the listing is over 64 MiB | Without the listing the name cannot be matched to a file, so it is not checked |
+| A bare filename in a different letter case from the file | The listing match is case-sensitive; only a file at the repo root can match another case, and only on a filesystem that ignores case |
+| A file over 1 MiB, past 8 MiB read in all, or past 100 distinct cited files | Reads stay bounded; those citations are not checked |
+| A path outside the repo | It is listed as not in the repo and is never read |
+| Diff-only lanes (CodeRabbit) | Exempt, as they are from the `[reviewed-without-source-citations]` check |
 
 ```bash
 /gsd-plan-review-convergence 3                    # Default reviewers, 3 cycles
@@ -1070,7 +1081,7 @@ Granular flags are composable: `--discuss --research --validate` is equivalent t
 |------------|-------------|
 | `list` | List all quick tasks with status |
 | `status <slug>` | Show status of a specific quick task |
-| `resume <slug>` | Resume a specific quick task by slug |
+| `resume <slug>` | Resume a specific quick task by slug, keeping its quick id, directory and branch; a slug that names more than one task directory stops with the list |
 
 ```bash
 /gsd-quick                          # Basic quick task
