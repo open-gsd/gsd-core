@@ -942,6 +942,30 @@ describe('the end-to-end support probe (#7081)', () => {
     assert.deepEqual(hostLookupVerdict({ platform: 'win32', found: null, launcherPid: 4321 }), { kind: HOST_VERDICT.WIN32, foundPid: null });
   });
 
+  const probeOf = Object.freeze({ launcherPid: 4321, found: null });
+  const notFound = Object.freeze({ kind: HOST_VERDICT.NOT_FOUND, foundPid: null });
+  const otherProcess = Object.freeze({ kind: HOST_VERDICT.OTHER_PROCESS, foundPid: 1234 });
+
+  test('skipReasonCiLinux: under CI on Linux a lookup that resolved no host or another process fails the file instead of skipping', () => {
+    for (const v of [notFound, otherProcess]) {
+      assert.throws(() => skipReason(v, probeOf, { platform: 'linux', env: { CI: 'true' } }), /under CI on linux: the end-to-end block must run, not skip/);
+    }
+  });
+
+  test('skipReasonAnnouncedSkip: off CI, with an empty CI, on macOS and on win32 the block keeps its announced skip', () => {
+    const cases = [
+      [notFound, 'linux', {}, /resolved no host under a launcher named claude on /],
+      [otherProcess, 'linux', {}, /resolved pid 1234, not the claude launcher \(pid 4321\)/],
+      [notFound, 'linux', { CI: '' }, /resolved no host under a launcher named claude on /],
+      [notFound, 'darwin', { CI: 'true' }, /resolved no host under a launcher named claude on /],
+      [otherProcess, 'darwin', { CI: 'true' }, /resolved pid 1234, not the claude launcher/],
+      [{ kind: HOST_VERDICT.WIN32, foundPid: null }, 'win32', { CI: 'true' }, /hostProcess returns null on win32/],
+    ];
+    for (const [v, platform, env, reason] of cases) {
+      assert.match(skipReason(v, probeOf, { platform, env }), reason);
+    }
+  });
+
   /** Process-seam results in the shapes a real spawn returns. */
   const seam = Object.freeze({
     exited: (status, stdout = '', stderr = '') => toSeamResult({ status, signal: null, stdout, stderr }),
