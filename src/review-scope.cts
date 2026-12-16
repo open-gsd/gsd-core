@@ -67,6 +67,8 @@ export interface ReviewScopeRequest {
   plans: string[] | null;
   gaps: boolean;
   unexecuted: boolean;
+  /** The bare token right after the `--plans` value, when there is one: `02 03` may be a list written with a space. */
+  plansNext?: string;
 }
 
 export type ParseReviewScopeResult =
@@ -91,13 +93,14 @@ export type SelectReviewPlansResult =
   | { ok: true; scope: ReviewScopeName; plans: ReviewPlanCandidate[]; excluded: ExcludedPlan[] }
   | { ok: false; reason: 'plan_not_found'; missing: string[]; available: string[] }
   | { ok: false; reason: 'plan_ambiguous'; token: string; matches: string[] }
-  | { ok: false; reason: 'ambiguous'; detail: string; plan: string; matches: string[] }
+  | { ok: false; reason: 'name_clash'; detail: string; plan: string; matches: string[] }
+  | { ok: false; reason: 'usage'; detail: string }
   | { ok: false; reason: 'empty'; scope: ReviewScopeName; detail: string };
 
 export type CollectReviewPlanCandidatesResult =
   | { ok: true; candidates: ReviewPlanCandidate[] }
   | { ok: false; reason: 'unreadable'; detail: string; file?: string }
-  | { ok: false; reason: 'ambiguous'; detail: string; plan: string; matches: string[] };
+  | { ok: false; reason: 'name_clash'; detail: string; plan: string; matches: string[] };
 
 export type ReadReviewsFileResult =
   | { ok: true; text: string }
@@ -125,6 +128,7 @@ export function parseReviewScopeArgs(tokens: readonly string[]): ParseReviewScop
   let plans: string[] | null = null;
   let gaps = false;
   let unexecuted = false;
+  let plansNext: string | undefined;
   for (let i = 0; i < tokens.length; i++) {
     const tok = String(tokens[i]);
     if (tok === GAPS_FLAG) {
@@ -148,12 +152,15 @@ export function parseReviewScopeArgs(tokens: readonly string[]): ParseReviewScop
       const list = splitPlanList(value);
       if (list === null) return usage(`${PLANS_NEEDS_LIST}, got ${formatDiagnosticToken(value)}`);
       plans = list;
+      // Whether it is a second plan id is for selectReviewPlans, which knows the plan ids.
+      const next = i + 1 < tokens.length ? String(tokens[i + 1]) : undefined;
+      if (next !== undefined && !next.startsWith('-') && !next.startsWith(',')) plansNext = next;
     } else if (tok.startsWith(',')) {
       return usage(`stray plan id list fragment ${formatDiagnosticToken(tok)}: write the whole list as one token, ${PLANS_FLAG} 20,21`);
     }
   }
   if (plans !== null && (gaps || unexecuted)) return usage(`${PLANS_FLAG} cannot be combined with ${GAPS_FLAG} or ${UNEXECUTED_FLAG}`);
-  return { ok: true, request: { plans, gaps, unexecuted } };
+  return { ok: true, request: plansNext === undefined ? { plans, gaps, unexecuted } : { plans, gaps, unexecuted, plansNext } };
 }
 
 function isControlCode(c: number): boolean {
@@ -205,10 +212,10 @@ function describePlanFile(file: string): string {
 }
 
 /** The refusal for two plan files whose ids are equal after NFC; one shape for the scan and for a selection. */
-function ambiguousPlans(clash: PlanClash): { ok: false; reason: 'ambiguous'; detail: string; plan: string; matches: string[] } {
+function ambiguousPlans(clash: PlanClash): { ok: false; reason: 'name_clash'; detail: string; plan: string; matches: string[] } {
   return {
     ok: false,
-    reason: 'ambiguous',
+    reason: 'name_clash',
     detail: `two plan files have the same id after Unicode normalization; rename one so each id is distinct: ${clash.files.map(describePlanFile).join('; ')}`,
     plan: clash.plan,
     matches: clash.matches,
@@ -219,6 +226,15 @@ export function selectReviewPlans(candidates: readonly ReviewPlanCandidate[], re
   const excluded: ExcludedPlan[] = [];
 
   if (request.plans !== null) {
+    // `--plans 02 03` names one plan and leaves `03` as a stray word; when that word is a plan id, it was meant as part of the list.
+    if (request.plansNext !== undefined) {
+      const next = request.plansNext.normalize('NFC');
+      if (candidates.some((c) => c.id.normalize('NFC') === next || shortId(c.id)?.normalize('NFC') === next)) {
+        const list = [...request.plans, request.plansNext].join(',');
+        const shown = /^[\p{L}\p{N}._+/,-]+$/u.test(list) ? list : formatDiagnosticToken(list);
+        return { ok: false, reason: 'usage', detail: `${PLANS_FLAG} takes one comma-separated list; write ${PLANS_FLAG} ${shown}` };
+      }
+    }
     const chosen = new Set<ReviewPlanCandidate>();
     const missing: string[] = [];
     // Compared in NFC, so a decomposed file name matches a composed token and the reverse; ids are reported as written.
@@ -648,13 +664,12 @@ function frameLineEndings(block: string, eol: string): string {
       }
     }
   }
-  const last = doc.raw.length - 1;
+  // The block ends at its end marker: the blank lines after it (`\n\n`, `\n\r`, or the empty piece after a final newline) go,
+  // and the end marker, with or without a newline of its own, gets the file's terminator like every other frame line.
+  const kept = dropTrailingBlankLines(raw, false).length;
   // A body line keeps its bytes and ends in `\n`; the last one ends in the frame's own terminator, so a
   // `\r` the body itself ends in stays apart from the one that belongs to the frame.
-  return raw.map((line, i) => {
-    // The empty piece after the block's final newline stays empty; a last line with text (a block with no final newline,
-    // or ending in a lone `\r`) is a frame line like any other and gets the file's terminator.
-    if (i === last && line === '') return line;
+  return raw.slice(0, kept).map((line, i) => {
     if (inBody[i]) return lastOfBody[i] ? `${line}${eol}` : `${line}\n`;
     return `${line.replace(/\r$/, '')}${eol}`;
   }).join('');

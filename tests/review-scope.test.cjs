@@ -134,6 +134,14 @@ describe('#4863 parseReviewScopeArgs reads only the scope flags', () => {
     parseRefused(['--plans', '20', ',21']);
   });
 
+  test('the bare word right after the --plans value is recorded, for selectReviewPlans to check against the plan ids', () => {
+    assert.equal(parseOk(['--plans', '02', '03']).plansNext, '03');
+    assert.equal(parseOk(['--plans=02', '03']).plansNext, '03');
+    assert.equal('plansNext' in parseOk(['--plans', '02']), false);
+    assert.equal('plansNext' in parseOk(['--plans', '02', '--codex', '03']), false);
+    assert.equal('plansNext' in parseOk(['03', '--plans', '02']), false);
+  });
+
   test('--plans given twice is refused', () => {
     parseRefused(['--plans', '20', '--plans', '21']);
     parseRefused(['--plans=20', '--plans=20']);
@@ -183,7 +191,7 @@ describe('#4863 parseReviewScopeArgs properties', () => {
     }));
   });
 
-  test('flag-shaped non-scope tokens inserted anywhere but after --plans never change the result', () => {
+  test('flag-shaped non-scope tokens inserted anywhere but right after --plans or its value never change the result', () => {
     fc.assert(fc.property(
       fc.array(scopeTok, { maxLength: 8 }),
       fc.array(fc.tuple(fc.nat(), fc.constantFrom(...NOISE)), { maxLength: 6 }),
@@ -191,7 +199,9 @@ describe('#4863 parseReviewScopeArgs properties', () => {
         const noisy = [...tokens];
         for (const [at, tok] of inserts) {
           const i = at % (noisy.length + 1);
-          if (i > 0 && noisy[i - 1] === '--plans') continue;
+          // Not between `--plans` and its value, nor right after the value: the next word there may be a second plan id.
+          if (i > 0 && (noisy[i - 1] === '--plans' || String(noisy[i - 1]).startsWith('--plans='))) continue;
+          if (i > 1 && noisy[i - 2] === '--plans') continue;
           noisy.splice(i, 0, tok);
         }
         const a = parseReviewScopeArgs(tokens);
@@ -310,6 +320,23 @@ describe('#4863 selectReviewPlans', () => {
     assert.deepEqual(r.matches, ['12-03', 'plans/PLAN-03.md']);
     // The full id of either is unambiguous.
     assert.deepEqual(ids(selectOk(two, ['--plans', 'plans/PLAN-03.md']).plans), ['plans/PLAN-03.md']);
+  });
+
+  test('`--plans 02 03` (a list written with a space) is refused as usage when the next word is a plan id, full or short', () => {
+    for (const tokens of [['--plans', '20', '21'], ['--plans=20', '21'], ['--plans', '20', '12-21']]) {
+      const r = select(PHASE, tokens);
+      assert.equal(r.ok, false, JSON.stringify(tokens));
+      assert.equal(r.reason, 'usage');
+      assert.ok(r.detail.startsWith('--plans takes one comma-separated list; write --plans 20,'), r.detail);
+    }
+    assert.equal(select(PHASE, ['--plans', '20', '21']).detail, '--plans takes one comma-separated list; write --plans 20,21');
+    // A flag between the value and the word means the word is not part of the list.
+    assert.equal(select(PHASE, ['--plans', '20', '--codex', '21']).ok, true);
+  });
+
+  test('a bare word after the --plans value that is no plan id (a phase number) is not refused', () => {
+    assert.deepEqual(ids(selectOk(PHASE, ['--plans', '20', '12']).plans), ['12-20']);
+    assert.deepEqual(ids(selectOk(PHASE, ['12', '--plans', '20']).plans), ['12-20']);
   });
 
   test('an exact full id wins over another plan whose short id is the same text', () => {
@@ -593,7 +620,7 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
     withTwinPlanScan(fx, (ids) => {
       const r = collectReviewPlanCandidates(fx.dir);
       assert.equal(r.ok, false);
-      assert.equal(r.reason, 'ambiguous');
+      assert.equal(r.reason, 'name_clash');
       // Plan files are listed in sorted order, and the decomposed name sorts first.
       assert.equal(r.plan, ids.nfd);
       assert.deepEqual(r.matches, [ids.nfd, ids.nfc]);
@@ -604,12 +631,12 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
     });
   });
 
-  test('the clash is settled before any plan is read: an NFC pair beside an oversize plan is plan_ambiguous, not unreadable', (t) => {
+  test('the clash is settled before any plan is read: an NFC pair beside an oversize plan is name_clash, not unreadable', (t) => {
     const fx = makePhase({});
     t.after(() => cleanup(fx.root));
     withTwinPlanScan(fx, (ids) => {
       const r = collectReviewPlanCandidates(fx.dir, { maxBytes: 64 });
-      assert.equal(r.reason, 'ambiguous', JSON.stringify(r));
+      assert.equal(r.reason, 'name_clash', JSON.stringify(r));
       assert.deepEqual(r.matches, [ids.nfd, ids.nfc]);
     }, [['12-01-PLAN.md', '#'.padEnd(65, 'x')]]);
   });
@@ -621,13 +648,13 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
     const composed = '12-\u00c5-PLAN.md';
     withScanList(fx, [[angstrom, plan()], [composed, plan()]], () => {
       const r = collectReviewPlanCandidates(fx.dir);
-      assert.equal(r.reason, 'ambiguous', JSON.stringify(r));
+      assert.equal(r.reason, 'name_clash', JSON.stringify(r));
       assert.ok(r.detail.includes('= 12-\\u212b-PLAN.md (neither NFC nor NFD)'), r.detail);
       assert.ok(r.detail.includes('= 12-\\u00c5-PLAN.md (NFC)'), r.detail);
     });
   });
 
-  test('review-scope select maps NFC-equal plan ids to review_scope_plan_ambiguous without the "name the full id" advice', (t) => {
+  test('review-scope select maps NFC-equal plan ids to review_scope_plan_name_clash (not a usage error), without the "name the full id" advice', (t) => {
     if (process.env.GSD_TEST_CLI_MODE === 'process') {
       t.skip('the plan scan is patched in this process');
       return;
@@ -636,13 +663,19 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
     t.after(() => cleanup(fx.root));
     withTwinPlanScan(fx, (ids) => {
       const err = selectCliFailure(fx.root, fx.dir, []);
-      assert.equal(err.reason, 'review_scope_plan_ambiguous');
+      assert.equal(err.reason, 'review_scope_plan_name_clash');
       assert.equal(err.plan, ids.nfd);
       assert.deepEqual(err.matches, [ids.nfd, ids.nfc]);
       assert.ok(!err.message.includes('Name the full id'), err.message);
       assert.ok(err.message.includes('same id after Unicode normalization'), err.message);
       assert.ok(err.message.includes('= 12-cafe\\u0301-PLAN.md (NFD)'), err.message);
       assert.ok(err.message.includes('= 12-caf\\u00e9-PLAN.md (NFC)'), err.message);
+      // Under the v2 exit contract the status is that of an unreadable phase directory, not of a usage error: no argv is involved.
+      const clash = selectCli(fx.root, fx.dir, [], ['--exit-contract=v2']);
+      const unreadable = selectCli(fx.root, path.join(fx.root, 'absent-phase'), [], ['--exit-contract=v2']);
+      const usageRefusal = selectCli(fx.root, fx.dir, ['--plans'], ['--exit-contract=v2']);
+      assert.equal(clash.exitCode, unreadable.exitCode);
+      assert.notEqual(clash.exitCode, usageRefusal.exitCode);
     });
   });
 
@@ -653,7 +686,7 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
       const r = select([cand(nfd), cand(nfc)], ['--plans', token]);
       assert.equal(r.ok, false, token);
       assert.deepEqual(Object.keys(r).sort(), ['detail', 'matches', 'ok', 'plan', 'reason'], JSON.stringify(r));
-      assert.equal(r.reason, 'ambiguous');
+      assert.equal(r.reason, 'name_clash');
       assert.equal(r.plan, nfd);
       assert.deepEqual(r.matches, [nfd, nfc]);
       assert.ok(r.detail.includes('= 12-cafe\\u0301-PLAN.md (NFD)') && r.detail.includes('= 12-caf\\u00e9-PLAN.md (NFC)'), r.detail);
@@ -1409,6 +1442,18 @@ describe('#4863 appendPriorReviewBlock', () => {
         assert.equal(r.ok, true, JSON.stringify(r));
         assert.ok(r.text.endsWith(`${PRIOR_REVIEW_END}${eol}`), JSON.stringify(r.text.slice(-40)));
         assert.deepEqual(parsePriorReviewEntries(r.text), parsePriorReviewEntries(handMade));
+      });
+    }
+  }
+
+  for (const [label, tail] of [['a blank line', '\n'], ['two blank lines', '\n\n'], ['a lone carriage return line', '\n\r'], ['a whitespace-only line', '\n  \n']]) {
+    for (const [fileLabel, fresh, eol] of [['an LF', '# T\n\nnew findings\n', '\n'], ['a CRLF', '# T\r\n\r\nnew findings\r\n', '\r\n']]) {
+      test(`a block file ending in ${label} after its end marker leaves ${fileLabel} REVIEWS.md ending at the marker's terminator, no blank line`, () => {
+        const withTail = block1 + tail;
+        const r = appendPriorReviewBlock(fresh, withTail);
+        assert.equal(r.ok, true, JSON.stringify(r));
+        assert.ok(r.text.endsWith(`${PRIOR_REVIEW_END}${eol}`), JSON.stringify(r.text.slice(-40)));
+        assert.deepEqual(parsePriorReviewEntries(r.text), parsePriorReviewEntries(block1));
       });
     }
   }

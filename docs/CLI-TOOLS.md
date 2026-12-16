@@ -1954,9 +1954,10 @@ Picks the plans a `/gsd-review` run covers and carries the previous `REVIEWS.md`
 
   | Reason | When | Extra JSON fields |
   |---|---|---|
-  | `usage` | `--plans` with no list, an empty list item, `--plans` twice, `--plans` with `--gaps` or `--unexecuted`, a value on `--gaps=`/`--unexecuted=`, a token starting with `,` | |
+  | `usage` | `--plans` with no list, an empty list item, `--plans` twice, `--plans` with `--gaps` or `--unexecuted`, a value on `--gaps=`/`--unexecuted=`, a token starting with `,`, a `--plans` item starting with `-`, a word right after the `--plans` list that is itself a plan id (`--plans 02 03`: write `--plans 02,03`) | |
   | `review_scope_plan_not_found` | a named id matches no plan | `missing`, `available` |
-  | `review_scope_plan_ambiguous` | a short id matches more than one plan, or two plan files have the same id after Unicode (NFC) normalization (any run, scoped or not, checked before any plan is read; the message names each file with non-ASCII escaped as `\uXXXX` and tagged `NFC`, `NFD` or `neither NFC nor NFD`, so the one to rename can be told apart) | `token` and `matches` for a short id; `plan` and `matches` for a normalization clash |
+  | `review_scope_plan_ambiguous` | a short id matches more than one plan | `token`, `matches` |
+  | `review_scope_plan_name_clash` | two plan files have the same id after Unicode (NFC) normalization (any run, scoped or not, checked before any plan is read; the message names each file with non-ASCII escaped as `\uXXXX` and tagged `NFC`, `NFD` or `neither NFC nor NFD`, so the one to rename can be told apart) | `plan`, `matches` |
   | `review_scope_empty` | `--gaps`/`--unexecuted` leave no plan | `scope` |
   | `review_scope_unreadable` | the phase directory, its `plans/` directory or a plan file cannot be read; or a plan is a symbolic link, resolves outside the phase directory, is not a regular file, is larger than 1 MiB, or has an id holding a character other than a letter, combining mark, digit, `.`, `_`, `+`, `/` or `-`, or an invisible (default-ignorable) character | `plan` when one plan is named |
 

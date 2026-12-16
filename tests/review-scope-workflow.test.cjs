@@ -154,6 +154,29 @@ describe('#4863 gather_context scope fence', () => {
       );
     });
 
+    test(`[${shell.name}] --plans 02 03 (a list written with a space) stops the run as a usage refusal`, (t) => {
+      const fx = makeFixture({ '12-01-PLAN.md': PLAN, '12-02-PLAN.md': PLAN, '12-03-PLAN.md': PLAN });
+      t.after(() => cleanup(fx.root));
+      const res = runFence(shell, scopeFence(), fx.root, {
+        runDir: fx.runDir, phaseDir: fx.phaseDir, args: '--plans 02 03',
+      });
+      assert.notStrictEqual(res.status, 0, 'a second plan id after a space must exit non-zero');
+      assert.ok(res.stderr.includes('REVIEW_SCOPE_REFUSED'), `stderr must name REVIEW_SCOPE_REFUSED: ${res.stderr}`);
+      assert.ok(res.stderr.includes('--plans takes one comma-separated list; write --plans 02,03'), res.stderr);
+      assert.ok(!fs.existsSync(path.join(fx.runDir, '.review-scope.json')), '.review-scope.json must not exist after a refusal');
+    });
+
+    test(`[${shell.name}] --plans 02 12 with no plan 12 selects plan 02 (12 is the phase number)`, (t) => {
+      const fx = makeFixture({ '12-01-PLAN.md': PLAN, '12-02-PLAN.md': PLAN, '12-03-PLAN.md': PLAN });
+      t.after(() => cleanup(fx.root));
+      const res = runFence(shell, scopeFence(), fx.root, {
+        runDir: fx.runDir, phaseDir: fx.phaseDir, args: '--plans 02 12',
+      });
+      assert.strictEqual(res.status, 0, `fence exited ${res.status}: ${res.stderr}`);
+      const scope = JSON.parse(fs.readFileSync(path.join(fx.runDir, '.review-scope.json'), 'utf8'));
+      assert.deepEqual(scope.plans.map((p) => p.id), ['12-02']);
+    });
+
     test(`[${shell.name}] a * argument is not globbed`, (t) => {
       const fx = makeFixture({
         '12-01-PLAN.md': PLAN,

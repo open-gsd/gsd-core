@@ -1731,8 +1731,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         return;
       }
       const collected = lib.collectReviewPlanCandidates(phaseDir);
-      if (!collected.ok && collected.reason === 'ambiguous') {
-        error('review-scope: ' + collected.detail, ERROR_REASON.REVIEW_SCOPE_PLAN_AMBIGUOUS, { plan: collected.plan, matches: collected.matches });
+      if (!collected.ok && collected.reason === 'name_clash') {
+        error('review-scope: ' + collected.detail, ERROR_REASON.REVIEW_SCOPE_PLAN_NAME_CLASH, { plan: collected.plan, matches: collected.matches });
         return;
       }
       if (!collected.ok) {
@@ -1749,8 +1749,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         if (sel.reason === 'plan_not_found') {
           const { missing, available } = sel;
           error('review-scope: no plan in this phase has the id ' + missing.map(formatDiagnosticToken).join(', ') + '. Plan ids: ' + (available.join(', ') || '(none)'), ERROR_REASON.REVIEW_SCOPE_PLAN_NOT_FOUND, { missing, available });
-        } else if (sel.reason === 'ambiguous') {
-          error('review-scope: ' + sel.detail, ERROR_REASON.REVIEW_SCOPE_PLAN_AMBIGUOUS, { plan: sel.plan, matches: sel.matches });
+        } else if (sel.reason === 'name_clash') {
+          error('review-scope: ' + sel.detail, ERROR_REASON.REVIEW_SCOPE_PLAN_NAME_CLASH, { plan: sel.plan, matches: sel.matches });
+        } else if (sel.reason === 'usage') {
+          error('review-scope: ' + sel.detail, ERROR_REASON.USAGE);
         } else if (sel.reason === 'plan_ambiguous') {
           const { token, matches } = sel;
           error('review-scope: the plan id ' + formatDiagnosticToken(token) + ' matches more than one plan: ' + matches.map(formatDiagnosticToken).join(', ') + '. Name the full id.', ERROR_REASON.REVIEW_SCOPE_PLAN_AMBIGUOUS, { token, matches });
