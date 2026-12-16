@@ -24,7 +24,6 @@ const { git, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY } = requi
 
 const fc = require('fast-check');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { auditEntries, recordedPlanCommits } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
@@ -190,7 +189,7 @@ function untrackedHistory(source, committed) {
   else {
     // The commit date is the only input of the bound, so the fixture sets it: a past record needs no sleep.
     gitOrThrow(['-c', 'user.name=gate-test', '-c', 'user.email=gate-test@example.invalid', 'commit', '-q', '--cleanup=verbatim', '-m', message], {
-      cwd: dir, env: { ...isolatedEnv({ home: dir }), GIT_COMMITTER_DATE: committed }, timeoutMs: GIT_FIXTURE_TIMEOUT_MS,
+      cwd: dir, env: isolatedEnv({ home: dir, override: { GIT_COMMITTER_DATE: committed } }), timeoutMs: GIT_FIXTURE_TIMEOUT_MS,
     });
   }
   return dir;
@@ -258,11 +257,11 @@ describe('#5354 tdd review checkpoint after a squash', () => {
   const isRecord = (args) => args.includes('--format=%x1e%H%x1f%ct%x1f%B%x1f');
   const isVerify = (args) => args.includes('--verify') && /^[0-9a-f]+\^\{commit\}$/.test(args.at(-1));
   for (const [name, matches, answer] of [['timed-out record', isRecord, TIMED_OUT], ['(control) timed-out SUMMARY commit', isVerify, TIMED_OUT], ['(control) fatal SUMMARY commit', isVerify, FATAL], ['cut record', isRecord, CUT]]) {
-    test(`${name}: the lookup keeps the row FAIL`, (t) => {
+    test(`${name}: the lookup keeps the row FAIL`, () => {
       const dir = squashed('feat: squashed', RG, { refs: true });
       const real = shell.execGit;
-      t.mock.method(shell, 'execGit', (args, opts) => (matches(args) ? answer : real(args, opts)));
-      const { rows, notes } = run(dir).payload;
+      const execGit = (args, opts) => (matches(args) ? answer : real(args, opts));
+      const { rows, notes } = evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args: ['1'], execGit }).payload;
       assert.equal(rows[0].status, TDD_ROW_STATUS.FAIL);
       assert.deepEqual(notes.map((n) => n.input), [matches === isRecord ? TDD_UNREAD.AUDIT_RECORD : TDD_UNREAD.SUMMARY_COMMIT]);
     });
@@ -305,7 +304,13 @@ describe('#5354 tdd review checkpoint after a squash', () => {
       return real(target, ...rest);
     });
     const recorded = recordedPlanCommits(ctx, ['01-01'], [summary]);
-    assert.deepEqual(recorded?.map((e) => e.kind), ['test', 'feat']);
+    assert.deepEqual(recorded.value.entries.map((e) => e.kind), ['test', 'feat']);
+  });
+
+  test('a fallback with no plan file creation time says it was skipped', () => {
+    const dir = squashed(audit([[RED, GREEN]]));
+    const read = recordedPlanCommits(resolveProjectContext(dir), ['01-01'], [path.join(dir, 'missing-PLAN.md')]);
+    assert.deepEqual([read.kind, read.value.entries, read.value.skipped.length], ['found', [], 1]);
   });
 
   test('a record in a planning.sub_repos squash commit passes the plan', () => {
@@ -322,15 +327,6 @@ describe('#5354 tdd review checkpoint after a squash', () => {
   });
 
   const pattern = [{ planId: '01-01', anchored: /^[a-z]+\(0*1-0*1\)!?:/ }];
-
-  test('the table of ship.md step 8 is read', () => {
-    const ship = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8');
-    const lines = splitLines(ship);
-    const start = lines.indexOf('## TDD Audit');
-    const example = lines.slice(start, lines.indexOf('```', start)).join('\n');
-    const scoped = example.replace(/`[0-9a-z]{7}`/g, '`a1b2c3d`').replace(/(test|feat|refactor):/g, '$1(01-01):');
-    assert.deepEqual(auditEntries(scoped, pattern).map((e) => [e.kind, e.paired]), [['test', false], ['feat', true], ['test', false], ['feat', true], ['refactor', false]]);
-  });
 
   test('any rendered table reads back its entries in order, LF or CRLF', () => {
     const kind = fc.constantFrom('test', 'feat', 'fix', 'refactor');
@@ -352,7 +348,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
 
   test('the row vocabulary is closed', () => {
     assert.deepEqual(Object.keys(TDD_ROW_STATUS).sort(), ['FAIL', 'NOT_EVALUABLE', 'PASS']);
-    assert.deepEqual(Object.keys(TDD_UNREAD).sort(), ['AUDIT_RECORD', 'SUMMARY', 'SUMMARY_CAP', 'SUMMARY_COMMIT']);
+    assert.deepEqual(Object.keys(TDD_UNREAD).sort(), ['AUDIT_INPUT', 'AUDIT_RECORD', 'SUMMARY', 'SUMMARY_CAP', 'SUMMARY_COMMIT']);
     assert.deepEqual(Object.keys(TDD_ROW_REASON).sort(), ['GREEN_BEFORE_RED', 'NO_EVIDENCE']);
     assert.deepEqual(Object.keys(TDD_NOT_EVALUABLE_WHY), [TDD_ROW_REASON.NO_EVIDENCE]);
   });

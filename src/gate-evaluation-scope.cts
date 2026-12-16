@@ -37,14 +37,14 @@ import { gateVerdict, gateUnreadable, gateUsageFailure, isGateUsageFailure, GATE
 import type { GateResult } from './gate-verdict.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
-import { splitLines } from './text-lines.cjs';
 import { collectSections } from './markdown-sectionizer.cjs';
+import { findTableWithColumns } from './markdown-table.cjs';
 import { tryWithinRoot, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
 import { readPlanScanEvidence, statEvidence, evidenceFound, evidenceNone, evidenceUnreadable } from './gate-evidence.cjs';
-import type { Evidence } from './gate-evidence.cjs';
+import type { Evidence, Observed } from './gate-evidence.cjs';
 import { requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -517,19 +517,28 @@ export interface RecordedCommit {
   paired: boolean;
 }
 
+/** The columns of the `## TDD Audit` table (ship.md step 8); each cell is `` `sha` subject`` or `—`. */
+const AUDIT_TEST_COLUMN = 'Test commit';
+const AUDIT_IMPL_COLUMN = 'Impl commit';
+
+const NO_BIRTH_TIME = 'no plan file creation time for the fallback';
+
+/** The subject of a `` `sha` subject`` cell, or null for an empty one (`—`). */
+const auditCellSubject = (cell: string | undefined): string | null => /^`[0-9a-f]{4,40}`\s+(.+)$/.exec(cell ?? '')?.[1] ?? null;
+
 /** The table entries of one commit message, in table order. A subject matches its plan as a live one does. */
 export function auditEntries(message: string, patterns: readonly { planId: string; anchored: RegExp }[]): RecordedCommit[] {
   const entries: RecordedCommit[] = [];
   for (const section of collectSections(message, () => true)) {
     if (section.heading.level !== 2 || section.heading.text !== 'TDD Audit') continue;
-    for (const line of splitLines(section.body)) {
-      if (!line.startsWith('|')) continue;
-      [...line.matchAll(/\|\s*`[0-9a-f]{4,40}`\s+/g)].forEach((cell, index) => {
-        const subject = line.slice(cell.index + cell[0].length);
-        const kind = subjectKind(subject);
-        const plan = patterns.find((p) => p.anchored.test(subject));
-        if (kind && plan) entries.push({ planId: plan.planId, kind, paired: index > 0 });
-      });
+    const table = findTableWithColumns(section.body, [AUDIT_TEST_COLUMN, AUDIT_IMPL_COLUMN]);
+    for (const row of table?.rows ?? []) {
+      const test = auditCellSubject(row[AUDIT_TEST_COLUMN]);
+      for (const [subject, paired] of [[test, false], [auditCellSubject(row[AUDIT_IMPL_COLUMN]), test !== null]] as const) {
+        const kind = subject === null ? undefined : subjectKind(subject);
+        const plan = subject === null ? undefined : patterns.find((p) => p.anchored.test(subject));
+        if (kind && plan) entries.push({ planId: plan.planId, kind, paired });
+      }
     }
   }
   return entries;
@@ -541,13 +550,18 @@ export function auditEntries(message: string, patterns: readonly { planId: strin
  * that tracks any of `planFiles`, only messages of commits in their history count, followed through exact moves
  * (an archived or migrated phase), so a same-named phase elsewhere, or an earlier milestone with reset phase
  * numbers, earns nothing; a repo that tracks none of them (`commit_docs` false) reads only messages newer than the
- * oldest plan file on disk, and none when the file system gives no creation time. `null` when git could not answer,
- * which is not "no record".
+ * oldest plan file on disk, and none when the file system gives no creation time. `unreadable` when git could not
+ * answer, which is not "no record". `skipped` names each input that was dropped (a plan id no commit subject can
+ * match, the fallback with no creation time), so the caller can say the record was not read in full.
  */
-export function recordedPlanCommits(ctx: ProjectContext, planIds: readonly string[], planFiles: readonly string[]): RecordedCommit[] | null {
+export function recordedPlanCommits(
+  ctx: ProjectContext, planIds: readonly string[], planFiles: readonly string[], execGit?: GitRunner,
+): Observed<{ entries: RecordedCommit[]; skipped: string[] }> {
   requireProjectContext(ctx, 'recordedPlanCommits');
+  const skipped: string[] = [];
   const patterns = planIds.flatMap((planId) => {
     const anchored = planSubjectMatcher(ctx, planId);
+    if (anchored === null) skipped.push(`plan id ${planId} matches no commit subject`);
     return anchored === null ? [] : [{ planId, anchored }];
   });
   // `%x1e` opens a record, so the `--name-status` lines of a followed log stay with their commit.
@@ -559,7 +573,7 @@ export function recordedPlanCommits(ctx: ProjectContext, planIds: readonly strin
   const born = births.length > 0 && births.every((b) => b > 0) ? Math.min(...births) : 0;
   const recorded: RecordedCommit[] = [];
   try {
-    for (const git of commitGits(ctx, execGitSeam)) {
+    for (const git of commitGits(ctx, execGit ?? execGitSeam)) {
       const commits = new Map<string, { time: number; message: string }>();
       const collect = (args: string[]): boolean => {
         const records: [string, { time: number; message: string }][] = [];
@@ -579,24 +593,25 @@ export function recordedPlanCommits(ctx: ProjectContext, planIds: readonly strin
       // No plan file has history: the record is in a commit made after the plan files first existed on disk.
       // Without a birth time nothing proves that, so nothing is read.
       if (!tracked && born > 0) collect(['--fixed-strings', '--grep=## TDD Audit', `--since=${born} +0000`, 'HEAD']);
+      else if (!tracked && !skipped.includes(NO_BIRTH_TIME)) skipped.push(NO_BIRTH_TIME);
       for (const { message } of [...commits.values()].sort((a, b) => a.time - b.time)) recorded.push(...auditEntries(message, patterns));
     }
   } catch (error) {
-    if (error instanceof ScopeUnreadable) return null;
+    if (error instanceof ScopeUnreadable) return { kind: 'unreadable', reason: error.reason };
     throw error;
   }
-  return recorded;
+  return evidenceFound({ entries: recorded, skipped });
 }
 
 /**
  * The subject of commit `sha`, from the first repo of `commitGits` that holds it (#5354): `none` when no repo knows
  * it, `unreadable` when git could not answer (a timeout, no git, an unsafe argument): not a "none".
  */
-export function commitSubject(ctx: ProjectContext, sha: string): Evidence<string> {
+export function commitSubject(ctx: ProjectContext, sha: string, execGit?: GitRunner): Evidence<string> {
   requireProjectContext(ctx, 'commitSubject');
   if (!isSafeRefArgument(sha)) return evidenceUnreadable('unsafe revision argument');
   try {
-    for (const git of commitGits(ctx, execGitSeam)) {
+    for (const git of commitGits(ctx, execGit ?? execGitSeam)) {
       if (gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]) === null) continue;
       return evidenceFound(git(['log', NO_SHOW_SIGNATURE, '-1', '--format=%s', sha, '--']));
     }

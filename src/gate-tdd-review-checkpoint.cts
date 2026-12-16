@@ -36,6 +36,7 @@ import type { GateResult } from './gate-verdict.cjs';
 import { resolvePhaseDir } from './gate-phase-context.cjs';
 import { readDirEvidence, readPlanSetEvidence, readTextEvidence } from './gate-evidence.cjs';
 import type { RecordedCommit } from './gate-evaluation-scope.cjs';
+import type { GitRunner } from './gate-evaluation-scope.cjs';
 import { resolveEvaluationScope, commitIsAncestor, recordedPlanCommits, extractTaskCommitRefs, commitSubject, subjectKind, planSubjectMatcher } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
@@ -60,7 +61,7 @@ interface TddPlanRowBase {
 export const TDD_ROW_STATUS = Object.freeze({ PASS: 'Pass', FAIL: 'FAIL', NOT_EVALUABLE: 'NotEvaluable' } as const);
 
 /** An input a row could not read, listed in the payload `notes` and printed under the table (ADR-3473 §4). */
-export const TDD_UNREAD = Object.freeze({ SUMMARY: 'summary', SUMMARY_COMMIT: 'summary_commit', SUMMARY_CAP: 'summary_cap', AUDIT_RECORD: 'audit_record' } as const);
+export const TDD_UNREAD = Object.freeze({ SUMMARY: 'summary', SUMMARY_COMMIT: 'summary_commit', SUMMARY_CAP: 'summary_cap', AUDIT_RECORD: 'audit_record', AUDIT_INPUT: 'audit_input' } as const);
 
 interface TddNote {
   planId: string;
@@ -73,6 +74,7 @@ const TDD_UNREAD_WHY: Readonly<Record<TddNote['input'], string>> = Object.freeze
   [TDD_UNREAD.SUMMARY_COMMIT]: 'SUMMARY task commit not read',
   [TDD_UNREAD.SUMMARY_CAP]: 'SUMMARY task commits not checked',
   [TDD_UNREAD.AUDIT_RECORD]: 'TDD Audit record not read',
+  [TDD_UNREAD.AUDIT_INPUT]: 'TDD Audit record not read in full',
 });
 
 export const TDD_ROW_REASON = Object.freeze({
@@ -230,7 +232,7 @@ export const SUMMARY_REFS_MAX = 64;
  * gone. A hash no repo knows was pruned. A known one ties to the plan only through a `test(<plan>):` subject, so
  * another plan's or branch's commits earn nothing. A lookup git cannot answer is not "gone".
  */
-function ranWithoutReachableCommits(ctx: ProjectContext, phaseDir: string, planPath: string, planId: string, notes: TddNote[]): boolean {
+function ranWithoutReachableCommits(ctx: ProjectContext, phaseDir: string, planPath: string, planId: string, notes: TddNote[], execGit?: GitRunner): boolean {
   for (const candidate of summaryCandidates(toPosixPath(path.relative(phaseDir, planPath)))) {
     const summary = readTextEvidence(path.join(phaseDir, candidate));
     if (summary.kind === 'none') continue;
@@ -245,7 +247,7 @@ function ranWithoutReachableCommits(ctx: ProjectContext, phaseDir: string, planP
     }
     const subjects: string[] = [];
     for (const ref of refs) {
-      const subject = commitSubject(ctx, ref);
+      const subject = commitSubject(ctx, ref, execGit);
       if (subject.kind === 'unreadable') {
         notes.push({ planId, input: TDD_UNREAD.SUMMARY_COMMIT, detail: `${ref} (${subject.reason})` });
         return false;
@@ -258,7 +260,7 @@ function ranWithoutReachableCommits(ctx: ProjectContext, phaseDir: string, planP
   return false;
 }
 
-export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
+export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: readonly string[]; execGit?: GitRunner }): GateResult {
   requireProjectContext(input.ctx, 'evaluateTddReviewCheckpoint');
   const ctx = input.ctx;
   const phase = input.args[0] || '';
@@ -401,12 +403,14 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
       ...recordIds.flatMap((id) => [`${id}-PLAN.md`, `${id}-SUMMARY.md`].map((name) => path.join(path.dirname(planPath), name))),
       ...summaryCandidates(toPosixPath(path.relative(phaseDir, planPath))).map((name) => path.join(phaseDir, name)),
     ];
-    const recorded = passed ? null : recordedPlanCommits(ctx, recordIds, [...new Set(recordFiles)]);
+    const read = passed ? null : recordedPlanCommits(ctx, recordIds, [...new Set(recordFiles)], input.execGit);
+    const recorded = read?.kind === 'found' ? read.value.entries : null;
     const record = recorded === null ? undefined : recordedEvidence(planId, recorded);
-    if (!passed && recorded === null) notes.push({ planId, input: TDD_UNREAD.AUDIT_RECORD, detail: 'git could not answer' });
+    if (read?.kind === 'unreadable') notes.push({ planId, input: TDD_UNREAD.AUDIT_RECORD, detail: read.reason });
+    if (read?.kind === 'found') for (const skipped of read.value.skipped) notes.push({ planId, input: TDD_UNREAD.AUDIT_INPUT, detail: skipped });
     const recordPass = record !== undefined && record.greenBy.length > 0;
     const noEvidence = answered && commits.length === 0 && recorded !== null && !recorded.some((c) => c.planId === planId)
-      && ranWithoutReachableCommits(ctx, phaseDir, planPath, planId, notes);
+      && ranWithoutReachableCommits(ctx, phaseDir, planPath, planId, notes, input.execGit);
     // Both commit kinds exist but no GREEN follows a RED: its own reason. A row that fails for a
     // missing commit keeps the exact shape it always had (`missing` already says why).
     const verdict: TddRowVerdict = passed || recordPass
