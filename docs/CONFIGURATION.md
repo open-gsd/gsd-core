@@ -64,6 +64,7 @@ The block below is a reference sample with default values. It is not the file `/
     "cross_ai_command": null,
     "cross_ai_timeout": 300,
     "test_gate_timeout": 600,
+    "post_merge_gate": "always",
     "security_enforcement": true,
     "security_asvs_level": 1,
     "security_block_on": "high",
@@ -489,6 +490,7 @@ All workflow toggles follow the **absent = enabled** pattern. If a key is missin
 | `workflow.cross_ai_command` | string | (none) | Shell command template for cross-AI execution. Receives the phase prompt via stdin. Must produce SUMMARY.md-compatible output. Required when `cross_ai_execution` is `true`. Added in v1.36 |
 | `workflow.cross_ai_timeout` | number | `300` | Timeout in seconds for cross-AI execution commands. Prevents runaway external processes. Added in v1.36 |
 | `workflow.test_gate_timeout` | number | `600` | Wall-clock timeout (seconds) for a verification test gate; a watch-mode runner (vitest/jest) that never exits is aborted after this budget instead of hanging the orchestrator (#1857) |
+| `workflow.post_merge_gate` | enum | `always` | When `/gsd-execute-phase` runs the post-merge build and test gate (#5822): `always` or `on_merge`. `always` runs it after every wave. `on_merge` skips it, together with the dependency install that runs before its build (#6511), when `workflow.use_worktrees` reads `false` (serial mode, where a wave merges no worktree branch) and `HEAD^2` does not resolve, and prints a line naming the reason. The check reads `workflow.use_worktrees` the way `/gsd-execute-phase` does, so on a runtime installed without worktree isolation an absent key reads `false`. It does not read `ISOLATION`, the isolation mode `/gsd-execute-phase` resolves for a run: with `workflow.use_worktrees` on, `on_merge` runs the gate as `always` does, including a run whose isolation falls back to `none`. Both keys are read when the gate runs, so change `workflow.use_worktrees` between phases, not during one |
 | `workflow.ai_integration_phase` | boolean | `true` | Enable the `/gsd-ai-integration-phase` command. When `false`, the command exits with a configuration gate message |
 | `workflow.api_coverage_gate` | boolean | `true` | Require an explicit API-coverage decision before a phase that integrates an external API/SDK/service can seal. At `plan:pre` the planner is prompted to produce a `COVERAGE.md` matrix (full coverage by default, every opt-out reasoned); at `verify:pre` a blocking gate fails the seal unless the matrix is complete. Independent of `ai_integration_phase` (#1562). A phase whose scope cannot be established at all (no plan body and no roadmap section) is held rather than passed, reporting `scope_unavailable` — see [Resolve a skipped capability probe](how-to/resolve-a-skipped-capability-probe.md) (#3909) |
 | `workflow.auto_prune_state` | boolean | `false` | When `true`, automatically prune stale entries from STATE.md at phase boundaries instead of prompting |
@@ -2008,6 +2010,21 @@ On the Claude runtime, tier resolution stays on Claude Code's adaptive tier alia
 | `balanced` | Opus for planning only, Sonnet for everything else | Normal development (default) |
 | `budget` | Sonnet for code-writing, Haiku for research/verification | High-volume work, less critical phases |
 | `inherit` | All agents use current session model | Dynamic model switching, **non-Anthropic providers** (OpenRouter, local models) |
+
+### Claude Code session advisor (#6208, #4796)
+
+The advisor is a Claude Code setting, not a GSD key. GSD reads it and reports it, and never sets it. On Claude Code, `/gsd-plan-phase`, `/gsd-execute-phase` and `/gsd-debug` print one line at startup when it matters:
+
+- **Advisor set** (any profile; all three commands): names the advisor model, says that every agent the run spawns inherits it and that each advisor call re-sends that agent's full transcript, uncached, and names the off switches (`/advisor off`, `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`).
+- **No advisor set** (`budget` or `balanced` profile; `/gsd-execute-phase` and `/gsd-debug` only): points to ["When it's worth enabling"](../gsd-core/references/model-profiles.md#when-its-worth-enabling) and states the same per-call cost.
+
+GSD reads `advisorModel` from Claude Code's managed, project-local (`.claude/settings.local.json`), project (`.claude/settings.json`) and user (`~/.claude/settings.json`, or `$CLAUDE_CONFIG_DIR/settings.json`) settings, in that precedence order. `CLAUDE_CODE_DISABLE_ADVISOR_TOOL` set to anything other than empty, `0` or `false` counts as no advisor. The line never blocks and changes nothing. GSD prints nothing in these cases:
+
+- the runtime is not Claude Code;
+- a settings file at or above the winning scope cannot be parsed;
+- the winning value is not a model id made of `A-Za-z0-9._:/@-`. GSD never echoes such a value.
+
+An advisor set for one session with `--advisor`, a `--settings` file, and managed settings delivered by MDM or the Windows registry are not visible to GSD. `gsd-tools resolve-model` reports an active advisor as `host_modifiers.advisor` ([CLI tools](CLI-TOOLS.md#model-resolution)).
 
 ---
 
