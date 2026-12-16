@@ -1414,10 +1414,10 @@ describe('bug #5182 — the stall watch observes a GSD-owned return receipt, nev
     const sites = [
       ['planner', sectionOf(plan, PLANNER_SECTION), PLAN_GLOB, ['## PLANNING COMPLETE', '## PHASE SPLIT RECOMMENDED', '## ⚠ Source Audit', '## CHECKPOINT REACHED', '## PLANNING INCONCLUSIVE'], ['`marker_received` -> step 9', '`stalled` -> 9a']],
       ['checker', sectionOf(plan, CHECKER_SECTION), PLAN_GLOB, ['## VERIFICATION PASSED', '## ISSUES FOUND'], []],
-      ['revision', sectionOf(plan, REVISION_SECTION), PLAN_GLOB, ['## REVISION COMPLETE', '## REVISION_CONFLICT'], []],
+      ['revision', sectionOf(plan, REVISION_SECTION), PLAN_GLOB, ['## REVISION COMPLETE', '## REVISION_CONFLICT', '## PLANNING INCONCLUSIVE'], []],
       // The chunked binds sit before each Agent() call (row "each chunked site binds ...").
-      ['chunked outline', sectionOf(chunked, ['### 8.5.1 Outline Phase', '### 8.5.2 Per-Plan Tasks']), '"$OUTLINE_FILE"', ['## OUTLINE COMPLETE'], []],
-      ['chunked per-plan', sectionOf(chunked, ['### 8.5.2 Per-Plan Tasks', '\u0000']), '"$PLAN_FILE"', ['## PLAN COMPLETE'], ['for THAT entry']],
+      ['chunked outline', sectionOf(chunked, ['### 8.5.1 Outline Phase', '### 8.5.2 Per-Plan Tasks']), '"$OUTLINE_FILE"', ['## OUTLINE COMPLETE', '## PLANNING INCONCLUSIVE'], []],
+      ['chunked per-plan', sectionOf(chunked, ['### 8.5.2 Per-Plan Tasks', '\u0000']), '"$PLAN_FILE"', ['## PLAN COMPLETE', '## PLANNING INCONCLUSIVE'], ['for THAT entry']],
     ];
     let ran = 0;
     for (const [label, section, artifact, markers, tokens] of sites) {
@@ -1564,6 +1564,21 @@ describe('bug #5182 — the stall watch observes a GSD-owned return receipt, nev
     fs.writeFileSync(f.receipt, '## REVISION_CONFLICT\n');
     assert.equal(watch(NOW - 5 * 60, f.receipt, `${f.fwd}/*-PLAN.md`, revision.markers, { interval: 5 }), 'marker_received');
   });
+
+  for (const [label, loadSection] of [
+    ['revision', () => sectionOf(readPlanPhase(), REVISION_SECTION)],
+    ['chunked outline', () => sectionOf(readChunkedPlanningMode(), ['### 8.5.1 Outline Phase', '### 8.5.2 Per-Plan Tasks'])],
+    ['chunked per-plan', () => sectionOf(readChunkedPlanningMode(), ['### 8.5.2 Per-Plan Tasks', '\u0000'])],
+  ]) {
+    test(`an inconclusive ${label} receipt ends the wait`, (t) => {
+      const f = fixture(t);
+      const marker = '## PLANNING INCONCLUSIVE';
+      const { markers } = watchCallOf(loadSection());
+      fs.writeFileSync(f.receipt, `${marker}\n`);
+      assert.equal(watch(NOW - 60, f.receipt, f.noPlans, markers), 'marker_received');
+      assert.equal(watch(NOW - 60, f.receipt, f.noPlans, markers.filter((entry) => entry !== marker)), 'waiting');
+    });
+  }
 
   // Preservation row (green on next too): the receipt must not weaken the stall exit.
   // Boundary triple on the 10-minute threshold (600 s), against the injected clock.
