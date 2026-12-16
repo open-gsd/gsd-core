@@ -91,7 +91,7 @@ describe('#6331 (real process: a hang must fail the row, not the file): tryFileH
       fs.fstatSync = realFstat;
       process.stdout.write(JSON.stringify({ h }));
     `;
-    const r = requireExited(runNode(['-e', script], { killSignal: 'SIGKILL' }), 'the read of a file shorter than fstat says');
+    const r = requireExited(runNode(['-e', script], { killSignal: 'SIGKILL' }), 'tryFileHash over a file shorter than fstat reports');
     assert.equal(r.exitCode, 0, r.summary);
     // An early end of file means the file changed while it was read, so no partial hash is
     // returned, even when the size is back to what fstat said.
