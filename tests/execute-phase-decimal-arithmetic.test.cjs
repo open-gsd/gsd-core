@@ -33,10 +33,14 @@ const COMPLETION_RECONCILIATION = path.join(__dirname, '..', 'gsd-core', 'workfl
 const TDD_REF = path.join(__dirname, '..', 'gsd-core', 'references', 'tdd.md');
 
 // #7224: every bash run goes through the process seam: on win32 `bash` resolves to Git for Windows'
-// bash (#5082), the seam's backstop is the only bound (no per-file wall-clock timeout), and a run
-// that did not complete (timed out, killed, never started) throws naming its outcome.
+// bash (#5082), the seam's backstop is the only bound (no per-file wall-clock bound), and a run
+// that did not complete (killed, never started, or past the backstop) throws naming its outcome.
+// LC_ALL=C keeps bash's own messages in English, so a stderr assertion holds under any host locale.
 function runBash(script, label) {
-  return requireExited(runHook('-c', [script], { interpreter: 'bash' }), label);
+  return requireExited(
+    runHook('-c', [script], { interpreter: 'bash', env: { ...process.env, LC_ALL: 'C' } }),
+    label,
+  );
 }
 
 // The fixed transformation, parameterized by (source variable, target prefix) — this
@@ -105,7 +109,7 @@ describe('#4619 — execute-phase decimal/N-segment phase-number arithmetic', ()
     assertSeamExit(assert, r, 0, `matchAll ${re}`);
     const output = r.stdout;
     const results = new Array(cases.length).fill(null);
-    for (const line of output.trim().split('\n')) {
+    for (const line of splitLines(output.trim())) {
       const [idx, flag] = line.split(':');
       results[Number(idx)] = flag === '1';
     }
