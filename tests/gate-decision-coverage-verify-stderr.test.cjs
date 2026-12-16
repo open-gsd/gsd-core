@@ -17,7 +17,6 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 const { runNode, assertSeamExit, requireExited } = require('./helpers/process-seam.cjs');
 
@@ -64,7 +63,6 @@ describe('decision-coverage-verify on a non-git project directory', () => {
         process.stdout.write(JSON.stringify(result));
       `;
       const child = runNode(['-e', code], {
-        timeoutMs: PROBE_TIMEOUT_MS,
         // Keep git from walking up into an enclosing repository: the project dir must be non-git.
         env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(fs.realpathSync(dir)) },
       });
@@ -107,7 +105,7 @@ describe('decision-coverage-verify on a non-git project directory', () => {
     try {
       const child = requireExited(runNode(
         ['-e', `require('node:child_process').execFileSync('git', ['log', '-n', '1'], { cwd: ${JSON.stringify(dir)}, encoding: 'utf-8' })`],
-        { timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(fs.realpathSync(dir)) } },
+        { env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(fs.realpathSync(dir)) } },
       ), 'control child');
       assert.match(child.stderr, /not a git repository/i);
     } finally {

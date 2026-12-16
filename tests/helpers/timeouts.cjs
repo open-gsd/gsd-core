@@ -54,13 +54,13 @@ const { DEFAULT_GIT_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./git-fixtur
 const { DEFAULT_TIMEOUT_MS: SEAM_FALLBACK_TIMEOUT_MS } = require('./process-seam.cjs');
 
 /**
- * A single short CLI query or `node -e` probe against a temp fixture —
- * e.g. reading back a version string or a small piece of emitted state.
- * The observed range is in the evidence entry below.
+ * No longer bounds any test spawn: #6059, under epic #7174, removed it from every
+ * process-seam site, and those spawns finish on child exit. The value remains only
+ * for kill timers around deliberately non-exiting children, values passed to product
+ * code under test (runBoundedShell, execArgvQuarantined), and stall-leftovers' derived
+ * kill bound. #7174 retires those uses.
  *
- * Evidence (TIMEOUT_EVIDENCE.PROBE_TIMEOUT_MS): worst observed 7424ms on darwin (p50 111ms, p99 3411ms of recorded spawns),
- * margin 2.02x; CI seam spawn-stall records, 196 runs since 2026-10-28 (including the #6134 PR run).
- * Every call site spawns through the seam (#6059).
+ * Evidence: TIMEOUT_EVIDENCE.PROBE_TIMEOUT_MS (test-backstop).
  */
 const PROBE_TIMEOUT_MS = 15000;
 
@@ -422,7 +422,6 @@ const CI_SOURCE = 'seam:spawn-stall records (every seam spawn that ran >= 2000ms
 const CI_WINDOW = 'test.yml runs (push and merge_group events, status success) created after 2026-10-25: 188 runs contained test-timings data (of 228 run directories downloaded), 1181 lane artifacts (win32 564, darwin 188, linux 429), spawn startedAt 2026-10-25T22:57:17.847Z to 2026-11-08T21:29:42.912Z';
 const MODERATE_SOURCE = `${CI_SOURCE}; plus the 2 win32 seam:spawn-stall records (15020ms killed, 10972ms) of the tests/codex-config-install.test.cjs validate-agents site in Tests run 43090201759, credited by hand because that site ran at its previous PROBE_TIMEOUT_MS value (#6143)`;
 const MODERATE_WINDOW = `${CI_WINDOW}; plus 2 records (not lanes) from Tests run 43090201759 (2026-11-11, push, conclusion failure, windows-latest shard 1/3), outside the window's success filter`;
-const PROBE_CI_WINDOW = 'test.yml runs within the 14-day test-timings artifact retention on 2026-11-11 (push and merge_group events, status success, created 2026-10-28 or later) plus the PR #6134 pull_request run 43022597062: 196 runs contained test-timings data, 1347 lane artifacts (win32 585, darwin 195, linux 567), spawn startedAt 2026-10-28T14:26:57.755Z to 2026-11-11T13:07:33.584Z';
 const HARNESS_SOURCE = 'local harness through the process seam, 50 spawns per entry (a script and invocation variant, or a git subcommand): SCAN_USAGE_ERROR 8 entries, MALFORMED_INPUT_HOOK 3 entries, REAL_REPO_GIT 7 entries; these call sites were moved onto the seam in this change, so CI lanes in the window ran their previous form and are not counted';
 const HARNESS_WINDOW = 'run 2026-11-08: darwin node v26.13.0; linux node v24.22.2; win32 not measured';
 
@@ -432,7 +431,7 @@ const HARNESS_WINDOW = 'run 2026-11-08: darwin node v26.13.0; linux node v24.22.
  * Rules: TESTING-STANDARDS.md "Every new or changed timeout constant states its evidence".
  */
 const TIMEOUT_EVIDENCE = Object.freeze({
-  PROBE_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 7424, worstPlatform: 'darwin', p50Ms: 111, p99Ms: 3411, samples: { win32: 12, darwin: 516, linux: 407 }, lanes: { win32: 585, darwin: 195, linux: 567 }, unmeasuredPlatforms: [], unseenSites: 0, source: CI_SOURCE, window: PROBE_CI_WINDOW },
+  PROBE_TIMEOUT_MS: { kind: 'test-backstop', reason: 'bounds no test spawn since #6059 (epic #7174); remaining uses are kill timers around deliberately non-exiting children, bounds passed to product code under test, and stall-leftovers derived kill bound' },
   HOOK_FANOUT_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 23514, worstPlatform: 'win32', p50Ms: 2326, p99Ms: 7563, samples: { win32: 266, darwin: 978, linux: 173 }, lanes: { win32: 564, darwin: 188, linux: 429 }, unmeasuredPlatforms: [], unseenSites: 0, source: CI_SOURCE, window: CI_WINDOW },
   GIT_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 4669, worstPlatform: 'win32', p50Ms: 2344, p99Ms: 4669, samples: { win32: 12 }, lanes: { win32: 551, darwin: 188, linux: 429 }, unmeasuredPlatforms: [], unseenSites: 60, unseenSitesTrackedBy: '#6060', source: CI_SOURCE, window: CI_WINDOW },
   GIT_FIXTURE_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 10114, worstPlatform: 'win32', p50Ms: 2558, p99Ms: 7180, samples: { win32: 116, darwin: 4, linux: 148 }, lanes: { win32: 564, darwin: 188, linux: 429 }, unmeasuredPlatforms: [], unseenSites: 9, unseenSitesTrackedBy: '#6060', source: CI_SOURCE, window: CI_WINDOW },

@@ -14,7 +14,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const { createTempProject, cleanup, installSpawnEnv } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 // Async on purpose: the in-process fixture servers must keep serving while the child calls them
@@ -61,7 +60,7 @@ describe('openai-http execution requests never follow a redirect (#5433)', () =>
     fs.writeFileSync(promptFile, 'PLAN-TEXT-WITH-REPO-CONTENT');
     const r = await runNode(
       [TOOLS, 'review-lane', 'invoke', '--slug', 'ollama', '--run-dir', runDir, '--repo-root', proj, '--prompt-file', promptFile],
-      { cwd: proj, env: installSpawnEnv(), timeoutMs: PROBE_TIMEOUT_MS, holdStdin: true },
+      { cwd: proj, env: installSpawnEnv(), holdStdin: true },
     );
     assertSeamExit(assert, r, 0, 'review-lane invoke failed');
     return { result: JSON.parse(r.stdout), review: fs.readFileSync(path.join(runDir, 'gsd-review-ollama.md'), 'utf8') };

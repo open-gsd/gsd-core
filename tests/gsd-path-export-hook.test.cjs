@@ -17,7 +17,6 @@ const path = require('node:path');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const HOOK_SOURCE = path.join(__dirname, '..', 'hooks', 'gsd-path-export.js');
@@ -43,7 +42,7 @@ describe('gsd-path-export SessionStart hook (#5465)', () => {
   const run = (configDir, env = {}) => runHook(
     path.join(configDir, 'hooks', 'gsd-path-export.js'),
     [],
-    { timeoutMs: PROBE_TIMEOUT_MS, input: '{}', env: { PATH: process.env.PATH, ...env } },
+    { input: '{}', env: { PATH: process.env.PATH, ...env } },
   );
 
   beforeEach(() => {
@@ -115,7 +114,7 @@ describe('gsd-path-export SessionStart hook (#5465)', () => {
       return;
     }
     // Executing the line in a shell must put exactly the bin directory on PATH.
-    const shell = runHook('-c', [`${line}; printf %s "$PATH"`], { interpreter: 'sh', timeoutMs: PROBE_TIMEOUT_MS, env: { PATH: '/usr/bin:/bin' } });
+    const shell = runHook('-c', [`${line}; printf %s "$PATH"`], { interpreter: 'sh', env: { PATH: '/usr/bin:/bin' } });
     assertSeamExit(assert, shell, 0);
     assert.strictEqual(shell.stdout, `${bin}:/usr/bin:/bin`);
   });

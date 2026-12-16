@@ -13,7 +13,6 @@ const os = require('node:os');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, captureConsole } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const HOOK = path.join(__dirname, '..', 'hooks', 'gsd-pause-hook.js');
@@ -541,7 +540,7 @@ describe('never fails a session (ADR-7025 Decision 5)', () => {
   for (const [label, stdin] of [['empty stdin', ''], ['garbage', 'not json'], ['an array', '[]'], ['null', 'null'], ['a number', '5']]) {
     test(`scriptNeverExitsNonZero: ${label}`, () => {
       const cwd = tmp();
-      const r = runHook(HOOK, [], { input: stdin, cwd, timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_HOME: tmp() } });
+      const r = runHook(HOOK, [], { input: stdin, cwd, env: { ...process.env, GSD_HOME: tmp() } });
       assertSeamExit(assert, r, 0);
       assert.equal(r.stdout, '');
     });
@@ -554,7 +553,6 @@ describe('never fails a session (ADR-7025 Decision 5)', () => {
     const r = runHook(HOOK, [], {
       input: JSON.stringify({ session_id: 's1', cwd, hook_event_name: 'Stop', stop_hook_active: false }),
       cwd,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, GSD_HOME: tmp() },
     });
     assertSeamExit(assert, r, 0);

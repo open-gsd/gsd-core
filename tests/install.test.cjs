@@ -43,7 +43,7 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const pkg = require('../package.json');
 
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
-const { PROBE_TIMEOUT_MS, QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 // Fixture-JSON value (seconds, not ms) simulating the PRE-migration legacy
 // settings.json hook-entry timeout under test (#3981-style migration test).
@@ -1021,7 +1021,7 @@ describe('install — changeset CLI lands at scripts/changeset/cli.cjs (#935)', 
     install(false, 'claude');
     const claudeDir = path.join(tmpDir, '.claude');
     const cliPath = path.join(claudeDir, 'scripts', 'changeset', 'cli.cjs');
-    const result = runNode([cliPath, '--help'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode([cliPath, '--help']);
     // --help exits with code 1 (usage shown), but must NOT throw a MODULE_NOT_FOUND error
     assert.ok(
       !result.stderr.includes('MODULE_NOT_FOUND'),
@@ -1059,7 +1059,6 @@ describe('install — changeset CLI lands at scripts/changeset/cli.cjs (#935)', 
     const [latest, previous] = releases;
     const result = runNode(
       [cliPath, 'extract', '--from', previous, '--to', latest, '--changelog', changelogPath, '--json'],
-      { timeoutMs: PROBE_TIMEOUT_MS },
     );
     // extract must NOT throw a MODULE_NOT_FOUND or Cannot find module error
     assert.ok(
@@ -1156,7 +1155,7 @@ describe('install — fix-slash-commands.cjs lands at scripts/fix-slash-commands
     const gsdToolsPath = path.join(claudeDir, 'gsd-core', 'bin', 'gsd-tools.cjs');
     assert.ok(fs.existsSync(gsdToolsPath), 'pre-condition: gsd-tools.cjs must be installed');
     const result = requireExited(
-      runNode([gsdToolsPath, 'query', 'init.new-project'], { timeoutMs: PROBE_TIMEOUT_MS }),
+      runNode([gsdToolsPath, 'query', 'init.new-project']),
       'gsd-tools.cjs query init.new-project',
     );
     assert.ok(
@@ -1428,7 +1427,7 @@ describe('install — --devin-desktop CLI flag routes to windsurf runtime (#792)
 // retired --gemini (the parser refuses it) and omitted flags the parser accepts.
 describe('install — --help matches the accepted flags (#6743)', () => {
   const helpText = () => {
-    const r = runNode([path.join(__dirname, '..', 'bin', 'install.js'), '--help'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([path.join(__dirname, '..', 'bin', 'install.js'), '--help']);
     assert.equal(r.exitCode, 0, `--help must exit 0, got ${r.exitCode}: ${r.stderr}`);
     return r.stdout;
   };

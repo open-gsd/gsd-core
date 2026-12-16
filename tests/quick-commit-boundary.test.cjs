@@ -305,7 +305,6 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
 // the primary checkout, so the orchestrator's later `${QUICK_DIR}` check holds.
 {
   const { runHook } = require('./helpers/process-seam.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const { createTempGitProject, cleanup } = require('./helpers.cjs');
   const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
   const quickMd = fs.readFileSync(path.join(WORKFLOWS_DIR, 'quick.md'), 'utf-8');
@@ -335,7 +334,7 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
       const taskDir = path.join(root, '.planning', 'quick', '261016-abc-x');
       fs.mkdirSync(taskDir, { recursive: true });
       const run = (quickDir) => runHook('-c', [`QUICK_DIR="$1"\n${block}\nprintf '%s' "$QUICK_DIR_REL"`, 'sh', quickDir], {
-        interpreter: 'bash', cwd: root, timeoutMs: PROBE_TIMEOUT_MS,
+        interpreter: 'bash', cwd: root,
       });
       assert.strictEqual(run(taskDir).stdout, '.planning/quick/261016-abc-x', 'plain spelling');
       if (process.platform !== 'win32') {

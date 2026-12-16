@@ -13,7 +13,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { createFixture } = require('../fixtures/index.cjs');
-const { PROBE_TIMEOUT_MS } = require('./timeouts.cjs');
 const { runNode, requireExited } = require('./process-seam.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -59,7 +58,6 @@ function spawnBounded(args, { input, cwd }) {
     input,
     cwd,
     env: childEnv(),
-    timeoutMs: PROBE_TIMEOUT_MS,
     killSignal: 'SIGKILL',
   });
   return { status: r.exitCode, signal: r.signal, stdout: r.stdout, stderr: r.stderr, outcome: r.outcome };

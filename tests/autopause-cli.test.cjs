@@ -13,7 +13,6 @@ const os = require('node:os');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
@@ -295,7 +294,6 @@ describe('the real script', () => {
   const spawnHook = (cwd, home, args, input) => runHook(HOOK, args, {
     cwd,
     input,
-    timeoutMs: PROBE_TIMEOUT_MS,
     env: isolatedEnv({ home, override: { GSD_HOME: home } }),
   });
 

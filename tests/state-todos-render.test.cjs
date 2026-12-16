@@ -15,7 +15,6 @@ const initLib = require('../gsd-core/bin/lib/init.cjs');
 const { renderPendingTodosMarkdown } = initLib;
 const { cleanup } = require('./helpers.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const MAX = 240;
@@ -294,7 +293,6 @@ function runQueryInitTodos(cwd) {
   const gsdTools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
   const result = runNode([gsdTools, 'query', 'init.todos'], {
     cwd,
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
   assertSeamExit(assert, result, 0, 'gsd_run query init.todos failed');
   return JSON.parse(result.stdout);

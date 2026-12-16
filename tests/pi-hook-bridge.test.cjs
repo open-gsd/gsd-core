@@ -19,7 +19,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { OUTCOME, runHook } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { PROBE_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { MANAGED_HOOKS } = require('../hooks/managed-hooks-registry.cjs');
 
 const REPO = path.join(__dirname, '..');
@@ -394,7 +394,7 @@ describe('#5560 review hardening', () => {
 });
 
 /** Live: a real `pi` with a local OpenAI-compatible fake model that asks for tool calls. */
-const PI = runHook('--version', [], { interpreter: 'pi', timeoutMs: PROBE_TIMEOUT_MS });
+const PI = runHook('--version', [], { interpreter: 'pi' });
 const piAvailable = PI.outcome === OUTCOME.EXITED && PI.exitCode === 0;
 
 describe('#5560 live Pi', { skip: piAvailable ? false : 'pi is not installed' }, () => {

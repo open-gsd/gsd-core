@@ -41,7 +41,6 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, OUTCOME, assertSeamExit } = require('./helpers/process-seam.cjs');
 
@@ -235,14 +234,14 @@ describe('<screenshot_approach> keeps the two paths apart', () => {
 // ---------------------------------------------------------------------------
 
 const HAS_BASH = (() => {
-  const r = runHook('-c', ['exit 0'], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runHook('-c', ['exit 0'], { interpreter: 'bash' });
   return r.outcome === OUTCOME.EXITED && r.exitCode === 0;
 })();
 
 /** Absolute paths of the coreutils the fence needs, so PATH can hold only the stubs. */
 function coreutilPaths() {
   const r = runHook('-c', ['for c in sed head mkdir rm tr date sleep; do command -v "$c" || exit 1; done'],
-    { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+    { interpreter: 'bash' });
   assertSeamExit(assert, r, 0, 'coreutils must resolve');
   const [sed, head, mkdir, rm, tr, date, sleep] = r.stdout.trim().split(/\r?\n/);
   return { sed, head, mkdir, rm, tr, date, sleep };

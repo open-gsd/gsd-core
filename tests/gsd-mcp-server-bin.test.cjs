@@ -10,7 +10,6 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { PROTOCOL_VERSION } = require('../gsd-core/bin/lib/mcp-server.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const SHIM = path.join(__dirname, '..', 'bin', 'gsd-mcp-server.js');
@@ -18,7 +17,6 @@ const SHIM = path.join(__dirname, '..', 'bin', 'gsd-mcp-server.js');
 function run(stdin) {
   return runNode([SHIM], {
     input: stdin,
-    timeoutMs: PROBE_TIMEOUT_MS,
     env: { ...process.env, GSD_TEST_MODE: '1' },
   });
 }

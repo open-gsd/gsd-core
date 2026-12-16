@@ -12,7 +12,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { cleanup } = require('./helpers.cjs');
 const { requireExited, runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const INSTALL_JS = path.join(__dirname, '..', 'bin', 'install.js');
@@ -30,7 +29,6 @@ function runInstall(args, home) {
   // (execFileSync drops stderr on success, which hid the console.error warnings).
   const r = requireExited(runNode([INSTALL_JS, ...args], {
     env: isolatedEnv({ home, override: { GSD_HOME: home, GSD_TEST_MODE: '1' } }),
-    timeoutMs: PROBE_TIMEOUT_MS,
   }), 'bin/install.js ' + args.join(' '));
   return { stdout: r.stdout, stderr: r.stderr, exit: r.exitCode };
 }

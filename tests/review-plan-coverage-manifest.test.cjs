@@ -35,7 +35,6 @@ const {
   createTempDir,
   readWorkflowCombined,
 } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runHook, OUTCOME, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
@@ -44,7 +43,7 @@ const REPO_ROOT = path.join(__dirname, '..');
 
 function detectShells() {
   const shells = [{ name: 'bash', cmd: 'bash' }];
-  const probe = runHook('-c', ['exit 0'], { interpreter: 'zsh', timeoutMs: PROBE_TIMEOUT_MS });
+  const probe = runHook('-c', ['exit 0'], { interpreter: 'zsh' });
   if (probe.outcome === OUTCOME.EXITED && probe.exitCode === 0) {
     shells.push({ name: 'zsh', cmd: 'zsh' });
   } else {
@@ -138,7 +137,6 @@ function runScript(shell, body, root, runDir, env, cwd = root) {
     interpreter: shell.cmd,
     cwd,
     env: { ...process.env, ...env },
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
 }
 

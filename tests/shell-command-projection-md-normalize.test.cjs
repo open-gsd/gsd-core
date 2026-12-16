@@ -927,13 +927,12 @@ describe('#5831: atomic write, restore and byte read in the shell-projection sea
 
   test('a byte read of a FIFO fails with ENXIO instead of blocking', posixOnly, () => {
     const { runNode, runHook, assertSeamExit, requireExited } = require('./helpers/process-seam.cjs');
-    const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
     // runHook with an explicit interpreter runs `mkfifo <target>`: the seam has no generic runner.
-    assertSeamExit(assert, runHook(target, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), 0, 'mkfifo');
+    assertSeamExit(assert, runHook(target, [], { interpreter: 'mkfifo' }), 0, 'mkfifo');
     const lib = require.resolve('../gsd-core/bin/lib/shell-command-projection.cjs');
     const script = `try { require(${JSON.stringify(lib)}).platformReadBytesSync(${JSON.stringify(target)}); console.log('READ'); }` +
       ` catch (e) { console.log('THREW ' + e.code); }`;
-    const child = runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
+    const child = runNode(['-e', script]);
     requireExited(child, 'the read must not block');
     assert.strictEqual(child.stdout.trim(), 'THREW ENXIO');
   });

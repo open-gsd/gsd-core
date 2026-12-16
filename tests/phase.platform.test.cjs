@@ -32,7 +32,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { runGsdTools, createTempProject, cleanup, TOOLS_PATH } = require('./helpers.cjs');
 const { assertSeamExit, runHook, runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { join } = path;
 
 describe('phase-plan-index command', () => {
@@ -301,7 +300,6 @@ const PLAN_MODULE_5789 = require.resolve('../gsd-core/bin/lib/plan-dependency-gr
 function runChild5789(args, cwd) {
   return runNode(args, {
     cwd,
-    timeoutMs: PROBE_TIMEOUT_MS,
     killSignal: 'SIGKILL',
   });
 }
@@ -317,7 +315,7 @@ function probePredicate5789(name, summaryPath) {
 }
 
 function makeFifo5789(file) {
-  assertSeamExit(assert, runHook(file, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), 0, `mkfifo ${file}`);
+  assertSeamExit(assert, runHook(file, [], { interpreter: 'mkfifo' }), 0, `mkfifo ${file}`);
 }
 
 function writeCliPhase5789(projectDir, { fifo }) {

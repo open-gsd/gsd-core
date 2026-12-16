@@ -78,7 +78,6 @@ describe('#4926 text-file inputs: any readable file is accepted; every refusal e
   const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
   // A single `mkfifo` call creates the FIFO fixture.
   const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
   let tmpDir;
   let outsideDir;
@@ -133,7 +132,7 @@ None
       const fifo = path.join(outsideDir, 'entry.fifo');
       // Asserts when mkfifo fails, so on POSIX this row never passes without a FIFO.
       // runHook with an explicit interpreter runs `mkfifo <target>`: the seam has no generic runner.
-      assertSeamExit(assert, runHook(fifo, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), 0, 'mkfifo');
+      assertSeamExit(assert, runHook(fifo, [], { interpreter: 'mkfifo' }), 0, 'mkfifo');
 
       assertRefused(runGsdTools([...f.argv(fifo), '--json-errors'], tmpDir), f.flag, 'not a regular file');
     });

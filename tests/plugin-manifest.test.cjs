@@ -28,7 +28,6 @@ const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { loaderSpawnEnv, loaderSpawnArgs } = require('./helpers/claude-loader-env.cjs');
 const { runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { BLOCKING_GUARD_TIMEOUT_S, BLOCKING_GUARD_NAMES } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'runtime-hooks-surface.cjs'));
 
 // Host budget (seconds) a BLOCKING guard script is registered with (#3981,
@@ -561,7 +560,6 @@ describe('C: plugin.json schema validation', () => {
         const result = runHook('plugin', ['validate', pluginRoot, '--strict'], {
           interpreter: 'claude',
           cwd: ROOT,
-          timeoutMs: PROBE_TIMEOUT_MS,
           env: claudeCliEnv(),
         });
         assertSeamExit(
@@ -1329,7 +1327,7 @@ describe('H: skills surface projection (#1596)', () => {
     // #6091: no credential or provider variable, offline npm, and hooks disabled, so this run neither authenticates
     // (no model call on the developer's account) nor lets the SessionStart update worker reach the registry.
     const env = loaderSpawnEnv(process.env, isolatedEnv({ home, claudeConfigDir: path.join(home, '.claude'), override: { GSD_HOME: home } }));
-    const probe = runHook('--version', [], { interpreter: 'claude', timeoutMs: PROBE_TIMEOUT_MS, env });
+    const probe = runHook('--version', [], { interpreter: 'claude', env });
     if (probe.outcome !== OUTCOME.EXITED || probe.exitCode !== 0) { t.skip(`claude CLI not on PATH (${probe.summary})`); return; }
     const res = spawnSync('claude', loaderSpawnArgs(ROOT), { encoding: 'utf-8', timeout: CLAUDE_PLUGIN_DETAILS_TIMEOUT_MS, env, cwd: ROOT, input: '' });
     const init = (res.stdout || '').split('\n').map((line) => {

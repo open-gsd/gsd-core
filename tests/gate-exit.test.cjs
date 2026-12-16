@@ -12,7 +12,6 @@ const fc = require('fast-check');
 const { gateExitOutcome, declareGateExit } = require('../gsd-core/bin/lib/gate-exit.cjs');
 const cliExit = require('../gsd-core/bin/lib/cli-exit.cjs');
 const { exitCodeFor } = require('../gsd-core/bin/lib/exit-code-registry.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const OUTCOMES = ['pass', 'skip', 'advisory', 'block', 'unreadable', 'empty'];
@@ -144,7 +143,7 @@ describe('gate-exit › cli-exit declareOutcome', () => {
       const cliExit = require(${JSON.stringify(modulePath)});
       cliExit.runMain(() => { cliExit.declareOutcome('UNAVAILABLE'); });
     `;
-    const result = runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode(['-e', script]);
     assertSeamExit(assert, result, 69);
   });
 });

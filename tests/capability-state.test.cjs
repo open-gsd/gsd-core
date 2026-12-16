@@ -20,7 +20,6 @@ const { cleanup, runGsdToolsAsync, installSpawnEnv } = require('./helpers.cjs');
 const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const {
-  PROBE_TIMEOUT_MS,
   INSTALL_TIMEOUT_MS,
   GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS,
 } = require('./helpers/timeouts.cjs');
@@ -1440,7 +1439,6 @@ describe('regressions: installed-runtime capability surface (#1160)', () => {
           '--config-dir', tmpInstalledConfigDir,
           '--cwd', tmpInstalledProjectDir,
         ],
-        { timeoutMs: PROBE_TIMEOUT_MS },
       );
       assertSeamExit(assert, result, 0, `gsd-tools exited ${result.exitCode}:\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
       const envelope = JSON.parse(result.stdout.trim());
@@ -1468,7 +1466,6 @@ describe('regressions: installed-runtime capability surface (#1160)', () => {
           '--config-dir', tmpInstalledConfigDir,
           '--cwd', tmpInstalledProjectDir,
         ],
-        { timeoutMs: PROBE_TIMEOUT_MS },
       );
       assertSeamExit(assert, result, 0, `gsd-tools exited ${result.exitCode}:\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
       const envelope = JSON.parse(result.stdout.trim());

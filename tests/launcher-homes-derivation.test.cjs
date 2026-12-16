@@ -24,7 +24,6 @@ const path = require('node:path');
 const { cleanup } = require('./helpers.cjs');
 const { requireExited, runHook } = require('./helpers/process-seam.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -182,7 +181,6 @@ describe('the launcher finds the install the JS resolver resolves, for every run
     return requireExited(runHook('-c', [script], {
       interpreter: 'sh',
       cwd: home,
-      timeoutMs: PROBE_TIMEOUT_MS,
       // A minimal environment: no *_CONFIG_DIR / *_HOME override, so the
       // descriptor defaults (`$HOME/.<dir>`) are what is probed.
       env: isolatedEnv({ home, path: process.env.PATH || '/usr/bin:/bin', base: {} }),
@@ -265,7 +263,6 @@ describe('the launcher finds the install the JS resolver resolves, for every run
       const result = requireExited(runHook('-c', [script], {
         interpreter: 'sh',
         cwd: home,
-        timeoutMs: PROBE_TIMEOUT_MS,
         env: isolatedEnv({ home, path: process.env.PATH || '/usr/bin:/bin', claudeConfigDir: custom, base: {} }),
       }), 'launcher _gsd_homes env-override probe');
       assert.equal(result.exitCode, 0, result.stderr);

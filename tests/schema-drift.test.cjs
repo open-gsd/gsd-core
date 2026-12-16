@@ -364,8 +364,7 @@ describe('verify schema-drift CLI command', () => {
     const script = `require(${JSON.stringify(routerPath)}).routeCheckCommand({ args: ['check', 'verify-schema-drift', '01-setup'], ctx: require(${JSON.stringify(path.join(path.dirname(routerPath), 'project-context.cjs'))}).resolveProjectContext(${JSON.stringify(tmpDir)}), raw: false, env: {} });`;
     const r = runNode(['-e', script], {
       cwd: tmpDir,
-      timeoutMs: require('./helpers/timeouts.cjs').PROBE_TIMEOUT_MS,
-      env: { ...process.env, GSD_WORKSTREAM: '../x' },
+      env:{ ...process.env, GSD_WORKSTREAM: '../x' },
     });
     assertSeamExit(assert, r, 0);
     const output = JSON.parse(r.stdout);
@@ -451,7 +450,6 @@ describe('#1571 regression: verify schema-drift resolves the phase by token, not
 
 describe('verify schema-drift reads files_modified through the Frontmatter Module (#4562, #5170)', () => {
   const { TEST_ENV_BASE } = require('./helpers.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const { writeReadFailurePreload } = require('./helpers/fs-failure.cjs');
   const TOOLS_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
   const UNAVAILABLE = 69;
@@ -549,7 +547,6 @@ describe('verify schema-drift reads files_modified through the Frontmatter Modul
     const preload = writeReadFailurePreload(tmpDir, suffix);
     return runNode(['--require', preload, TOOLS_PATH, ...args], {
       cwd: tmpDir,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, ...TEST_ENV_BASE },
     });
   }
@@ -589,7 +586,6 @@ describe('verify schema-drift reads files_modified through the Frontmatter Modul
     writePlan(['files_modified:', `  - ${SCHEMA}`]);
     const r = runNode([TOOLS_PATH, 'verify', 'schema-drift', '01-setup'], {
       cwd: tmpDir,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, ...TEST_ENV_BASE },
     });
     assertSeamExit(assert, r, 0);

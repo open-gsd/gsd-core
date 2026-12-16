@@ -39,7 +39,6 @@ const {
   createTempDir,
   readWorkflowCombined,
 } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runHook, OUTCOME, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
@@ -57,7 +56,7 @@ const STDIN_BOUND_MS = 5000;
 // lanes, so its rows skip rather than fail there.
 function detectShells() {
   const shells = [{ name: 'bash', cmd: 'bash' }];
-  const probe = runHook('-c', ['exit 0'], { interpreter: 'zsh', timeoutMs: PROBE_TIMEOUT_MS });
+  const probe = runHook('-c', ['exit 0'], { interpreter: 'zsh' });
   if (probe.outcome === OUTCOME.EXITED && probe.exitCode === 0) {
     shells.push({ name: 'zsh', cmd: 'zsh' });
   } else {
@@ -163,14 +162,13 @@ function stageScript(shell, body, fx) {
   return scriptPath;
 }
 
-/** Run the block with stdin at EOF (`ignore`), bounded by PROBE_TIMEOUT_MS. */
+/** Run the block with stdin at EOF (`ignore`); it exits on its own. */
 function runBlock(shell, body, fx) {
   const scriptPath = stageScript(shell, body, fx);
   return runHook(scriptPath, [], {
     interpreter: shell.cmd,
     cwd: fx.root,
     env: fx.env,
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
 }
 

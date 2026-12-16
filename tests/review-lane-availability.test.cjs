@@ -13,7 +13,6 @@ const path = require('node:path');
 const http = require('node:http');
 const { createTempProject, createTempDir, cleanup, runGsdToolsAsync } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runNode, runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { REVIEWER_LANES } = require('../gsd-core/bin/lib/review-lane-descriptor.cjs');
 const { resolveLanePlan } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
@@ -92,7 +91,6 @@ describe('review-lane availability (#5266)', () => {
     const r = await runNode([TOOLS, 'review-lane', 'availability', '--raw', ...extraArgs], {
       cwd: tmp,
       ...(env && { env: { ...process.env, ...env } }),
-      timeoutMs: PROBE_TIMEOUT_MS,
       holdStdin: true,
     });
     assertSeamExit(assert, r, 0, 'review-lane availability failed');
@@ -177,7 +175,6 @@ describe('review-lane availability (#5266)', () => {
   const runLine = async (stub) => {
     const r = await runHook('-c', [`gsd_run() { ${stub}; }\n${AVAIL_LINE}`], {
       interpreter: 'bash',
-      timeoutMs: PROBE_TIMEOUT_MS,
       holdStdin: true,
     });
     assertSeamExit(assert, r, 0, 'review.md availability line failed');

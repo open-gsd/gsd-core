@@ -20,7 +20,6 @@ const path = require('node:path');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode, assertSeamExit, requireExited } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const GUARD_PATH = path.join(ROOT, 'scripts', 'lint-roadmap-progress-drift.cjs');
@@ -49,7 +48,7 @@ function guardTree(t, files) {
 }
 
 function runCli(root) {
-  return runNode([path.join(root, 'scripts', 'lint-roadmap-progress-drift.cjs')], { timeoutMs: PROBE_TIMEOUT_MS });
+  return runNode([path.join(root, 'scripts', 'lint-roadmap-progress-drift.cjs')]);
 }
 
 describe('#5765 the guard on the real tree', () => {
@@ -62,7 +61,7 @@ describe('#5765 the guard on the real tree', () => {
   });
 
   test('the CLI exits 0 on the real tree', () => {
-    const r = runNode([GUARD_PATH], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([GUARD_PATH]);
     assertSeamExit(assert, r, 0);
   });
 });

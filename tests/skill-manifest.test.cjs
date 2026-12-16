@@ -746,7 +746,6 @@ describe('Namespace router targets resolve to surviving skills', () => {
 describe('regressions: #5121 skill-manifest bounds the SKILL.md read', () => {
   const { runHook, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
   const { SKILL_FILE_MAX_BYTES } = require('../gsd-core/bin/lib/capability-ledger.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const posixOnly = process.platform === 'win32' ? { skip: 'symlink/FIFO fixtures are POSIX-only' } : {};
 
   let tmpDir;
@@ -802,7 +801,7 @@ describe('regressions: #5121 skill-manifest bounds the SKILL.md read', () => {
       const dir = dirFor(root(), 'pipe');
       fs.mkdirSync(dir, { recursive: true });
       // runHook with an explicit interpreter runs `mkfifo <target>`: the seam has no generic runner.
-      const mk = runHook(path.join(dir, 'SKILL.md'), [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS });
+      const mk = runHook(path.join(dir, 'SKILL.md'), [], { interpreter: 'mkfifo' });
       if (mk.outcome === OUTCOME.SPAWN_FAILED) return; // no mkfifo on this host
       requireExited(mk, 'mkfifo');
       if (mk.exitCode !== 0) return; // mkfifo refused on this host

@@ -358,7 +358,6 @@ const path = require('node:path');
 const { requireExited, runHook: runHookSeam } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { span } = require('./helpers/doc-bash-span.cjs');
 
@@ -512,14 +511,13 @@ describe('#4805 — discovery runs without any external search binary', { skip: 
   // Run `snippet` under `shell` with a PATH holding nothing, so any external command (find included) fails.
   function runWithoutBinaries(shell, args, snippet, cwd) {
     const abs = requireExited(
-      runHookSeam('-c', [`command -v ${shell}`], { interpreter: 'sh', timeoutMs: PROBE_TIMEOUT_MS }),
+      runHookSeam('-c', [`command -v ${shell}`], { interpreter: 'sh' }),
       `command -v ${shell}`,
     ).stdout.trim();
     const r = requireExited(
       runHookSeam(args[0], [...args.slice(1), snippet], {
         interpreter: abs,
         cwd,
-        timeoutMs: PROBE_TIMEOUT_MS,
         env: isolatedEnv({ home: tmpDir, path: emptyBin, base: {} }),
       }),
       `${shell} without binaries`,

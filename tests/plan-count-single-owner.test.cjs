@@ -31,7 +31,6 @@ const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const coreUtils = require('../gsd-core/bin/lib/core-utils.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { assertSeamExit, OUTCOME, runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const drift = require('../scripts/lint-plan-count-drift.cjs');
 
 function writeFile(dir, relName, content) {
@@ -621,7 +620,8 @@ describe('findRegexLiteralMdMatch — literal tokenizer (ReDoS + character-class
   test('findPlanCountDrift completes on backslash-dense and repetition-dense lines (ReDoS regression)', (t) => {
     // Catastrophic backtracking is synchronous and cannot be interrupted
     // in-process — a hang here would freeze the whole suite instead of
-    // failing this one test. Spawn a child process with a hard timeout.
+    // failing this one test. Spawn a child process; the seam's default backstop
+    // ends it if it never exits.
     // Exercises BOTH pathological shapes the old regex blew up on:
     //   - exponential: `/\.mdplan` + `\.`.repeat(reps) + `X` (no closing `/`)
     //     at reps 24 / 28 / 32;
@@ -631,7 +631,7 @@ describe('findRegexLiteralMdMatch — literal tokenizer (ReDoS + character-class
     // limit+1 boundary coverage — there is no limit here to sit either side
     // of, and under the old regex each step multiplied the runtime (~2x per
     // rep exponential, ~8x per doubling cubic) so a tokenizer that had
-    // silently regressed to backtracking blows the child's timeout at the top
+    // silently regressed to backtracking hits the seam's default backstop at the top
     // of either ladder. The one real numeric limit in this module,
     // MAX_REGEX_LITERAL_LEN, gets true limit-1/limit/limit+1 coverage in the
     // readRegexLiteralAt test below.
@@ -657,12 +657,12 @@ describe('findRegexLiteralMdMatch — literal tokenizer (ReDoS + character-class
     ].join('\n');
     fs.writeFileSync(childPath, childSource);
 
-    const r = runNode([childPath, guardPath], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([childPath, guardPath]);
     // The seam reports a timeout kill as TIMED_OUT and any other signal death as KILLED,
     // independent of the platform's spelling of the kill.
     if (r.outcome === OUTCOME.TIMED_OUT || r.outcome === OUTCOME.KILLED) {
       assert.fail(
-        'findPlanCountDrift did not complete within PROBE_TIMEOUT_MS: the child probe ' +
+        'findPlanCountDrift did not complete: the child probe ' +
           'process was killed instead of exiting. Catastrophic backtracking (ReDoS) in ' +
           'the literal tokenizer is the expected cause; an externally killed child would ' +
           'also land here.',

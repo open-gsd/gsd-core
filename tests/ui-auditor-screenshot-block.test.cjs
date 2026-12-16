@@ -258,7 +258,7 @@ for (const file of AUDITOR_FILES) {
       for (const name of ['a', 'b', 'port-x']) fs.writeFileSync(path.join(dir, name), '');
       const script = `${loopHead()}\n  printf '%s\\n' "$PORT"\ndone\n`;
       const r = runHook('-c', [script], {
-        interpreter: 'bash', cwd: dir, timeoutMs: PROBE_TIMEOUT_MS,
+        interpreter: 'bash', cwd: dir,
         env: isolatedEnv({ home: dir, path: process.env.PATH, base: {}, override: { TMPDIR: dir, TEMP: dir, TMP: dir, DEV_PORTS: devPorts } }),
       });
       assertSeamExit(assert, r, 0);

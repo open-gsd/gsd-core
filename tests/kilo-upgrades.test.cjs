@@ -32,7 +32,6 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { assertSeamExit, runNode, runGit } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const { installRuntimeFixture, BUILD_SCRIPT } = require('./helpers/install-shared.cjs');
 const { cleanup } = require('./helpers.cjs');
@@ -215,7 +214,6 @@ test('UPGRADE 3: gsd-mcp-server companion is reachable — spawn, initialize, to
 
   const res = runNode([MCP_SERVER_BIN], {
     input: stdin,
-    timeoutMs: PROBE_TIMEOUT_MS,
     env: { ...process.env, GSD_TEST_MODE: '1' },
   });
 

@@ -15,7 +15,6 @@ const os = require('node:os');
 const path = require('node:path');
 const yaml = require('js-yaml');
 const { cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runNode, runHook, OUTCOME, formatSeamResult, assertSeamExit, requireExited } = require('./helpers/process-seam.cjs');
 
 const {
@@ -94,9 +93,8 @@ describe('release.yml finalize step bodies under a real bash (#5922)', () => {
     return body;
   }
 
-  // Bounded by PROBE_TIMEOUT_MS on bash itself, run through runHook with the bash
-  // interpreter (`bash -e -c <body>`). process-seam offers no process-group
-  // kill, so a hung grandchild would outlive a timeout; the inner commands are a
+  // Run through runHook with the bash interpreter (`bash -e -c <body>`). process-seam offers no
+  // process-group kill, so a hung grandchild would outlive a timeout; the inner commands are a
   // short-lived node CLI and a fake gh that exits immediately.
   test('executing the step publishes a non-empty What\'s Changed from the promoted CHANGELOG', {
     skip: process.platform === 'win32' ? 'bash step body' : false,
@@ -127,7 +125,6 @@ describe('release.yml finalize step bodies under a real bash (#5922)', () => {
       const res = runHook('-e', ['-c', `${stepBody(buildStep, work)}\n${finalizeStep.run}`], {
         interpreter: 'bash',
         cwd: REPO_ROOT,
-        timeoutMs: PROBE_TIMEOUT_MS,
         env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, VERSION: '1.20.1', RUNNER_TEMP: tmp },
       });
       assertSeamExit(assert, res, 0);
@@ -166,7 +163,6 @@ describe('release.yml finalize step bodies under a real bash (#5922)', () => {
         runHook('-e', ['-c', stepBody(buildStep, work)], {
           interpreter: 'bash',
           cwd: REPO_ROOT,
-          timeoutMs: PROBE_TIMEOUT_MS,
           env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, VERSION: '9.9.9', RUNNER_TEMP: tmp },
         }),
         'build step with no CHANGELOG section',
@@ -201,7 +197,6 @@ describe('changelog-release-notes --output symlink guards (#5922)', () => {
       fs.writeFileSync(changelog, CHANGELOG);
       const res = runNode([SCRIPT, '--version', '1.20.1', '--changelog', changelog, '--output', 'notes.md'], {
         cwd,
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.equal(res.outcome, OUTCOME.EXITED, formatSeamResult(res));
       assert.notEqual(res.exitCode, 0);

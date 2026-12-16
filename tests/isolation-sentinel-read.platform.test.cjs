@@ -18,7 +18,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const h = require('./helpers/isolation-sentinel-read.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { readSentinelAt } = require('../hooks/lib/isolation-sentinel.js');
 
@@ -26,7 +25,7 @@ const SKIP = process.platform === 'win32' ? 'POSIX-only: mkfifo and symlinks' : 
 
 function mkfifo(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  assertSeamExit(assert, runHook(file, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), 0, 'mkfifo');
+  assertSeamExit(assert, runHook(file, [], { interpreter: 'mkfifo' }), 0, 'mkfifo');
 }
 
 function link(target, file) {
@@ -263,7 +262,7 @@ describe('#4904 states that stop a held query\'s identity write: it holds, and c
   }
   function heldQuery(root, phase = '02') {
     const r = runNode([TOOLS_PATH, 'dispatch-isolation', '--json', '--phase', phase],
-      { cwd: root, env: { ...process.env, ...env(root, 1_060_000) }, timeoutMs: PROBE_TIMEOUT_MS });
+      { cwd: root, env: { ...process.env, ...env(root, 1_060_000) } });
     assert.equal(r.exitCode, 0, r.stderr);
     return { answer: JSON.parse(r.stdout), stderr: r.stderr };
   }
@@ -395,7 +394,7 @@ describe('#4904 a held query never writes through a linked identity directory', 
     link(outside, path.join(root, IDENTITY_RECORD_DIR));
     const before = decisionBytes(root);
     const r = runNode([TOOLS_PATH, 'dispatch-isolation', '--json', '--phase', '02'],
-      { cwd: root, env: { ...process.env, ...env, GSD_NOW_MS: '1060000' }, timeoutMs: PROBE_TIMEOUT_MS });
+      { cwd: root, env: { ...process.env, ...env, GSD_NOW_MS: '1060000' } });
     assert.equal(r.exitCode, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout).held, true);
     assert.deepEqual(decisionBytes(root), before, 'the held query touches no decision record');

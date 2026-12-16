@@ -262,8 +262,7 @@ describe('jq-subset-stub: jq semantics for the filters the extracted blocks use'
   const STUB = path.join(__dirname, 'helpers', 'jq-subset-stub.cjs');
   const PASSED = '(.passed // .data.passed) == true';
   const MESSAGE = '(.message // .data.message // "Decision coverage gate failed.")';
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-  const jq = (args, input) => requireExited(runNode([STUB, ...args], { input, timeoutMs: PROBE_TIMEOUT_MS }), 'jq-subset-stub');
+  const jq = (args, input) => requireExited(runNode([STUB, ...args], { input }), 'jq-subset-stub');
 
   // The pinned matrix: every pair was measured against real jq (1.x) when this was written, so the expected
   // values below ARE jq's. Columns: document, `-e` exit status of PASSED, its stdout, `-r` stdout of MESSAGE.

@@ -16,20 +16,6 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { resolveTeamsStatus } = require('../gsd-core/bin/lib/teams-status.cjs');
-/**
- * Reuses the existing PROBE_TIMEOUT_MS constant rather than declaring a
- * new one, despite this batch's own issue (#4525, epic #4445) cautioning
- * against forcing a "long-lived status renderer" onto PROBE_TIMEOUT_MS
- * without checking. Checked directly: gsd-core/bin/lib/teams-status.cjs's
- * cmdTeamsStatus (what these 5 sites spawn via `gsd-tools.cjs query
- * teams-status`) is a lightweight env-truthiness check plus one fast
- * synchronous runtime resolution -- no rendering, no subprocess fan-out --
- * genuinely matching PROBE_TIMEOUT_MS's class, not the heavier
- * "long-lived renderer" class the issue's caution targets (that class is
- * hooks/gsd-statusline.js, correctly kept off PROBE_TIMEOUT_MS in this
- * same batch's sibling file, tests/gsd-statusline.test.cjs).
- */
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -136,7 +122,6 @@ describe('gsd-tools query teams-status — CLI subprocess tests', () => {
     const result = runNode(
       [gsdToolsPath, 'query', 'teams-status'],
       {
-        timeoutMs: PROBE_TIMEOUT_MS,
         env: makeEnv({ runtime: 'claude', teamsFlag: '1' }),
       },
     );
@@ -156,7 +141,6 @@ describe('gsd-tools query teams-status — CLI subprocess tests', () => {
     const result = runNode(
       [gsdToolsPath, 'query', 'teams-status'],
       {
-        timeoutMs: PROBE_TIMEOUT_MS,
         env: makeEnv({ runtime: 'claude' }),
       },
     );
@@ -170,7 +154,6 @@ describe('gsd-tools query teams-status — CLI subprocess tests', () => {
     const result = runNode(
       [gsdToolsPath, 'query', 'teams-status', '--active'],
       {
-        timeoutMs: PROBE_TIMEOUT_MS,
         env: makeEnv({ runtime: 'claude', teamsFlag: '1' }),
       },
     );
@@ -183,7 +166,6 @@ describe('gsd-tools query teams-status — CLI subprocess tests', () => {
     const result = runNode(
       [gsdToolsPath, 'query', 'teams-status', '--active'],
       {
-        timeoutMs: PROBE_TIMEOUT_MS,
         env: makeEnv({ runtime: 'claude' }),
       },
     );
@@ -195,7 +177,6 @@ describe('gsd-tools query teams-status — CLI subprocess tests', () => {
     const result = runNode(
       [gsdToolsPath, 'query', 'teams-status', '--active'],
       {
-        timeoutMs: PROBE_TIMEOUT_MS,
         env: makeEnv({ runtime: 'codex', teamsFlag: '1' }),
       },
     );

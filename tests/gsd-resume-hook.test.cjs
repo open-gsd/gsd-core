@@ -15,7 +15,6 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, waitFor } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runNode, runGit, runHook, requireExited, assertSeamExit, toSeamResult } = require('./helpers/process-seam.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -746,7 +745,7 @@ describe('never fails a session (ADR-7025 Decision 5)', () => {
   });
 
   function runScript(stdin, env) {
-    return runHook(HOOK, [], { input: stdin, timeoutMs: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: tmp(), override: { GSD_HOME: tmp(), ...env } }) });
+    return runHook(HOOK, [], { input: stdin, env: isolatedEnv({ home: tmp(), override: { GSD_HOME: tmp(), ...env } }) });
   }
 
   for (const [label, stdin] of [['empty stdin', ''], ['garbage', 'not json'], ['an array', '[]'], ['null', 'null'], ['a number', '5']]) {
@@ -1060,7 +1059,7 @@ describe('end to end: pause, clear, resume on a scratch git project', { skip: e2
 
   const git = (cwd, ...args) => {
     const emptyConfig = emptyGitConfig();
-    const r = runGit(args, { cwd, timeoutMs: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_SYSTEM: emptyConfig } }) });
+    const r = runGit(args, { cwd, env: isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_SYSTEM: emptyConfig } }) });
     assertSeamExit(assert, r, 0, `git ${args.join(' ')}`);
     return r.stdout;
   };

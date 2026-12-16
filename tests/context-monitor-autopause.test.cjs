@@ -13,7 +13,6 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
@@ -124,7 +123,6 @@ describe('the real script reads the autopause configuration', () => {
     const r = runHook(MONITOR, [], {
       cwd,
       input: JSON.stringify({ session_id: sid, cwd, hook_event_name: 'PostToolUse' }),
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: isolatedEnv({ home, override: { TMPDIR: tmpdir, TEMP: tmpdir, TMP: tmpdir, GSD_HOME: home } }),
     });
     assertSeamExit(assert, r, 0);

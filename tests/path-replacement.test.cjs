@@ -1163,7 +1163,7 @@ describe('#5501: spawned installer — --config-dir skills find gsd-tools under 
   const { before, after } = require('node:test');
   const { cleanup } = require('./helpers.cjs');
   const { requireExited, runHook, runNode } = require('./helpers/process-seam.cjs');
-  const { INSTALL_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+  const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const { INSTALL_SCRIPT, installerEnv } = require('./helpers/install-shared.cjs');
   const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
@@ -1232,7 +1232,6 @@ describe('#5501: spawned installer — --config-dir skills find gsd-tools under 
       interpreter: 'bash',
       cwd: runCwd,
       env: isolatedEnv({ home, path: process.env.PATH, base: {} }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     }), 'staged discuss-phase launcher');
     assert.strictEqual(r.exitCode, 0, `launcher failed:\n${r.stdout}\n${r.stderr}`);
     assert.strictEqual(r.stdout, path.join(configDir, 'gsd-core', 'bin', 'gsd-tools.cjs'));

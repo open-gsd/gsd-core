@@ -19,7 +19,6 @@ const assert = require('node:assert/strict');
 const fc = require('fast-check');
 const fs = require('node:fs');
 const path = require('node:path');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const { createTempProject, cleanup, runGsdToolsAsync } = require('./helpers.cjs');
@@ -730,7 +729,6 @@ describe('#4559 review.md aggregation drops a lane only when its parsed reason i
     const r = runHook('-c', [aggregationLoop()], {
       interpreter: 'bash',
       env: { ...process.env, RUN_DIR: dir, DISPATCH_SLUGS: 'refused ran mentions' },
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assertSeamExit(assert, r, 0);
     const joined = fs.readFileSync(path.join(dir, 'gsd-review-lane-results.jsonl'), 'utf8');
