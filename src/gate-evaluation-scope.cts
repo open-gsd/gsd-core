@@ -520,12 +520,21 @@ export interface RecordedCommit {
 /** The Test and Impl columns of the `## TDD Audit` table, named by the registry the ship.md header is pinned to; each cell is `` `sha` subject`` or `—`. */
 const [AUDIT_TEST_COLUMN, AUDIT_IMPL_COLUMN] = TABLE_SCHEMAS.TddAudit[0].columns;
 
-/** The reasons `recordedPlanCommits` and the gate name for an audit input they did not read; callers and tests compare against these. */
-export const AUDIT_SKIPPED = Object.freeze({
-  NO_BIRTH_TIME: 'no plan file creation time for the fallback',
-  UNREAD_AUDIT_TABLE: `a TDD Audit section has no readable table with the ${AUDIT_TEST_COLUMN} and ${AUDIT_IMPL_COLUMN} columns`,
-  noPlanSubject: (planId: string): string => `plan id ${planId} matches no commit subject`,
+/** Why `recordedPlanCommits` did not read an audit input; callers and tests compare codes, and `auditSkipDetail` renders one. */
+export const AUDIT_SKIP_REASON = Object.freeze({
+  NO_BIRTH_TIME: 'NO_BIRTH_TIME',
+  UNREAD_AUDIT_TABLE: 'UNREAD_AUDIT_TABLE',
+  NO_PLAN_SUBJECT: 'NO_PLAN_SUBJECT',
 });
+export interface AuditSkip { reason: (typeof AUDIT_SKIP_REASON)[keyof typeof AUDIT_SKIP_REASON]; planId?: string }
+
+const AUDIT_SKIP_DETAIL: Record<AuditSkip['reason'], (skip: AuditSkip) => string> = {
+  NO_BIRTH_TIME: () => 'no plan file creation time for the fallback',
+  UNREAD_AUDIT_TABLE: () => `a TDD Audit section has no readable table with the ${AUDIT_TEST_COLUMN} and ${AUDIT_IMPL_COLUMN} columns`,
+  NO_PLAN_SUBJECT: (skip) => `plan id ${skip.planId} matches no commit subject`,
+};
+
+export const auditSkipDetail = (skip: AuditSkip): string => AUDIT_SKIP_DETAIL[skip.reason](skip);
 
 /** The subject of a `` `sha` subject`` cell, or null for an empty one (`—`). */
 const auditCellSubject = (cell: string | undefined): string | null => /^`[0-9a-f]{4,40}`\s+(.+)$/.exec(cell ?? '')?.[1] ?? null;
@@ -566,12 +575,13 @@ export function auditEntries(message: string, patterns: readonly { planId: strin
  */
 export function recordedPlanCommits(
   ctx: ProjectContext, planIds: readonly string[], planFiles: readonly string[], execGit?: GitRunner,
-): Observed<{ entries: RecordedCommit[]; skipped: string[] }> {
+): Observed<{ entries: RecordedCommit[]; skipped: AuditSkip[] }> {
   requireProjectContext(ctx, 'recordedPlanCommits');
-  const skipped: string[] = [];
+  const skipped: AuditSkip[] = [];
+  const skip = (reason: AuditSkip['reason']): void => { if (!skipped.some((s) => s.reason === reason)) skipped.push({ reason }); };
   const patterns = planIds.flatMap((planId) => {
     const anchored = planSubjectMatcher(ctx, planId);
-    if (anchored === null) skipped.push(AUDIT_SKIPPED.noPlanSubject(planId));
+    if (anchored === null) skipped.push({ reason: AUDIT_SKIP_REASON.NO_PLAN_SUBJECT, planId });
     return anchored === null ? [] : [{ planId, anchored }];
   });
   // `%x1e` opens a record, so the `--name-status` lines of a followed log stay with their commit.
@@ -603,11 +613,11 @@ export function recordedPlanCommits(
       // No plan file has history: the record is in a commit made after the plan files first existed on disk.
       // Without a birth time nothing proves that, so nothing is read.
       if (!tracked && born > 0) collect(['--fixed-strings', '--grep=## TDD Audit', `--since=${born} +0000`, 'HEAD']);
-      else if (!tracked && !skipped.includes(AUDIT_SKIPPED.NO_BIRTH_TIME)) skipped.push(AUDIT_SKIPPED.NO_BIRTH_TIME);
+      else if (!tracked) skip(AUDIT_SKIP_REASON.NO_BIRTH_TIME);
       for (const { message } of [...commits.values()].sort((a, b) => a.time - b.time)) {
         const read = auditEntries(message, patterns);
         recorded.push(...read.entries);
-        if (read.unreadSections > 0 && !skipped.includes(AUDIT_SKIPPED.UNREAD_AUDIT_TABLE)) skipped.push(AUDIT_SKIPPED.UNREAD_AUDIT_TABLE);
+        if (read.unreadSections > 0) skip(AUDIT_SKIP_REASON.UNREAD_AUDIT_TABLE);
       }
     }
   } catch (error) {

@@ -37,7 +37,7 @@ import { resolvePhaseDir } from './gate-phase-context.cjs';
 import { readDirEvidence, readPlanSetEvidence, readTextEvidence } from './gate-evidence.cjs';
 import type { RecordedCommit } from './gate-evaluation-scope.cjs';
 import type { GitRunner } from './gate-evaluation-scope.cjs';
-import { resolveEvaluationScope, commitIsAncestor, recordedPlanCommits, extractTaskCommitRefs, commitSubject, subjectKind, planSubjectMatcher } from './gate-evaluation-scope.cjs';
+import { resolveEvaluationScope, commitIsAncestor, recordedPlanCommits, auditSkipDetail, extractTaskCommitRefs, commitSubject, subjectKind, planSubjectMatcher } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -407,7 +407,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     const recorded = read?.kind === 'found' ? read.value.entries : null;
     const record = recorded === null ? undefined : recordedEvidence(planId, recorded);
     if (read?.kind === 'unreadable') notes.push({ planId, input: TDD_UNREAD.AUDIT_RECORD, detail: read.reason });
-    if (read?.kind === 'found') for (const skipped of read.value.skipped) notes.push({ planId, input: TDD_UNREAD.AUDIT_INPUT, detail: skipped });
+    if (read?.kind === 'found') for (const skipped of read.value.skipped) notes.push({ planId, input: TDD_UNREAD.AUDIT_INPUT, detail: auditSkipDetail(skipped) });
     const recordPass = record !== undefined && record.greenBy.length > 0;
     const noEvidence = answered && commits.length === 0 && recorded !== null && !recorded.some((c) => c.planId === planId)
       && ranWithoutReachableCommits(ctx, phaseDir, planPath, planId, notes, input.execGit);
