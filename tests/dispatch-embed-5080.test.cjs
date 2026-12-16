@@ -155,7 +155,9 @@ describe('#5080 workflow.dispatch_embed config key', () => {
     t.after(() => cleanup(project));
     const set = runGsdTools(['config-set', 'workflow.dispatch_embed', 'verbatim'], project);
     assert.notEqual(set.exitCode, 0, 'an unknown embed mode must be rejected');
-    assert.match(set.error, /Valid values: inline, path/);
+    const get = runGsdTools(['config-get', 'workflow.dispatch_embed', '--raw'], project);
+    assert.equal(get.exitCode, 0, get.output);
+    assert.equal(get.output.trim(), 'inline', 'a rejected value must not be stored');
   });
 });
 
