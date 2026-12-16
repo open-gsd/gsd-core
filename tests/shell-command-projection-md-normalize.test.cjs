@@ -862,6 +862,20 @@ describe('#5831: atomic write, restore and byte read in the shell-projection sea
     assert.strictEqual(scp.platformReadBytesSync(path.join(dir, 'missing.md'), { maxBytes: cap }), null);
   });
 
+  // The second bound, after the read: a file whose fstat size understates its content (0 here, as after a growth
+  // past the fstat) passes the fstat check, so only the bounded read can refuse it. Rows at limit-1, limit, limit+1.
+  test('a byte read with maxBytes, past an fstat that reports size 0, reads cap - 1 and cap bytes whole and refuses cap + 1 (EFBIG)', () => {
+    const cap = 16;
+    const realFstat = fs.fstatSync;
+    mock.method(fs, 'fstatSync', (...args) => Object.assign(realFstat.apply(fs, args), { size: 0 }));
+    for (const size of [cap - 1, cap]) {
+      fs.writeFileSync(target, Buffer.alloc(size, 0x61));
+      assert.deepStrictEqual(scp.platformReadBytesSync(target, { maxBytes: cap }), Buffer.alloc(size, 0x61), `${size} bytes`);
+    }
+    fs.writeFileSync(target, Buffer.alloc(cap + 1, 0x61));
+    assert.throws(() => scp.platformReadBytesSync(target, { maxBytes: cap }), (err) => err.code === 'EFBIG');
+  });
+
   test('a byte read with maxBytes refuses a file whose content outgrows its fstat size', { skip: !fs.existsSync('/proc/self/status') && 'no procfs here' }, () => {
     // procfs reports size 0 for a file with content, the shape of a file that grows after the fstat: only the
     // bounded read can refuse it.
