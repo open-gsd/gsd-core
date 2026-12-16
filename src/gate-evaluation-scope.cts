@@ -38,7 +38,7 @@ import type { GateResult } from './gate-verdict.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
 import { collectSections } from './markdown-sectionizer.cjs';
-import { findTableWithColumns } from './markdown-table.cjs';
+import { findTableWithColumns, TABLE_SCHEMAS } from './markdown-table.cjs';
 import { tryWithinRoot, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
@@ -517,21 +517,27 @@ export interface RecordedCommit {
   paired: boolean;
 }
 
-/** The columns of the `## TDD Audit` table (ship.md step 8); each cell is `` `sha` subject`` or `—`. */
-const AUDIT_TEST_COLUMN = 'Test commit';
-const AUDIT_IMPL_COLUMN = 'Impl commit';
+/** The Test and Impl columns of the `## TDD Audit` table, named by the registry the ship.md header is pinned to; each cell is `` `sha` subject`` or `—`. */
+const [AUDIT_TEST_COLUMN, AUDIT_IMPL_COLUMN] = TABLE_SCHEMAS.TddAudit[0].columns;
 
 const NO_BIRTH_TIME = 'no plan file creation time for the fallback';
+const UNREAD_AUDIT_TABLE = `a TDD Audit section has no readable table with the ${AUDIT_TEST_COLUMN} and ${AUDIT_IMPL_COLUMN} columns`;
 
 /** The subject of a `` `sha` subject`` cell, or null for an empty one (`—`). */
 const auditCellSubject = (cell: string | undefined): string | null => /^`[0-9a-f]{4,40}`\s+(.+)$/.exec(cell ?? '')?.[1] ?? null;
 
-/** The table entries of one commit message, in table order. A subject matches its plan as a live one does. */
-export function auditEntries(message: string, patterns: readonly { planId: string; anchored: RegExp }[]): RecordedCommit[] {
+/**
+ * The table entries of one commit message, in table order. A subject matches its plan as a live one does.
+ * `unreadSections` counts the `## TDD Audit` sections without a readable table of both columns (other headers, a
+ * row of the wrong cell count): their entries are not in the result.
+ */
+export function auditEntries(message: string, patterns: readonly { planId: string; anchored: RegExp }[]): { entries: RecordedCommit[]; unreadSections: number } {
   const entries: RecordedCommit[] = [];
+  let unreadSections = 0;
   for (const section of collectSections(message, () => true)) {
     if (section.heading.level !== 2 || section.heading.text !== 'TDD Audit') continue;
     const table = findTableWithColumns(section.body, [AUDIT_TEST_COLUMN, AUDIT_IMPL_COLUMN]);
+    if (table === null) unreadSections += 1;
     for (const row of table?.rows ?? []) {
       const test = auditCellSubject(row[AUDIT_TEST_COLUMN]);
       for (const [subject, paired] of [[test, false], [auditCellSubject(row[AUDIT_IMPL_COLUMN]), test !== null]] as const) {
@@ -541,7 +547,7 @@ export function auditEntries(message: string, patterns: readonly { planId: strin
       }
     }
   }
-  return entries;
+  return { entries, unreadSections };
 }
 
 /**
@@ -594,7 +600,11 @@ export function recordedPlanCommits(
       // Without a birth time nothing proves that, so nothing is read.
       if (!tracked && born > 0) collect(['--fixed-strings', '--grep=## TDD Audit', `--since=${born} +0000`, 'HEAD']);
       else if (!tracked && !skipped.includes(NO_BIRTH_TIME)) skipped.push(NO_BIRTH_TIME);
-      for (const { message } of [...commits.values()].sort((a, b) => a.time - b.time)) recorded.push(...auditEntries(message, patterns));
+      for (const { message } of [...commits.values()].sort((a, b) => a.time - b.time)) {
+        const read = auditEntries(message, patterns);
+        recorded.push(...read.entries);
+        if (read.unreadSections > 0 && !skipped.includes(UNREAD_AUDIT_TABLE)) skipped.push(UNREAD_AUDIT_TABLE);
+      }
     }
   } catch (error) {
     if (error instanceof ScopeUnreadable) return { kind: 'unreadable', reason: error.reason };

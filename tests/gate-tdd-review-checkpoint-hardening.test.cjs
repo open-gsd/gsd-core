@@ -310,8 +310,27 @@ describe('#5354 tdd review checkpoint after a squash', () => {
   test('a fallback with no plan file creation time says it was skipped', () => {
     const dir = squashed(audit([[RED, GREEN]]));
     const read = recordedPlanCommits(resolveProjectContext(dir), ['01-01'], [path.join(dir, 'missing-PLAN.md')]);
-    assert.deepEqual([read.kind, read.value.entries, read.value.skipped.length], ['found', [], 1]);
+    assert.deepEqual([read.kind, read.value.entries, read.value.skipped], ['found', [], ['no plan file creation time for the fallback']]);
   });
+
+  test('a plan id no commit subject can match is named as skipped', () => {
+    const dir = squashed(audit([[RED, GREEN]]));
+    const read = recordedPlanCommits(resolveProjectContext(dir), ['01-01', 'a b'], [path.join(dir, SUMMARY)]);
+    assert.deepEqual(read.value.skipped, ['plan id a b matches no commit subject']);
+    assert.deepEqual(read.value.entries.map((e) => e.kind), ['test', 'feat']);
+  });
+
+  for (const [name, table] of [
+    ['other headers', ['| Red | Green |', '|---|---|', '| `a1b2c3d` test(01-01): red | `e4f5a6b` feat(01-01): green |']],
+    ['a row of the wrong cell count', ['| Test commit | Impl commit | gate-status |', '|---|---|---|', '| `a1b2c3d` test(01-01): red | skill |']],
+  ]) {
+    test(`a TDD Audit table with ${name} is named as not read`, () => {
+      const dir = squashed(['Phase 1 (#1)', '', '## TDD Audit', '', ...table].join('\n'));
+      const { rows: [row], notes } = run(dir).payload;
+      assert.equal(row.status, TDD_ROW_STATUS.NOT_EVALUABLE);
+      assert.deepEqual(notes.map((n) => [n.input, n.detail]), [[TDD_UNREAD.AUDIT_INPUT, 'a TDD Audit section has no readable table with the Test commit and Impl commit columns']]);
+    });
+  }
 
   test('a record in a planning.sub_repos squash commit passes the plan', () => {
     const root = createTempDir('gate-5354-ws-');
@@ -334,7 +353,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     fc.assert(fc.property(fc.array(fc.tuple(cell, cell)), fc.constantFrom('\n', '\r\n'), (rows, eol) => {
       const text = audit(rows.map((r) => r.map((k) => k && `${k}(01-01): x`))).split('\n').join(eol);
       const expected = rows.flatMap((r) => r.filter(Boolean).map((k, i) => [k, i > 0]));
-      assert.deepEqual(auditEntries(text, pattern).map((e) => [e.kind, e.paired]), expected);
+      assert.deepEqual(auditEntries(text, pattern).entries.map((e) => [e.kind, e.paired]), expected);
     }), { seed: 5354 });
   });
 
