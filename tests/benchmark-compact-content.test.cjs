@@ -514,6 +514,37 @@ describe('baseline shape parity across the two benchmark scripts (#6904)', () =>
       );
       assert.deepStrictEqual(mod.deriveBaselineAggregate(items), { offTokens: 17, onTokens: 8, reductionPct: 52.94 });
     });
+
+    test(`${name}: property: the derived baseline aggregate is the sum of the items with finite counts`, () => {
+      const usableItem = fc.record({ offTokens: fc.nat({ max: 1_000_000 }), onTokens: fc.nat({ max: 1_000_000 }) });
+      const skippedItem = fc.oneof(
+        fc.constant(null),
+        fc.string(),
+        fc.record({ offTokens: fc.constantFrom(Infinity, -Infinity, NaN, '1'), onTokens: fc.nat({ max: 1_000_000 }) }),
+        fc.record({ offTokens: fc.nat({ max: 1_000_000 }), onTokens: fc.constantFrom(Infinity, -Infinity, NaN, '1') }),
+      );
+      fc.assert(
+        fc.property(
+          fc.dictionary(fc.stringMatching(/^[a-z][a-z0-9-]{0,19}$/), fc.oneof(usableItem, skippedItem), { minKeys: 0, maxKeys: 20 }),
+          (items) => {
+            let expectedOff = 0;
+            let expectedOn = 0;
+            const usable = {};
+            for (const [key, item] of Object.entries(items)) {
+              if (item && Number.isFinite(item.offTokens) && Number.isFinite(item.onTokens)) {
+                expectedOff += item.offTokens;
+                expectedOn += item.onTokens;
+                usable[key] = item;
+              }
+            }
+            const derived = mod.deriveBaselineAggregate(items);
+            assert.strictEqual(derived.offTokens, expectedOff);
+            assert.strictEqual(derived.onTokens, expectedOn);
+            assert.deepStrictEqual(derived, mod.computeAggregate(usable));
+          },
+        ),
+      );
+    });
   }
 });
 
