@@ -15,6 +15,7 @@ tests/args-terminator-nonce.test.cjs	baseline (#6551)
 tests/autopause-cli.test.cjs	baseline (#6551)
 tests/blocking-guard-budget-parity.test.cjs	baseline (#6551)
 tests/broken-windows.test.cjs	baseline (#6551)
+tests/capability-cli.process.test.cjs	#6331: branches on process.platform for rows that cannot run on win32
 tests/capability-cli.test.cjs	baseline (#6551)
 tests/capability-command-dispatch.test.cjs	baseline (#6551)
 tests/capability-consent.test.cjs	baseline (#6551)
@@ -165,6 +166,7 @@ tests/ingest-classifier-output-file-6692.test.cjs	#6692: runs the shipped classi
 tests/init-manager.test.cjs	baseline (#6551)
 tests/insert-phase-init-context.test.cjs	baseline (#6551)
 tests/insert-phase-note-literal.test.cjs	baseline (#6551)
+tests/install-manifest-record.process.test.cjs	#6331: branches on process.platform for rows that cannot run on win32
 tests/install-minimal-hooks.test.cjs	baseline (#6551)
 tests/install-nested-layout.test.cjs	baseline (#6551)
 tests/install-path-detection.test.cjs	baseline (#6551)
