@@ -2717,10 +2717,11 @@ describe('#4811 — citation-resolution check', () => {
     for (const c of extractCitations('src/a\x1b[31m.ts:99 \x07b.ts:1 \x7fc.ts:2')) {
       assert.ok([...c.path].every((ch) => ch.charCodeAt(0) > 0x1f && ch.charCodeAt(0) !== 0x7f), JSON.stringify(c));
     }
-    const c1 = noteUnresolvedCitations('see src/a\u009bb.ts:99 src/c\u202ed.ts:98', ROOT, deps({ files: repoFiles() }));
+    const c1 = noteUnresolvedCitations('see src/a\u009bb.ts:99 src/c\u202ed.ts:98', ROOT, deps({ files: repoFiles(), repoFiles: () => [] }));
     const note1 = c1.slice(c1.indexOf(`> ${UNRESOLVED_CITATIONS_MARKER}`));
     assert.ok(note1.startsWith('> '), c1);
     assert.ok(!note1.includes('\u009b') && !note1.includes('\u202e'), JSON.stringify(note1));
+    assert.ok(note1.includes('b.ts:99 (no file of that name in the repo)') && note1.includes('d.ts:98 (no file of that name in the repo)'), JSON.stringify(note1));
   });
 
   test('a path git lists once per merge stage is one file, not several', () => {
