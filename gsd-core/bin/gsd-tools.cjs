@@ -1860,6 +1860,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       exists: (p) => fsx.existsSync(p),
       // #5491: a plan the read check reads, through one descriptor and within its bound.
       readPlanBounded: (p, maxBytes) => require('./lib/review-read-check.cjs').readPlanBounded(p, maxBytes),
+      // #4811: the files a bare-filename review citation is looked up among.
+      repoFiles: (root) => runner.listRepoFiles(root),
       // PATH scan rather than spawning `command -v` / `where`. Two reasons: it spawns nothing at
       // all (a probe that costs a process is a probe you avoid running, which is how the original
       // Kimi probe ended up unbounded), and `shell: true` with an args array is deprecated in
