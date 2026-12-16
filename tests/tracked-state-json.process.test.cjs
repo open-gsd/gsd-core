@@ -308,7 +308,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     });
   }
 
-  // The wave merge (`git merge --no-ff`) refuses a changed index, so execute-phase commits the migration its begin-phase staged.
+  // The wave merge (`git merge --no-ff`) refuses a changed index, so execute-phase commits the staged migration before it dispatches a plan.
   test('executePhaseCommitsTheStagedMigrationBeforeTheWaveMerge', { skip: skipUnless('bash') }, (t) => {
     const { tmpDir } = boundary(t, { preTracked: true });
     // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow line is what runs
@@ -321,7 +321,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
       return run.stdout;
     };
     const runLine = () => bash(`gsd_run() { "${toPosixPath(process.execPath)}" "${toPosixPath(TOOLS_PATH)}" "$@"; }`);
-    // The commit reads `commit_docs` of the workstream that begin-phase wrote to.
+    // The commit reads `commit_docs` of the workstream the run targets.
     const argv = bash(`gsd_run() { printf '%s\\n' "$@"; }\nGSD_WS='--ws alpha'`).split(/\r?\n/);
     assert.ok(argv.includes('--ws=alpha'));
     // Beside a staged file of the user's the commit would carry no removal, so the line makes none.
