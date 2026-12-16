@@ -37,7 +37,8 @@ function escapeGitignore(s: string): string {
 /** True when the repo that git-ignores via info/exclude owns the project: its work tree root is the project root or below it (git's own answer, `toplevel`), else a tracked file sits under the project. */
 function repoOwnsProject(projectRoot: string, toplevel: string): boolean {
   const root = path.resolve(projectRoot);
-  if (isContainedIn(toplevel, fs.realpathSync(root))) return true;
+  // `.native` on both: git prints `C:/Users/runneradmin/...` where the plain realpath keeps `\` and an 8.3 `RUNNER~1`, so the plain forms never contain each other on Windows.
+  if (isContainedIn(fs.realpathSync.native(toplevel), fs.realpathSync.native(root))) return true;
   // `-s` output starts with the mode digits, never a character `execGit` trims, so one byte of stdout means a tracked path. git is killed at
   // that byte (maxBuffer 1), so a large repo costs one entry, not a listing. Stderr has the same cap: only stdout counts, or a user's GIT_TRACE would read as ownership.
   const r = execGit(['ls-files', '-s', '-z', '--', '.'], { cwd: root, timeout: GIT_PROBE_TIMEOUT_MS, maxBuffer: 1 });
