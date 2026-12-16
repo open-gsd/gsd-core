@@ -14,7 +14,8 @@
  * tests/review-build-prompt-optional-sections.test.cjs):
  *
  *   1. build_prompt's plan-copy block — must derive a `.plans-manifest.md`
- *      (plan ids + total count) from the `*-PLAN.md` filenames and append it
+ *      (plan ids + total count) from `.review-scope.json` (#4863: the
+ *      `review-scope select` output, not the `*-PLAN.md` glob) and append it
  *      to gsd-review-prompt.md (#4559: the per-section run-dir copies are gone).
  *   2. write_reviews' plan-coverage-check block — must grade each dispatched
  *      lane's review file against that manifest, honoring two named regex
@@ -69,15 +70,16 @@ const SHELLS = detectShells();
 function extractPlanCopyBlock() {
   // #4559: the per-section run-dir copies (instructions, roadmap, plan-N, project, context, research,
   // requirements) existed only to feed per-lane trimming and are gone. The block is now anchored on
-  // what it still owns: deriving `.plans-manifest.md` from the `*-PLAN.md` filenames and appending
-  // it to the combined prompt every lane reads.
+  // what it still owns: deriving `.plans-manifest.md` and appending it to the combined prompt every
+  // lane reads. #4863 moved the id source from the `*-PLAN.md` glob to the `review-scope select`
+  // output (`.review-scope.json`).
   const content = readWorkflowCombined(REVIEW_WORKFLOW);
   const lines = content.split(/\r?\n/);
   const block = scanFencedBlocks(lines)
     .filter((b) => b.closeLineIdx !== -1 && (b.infoString || '').trim() === 'bash')
     .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
-    .find((body) => body.includes('> "${RUN_DIR}/.plans-manifest.md"') && body.includes('-PLAN.md'));
-  assert.ok(block, 'no ```bash fence of review.md (+steps) derives .plans-manifest.md from *-PLAN.md — anchor drifted');
+    .find((body) => body.includes('> "${RUN_DIR}/.plans-manifest.md"') && body.includes('.review-scope.json'));
+  assert.ok(block, 'no ```bash fence of review.md (+steps) derives .plans-manifest.md from .review-scope.json — anchor drifted');
   assert.ok(
     block.includes('gsd-review-prompt.md'),
     'the manifest-deriving block must append the manifest to gsd-review-prompt.md — wrong block',
@@ -156,7 +158,7 @@ const REFUSED_STUB = (slug) =>
  * filenames, a fresh RUN_DIR, and the two always-copied section sources the
  * block expects from prompt assembly.
  */
-function buildPlanCopyFixture(planFileNames) {
+function buildPlanCopyFixture(planFileNames, { scopeIds } = {}) {
   const root = createTempDir('gsd-3301-copy-');
   const phaseDir = path.join(root, 'phase');
   const runDir = path.join(root, 'run');
@@ -165,6 +167,17 @@ function buildPlanCopyFixture(planFileNames) {
   for (const name of planFileNames) {
     fs.writeFileSync(path.join(phaseDir, name), 'plan body\n');
   }
+  // #4863: the manifest ids come from the `review-scope select` output, not the directory listing.
+  const ids = scopeIds ?? planFileNames.map((n) => n.replace(/-PLAN\.md$/, ''));
+  fs.writeFileSync(
+    path.join(runDir, '.review-scope.json'),
+    JSON.stringify({
+      scope: 'full',
+      total: ids.length,
+      plans: ids.map((id) => ({ id, file: `${id}-PLAN.md`, path: '', gap_closure: false, executed: false })),
+      excluded: [],
+    }),
+  );
   fs.writeFileSync(path.join(root, 'instr.md'), 'instructions\n');
   fs.writeFileSync(path.join(root, 'roadmap.md'), 'roadmap\n');
   return {
@@ -325,6 +338,38 @@ describe('#3301 build_prompt derives and appends a plan coverage manifest', () =
       assert.match(manifest, /Total plans in this review: 2/);
       assert.match(manifest, /^- 12\.6-01$/m);
       assert.match(manifest, /^- 12\.6-02$/m);
+    });
+
+    test(`[${shell.name}] nested plans/ ids are listed verbatim (#4863)`, (t) => {
+      const fx = buildPlanCopyFixture([], { scopeIds: ['12-01', 'plans/PLAN-02.md'] });
+      t.after(() => cleanup(fx.root));
+      const res = runScript(shell, extractPlanCopyBlock(), fx.root, fx.runDir, fx.env);
+      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      const manifest = readIfPresent(path.join(fx.runDir, '.plans-manifest.md'));
+      assert.match(manifest, /Total plans in this review: 2/);
+      assert.match(manifest, /^- 12-01$/m);
+      assert.match(manifest, /^- plans\/PLAN-02\.md$/m);
+    });
+
+    test(`[${shell.name}] the manifest lists the selection, not every plan in the phase directory (#4863)`, (t) => {
+      const fx = buildPlanCopyFixture(['12-01-PLAN.md', '12-02-PLAN.md', '12-03-PLAN.md'], { scopeIds: ['12-02'] });
+      t.after(() => cleanup(fx.root));
+      const res = runScript(shell, extractPlanCopyBlock(), fx.root, fx.runDir, fx.env);
+      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      const manifest = readIfPresent(path.join(fx.runDir, '.plans-manifest.md'));
+      assert.match(manifest, /Total plans in this review: 1/);
+      assert.match(manifest, /^- 12-02$/m);
+      assert.doesNotMatch(manifest, /^- 12-01$/m);
+      assert.doesNotMatch(manifest, /^- 12-03$/m);
+    });
+
+    test(`[${shell.name}] a missing .review-scope.json fails the block instead of writing an empty manifest (#4863)`, (t) => {
+      const fx = buildPlanCopyFixture(['12-01-PLAN.md']);
+      t.after(() => cleanup(fx.root));
+      fs.unlinkSync(path.join(fx.runDir, '.review-scope.json'));
+      const res = runScript(shell, extractPlanCopyBlock(), fx.root, fx.runDir, fx.env);
+      assert.notStrictEqual(res.status, 0, 'block must exit non-zero without .review-scope.json');
+      assert.ok(res.stderr.includes('.review-scope.json'), `stderr must name .review-scope.json: ${res.stderr}`);
     });
 
     test(`[${shell.name}] manifest is appended to gsd-review-prompt.md and no trim-only section copy is written (#4559)`, (t) => {
