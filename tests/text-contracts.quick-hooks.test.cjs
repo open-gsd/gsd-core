@@ -193,7 +193,7 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
     },
   }, /quick arguments in place of --phase.* \(execute:post: no quick arguments\)/],
   ['theStopReportOffersResume', {
-    [QUICK]: replaceOnce('does not offer `/gsd-quick resume', 'offers `/gsd-quick resume'),
+    [QUICK]: replaceOnce('does not offer `/gsd:quick resume', 'offers `/gsd:quick resume'),
   }, /offer no resume and skip Steps 6\.25 to 8 \(missing: does not offer/],
   ['theGapsRerunUndefined', {
     [VERIFICATION]: replaceOnce('run Step 6 again under the same isolation', 'run the executor again'),
