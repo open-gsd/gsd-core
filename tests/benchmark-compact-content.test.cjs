@@ -19,7 +19,7 @@ const path = require('node:path');
 const os = require('node:os');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { runNode } = require('./helpers/process-seam.cjs');
+const { runNode, requireExited } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { discoverRegisteredSplits: discoverRegisteredSplitsViaSharedHelper } = require('./helpers/compact-content-split.cjs');
@@ -340,7 +340,7 @@ describe('never-fails-CI', () => {
     assert.deepStrictEqual(benchmark.deriveBaselineAggregate(stale.splits), live.aggregate);
     const stalePath = path.join(tmp, 'stale-aggregate.json');
     fs.writeFileSync(stalePath, JSON.stringify(stale, null, 2));
-    const staleRun = runBenchmark(['--check', `--baseline-path=${stalePath}`]);
+    const staleRun = requireExited(runNode([SCRIPT, '--check', `--baseline-path=${stalePath}`], { cwd: ROOT }), '--check (stale aggregate)');
     assert.strictEqual(staleRun.exitCode, 0, `stderr: ${staleRun.stderr}`);
 
     const drifted = JSON.parse(JSON.stringify(benchmark.toBaseline(live)));
@@ -348,7 +348,7 @@ describe('never-fails-CI', () => {
     assert.strictEqual(benchmark.deriveBaselineAggregate(drifted.splits).offTokens, live.aggregate.offTokens + 1);
     const driftedPath = path.join(tmp, 'drifted.json');
     fs.writeFileSync(driftedPath, JSON.stringify(drifted, null, 2));
-    const driftRun = runBenchmark(['--check', `--baseline-path=${driftedPath}`]);
+    const driftRun = requireExited(runNode([SCRIPT, '--check', `--baseline-path=${driftedPath}`], { cwd: ROOT }), '--check (drifted split)');
     assert.strictEqual(driftRun.exitCode, 0, `stderr: ${driftRun.stderr}`);
   });
 
