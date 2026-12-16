@@ -17,8 +17,9 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createTempProject, cleanup } = require('./helpers.cjs');
-const { runTools } = require('./helpers/gsd-tools-cli.cjs');
+const { createTempProject, cleanup, TEST_ENV_BASE } = require('./helpers.cjs');
+const { TOOLS_PATH } = require('./helpers/gsd-tools-cli.cjs');
+const { runNode, requireExited } = require('./helpers/process-seam.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
 
@@ -38,12 +39,20 @@ function project(t, dirs, { current = 'v2.0' } = {}) {
   return dir;
 }
 
+// The real CLI through the process seam; a child that did not exit throws, naming itself (TESTING-STANDARDS.md).
+function runTools(args, dir) {
+  return requireExited(runNode([TOOLS_PATH, ...args], { cwd: dir, env: { ...process.env, ...TEST_ENV_BASE } }), `gsd-tools ${args.join(' ')}`);
+}
+
 // find-phase's JSON answer, which must exit 0.
 function find(dir, ...args) {
   const r = runTools(['find-phase', ...args], dir);
   assert.equal(r.exitCode, 0, r.stderr);
   return JSON.parse(r.stdout);
 }
+
+// A milestone version of exactly `length` characters: `prefix` (`''` or `v`), then `1.` and zeros.
+const milestoneOfLength = (length, prefix) => `${prefix}1.${'0'.repeat(length - prefix.length - 2)}`;
 
 const norm = (list) => list.map((p) => path.posix.normalize(p));
 
@@ -155,6 +164,19 @@ describe('find-phase --milestone scopes the lookup to one milestone (#6978)', ()
     });
   });
 
+  // FIND_PHASE_MILESTONE_RE (src/phase.cts) admits at most 63 characters without a leading `v` and 64 with one.
+  describe('the length bound: 63 characters without a leading v, 64 with one', () => {
+    for (const [length, prefix] of [[62, ''], [63, ''], [63, 'v'], [64, 'v']]) {
+      test(`a ${length}-character value${prefix ? ' with a leading v' : ''} is accepted and names its archive`, (t) => {
+        const value = milestoneOfLength(length, prefix);
+        assert.equal(value.length, length);
+        const archive = `.planning/milestones/v${value.replace(/^v/, '')}-phases/01-edge`;
+        const dir = project(t, [archive, NEW]);
+        assert.equal(find(dir, '01', '--milestone', value).directory, archive);
+      });
+    }
+  });
+
   describe('the registry declares the verb workstream scoped, and its answer is the workstream\'s', () => {
     test('CLI_SURFACE marks find-phase workstreamScoped', () => {
       assert.equal(CLI_SURFACE['find-phase'].workstreamScoped, true);
@@ -211,6 +233,10 @@ describe('find-phase --milestone scopes the lookup to one milestone (#6978)', ()
       ['a control character', ['01', '--milestone', 'v1.0\u0007']],
       ['a Unicode digit', ['01', '--milestone', 'v١.٠']],
       ['a very long value', ['01', '--milestone', `1.${'0'.repeat(300)}`]],
+      // One past the bound, in both forms (the accepted rows at the bound and below it are above).
+      ['a 64-character value without a leading v', ['01', '--milestone', milestoneOfLength(64, '')]],
+      ['a 65-character value with a leading v', ['01', '--milestone', milestoneOfLength(65, 'v')]],
+      ['a 65-character =-form value with a leading v', ['01', `--milestone=${milestoneOfLength(65, 'v')}`]],
     ]) {
       test(`${label} is refused`, (t) => {
         refused(t, args);
