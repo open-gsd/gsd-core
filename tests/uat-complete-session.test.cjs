@@ -1990,21 +1990,35 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
     }
   });
 
-  test('one result among 2,000 rows is recorded within a generous budget (Codex review 6: no quadratic parse)', () => {
-    // audit-uat used to read the Gaps resolutions once per issue row, and the verb parsed the input
-    // twice; this file took 53 s on e2ece426c and takes well under a second now. The budget is tens
-    // of times the linear time, and the result is asserted so an early return cannot pass.
-    const N = 2000;
-    const lines = [...head(), '## Tests', ''];
-    for (let n = 1; n < N; n += 1) lines.push(`### ${n}. T${n}`, `expected: e${n}`, 'result: issue', 'reported: "x"', 'severity: major', '');
-    lines.push(`### ${N}. T${N}`, `expected: e${N}`, 'result: [pending]', '', ...summary(N, 0, N - 1, 1, 0, 0), '## Gaps', '');
-    for (let n = 1; n < N; n += 1) lines.push(`- gap_id: G-05-${n}`, '  status: failed', `  test: ${n}`);
-    const start = process.hrtime.bigint();
-    const out = lib().recordUatResult(lines.join('\n') + '\n', { test: N, result: 'pass', phaseNum: '05' });
-    const ms = Number(process.hrtime.bigint() - start) / 1e6;
-    // eslint-disable-next-line local/no-elapsed-assertion -- perf-budget boundary for #6390's quadratic parse (Codex review 6), not a flaky duration check
-    assert.ok(ms < 8000, `quadratic parse: ${ms.toFixed(0)}ms for ${N} rows`);
-    assert.deepEqual(out.summary, { total: N, passed: 1, issues: N - 1, pending: 0, skipped: 0, blocked: 0 });
+  test('one result among 2,000 rows parses its sections a fixed number of times (Codex review 6: no quadratic parse)', () => {
+    // audit-uat used to read the Gaps resolutions once per issue row, one section parse per row, and
+    // the verb parsed the input twice. The section parser is counted through a fresh load of the
+    // module, so the count is the same for 50 rows and 2,000 rows; the result is asserted so an early
+    // return cannot pass.
+    const sectionizer = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+    const uatPath = require.resolve('../gsd-core/bin/lib/uat.cjs');
+    function sectionParses(n) {
+      const lines = [...head(), '## Tests', ''];
+      for (let i = 1; i < n; i += 1) lines.push(`### ${i}. T${i}`, `expected: e${i}`, 'result: issue', 'reported: "x"', 'severity: major', '');
+      lines.push(`### ${n}. T${n}`, `expected: e${n}`, 'result: [pending]', '', ...summary(n, 0, n - 1, 1, 0, 0), '## Gaps', '');
+      for (let i = 1; i < n; i += 1) lines.push(`- gap_id: G-05-${i}`, '  status: failed', `  test: ${i}`);
+      const original = sectionizer.collectSection;
+      const cached = require.cache[uatPath];
+      let calls = 0;
+      sectionizer.collectSection = (...args) => { calls += 1; return original(...args); };
+      delete require.cache[uatPath];
+      try {
+        const out = require(uatPath).recordUatResult(lines.join('\n') + '\n', { test: n, result: 'pass', phaseNum: '05' });
+        assert.deepEqual(out.summary, { total: n, passed: 1, issues: n - 1, pending: 0, skipped: 0, blocked: 0 });
+      } finally {
+        sectionizer.collectSection = original;
+        if (cached) require.cache[uatPath] = cached; else delete require.cache[uatPath];
+      }
+      return calls;
+    }
+    const small = sectionParses(50);
+    assert.ok(small > 0, 'the counter must see the section parses');
+    assert.equal(sectionParses(2000), small, 'the section parses must not grow with the number of rows');
   });
 });
 
