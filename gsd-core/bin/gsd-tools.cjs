@@ -246,6 +246,10 @@
  *                                        [--after-fingerprint <phaseDir>] (#5105: skip verify:post
  *                                        steps whose declared artifact already exists in phaseDir)
  *                                        Returns JSON envelope { point, activeHooks, rendered }
+ *                                        [--context quick|quick-legacy|quick-batch-legacy] (#6533, ADR-6178:
+ *                                        filter by executionContexts; default is the phase loop)
+ *                                        [--quick <quick_id> --quick-modes <set>] required with, and only with,
+ *                                        --context quick, which adds the quickContext key (null when no hook)
  *                                        Valid points: discuss:pre/post, plan:pre/post,
  *                                        execute:pre/wave:pre/wave:post/post, verify:pre/post, ship:pre/post
  *                                        --runtime: override the auto-detected runtime (#2003) so the config

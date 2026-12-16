@@ -636,7 +636,11 @@ function stripQuickCellRegions(text) {
  * first (ADR-6178 D5, the legacy seam). Each call's dispatch text runs to the next render call of any context.
  */
 function scanContextKinds(text, expectedInto, context) {
-  const stripped = stripQuickCellRegions(text);
+  // A line naming the result of a `--context quick` render (`QUICK_PLAN_PRE_JSON`) is annotated dispatch text even
+  // outside a quick-cell region (the planner prompt), so it never credits a legacy call.
+  const annotatedVars = [...text.matchAll(/\b([A-Z][A-Z0-9_]*)=\$\(gsd_run loop render-hooks [^\n]*--context[ =]quick(?=\s|$)/gm)].map((v) => v[1]);
+  const namesAnnotated = (line) => annotatedVars.some((v) => new RegExp(`\\b${v}\\b`).test(line));
+  const stripped = stripQuickCellRegions(text).split('\n').map((line) => (namesAnnotated(line) ? '' : line)).join('\n');
   const sites = [];
   const re = new RegExp(CALL_SITE_RE.source, 'g');
   let m;

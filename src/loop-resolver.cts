@@ -847,6 +847,12 @@ function cmdQuickTasksTaskJson(
     coreError(`quick-tasks-task-json: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
+  const taskFile = path.join(taskDir.dir, `${quickId}-TASK.json`);
+  // ADR-6178 D3: no field changes after the write, so a second call never rewrites the file.
+  if (fs.existsSync(taskFile)) {
+    coreError(`quick-tasks-task-json: ${toPosix(taskFile)} already exists; the task file is written once`);
+    return;
+  }
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6533: generated CJS contract, loaded on use
   const { QUICK_HOST_CONTRACT = [] } = require('./loop-host-contract.cjs') as { QUICK_HOST_CONTRACT?: Array<{ host: string; cells: Array<{ point: string; kind: string; into: string | null; mode: string }> }> };
   const enabled = modesArray(modes);
@@ -869,10 +875,19 @@ function cmdQuickTasksTaskJson(
     coreOutput({ written: false, task_file: null, scheduled: 0 }, raw);
     return;
   }
-  const description = options.readDescription();
+  let description: string;
+  try {
+    description = options.readDescription();
+  } catch (err: unknown) {
+    coreError(`quick-tasks-task-json: could not read the description from stdin: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  if (description.trim() === '') {
+    coreError('quick-tasks-task-json: the description on stdin is empty');
+    return;
+  }
   const kept = truncateUtf8(description, TASK_DESCRIPTION_MAX_BYTES);
   const truncated = kept !== description;
-  const taskFile = path.join(taskDir.dir, `${quickId}-TASK.json`);
   try {
     // The full text, byte for byte: `verbatim` skips the Markdown normalization a .md write would apply.
     if (truncated) platformWriteSync(path.join(taskDir.dir, `${quickId}-DESCRIPTION.md`), description, { atomic: true, verbatim: true });

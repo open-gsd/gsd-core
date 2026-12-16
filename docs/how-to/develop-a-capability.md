@@ -130,8 +130,9 @@ publishes, listed in the generated quick matrix of
 steps, gates and planner contributions, and `execute:post` steps and gates. Raise the manifest's
 `engines.gsd` floor to the version that table names, since an older GSD would never dispatch it.
 A command step or query gate receives `--quick "<quick_id>" --quick-modes "<set>"` instead of
-`--phase`, and reads the task through the `quickContext` object of
-`loop render-hooks <point> --context quick --quick <quick_id> --quick-modes <set>`. It may run more
+`--phase`; a skill, agent or agent-verdict gate receives the `quickContext` object of
+`loop render-hooks <point> --context quick --quick <quick_id> --quick-modes <set>`. Either can read
+the description from `<quick_id>-TASK.json` in the task directory, when the task wrote one. It may run more
 than once for one task, so make it idempotent. See the
 [`executionContexts` reference](../reference/capability-manifest.md#executioncontexts).
 

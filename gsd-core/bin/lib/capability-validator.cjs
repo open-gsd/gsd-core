@@ -3098,7 +3098,8 @@ function validateQuickShapes(cap, prefix, cells = quickCells()) {
 
 /**
  * ADR-6178 D1: warnings for a capability whose `engines.gsd` admits a core on which one host's cell for an annotated
- * shape does not exist yet, though another host supports the shape there. That host skips the cell by design.
+ * shape does not exist yet, though another host supports the shape there. That host skips the cell by design. A range
+ * that admits a core older than every host's cell for the shape is validateQuickShapes's error, not a warning here.
  *
  * @param {object} cap
  * @param {ReadonlyArray<object>} [cells]  The quick cells (defaults to the generated contract joined with the table).
@@ -3110,10 +3111,14 @@ function collectQuickCellWarnings(cap, cells) {
     const all = cells || quickCells();
     const range = cap.engines && cap.engines.gsd;
     if (typeof range !== 'string' || range.trim() === '') return [];
-    const { semverSatisfies } = require('./semver-compare.cjs');
+    const { semverSatisfies, compareSemverCore } = require('./semver-compare.cjs');
     const warnings = [];
     for (const { hook, kind, label } of annotatedHooks(cap)) {
-      for (const cell of cellsForShape(all, hook, kind)) {
+      const serving = cellsForShape(all, hook, kind);
+      if (serving.length === 0) continue;
+      const earliest = serving.map((c) => c.since).sort(compareSemverCore)[0];
+      if (olderCoreProbes(earliest).some((v) => semverSatisfies(v, range))) continue;
+      for (const cell of serving.filter((c) => compareSemverCore(c.since, earliest) > 0)) {
         const admitted = olderCoreProbes(cell.since).find((v) => semverSatisfies(v, range));
         if (admitted !== undefined) {
           warnings.push('capability "' + cap.id + '" ' + label + ': engines.gsd ' + JSON.stringify(range) + ' admits GSD ' + admitted +
@@ -3459,7 +3464,7 @@ function validateEngineForNewerPoints(cap, prefix) {
  * @param {Map<string, object>} capMap  Fully-validated capability map.
  * @returns {string[]}                  Array of error strings.
  */
-function validateConsumesGlobal(capMap) {
+function validateConsumesGlobal(capMap, quickCellList) {
   // #6533 (ADR-6178 D5): produces/consumes is checked per pool. The phase pool takes only steps that run in the phase
   // loop (field absent or listing "phase"), so a ["quick"] producer never satisfies a phase consumer. Each quick host
   // gets its own pool: the annotated steps at that host's cells, a producer counting for a consumer only when its cell
@@ -3472,11 +3477,13 @@ function validateConsumesGlobal(capMap) {
     });
   }
   const errors = checkConsumesPool(phaseEntries, '');
-  let cells;
-  try {
-    cells = quickCells();
-  } catch {
-    cells = [];
+  let cells = quickCellList;
+  if (!Array.isArray(cells)) {
+    try {
+      cells = quickCells();
+    } catch {
+      cells = [];
+    }
   }
   for (const host of [...new Set(cells.map((c) => c.host))]) {
     const entries = [];
