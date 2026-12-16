@@ -2009,6 +2009,21 @@ On the Claude runtime, tier resolution stays on Claude Code's adaptive tier alia
 | `budget` | Sonnet for code-writing, Haiku for research/verification | High-volume work, less critical phases |
 | `inherit` | All agents use current session model | Dynamic model switching, **non-Anthropic providers** (OpenRouter, local models) |
 
+### Claude Code session advisor (#6208, #4796)
+
+The advisor is a Claude Code setting, not a GSD key. GSD reads it and reports it, and never sets it. On Claude Code, `/gsd-plan-phase`, `/gsd-execute-phase` and `/gsd-debug` print one line at startup when it matters:
+
+- **Advisor set** (any profile; all three commands): names the advisor model, says that every agent the run spawns inherits it and that each advisor call re-sends that agent's full transcript, uncached, and names the off switches (`/advisor off`, `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`).
+- **No advisor set** (`budget` or `balanced` profile; `/gsd-execute-phase` and `/gsd-debug` only): points to ["When it's worth enabling"](../gsd-core/references/model-profiles.md#when-its-worth-enabling) and states the same per-call cost.
+
+GSD reads `advisorModel` from Claude Code's managed, project-local (`.claude/settings.local.json`), project (`.claude/settings.json`) and user (`~/.claude/settings.json`, or `$CLAUDE_CONFIG_DIR/settings.json`) settings, in that precedence order. `CLAUDE_CODE_DISABLE_ADVISOR_TOOL` set to anything other than empty, `0` or `false` counts as no advisor. The line never blocks and changes nothing. GSD prints nothing in these cases:
+
+- the runtime is not Claude Code;
+- a settings file at or above the winning scope cannot be parsed;
+- the winning value is not a model id made of `A-Za-z0-9._:/@-`. GSD never echoes such a value.
+
+An advisor set for one session with `--advisor`, a `--settings` file, and managed settings delivered by MDM or the Windows registry are not visible to GSD. `gsd-tools resolve-model` reports an active advisor as `host_modifiers.advisor` ([CLI tools](CLI-TOOLS.md#model-resolution)).
+
 ---
 
 ## Model Policy Presets (`model_policy`) — Added in v1.42
