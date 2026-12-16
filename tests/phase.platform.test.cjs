@@ -312,7 +312,7 @@ function probePredicate5789(name, summaryPath) {
     'const m = require(process.argv[1]); process.stdout.write(JSON.stringify(m[process.argv[2]](process.argv[3])));';
   const r = runChild5789(['-e', script, PLAN_MODULE_5789, name, summaryPath], os.tmpdir());
   assert.equal(r.timedOut, false, `#5789: ${name}(${summaryPath}) did not return within the probe timeout`);
-  assertSeamExit(assert, r, 0, r.stderr);
+  assertSeamExit(assert, r, 0);
   return JSON.parse(r.stdout);
 }
 
@@ -391,7 +391,7 @@ describe('#5789 FIFO SUMMARY — CLI commands exit promptly', { skip: IS_WIN_578
         writeCliPhase5789(project, { fifo: true });
         const r = runChild5789([TOOLS_PATH, ...args], project);
         assert.equal(r.timedOut, false, `#5789: gsd-tools ${args.join(' ')} hung on a FIFO SUMMARY`);
-        assertSeamExit(assert, r, 0, r.stderr || r.stdout);
+        assertSeamExit(assert, r, 0, `stdout: ${r.stdout}`);
       } finally {
         cleanup(project);
       }
@@ -404,7 +404,7 @@ describe('#5789 FIFO SUMMARY — CLI commands exit promptly', { skip: IS_WIN_578
       writeCliPhase5789(project, { fifo: true });
       const r = runChild5789([TOOLS_PATH, 'find-phase', '1'], project);
       assert.equal(r.timedOut, false, '#5789: find-phase hung on a FIFO SUMMARY');
-      assertSeamExit(assert, r, 0, r.stderr || r.stdout);
+      assertSeamExit(assert, r, 0, `stdout: ${r.stdout}`);
       let found;
       assert.doesNotThrow(() => { found = JSON.parse(r.stdout); }, `#5789: find-phase stdout must be JSON, got: ${r.stdout}`);
       assert.equal(found.found, true, `#5789: find-phase must locate the fixture phase, got: ${r.stdout}`);

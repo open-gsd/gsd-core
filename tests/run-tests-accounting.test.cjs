@@ -319,7 +319,7 @@ nt.test('viaprop', () => {});
 
   test('inside a test-file child it counts every leaf result the child reports, keyed by the file each carries', (t) => {
     const { r, file, ledgerPath } = runWithPreload(t, { context: 'child-v8', ledger: true });
-    assertSeamExit(assert, r, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     const lines = splitLines(fs.readFileSync(ledgerPath, 'utf8')).filter(Boolean).map((l) => JSON.parse(l));
     assert.deepEqual(lines, [{ type: 'registered', file: fs.realpathSync.native(file), count: 9 }]);
   });
@@ -332,7 +332,7 @@ nt.test('viaprop', () => {});
     const ledgerPath = path.join(dir, 'ledger.ndjson');
     const env = { ...process.env, NODE_TEST_CONTEXT: 'child-v8', GSD_RUN_TESTS_LEDGER_FILE: ledgerPath };
     const r = runNode(['--require', PRELOAD, file], { env, cwd: dir, timeoutMs: PROBE_TIMEOUT_MS });
-    assertSeamExit(assert, r, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     const lines = splitLines(fs.readFileSync(ledgerPath, 'utf8')).filter(Boolean).map((l) => JSON.parse(l));
     assert.deepEqual(lines, [{ type: 'registered', file: fs.realpathSync.native(file), count: 0 }]);
   });
@@ -355,7 +355,7 @@ nt.test('viaprop', () => {});
       ['--require', shim, `--test-reporter=${pathToFileURL(REPORTER).href}`, '--test-reporter-destination=stdout', file],
       { env: { ...clean, GSD_RUN_TESTS_EVENTS_FILE: eventsPath }, cwd: dir, timeoutMs: PROBE_TIMEOUT_MS },
     );
-    assertSeamExit(assert, r, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     const results = splitLines(fs.readFileSync(eventsPath, 'utf8')).filter(Boolean).map((l) => JSON.parse(l))
       .filter((e) => e.type === 'test:pass' || e.type === 'test:fail');
     assert.ok(results.length >= 9, `the fixture's results are reported (${results.length})`);
@@ -416,15 +416,15 @@ nt.test('viaprop', () => {});
 
   test('inside a test-file child without a ledger path the preload still loads cleanly (the blocking is independent of the ledger)', (t) => {
     const noLedger = runWithPreload(t, { context: 'child-v8', ledger: false });
-    assertSeamExit(assert, noLedger.r, 0, noLedger.r.stderr);
+    assertSeamExit(assert, noLedger.r, 0);
   });
 
   test('it is inert outside a test-file child and without a ledger path', (t) => {
     const noContext = runWithPreload(t, { context: null, ledger: true });
-    assertSeamExit(assert, noContext.r, 0, noContext.r.stderr);
+    assertSeamExit(assert, noContext.r, 0);
     assert.equal(fs.existsSync(noContext.ledgerPath), false, 'no NODE_TEST_CONTEXT: nothing is written');
     const noLedger = runWithPreload(t, { context: 'child-v8', ledger: false });
-    assertSeamExit(assert, noLedger.r, 0, noLedger.r.stderr);
+    assertSeamExit(assert, noLedger.r, 0);
     assert.equal(fs.existsSync(noLedger.ledgerPath), false, 'no ledger path: nothing is written');
   });
 });
@@ -461,12 +461,12 @@ describe('live suite', () => { it('inner one', () => {}); it('inner two', () => 
       env: { ...clean, NODE_TEST_CONTEXT: 'child-v8', GSD_RUN_TESTS_LEDGER_FILE: ledgerPath },
       cwd: dir, timeoutMs: PROBE_TIMEOUT_MS,
     });
-    assertSeamExit(assert, ledgerRun, 0, ledgerRun.stderr);
+    assertSeamExit(assert, ledgerRun, 0);
     const eventsRun = runNode([...flags, `--test-reporter=${pathToFileURL(REPORTER).href}`, '--test-reporter-destination=stdout', file], {
       env: { ...clean, GSD_RUN_TESTS_EVENTS_FILE: eventsPath },
       cwd: dir, timeoutMs: PROBE_TIMEOUT_MS,
     });
-    assertSeamExit(assert, eventsRun, 0, eventsRun.stderr);
+    assertSeamExit(assert, eventsRun, 0);
     return { ledgerPath, eventsPath, file };
   }
 

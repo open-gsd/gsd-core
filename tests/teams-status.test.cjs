@@ -140,7 +140,7 @@ describe('gsd-tools query teams-status — CLI subprocess tests', () => {
         env: makeEnv({ runtime: 'claude', teamsFlag: '1' }),
       },
     );
-    assertSeamExit(assert, result, 0, `gsd-tools: ${result.stderr}`);
+    assertSeamExit(assert, result, 0, 'gsd-tools');
     const status = JSON.parse(result.stdout);
     assert.strictEqual(status.active, true, 'active should be true');
     assert.strictEqual(status.env_present, true, 'env_present should be true');
@@ -160,7 +160,7 @@ describe('gsd-tools query teams-status — CLI subprocess tests', () => {
         env: makeEnv({ runtime: 'claude' }),
       },
     );
-    assertSeamExit(assert, result, 0, `gsd-tools: ${result.stderr}`);
+    assertSeamExit(assert, result, 0, 'gsd-tools');
     const status = JSON.parse(result.stdout);
     assert.strictEqual(status.active, false);
     assert.strictEqual(status.source, 'off: flag absent');
@@ -174,7 +174,7 @@ describe('gsd-tools query teams-status — CLI subprocess tests', () => {
         env: makeEnv({ runtime: 'claude', teamsFlag: '1' }),
       },
     );
-    assertSeamExit(assert, result, 0, `Expected exit 0 when teams active: ${result.stderr}`);
+    assertSeamExit(assert, result, 0, 'Expected exit 0 when teams active');
     // --active should print nothing
     assert.strictEqual(result.stdout, '', '--active must not print to stdout');
   });

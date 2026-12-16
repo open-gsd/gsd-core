@@ -130,7 +130,7 @@ describe('release.yml finalize step bodies under a real bash (#5922)', () => {
         timeoutMs: PROBE_TIMEOUT_MS,
         env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, VERSION: '1.20.1', RUNNER_TEMP: tmp },
       });
-      assertSeamExit(assert, res, 0, res.stderr);
+      assertSeamExit(assert, res, 0);
 
       const call = JSON.parse(fs.readFileSync(record, 'utf8'));
       assert.deepEqual(call.args.slice(0, 2), ['release', 'create']);

@@ -63,7 +63,7 @@ describe('openai-http execution requests never follow a redirect (#5433)', () =>
       [TOOLS, 'review-lane', 'invoke', '--slug', 'ollama', '--run-dir', runDir, '--repo-root', proj, '--prompt-file', promptFile],
       { cwd: proj, env: installSpawnEnv(), timeoutMs: PROBE_TIMEOUT_MS, holdStdin: true },
     );
-    assertSeamExit(assert, r, 0, `review-lane invoke failed: ${r.stderr}`);
+    assertSeamExit(assert, r, 0, 'review-lane invoke failed');
     return { result: JSON.parse(r.stdout), review: fs.readFileSync(path.join(runDir, 'gsd-review-ollama.md'), 'utf8') };
   }
 

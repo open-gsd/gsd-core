@@ -14,7 +14,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { createFixture } = require('../fixtures/index.cjs');
 const { PROBE_TIMEOUT_MS } = require('./timeouts.cjs');
-const { runNode } = require('./process-seam.cjs');
+const { runNode, requireExited } = require('./process-seam.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const SENTINEL_MODULE = path.join(REPO_ROOT, 'hooks', 'lib', 'isolation-sentinel.js');
@@ -84,7 +84,7 @@ function runGuard(root) {
     tool_name: 'Agent',
     tool_input: { subagent_type: 'gsd-executor', prompt: MARKER },
   };
-  return spawnBounded([GUARD_HOOK], { input: JSON.stringify(payload), cwd: root });
+  return requireExited(spawnBounded([GUARD_HOOK], { input: JSON.stringify(payload), cwd: root }), 'agent guard');
 }
 
 function runCursor(root) {
@@ -101,7 +101,7 @@ function runCursor(root) {
     subagent_model: 'auto',
     is_parallel_worker: false,
   };
-  return spawnBounded([CURSOR_HOOK], { input: JSON.stringify(payload), cwd: os.tmpdir() });
+  return requireExited(spawnBounded([CURSOR_HOOK], { input: JSON.stringify(payload), cwd: os.tmpdir() }), 'cursor hook');
 }
 
 /** Project whose config resolves the agent guard to harness-worktree (a flag-less dispatch is denied). */

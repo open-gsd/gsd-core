@@ -63,7 +63,7 @@ describe('#5765 the guard on the real tree', () => {
 
   test('the CLI exits 0 on the real tree', () => {
     const r = runNode([GUARD_PATH], { timeoutMs: PROBE_TIMEOUT_MS });
-    assertSeamExit(assert, r, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
   });
 });
 
@@ -283,6 +283,6 @@ describe('#5765 the scan surface', () => {
   test('the CLI exits 0 for a clean tree', (t) => {
     const root = guardTree(t, { 'src/ok.cts': 'const heading = "## Progress\\n";\n' });
     const r = runCli(root);
-    assertSeamExit(assert, r, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
   });
 });

@@ -367,7 +367,7 @@ describe('verify schema-drift CLI command', () => {
       timeoutMs: require('./helpers/timeouts.cjs').PROBE_TIMEOUT_MS,
       env: { ...process.env, GSD_WORKSTREAM: '../x' },
     });
-    assertSeamExit(assert, r, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     const output = JSON.parse(r.stdout);
     assert.strictEqual(output.block, false);
     assert.strictEqual(output.drift_detected, false);
@@ -579,7 +579,7 @@ describe('verify schema-drift reads files_modified through the Frontmatter Modul
   test('control: the same read failure under --skip is moot — the gate is bypassed, exit 0', () => {
     writePlan(['files_modified:', `  - ${SCHEMA}`]);
     const r = runWithReadFailure('01-01-PLAN.md', ['verify', 'schema-drift', '01-setup', '--skip']);
-    assertSeamExit(assert, r, 0, `stderr: ${r.stderr}`);
+    assertSeamExit(assert, r, 0);
     const out = JSON.parse(r.stdout);
     assert.strictEqual(out.block, false);
     assert.strictEqual(out.unreadable, undefined, 'no unreadable marker: the gate was bypassed, nothing was owed');
@@ -592,7 +592,7 @@ describe('verify schema-drift reads files_modified through the Frontmatter Modul
       timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, ...TEST_ENV_BASE },
     });
-    assertSeamExit(assert, r, 0, `stderr: ${r.stderr}`);
+    assertSeamExit(assert, r, 0);
     assert.strictEqual(JSON.parse(r.stdout).drift_detected, true);
   });
 });

@@ -732,7 +732,7 @@ describe('#4559 review.md aggregation drops a lane only when its parsed reason i
       env: { ...process.env, RUN_DIR: dir, DISPATCH_SLUGS: 'refused ran mentions' },
       timeoutMs: PROBE_TIMEOUT_MS,
     });
-    assertSeamExit(assert, r, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     const joined = fs.readFileSync(path.join(dir, 'gsd-review-lane-results.jsonl'), 'utf8');
     assert.equal(joined.includes('"slug": "refused"'), false, 'the refused lane must be left out');
     assert.equal(joined.includes('"slug": "ran"'), true);

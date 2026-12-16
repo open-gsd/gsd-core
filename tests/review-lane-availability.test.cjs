@@ -95,7 +95,7 @@ describe('review-lane availability (#5266)', () => {
       timeoutMs: PROBE_TIMEOUT_MS,
       holdStdin: true,
     });
-    assertSeamExit(assert, r, 0, `review-lane availability failed: ${r.stderr}`);
+    assertSeamExit(assert, r, 0, 'review-lane availability failed');
     return splitLines(r.stdout.trim());
   };
 
@@ -180,7 +180,7 @@ describe('review-lane availability (#5266)', () => {
       timeoutMs: PROBE_TIMEOUT_MS,
       holdStdin: true,
     });
-    assertSeamExit(assert, r, 0, `review.md availability line failed: ${r.stderr}`);
+    assertSeamExit(assert, r, 0, 'review.md availability line failed');
     return r;
   };
 

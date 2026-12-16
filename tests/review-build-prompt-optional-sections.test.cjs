@@ -216,7 +216,7 @@ describe('#3300 build_prompt optional-section guards under nullglob', () => {
       const fx = buildFixture({ '01-PLAN.md': 'plan\n' }); // the common case: PLAN only
       t.after(() => cleanup(fx.root));
       const res = runBlock(shell, extractBuildPromptBlock(), fx);
-      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, 'block failed');
       // #4559: lanes are no longer trimmed, so the per-section files that only fed the trimmer
       // (context, research, plan copies, ...) are not written by this block at all.
       assert.strictEqual(
@@ -241,7 +241,7 @@ describe('#3300 build_prompt optional-section guards under nullglob', () => {
       });
       t.after(() => cleanup(fx.root));
       const res = runBlock(shell, extractBuildPromptBlock(), fx);
-      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, 'block failed');
       assert.strictEqual(readIfPresent(path.join(fx.runDir, 'gsd-review-context.md')), null);
       assert.strictEqual(readIfPresent(path.join(fx.runDir, 'gsd-review-research.md')), null);
       // The plans manifest is the one thing the block still owns.
@@ -297,7 +297,7 @@ describe('#3959 plan path anchors (#4559: plan copies removed with the trimmer)'
       });
       t.after(() => cleanup(fx.root));
       const res = runBlock(shell, extractBuildPromptBlock(), fx);
-      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, 'block failed');
       for (const name of ['gsd-review-plan-01.md', 'gsd-review-plan-02.md', 'gsd-review-plan-00.md']) {
         assert.strictEqual(readIfPresent(path.join(fx.runDir, name)), null, `${name} must not be written`);
       }

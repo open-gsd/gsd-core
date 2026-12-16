@@ -296,7 +296,7 @@ function runQueryInitTodos(cwd) {
     cwd,
     timeoutMs: PROBE_TIMEOUT_MS,
   });
-  assertSeamExit(assert, result, 0, `gsd_run query init.todos failed: ${result.stderr}`);
+  assertSeamExit(assert, result, 0, 'gsd_run query init.todos failed');
   return JSON.parse(result.stdout);
 }
 

@@ -219,7 +219,7 @@ test('UPGRADE 3: gsd-mcp-server companion is reachable — spawn, initialize, to
     env: { ...process.env, GSD_TEST_MODE: '1' },
   });
 
-  assertSeamExit(assert, res, 0, `gsd-mcp-server must exit cleanly on stdin EOF; stderr: ${res.stderr}`);
+  assertSeamExit(assert, res, 0, 'gsd-mcp-server must exit cleanly on stdin EOF');
   const lines = res.stdout.trim().split('\n').map((l) => JSON.parse(l));
   assert.strictEqual(lines.length, 2, 'one response per request');
   assert.strictEqual(lines[0].id, 1);
