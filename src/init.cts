@@ -38,6 +38,8 @@ import phaseId = require('./phase-id.cjs');
 import phaseIdDisplayMod = require('./phase-id-display.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- worktree-safety.cjs is an export= CommonJS module
 import worktreeSafety = require('./worktree-safety.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
+import quickResume = require('./quick-resume.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-workspace.cjs is an export= CommonJS module
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -52,6 +54,7 @@ import planDocument = require('./plan-document.cjs');
 import { readRecordedPlanTotal } from './state-transition.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveReportedRuntime } from './host-runtime-detection.cjs';
+import { advisorNoticeFor } from './session-advisor.cjs';
 import { tryWithinRoot, loadTrustedGlobalRoots, PathAcceptance } from './security.cjs';
 import { getGlobalSkillDir, getGlobalSkillDisplayPath, getGlobalSkillsBase, getGlobalConfigDir } from './runtime-homes.cjs';
 import { resolveRuntimeNameFromCandidates, UnknownRuntimeError } from './runtime-name-policy.cjs';
@@ -1296,6 +1299,9 @@ function cmdInitExecutePhase(
   // #2932/#2992 (Phase 5/6.1): additive, optional field — degrades to null, never throws.
   result['section_manifest'] = buildSectionManifestField(ctx, phaseInfo, options, 'execute-phase');
 
+  // #6208/#4796: Claude Code session-advisor preamble line (null when none applies).
+  result['advisor_notice'] = advisorNoticeFor(ctx, 'execute-phase', config);
+
   output(withProjectRoot(ctx, result), raw);
 }
 
@@ -1564,6 +1570,9 @@ function cmdInitPlanPhase(
 
   // #2992 (Phase 6.1): additive, optional field — degrades to null, never throws.
   result['section_manifest'] = buildSectionManifestField(ctx, phaseInfo, options, 'plan-phase');
+
+  // #6208/#4796: Claude Code session-advisor preamble line (null when none applies).
+  result['advisor_notice'] = advisorNoticeFor(ctx, 'plan-phase', config);
 
   // #2401: prior-phase verify commands, surfaced UNGATED — additive field, never
   // conditioned on context_window. Before this, the planner only inherited
@@ -1844,8 +1853,10 @@ function cmdInitQuick(
 ): void {
   requireProjectContext(ctx, 'cmdInitQuick');
   const config = loadConfig(ctx);
+  // #6530: `--resume <slug>` names an existing task; its own ids are returned and none is minted.
+  const resumed = typeof options['resume'] === 'string' ? quickResume.resolveQuickResumeOrExit(ctx, options['resume']) : null;
   const now = new Date(realClock.now());
-  const slug = description ? generateSlugInternal(description)?.substring(0, 40) : null;
+  const slug = resumed ? resumed.slug : description ? generateSlugInternal(description)?.substring(0, 40) : null;
 
   const yy = String(now.getFullYear()).slice(-2);
   const mm = String(now.getMonth() + 1).padStart(2, '0');
@@ -1855,12 +1866,14 @@ function cmdInitQuick(
     now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
   const timeBlocks = Math.floor(secondsSinceMidnight / 2);
   const timeEncoded = timeBlocks.toString(36).padStart(3, '0');
-  const quickId = dateStr + '-' + timeEncoded;
+  const quickId = resumed ? resumed.quick_id : dateStr + '-' + timeEncoded;
+  // A legacy `YYYYMMDD-<slug>` task has no quick id; its branch takes the directory's date prefix.
+  const branchId = resumed ? resumed.id_prefix : (quickId as string);
   const branchSlug = slug || 'quick';
   const quickBranchName = config.quick_branch_template
     ? (config.quick_branch_template as string)
-        .replace('{num}', quickId)
-        .replace('{quick}', quickId)
+        .replace('{num}', branchId)
+        .replace('{quick}', branchId)
         .replace('{slug}', branchSlug)
     : null;
 
@@ -1889,13 +1902,19 @@ function cmdInitQuick(
 
     // #2376: absolute — see comment on phase_dir in cmdInitExecutePhase.
     quick_dir: toPosixPath(path.join(planningDir(ctx), 'quick')),
-    task_dir: slug
+    task_dir: resumed
+      ? resumed.task_dir
+      : slug
       ? toPosixPath(path.join(planningDir(ctx), 'quick', `${quickId}-${slug}`))
       : null,
 
     roadmap_exists: fs.existsSync(path.join(planningDir(ctx), 'ROADMAP.md')),
     planning_exists: fs.existsSync(planningRoot(ctx)),
   };
+  if (resumed) {
+    result['legacy'] = resumed.legacy;
+    result['resume'] = resumed.resume;
+  }
 
   // #2994: `--full` IMPLIES `--discuss`/`--research`/`--validate` — resolved to
   // ONE set of facts HERE, in fact computation, never in the `when=` grammar
@@ -3985,6 +4004,9 @@ function cmdInitDebug(ctx: ProjectContext, raw: boolean, options: Record<string,
   // until #3128). null means "read everything", which is NOT the same as a
   // computed empty selection.
   result['section_manifest'] = buildSectionManifestField(ctx, null, options, 'debug', {});
+
+  // #6208/#4796: Claude Code session-advisor preamble line (null when none applies).
+  result['advisor_notice'] = advisorNoticeFor(ctx, 'debug', config);
 
   output(withProjectRoot(ctx, result), raw);
 }

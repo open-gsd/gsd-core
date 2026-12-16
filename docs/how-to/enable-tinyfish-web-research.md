@@ -4,7 +4,7 @@
 
 **Prerequisites:** A runtime that can connect to remote HTTP MCP servers and a TinyFish account. Clients that support OAuth sign in through the browser; a client without OAuth needs a TinyFish API key in the server registration.
 
-TinyFish sits after Exa, Tavily, Perplexity, Brave, Serply, and WebRouter in the web waterfall and before the built-in `websearch` fallback. If one of those earlier providers is enabled, it wins and TinyFish is not called. TinyFish is off unless you complete both steps below, so nothing is sent to it by default.
+TinyFish sits after Exa, Tavily, Perplexity, Brave, Serply, Keenable, and WebRouter in the web waterfall and before the built-in `websearch` fallback. If one of those earlier providers is enabled, it wins and TinyFish is not called. TinyFish is off unless you complete both steps below, so nothing is sent to it by default.
 
 ---
 
@@ -39,7 +39,7 @@ Run a research step (`/gsd-plan-phase` on a phase that needs current web informa
 | What you see | Cause | Fix |
 | --- | --- | --- |
 | Web questions use `websearch` | `tinyfish_search` is `false` or unset | Complete step 1 and confirm the flag in `.planning/config.json` |
-| Web questions use `exa`, `tavily`, `perplexity`, `brave`, `serply`, or `webrouter` | An earlier provider is enabled and wins | Disable that provider's flag if you want TinyFish |
+| Web questions use `exa`, `tavily`, `perplexity`, `brave`, `serply`, `keenable`, or `webrouter` | An earlier provider is enabled and wins | Disable that provider's flag if you want TinyFish |
 | `tinyfish` is chosen but the call fails | MCP server missing, not named `tinyfish`, or not signed in | Re-do step 2 and complete the sign-in |
 
 Web results from TinyFish are rated LOW confidence unless corroborated, the same as the other web providers.

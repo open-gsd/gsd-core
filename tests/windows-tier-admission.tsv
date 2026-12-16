@@ -5,6 +5,7 @@
 tests/5100-win32-bare-bash-sentinel.property.test.cjs	baseline (#6551)
 tests/6451-tdd-deviation-acceptance.test.cjs	#6451: joins the tier
 tests/6503-api-coverage-probe-install-lookup.test.cjs	#6503: joins the tier: spawns POSIX sh through the process seam, carries the win32 skip
+tests/6811-moved-phase-verification.test.cjs	#6811: joins the tier: its `.planning` store is a junction on Windows, and its file-symlink cases skip themselves there (symlink creation needs privilege)
 tests/adr-612-bracket-phase-remove.test.cjs	baseline (#6551)
 tests/adr-612-bracket-write-path.test.cjs	baseline (#6551)
 tests/adr-index-gate.test.cjs	baseline (#6551)
@@ -238,6 +239,7 @@ tests/pause-work-context-detection.test.cjs	baseline (#6551)
 tests/pause-work-improvements.test.cjs	baseline (#6551)
 tests/perf-317-context-monitor-fs.test.cjs	baseline (#6551)
 tests/phase.platform.test.cjs	baseline (#6551)
+tests/phase.process.test.cjs	#5995: executes the shipped threat-ID gate through the real shell
 tests/phase6-capstone-conformance.test.cjs	baseline (#6551)
 tests/pi-config-dir-env-override.test.cjs	baseline (#6551)
 tests/pi-dispatch-install.test.cjs	baseline (#6551)
@@ -260,6 +262,7 @@ tests/platform-guard.unit.test.cjs	baseline (#6551)
 tests/plugin-manifest.test.cjs	baseline (#6551)
 tests/policy-160-route0-resume.test.cjs	baseline (#6551)
 tests/policy-shell-pinning.test.cjs	baseline (#6551)
+tests/post-merge-gate-cadence.test.cjs	#5822: runs the post-merge gate's bash blocks, which run under Git Bash on Windows
 tests/post-merge-gate-install-6511.test.cjs	#6511: runs the shipped post-merge gate blocks under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/pr-branch-gh-base.test.cjs	baseline (#6551)
 tests/pr-branch-planning-filter.test.cjs	baseline (#6551)
@@ -277,6 +280,7 @@ tests/quick-batch-command-router.stdin.test.cjs	baseline (#6551)
 tests/quick-batch.test.cjs	baseline (#6551)
 tests/quick-branching.test.cjs	baseline (#6551)
 tests/quick-commit-boundary.test.cjs	baseline (#6551)
+tests/quick-resume.test.cjs	#6530: joins the tier: its symlink-named-like-a-task case is real Windows signal for the resume lookup's real-directory filter (symlink creation needs privilege there and the case skips itself when it fails)
 tests/quick-review-scope-tip-bound.test.cjs	baseline (#6551)
 tests/read-guard.test.cjs	baseline (#6551)
 tests/reapply-verify-hunks.test.cjs	baseline (#6551)
