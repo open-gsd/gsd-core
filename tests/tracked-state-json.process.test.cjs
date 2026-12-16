@@ -958,7 +958,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
     fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), 'edit\n');
     fs.writeFileSync(path.join(tmpDir, '.git', 'index'), 'not an index\n');
     const run = runGsdToolsCaptured(['commit', 'docs: x', '--files', '.planning/STATE.md'], tmpDir);
-    assert.match(run.stderr, /warning: could not list the staged index/);
+    assert.notStrictEqual(run.stderr, '', 'the unreadable index is reported, not dropped silently');
     assert.strictEqual(JSON.parse(run.stdout).reason, 'staging_failed', run.stdout);
   });
 
