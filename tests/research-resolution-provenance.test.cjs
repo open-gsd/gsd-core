@@ -910,11 +910,13 @@ describe('plan-phase binds the Conflict Return protocol and adds no rule of its 
     '- Sanitize-then-insert is real shell; fields reach `awk` via `ENVIRON`, never `-v` (decodes literal `\\n` as a real newline). Export the row\'s `CONFLICT_DIMENSION/_PLAN/_PROPERTY/_CONSTRAINT/_ALTERNATIVES`, then run:',
   ];
   const HEAD = '**If the planner returns `## REVISION_CONFLICT`:** follow the shared Conflict Return protocol in `gsd-core/references/revision-loop.md`, with this workflow\'s bindings:';
+  // The block ends at the next planner-return paragraph (`## PLANNING INCONCLUSIVE`, #6135) or at the revised-plans one.
+  const BLOCK_END = /\n\*\*(?:If the planner returns `## PLANNING INCONCLUSIVE`|Otherwise \(revised plans)/;
 
   // The block's prose outside its code fences, whitespace collapsed: one entry per bullet, the lines before the
   // first bullet as the first entry, and each other line joined to the entry above it.
   function prose(doc) {
-    const block = span(doc, '**If the planner returns `## REVISION_CONFLICT`:**', /\n\*\*Otherwise \(revised plans/);
+    const block = span(doc, '**If the planner returns `## REVISION_CONFLICT`:**', BLOCK_END);
     const text = stripFencedCode(`**If the planner returns \`## REVISION_CONFLICT\`:**${block}`).text;
     const entries = [];
     for (const line of splitLines(text)) {
@@ -948,7 +950,7 @@ describe('plan-phase binds the Conflict Return protocol and adds no rule of its 
   // insert's awk program exits 2 on a missing end delimiter.
   const EXITS = ['exit 1', 'exit 1', 'END { if (!ins) exit 2 }', 'exit 1'];
   function exits(doc) {
-    const block = span(doc, '**If the planner returns `## REVISION_CONFLICT`:**', /\n\*\*Otherwise \(revised plans/);
+    const block = span(doc, '**If the planner returns `## REVISION_CONFLICT`:**', BLOCK_END);
     const code = block.split('```').filter((part, i) => i % 2 === 1);
     const found = [];
     for (const fence of code) {
