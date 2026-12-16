@@ -27,6 +27,7 @@ const {
   parsePriorReviewEntries,
   readReviewsFile,
   appendPriorReviewBlock,
+  appendPriorReviewBlockToFile,
   REVIEW_SCOPE_FLAGS,
   PRIOR_REVIEW_BEGIN,
   PRIOR_REVIEW_ENTRIES,
@@ -249,6 +250,17 @@ describe('#4863 selectReviewPlans', () => {
     const dec = [cand('12.6-01'), cand('12.6-20')];
     assert.deepEqual(ids(selectOk(dec, ['--plans', '12.6-20']).plans), ['12.6-20']);
     assert.deepEqual(ids(selectOk(dec, ['--plans', '20']).plans), ['12.6-20']);
+  });
+
+  test('--plans compares in NFC: a decomposed file name matches a composed token and the reverse, ids as written', () => {
+    const nfc = 'caf\u00e9';
+    const nfd = 'cafe\u0301';
+    const phase = [cand(`12-${nfd}`), cand('12-other')];
+    assert.deepEqual(ids(selectOk(phase, ['--plans', nfc]).plans), [`12-${nfd}`]);
+    assert.deepEqual(ids(selectOk(phase, ['--plans', `12-${nfc}`]).plans), [`12-${nfd}`]);
+    const composed = [cand(`12-${nfc}`), cand('12-other')];
+    assert.deepEqual(ids(selectOk(composed, ['--plans', nfd]).plans), [`12-${nfc}`]);
+    assert.deepEqual(ids(selectOk(composed, ['--plans', `12-${nfd}`]).plans), [`12-${nfc}`]);
   });
 
   test('--plans 20,20 selects the plan once', () => {
@@ -520,7 +532,7 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
     refused(collectReviewPlanCandidates(fx.dir), '12-02-PLAN.md');
   });
 
-  for (const [label, ch] of [['space', ' '], ['comma', ','], ['hash', '#'], ['colon', ':'], ['bracket', ']']]) {
+  for (const [label, ch] of [['space', ' '], ['comma', ','], ['hash', '#'], ['colon', ':'], ['bracket', ']'], ['variation selector', '\uFE0F'], ['combining grapheme joiner', '\u034F'], ['zero-width space', '\u200B']]) {
     test(`a plan id holding a ${label} is refused, never silently dropped`, (t) => {
       if (ch === ':' && process.platform === 'win32') {
         t.skip('NTFS reads ":" as an alternate-data-stream separator');
@@ -1131,22 +1143,62 @@ describe('#4863 appendPriorReviewBlock', () => {
     const afterThird = appendPriorReviewBlock(CYCLE3.text, carried2);
     assert.equal(afterThird.ok, true);
     const entries = parsePriorReviewEntries(buildPriorReviewBlock(afterThird.text));
-    assert.deepEqual(entries.map((e) => e.label), [CYCLE3.label, CYCLE2.label, CYCLE1.label]);
-    assert.equal(entries[0].body, afterThird.text.replace(/\s+$/, ''));
+    assert.deepEqual(entries, [entryOf(CYCLE3), entryOf(CYCLE2), entryOf(CYCLE1)]);
   });
 
-  test('property: a fresh text over fences and markers is refused, or the result reads back with exactly the block entries', () => {
+  test('property: refused exactly when the fresh text has an unfenced marker line or an unclosed fence (a carried section has both); otherwise it reads back with exactly the block entries', () => {
     const freshLine = fc.constantFrom(
       PRIOR_REVIEW_BEGIN, PRIOR_REVIEW_ENTRIES, PRIOR_REVIEW_END, '## Prior Review Cycles', '### Cycle x',
       '```', '```markdown', '~~~', '', 'text', `${PRIOR_REVIEW_END}\r`, '    ```',
     );
     const freshArb = fc.array(freshLine, { maxLength: 12 }).map((ls) => ls.join('\n'));
     const wanted = [entryOf(CYCLE1)];
+    // The expectation comes from the fence scanner alone, not from the module under test.
+    const markersOutsideFences = (text) => unfencedMarkerLines(text, PRIOR_REVIEW_BEGIN).length
+      + unfencedMarkerLines(text, PRIOR_REVIEW_ENTRIES).length + unfencedMarkerLines(text, PRIOR_REVIEW_END).length;
+    const unclosed = (text) => scanFencedBlocks(text.split(/\r?\n/)).some((b) => b.closeLineIdx === -1);
+    let refusedCount = 0;
+    let acceptedCount = 0;
     fc.assert(fc.property(freshArb, (fresh) => {
       const r = appendPriorReviewBlock(fresh, block1);
-      if (!r.ok) return typeof r.detail === 'string' && r.detail.length > 0;
-      return JSON.stringify(parsePriorReviewEntries(r.text)) === JSON.stringify(wanted);
+      if (markersOutsideFences(fresh) > 0 || unclosed(fresh)) {
+        refusedCount++;
+        return r.ok === false && typeof r.detail === 'string' && r.detail.length > 0;
+      }
+      acceptedCount++;
+      return r.ok === true && JSON.stringify(parsePriorReviewEntries(r.text)) === JSON.stringify(wanted);
     }));
+    assert.ok(refusedCount > 0 && acceptedCount > 0, `both outcomes must be drawn: ${refusedCount} refused, ${acceptedCount} accepted`);
+  });
+
+  test('a fresh text that already ends in a well-formed carried section is refused with its own reason text', () => {
+    const detail = appendRefused(`${FRESH}\n${buildPriorReviewBlock(CYCLE2.text)}`, block1);
+    assert.ok(detail.includes('already ends in a carried prior-review section'), detail);
+  });
+
+  test('trailing spaces on the last non-blank line (a hard break) are kept; only trailing blank lines go', () => {
+    const r = appendPriorReviewBlock('# T\n\nend of line  \n  \n\n', block1);
+    assert.equal(r.ok, true);
+    assert.equal(r.text, `# T\n\nend of line  \n\n${block1}`);
+  });
+
+  test('a CRLF fresh file gets a CRLF separator and block, reads back as the known cycle, and a carry of it stays flat', () => {
+    const fresh = '# T\r\n\r\nnew findings\r\n';
+    const crlfBlock = block1.replace(/\n/g, '\r\n');
+    const r = appendPriorReviewBlock(fresh, block1);
+    assert.equal(r.ok, true);
+    assert.equal(r.text, `# T\r\n\r\nnew findings\r\n\r\n${crlfBlock}`);
+    assert.ok(!/(^|[^\r])\n/.test(r.text), 'every line ending is CRLF');
+    assert.deepEqual(parsePriorReviewEntries(r.text), parsePriorReviewEntries(crlfBlock));
+    assert.deepEqual(parsePriorReviewEntries(r.text).map((e) => e.label), [CYCLE1.label]);
+    // The next scoped run carries that CRLF file forward: the older entry is kept, flat.
+    const next = appendPriorReviewBlock(CYCLE2.text, buildPriorReviewBlock(r.text));
+    assert.equal(next.ok, true);
+    assert.deepEqual(parsePriorReviewEntries(next.text), [
+      { label: 'reviewed_at unknown · scope unknown · plans unknown', body: '# T\r\n\r\nnew findings' },
+      // The older entry keeps the CRLF file's line endings, down to the carriage return that ends its last line.
+      { label: CYCLE1.label, body: `${entryOf(CYCLE1).body.replace(/\n/g, '\r\n')}\r` },
+    ]);
   });
 });
 
@@ -1213,10 +1265,39 @@ describe('#4863 review-scope append (CLI)', () => {
     });
   }
 
-  test('a missing block file with a missing REVIEWS.md is refused', (t) => {
-    const fx = setup(t, { reviews: null });
+  test('a missing block file is refused, not read as empty, and REVIEWS.md is unchanged', (t) => {
+    const fx = setup(t);
     fs.unlinkSync(fx.blockPath);
     assert.equal(reason(appendCli(fx.root, fx.reviewsPath, fx.blockPath, ['--json-errors'])), 'review_scope_append_refused');
+    assert.equal(fs.readFileSync(fx.reviewsPath, 'utf8'), FRESH);
+  });
+
+  test('a REVIEWS.md that already ends in a carried section is refused with its own reason text and left unchanged', (t) => {
+    const already = `${FRESH}\n${buildPriorReviewBlock(CYCLE2.text)}`;
+    const fx = setup(t, { reviews: already });
+    const r = appendCli(fx.root, fx.reviewsPath, fx.blockPath, ['--json-errors']);
+    assert.equal(reason(r), 'review_scope_append_refused');
+    assert.ok(r.error.includes('already ends in a carried prior-review section'), r.error);
+    assert.equal(fs.readFileSync(fx.reviewsPath, 'utf8'), already);
+  });
+
+  test('a failed write is review_scope_write_failed, not unreadable, and REVIEWS.md is unchanged', (t) => {
+    const fx = setup(t);
+    const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const real = projection.platformWriteSync;
+    projection.platformWriteSync = () => {
+      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    };
+    let r;
+    try {
+      r = appendPriorReviewBlockToFile(fx.reviewsPath, fx.blockPath);
+    } finally {
+      projection.platformWriteSync = real;
+    }
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, 'write_failed');
+    assert.ok(r.detail.includes('ENOSPC'), r.detail);
+    assert.equal(fs.readFileSync(fx.reviewsPath, 'utf8'), FRESH);
   });
 
   test('a REVIEWS.md that is a directory stays review_scope_unreadable', (t) => {
@@ -1228,8 +1309,7 @@ describe('#4863 review-scope append (CLI)', () => {
   test('both flags are required', (t) => {
     const fx = setup(t);
     const r = runGsdTools(['review-scope', 'append', '--json-errors', '--reviews-file', fx.reviewsPath], fx.root);
-    assert.equal(r.success, false);
-    assert.notEqual(r.exitCode, 0);
+    assert.equal(reason(r), 'usage');
   });
 });
 
@@ -1253,6 +1333,11 @@ describe('#4863 readPlanBounded options', () => {
       return;
     }
     assert.equal(readPlanBounded(link, 64), 'abc');
-    assert.throws(() => readPlanBounded(link, 64, { noFollow: true }), { code: 'ELOOP' });
+    if (fs.constants.O_NOFOLLOW === undefined) {
+      // win32 has no O_NOFOLLOW: the open follows the link, and production safety there rests on the lstat check before it.
+      assert.equal(readPlanBounded(link, 64, { noFollow: true }), 'abc');
+    } else {
+      assert.throws(() => readPlanBounded(link, 64, { noFollow: true }), { code: 'ELOOP' });
+    }
   });
 });

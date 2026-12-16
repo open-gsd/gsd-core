@@ -833,10 +833,16 @@ if ! gsd_run review-scope append --reviews-file "$REVIEWS_FILE" --block-file "$P
 fi
 ```
 
-**If this block prints `REVIEW_SCOPE_CARRY_FAILED`, do NOT run the commit below.** When the reason is
-a prior-review marker line or an unclosed code block in `REVIEWS.md`, fix that in the file you just
-wrote (put a quoted marker inside a code block or inline backticks; close the open code block) and run
-this block again. Otherwise relay the error verbatim and keep the run directory.
+**If this block prints `REVIEW_SCOPE_CARRY_FAILED`, do NOT run the commit below.** Act on the reason
+printed above it:
+- `REVIEWS.md` already ends in a carried prior-review section: rewrite `REVIEWS.md` from this cycle's
+  reviews alone (no `## Prior Review Cycles` section, nothing copied from the old file), then run this
+  block once.
+- a prior-review marker line outside a code block, or an unclosed code block: fix only that in the file
+  you just wrote (put a quoted marker inside a code block or inline backticks; close the open code
+  block), then run this block again.
+- anything else (the block file is missing, a file cannot be read or written): relay the error
+  verbatim and keep the run directory.
 
 Commit (only reached when `TOTAL_LANE_FAILURE` and `ALL_LANES_SKIPPED` are both `false` — the
 gate above):

@@ -1766,7 +1766,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     if (sub === 'append') {
       const done = lib.appendPriorReviewBlockToFile(path.resolve(cwd, parsed['reviews-file']), path.resolve(cwd, parsed['block-file']));
       if (!done.ok) {
-        error('review-scope append: ' + done.detail, done.reason === 'refused' ? ERROR_REASON.REVIEW_SCOPE_APPEND_REFUSED : ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
+        error('review-scope append: ' + done.detail, done.reason === 'refused' ? ERROR_REASON.REVIEW_SCOPE_APPEND_REFUSED : done.reason === 'write_failed' ? ERROR_REASON.REVIEW_SCOPE_WRITE_FAILED : ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
         return;
       }
       const payload = done.appended ? { appended: true, entries: done.entries } : { appended: false };

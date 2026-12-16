@@ -479,6 +479,8 @@ const ERROR_REASON = Object.freeze({
   REVIEW_SCOPE_UNREADABLE: 'review_scope_unreadable',
   // review-scope append (#4863): the REVIEWS.md or block it is given cannot take the carried block (a marker outside a code block, an unclosed code block, a missing file, a result that would not read back).
   REVIEW_SCOPE_APPEND_REFUSED: 'review_scope_append_refused',
+  // review-scope append (#4863): the checks passed but REVIEWS.md could not be written back.
+  REVIEW_SCOPE_WRITE_FAILED: 'review_scope_write_failed',
   // generic
   USAGE: 'usage',
   UNKNOWN: 'unknown',
@@ -641,6 +643,8 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.REVIEW_SCOPE_UNREADABLE]: 'UNAVAILABLE',
   // #4863: an input document the command cannot accept, the same shape as VERIFICATION_STATUS_INVALID above.
   [ERROR_REASON.REVIEW_SCOPE_APPEND_REFUSED]: 'UNAVAILABLE',
+  // #4863: the write itself failed; no other write failure here has a closer fit than the honest FAIL default.
+  [ERROR_REASON.REVIEW_SCOPE_WRITE_FAILED]: 'FAIL',
 
   // Self-failure: the run itself broke, not its inputs.
   [ERROR_REASON.SDK_FAIL_FAST]: 'INTERNAL',

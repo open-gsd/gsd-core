@@ -55,6 +55,7 @@ export const REVIEWS_READ_CAP_BYTES = 4 * 1024 * 1024;
  * combining marks, digits and `. _ + / -` only. No space: a plan header `#### <path>` cannot hold one.
  */
 const SAFE_PLAN_ID = /^[\p{L}\p{M}\p{N}._+/-]+$/u;
+const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/u;
 
 const SCOPE_FLAG_TEXT: Readonly<Record<'gaps' | 'unexecuted' | 'gaps+unexecuted', string>> = {
   gaps: GAPS_FLAG,
@@ -159,7 +160,8 @@ function isControlCode(c: number): boolean {
 
 /** Why a plan id cannot be written into a review prompt, or null when it is safe. */
 function planIdProblem(id: string): string | null {
-  const bad = !SAFE_PLAN_ID.test(id) || id.startsWith('/') || id.split('/').includes('..');
+  // Default-ignorable code points (U+034F, U+FE0F, U+200B ...) render as nothing, so two ids could look alike.
+  const bad = !SAFE_PLAN_ID.test(id) || DEFAULT_IGNORABLE.test(id) || id.startsWith('/') || id.split('/').includes('..');
   return bad ? 'has an id holding a character a plan id may not contain' : null;
 }
 
@@ -177,13 +179,15 @@ export function selectReviewPlans(candidates: readonly ReviewPlanCandidate[], re
   if (request.plans !== null) {
     const chosen = new Set<ReviewPlanCandidate>();
     const missing: string[] = [];
+    // Compared in NFC, so a decomposed file name matches a composed token and the reverse; ids are reported as written.
     for (const token of request.plans) {
-      const exact = candidates.find((c) => c.id === token);
+      const want = token.normalize('NFC');
+      const exact = candidates.find((c) => c.id.normalize('NFC') === want);
       if (exact) {
         chosen.add(exact);
         continue;
       }
-      const matches = candidates.filter((c) => shortId(c.id) === token);
+      const matches = candidates.filter((c) => shortId(c.id)?.normalize('NFC') === want);
       if (matches.length === 0) missing.push(token);
       else if (matches.length > 1) return { ok: false, reason: 'plan_ambiguous', token, matches: matches.map((c) => c.id) };
       else chosen.add(matches[0]);
@@ -505,14 +509,21 @@ export type CheckFreshReviewsResult = { ok: true } | { ok: false; detail: string
 
 /**
  * Whether a freshly written REVIEWS.md can take a carried block, or be committed without one: a
- * prior-review marker line outside a code block would be taken for a carried block's own, and a
- * code block it leaves open would swallow whatever is appended.
+ * prior-review section it already ends in means the append ran twice or the old section was copied,
+ * a marker line outside a code block would be taken for a carried block's own, and a code block it
+ * leaves open would swallow whatever is appended.
  */
 export function checkFreshReviews(fresh: string): CheckFreshReviewsResult {
   const doc = locate(fresh);
   const open = doc.blocks.find((b) => b.closeLineIdx === -1);
   if (open) {
     return { ok: false, detail: `line ${open.openLineIdx + 1} opens a code block that is never closed, so the carried block would read as part of it` };
+  }
+  if (doc.prior !== null) {
+    return {
+      ok: false,
+      detail: 'REVIEWS.md already ends in a carried prior-review section (was append run twice, or was the old section copied?); rewrite it from this cycle\'s reviews alone',
+    };
   }
   for (let i = 0; i < doc.bare.length; i++) {
     if (!doc.fenced[i] && PRIOR_MARKERS.includes(doc.bare[i].trim())) {
@@ -522,13 +533,22 @@ export function checkFreshReviews(fresh: string): CheckFreshReviewsResult {
   return { ok: true };
 }
 
-/** `fresh` (the REVIEWS.md just written) followed by `block` (from `buildPriorReviewBlock`), or why that would not read back. */
+/**
+ * `fresh` (the REVIEWS.md just written) followed by `block` (from `buildPriorReviewBlock`), or why
+ * that would not read back. Only trailing blank lines of `fresh` go (a trailing hard break on its
+ * last line stays); a CRLF `fresh` gets the separator and the block in CRLF.
+ */
 export function appendPriorReviewBlock(fresh: string, block: string): AppendPriorReviewBlockResult {
   const checked = checkFreshReviews(fresh);
   if (!checked.ok) return checked;
-  const expected = parsePriorReviewEntries(block);
+  const crlf = /^[^\n]*\r\n/.test(fresh);
+  const eol = crlf ? '\r\n' : '\n';
+  const carried = crlf ? block.replace(/\r?\n/g, '\r\n') : block;
+  const expected = parsePriorReviewEntries(carried);
   if (expected.length === 0) return { ok: false, detail: 'the carried block holds no prior-review entry' };
-  const text = `${fresh.replace(/\s+$/, '')}\n\n${block}`;
+  const lines = fresh.split('\n');
+  while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
+  const text = `${lines.join('\n').replace(/\r$/, '')}${eol}${eol}${carried}`;
   const got = parsePriorReviewEntries(text);
   const same = got.length === expected.length && got.every((e, n) => e.label === expected[n].label && e.body === expected[n].body);
   if (!same) return { ok: false, detail: 'the result would not read back with exactly the carried entries' };
@@ -538,16 +558,19 @@ export function appendPriorReviewBlock(fresh: string, block: string): AppendPrio
 export type AppendPriorReviewFileResult =
   | { ok: true; appended: false }
   | { ok: true; appended: true; entries: number }
-  | { ok: false; reason: 'refused' | 'unreadable'; detail: string };
+  | { ok: false; reason: 'refused' | 'unreadable' | 'write_failed'; detail: string };
 
 /**
- * Append the block in `blockFile` to `reviewsFile`: a missing REVIEWS.md is a refusal, and the
- * checks on its text run whether or not there is a block. An empty block changes nothing; otherwise
- * the new text replaces the file by temp file and rename.
+ * Append the block in `blockFile` to `reviewsFile`: a missing block file or REVIEWS.md is a
+ * refusal, and the checks on the REVIEWS.md text run whether or not the block is empty. An empty
+ * block changes nothing; otherwise the new text replaces the file by temp file and rename.
  */
 export function appendPriorReviewBlockToFile(reviewsFile: string, blockFile: string): AppendPriorReviewFileResult {
   const block = readReviewsFile(blockFile, { maxBytes: REVIEWS_READ_CAP_BYTES });
   if (!block.ok) return { ok: false, reason: 'unreadable', detail: block.detail };
+  if (block.text === '' && !fs.existsSync(blockFile)) {
+    return { ok: false, reason: 'refused', detail: 'the carried block file is missing: the carry step did not run or failed' };
+  }
   const named = formatDiagnosticToken(reviewsFile);
   const fresh = readReviewsFile(reviewsFile, { maxBytes: REVIEWS_READ_CAP_BYTES });
   if (!fresh.ok) return { ok: false, reason: 'unreadable', detail: fresh.detail };
@@ -562,7 +585,7 @@ export function appendPriorReviewBlockToFile(reviewsFile: string, blockFile: str
     platformWriteSync(reviewsFile, result.text, { verbatim: true, atomic: true });
   } catch (e) {
     const err = e as { code?: string; message?: string };
-    return { ok: false, reason: 'unreadable', detail: `cannot write ${named}: ${String(err.code || err.message || e)}` };
+    return { ok: false, reason: 'write_failed', detail: `cannot write ${named}: ${String(err.code || err.message || e)}` };
   }
   return { ok: true, appended: true, entries: parsePriorReviewEntries(block.text).length };
 }
