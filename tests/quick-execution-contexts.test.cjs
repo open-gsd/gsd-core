@@ -21,6 +21,7 @@ const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { resolveAtFileOutput } = require('../gsd-core/bin/lib/io.cjs');
 const loader = require('../gsd-core/bin/lib/capability-loader.cjs');
 const validator = require('../gsd-core/bin/lib/capability-validator.cjs');
+const registryGenerator = require('../scripts/gen-capability-registry.cjs');
 const loopResolver = require('../gsd-core/bin/lib/loop-resolver.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
@@ -296,6 +297,29 @@ describe('#6533 quick-tasks-task-json (ADR-6178 D3)', () => {
     for (const argv of refused) assert.notEqual(cli(argv, { stdin: 'demo task' }).exitCode, 0, argv.join(' '));
     assert.deepEqual(taskFiles(), []);
   });
+
+  test('refuses an empty description and an unreadable stdin, writing nothing, and never rewrites a written task file', () => {
+    clear();
+    for (const stdin of ['', ' \n\t']) assert.notEqual(cli(taskJson(), { stdin }).exitCode, 0, JSON.stringify(stdin));
+    assert.deepEqual(taskFiles(), []);
+    const saved = process.env.GSD_HOME;
+    process.env.GSD_HOME = homeAll;
+    try {
+      const unreadable = () => { throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' }); };
+      assert.throws(() => withHost(() => loopResolver.cmdQuickTasksTaskJson(resolveProjectContext(project), { quickId: QUICK_ID, quickModes: 'none', readDescription: unreadable }, true)),
+        (err) => err.name === 'ExitError' && err.code !== 0);
+    } finally {
+      if (saved === undefined) delete process.env.GSD_HOME;
+      else process.env.GSD_HOME = saved;
+    }
+    assert.deepEqual(taskFiles(), []);
+    json(cli(taskJson(), { stdin: 'first description' }), 'first write');
+    const file = path.join(taskDir, `${QUICK_ID}-TASK.json`);
+    const first = fs.readFileSync(file, 'utf8');
+    assert.notEqual(cli(taskJson('discuss,research,validate'), { stdin: 'second description' }).exitCode, 0);
+    assert.equal(fs.readFileSync(file, 'utf8'), first);
+    clear();
+  });
 });
 
 describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
@@ -351,6 +375,37 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
     assert.equal(validator.collectQuickCellWarnings(cap, cells).length, 1);
     assert.deepEqual(validator.collectQuickCellWarnings({ ...cap, engines: { gsd: '>=1.28.0' } }, cells), []);
     assert.deepEqual(validator.collectQuickCellWarnings(LEGACY, cells), []);
+    // A floor below every host's cell is validateQuickShapes's error; the warning does not repeat it.
+    assert.deepEqual(validator.collectQuickCellWarnings({ ...cap, engines: { gsd: '>=1.20.0' } }, cells), []);
+    assert.notDeepEqual(validator.validateQuickShapes({ ...cap, engines: { gsd: '>=1.20.0' } }, cap.id, cells), []);
+  });
+
+  test('the loader and the registry build surface the per-host floor warning', (t) => {
+    const cells = [
+      { host: 'quick', point: 'execute:post', kind: 'step', into: null, mode: 'always', since: '1.26.0' },
+      { host: 'quick-batch', point: 'execute:post', kind: 'step', into: null, mode: 'always', since: '1.28.0' },
+    ];
+    const original = validator.collectQuickCellWarnings;
+    const withCells = (cap) => original(cap, cells);
+    loader._setValidatorForTest({ ...validator, collectQuickCellWarnings: withCells });
+    t.after(() => loader._setValidatorForTest(null));
+    const home = installHome('gsd-6533-warn-', [QUICK_ONLY]);
+    t.after(() => cleanup(home));
+    const reg = loader.loadRegistry({ includeInstalled: true, gsdHome: home, cwd: home, hostVersion: HOST_VERSION });
+    assert.ok(reg.capabilities[QUICK_ONLY.id], 'the overlay is accepted');
+    assert.equal(reg._overlay.diagnostics.filter((d) => d.includes(QUICK_ONLY.id) && d.includes('quick-batch')).length, 1);
+
+    const capDir = createTempDir('gsd-6533-caps-');
+    t.after(() => cleanup(capDir));
+    fs.mkdirSync(path.join(capDir, QUICK_ONLY.id));
+    fs.writeFileSync(path.join(capDir, QUICK_ONLY.id, 'capability.json'), JSON.stringify(QUICK_ONLY));
+    validator.collectQuickCellWarnings = withCells;
+    try {
+      const { warnings } = registryGenerator.loadAndValidate(new Set(), capDir, []);
+      assert.equal(warnings.filter((w) => w.startsWith(`${QUICK_ONLY.id}/capability.json: `) && w.includes('quick-batch')).length, 1);
+    } finally {
+      validator.collectQuickCellWarnings = original;
+    }
   });
 
   test('a ["quick"] producer never satisfies a phase consumer; an unannotated one does', () => {
@@ -365,11 +420,39 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
     assert.deepEqual(consumesErrors(producer(BOTH)), []);
   });
 
+  test('each quick host checks produces/consumes in its own pool, a producer counting when its cell runs whenever the consumer\'s does', () => {
+    const cells = [
+      { host: 'quick', point: 'plan:pre', kind: 'step', into: null, mode: 'always', since: '1.26.0' },
+      { host: 'quick', point: 'verify:pre', kind: 'step', into: null, mode: 'validate', since: '1.26.0' },
+      { host: 'quick', point: 'discuss:post', kind: 'step', into: null, mode: 'discuss', since: '1.26.0' },
+      { host: 'quick', point: 'execute:post', kind: 'step', into: null, mode: 'always', since: '1.26.0' },
+    ];
+    const ARTIFACT = 'DEMO-QUICK-ARTIFACT.md';
+    const consumerAt = (point) => manifest('quick-consumer', {
+      engines: { gsd: '>=1.26.0' },
+      steps: [step(point, 'consume', ['quick'], { consumes: [ARTIFACT] })],
+    });
+    const producerAt = (point, contexts) => manifest('quick-producer', {
+      engines: { gsd: '>=1.26.0' },
+      steps: [step(point, 'produce', contexts, { produces: [ARTIFACT] })],
+    });
+    const poolErrors = (prod, cons) => validator.validateConsumesGlobal(new Map([[prod.id, prod], [cons.id, cons]]), cells)
+      .filter((e) => e.includes('in the quick host'));
+    // A phase-only or unannotated producer is not in the quick pool.
+    assert.notDeepEqual(poolErrors(producerAt('plan:pre', ['phase']), consumerAt('execute:post')), []);
+    assert.notDeepEqual(poolErrors(producerAt('plan:pre', undefined), consumerAt('execute:post')), []);
+    // An annotated producer at an earlier always cell satisfies it.
+    assert.deepEqual(poolErrors(producerAt('plan:pre', ['quick']), consumerAt('execute:post')), []);
+    // A producer gated on discuss does not run whenever a validate-gated consumer does; one gated on always does.
+    assert.notDeepEqual(poolErrors(producerAt('discuss:post', ['quick']), consumerAt('verify:pre')), []);
+    assert.deepEqual(poolErrors(producerAt('plan:pre', ['quick']), consumerAt('verify:pre')), []);
+  });
+
   test('installed-overlay composition: an overlay is accepted exactly when the base-manifest validation passes', () => {
     const candidates = [
       ANNOTATED,
       manifest('overlay-bad-shape', { engines: { gsd: '>=1.26.0' }, contributions: [contribution('execute:post', 'verifier', 'X', ['quick'])] }),
-      manifest('overlay-bad-field', { engines: { gsd: '>=1.26.0' }, steps: [step('execute:post', 'bad', [])] }),
+      manifest('overlay-bad-field', { engines: { gsd: '>=1.26.0' }, steps: [step('execute:post', 'bad', []), step('execute:post', 'good sibling', ['quick'])] }),
       manifest('overlay-no-floor', { steps: [step('execute:post', 'no floor', ['quick'])] }),
     ];
     for (const cap of candidates) {
@@ -420,7 +503,6 @@ describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178
       assert.deepEqual(argv.slice(argv.indexOf('--context'), argv.indexOf('--context') + 2), ['--context', 'quick']);
       assert.equal(argv[argv.indexOf('--quick') + 1], QUICK_ID);
       assert.equal(argv[argv.indexOf('--quick-modes') + 1], flagSet.modes);
-      assert.ok(!argv.includes('--phase'));
       assert.deepEqual(hits[0].envelope.quickContext.modes, flagSet.modes === 'none' ? [] : flagSet.modes.split(','));
     });
 

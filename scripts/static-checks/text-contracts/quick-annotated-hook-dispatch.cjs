@@ -11,7 +11,9 @@
 //  - The annotated `plan:pre` call sits in Step 5 before the legacy one: steps and gates before the planner,
 //    contributions into the planner prompts behind a `<quick_context>` block, the revision planner included.
 //  - The annotated `execute:post` call sits after Step 6's merge-back and summary check and before Step 6.25, under
-//    no flag, and dispatches nothing after a failed executor or merge-back. A gate stop has its stop report (D2).
+//    no flag, and dispatches nothing after a failed executor or merge-back. A gate stop, or a failed annotated
+//    render, has its stop report (D2, D3).
+//  - Step 8 commits `<quick_id>-TASK.json` and `DESCRIPTION.md` with the other task artifacts (D3).
 //  - The `gaps_found` re-run is Step 6 again, and the reference states the quick contract (D2, D3).
 
 const CALL_RE = /loop render-hooks\s+([a-z:]+)[^\n]*/g;
@@ -30,6 +32,7 @@ const STEP_5 = '**Step 5: Spawn planner (quick mode)**';
 const STEP_6 = '**Step 6: Spawn executor**';
 const STEP_625 = '**Step 6.25: Code review (auto)**';
 const STOP = '**Gate stop (ADR-6178 D2):**';
+const STEP_8 = '**Step 8: Final commit and completion**';
 
 const squash = (s) => s.replace(/\s+/g, ' ');
 const lineAt = (text, index) => text.slice(text.lastIndexOf('\n', index) + 1, (text.indexOf('\n', index) + 1 || text.length + 1) - 1);
@@ -160,11 +163,19 @@ module.exports = {
       const at = text.indexOf(`${STOP} A failing`);
       if (at === -1) return 'no stop report';
       const paragraph = squash(text.slice(at, text.indexOf('\n\n', at) === -1 ? text.length : text.indexOf('\n\n', at)));
-      for (const part of ['names the gate', 'its message', '`${QUICK_DIR}`', 'the commits left behind', 'not recorded', 'does not offer `/gsd:quick resume', 'Skip Steps 6.25, 6.5, 7 and 8']) {
+      for (const part of ['a failed annotated render', 'names the gate', 'the render error', '`${QUICK_DIR}`', 'the commits left behind', 'not recorded', 'does not offer `/gsd:quick resume', 'Skip Steps 6.25, 6.5, 7 and 8']) {
         if (!paragraph.includes(part)) return `missing: ${part}`;
       }
       return true;
-    }, 'a gate stop must report the gate, its message, the task directory and commits, say the task was not recorded, offer no resume and skip Steps 6.25 to 8');
+    }, 'a gate stop or a failed annotated render must report the gate or the render error, the task directory and commits, say the task was not recorded, offer no resume and skip Steps 6.25 to 8');
+
+    ctx.doc(QUICK).satisfies((text) => {
+      const at = text.indexOf(STEP_8);
+      const fence = text.indexOf('```bash', at);
+      if (at === -1 || fence === -1) return 'no Step 8 file list';
+      const list = text.slice(at, fence).split('\n').find((l) => l.includes('${quick_id}-TASK.json'));
+      return (list !== undefined && list.includes('${quick_id}-DESCRIPTION.md')) || 'TASK.json and DESCRIPTION.md are not in the file list';
+    }, 'Step 8 must commit <quick_id>-TASK.json and DESCRIPTION.md with the other task artifacts');
 
     ctx.doc(VERIFICATION).satisfies((text) => {
       const s = squash(text);

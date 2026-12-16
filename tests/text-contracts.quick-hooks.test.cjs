@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const textContracts = require('../scripts/static-checks/text-contracts.cjs');
+const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const WORKFLOWS = path.join('gsd-core', 'workflows');
@@ -192,6 +193,39 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
       return text.slice(0, from) + 'giving a command step or query gate `--phase "${quick_id}"`' + text.slice(from + ARGUMENTS.length);
     },
   }, /quick arguments in place of --phase.* \(execute:post: no quick arguments\)/],
+  ['executePostBeforeTheMergeBack', {
+    [QUICK]: (text) => {
+      const from = text.indexOf('**Annotated `execute:post` (ADR-6178 D2):**');
+      const to = text.indexOf('**Gate stop (ADR-6178 D2):**', from);
+      assert.ok(from !== -1 && to !== -1);
+      const block = text.slice(from, to);
+      return replaceOnce('**Step 6: Spawn executor**\n', `**Step 6: Spawn executor**\n\n${block}`)(text.slice(0, from) + text.slice(to));
+    },
+  }, /whatever the flags, before Step 6\.25 \(not after the merge-back and summary check, before Step 6\.25\)/],
+  ['noModeSet', {
+    [QUICK]: withLine(/^QUICK_MODES=[^\n]*$/m, () => ''),
+  }, /and QUICK_MODES \(no QUICK_MODES\)/],
+  ['theTaskJsonAfterTheDiscussion', {
+    [QUICK]: (text) => {
+      const line = lineOf(text, TASK_JSON_LINE);
+      return replaceOnce('**Step 5: Spawn planner (quick mode)**\n', `\`\`\`bash\n${line}\n\`\`\`\n\n**Step 5: Spawn planner (quick mode)**\n`)(replaceOnce(`${line}\n`, '')(text));
+    },
+  }, /after Step 4 and before the first stage.* \(not between Step 4 and the discussion stage\)/],
+  ['theLegacyPlanPreFirst', {
+    [QUICK]: (text) => {
+      const line = lineOf(text, LEGACY_PLAN_PRE_LINE);
+      return replaceOnce('**Annotated hooks (ADR-6178 D2):**', `\`\`\`bash\n${line}\n\`\`\`\n\n**Annotated hooks (ADR-6178 D2):**`)(replaceOnce(`${line}\n`, '')(text));
+    },
+  }, /must sit in Step 5 before the legacy one.* \(not in Step 5 before the legacy call\)/],
+  ['planPreWithoutTheGateStop', {
+    [QUICK]: replaceOnce(' A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** in Step 6.', ''),
+  }, /a gate stop its stop report \(plan:pre: no gate stop\)/],
+  ...['a failed annotated render', 'names the gate', 'the render error', '`${QUICK_DIR}`', 'the commits left behind', 'not recorded', 'Skip Steps 6.25, 6.5, 7 and 8'].map((part) => [`theStopReportWithout ${part}`, {
+    [QUICK]: replaceOnce(part, 'something'),
+  }, new RegExp(`skip Steps 6\\.25 to 8 \\(missing: ${escapeRegex(part)}\\)`)]),
+  ['theTaskFileNotCommitted', {
+    [QUICK]: withLine(/^- If `\$\{QUICK_DIR\}\/\$\{quick_id\}-TASK\.json` exists[^\n]*$/m, () => ''),
+  }, /Step 8 must commit <quick_id>-TASK\.json and DESCRIPTION\.md/],
   ['theStopReportOffersResume', {
     [QUICK]: replaceOnce('does not offer `/gsd:quick resume', 'offers `/gsd:quick resume'),
   }, /offer no resume and skip Steps 6\.25 to 8 \(missing: does not offer/],

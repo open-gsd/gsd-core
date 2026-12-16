@@ -187,4 +187,16 @@ describe('#6533 the legacy auxiliary host scans only --context quick-legacy call
     fs.writeFileSync(file, lines.join('\n'));
     assert.throws(() => generator.buildContract(dir), /quick\.md/);
   });
+
+  test('removing the legacy plan:pre dispatch text fails while the call and the annotated planner line stay', (t) => {
+    const dir = workflowsCopy(t);
+    const file = path.join(dir, 'quick.md');
+    const lines = splitLines(fs.readFileSync(file, 'utf8'));
+    const legacyText = (l) => l.startsWith('**Contribution dispatch (#3778):**') || l.startsWith('{For each active entry in `PLAN_PRE_HOOKS_JSON`');
+    assert.equal(lines.filter(legacyText).length, 2, 'the legacy dispatch paragraph and planner prompt line');
+    assert.ok(lines.some((l) => /^\{If `QUICK_PLAN_PRE_JSON` has an active entry/.test(l)), 'the annotated planner line stays');
+    assert.ok(lines.some((l) => /loop render-hooks plan:pre .*--context quick-legacy/.test(l)), 'the legacy call stays');
+    fs.writeFileSync(file, lines.filter((l) => !legacyText(l)).join('\n'));
+    assert.throws(() => generator.buildContract(dir), /quick\.md/);
+  });
 });
