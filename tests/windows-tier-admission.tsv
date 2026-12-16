@@ -15,6 +15,7 @@ tests/args-terminator-nonce.test.cjs	baseline (#6551)
 tests/autopause-cli.test.cjs	baseline (#6551)
 tests/blocking-guard-budget-parity.test.cjs	baseline (#6551)
 tests/broken-windows.test.cjs	baseline (#6551)
+tests/capability-cli.process.test.cjs	#6331: branches on process.platform for rows that cannot run on win32
 tests/capability-cli.test.cjs	baseline (#6551)
 tests/capability-command-dispatch.test.cjs	baseline (#6551)
 tests/capability-consent.test.cjs	baseline (#6551)
@@ -165,6 +166,7 @@ tests/ingest-classifier-output-file-6692.test.cjs	#6692: runs the shipped classi
 tests/init-manager.test.cjs	baseline (#6551)
 tests/insert-phase-init-context.test.cjs	baseline (#6551)
 tests/insert-phase-note-literal.test.cjs	baseline (#6551)
+tests/install-manifest-record.process.test.cjs	#6331: branches on process.platform for rows that cannot run on win32
 tests/install-minimal-hooks.test.cjs	baseline (#6551)
 tests/install-nested-layout.test.cjs	baseline (#6551)
 tests/install-path-detection.test.cjs	baseline (#6551)
@@ -189,6 +191,7 @@ tests/kimi-agent-converter.test.cjs	baseline (#6551)
 tests/kimi-config-toml-symlink.test.cjs	baseline (#6551)
 tests/kimi-upgrades.test.cjs	baseline (#6551)
 tests/kimi-variant-disambiguation.test.cjs	baseline (#6551)
+tests/lane-evidence.test.cjs	#5019: joins the tier: its symlinked-state and symlinked-lane-dir cases are real Windows signal (symlink creation needs privilege there and each case skips itself when it fails)
 tests/launcher-homes-derivation.test.cjs	baseline (#6551)
 tests/launcher-main-checkout-install.test.cjs	#6046: joins the tier: it runs the shipped launcher snippet under a real `bash` against a real linked git worktree (git and path behavior only a real Windows lane proves) and carries the win32 skip
 tests/library-root-contract.test.cjs	#6935: joins the tier: its symlinked-planning-store case is real Windows signal (symlink creation needs privilege there and the case skips itself when it fails)
