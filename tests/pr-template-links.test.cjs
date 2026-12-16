@@ -320,6 +320,12 @@ describe('PR template links (#5427)', () => {
       ['[a]: <[r1.md]>\n\n[a]', [['relative', '[r1.md]']]],
       ['[a]: <]r1.md>\n\n[a]', [['relative', ']r1.md']]],
       ['[a]([r1.md])', [['relative', '[r1.md]']]],
+      ['[t](< foo>)', [['relative', 'foo']]],
+      ['[t](<\tfoo>)', [['relative', 'foo']]],
+      ['![i](< foo.png>)', [['relative', 'foo.png']]],
+      ['[t](\\[foo)', [['relative', '[foo']]],
+      ['[t](foo\\))', [['relative', 'foo)']]],
+      ['[r]: \\[foo\n\n[r]', [['relative', '[foo']]],
     ]) {
       assert.deepEqual(kinds(md), expected, JSON.stringify(md));
     }
