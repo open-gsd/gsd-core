@@ -8,10 +8,28 @@ _To add your integration, see the [registry README](./README.md)._
 
 | Name | What it is | Latest release | GSD compat | Discussion |
 |---|---|---|---|---|
+| [GSD for DeepSeek Harness](https://github.com/pfmiles/dsh-gsd) | Ships GSD Core as a native DeepSeek Harness \(dsh\) plugin bundle: the full gsd-\* skill set \(usable as /gsd-\* slash commands\), the GSD workflow engine, and the guard/lifecycle hooks wired to dsh's own hook events \(SessionStart / PreToolUse / PostToolUse / SubagentStop / Stop\). Installed, upgraded and removed through dsh's plugin manager, and the Claude Code edition's context-budget discipline re-wired to read the host's real token meter through the agent-callable read\_context\_budget tool. | ![release](https://img.shields.io/github/v/release/pfmiles/dsh-gsd?sort=semver&include_prereleases) | `>=1.24.0` | [discuss](https://github.com/open-gsd/gsd-core/discussions/7221) |
 | [GSD Cursor Model Profiles](https://github.com/clezcoding/gsd-cursor) | Adds six researched Cursor runtime profiles \(max / hybrid / value / budget / frontier / openweight\) to GSD, writes current and legacy tier-map surfaces, routes all six GSD phases, validates local model availability, and restores prior managed settings on uninstall without modifying gsd-core. | ![release](https://img.shields.io/github/v/release/clezcoding/gsd-cursor?sort=semver&include_prereleases) | `>=1.0.0` | [discuss](https://github.com/open-gsd/gsd-core/discussions/2578) |
 | [GSD for Oh My Pi](https://github.com/tchivs/gsd-omp) | Embeds GSD in Oh My Pi through OMP's native ExtensionAPI, programmatic slash commands, task isolation, lifecycle events, filesystem state, and managed agent and skill projection. | ![release](https://img.shields.io/github/v/release/tchivs/gsd-omp?sort=semver&include_prereleases) | `>=1.7.0` | [discuss](https://github.com/open-gsd/gsd-core/discussions/2342) |
 | [GSD for Qoder](https://github.com/cainiao1992/gsd-qoder) | Embeds GSD in Qoder — Alibaba's AI coding product family \(Qoder CLI and Qoder Desktop\) — by projecting GSD's agents, skills, and hook scripts into the Qoder config directory \(\~/.qoder, or \~/.qoder-cn for the China edition, or QODER\_CONFIG\_DIR\), applying Qoder-specific path and subagent-frontmatter conversions, merging GSD's lifecycle hooks into settings.json without disturbing existing user settings, and recording an install manifest so uninstall removes exactly what was projected. | ![release](https://img.shields.io/github/v/release/cainiao1992/gsd-qoder?sort=semver&include_prereleases) | `1.12.0` | [discuss](https://github.com/open-gsd/gsd-core/discussions/4122) |
 | [GSD for Reasonix](https://github.com/onionviolet/gsd-reasonix) | Renders the GSD workflow set as native Reasonix slash-command launchers, mapping GSD's host-neutral instructions onto Reasonix's own tools \(task/fleet for subagents, ask for questions, todo\_write for plans, complete\_step for evidence-backed sign-off\), and excludes the shared \~/.agents/skills convention root so the Codex launcher tree stops shadowing them. | ![release](https://img.shields.io/github/v/release/onionviolet/gsd-reasonix?sort=semver&include_prereleases) | `>=1.10.0` | [discuss](https://github.com/open-gsd/gsd-core/discussions/3379) |
+
+## GSD for DeepSeek Harness
+- **Repository:** https://github.com/pfmiles/dsh-gsd — [latest release](https://github.com/pfmiles/dsh-gsd/releases/latest)
+- **What it is:** Ships GSD Core as a native DeepSeek Harness \(dsh\) plugin bundle: the full gsd-\* skill set \(usable as /gsd-\* slash commands\), the GSD workflow engine, and the guard/lifecycle hooks wired to dsh's own hook events \(SessionStart / PreToolUse / PostToolUse / SubagentStop / Stop\). Installed, upgraded and removed through dsh's plugin manager, and the Claude Code edition's context-budget discipline re-wired to read the host's real token meter through the agent-callable read\_context\_budget tool.
+- **Author:** pf\_miles
+- **Every interaction with GSD:** Interface points: command, dispatch, hooks, state, artifact; profile: declarative-cli; protocol v1; axes: embeddingMode=declarative, commandSurface=slash-file, dispatch=GSD agent roles are read into dsh subagent sessions at dispatch time, enforcing each role's tool allow-list and model-tier discipline inside the child session; named, nested, and background dispatch are provided by the dsh harness itself, modelMode=passive, hookBus=host, stateIO=filesystem, transport=native-extension, runtime=node
+- **Install:**
+```sh
+dsh plugin --profile web add dsh-gsd  # re-run the same command to upgrade
+```
+- **Uninstall:**
+```sh
+dsh plugin --profile web remove dsh-gsd
+```
+- **GSD compatibility:** `>=1.24.0`, protocol v1
+- **License:** MIT
+- **Discussion / ranking:** https://github.com/open-gsd/gsd-core/discussions/7221
 
 ## GSD Cursor Model Profiles
 - **Repository:** https://github.com/clezcoding/gsd-cursor — [latest release](https://github.com/clezcoding/gsd-cursor/releases/latest)

@@ -415,6 +415,7 @@ const milestone = lazyModule('./lib/milestone.cjs');
 const milestoneReleaseTags = lazyModule('./lib/milestone-release-tags.cjs');
 const commands = lazyModule('./lib/commands.cjs');
 const runtimeIdentity = lazyModule('./lib/runtime-identity.cjs');
+const laneEvidence = lazyModule('./lib/lane-evidence.cjs');
 const init = lazyModule('./lib/init.cjs');
 const frontmatter = lazyModule('./lib/frontmatter.cjs');
 const workstream = lazyModule('./lib/workstream.cjs');
@@ -1457,6 +1458,22 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     runtimeIdentity.cmdRuntimeIdentity(raw);
   }
 
+  // #5019: one owner for persisting, re-reading and removing the lane evidence.
+  function routeLaneEvidencePersist({ args, error }) {
+    parseNamedArgsOrExit(args, specFor('lane-evidence-persist'), error);
+    laneEvidence.cmdLaneEvidencePersist(args.slice(1), error);
+  }
+
+  function routeLaneEvidenceRead({ args, error }) {
+    parseNamedArgsOrExit(args, specFor('lane-evidence-read'), error);
+    laneEvidence.cmdLaneEvidenceRead(args[1], error);
+  }
+
+  function routeLaneEvidenceClear({ args, error }) {
+    const parsed = parseNamedArgsOrExit(args, specFor('lane-evidence-clear'), error);
+    laneEvidence.cmdLaneEvidenceClear(args[1], parsed['keep-auto'], error);
+  }
+
   function routeSkillsRoot({ args, raw, error }) {
     parseNamedArgsOrExit(args, specFor('skills-root'), error);
     // #3024: resolve the global skills base directory for a runtime.
@@ -1630,6 +1647,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           const commit = hashResult.exitCode === 0 && hashResult.stdout ? hashResult.stdout : '—';
 
           const { appendQuickTaskRow } = require('./lib/markdown-table.cjs');
+          // #6530: a quick id that already has its row gets no second one (a resumed task),
+          // checked inside the STATE.md lock below, so it holds however the caller carried state.
+          const { quickTaskRowExists } = require('./lib/quick-resume.cjs');
+          let qtaSkipped = false;
 
           // #2242 review fix: route the read -> mutate -> write cycle through
           // state.readModifyWriteStateMd (lib/state.cjs) instead of a raw
@@ -1651,6 +1672,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // docstring on `readModifyWriteStateMd` prescribes it); this route
           // was the lone outlier still passing no options at all.
           state.readModifyWriteStateMd(statePath, (content) => {
+            if (qtaQuickId && quickTaskRowExists(content, qtaQuickId, qtaSlug)) {
+              qtaSkipped = true;
+              return content;
+            }
             const result = appendQuickTaskRow(content, {
               description: qtaTask,
               date,
@@ -1675,6 +1700,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // the warning rides in the JSON `warnings` (prose string[], the
           // repo-wide meaning of that field) and, in --raw mode where stdout
           // carries only the row, goes to stderr.
+          if (qtaSkipped) {
+            output({ ok: true, skipped: true, reason: 'row_exists', row: null, warnings: [] }, raw, '');
+            return;
+          }
           if (raw) {
             for (const w of mutation.warnings) process.stderr.write(`⚠ quick-tasks-append: ${w}\n`);
           }
@@ -1848,6 +1877,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       exists: (p) => fsx.existsSync(p),
       // #5491: a plan the read check reads, through one descriptor and within its bound.
       readPlanBounded: (p, maxBytes) => require('./lib/review-read-check.cjs').readPlanBounded(p, maxBytes),
+      // #4811: the files a bare-filename review citation is looked up among.
+      repoFiles: (root) => runner.listRepoFiles(root),
       // PATH scan rather than spawning `command -v` / `where`. Two reasons: it spawns nothing at
       // all (a probe that costs a process is a probe you avoid running, which is how the original
       // Kimi probe ended up unbounded), and `shell: true` with an args array is deprecated in
@@ -5429,6 +5460,9 @@ const HOST_COMMAND_ROUTERS = {
     'generate-slug': routeGenerateSlug,
     'current-timestamp': routeCurrentTimestamp,
     'runtime-identity': routeRuntimeIdentity,
+    'lane-evidence-clear': routeLaneEvidenceClear,
+    'lane-evidence-persist': routeLaneEvidencePersist,
+    'lane-evidence-read': routeLaneEvidenceRead,
     'project-instruction-file': routeProjectInstructionFile,
     'list-todos': routeListTodos,
     'list-seeds': routeListSeeds,
@@ -5822,7 +5856,7 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   'config-ensure-section, config-get, config-new-project, config-path, config-set, migrate-config, normalize-test-command, resolve-package-manager, ' +
   'context-predicates, current-timestamp, detect-custom-files, docs-init, drift-guard, effort, extract-messages, find-phase, ' +
   'from-gsd2, frontmatter, gap-analysis, generate-claude-md, generate-claude-profile, ' +
-  'generate-dev-preferences, generate-slug, graphify, history-digest, init, intel, ' +
+  'generate-dev-preferences, generate-slug, graphify, history-digest, init, intel, lane-evidence-clear, lane-evidence-persist, lane-evidence-read, ' +
   'capability, classify-confidence, git, learnings, list-seeds, list-todos, loop, milestone, package-legitimacy, phase, phase-plan-index, phases, planning, profile-questionnaire, ' +
   'profile-sample, progress, project-instruction-file, prompt-budget, quick-batch, quick-tasks-append, quick-tasks-migrate, requirements, research-plan, research-store, resolve-granularity, resolve-model, restore-custom-files, roadmap, runtime-identity, scaffold, smart-entry, state, ' +
   'config-set-model-profile, dispatch-capacity, dispatch-isolation, dispatch-should-flatten, inspect-dispatch-isolation, record-dispatch-isolation, estimate-calibrate, estimate-calibration, estimate-check, resolve-agent, resolve-dispatch-type, ' +
@@ -5858,6 +5892,8 @@ const SKIP_ROOT_RESOLUTION = new Set([
   // It is probed from whatever cwd a workflow happens to be in — including
   // outside any project — so it must never require a resolvable project root.
   'runtime-identity',
+  // #5019: act on TMPDIR state keyed to the review path they are given; read no project state.
+  'lane-evidence-clear', 'lane-evidence-persist', 'lane-evidence-read',
   // #2844: verify-summary was previously skipped, leaving relative file-claim
   // paths resolved against the raw process.cwd() — invoking from a subdirectory
   // manufactured "missing files" on an otherwise-correct SUMMARY. It now goes

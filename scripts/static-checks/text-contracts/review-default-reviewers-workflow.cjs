@@ -76,6 +76,12 @@ function buildCheck({ loadSectionizer }) {
       'build_prompt Review Instructions region must require source verification + file:line evidence');
     regionPhrases(['If you cannot read the repo (no file access)', 'downgrade that finding to an open question'],
       'build_prompt Review Instructions region must degrade gracefully for prompt-only reviewers');
+    // #4811: a combined-prompt lane receives several files concatenated into one document, so a line
+    // number must be stated against the file the citation names, never the assembled prompt.
+    regionPhrases(['counts within the file the citation names', 'never an offset into this assembled prompt'],
+      'build_prompt Review Instructions region must say a cited line number is relative to the named file (#4811)');
+    review.has('`[unresolved-citations]` note is not a discount marker',
+      'review workflow consensus gate must say the unresolved-citations note does not discount a verdict (#4811)');
   };
 }
 

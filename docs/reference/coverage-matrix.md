@@ -11,8 +11,8 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 98 | 98 | 98 | 0 | 0 |
-| [Config keys](#config-keys) | 131 | 131 | 131 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 101 | 101 | 101 | 0 | 0 |
+| [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 32 | 32 | 32 | 0 | 0 |
 | [Templates](#templates) | 39 | 39 | 39 | 0 | 0 |
@@ -137,6 +137,9 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `frontmatter.validate` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 1/1 | — |
 | `history-digest` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
 | `inspect-dispatch-isolation` | [CLI-TOOLS.md#executor-routing-and-dispatch-identity](../CLI-TOOLS.md#executor-routing-and-dispatch-identity) | Reference | 6/6 | — |
+| `lane-evidence-clear` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | 1/1 | — |
+| `lane-evidence-persist` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | n/a | — |
+| `lane-evidence-read` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | n/a | — |
 | `learnings.copy` | [CLI-TOOLS.md#learnings--the-global-knowledge-store](../CLI-TOOLS.md#learnings--the-global-knowledge-store) | Reference | n/a | — |
 | `learnings.delete` | [CLI-TOOLS.md#learnings--the-global-knowledge-store](../CLI-TOOLS.md#learnings--the-global-knowledge-store) | Reference | n/a | — |
 | `learnings.list` | [CLI-TOOLS.md#learnings--the-global-knowledge-store](../CLI-TOOLS.md#learnings--the-global-knowledge-store) | Reference | n/a | — |
@@ -263,6 +266,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `hooks.secret_read_exempt` | [CONFIGURATION.md#hook-settings](../CONFIGURATION.md#hook-settings) (table) | Reference | 3/3 | — |
 | `hooks.workflow_guard` | [CONFIGURATION.md#hook-settings](../CONFIGURATION.md#hook-settings) (table) | Reference | 3/3 | — |
 | `jina` | [CONFIGURATION.md#core-settings](../CONFIGURATION.md#core-settings) (table) | Reference | 3/3 | — |
+| `keenable_search` | [CONFIGURATION.md#core-settings](../CONFIGURATION.md#core-settings) (table) | Reference | 3/3 | — |
 | `learnings.max_inject` | [CONFIGURATION.md#feature-flags](../CONFIGURATION.md#feature-flags) (table) | Reference | 3/3 | — |
 | `manager.flags.discuss` | [CONFIGURATION.md#manager-passthrough-flags](../CONFIGURATION.md#manager-passthrough-flags) (table) | Reference | 3/3 | — |
 | `manager.flags.execute` | [CONFIGURATION.md#manager-passthrough-flags](../CONFIGURATION.md#manager-passthrough-flags) (table) | Reference | 3/3 | — |
@@ -335,6 +339,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `workflow.plan_check` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.plan_chunked` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.plan_review_convergence` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
+| `workflow.post_merge_gate` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.research_before_questions` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.skip_discuss` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.smart_zone_tokens` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |

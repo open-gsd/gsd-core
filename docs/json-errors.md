@@ -305,6 +305,8 @@ text (unstable).
 |------|-------------|
 | `phase_not_found` | Phase directory lookup returns no match |
 | `summary_no_planning` | Summary operation when no `.planning/` directory exists |
+| `quick_resume_not_found` | `init.quick --resume <slug>` found no quick task directory named `<quick_id>-<slug>` (or a legacy `YYYYMMDD-<slug>` or three-digit `NNN-<slug>`) |
+| `quick_resume_ambiguous` | `init.quick --resume <slug>` found more than one task directory for the slug; `matches` lists them, sorted, and nothing is picked |
 | `plans_no_line` | `state begin-phase --plans N` on a STATE.md with no `Total Plans in Phase:` field and no `Plan:` line in `## Current Position` to record the count; nothing is written. Add the field, or run without `--plans`. |
 | `quick_batch_unfinished` | `state prune --keep-recent-quick N` while a `.planning/quick-batches/*/BATCH.json` has a `pending` item, or a `failed` or `blocked` item whose row is already in STATE.md (a resume completes it; other failed and blocked items do not count; any row with its quick id counts, another task's included, as `quick-batch resume` matches rows by id), or a batch manifest cannot be read; nothing is pruned. Finish, resume or remove the batch first (a resumed batch treats a missing row as not yet run). |
 | `quick_table_unrecognized` | `state prune --keep-recent-quick N` on a STATE.md whose Quick Tasks section is not a table GSD can address (no table, a ragged row, or a header that is not a known Quick Tasks schema); nothing is written. Repair the table (`gsd-tools quick-tasks-migrate` converts a legacy one) or run without `--keep-recent-quick`. |

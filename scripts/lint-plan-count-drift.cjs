@@ -125,9 +125,11 @@ const CORE_UTILS_EXEMPT_FUNCTIONS = new Set([
 // anywhere else in these same files is still caught. Mirrors the
 // CORE_UTILS_EXEMPT_FUNCTIONS mechanism above, generalized per-file.
 //
-//   - audit.cts resolveQuickTaskSummaryFile: scans a quick task's OWN
-//     directory (`.planning/quick/<task>/`) for that ONE task's completion
-//     record — not a phase directory's live-plan/summary counting question.
+//   - audit.cts resolveQuickTaskArtifactFile (behind
+//     resolveQuickTaskSummaryFile and, #6530, resolveQuickTaskPlanFile):
+//     scans a quick task's OWN directory (`.planning/quick/<task>/`) for that
+//     ONE task's completion record or plan — not a phase directory's
+//     live-plan/summary counting question, and no plan/summary pairing.
 //     #3458 follow-up extracted this out of `scanQuickTasks` (the prior
 //     exemption target) into its own function so `scanQuickTasks` (read) and
 //     `cmdAuditAcknowledge`'s quick_tasks writer share the ONE discovery
@@ -166,7 +168,7 @@ const CORE_UTILS_EXEMPT_FUNCTIONS = new Set([
 //     owner's boolean plan/summary classification cannot answer.
 const FUNCTION_SCOPED_EXEMPTIONS = new Map([
   [CORE_UTILS_FILE, CORE_UTILS_EXEMPT_FUNCTIONS],
-  [path.join('src', 'audit.cts'), new Set(['resolveQuickTaskSummaryFile'])],
+  [path.join('src', 'audit.cts'), new Set(['resolveQuickTaskArtifactFile'])],
   [path.join('src', 'gsd2-import.cts'), new Set(['readTasksDir'])],
   [path.join('src', 'estimate-cli.cts'), new Set(['collectCalibrationSamples'])],
   [path.join('src', 'roadmap.cts'), new Set(['cmdRoadmapAnnotateDependencies'])],
