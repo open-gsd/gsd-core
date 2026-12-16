@@ -17,7 +17,7 @@ Open `src/cli-surface.cts` and find the command's entry in `CLI_SURFACE`. The ke
 | may be passed only once | `singleFlags`, as well as `valueFlags` (not with `repeatableFlags`) |
 | takes several words up to the next flag | `listFlags` or `multiwordFlags` (see [the flag kinds](../CLI-TOOLS.md#command-flags-and-the-cli-surface-manifest)) |
 
-A repeated flag normally keeps its first occurrence and ignores the rest. `singleFlags` is the exception: a second occurrence, in any form (`--name <value>`, `--name=<value>` or a bare `--name`) and even with the same value, is rejected with reason `usage` (`--name given more than once`). Use it when a repeat most likely means a mistake, as with `find-phase --milestone`.
+A repeated flag normally keeps its first occurrence and ignores the rest. `singleFlags` is the exception: a second occurrence (`--name <value>`, a bare `--name`, or `--name=<value>` when the flag is also in `eqFlags`), even with the same value, is rejected with reason `usage` (`--name given more than once`). Use it when a repeat most likely means a mistake, as with `find-phase --milestone`.
 
 List a flag in `requiredFlags` only when the command cannot run without it. A requirement that depends on other flags, such as "exactly one of `--phase` and `--plan`", stays a check in the handler.
 
