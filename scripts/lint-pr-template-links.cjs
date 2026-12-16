@@ -26,14 +26,16 @@ const CONTRIBUTING_ANCHOR = new RegExp(
 
 // A Markdown link or image ends its text with `](`, and a reference definition its label with `]:`, also when the label wraps lines, escapes a bracket or follows list and quote markers.
 // An HTML URL attribute is read in any tag and any quoting. Between a marker and its destination the guard skips any whitespace and quote markers, more than GitHub allows: it may report a link GitHub drops, but never misses one it renders.
-// A destination is read up to a bracket, or an unquoted value up to `=`, so no read crosses the next marker; a shorter prefix keeps a destination's scheme, so it is still judged relative or not.
+// A destination is read up to a bracket that opens `(` or `:`, or an unquoted value up to `=`, so no read crosses the next marker; a shorter prefix keeps a destination's scheme, so it is still judged relative or not.
+// A label that starts with an unescaped `^` and holds no whitespace, bracket or backslash is a footnote, not a link.
 const LINK_TEXT_END = /\]\(/g;
-const DEFINITION_LABEL_END = /(?<!\[\^[^[\]]{0,999})\]:/g;
+const DEFINITION_LABEL_END = /(?<!(?:^|[^\\])\[\^[^[\]\s\\]{1,999})\]:/gm;
 const URL_ATTRIBUTE = /(?:^|[\s/"'])(?:href|src|srcset|cite|poster|longdesc|background|action|formaction)(?=[\s=])/gim;
-const LINK_DESTINATION = /<?([^\s>)[\]]{0,2048})/y;
-const DEFINITION_DESTINATION = /<?([^\s>[\]]{0,2048})/y;
+const LINK_DESTINATION = /<?((?:[^\s>)[\]]|[[\]](?![(:])){0,2048})/y;
+const DEFINITION_DESTINATION = /<?((?:[^\s>[\]]|[[\]](?![(:])){0,2048})/y;
 const UNQUOTED_VALUE = /[^\s>=]{0,2048}/y;
-const isSpace = (ch) => /\s/.test(ch);
+const SPACE = /\s/;
+const isSpace = (ch) => SPACE.test(ch);
 
 // The index of the first character at or after `at` that `skip` does not accept.
 function skipWhile(text, at, skip) {
@@ -42,6 +44,7 @@ function skipWhile(text, at, skip) {
   return i;
 }
 
+// The first capture group, or the whole match for a pattern without one.
 function captureAt(re, text, at) {
   re.lastIndex = at;
   const match = re.exec(text);
@@ -86,7 +89,8 @@ function srcsetUrls(value) {
 
 // GitHub renders a PR template with cmark-gfm, and the browser parses the HTML that comes out (#7217).
 // The guard hides only a comment both certainly hide: one that opens a line, while no earlier line holds
-// `<` or may open a fenced code block, as either could change how the browser reads it. It hides from
+// `<` or a fence marker (a line that holds three backticks or tildes anywhere may open a fenced code
+// block), as either could change how the browser reads it. It hides from
 // `<!--` to where the browser ends the comment: `<!-->`, `<!--->`, or the first `-->` or `--!>`. Every
 // other link stays visible, in other comments, code spans and fences too: a reported link GitHub hides
 // costs an edit, a hidden link GitHub renders ships a 404. A space stands in for each hidden character
@@ -94,7 +98,7 @@ function srcsetUrls(value) {
 const MAX_COMMENT = 65536;
 const LINE = /[^\r\n]*(?:\r\n|\r|\n)?/y;
 const OPENS_COMMENT = /^ {0,3}<!--/;
-const MAY_OPEN_FENCE = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t>]+){0,16}(?:`{3}|~{3})/;
+const MAY_OPEN_FENCE = /`{3}|~{3}/;
 const COMMENT = new RegExp(`<!--(?:>|->|[\\s\\S]{0,${MAX_COMMENT}}?--!?>)`, 'y');
 
 // The template with every comment the guard can be sure GitHub hides blanked out.
