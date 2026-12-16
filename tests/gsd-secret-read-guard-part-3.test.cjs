@@ -1421,7 +1421,8 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
   describe('gsd-secret-read-guard: a command or a quoted `}` inside a `${…}` (#6115)', () => {
     const SECRET_READ = { code: 'secret-read', text: '.env' };
     // bash 5.2 runs the read in each of these. dash 0.5.12 runs it in each but the `${ … }` row
-    // holding `((` and the two process-substitution rows. A row marked `true` was denied before #6115 too (control).
+    // holding `((`, the two process-substitution rows and the row that names the file through a brace
+    // expansion, which dash does not expand. A row marked `true` was denied before #6115 too (control).
     const denied = [
       ['a `$( )` in the word', 'echo ${x-$(cat .env)}'],
       ['a backtick span in the word', 'echo ${x-`cat .env`}'],
@@ -1436,6 +1437,12 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       ['a read after a backslash-escaped `}` in the word', 'echo ${x:-\\} #}; cat .env'],
       ['a `$( )` in the word of a `${…}` after a plain one', 'echo ${HOME}; echo ${x-$(cat .env)}'],
       ['a `$( )` on the line after the `${` that opens the word', 'echo ${x-\n$(cat .env)}'],
+      // #6421's brace expansion beside a `${…}` word, and a `{ …; }` group around one.
+      ['a `$( )` in a `${…}` word inside a brace expansion', 'echo {a,${x-$(cat .env)}}'],
+      ['a `$( )` in a `${…}` word after a brace expansion', 'echo {a,b}${x-$(cat .env)}'],
+      ['a brace expansion holding a `$( )` in a `${…}` word', 'echo ${x-{a,$(cat .env)}}'],
+      ['a file named through a brace expansion in a `$( )` in a `${…}` word', 'echo ${x-$(cat {.env,y})}'],
+      ['a `$( )` in a `${…}` word inside a `{ …; }` group', '{ echo ${x-$(cat .env)}; }'],
     ];
     for (const [label, cmd, control] of denied) {
       test(`blocks ${label}: ${JSON.stringify(cmd)}${control ? ' (control)' : ''}`, () => {
@@ -1450,6 +1457,8 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       "echo ${x:-'}'}",
       'echo ${x:-$(echo hi)}',
       'printf "%s" "${x//\\//}"',
+      'echo {a,${x:-$(echo hi)}}',
+      '{ echo ${x:-{a,b}}; }',
     ];
     for (const cmd of allowed) {
       test(`allows ${JSON.stringify(cmd)} (control)`, () => {
@@ -1690,6 +1699,9 @@ describe('gsd-secret-read-guard: hooks.secret_read_exempt (#4432)', () => {
     assertBlocked(run(bash(`cat ${pq} \${x-<(mv a b)}`)), 'a mv in a process substitution in a `${…}` word', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} \${x->(mv a b)}`)), 'a mv in an output process substitution in a `${…}` word', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} >(mv a b)`)), 'a mv in an output process substitution (control)', { tool: 'Bash', path: p });
+    // #6421's brace expansion beside the word, and a `{ …; }` group around it.
+    assertBlocked(run(bash(`cat ${pq} {a,\${x:-$(mv a b)}}`)), 'a mv in a `${…}` word inside a brace expansion', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`{ cat ${pq} \${x:-$(mv a b)}; }`)), 'a mv in a `${…}` word inside a `{ …; }` group', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} \${x:-$(echo hi)}`)), 'an echo in a `${…}` word', { tool: 'Bash', path: p });
     assertAllowed(run(bash(`cat ${pq} \${x:-a}`)), 'a plain expansion on a read-only line (control)');
     // The scan by grammar (#5267) holds no exemption, whatever the scans before it judged the line. The guard denied
