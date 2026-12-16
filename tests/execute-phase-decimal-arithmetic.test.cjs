@@ -36,9 +36,12 @@ const TDD_REF = path.join(__dirname, '..', 'gsd-core', 'references', 'tdd.md');
 // bash (#5082), the seam's backstop is the only bound (no per-file wall-clock bound), and a run
 // that did not complete (killed, never started, or past the backstop) throws naming its outcome.
 // LC_ALL=C keeps bash's own messages in English, so a stderr assertion holds under any host locale.
+// The script goes on stdin (`bash -s`), never argv: on win32 Git Bash rebuilds argv from the
+// command line and collapses `\\` inside a quoted argument to `\`, so the snippet's `\\.` reached
+// bash as `\.` and printed `1.1` instead of `1\.1` (merge-queue run 49710534811).
 function runBash(script, label) {
   return requireExited(
-    runHook('-c', [script], { interpreter: 'bash', env: { ...process.env, LC_ALL: 'C' } }),
+    runHook('-s', [], { interpreter: 'bash', input: script, env: { ...process.env, LC_ALL: 'C' } }),
     label,
   );
 }
