@@ -3023,3 +3023,181 @@ describe('#7010: isYamlNullScalar shared YAML Core Schema null predicate', () =>
     }
   });
 });
+
+describe('#4863: a closed block whose root is not a mapping carries FRONTMATTER_NON_MAPPING_ROOT', () => {
+  const { FRONTMATTER_NON_MAPPING_ROOT } = require('../gsd-core/bin/lib/frontmatter.cjs');
+  const quiet = (fn) => {
+    const writer = process.stderr.write;
+    process.stderr.write = () => true;
+    try { return fn(); } finally { process.stderr.write = writer; }
+  };
+  const extractRoot = (root) => quiet(() => extractFrontmatter(`---\n${root}\n---\n# body\n`));
+
+  // A sequence or a non-null scalar: no keys, and the marker says it was not an empty block. The quoted and tagged spellings
+  // of null are strings; `null#x` has no comment (a `#` opens one only after whitespace); a no-break space is part of the scalar.
+  for (const root of ['- a', '[a]', 'hello', '42', 'true', '"null"', "'~'", '"~"', '" null "', '!!str null', 'nULL', 'null#x', '~#x', 'null\u00a0', 'null\u3000']) {
+    test(`root ${JSON.stringify(root)} is marked, has no keys, and the marker is not enumerable`, () => {
+      const fm = extractRoot(root);
+      assert.equal(fm[FRONTMATTER_NON_MAPPING_ROOT], true);
+      assert.deepEqual(Object.keys(fm), []);
+      assert.equal(Object.prototype.propertyIsEnumerable.call(fm, FRONTMATTER_NON_MAPPING_ROOT), false);
+      assert.equal(JSON.stringify(fm), '{}');
+      assert.equal(Object.getPrototypeOf(fm), Object.prototype);
+    });
+  }
+
+  // A null root (YAML's Core Schema null spellings, with the comments, whitespace and document end the grammar allows), an
+  // empty block, an empty flow mapping and a mapping are not marked.
+  for (const root of ['null', 'Null', 'NULL', '~', '~ # note', '  null  ', '\tnull\t', '# c\rnull', '# c\nnull', 'null\n...', '', '# only a comment', '{}']) {
+    test(`root ${JSON.stringify(root)} is an empty block, not marked`, () => {
+      const fm = extractRoot(root);
+      assert.equal(fm[FRONTMATTER_NON_MAPPING_ROOT], undefined);
+      assert.deepEqual(Object.keys(fm), []);
+    });
+  }
+
+  test('a mapping root keeps its keys and is not marked', () => {
+    const fm = extractRoot('phase: 12\nplan: 01');
+    assert.equal(fm[FRONTMATTER_NON_MAPPING_ROOT], undefined);
+    assert.deepEqual(fm, { phase: '12', plan: '01' });
+  });
+
+  test('a `!!null` root is unparseable to the failsafe reader, so it is never read as a null or non-mapping root', () => {
+    const { FRONTMATTER_UNPARSEABLE } = require('../gsd-core/bin/lib/frontmatter.cjs');
+    const fm = extractRoot('!!null');
+    assert.equal(fm[FRONTMATTER_UNPARSEABLE], true);
+    assert.equal(extractRoot('null')[FRONTMATTER_UNPARSEABLE], undefined);
+    assert.equal(fm[FRONTMATTER_NON_MAPPING_ROOT], undefined);
+    assert.deepEqual(Object.keys(fm), []);
+  });
+
+  test('property: the marker is set exactly for a sequence or non-null scalar root', () => {
+    const word = fc.stringMatching(/^[a-z][a-z0-9]{0,7}$/);
+    const root = fc.oneof(
+      word.map((k) => ({ marked: false, text: `${k}: 1` })),
+      fc.constantFrom('', '~', 'null', 'Null', 'NULL', '~ # a comment', '{}', '# only a comment', 'null\n...').map((text) => ({ marked: false, text })),
+      fc.array(word, { minLength: 1, maxLength: 4 }).map((items) => ({ marked: true, text: items.map((i) => `- ${i}`).join('\n') })),
+      word.filter((w) => w !== 'null').map((text) => ({ marked: true, text })),
+      fc.constantFrom('"null"', "'~'", '"~"', '!!str null', 'null#x', '~#x', 'nULL').map((text) => ({ marked: true, text })),
+    );
+    fc.assert(fc.property(root, ({ marked, text }) => {
+      const fm = extractRoot(text);
+      return (fm[FRONTMATTER_NON_MAPPING_ROOT] === true) === marked && Object.prototype.propertyIsEnumerable.call(fm, FRONTMATTER_NON_MAPPING_ROOT) === false;
+    }));
+  });
+
+  test('CRLF and a leading BOM do not change the null-root reading', () => {
+    assert.equal(quiet(() => extractFrontmatter('---\r\nnull\r\n---\r\n'))[FRONTMATTER_NON_MAPPING_ROOT], undefined);
+    assert.equal(quiet(() => extractFrontmatter('\ufeff---\nnull\n---\n'))[FRONTMATTER_NON_MAPPING_ROOT], undefined);
+    assert.equal(quiet(() => extractFrontmatter('---\r\n"null"\r\n---\r\n'))[FRONTMATTER_NON_MAPPING_ROOT], true);
+  });
+});
+
+describe('#4863: the unterminated-block key probe retries at most MAX_PREFIX_RETRIES prefixes, each within the parse cap', () => {
+  const frontmatterModule = require('../gsd-core/bin/lib/frontmatter.cjs');
+  const yamlVendor = require('../gsd-core/bin/lib/vendor/js-yaml.cjs');
+  const { FRONTMATTER_PARSE_CAP_BYTES } = require('../gsd-core/bin/lib/frontmatter-fence.cjs');
+  const { _resetUnusableInputWarningsForTests: resetWarnings } = require('../gsd-core/bin/lib/unusable-input.cjs');
+  const { MAX_PREFIX_RETRIES } = frontmatterModule;
+
+  test('MAX_PREFIX_RETRIES is the 32 the changeset documents', () => {
+    assert.equal(MAX_PREFIX_RETRIES, 32);
+  });
+
+  // A region of two quoted keys then N malformed lines: the textual key count cannot see quoted keys, so only a prefix the
+  // parser recovers (the first two lines) makes the reader warn, and the probe reaches that prefix only within 32 retries.
+  const quotedRegion = (malformedLines) => `---\n  "a": 1\n  "b": 2\n${'  ]\n'.repeat(malformedLines - 1)}  ]`;
+  const neverClosesWarnings = (text) => {
+    resetWarnings(); // the warning is shown once per input in a process: every row starts with none shown
+    const original = process.stderr.write;
+    let warnings = 0;
+    process.stderr.write = (chunk) => { if (String(chunk).includes('never closes')) warnings++; return true; };
+    try { frontmatterModule.extractFrontmatter(text); } finally { process.stderr.write = original; }
+    return warnings;
+  };
+  // The UTF-8 byte length of every source the vendored parser is asked to load, in order.
+  const loadInputs = (text) => {
+    const original = yamlVendor.load;
+    const inputs = [];
+    yamlVendor.load = function recording(source, ...rest) { inputs.push(Buffer.byteLength(source)); return original.call(this, source, ...rest); };
+    const writer = process.stderr.write;
+    process.stderr.write = () => true;
+    try { frontmatterModule.extractFrontmatter(text); } finally { yamlVendor.load = original; process.stderr.write = writer; }
+    return inputs;
+  };
+
+  for (const [name, delta, warns] of [['limit - 1', -1, true], ['limit', 0, true], ['limit + 1', 1, false]]) {
+    test(`an unterminated region whose parseable prefix is MAX_PREFIX_RETRIES ${name} lines back ${warns ? 'warns' : 'does not warn (the textual lower bound is 0)'}`, () => {
+      const text = quotedRegion(MAX_PREFIX_RETRIES + delta);
+      assert.equal(neverClosesWarnings(text), warns ? 1 : 0);
+      // Two loads per attempt (the anchor check, then the parse), the whole region first; never more than 32 retries.
+      assert.equal(loadInputs(text).length, 2 + 2 * Math.min(MAX_PREFIX_RETRIES + delta, MAX_PREFIX_RETRIES));
+    });
+  }
+
+  test('an unterminated 70 KB region of quoted keys that ends in a malformed line still warns (the cap cut drops the malformed tail)', () => {
+    let text = '---\n';
+    // Long lines keep the line count (and so the per-line work of a mutation run) small; the bytes are what matter.
+    for (let i = 0; Buffer.byteLength(text) < 70 * 1024; i++) text += `  "k${i}": ${'v'.repeat(120)}\n`;
+    text += '  bad: [a, b\n';
+    assert.ok(Buffer.byteLength(text) > FRONTMATTER_PARSE_CAP_BYTES);
+    assert.equal(neverClosesWarnings(text), 1);
+  });
+
+  // Malformed lines `  ]` after a first key padded to the exact region size. The first load is the whole region; the third
+  // (after the whole region's own anchor-check and parse loads) is the first retry: the region minus its last line, or, for a region over
+  // the cap, the region cut at a line boundary within the cap, minus its last line. The padding is one long line, so the region
+  // has a few hundred lines, not tens of thousands; 100 malformed lines keep the parseable `"b"` prefix beyond every retry.
+  const paddedRegion = (regionBytes) => {
+    const rest = '  "b": 2\n' + '  ]\n'.repeat(100) + '  ]';
+    const pad = regionBytes - Buffer.byteLength('  "a": \n') - Buffer.byteLength(rest);
+    return `---\n  "a": ${'x'.repeat(pad)}\n${rest}`;
+  };
+  // [name, delta from the cap, bytes the first retry parses less than the cap]: a last line is 4 bytes with its newline; a
+  // region over the cap loses its last line to the cut, and the retry drops one more.
+  for (const [name, delta, firstRetryShortBy] of [['limit - 1', -1, 5], ['limit', 0, 4], ['limit + 1', 1, 7]]) {
+    test(`the unterminated region of FRONTMATTER_PARSE_CAP_BYTES ${name} bytes: first retry parses ${FRONTMATTER_PARSE_CAP_BYTES - firstRetryShortBy} bytes`, () => {
+      const text = paddedRegion(FRONTMATTER_PARSE_CAP_BYTES + delta);
+      assert.equal(Buffer.byteLength(text) - 4, FRONTMATTER_PARSE_CAP_BYTES + delta);
+      const inputs = loadInputs(text);
+      assert.equal(inputs[0], FRONTMATTER_PARSE_CAP_BYTES + delta);
+      assert.equal(inputs[2], FRONTMATTER_PARSE_CAP_BYTES - firstRetryShortBy);
+      assert.ok(inputs.every((bytes, n) => n < 2 || bytes <= FRONTMATTER_PARSE_CAP_BYTES));
+      // No prefix within 32 retries parses, so the probe makes exactly MAX_PREFIX_RETRIES retries of two loads each.
+      assert.equal(inputs.length, 2 + 2 * MAX_PREFIX_RETRIES);
+    });
+  }
+
+  test('extractFrontmatter on an unterminated region counts its bytes, not its characters', () => {
+    // 2-byte characters: under the cap by characters, over it by bytes.
+    const filler = 'é'.repeat(FRONTMATTER_PARSE_CAP_BYTES / 2 - 8);
+    const text = `---\n  "a": ${filler}\n${'  ]\n'.repeat(40)}  ]`;
+    assert.ok(text.length < FRONTMATTER_PARSE_CAP_BYTES && Buffer.byteLength(text) > FRONTMATTER_PARSE_CAP_BYTES);
+    const inputs = loadInputs(text);
+    assert.ok(inputs.every((bytes, n) => n < 2 || bytes <= FRONTMATTER_PARSE_CAP_BYTES));
+    // The cut keeps the first line and two `  ]`, the second ending exactly on the cap (a line that ends on the cap is kept);
+    // the first retry drops it and parses the first line and one `  ]`.
+    assert.equal(inputs[2], FRONTMATTER_PARSE_CAP_BYTES - 5);
+  });
+
+  test('a CRLF region over the cap by its carriage returns alone is cut without reading past its last line', () => {
+    // The cut counts lines without their `\r`, so this region (CAP + 5 bytes) fits whole (CAP - 4 counted): the loop must stop
+    // at the last line, and the retries run down to the first line alone (CAP - 45 bytes). The whole region costs three loads:
+    // the anchor check, the parse, and the colon repair's re-parse of the region rejoined without its `\r` (CAP - 5 bytes).
+    const text = `---\n  "a": ${'x'.repeat(FRONTMATTER_PARSE_CAP_BYTES - 52)}${'\r\n  ]'.repeat(10)}`;
+    assert.equal(Buffer.byteLength(text) - 4, FRONTMATTER_PARSE_CAP_BYTES + 5);
+    const inputs = loadInputs(text);
+    assert.equal(inputs[2], FRONTMATTER_PARSE_CAP_BYTES - 5);
+    assert.ok(inputs.every((bytes, n) => n < 2 || bytes <= FRONTMATTER_PARSE_CAP_BYTES));
+    assert.equal(inputs[inputs.length - 1], FRONTMATTER_PARSE_CAP_BYTES - 45);
+  });
+
+  test('the cap cut counts each kept line with its newline', () => {
+    // A first line of CAP - 8 bytes, then `  ]` lines: counting each line's newline, the cut keeps the first line and one `  ]`
+    // (CAP - 3 bytes counted) and the first retry parses the first line alone; a cut that skipped the newline in its test
+    // would keep one more `  ]`.
+    const text = `---\n  "a": ${'x'.repeat(FRONTMATTER_PARSE_CAP_BYTES - 15)}\n${'  ]\n'.repeat(40)}  ]`;
+    assert.ok(Buffer.byteLength(text) > FRONTMATTER_PARSE_CAP_BYTES);
+    assert.equal(loadInputs(text)[2], FRONTMATTER_PARSE_CAP_BYTES - 8);
+  });
+});

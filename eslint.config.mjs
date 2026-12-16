@@ -420,6 +420,8 @@ export default tseslint.config(
       'gsd-core/bin/lib/quick-batch-command-router.cjs',
       // #6530: tsc-generated runtime artifact — lint the src/quick-resume.cts source, not this.
       'gsd-core/bin/lib/quick-resume.cjs',
+      // #4863: tsc-generated runtime artifact — lint the src/review-scope.cts source, not this.
+      'gsd-core/bin/lib/review-scope.cjs',
       'gsd-core/bin/lib/roadmap-parser.cjs',
       'gsd-core/bin/lib/roadmap-progress.cjs',
       'gsd-core/bin/lib/drift.cjs',
