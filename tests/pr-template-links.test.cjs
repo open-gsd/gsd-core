@@ -326,6 +326,10 @@ describe('PR template links (#5427)', () => {
       ['[t](\\[foo)', [['relative', '[foo']]],
       ['[t](foo\\))', [['relative', 'foo)']]],
       ['[r]: \\[foo\n\n[r]', [['relative', '[foo']]],
+      ['[a](>x)', [['relative', '>x']]],
+      ['[a](>>x)', [['relative', '>>x']]],
+      ['[a](x>y)', [['relative', 'x>y']]],
+      ['[a]: >x\n\n[a]', [['relative', '>x']]],
     ]) {
       assert.deepEqual(kinds(md), expected, JSON.stringify(md));
     }
@@ -345,8 +349,8 @@ describe('PR template links (#5427)', () => {
     assert.deepEqual(kinds(`[^${'a'.repeat(1000)}]: r1.md`), [['relative', 'r1.md']]);
   });
 
-  test('property: any whitespace and quote markers between a link marker and its destination are skipped (#7217)', () => {
-    const gap = fc.array(fc.constantFrom(' ', '\t', '\n', '\r\n', '\r', '>', '\u000b', '\f', ' '), { maxLength: 12 })
+  test('property: any whitespace, and quote markers after a line break, between a link marker and its destination are skipped (#7217)', () => {
+    const gap = fc.array(fc.constantFrom(' ', '\t', '\n', '\r\n', '\r', '\n>', '\n> ', '\r\n> ', '\u000b', '\f', ' '), { maxLength: 12 })
       .map((parts) => parts.join(''));
     const space = gap.map((g) => g.replaceAll('>', ''));
     fc.assert(fc.property(gap, space, relativeDest, (g, s, relative) => {
