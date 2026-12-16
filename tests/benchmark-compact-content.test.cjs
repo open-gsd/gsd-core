@@ -534,6 +534,9 @@ describe('baseline shape parity across the two benchmark scripts (#6904)', () =>
     });
 
     test(`${name}: property: the derived baseline aggregate is the sum of the items with finite counts`, () => {
+      // Item names include names Object.prototype carries. Assigning an object to `__proto__` on a plain {}
+      // sets its prototype instead of adding a key.
+      const itemKey = fc.oneof(fc.constantFrom('__proto__', 'constructor', 'toString'), fc.stringMatching(/^[a-z][a-z0-9-]{0,19}$/));
       const usableItem = fc.record({ offTokens: fc.nat({ max: 1_000_000 }), onTokens: fc.nat({ max: 1_000_000 }) });
       const skippedItem = fc.oneof(
         fc.constant(null),
@@ -543,11 +546,11 @@ describe('baseline shape parity across the two benchmark scripts (#6904)', () =>
       );
       fc.assert(
         fc.property(
-          fc.dictionary(fc.stringMatching(/^[a-z][a-z0-9-]{0,19}$/), fc.oneof(usableItem, skippedItem), { minKeys: 0, maxKeys: 20 }),
+          fc.dictionary(itemKey, fc.oneof(usableItem, skippedItem), { minKeys: 0, maxKeys: 20 }),
           (items) => {
             let expectedOff = 0;
             let expectedOn = 0;
-            const usable = {};
+            const usable = Object.create(null);
             for (const [key, item] of Object.entries(items)) {
               if (item && Number.isFinite(item.offTokens) && Number.isFinite(item.onTokens)) {
                 expectedOff += item.offTokens;
