@@ -968,8 +968,14 @@ describe('the end-to-end support probe (#7081)', () => {
   });
 
   test('tableReadableReaderNotFinished: a process-table reader that did not finish, failed or printed no JSON fails instead of skipping', () => {
-    for (const r of [seam.killed(), seam.timedOut(), seam.exited(1), seam.exited(0, 'not json')]) {
-      assert.throws(() => tableReadableFrom(r));
+    const refusals = [
+      [seam.killed(), /the process-table reader did not run to completion/],
+      [seam.timedOut(), /the process-table reader did not run to completion/],
+      [seam.exited(1), /expected exit 0; got [^\n]* — the process-table reader/],
+      [seam.exited(0, 'not json'), SyntaxError],
+    ];
+    for (const [r, refusal] of refusals) {
+      assert.throws(() => tableReadableFrom(r), refusal);
     }
   });
 
