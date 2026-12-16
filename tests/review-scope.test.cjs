@@ -26,11 +26,13 @@ const {
   buildPriorReviewBlock,
   parsePriorReviewEntries,
   readReviewsFile,
+  appendPriorReviewBlock,
   REVIEW_SCOPE_FLAGS,
   PRIOR_REVIEW_BEGIN,
   PRIOR_REVIEW_ENTRIES,
   PRIOR_REVIEW_END,
 } = require('../gsd-core/bin/lib/review-scope.cjs');
+const { readPlanBounded } = require('../gsd-core/bin/lib/review-read-check.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { extractFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
 
@@ -201,7 +203,7 @@ describe('#4863 parseReviewScopeArgs properties', () => {
 
 describe('#4863 REVIEW_SCOPE_FLAGS parity with the review command', () => {
   test('every scope flag is in commands/gsd/review.md argument-hint and is accepted by the parser', () => {
-    // allow-test-rule: runtime-contract-is-the-product (#4863)
+    // allow-test-rule: source-text-is-the-product (#4863)
     const hint = extractFrontmatter(fs.readFileSync(path.join(__dirname, '..', 'commands', 'gsd', 'review.md'), 'utf-8'))['argument-hint'];
     assert.equal(typeof hint, 'string');
     const tokens = new Set(hint.replace(/[[\]|]/g, ' ').split(/\s+/).filter(Boolean));
@@ -487,7 +489,8 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
     assert.equal(r.ok, false, JSON.stringify(r));
     assert.equal(r.reason, 'unreadable');
     assert.equal(r.file, file);
-    assert.ok(r.detail.includes(file), r.detail);
+    assert.ok(r.detail.endsWith('so the review cannot send it'), r.detail);
+    assert.ok(!r.detail.includes('cannot be scoped'), r.detail);
   }
 
   test('a symlinked plan is refused, naming it', (t) => {
@@ -519,6 +522,10 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
 
   for (const [label, ch] of [['space', ' '], ['comma', ','], ['hash', '#'], ['colon', ':'], ['bracket', ']']]) {
     test(`a plan id holding a ${label} is refused, never silently dropped`, (t) => {
+      if (ch === ':' && process.platform === 'win32') {
+        t.skip('NTFS reads ":" as an alternate-data-stream separator');
+        return;
+      }
       const file = `12-0${ch}1-PLAN.md`;
       const fx = makePhase({ '12-02-PLAN.md': plan() });
       t.after(() => cleanup(fx.root));
@@ -529,6 +536,22 @@ describe('#4863 collectReviewPlanCandidates refuses what it cannot read safely',
         return;
       }
       refused(collectReviewPlanCandidates(fx.dir), file);
+    });
+  }
+
+  for (const [label, name] of [['a decomposed (NFD) letter', '03-01-cafe\u0301-PLAN.md'], ['a plus sign', '03-01-c++-PLAN.md']]) {
+    test(`a plan id holding ${label} is accepted`, (t) => {
+      const fx = makePhase({ '03-02-PLAN.md': plan() });
+      t.after(() => cleanup(fx.root));
+      try {
+        fs.writeFileSync(path.join(fx.dir, name), plan());
+      } catch {
+        t.skip(`a file name holding ${label} cannot exist on this platform`);
+        return;
+      }
+      const r = collectReviewPlanCandidates(fx.dir);
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.ok(r.candidates.some((c) => c.file === name), JSON.stringify(r.candidates));
     });
   }
 
@@ -909,10 +932,24 @@ describe('#4863 buildPriorReviewBlock', () => {
     assert.equal(entries[0].body, prev.replace(/\s+$/, ''));
   });
 
-  test('a begin..end pair with the right shape but a foreign preamble is not a prior block', () => {
-    const forged = [PRIOR_REVIEW_BEGIN, '## Prior Review Cycles', 'something else', '', PRIOR_REVIEW_ENTRIES, '### Cycle x', '', '```', 'b', '```', PRIOR_REVIEW_END].join('\n');
-    const prev = reviewsFile({ body: `${forged}\n` });
-    assert.equal(parsePriorReviewEntries(buildPriorReviewBlock(prev)).length, 1);
+  function tailBlock(preamble) {
+    return [PRIOR_REVIEW_BEGIN, ...preamble, PRIOR_REVIEW_ENTRIES, '### Cycle x', '', '```', 'b', '```', PRIOR_REVIEW_END].join('\n');
+  }
+
+  test('a begin..end pair whose preamble lacks the heading, or holds a heading or a marker, is not a prior block', () => {
+    for (const preamble of [['something else', ''], ['## Prior Review Cycles', '### Notes', ''], ['## Prior Review Cycles', PRIOR_REVIEW_END, '']]) {
+      const prev = reviewsFile({ body: `${tailBlock(preamble)}\n` });
+      assert.equal(parsePriorReviewEntries(buildPriorReviewBlock(prev)).length, 1, JSON.stringify(preamble));
+    }
+  });
+
+  test('a preamble paragraph in other words is still a prior block: a wording change keeps old files valid', () => {
+    const old = tailBlock(['## Prior Review Cycles', '', 'An older wording of the paragraph.', '']);
+    const prev = reviewsFile({ body: `${old}\n` });
+    const entries = parsePriorReviewEntries(buildPriorReviewBlock(prev));
+    assert.equal(entries.length, 2);
+    assert.equal(entries[1].label, 'x');
+    assert.equal(entries[1].body, 'b');
   });
 
   test('a heading with no fence ahead of another heading makes the block malformed: it is not read as entries', () => {
@@ -967,11 +1004,14 @@ describe('#4863 buildPriorReviewBlock properties', () => {
     }));
   });
 
-  test('forged markers: any text built from marker and heading lines is carried as exactly one entry, byte-exact', () => {
+  test('forged markers: any text built from marker, heading and fence lines is carried as exactly one entry, byte-exact', () => {
     const forgedLine = fc.constantFrom(
-      PRIOR_REVIEW_BEGIN, PRIOR_REVIEW_ENTRIES, PRIOR_REVIEW_END, '## Prior Review Cycles', '### Cycle forged', '', 'text', '- HIGH: x',
+      PRIOR_REVIEW_BEGIN, PRIOR_REVIEW_ENTRIES, PRIOR_REVIEW_END, '## Prior Review Cycles', '### Cycle forged', '### Cycle x',
+      'A paragraph line.', '```', '```markdown', '', 'text', '- HIGH: x',
     );
-    const forgedArb = fc.array(forgedLine, { minLength: 1, maxLength: 12 }).map((ls) => ls.join('\n')).filter((b) => b.trim().length > 0);
+    // A text that is itself a well-formed prior block is carried as that block's entries, by design; the rest is one entry.
+    const forgedArb = fc.array(forgedLine, { minLength: 1, maxLength: 12 }).map((ls) => ls.join('\n'))
+      .filter((b) => b.trim().length > 0 && parsePriorReviewEntries(b).length === 0);
     fc.assert(fc.property(forgedArb, (text) => {
       const entries = parsePriorReviewEntries(buildPriorReviewBlock(text));
       return entries.length === 1 && entries[0].body === text.replace(/\s+$/, '');
@@ -1016,5 +1056,203 @@ describe('#4863 review-scope carry (CLI)', () => {
     t.after(() => cleanup(root));
     const r = runGsdTools(['review-scope', 'carry', '--json-errors'], root);
     assert.equal(r.success, false);
+  });
+});
+
+// ── appendPriorReviewBlock and review-scope append ──────────────────────────
+
+const CYCLE1 = {
+  text: reviewsFile({ reviewedAt: '2026-12-01T00:00:00Z', scope: 'full', body: 'FIRST CYCLE\n' }),
+  label: 'reviewed_at 2026-12-01T00:00:00Z · scope full · plans 12-01, 12-02',
+};
+const CYCLE2 = {
+  text: reviewsFile({ reviewedAt: '2026-12-02T00:00:00Z', scope: 'gaps', plans: '[12-20]', body: 'SECOND CYCLE\n' }),
+  label: 'reviewed_at 2026-12-02T00:00:00Z · scope gaps · plans 12-20',
+};
+const CYCLE3 = {
+  text: reviewsFile({ reviewedAt: '2026-12-03T00:00:00Z', scope: 'plans', plans: '[12-21]', body: 'THIRD CYCLE\n' }),
+  label: 'reviewed_at 2026-12-03T00:00:00Z · scope plans · plans 12-21',
+};
+/** The entry a cycle becomes when carried: its label and its whole text, trailing whitespace trimmed. */
+const entryOf = (c) => ({ label: c.label, body: c.text.replace(/\s+$/, '') });
+const FRESH = '# Cross-AI Plan Review — Phase 12\n\nnew findings\n';
+
+function appendRefused(fresh, block) {
+  const r = appendPriorReviewBlock(fresh, block);
+  assert.equal(r.ok, false, `expected a refusal, got ${JSON.stringify(r).slice(0, 200)}`);
+  assert.equal(typeof r.detail, 'string');
+  return r.detail;
+}
+
+describe('#4863 appendPriorReviewBlock', () => {
+  const block1 = buildPriorReviewBlock(CYCLE1.text);
+
+  test('a clean fresh file gets the block after one blank line, and reads back as the carried cycle', () => {
+    const r = appendPriorReviewBlock(`${FRESH}\n\n  \n`, block1);
+    assert.equal(r.ok, true);
+    assert.equal(r.text, `# Cross-AI Plan Review — Phase 12\n\nnew findings\n\n${block1}`);
+    assert.deepEqual(parsePriorReviewEntries(r.text), [entryOf(CYCLE1)]);
+  });
+
+  test('a marker quoted inside a code block of the fresh file is accepted', () => {
+    const fresh = `${FRESH}\n\`\`\`\n${PRIOR_REVIEW_BEGIN}\n${PRIOR_REVIEW_ENTRIES}\n${PRIOR_REVIEW_END}\n\`\`\`\n`;
+    const r = appendPriorReviewBlock(fresh, block1);
+    assert.equal(r.ok, true);
+    assert.deepEqual(parsePriorReviewEntries(r.text), [entryOf(CYCLE1)]);
+  });
+
+  for (const [label, marker] of [['begin', PRIOR_REVIEW_BEGIN], ['entries', PRIOR_REVIEW_ENTRIES], ['end', PRIOR_REVIEW_END]]) {
+    test(`an unfenced ${label} marker line in the fresh file is refused, naming its line`, () => {
+      const detail = appendRefused(`${FRESH}\n${marker}\n`, block1);
+      assert.ok(detail.includes('line 5'), detail);
+    });
+  }
+
+  test('a CRLF fresh file with an unfenced marker line is refused', () => {
+    const detail = appendRefused(`# T\r\n\r\n${PRIOR_REVIEW_END}\r\n`, block1);
+    assert.ok(detail.includes('line 3'), detail);
+  });
+
+  test('a fresh file that ends inside an unclosed code block is refused, naming the line that opened it', () => {
+    const detail = appendRefused(`${FRESH}\n\`\`\`js\nconst x = 1;\n`, block1);
+    assert.ok(detail.includes('line 5'), detail);
+  });
+
+  test('a block that holds no entry is refused', () => {
+    appendRefused(FRESH, 'just text\n');
+  });
+
+  test('a chain of three cycles: fresh + append, carry, fresh + append, carry gives 2 then 3 flat entries, newest first', () => {
+    const afterSecond = appendPriorReviewBlock(CYCLE2.text, buildPriorReviewBlock(CYCLE1.text));
+    assert.equal(afterSecond.ok, true);
+    assert.deepEqual(parsePriorReviewEntries(afterSecond.text), [entryOf(CYCLE1)]);
+    const carried2 = buildPriorReviewBlock(afterSecond.text);
+    assert.deepEqual(parsePriorReviewEntries(carried2).map((e) => e.label), [CYCLE2.label, CYCLE1.label]);
+    const afterThird = appendPriorReviewBlock(CYCLE3.text, carried2);
+    assert.equal(afterThird.ok, true);
+    const entries = parsePriorReviewEntries(buildPriorReviewBlock(afterThird.text));
+    assert.deepEqual(entries.map((e) => e.label), [CYCLE3.label, CYCLE2.label, CYCLE1.label]);
+    assert.equal(entries[0].body, afterThird.text.replace(/\s+$/, ''));
+  });
+
+  test('property: a fresh text over fences and markers is refused, or the result reads back with exactly the block entries', () => {
+    const freshLine = fc.constantFrom(
+      PRIOR_REVIEW_BEGIN, PRIOR_REVIEW_ENTRIES, PRIOR_REVIEW_END, '## Prior Review Cycles', '### Cycle x',
+      '```', '```markdown', '~~~', '', 'text', `${PRIOR_REVIEW_END}\r`, '    ```',
+    );
+    const freshArb = fc.array(freshLine, { maxLength: 12 }).map((ls) => ls.join('\n'));
+    const wanted = [entryOf(CYCLE1)];
+    fc.assert(fc.property(freshArb, (fresh) => {
+      const r = appendPriorReviewBlock(fresh, block1);
+      if (!r.ok) return typeof r.detail === 'string' && r.detail.length > 0;
+      return JSON.stringify(parsePriorReviewEntries(r.text)) === JSON.stringify(wanted);
+    }));
+  });
+});
+
+describe('#4863 review-scope append (CLI)', () => {
+  function appendCli(root, reviewsPath, blockPath, extra = []) {
+    return runGsdTools(['review-scope', 'append', ...extra, '--reviews-file', reviewsPath, '--block-file', blockPath], root);
+  }
+
+  function setup(t, { reviews = FRESH, block = buildPriorReviewBlock(CYCLE1.text) } = {}) {
+    const root = createTempDir('gsd-4863-append-');
+    t.after(() => cleanup(root));
+    const reviewsPath = path.join(root, '12-REVIEWS.md');
+    const blockPath = path.join(root, '.prior-review-block.md');
+    if (reviews !== null) fs.writeFileSync(reviewsPath, reviews);
+    fs.writeFileSync(blockPath, block);
+    return { root, reviewsPath, blockPath };
+  }
+
+  function reason(r) {
+    assert.equal(r.success, false, `expected a refusal, got: ${r.output}`);
+    assert.notEqual(r.exitCode, 0);
+    return JSON.parse(r.error.trim().split('\n').pop()).reason;
+  }
+
+  test('appends the block and prints the entry count; the file holds the fresh text, a blank line and the block', (t) => {
+    const fx = setup(t);
+    const r = appendCli(fx.root, fx.reviewsPath, fx.blockPath);
+    assert.ok(r.success, r.error);
+    assert.deepEqual(JSON.parse(r.output), { appended: true, entries: 1 });
+    const written = fs.readFileSync(fx.reviewsPath, 'utf8');
+    assert.equal(written, `${FRESH.replace(/\s+$/, '')}\n\n${buildPriorReviewBlock(CYCLE1.text)}`);
+    assert.deepEqual(parsePriorReviewEntries(written), [entryOf(CYCLE1)]);
+  });
+
+  test('an unfenced marker in REVIEWS.md exits non-zero with review_scope_append_refused and leaves the file unchanged', (t) => {
+    const reviews = `${FRESH}\n${PRIOR_REVIEW_BEGIN}\n`;
+    const fx = setup(t, { reviews });
+    assert.equal(reason(appendCli(fx.root, fx.reviewsPath, fx.blockPath, ['--json-errors'])), 'review_scope_append_refused');
+    assert.equal(fs.readFileSync(fx.reviewsPath, 'utf8'), reviews);
+  });
+
+  test('a missing REVIEWS.md is a refusal, not an empty file', (t) => {
+    const fx = setup(t, { reviews: null });
+    assert.equal(reason(appendCli(fx.root, fx.reviewsPath, fx.blockPath, ['--json-errors'])), 'review_scope_append_refused');
+    assert.equal(fs.existsSync(fx.reviewsPath), false);
+  });
+
+  test('an empty block prints appended:false and changes nothing', (t) => {
+    const fx = setup(t, { block: '\n' });
+    const r = appendCli(fx.root, fx.reviewsPath, fx.blockPath);
+    assert.ok(r.success, r.error);
+    assert.deepEqual(JSON.parse(r.output), { appended: false });
+    assert.equal(fs.readFileSync(fx.reviewsPath, 'utf8'), FRESH);
+  });
+
+  for (const [label, reviews] of [
+    ['an unfenced marker line', `${FRESH}\n${PRIOR_REVIEW_END}\n`],
+    ['an unclosed code block', `${FRESH}\n\`\`\`js\nconst x = 1;\n`],
+  ]) {
+    test(`an empty block still checks REVIEWS.md: ${label} is refused and the file is unchanged`, (t) => {
+      const fx = setup(t, { reviews, block: '' });
+      assert.equal(reason(appendCli(fx.root, fx.reviewsPath, fx.blockPath, ['--json-errors'])), 'review_scope_append_refused');
+      assert.equal(fs.readFileSync(fx.reviewsPath, 'utf8'), reviews);
+    });
+  }
+
+  test('a missing block file with a missing REVIEWS.md is refused', (t) => {
+    const fx = setup(t, { reviews: null });
+    fs.unlinkSync(fx.blockPath);
+    assert.equal(reason(appendCli(fx.root, fx.reviewsPath, fx.blockPath, ['--json-errors'])), 'review_scope_append_refused');
+  });
+
+  test('a REVIEWS.md that is a directory stays review_scope_unreadable', (t) => {
+    const fx = setup(t, { reviews: null });
+    fs.mkdirSync(fx.reviewsPath);
+    assert.equal(reason(appendCli(fx.root, fx.reviewsPath, fx.blockPath, ['--json-errors'])), 'review_scope_unreadable');
+  });
+
+  test('both flags are required', (t) => {
+    const fx = setup(t);
+    const r = runGsdTools(['review-scope', 'append', '--json-errors', '--reviews-file', fx.reviewsPath], fx.root);
+    assert.equal(r.success, false);
+    assert.notEqual(r.exitCode, 0);
+  });
+});
+
+describe('#4863 readPlanBounded options', () => {
+  test('noFollow refuses a symlink that the default read follows; expect refuses another file', (t) => {
+    const root = createTempDir('gsd-4863-rpb-');
+    t.after(() => cleanup(root));
+    const real = path.join(root, 'real.md');
+    const other = path.join(root, 'other.md');
+    const link = path.join(root, 'link.md');
+    fs.writeFileSync(real, 'abc');
+    fs.writeFileSync(other, 'xyz');
+    const st = fs.statSync(real);
+    assert.equal(readPlanBounded(real, 64), 'abc');
+    assert.equal(readPlanBounded(real, 64, { noFollow: true, expect: { dev: st.dev, ino: st.ino } }), 'abc');
+    assert.equal(readPlanBounded(other, 64, { noFollow: true, expect: { dev: st.dev, ino: st.ino } }), null);
+    try {
+      fs.symlinkSync(real, link);
+    } catch {
+      t.skip('symlinks cannot be created on this platform');
+      return;
+    }
+    assert.equal(readPlanBounded(link, 64), 'abc');
+    assert.throws(() => readPlanBounded(link, 64, { noFollow: true }), { code: 'ELOOP' });
   });
 });

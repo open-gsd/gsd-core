@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 100 | 100 | 100 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 101 | 101 | 101 | 0 | 0 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 32 | 32 | 32 | 0 | 0 |
@@ -176,6 +176,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `review-lane.invoke` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 10/10 | — |
 | `review-lane.plan` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 3/3 | — |
 | `review-lane.sections` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 3/3 | — |
+| `review-scope.append` | [CLI-TOOLS.md#review-scope](../CLI-TOOLS.md#review-scope) | Reference | 2/2 | — |
 | `review-scope.carry` | [CLI-TOOLS.md#review-scope](../CLI-TOOLS.md#review-scope) | Reference | 1/1 | — |
 | `review-scope.select` | [CLI-TOOLS.md#review-scope](../CLI-TOOLS.md#review-scope) | Reference | 1/1 | — |
 | `runtime-identity` | [COMMANDS.md#runtime-identity](../COMMANDS.md#runtime-identity) | Reference | n/a | — |

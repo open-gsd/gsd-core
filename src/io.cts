@@ -477,6 +477,8 @@ const ERROR_REASON = Object.freeze({
   REVIEW_SCOPE_PLAN_AMBIGUOUS: 'review_scope_plan_ambiguous',
   REVIEW_SCOPE_EMPTY: 'review_scope_empty',
   REVIEW_SCOPE_UNREADABLE: 'review_scope_unreadable',
+  // review-scope append (#4863): the REVIEWS.md or block it is given cannot take the carried block (a marker outside a code block, an unclosed code block, a missing file, a result that would not read back).
+  REVIEW_SCOPE_APPEND_REFUSED: 'review_scope_append_refused',
   // generic
   USAGE: 'usage',
   UNKNOWN: 'unknown',
@@ -637,6 +639,8 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.VERIFICATION_STATUS_INVALID]: 'UNAVAILABLE',
   // #4863: the phase directory or REVIEWS.md could not be read — a broken prerequisite.
   [ERROR_REASON.REVIEW_SCOPE_UNREADABLE]: 'UNAVAILABLE',
+  // #4863: an input document the command cannot accept, the same shape as VERIFICATION_STATUS_INVALID above.
+  [ERROR_REASON.REVIEW_SCOPE_APPEND_REFUSED]: 'UNAVAILABLE',
 
   // Self-failure: the run itself broke, not its inputs.
   [ERROR_REASON.SDK_FAIL_FAST]: 'INTERNAL',

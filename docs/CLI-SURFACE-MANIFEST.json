@@ -941,6 +941,24 @@
       "workstreamScoped": false
     },
     {
+      "verb": "review-scope.append",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "block-file": "value",
+        "reviews-file": "value"
+      },
+      "required": [
+        "block-file",
+        "reviews-file"
+      ],
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "block-file",
+        "reviews-file"
+      ]
+    },
+    {
       "verb": "review-scope.carry",
       "aliases": [],
       "positionals": 2,

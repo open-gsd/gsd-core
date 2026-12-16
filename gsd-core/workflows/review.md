@@ -815,29 +815,28 @@ read_check:               # only present if a lane failed its proof-of-reading c
 ```
 
 **Write no prior-review section yourself (#4863).** After `REVIEWS.md` is written, this block
-appends `{run_dir}/.prior-review-block.md` to it byte for byte when that file is non-empty, so the
-carried findings never pass through a rewrite. The block must be the last content of the file: the
-next scoped run finds it by its closing marker on the last non-blank line and flattens it into its own
-block. A full run, or a phase with no earlier review, leaves the file empty and appends nothing.
+appends `{run_dir}/.prior-review-block.md` to it when that file is non-empty, so the carried findings
+never pass through a rewrite. `review-scope append` refuses a `REVIEWS.md` that holds a prior-review
+marker line outside a code block, or ends inside an unclosed code block, and checks that the result
+reads back with exactly the carried entries; on a refusal the file is unchanged. A full run, or a
+phase with no earlier review, leaves the block file empty: the block then appends nothing but still
+runs the marker and code-block checks, so no `REVIEWS.md` is committed with a section the next
+scoped run would read as carried cycles.
 
 ```bash
 RUN_DIR="{run_dir}"   # from gather_context
 REVIEWS_FILE="{phase_dir}/{padded_phase}-REVIEWS.md"
 PRIOR_BLOCK="${RUN_DIR}/.prior-review-block.md"
-if [ -s "$PRIOR_BLOCK" ]; then
-  if [ ! -f "$REVIEWS_FILE" ] || grep -qxF '<!-- gsd:prior-review:begin -->' "$REVIEWS_FILE"; then
-    echo "REVIEW_SCOPE_CARRY_FAILED: ${REVIEWS_FILE} is missing or already holds a prior-review section; write it again from this cycle's reviews alone, then rerun this block." >&2
-    false
-  elif ! { printf '\n' >> "$REVIEWS_FILE" && cat "$PRIOR_BLOCK" >> "$REVIEWS_FILE"; }; then
-    echo "REVIEW_SCOPE_CARRY_FAILED: the carried prior-review block could not be appended to ${REVIEWS_FILE}." >&2
-    false
-  fi
+if ! gsd_run review-scope append --reviews-file "$REVIEWS_FILE" --block-file "$PRIOR_BLOCK"; then
+  echo "REVIEW_SCOPE_CARRY_FAILED: the carried prior-review block was not appended to ${REVIEWS_FILE} (reason above); the file is unchanged." >&2
+  false
 fi
 ```
 
-**If this block prints `REVIEW_SCOPE_CARRY_FAILED`, do NOT run the commit below.** Rewrite
-`REVIEWS.md` from this cycle's reviews alone (no prior-review section) and run this block again, or
-relay the error verbatim and keep the run directory.
+**If this block prints `REVIEW_SCOPE_CARRY_FAILED`, do NOT run the commit below.** When the reason is
+a prior-review marker line or an unclosed code block in `REVIEWS.md`, fix that in the file you just
+wrote (put a quoted marker inside a code block or inline backticks; close the open code block) and run
+this block again. Otherwise relay the error verbatim and keep the run directory.
 
 Commit (only reached when `TOTAL_LANE_FAILURE` and `ALL_LANES_SKIPPED` are both `false` — the
 gate above):

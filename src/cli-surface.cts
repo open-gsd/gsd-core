@@ -402,6 +402,7 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   // Tokens after `--` are the raw /gsd-review argv; review-scope reads only its scope flags from them.
   'review-scope.select': { positionals: 2, valueFlags: ['phase-dir'], requiredFlags: ['phase-dir'], nonEmptyFlags: ['phase-dir'], passthroughAfter: '--' },
   'review-scope.carry': { positionals: 2, valueFlags: ['reviews-file'], requiredFlags: ['reviews-file'], nonEmptyFlags: ['reviews-file'] },
+  'review-scope.append': { positionals: 2, valueFlags: ['reviews-file', 'block-file'], requiredFlags: ['reviews-file', 'block-file'], nonEmptyFlags: ['reviews-file', 'block-file'] },
 
   // ─── per-session pause (#6796, ADR-4962) ───────────────────────────
   // The session id comes from --session or a runtime key, never a terminal token; with neither, both verbs write and delete nothing.

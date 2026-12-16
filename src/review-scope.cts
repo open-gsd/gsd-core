@@ -16,6 +16,8 @@ import planScan from './plan-scan.cjs';
 import { scanFencedBlocks } from './markdown-sectionizer.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { tryWithinRoot, PathAcceptance } from './security.cjs';
+import { platformWriteSync } from './shell-command-projection.cjs';
+import { readPlanBounded, MAX_PLAN_BYTES } from './review-read-check.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4863 CJS interop import, as in the sibling modules
 import io = require('./io.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4863 CJS interop import, as in the sibling modules
@@ -45,11 +47,14 @@ const LABEL_FIELD_CAP = 200;
 export const REVIEW_SCOPE_FLAGS = Object.freeze(['--plans', '--gaps', '--unexecuted'] as const);
 const [PLANS_FLAG, GAPS_FLAG, UNEXECUTED_FLAG] = REVIEW_SCOPE_FLAGS;
 
-/** The most bytes of one plan file or REVIEWS.md this module reads. */
-export const REVIEW_SCOPE_READ_CAP_BYTES = 4 * 1024 * 1024;
+/** The most bytes of REVIEWS.md or a carried block file this module reads; a plan is capped at `MAX_PLAN_BYTES`. */
+export const REVIEWS_READ_CAP_BYTES = 4 * 1024 * 1024;
 
-/** A plan id is written into YAML flow sequences, `while read` loops and `####` headers: letters, digits and `. _ / -` only. */
-const SAFE_PLAN_ID = /^[\p{L}\p{N}._/-]+$/u;
+/**
+ * A plan id is written into YAML flow sequences, `while read` loops and `####` headers: letters,
+ * combining marks, digits and `. _ + / -` only. No space: a plan header `#### <path>` cannot hold one.
+ */
+const SAFE_PLAN_ID = /^[\p{L}\p{M}\p{N}._+/-]+$/u;
 
 const SCOPE_FLAG_TEXT: Readonly<Record<'gaps' | 'unexecuted' | 'gaps+unexecuted', string>> = {
   gaps: GAPS_FLAG,
@@ -155,7 +160,7 @@ function isControlCode(c: number): boolean {
 /** Why a plan id cannot be written into a review prompt, or null when it is safe. */
 function planIdProblem(id: string): string | null {
   const bad = !SAFE_PLAN_ID.test(id) || id.startsWith('/') || id.split('/').includes('..');
-  return bad ? 'its id holds a character a plan id may not contain' : null;
+  return bad ? 'has an id holding a character a plan id may not contain' : null;
 }
 
 /** The short id of a plan id: the text after its last `-`, minus a trailing `.md`; none without a `-`. */
@@ -212,40 +217,40 @@ export function selectReviewPlans(candidates: readonly ReviewPlanCandidate[], re
   return { ok: true, scope: 'full', plans: [...candidates], excluded };
 }
 
-/**
- * Read `file` through one fd bounded to `maxBytes + 1` bytes, so a file that grows or is a device
- * cannot be read whole. Throws `RangeError` past the cap; any fs error propagates.
- */
-function readBounded(file: string, maxBytes: number): string {
-  const fd = fs.openSync(file, 'r');
-  try {
-    const buf = Buffer.allocUnsafe(maxBytes + 1);
-    let total = 0;
-    while (total < buf.length) {
-      const n = fs.readSync(fd, buf, total, buf.length - total, total);
-      if (n === 0) break;
-      total += n;
-    }
-    if (total > maxBytes) throw new RangeError(`is larger than ${maxBytes} bytes`);
-    return buf.toString('utf8', 0, total);
-  } finally {
-    fs.closeSync(fd);
-  }
+/** The stat identity a read must still see on the file it opens. */
+type FileIdentity = { dev: number; ino: number };
+
+/** Why `file` is not a regular, in-tree, capped file (null with its identity when it is). `root` is the realpath of the allowed tree, or null for none. */
+function checkReadableFile(file: string, root: string | null, maxBytes: number): { why: string } | { identity: FileIdentity } {
+  const st = fs.lstatSync(file);
+  if (st.isSymbolicLink()) return { why: 'is a symbolic link' };
+  if (root !== null && tryWithinRoot(file, root, PathAcceptance.AbsoluteInsideRoot) === null) return { why: 'resolves outside the phase directory' };
+  if (!st.isFile()) return { why: 'is not a regular file' };
+  if (st.size > maxBytes) return { why: `is larger than ${maxBytes} bytes` };
+  return { identity: { dev: st.dev, ino: st.ino } };
 }
 
-/** Why `file` is not a regular, in-tree, capped file, or null when it is. `root` is the realpath of the allowed tree, or null for none. */
-function notReadableFile(file: string, root: string | null, maxBytes: number): string | null {
-  const st = fs.lstatSync(file);
-  if (st.isSymbolicLink()) return 'is a symbolic link';
-  if (root !== null && tryWithinRoot(file, root, PathAcceptance.AbsoluteInsideRoot) === null) return 'resolves outside the phase directory';
-  if (!st.isFile()) return 'is not a regular file';
-  if (st.size > maxBytes) return `is larger than ${maxBytes} bytes`;
-  return null;
+/**
+ * Read `file` after `checkReadableFile`: one no-follow descriptor whose identity must match the
+ * lstat, bounded to `maxBytes`. Returns the text, or why it cannot be read; an fs error propagates.
+ */
+function readCheckedFile(file: string, root: string | null, maxBytes: number): { text: string } | { why: string } {
+  const checked = checkReadableFile(file, root, maxBytes);
+  if ('why' in checked) return checked;
+  let text: string | null;
+  try {
+    text = readPlanBounded(file, maxBytes, { noFollow: true, expect: checked.identity });
+  } catch (e) {
+    if ((e as { code?: string }).code === 'ELOOP') return { why: 'is a symbolic link' };
+    throw e;
+  }
+  if (text === null) return { why: `changed while it was read or is larger than ${maxBytes} bytes` };
+  return { text };
 }
 
 export function collectReviewPlanCandidates(
   phaseDir: string,
-  { maxBytes = REVIEW_SCOPE_READ_CAP_BYTES }: { maxBytes?: number } = {},
+  { maxBytes = MAX_PLAN_BYTES }: { maxBytes?: number } = {},
 ): CollectReviewPlanCandidatesResult {
   try {
     const scan = planScan.scanPhasePlans(phaseDir);
@@ -257,27 +262,22 @@ export function collectReviewPlanCandidates(
     const countable = scan.summaryFiles.filter((f) => !isSummaryFileBlocked(path.join(phaseDir, f)));
     const unsummarized = new Set(findUnsummarizedPlans(planFiles, countable));
     const root = fs.realpathSync(phaseDir);
+    // `detail` names what is wrong with the plan; the caller names the plan.
     const refuse = (file: string, why: string): CollectReviewPlanCandidatesResult => ({
       ok: false,
       reason: 'unreadable',
-      detail: `plan ${formatDiagnosticToken(file)} ${why}, so it cannot be scoped`,
+      detail: `${why}, so the review cannot send it`,
       file,
     });
     const candidates: ReviewPlanCandidate[] = [];
     for (const file of planFiles) {
       const id = planIdFromFile(file) || file;
-      if (planIdProblem(id) !== null) return refuse(file, 'has an id holding a character a plan id may not contain');
+      const idProblem = planIdProblem(id);
+      if (idProblem !== null) return refuse(file, idProblem);
       const planPath = path.join(phaseDir, file);
-      const why = notReadableFile(planPath, root, maxBytes);
-      if (why !== null) return refuse(file, why);
-      let text: string;
-      try {
-        text = readBounded(planPath, maxBytes);
-      } catch (e) {
-        if (e instanceof RangeError) return refuse(file, e.message);
-        throw e;
-      }
-      const doc = parsePlanDocument(text, planPath);
+      const read = readCheckedFile(planPath, root, maxBytes);
+      if ('why' in read) return refuse(file, read.why);
+      const doc = parsePlanDocument(read.text, planPath);
       candidates.push({ id, file, gapClosure: doc.gapClosure, executed: !unsummarized.has(file) });
     }
     return { ok: true, candidates };
@@ -290,17 +290,16 @@ export function collectReviewPlanCandidates(
 /** Read the previous REVIEWS.md: `''` when absent; refused for a symlink, a non-regular file, a file over the cap or a read error. */
 export function readReviewsFile(
   file: string,
-  { maxBytes = REVIEW_SCOPE_READ_CAP_BYTES }: { maxBytes?: number } = {},
+  { maxBytes = REVIEWS_READ_CAP_BYTES }: { maxBytes?: number } = {},
 ): ReadReviewsFileResult {
   const named = formatDiagnosticToken(file);
   try {
-    const why = notReadableFile(file, null, maxBytes);
-    if (why !== null) return { ok: false, detail: `cannot read ${named}: it ${why}` };
-    return { ok: true, text: readBounded(file, maxBytes) };
+    const read = readCheckedFile(file, null, maxBytes);
+    if ('why' in read) return { ok: false, detail: `cannot read ${named}: it ${read.why}` };
+    return { ok: true, text: read.text };
   } catch (e) {
     const err = e as { code?: string; message?: string };
     if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return { ok: true, text: '' };
-    if (e instanceof RangeError) return { ok: false, detail: `cannot read ${named}: it ${err.message}` };
     return { ok: false, detail: `cannot read ${named}: ${String(err.code || err.message || e)}` };
   }
 }
@@ -316,6 +315,7 @@ interface Located {
 }
 
 const PRIOR_REVIEW_HEADING = '## Prior Review Cycles';
+// The paragraph under the heading; the reader accepts any paragraph, so a wording change keeps old files valid.
 const PRIOR_REVIEW_PARAGRAPH =
   'Earlier review cycles of this phase, newest first, carried forward by scoped `/gsd-review` runs. ' +
   'A finding here is superseded for every plan the current cycle lists in `plans_reviewed`; for any other plan it is still current.';
@@ -325,15 +325,23 @@ function markerLine(doc: Pick<Located, 'bare' | 'fenced'>, i: number, marker: st
   return !doc.fenced[i] && doc.bare[i].trim() === marker;
 }
 
+const PRIOR_MARKERS: readonly string[] = [PRIOR_REVIEW_BEGIN, PRIOR_REVIEW_ENTRIES, PRIOR_REVIEW_END];
+
 /**
- * True when begin..entries holds only the fixed preamble (heading and paragraph, blanks aside) and
- * entries..end holds only `### Cycle` headings, each followed by one closed fenced block, blanks aside.
- * Anything else means the markers were typed into the text rather than written by `buildPriorReviewBlock`.
+ * True when begin..entries holds the `## Prior Review Cycles` heading among its unfenced non-blank
+ * lines and no marker line or `### ` heading, and entries..end holds only `### Cycle` headings, each
+ * followed by one closed fenced block, blanks aside. Anything else means the markers were typed into
+ * the text rather than written by `buildPriorReviewBlock`.
  */
 function priorRegionsExact(doc: Located, begin: number, entries: number, end: number): boolean {
-  const preamble = doc.bare.slice(begin + 1, entries).filter((l) => l.trim() !== '').map((l) => l.trim());
-  if (preamble.length !== 2 || preamble[0] !== PRIOR_REVIEW_HEADING || preamble[1] !== PRIOR_REVIEW_PARAGRAPH) return false;
-  for (let k = begin + 1; k < entries; k++) if (doc.fenced[k]) return false;
+  let heading = false;
+  for (let k = begin + 1; k < entries; k++) {
+    if (doc.fenced[k]) continue;
+    const line = doc.bare[k].trim();
+    if (line === PRIOR_REVIEW_HEADING) heading = true;
+    else if (PRIOR_MARKERS.includes(line) || doc.bare[k].startsWith('### ')) return false;
+  }
+  if (!heading) return false;
   let pending = false;
   for (let i = entries + 1; i < end; i++) {
     if (doc.fenced[i]) {
@@ -489,4 +497,72 @@ export function parsePriorReviewEntries(text: unknown): PriorReviewEntry[] {
       body: owns ? doc.raw.slice(block.openLineIdx + 1, block.closeLineIdx).join('\n') : '',
     };
   });
+}
+
+export type AppendPriorReviewBlockResult = { ok: true; text: string } | { ok: false; detail: string };
+
+export type CheckFreshReviewsResult = { ok: true } | { ok: false; detail: string };
+
+/**
+ * Whether a freshly written REVIEWS.md can take a carried block, or be committed without one: a
+ * prior-review marker line outside a code block would be taken for a carried block's own, and a
+ * code block it leaves open would swallow whatever is appended.
+ */
+export function checkFreshReviews(fresh: string): CheckFreshReviewsResult {
+  const doc = locate(fresh);
+  const open = doc.blocks.find((b) => b.closeLineIdx === -1);
+  if (open) {
+    return { ok: false, detail: `line ${open.openLineIdx + 1} opens a code block that is never closed, so the carried block would read as part of it` };
+  }
+  for (let i = 0; i < doc.bare.length; i++) {
+    if (!doc.fenced[i] && PRIOR_MARKERS.includes(doc.bare[i].trim())) {
+      return { ok: false, detail: `line ${i + 1} is a prior-review marker outside a code block; quote it inside a code block or backticks` };
+    }
+  }
+  return { ok: true };
+}
+
+/** `fresh` (the REVIEWS.md just written) followed by `block` (from `buildPriorReviewBlock`), or why that would not read back. */
+export function appendPriorReviewBlock(fresh: string, block: string): AppendPriorReviewBlockResult {
+  const checked = checkFreshReviews(fresh);
+  if (!checked.ok) return checked;
+  const expected = parsePriorReviewEntries(block);
+  if (expected.length === 0) return { ok: false, detail: 'the carried block holds no prior-review entry' };
+  const text = `${fresh.replace(/\s+$/, '')}\n\n${block}`;
+  const got = parsePriorReviewEntries(text);
+  const same = got.length === expected.length && got.every((e, n) => e.label === expected[n].label && e.body === expected[n].body);
+  if (!same) return { ok: false, detail: 'the result would not read back with exactly the carried entries' };
+  return { ok: true, text };
+}
+
+export type AppendPriorReviewFileResult =
+  | { ok: true; appended: false }
+  | { ok: true; appended: true; entries: number }
+  | { ok: false; reason: 'refused' | 'unreadable'; detail: string };
+
+/**
+ * Append the block in `blockFile` to `reviewsFile`: a missing REVIEWS.md is a refusal, and the
+ * checks on its text run whether or not there is a block. An empty block changes nothing; otherwise
+ * the new text replaces the file by temp file and rename.
+ */
+export function appendPriorReviewBlockToFile(reviewsFile: string, blockFile: string): AppendPriorReviewFileResult {
+  const block = readReviewsFile(blockFile, { maxBytes: REVIEWS_READ_CAP_BYTES });
+  if (!block.ok) return { ok: false, reason: 'unreadable', detail: block.detail };
+  const named = formatDiagnosticToken(reviewsFile);
+  const fresh = readReviewsFile(reviewsFile, { maxBytes: REVIEWS_READ_CAP_BYTES });
+  if (!fresh.ok) return { ok: false, reason: 'unreadable', detail: fresh.detail };
+  if (fresh.text === '' && !fs.existsSync(reviewsFile)) return { ok: false, reason: 'refused', detail: `${named} does not exist, so there is nothing to append to` };
+  if (block.text.trim() === '') {
+    const checked = checkFreshReviews(fresh.text);
+    return checked.ok ? { ok: true, appended: false } : { ok: false, reason: 'refused', detail: `${named}: ${checked.detail}` };
+  }
+  const result = appendPriorReviewBlock(fresh.text, block.text);
+  if (!result.ok) return { ok: false, reason: 'refused', detail: `${named}: ${result.detail}` };
+  try {
+    platformWriteSync(reviewsFile, result.text, { verbatim: true, atomic: true });
+  } catch (e) {
+    const err = e as { code?: string; message?: string };
+    return { ok: false, reason: 'unreadable', detail: `cannot write ${named}: ${String(err.code || err.message || e)}` };
+  }
+  return { ok: true, appended: true, entries: parsePriorReviewEntries(block.text).length };
 }

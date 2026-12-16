@@ -1711,13 +1711,13 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   /**
-   * #4863 — `review-scope select|carry`: the plan subset a `/gsd-review` run covers, and the
-   * prior-review block a scoped run appends to REVIEWS.md. Reads only the paths it is given.
+   * #4863 — `review-scope select|carry|append`: the plan subset a `/gsd-review` run covers, the
+   * prior-review block a scoped run carries, and the append of that block to REVIEWS.md. Touches only the paths it is given.
    */
   function routeReviewScope({ args, cwd, raw, error }) {
     const sub = args[1];
-    if (sub !== 'select' && sub !== 'carry') {
-      error('Usage: review-scope <select --phase-dir <dir> -- <review argv> | carry --reviews-file <path>>', ERROR_REASON.USAGE);
+    if (sub !== 'select' && sub !== 'carry' && sub !== 'append') {
+      error('Usage: review-scope <select --phase-dir <dir> -- <review argv> | carry --reviews-file <path> | append --reviews-file <path> --block-file <path>>', ERROR_REASON.USAGE);
       return;
     }
     const parsed = parseNamedArgsOrExit(args, specFor(`review-scope.${sub}`), error);
@@ -1732,7 +1732,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       }
       const collected = lib.collectReviewPlanCandidates(phaseDir);
       if (!collected.ok) {
-        error('review-scope: cannot read the phase directory ' + formatDiagnosticToken(phaseDir) + ': ' + collected.detail, ERROR_REASON.REVIEW_SCOPE_UNREADABLE, collected.file === undefined ? undefined : { plan: collected.file });
+        if (collected.file === undefined) {
+          error('review-scope: cannot read the phase directory ' + formatDiagnosticToken(phaseDir) + ': ' + collected.detail, ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
+        } else {
+          error('review-scope: cannot review plan ' + formatDiagnosticToken(collected.file) + ': ' + collected.detail, ERROR_REASON.REVIEW_SCOPE_UNREADABLE, { plan: collected.file });
+        }
         return;
       }
       const { candidates } = collected;
@@ -1756,6 +1760,16 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         plans: sel.plans.map((c) => ({ id: c.id, file: c.file, path: path.join(phaseDir, c.file).replace(/\\/g, '/'), gap_closure: c.gapClosure, executed: c.executed })),
         excluded: sel.excluded,
       };
+      output(payload, raw, JSON.stringify(payload));
+      return;
+    }
+    if (sub === 'append') {
+      const done = lib.appendPriorReviewBlockToFile(path.resolve(cwd, parsed['reviews-file']), path.resolve(cwd, parsed['block-file']));
+      if (!done.ok) {
+        error('review-scope append: ' + done.detail, done.reason === 'refused' ? ERROR_REASON.REVIEW_SCOPE_APPEND_REFUSED : ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
+        return;
+      }
+      const payload = done.appended ? { appended: true, entries: done.entries } : { appended: false };
       output(payload, raw, JSON.stringify(payload));
       return;
     }

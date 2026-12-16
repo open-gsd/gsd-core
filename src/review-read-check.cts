@@ -549,12 +549,19 @@ export const MAX_TOTAL_PLAN_BYTES = 8 * MAX_PLAN_BYTES;
  * The production `readPlanBounded` (#6286 Minor 3): open once without blocking, `fstat` that
  * descriptor, and read at most `maxBytes + 1` bytes from it. Null for a FIFO, a device, a directory,
  * a file over `maxBytes`, or one that grew past its `fstat` size after the open. Throws when the
- * path cannot be opened.
+ * path cannot be opened. With `opts.noFollow` the open refuses a symlink (it throws); with
+ * `opts.expect` a file whose `dev`/`ino` differ from the pair the caller checked is null (#4863).
  */
-export function readPlanBounded(p: string, maxBytes: number): string | null {
-  const fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOCTTY ?? 0));
+export function readPlanBounded(
+  p: string,
+  maxBytes: number,
+  opts?: { noFollow?: boolean; expect?: { dev: number; ino: number } },
+): string | null {
+  const noFollow = opts?.noFollow === true ? (fs.constants.O_NOFOLLOW ?? 0) : 0;
+  const fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOCTTY ?? 0) | noFollow);
   try {
     const st = fs.fstatSync(fd);
+    if (opts?.expect !== undefined && (st.dev !== opts.expect.dev || st.ino !== opts.expect.ino)) return null;
     if (!st.isFile() || st.size > maxBytes) return null;
     // One byte past the fstat size shows the file grew after the open.
     const buf = Buffer.alloc(st.size + 1);
