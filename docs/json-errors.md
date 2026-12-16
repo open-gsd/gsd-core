@@ -308,6 +308,17 @@ text (unstable).
 | `plans_no_line` | `state begin-phase --plans N` on a STATE.md with no `Total Plans in Phase:` field and no `Plan:` line in `## Current Position` to record the count; nothing is written. Add the field, or run without `--plans`. |
 | `verification_status_invalid` | A phase's `*-VERIFICATION.md` frontmatter `status` is outside the closed set `passed \| gaps_found \| human_needed` (for example `verified`, `Passed`, `stale`, or a non-string value). Emitted, with stdout empty, by every surface that reads the report — `verification status`, `phase uat-passed`, `phase complete`, `roadmap analyze`, `state sync`, `planning inspect`, `init *`, `smart-entry`, `audit-open`, `audit-uat`. The message names the report file, the value, and the accepted values, and states the recovery: set the report's `status:` to an accepted value, or delete the report and re-run the phase's verification. `validate health` reports the file as warning `W030` instead (#5118) |
 
+### Executor ledger errors (`executor.ledger record|read`, #6216)
+
+| Code | When emitted |
+|------|-------------|
+| `ledger_no_record` | `executor.ledger read` for a phase and plan with no record yet; `executor.ledger record` writes it before the plan's first commit |
+| `ledger_record_invalid` | The plan's record is a link or not a regular file, is over 4096 bytes, is not a record of this phase and plan (not JSON, another phase or plan, or no commit id as `plan_head_before`), or its `plan_head_before` is not a commit in this repository or not an ancestor of HEAD |
+| `ledger_path_unsafe` | `.gsd/` or `.gsd/executor-ledger/` is a link, not a directory, or resolves outside the worktree, or `executor-ledger/.gitignore` is not a regular file that ignores `*`; the record is not written |
+| `ledger_io_failed` | A filesystem read or write the ledger needs failed (an unreadable `executor-ledger/.gitignore` included), the worktree root could not be resolved, HEAD does not resolve to a commit (a branch with no commits included), or a git read failed; a git read that timed out, was stopped by a signal or could not run is also named in the payload's `stopped_read` field |
+| `not_git_repo` | git reports that the directory `executor.ledger record` or `read` runs from is outside any git worktree |
+| `usage` | `executor.ledger` with an unknown action, or a `--phase` or `--plan` that is not a plain id |
+
 ### Estimate errors
 
 | Code | When emitted |

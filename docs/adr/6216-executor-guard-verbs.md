@@ -45,7 +45,7 @@ The verb reads the worktree of the directory it runs in, its HEAD and branch, an
 - **Names.** `--phase` and `--plan` must be plain ids (a letter or digit, then letters, digits, `.`, `_`, `-`; at most 64 characters, so the file name stays well inside a 255-byte limit). A record larger than 4096 bytes is refused unread. `+` joins them in the file name and is outside that alphabet, so two pairs never share a record, and the record's own `phase` and `plan` must match.
 - **Lifetime.** In a linked worktree, the record is removed with the worktree.
 
-`gsd_run query executor.ledger read --phase <phase> --plan <plan>` prints `plan_head_before`, `plan_head_after` and `commits` (`git rev-list --count <base>..HEAD`). It exits 1 when the record is missing, unreadable or not this plan's, or its base is not a commit or not an ancestor of HEAD.
+`gsd_run query executor.ledger read --phase <phase> --plan <plan>` prints `plan_head_before`, `plan_head_after` and `commits` (`git rev-list --count <base>..HEAD`). It exits non-zero (1 under the default v1 exit contract) when the record is missing, unreadable or not this plan's, or its base is not a commit or not an ancestor of HEAD. Its refusals go through `error()` with a typed reason a `--json-errors` caller reads: `ledger_no_record`, `ledger_record_invalid`, `ledger_path_unsafe` (the directory or ignore-file checks above), `ledger_io_failed` (a read or write that failed, or a git read that gave no answer), `not_git_repo` outside a git worktree, and `usage` for an unknown action or a malformed id.
 
 ### 3. A named fallback when a verb cannot run
 

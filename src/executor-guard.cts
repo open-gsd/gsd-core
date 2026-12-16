@@ -128,11 +128,18 @@ function gitProbe(deps: ExecutorGuardDeps | undefined, cwd: string, probe: typeo
   return { r, args };
 }
 
-/** Why a git call gave no answer, when the seam stopped it: its timeout, or a signal. */
+/**
+ * Why a git call gave no answer: the seam's timeout, a signal, or a spawn error (git missing, or the
+ * process could not be started), whose exit code is the seam's stand-in rather than git's own.
+ */
 function gitStopped(r: SpawnResultOutput | null, args: string[]): string | null {
   if (r === null) return null;
   if (r.timedOut) return `'git ${args.join(' ')}' timed out`;
   if (r.signal) return `'git ${args.join(' ')}' was stopped by ${r.signal}`;
+  if (r.error) {
+    const code = (r.error as NodeJS.ErrnoException).code;
+    return `'git ${args.join(' ')}' could not run (${code ?? r.error.message})`;
+  }
   return null;
 }
 
@@ -223,6 +230,11 @@ interface WorktreeFacts {
   root: string | null;
   /** The worktree reads the seam stopped (a timeout or a signal), so a failed check names the cause. */
   stops: { toplevel: string | null; layout: string | null };
+  /**
+   * git answered that the directory is in no work tree: its "not a git repository", or no top level.
+   * Any other failure of the top-level read says nothing about the directory.
+   */
+  outsideWorktree: boolean;
   /** The git layout could be read: `.git` entry and git dir vs common dir. */
   layoutKnown: boolean;
   /** `.git` is a file, or the git dir is not the common dir: a linked worktree, a submodule, a separate git dir. */
@@ -233,7 +245,11 @@ function readWorktree(deps: ExecutorGuardDeps | undefined, from: string): Worktr
   const stops: WorktreeFacts['stops'] = { toplevel: null, layout: null };
   const { r: top, args: topArgs } = gitProbe(deps, from, probeGitTopLevel);
   stops.toplevel = gitStopped(top, topArgs);
-  if (top.exitCode !== 0 || top.stdout === '') return { root: null, stops, layoutKnown: false, isolatedLayout: false };
+  if (top.exitCode !== 0 || top.stdout === '') {
+    const outsideWorktree = stops.toplevel === null &&
+      (top.exitCode === 0 || /not a git repository/i.test(String(top.stderr || '')));
+    return { root: null, stops, outsideWorktree, layoutKnown: false, isolatedLayout: false };
+  }
   // Native form: git prints `C:/…` on Windows.
   const root = path.resolve(top.stdout);
   let dotGitFile = false;
@@ -247,11 +263,11 @@ function readWorktree(deps: ExecutorGuardDeps | undefined, from: string): Worktr
   stops.layout = gitStopped(dirs, dirsArgs);
   const answers = dirs.stdout.endsWith(`\n${top.stdout}`) ? dirs.stdout.slice(0, -top.stdout.length).trim() : '';
   const lines = answers.split(/\r?\n/).filter((l) => l !== '');
-  if (dirs.exitCode !== 0 || lines.length !== 2) return { root, stops, layoutKnown: false, isolatedLayout: dotGitFile };
+  if (dirs.exitCode !== 0 || lines.length !== 2) return { root, stops, outsideWorktree: false, layoutKnown: false, isolatedLayout: dotGitFile };
   const gitDir = realpathOr(deps, path.resolve(from, lines[0]));
   const commonDir = realpathOr(deps, path.resolve(from, lines[1]));
-  if (gitDir === null || commonDir === null) return { root, stops, layoutKnown: false, isolatedLayout: dotGitFile };
-  return { root, stops, layoutKnown: true, isolatedLayout: dotGitFile || gitDir !== commonDir };
+  if (gitDir === null || commonDir === null) return { root, stops, outsideWorktree: false, layoutKnown: false, isolatedLayout: dotGitFile };
+  return { root, stops, outsideWorktree: false, layoutKnown: true, isolatedLayout: dotGitFile || gitDir !== commonDir };
 }
 
 /** The git reads whose answers each check uses: the toplevel read, the layout read, the branch and HEAD reads. */
@@ -302,9 +318,11 @@ export function evaluateGuard(
       ok: attached && head !== '',
       detail: facts.root === null && stops.toplevel !== null
         ? `the worktree of ${opts.invokedFrom} could not be read: ${stops.toplevel}`
-        : facts.root === null
+        : facts.root === null && facts.outsideWorktree
           ? `${opts.invokedFrom} is not inside a git worktree`
-          : attached && head !== ''
+          : facts.root === null
+            ? `the worktree of ${opts.invokedFrom} could not be read: git rev-parse --show-toplevel failed`
+            : attached && head !== ''
             ? `HEAD is on '${branch}'`
             : headStops.length > 0 ? `HEAD could not be read: ${headStops.join('; ')}` : 'HEAD is detached or unreadable',
     });
@@ -479,22 +497,37 @@ function requireToken(name: string, value: string | null | undefined): string {
   return value as string;
 }
 
-function fail(message: string): never {
-  throw new ExitError(1, `Error: executor.ledger: ${message}`);
+type LedgerReason = (typeof ERROR_REASON)[keyof typeof ERROR_REASON];
+
+/**
+ * Refuse a ledger call through `error()`: `reason` is the typed reason a `--json-errors` caller reads
+ * (exit 1 under the v1 exit contract). A git read the seam stopped is also carried as `stopped_read`.
+ */
+function fail(message: string, reason: LedgerReason, extra?: Record<string, unknown>): never {
+  return error(`executor.ledger: ${message}`, reason, extra);
 }
 
-/** Run a git read for the ledger; on a failed read, fail with `message`, and name the stopped call when the seam stopped it. */
+/** A ledger refusal for a git read that gave no answer: names the read, with the reason `ledger_io_failed`. */
+function failStopped(message: string, why: string): never {
+  return fail(`${message}: ${why}`, ERROR_REASON.LEDGER_IO_FAILED, { stopped_read: why });
+}
+
+/**
+ * Run a git read for the ledger. A read that gave no answer (stopped, or could not run) fails with the
+ * reason `ledger_io_failed` and names the read; an answer `ok` rejects fails with `message` and `reason`.
+ */
 function gitOrFail(
   deps: ExecutorGuardDeps | undefined,
   cwd: string,
   args: string[],
   ok: (r: SpawnResultOutput) => boolean,
   message: string,
+  reason: LedgerReason,
 ): SpawnResultOutput {
   const r = git(deps, cwd, args);
-  if (ok(r)) return r;
   const why = gitStopped(r, args);
-  return fail(why === null ? message : `${message}: ${why}`);
+  if (why !== null) return failStopped(message, why);
+  return ok(r) ? r : fail(message, reason);
 }
 
 /** `+` is outside the id alphabet, so two different phase/plan pairs never share a file. */
@@ -505,11 +538,16 @@ export function ledgerFileName(phase: string, plan: string): string {
 function worktreeRootOrFail(deps: ExecutorGuardDeps | undefined, from: string): string {
   const facts = readWorktree(deps, from);
   if (facts.root === null && facts.stops.toplevel !== null) {
-    return fail(`the worktree of ${from} could not be read: ${facts.stops.toplevel}`);
+    return failStopped(`the worktree of ${from} could not be read`, facts.stops.toplevel);
   }
-  if (facts.root === null) return fail(`${from} is not inside a git worktree`);
+  if (facts.root === null && facts.outsideWorktree) {
+    return fail(`${from} is not inside a git worktree`, ERROR_REASON.COMMIT_NOT_GIT_REPO);
+  }
+  if (facts.root === null) {
+    return fail(`the worktree of ${from} could not be read: git rev-parse --show-toplevel failed`, ERROR_REASON.LEDGER_IO_FAILED);
+  }
   const real = realpathOr(deps, facts.root);
-  if (real === null) return fail(`cannot resolve the worktree root ${facts.root}`);
+  if (real === null) return fail(`cannot resolve the worktree root ${facts.root}`, ERROR_REASON.LEDGER_IO_FAILED);
   return real;
 }
 
@@ -519,23 +557,25 @@ function ensureRealDir(dir: string, want: string, create: boolean): void {
     try {
       fs.mkdirSync(dir);
     } catch (err) {
-      if (errCode(err) !== 'EEXIST') fail(`cannot create ${dir}: ${(err as Error).message}`);
+      if (errCode(err) !== 'EEXIST') fail(`cannot create ${dir}: ${(err as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
     }
   }
   let st: fs.Stats;
   try {
     st = fs.lstatSync(dir);
   } catch (err) {
-    return fail(`cannot read ${dir}: ${(err as Error).message}`);
+    return fail(`cannot read ${dir}: ${(err as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
   }
-  if (st.isSymbolicLink() || !st.isDirectory()) fail(`${dir} must be a real directory, not a link or a file`);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    fail(`${dir} must be a real directory, not a link or a file`, ERROR_REASON.LEDGER_PATH_UNSAFE);
+  }
   let real: string;
   try {
     real = fs.realpathSync(dir);
   } catch (err) {
-    return fail(`cannot resolve ${dir}: ${(err as Error).message}`);
+    return fail(`cannot resolve ${dir}: ${(err as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
   }
-  if (real !== want) fail(`${dir} resolves to ${real}, outside the worktree`);
+  if (real !== want) fail(`${dir} resolves to ${real}, outside the worktree`, ERROR_REASON.LEDGER_PATH_UNSAFE);
 }
 
 /** The ledger directory, confined to `<root>/.gsd/executor-ledger` and ignored by its own `.gitignore`. */
@@ -556,12 +596,16 @@ function ledgerDir(root: string, create: boolean): string {
     try {
       fs.writeFileSync(ignore, '*\n', { flag: 'wx' });
     } catch (err) {
-      if (errCode(err) !== 'EEXIST') fail(`cannot write ${ignore}: ${(err as Error).message}`);
+      if (errCode(err) !== 'EEXIST') fail(`cannot write ${ignore}: ${(err as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
       let content: string | null = null;
       try {
         if (fs.lstatSync(ignore).isFile()) content = fs.readFileSync(ignore, 'utf8');
-      } catch { /* checked below */ }
-      if (content === null || !/^\*\r?$/m.test(content)) fail(`${ignore} must be a regular file that ignores '*'`);
+      } catch (readErr) {
+        fail(`cannot read ${ignore}: ${(readErr as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
+      }
+      if (content === null || !/^\*\r?$/m.test(content)) {
+        fail(`${ignore} must be a regular file that ignores '*'`, ERROR_REASON.LEDGER_PATH_UNSAFE);
+      }
     }
   }
   return dir;
@@ -573,21 +617,26 @@ function readRecord(file: string, phase: string, plan: string): LedgerRecord | n
     st = fs.lstatSync(file);
   } catch (err) {
     if (errCode(err) === 'ENOENT') return null;
-    return fail(`cannot read ${file}: ${(err as Error).message}`);
+    return fail(`cannot read ${file}: ${(err as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
   }
-  if (!st.isFile()) fail(`${file} must be a regular file, not a link`);
+  if (!st.isFile()) fail(`${file} must be a regular file, not a link`, ERROR_REASON.LEDGER_RECORD_INVALID);
   let text: string;
   let fd: number | undefined;
   try {
     fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
     const fst = fs.fstatSync(fd);
-    if (!fst.isFile() || fst.size > RECORD_MAX_BYTES) return fail(`${file} is not a ledger record`);
+    if (!fst.isFile() || fst.size > RECORD_MAX_BYTES) {
+      return fail(`${file} is not a ledger record`, ERROR_REASON.LEDGER_RECORD_INVALID);
+    }
     text = fs.readFileSync(fd, 'utf8');
   } catch (err) {
     if (err instanceof ExitError) throw err;
-    return fail(`cannot read ${file}: ${(err as Error).message}`);
+    return fail(`cannot read ${file}: ${(err as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
   } finally {
-    if (fd !== undefined) fs.closeSync(fd);
+    // A read-only descriptor: a failed close loses nothing, and must not replace the refusal above.
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* nothing was written through it */ }
+    }
   }
   try {
     const parsed = JSON.parse(text) as LedgerRecord;
@@ -596,7 +645,7 @@ function readRecord(file: string, phase: string, plan: string): LedgerRecord | n
       return parsed;
     }
   } catch { /* fall through */ }
-  return fail(`${file} is not this plan's ledger record`);
+  return fail(`${file} is not this plan's ledger record`, ERROR_REASON.LEDGER_RECORD_INVALID);
 }
 
 /**
@@ -625,10 +674,11 @@ export function cmdExecutorLedgerRecord(
   if (existing) return keep(existing);
 
   const head = gitOrFail(deps, invokedFrom, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'],
-    (r) => r.exitCode === 0 && SHA_RE.test(r.stdout), 'HEAD does not resolve to a commit; nothing to record');
-  // A detached HEAD records an empty branch; a branch read the seam stopped fails the record.
+    (r) => r.exitCode === 0 && SHA_RE.test(r.stdout), 'HEAD does not resolve to a commit; nothing to record',
+    ERROR_REASON.LEDGER_IO_FAILED);
+  // `symbolic-ref --quiet` answers 1 for a detached HEAD, which records an empty branch; any other failure fails the record.
   const symbolic = gitOrFail(deps, invokedFrom, ['symbolic-ref', '--quiet', '--short', 'HEAD'],
-    (r) => !r.timedOut && !r.signal, 'cannot read the branch');
+    (r) => r.exitCode === 0 || r.exitCode === 1, 'cannot read the branch', ERROR_REASON.LEDGER_IO_FAILED);
   const record: LedgerRecord = {
     schema: 1,
     phase,
@@ -648,7 +698,7 @@ export function cmdExecutorLedgerRecord(
       const raced = readRecord(file, phase, plan);
       if (raced) return keep(raced);
     }
-    fail(`cannot write ${file}: ${(err as Error).message}`);
+    fail(`cannot write ${file}: ${(err as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
   } finally {
     try { fs.unlinkSync(tmp); } catch { /* already gone */ }
   }
@@ -672,17 +722,31 @@ export function cmdExecutorLedgerRead(
   const file = path.join(ledgerDir(root, false), ledgerFileName(phase, plan));
   const record = readRecord(file, phase, plan);
   if (!record) {
-    return fail(`no ledger record for ${phase} ${plan} at ${file}; it is written by 'executor.ledger record' before the plan's first commit`);
+    return fail(
+      `no ledger record for ${phase} ${plan} at ${file}; it is written by 'executor.ledger record' before the plan's first commit`,
+      ERROR_REASON.LEDGER_NO_RECORD,
+    );
   }
   const base = record.plan_head_before;
-  gitOrFail(deps, invokedFrom, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`],
-    (r) => r.exitCode === 0 && r.stdout === base, `recorded base ${base} is not a commit in this repository`);
+  // `rev-parse --verify --quiet` answers 1 for "no such commit"; any other failure is a read that failed.
+  const baseRead = gitOrFail(deps, invokedFrom, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`],
+    (r) => r.exitCode === 0 || r.exitCode === 1, `git rev-parse of the recorded base ${base} failed`,
+    ERROR_REASON.LEDGER_IO_FAILED);
+  if (baseRead.exitCode !== 0 || baseRead.stdout !== base) {
+    fail(`recorded base ${base} is not a commit in this repository`, ERROR_REASON.LEDGER_RECORD_INVALID);
+  }
   const head = gitOrFail(deps, invokedFrom, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'],
-    (r) => r.exitCode === 0 && r.stdout !== '', 'HEAD does not resolve');
-  gitOrFail(deps, invokedFrom, ['merge-base', '--is-ancestor', base, head.stdout], (r) => r.exitCode === 0,
-    `recorded base ${base} is not an ancestor of HEAD ${head.stdout}; the count cannot be measured from it`);
+    (r) => r.exitCode === 0 && r.stdout !== '', 'HEAD does not resolve', ERROR_REASON.LEDGER_IO_FAILED);
+  // `merge-base --is-ancestor` answers 1 for "not an ancestor"; any other failure is a read that failed.
+  const ancestry = gitOrFail(deps, invokedFrom, ['merge-base', '--is-ancestor', base, head.stdout],
+    (r) => r.exitCode === 0 || r.exitCode === 1, 'git merge-base --is-ancestor failed', ERROR_REASON.LEDGER_IO_FAILED);
+  if (ancestry.exitCode === 1) {
+    fail(`recorded base ${base} is not an ancestor of HEAD ${head.stdout}; the count cannot be measured from it`,
+      ERROR_REASON.LEDGER_RECORD_INVALID);
+  }
   const count = gitOrFail(deps, invokedFrom, ['rev-list', '--count', `${base}..${head.stdout}`],
-    (r) => r.exitCode === 0 && Number.isInteger(Number.parseInt(r.stdout, 10)), 'git rev-list --count failed');
+    (r) => r.exitCode === 0 && Number.isInteger(Number.parseInt(r.stdout, 10)), 'git rev-list --count failed',
+    ERROR_REASON.LEDGER_IO_FAILED);
   const commits = Number.parseInt(count.stdout, 10);
   const result = { plan_head_before: base, plan_head_after: head.stdout, commits, path: file };
   output(result, raw, String(commits));

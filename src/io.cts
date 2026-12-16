@@ -468,6 +468,12 @@ const ERROR_REASON = Object.freeze({
   // state begin-phase --plans (#6399): STATE.md carries no `Total Plans in Phase` field and no `Plan:` line to hold the
   // count, so the command refuses before any write instead of exiting 0 without recording it.
   STATE_PLANS_NO_LINE: 'plans_no_line',
+  // executor.ledger (#6216, ADR-6216 §2): the plan commit ledger's refusals. A path outside any git
+  // worktree refuses with COMMIT_NOT_GIT_REPO's `not_git_repo`.
+  LEDGER_NO_RECORD: 'ledger_no_record',
+  LEDGER_RECORD_INVALID: 'ledger_record_invalid',
+  LEDGER_PATH_UNSAFE: 'ledger_path_unsafe',
+  LEDGER_IO_FAILED: 'ledger_io_failed',
   // generic
   USAGE: 'usage',
   UNKNOWN: 'unknown',
@@ -584,6 +590,8 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.CONFIG_KEY_NOT_FOUND]: 'NO_INPUT',
   [ERROR_REASON.SUMMARY_NO_PLANNING]: 'NO_INPUT',
   [ERROR_REASON.WORKSTREAM_MODE_NONE_ACTIVE]: 'NO_INPUT',
+  // #6216: `executor.ledger read` for a plan with no record yet.
+  [ERROR_REASON.LEDGER_NO_RECORD]: 'NO_INPUT',
 
   // A prerequisite is absent, unreadable, or otherwise not in a state the
   // run could proceed from — distinct from NO_INPUT's genuine emptiness.
@@ -617,6 +625,11 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   // the reader accepts — a broken prerequisite of the query, the same shape
   // as SUMMARY_EXTRACT_UNPARSEABLE just above.
   [ERROR_REASON.VERIFICATION_STATUS_INVALID]: 'UNAVAILABLE',
+  // #6216: the plan's ledger record exists but cannot be used (not a regular file, over the size cap,
+  // another plan's, or a base that is not a commit or not an ancestor of HEAD), or a filesystem read or
+  // write, or a git read, that the ledger needs gave no answer — a broken prerequisite, as above.
+  [ERROR_REASON.LEDGER_RECORD_INVALID]: 'UNAVAILABLE',
+  [ERROR_REASON.LEDGER_IO_FAILED]: 'UNAVAILABLE',
 
   // Self-failure: the run itself broke, not its inputs.
   [ERROR_REASON.SDK_FAIL_FAST]: 'INTERNAL',
@@ -626,6 +639,10 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.HOOKS_OPT_OUT]: 'FAIL',
   // #6399: STATE.md has nowhere to record the plan count — a state-shape refusal with no better fit than FAIL.
   [ERROR_REASON.STATE_PLANS_NO_LINE]: 'FAIL',
+  // #6216: a ledger directory that is a link, not a directory, or resolves outside the worktree, or a
+  // ledger ignore file that is not a regular file ignoring `*`, is refused as unsafe to write through —
+  // the same shape as COMMIT_OUTSIDE_WORKTREE.
+  [ERROR_REASON.LEDGER_PATH_UNSAFE]: 'FAIL',
   [ERROR_REASON.UNKNOWN]: 'FAIL',
 });
 

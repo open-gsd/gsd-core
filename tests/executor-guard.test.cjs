@@ -15,12 +15,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { runGsdTools, cleanup } = require('./helpers.cjs');
+const { runGsdTools, cleanup, captureFdSync } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 
 const fc = require('./helpers/fast-check-setup.cjs');
 
+const io = require('../gsd-core/bin/lib/io.cjs');
+const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
 const guardModule = require('../gsd-core/bin/lib/executor-guard.cjs');
 const {
   evaluateGuard, cmdExecutorGuard, cmdExecutorLedgerRecord, cmdExecutorLedgerRead, resolveLanding, ledgerFileName,
@@ -86,6 +88,33 @@ function json(res) {
 
 function failed(res) {
   return json(res).checks.filter((c) => !c.ok).map((c) => c.name);
+}
+
+/** A refused call run with `--json-errors`: its exit code and the typed `reason` it wrote to stderr. */
+function refusal(args, cwd, tmp) {
+  const res = run([...args, '--json-errors'], cwd, tmp);
+  return { exitCode: res.exitCode, reason: JSON.parse(res.error).reason, output: res.output };
+}
+
+/**
+ * An in-process ledger call in JSON error mode: the exit code it threw and the payload it wrote to stderr
+ * (its last line). Anything thrown that is not an exit is rethrown once the mode is restored.
+ */
+function ledgerRefusal(fn) {
+  const was = io.getJsonErrorMode();
+  io.setJsonErrorMode(true);
+  let caught = null;
+  const text = captureFdSync(2, () => {
+    try {
+      fn();
+    } catch (err) {
+      caught = err;
+    }
+  });
+  io.setJsonErrorMode(was);
+  if (caught !== null && !(caught instanceof ExitError)) throw caught;
+  const last = text.trim().split('\n').pop();
+  return { code: caught === null ? null : caught.code, payload: last ? JSON.parse(last) : null };
 }
 
 describe('executor.guard (#6216): verify-only, fails closed with exit 42', () => {
@@ -257,9 +286,9 @@ describe('executor.ledger (#6216): the plan base, recorded once in the worktree'
 
   test('read fails when no record exists', (t) => {
     const { tmp, wt } = mkFixture(t);
-    const res = run(['executor.ledger', 'read', '--phase', '02', '--plan', '04'], wt, tmp);
+    const res = refusal(['executor.ledger', 'read', '--phase', '02', '--plan', '04'], wt, tmp);
     assert.equal(res.exitCode, 1);
-    assert.match(res.error, /no ledger record for 02 04/);
+    assert.equal(res.reason, 'ledger_no_record');
   });
 
   test('read fails when the recorded base is not an ancestor of HEAD', (t) => {
@@ -268,21 +297,22 @@ describe('executor.ledger (#6216): the plan base, recorded once in the worktree'
     run(['executor.ledger', 'record', '--phase', '02', '--plan', '04'], wt, tmp);
     git(['reset', '-q', '--hard', 'HEAD~1'], wt);
     commitFile(wt, 'other.txt');
-    const res = run(['executor.ledger', 'read', '--phase', '02', '--plan', '04'], wt, tmp);
+    const res = refusal(['executor.ledger', 'read', '--phase', '02', '--plan', '04'], wt, tmp);
     assert.equal(res.exitCode, 1);
-    assert.match(res.error, /is not an ancestor of HEAD/);
+    assert.equal(res.reason, 'ledger_record_invalid');
   });
 
   test('refuses phase and plan ids that are not plain names, and unknown actions', (t) => {
     const { tmp, wt } = mkFixture(t);
     for (const phase of ['../x', '', 'a/b', '.hidden', 'a+b']) {
-      const res = run(['executor.ledger', 'record', '--phase', phase, '--plan', '01'], wt, tmp);
+      const res = refusal(['executor.ledger', 'record', '--phase', phase, '--plan', '01'], wt, tmp);
       assert.notEqual(res.exitCode, 0, `phase ${JSON.stringify(phase)} must be refused`);
+      assert.equal(res.reason, 'usage', `phase ${JSON.stringify(phase)}`);
     }
     assert.ok(!fs.existsSync(path.join(wt, '.gsd', 'executor-ledger')));
-    const unknown = run(['executor.ledger', 'write', '--phase', '02', '--plan', '01'], wt, tmp);
+    const unknown = refusal(['executor.ledger', 'write', '--phase', '02', '--plan', '01'], wt, tmp);
     assert.notEqual(unknown.exitCode, 0);
-    assert.match(unknown.error, /Available: record, read/);
+    assert.equal(unknown.reason, 'usage');
   });
 
   test('ids of 63 and 64 characters are recorded and read back; 65 is refused before anything is written', (t) => {
@@ -300,9 +330,9 @@ describe('executor.ledger (#6216): the plan base, recorded once in the worktree'
     const long = `p${'1'.repeat(LEDGER_TOKEN_MAX)}`;
     const before = fs.readdirSync(path.join(wt, '.gsd', 'executor-ledger')).sort();
     for (const flags of [['--phase', long, '--plan', '01'], ['--phase', '01', '--plan', long]]) {
-      const res = run(['executor.ledger', 'record', ...flags], wt, tmp);
+      const res = refusal(['executor.ledger', 'record', ...flags], wt, tmp);
       assert.notEqual(res.exitCode, 0, flags.join(' '));
-      assert.match(res.error, /at most 64 characters/);
+      assert.equal(res.reason, 'usage', flags.join(' '));
     }
     assert.deepEqual(fs.readdirSync(path.join(wt, '.gsd', 'executor-ledger')).sort(), before);
   });
@@ -325,12 +355,13 @@ describe('executor.ledger (#6216): the plan base, recorded once in the worktree'
     }
     for (const n of [RECORD_MAX_BYTES + 1, 1024 * 1024]) {
       padTo(n);
-      const read = run(['executor.ledger', 'read', '--phase', '02', '--plan', '04'], wt, tmp);
+      const read = refusal(['executor.ledger', 'read', '--phase', '02', '--plan', '04'], wt, tmp);
       assert.equal(read.exitCode, 1, String(n));
-      assert.match(read.error, /is not a ledger record/);
+      assert.equal(read.reason, 'ledger_record_invalid', String(n));
       // record keeps no oversize record either: it refuses rather than overwrite it.
-      const again = run(['executor.ledger', 'record', '--phase', '02', '--plan', '04'], wt, tmp);
+      const again = refusal(['executor.ledger', 'record', '--phase', '02', '--plan', '04'], wt, tmp);
       assert.equal(again.exitCode, 1, String(n));
+      assert.equal(again.reason, 'ledger_record_invalid', String(n));
       assert.equal(fs.statSync(file).size, n);
     }
   });
@@ -405,10 +436,10 @@ describe('#4799 / #3819 / #2924 behaviours, now held by executor.guard', () => {
     const { tmp, main, wt } = mkFixture(t, { agentBranch: 'feature/phase-48' });
     for (const target of [path.join(wt, 'src', 'new', 'file.ts'), path.join(main, 'README.md')]) {
       for (const flags of [['--path', target, '--sequential'], ['--sequential', '--path', target]]) {
-        const res = run(['executor.guard', ...flags], wt, tmp);
+        const res = refusal(['executor.guard', ...flags], wt, tmp);
         assert.notEqual(res.exitCode, 0, JSON.stringify(flags));
         assert.notEqual(res.exitCode, GUARD_EXIT_CODE, JSON.stringify(flags));
-        assert.match(res.error, /--sequential has no effect on --path alone/);
+        assert.equal(res.reason, 'usage', JSON.stringify(flags));
         assert.equal(res.output.trim(), '', JSON.stringify(flags));
       }
     }
@@ -714,9 +745,9 @@ describe('#6216: layouts, path resolution and ledger confinement', () => {
     fs.mkdirSync(escaped);
     fs.mkdirSync(path.join(wt, '.gsd'));
     fs.symlinkSync(escaped, path.join(wt, '.gsd', 'executor-ledger'));
-    const res = run(['executor.ledger', 'record', '--phase', '01', '--plan', '01'], wt, tmp);
+    const res = refusal(['executor.ledger', 'record', '--phase', '01', '--plan', '01'], wt, tmp);
     assert.equal(res.exitCode, 1);
-    assert.match(res.error, /must be a real directory/);
+    assert.equal(res.reason, 'ledger_path_unsafe');
     assert.deepEqual(fs.readdirSync(escaped), []);
   });
 
@@ -728,9 +759,9 @@ describe('#6216: layouts, path resolution and ledger confinement', () => {
     fs.copyFileSync(path.join(dir, '01+01.json'), elsewhere);
     fs.unlinkSync(path.join(dir, '01+01.json'));
     fs.symlinkSync(elsewhere, path.join(dir, '01+01.json'));
-    const res = run(['executor.ledger', 'read', '--phase', '01', '--plan', '01'], wt, tmp);
+    const res = refusal(['executor.ledger', 'read', '--phase', '01', '--plan', '01'], wt, tmp);
     assert.equal(res.exitCode, 1);
-    assert.match(res.error, /must be a regular file/);
+    assert.equal(res.reason, 'ledger_record_invalid');
   });
 
   test('record leaves a tracked .gsd/.gitignore untouched and stays out of git status, even under a negation', (t) => {
@@ -761,9 +792,9 @@ describe('#6216: layouts, path resolution and ledger confinement', () => {
     const file = path.join(wt, '.gsd', 'executor-ledger', '01+01.json');
     const record = JSON.parse(fs.readFileSync(file, 'utf8'));
     fs.writeFileSync(file, JSON.stringify({ ...record, plan_head_before: tagObject }));
-    const res = run(['executor.ledger', 'read', '--phase', '01', '--plan', '01'], wt, tmp);
+    const res = refusal(['executor.ledger', 'read', '--phase', '01', '--plan', '01'], wt, tmp);
     assert.equal(res.exitCode, 1);
-    assert.match(res.error, /is not a commit/);
+    assert.equal(res.reason, 'ledger_record_invalid');
   });
 
   test('the base-branch resolver is not consulted at spawn time or on a detached HEAD', () => {
@@ -827,12 +858,41 @@ describe('#6216: separators, layouts, ledger ignore file, fail-closed exit', () 
     assert.deepEqual(failed(res), ['agent-namespace']);
   });
 
+  test('record reports an executor-ledger/.gitignore it cannot read as a failed read', {
+    skip: process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0),
+  }, (t) => {
+    const { tmp, wt } = mkFixture(t);
+    const ignore = path.join(wt, '.gsd', 'executor-ledger', '.gitignore');
+    write(ignore, '*\n');
+    fs.chmodSync(ignore, 0o000);
+    const res = refusal(['executor.ledger', 'record', '--phase', '01', '--plan', '01'], wt, tmp);
+    assert.equal(res.exitCode, 1);
+    assert.equal(res.reason, 'ledger_io_failed');
+    assert.ok(!fs.existsSync(path.join(wt, '.gsd', 'executor-ledger', '01+01.json')));
+  });
+
+  test('a record read whose descriptor fails to close keeps the refusal it was making', (t) => {
+    const { wt } = mkFixture(t);
+    cmdExecutorLedgerRecord({ projectRoot: wt }, wt, '01', '01', false);
+    const file = path.join(wt, '.gsd', 'executor-ledger', '01+01.json');
+    fs.writeFileSync(file, ' '.repeat(RECORD_MAX_BYTES + 1));
+    const close = fs.closeSync;
+    fs.closeSync = (fd) => {
+      close(fd);
+      throw Object.assign(new Error('close failed'), { code: 'EIO' });
+    };
+    const res = ledgerRefusal(() => cmdExecutorLedgerRead({ projectRoot: wt }, wt, '01', '01', false));
+    fs.closeSync = close;
+    assert.equal(res.code, 1);
+    assert.equal(res.payload.reason, 'ledger_record_invalid');
+  });
+
   test('record refuses an executor-ledger/.gitignore that does not ignore everything', (t) => {
     const { tmp, wt } = mkFixture(t);
     write(path.join(wt, '.gsd', 'executor-ledger', '.gitignore'), '');
-    const res = run(['executor.ledger', 'record', '--phase', '01', '--plan', '01'], wt, tmp);
+    const res = refusal(['executor.ledger', 'record', '--phase', '01', '--plan', '01'], wt, tmp);
     assert.equal(res.exitCode, 1);
-    assert.match(res.error, /must be a regular file that ignores/);
+    assert.equal(res.reason, 'ledger_path_unsafe');
   });
 
   test('an unreadable git layout requires the agent namespace', () => {
@@ -910,9 +970,9 @@ describe('#6216: separators, layouts, ledger ignore file, fail-closed exit', () 
     const escaped = path.join(tmp, 'escaped-gsd');
     fs.mkdirSync(escaped);
     fs.symlinkSync(escaped, path.join(wt, '.gsd'));
-    const res = run(['executor.ledger', 'record', '--phase', '01', '--plan', '01'], wt, tmp);
+    const res = refusal(['executor.ledger', 'record', '--phase', '01', '--plan', '01'], wt, tmp);
     assert.equal(res.exitCode, 1);
-    assert.match(res.error, /must be a real directory/);
+    assert.equal(res.reason, 'ledger_path_unsafe');
     assert.deepEqual(fs.readdirSync(escaped), []);
   });
 
@@ -922,9 +982,9 @@ describe('#6216: separators, layouts, ledger ignore file, fail-closed exit', () 
     const file = path.join(wt, '.gsd', 'executor-ledger', '01+01.json');
     const record = JSON.parse(fs.readFileSync(file, 'utf8'));
     fs.writeFileSync(file, JSON.stringify({ ...record, plan: '02' }));
-    const res = run(['executor.ledger', 'read', '--phase', '01', '--plan', '01'], wt, tmp);
+    const res = refusal(['executor.ledger', 'read', '--phase', '01', '--plan', '01'], wt, tmp);
     assert.equal(res.exitCode, 1);
-    assert.match(res.error, /is not this plan's ledger record/);
+    assert.equal(res.reason, 'ledger_record_invalid');
   });
 });
 
@@ -980,6 +1040,23 @@ describe('#6216: seams and properties', () => {
     const fatal = lines.join('');
     assert.match(fatal, /FATAL: executor\.guard head-attached: .*'git rev-parse --show-toplevel' timed out/);
     assert.doesNotMatch(fatal, /is not inside a git worktree/);
+  });
+
+  test('a worktree read git fails for another reason is not reported as a directory outside a git worktree', () => {
+    const base = stubGit('/w');
+    const at = (stderr) => evaluateGuard({ projectRoot: '/w' }, { invokedFrom: '/w' }, {
+      execGit: (args, opts) => (args.slice(0, 2).join(' ') === 'rev-parse --show-toplevel'
+        ? { exitCode: 128, stdout: '', stderr, timedOut: false, signal: null }
+        : base(args, opts)),
+      protectedStatus: unprotectedStatus,
+      realpath: (p) => p,
+    }).checks.find((c) => c.name === 'head-attached');
+    const outside = at('fatal: not a git repository (or any of the parent directories): .git');
+    assert.equal(outside.ok, false);
+    assert.equal(outside.detail, '/w is not inside a git worktree');
+    const dubious = at("fatal: detected dubious ownership in repository at '/w'");
+    assert.equal(dubious.ok, false);
+    assert.equal(dubious.detail, 'the worktree of /w could not be read: git rev-parse --show-toplevel failed');
   });
 
   test('a timed-out HEAD read is named in each check it fails', () => {
@@ -1045,28 +1122,61 @@ describe('#6216: seams and properties', () => {
   test('the ledger names a timed-out git read in its failure', (t) => {
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6216-stop-')));
     t.after(() => cleanup(root));
-    const call = (fn, stopWhen) => {
-      try {
-        fn({ projectRoot: root }, root, '02', '04', false, { execGit: stoppingGit(root, stopWhen), realpath: (p) => p });
-      } catch (err) {
-        return err;
-      }
-      return null;
-    };
-    const noRoot = call(cmdExecutorLedgerRecord, ['rev-parse --show-toplevel']);
-    assert.equal(noRoot && noRoot.code, 1);
-    assert.match(noRoot.message, /'git rev-parse --show-toplevel' timed out/);
-    assert.doesNotMatch(noRoot.message, /is not inside a git worktree/);
+    const call = (execGit) => ledgerRefusal(
+      () => cmdExecutorLedgerRecord({ projectRoot: root }, root, '02', '04', false, { execGit, realpath: (p) => p }),
+    );
+    const noRoot = call(stoppingGit(root, ['rev-parse --show-toplevel']));
+    assert.equal(noRoot.code, 1);
+    assert.equal(noRoot.payload.reason, 'ledger_io_failed');
+    assert.equal(noRoot.payload.stopped_read, "'git rev-parse --show-toplevel' timed out");
 
-    const noHead = call(cmdExecutorLedgerRecord, ['rev-parse --verify']);
-    assert.equal(noHead && noHead.code, 1);
-    assert.match(noHead.message, /HEAD does not resolve to a commit; nothing to record: 'git rev-parse --verify --quiet HEAD\^\{commit\}' timed out/);
+    // git's own "not a git repository" places the directory outside any worktree; another failure says nothing about it.
+    const answer = stubGit(root);
+    const topAt = (stderr) => call((args, opts) => (args.slice(0, 2).join(' ') === 'rev-parse --show-toplevel'
+      ? { exitCode: 128, stdout: '', stderr, timedOut: false, signal: null }
+      : answer(args, opts)));
+    const outside = topAt('fatal: not a git repository (or any of the parent directories): .git');
+    assert.equal(outside.code, 1);
+    assert.equal(outside.payload.reason, 'not_git_repo');
+    assert.equal(outside.payload.stopped_read, undefined);
+    const dubious = topAt(`fatal: detected dubious ownership in repository at '${root}'`);
+    assert.equal(dubious.code, 1);
+    assert.equal(dubious.payload.reason, 'ledger_io_failed');
+
+    const noHead = call(stoppingGit(root, ['rev-parse --verify']));
+    assert.equal(noHead.code, 1);
+    assert.equal(noHead.payload.reason, 'ledger_io_failed');
+    assert.equal(noHead.payload.stopped_read, "'git rev-parse --verify --quiet HEAD^{commit}' timed out");
     assert.ok(!fs.existsSync(path.join(root, '.gsd', 'executor-ledger', '02+04.json')));
 
-    const noBranch = call(cmdExecutorLedgerRecord, ['symbolic-ref --quiet']);
-    assert.equal(noBranch && noBranch.code, 1);
-    assert.match(noBranch.message, /cannot read the branch: 'git symbolic-ref --quiet --short HEAD' timed out/);
+    const noBranch = call(stoppingGit(root, ['symbolic-ref --quiet']));
+    assert.equal(noBranch.code, 1);
+    assert.equal(noBranch.payload.reason, 'ledger_io_failed');
+    assert.equal(noBranch.payload.stopped_read, "'git symbolic-ref --quiet --short HEAD' timed out");
     assert.ok(!fs.existsSync(path.join(root, '.gsd', 'executor-ledger', '02+04.json')));
+
+    // A worktree read git could not run is a failed read, not a directory outside any worktree.
+    const enoent = Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' });
+    const noGit = call((args, opts) => (args.slice(0, 2).join(' ') === 'rev-parse --show-toplevel'
+      ? { exitCode: 127, stdout: '', stderr: 'git: not found', timedOut: false, signal: null, error: enoent }
+      : answer(args, opts)));
+    assert.equal(noGit.code, 1);
+    assert.equal(noGit.payload.reason, 'ledger_io_failed');
+    assert.equal(noGit.payload.stopped_read, "'git rev-parse --show-toplevel' could not run (ENOENT)");
+
+    // symbolic-ref answers 1 for a detached HEAD; another failure is a failed read and writes no record.
+    const branchAt = (exitCode) => call((args, opts) => (args[0] === 'symbolic-ref'
+      ? { exitCode, stdout: '', stderr: '', timedOut: false, signal: null }
+      : answer(args, opts)));
+    const branchFailed = branchAt(128);
+    assert.equal(branchFailed.code, 1);
+    assert.equal(branchFailed.payload.reason, 'ledger_io_failed');
+    assert.ok(!fs.existsSync(path.join(root, '.gsd', 'executor-ledger', '02+04.json')));
+    const detached = branchAt(1);
+    assert.equal(detached.code, null);
+    assert.equal(detached.payload, null);
+    const written = JSON.parse(fs.readFileSync(path.join(root, '.gsd', 'executor-ledger', '02+04.json'), 'utf8'));
+    assert.equal(written.branch, '');
   });
 
   test('ledger read names each of its git reads the seam stopped, with exit 1', (t) => {
@@ -1083,22 +1193,63 @@ describe('#6216: seams and properties', () => {
     cmdExecutorLedgerRecord({ projectRoot: root }, root, '02', '04', false, deps(''));
     const read = cmdExecutorLedgerRead({ projectRoot: root }, root, '02', '04', false, deps(''));
     assert.equal(read.commits, 3);
-    const cases = [
-      [`rev-parse --verify --quiet ${base}^{commit}`, /recorded base d{40} is not a commit in this repository: 'git rev-parse --verify --quiet d{40}\^\{commit\}' timed out/],
-      ['rev-parse --verify --quiet HEAD^{commit}', /HEAD does not resolve: 'git rev-parse --verify --quiet HEAD\^\{commit\}' timed out/],
-      [`merge-base --is-ancestor ${base} ${base}`, /is not an ancestor of HEAD d{40}; the count cannot be measured from it: 'git merge-base --is-ancestor/],
-      [`rev-list --count ${base}..${base}`, /git rev-list --count failed: 'git rev-list --count d{40}\.\.d{40}' timed out/],
+    const reads = [
+      `rev-parse --verify --quiet ${base}^{commit}`,
+      'rev-parse --verify --quiet HEAD^{commit}',
+      `merge-base --is-ancestor ${base} ${base}`,
+      `rev-list --count ${base}..${base}`,
     ];
-    for (const [stopped, want] of cases) {
-      let caught = null;
-      try {
-        cmdExecutorLedgerRead({ projectRoot: root }, root, '02', '04', false, deps(stopped));
-      } catch (err) {
-        caught = err;
-      }
-      assert.equal(caught && caught.code, 1, stopped);
-      assert.match(caught.message, want, stopped);
+    for (const stopped of reads) {
+      const res = ledgerRefusal(() => cmdExecutorLedgerRead({ projectRoot: root }, root, '02', '04', false, deps(stopped)));
+      assert.equal(res.code, 1, stopped);
+      assert.equal(res.payload.reason, 'ledger_io_failed', stopped);
+      assert.equal(res.payload.stopped_read, `'git ${stopped}' timed out`, stopped);
     }
+    const signalled = ledgerRefusal(() => cmdExecutorLedgerRead({ projectRoot: root }, root, '02', '04', false, {
+      execGit: (args, opts) => (args[0] === 'rev-list'
+        ? { exitCode: 1, stdout: '', stderr: '', timedOut: false, signal: 'SIGKILL' }
+        : git6216('')(args, opts)),
+      realpath: (p) => p,
+    }));
+    assert.equal(signalled.code, 1);
+    assert.equal(signalled.payload.reason, 'ledger_io_failed');
+    assert.equal(signalled.payload.stopped_read, `'git rev-list --count ${base}..${base}' was stopped by SIGKILL`);
+
+    const eagain = Object.assign(new Error('spawn git EAGAIN'), { code: 'EAGAIN' });
+    // rev-parse --verify answers 1 for "no such commit"; another failure, or a read that could not run, is a failed read.
+    const baseAt = (answerWith) => ({
+      execGit: (args, opts) => (args[0] === 'rev-parse' && args[3] === `${base}^{commit}`
+        ? { stdout: '', stderr: '', timedOut: false, signal: null, error: null, ...answerWith }
+        : git6216('')(args, opts)),
+      realpath: (p) => p,
+    });
+    const readBase = (answerWith) => ledgerRefusal(
+      () => cmdExecutorLedgerRead({ projectRoot: root }, root, '02', '04', false, baseAt(answerWith)),
+    );
+    assert.equal(readBase({ exitCode: 1 }).payload.reason, 'ledger_record_invalid');
+    const baseFailed = readBase({ exitCode: 128 });
+    assert.equal(baseFailed.payload.reason, 'ledger_io_failed');
+    assert.equal(baseFailed.payload.stopped_read, undefined);
+    const baseNotRun = readBase({ exitCode: 1, error: eagain });
+    assert.equal(baseNotRun.payload.reason, 'ledger_io_failed');
+    assert.equal(baseNotRun.payload.stopped_read, `'git rev-parse --verify --quiet ${base}^{commit}' could not run (EAGAIN)`);
+
+    // merge-base --is-ancestor: exit 1 is "not an ancestor"; another failure is a failed read.
+    const ancestry = (exitCode, error = null) => ({
+      execGit: (args, opts) => (args[0] === 'merge-base'
+        ? { exitCode, stdout: '', stderr: '', timedOut: false, signal: null, error }
+        : git6216('')(args, opts)),
+      realpath: (p) => p,
+    });
+    const ancestryNotRun = ledgerRefusal(() => cmdExecutorLedgerRead({ projectRoot: root }, root, '02', '04', false, ancestry(1, eagain)));
+    assert.equal(ancestryNotRun.payload.reason, 'ledger_io_failed');
+    const notAncestor = ledgerRefusal(() => cmdExecutorLedgerRead({ projectRoot: root }, root, '02', '04', false, ancestry(1)));
+    assert.equal(notAncestor.code, 1);
+    assert.equal(notAncestor.payload.reason, 'ledger_record_invalid');
+    const failedRead = ledgerRefusal(() => cmdExecutorLedgerRead({ projectRoot: root }, root, '02', '04', false, ancestry(128)));
+    assert.equal(failedRead.code, 1);
+    assert.equal(failedRead.payload.reason, 'ledger_io_failed');
+    assert.equal(failedRead.payload.stopped_read, undefined);
   });
 
   const ALNUM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
