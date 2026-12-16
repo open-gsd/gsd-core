@@ -38,7 +38,7 @@ const path = require('node:path');
 const os = require('node:os');
 
 const { createTempDir, createTempProject, cleanup, parseFrontmatter, sandboxHome, scrubConfigLocationEnv } = require('./helpers.cjs');
-const { runNode } = require('./helpers/process-seam.cjs');
+const { requireExited, runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const pkg = require('../package.json');
 
@@ -1155,11 +1155,9 @@ describe('install — fix-slash-commands.cjs lands at scripts/fix-slash-commands
     const claudeDir = path.join(tmpDir, '.claude');
     const gsdToolsPath = path.join(claudeDir, 'gsd-core', 'bin', 'gsd-tools.cjs');
     assert.ok(fs.existsSync(gsdToolsPath), 'pre-condition: gsd-tools.cjs must be installed');
-    const { spawnSync } = require('node:child_process');
-    const result = spawnSync(
-      process.execPath,
-      [gsdToolsPath, 'query', 'init.new-project'],
-      { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS },
+    const result = requireExited(
+      runNode([gsdToolsPath, 'query', 'init.new-project'], { timeoutMs: PROBE_TIMEOUT_MS }),
+      'gsd-tools.cjs query init.new-project',
     );
     assert.ok(
       !result.stderr.includes('MODULE_NOT_FOUND'),

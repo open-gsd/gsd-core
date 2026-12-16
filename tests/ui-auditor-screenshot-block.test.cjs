@@ -21,13 +21,14 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const net = require('node:net');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const fc = require('fast-check');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const AUDITOR_FILES = ['gsd-ui-auditor.md', 'gsd-ui-auditor.compact.md'];
 const FENCE = '`'.repeat(3);
@@ -256,11 +257,11 @@ for (const file of AUDITOR_FILES) {
       t.after(() => cleanup(dir));
       for (const name of ['a', 'b', 'port-x']) fs.writeFileSync(path.join(dir, name), '');
       const script = `${loopHead()}\n  printf '%s\\n' "$PORT"\ndone\n`;
-      const r = spawnSync('bash', ['-c', script], {
-        cwd: dir, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS,
+      const r = runHook('-c', [script], {
+        interpreter: 'bash', cwd: dir, timeoutMs: PROBE_TIMEOUT_MS,
         env: isolatedEnv({ home: dir, path: process.env.PATH, base: {}, override: { TMPDIR: dir, TEMP: dir, TMP: dir, DEV_PORTS: devPorts } }),
       });
-      assert.equal(r.status, 0, r.stderr);
+      assertSeamExit(assert, r, 0);
       return r.stdout.split('\n').filter(Boolean);
     }
 

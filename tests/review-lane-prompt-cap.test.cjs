@@ -19,8 +19,8 @@ const assert = require('node:assert/strict');
 const fc = require('fast-check');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const { createTempProject, cleanup, runGsdToolsAsync } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -727,12 +727,12 @@ describe('#4559 review.md aggregation drops a lane only when its parsed reason i
     write('ran', { slug: 'ran', ok: true });
     write('mentions', { slug: 'mentions', ok: false, reason: 'probe_failed', detail: `earlier ${REFUSAL_REASON} noted` });
 
-    const r = spawnSync('bash', ['-c', aggregationLoop()], {
+    const r = runHook('-c', [aggregationLoop()], {
+      interpreter: 'bash',
       env: { ...process.env, RUN_DIR: dir, DISPATCH_SLUGS: 'refused ran mentions' },
-      encoding: 'utf8',
-      timeout: PROBE_TIMEOUT_MS,
+      timeoutMs: PROBE_TIMEOUT_MS,
     });
-    assert.equal(r.status, 0, r.stderr);
+    assertSeamExit(assert, r, 0, r.stderr);
     const joined = fs.readFileSync(path.join(dir, 'gsd-review-lane-results.jsonl'), 'utf8');
     assert.equal(joined.includes('"slug": "refused"'), false, 'the refused lane must be left out');
     assert.equal(joined.includes('"slug": "ran"'), true);

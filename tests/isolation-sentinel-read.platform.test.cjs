@@ -16,17 +16,17 @@ const { describe, test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const h = require('./helpers/isolation-sentinel-read.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { readSentinelAt } = require('../hooks/lib/isolation-sentinel.js');
 
 const SKIP = process.platform === 'win32' ? 'POSIX-only: mkfifo and symlinks' : false;
 
 function mkfifo(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  execFileSync('mkfifo', [file], { timeout: PROBE_TIMEOUT_MS });
+  assertSeamExit(assert, runHook(file, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), 0, 'mkfifo');
 }
 
 function link(target, file) {

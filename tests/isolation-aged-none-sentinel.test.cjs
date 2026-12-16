@@ -20,7 +20,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const os = require('node:os');
-const { spawnSync } = require('node:child_process');
 const { cleanup, readFileNormalized } = require('./helpers.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -209,7 +208,7 @@ describe('the per-plan worktree gate records the isolation sentinel per dispatch
   // The harness sources the gate's bash fences, and Part 1 extracts plan fields with jq. Skip (never pass
   // vacuously) where either is missing, and on Windows, where the fences' POSIX path handling is not what
   // this harness measures; the prose-contract tests below still run there.
-  const probe = (cmd) => { const r = spawnSync(cmd, ['--version'], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS }); return !r.error && r.status === 0; };
+  const probe = (cmd) => { const r = runHook('--version', [], { interpreter: cmd, timeoutMs: PROBE_TIMEOUT_MS }); return r.outcome === OUTCOME.EXITED && r.exitCode === 0; };
   const harnessSkipReason = () => {
     if (process.platform === 'win32') return 'bash-fence harness runs on POSIX hosts';
     if (!probe('bash')) return 'bash is not available';

@@ -30,8 +30,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync, execFileSync } = require('node:child_process');
 const { runGsdTools, createTempProject, cleanup, TOOLS_PATH } = require('./helpers.cjs');
+const { assertSeamExit, runHook, runNode } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { join } = path;
 
@@ -299,14 +299,11 @@ const IS_WIN_5789 = process.platform === 'win32';
 const PLAN_MODULE_5789 = require.resolve('../gsd-core/bin/lib/plan-dependency-graph.cjs');
 
 function runChild5789(args, cwd) {
-  const r = spawnSync(process.execPath, args, {
+  return runNode(args, {
     cwd,
-    encoding: 'utf8',
-    timeout: PROBE_TIMEOUT_MS,
+    timeoutMs: PROBE_TIMEOUT_MS,
     killSignal: 'SIGKILL',
   });
-  const timedOut = r.error && r.error.code === 'ETIMEDOUT';
-  return { ...r, timedOut: Boolean(timedOut) };
 }
 
 // Calls one exported predicate on `summaryPath` in a child; returns the boolean.
@@ -315,12 +312,12 @@ function probePredicate5789(name, summaryPath) {
     'const m = require(process.argv[1]); process.stdout.write(JSON.stringify(m[process.argv[2]](process.argv[3])));';
   const r = runChild5789(['-e', script, PLAN_MODULE_5789, name, summaryPath], os.tmpdir());
   assert.equal(r.timedOut, false, `#5789: ${name}(${summaryPath}) did not return within the probe timeout`);
-  assert.equal(r.status, 0, r.stderr);
+  assertSeamExit(assert, r, 0, r.stderr);
   return JSON.parse(r.stdout);
 }
 
 function makeFifo5789(file) {
-  execFileSync('mkfifo', [file], { timeout: PROBE_TIMEOUT_MS });
+  assertSeamExit(assert, runHook(file, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), 0, `mkfifo ${file}`);
 }
 
 function writeCliPhase5789(projectDir, { fifo }) {
@@ -394,7 +391,7 @@ describe('#5789 FIFO SUMMARY — CLI commands exit promptly', { skip: IS_WIN_578
         writeCliPhase5789(project, { fifo: true });
         const r = runChild5789([TOOLS_PATH, ...args], project);
         assert.equal(r.timedOut, false, `#5789: gsd-tools ${args.join(' ')} hung on a FIFO SUMMARY`);
-        assert.equal(r.status, 0, r.stderr || r.stdout);
+        assertSeamExit(assert, r, 0, r.stderr || r.stdout);
       } finally {
         cleanup(project);
       }
@@ -407,7 +404,7 @@ describe('#5789 FIFO SUMMARY — CLI commands exit promptly', { skip: IS_WIN_578
       writeCliPhase5789(project, { fifo: true });
       const r = runChild5789([TOOLS_PATH, 'find-phase', '1'], project);
       assert.equal(r.timedOut, false, '#5789: find-phase hung on a FIFO SUMMARY');
-      assert.equal(r.status, 0, r.stderr || r.stdout);
+      assertSeamExit(assert, r, 0, r.stderr || r.stdout);
       let found;
       assert.doesNotThrow(() => { found = JSON.parse(r.stdout); }, `#5789: find-phase stdout must be JSON, got: ${r.stdout}`);
       assert.equal(found.found, true, `#5789: find-phase must locate the fixture phase, got: ${r.stdout}`);

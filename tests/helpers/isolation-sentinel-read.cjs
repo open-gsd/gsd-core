@@ -12,9 +12,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { spawnSync } = require('node:child_process');
 const { createFixture } = require('../fixtures/index.cjs');
 const { PROBE_TIMEOUT_MS } = require('./timeouts.cjs');
+const { runNode } = require('./process-seam.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const SENTINEL_MODULE = path.join(REPO_ROOT, 'hooks', 'lib', 'isolation-sentinel.js');
@@ -55,15 +55,14 @@ function childEnv() {
 }
 
 function spawnBounded(args, { input, cwd }) {
-  const r = spawnSync(process.execPath, args, {
+  const r = runNode(args, {
     input,
     cwd,
     env: childEnv(),
-    encoding: 'utf-8',
-    timeout: PROBE_TIMEOUT_MS,
+    timeoutMs: PROBE_TIMEOUT_MS,
     killSignal: 'SIGKILL',
   });
-  return { status: r.status, signal: r.signal, stdout: r.stdout || '', stderr: r.stderr || '', error: r.error };
+  return { status: r.exitCode, signal: r.signal, stdout: r.stdout, stderr: r.stderr, outcome: r.outcome };
 }
 
 /** readSentinel(root, {dispatchIds}) in a bounded child. `result` is the parsed return value. */

@@ -17,9 +17,9 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const childProcess = require('node:child_process');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const { runNode, assertSeamExit, requireExited } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -49,10 +49,7 @@ function guardTree(t, files) {
 }
 
 function runCli(root) {
-  return childProcess.spawnSync(process.execPath, [path.join(root, 'scripts', 'lint-roadmap-progress-drift.cjs')], {
-    encoding: 'utf8',
-    timeout: PROBE_TIMEOUT_MS,
-  });
+  return runNode([path.join(root, 'scripts', 'lint-roadmap-progress-drift.cjs')], { timeoutMs: PROBE_TIMEOUT_MS });
 }
 
 describe('#5765 the guard on the real tree', () => {
@@ -65,8 +62,8 @@ describe('#5765 the guard on the real tree', () => {
   });
 
   test('the CLI exits 0 on the real tree', () => {
-    const r = childProcess.spawnSync(process.execPath, [GUARD_PATH], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
-    assert.equal(r.status, 0, r.stderr);
+    const r = runNode([GUARD_PATH], { timeoutMs: PROBE_TIMEOUT_MS });
+    assertSeamExit(assert, r, 0, r.stderr);
   });
 });
 
@@ -267,8 +264,8 @@ describe('#5765 the scan surface', () => {
 
   test('the CLI exits 1 for a violating tree', (t) => {
     const root = guardTree(t, { 'src/bad.cts': violation });
-    const r = runCli(root);
-    assert.equal(r.status, 1, r.stdout);
+    const r = requireExited(runCli(root), 'violating-tree CLI');
+    assert.equal(r.exitCode, 1, r.stdout);
   });
 
   test('the failure report names file, line, class and the matched literal', (t) => {
@@ -286,6 +283,6 @@ describe('#5765 the scan surface', () => {
   test('the CLI exits 0 for a clean tree', (t) => {
     const root = guardTree(t, { 'src/ok.cts': 'const heading = "## Progress\\n";\n' });
     const r = runCli(root);
-    assert.equal(r.status, 0, r.stderr);
+    assertSeamExit(assert, r, 0, r.stderr);
   });
 });

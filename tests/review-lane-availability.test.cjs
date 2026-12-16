@@ -11,17 +11,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
 const { createTempProject, createTempDir, cleanup, runGsdToolsAsync } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runNode, runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { REVIEWER_LANES } = require('../gsd-core/bin/lib/review-lane-descriptor.cjs');
 const { resolveLanePlan } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
 
 // Async on purpose: the in-process fixture servers must keep serving while the child probes them
-// (a sync spawn would block this event loop), so this is not routed through the sync process seam.
-const run = promisify(execFile);
+// (a sync spawn would block this event loop), so every spawn here uses the seam's async
+// `holdStdin` path (stdin stays open and unwritten, as with the old promisified execFile).
 const TOOLS = path.resolve(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 // Fixture probe budget for the synthetic third-party lane: a loopback HTTP fixture answers in
 // ms, so this is a per-lane descriptor value under test, not a subprocess class norm.
@@ -90,12 +89,14 @@ describe('review-lane availability (#5266)', () => {
   const availability = async (review, extraArgs = [], env) => {
     fs.mkdirSync(path.join(tmp, '.planning'), { recursive: true });
     fs.writeFileSync(path.join(tmp, '.planning', 'config.json'), JSON.stringify({ review }));
-    const { stdout } = await run(process.execPath, [TOOLS, 'review-lane', 'availability', '--raw', ...extraArgs], {
+    const r = await runNode([TOOLS, 'review-lane', 'availability', '--raw', ...extraArgs], {
       cwd: tmp,
       ...(env && { env: { ...process.env, ...env } }),
-      timeout: PROBE_TIMEOUT_MS,
+      timeoutMs: PROBE_TIMEOUT_MS,
+      holdStdin: true,
     });
-    return splitLines(stdout.trim());
+    assertSeamExit(assert, r, 0, `review-lane availability failed: ${r.stderr}`);
+    return splitLines(r.stdout.trim());
   };
 
   test('descriptor defaults equal the old review.md curl table (hosts, path, timeout, order)', () => {
@@ -173,7 +174,15 @@ describe('review-lane availability (#5266)', () => {
     .readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'review.md'), 'utf8')
     .split(/\r?\n/)
     .find((l) => l.startsWith('gsd_run review-lane availability'));
-  const runLine = (stub) => run('bash', ['-c', `gsd_run() { ${stub}; }\n${AVAIL_LINE}`], { timeout: PROBE_TIMEOUT_MS });
+  const runLine = async (stub) => {
+    const r = await runHook('-c', [`gsd_run() { ${stub}; }\n${AVAIL_LINE}`], {
+      interpreter: 'bash',
+      timeoutMs: PROBE_TIMEOUT_MS,
+      holdStdin: true,
+    });
+    assertSeamExit(assert, r, 0, `review.md availability line failed: ${r.stderr}`);
+    return r;
+  };
 
   test('review.md fallback: a failing subcommand prints a warning and every http lane as missing', { skip: process.platform === 'win32' }, async () => {
     assert.ok(AVAIL_LINE, 'availability call found in review.md');

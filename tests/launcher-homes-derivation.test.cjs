@@ -21,8 +21,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const { cleanup } = require('./helpers.cjs');
+const { requireExited, runHook } = require('./helpers/process-seam.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -179,14 +179,14 @@ describe('the launcher finds the install the JS resolver resolves, for every run
 
   function runLauncher(home) {
     const script = `${homesPrefix} _gsd_homes && printf '%s' "$GSD_TOOLS"`;
-    return spawnSync('sh', ['-c', script], {
+    return requireExited(runHook('-c', [script], {
+      interpreter: 'sh',
       cwd: home,
-      encoding: 'utf8',
-      timeout: PROBE_TIMEOUT_MS,
+      timeoutMs: PROBE_TIMEOUT_MS,
       // A minimal environment: no *_CONFIG_DIR / *_HOME override, so the
       // descriptor defaults (`$HOME/.<dir>`) are what is probed.
       env: isolatedEnv({ home, path: process.env.PATH || '/usr/bin:/bin', base: {} }),
-    });
+    }), 'launcher _gsd_homes probe');
   }
 
   const skipShell = process.platform === 'win32' ? 'POSIX shell launcher' : false;
@@ -217,7 +217,7 @@ describe('the launcher finds the install the JS resolver resolves, for every run
         // Re-resolve now that the markers exist: the JS resolver and the launcher must agree.
         const jsAfter = resolveConfigHomeFromDescriptor(configHome, { env: {}, home, existsSync: (p) => fs.existsSync(p) });
         const result = runLauncher(home);
-        assert.equal(result.status, 0, `launcher exited ${result.status}: ${result.stderr}`);
+        assert.equal(result.exitCode, 0, `launcher exited ${result.exitCode}: ${result.stderr}`);
         assert.equal(
           fs.realpathSync(result.stdout),
           fs.realpathSync(path.join(jsAfter, 'gsd-core', 'bin', 'gsd-tools.cjs')),
@@ -236,7 +236,7 @@ describe('the launcher finds the install the JS resolver resolves, for every run
         fs.mkdirSync(path.join(dir, 'gsd-core', 'bin'), { recursive: true });
         fs.writeFileSync(path.join(dir, 'gsd-core', 'bin', 'gsd-tools.cjs'), '// fixture\n');
         const result = runLauncher(home);
-        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.exitCode, 0, result.stderr);
         assert.equal(fs.realpathSync(result.stdout), fs.realpathSync(path.join(dir, 'gsd-core', 'bin', 'gsd-tools.cjs')));
       } finally {
         cleanup(home);
@@ -248,7 +248,7 @@ describe('the launcher finds the install the JS resolver resolves, for every run
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-launcher-'));
     try {
       const result = runLauncher(home);
-      assert.notEqual(result.status, 0);
+      assert.notEqual(result.exitCode, 0);
       assert.equal(result.stdout.includes('gsd-tools.cjs') && fs.existsSync(result.stdout), false);
     } finally {
       cleanup(home);
@@ -262,13 +262,13 @@ describe('the launcher finds the install the JS resolver resolves, for every run
       fs.mkdirSync(path.join(custom, 'gsd-core', 'bin'), { recursive: true });
       fs.writeFileSync(path.join(custom, 'gsd-core', 'bin', 'gsd-tools.cjs'), '// fixture\n');
       const script = `${homesPrefix} _gsd_homes && printf '%s' "$GSD_TOOLS"`;
-      const result = spawnSync('sh', ['-c', script], {
+      const result = requireExited(runHook('-c', [script], {
+        interpreter: 'sh',
         cwd: home,
-        encoding: 'utf8',
-        timeout: PROBE_TIMEOUT_MS,
+        timeoutMs: PROBE_TIMEOUT_MS,
         env: isolatedEnv({ home, path: process.env.PATH || '/usr/bin:/bin', claudeConfigDir: custom, base: {} }),
-      });
-      assert.equal(result.status, 0, result.stderr);
+      }), 'launcher _gsd_homes env-override probe');
+      assert.equal(result.exitCode, 0, result.stderr);
       assert.equal(fs.realpathSync(result.stdout), fs.realpathSync(path.join(custom, 'gsd-core', 'bin', 'gsd-tools.cjs')));
     } finally {
       cleanup(home);

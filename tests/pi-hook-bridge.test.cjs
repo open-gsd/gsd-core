@@ -14,9 +14,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup } = require('./helpers.cjs');
+const { OUTCOME, runHook } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { PROBE_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { MANAGED_HOOKS } = require('../hooks/managed-hooks-registry.cjs');
@@ -393,8 +394,8 @@ describe('#5560 review hardening', () => {
 });
 
 /** Live: a real `pi` with a local OpenAI-compatible fake model that asks for tool calls. */
-const PI = spawnSync('pi', ['--version'], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
-const piAvailable = !PI.error && PI.status === 0;
+const PI = runHook('--version', [], { interpreter: 'pi', timeoutMs: PROBE_TIMEOUT_MS });
+const piAvailable = PI.outcome === OUTCOME.EXITED && PI.exitCode === 0;
 
 describe('#5560 live Pi', { skip: piAvailable ? false : 'pi is not installed' }, () => {
   test('the bridge blocks secret reads on a real Pi and lets other calls through', async (t) => {

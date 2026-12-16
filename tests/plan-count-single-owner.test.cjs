@@ -25,12 +25,12 @@ const { test, describe, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 
 const planScan = require('../gsd-core/bin/lib/plan-scan.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const coreUtils = require('../gsd-core/bin/lib/core-utils.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const { assertSeamExit, OUTCOME, runNode } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const drift = require('../scripts/lint-plan-count-drift.cjs');
 
@@ -657,27 +657,19 @@ describe('findRegexLiteralMdMatch — literal tokenizer (ReDoS + character-class
     ].join('\n');
     fs.writeFileSync(childPath, childSource);
 
-    try {
-      const output = execFileSync(process.execPath, [childPath, guardPath], {
-        encoding: 'utf8',
-        timeout: PROBE_TIMEOUT_MS,
-      });
-      assert.strictEqual(output, 'done');
-    } catch (err) {
-      // `code === 'ETIMEDOUT'` is the canonical execFileSync timeout signal;
-      // on darwin the kill yields signal 'SIGTERM' with `killed` undefined,
-      // so all three are checked rather than relying on any one platform's
-      // spelling.
-      if (err.code === 'ETIMEDOUT' || err.signal === 'SIGTERM' || err.killed) {
-        assert.fail(
-          'findPlanCountDrift did not complete within PROBE_TIMEOUT_MS: the child probe ' +
-            'process was killed instead of exiting. Catastrophic backtracking (ReDoS) in ' +
-            'the literal tokenizer is the expected cause; an externally killed child would ' +
-            'also land here.',
-        );
-      }
-      throw err;
+    const r = runNode([childPath, guardPath], { timeoutMs: PROBE_TIMEOUT_MS });
+    // The seam reports a timeout kill as TIMED_OUT and any other signal death as KILLED,
+    // independent of the platform's spelling of the kill.
+    if (r.outcome === OUTCOME.TIMED_OUT || r.outcome === OUTCOME.KILLED) {
+      assert.fail(
+        'findPlanCountDrift did not complete within PROBE_TIMEOUT_MS: the child probe ' +
+          'process was killed instead of exiting. Catastrophic backtracking (ReDoS) in ' +
+          'the literal tokenizer is the expected cause; an externally killed child would ' +
+          'also land here.',
+      );
     }
+    assertSeamExit(assert, r, 0, 'findPlanCountDrift probe child');
+    assert.strictEqual(r.stdout, 'done');
   });
 
   test('findRegexLiteralMdMatch semantics: matches genuine plan/summary literals, ' +

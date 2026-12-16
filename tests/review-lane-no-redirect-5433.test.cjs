@@ -13,14 +13,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
 const { createTempProject, cleanup, installSpawnEnv } = require('./helpers.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 // Async on purpose: the in-process fixture servers must keep serving while the child calls them
-// (a sync spawn would block this event loop), so this is not routed through the sync process seam.
-const run = promisify(execFile);
+// (a sync spawn would block this event loop), so the spawn uses the seam's async `holdStdin` path
+// (stdin stays open and unwritten, as with the old promisified execFile).
 const TOOLS = path.resolve(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 
 const COMPLETION = JSON.stringify({ model: 'm', choices: [{ message: { content: 'REVIEW-FROM-CONFIGURED-HOST' } }] });
@@ -60,12 +59,12 @@ describe('openai-http execution requests never follow a redirect (#5433)', () =>
     const runDir = fs.mkdtempSync(path.join(proj, 'run-'));
     const promptFile = path.join(runDir, 'gsd-review-prompt.md');
     fs.writeFileSync(promptFile, 'PLAN-TEXT-WITH-REPO-CONTENT');
-    const { stdout } = await run(
-      process.execPath,
+    const r = await runNode(
       [TOOLS, 'review-lane', 'invoke', '--slug', 'ollama', '--run-dir', runDir, '--repo-root', proj, '--prompt-file', promptFile],
-      { cwd: proj, env: installSpawnEnv(), timeout: PROBE_TIMEOUT_MS },
+      { cwd: proj, env: installSpawnEnv(), timeoutMs: PROBE_TIMEOUT_MS, holdStdin: true },
     );
-    return { result: JSON.parse(stdout), review: fs.readFileSync(path.join(runDir, 'gsd-review-ollama.md'), 'utf8') };
+    assertSeamExit(assert, r, 0, `review-lane invoke failed: ${r.stderr}`);
+    return { result: JSON.parse(r.stdout), review: fs.readFileSync(path.join(runDir, 'gsd-review-ollama.md'), 'utf8') };
   }
 
   for (const code of [301, 302, 307, 308]) {

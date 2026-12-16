@@ -28,7 +28,6 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
@@ -37,6 +36,7 @@ const {
   readWorkflowCombined,
 } = require('./helpers.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook, OUTCOME, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
 const REVIEW_WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'review.md');
@@ -44,8 +44,8 @@ const REPO_ROOT = path.join(__dirname, '..');
 
 function detectShells() {
   const shells = [{ name: 'bash', cmd: 'bash' }];
-  const probe = spawnSync('zsh', ['-c', 'exit 0'], { timeout: PROBE_TIMEOUT_MS, windowsHide: true });
-  if (!probe.error && probe.status === 0) {
+  const probe = runHook('-c', ['exit 0'], { interpreter: 'zsh', timeoutMs: PROBE_TIMEOUT_MS });
+  if (probe.outcome === OUTCOME.EXITED && probe.exitCode === 0) {
     shells.push({ name: 'zsh', cmd: 'zsh' });
   } else {
     // gsd-core#4109: a skipped zsh lane reads identically to a passing one in
@@ -134,13 +134,11 @@ function stageScript(shell, body, root, runDir) {
 
 function runScript(shell, body, root, runDir, env, cwd = root) {
   const scriptPath = stageScript(shell, body, root, runDir);
-  return spawnSync(shell.cmd, [scriptPath], {
+  return runHook(scriptPath, [], {
+    interpreter: shell.cmd,
     cwd,
     env: { ...process.env, ...env },
-    encoding: 'utf8',
-    stdin: 'ignore',
-    timeout: PROBE_TIMEOUT_MS,
-    windowsHide: true,
+    timeoutMs: PROBE_TIMEOUT_MS,
   });
 }
 
@@ -313,7 +311,7 @@ describe('#3301 build_prompt derives and appends a plan coverage manifest', () =
       const fx = buildPlanCopyFixture([]);
       t.after(() => cleanup(fx.root));
       const res = runScript(shell, extractPlanCopyBlock(), fx.root, fx.runDir, fx.env);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const manifest = readIfPresent(path.join(fx.runDir, '.plans-manifest.md'));
       assert.notEqual(manifest, null, '.plans-manifest.md must be written even with zero plans');
       assert.match(manifest, /Total plans in this review: 0/);
@@ -323,7 +321,7 @@ describe('#3301 build_prompt derives and appends a plan coverage manifest', () =
       const fx = buildPlanCopyFixture(['01-PLAN.md']);
       t.after(() => cleanup(fx.root));
       const res = runScript(shell, extractPlanCopyBlock(), fx.root, fx.runDir, fx.env);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const manifest = readIfPresent(path.join(fx.runDir, '.plans-manifest.md'));
       assert.match(manifest, /Total plans in this review: 1/);
       assert.match(manifest, /^- 01$/m);
@@ -333,7 +331,7 @@ describe('#3301 build_prompt derives and appends a plan coverage manifest', () =
       const fx = buildPlanCopyFixture(['12.6-01-PLAN.md', '12.6-02-PLAN.md']);
       t.after(() => cleanup(fx.root));
       const res = runScript(shell, extractPlanCopyBlock(), fx.root, fx.runDir, fx.env);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const manifest = readIfPresent(path.join(fx.runDir, '.plans-manifest.md'));
       assert.match(manifest, /Total plans in this review: 2/);
       assert.match(manifest, /^- 12\.6-01$/m);
@@ -379,7 +377,7 @@ describe('#3301 build_prompt derives and appends a plan coverage manifest', () =
       // markdown template); simulate that so the append target pre-exists.
       fs.writeFileSync(path.join(fx.runDir, 'gsd-review-prompt.md'), '# prompt\n');
       const res = runScript(shell, extractPlanCopyBlock(), fx.root, fx.runDir, fx.env);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const prompt = readIfPresent(path.join(fx.runDir, 'gsd-review-prompt.md'));
       assert.match(prompt, /Plan Coverage Manifest/);
       assert.match(prompt, /^- 01$/m);
@@ -424,7 +422,7 @@ describe('#3301 write_reviews grades each lane against the plan coverage manifes
       });
       t.after(() => cleanup(fx.root));
       const res = runScript(shell, extractCoverageCheckBlock(), fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const cov = readCoverageJson(fx.runDir, 'gemini');
       assert.deepEqual(cov, { complete: true, missing_ids: [], total: 2 });
     });
@@ -438,7 +436,7 @@ describe('#3301 write_reviews grades each lane against the plan coverage manifes
       const fx = buildCoverageFixture(ids, { qwen: body });
       t.after(() => cleanup(fx.root));
       const res = runScript(shell, extractCoverageCheckBlock(), fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const cov = readCoverageJson(fx.runDir, 'qwen');
       assert.strictEqual(cov.complete, false);
       assert.deepEqual(cov.missing_ids, ['07']);
@@ -451,7 +449,7 @@ describe('#3301 write_reviews grades each lane against the plan coverage manifes
       });
       t.after(() => cleanup(fx.root));
       const res = runScript(shell, extractCoverageCheckBlock(), fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const cov = readCoverageJson(fx.runDir, 'codex');
       assert.strictEqual(cov.complete, false, 'unescaped "." would let 12X6-01 wrongly satisfy 12.6-01');
       assert.deepEqual(cov.missing_ids, ['12.6-01']);
@@ -463,7 +461,7 @@ describe('#3301 write_reviews grades each lane against the plan coverage manifes
       });
       t.after(() => cleanup(fx.root));
       const res = runScript(shell, extractCoverageCheckBlock(), fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const cov = readCoverageJson(fx.runDir, 'claude');
       assert.strictEqual(cov.complete, false, 'a preceding hyphen must not count as a boundary for id 04-07');
       assert.deepEqual(cov.missing_ids, ['04-07']);
@@ -475,7 +473,7 @@ describe('#3301 write_reviews grades each lane against the plan coverage manifes
       });
       t.after(() => cleanup(fx.root));
       const res = runScript(shell, extractCoverageCheckBlock(), fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const cov = readCoverageJson(fx.runDir, 'gemini');
       assert.strictEqual(cov.complete, true);
     });
@@ -486,7 +484,7 @@ describe('#3301 write_reviews grades each lane against the plan coverage manifes
       });
       t.after(() => cleanup(fx.root));
       const res = runScript(shell, extractCoverageCheckBlock(), fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       assert.strictEqual(readCoverageJson(fx.runDir, 'ollama'), null, 'a refusal stub must not be graded');
     });
 
@@ -494,7 +492,7 @@ describe('#3301 write_reviews grades each lane against the plan coverage manifes
       const fx = buildCoverageFixture(['01'], { codex: '' });
       t.after(() => cleanup(fx.root));
       const res = runScript(shell, extractCoverageCheckBlock(), fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       assert.strictEqual(readCoverageJson(fx.runDir, 'codex'), null, 'an empty review file must not be graded');
     });
 
@@ -504,7 +502,7 @@ describe('#3301 write_reviews grades each lane against the plan coverage manifes
       });
       t.after(() => cleanup(fx.root));
       const res = runScript(shell, extractCoverageCheckBlock(), fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       assert.strictEqual(
         readCoverageJson(fx.runDir, 'coderabbit'),
         null,
@@ -555,7 +553,7 @@ describe('#4109 gate-check counts every dispatched reviewer under both shells', 
         + '\necho "{\\"dispatched_count\\":${DISPATCHED_COUNT:-0},\\"skipped_count\\":${SKIPPED_COUNT:-0},'
         + '\\"all_lanes_skipped\\":\\"${ALL_LANES_SKIPPED:-false}\\",\\"total_lane_failure\\":\\"${TOTAL_LANE_FAILURE:-false}\\"}"\n';
       const res = runScript(shell, body, fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const out = JSON.parse(res.stdout.trim());
       assert.strictEqual(out.dispatched_count, 2, `expected 2 dispatched slugs, got ${res.stdout}`);
       assert.strictEqual(out.skipped_count, 2, `expected 2 skipped slugs, got ${res.stdout}`);
@@ -570,7 +568,7 @@ describe('#4109 gate-check counts every dispatched reviewer under both shells', 
         + '\necho "{\\"dispatched_count\\":${DISPATCHED_COUNT:-0},\\"skipped_count\\":${SKIPPED_COUNT:-0},'
         + '\\"all_lanes_skipped\\":\\"${ALL_LANES_SKIPPED:-false}\\",\\"total_lane_failure\\":\\"${TOTAL_LANE_FAILURE:-false}\\"}"\n';
       const res = runScript(shell, body, fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const out = JSON.parse(res.stdout.trim());
       assert.strictEqual(out.dispatched_count, 2, `expected 2 dispatched slugs, got ${res.stdout}`);
       assert.strictEqual(out.skipped_count, 1, `expected 1 skipped slug, got ${res.stdout}`);
@@ -585,7 +583,7 @@ describe('#4109 gate-check counts every dispatched reviewer under both shells', 
         + '\necho "{\\"dispatched_count\\":${DISPATCHED_COUNT:-0},\\"skipped_count\\":${SKIPPED_COUNT:-0},'
         + '\\"all_lanes_skipped\\":\\"${ALL_LANES_SKIPPED:-false}\\",\\"total_lane_failure\\":\\"${TOTAL_LANE_FAILURE:-false}\\"}"\n';
       const res = runScript(shell, body, fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const out = JSON.parse(res.stdout.trim());
       assert.strictEqual(out.dispatched_count, 1, `expected 1 dispatched slug, got ${res.stdout}`);
       assert.strictEqual(out.skipped_count, 1, `expected 1 skipped slug, got ${res.stdout}`);
@@ -599,7 +597,7 @@ describe('#4109 gate-check counts every dispatched reviewer under both shells', 
         + '\necho "{\\"dispatched_count\\":${DISPATCHED_COUNT:-0},\\"skipped_count\\":${SKIPPED_COUNT:-0},'
         + '\\"all_lanes_skipped\\":\\"${ALL_LANES_SKIPPED:-false}\\",\\"total_lane_failure\\":\\"${TOTAL_LANE_FAILURE:-false}\\"}"\n';
       const res = runScript(shell, body, fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const out = JSON.parse(res.stdout.trim());
       assert.strictEqual(out.dispatched_count, 3, `expected 3 dispatched slugs, got ${res.stdout}`);
       assert.strictEqual(out.skipped_count, 3, `expected 3 skipped slugs, got ${res.stdout}`);
@@ -615,7 +613,7 @@ describe('#4109 invoke_reviewers dispatches every deduped reviewer exactly once 
       t.after(() => cleanup(fx.root));
       const body = DISPATCH_JOIN_STUB + '\n' + extractDispatchJoinBlock();
       const res = runScript(shell, body, fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const lines = readDispatchLog(fx.runDir);
       assert.deepEqual(lines, ['claude', 'codex']);
     });
@@ -625,7 +623,7 @@ describe('#4109 invoke_reviewers dispatches every deduped reviewer exactly once 
       t.after(() => cleanup(fx.root));
       const body = DISPATCH_JOIN_STUB + '\n' + extractDispatchJoinBlock();
       const res = runScript(shell, body, fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const lines = readDispatchLog(fx.runDir);
       assert.deepEqual(lines, ['claude', 'codex']);
     });
@@ -635,7 +633,7 @@ describe('#4109 invoke_reviewers dispatches every deduped reviewer exactly once 
       t.after(() => cleanup(fx.root));
       const body = DISPATCH_JOIN_STUB + '\n' + extractDispatchJoinBlock();
       const res = runScript(shell, body, fx.root, fx.runDir, fx.env, REPO_ROOT);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, `block failed: ${res.stderr}`);
       const lines = readDispatchLog(fx.runDir);
       assert.deepEqual(lines, ['claude', 'codex', 'gemini']);
     });

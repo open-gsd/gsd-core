@@ -12,7 +12,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, waitFor } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -747,13 +746,13 @@ describe('never fails a session (ADR-7025 Decision 5)', () => {
   });
 
   function runScript(stdin, env) {
-    return spawnSync(process.execPath, [HOOK], { input: stdin, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: tmp(), override: { GSD_HOME: tmp(), ...env } }) });
+    return runHook(HOOK, [], { input: stdin, timeoutMs: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: tmp(), override: { GSD_HOME: tmp(), ...env } }) });
   }
 
   for (const [label, stdin] of [['empty stdin', ''], ['garbage', 'not json'], ['an array', '[]'], ['null', 'null'], ['a number', '5']]) {
     test(`scriptNeverExitsNonZero: ${label}`, () => {
       const r = runScript(stdin);
-      assert.equal(r.status, 0);
+      assertSeamExit(assert, r, 0);
       assert.equal(r.stdout, '');
     });
   }
@@ -763,7 +762,7 @@ describe('never fails a session (ADR-7025 Decision 5)', () => {
     write(path.join(cwd, '.planning', 'config.json'), { autopause: { enabled: false } });
     const before = snapshot(cwd);
     const r = runScript(JSON.stringify({ session_id: 's1', cwd, hook_event_name: 'SessionStart', source: 'clear' }));
-    assert.equal(r.status, 0);
+    assertSeamExit(assert, r, 0);
     assert.equal(r.stdout, '');
     assert.deepEqual(snapshot(cwd), before);
   });
@@ -1061,8 +1060,8 @@ describe('end to end: pause, clear, resume on a scratch git project', { skip: e2
 
   const git = (cwd, ...args) => {
     const emptyConfig = emptyGitConfig();
-    const r = spawnSync('git', args, { cwd, timeout: PROBE_TIMEOUT_MS, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_SYSTEM: emptyConfig } }) });
-    if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+    const r = runGit(args, { cwd, timeoutMs: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_SYSTEM: emptyConfig } }) });
+    assertSeamExit(assert, r, 0, `git ${args.join(' ')}`);
     return r.stdout;
   };
 

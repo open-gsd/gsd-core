@@ -13,11 +13,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const yaml = require('js-yaml');
 const { cleanup } = require('./helpers.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { runNode, OUTCOME, formatSeamResult } = require('./helpers/process-seam.cjs');
+const { runNode, runHook, OUTCOME, formatSeamResult, assertSeamExit, requireExited } = require('./helpers/process-seam.cjs');
 
 const {
   ChangelogNotesError,
@@ -57,13 +56,6 @@ const CHANGELOG = [
 
 const shellSingleQuote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
 
-// bash is spawned directly (the seam has no bash runner); a timeout or spawn
-// failure must not read as an ordinary non-zero exit.
-function assertBashExited(res) {
-  assert.equal(res.error, undefined, `bash did not run to completion: ${res.error && res.error.message}`);
-  assert.equal(res.signal, null, `bash was killed by ${res.signal}`);
-}
-
 // Symlink creation can be refused (Windows without privilege, restricted FS):
 // skip visibly rather than pass with no assertions.
 function trySymlink(t, target, linkPath) {
@@ -102,7 +94,8 @@ describe('release.yml finalize step bodies under a real bash (#5922)', () => {
     return body;
   }
 
-  // Bounded by PROBE_TIMEOUT_MS on bash itself. process-seam offers no process-group
+  // Bounded by PROBE_TIMEOUT_MS on bash itself, run through runHook with the bash
+  // interpreter (`bash -e -c <body>`). process-seam offers no process-group
   // kill, so a hung grandchild would outlive a timeout; the inner commands are a
   // short-lived node CLI and a fake gh that exits immediately.
   test('executing the step publishes a non-empty What\'s Changed from the promoted CHANGELOG', {
@@ -131,14 +124,13 @@ describe('release.yml finalize step bodies under a real bash (#5922)', () => {
         { mode: 0o755 },
       );
 
-      const res = spawnSync('bash', ['-e', '-c', `${stepBody(buildStep, work)}\n${finalizeStep.run}`], {
+      const res = runHook('-e', ['-c', `${stepBody(buildStep, work)}\n${finalizeStep.run}`], {
+        interpreter: 'bash',
         cwd: REPO_ROOT,
-        encoding: 'utf8',
-        timeout: PROBE_TIMEOUT_MS,
+        timeoutMs: PROBE_TIMEOUT_MS,
         env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, VERSION: '1.20.1', RUNNER_TEMP: tmp },
       });
-      assertBashExited(res);
-      assert.equal(res.status, 0, res.stderr);
+      assertSeamExit(assert, res, 0, res.stderr);
 
       const call = JSON.parse(fs.readFileSync(record, 'utf8'));
       assert.deepEqual(call.args.slice(0, 2), ['release', 'create']);
@@ -170,14 +162,16 @@ describe('release.yml finalize step bodies under a real bash (#5922)', () => {
         `#!/usr/bin/env node\nrequire('fs').writeFileSync(${JSON.stringify(called)}, 'x');\n`,
         { mode: 0o755 },
       );
-      const res = spawnSync('bash', ['-e', '-c', stepBody(buildStep, work)], {
-        cwd: REPO_ROOT,
-        encoding: 'utf8',
-        timeout: PROBE_TIMEOUT_MS,
-        env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, VERSION: '9.9.9', RUNNER_TEMP: tmp },
-      });
-      assertBashExited(res);
-      assert.notEqual(res.status, 0);
+      const res = requireExited(
+        runHook('-e', ['-c', stepBody(buildStep, work)], {
+          interpreter: 'bash',
+          cwd: REPO_ROOT,
+          timeoutMs: PROBE_TIMEOUT_MS,
+          env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, VERSION: '9.9.9', RUNNER_TEMP: tmp },
+        }),
+        'build step with no CHANGELOG section',
+      );
+      assert.notEqual(res.exitCode, 0);
       assert.equal(fs.existsSync(called), false);
       assert.equal(fs.existsSync(path.join(tmp, 'release-notes.md')), false, 'no empty body file');
     } finally {

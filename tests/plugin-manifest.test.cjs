@@ -27,6 +27,7 @@ const { MANAGED_HOOKS } = require(path.join(ROOT, 'hooks', 'managed-hooks-regist
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { loaderSpawnEnv, loaderSpawnArgs } = require('./helpers/claude-loader-env.cjs');
+const { runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { BLOCKING_GUARD_TIMEOUT_S, BLOCKING_GUARD_NAMES } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'runtime-hooks-surface.cjs'));
 
@@ -556,16 +557,18 @@ describe('C: plugin.json schema validation', () => {
     () => {
       const pluginRoot = buildValidationPluginRoot();
       try {
-        const result = spawnSync('claude', ['plugin', 'validate', pluginRoot, '--strict'], {
+        // runHook with an explicit interpreter runs `claude plugin validate ...`: the seam has no generic runner.
+        const result = runHook('plugin', ['validate', pluginRoot, '--strict'], {
+          interpreter: 'claude',
           cwd: ROOT,
-          encoding: 'utf-8',
-          timeout: PROBE_TIMEOUT_MS,
+          timeoutMs: PROBE_TIMEOUT_MS,
           env: claudeCliEnv(),
         });
-        assert.equal(
-          result.status,
+        assertSeamExit(
+          assert,
+          result,
           0,
-          `claude plugin validate ${pluginRoot} --strict exited with ${result.status}.\nstdout: ${result.stdout}\nstderr: ${result.stderr}`
+          `claude plugin validate ${pluginRoot} --strict exited with ${result.exitCode}.\nstdout: ${result.stdout}`
         );
       } finally {
         cleanup(pluginRoot);
@@ -1326,8 +1329,8 @@ describe('H: skills surface projection (#1596)', () => {
     // #6091: no credential or provider variable, offline npm, and hooks disabled, so this run neither authenticates
     // (no model call on the developer's account) nor lets the SessionStart update worker reach the registry.
     const env = loaderSpawnEnv(process.env, isolatedEnv({ home, claudeConfigDir: path.join(home, '.claude'), override: { GSD_HOME: home } }));
-    const probe = spawnSync('claude', ['--version'], { encoding: 'utf-8', timeout: PROBE_TIMEOUT_MS, env });
-    if (probe.error || probe.status !== 0) { t.skip('claude CLI not on PATH'); return; }
+    const probe = runHook('--version', [], { interpreter: 'claude', timeoutMs: PROBE_TIMEOUT_MS, env });
+    if (probe.outcome !== OUTCOME.EXITED || probe.exitCode !== 0) { t.skip(`claude CLI not on PATH (${probe.summary})`); return; }
     const res = spawnSync('claude', loaderSpawnArgs(ROOT), { encoding: 'utf-8', timeout: CLAUDE_PLUGIN_DETAILS_TIMEOUT_MS, env, cwd: ROOT, input: '' });
     const init = (res.stdout || '').split('\n').map((line) => {
       try { return JSON.parse(line); } catch { return null; }

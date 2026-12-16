@@ -288,16 +288,15 @@ test('renderPendingTodosMarkdown: non-string path keeps the empty-link fallback'
 
 // ─── pending_read_ok / pending_todos_markdown via the real CLI surface ─────
 
-const { spawnSync } = require('node:child_process');
+const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 function runQueryInitTodos(cwd) {
   const gsdTools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
-  const result = spawnSync(process.execPath, [gsdTools, 'query', 'init.todos'], {
+  const result = runNode([gsdTools, 'query', 'init.todos'], {
     cwd,
-    encoding: 'utf8',
-    timeout: PROBE_TIMEOUT_MS,
+    timeoutMs: PROBE_TIMEOUT_MS,
   });
-  assert.equal(result.status, 0, `gsd_run query init.todos failed: ${result.stderr}`);
+  assertSeamExit(assert, result, 0, `gsd_run query init.todos failed: ${result.stderr}`);
   return JSON.parse(result.stdout);
 }
 

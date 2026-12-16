@@ -1161,9 +1161,8 @@ describe('#5501: Claude skill/command bodies rewrite the bare ~/.claude and $HOM
 
 describe('#5501: spawned installer — --config-dir skills find gsd-tools under the install path', () => {
   const { before, after } = require('node:test');
-  const { spawnSync } = require('child_process');
   const { cleanup } = require('./helpers.cjs');
-  const { runNode } = require('./helpers/process-seam.cjs');
+  const { requireExited, runHook, runNode } = require('./helpers/process-seam.cjs');
   const { INSTALL_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const { INSTALL_SCRIPT, installerEnv } = require('./helpers/install-shared.cjs');
   const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
@@ -1229,13 +1228,13 @@ describe('#5501: spawned installer — --config-dir skills find gsd-tools under 
     assert.ok(launcher, 'expected the runtime launcher line in gsd-discuss-phase');
     // A minimal env: no CLAUDE_CONFIG_DIR or other runtime homes, cwd outside
     // any project, so only the install-path default can find gsd-tools.
-    const r = spawnSync('bash', ['-c', `${launcher}\nprintf '%s' "$GSD_TOOLS"`], {
+    const r = requireExited(runHook('-c', [`${launcher}\nprintf '%s' "$GSD_TOOLS"`], {
+      interpreter: 'bash',
       cwd: runCwd,
       env: isolatedEnv({ home, path: process.env.PATH, base: {} }),
-      encoding: 'utf8',
-      timeout: PROBE_TIMEOUT_MS,
-    });
-    assert.strictEqual(r.status, 0, `launcher failed:\n${r.stdout}\n${r.stderr}`);
+      timeoutMs: PROBE_TIMEOUT_MS,
+    }), 'staged discuss-phase launcher');
+    assert.strictEqual(r.exitCode, 0, `launcher failed:\n${r.stdout}\n${r.stderr}`);
     assert.strictEqual(r.stdout, path.join(configDir, 'gsd-core', 'bin', 'gsd-tools.cjs'));
   });
 });
