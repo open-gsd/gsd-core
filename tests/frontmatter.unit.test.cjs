@@ -3130,24 +3130,26 @@ describe('#4863: the unterminated-block key probe retries at most MAX_PREFIX_RET
     test(`an unterminated region whose parseable prefix is MAX_PREFIX_RETRIES ${name} lines back ${warns ? 'warns' : 'does not warn (the textual lower bound is 0)'}`, () => {
       const text = quotedRegion(MAX_PREFIX_RETRIES + delta);
       assert.equal(neverClosesWarnings(text), warns ? 1 : 0);
-      // Two loads per attempt (the colon repair is the second), the whole region first; never more than 32 retries.
+      // Two loads per attempt (the anchor check, then the parse), the whole region first; never more than 32 retries.
       assert.equal(loadInputs(text).length, 2 + 2 * Math.min(MAX_PREFIX_RETRIES + delta, MAX_PREFIX_RETRIES));
     });
   }
 
-  test('an unterminated 70 KB region of quoted keys that ends in a malformed line still warns (the retry is one line back)', () => {
+  test('an unterminated 70 KB region of quoted keys that ends in a malformed line still warns (the cap cut drops the malformed tail)', () => {
     let text = '---\n';
-    for (let i = 0; Buffer.byteLength(text) < 70 * 1024; i++) text += `  "k${i}": v${i}\n`;
+    // Long lines keep the line count (and so the per-line work of a mutation run) small; the bytes are what matter.
+    for (let i = 0; Buffer.byteLength(text) < 70 * 1024; i++) text += `  "k${i}": ${'v'.repeat(120)}\n`;
     text += '  bad: [a, b\n';
     assert.ok(Buffer.byteLength(text) > FRONTMATTER_PARSE_CAP_BYTES);
     assert.equal(neverClosesWarnings(text), 1);
   });
 
   // Malformed lines `  ]` after a first key padded to the exact region size. The first load is the whole region; the third
-  // (after the whole region's own colon-repair load) is the first retry: the region minus its last line, or, for a region over
-  // the cap, the region cut at a line boundary within the cap, minus its last line.
+  // (after the whole region's own anchor-check and parse loads) is the first retry: the region minus its last line, or, for a region over
+  // the cap, the region cut at a line boundary within the cap, minus its last line. The padding is one long line, so the region
+  // has a few hundred lines, not tens of thousands; 100 malformed lines keep the parseable `"b"` prefix beyond every retry.
   const paddedRegion = (regionBytes) => {
-    const rest = '  "b": 2\n' + '  ]\n'.repeat(15000) + '  ]';
+    const rest = '  "b": 2\n' + '  ]\n'.repeat(100) + '  ]';
     const pad = regionBytes - Buffer.byteLength('  "a": \n') - Buffer.byteLength(rest);
     return `---\n  "a": ${'x'.repeat(pad)}\n${rest}`;
   };
@@ -3161,17 +3163,10 @@ describe('#4863: the unterminated-block key probe retries at most MAX_PREFIX_RET
       assert.equal(inputs[0], FRONTMATTER_PARSE_CAP_BYTES + delta);
       assert.equal(inputs[2], FRONTMATTER_PARSE_CAP_BYTES - firstRetryShortBy);
       assert.ok(inputs.every((bytes, n) => n < 2 || bytes <= FRONTMATTER_PARSE_CAP_BYTES));
-      assert.ok(inputs.length <= 2 + 2 * MAX_PREFIX_RETRIES, `${inputs.length} parser loads`);
+      // No prefix within 32 retries parses, so the probe makes exactly MAX_PREFIX_RETRIES retries of two loads each.
+      assert.equal(inputs.length, 2 + 2 * MAX_PREFIX_RETRIES);
     });
   }
-
-  test('a 1 MB unterminated region makes at most MAX_PREFIX_RETRIES retries, each within the cap', () => {
-    const text = `---\n  "a": 1\n${'  ]\n'.repeat(262144)}`;
-    const inputs = loadInputs(text);
-    assert.equal(inputs[0] > 1024 * 1024 - 8, true);
-    assert.ok(inputs.every((bytes, n) => n < 2 || bytes <= FRONTMATTER_PARSE_CAP_BYTES));
-    assert.equal(inputs.length, 2 + 2 * MAX_PREFIX_RETRIES);
-  });
 
   test('extractFrontmatter on an unterminated region counts its bytes, not its characters', () => {
     // 2-byte characters: under the cap by characters, over it by bytes.
@@ -3180,5 +3175,29 @@ describe('#4863: the unterminated-block key probe retries at most MAX_PREFIX_RET
     assert.ok(text.length < FRONTMATTER_PARSE_CAP_BYTES && Buffer.byteLength(text) > FRONTMATTER_PARSE_CAP_BYTES);
     const inputs = loadInputs(text);
     assert.ok(inputs.every((bytes, n) => n < 2 || bytes <= FRONTMATTER_PARSE_CAP_BYTES));
+    // The cut keeps the first line and two `  ]`, the second ending exactly on the cap (a line that ends on the cap is kept);
+    // the first retry drops it and parses the first line and one `  ]`.
+    assert.equal(inputs[2], FRONTMATTER_PARSE_CAP_BYTES - 5);
+  });
+
+  test('a CRLF region over the cap by its carriage returns alone is cut without reading past its last line', () => {
+    // The cut counts lines without their `\r`, so this region (CAP + 5 bytes) fits whole (CAP - 4 counted): the loop must stop
+    // at the last line, and the retries run down to the first line alone (CAP - 45 bytes). The whole region costs three loads:
+    // the anchor check, the parse, and the colon repair's re-parse of the region rejoined without its `\r` (CAP - 5 bytes).
+    const text = `---\n  "a": ${'x'.repeat(FRONTMATTER_PARSE_CAP_BYTES - 52)}${'\r\n  ]'.repeat(10)}`;
+    assert.equal(Buffer.byteLength(text) - 4, FRONTMATTER_PARSE_CAP_BYTES + 5);
+    const inputs = loadInputs(text);
+    assert.equal(inputs[2], FRONTMATTER_PARSE_CAP_BYTES - 5);
+    assert.ok(inputs.every((bytes, n) => n < 2 || bytes <= FRONTMATTER_PARSE_CAP_BYTES));
+    assert.equal(inputs[inputs.length - 1], FRONTMATTER_PARSE_CAP_BYTES - 45);
+  });
+
+  test('the cap cut counts each kept line with its newline', () => {
+    // A first line of CAP - 8 bytes, then `  ]` lines: counting each line's newline, the cut keeps the first line and one `  ]`
+    // (CAP - 3 bytes counted) and the first retry parses the first line alone; a cut that skipped the newline in its test
+    // would keep one more `  ]`.
+    const text = `---\n  "a": ${'x'.repeat(FRONTMATTER_PARSE_CAP_BYTES - 15)}\n${'  ]\n'.repeat(40)}  ]`;
+    assert.ok(Buffer.byteLength(text) > FRONTMATTER_PARSE_CAP_BYTES);
+    assert.equal(loadInputs(text)[2], FRONTMATTER_PARSE_CAP_BYTES - 8);
   });
 });

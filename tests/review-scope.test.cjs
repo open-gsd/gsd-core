@@ -2408,6 +2408,20 @@ describe('#4863 frontmatter is parsed only when it is closed and within its cap'
 
   // The probe's own boundary rows (the 32-retry limit, the cap cut, bytes not characters) and the non-mapping-root marker
   // live in tests/frontmatter.unit.test.cjs, the file the frontmatter mutation shard runs; the rows here cover the readers.
+  // A 1 MB region is kept out of the frontmatter mutation shard's files (its per-line work, re-run per mutant, is the cost);
+  // the shard's padded-region rows pin the same 32-retry bound at the cap.
+  test('a 1 MB unterminated region makes exactly MAX_PREFIX_RETRIES retries, each within the cap', () => {
+    const inputs = [];
+    const original = yaml.load;
+    yaml.load = function recording(source, ...rest) { inputs.push(Buffer.byteLength(source)); return original.call(this, source, ...rest); };
+    const writer = process.stderr.write;
+    process.stderr.write = () => true;
+    try { frontmatterModule.extractFrontmatter(`---\n  "a": 1\n${'  ]\n'.repeat(262144)}`); } finally { yaml.load = original; process.stderr.write = writer; }
+    assert.equal(inputs[0] > 1024 * 1024 - 8, true);
+    assert.ok(inputs.every((bytes, n) => n < 2 || bytes <= FRONTMATTER_PARSE_CAP_BYTES));
+    assert.equal(inputs.length, 2 + 2 * MAX_PREFIX_RETRIES);
+  });
+
   const quotedRegion = (malformedLines) => `---\n  "a": 1\n  "b": 2\n${'  ]\n'.repeat(malformedLines - 1)}  ]`;
 
   describe('plan selection reads gap_closure from a closed block only', () => {
