@@ -286,9 +286,9 @@ describe('PR template links (#5427)', () => {
       [`<a title="${'x'.repeat(2100)}" href="r1.md">x</a>`, r1],
       [
         '<picture><source srcset="r1.md 2x, r2.md 1x"><img src="r3.md"></picture>',
-        [['relative', 'r3.md'], ['relative', 'r1.md'], ['relative', 'r2.md']],
+        [['relative', 'r1.md'], ['relative', 'r2.md'], ['relative', 'r3.md']],
       ],
-      ['<img srcset="r4.md, r5.md 2x" src="r6.md">', [['relative', 'r6.md'], ['relative', 'r4.md'], ['relative', 'r5.md']]],
+      ['<img srcset="r4.md, r5.md 2x" src="r6.md">', [['relative', 'r4.md'], ['relative', 'r5.md'], ['relative', 'r6.md']]],
       ['x href=r7.md y', [['relative', 'r7.md']]],
       ['[a\nb]: r1.md\n\n[x][a b]', r1],
       ['[a\\]b]: r1.md\n\n[x][a\\]b]', r1],
