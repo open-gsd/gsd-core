@@ -163,7 +163,7 @@ module.exports = {
       const at = text.indexOf(`${STOP} A failing`);
       if (at === -1) return 'no stop report';
       const paragraph = squash(text.slice(at, text.indexOf('\n\n', at) === -1 ? text.length : text.indexOf('\n\n', at)));
-      for (const part of ['a failed annotated render', 'names the gate', 'the render error', '`${QUICK_DIR}`', 'the commits left behind', 'not recorded', 'does not offer `/gsd:quick resume', 'Skip Steps 6.25, 6.5, 7 and 8']) {
+      for (const part of ['a failed annotated render', 'names the gate', 'its message', 'the render error', '`${QUICK_DIR}`', 'the commits left behind', 'not recorded', 'does not offer `/gsd:quick resume', 'Skip Steps 6.25, 6.5, 7 and 8']) {
         if (!paragraph.includes(part)) return `missing: ${part}`;
       }
       return true;

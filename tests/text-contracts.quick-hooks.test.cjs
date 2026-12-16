@@ -217,6 +217,9 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
       return replaceOnce('**Annotated hooks (ADR-6178 D2):**', `\`\`\`bash\n${line}\n\`\`\`\n\n**Annotated hooks (ADR-6178 D2):**`)(replaceOnce(`${line}\n`, '')(text));
     },
   }, /must sit in Step 5 before the legacy one.* \(not in Step 5 before the legacy call\)/],
+  ['theStopReportWithoutTheGateMessage', {
+    [QUICK]: replaceOnce('names the gate and its message', 'names the gate'),
+  }, /skip Steps 6\.25 to 8 \(missing: its message\)/],
   ['planPreWithoutTheGateStop', {
     [QUICK]: replaceOnce(' A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** in Step 6.', ''),
   }, /a gate stop its stop report \(plan:pre: no gate stop\)/],
