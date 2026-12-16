@@ -6,6 +6,7 @@ const {
   parseNamedArgs,
   parseMultiwordArg,
 } = require('../gsd-core/bin/lib/command-arg-projection.cjs');
+const { specFor } = require('../gsd-core/bin/lib/cli-surface.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 const { runCli } = require('./helpers/cli-negative.cjs');
@@ -1193,6 +1194,34 @@ describe('parseNamedArgs singleFlags (#6978)', () => {
       }
     });
   }
+
+  // Required fast-check property (parsers get one), on find-phase's shipped spec: any two `--milestone` values, each a
+  // milestone version with or without a leading `v` or any string at all, each in the space form or the `=` form, are
+  // refused with `usage` naming the flag, wherever they sit among the phase and other tokens. One occurrence of the
+  // same value parses, so the refusal comes from the repetition.
+  test('fc: a --milestone given twice, in either form, is refused with usage', () => {
+    const spec = specFor('find-phase');
+    const version = fc.tuple(fc.constantFrom('', 'v'), fc.stringMatching(/^\d[A-Za-z0-9._-]{0,62}$/)).map(([v, rest]) => v + rest);
+    const value = fc.oneof(version, fc.string());
+    const occurrence = fc.tuple(fc.boolean(), value).map(([eq, v]) => (eq ? [`--milestone=${v}`] : ['--milestone', v]));
+    const other = fc.array(fc.oneof(fc.constantFrom('01', 'extra', '--json'), fc.stringMatching(/^[a-z0-9]{1,8}$/)), { maxLength: 3 });
+    fc.assert(
+      fc.property(occurrence, occurrence, other, other, (first, second, middle, after) => {
+        const argv = ['01', ...first, ...middle, ...second, ...after];
+        const result = parseNamedArgs(argv, spec);
+        assert.strictEqual(result.ok, false, JSON.stringify(argv));
+        assert.strictEqual(result.kind, 'InvalidArgs', JSON.stringify(argv));
+        assert.strictEqual(result.arg, '--milestone', JSON.stringify(argv));
+        assert.strictEqual(result.exitReason, 'usage', JSON.stringify(argv));
+      }),
+    );
+    fc.assert(
+      fc.property(version, fc.boolean(), (v, eq) => {
+        const once = parseNamedArgs(['01', ...(eq ? [`--milestone=${v}`] : ['--milestone', v])], spec);
+        assert.deepStrictEqual(once, { ok: true, data: { milestone: v } });
+      }),
+    );
+  });
 
   test('singleFlags must be a subset of valueFlags and cannot be repeatable', () => {
     assert.throws(
