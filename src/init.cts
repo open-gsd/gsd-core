@@ -52,6 +52,7 @@ import planDocument = require('./plan-document.cjs');
 import { readRecordedPlanTotal } from './state-transition.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveReportedRuntime } from './host-runtime-detection.cjs';
+import { advisorNoticeFor } from './session-advisor.cjs';
 import { tryWithinRoot, loadTrustedGlobalRoots, PathAcceptance } from './security.cjs';
 import { getGlobalSkillDir, getGlobalSkillDisplayPath, getGlobalSkillsBase, getGlobalConfigDir } from './runtime-homes.cjs';
 import { resolveRuntimeNameFromCandidates, UnknownRuntimeError } from './runtime-name-policy.cjs';
@@ -1093,6 +1094,12 @@ function flagOrFalse<T extends object>(config: T, key: keyof T): T[keyof T] | fa
   return value === undefined ? false : value;
 }
 
+/** The lower-cased `model_profile` of a loaded config, `balanced` when unset (#6208/#4796). */
+function advisorProfile(config: { model_profile?: unknown }): string {
+  const p = config.model_profile;
+  return typeof p === 'string' && p.length > 0 ? p.toLowerCase() : 'balanced';
+}
+
 function cmdInitExecutePhase(
   ctx: ProjectContext,
   phase: string,
@@ -1295,6 +1302,9 @@ function cmdInitExecutePhase(
 
   // #2932/#2992 (Phase 5/6.1): additive, optional field — degrades to null, never throws.
   result['section_manifest'] = buildSectionManifestField(ctx, phaseInfo, options, 'execute-phase');
+
+  // #6208/#4796: Claude Code session-advisor preamble line (null when none applies).
+  result['advisor_notice'] = advisorNoticeFor(ctx, 'execute-phase', advisorProfile(config));
 
   output(withProjectRoot(ctx, result), raw);
 }
@@ -1564,6 +1574,9 @@ function cmdInitPlanPhase(
 
   // #2992 (Phase 6.1): additive, optional field — degrades to null, never throws.
   result['section_manifest'] = buildSectionManifestField(ctx, phaseInfo, options, 'plan-phase');
+
+  // #6208/#4796: Claude Code session-advisor preamble line (null when none applies).
+  result['advisor_notice'] = advisorNoticeFor(ctx, 'plan-phase', advisorProfile(config));
 
   // #2401: prior-phase verify commands, surfaced UNGATED — additive field, never
   // conditioned on context_window. Before this, the planner only inherited
@@ -3985,6 +3998,9 @@ function cmdInitDebug(ctx: ProjectContext, raw: boolean, options: Record<string,
   // until #3128). null means "read everything", which is NOT the same as a
   // computed empty selection.
   result['section_manifest'] = buildSectionManifestField(ctx, null, options, 'debug', {});
+
+  // #6208/#4796: Claude Code session-advisor preamble line (null when none applies).
+  result['advisor_notice'] = advisorNoticeFor(ctx, 'debug', advisorProfile(config));
 
   output(withProjectRoot(ctx, result), raw);
 }
