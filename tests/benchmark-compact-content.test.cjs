@@ -523,6 +523,13 @@ describe('baseline shape parity across the two benchmark scripts (#6904)', () =>
       const shiftedLive = { ...live, aggregate: { ...live.aggregate, offTokens: live.aggregate.offTokens + 1 } };
       fs.writeFileSync(baselinePath, JSON.stringify(clean, null, 2));
       assert.notStrictEqual(mod.formatDriftReport(baselinePath, shiftedLive), mod.formatDriftReport(baselinePath, live));
+
+      // A string count prints the same per-item drift line as the number it spells, and the derivation skips it,
+      // so these two reports differ in the aggregate derived from the baseline's items.
+      const skipped = JSON.parse(JSON.stringify(drifted));
+      const first = Object.keys(skipped[itemsKey])[0];
+      skipped[itemsKey][first].offTokens = String(skipped[itemsKey][first].offTokens);
+      assert.notStrictEqual(reportFor(skipped), reportFor(drifted));
     });
 
     test(`${name}: deriving the baseline aggregate skips entries without finite counts`, () => {
