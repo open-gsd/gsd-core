@@ -461,6 +461,31 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.equal(status(root, phaseDir).status, 'skipped');
   });
 
+  // Nit 1 on #7070 (2026-12-16): the cap's boundary, limit-1, limit and limit+1. A record of exactly 4096 bytes is
+  // still a record, so a `>` turned `>=` in either size check (the lstat in gatesRecordedForPlanSet, or
+  // platformReadBytesSync's) fails the 4096 row.
+  const GATES_RECORD_MAX_BYTES = 4096;
+  const recordOfSize = (digest, bytes) => {
+    const head = `{"plan_set_digest": ${JSON.stringify(digest)}`;
+    const tail = '}\n';
+    return head + ' '.repeat(bytes - head.length - tail.length) + tail;
+  };
+  for (const [bytes, read] of [
+    [GATES_RECORD_MAX_BYTES - 1, true],
+    [GATES_RECORD_MAX_BYTES, true],
+    [GATES_RECORD_MAX_BYTES + 1, false],
+  ]) {
+    test(`a matching gates record of ${bytes} bytes ${read ? 'is read as the record' : 'is refused as over the cap'}`, (t) => {
+      const { root, phaseDir } = project(t, OFF);
+      const { plan_set_digest: digest } = recordGates(root, phaseDir);
+      const record = path.join(phaseDir, 'GATES.json');
+      fs.writeFileSync(record, recordOfSize(digest, bytes));
+      assert.equal(fs.statSync(record).size, bytes);
+      assert.equal(verification.gatesRecordedForPlanSet(phaseDir, resolveProjectContext(root)), read);
+      assert.equal(status(root, phaseDir).status, read ? 'skipped' : 'missing');
+    });
+  }
+
   test('a gates record that grows past the size cap after its lstat is not parsed (the cap holds on the descriptor)', (t) => {
     const { root, phaseDir } = project(t, OFF);
     const { plan_set_digest: digest } = recordGates(root, phaseDir);
@@ -500,7 +525,8 @@ describe('#6943: platformReadBytesSync refuses a file past maxBytes', () => {
     return file;
   };
 
-  test('at the cap the file is read whole; one byte past it is EFBIG; without maxBytes nothing changes', (t) => {
+  test('one byte under the cap and at it the file is read whole; one byte past it is EFBIG; without maxBytes nothing changes', (t) => {
+    assert.deepEqual(platformReadBytesSync(fileOf(t, Buffer.alloc(15, 'a')), { maxBytes: 16 }), Buffer.alloc(15, 'a'));
     const at = fileOf(t, Buffer.alloc(16, 'a'));
     assert.deepEqual(platformReadBytesSync(at, { maxBytes: 16 }), Buffer.alloc(16, 'a'));
     const past = fileOf(t, Buffer.alloc(17, 'a'));
