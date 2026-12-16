@@ -31,11 +31,14 @@ const CONTRIBUTING_ANCHOR = new RegExp(
 const LINK_TEXT_END = /\]\(/g;
 const DEFINITION_LABEL_END = /(?<!(?:^|[^\\])\[\^[^[\]\s\\]{1,999})\]:/gm;
 const URL_ATTRIBUTE = /(?:^|[\s/"'])(?:href|src|srcset|cite|poster|longdesc|background|action|formaction)(?=[\s=])/gim;
-const LINK_DESTINATION = /<?((?:[^\s>)[\]]|[[\]](?![(:])){0,2048})/y;
-const DEFINITION_DESTINATION = /<?((?:[^\s>[\]]|[[\]](?![(:])){0,2048})/y;
+const LINK_DESTINATION = /((?:\\(?:[^\s[\]]|[[\]](?![(:]))|[^\s>)[\]\\]|[[\]](?![(:])){0,2048})/y;
+const DEFINITION_DESTINATION = /((?:\\(?:[^\s[\]]|[[\]](?![(:]))|[^\s>[\]\\]|[[\]](?![(:])){0,2048})/y;
 const UNQUOTED_VALUE = /[^\s>=]{0,2048}/y;
 const SPACE = /\s/;
 const isSpace = (ch) => SPACE.test(ch);
+const isGap = (ch) => ch === '>' || isSpace(ch);
+// A backslash before ASCII punctuation is an escape GitHub removes from a destination.
+const unescape = (dest) => dest.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 
 // The index of the first character at or after `at` that `skip` does not accept.
 function skipWhile(text, at, skip) {
@@ -49,6 +52,13 @@ function captureAt(re, text, at) {
   re.lastIndex = at;
   const match = re.exec(text);
   return match[1] ?? match[0];
+}
+
+// The destination after a link marker: past any gap, an opening `<` and the space after it.
+function destinationAt(re, text, at) {
+  let start = skipWhile(text, at, isGap);
+  if (text[start] === '<') start = skipWhile(text, start + 1, isSpace);
+  return unescape(captureAt(re, text, start));
 }
 
 // An attribute's value after `name`, or null when no `=` follows. Quotes are taken as a browser takes them.
@@ -126,13 +136,12 @@ function visibleText(md) {
 
 function destinationsOf(md) {
   const text = visibleText(md);
-  const isGap = (ch) => ch === '>' || isSpace(ch);
   const found = [];
   for (const m of text.matchAll(LINK_TEXT_END)) {
-    found.push(captureAt(LINK_DESTINATION, text, skipWhile(text, m.index + 2, isGap)));
+    found.push(destinationAt(LINK_DESTINATION, text, m.index + 2));
   }
   for (const m of text.matchAll(DEFINITION_LABEL_END)) {
-    const dest = captureAt(DEFINITION_DESTINATION, text, skipWhile(text, m.index + 2, isGap));
+    const dest = destinationAt(DEFINITION_DESTINATION, text, m.index + 2);
     if (dest) found.push(dest);
   }
   for (const m of text.matchAll(URL_ATTRIBUTE)) {
