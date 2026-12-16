@@ -313,7 +313,11 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     assert.equal(res.exitCode, 1, res.stderr);
     assert.equal(file, null);
   });
-  test('halts, leaving no temp file, when the guard text fits but its ok line cannot be appended', { skip: process.platform === 'win32' ? 'ulimit -f is POSIX-only' : false }, (t) => {
+  // On macos-latest the premise probe below exits 1 with nothing on stderr, so the fixture cannot set up its case
+  // there; the row is skipped by name on macOS, and on Linux its probe is asserted.
+  const appendLimitSkip = process.platform === 'win32' ? 'ulimit -f is POSIX-only'
+    : process.platform === 'darwin' ? 'macOS: the ulimit -f premise probe fails on macos-latest' : false;
+  test('halts, leaving no temp file, when the guard text fits but its ok line cannot be appended', { skip: appendLimitSkip }, (t) => {
     const { lane } = makeOrchestratorLane(t, 'gsd-5080-append-');
     // bash's `ulimit -f` counts 1024-byte blocks: the heredoc's output (guard text plus a newline) ends 10 bytes short
     // of the 4-block limit, so the guard text is written and the ok line that follows it is not.
@@ -323,11 +327,6 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     // The fixture's premise, checked in the same kind of shell: the guard text fits, and 40 more bytes do not.
     const probe = path.join(lane, 'limit-probe');
     const pre = bash(`${limit}printf '%s\\n' ${shellQuote(guard)} > ${shellQuote(bashPath(probe))} && ! printf '%040d\\n' 0 | cat >> ${shellQuote(bashPath(probe))}`, lane);
-    if (pre.exitCode !== 0 && process.platform === 'darwin') {
-      // On macos-latest (bash 3.2.57) this probe exits 1 with nothing on stderr, so the fixture cannot set up its case there.
-      t.skip('the ulimit -f fixture cannot set up its case on this macOS');
-      return;
-    }
     assert.equal(pre.exitCode, 0, `the guard text must fit the limit and the ok line must not:\n${pre.stderr}`);
     const { res, file } = writeGuardFile(lane, guard, lane, limit);
     assert.equal(res.exitCode, 1, res.stderr);
