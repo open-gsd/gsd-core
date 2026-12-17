@@ -1106,6 +1106,25 @@ const ACK_TRAILER_LINE_RE = new RegExp(
   `^(${escapeRegex(ACK_TRAILER_HASH)}|${escapeRegex(ACK_TRAILER_GROWTH)}):\\s*(.*)$`,
 );
 
+/** Ack `{ hash, growth }` values in the terminal trailer block of `text`; empty arrays when git cannot parse it. */
+function ackTrailersIn(text, { cwd, timeoutMs }) {
+  const hash = [];
+  const growth = [];
+  let parsed;
+  try {
+    parsed = ackTrailerGit(['interpret-trailers', '--parse'], { cwd, timeoutMs, input: text });
+  } catch {
+    return { hash, growth };
+  }
+  for (const line of parsed.split('\n')) {
+    const m = ACK_TRAILER_LINE_RE.exec(line);
+    if (!m) continue;
+    if (m[1] === ACK_TRAILER_HASH) hash.push(m[2]);
+    else growth.push(m[2]);
+  }
+  return { hash, growth };
+}
+
 /**
  * Recover ack trailers buried mid-message by squash-merge concatenation. Returns
  * `{ hash: string[], growth: string[] }` of any ADDITIONAL values found beyond what the
@@ -1117,6 +1136,9 @@ const ACK_TRAILER_LINE_RE = new RegExp(
  * squash shape (#5993) is not a squash commit by this heuristic and is returned untouched
  * (empty arrays) — this is the sole gate against widening false-positive risk to ordinary
  * commits.
+ *
+ * A chunk whose last paragraph is co-author lines only is also parsed without that paragraph, the
+ * same recovery `extractCoAuthorShadowedTrailers` applies to the whole message's tail (#7231).
  */
 function extractSquashBuriedTrailers(rawBody, { cwd, timeoutMs }) {
   const suffixIndex = findLastGithubSquashSuffixIndex(rawBody);
@@ -1141,20 +1163,18 @@ function extractSquashBuriedTrailers(rawBody, { cwd, timeoutMs }) {
     // skipping it is an optimisation, not a correctness requirement (interpret-trailers
     // would just return nothing for it).
     if (!chunk.trim()) continue;
-    let parsed;
-    try {
-      parsed = ackTrailerGit(['interpret-trailers', '--parse'], { cwd, timeoutMs, input: chunk });
-    } catch {
-      // A single malformed/unparseable chunk must not abort the whole scan — the
-      // existing whole-message pass and every OTHER chunk still stand. Fail this
-      // chunk closed (recover nothing from it), never the whole function.
-      continue;
-    }
-    for (const line of parsed.split('\n')) {
-      const m = ACK_TRAILER_LINE_RE.exec(line);
-      if (!m) continue;
-      if (m[1] === ACK_TRAILER_HASH) hash.push(m[2]);
-      else growth.push(m[2]);
+    // A single malformed/unparseable chunk must not abort the whole scan — the
+    // existing whole-message pass and every OTHER chunk still stand. `ackTrailersIn`
+    // fails closed (recovers nothing from it), never the whole function.
+    const asIs = ackTrailersIn(chunk, { cwd, timeoutMs });
+    hash.push(...asIs.hash);
+    growth.push(...asIs.growth);
+    // #7231: a chunk ending in a co-author-only paragraph is also read without it.
+    const head = bodyBeforeCoAuthorTail(chunk);
+    if (head !== null && head.trim()) {
+      const shadowed = ackTrailersIn(`${head}\n`, { cwd, timeoutMs });
+      hash.push(...shadowed.hash);
+      growth.push(...shadowed.growth);
     }
   }
   return { hash, growth };
@@ -1187,21 +1207,7 @@ function bodyBeforeCoAuthorTail(rawBody) {
 function extractCoAuthorShadowedTrailers(rawBody, { cwd, timeoutMs }) {
   const head = bodyBeforeCoAuthorTail(rawBody);
   if (head === null || !head.trim()) return { hash: [], growth: [] };
-  let parsed;
-  try {
-    parsed = ackTrailerGit(['interpret-trailers', '--parse'], { cwd, timeoutMs, input: `${head}\n` });
-  } catch {
-    return { hash: [], growth: [] };
-  }
-  const hash = [];
-  const growth = [];
-  for (const line of parsed.split('\n')) {
-    const lm = ACK_TRAILER_LINE_RE.exec(line);
-    if (!lm) continue;
-    if (lm[1] === ACK_TRAILER_HASH) hash.push(lm[2]);
-    else growth.push(lm[2]);
-  }
-  return { hash, growth };
+  return ackTrailersIn(`${head}\n`, { cwd, timeoutMs });
 }
 
 // #5734: `.github/workflows/release.yml` titles the release -> main merge PR

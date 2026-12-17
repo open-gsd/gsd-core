@@ -11,11 +11,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const HOOK = path.join(__dirname, '..', 'hooks', 'gsd-pause-hook.js');
 const cli = require('../hooks/lib/autopause-cli.js');
@@ -292,11 +291,9 @@ describe('logs', () => {
 });
 
 describe('the real script', () => {
-  const spawnHook = (cwd, home, args, input) => spawnSync(process.execPath, [HOOK, ...args], {
+  const spawnHook = (cwd, home, args, input) => runHook(HOOK, args, {
     cwd,
     input,
-    encoding: 'utf8',
-    timeout: PROBE_TIMEOUT_MS,
     env: isolatedEnv({ home, override: { GSD_HOME: home } }),
   });
 
@@ -304,7 +301,7 @@ describe('the real script', () => {
     const cwd = tmp();
     const home = tmp();
     const r = spawnHook(cwd, home, ['arm', 'request-now'], '');
-    assert.equal(r.status, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     assert.equal(JSON.parse(r.stdout).autopause, 'off');
     assert.equal(fs.existsSync(path.join(cwd, '.planning', 'autopause')), false);
   });
@@ -313,7 +310,7 @@ describe('the real script', () => {
     const cwd = tmp();
     const home = tmp();
     const r = spawnHook(cwd, home, [], JSON.stringify({ session_id: 's1', cwd, hook_event_name: 'Stop' }));
-    assert.equal(r.status, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     assert.equal(r.stdout, '');
   });
 });

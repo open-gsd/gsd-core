@@ -14,7 +14,6 @@ const nodeFs = require('node:fs');
 const os = require('node:os');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -270,7 +269,7 @@ describe('gsd-tools update-context (CLI): emits the JSON contract', () => {
       nodeFs.writeFileSync(path.join(tmp, 'gsd-core', 'workflows', 'update.md'), 'x');
       const r = runNode(
         [GSD_TOOLS, 'update-context', '--config-dir', tmp, '--runtime', 'kilo', '--json'],
-        { env: { ...process.env, GSD_TEST_MODE: '1' }, timeoutMs: PROBE_TIMEOUT_MS },
+        { env: { ...process.env, GSD_TEST_MODE: '1' } },
       );
       throwIfFailed(r, 'gsd-tools update-context --json');
       const ctx = JSON.parse(r.stdout);

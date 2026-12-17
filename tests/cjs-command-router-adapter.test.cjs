@@ -536,12 +536,11 @@ const path = require('node:path');
 const os = require('node:os');
 const { cleanup } = require('./helpers.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const GSD_TOOLS = path.resolve(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 
 function run(args, cwd) {
-  const r = runNode([GSD_TOOLS, ...args], { cwd, timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runNode([GSD_TOOLS, ...args], { cwd });
   // A timeout, kill or spawn failure is never a plain non-zero exit; reject it here.
   assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
   if (r.exitCode === 0) {

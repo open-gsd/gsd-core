@@ -1,7 +1,7 @@
 ---
 name: gsd:review
 description: Request cross-AI peer review of phase plans from external AI CLIs
-argument-hint: "--phase N [--claude] [--codex] [--opencode] [--qwen] [--cursor] [--agy] [--all] [--cycle-summary]"
+argument-hint: "--phase N [--claude] [--codex] [--opencode] [--qwen] [--cursor] [--agy] [--all] [--plans <id,...> | --gaps | --unexecuted] [--cycle-summary]"
 allowed-tools:
   - Read
   - Write
