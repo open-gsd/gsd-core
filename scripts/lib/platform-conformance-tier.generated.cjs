@@ -239,6 +239,7 @@ module.exports = {
   "tests/opencode-uninstall-roundtrip.test.cjs",
   "tests/opencode-uninstall-symlinked-settings-5948.test.cjs",
   "tests/overlay-repo-helpers.test.cjs",
+  "tests/pack-file-list-npm-parity-7259.test.cjs",
   "tests/packaging-shipped-scripts-require-only-shipped.test.cjs",
   "tests/path-replacement.test.cjs",
   "tests/pause-work-autopause-arm.test.cjs",
