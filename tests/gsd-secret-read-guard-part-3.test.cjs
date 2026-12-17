@@ -15,7 +15,7 @@ const {
   MAX_COMMAND_LENGTH,
   checkBashCommand,
   grammarScan,
-  countInChild,
+  countOnWorker,
   runInWorker,
   grammarScanOnStack,
   hookEnv,
@@ -1115,18 +1115,18 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
   // The other two were quadratic outside any loop: a copy of the waiting
   // heredocs for each `((` read-ahead, and a flattening of the word being
   // built at each `@(`. The reader steps see neither, so each row also scans its
-  // command on a worker thread (countInChild) and bounds what that leaves:
+  // command on a worker thread (countOnWorker) and bounds what that leaves:
   // - A copy is made by an array builtin, so the first row bounds the array
   //   elements the builtins return or walk at 256 a character. The fixed hook
-  //   uses about 36; the copy put back through slice, concat, spread, Array.from,
-  //   flat, toSpliced or structuredClone reaches the bound.
+  //   uses about 56.8 (Node 26.13.1); the copy put back through slice, concat,
+  //   spread, Array.from, flat, toSpliced or structuredClone reaches the bound.
   // - The flattening happens inside V8 when a character is read from a string
   //   built by `+=`, with no builtin call to count, but each one copies the whole
-  //   word. The second row bounds the bytes allocated at 4,096 a character: about
-  //   1,300 with the fix on Node 22 and 24 alike, and about 43,800 with the
-  //   flattening put back. Neither bound is a time, and the measurement has no spawn bound: it runs on a worker thread awaited to its exit. Both rows also hold the
-  //   verdict at the size cap, in process: a throw on either path, which the
-  //   hook would turn into an allow, still fails them.
+  //   word. The second row bounds the bytes allocated at 4,096 a character; with
+  //   the fix it measured about 3,230 on Node 26.13.1. Neither bound is a time,
+  //   and the worker thread is awaited to its exit, with no spawn bound. Both
+  //   rows also hold the verdict at the size cap: a throw on either path, which
+  //   the hook would turn into an allow, still fails them.
   const waitingCommand = () => {
     // 38,000 heredocs waiting for a body, then 72,000 probes, just under the
     // command-size cap.
@@ -1144,7 +1144,7 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
     // #5285's budget denies it whole, as on `next`; the readers are reached on a larger one.
     assert.deepEqual(checkBashCommand(cmd), { code: 'command-too-complex', text: '' });
     const cap = 256 * cmd.length;
-    const counted = await countInChild(waitingCommand, cap);
+    const counted = await countOnWorker(waitingCommand, cap);
     assert.ok(!counted.capped && counted.elements <= cap, `${counted.elements} array elements for ${cmd.length} characters`);
     assert.deepEqual(counted.verdict, { code: 'secret-read', text: '.env' });
   });
@@ -1153,13 +1153,13 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
     const cmd = globCommand();
     assert.ok(cmd.length <= MAX_COMMAND_LENGTH, `${cmd.length} characters`);
     assert.deepEqual(checkBashCommand(cmd), { code: 'command-too-complex', text: '' });
-    const counted = await countInChild(globCommand, 256 * cmd.length);
+    const counted = await countOnWorker(globCommand, 256 * cmd.length);
     assert.ok(counted.allocated <= 4096 * cmd.length, `${counted.allocated} bytes allocated for ${cmd.length} characters`);
     assert.deepEqual(counted.verdict, { code: 'secret-read', text: '.env' });
   });
 
   test('the measurement runs on a worker thread of this process, so no spawn bound applies (#7257)', async () => {
-    const r = await countInChild(() => 'echo hi', 1e6);
+    const r = await countOnWorker(() => 'echo hi', 1e6);
     assert.equal(r.pid, process.pid);
     assert.notEqual(r.threadId, 0);
   });
