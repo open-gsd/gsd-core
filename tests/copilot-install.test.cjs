@@ -1126,7 +1126,7 @@ describe('Copilot lifecycle hook config (#786)', () => {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-hook-exec-'));
       try {
         // No .planning/STATE.md → absent branch
-        const rAbsent = runHook('-c', [entry.bash], { interpreter: 'bash', cwd: tmp, timeoutMs: PROBE_TIMEOUT_MS });
+        const rAbsent = runHook('-c', [entry.bash], { interpreter: 'bash', cwd: tmp });
         throwIfFailed(rAbsent, 'bash -c <sessionStart hook body> (absent branch)');
         const parsedAbsent = JSON.parse(rAbsent.stdout);
         assert.ok(typeof parsedAbsent.additionalContext === 'string', 'absent branch yields additionalContext string');
@@ -1135,7 +1135,7 @@ describe('Copilot lifecycle hook config (#786)', () => {
         // With .planning/STATE.md → present branch
         fs.mkdirSync(path.join(tmp, '.planning'), { recursive: true });
         fs.writeFileSync(path.join(tmp, '.planning', 'STATE.md'), '# state\n');
-        const rPresent = runHook('-c', [entry.bash], { interpreter: 'bash', cwd: tmp, timeoutMs: PROBE_TIMEOUT_MS });
+        const rPresent = runHook('-c', [entry.bash], { interpreter: 'bash', cwd: tmp });
         throwIfFailed(rPresent, 'bash -c <sessionStart hook body> (present branch)');
         const parsedPresent = JSON.parse(rPresent.stdout);
         assert.ok(/STATE\.md present/.test(parsedPresent.additionalContext), 'present branch references STATE.md');
@@ -1375,7 +1375,7 @@ const EXPECTED_AGENTS = fs.readdirSync(path.join(__dirname, '..', 'agents'))
   .filter(f => f.endsWith('.md')).length;
 
 // #3145: class-norm timeouts, not per-suite values — see helpers/timeouts.cjs.
-const { PROBE_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 function runCopilotInstall(cwd) {
   // #3156: sandbox HOME — the installer writes <home>/.gsd/defaults.json via

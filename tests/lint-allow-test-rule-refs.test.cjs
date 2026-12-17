@@ -32,7 +32,6 @@ const { Linter } = require('eslint');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'lint-allow-test-rule-refs.cjs');
@@ -147,7 +146,6 @@ function runLint({
 
   const result = runNode([SCRIPT, ...args], {
     cwd: ROOT,
-    timeoutMs: PROBE_TIMEOUT_MS,
     env: {
       ...process.env,
       GSD_LINT_ALLOW_TEST_RULE_TESTS_DIR: testsDir,
@@ -542,7 +540,6 @@ describe('lint-allow-test-rule-refs', () => {
 
     const result = runNode([SCRIPT], {
       cwd: ROOT,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: {
         ...process.env,
         GSD_LINT_ALLOW_TEST_RULE_TESTS_DIR: testsDir,

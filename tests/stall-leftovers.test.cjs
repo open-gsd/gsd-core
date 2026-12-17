@@ -33,7 +33,7 @@ describe('stall-leftovers (#6086)', () => {
     const marker = 'sleep 31.0872';
     // a backgrounded sleep outlives the shell that started it, exactly the reparented orphan of #6086;
     // the shell prints the sleep's pid so the test ends exactly the process it made
-    const r = runHook('-c', [`${marker} & echo $!`], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runHook('-c', [`${marker} </dev/null >/dev/null 2>&1 & echo $!`], { interpreter: 'bash' });
     assert.equal(r.outcome, OUTCOME.EXITED);
     const orphan = Number.parseInt(r.stdout.trim(), 10);
     assert.ok(Number.isInteger(orphan) && orphan > 0, `the shell must print the sleep's pid; got ${JSON.stringify(r.stdout)}`);
@@ -71,7 +71,7 @@ describe('stall-leftovers (#6086)', () => {
   test('killRecordedStalls with a marker also ends a stall whose pid was never recorded (a hook that started after the file was read)', { skip }, () => {
     const marker = 'sleep 31.0874';
     // a stall no pid file knows about: the late hook of a loaded host, reparented once its shell exits
-    const r = runHook('-c', [`${marker} & echo $!`], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runHook('-c', [`${marker} </dev/null >/dev/null 2>&1 & echo $!`], { interpreter: 'bash' });
     assert.equal(r.outcome, OUTCOME.EXITED);
     assert.deepEqual(leftoversOf(marker), [marker], 'the unrecorded stall is alive');
     const missing = path.join(os.tmpdir(), 'gsd-6086-no-such-pid-file.txt');

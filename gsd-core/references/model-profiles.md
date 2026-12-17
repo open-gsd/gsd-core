@@ -168,6 +168,7 @@ Fable 5 is a valid advisor for Haiku 4.5, Sonnet 4.6/5, and Opus 4.8 executors, 
 
 - **Worth it:** long, multi-step agent loops where the plan matters but most turns are mechanical — e.g. `execute-phase` and `debug`. Anthropic's docs note the advisor tool's optional prompt caching (a direct-API setting) pays off at roughly three or more advisor calls, which these long loops make; in Claude Code the advisor's read is uncached, so each call re-sends the transcript (see the cost caveats above).
 - **Skip it:** short, one-shot agents (mappers, quick audits, single-file checks) — there is little to plan, and the advisor adds cost without a commensurate quality gain.
+- **GSD reports it at startup (Claude Code only, #6208, #4796):** with an advisor set, `/gsd:plan-phase`, `/gsd:execute-phase` and `/gsd:debug` print one line that names it, its inheritance and its per-call cost. With none set, under `budget` or `balanced`, `/gsd:execute-phase` and `/gsd:debug` print one line that points here. The line never blocks and never sets anything. `gsd-tools resolve-model` also reports an active advisor as `host_modifiers.advisor`.
 
 ### Constraint: session-level only (today)
 
