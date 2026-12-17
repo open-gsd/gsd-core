@@ -304,7 +304,7 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
     const output = path.join(fs.realpathSync(tmpDir), '.claude', 'CLAUDE.md');
 
     writeRootRelativeLinkFile(output);
-    fs.writeFileSync(output, fs.readFileSync(output, 'utf-8').replace(/\n/g, '\r\n'), 'utf-8');
+    fs.writeFileSync(output, splitLines(fs.readFileSync(output, 'utf-8')).join('\r\n'), 'utf-8');
     const auto = generate(['--auto']);
     assert.ok(!auto.sections_skipped.includes('project'), 'the project section was skipped as hand-edited');
     assert.ok(!auto.sections_skipped.includes('stack'), 'the stack section was skipped as hand-edited');
