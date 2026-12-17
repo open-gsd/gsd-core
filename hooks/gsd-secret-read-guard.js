@@ -1091,7 +1091,8 @@ function ansiCBraceClose(str, i, shell, nested, inDq) {
       } else if (run.dollars % 2 === 1 && str[run.end] === '(') {
         const e = findParenClose(str, run.end + 1, shell);
         if (e >= str.length) return unclosed(str, read);
-        i = span(run.end + 1, e);
+        if (nested) pushWordSpan(nested, str, run.end, e, shell);
+        i = e + 1;
       } else if ((run.dollars % 2 === 1 || (shell === 'zsh' && !inDq)) && str[run.end] === '{') {
         const e = ansiCBraceClose(str, run.end + 1, shell, nested, inDq);
         if (e === -1) return unclosed(str, read);
@@ -1102,6 +1103,14 @@ function ansiCBraceClose(str, i, shell, nested, inDq) {
     }
   }
   return unclosed(str, read);
+}
+
+// The commands of the `$( )` whose `(` is at `paren` and whose `)` is at `e`, in a `${…}` word (ansiCBraceClose). A
+// `$((` is read as a `$( (` subshell too, as #5945 reads one outside a `${…}` (pushSubshellReading).
+function pushWordSpan(nested, str, paren, e, shell) {
+  const inner = str.slice(paren + 1, e);
+  nested.push(inner);
+  pushSubshellReading(nested, str, paren, e, shell);
 }
 
 // The simple end of a `${…}`, for readAsBefore:
