@@ -54,7 +54,11 @@ test('real worker processes: two families fanned out equal the in-process measur
 
 // The preload queues a SIGTERM to the worker as soon as the worker registers its first
 // SIGTERM listener (the signal is dispatched at the next event-loop turn, which is main's
-// first yieldToSignals), so the worker must end by that signal and write no output.
+// first yieldToSignals), so the worker must end by that signal and write no output. The
+// preload also wraps child_process.spawnSync (the seam in tests/helpers/process-seam.cjs takes
+// its reference after the preload) and writes a marker file when the installer
+// (an argv element ending in install.js) is spawned, so a signal dispatched only at the second
+// yield, after a full install, leaves the marker and fails the test.
 test('real worker process: a SIGTERM pending when the worker starts ends it by that signal before it writes output', async (t) => {
   if (process.platform === 'win32') {
     t.skip('POSIX signals: a self-sent SIGTERM is not delivered as a signal on win32');
@@ -63,9 +67,21 @@ test('real worker process: a SIGTERM pending when the worker starts ends it by t
   const tmp = createTempDir('gsd-test-7252-early-signal-');
   try {
     const preload = path.join(tmp, 'preload.cjs');
+    const marker = path.join(tmp, 'installed');
     fs.writeFileSync(
       preload,
-      "process.on('newListener', function once(name) { if (name === 'SIGTERM') { process.removeListener('newListener', once); process.kill(process.pid, 'SIGTERM'); } });\n",
+      [
+        "process.on('newListener', function once(name) { if (name === 'SIGTERM') { process.removeListener('newListener', once); process.kill(process.pid, 'SIGTERM'); } });",
+        "const cp = require('node:child_process');",
+        'const realSpawnSync = cp.spawnSync;',
+        'cp.spawnSync = function (command, args) {',
+        "  if (Array.isArray(args) && args.some((a) => typeof a === 'string' && a.endsWith('install.js'))) {",
+        "    require('node:fs').writeFileSync(process.env.GSD_7252_INSTALL_MARKER, 'installed');",
+        '  }',
+        '  return realSpawnSync.apply(this, arguments);',
+        '};',
+        '',
+      ].join('\n'),
     );
     const outFile = path.join(tmp, 'w.json');
     const script = path.join(REPO_ROOT, 'scripts', 'gen-emitted-baseline.cjs');
@@ -73,12 +89,14 @@ test('real worker process: a SIGTERM pending when the worker starts ends it by t
       const child = execFile(
         process.execPath,
         ['--require', preload, script, '--dir', REPO_ROOT, '--family', 'codex', '--out', outFile],
+        { env: { ...process.env, GSD_7252_INSTALL_MARKER: marker } },
         (err) => resolve({ error: err }),
       );
       if (child.stdin) child.stdin.end();
     });
     assert.equal(error && error.signal, 'SIGTERM');
     assert.equal(fs.existsSync(outFile), false);
+    assert.equal(fs.existsSync(marker), false);
   } finally {
     cleanup(tmp);
   }

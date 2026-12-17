@@ -3604,6 +3604,12 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
     const defaults = [];
     // An emit with no listener is where a real process takes the default action.
     const send = (sig) => { if (!signals.emit(sig, sig)) defaults.push(sig); };
+    // A removal that leaves a signal with no listener restores its default action until the
+    // absorbing listener is added, so the absorbing listener must be registered first.
+    const gaps = [];
+    signals.on('removeListener', (name) => {
+      if (['SIGTERM', 'SIGINT', 'SIGHUP'].includes(name) && signals.listenerCount(name) === 0) gaps.push(name);
+    });
     const pool = genBaseline.measureFamiliesParallel(REPO_ROOT, 2, {
       families: ['claude', 'codex'],
       signals,
@@ -3621,6 +3627,7 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
     await new Promise((r) => setImmediate(r));
     send('SIGTERM');
     send('SIGTERM');
+    assert.deepEqual(gaps, []);
     assert.deepEqual(defaults, []);
     for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) assert.equal(signals.listenerCount(sig), 1);
     assert.deepEqual(killed, ['SIGTERM', 'SIGTERM']);
