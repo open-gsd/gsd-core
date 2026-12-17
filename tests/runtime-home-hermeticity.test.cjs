@@ -19,11 +19,10 @@
 
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { runNode, formatSeamResult, withSeamEnvDefaults, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runNode, runSeamAsync, formatSeamResult, OUTCOME } = require('./helpers/process-seam.cjs');
 const { QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, cleanup, TEST_HOME_SANDBOX_MARKER, CONFIG_LOCATION_ENV_KEYS } = require('./helpers.cjs');
 const { isolatedEnv, homePair } = require('./helpers/isolated-env.cjs');
@@ -115,40 +114,18 @@ function tapSummaryCount(stdout, label) {
 
 // #7259: run each target `node --test` child asynchronously without a fixed
 // wall-clock kill bound (INSTALL_TIMEOUT_MS was sized for a single installer
-// run, not a multi-test child on a loaded host). Keep the seam's offline /
-// non-interactive env defaults via withSeamEnvDefaults().
-function runTarget({ file, namePattern }, env) {
+// run, not a multi-test child on a loaded host). runSeamAsync closes stdin and
+// keeps the seam's offline / non-interactive env defaults.
+async function runTarget({ file, namePattern }, env) {
   const args = ['--test', '--test-reporter=tap'];
   if (namePattern) args.push(`--test-name-pattern=${namePattern}`);
   args.push(path.join(__dirname, file));
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, args, {
-      cwd: ROOT,
-      env: withSeamEnvDefaults(env),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => { stdout += chunk; });
-    child.stderr.on('data', (chunk) => { stderr += chunk; });
-    child.on('error', reject);
-    child.on('close', (exitCode, signal) => {
-      resolve({
-        result: {
-          outcome: signal === null ? OUTCOME.EXITED : OUTCOME.KILLED,
-          exitCode,
-          signal,
-          stdout,
-          stderr,
-          summary: `outcome=${signal === null ? OUTCOME.EXITED : OUTCOME.KILLED} exitCode=${exitCode} signal=${signal}`,
-        },
-        pass: tapSummaryCount(stdout, 'pass'),
-        fail: tapSummaryCount(stdout, 'fail'),
-      });
-    });
-  });
+  const result = await runSeamAsync(process.execPath, args, { cwd: ROOT, env });
+  return {
+    result,
+    pass: tapSummaryCount(result.stdout, 'pass'),
+    fail: tapSummaryCount(result.stdout, 'fail'),
+  };
 }
 
 describe('#6034 migrated runtime-home tests are hermetic against a hostile host', () => {

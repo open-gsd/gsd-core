@@ -6,13 +6,13 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fc = require('fast-check');
-const { runHook: runHookSeam } = require('./helpers/process-seam.cjs');
+const { runSeamAsync } = require('./helpers/process-seam.cjs');
 const {
   HOOK_PATH,
   ON_CRASH_ENV,
   hookEnv,
   runHook,
-  countInChild,
+  countInChildAsync,
   read,
   grep,
   bash,
@@ -839,37 +839,34 @@ describe('gsd-secret-read-guard: gsd-debugger CLI spawn (#5214)', () => {
   // host cannot kill the child at a tight wall-clock bound. Linear unwrap copies
   // ~1.4 elements/char (~1.47M at 1 MiB); quadratic unwrap copies ~44B.
   const MAX_COMMAND_BYTES = 1024 * 1024;
-  const TAIL = 'claude --agent gsd-debugger';
-  const padded = (bytes) => 'timeout 1 '.repeat(Math.floor((bytes - TAIL.length) / 10)) + TAIL;
+  // Self-contained (no closure): the 1 MiB row ships its source to a child process, which builds the command there.
+  const padded = (bytes, tail = 'claude --agent gsd-debugger') => 'timeout 1 '.repeat(Math.floor((bytes - tail.length) / 10)) + tail;
 
-  test('blocks: 1 MiB of leading timeout wrappers copies array elements linear in the command', () => {
-    const build = () => {
-      const tail = 'claude --agent gsd-debugger';
-      const bytes = 1024 * 1024 - 1;
-      return 'timeout 1 '.repeat(Math.floor((bytes - tail.length) / 10)) + tail;
-    };
-    const cmd = build();
+  // #7259: the 1 MiB rows run the hook through runSeamAsync (no kill bound), payload piped as stdin.
+  const runHookAsync = async (payload) => {
+    const r = await runSeamAsync(process.execPath, [HOOK_PATH], { input: JSON.stringify(payload), env: hookEnv() });
+    return { status: r.exitCode, stdout: r.stdout, stderr: r.stderr };
+  };
+
+  test('blocks: 1 MiB of leading timeout wrappers copies array elements linear in the command', async () => {
+    // Source text, not a closure: countInChildAsync passes it to measureProgram, which embeds it as `(${build})()` in the child's program.
+    const build = `() => (${padded})(${MAX_COMMAND_BYTES - 1})`;
+    const cmd = padded(MAX_COMMAND_BYTES - 1);
     const cap = 64 * cmd.length;
-    const counted = countInChild(build, cap);
+    const counted = await countInChildAsync(build, cap);
     assert.ok(!counted.capped && counted.elements <= cap, `${counted.elements} array elements for ${cmd.length} characters`);
     assert.equal(counted.verdict?.code, 'debugger-cli-spawn');
 
-    const r = runHookSeam(HOOK_PATH, [], {
-      input: JSON.stringify(bash(cmd)),
-      env: hookEnv(),
-    });
-    assertBlocked({ status: r.exitCode, stdout: r.stdout, stderr: r.stderr }, '1 MiB padded', { code: 'debugger-cli-spawn', tool: 'Bash' });
+    const r = await runHookAsync(bash(cmd));
+    assertBlocked(r, '1 MiB padded', { code: 'debugger-cli-spawn', tool: 'Bash' });
   });
 
   // limit: still scanned (debugger verdict); limit+1: denied unscanned by the cap.
   for (const [bytes, code] of [[MAX_COMMAND_BYTES, 'debugger-cli-spawn'], [MAX_COMMAND_BYTES + 1, 'command-too-large']]) {
-    test(`a ${bytes}-byte command is denied as ${code}`, () => {
+    test(`a ${bytes}-byte command is denied as ${code}`, async () => {
       const base = padded(bytes);
-      const r = runHookSeam(HOOK_PATH, [], {
-        input: JSON.stringify(bash(base + ' '.repeat(bytes - base.length))),
-        env: hookEnv(),
-      });
-      assertBlocked({ status: r.exitCode, stdout: r.stdout, stderr: r.stderr }, `${bytes} bytes`, { code });
+      const r = await runHookAsync(bash(base + ' '.repeat(bytes - base.length)));
+      assertBlocked(r, `${bytes} bytes`, { code });
     });
   }
 
