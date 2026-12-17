@@ -1442,15 +1442,25 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
     let end = marker;
     while (end < lines.length && !/^```\s*$/.test(lines[end])) end++;
     const fence = lines.slice(start + 1, end).join('\n');
-    const run = (inScope) => runHook('-c', [fence], {
+    // #6699: the all_fixed line consults the review history through gsd_run, so the fence runs in a
+    // real project with a phase directory and the launcher's gsd_run (an unreadable history never
+    // prints "All issues resolved.").
+    const project = createTempDir('gsd-4100-present-');
+    const phaseDir = path.join(project, '.planning', 'phases', '01-x');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    const gsdRun = `gsd_run() { ${JSON.stringify(process.execPath)} ${JSON.stringify(TOOLS_PATH)} "$@"; }`;
+    const run = (inScope) => runHook('-c', [`cd ${JSON.stringify(project)}\n${gsdRun}\n${fence}`], {
       interpreter: 'bash',
       env: { ...process.env, FIX_STATUS: 'all_fixed', FINDINGS_IN_SCOPE: inScope, FIX_SCOPE: 'critical_warning',
-        FIX_REPORT_PATH: 'x', REVIEW_PATH: 'y', PHASE_NUMBER: '1' },
+        FIX_REPORT_PATH: path.join(phaseDir, '01-REVIEW-FIX.md'), REVIEW_PATH: 'y', PHASE_NUMBER: '1',
+        PHASE_DIR: phaseDir, PADDED_PHASE: '01' },
     }).stdout;
-    const zero = run('0');
-    assert.ok(zero.includes('No findings were in fix scope'), 'zero scope says so');
-    assert.ok(!zero.includes('All issues resolved.'), 'and does not claim resolution');
-    assert.ok(run('2').includes('All issues resolved.'), 'a real all_fixed run is unchanged');
+    try {
+      const zero = run('0');
+      assert.ok(zero.includes('No findings were in fix scope'), 'zero scope says so');
+      assert.ok(!zero.includes('All issues resolved.'), 'and does not claim resolution');
+      assert.ok(run('2').includes('All issues resolved.'), 'a real all_fixed run is unchanged');
+    } finally { cleanup(project); }
   });
 });
 
