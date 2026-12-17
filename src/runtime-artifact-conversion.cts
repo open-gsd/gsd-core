@@ -1380,17 +1380,65 @@ function buildKimiAgentArtifacts({
 }
 
 /**
+ * #6906: the tilde and `$HOME` spellings of the Antigravity global config dir a
+ * converted body should reference. One normalizer applied at the edge: a dir under
+ * the home dir keeps the portable `~` / `$HOME` form of its own path, a dir outside
+ * home becomes an absolute posix path, and no dir keeps the historical default.
+ */
+function antigravityGlobalDirForms(configDir) {
+  const posix = typeof configDir === 'string' ? configDir.replace(/\\/g, '/').replace(/\/+$/, '') : '';
+  if (!posix) return { tilde: '~/.gemini/antigravity', home: '$HOME/.gemini/antigravity' };
+  // computePathPrefix is the single owner of "home-relative `$HOME/...` or absolute".
+  const prefix = computePathPrefix({
+    isGlobal: true,
+    isOpencode: false,
+    isWindowsHost: false,
+    resolvedTarget: posix,
+    homeDir: os.homedir(),
+    localDirName: undefined,
+  });
+  const home = prefix.replace(/\/$/, '');
+  return { tilde: home.startsWith('$HOME') ? `~${home.slice('$HOME'.length)}` : home, home };
+}
+
+/**
+ * #6906: the config dir an install's `pathPrefix` (as computePathPrefix derived it) names,
+ * so a converter that is handed only the prefix can recover the dir it was derived from.
+ */
+function antigravityConfigDirOfPathPrefix(pathPrefix) {
+  if (typeof pathPrefix !== 'string') return undefined;
+  const p = pathPrefix.replace(/\/+$/, '');
+  if (p === '$HOME') return os.homedir();
+  if (p.startsWith('$HOME/')) return path.posix.join(os.homedir().replace(/\\/g, '/'), p.slice('$HOME/'.length));
+  return p || undefined;
+}
+
+/**
  * Apply Antigravity-specific content conversion — path replacement + command name conversion.
  * Path mappings depend on install mode:
  *   Global: ~/.claude/skills/ → ~/.gemini/config/skills/ (#3738),
- *          ~/.claude/ → ~/.gemini/antigravity/, ./.claude/ → ./.agents/
+ *          ~/.claude/ → the resolved config dir (default ~/.gemini/antigravity/), ./.claude/ → ./.agents/
  *   Local:  ~/.claude/ → .agents/, ./.claude/ → ./.agents/
  * Applied to ALL Antigravity content (skills, agents, engine files).
  * @param {string} content - Source content to convert
  * @param {boolean} [isGlobal=false] - Whether this is a global install
+ * @param {string} [configDir] - #6906: the RESOLVED global config dir (env override
+ *   or probe-picked sibling). The non-skills `~/.claude` rewrite targets it; absent,
+ *   it falls back to the historical default `~/.gemini/antigravity`.
  */
-function convertClaudeToAntigravityContent(content, isGlobal = false) {
-  let c = filterRuntimeNotesForTarget(content, 'antigravity');
+function convertClaudeToAntigravityContent(content, isGlobal = false, configDir = undefined) {
+  return convertAntigravityPaths(filterRuntimeNotesForTarget(content, 'antigravity'), isGlobal, configDir);
+}
+
+/**
+ * The path + command-name half of convertClaudeToAntigravityContent, single-sourced here
+ * (bin/install.js calls it directly through the module export). The resolved config dir is emitted in ONE pass and then
+ * shielded from every later rule, so a dir that itself contains `.claude/`, `gsd:` or a
+ * `$&` is never rewritten a second time.
+ */
+function convertAntigravityPaths(content, isGlobal, configDir) {
+  let c = content;
+  let emitted = null;
   if (isGlobal) {
     // #3738: global skills install under ~/.gemini/config/skills (the dir AGY
     // scans for global discovery), so skills-path references must divert there
@@ -1404,11 +1452,16 @@ function convertClaudeToAntigravityContent(content, isGlobal = false) {
     // path ($HOME/.gemini/antigravity/skills).
     c = c.replace(/\$HOME\/\.claude\/skills\b/g, '$HOME/.gemini/config/skills');
     c = c.replace(/~\/\.claude\/skills\b/g, '~/.gemini/config/skills');
-    c = c.replace(/\$HOME\/\.claude\//g, '$HOME/.gemini/antigravity/');
-    c = c.replace(/~\/\.claude\//g, '~/.gemini/antigravity/');
-    // Bare form (no trailing slash) — must come after slash form to avoid double-replace
-    c = c.replace(/\$HOME\/\.claude\b/g, '$HOME/.gemini/antigravity');
-    c = c.replace(/~\/\.claude\b/g, '~/.gemini/antigravity');
+    // #6906: the payload lives under the RESOLVED config dir, not always the default.
+    const dirForms = antigravityGlobalDirForms(configDir);
+    emitted = dirForms.home;
+    // One pass, slash forms first: the emitted dir is never rescanned by a later rule.
+    c = rewriteSourceFormsOnce(c, [
+      { pattern: '\\$HOME\\/\\.claude\\/', replacement: `${dirForms.home}/` },
+      { pattern: '~\\/\\.claude\\/', replacement: `${dirForms.tilde}/` },
+      { pattern: '\\$HOME\\/\\.claude\\b', replacement: dirForms.home },
+      { pattern: '~\\/\\.claude\\b', replacement: dirForms.tilde },
+    ]);
   } else {
     c = c.replace(/\$HOME\/\.claude\//g, '.agents/');
     c = c.replace(/~\/\.claude\//g, '.agents/');
@@ -1416,13 +1469,15 @@ function convertClaudeToAntigravityContent(content, isGlobal = false) {
     c = c.replace(/\$HOME\/\.claude\b/g, '.agents');
     c = c.replace(/~\/\.claude\b/g, '.agents');
   }
-  c = c.replace(/\.\/\.claude\//g, './.agents/');
-  c = c.replace(/\.claude\//g, '.agents/');
-  // Command name conversion (all gsd: references → gsd-)
-  c = c.replace(/gsd:/g, 'gsd-');
-  // Runtime-neutral agent name replacement (#766)
-  c = neutralizeAgentReferences(c, 'GEMINI.md');
-  return c;
+  const rest = (body: string): string => {
+    body = body.replace(/\.\/\.claude\//g, './.agents/');
+    body = body.replace(/\.claude\//g, '.agents/');
+    // Command name conversion (all gsd: references → gsd-)
+    body = body.replace(/gsd:/g, 'gsd-');
+    // Runtime-neutral agent name replacement (#766)
+    return neutralizeAgentReferences(body, 'GEMINI.md');
+  };
+  return emitted === null ? rest(c) : shieldEmittedPrefix(c, emitted, rest);
 }
 
 /**
@@ -1431,8 +1486,9 @@ function convertClaudeToAntigravityContent(content, isGlobal = false) {
  * Body passes through with path/command conversions applied.
  */
 // isGlobal is the 5th positional arg (3rd/4th are runtime/cmdNames passed by the skills wrapper). See runtime-artifact-layout skillsKind.
-function convertClaudeCommandToAntigravitySkill(content, skillName, _runtime = null, _cmdNames = null, isGlobal = false) {
-  const converted = convertClaudeToAntigravityContent(content, isGlobal);
+// configDir is the 6th positional arg (#6906): the resolved global config dir.
+function convertClaudeCommandToAntigravitySkill(content, skillName, _runtime = null, _cmdNames = null, isGlobal = false, configDir = undefined) {
+  const converted = convertClaudeToAntigravityContent(content, isGlobal, configDir);
   const { frontmatter, body } = extractFrontmatterAndBody(converted);
   if (!frontmatter) return converted;
 
@@ -3030,8 +3086,8 @@ function convertClaudeAgentToCopilotAgent(content, isGlobal = false) {
  * Convert a Claude agent (.md) to an Antigravity agent.
  * Uses Antigravity's Gemini tool dialect since Antigravity runs on Gemini 3 backend.
  */
-function convertClaudeAgentToAntigravityAgent(content, isGlobal = false) {
-  const converted = convertClaudeToAntigravityContent(content, isGlobal);
+function convertClaudeAgentToAntigravityAgent(content, isGlobal = false, configDir = undefined) {
+  const converted = convertClaudeToAntigravityContent(content, isGlobal, configDir);
   const { frontmatter, body } = extractFrontmatterAndBody(converted);
   if (!frontmatter) return converted;
 
@@ -3615,9 +3671,11 @@ function computePathPrefix({
  * #5123: retarget an installed artifact's `@` includes to the REAL install root.
  * Driven by the runtime descriptor's hostBehaviors, never by a runtime name:
  *
- * - `defaultHomeIncludeRoot` (Copilot, Antigravity): their converters hard-code
+ * - `defaultHomeIncludeRoot` (Copilot, Antigravity): Copilot's converter hard-codes
  *   the DEFAULT home into includes, so with `--config-dir` the payload lives
- *   elsewhere and `@~/<root>/gsd-core/…` points at nothing. `@~/<root>/` and
+ *   elsewhere and `@~/<root>/gsd-core/…` points at nothing. (Antigravity's converter
+ *   emits the RESOLVED config dir, #6906, so for it this pass only catches a literal
+ *   default-home include a converter did not write.) `@~/<root>/` and
  *   `@$HOME/<root>/` become `@<pathPrefix>`. A default install (pathPrefix is
  *   already `$HOME/<root>/`) is returned unchanged, so it stays byte-identical.
  * - `retargetsGsdCoreProsePath` (Kimi): Kimi has no `@` include, so its prompt
@@ -4929,6 +4987,12 @@ export = {
   _shieldAgentConverterPrefix: shieldAgentConverterPrefix,
   _resolveTraeInstructionFileAtPrefix: resolveTraeInstructionFileAtPrefix,
   _shieldEmittedPrefix: shieldEmittedPrefix,
+  // #6906: Antigravity resolved-config-dir seams. bin/install.js re-binds only
+  // _antigravityConfigDirOfPathPrefix and calls _convertAntigravityPaths directly;
+  // _antigravityGlobalDirForms is exported for tests only.
+  _antigravityGlobalDirForms: antigravityGlobalDirForms,
+  _antigravityConfigDirOfPathPrefix: antigravityConfigDirOfPathPrefix,
+  _convertAntigravityPaths: convertAntigravityPaths,
   _stampNonClaudeRuntimeDefaults,
   // #2652: registry-resolved dispatch isolation, mirroring routeDispatchIsolation
   _negotiatedDispatchIsolation,

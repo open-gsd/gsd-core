@@ -2616,51 +2616,33 @@ function convertClaudeAgentToCopilotAgent(content, isGlobal = false) {
   return `${fm}\n${body}`;
 }
 
+// #6906: the Antigravity resolved-config-dir normalizer (built on computePathPrefix) and
+// the path rewrite that uses it live in runtimeArtifactConversion (single owner);
+// the one seam the dispatch below needs is re-bound here like computePathPrefix.
+const antigravityConfigDirOfPathPrefix = runtimeArtifactConversion._antigravityConfigDirOfPathPrefix;
+
 /**
  * Apply Antigravity-specific content conversion — path replacement + command name conversion.
  * Path mappings depend on install mode:
  *   Global: ~/.claude/skills/ → ~/.gemini/config/skills/ (#3738),
- *          ~/.claude/ → ~/.gemini/antigravity/, ./.claude/ → ./.agents/
+ *          ~/.claude/ → the resolved config dir (default ~/.gemini/antigravity/), ./.claude/ → ./.agents/
  *   Local:  ~/.claude/ → .agents/, ./.claude/ → ./.agents/
  * Applied to ALL Antigravity content (skills, agents, engine files).
  * @param {string} content - Source content to convert
  * @param {boolean} [isGlobal=false] - Whether this is a global install
+ * @param {string} [configDir] - #6906: the RESOLVED global config dir (env override
+ *   or probe-picked sibling). The non-skills `~/.claude` rewrite targets it; absent,
+ *   it falls back to the historical default `~/.gemini/antigravity`.
  */
-function convertClaudeToAntigravityContent(content, isGlobal = false) {
-  let c = filterRuntimeNotesForTarget(content, 'antigravity');
-  if (isGlobal) {
-    // #3738: global skills install under ~/.gemini/config/skills (the dir AGY
-    // scans for global discovery), so skills-path references must divert there
-    // — BEFORE the configHome rewrite below, which is correct for gsd-core
-    // runtime-file references (settings, workflows, VERSION) but wrong for the
-    // skills dir itself. Mirrors src/runtime-artifact-conversion.cts (ADR-1508
-    // keeps bin/install.js hand-authored; the two copies must stay in sync).
-    c = c.replace(/\$HOME\/\.claude\/skills\//g, '$HOME/.gemini/config/skills/');
-    c = c.replace(/~\/\.claude\/skills\//g, '~/.gemini/config/skills/');
-    // Bare skills form (no trailing slash) — must also precede the generic
-    // slash rule, which would otherwise divert it to the retired configHome
-    // path ($HOME/.gemini/antigravity/skills).
-    c = c.replace(/\$HOME\/\.claude\/skills\b/g, '$HOME/.gemini/config/skills');
-    c = c.replace(/~\/\.claude\/skills\b/g, '~/.gemini/config/skills');
-    c = c.replace(/\$HOME\/\.claude\//g, '$HOME/.gemini/antigravity/');
-    c = c.replace(/~\/\.claude\//g, '~/.gemini/antigravity/');
-    // Bare form (no trailing slash) — must come after slash form to avoid double-replace
-    c = c.replace(/\$HOME\/\.claude\b/g, '$HOME/.gemini/antigravity');
-    c = c.replace(/~\/\.claude\b/g, '~/.gemini/antigravity');
-  } else {
-    c = c.replace(/\$HOME\/\.claude\//g, '.agents/');
-    c = c.replace(/~\/\.claude\//g, '.agents/');
-    // Bare form (no trailing slash) — must come after slash form to avoid double-replace
-    c = c.replace(/\$HOME\/\.claude\b/g, '.agents');
-    c = c.replace(/~\/\.claude\b/g, '.agents');
-  }
-  c = c.replace(/\.\/\.claude\//g, './.agents/');
-  c = c.replace(/\.claude\//g, '.agents/');
-  // Command name conversion (all gsd: references → gsd-)
-  c = c.replace(/gsd:/g, 'gsd-');
-  // Runtime-neutral agent name replacement (#766)
-  c = neutralizeAgentReferences(c, 'GEMINI.md');
-  return c;
+function convertClaudeToAntigravityContent(content, isGlobal = false, configDir = undefined) {
+  // #3738 skills diversion, #6906 resolved-dir emission (one pass, then shielded from the
+  // later `.claude/` / `gsd:` rules), and the command-name conversion are single-sourced in
+  // the conversion module so the two copies cannot drift.
+  return runtimeArtifactConversion._convertAntigravityPaths(
+    filterRuntimeNotesForTarget(content, 'antigravity'),
+    isGlobal,
+    configDir,
+  );
 }
 
 // isGlobal is the 5th positional arg (3rd/4th are runtime/cmdNames passed by the skills wrapper). See runtime-artifact-layout skillsKind.
@@ -2669,8 +2651,9 @@ function convertClaudeToAntigravityContent(content, isGlobal = false) {
  * Transforms frontmatter to minimal name + description only.
  * Body passes through with path/command conversions applied.
  */
-function convertClaudeCommandToAntigravitySkill(content, skillName, _runtime = null, _cmdNames = null, isGlobal = false) {
-  const converted = convertClaudeToAntigravityContent(content, isGlobal);
+// configDir is the 6th positional arg (#6906): the resolved global config dir.
+function convertClaudeCommandToAntigravitySkill(content, skillName, _runtime = null, _cmdNames = null, isGlobal = false, configDir = undefined) {
+  const converted = convertClaudeToAntigravityContent(content, isGlobal, configDir);
   const { frontmatter, body } = extractFrontmatterAndBody(converted);
   if (!frontmatter) return converted;
 
@@ -2687,8 +2670,8 @@ function convertClaudeCommandToAntigravitySkill(content, skillName, _runtime = n
  * Convert a Claude agent (.md) to an Antigravity agent.
  * Uses Gemini tool names since Antigravity runs on Gemini 3 backend.
  */
-function convertClaudeAgentToAntigravityAgent(content, isGlobal = false) {
-  const converted = convertClaudeToAntigravityContent(content, isGlobal);
+function convertClaudeAgentToAntigravityAgent(content, isGlobal = false, configDir = undefined) {
+  const converted = convertClaudeToAntigravityContent(content, isGlobal, configDir);
   const { frontmatter, body } = extractFrontmatterAndBody(converted);
   if (!frontmatter) return converted;
 
@@ -8509,9 +8492,11 @@ const RUNTIME_CONTENT_DISPATCH = {
   },
   antigravity: {
     mdSkipGenericRewrite: true,
-    md: (content, ctx) => convertClaudeToAntigravityContent(content, ctx.isGlobal),
+    // #6906: the resolved config dir is recovered from the install's pathPrefix, so a
+    // `--config-dir` / ANTIGRAVITY_CONFIG_DIR install names its own dir in gsd-core/ too.
+    md: (content, ctx) => convertClaudeToAntigravityContent(content, ctx.isGlobal, antigravityConfigDirOfPathPrefix(ctx.pathPrefix)),
     mdReattributeAfter: true,
-    js: (content, ctx) => convertClaudeToAntigravityContent(content, ctx.isGlobal),
+    js: (content, ctx) => convertClaudeToAntigravityContent(content, ctx.isGlobal, antigravityConfigDirOfPathPrefix(ctx.pathPrefix)),
   },
   cursor: {
     md: (content) => convertClaudeToCursorMarkdown(content),
@@ -10098,7 +10083,13 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     if (resolveInstallPlan(runtime).finishPermissionWriter === 'antigravity' && settings.permissions) {
       let antigravityPermissionsModified = false;
       if (Array.isArray(settings.permissions.allow)) {
-        const gsdRules = new Set(buildAntigravityAllowRules(targetDir));
+        // #6906: also remove the configDir-relative agents/skills rules earlier
+        // versions wrote (they matched nothing on a global install, but they are
+        // GSD-owned strings an upgrade must not leave behind).
+        const gsdRules = new Set([
+          ...buildAntigravityAllowRules(targetDir, { isGlobal }),
+          ...buildAntigravityLegacyAllowRules(targetDir, { isGlobal }),
+        ]);
         const before = settings.permissions.allow.length;
         settings.permissions.allow = settings.permissions.allow.filter((e) => !gsdRules.has(e));
         if (settings.permissions.allow.length !== before) {
@@ -10579,14 +10570,41 @@ function toTildePosixPath(absPath) {
  * only ever contributes to `allow` — never deny/ask (those are user-owned risk
  * decisions this installer has no business making).
  */
-function buildAntigravityAllowRules(configDir) {
-  const gsdPath = toTildePosixPath(configDir);
+function buildAntigravityAllowRules(configDir, { isGlobal = false, stripTrailing = true } = {}) {
+  // A trailing separator on ANTIGRAVITY_CONFIG_DIR / --config-dir must not reach the rule
+  // strings (`<dir>//gsd-core/*` matches nothing). Stripped here, where the rules are
+  // built, not in toTildePosixPath (shared) or the env resolution (shared by every runtime).
+  // stripTrailing:false reproduces the earlier (buggy) `//` strings, for legacy cleanup only.
+  const rootDir = stripTrailing ? (configDir.replace(/[\\/]+$/, '') || configDir) : configDir;
+  const gsdPath = toTildePosixPath(rootDir);
+  // #6906: a GLOBAL install writes skills and agents under the layout kind's `home`
+  // (the global-discovery dir, #3738), not under configDir, so those two rules name
+  // the descriptor-resolved dest dirs. gsd-core/ and hooks/ stay under configDir.
+  // A local install (and an unresolvable layout) keeps the configDir-relative rules.
+  const kindDir = (kindName) => {
+    const dest = isGlobal ? _kindDestDirSafe('antigravity', rootDir, 'global', kindName) : null;
+    return dest ? toTildePosixPath(dest) : `${gsdPath}/${kindName}`;
+  };
   return [
     `read_file(${gsdPath}/gsd-core/*)`,
-    `read_file(${gsdPath}/agents/gsd-*)`,
-    `read_file(${gsdPath}/skills/gsd-*)`,
+    `read_file(${kindDir('agents')}/gsd-*)`,
+    `read_file(${kindDir('skills')}/gsd-*)`,
     `command(node ${gsdPath}/hooks/*)`,
   ];
+}
+
+/**
+ * GSD-owned allow rules earlier versions wrote for this config dir and that the
+ * current rules no longer produce: the configDir-relative agents/skills pair
+ * (#6906) and the same rules with an unstripped trailing separator (`<dir>//...`).
+ * Exact GSD path strings only; never matches a user-authored rule.
+ */
+function buildAntigravityLegacyAllowRules(configDir, { isGlobal = false } = {}) {
+  const current = new Set(buildAntigravityAllowRules(configDir, { isGlobal }));
+  return [
+    ...buildAntigravityAllowRules(configDir),
+    ...buildAntigravityAllowRules(configDir, { stripTrailing: false }),
+  ].filter((rule, i, all) => !current.has(rule) && all.indexOf(rule) === i);
 }
 
 /**
@@ -10637,7 +10655,15 @@ function configureAntigravityPermissions(isGlobal = true, configDir = null) {
   }
 
   let modified = false;
-  for (const rule of buildAntigravityAllowRules(antigravityConfigDir)) {
+  // #6906: a re-install prunes the GSD-owned legacy rules (default-dir agents/skills
+  // pair, `//` strings) so an upgrade does not leave them beside the new ones.
+  const legacy = new Set(buildAntigravityLegacyAllowRules(antigravityConfigDir, { isGlobal }));
+  const kept = config.permissions.allow.filter((e) => !legacy.has(e));
+  if (kept.length !== config.permissions.allow.length) {
+    config.permissions.allow = kept;
+    modified = true;
+  }
+  for (const rule of buildAntigravityAllowRules(antigravityConfigDir, { isGlobal })) {
     if (!config.permissions.allow.includes(rule)) {
       config.permissions.allow.push(rule);
       modified = true;
@@ -11161,12 +11187,10 @@ function collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime }) {
  * has the bytes the manifest records). `installRoot` is the real install dir the retarget prefix is
  * computed for. Returns true when any file changed.
  *
- * #5123: the Copilot and Antigravity converters write their DEFAULT home
- * into `@` includes and Kimi's prompt converter leaves a prose "GSD core/"
- * path, none of which exist when the payload lives somewhere else. Point
- * them at the real install root (the same `$HOME/…` / absolute prefix the
- * other runtimes use). Global installs only: a local install resolves
- * against its project, which the converters already handle.
+ * #5123: Copilot's converter writes its DEFAULT home into `@` includes and
+ * Kimi's leaves a prose "GSD core/" path; neither exists when the payload
+ * lives elsewhere, so point them at the real install root. Antigravity's
+ * converter already emits the resolved dir (#6906). Global installs only.
  */
 function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, installRoot }) {
   let rewrittenAny = false;
