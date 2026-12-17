@@ -45,6 +45,7 @@ module.exports = {
   "tests/claude-loader-env.test.cjs",
   "tests/claude-md.test.cjs",
   "tests/claude-orchestration-4747.test.cjs",
+  "tests/cleanup-wave-primary-precheck-6917.test.cjs",
   "tests/cli-surface-host-router-locks.test.cjs",
   "tests/cline-install.test.cjs",
   "tests/cline-uninstall-symlinked-agents-md.test.cjs",
