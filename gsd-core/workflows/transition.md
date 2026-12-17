@@ -49,8 +49,8 @@ Mark current phase complete and advance to next. This is the natural point where
 
 2. **Post-completion delegation** (invoked by `execute-phase` after its auto-chain
    completion — #1526): `phase.complete` was already called by execute-phase's
-   `update_roadmap` step and verification already passed in execute-phase's
-   `verify_phase_goal`. SKIP `verify_completion` and `update_roadmap_and_state`
+   `update_roadmap` step and verification already passed (or was `skipped` because
+   `workflow.verifier` is `false`, #6943) in execute-phase's `verify_phase_goal`. SKIP `verify_completion` and `update_roadmap_and_state`
    (re-running `phase.complete` would double-write STATE.md/ROADMAP.md). Run
    `cleanup_handoff` (stale `.continue-here` handoffs are still cleared post-completion),
    then BEGIN at `evolve_project` and run every step from there through
@@ -121,7 +121,12 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 VERIFY_STATUS=$(gsd_run query verification.status "${PLANNING_ROOT}/phases/XX-current" --pick status) || { echo "verification.status refused this phase's report — see the error above." >&2; exit 1; }
 ```
 
-**If VERIFY_STATUS is not `passed`:**
+**If VERIFY_STATUS is `skipped`:** `workflow.verifier` is `false` (#6943), so no
+verifier checked this phase. Note `Verification skipped (workflow.verifier: false)`
+and continue; this is the user's explicit choice, not verification debt
+(ADR-3180 Amendment 11).
+
+**If VERIFY_STATUS is neither `passed` nor `skipped`:**
 
 Stop before confirming:
 
@@ -134,7 +139,7 @@ Resolve before transition. Review: `/gsd:audit-uat`
 This preliminary check blocks obviously unresolved verification early, ahead
 of the authoritative gate below. `gsd_run query phase.complete` (in
 `update_roadmap_and_state`) remains the authoritative stale-aware gate and
-fail-closes unless canonical verification status is `passed`.
+fail-closes unless canonical verification status is `passed` or `skipped`.
 
 **If all plans complete:**
 

@@ -709,7 +709,7 @@ Runtime-neutral predicate that evaluates HUMAN-UAT results for a phase and repor
 | Argument | Required | Description |
 |----------|----------|-------------|
 | `N` | **Yes** | Phase number to evaluate |
-| `--require-verification` | No | Require at least one `*-VERIFICATION.md` file alongside UAT results; fails if none are found |
+| `--require-verification` | No | Require at least one `*-VERIFICATION.md` file alongside UAT results; fails if none are found, unless the phase reads `skipped` (`workflow.verifier: false`, no `*-VERIFICATION.md`, and a gates record holding the current plan-set digest; #6943) |
 
 **Output fields (JSON):**
 

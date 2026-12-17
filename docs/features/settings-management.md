@@ -24,7 +24,7 @@ group: Utility Features
 | `dynamic_routing.enabled` | boolean | `false` | Master switch for failure-tier escalation. When `true`, agents resolve to `tier_models[default_tier]` and escalate one tier on orchestrator-detected soft failure. Capped by `max_escalations`. See [CONFIGURATION.md](CONFIGURATION.md#dynamic-routing-with-failure-tier-escalation-dynamic_routing--added-in-v140). Added in v1.40 |
 | `workflow.research` | boolean | `true` | Domain research before planning |
 | `workflow.plan_check` | boolean | `true` | Plan verification loop |
-| `workflow.verifier` | boolean | `true` | Post-execution verification |
+| `workflow.verifier` | boolean | `true` | Post-execution verification (`false` skips the verifier; the phase's verification reads `skipped`) |
 | `workflow.auto_advance` | boolean | `false` | Auto-chain discuss→plan→execute |
 | `workflow.nyquist_validation` | boolean | `true` | Nyquist test coverage mapping |
 | `workflow.ui_phase` | boolean | `true` | UI design contract generation |

@@ -849,8 +849,18 @@ const OWNER_FILE = path.join('src', 'verification.cts');
 // being exempted, which is the outcome ADR-3180 §7.4 requires. If a future
 // change legitimately needs a NEW shape-(d) exemption, add it here with its
 // own written reason — do not silently extend an existing entry's Set.
+//
+//   - `verifierTurnedOff` (src/verification.cts, #6943 / ADR-3180 Amendment 11)
+//     — a shape-(d) read that is NOT a completion verdict. It is the owner's
+//     own precondition for the reader-side `skipped` status: with
+//     `workflow.verifier: false`, a phase whose plans are not all summarized
+//     must still read `missing` (otherwise an unexecuted phase would read
+//     `skipped` and so complete). It asks scanPhasePlans the 0.x-split
+//     question "are all plans summarized?" and feeds the answer into
+//     `readVerificationStatus`, which `isPhaseComplete` then consumes — the
+//     single completion predicate is unchanged.
 const FUNCTION_SCOPED_EXEMPTIONS = new Map([
-  [OWNER_FILE, new Set(['isPhaseComplete'])],
+  [OWNER_FILE, new Set(['isPhaseComplete', 'verifierTurnedOff'])],
   [path.join('src', 'plan-scan.cts'), new Set(['scanPhasePlans'])],
   [path.join('src', 'init.cts'), new Set(['buildPhaseCompletionProjection'])],
 ]);

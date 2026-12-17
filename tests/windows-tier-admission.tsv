@@ -6,6 +6,7 @@ tests/5100-win32-bare-bash-sentinel.property.test.cjs	baseline (#6551)
 tests/6451-tdd-deviation-acceptance.test.cjs	#6451: joins the tier
 tests/6503-api-coverage-probe-install-lookup.test.cjs	#6503: joins the tier: spawns POSIX sh through the process seam, carries the win32 skip
 tests/6811-moved-phase-verification.test.cjs	#6811: joins the tier: its `.planning` store is a junction on Windows, and its file-symlink cases skip themselves there (symlink creation needs privilege)
+tests/6943-verifier-toggle.test.cjs	#6943: joins the tier: its phase-directory, GATES.json and planning-store symlink cases are real Windows signal for the realpath confinement of the gates record (symlink creation needs privilege there and each case skips itself when it fails)
 tests/adr-612-bracket-phase-remove.test.cjs	baseline (#6551)
 tests/adr-612-bracket-write-path.test.cjs	baseline (#6551)
 tests/adr-index-gate.test.cjs	baseline (#6551)

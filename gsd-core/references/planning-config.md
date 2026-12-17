@@ -293,7 +293,7 @@ Set via `workflow.*` namespace in config.json (e.g., `"workflow": { "research": 
 |-----|------|---------|----------------|-------------|
 | `workflow.research` | boolean | `true` | `true`, `false` | Run research agent before planning |
 | `workflow.plan_check` | boolean | `true` | `true`, `false` | Run plan-checker agent to validate plans. _Alias:_ `plan_checker` is the flat-key form used in `CONFIG_DEFAULTS`; `workflow.plan_check` is the canonical namespaced form. |
-| `workflow.verifier` | boolean | `true` | `true`, `false` | Run verifier agent after execution |
+| `workflow.verifier` | boolean | `true` | `true`, `false` | Run verifier agent after execution. With `false`, execute-phase skips the gsd-verifier dispatch (the security, code-review, close-parent and regression gates still run) and `verification.status` reads `skipped` for an executed phase with no VERIFICATION.md; `skipped` completes the phase. An existing VERIFICATION.md still governs. Only an explicit `false` disables it (#6943). |
 | `workflow.nyquist_validation` | boolean | `true` | `true`, `false` | Enable Nyquist-inspired validation gates |
 | `workflow.auto_prune_state` | boolean | `false` | `true`, `false` | Automatically prune old STATE.md entries on phase completion (keeps 3 most recent phases) |
 | `workflow.auto_advance` | boolean | `false` | `true`, `false` | Auto-advance to next phase after completion |

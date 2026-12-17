@@ -22,7 +22,7 @@ import markdownSectionizer = require('./markdown-sectionizer.cjs');
 const { stripFencedCode } = markdownSectionizer;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verification = require('./verification.cjs');
-const { readVerificationStatus, reportStatusOf, isReportContained, VERIFICATION_STATUS } = verification;
+const { readVerificationStatus, reportStatusOf, isReportContained, VERIFICATION_STATUS, verificationCompletesPhase } = verification;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
 const { scopeToPhase } = phaseIdMod;
@@ -718,7 +718,12 @@ function evaluateUatPassed(
     verificationStaleCheckIndeterminate = verificationResult.staleCheckIndeterminate === true;
     if (verificationStatus === VERIFICATION_STATUS.STALE) {
       blockers.push(`policy: verification status=${VERIFICATION_STATUS.STALE}`);
-    } else if (verificationStatus !== VERIFICATION_STATUS.PASSED || !hasPassingVerification) {
+    } else if (
+      // #6943 / ADR-3180 Amendment 11: `skipped` (workflow.verifier is false and no report
+      // exists, by the user's choice) owes no verdict, so it adds no blocker.
+      !verificationCompletesPhase(verificationStatus)
+      || (verificationStatus === VERIFICATION_STATUS.PASSED && !hasPassingVerification)
+    ) {
       blockers.push('policy: verification required but no passing *-VERIFICATION.md found');
     }
   }

@@ -762,6 +762,8 @@ not migrated or flagged.
 - REQ-POSTVER-03: System MUST log issues for `/gsd-verify-work` to address
 - REQ-POSTVER-04: System MUST be disableable via `workflow.verifier: false`
 
+**Disabled behavior:** With `false`, execute-phase skips the gsd-verifier dispatch (the security, code-review, close-parent and regression gates still run) and, once they have, records them in the phase's `GATES.json`. `verification.status` then reads `skipped` for that executed phase with no VERIFICATION.md, and `skipped` completes the phase. A gate that halted, a new plan or a re-executed summary leaves no matching record, so the phase reads `missing` until execute-phase runs the gates again. An existing VERIFICATION.md still governs. Only an explicit `false` disables it (#6943). A stale VERIFICATION.md stays stale while the verifier is off, and its next action says to remove it or turn the verifier back on.
+
 ---
 
 ### 18. Node Repair
@@ -1230,7 +1232,7 @@ continues. Drift detection cannot fail verification.
 | `dynamic_routing.enabled` | boolean | `false` | Master switch for failure-tier escalation. When `true`, agents resolve to `tier_models[default_tier]` and escalate one tier on orchestrator-detected soft failure. Capped by `max_escalations`. See [CONFIGURATION.md](CONFIGURATION.md#dynamic-routing-with-failure-tier-escalation-dynamic_routing--added-in-v140). Added in v1.40 |
 | `workflow.research` | boolean | `true` | Domain research before planning |
 | `workflow.plan_check` | boolean | `true` | Plan verification loop |
-| `workflow.verifier` | boolean | `true` | Post-execution verification |
+| `workflow.verifier` | boolean | `true` | Post-execution verification (`false` skips the verifier; the phase's verification reads `skipped`) |
 | `workflow.auto_advance` | boolean | `false` | Auto-chain discuss→plan→execute |
 | `workflow.nyquist_validation` | boolean | `true` | Nyquist test coverage mapping |
 | `workflow.ui_phase` | boolean | `true` | UI design contract generation |
@@ -3610,7 +3612,7 @@ explicit reviewer flags -> --all -> review.default_reviewers -> all detected rev
 
 **Purpose:** Provide a runtime-neutral, automatable predicate that evaluates HUMAN-UAT results for a phase and returns a structured pass/fail verdict with full diagnostic detail.
 
-**Behavior:** Locates `*-UAT.md` and optionally `*-VERIFICATION.md` files for the given phase, parses UAT test blocks (heading-block parser, column-0 result lines) with a markdown-aware stripper that removes false-positive contexts (YAML frontmatter, fenced code blocks, HTML comments, and blockquotes). Returns `passed: true` only when at least one check exists AND all checks pass AND no blockers — fail-closed, no vacuous pass. The `--require-verification` flag requires at least one `*-VERIFICATION.md` with an allowlisted passing status; the command fails without one.
+**Behavior:** Locates `*-UAT.md` and optionally `*-VERIFICATION.md` files for the given phase, parses UAT test blocks (heading-block parser, column-0 result lines) with a markdown-aware stripper that removes false-positive contexts (YAML frontmatter, fenced code blocks, HTML comments, and blockquotes). Returns `passed: true` only when at least one check exists AND all checks pass AND no blockers — fail-closed, no vacuous pass. The `--require-verification` flag requires at least one `*-VERIFICATION.md` with an allowlisted passing status; the command fails without one, unless the phase's verification status is `skipped` (REQ-UAT-PRED-03).
 
 **Output envelope:** `{ passed, uat_files[], verification_files[], checks[], blockers[], no_uat_artifacts, policy: { require_verification } }`
 
@@ -3627,7 +3629,7 @@ explicit reviewer flags -> --all -> review.default_reviewers -> all detected rev
 **Requirements:**
 - REQ-UAT-PRED-01: The predicate MUST ignore result lines inside YAML frontmatter, fenced code blocks, HTML comments, and blockquotes.
 - REQ-UAT-PRED-02: `passed: true` MUST require at least one check AND all checks passing AND no blockers (fail-closed, no vacuous pass).
-- REQ-UAT-PRED-03: `--require-verification` MUST cause the command to fail when no `*-VERIFICATION.md` file with an allowlisted passing status is found.
+- REQ-UAT-PRED-03: `--require-verification` MUST cause the command to fail when no `*-VERIFICATION.md` file with an allowlisted passing status is found, except when the phase's verification status is `skipped` (#6943, ADR-3180 Amendment 11): `workflow.verifier` is `false`, the phase has no `*-VERIFICATION.md` file, and its gates record (`GATES.json`) holds the plan-set digest of its current plans and summaries. Such a phase owes no verdict, so the flag adds no blocker.
 - REQ-UAT-PRED-04: `blockers[]` contains all human-readable failure reasons including frontmatter issues, policy violations, and malformed markdown — NOT limited to a subset of `checks[]`.
 - REQ-UAT-PRED-05: The module MUST be runtime-neutral (no runtime-specific env checks or exit shortcuts).
 - REQ-UAT-PRED-06: A heading block with no column-0 `result:` line emits `result:'missing'` (blocker); test items are never silently dropped.

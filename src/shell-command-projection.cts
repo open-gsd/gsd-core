@@ -1517,6 +1517,13 @@ export interface PlatformWriteOptions extends ContentNormalizationOptions {
   /** Test seam for the Windows device branch (platform and fs calls), so it runs on POSIX. Not for production callers. */
   deviceSeams?: WindowsDeviceSeams;
   /**
+   * The identity (`stat` with `bigint`) of the directory the caller validated as the target's
+   * parent. The parent guard starts from it instead of its own stat after the path walk, so a
+   * directory swapped between the caller's check and this write is refused (ENXIO) before the
+   * temp file is created and again before the rename, exactly as a swap during the write is.
+   */
+  parentIdentity?: { dev: bigint; ino: bigint };
+  /**
    * #5831: publish only by temp file + rename, never by a direct write. On ANY
    * failure (the temp-file write, including one that created the file and then
    * failed partway, or the rename) the temp file is removed and the error is
@@ -2029,6 +2036,7 @@ function isMissing(err: unknown): boolean {
 function makeParentGuard(
   filePath: string,
   statFailed: (err: NodeJS.ErrnoException) => never,
+  expected?: { dev: bigint; ino: bigint },
 ): { record(): void; changed(): boolean } {
   // bigint: a Windows file id is 64 bits (libuv st_ino = IndexNumber.QuadPart), and a JS number
   // keeps 53, so two different directories could compare equal as numbers.
@@ -2042,7 +2050,7 @@ function makeParentGuard(
       return statFailed(err as NodeJS.ErrnoException);
     }
   };
-  let walked = stat();
+  let walked = expected ?? stat();
   return {
     record(): void { walked ??= stat(); },
     changed(): boolean {
@@ -2213,7 +2221,7 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
   // dirname(filePath) right after the walk (null when absent: it is then recorded right after
   // mkdir below). The atomic publish creates its temp file in, and renames within, this
   // directory, so it is re-checked against this identity before each step.
-  const parentGuard = makeParentGuard(filePath, (err) => refuseUnresolved(err.code, 'its directory cannot be inspected'));
+  const parentGuard = makeParentGuard(filePath, (err) => refuseUnresolved(err.code, 'its directory cannot be inspected'), opts.parentIdentity);
   const parentChanged = (): boolean => parentGuard.changed();
   const refuseParentSwap = (): never => {
     throw Object.assign(
@@ -2505,12 +2513,15 @@ export function platformRestoreFileSync(
  * #5831: a file's exact bytes, or null when it does not exist. Opened
  * non-blocking and checked with fstat, so a FIFO or device at the path fails
  * with ENXIO instead of blocking the caller (who may hold a lock); a directory
- * fails with EISDIR. There is no size cap: the caller needs every byte. Other
- * read errors throw. With `noFollow` the final component is opened O_NOFOLLOW, so
- * a symlink there fails with ELOOP instead of being read through (no effect where
- * the platform has no O_NOFOLLOW).
+ * fails with EISDIR. There is no size cap unless `maxBytes` is given: then a
+ * file larger than that fails with EFBIG, checked on the descriptor before the
+ * read, and the read never takes more than `maxBytes + 1` bytes (a file that
+ * grows past the cap during the read fails the same way). Other read errors
+ * throw. With `noFollow` the final component is opened O_NOFOLLOW, so a symlink
+ * there fails with ELOOP instead of being read through (no effect where the
+ * platform has no O_NOFOLLOW).
  */
-export function platformReadBytesSync(filePath: string, opts: { noFollow?: boolean } = {}): Buffer | null {
+export function platformReadBytesSync(filePath: string, opts: { noFollow?: boolean; maxBytes?: number } = {}): Buffer | null {
   let fd: number;
   try {
     fd = fs.openSync(
@@ -2526,7 +2537,14 @@ export function platformReadBytesSync(filePath: string, opts: { noFollow?: boole
     const st = fs.fstatSync(fd);
     if (st.isDirectory()) throw Object.assign(new Error(`EISDIR: ${filePath} is a directory`), { code: 'EISDIR' });
     if (!st.isFile()) throw Object.assign(new Error(`ENXIO: ${filePath} is not a regular file — refusing to read it`), { code: 'ENXIO' });
-    return fs.readFileSync(fd);
+    if (opts.maxBytes === undefined) return fs.readFileSync(fd);
+    const tooLarge = () => Object.assign(new Error(`EFBIG: ${filePath} is larger than ${opts.maxBytes} bytes — refusing to read it`), { code: 'EFBIG' });
+    if (st.size > opts.maxBytes) throw tooLarge();
+    const buf = Buffer.alloc(opts.maxBytes + 1);
+    let total = 0;
+    for (let n; total < buf.length && (n = fs.readSync(fd, buf, total, buf.length - total, null)) > 0;) total += n;
+    if (total > opts.maxBytes) throw tooLarge();
+    return buf.subarray(0, total);
   } finally {
     try { fs.closeSync(fd); } catch { /* already closed */ }
   }

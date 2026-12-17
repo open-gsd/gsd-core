@@ -6,8 +6,9 @@
 // `VERIFICATION_STATUS` are each assigned by those reads alone, and nothing in the workflow reads the report's own status
 // (a `Status: passed` bullet or a `frontmatter.get --field status`). The step 5d matrix keys every row on a member of
 // that set and has a row for each, with the verdict the matrix fixes for the members whose verdict depends on nothing
-// else, and only a `passed` row gives satisfied; under `passed`, a `? NEEDS HUMAN` requirement row gives partial, with
-// no catch-all `passed` row above it. The output schema's
+// else, and only a member that completes the phase (`verificationCompletesPhase`) gives satisfied: `passed`, and
+// #6943's `skipped` (ADR-3180 Amendment 11), which has no report, so only where its SUMMARY lists the requirement; under
+// `passed`, a `? NEEDS HUMAN` requirement row gives partial, with no catch-all `passed` row above it. The output schema's
 // `verification_status` lists the same set plus the audit's own `orphaned`. The set is read from the owner, so a member
 // it gains or loses is a finding here until the workflow follows.
 
@@ -60,11 +61,11 @@ function matrixRows(text, { splitTableRow, isDelimiterRow }) {
   return delimiter === -1 ? [] : rows.slice(delimiter + 1);
 }
 
-// The problems of the matrix rows against the owner's set `S`.
-function matrixProblems(rows, S) {
+// The problems of the matrix rows against the owner's set `S`; `completes` is the owner's completion predicate.
+function matrixProblems(rows, S, completes = (status) => status === S.PASSED) {
   const members = Object.values(S);
-  // The members whose requirement verdict is fixed by the status alone; `passed` and `missing` also depend on the
-  // report row and SUMMARY.
+  // The members whose requirement verdict is fixed by the status alone; `passed`, `missing` and `skipped` also
+  // depend on the report row or SUMMARY.
   const fixed = {
     [S.GAPS_FOUND]: 'unsatisfied',
     [S.HUMAN_NEEDED]: 'partial',
@@ -75,7 +76,10 @@ function matrixProblems(rows, S) {
   const problems = [];
   for (const row of rows) {
     if (!members.includes(row[0])) problems.push(`row keyed on ${row[0]}, outside the set`);
-    else if (row[0] !== S.PASSED && verdictOf(row) === 'satisfied') problems.push(`a ${row[0]} row gives satisfied`);
+    else if (verdictOf(row) !== 'satisfied') continue;
+    else if (!completes(row[0])) problems.push(`a ${row[0]} row gives satisfied`);
+    // A completing member other than passed has no report: its SUMMARY is the only evidence (#6943).
+    else if (row[0] !== S.PASSED && row[2] !== 'listed') problems.push(`a ${row[0]} row gives satisfied without its SUMMARY listing the requirement`);
   }
   for (const m of members) {
     const own = rows.filter((row) => row[0] === m);
@@ -122,7 +126,7 @@ function buildCheck({
       }, "step 2 must list exactly the owner's closed set");
 
     doc.slice('### 5d. Status Determination Matrix', '### 5e.').satisfies((text) => {
-      const problems = matrixProblems(matrixRows(text, table.lib), S);
+      const problems = matrixProblems(matrixRows(text, table.lib), S, owner.lib.verificationCompletesPhase);
       return problems.length === 0 || problems.join('; ');
     }, "the 5d matrix must key every row on the owner's closed set, with a row per member and the passed report rows");
 

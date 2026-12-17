@@ -86,12 +86,13 @@ NEXT_ACTION=$(_gsd_field "$VERIFICATION" next_action) || { echo "verification.st
 NEXT_COMMAND=$(_gsd_field "$VERIFICATION" next_command) || { echo "verification.status gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
 ```
 
-`VERIFICATION_STATUS` is one of `passed`, `gaps_found`, `human_needed`, `stale`, `missing`, `unparseable`, `phase_dir_not_found`. Record it per phase, with `PHASE_DIR` (step 5c reads it); step 5d keys on the status. Do not read or reinterpret the report's own status.
+`VERIFICATION_STATUS` is one of `passed`, `gaps_found`, `human_needed`, `stale`, `missing`, `unparseable`, `skipped`, `phase_dir_not_found`. Record it per phase, with `PHASE_DIR` (step 5c reads it); step 5d keys on the status. Do not read or reinterpret the report's own status.
 
 - `human_needed`: human verification is pending.
 - `stale`: the report predates a change to its covered files; the phase must be re-verified (#4682).
 - `missing`: no report, or a report without a status. Flag it as "unverified phase"; this is a blocker.
 - `unparseable`: the report's frontmatter is not YAML. This is a blocker.
+- `skipped` (#6943: `workflow.verifier` is `false`, ADR-3180 Amendment 11): the user turned verification off. List the phase under `tech_debt` as "verification skipped (workflow.verifier: false)" with `NEXT_ACTION`; visible, not a blocker.
 - `phase_dir_not_found`: the phase has no directory in this milestone. This is a blocker.
 
 For `gaps_found`, `human_needed`, `stale`, `missing` and `unparseable`, list `NEXT_ACTION` with the phase's gaps and, when `NEXT_COMMAND` is non-empty, `NEXT_COMMAND` as the command to run next.
@@ -189,6 +190,8 @@ For each REQ-ID, determine status from the three sources. The first two columns 
 | gaps_found          | any             | any                 | any             | **unsatisfied** |
 | human_needed        | any             | any                 | any             | **partial** (human verification pending) |
 | stale               | any             | any                 | any             | **partial** (re-verify with the phase's `NEXT_COMMAND`, #4682) |
+| skipped             | any             | listed              | any             | **satisfied** (verification skipped, #6943) |
+| skipped             | any             | missing             | any             | **partial** (verify manually) |
 | missing             | any             | listed              | any             | **partial** (verification gap) |
 | missing             | any             | missing             | any             | **unsatisfied** |
 | unparseable         | any             | any                 | any             | **unsatisfied** |
@@ -198,7 +201,7 @@ For each REQ-ID, determine status from the three sources. The first two columns 
 
 **REQUIRED:** Any `unsatisfied` requirement MUST force `gaps_found` status on the milestone audit.
 
-**Orphan detection:** Requirements present in REQUIREMENTS.md traceability table but absent from ALL phase VERIFICATION.md files MUST be flagged as orphaned. Orphaned requirements are treated as `unsatisfied` — they were assigned but never verified by any phase.
+**Orphan detection:** Requirements present in REQUIREMENTS.md traceability table but absent from ALL phase VERIFICATION.md files MUST be flagged as orphaned. Orphaned requirements are treated as `unsatisfied` — they were assigned but never verified by any phase. A requirement whose phase reads `skipped` and whose SUMMARY lists it is not orphaned: matrix 5d decides it.
 
 ## 5.5. Nyquist Compliance Discovery
 
@@ -252,7 +255,7 @@ gaps:  # Critical blockers
       phase: "{assigned phase}"
       claimed_by_plans: ["{plan files that reference this requirement}"]
       completed_by_plans: ["{plan files whose SUMMARY marks it complete}"]
-      verification_status: "passed | gaps_found | human_needed | stale | missing | unparseable | phase_dir_not_found | orphaned"
+      verification_status: "passed | gaps_found | human_needed | stale | missing | unparseable | phase_dir_not_found | skipped | orphaned"
       evidence: "{specific evidence or lack thereof}"
   integration: [...]
   flows: [...]

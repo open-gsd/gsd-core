@@ -173,7 +173,7 @@ import verificationMod = require('./verification.cjs');
 // cycle (the reverse edge, `state.cts → verify.cjs`, would).
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- verify.cjs is an export= CommonJS module
 import verifyMod = require('./verify.cjs');
-const { readVerificationStatus, VERIFICATION_STATUS, findVerificationStatusError } = verificationMod;
+const { readVerificationStatus, findVerificationStatusError, verificationCompletesPhase } = verificationMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-dependency-graph.cjs is an export= CommonJS module
 import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
 const { computeHaltPropagation, buildSummaryFileIndex, isSummaryFileHalted, isSummaryFileBlocked } = planDependencyGraphMod;
@@ -7156,7 +7156,9 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         `verification staleness check could not complete for phase ${phaseNum} — routed as not-stale, but this was not actually verified (#3057)`,
       );
     }
-    if (verificationStatus.status !== VERIFICATION_STATUS.PASSED) {
+    // #6943 / ADR-3180 Amendment 11: `skipped` (the user's workflow.verifier: false
+    // on an executed phase) completes the phase as `passed` does.
+    if (!verificationCompletesPhase(verificationStatus.status)) {
       return verificationStatus;
     }
 
