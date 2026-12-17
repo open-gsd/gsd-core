@@ -1105,11 +1105,14 @@ function ansiCBraceClose(str, i, shell, nested, inDq) {
   return unclosed(str, read);
 }
 
-// The commands of the `$( )` whose `(` is at `paren` and whose `)` is at `e`, in a `${…}` word (ansiCBraceClose). A
-// `$((` is read as a `$( (` subshell too, as #5945 reads one outside a `${…}` (pushSubshellReading).
+// The commands of the `$( )` whose `(` is at `paren` and whose `)` is at `e`, in a `${…}` word (ansiCBraceClose). The
+// #5523 readings take such a word to its first `}` (tokenize), so the `$( )` and backtick spans of a `$((…))` in it
+// are collected here, as pushParenSpan collects them under shellSpans, and a `$((` is read as a `$( (` subshell too,
+// as #5945 reads one outside a `${…}` (pushSubshellReading).
 function pushWordSpan(nested, str, paren, e, shell) {
   const inner = str.slice(paren + 1, e);
   nested.push(inner);
+  if (inner[0] === '(') collectShellSpans(inner, nested, false);
   pushSubshellReading(nested, str, paren, e, shell);
 }
 

@@ -1477,6 +1477,8 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       ['a read after a `$((` read as a `$( (` subshell, whose `#` comment hides a `)` (bash, zsh)', 'echo ${x:-$((echo a) # )\ncat .env)}'],
       ['the same with a line continuation between `$` and `((` (bash, zsh)', 'echo ${x:-$\\\n((echo a) # )\ncat .env)}'],
       ["a read after a `$((` read as a `$( (` subshell, whose `case` pattern's `)` closes nothing (zsh)", 'echo ${x:-$((case x in x) :;; esac); cat .env)}'],
+      ['a `$( )` after a `#` in an arithmetic `$((…))` (bash, dash, zsh)', 'echo ${x:-$(( # $(cat .env)\n))}'],
+      ["a `$( )` between quotes in an arithmetic `$((…))` (bash, dash, zsh)", "echo ${x:-$(( ' $(cat .env >&2) ' ))}"],
     ];
     for (const [label, cmd, control] of deniedInWord) {
       test(`blocks ${label}: ${JSON.stringify(cmd)}${control ? ' (control)' : ''}`, () => {
@@ -1518,6 +1520,7 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       'echo ${x:-$((1+1))}',
       'echo $\\\n{x:-\\} #}; echo hi',
       'echo ${x:-$((echo a) # )\necho hi)}',
+      'echo ${x:-$(( # $(echo 1)\n))}',
     ];
     for (const cmd of allowed) {
       test(`allows ${JSON.stringify(cmd)} (control)`, () => {
@@ -1792,6 +1795,7 @@ describe('gsd-secret-read-guard: hooks.secret_read_exempt (#4432)', () => {
     assertBlocked(run(bash(`cat ${pq} >(mv a b)`)), 'a mv in an output process substitution (control)', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} \${x-<\\\n(mv a b)}`)), 'a mv in a `<( )` split by a line continuation in a `${…}` word', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} \${x->\\\n(mv a b)}`)), 'a mv in a `>( )` split by a line continuation in a `${…}` word', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`head -n \${N:-$((10+5))} ${pq}`)), 'an arithmetic `$((…))` in a `${…}` word (control)', { tool: 'Bash', path: p });
     // #6421's brace expansion beside the word, and a `{ …; }` group around it.
     assertBlocked(run(bash(`cat ${pq} {a,\${x:-$(mv a b)}}`)), 'a mv in a `${…}` word inside a brace expansion', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`{ cat ${pq} \${x:-$(mv a b)}; }`)), 'a mv in a `${…}` word inside a `{ …; }` group', { tool: 'Bash', path: p });
