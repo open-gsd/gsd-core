@@ -56,12 +56,18 @@
  * measuring them one after another made the wall time 19x one install and crossed the
  * generator bound on a loaded bench. The main run now spawns one worker per family
  * (`--family <name>`: measure that family alone, write `{family, manifest}` to `--out`)
- * with at most `--jobs N` in flight (default min(4, availableParallelism)), each bounded
- * by EMITTED_WORKER_TIMEOUT_MS, then assembles `manifests` in MANIFEST_FAMILIES order.
- * Sequential equivalence is locked by the two-family fan-out parity test and the
- * per-family worker test (the worker writes currentManifests' own output), both in
- * tests/emitted-attribution.test.cjs. SIGTERM/SIGINT kill every live worker's process
- * group and remove the temp dir.
+ * with at most `--jobs N` in flight (default min(4, availableParallelism)), then
+ * assembles `manifests` in MANIFEST_FAMILIES order.
+ * Sequential equivalence: see the two-family parity test and its note in
+ * tests/emitted-attribution.test.cjs.
+ *
+ * A worker carries no wall-clock bound of its own: its only blocking step is the installer
+ * spawn, which runMinimalInstall bounds inside the worker; stdin is closed. The whole
+ * generator is bounded by buildBaselineAtRef's EMITTED_RUNTIME_BUILD_TIMEOUT_MS, and on
+ * posix that bound's SIGTERM reaches the generator's handler, which kills each live
+ * worker's process group and removes the temp dir. On win32 spawnSync's timeout terminates
+ * the generator without running a JS handler, and killWorker falls back to the worker
+ * process alone.
  *
  * Every git subprocess is bounded (CLAUDE.md → KNOWN DEFECTS: unbounded subprocesses
  * hang CI silently).
@@ -79,7 +85,6 @@ const {
   currentSizes,
   git,
   selectFamilies,
-  EMITTED_WORKER_TIMEOUT_MS,
 } = require('../tests/helpers/emitted-runtime.cjs');
 const { BASELINE_VERSION } = require('../tests/helpers/emitted-baseline.cjs');
 
@@ -226,7 +231,7 @@ function measureFamilyInWorker(dir, family, outFile, live = new Set()) {
     const child = execFile(
       process.execPath,
       args,
-      { encoding: 'utf8', timeout: EMITTED_WORKER_TIMEOUT_MS, detached: process.platform !== 'win32' },
+      { encoding: 'utf8', detached: process.platform !== 'win32' },
       (error, _stdout, stderr) => {
         live.delete(child);
         const tail = String(stderr || '').slice(-STDERR_TAIL_CHARS);

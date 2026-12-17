@@ -48,7 +48,6 @@ const {
 } = require('./install-shared.cjs');
 const { ACK_TRAILER_HASH, ACK_TRAILER_GROWTH, parseAckTrailers } = require('./emitted-diff.cjs');
 const { runGit, OUTCOME } = require('./process-seam.cjs');
-const { INSTALL_TIMEOUT_MS } = require('./timeouts.cjs');
 const { releasePipelinePrKind, RELEASE_PIPELINE_PR_KIND } = require('../../scripts/release-pipeline-pr.cjs');
 const { escapeRegex } = require('../../gsd-core/bin/lib/pattern.cjs');
 
@@ -764,14 +763,6 @@ const BUILD_LIB_TIMEOUT_MS = 180_000;
 // worktree-checkout and cold-install cost; the CI history above is the loaded-machine
 // evidence.
 const EMITTED_RUNTIME_BUILD_TIMEOUT_MS = 360_000;
-// Bounds ONE `gen-emitted-baseline --family` worker: one installer (bounded by
-// INSTALL_TIMEOUT_MS inside it) plus module load and manifest hashing. Above
-// INSTALL_TIMEOUT_MS so the installer's own bound fires first (the worker owns that
-// timer; killing the worker first orphans the installer), below the generator bound
-// so the per-step message still names the step.
-// Evidence: derived, not measured; a worker takes 0.3-1s idle on darwin (5.5s for 19
-// families at 4 jobs, 2026-12-17).
-const EMITTED_WORKER_TIMEOUT_MS = 2 * INSTALL_TIMEOUT_MS;
 // Mirrors `scripts/run-tests.cjs:973`'s default. Duplicated deliberately and
 // narrowly: the bounds here must be checkable against it, and the alternative is
 // reading that script's source, which `local/no-source-grep` bans. The lock test
@@ -1479,6 +1470,5 @@ module.exports = {
   WORKTREE_TIMEOUT_MS,
   BUILD_LIB_TIMEOUT_MS,
   EMITTED_RUNTIME_BUILD_TIMEOUT_MS,
-  EMITTED_WORKER_TIMEOUT_MS,
   CHUNK_TIMEOUT_CEILING_MS,
 };
