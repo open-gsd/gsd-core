@@ -299,6 +299,18 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
     assert.ok(regenerated.equals(fs.readFileSync(output)), '--auto wrote other bytes than a run without --auto');
   });
 
+  test('#7037: --auto also regenerates the earlier import in a file with CRLF line endings', () => {
+    writeConfig({ claude_md_assembly: { mode: 'link' } });
+    const output = path.join(fs.realpathSync(tmpDir), '.claude', 'CLAUDE.md');
+
+    writeRootRelativeLinkFile(output);
+    fs.writeFileSync(output, fs.readFileSync(output, 'utf-8').replace(/\n/g, '\r\n'), 'utf-8');
+    const auto = generate(['--auto']);
+    assert.ok(!auto.sections_skipped.includes('project'), 'the project section was skipped as hand-edited');
+    assert.ok(!auto.sections_skipped.includes('stack'), 'the stack section was skipped as hand-edited');
+    assert.deepStrictEqual(importLines(output), ['@../.planning/PROJECT.md', '@../.planning/codebase/STACK.md']);
+  });
+
   test('#7037: a nested claude_md_path imports ../../.planning', () => {
     writeConfig({ claude_md_path: 'team/agents/CLAUDE.md', claude_md_assembly: { mode: 'link' } });
     const output = generate([]).claude_md_path;

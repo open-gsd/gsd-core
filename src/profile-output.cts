@@ -1332,16 +1332,6 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
     return path.relative(outputDir, path.join(rootAsSpelled, linkPath)).split(path.sep).join('/');
   }
 
-  // #7037: under --auto, a link section that still holds the project-root-relative
-  // import earlier versions wrote is not a hand edit, so it is regenerated once
-  // with the import from the instruction file's directory.
-  function expectedLinkBody(fileContent: string, name: string, heading: string, linkPath: string): string {
-    const body = `${heading}\n\n@${linkImportPath(linkPath)}`;
-    const earlierBody = `${heading}\n\n@${linkPath}`;
-    if (body === earlierBody) return body;
-    return detectManualEdit(fileContent, name, earlierBody) ? body : earlierBody;
-  }
-
   // Return the assembled content for a section, respecting link vs embed mode.
   // "link" mode writes `@<import path>` when the generator has a real source file.
   // Falls back to "embed" for sections without a linkable source (workflow, fallbacks).
@@ -1404,17 +1394,22 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
       if (hasMarkers) {
         if (options.auto) {
           const effectiveMode = blockModes[name] || globalAssemblyMode;
-          const expectedBody = (effectiveMode === 'link' && gen.linkPath && !gen.hasFallback)
-            ? expectedLinkBody(fileContent, name, heading, gen.linkPath)
+          const linkPath = effectiveMode === 'link' && !gen.hasFallback ? gen.linkPath : null;
+          const expectedBody = linkPath
+            ? `${heading}\n\n@${linkImportPath(linkPath)}`
             : `${heading}\n\n${gen.content}`;
+          const references = [expectedBody];
+          // #7037: a link section still holding the project-root-relative import earlier
+          // versions wrote is not a hand edit, so it is regenerated once with the import
+          // from the instruction file's directory.
+          if (linkPath) references.push(`${heading}\n\n@${linkPath}`);
           // #7040: a section still holding the fallback text this generator wrote while
           // the source was missing is not a hand edit either.
           const fallbackText = autoFallbacks[name];
-          const references = fallbackText === undefined || `${heading}\n\n${fallbackText}` === expectedBody
-            ? [expectedBody]
-            : [expectedBody, `${heading}\n\n${fallbackText}`];
+          if (fallbackText !== undefined) references.push(`${heading}\n\n${fallbackText}`);
+          const distinctReferences = [...new Set(references)];
           const disposition = classifyAutoSection(
-            fileContent, existingContent, outputPath, name, references, `<!-- GSD:${name}-start source:${gen.source} -->`, writePrior,
+            fileContent, existingContent, outputPath, name, distinctReferences, `<!-- GSD:${name}-start source:${gen.source} -->`, writePrior,
           );
           if (disposition === 'edited') {
             sectionsSkipped.push(name);
