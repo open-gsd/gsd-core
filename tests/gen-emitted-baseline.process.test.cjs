@@ -33,8 +33,9 @@ test('real worker process: an unknown family makes the worker exit 2 and the poo
 });
 
 // The worker runs currentManifests itself with a one-name families filter, so every family
-// takes the same code path as the in-process measurement. The whole 19-family run was
-// compared locally (concurrent vs --jobs 1 artifacts deep-equal); this test samples two
+// takes the same code path as the in-process measurement. Locally on darwin (2026-12-17) all
+// 19 families measured by 4 worker processes were deep-equal to the in-process
+// currentManifests() of the same checkout; this test samples two
 // families because 19 extra real installs would dominate this file's run time.
 test('real worker processes: two families fanned out equal the in-process measurement', async (t) => {
   if (process.platform === 'win32') {

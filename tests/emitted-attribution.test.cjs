@@ -3585,6 +3585,7 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
       await new Promise((r) => setImmediate(r));
       assert.equal(signals.listenerCount(signal), 1);
       signals.emit(signal, signal);
+      assert.equal(fs.existsSync(outDirs[0]), true, 'the temp dir must survive while the workers drain');
       assert.deepEqual(killed, ['SIGTERM', 'SIGTERM']);
       // The signal is re-raised only after the killed workers have settled.
       assert.deepEqual(exits, []);
@@ -3594,6 +3595,34 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
       for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) assert.equal(signals.listenerCount(sig), 0);
       assert.equal(fs.existsSync(outDirs[0]), false, 'the temp dir is removed');
     }
+  });
+
+  test('a repeated signal while the workers drain is absorbed', async () => {
+    const signals = new EventEmitter();
+    const killed = [];
+    const exits = [];
+    const pool = genBaseline.measureFamiliesParallel(REPO_ROOT, 2, {
+      families: ['claude', 'codex'],
+      signals,
+      exit: (c) => exits.push(c),
+      measure: (_dir, _name, _outFile, live) => new Promise((_resolve, reject) => {
+        live.add({
+          pid: undefined,
+          kill: (sig) => {
+            killed.push(sig);
+            reject(new Error(`worker killed by ${sig}`));
+          },
+        });
+      }),
+    });
+    await new Promise((r) => setImmediate(r));
+    signals.emit('SIGTERM', 'SIGTERM');
+    signals.emit('SIGTERM', 'SIGTERM');
+    assert.deepEqual(killed, ['SIGTERM', 'SIGTERM']);
+    assert.deepEqual(exits, []);
+    await assert.rejects(pool, (err) => err instanceof ExitError && err.code === 143);
+    assert.deepEqual(exits, ['SIGTERM']);
+    for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) assert.equal(signals.listenerCount(sig), 0);
   });
 
   // Fake pool member whose call resolves only when the test says so.
@@ -3758,9 +3787,7 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
     }
   });
 
-  test('currentManifests: the families filter selects, and bad requests throw', { timeout: HEAVY_REAL_TREE_TEST_TIMEOUT_MS }, () => {
-    const only = currentManifests({ repoRoot: REPO_ROOT, families: ['claude-local'] });
-    assert.deepEqual(Object.keys(only), ['claude-local']);
+  test('currentManifests: bad families requests throw before any install', () => {
     assert.throws(() => currentManifests({ repoRoot: REPO_ROOT, families: ['no-such-family'] }), /unknown family "no-such-family"/);
     assert.throws(() => currentManifests({ repoRoot: REPO_ROOT, families: [] }), /non-empty array/);
     assert.throws(

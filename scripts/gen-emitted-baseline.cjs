@@ -63,11 +63,13 @@
  *
  * A worker carries no wall-clock bound of its own: its only blocking step is the installer
  * spawn, which runMinimalInstall bounds inside the worker; stdin is closed. The whole
- * generator is bounded by buildBaselineAtRef's EMITTED_RUNTIME_BUILD_TIMEOUT_MS, and on
+ * generator is bounded by buildBaselineAtRef's EMITTED_RUNTIME_BUILD_TIMEOUT_MS plus, in the
+ * worker's residual pre-install window (see main), at most one installer bound per lane. On
  * posix that bound's SIGTERM reaches the generator's handler (SIGTERM, SIGINT and SIGHUP
  * are handled): it kills each live worker's process group and starts no further worker;
  * once every killed worker has exited it removes the temp dir and re-raises the signal so
- * the generator terminates by it. A worker listens for those signals too
+ * the generator terminates by it; a repeated signal while the workers drain is absorbed
+ * until cleanup is done. A worker listens for those signals too
  * (deferTerminationUntilIdle), so it exits only after its installer has, and the
  * generator's cleanup never races a writer. On win32
  * spawnSync's timeout terminates the generator without running a JS handler, so live
@@ -308,6 +310,11 @@ async function measureFamiliesParallel(dir, jobs, {
   const unlisten = () => {
     for (const sig of Object.keys(SIGNAL_EXIT)) signals.removeListener(sig, onSignal);
   };
+  // A repeat of the signal while the workers drain must not reach the default action.
+  const ignoreRepeat = () => {};
+  const unignore = () => {
+    for (const sig of Object.keys(SIGNAL_EXIT)) signals.removeListener(sig, ignoreRepeat);
+  };
   // Cleanup waits for the pool to settle, i.e. for every killed worker to have exited:
   // killpg delivered SIGTERM to each worker's installer at the same instant, so by then no
   // process of the group is still writing into the temp dir. Re-raising only after cleanup
@@ -317,6 +324,7 @@ async function measureFamiliesParallel(dir, jobs, {
     terminatedSignal = sig;
     for (const child of live) killWorker(child);
     unlisten();
+    for (const name of Object.keys(SIGNAL_EXIT)) signals.on(name, ignoreRepeat);
   }
   for (const sig of Object.keys(SIGNAL_EXIT)) signals.on(sig, onSignal);
   try {
@@ -335,12 +343,14 @@ async function measureFamiliesParallel(dir, jobs, {
     // exit code).
     if (terminatedWith !== null) {
       removeTmp();
+      unignore();
       exit(terminatedSignal);
       throw terminated();
     }
     throw error;
   } finally {
     unlisten();
+    unignore();
     removeTmp();
   }
 }
@@ -377,6 +387,14 @@ function deferTerminationUntilIdle(signals = process, raise = (sig) => process.k
   for (const name of names) signals.on(name, onSignal);
 }
 
+/**
+ * One event-loop turn (not a sleep): a signal already delivered to the process reaches its
+ * listeners in the poll phase, before the check phase where this callback runs.
+ */
+function yieldToSignals() {
+  return new Promise((resolve) => { setImmediate(resolve); });
+}
+
 async function main() {
   const { out, dir, family, jobs } = parseArgs(process.argv.slice(2));
 
@@ -387,6 +405,12 @@ async function main() {
   if (family !== null) {
     // Worker mode (#7252): measure ONE family; the parent already built the hooks.
     deferTerminationUntilIdle();
+    // A signal that arrived before the install starts reaches the deferral listener here and
+    // terminates the worker. The residual window is only the synchronous code between this
+    // yield and the installer's spawnSync (family selection, package version read, mkdtemp):
+    // a signal landing there lets that one install run to completion, bounded by the
+    // installer bound inside the worker.
+    await yieldToSignals();
     let manifest;
     try {
       manifest = currentManifests({ repoRoot: dir, families: [family] })[family];
@@ -394,6 +418,7 @@ async function main() {
       if (error.code === 'UNKNOWN_FAMILY') throw new ExitError(2, `gen-emitted-baseline: ${error.message}`);
       throw error;
     }
+    await yieldToSignals();
     writeWorkerOutput(out, family, manifest);
     return 0;
   }
@@ -442,6 +467,7 @@ module.exports = {
   killWorker,
   writeWorkerOutput,
   deferTerminationUntilIdle,
+  yieldToSignals,
   measureFamilyInWorker,
   defaultJobs,
   measureFamiliesParallel,
