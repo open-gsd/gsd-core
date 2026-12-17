@@ -198,6 +198,35 @@ function phaseSpecFacts(phaseDirAbs: string | null): { has_spec: boolean; spec_p
   return spec ? { has_spec: true, spec_path: toPosixPath(path.join(phaseDirAbs, spec)) } : { has_spec: false };
 }
 
+/**
+ * ADR-7241 §1 (#7252): the phase resolution record for an init verb, resolved
+ * under that verb's phase naming and project code, with the directory facts and
+ * the guarded ROADMAP entry the payload builders read.
+ */
+function resolveInitPhase(
+  ctx: ProjectContext,
+  phase: string,
+  config: { phase_naming?: unknown; project_code?: unknown },
+): {
+  resolution: ReturnType<typeof resolvePhase>;
+  phaseInfo: Record<string, unknown> | null;
+  roadmapPhase: Record<string, unknown> | null;
+} {
+  const resolution = resolvePhase(ctx, phase, {
+    context: phaseDirectoryOptions(ctx, { phase_naming: config.phase_naming, project_code: config.project_code }),
+  });
+  return {
+    resolution,
+    phaseInfo: resolution.phase as unknown as Record<string, unknown> | null,
+    roadmapPhase: resolution.roadmap as unknown as Record<string, unknown> | null,
+  };
+}
+
+/** ADR-7241 rule 2 (#7252): an ambiguous phase is refused; its candidates are additive. */
+function addAmbiguousMatches(result: Record<string, unknown>, resolution: ReturnType<typeof resolvePhase>): void {
+  if (resolution.status === 'ambiguous') result['ambiguous_matches'] = resolution.candidates;
+}
+
 function listPhasePlanFiles(phaseDir: string): string[] {
   return (scanPhasePlans(phaseDir) as unknown as Record<string, string[]>)['planFiles'];
 }
@@ -974,12 +1003,7 @@ function cmdInitExecutePhase(
   }
 
   const config = loadConfig(ctx);
-  // ADR-7241 §1 (#7252): one phase resolution record; the payload projects from it.
-  const resolution = resolvePhase(ctx, phase, {
-    context: phaseDirectoryOptions(ctx, { phase_naming: config.phase_naming, project_code: config.project_code }),
-  });
-  const phaseInfo = resolution.phase as unknown as Record<string, unknown> | null;
-  const roadmapPhase = resolution.roadmap as unknown as Record<string, unknown> | null;
+  const { resolution, phaseInfo, roadmapPhase } = resolveInitPhase(ctx, phase, config);
   // #3216: getMilestoneInfo now returns a ScopedResult — `.value` carries the
   // MilestoneInfo (or null on any non-COMPLETE scope). NOT display-only: when
   // `branching_strategy === 'milestone'`, `milestone['version']`/`['name']`
@@ -1048,8 +1072,8 @@ function cmdInitExecutePhase(
     // dirs), so phase_name and phase_slug come out byte-identical. An
     // orchestrator wiring this field into `state begin-phase --name` then
     // lands a raw slug in STATE.md's current_phase_name. The ROADMAP carries
-    // the human-curated display name (`### Phase N: <Name>`); prefer it,
-    // matching the no-disk fallback above. phase_slug stays disk-derived — it
+    // the human-curated display name (`### Phase N: <Name>`); the phase
+    // resolution record (ADR-7241) prefers it. phase_slug stays disk-derived — it
     // correctly feeds branch-name construction below and is unchanged here.
     phase_name: resolution.displayName,
     phase_slug: phaseInfo?.['phase_slug'] || null,
@@ -1151,8 +1175,7 @@ function cmdInitExecutePhase(
   // #6208/#4796: Claude Code session-advisor preamble line (null when none applies).
   result['advisor_notice'] = advisorNoticeFor(ctx, 'execute-phase', config);
 
-  // ADR-7241 rule 2 (#7252): an ambiguous phase is refused; the candidates are additive.
-  if (resolution.status === 'ambiguous') result['ambiguous_matches'] = resolution.candidates;
+  addAmbiguousMatches(result, resolution);
   output(withProjectRoot(ctx, result), raw);
 }
 
@@ -1170,12 +1193,7 @@ function cmdInitPlanPhase(
 
   const config = loadConfig(ctx);
   // #2056/#2104: foreign-prefixed queries must not collapse to numeric phases.
-  // ADR-7241 §1 (#7252): one phase resolution record; the payload projects from it.
-  const resolution = resolvePhase(ctx, phase, {
-    context: phaseDirectoryOptions(ctx, { phase_naming: config.phase_naming, project_code: config.project_code }),
-  });
-  const phaseInfo = resolution.phase as unknown as Record<string, unknown> | null;
-  const roadmapPhase = resolution.roadmap as unknown as Record<string, unknown> | null;
+  const { resolution, phaseInfo, roadmapPhase } = resolveInitPhase(ctx, phase, config);
   // #4731: multiline-aware — the Requirements field may hard-wrap, so the
   // value is extracted past the line break before the ID scan.
   const phaseSection = roadmapPhase?.['section'] as string | undefined;
@@ -1435,8 +1453,7 @@ function cmdInitPlanPhase(
   }
   result['prior_verify_commands'] = priorVerifyCommands;
 
-  // ADR-7241 rule 2 (#7252): an ambiguous phase is refused; the candidates are additive.
-  if (resolution.status === 'ambiguous') result['ambiguous_matches'] = resolution.candidates;
+  addAmbiguousMatches(result, resolution);
   output(withProjectRoot(ctx, result), raw);
 }
 
@@ -1925,11 +1942,7 @@ function cmdInitVerifyWork(ctx: ProjectContext, phase: string, raw: boolean): vo
 
   const config = loadConfig(ctx);
   const _slashRuntime = resolveRuntime(cwd);
-  // ADR-7241 §1 (#7252): one phase resolution record; the payload projects from it.
-  const resolution = resolvePhase(ctx, phase, {
-    context: phaseDirectoryOptions(ctx, { phase_naming: config.phase_naming, project_code: config.project_code }),
-  });
-  const phaseInfo = resolution.phase as unknown as Record<string, unknown> | null;
+  const { resolution, phaseInfo } = resolveInitPhase(ctx, phase, config);
 
   const phaseDir = (phaseInfo?.['directory'] as string | null | undefined) || null;
   // #5060: Phase Status Module — matched counts from the §7.5 owner
@@ -2007,8 +2020,7 @@ function cmdInitVerifyWork(ctx: ProjectContext, phase: string, raw: boolean): vo
     uiPhaseActive,
   });
 
-  // ADR-7241 rule 2 (#7252): an ambiguous phase is refused; the candidates are additive.
-  if (resolution.status === 'ambiguous') result['ambiguous_matches'] = resolution.candidates;
+  addAmbiguousMatches(result, resolution);
   output(withProjectRoot(ctx, result), raw);
 }
 
@@ -2046,11 +2058,7 @@ function cmdInitCodeReview(
   requireProjectContext(ctx, 'cmdInitCodeReview');
   const cwd = ctx.projectRoot;
   const config = loadConfig(ctx);
-  // ADR-7241 §1 (#7252): one phase resolution record; the payload projects from it.
-  const resolution = resolvePhase(ctx, phase, {
-    context: phaseDirectoryOptions(ctx, { phase_naming: config.phase_naming, project_code: config.project_code }),
-  });
-  const phaseInfo = resolution.phase as unknown as Record<string, unknown> | null;
+  const { resolution, phaseInfo } = resolveInitPhase(ctx, phase, config);
 
   const phaseDir = (phaseInfo?.['directory'] as string | undefined) || null;
   const phaseNumber = (phaseInfo?.['phase_number'] as string | undefined) || null;
@@ -2087,8 +2095,7 @@ function cmdInitCodeReview(
     fallowEnabled: fallow.enabled,
   });
 
-  // ADR-7241 rule 2 (#7252): an ambiguous phase is refused; the candidates are additive.
-  if (resolution.status === 'ambiguous') result['ambiguous_matches'] = resolution.candidates;
+  addAmbiguousMatches(result, resolution);
   output(withProjectRoot(ctx, result), raw);
 }
 
@@ -2122,11 +2129,7 @@ function cmdInitReview(
   requireProjectContext(ctx, 'cmdInitReview');
   const cwd = ctx.projectRoot;
   const config = loadConfig(ctx);
-  // ADR-7241 §1 (#7252): one phase resolution record; the payload projects from it.
-  const resolution = resolvePhase(ctx, phase, {
-    context: phaseDirectoryOptions(ctx, { phase_naming: config.phase_naming, project_code: config.project_code }),
-  });
-  const phaseInfo = resolution.phase as unknown as Record<string, unknown> | null;
+  const { resolution, phaseInfo } = resolveInitPhase(ctx, phase, config);
 
   const phaseDir = (phaseInfo?.['directory'] as string | undefined) || null;
   const phaseNumber = (phaseInfo?.['phase_number'] as string | undefined) || null;
@@ -2154,8 +2157,7 @@ function cmdInitReview(
     reviewerInstancesConfigured,
   });
 
-  // ADR-7241 rule 2 (#7252): an ambiguous phase is refused; the candidates are additive.
-  if (resolution.status === 'ambiguous') result['ambiguous_matches'] = resolution.candidates;
+  addAmbiguousMatches(result, resolution);
   output(withProjectRoot(ctx, result), raw);
 }
 
@@ -2194,11 +2196,7 @@ function cmdInitDiscussPhaseAssumptions(
   requireProjectContext(ctx, 'cmdInitDiscussPhaseAssumptions');
   const cwd = ctx.projectRoot;
   const config = loadConfig(ctx);
-  // ADR-7241 §1 (#7252): one phase resolution record; the payload projects from it.
-  const resolution = resolvePhase(ctx, phase, {
-    context: phaseDirectoryOptions(ctx, { phase_naming: config.phase_naming, project_code: config.project_code }),
-  });
-  const phaseInfo = resolution.phase as unknown as Record<string, unknown> | null;
+  const { resolution, phaseInfo } = resolveInitPhase(ctx, phase, config);
 
   const phaseDir = (phaseInfo?.['directory'] as string | undefined) || null;
   const phaseNumber = (phaseInfo?.['phase_number'] as string | undefined) || null;
@@ -2245,8 +2243,7 @@ function cmdInitDiscussPhaseAssumptions(
     autoAdvanceActive,
   });
 
-  // ADR-7241 rule 2 (#7252): an ambiguous phase is refused; the candidates are additive.
-  if (resolution.status === 'ambiguous') result['ambiguous_matches'] = resolution.candidates;
+  addAmbiguousMatches(result, resolution);
   output(withProjectRoot(ctx, result), raw);
 }
 
@@ -2254,11 +2251,7 @@ function cmdInitPhaseOp(ctx: ProjectContext, phase: string, raw: boolean): void 
   requireProjectContext(ctx, 'cmdInitPhaseOp');
   const cwd = ctx.projectRoot;
   const config = loadConfig(ctx);
-  // ADR-7241 §1 (#7252): one phase resolution record; the payload projects from it.
-  const resolution = resolvePhase(ctx, phase, {
-    context: phaseDirectoryOptions(ctx, { phase_naming: config.phase_naming, project_code: config.project_code }),
-  });
-  const phaseInfo = resolution.phase as unknown as Record<string, unknown> | null;
+  const { resolution, phaseInfo } = resolveInitPhase(ctx, phase, config);
 
   // #2237: surface ambiguous phase-directory collisions instead of silently
   // taking the first match when unrelated projects share a .planning/phases/ tree.

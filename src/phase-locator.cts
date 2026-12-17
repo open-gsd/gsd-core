@@ -671,7 +671,12 @@ function searchPhaseInDir(
 
 // ─── Phase resolution (ADR-7241) ──────────────────────────────────────────────
 
-/** ADR-7241 §1: what one phase reference resolves to. */
+/**
+ * ADR-7241 §1 statuses. 'foreign_prefix' means a directory matched only the bare
+ * number of a reference carrying another project's code (#2056) and was
+ * rejected; a foreign reference that matched nothing, or whose ROADMAP heading
+ * the guard rejected, is 'absent' (with foreignPrefix true).
+ */
 type PhaseResolutionStatus = 'directory' | 'roadmap_only' | 'absent' | 'ambiguous' | 'foreign_prefix';
 
 type RoadmapPhaseEntry = NonNullable<ReturnType<typeof getRoadmapPhaseInternal>>;
@@ -706,9 +711,6 @@ interface PhaseResolution {
   /** 'ambiguous' only: active-pool directory names, or project-relative archive paths. */
   candidates: string[];
 }
-
-/** When the owner reads the ROADMAP: always, or only when an archive matched (rule 5). */
-type RoadmapReadPolicy = 'always' | 'archive-hit';
 
 /**
  * #2056/#2104 (moved from init.cts roadmapPhaseMatchesExactPrefix, #7252): a
@@ -755,7 +757,7 @@ function resolvePhaseRecord(
   phase: unknown,
   convention: string | null | undefined,
   context: PhaseDirectoryContext | undefined,
-  roadmapPolicy: RoadmapReadPolicy,
+  readRoadmap: boolean,
 ): PhaseResolution {
   const empty: PhaseResolution = {
     status: 'absent', phase: null, location: null, archive: null, roadmap: null,
@@ -817,11 +819,10 @@ function resolvePhaseRecord(
     }
   }
 
-  // Rule 5: the ROADMAP fallback lives here. findPhaseInternal reads the ROADMAP
-  // only when an archive matched, the one case where the entry changes its answer.
-  const roadmap = roadmapPolicy === 'always' || location === 'archived'
-    ? guardedRoadmapPhase(ctx, phase, ref, foreign)
-    : null;
+  // Rule 5 (resolvePhase only, owner ruling 2026-12-17): the ROADMAP fallback.
+  // findPhaseInternal resolves under rules 1-4, so an archived directory the
+  // current ROADMAP lists still resolves for its callers (#4801).
+  const roadmap = readRoadmap ? guardedRoadmapPhase(ctx, phase, ref, foreign) : null;
 
   let status: PhaseResolutionStatus;
   let record: PhaseSearchResult | NotYetCreatedPhase | null = null;
@@ -831,14 +832,9 @@ function resolvePhaseRecord(
   } else if (roadmap) {
     status = 'roadmap_only';
     record = notYetCreatedPhase(roadmap);
-    location = null;
-    archive = null;
-    candidates = [];
   } else {
     status = foreignRejected ? 'foreign_prefix' : 'absent';
   }
-  if (status !== 'directory') archive = null;
-  if (status !== 'ambiguous') candidates = status === 'directory' ? [] : candidates;
 
   const diskName = status === 'directory' && selected ? selected.phase_name : null;
   const roadmapName = roadmap && typeof roadmap.phase_name === 'string' && roadmap.phase_name !== ''
@@ -848,7 +844,7 @@ function resolvePhaseRecord(
     status,
     phase: record,
     location: status === 'directory' || status === 'ambiguous' ? location : null,
-    archive,
+    archive: status === 'directory' ? archive : null,
     roadmap,
     foreignPrefix: foreign,
     displayName: roadmapName || diskName || null,
@@ -869,18 +865,20 @@ function resolvePhase(
   opts: { convention?: string | null; context?: PhaseDirectoryContext } = {},
 ): PhaseResolution {
   requireProjectContext(ctx, 'resolvePhase');
-  return resolvePhaseRecord(ctx, phase, opts.convention, opts.context, 'always');
+  return resolvePhaseRecord(ctx, phase, opts.convention, opts.context, true);
 }
 
 /**
- * The directory projection of the phase resolution record (ADR-7241 §1): the
- * directory facts when exactly one directory resolves, else null. An
- * ambiguous, foreign-prefixed, ROADMAP-only or absent phase is null here, so
- * no caller can act on a placeholder directory.
+ * The directory projection of the phase resolution record (ADR-7241 §1) under
+ * rules 1-4: the directory facts when exactly one directory resolves, else
+ * null. An ambiguous, foreign-prefixed or absent phase is null here, so no
+ * caller can act on a placeholder directory. The ROADMAP is not read: rule 5
+ * belongs to resolvePhase, and an archived directory the current ROADMAP lists
+ * still resolves here (#4801, owner ruling 2026-12-17).
  */
 function findPhaseInternal(ctx: ProjectContext, phase: unknown, convention?: string | null, context?: PhaseDirectoryContext): PhaseSearchResult | null {
   requireProjectContext(ctx, 'findPhaseInternal');
-  const resolution = resolvePhaseRecord(ctx, phase, convention, context, 'archive-hit');
+  const resolution = resolvePhaseRecord(ctx, phase, convention, context, false);
   return resolution.status === 'directory' ? resolution.phase as PhaseSearchResult : null;
 }
 
