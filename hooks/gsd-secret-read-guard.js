@@ -975,9 +975,9 @@ function ansiCQuoteEnd(str, i) {
 
 // #6115: under dash's reading, the index in the `${…}` whose text starts at `i` from which its word is read. dash 0.5.12
 // reads the parameter (a name, digits, or one of `@*#?$!-`) and then takes the character after it, or the two after
-// it when the first is `:`, as the operator whether or not it is one, so a backslash, a quote or a `$` there opens
-// nothing: `${x:-${x\} # }| cat .env` and `${x:-${x'} # }| cat .env` run the read in dash. A `}` there ends the
-// `${…}` (`${x}`), but not after a `:`. `${#name` is a length and takes nothing after the name. A character after
+// it when the first is `:`, as the operator whether or not it is one, so a backslash or a quote there is taken as
+// that operator: `${x:-${x\} # }| cat .env` and `${x:-${x'} # }| cat .env` run the read in dash. A `}` there ends the
+// `${…}` (`${x}`). `${#name` is a length, read to the end of the name. A character after
 // the `${` that is none of these is taken and the word starts after it. The `\<newline>` continuations dash deletes are passed over.
 function dashWordStart(str, i) {
   let p = afterContinuations(str, i);
@@ -1016,7 +1016,7 @@ function dashWordStart(str, i) {
 // within "…" too, and can run it there; dash has no process substitution and
 // zsh reads a `<(` in a `${…}` word as text, so their readings do not open
 // one there (`${x:-$(cat .env)<(}` ends at its `}` in both). dash reads the
-// parameter's name and then one more character before it reads the word
+// parameter and the one or two characters it takes as its operator before it reads the word
 // (dashWordStart). The commands of each `$( )`, `<( )` and
 // backtick span inside go to `nested`, when given: the shell runs them when
 // it expands the `${…}` (`echo ${x:-`cat .env`}`); tokenize keeps them when
@@ -5772,7 +5772,7 @@ function readsEachWay(command) {
 // What in `command` calls for the readings: 'quoting' for the forms that called for them before #6115, 'word' for a
 // `${…}` paramWordNeedsReading flags, or a `${` a line continuation splits, in a command holding none of those, or
 // null. The plain reading does not open a split `${` (braceOpenAt), so it reads `echo $\<newline>{x:-a #}; cat .env`
-// as a comment after `{x:-a`; the readings open it as the shells do.
+// as a comment after `{x:-a`; the readings open it, so the read after its `}` is scanned.
 function readingTrigger(command) {
   const joined = command.includes('\\\n') ? command.replace(/\\\n/g, '') : command;
   if (joined.includes("$'") || joined.includes('$"') || joined.includes('$${') || joined.includes('$$(')
