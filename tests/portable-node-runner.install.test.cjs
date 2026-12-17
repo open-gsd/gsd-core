@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { runNode, runHook } = require('./helpers/process-seam.cjs');
+const { runNode, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { findExecutable } = require('./helpers/bash-probe.cjs');
 const { isolatedEnv, homePair, setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { BUILD_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
@@ -356,8 +357,64 @@ describe('#3662 runtime-resolving managed hook runners', () => {
       );
     });
 
+    // #6810: the chain as installed before the PATH slot became an absolute-entry
+    // walk. It still resolves node, but `command -v node` answers "$PWD/./node"
+    // under bash POSIX mode, so it is legacy and must be re-projected.
+    const legacyChain = (script) => `"$(for n in "${FOREIGN_NODE}" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "\${n#/}" != "$n" ] || [ "\${n#?:}" != "$n" ]; } && printf '%s' "$n" && break; done)" "${script}"`;
+    const rewriteDarwin = (settings) => hooksSurface.rewriteLegacyManagedNodeHookCommands(
+      settings,
+      hooksSurface.buildNodeRunnerChainToken(),
+      { platform: 'darwin', runtime: 'claude' },
+    );
+
+    test('a legacy command -v chain hook is re-projected onto the current runner token', () => {
+      const settings = settingsWith([legacyChain('/home/u/.claude/hooks/gsd-prompt-guard.js')]);
+      assert.equal(rewriteDarwin(settings), true, 'legacy chain survived the update');
+      const command = settings.hooks.PreToolUse[0].hooks[0].command;
+      assert.ok(!command.includes('command -v node'), `command -v survived: ${command}`);
+      assert.equal(command, `${hooksSurface.buildNodeRunnerChainToken()} "/home/u/.claude/hooks/gsd-prompt-guard.js"`);
+      assert.equal(rewriteDarwin(settings), false, 'the re-projected chain churned on the second run');
+    });
+
+    test('a legacy command -v chain GSD statusLine is re-projected; hooks alongside it too', () => {
+      const settings = settingsWith([legacyChain('/home/u/.claude/hooks/gsd-read-guard.js')]);
+      settings.statusLine = { type: 'command', command: legacyChain('/home/u/.claude/hooks/gsd-statusline.js') };
+      assert.equal(rewriteDarwin(settings), true);
+      assert.equal(
+        settings.statusLine.command,
+        `${hooksSurface.buildNodeRunnerChainToken()} "/home/u/.claude/hooks/gsd-statusline.js"`,
+      );
+      assert.ok(!settings.hooks.PreToolUse[0].hooks[0].command.includes('command -v node'));
+      assert.equal(settings.statusLine.type, 'command');
+    });
+
+    test('a legacy command -v chain GSD statusLine is re-projected when settings.json has no hooks key', () => {
+      const settings = { statusLine: { type: 'command', command: legacyChain('/home/u/.claude/hooks/gsd-statusline.js') } };
+      assert.equal(rewriteDarwin(settings), true, 'a statusLine-only settings.json was skipped');
+      assert.equal(
+        settings.statusLine.command,
+        `${hooksSurface.buildNodeRunnerChainToken()} "/home/u/.claude/hooks/gsd-statusline.js"`,
+      );
+      assert.equal('hooks' in settings, false, 'the rewriter invented a hooks key');
+      assert.equal(rewriteDarwin(settings), false, 'the re-projected statusLine churned on the second run');
+      const userOwned = { statusLine: { type: 'command', command: legacyChain('/home/u/my-status.js') } };
+      assert.equal(rewriteDarwin(userOwned), false, 'a user statusLine without hooks was touched');
+    });
+
+    test('a user-authored statusLine is left alone, chain-shaped or not', () => {
+      for (const command of [
+        'node /home/u/my-status.js',
+        legacyChain('/home/u/my-status.js'),
+        `"/usr/bin/node" "/home/u/my-status.js"`,
+      ]) {
+        const settings = { statusLine: { type: 'command', command }, hooks: {} };
+        assert.equal(rewriteDarwin(settings), false, command);
+        assert.equal(settings.statusLine.command, command);
+      }
+    });
+
     test('rewriter is idempotent and leaves resolving shapes alone', () => {
-      const chainCommand = `"$(for n in "${FOREIGN_NODE}" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "\${n#/}" != "$n" ] || [ "\${n#?:}" != "$n" ]; } && printf '%s' "$n" && break; done)" "/home/u/.claude/hooks/gsd-statusline.js"`;
+      const chainCommand = `${hooksSurface.buildNodeRunnerChainToken()} "/home/u/.claude/hooks/gsd-statusline.js"`;
       const resolverCommand = `bash "/home/u/.claude/hooks/${RESOLVER_HOOK}" "${FOREIGN_NODE}" "/home/u/.claude/hooks/gsd-statusline.js"`;
       const settings = settingsWith([chainCommand, resolverCommand]);
       const changed = hooksSurface.rewriteLegacyManagedNodeHookCommands(
@@ -494,6 +551,113 @@ describe('#3662 runtime-resolving managed hook runners', () => {
       assert.ok(emitted.startsWith("& ((@('C:/Program Files/nodejs/node.exe')"), `win32 PowerShell runner shape missing: ${emitted}`);
       assert.ok(!emitted.includes('$(for'), `POSIX chain on win32: ${emitted}`);
       assert.ok(!emitted.includes('\\'), `backslash survived win32 projection: ${emitted}`);
+    });
+  });
+
+  describe('PATH-walk parity: chain token vs gsd-node-runner.sh --resolve-only (#6810)', () => {
+    // One table of PATH shapes through BOTH resolvers. A stub `node` is planted
+    // in the cwd (and a relative subdirectory) to prove `.`, empty and relative
+    // entries never resolve against it; absolute entries resolve identically.
+    test('both resolvers agree on every PATH shape', (t) => {
+      if (skipOnWin32(t, 'POSIX sh execution lane')) return;
+      const { home, configDir } = makeHookTree(t, 'walk-parity');
+      withHomeAndGsdHome(t, home);
+      const cwd = createTempDir('gsd6810-walk-cwd');
+      t.after(() => cleanup(cwd));
+      fs.mkdirSync(path.join(cwd, 'rel'));
+      for (const planted of [path.join(cwd, 'node'), path.join(cwd, 'rel', 'node')]) {
+        fs.writeFileSync(planted, '#!/bin/sh\necho PLANTED\n');
+        fs.chmodSync(planted, 0o755);
+      }
+      const bins = {};
+      for (const [key, dirName] of [['a', 'a'], ['b', 'b'], ['sp', 'sp ace']]) {
+        const dir = path.join(createTempDir('gsd6810-walk'), dirName);
+        fs.mkdirSync(dir, { recursive: true });
+        t.after(() => cleanup(path.dirname(dir)));
+        fs.writeFileSync(path.join(dir, 'node'), '#!/bin/sh\necho STUB\n');
+        fs.chmodSync(path.join(dir, 'node'), 0o755);
+        bins[key] = dir;
+      }
+      const emptyDir = createTempDir('gsd6810-walk-empty');
+      t.after(() => cleanup(emptyDir));
+      // expect: the stub dir the walk must resolve, or null = the walk must not
+      // resolve into the cwd (system fallbacks beyond the walk may differ).
+      const rows = [
+        ['absolute entry', bins.a, bins.a],
+        ['first absolute wins', `${bins.a}:${bins.b}`, bins.a],
+        ['dot entry skipped', `.:${bins.a}`, bins.a],
+        ['empty leading entry skipped', `:${bins.a}`, bins.a],
+        ['empty middle entry skipped', `${emptyDir}::${bins.b}`, bins.b],
+        ['relative entry skipped', `rel:${bins.a}`, bins.a],
+        ['entry with a space', `${bins['sp']}:${bins.a}`, bins['sp']],
+        ['dot only', '.', null],
+        ['empty entries only', ':', null],
+        ['relative only', 'rel', null],
+        ['absolute entry without node', `${emptyDir}:.`, null],
+      ];
+      const token = hooksSurface.buildNodeRunnerChainToken({ execPath: FOREIGN_NODE });
+      const tokenFile = writeCommandFile(t, `set -- ${token} x; printf '%s' "$1"`, 'walk-token');
+      const resolver = path.join(configDir, 'hooks', RESOLVER_HOOK);
+      // A walk that resolves nothing falls through to its own documented fallback
+      // list, so a planted-only row is bounded by that list on each side: the chain
+      // token ends at /usr/local/bin/node, /usr/bin/node; the runner also tries the
+      // $HOME mise/volta shims (absent in the isolated home) and the Homebrew prefix.
+      // Anything else (notably "$PWD/./node", which `command -v node` answers under
+      // bash POSIX mode) is the cwd leak this row exists to catch.
+      const tokenFallbacks = ['', '/usr/local/bin/node', '/usr/bin/node'];
+      const runnerFallbacks = [
+        '',
+        `${home}/.local/share/mise/shims/node`,
+        `${home}/.volta/bin/node`,
+        '/opt/homebrew/bin/node',
+        '/usr/local/bin/node',
+        '/usr/bin/node',
+      ];
+      const cwdReal = fs.realpathSync(cwd);
+      // The shell envelopes an install can be run under: plain bash, bash POSIX mode
+      // (what /bin/sh is on macOS), the system sh, and POSIXLY_CORRECT in the env.
+      // The PATH under test is only stub dirs, so a bare `bash` would not resolve:
+      // every interpreter is an absolute path found in fixed system dirs, and each
+      // run must actually start (asserted below), so a shell that cannot spawn
+      // fails the row instead of passing it with empty output.
+      const bashPath = findExecutable('bash');
+      assert.ok(bashPath, 'an absolute bash is required to run the parity rows');
+      const shells = [
+        ['bash', bashPath, [], {}],
+        ['bash --posix', bashPath, ['--posix'], {}],
+        ['/bin/sh', '/bin/sh', [], {}],
+        ['POSIXLY_CORRECT=1 bash', bashPath, [], { POSIXLY_CORRECT: '1' }],
+      ].filter(([, interpreter]) => fs.existsSync(interpreter));
+      assert.ok(shells.length >= 3, 'the bash rows must all be present');
+      for (const [shellLabel, interpreter, shellArgs, shellEnv] of shells) {
+        for (const [label, pathValue, expectDir] of rows) {
+          const where = `[${shellLabel}] ${label}`;
+          const env = { ...isolatedEnv({ home, path: pathValue }), ...shellEnv };
+          const run = (target, args, who) => {
+            const [head, ...rest] = [...shellArgs, target];
+            const r = runHook(head, [...rest, ...args], { interpreter, cwd, env });
+            assert.equal(r.outcome, OUTCOME.EXITED, `${where}: ${who} did not run (${r.outcome}, ${r.code})`);
+            return r.stdout.trim();
+          };
+          const tokenOut = run(tokenFile, [], 'chain token');
+          const resolverOut = run(resolver, ['--resolve-only'], 'resolver');
+          if (expectDir) {
+            assert.equal(tokenOut, `${expectDir}/node`, `${where}: chain token`);
+            assert.equal(resolverOut, `${expectDir}/node`, `${where}: resolver`);
+          } else {
+            for (const [who, out, allowed] of [
+              ['chain token', tokenOut, tokenFallbacks],
+              ['resolver', resolverOut, runnerFallbacks],
+            ]) {
+              assert.ok(
+                !out.startsWith(cwd) && !out.startsWith(cwdReal) && !/^(\.|rel)(\/|$)/.test(out),
+                `${where}: ${who} resolved into the cwd: ${out}`,
+              );
+              assert.ok(allowed.includes(out), `${where}: ${who} answered ${JSON.stringify(out)}, outside its fallback list ${JSON.stringify(allowed)}`);
+            }
+          }
+        }
+      }
     });
   });
 
