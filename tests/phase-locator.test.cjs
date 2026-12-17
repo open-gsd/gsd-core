@@ -486,15 +486,16 @@ describe('#2237: ambiguous phase-directory collision', () => {
     assert.ok(result.ambiguous_matches.includes('04-beta-feature'));
   });
 
-  test('findPhaseInternal propagates ambiguous result', () => {
+  test('findPhaseInternal refuses an ambiguous phase; the resolution record carries the candidates (ADR-7241 rule 2)', () => {
     tmpDir = createTempProject('gsd-pl-collision-');
     const phasesDir = path.join(tmpDir, '.planning', 'phases');
     fs.mkdirSync(path.join(phasesDir, '05-gamma'), { recursive: true });
     fs.mkdirSync(path.join(phasesDir, '05-delta'), { recursive: true });
-    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '5');
-    assert.ok(result, 'should return a result');
-    assert.strictEqual(result.found, false);
-    assert.ok(result.ambiguous_matches?.length >= 2);
+    assert.strictEqual(phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '5'), null,
+      'an ambiguous phase names no directory');
+    const record = phaseLocator.resolvePhase(stubProjectContext(tmpDir), '5');
+    assert.strictEqual(record.status, 'ambiguous');
+    assert.deepStrictEqual([...record.candidates].sort(), ['05-delta', '05-gamma']);
   });
 
   test('single match still resolves normally (no false positive)', () => {
