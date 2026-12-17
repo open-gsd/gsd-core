@@ -5288,8 +5288,8 @@ function findDebuggerCliSpawnEitherWay(command) {
 // `$'…'` word with no value to check (tokenize's `unreadable`) — or null. A command holding dollar-quoting,
 // a run of `$` before `{` or `(` (where bash and zsh read the run
 // differently, tokenize), or a `${…}` whose text before its first `}` holds a
-// quote, a backslash other than a line continuation, a backtick, a `$(`, a `<(`, a `>(` or another `${` (#6115,
-// paramWordNeedsReading),
+// quote, a backslash other than a line continuation, a backtick, a `$(`, a `<(`, a `>(` or another `${`, or a `${`
+// a line continuation splits (#6115, readingTrigger),
 // is scanned under every reading (see the
 // dollar-quoting section): bash's, zsh's and dash's readings first, then the
 // plain one, which is the scan as it was before #5255. A command holding none of these
@@ -5769,13 +5769,15 @@ function readsEachWay(command) {
 }
 
 // What in `command` calls for the readings: 'quoting' for the forms that called for them before #6115, 'word' for a
-// `${…}` paramWordNeedsReading flags in a command holding none of those, or null.
+// `${…}` paramWordNeedsReading flags, or a `${` a line continuation splits, in a command holding none of those, or
+// null. The plain reading does not open a split `${` (braceOpenAt), so it reads `echo $\<newline>{x:-a #}; cat .env`
+// as a comment after `{x:-a`; the readings open it as the shells do.
 function readingTrigger(command) {
   const joined = command.includes('\\\n') ? command.replace(/\\\n/g, '') : command;
   if (joined.includes("$'") || joined.includes('$"') || joined.includes('$${') || joined.includes('$$(')
     // zsh's arithmetic holding a quote (zshMathEnd): `$[`, `$((` and `((`.
     || ((joined.includes('"') || joined.includes("'")) && (joined.includes('((') || joined.includes('$[')))) return 'quoting';
-  return paramWordNeedsReading(joined) ? 'word' : null;
+  return paramWordNeedsReading(joined) || (joined !== command && /\$(?:\\\n)+\{/.test(command)) ? 'word' : null;
 }
 
 // #6115: restores probeBudget after readings triggered for this path.
@@ -6334,8 +6336,8 @@ function isDebuggerAgent(value) {
 // the unquoted spelling is. readsEachWay joins `\<newline>` continuations first
 // (bash joins them before it reads a quote), then flags dollar-quoting (`$'`,
 // `$"`), a `$${` or `$$(`, a quote in a command that also holds `((` or
-// `$[`, so `(( n = 1 )); echo "x"` is read every way too, and a `${…}`
-// paramWordNeedsReading flags (#6115). Each body the scan
+// `$[`, so `(( n = 1 )); echo "x"` is read every way too, a `${…}`
+// paramWordNeedsReading flags and a split `${` (#6115). Each body the scan
 // rescans (a substitution, an `eval` operand, a `bash -c` body) comes back
 // through here and picks its own readings, so
 // `bash -c $'claude --agent gsd-debugger'` is decoded by the reading and then
