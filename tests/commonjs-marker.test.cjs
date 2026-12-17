@@ -37,7 +37,7 @@ const crypto = require('node:crypto');
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { BUILD_TIMEOUT_MS, INSTALL_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { BUILD_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const {
   COMMONJS_MARKER,
@@ -413,7 +413,7 @@ describe('#2544 regression: install must not clobber the config-root package.jso
     assert.ok(fs.existsSync(target), 'hooks/lib/git-cmd.js must be staged');
     const probe = runNode(
       ['-e', `const m = require(${JSON.stringify(target)}); if (typeof m.isGitSubcommand !== 'function') { throw new Error('unexpected exports'); } console.log('loaded');`],
-      { cwd: root, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: root },
     );
     assert.equal(
       probe.exitCode,

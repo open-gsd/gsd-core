@@ -32,7 +32,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { cleanup } = require('./helpers.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
@@ -667,7 +667,6 @@ describe('#4429 follow-up — makeHookLayout must survive a concurrently-deleted
     const res = runHook(limiter, [process.execPath, child], {
       interpreter: 'sh',
       env: { ...process.env, GSD_4429_INJECTION: injection },
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     const markers = res.stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line));
     const detail = `node=${process.versions.node} outcome=${res.outcome} exitCode=${res.exitCode} `

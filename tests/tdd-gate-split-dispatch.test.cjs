@@ -15,7 +15,6 @@ const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv, createHermeticRoot } = require('./helpers/isolated-env.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 
@@ -97,7 +96,7 @@ function decide(t, root, vars = {}, stub) {
     plan_json: '{}',
     ...vars,
   };
-  const r = runHook(script, [], { cwd: root, env, interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS * 4 });
+  const r = runHook(script, [], { cwd: root, env, interpreter: 'bash' });
   assert.equal(r.outcome, OUTCOME.EXITED);
   assert.equal(r.exitCode, 0, r.stderr);
   const out = Object.fromEntries(

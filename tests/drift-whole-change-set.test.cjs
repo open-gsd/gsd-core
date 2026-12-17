@@ -1308,7 +1308,6 @@ describe('verify codebase-drift CLI — display safety and document reads (#5134
 describe('verify codebase-drift: workflow.drift_threshold / drift_action through the gate-config reader (#5139)', () => {
   const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
   const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 
   let tmp;
@@ -1340,7 +1339,6 @@ describe('verify codebase-drift: workflow.drift_threshold / drift_action through
   function driftCli(workstream) {
     const r = runNode([TOOLS, 'verify', 'codebase-drift'], {
       cwd: tmp,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: isolatedEnv({ home: tmp, override: { GSD_HOME: tmp, GSD_WORKSTREAM: workstream ?? '' } }),
     });
     assertSeamExit(assert, r, 0, 'verify codebase-drift failed');
