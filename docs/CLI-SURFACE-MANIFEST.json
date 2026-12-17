@@ -1015,6 +1015,54 @@
       "passthroughAfter": "--"
     },
     {
+      "verb": "review.archive-pass",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "value",
+        "phase-dir": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "review.check-ids",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "value",
+        "phase-dir": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "review.id-seed",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "value",
+        "phase-dir": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "review.open-findings",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "carried-out": "value",
+        "fix-report": "value",
+        "format": "value",
+        "phase": "value",
+        "phase-dir": "value",
+        "scope": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
       "verb": "runtime-identity",
       "aliases": [],
       "positionals": 1,
