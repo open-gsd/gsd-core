@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 333,
+  "count": 335,
   "classes": {
     "ARCH": 1,
     "CI": 2,
@@ -19,7 +19,7 @@
     "PROHIB": 10,
     "RELEASE-NOTES": 31,
     "RULESET": 61,
-    "SEAM": 58,
+    "SEAM": 60,
     "SESSION": 9,
     "WAVE": 5,
     "WORKSTREAM": 5,
@@ -1415,6 +1415,16 @@
       "id": "SEAM.phase-locator-milestone-enum.owns",
       "klass": "SEAM",
       "value": "listMilestonePhaseDirs(phasesDir, opts) is the single canonical owner of milestone-scoped phase-directory enumeration (ADR-3180 Decision 1, Phase 3, #3185)"
+    },
+    {
+      "id": "SEAM.phase-locator-symlinked-phase-enum.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/phase-locator.platform.test.cjs"
+    },
+    {
+      "id": "SEAM.phase-locator-symlinked-phase-enum.owns",
+      "klass": "SEAM",
+      "value": "listMilestoneSymlinkedPhaseDirs(phasesDir, opts) is the single owner of the phase directories that are themselves symbolic links directly under phases/ (every such link whose name matches, whatever its target: a directory or a file in or outside the planning root, or a dangling or looping link; decided by the Dirent alone, the target is never stat'd), which listMilestonePhaseDirs omits because Dirent.isDirectory() is false for a link; same opts, window, sort and absent/unreadable answers as listMilestonePhaseDirs, sentinels refused unless includeSentinels is true (the orphan enumeration passes it, as listAllPhaseDirs does), and the two results are disjoint (#6746)"
     },
     {
       "id": "SEAM.phase-next-decimal-inventory.enforced-by",

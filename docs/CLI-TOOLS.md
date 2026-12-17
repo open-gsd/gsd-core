@@ -1445,9 +1445,20 @@ give different answers:
   root, the phase directories under it resolve outside the root:
   `phase-plan-index` reads such a directory and reports its plans, with their
   `halted` and `blocked_by`; `planning inspect` reports the phase `unreadable`
-  with no plan rows and a `halted_count` of `0` (`phase_scope_degraded`). A
-  phase directory that is itself a symlink is not a difference: both commands
-  skip it when they list phase directories.
+  with no plan rows, `complete: false`, `plan_count` and `summary_count` of
+  `0` and a `halted_count` of `0` (`phase_scope_degraded`), and leaves it out
+  of the `progress` numerators and totals, so the percentages are withheld
+  rather than read from the outside directory. A phase directory that is itself
+  a symlink, to any target (a directory, a file, a dangling or looping link),
+  differs the same way: `phase-plan-index` skips it (`Phase not found`), as do `progress` (the
+  phase is absent from its list and percent) and `roadmap analyze` (disk
+  status `no_directory`); `planning inspect` lists it as a degraded row
+  (`unreadable`, `complete: false`, counts `0`, percentages withheld) when the
+  roadmap declares it, and in `orphan_phase_dirs` (with an `orphan_phase_dir`
+  diagnostic) when it falls outside the current milestone window, exactly as a
+  real directory outside the window is. A sentinel-named link such as
+  `999-icebox` goes to `orphan_phase_dirs` whether or not the roadmap declares
+  it, as a real sentinel directory does.
 - **A `depends_on` token that resolves to a plan whose id is empty** (a bare
   `PLAN.md`, named by `depends_on: [""]`). `phase-plan-index` leaves that edge
   out of its wave order but keeps it in the halt propagation it runs in that

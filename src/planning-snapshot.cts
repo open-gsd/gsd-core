@@ -1066,12 +1066,13 @@ function buildPlanningRootFilesField(ctx: ProjectContext): { value: string[]; sc
  * unreadable root degrades to `UNREADABLE` with an empty list.
  *
  * #3882 (ADR-3473 §8.3): delegates the actual disk scan to
- * `listAllPhaseDirs(phasesDir, {includeSentinels: true})` — that function is
- * the sole owner of "readdirSync the phases/ root, map to dir names, handle
- * absent-vs-unreadable"; this field is one more consumer of that scan, not a
- * second implementation of it. The two functions previously duplicated the
- * same readdirSync + filter + map + absent/unreadable handling, which is
- * exactly the defect class ADR-3473 §8.3 forbids.
+ * `listAllPhaseDirs(phasesDir, {includeSentinels: true})`, whose entries come
+ * from `readPhasesDirEntries` (src/phase-locator.cts, also shared by
+ * `listMilestonePhaseDirs` and `listMilestoneSymlinkedPhaseDirs`); this field
+ * is one more consumer of that scan, not a second implementation of it. The
+ * `buildAllPhaseDirNamesField` and `listAllPhaseDirs` functions previously
+ * duplicated the same readdirSync + filter + map + absent/unreadable handling,
+ * which is exactly the defect class ADR-3473 §8.3 forbids.
  *
  * The RE-SORT below is deliberate, not leftover duplication:
  * `listAllPhaseDirs` orders its `value` by `comparePhaseNum` (numeric phase
@@ -1318,15 +1319,34 @@ function buildPerPhasePlanScanFields(
  * their respective owners already compute. See the design doc for the
  * behavior table and rejected alternatives.
  */
-function buildPlanningSnapshot(ctx: ProjectContext, opts: { repoRoot?: string } = {}): PlanningSnapshot {
+function buildPlanningSnapshot(
+  ctx: ProjectContext,
+  opts: {
+    repoRoot?: string;
+    /**
+     * #6746, `planning inspect` only (every other caller omits both): read no
+     * `.phase-id` marker under a phases/ or milestones/ archive root whose real
+     * path is outside the planning directory.
+     */
+    skipEscapedMarkerRoots?: boolean;
+    /**
+     * #6746, `planning inspect` only: the caller found `phases/` outside the
+     * planning directory, so no file inside a phase directory is opened. Each
+     * phase is the unread stub (`complete: false`, zero counts, scope
+     * "unreadable") and the per-phase file scans are empty and "unreadable".
+     */
+    phasesRootUnread?: boolean;
+  } = {},
+): PlanningSnapshot {
   requireProjectContext(ctx, 'buildPlanningSnapshot');
   const cwd = ctx.projectRoot;
   const paths = planningPaths(ctx);
+  const { skipEscapedMarkerRoots = false, phasesRootUnread = false } = opts;
   // #612: ONE federated (workstream -> root) resolution for the whole snapshot.
   // See the `phaseIdConvention` field's comment for why one resolution point is
   // load-bearing rather than a micro-optimisation.
   const phaseIdConvention = resolvePhaseIdConvention(ctx) ?? null;
-  const directoryContext = phaseDirectoryOptions(ctx);
+  const directoryContext = phaseDirectoryOptions(ctx, undefined, undefined, undefined, { skipEscapedMarkerRoots });
   // #4257: the workstream `planningPaths(cwd)` just scoped every read to
   // (its `planningDir` call applies this exact discriminator when handed no
   // `ws`), resolved through the same owner so W002's scope clause names the
@@ -1351,17 +1371,29 @@ function buildPlanningSnapshot(ctx: ProjectContext, opts: { repoRoot?: string } 
   // publishes), while `phaseDirs` keeps `listMilestonePhaseDirs`'s lazy
   // PROJECT-only resolve — the divergence documented above is unchanged by
   // this thread. No behavior change.
-  const phaseDirs = listMilestonePhaseDirs(paths.phases, { ctx });
+  const phaseDirs = listMilestonePhaseDirs(paths.phases, { ctx, skipEscapedMarkerRoots });
 
-  const phasesValue = phaseDirs.value.map((dir) => buildPhaseSnapshot(paths.phases, dir, phaseIdConvention));
+  const phasesValue = phaseDirs.value.map((dir): PhaseSnapshot => phasesRootUnread
+    ? {
+        dir,
+        complete: false,
+        verificationStatus: null,
+        verificationStatusError: null,
+        planCount: 0,
+        summaryCount: 0,
+        scope: SCOPE.UNREADABLE,
+      }
+    : buildPhaseSnapshot(paths.phases, dir, phaseIdConvention));
   const stateFields = buildStateFields(paths.state);
   const allPhaseDirNames = buildAllPhaseDirNamesField(paths.phases);
   const roadmapDeclared = buildRoadmapDeclaredPhasesField(paths.roadmap, phaseIdConvention);
-  const perPhasePlanScanFields = buildPerPhasePlanScanFields(
-    paths.phases,
-    allPhaseDirNames.value,
-    allPhaseDirNames.scope,
-  );
+  const perPhasePlanScanFields = phasesRootUnread
+    ? {
+        perPhasePlanNumbering: { value: [], scope: SCOPE.UNREADABLE as Scope },
+        perPhaseOrphanSummaries: { value: [], scope: SCOPE.UNREADABLE as Scope },
+        perPhaseWaveMissingPlans: { value: [], scope: SCOPE.UNREADABLE as Scope },
+      }
+    : buildPerPhasePlanScanFields(paths.phases, allPhaseDirNames.value, allPhaseDirNames.scope);
 
   return {
     cwd: path.resolve(cwd),
@@ -1384,7 +1416,9 @@ function buildPlanningSnapshot(ctx: ProjectContext, opts: { repoRoot?: string } 
     stateLineCount: stateFields.stateLineCount,
     roadmapDeclaredPhases: roadmapDeclared.declared,
     roadmapPhaseCheckboxes: buildRoadmapPhaseCheckboxesField(paths.roadmap, phaseIdConvention, directoryContext),
-    researchValidationStatus: buildResearchValidationStatusField(paths.phases, phaseDirs.value, phaseDirs.scope, phaseIdConvention),
+    researchValidationStatus: phasesRootUnread
+      ? { value: [], scope: SCOPE.UNREADABLE }
+      : buildResearchValidationStatusField(paths.phases, phaseDirs.value, phaseDirs.scope, phaseIdConvention),
     milestoneArchiveStatus: buildMilestoneArchiveStatusField(ctx),
     planningRootFiles: buildPlanningRootFilesField(ctx),
     allPhaseDirNames,
