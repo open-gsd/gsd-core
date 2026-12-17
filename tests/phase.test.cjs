@@ -4507,8 +4507,8 @@ Plans:
     );
     assert.ok(roadmap.includes('|1|0/1|Planned|-|'), "phase 1's compact progress row must survive");
     assert.ok(
-      roadmap.includes('|3|0/1|Planned|-|'),
-      "phase 3's compact progress row must survive (its own bare-digit renumbering is a separate, out-of-scope cross-phase-renumber concern)",
+      roadmap.includes('|2|0/1|Planned|-|') && !roadmap.includes('|3|0/1|Planned|-|'),
+      "phase 3's compact progress row survives as `|2|` — a bare cell is renumbered with its heading and directory (#6643)",
     );
   });
 
