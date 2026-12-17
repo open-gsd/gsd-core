@@ -34,6 +34,7 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
@@ -53,6 +54,7 @@ const {
   baseRefCandidates,
   buildBaselineAtRef,
   currentManifests,
+  selectFamilies,
   currentSizes,
   baselineFamilyNamesAtRef,
   MANIFEST_FAMILIES,
@@ -66,6 +68,7 @@ const {
   WORKTREE_TIMEOUT_MS,
   BUILD_LIB_TIMEOUT_MS,
   EMITTED_RUNTIME_BUILD_TIMEOUT_MS,
+  EMITTED_WORKER_TIMEOUT_MS,
   CHUNK_TIMEOUT_CEILING_MS,
 } = require('./helpers/emitted-runtime.cjs');
 const { runNode, runGit, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
@@ -3355,7 +3358,19 @@ describe('#3271: emitted-runtime-bounds', () => {
     assert.equal(WORKTREE_TIMEOUT_MS, 60_000);
     assert.equal(BUILD_LIB_TIMEOUT_MS, 180_000);
     assert.equal(EMITTED_RUNTIME_BUILD_TIMEOUT_MS, 360_000);
+    assert.equal(EMITTED_WORKER_TIMEOUT_MS, 240_000);
     assert.equal(CHUNK_TIMEOUT_CEILING_MS, 600_000);
+  });
+
+  test('the worker bound sits between the install bound and the generator bound', () => {
+    assert.ok(
+      INSTALL_TIMEOUT_MS < EMITTED_WORKER_TIMEOUT_MS,
+      'the installer bound must fire first, or killing the worker orphans the installer',
+    );
+    assert.ok(
+      EMITTED_WORKER_TIMEOUT_MS < EMITTED_RUNTIME_BUILD_TIMEOUT_MS,
+      'the worker bound must fire before the generator bound so the step message names the step',
+    );
   });
 
   test('a failing step names itself and its elapsed time', () => {
@@ -3384,8 +3399,9 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
   const GEN_SCRIPT = path.join(REPO_ROOT, 'scripts', 'gen-emitted-baseline.cjs');
 
   test('parseArgs: --jobs accepts integers >= 1 and rejects everything else', () => {
-    assert.equal(genBaseline.parseArgs(['--jobs', '1']).jobs, 1);
-    assert.equal(genBaseline.parseArgs(['--jobs', '4']).jobs, 4);
+    for (const [raw, expected] of [['1', 1], ['2', 2], ['4', 4], ['10', 10]]) {
+      assert.equal(genBaseline.parseArgs(['--jobs', raw]).jobs, expected);
+    }
     for (const bad of [['--jobs', '0'], ['--jobs', '-1'], ['--jobs', '1.5'], ['--jobs', 'x'], ['--jobs']]) {
       assert.throws(
         () => genBaseline.parseArgs(bad),
@@ -3393,6 +3409,27 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
         `argv ${JSON.stringify(bad)} must be rejected`,
       );
     }
+  });
+
+  test('defaultJobs clamps the core count to 1..4 at its boundaries', () => {
+    for (const [cores, expected] of [[0, 1], [1, 1], [3, 3], [4, 4], [5, 4], [NaN, 1], [-2, 1]]) {
+      assert.equal(genBaseline.defaultJobs(cores), expected, `defaultJobs(${cores})`);
+    }
+  });
+
+  test('property: parseArgs --jobs accepts every positive integer and rejects non-numeric text', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 1_000_000 }), (k) => {
+        assert.equal(genBaseline.parseArgs(['--jobs', String(k)]).jobs, k);
+      }),
+      { seed: 7252, numRuns: 200 },
+    );
+    fc.assert(
+      fc.property(fc.string().filter((str) => !/^[1-9][0-9]*$/.test(str)), (str) => {
+        assert.throws(() => genBaseline.parseArgs(['--jobs', str]), (err) => err instanceof ExitError);
+      }),
+      { seed: 7252, numRuns: 200 },
+    );
   });
 
   test('parseArgs: --family sets the worker family, absent means null, and defaults are bounded', () => {
@@ -3468,6 +3505,99 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
     assert.throws(() => genBaseline.assembleManifests(['a', 'z'], results), /no manifest for family "z"/);
   });
 
+  test('property: runPool peaks at min(jobs, n) in flight and resolves in input order', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 0, max: 12 }),
+        fc.integer({ min: 1, max: 8 }),
+        fc.array(fc.nat(), { maxLength: 40 }),
+        async (n, jobs, schedule) => {
+          const items = Array.from({ length: n }, (_, i) => i);
+          const pending = [];
+          let peak = 0;
+          const pool = genBaseline.runPool(items, jobs, (item) => new Promise((resolve) => {
+            pending.push({ resolve: () => resolve(item * 3) });
+            peak = Math.max(peak, pending.length);
+          }));
+          let step = 0;
+          let settled = false;
+          pool.then(() => { settled = true; }, () => { settled = true; });
+          while (!settled) {
+            await new Promise((r) => setImmediate(r));
+            if (pending.length === 0) continue;
+            const pick = step < schedule.length ? schedule[step] : 0;
+            step++;
+            pending.splice(pick % pending.length, 1)[0].resolve();
+          }
+          assert.deepEqual(await pool, items.map((i) => i * 3));
+          assert.equal(peak, n === 0 ? 0 : Math.min(jobs, n));
+        },
+      ),
+      { seed: 7252, numRuns: 100 },
+    );
+  });
+
+  test('killWorker signals the process group on posix and the child elsewhere', () => {
+    const calls = [];
+    const child = { pid: 42, kill: (sig) => calls.push(['kill', sig]) };
+    genBaseline.killWorker(child, { platform: 'linux', killProcess: (pid, sig) => calls.push(['group', pid, sig]) });
+    assert.deepEqual(calls, [['group', -42, 'SIGTERM']]);
+
+    const fallback = [];
+    genBaseline.killWorker(
+      { pid: 42, kill: (sig) => fallback.push(sig) },
+      { platform: 'darwin', killProcess: () => { throw new Error('ESRCH'); } },
+    );
+    assert.deepEqual(fallback, ['SIGTERM']);
+
+    const win = [];
+    genBaseline.killWorker(
+      { pid: 42, kill: (sig) => win.push(sig) },
+      { platform: 'win32', killProcess: () => { throw new Error('must not be called'); } },
+    );
+    assert.deepEqual(win, ['SIGTERM']);
+
+    const noPid = [];
+    genBaseline.killWorker(
+      { pid: undefined, kill: (sig) => noPid.push(sig) },
+      { platform: 'linux', killProcess: () => { throw new Error('must not be called'); } },
+    );
+    assert.deepEqual(noPid, ['SIGTERM']);
+  });
+
+  test('a termination signal kills every live worker and exits with the signal code', async () => {
+    const signals = new EventEmitter();
+    const killed = [];
+    const exits = [];
+    const outDirs = [];
+    // Each fake worker settles only when killed, the way a real one fails once SIGTERMed.
+    const pool = genBaseline.measureFamiliesParallel(REPO_ROOT, 2, {
+      families: ['claude', 'codex'],
+      signals,
+      exit: (code) => exits.push(code),
+      measure: (_dir, _name, outFile, live) => new Promise((_resolve, reject) => {
+        outDirs.push(path.dirname(outFile));
+        live.add({
+          pid: undefined,
+          kill: (sig) => {
+            killed.push(sig);
+            reject(new Error(`worker killed by ${sig}`));
+          },
+        });
+      }),
+    });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(signals.listenerCount('SIGTERM'), 1);
+    signals.emit('SIGTERM', 'SIGTERM');
+    assert.deepEqual(killed, ['SIGTERM', 'SIGTERM']);
+    assert.deepEqual(exits, [143]);
+    // The workers' failures are reported as the signal's exit code, not as a worker failure.
+    await assert.rejects(pool, (err) => err instanceof ExitError && err.code === 143 && /terminated/.test(err.message));
+    assert.equal(signals.listenerCount('SIGTERM'), 0);
+    assert.equal(signals.listenerCount('SIGINT'), 0);
+    assert.equal(fs.existsSync(outDirs[0]), false, 'the temp dir is removed');
+  });
+
   test('currentManifests: the families filter selects, and bad requests throw', { timeout: HEAVY_REAL_TREE_TEST_TIMEOUT_MS }, () => {
     const only = currentManifests({ repoRoot: REPO_ROOT, families: ['claude-local'] });
     assert.deepEqual(Object.keys(only), ['claude-local']);
@@ -3479,13 +3609,20 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
     );
   });
 
+  test('an unknown family error carries the UNKNOWN_FAMILY code', () => {
+    assert.throws(
+      () => selectFamilies(['no-such-family']),
+      (err) => err.code === 'UNKNOWN_FAMILY' && /no-such-family/.test(err.message),
+    );
+  });
+
   test('a --family worker writes the same manifest currentManifests measures in-process', { timeout: HEAVY_REAL_TREE_TEST_TIMEOUT_MS }, () => {
     const tmp = createTempDir('gsd-test-7252-worker-');
     try {
       const outFile = path.join(tmp, 'worker.json');
       const r = runNode([GEN_SCRIPT, '--family', 'claude-local', '--out', outFile], {
         cwd: REPO_ROOT,
-        timeoutMs: INSTALL_TIMEOUT_MS,
+        timeoutMs: EMITTED_WORKER_TIMEOUT_MS,
       });
       assertSeamExit(assert, r, 0);
       const written = JSON.parse(fs.readFileSync(outFile, 'utf8'));
@@ -3497,6 +3634,18 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
     } finally {
       cleanup(tmp);
     }
+  });
+
+  test('measureFamiliesParallel over two families equals the in-process measurement', { timeout: HEAVY_REAL_TREE_TEST_TIMEOUT_MS }, async (t) => {
+    if (process.platform === 'win32') {
+      t.skip('emitted parity is asserted on macOS + Linux; Windows install output is platform-specific');
+      return;
+    }
+    const families = ['claude-local', 'codex'];
+    const fanned = await genBaseline.measureFamiliesParallel(REPO_ROOT, 2, { families });
+    assert.deepStrictEqual(fanned, currentManifests({ repoRoot: REPO_ROOT, families }));
+    const order = MANIFEST_FAMILIES.map((f) => f.name).filter((name) => families.includes(name));
+    assert.deepEqual(Object.keys(fanned), order);
   });
 });
 

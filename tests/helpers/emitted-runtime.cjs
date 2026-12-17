@@ -48,6 +48,7 @@ const {
 } = require('./install-shared.cjs');
 const { ACK_TRAILER_HASH, ACK_TRAILER_GROWTH, parseAckTrailers } = require('./emitted-diff.cjs');
 const { runGit, OUTCOME } = require('./process-seam.cjs');
+const { INSTALL_TIMEOUT_MS } = require('./timeouts.cjs');
 const { releasePipelinePrKind, RELEASE_PIPELINE_PR_KIND } = require('../../scripts/release-pipeline-pr.cjs');
 const { escapeRegex } = require('../../gsd-core/bin/lib/pattern.cjs');
 
@@ -763,6 +764,14 @@ const BUILD_LIB_TIMEOUT_MS = 180_000;
 // worktree-checkout and cold-install cost; the CI history above is the loaded-machine
 // evidence.
 const EMITTED_RUNTIME_BUILD_TIMEOUT_MS = 360_000;
+// Bounds ONE `gen-emitted-baseline --family` worker: one installer (bounded by
+// INSTALL_TIMEOUT_MS inside it) plus module load and manifest hashing. Above
+// INSTALL_TIMEOUT_MS so the installer's own bound fires first (the worker owns that
+// timer; killing the worker first orphans the installer), below the generator bound
+// so the per-step message still names the step.
+// Evidence: derived, not measured; a worker takes 0.3-1s idle on darwin (5.5s for 19
+// families at 4 jobs, 2026-12-17).
+const EMITTED_WORKER_TIMEOUT_MS = 2 * INSTALL_TIMEOUT_MS;
 // Mirrors `scripts/run-tests.cjs:973`'s default. Duplicated deliberately and
 // narrowly: the bounds here must be checkable against it, and the alternative is
 // reading that script's source, which `local/no-source-grep` bans. The lock test
@@ -938,6 +947,34 @@ function measuredPackageVersion(repoRoot) {
 }
 
 /**
+ * Validate a families request and return the MANIFEST_FAMILIES entries it names, in
+ * MANIFEST_FAMILIES order. `undefined` selects every family. Throws on a non-array, an
+ * empty array, an unknown name (`err.code === 'UNKNOWN_FAMILY'`) or a duplicate.
+ *
+ * @param {string[]} [families]
+ */
+function selectFamilies(families) {
+  if (families === undefined) return MANIFEST_FAMILIES;
+  if (!Array.isArray(families) || families.length === 0) {
+    throw new Error(`currentManifests: families must be a non-empty array of family names, got ${JSON.stringify(families)}`);
+  }
+  const known = new Set(MANIFEST_FAMILIES.map((f) => f.name));
+  const seen = new Set();
+  for (const name of families) {
+    if (!known.has(name)) {
+      const err = new Error(`currentManifests: unknown family ${JSON.stringify(name)} (known: ${[...known].join(', ')})`);
+      err.code = 'UNKNOWN_FAMILY';
+      throw err;
+    }
+    if (seen.has(name)) {
+      throw new Error(`currentManifests: duplicate family ${JSON.stringify(name)}`);
+    }
+    seen.add(name);
+  }
+  return MANIFEST_FAMILIES.filter((f) => seen.has(f.name));
+}
+
+/**
  * Build the CURRENT emitted manifest set for real — one installer spawn per runtime.
  * This is the expensive, honest half: it reflects what the tree actually emits now,
  * not what the author regenerated into a fixture.
@@ -966,24 +1003,7 @@ function measuredPackageVersion(repoRoot) {
  *   over worker processes.
  */
 function currentManifests({ repoRoot, families } = {}) {
-  let selected = MANIFEST_FAMILIES;
-  if (families !== undefined) {
-    if (!Array.isArray(families) || families.length === 0) {
-      throw new Error(`currentManifests: families must be a non-empty array of family names, got ${JSON.stringify(families)}`);
-    }
-    const known = new Set(MANIFEST_FAMILIES.map((f) => f.name));
-    const seen = new Set();
-    for (const name of families) {
-      if (!known.has(name)) {
-        throw new Error(`currentManifests: unknown family ${JSON.stringify(name)} (known: ${[...known].join(', ')})`);
-      }
-      if (seen.has(name)) {
-        throw new Error(`currentManifests: duplicate family ${JSON.stringify(name)}`);
-      }
-      seen.add(name);
-    }
-    selected = MANIFEST_FAMILIES.filter((f) => seen.has(f.name));
-  }
+  const selected = selectFamilies(families);
   // Gated the same way `measuredPackageVersion` gates its own repoRoot below: only an
   // omitted/`undefined` repoRoot means "this checkout" (installScript stays the
   // default). Any other falsy value falls through to `measuredPackageVersion`, which
@@ -1452,11 +1472,13 @@ module.exports = {
   baselineSizesAtRef,
   buildBaselineAtRef,
   measuredPackageVersion,
+  selectFamilies,
   currentManifests,
   currentSizes,
   readAckTrailers,
   WORKTREE_TIMEOUT_MS,
   BUILD_LIB_TIMEOUT_MS,
   EMITTED_RUNTIME_BUILD_TIMEOUT_MS,
+  EMITTED_WORKER_TIMEOUT_MS,
   CHUNK_TIMEOUT_CEILING_MS,
 };

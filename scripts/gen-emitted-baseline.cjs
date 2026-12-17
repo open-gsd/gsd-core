@@ -57,8 +57,11 @@
  * generator bound on a loaded bench. The main run now spawns one worker per family
  * (`--family <name>`: measure that family alone, write `{family, manifest}` to `--out`)
  * with at most `--jobs N` in flight (default min(4, availableParallelism)), each bounded
- * by INSTALL_TIMEOUT_MS (a worker is one install), then assembles `manifests` in
- * MANIFEST_FAMILIES order — the artifact is byte-identical to a sequential run.
+ * by EMITTED_WORKER_TIMEOUT_MS, then assembles `manifests` in MANIFEST_FAMILIES order.
+ * Sequential equivalence is locked by the two-family fan-out parity test and the
+ * per-family worker test (the worker writes currentManifests' own output), both in
+ * tests/emitted-attribution.test.cjs. SIGTERM/SIGINT kill every live worker's process
+ * group and remove the temp dir.
  *
  * Every git subprocess is bounded (CLAUDE.md → KNOWN DEFECTS: unbounded subprocesses
  * hang CI silently).
@@ -71,14 +74,22 @@ const { execFile, execFileSync } = require('node:child_process');
 
 const { runMain, ExitError } = require('./lib/cli-exit.cjs');
 const { BUILD_SCRIPT } = require('../tests/helpers/install-shared.cjs');
-const { currentManifests, currentSizes, git, MANIFEST_FAMILIES } = require('../tests/helpers/emitted-runtime.cjs');
-const { INSTALL_TIMEOUT_MS } = require('../tests/helpers/timeouts.cjs');
+const {
+  currentManifests,
+  currentSizes,
+  git,
+  selectFamilies,
+  EMITTED_WORKER_TIMEOUT_MS,
+} = require('../tests/helpers/emitted-runtime.cjs');
 const { BASELINE_VERSION } = require('../tests/helpers/emitted-baseline.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const DEFAULT_OUT = path.join(REPO_ROOT, '.gsd-cache', 'emitted-baseline.json');
 // 4 matches scripts/run-tests.cjs's default --test-concurrency on linux/darwin.
-const DEFAULT_JOBS = Math.max(1, Math.min(4, os.availableParallelism()));
+function defaultJobs(cores) {
+  return Number.isFinite(cores) ? Math.max(1, Math.min(4, Math.floor(cores))) : 1;
+}
+const DEFAULT_JOBS = defaultJobs(os.availableParallelism());
 const STDERR_TAIL_CHARS = 400;
 
 // Reuses emitted-runtime.cjs's `git()` (not a local execFileSync) so the
@@ -187,45 +198,95 @@ async function runPool(items, jobs, fn) {
   return results;
 }
 
+/**
+ * SIGTERM a worker's whole process group (the worker AND the installer it spawned);
+ * fall back to the child itself where groups are unavailable.
+ */
+function killWorker(child, { platform = process.platform, killProcess = process.kill } = {}) {
+  if (platform !== 'win32' && typeof child.pid === 'number') {
+    try {
+      killProcess(-child.pid, 'SIGTERM');
+      return;
+    } catch {
+      // Group already gone or not signalable; fall through to the child itself.
+    }
+  }
+  try {
+    child.kill('SIGTERM');
+  } catch {
+    // An already-exited child is not an error.
+  }
+}
+
 /** Spawn one worker (this script, `--family <name>`) and resolve its `{family, manifest}`. */
-function measureFamilyInWorker(dir, family, outFile) {
+function measureFamilyInWorker(dir, family, outFile, live = new Set()) {
   return new Promise((resolve, reject) => {
     const args = [__filename, '--dir', dir, '--family', family, '--out', outFile];
-    const fail = (error, stderr) => {
-      const tail = String(stderr || '').slice(-STDERR_TAIL_CHARS);
-      reject(new ExitError(1, `gen-emitted-baseline: family ${family} failed: ${error.message}${tail ? `\n${tail}` : ''}`));
-    };
+    const fail = (message) => reject(new ExitError(1, `gen-emitted-baseline: family ${family} failed ${message}`));
     const child = execFile(
       process.execPath,
       args,
-      { encoding: 'utf8', timeout: INSTALL_TIMEOUT_MS },
+      { encoding: 'utf8', timeout: EMITTED_WORKER_TIMEOUT_MS, detached: process.platform !== 'win32' },
       (error, _stdout, stderr) => {
+        live.delete(child);
+        const tail = String(stderr || '').slice(-STDERR_TAIL_CHARS);
         if (error) {
-          fail(error, stderr);
+          const signal = error.signal ? `, signal ${error.signal}` : '';
+          const killed = error.killed ? ', killed' : '';
+          fail(`(exit ${error.code ?? 'null'}${signal}${killed}): ${tail}`);
           return;
         }
         try {
           resolve(JSON.parse(fs.readFileSync(outFile, 'utf8')));
         } catch (readError) {
-          fail(readError, stderr);
+          fail(`(unreadable output): ${readError.message}${tail ? `\n${tail}` : ''}`);
         }
       },
     );
+    live.add(child);
     if (child.stdin) child.stdin.end();
   });
 }
 
-async function measureFamiliesParallel(dir, jobs) {
-  const names = MANIFEST_FAMILIES.map((f) => f.name);
+async function measureFamiliesParallel(dir, jobs, {
+  families,
+  measure = measureFamilyInWorker,
+  signals = process,
+  exit = (code) => { process.exitCode = code; },
+} = {}) {
+  const names = selectFamilies(families).map((f) => f.name);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gen-emitted-baseline-'));
+  const live = new Set();
+  const removeTmp = () => {
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      // Best effort: the process is exiting or the directory is already gone.
+    }
+  };
+  let terminatedWith = null;
+  const onSignal = (sig) => {
+    terminatedWith = sig === 'SIGINT' ? 130 : 143;
+    for (const child of live) killWorker(child);
+    removeTmp();
+    exit(terminatedWith);
+  };
+  signals.on('SIGTERM', onSignal);
+  signals.on('SIGINT', onSignal);
   try {
     const parts = await runPool(names, jobs, (name) =>
-      measureFamilyInWorker(dir, name, path.join(tmpDir, `${name}.json`)),
+      measure(dir, name, path.join(tmpDir, `${name}.json`), live),
     );
     const results = new Map(parts.map((part) => [part.family, part.manifest]));
     return assembleManifests(names, results);
+  } catch (error) {
+    // The killed workers' failures are the signal's doing: report the signal's code.
+    if (terminatedWith !== null) throw new ExitError(terminatedWith, `gen-emitted-baseline: terminated (exit ${terminatedWith})`);
+    throw error;
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    signals.removeListener('SIGTERM', onSignal);
+    signals.removeListener('SIGINT', onSignal);
+    removeTmp();
   }
 }
 
@@ -242,7 +303,7 @@ async function main() {
     try {
       manifest = currentManifests({ repoRoot: dir, families: [family] })[family];
     } catch (error) {
-      if (/unknown family/.test(error.message)) throw new ExitError(2, `gen-emitted-baseline: ${error.message}`);
+      if (error.code === 'UNKNOWN_FAMILY') throw new ExitError(2, `gen-emitted-baseline: ${error.message}`);
       throw error;
     }
     fs.mkdirSync(path.dirname(out), { recursive: true });
@@ -286,4 +347,15 @@ if (require.main === module) {
   runMain(main);
 }
 
-module.exports = { parseArgs, resolveHeadSha, assembleManifests, runPool, DEFAULT_OUT, DEFAULT_JOBS, REPO_ROOT };
+module.exports = {
+  parseArgs,
+  resolveHeadSha,
+  assembleManifests,
+  runPool,
+  killWorker,
+  defaultJobs,
+  measureFamiliesParallel,
+  DEFAULT_OUT,
+  DEFAULT_JOBS,
+  REPO_ROOT,
+};
