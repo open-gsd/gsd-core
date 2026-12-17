@@ -1113,7 +1113,8 @@ function ansiCBraceClose(str, i, shell, nested, inDq) {
 function pushWordSpan(nested, str, paren, e, shell) {
   const inner = str.slice(paren + 1, e);
   nested.push(inner);
-  if (inner[0] === '(') collectShellSpans(inner, nested, false);
+  // A `\<newline>` between the two `(` is deleted first: `$(\<newline>(` is `$((`.
+  if (inner[afterContinuations(inner, 0)] === '(') collectShellSpans(inner, nested, false);
   pushSubshellReading(nested, str, paren, e, shell);
 }
 
