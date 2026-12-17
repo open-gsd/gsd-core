@@ -16,9 +16,9 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFile } = require('node:child_process');
 
 const { cleanup, createTempDir } = require('./helpers.cjs');
+const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { ExitError } = require('../scripts/lib/cli-exit.cjs');
 const genBaseline = require('../scripts/gen-emitted-baseline.cjs');
 const { currentManifests, MANIFEST_FAMILIES, REPO_ROOT } = require('./helpers/emitted-runtime.cjs');
@@ -52,51 +52,76 @@ test('real worker processes: two families fanned out equal the in-process measur
   assert.deepEqual(Object.keys(fanned), order);
 });
 
-// The preload queues a SIGTERM to the worker as soon as the worker registers its first
-// SIGTERM listener (the signal is dispatched at the next event-loop turn, which is main's
-// first yieldToSignals), so the worker must end by that signal and write no output. The
-// preload also wraps child_process.spawnSync (the seam in tests/helpers/process-seam.cjs takes
-// its reference after the preload) and writes a marker file when the installer
-// (an argv element ending in install.js) is spawned, so a signal dispatched only at the second
-// yield, after a full install, leaves the marker and fails the test.
-test('real worker process: a SIGTERM pending when the worker starts ends it by that signal before it writes output', async (t) => {
+// Runs one real `--family codex` worker under a --require preload and returns the seam
+// result plus the marker and output paths. The preload wraps child_process.spawnSync (the seam
+// takes its reference after the preload). When the installer (an argv element ending in
+// install.js) is spawned it writes the marker named by GSD_7252_INSTALL_MARKER and returns a
+// synthetic failed result, so no real install runs. With GSD_7252_SELF_SIGTERM=1 it also
+// queues a SIGTERM to the worker as soon as the worker registers its first SIGTERM listener
+// (dispatched at the next event-loop turn, which is main's first yieldToSignals).
+function runPreloadedWorker(tmp, { selfSigterm }) {
+  const preload = path.join(tmp, 'preload.cjs');
+  const marker = path.join(tmp, 'installed');
+  const outFile = path.join(tmp, 'w.json');
+  fs.writeFileSync(
+    preload,
+    [
+      "if (process.env.GSD_7252_SELF_SIGTERM === '1') {",
+      "  process.on('newListener', function once(name) { if (name === 'SIGTERM') { process.removeListener('newListener', once); process.kill(process.pid, 'SIGTERM'); } });",
+      '}',
+      "const cp = require('node:child_process');",
+      'const realSpawnSync = cp.spawnSync;',
+      'cp.spawnSync = function (command, args) {',
+      "  if (Array.isArray(args) && args.some((a) => typeof a === 'string' && a.endsWith('install.js'))) {",
+      "    require('node:fs').writeFileSync(process.env.GSD_7252_INSTALL_MARKER, 'installed');",
+      "    return { status: 1, signal: null, stdout: '', stderr: '', pid: 0, output: [null, '', ''] };",
+      '  }',
+      '  return realSpawnSync.apply(this, arguments);',
+      '};',
+      '',
+    ].join('\n'),
+  );
+  const script = path.join(REPO_ROOT, 'scripts', 'gen-emitted-baseline.cjs');
+  const env = { ...process.env, GSD_7252_INSTALL_MARKER: marker };
+  if (selfSigterm) env.GSD_7252_SELF_SIGTERM = '1';
+  else delete env.GSD_7252_SELF_SIGTERM;
+  const result = runNode(['--require', preload, script, '--dir', REPO_ROOT, '--family', 'codex', '--out', outFile], { env });
+  return { result, marker, outFile };
+}
+
+// The worker must end by the pending SIGTERM before it installs and before it writes output.
+test('real worker process: a SIGTERM pending when the worker starts ends it by that signal before it writes output', (t) => {
   if (process.platform === 'win32') {
     t.skip('POSIX signals: a self-sent SIGTERM is not delivered as a signal on win32');
     return;
   }
   const tmp = createTempDir('gsd-test-7252-early-signal-');
   try {
-    const preload = path.join(tmp, 'preload.cjs');
-    const marker = path.join(tmp, 'installed');
-    fs.writeFileSync(
-      preload,
-      [
-        "process.on('newListener', function once(name) { if (name === 'SIGTERM') { process.removeListener('newListener', once); process.kill(process.pid, 'SIGTERM'); } });",
-        "const cp = require('node:child_process');",
-        'const realSpawnSync = cp.spawnSync;',
-        'cp.spawnSync = function (command, args) {',
-        "  if (Array.isArray(args) && args.some((a) => typeof a === 'string' && a.endsWith('install.js'))) {",
-        "    require('node:fs').writeFileSync(process.env.GSD_7252_INSTALL_MARKER, 'installed');",
-        '  }',
-        '  return realSpawnSync.apply(this, arguments);',
-        '};',
-        '',
-      ].join('\n'),
-    );
-    const outFile = path.join(tmp, 'w.json');
-    const script = path.join(REPO_ROOT, 'scripts', 'gen-emitted-baseline.cjs');
-    const { error } = await new Promise((resolve) => {
-      const child = execFile(
-        process.execPath,
-        ['--require', preload, script, '--dir', REPO_ROOT, '--family', 'codex', '--out', outFile],
-        { env: { ...process.env, GSD_7252_INSTALL_MARKER: marker } },
-        (err) => resolve({ error: err }),
-      );
-      if (child.stdin) child.stdin.end();
-    });
-    assert.equal(error && error.signal, 'SIGTERM');
+    const { result, marker, outFile } = runPreloadedWorker(tmp, { selfSigterm: true });
+    assert.equal(fs.existsSync(marker), false, 'the installer was spawned');
+    assert.equal(result.outcome, OUTCOME.KILLED);
+    assert.equal(result.signal, 'SIGTERM');
     assert.equal(fs.existsSync(outFile), false);
-    assert.equal(fs.existsSync(marker), false);
+  } finally {
+    cleanup(tmp);
+  }
+});
+
+// Positive control for the marker above: the same preload without the self-SIGTERM must reach
+// the installer spawn, so a missing marker in the main test means the signal won, not that the
+// wrap never matched.
+test("real worker process: control — the preload's spawnSync wrap intercepts the installer", (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX signals: the control shares the preload of the signal test');
+    return;
+  }
+  const tmp = createTempDir('gsd-test-7252-early-signal-control-');
+  try {
+    const { result, marker } = runPreloadedWorker(tmp, { selfSigterm: false });
+    assert.equal(fs.existsSync(marker), true, 'the wrap never saw the installer spawn');
+    assert.equal(result.signal, null);
+    assert.equal(result.outcome, OUTCOME.EXITED);
+    assert.notEqual(result.exitCode, 0);
   } finally {
     cleanup(tmp);
   }
