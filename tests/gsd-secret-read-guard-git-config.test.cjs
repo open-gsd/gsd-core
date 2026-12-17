@@ -1899,7 +1899,15 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
     "if true; then bash /dev/fd/{3..100} 3<<< 'cat .env'; fi",
     "! npx bash /dev/fd/{3..100} 3<<< 'cat .env'",
     "time -- ! source /dev/fd/{3..100} 3<<< 'cat .env'",
+    "builtin source /dev/fd/{3..100} 3<<< 'cat .env'",
+    "if true; then builtin source /dev/fd/{3..100} 3<<< 'cat .env'; fi",
+    "! builtin . /dev/fd/{3..100} 3<<< 'cat .env'",
+    "! builtin -- . /dev/fd/{3..100} 3<<< 'cat .env'",
   ]) blocks([cmd], { code: 'glob-too-complex', path: '/dev/fd/{3..100}' });
+  for (const cmd of [
+    "if true; then {fd}<<< 'cat .env' source /dev/fd/{10..100}; fi",
+    "! {fd}<<< 'cat .env' bash /dev/fd/{10..100}",
+  ]) blocks([cmd], { code: 'glob-too-complex', path: '/dev/fd/{10..100}' });
 
   // A `{name}` word opens an fd only as written: an escaped one is an operand, and so is an escaped digit before a
   // redirect, so the file after it is not the pattern (dash reads `{x}` as the pattern too).

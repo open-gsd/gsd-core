@@ -3099,7 +3099,8 @@ function braceWordInPlace(word, cmd) {
   if (SEARCH_TOOLS.has(base) || CONTAINER_RUNTIMES.has(base) || SHELL_INTERPRETERS.has(base)) return false;
   // Nor a command that launches what its operands name (`source`, a reserved word, a runner or wrapper before a
   // shell: `npx bash /dev/fd/{3..100}`), where a word made may be the fd or file the launched command reads (#5492).
-  if (LAUNCHING_BASES.has(base)) return false;
+  // `builtin` runs the builtin its operands name, `source` among them (`builtin . /dev/fd/{3..100}`).
+  if (LAUNCHING_BASES.has(base) || base === 'builtin') return false;
   for (const w of cmd.operands) {
     if (w === word) break;
     if (isLauncherWord(w.text)) return false;
