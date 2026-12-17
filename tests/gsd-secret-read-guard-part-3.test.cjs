@@ -1479,6 +1479,8 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       ["a read after a `$((` read as a `$( (` subshell, whose `case` pattern's `)` closes nothing (zsh)", 'echo ${x:-$((case x in x) :;; esac); cat .env)}'],
       ['a `$( )` after a `#` in an arithmetic `$((…))` (bash, dash, zsh)', 'echo ${x:-$(( # $(cat .env)\n))}'],
       ["a `$( )` between quotes in an arithmetic `$((…))` (bash, dash, zsh)", "echo ${x:-$(( ' $(cat .env >&2) ' ))}"],
+      ['a brace expansion whose `${…}` word holds a split `$(` with a `}` in it (bash)', 'cat {.env,${x:-$\\\n(echo } >/dev/null)}}'],
+      ['the same brace expansion unsplit (bash)', 'cat {.env,${x:-$(echo } >/dev/null)}}', true],
     ];
     for (const [label, cmd, control] of deniedInWord) {
       test(`blocks ${label}: ${JSON.stringify(cmd)}${control ? ' (control)' : ''}`, () => {
@@ -1497,6 +1499,15 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       // The same inside two levels (control).
       const two = 'echo $(echo $(echo ${x:-$(cat a)<\\\n(}))';
       assert.equal(checkBashCommand(two), null, two);
+    });
+
+    // zsh 5.9 reads .env in the first: it does not open a `$(` split by two line continuations inside a `${…}`,
+    // so the `}` inside ends the `${…}` and the brace group. The second names no protected file.
+    test('a brace group whose `${…}` word holds a `$(` split by two line continuations is read apart under zsh', () => {
+      const cmd = 'cat {.env,${x:-${x:+$\\\n\\\n(echo a } )}}';
+      assert.deepEqual(checkBashCommand(cmd), { code: 'brace-word-unreadable', text: cmd.slice(4) }, cmd);
+      const twin = 'cat {a,${x:-${x:+$\\\n\\\n(echo a } )}}';
+      assert.equal(checkBashCommand(twin), null, twin);
     });
 
     // None of these names a protected file, and the guard allowed each of them before #6115 too (control).
@@ -1521,6 +1532,7 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       'echo $\\\n{x:-\\} #}; echo hi',
       'echo ${x:-$((echo a) # )\necho hi)}',
       'echo ${x:-$(( # $(echo 1)\n))}',
+      'cat {a,${x:-$\\\n(echo } >/dev/null)}}',
     ];
     for (const cmd of allowed) {
       test(`allows ${JSON.stringify(cmd)} (control)`, () => {

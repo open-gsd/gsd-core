@@ -3018,8 +3018,10 @@ function braceWordInPlace(word, cmd) {
 
 // bash 5.2's brace_gobbler: the index in `text`, from `i`, of the unquoted `satisfy` at brace level 0, or -1. A
 // backslash escapes the next character; quotes, `$( )` and `<( )` are passed over, and `${` raises the level
-// without opening a group. A `{` that starts the text and is followed by `}` (or nothing) is passed over. Looking
-// for `}`, one closes only after an unquoted `,` or `..` (not `..}`) at level 0, so `3{},Z}` is `3}` and `3Z`.
+// without opening a group. A `\<newline>` between the `$`, `<` or `>` and the `(` or `{` is deleted first, as bash
+// deletes it before it expands braces (#6115). A `{` that starts the text and is followed by `}` (or nothing) is
+// passed over. Looking for `}`, one closes only after an unquoted `,` or `..` (not `..}`) at level 0, so `3{},Z}` is
+// `3}` and `3Z`.
 // Each character looked at is charged to the scan's budget: bash looks for a `}` again from each `{`.
 // `shell` 'zsh' also closes on a `..` that a quoted or escaped dot makes, as zsh reads it after quote removal.
 function braceGobble(text, i, satisfy, reading, shell = 'bash') {
@@ -3039,19 +3041,30 @@ function braceGobble(text, i, satisfy, reading, shell = 'bash') {
     if (c === '\\' && quoted !== "'") {
       zshDot(text[i + 1] === '.' ? 'q' : '');
       i += 2;
-    } else if (c === '$' && text[i + 1] === '{' && quoted !== "'") {
+    } else if (c === '$' && text[afterContinuations(text, i + 1)] === '{' && quoted !== "'") {
       if (quoted === '') level++;
-      i += 2;
+      i = afterContinuations(text, i + 1) + 1;
     } else if (quoted !== '') {
       if (c === quoted) quoted = '';
       else zshDot(c === '.' ? 'q' : '');
-      if (quoted === '"' && c === '$' && text[i + 1] === '(') i = findParenClose(text, i + 2, reading) + 1;
+      // zsh keeps a `\<newline>` inside "…" as text (dollarParenAt).
+      const paren = quoted === '"' && c === '$' ? (shell === 'zsh' ? i + 1 : afterContinuations(text, i + 1)) : -1;
+      if (text[paren] === '(') i = findParenClose(text, paren + 1, reading) + 1;
       else i++;
     } else if (c === '"' || c === "'" || c === '`') {
       quoted = c;
       i++;
-    } else if ((c === '$' || c === '<' || c === '>') && text[i + 1] === '(') {
-      i = findParenClose(text, i + 2, reading) + 1;
+    } else if ((c === '$' || c === '<' || c === '>') && text[afterContinuations(text, i + 1)] === '(') {
+      const paren = afterContinuations(text, i + 1);
+      if (shell === 'zsh' && level > 0 && paren > i + 3) {
+        // zsh 5.9 does not open a span split from its `$`, `<` or `>` by two or more continuations inside a `${…}`, so a
+        // `}` in it ends the `${…}` (zsh reads `.env` in `cat {.env,${x:-${x:+$\<newline>\<newline>(echo a } )}}`): the
+        // group is one zsh reads apart.
+        braceZshSeen = true;
+        i++;
+      } else {
+        i = findParenClose(text, paren + 1, reading) + 1;
+      }
     } else if (c === satisfy && level === 0 && commas > 0) {
       if (c === '{' && i === 0 && (text[1] === undefined || text[1] === '}')) {
         i++;
