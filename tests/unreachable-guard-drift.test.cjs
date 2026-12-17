@@ -54,7 +54,6 @@ const {
 } = drift;
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { sanitizeForReport } = require('../scripts/lib/drift-scan.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
@@ -386,7 +385,7 @@ describe('Escape marker — # gsd-scan-ignore:', () => {
     const baselinePath = path.join(root, BASELINE_REL_PATH);
     fs.mkdirSync(path.dirname(baselinePath), { recursive: true });
     fs.writeFileSync(baselinePath, JSON.stringify({ entries: [] }), 'utf8');
-    const jsonResult = runNode([isolatedScript, '--json'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const jsonResult = runNode([isolatedScript, '--json']);
     return JSON.parse(jsonResult.stdout);
   }
 
@@ -662,7 +661,7 @@ describe('Hostile input', () => {
 
     // Human-mode run: only the structural facts (process outcome, exit code)
     // are asserted — the rendered stderr content is never inspected.
-    const humanResult = runNode([isolatedScript], { timeoutMs: PROBE_TIMEOUT_MS });
+    const humanResult = runNode([isolatedScript]);
     assert.strictEqual(humanResult.outcome, 'exited');
     assert.strictEqual(humanResult.exitCode, 1);
 
@@ -670,7 +669,7 @@ describe('Hostile input', () => {
     // JSON forbids a literal unescaped C0 control byte inside a string, so
     // `JSON.parse` succeeding is itself proof no raw ESC byte reached the
     // stdout stream unescaped.
-    const jsonResult = runNode([isolatedScript, '--json'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const jsonResult = runNode([isolatedScript, '--json']);
     assert.strictEqual(jsonResult.exitCode, 1);
     const report = JSON.parse(jsonResult.stdout);
     assert.strictEqual(report.reason, REASON.FAIL_FRESH_VIOLATION);
@@ -711,11 +710,11 @@ describe('Hostile input', () => {
     fs.writeFileSync(path.join(wfDir, 'fake.md'), `${line}\n`);
     writeBaselineFakeEmpty(root);
 
-    const humanResult = runNode([isolatedScript], { timeoutMs: PROBE_TIMEOUT_MS });
+    const humanResult = runNode([isolatedScript]);
     assert.strictEqual(humanResult.outcome, 'exited');
     assert.strictEqual(humanResult.exitCode, 1);
 
-    const jsonResult = runNode([isolatedScript, '--json'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const jsonResult = runNode([isolatedScript, '--json']);
     assert.strictEqual(jsonResult.exitCode, 1);
     const report = JSON.parse(jsonResult.stdout);
     assert.strictEqual(report.reason, REASON.FAIL_FRESH_VIOLATION);
@@ -877,7 +876,7 @@ describe('Integration — CLI end-to-end', () => {
     // mutation risk — so this is the one CLI-level test that can safely
     // target the real script directly, and is the matrix's literal claim:
     // "run against the committed repo with the committed baseline -> exit 0".
-    const result = runNode([DRIFT_SCRIPT, '--json'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode([DRIFT_SCRIPT, '--json']);
     assert.strictEqual(result.outcome, 'exited');
     assert.strictEqual(result.exitCode, 0, result.stderr);
     const report = JSON.parse(result.stdout);
@@ -900,7 +899,7 @@ describe('Integration — CLI end-to-end', () => {
     fs.mkdirSync(path.dirname(baselinePath), { recursive: true });
     fs.writeFileSync(baselinePath, JSON.stringify({ entries: [] }), 'utf8');
 
-    const result = runNode([isolatedScript, '--json'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode([isolatedScript, '--json']);
     assert.strictEqual(result.outcome, 'exited');
     assert.strictEqual(result.exitCode, 1);
     const report = JSON.parse(result.stdout);
@@ -919,10 +918,10 @@ describe('Integration — CLI end-to-end', () => {
     fs.mkdirSync(wfDir, { recursive: true });
     fs.writeFileSync(path.join(wfDir, 'fake.md'), `${catLine('dir/*.md')}\n`);
 
-    const first = runNode([isolatedScript, '--update'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const first = runNode([isolatedScript, '--update']);
     assert.strictEqual(first.exitCode, 0, first.stderr);
 
-    const second = runNode([isolatedScript, '--json'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const second = runNode([isolatedScript, '--json']);
     assert.strictEqual(second.exitCode, 0, second.stderr);
     const report = JSON.parse(second.stdout);
     assert.strictEqual(report.reason, REASON.OK_NO_VIOLATIONS);
@@ -937,9 +936,9 @@ describe('Integration — CLI end-to-end', () => {
     fs.writeFileSync(path.join(wfDir, 'a.md'), `${catLine('dir/*.md')}\n`);
     fs.writeFileSync(path.join(wfDir, 'b.md'), 'ls -d other/*.md 2>/dev/null || echo "none"\n');
 
-    runNode([isolatedScript, '--update'], { timeoutMs: PROBE_TIMEOUT_MS });
+    runNode([isolatedScript, '--update']);
     const firstBaseline = fs.readFileSync(path.join(root, BASELINE_REL_PATH), 'utf8');
-    runNode([isolatedScript, '--update'], { timeoutMs: PROBE_TIMEOUT_MS });
+    runNode([isolatedScript, '--update']);
     const secondBaseline = fs.readFileSync(path.join(root, BASELINE_REL_PATH), 'utf8');
     assert.strictEqual(firstBaseline, secondBaseline);
   });

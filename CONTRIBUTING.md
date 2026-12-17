@@ -541,9 +541,9 @@ local helper and delegate the spawn to the seam.
 the only bound: completion decides, and a child that is killed fails through `requireExited`
 (#7148). `local/spawn-timeout-below-backstop` reports a `timeout`/`timeoutMs` below the backstop;
 the existing sites are counted in `eslint-rules/spawn-timeout-below-backstop.baseline.json` and
-migrated by #7152. The class-norm constants in `tests/helpers/timeouts.cjs` (`PROBE_TIMEOUT_MS`,
-`GIT_TIMEOUT_MS`, `BUILD_TIMEOUT_MS`, `INSTALL_TIMEOUT_MS`) that sit below the backstop are
-grandfathered by that baseline pending #7152; do not add new uses. Write a local timeout constant
+migrated by #7174. The class-norm constants in `tests/helpers/timeouts.cjs` (`GIT_TIMEOUT_MS`,
+`BUILD_TIMEOUT_MS`, `INSTALL_TIMEOUT_MS`) that sit below the backstop are
+grandfathered by that baseline pending #7174; do not add new uses. Write a local timeout constant
 only for a bound ABOVE the backstop (a real `tsc` compile, a `regen:derived` run, ...), give it its
 own name, never a `timeouts.cjs` export name, and state the evidence that the command needs it.
 
