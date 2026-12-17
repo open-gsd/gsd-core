@@ -7403,10 +7403,17 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenA
     const head = heads[s];
     const sameHead = head !== null && head.bare && head.words.length === words.length;
     const readings = commandReadings(words, true, sameHead ? head.cmd : undefined);
-    // #6142: a brace word past the budget stands only where its command judges it by name (the last reading).
+    const keyword = pastLeadingKeywords(words);
+    const inner = keyword === null ? null : resolveCommand(words.slice(keyword.at));
+    // #6142: a brace word past the budget stands only where its command judges it by name: the command past the
+    // leading reserved words, or the last reading when none leads it. An assignment prefix there is a value bash
+    // does not expand (`then X={1..100} make`), as tokenize reads one that starts the segment.
     if (budgetHit === null) {
-      const placed = readings[readings.length - 1];
-      const over = words.find((w) => w.braceOverBudget && !braceWordInPlace(w, placed));
+      const placed = inner !== null ? inner : readings[readings.length - 1];
+      const from = inner !== null ? keyword.at : 0;
+      let to = from;
+      while (inner !== null && to < words.length && plainWord(words[to]) && ASSIGNMENT_RE.test(words[to].text)) to++;
+      const over = words.find((w, k) => w.braceOverBudget && (k < from || k >= to) && !braceWordInPlace(w, placed));
       if (over !== undefined) budgetHit = { code: 'glob-too-complex', text: over.text };
     }
     const heredocs = heredocsBySeg.get(s) || [];
@@ -7415,17 +7422,12 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenA
     // command is resolved again with those words skipped: its own assignments and `env` arguments set BASH_ENV for
     // it, so they are read there. It is read as run by the reserved word, not by its base: no shell or `source` scan
     // of its own runs behind one (#6138), so an fd value reads the stdin here whatever the command is.
-    const keyword = pastLeadingKeywords(words);
-    let innerBase = null;
-    if (keyword !== null) {
-      const inner = resolveCommand(words.slice(keyword.at));
-      if (inner !== null) {
-        innerBase = inner.base;
-        ctx.shellVars = shellVarFrame(scriptScope, inner.assigns);
-        const hit = startupFileRead(inner, keyword.word, !DECLARATION_BUILTINS.has(inner.base), heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
-        ctx.shellVars = scriptScope;
-        if (hit) return hit;
-      }
+    const innerBase = inner === null ? null : inner.base;
+    if (inner !== null) {
+      ctx.shellVars = shellVarFrame(scriptScope, inner.assigns);
+      const hit = startupFileRead(inner, keyword.word, !DECLARATION_BUILTINS.has(inner.base), heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
+      ctx.shellVars = scriptScope;
+      if (hit) return hit;
     }
     for (const cmd of cmds) {
       const { base, operands } = cmd;

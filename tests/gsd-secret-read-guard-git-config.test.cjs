@@ -1896,6 +1896,9 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
     "caffeinate bash /dev/fd/{3..100} 3<<< 'cat .env'",
     "npx bash /dev/fd/{3..100} 3<<< 'cat .env'",
     "pnpm exec bash /dev/fd/{3..100} 3<<< 'cat .env'",
+    "if true; then bash /dev/fd/{3..100} 3<<< 'cat .env'; fi",
+    "! npx bash /dev/fd/{3..100} 3<<< 'cat .env'",
+    "time -- ! source /dev/fd/{3..100} 3<<< 'cat .env'",
   ]) blocks([cmd], { code: 'glob-too-complex', path: '/dev/fd/{3..100}' });
 
   // A `{name}` word opens an fd only as written: an escaped one is an operand, and so is an escaped digit before a
