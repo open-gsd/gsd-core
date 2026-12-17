@@ -651,7 +651,8 @@ describe('regressions', () => {
       // write, lock unavailable, lock release failed): 32 -> 36.
       // #6399 adds STATE_PLANS_NO_LINE for `state begin-phase --plans` with nowhere to record the count: 36 -> 37.
       // #6530 adds QUICK_RESUME_NOT_FOUND and QUICK_RESUME_AMBIGUOUS for `init.quick --resume`: 37 -> 39.
-      assert.strictEqual(seen.reasonCount, 39);
+      // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 39 -> 46.
+      assert.strictEqual(seen.reasonCount, 46);
       assert.deepEqual(seen.keys, [
         'CONFIG_KEY_NOT_FOUND', 'CONFIG_NO_FILE', 'CONFIG_PARSE_FAILED', 'CONFIG_INVALID_KEY',
         'SDK_FAIL_FAST', 'SDK_UNKNOWN_COMMAND', 'SDK_MISSING_ARG', 'PHASE_NOT_FOUND',
@@ -665,6 +666,8 @@ describe('regressions', () => {
         'CONFIG_DEFAULTS_INVALID', 'CONFIG_DEFAULTS_WRITE_FAILED', 'CONFIG_DEFAULTS_LOCK_UNAVAILABLE',
         'CONFIG_DEFAULTS_LOCK_RELEASE_FAILED', 'COMMIT_NOT_GIT_REPO', 'COMMIT_OUTSIDE_WORKTREE', 'STATE_PLANS_NO_LINE',
         'QUICK_RESUME_NOT_FOUND', 'QUICK_RESUME_AMBIGUOUS',
+        'REVIEW_SCOPE_PLAN_NOT_FOUND', 'REVIEW_SCOPE_PLAN_AMBIGUOUS', 'REVIEW_SCOPE_PLAN_NAME_CLASH',
+        'REVIEW_SCOPE_EMPTY', 'REVIEW_SCOPE_UNREADABLE', 'REVIEW_SCOPE_APPEND_REFUSED', 'REVIEW_SCOPE_WRITE_FAILED',
       ].sort());
       assert.deepEqual(seen.phaseReasons, ['phase_id_collision', 'ambiguous_phase_owner', 'phase_naming_not_custom']);
       assert.ok(
@@ -1222,6 +1225,24 @@ describe('#3912: gsd-tools dispatcher splices --exit-contract=<v> regardless of 
     assert.equal(trailingV2.status, 80, `trailing v2 must exit 80; stderr: ${trailingV2.stderr}`);
     assert.equal(leadingV1.status, 0, `leading v1 must exit 0; stderr: ${leadingV1.stderr}`);
     assert.equal(trailingV1.status, 0, `trailing v1 must exit 0; stderr: ${trailingV1.stderr}`);
+  });
+
+  test('an unrecognized --exit-contract value in any position is a clean usage error: exit 1, no stack trace', () => {
+    for (const argv of [['config-path', '--exit-contract=v9'], ['--exit-contract=v9', 'config-path'], ['config-path', '--exit-contract=']]) {
+      const r = run(argv);
+      assert.equal(r.status, 1, `${argv.join(' ')}: expected exit 1; stderr: ${r.stderr}`);
+      assert.ok(/unrecognized exit-contract version/.test(r.stderr), r.stderr);
+      assert.ok(!/\n\s+at /.test(r.stderr), `no stack trace; got: ${r.stderr}`);
+    }
+  });
+
+  test('an unrecognized --exit-contract value with --json-errors is a JSON usage error', () => {
+    const r = run(['config-path', '--exit-contract=v9', '--json-errors']);
+    assert.equal(r.status, 1, r.stderr);
+    const err = JSON.parse(r.stderr.trim().split('\n').pop());
+    assert.equal(err.ok, false);
+    assert.equal(err.reason, 'usage');
+    assert.match(err.message, /unrecognized exit-contract version/);
   });
 
   test('an invalid leading value (v3) fails loudly rather than silently defaulting to v1', () => {

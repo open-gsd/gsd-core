@@ -480,6 +480,16 @@ const ERROR_REASON = Object.freeze({
   // `YYYYMMDD-<slug>` / `NNN-<slug>`), or more than one is; the ambiguity carries the candidates in `matches`.
   QUICK_RESUME_NOT_FOUND: 'quick_resume_not_found',
   QUICK_RESUME_AMBIGUOUS: 'quick_resume_ambiguous',
+  // review-scope select|carry (#4863): a named plan id no plan has, a short id two plans share, an empty derived selection, a phase dir or REVIEWS.md that cannot be read, two plan files whose ids are the same after Unicode normalization.
+  REVIEW_SCOPE_PLAN_NOT_FOUND: 'review_scope_plan_not_found',
+  REVIEW_SCOPE_PLAN_AMBIGUOUS: 'review_scope_plan_ambiguous',
+  REVIEW_SCOPE_PLAN_NAME_CLASH: 'review_scope_plan_name_clash',
+  REVIEW_SCOPE_EMPTY: 'review_scope_empty',
+  REVIEW_SCOPE_UNREADABLE: 'review_scope_unreadable',
+  // review-scope append (#4863): the REVIEWS.md or block it is given cannot take the carried block (a marker outside a code block, an unclosed code block, a missing file, a result that would not read back).
+  REVIEW_SCOPE_APPEND_REFUSED: 'review_scope_append_refused',
+  // review-scope append (#4863): the checks passed but REVIEWS.md could not be written back.
+  REVIEW_SCOPE_WRITE_FAILED: 'review_scope_write_failed',
   // generic
   USAGE: 'usage',
   UNKNOWN: 'unknown',
@@ -592,12 +602,17 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.PHASE_NAMING_NOT_CUSTOM]: 'USAGE',
   // #6530: the slug names two task directories; the caller must disambiguate, like AMBIGUOUS_PHASE_OWNER.
   [ERROR_REASON.QUICK_RESUME_AMBIGUOUS]: 'USAGE',
+  // #4863: a short plan id (the text after a plan id's last `-`) that two plans share; the caller must name the full id.
+  [ERROR_REASON.REVIEW_SCOPE_PLAN_AMBIGUOUS]: 'USAGE',
 
   // A specific, named thing does not exist / nothing was there to find —
   // genuine, known emptiness rather than a broken prerequisite.
   [ERROR_REASON.CONFIG_KEY_NOT_FOUND]: 'NO_INPUT',
   // #6530: no quick task has that slug — a named thing that does not exist.
   [ERROR_REASON.QUICK_RESUME_NOT_FOUND]: 'NO_INPUT',
+  // #4863: a named plan id no plan has, or a scope filter that selects no plan.
+  [ERROR_REASON.REVIEW_SCOPE_PLAN_NOT_FOUND]: 'NO_INPUT',
+  [ERROR_REASON.REVIEW_SCOPE_EMPTY]: 'NO_INPUT',
   [ERROR_REASON.SUMMARY_NO_PLANNING]: 'NO_INPUT',
   [ERROR_REASON.WORKSTREAM_MODE_NONE_ACTIVE]: 'NO_INPUT',
 
@@ -637,6 +652,14 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   // the reader accepts — a broken prerequisite of the query, the same shape
   // as SUMMARY_EXTRACT_UNPARSEABLE just above.
   [ERROR_REASON.VERIFICATION_STATUS_INVALID]: 'UNAVAILABLE',
+  // #4863: the phase directory or REVIEWS.md could not be read — a broken prerequisite.
+  [ERROR_REASON.REVIEW_SCOPE_UNREADABLE]: 'UNAVAILABLE',
+  // #4863: two plan files whose ids are the same after Unicode normalization. It involves no argv, so it is not USAGE: the phase directory is the broken prerequisite, as for REVIEW_SCOPE_UNREADABLE.
+  [ERROR_REASON.REVIEW_SCOPE_PLAN_NAME_CLASH]: 'UNAVAILABLE',
+  // #4863: an input document the command cannot accept, the same shape as VERIFICATION_STATUS_INVALID above.
+  [ERROR_REASON.REVIEW_SCOPE_APPEND_REFUSED]: 'UNAVAILABLE',
+  // #4863: the write itself failed; no other write failure here has a closer fit than the honest FAIL default.
+  [ERROR_REASON.REVIEW_SCOPE_WRITE_FAILED]: 'FAIL',
 
   // Self-failure: the run itself broke, not its inputs.
   [ERROR_REASON.SDK_FAIL_FAST]: 'INTERNAL',
