@@ -10234,7 +10234,10 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     const emptySettingsPath = path.join(targetDir, 'settings.json');
     try {
       const parsed = JSON.parse(fs.readFileSync(emptySettingsPath, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length === 0) {
+      // #5948: a symlinked settings.json is the user's link to a file they own; rmSync would delete the
+      // link itself. Leave it in place, with the opt-in set or not.
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length === 0
+        && !fs.lstatSync(emptySettingsPath).isSymbolicLink()) {
         fs.rmSync(emptySettingsPath, { force: true });
         removedCount++;
         console.log(`  ${green}✓${reset} Removed empty settings.json`);
