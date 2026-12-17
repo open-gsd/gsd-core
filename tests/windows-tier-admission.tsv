@@ -127,6 +127,7 @@ tests/gate-tdd-review-checkpoint.unit.test.cjs	baseline (#6551)
 tests/gate-tdd-review-order-5275.test.cjs	baseline (#6551)
 tests/gate-ui-safety.unit.test.cjs	baseline (#6551)
 tests/gemini-runtime-removed.test.cjs	baseline (#6551)
+tests/gen-emitted-baseline.process.test.cjs	#7252: real worker processes; win32 takes the non-detached worker spawn and reports the worker exit code across the process boundary
 tests/git-base-branch.test.cjs	baseline (#6551)
 tests/git-head-tree.test.cjs	baseline (#6551)
 tests/git-layout-parity.process.test.cjs	baseline (#6551)
