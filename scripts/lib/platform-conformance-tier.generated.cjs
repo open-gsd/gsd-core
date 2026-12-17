@@ -57,6 +57,7 @@ module.exports = {
   "tests/code-review-tier3-files-override-scoping.test.cjs",
   "tests/code-review.test.cjs",
   "tests/code-reviewer-contribution.test.cjs",
+  "tests/codex-agentless-dangling-config-5951.test.cjs",
   "tests/codex-config-agents-part-2.test.cjs",
   "tests/codex-config-agents-part-3.test.cjs",
   "tests/codex-config-agents-split-5807.test.cjs",

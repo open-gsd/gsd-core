@@ -23,7 +23,7 @@ const os = require('os');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { cleanup, createTempDir } = require('./helpers.cjs');
-const { INSTALL_SCRIPT } = require('./helpers/install-shared.cjs');
+const { INSTALL_SCRIPT, commitAgentlessSurface } = require('./helpers/install-shared.cjs');
 const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const fc = require('fast-check');
@@ -3090,8 +3090,6 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
     // only GSD content. On a symlink that deleted the user's link and left the GSD block in
     // the file it points at.
     describe('stripping GSD content from a symlinked config.toml (#5716)', () => {
-      const { loadSkillsManifest, writeActiveProfile } = require('../gsd-core/bin/lib/install-profiles.cjs');
-      const { writeSurface } = require('../gsd-core/bin/lib/surface.cjs');
       const { stageUserArtifacts } = require('../gsd-core/bin/lib/user-artifact-staging.cjs');
       const crypto = require('node:crypto');
       const USER_KEYS = 'model = "gpt-5"\n';
@@ -3130,17 +3128,7 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
       // checking that no agent roles were written (so the agent-role branch ran).
       function prepareAgentlessCoreInstall(configFor) {
         const content = configFor(installGsdOnlyConfig());
-        const manifest = loadSkillsManifest(path.join(__dirname, '..', 'commands', 'gsd'));
-        const skills = [...manifest.keys()].filter((key) => !key.startsWith('_calls_agents_'));
-        const agentless = skills.filter((skill) => (manifest.get(`_calls_agents_${skill}`) || []).length === 0);
-        assert.ok(agentless.length > 0, 'fixture: at least one skill spawns no agent');
-        writeActiveProfile(codexHome, 'core');
-        writeSurface(codexHome, {
-          baseProfile: 'core',
-          disabledClusters: [],
-          explicitAdds: agentless,
-          explicitRemoves: skills.filter((skill) => !agentless.includes(skill)),
-        });
+        commitAgentlessSurface(codexHome);
         fs.writeFileSync(configTomlPath(), content);
 
         runCodexInstall(codexHome);

@@ -969,7 +969,26 @@ function collectSkillBasenamesOnDisk(configDir, runtime, scope = 'global') {
   return out;
 }
 
+// Commits a core surface in `home` that keeps only skills that spawn no agent, so the next
+// Codex install resolves a profile that registers no agent roles.
+function commitAgentlessSurface(home) {
+  const { loadSkillsManifest, writeActiveProfile } = require('../../gsd-core/bin/lib/install-profiles.cjs');
+  const { writeSurface } = require('../../gsd-core/bin/lib/surface.cjs');
+  const manifest = loadSkillsManifest(path.join(__dirname, '..', '..', 'commands', 'gsd'));
+  const skills = [...manifest.keys()].filter((key) => !key.startsWith('_calls_agents_'));
+  const agentless = skills.filter((skill) => (manifest.get(`_calls_agents_${skill}`) || []).length === 0);
+  assert.ok(agentless.length > 0, 'fixture: at least one skill spawns no agent');
+  writeActiveProfile(home, 'core');
+  writeSurface(home, {
+    baseProfile: 'core',
+    disabledClusters: [],
+    explicitAdds: agentless,
+    explicitRemoves: skills.filter((skill) => !agentless.includes(skill)),
+  });
+}
+
 module.exports = {
+  commitAgentlessSurface,
   INSTALL_SCRIPT,
   MANIFEST_NAME,
   BUILD_SCRIPT,
