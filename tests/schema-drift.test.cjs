@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { createTempGitProject, cleanup, runGsdTools } = require('./helpers.cjs');
+const { runNode, assertSeamExit, requireExited } = require('./helpers/process-seam.cjs');
 
 // ─── Unit: detectSchemaFiles ─────────────────────────────────────────────────
 
@@ -359,16 +360,13 @@ describe('verify schema-drift CLI command', () => {
   test('an invalid GSD_WORKSTREAM is a non-blocking payload, exit 0 (planningDir throws)', () => {
     // The CLI rejects a bad workstream before any verb runs; call the check router directly (#5219:
     // the schema-drift gate is a gate module, the router formats its result).
-    const { spawnSync } = require('node:child_process');
     const routerPath = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'check-command-router.cjs');
     const script = `require(${JSON.stringify(routerPath)}).routeCheckCommand({ args: ['check', 'verify-schema-drift', '01-setup'], ctx: require(${JSON.stringify(path.join(path.dirname(routerPath), 'project-context.cjs'))}).resolveProjectContext(${JSON.stringify(tmpDir)}), raw: false, env: {} });`;
-    const r = spawnSync(process.execPath, ['-e', script], {
+    const r = runNode(['-e', script], {
       cwd: tmpDir,
-      encoding: 'utf-8',
-      timeout: require('./helpers/timeouts.cjs').PROBE_TIMEOUT_MS,
-      env: { ...process.env, GSD_WORKSTREAM: '../x' },
+      env:{ ...process.env, GSD_WORKSTREAM: '../x' },
     });
-    assert.strictEqual(r.status, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     const output = JSON.parse(r.stdout);
     assert.strictEqual(output.block, false);
     assert.strictEqual(output.drift_detected, false);
@@ -451,9 +449,7 @@ describe('#1571 regression: verify schema-drift resolves the phase by token, not
 // (RawPlan.filesModified), and a plan it cannot read is `unreadable` — never "no files, no drift".
 
 describe('verify schema-drift reads files_modified through the Frontmatter Module (#4562, #5170)', () => {
-  const { spawnSync } = require('node:child_process');
   const { TEST_ENV_BASE } = require('./helpers.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const { writeReadFailurePreload } = require('./helpers/fs-failure.cjs');
   const TOOLS_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
   const UNAVAILABLE = 69;
@@ -549,10 +545,8 @@ describe('verify schema-drift reads files_modified through the Frontmatter Modul
   // deterministic, and not defeated by running as root (no chmod).
   function runWithReadFailure(suffix, args) {
     const preload = writeReadFailurePreload(tmpDir, suffix);
-    return spawnSync(process.execPath, ['--require', preload, TOOLS_PATH, ...args], {
+    return runNode(['--require', preload, TOOLS_PATH, ...args], {
       cwd: tmpDir,
-      encoding: 'utf-8',
-      timeout: PROBE_TIMEOUT_MS,
       env: { ...process.env, ...TEST_ENV_BASE },
     });
   }
@@ -560,7 +554,8 @@ describe('verify schema-drift reads files_modified through the Frontmatter Modul
   test('an UNREADABLE plan is reported as unreadable (exit UNAVAILABLE), never "no files, no drift"', () => {
     writePlan(['files_modified:', `  - ${SCHEMA}`]);
     const r = runWithReadFailure('01-01-PLAN.md', ['verify', 'schema-drift', '01-setup']);
-    assert.strictEqual(r.status, UNAVAILABLE, `stderr: ${r.stderr}`);
+    requireExited(r, 'verify schema-drift (unreadable plan)');
+    assert.strictEqual(r.exitCode, UNAVAILABLE, `stderr: ${r.stderr}`);
     const out = JSON.parse(r.stdout);
     assert.strictEqual(out.unreadable, true);
     assert.strictEqual(out.unreadable_file, '01-01-PLAN.md');
@@ -573,14 +568,15 @@ describe('verify schema-drift reads files_modified through the Frontmatter Modul
   test('an UNREADABLE summary is reported the same way', () => {
     writePlan(['files_modified:', `  - ${SCHEMA}`]);
     const r = runWithReadFailure('01-01-SUMMARY.md', ['verify', 'schema-drift', '01-setup']);
-    assert.strictEqual(r.status, UNAVAILABLE, `stderr: ${r.stderr}`);
+    requireExited(r, 'verify schema-drift (unreadable summary)');
+    assert.strictEqual(r.exitCode, UNAVAILABLE, `stderr: ${r.stderr}`);
     assert.strictEqual(JSON.parse(r.stdout).unreadable_file, '01-01-SUMMARY.md');
   });
 
   test('control: the same read failure under --skip is moot — the gate is bypassed, exit 0', () => {
     writePlan(['files_modified:', `  - ${SCHEMA}`]);
     const r = runWithReadFailure('01-01-PLAN.md', ['verify', 'schema-drift', '01-setup', '--skip']);
-    assert.strictEqual(r.status, 0, `stderr: ${r.stderr}`);
+    assertSeamExit(assert, r, 0);
     const out = JSON.parse(r.stdout);
     assert.strictEqual(out.block, false);
     assert.strictEqual(out.unreadable, undefined, 'no unreadable marker: the gate was bypassed, nothing was owed');
@@ -588,13 +584,11 @@ describe('verify schema-drift reads files_modified through the Frontmatter Modul
 
   test('control: a readable plan exits 0 whether or not drift is found (the payload carries the verdict)', () => {
     writePlan(['files_modified:', `  - ${SCHEMA}`]);
-    const r = spawnSync(process.execPath, [TOOLS_PATH, 'verify', 'schema-drift', '01-setup'], {
+    const r = runNode([TOOLS_PATH, 'verify', 'schema-drift', '01-setup'], {
       cwd: tmpDir,
-      encoding: 'utf-8',
-      timeout: PROBE_TIMEOUT_MS,
       env: { ...process.env, ...TEST_ENV_BASE },
     });
-    assert.strictEqual(r.status, 0, `stderr: ${r.stderr}`);
+    assertSeamExit(assert, r, 0);
     assert.strictEqual(JSON.parse(r.stdout).drift_detected, true);
   });
 });

@@ -33,7 +33,6 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { copyScriptWithDeps } = require('./helpers/copy-script-fixture.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const gen = require('../scripts/gen-features.cjs');
 const {
@@ -103,7 +102,6 @@ function makeRepo(t, fragments, { notes = {}, doc, extraDocs = {} } = {}) {
 function run(root, args = []) {
   return runNode([path.join(root, SCRIPT_REL), ...args], {
     cwd: root,
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
 }
 

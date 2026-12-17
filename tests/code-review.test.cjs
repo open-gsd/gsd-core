@@ -42,7 +42,6 @@ const os = require('os');
 const { runGsdTools, createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
 const { runNode, runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const GSD_TOOLS_BIN = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -630,7 +629,7 @@ describe('CR-CONFIG: config key registration', () => {
   function renderHooksEnvelope(tmpDir, point) {
     const result = runNode(
       [GSD_TOOLS_BIN, 'loop', 'render-hooks', point, '--cwd', tmpDir],
-      { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: REPO_ROOT },
     );
     assert.strictEqual(result.exitCode, 0, `Expected exit 0 for render-hooks ${point}. stderr: ` + (result.stderr || ''));
     return JSON.parse(result.stdout.trim());
@@ -841,7 +840,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
           '--repo-root', tmpDir, '--depth', 'standard', '--base-sha', 'deadbeef',
           '--run-dir', tmpDir, '--cwd', tmpDir, '--explicit', 'not-a-real-reviewer-xyz',
           '--cap-id', 'code-review', '--point', 'execute:post', '--raw'],
-        { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS, input: 'src/foo.ts\n' },
+        { cwd: REPO_ROOT, input: 'src/foo.ts\n' },
       );
       assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
       const parsed = JSON.parse(result.stdout.trim());
@@ -864,7 +863,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
           '--repo-root', tmpDir, '--depth', 'standard', '--base-sha', 'deadbeef',
           '--run-dir', tmpDir, '--cwd', tmpDir, '--explicit', 'codex',
           '--cap-id', 'no-such-capability-xyz', '--point', 'execute:post', '--raw'],
-        { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS, input: 'src/foo.ts\n' },
+        { cwd: REPO_ROOT, input: 'src/foo.ts\n' },
       );
       assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
       const parsed = JSON.parse(result.stdout.trim());
@@ -883,7 +882,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
         [GSD_TOOLS_BIN, 'review-lane', 'dispatch-step',
           '--repo-root', tmpDir, '--depth', 'standard', '--base-sha', 'deadbeef',
           '--run-dir', tmpDir, '--cwd', tmpDir, '--explicit', 'codex', '--raw'],
-        { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS, input: 'src/foo.ts\n' },
+        { cwd: REPO_ROOT, input: 'src/foo.ts\n' },
       );
       assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
       const parsed = JSON.parse(result.stdout.trim());
@@ -902,7 +901,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
           '--repo-root', tmpDir, '--depth', 'standard', '--base-sha', 'deadbeef',
           '--run-dir', tmpDir, '--cwd', tmpDir, '--explicit', 'codex',
           '--cap-id', 'code-review', '--raw'],
-        { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS, input: 'src/foo.ts\n' },
+        { cwd: REPO_ROOT, input: 'src/foo.ts\n' },
       );
       assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
       assert.match(result.stderr, /--cap-id and --point must both be given/,
@@ -917,7 +916,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
   test('review-lane explicit-from-argv matches CLI flags against the merged roster (#4209 RQ-02)', () => {
     const result = runNode(
       [GSD_TOOLS_BIN, 'review-lane', 'explicit-from-argv', '--', '--codex', '--agy'],
-      { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: REPO_ROOT },
     );
     assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
     assert.strictEqual(result.stdout.trim(), 'antigravity,codex');
@@ -940,7 +939,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
   test('review-lane explicit-from-argv resolves to empty when no known flag is present', () => {
     const result = runNode(
       [GSD_TOOLS_BIN, 'review-lane', 'explicit-from-argv', '--'],
-      { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: REPO_ROOT },
     );
     assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
     assert.strictEqual(result.stdout.trim(), '');
@@ -1024,7 +1023,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
           '--repo-root', tmpDir, '--depth', 'standard', '--base-sha', 'deadbeef',
           '--run-dir', tmpDir, '--cwd', tmpDir,
           '--cap-id', 'code-review', '--point', 'execute:post', '--raw'],
-        { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS, input: 'src/foo.ts\n' },
+        { cwd: REPO_ROOT, input: 'src/foo.ts\n' },
       );
       assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
       const parsed = JSON.parse(result.stdout.trim());
@@ -1043,7 +1042,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
           '--repo-root', tmpDir, '--depth', 'standard', '--base-sha', 'deadbeef',
           '--run-dir', tmpDir, '--cwd', tmpDir, '--explicit', 'not-a-real-reviewer-xyz',
           '--cap-id', 'code-review', '--point', 'execute:post', '--raw'],
-        { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS, input: 'src/foo.ts\n' },
+        { cwd: REPO_ROOT, input: 'src/foo.ts\n' },
       );
       assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
       const parsed = JSON.parse(result.stdout.trim());
@@ -1077,7 +1076,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
 
   function runReducer(dispatchJson) {
     const script = `DISPATCH_JSON=${JSON.stringify(dispatchJson)}\n${extractEvidenceReducer()}\necho "$EVIDENCE_LIST"`;
-    const result = runHook('-c', [script], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runHook('-c', [script], { interpreter: 'bash' });
     // A timeout must not pass as an empty-output run: fail with the outcome named.
     assert.notEqual(result.outcome, OUTCOME.TIMED_OUT, `reducer timed out: ${result.summary}`);
     assert.notEqual(result.outcome, OUTCOME.SPAWN_FAILED, `reducer failed to spawn: ${result.summary}`);
