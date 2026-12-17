@@ -12,6 +12,7 @@ const {
   ON_CRASH_ENV,
   hookEnv,
   runHook,
+  countInChild,
   read,
   grep,
   bash,
@@ -834,21 +835,28 @@ describe('gsd-secret-read-guard: gsd-debugger CLI spawn (#5214)', () => {
 
   // #5628: the `timeout DURATION` unwrap used to copy the remaining word list
   // twice per wrapper, so cost grew with the square of the wrapper count.
+  // #7259: measure work (array elements copied), not milliseconds, so a loaded
+  // host cannot kill the child at a tight wall-clock bound. Linear unwrap copies
+  // ~1.4 elements/char (~1.47M at 1 MiB); quadratic unwrap copies ~44B.
   const MAX_COMMAND_BYTES = 1024 * 1024;
   const TAIL = 'claude --agent gsd-debugger';
   const padded = (bytes) => 'timeout 1 '.repeat(Math.floor((bytes - TAIL.length) / 10)) + TAIL;
-  // A kill bound, not an elapsed-time assertion: a linear walk finishes in
-  // ~0.2 s at 1 MiB, the quadratic one took 6 s on a fast machine (triage) and
-  // ~20 s on a slower one, and OpenCode/Kilo kill a hook at 8 s. This bound sits
-  // below every quadratic measurement and ~20x above the linear one, so a fast
-  // host cannot pass pre-fix; the shared probe norm is too loose for that.
-  const LINEAR_WALK_KILL_BOUND_MS = 4000;
 
-  test('blocks: 1 MiB of leading timeout wrappers finishes inside the hook budget', () => {
+  test('blocks: 1 MiB of leading timeout wrappers copies array elements linear in the command', () => {
+    const build = () => {
+      const tail = 'claude --agent gsd-debugger';
+      const bytes = 1024 * 1024 - 1;
+      return 'timeout 1 '.repeat(Math.floor((bytes - tail.length) / 10)) + tail;
+    };
+    const cmd = build();
+    const cap = 64 * cmd.length;
+    const counted = countInChild(build, cap);
+    assert.ok(!counted.capped && counted.elements <= cap, `${counted.elements} array elements for ${cmd.length} characters`);
+    assert.equal(counted.verdict?.code, 'debugger-cli-spawn');
+
     const r = runHookSeam(HOOK_PATH, [], {
-      input: JSON.stringify(bash(padded(MAX_COMMAND_BYTES - 1))),
+      input: JSON.stringify(bash(cmd)),
       env: hookEnv(),
-      timeoutMs: LINEAR_WALK_KILL_BOUND_MS,
     });
     assertBlocked({ status: r.exitCode, stdout: r.stdout, stderr: r.stderr }, '1 MiB padded', { code: 'debugger-cli-spawn', tool: 'Bash' });
   });
@@ -860,7 +868,6 @@ describe('gsd-secret-read-guard: gsd-debugger CLI spawn (#5214)', () => {
       const r = runHookSeam(HOOK_PATH, [], {
         input: JSON.stringify(bash(base + ' '.repeat(bytes - base.length))),
         env: hookEnv(),
-        timeoutMs: LINEAR_WALK_KILL_BOUND_MS,
       });
       assertBlocked({ status: r.exitCode, stdout: r.stdout, stderr: r.stderr }, `${bytes} bytes`, { code });
     });
