@@ -978,6 +978,30 @@ function preflightInstallSymlinkDestinations(runtime, configDir, scope, installM
     // The layout agents pass prunes gsd-* entries (including TOML symlinks)
     // before installCodexConfig. Its leaf guard sees the replacement state,
     // so front-running that guard here would introduce a new refusal.
+  } else if (behaviors.tomlConfigInstall) {
+    // #5716: with no agent roles this install strips GSD content from config.toml and the
+    // validated rewrite after it always writes the file, so without GSD_ALLOW_SYMLINKED_DEST a
+    // symlinked config.toml is refused even when the strip has nothing to change. Refuse here,
+    // before the install's first write, so a refused run changes nothing instead of depending on
+    // the best-effort pre-config rollback.
+    // #5951: a dangling link is also refused, in both opt-in states, with the refusal
+    // installCodexConfig gives it when roles are registered: the strip skips it (existsSync
+    // follows it) but the rewrite would replace it with a regular file.
+    const configPath = assertDestWithinConfigHome(configDir, 'config.toml');
+    let isLink = false;
+    try {
+      isLink = fs.lstatSync(configPath).isSymbolicLink();
+    } catch (err) {
+      // No config.toml at all: the rewrite creates it fresh.
+      if (err.code !== 'ENOENT' && err.code !== 'ENOTDIR') throw err;
+    }
+    if (isLink) {
+      if (!fs.existsSync(configPath)) {
+        check(configDir, configPath, installCodexConfigSymlinkRefusalMessage(configDir));
+      } else {
+        assertCodexConfigLinkAllowed(configPath);
+      }
+    }
   }
 
   if (resolveInstallPlan(runtime).installSurface === 'codex-toml') {
@@ -12096,22 +12120,6 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     ].filter(isRefusedSymlinkedDest);
     if (linked.length > 0) {
       throw new Error(linked.map(symlinkedDestRefusal).join('\n'));
-    }
-  }
-
-  // #5716: when the profile registers no Codex agent roles, this install strips GSD content
-  // from config.toml and the validated rewrite after it always writes the file, so without
-  // GSD_ALLOW_SYMLINKED_DEST a symlinked config.toml is refused even when the strip has
-  // nothing to change. Refuse here, with the other destination preflights and before the
-  // install's first write (the orphan recovery below), so a refused run changes nothing
-  // instead of depending on the best-effort pre-config rollback, which leaves
-  // saveLocalPatches's gsd-local-patches/ backup behind. The roles follow the profile
-  // resolved from a committed Runtime Surface above. A dangling link is skipped, as the
-  // strip skips it.
-  if (hostBehaviorsFor(runtime).tomlConfigInstall) {
-    const codexConfigPath = path.join(targetDir, 'config.toml');
-    if (!_codexAgentRolesEnabled() && fs.existsSync(codexConfigPath)) {
-      assertCodexConfigLinkAllowed(codexConfigPath);
     }
   }
 

@@ -11,6 +11,7 @@
 // In .cts (CommonJS output) files, `require` is available as a global.
 const _require: NodeRequire = require;
 const path = _require('node:path') as typeof import('node:path');
+const fs = _require('node:fs') as typeof import('node:fs');
 const { tryWithinRootLexical } = _require('./security.cjs') as typeof import('./security.cjs');
 const { hostBehaviorsFor } = _require('./runtime-name-policy.cjs') as typeof import('./runtime-name-policy.cjs');
 const { isMinimalMode } = _require('./install-profiles.cjs') as { isMinimalMode: (mode: string) => boolean };
@@ -235,7 +236,24 @@ function syncRuntimeSurfaceCorpusSymlinkRefusalMessage(destination: string, inst
   return `syncRuntimeSurfaceCorpus: destination "${destination}" contains a symlink the install root "${installRoot}" does not trust \u2014 refusing to write.`;
 }
 
+// #5951: GSD_ALLOW_SYMLINKED_DEST never admits a dangling link (the opt-in walk refuses when realpath
+// throws), so its opt-in advice would be false for one. Both the agent-roles and the no-roles refusal
+// come through installCodexConfigSymlinkRefusalMessage, so the two stay character-identical.
+function isDanglingCodexConfigLink(targetDir: string): boolean {
+  try {
+    const configPath = path.join(targetDir, 'config.toml');
+    return fs.lstatSync(configPath).isSymbolicLink() && !fs.existsSync(configPath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw err;
+  }
+}
+
 function installCodexConfigSymlinkRefusalMessage(targetDir: string): string {
+  if (isDanglingCodexConfigLink(targetDir)) {
+    return `installCodexConfig: Codex config.toml under "${targetDir}" is a symlink to a path that does not exist — refusing to write. Fix or remove the link, then re-run.`;
+  }
   return `installCodexConfig: a Codex config path under "${targetDir}" contains a symlink the install root does not trust \u2014 refusing to write. If this is an intentional user-owned symlink layout, re-run with GSD_ALLOW_SYMLINKED_DEST=1.`;
 }
 
