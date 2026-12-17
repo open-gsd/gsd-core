@@ -15,7 +15,8 @@
  *
  * ## What it does
  *
- * Builds the emitted manifest set (19 real installer spawns) and the workflow/agent size
+ * Builds the emitted manifest set (one real installer spawn per MANIFEST_FAMILIES entry,
+ * measured by up to `--jobs N` worker processes at once, #7252) and the workflow/agent size
  * maps for the tree at `--dir <path>` (default: THIS script's own checkout — i.e.
  * whatever commit is currently checked out where `gen-emitted-baseline.cjs` itself
  * lives). Writes the result to `--out <path>` (default `.gsd-cache/emitted-baseline.json`).
@@ -49,21 +50,36 @@
  *      step is unavoidable), then spawns THIS repo's OWN `gen-emitted-baseline.cjs`
  *      with `--dir <worktree> --out <tmp>` and reads the artifact back.
  *
+ * ## Worker processes (#7252)
+ *
+ * The families are independent (each installer run gets its own mkdtemp HOME/cwd), so
+ * measuring them one after another made the wall time 19x one install and crossed the
+ * generator bound on a loaded bench. The main run now spawns one worker per family
+ * (`--family <name>`: measure that family alone, write `{family, manifest}` to `--out`)
+ * with at most `--jobs N` in flight (default min(4, availableParallelism)), each bounded
+ * by INSTALL_TIMEOUT_MS (a worker is one install), then assembles `manifests` in
+ * MANIFEST_FAMILIES order — the artifact is byte-identical to a sequential run.
+ *
  * Every git subprocess is bounded (CLAUDE.md → KNOWN DEFECTS: unbounded subprocesses
  * hang CI silently).
  */
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFile, execFileSync } = require('node:child_process');
 
 const { runMain, ExitError } = require('./lib/cli-exit.cjs');
 const { BUILD_SCRIPT } = require('../tests/helpers/install-shared.cjs');
-const { currentManifests, currentSizes, git } = require('../tests/helpers/emitted-runtime.cjs');
+const { currentManifests, currentSizes, git, MANIFEST_FAMILIES } = require('../tests/helpers/emitted-runtime.cjs');
+const { INSTALL_TIMEOUT_MS } = require('../tests/helpers/timeouts.cjs');
 const { BASELINE_VERSION } = require('../tests/helpers/emitted-baseline.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const DEFAULT_OUT = path.join(REPO_ROOT, '.gsd-cache', 'emitted-baseline.json');
+// 4 matches scripts/run-tests.cjs's default --test-concurrency on linux/darwin.
+const DEFAULT_JOBS = Math.max(1, Math.min(4, os.availableParallelism()));
+const STDERR_TAIL_CHARS = 400;
 
 // Reuses emitted-runtime.cjs's `git()` (not a local execFileSync) so the
 // `-c safe.directory=<dir>` fix for the remote runner's dubious-ownership
@@ -76,12 +92,30 @@ function resolveHeadSha(cwd) {
 function parseArgs(argv) {
   let out = DEFAULT_OUT;
   let dir = REPO_ROOT;
+  let family = null;
+  let jobs = DEFAULT_JOBS;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--out') {
       out = argv[i + 1];
       i++;
     } else if (argv[i] === '--dir') {
       dir = argv[i + 1];
+      i++;
+    } else if (argv[i] === '--family') {
+      if (family !== null) {
+        throw new ExitError(2, 'gen-emitted-baseline: --family may be given only once');
+      }
+      family = argv[i + 1];
+      if (!family || typeof family !== 'string') {
+        throw new ExitError(2, 'gen-emitted-baseline: --family requires a family name');
+      }
+      i++;
+    } else if (argv[i] === '--jobs') {
+      const raw = argv[i + 1];
+      if (typeof raw !== 'string' || !/^[1-9][0-9]*$/.test(raw)) {
+        throw new ExitError(2, `gen-emitted-baseline: --jobs requires an integer >= 1, got ${JSON.stringify(raw)}`);
+      }
+      jobs = Number(raw);
       i++;
     } else {
       throw new ExitError(2, `gen-emitted-baseline: unknown argument "${argv[i]}"`);
@@ -96,14 +130,124 @@ function parseArgs(argv) {
   return {
     out: path.isAbsolute(out) ? out : path.join(process.cwd(), out),
     dir: path.isAbsolute(dir) ? dir : path.join(process.cwd(), dir),
+    family,
+    jobs,
   };
 }
 
+/**
+ * Collect per-family results into one manifests object keyed in `families` order
+ * (MANIFEST_FAMILIES order), independent of the order the workers finished in.
+ *
+ * @param {string[]} families - family names, in the order the keys must come out
+ * @param {Map<string, object>|Record<string, object>} results - name -> manifest
+ */
+function assembleManifests(families, results) {
+  const lookup = results instanceof Map ? results : new Map(Object.entries(results));
+  const manifests = {};
+  for (const name of families) {
+    if (!lookup.has(name)) {
+      throw new Error(`assembleManifests: no manifest for family "${name}"`);
+    }
+    manifests[name] = lookup.get(name);
+  }
+  return manifests;
+}
+
+/**
+ * Run `fn(item, index)` over `items` with at most `jobs` calls in flight; resolve the
+ * results in input order. On a failure no new call starts; the pool rejects with the
+ * first failure once every call already in flight has settled.
+ */
+async function runPool(items, jobs, fn) {
+  if (!Number.isInteger(jobs) || jobs < 1) {
+    throw new RangeError(`runPool: jobs must be an integer >= 1, got ${jobs}`);
+  }
+  const results = new Array(items.length);
+  let next = 0;
+  let failed = false;
+  let failure;
+  async function lane() {
+    while (!failed) {
+      const index = next++;
+      if (index >= items.length) return;
+      try {
+        results[index] = await fn(items[index], index);
+      } catch (error) {
+        if (!failed) {
+          failed = true;
+          failure = error;
+        }
+        return;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(jobs, items.length) }, lane));
+  if (failed) throw failure;
+  return results;
+}
+
+/** Spawn one worker (this script, `--family <name>`) and resolve its `{family, manifest}`. */
+function measureFamilyInWorker(dir, family, outFile) {
+  return new Promise((resolve, reject) => {
+    const args = [__filename, '--dir', dir, '--family', family, '--out', outFile];
+    const fail = (error, stderr) => {
+      const tail = String(stderr || '').slice(-STDERR_TAIL_CHARS);
+      reject(new ExitError(1, `gen-emitted-baseline: family ${family} failed: ${error.message}${tail ? `\n${tail}` : ''}`));
+    };
+    const child = execFile(
+      process.execPath,
+      args,
+      { encoding: 'utf8', timeout: INSTALL_TIMEOUT_MS },
+      (error, _stdout, stderr) => {
+        if (error) {
+          fail(error, stderr);
+          return;
+        }
+        try {
+          resolve(JSON.parse(fs.readFileSync(outFile, 'utf8')));
+        } catch (readError) {
+          fail(readError, stderr);
+        }
+      },
+    );
+    if (child.stdin) child.stdin.end();
+  });
+}
+
+async function measureFamiliesParallel(dir, jobs) {
+  const names = MANIFEST_FAMILIES.map((f) => f.name);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gen-emitted-baseline-'));
+  try {
+    const parts = await runPool(names, jobs, (name) =>
+      measureFamilyInWorker(dir, name, path.join(tmpDir, `${name}.json`)),
+    );
+    const results = new Map(parts.map((part) => [part.family, part.manifest]));
+    return assembleManifests(names, results);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 async function main() {
-  const { out, dir } = parseArgs(process.argv.slice(2));
+  const { out, dir, family, jobs } = parseArgs(process.argv.slice(2));
 
   if (!fs.existsSync(dir)) {
     throw new ExitError(1, `gen-emitted-baseline: --dir "${dir}" does not exist`);
+  }
+
+  if (family !== null) {
+    // Worker mode (#7252): measure ONE family; the parent already built the hooks.
+    let manifest;
+    try {
+      manifest = currentManifests({ repoRoot: dir, families: [family] })[family];
+    } catch (error) {
+      if (/unknown family/.test(error.message)) throw new ExitError(2, `gen-emitted-baseline: ${error.message}`);
+      throw error;
+    }
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, `${JSON.stringify({ family, manifest })}\n`, 'utf8');
+    return 0;
   }
 
   const sha = resolveHeadSha(dir);
@@ -122,7 +266,7 @@ async function main() {
 
   // The measurement SCHEMA (currentManifests/currentSizes/buildParityManifest) is
   // always THIS script's own — only the tree being measured moves with `repoRoot`.
-  const manifests = currentManifests({ repoRoot: dir });
+  const manifests = await measureFamiliesParallel(dir, jobs);
   const sizes = currentSizes({ repoRoot: dir });
 
   const artifact = { version: BASELINE_VERSION, sha, manifests, sizes };
@@ -142,4 +286,4 @@ if (require.main === module) {
   runMain(main);
 }
 
-module.exports = { parseArgs, resolveHeadSha, DEFAULT_OUT, REPO_ROOT };
+module.exports = { parseArgs, resolveHeadSha, assembleManifests, runPool, DEFAULT_OUT, DEFAULT_JOBS, REPO_ROOT };

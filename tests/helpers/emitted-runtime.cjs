@@ -957,8 +957,33 @@ function measuredPackageVersion(repoRoot) {
  *   `measuredPackageVersion(repoRoot)` — i.e. `<repoRoot>/package.json`'s own version,
  *   NOT this checkout's — since `<repoRoot>/bin/install.js` is what stamped the emitted
  *   content in the first place (#2891).
+ * @param {string[]} [opts.families] - Names from MANIFEST_FAMILIES to measure (#7252).
+ *   Omitted/`undefined` measures every family (the original behavior). Result keys keep
+ *   MANIFEST_FAMILIES order regardless of the order requested. An unknown name, an empty
+ *   array or a duplicate name throws an Error naming the bad value: a request that would
+ *   silently measure nothing (or a family twice) is a caller defect, never a no-op. This
+ *   is what lets `gen-emitted-baseline.cjs` fan the independent per-family installs out
+ *   over worker processes.
  */
-function currentManifests({ repoRoot } = {}) {
+function currentManifests({ repoRoot, families } = {}) {
+  let selected = MANIFEST_FAMILIES;
+  if (families !== undefined) {
+    if (!Array.isArray(families) || families.length === 0) {
+      throw new Error(`currentManifests: families must be a non-empty array of family names, got ${JSON.stringify(families)}`);
+    }
+    const known = new Set(MANIFEST_FAMILIES.map((f) => f.name));
+    const seen = new Set();
+    for (const name of families) {
+      if (!known.has(name)) {
+        throw new Error(`currentManifests: unknown family ${JSON.stringify(name)} (known: ${[...known].join(', ')})`);
+      }
+      if (seen.has(name)) {
+        throw new Error(`currentManifests: duplicate family ${JSON.stringify(name)}`);
+      }
+      seen.add(name);
+    }
+    selected = MANIFEST_FAMILIES.filter((f) => seen.has(f.name));
+  }
   // Gated the same way `measuredPackageVersion` gates its own repoRoot below: only an
   // omitted/`undefined` repoRoot means "this checkout" (installScript stays the
   // default). Any other falsy value falls through to `measuredPackageVersion`, which
@@ -967,7 +992,7 @@ function currentManifests({ repoRoot } = {}) {
   const installScript = repoRoot !== undefined ? path.join(repoRoot, 'bin', 'install.js') : undefined;
   const pkgVersion = measuredPackageVersion(repoRoot);
   const manifests = {};
-  for (const { name, runtime, scope } of MANIFEST_FAMILIES) {
+  for (const { name, runtime, scope } of selected) {
     // This checkout's own install is only read here, so it is the shared fixture
     // (#6335). Another checkout's installer makes a tree of its own, removed below.
     const own = installScript === undefined;

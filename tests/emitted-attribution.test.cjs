@@ -105,7 +105,9 @@ const {
  * promoted to tests/helpers/timeouts.cjs rather than kept file-local once a
  * second file was found sharing the exact same value and shape.
  */
-const { REAL_REPO_GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { REAL_REPO_GIT_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { ExitError } = require('../scripts/lib/cli-exit.cjs');
+const genBaseline = require('../scripts/gen-emitted-baseline.cjs');
 
 /**
  * git fixture CONSTRUCTION (init/config/add/commit) against a genuinely
@@ -3369,6 +3371,132 @@ describe('#3271: emitted-runtime-bounds', () => {
     assert.match(thrown.message, /git-worktree-add failed after [\d.]+s/);
     assert.match(thrown.message, /Step timings: git-worktree-add=FAILED@[\d.]+s/);
     assert.match(thrown.message, /bounds: worktree 60000ms, build:lib 180000ms, generator 360000ms/);
+  });
+});
+
+
+// ── #7252: the emitted baseline measures its families concurrently ───────────────────
+//
+// The 19 families are independent installer runs; measuring them one after another made
+// the generator's wall time 19x one install and crossed its 360000ms bound on a loaded
+// bench. The generator now fans them out over worker processes (`--family`, `--jobs`).
+describe('#7252: the emitted baseline measures families concurrently', () => {
+  const GEN_SCRIPT = path.join(REPO_ROOT, 'scripts', 'gen-emitted-baseline.cjs');
+
+  test('parseArgs: --jobs accepts integers >= 1 and rejects everything else', () => {
+    assert.equal(genBaseline.parseArgs(['--jobs', '1']).jobs, 1);
+    assert.equal(genBaseline.parseArgs(['--jobs', '4']).jobs, 4);
+    for (const bad of [['--jobs', '0'], ['--jobs', '-1'], ['--jobs', '1.5'], ['--jobs', 'x'], ['--jobs']]) {
+      assert.throws(
+        () => genBaseline.parseArgs(bad),
+        (err) => err instanceof ExitError && /--jobs requires an integer >= 1/.test(err.message),
+        `argv ${JSON.stringify(bad)} must be rejected`,
+      );
+    }
+  });
+
+  test('parseArgs: --family sets the worker family, absent means null, and defaults are bounded', () => {
+    assert.equal(genBaseline.parseArgs(['--family', 'claude']).family, 'claude');
+    const defaults = genBaseline.parseArgs([]);
+    assert.equal(defaults.family, null);
+    assert.ok(defaults.jobs >= 1 && defaults.jobs <= 4, `default jobs ${defaults.jobs} must be within 1..4`);
+    assert.throws(
+      () => genBaseline.parseArgs(['--family', 'claude', '--family', 'codex']),
+      (err) => err instanceof ExitError && /only once/.test(err.message),
+    );
+    assert.throws(
+      () => genBaseline.parseArgs(['--family']),
+      (err) => err instanceof ExitError && /--family requires a family name/.test(err.message),
+    );
+  });
+
+  test('runPool: never exceeds `jobs` in flight and resolves in input order', async () => {
+    for (const jobs of [1, 2]) {
+      let inFlight = 0;
+      let peak = 0;
+      const gates = [];
+      const started = [];
+      const items = [0, 1, 2, 3, 4];
+      const pool = genBaseline.runPool(items, jobs, (item) => {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        started.push(item);
+        return new Promise((resolve) => {
+          gates.push(() => {
+            inFlight--;
+            resolve(item * 10);
+          });
+        });
+      });
+      // Release calls one at a time until the pool has drained, yielding between releases
+      // so the pool can start the next item.
+      let released = 0;
+      while (released < items.length) {
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.ok(inFlight <= jobs, `in flight ${inFlight} exceeds jobs ${jobs}`);
+        assert.ok(gates.length > released, 'the pool must keep a call in flight while items remain');
+        gates[released++]();
+      }
+      assert.deepEqual(await pool, [0, 10, 20, 30, 40]);
+      // Exactly `jobs`: a pool that never overlaps calls would pass a `<=` check.
+      assert.equal(peak, jobs, `peak ${peak} must reach jobs ${jobs}`);
+      assert.deepEqual(started, items);
+    }
+  });
+
+  test('runPool: a rejecting item rejects the pool and starts nothing after it', async () => {
+    const started = [];
+    await assert.rejects(
+      genBaseline.runPool([0, 1, 2, 3], 1, async (item) => {
+        started.push(item);
+        if (item === 1) throw new Error('item 1 failed');
+        return item;
+      }),
+      /item 1 failed/,
+    );
+    assert.deepEqual(started, [0, 1]);
+    await assert.rejects(genBaseline.runPool([1], 0, async () => 1), /jobs must be an integer >= 1/);
+  });
+
+  test('assembleManifests: keys follow the given family order, a missing family throws naming it', () => {
+    const results = new Map([['c', { n: 3 }], ['a', { n: 1 }], ['b', { n: 2 }]]);
+    assert.deepEqual(Object.keys(genBaseline.assembleManifests(['a', 'b', 'c'], results)), ['a', 'b', 'c']);
+    assert.deepEqual(
+      Object.keys(genBaseline.assembleManifests(['b', 'a'], { a: { n: 1 }, b: { n: 2 } })),
+      ['b', 'a'],
+    );
+    assert.throws(() => genBaseline.assembleManifests(['a', 'z'], results), /no manifest for family "z"/);
+  });
+
+  test('currentManifests: the families filter selects, and bad requests throw', { timeout: HEAVY_REAL_TREE_TEST_TIMEOUT_MS }, () => {
+    const only = currentManifests({ repoRoot: REPO_ROOT, families: ['claude-local'] });
+    assert.deepEqual(Object.keys(only), ['claude-local']);
+    assert.throws(() => currentManifests({ repoRoot: REPO_ROOT, families: ['no-such-family'] }), /unknown family "no-such-family"/);
+    assert.throws(() => currentManifests({ repoRoot: REPO_ROOT, families: [] }), /non-empty array/);
+    assert.throws(
+      () => currentManifests({ repoRoot: REPO_ROOT, families: ['claude-local', 'claude-local'] }),
+      /duplicate family "claude-local"/,
+    );
+  });
+
+  test('a --family worker writes the same manifest currentManifests measures in-process', { timeout: HEAVY_REAL_TREE_TEST_TIMEOUT_MS }, () => {
+    const tmp = createTempDir('gsd-test-7252-worker-');
+    try {
+      const outFile = path.join(tmp, 'worker.json');
+      const r = runNode([GEN_SCRIPT, '--family', 'claude-local', '--out', outFile], {
+        cwd: REPO_ROOT,
+        timeoutMs: INSTALL_TIMEOUT_MS,
+      });
+      assertSeamExit(assert, r, 0);
+      const written = JSON.parse(fs.readFileSync(outFile, 'utf8'));
+      assert.equal(written.family, 'claude-local');
+      assert.deepStrictEqual(
+        written.manifest,
+        currentManifests({ repoRoot: REPO_ROOT, families: ['claude-local'] })['claude-local'],
+      );
+    } finally {
+      cleanup(tmp);
+    }
   });
 });
 
