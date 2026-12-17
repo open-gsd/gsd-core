@@ -2904,22 +2904,15 @@ describe('planning inspect — phase-directory and verification-file containment
     // GAP 1: `readdirSync` follows a directory symlink, so a phase directory
     // that is itself a symlink escaping the planning root must contribute NO
     // filenames and NO content. Empirically, a symlinked entry directly under
-    // `.planning/phases/` never even reaches `buildPlanRows`/`buildUatRows`
-    // in the first place: `listMilestonePhaseDirs`/`buildAllPhaseDirNamesField`
-    // (`src/phase-locator.cts` / `src/planning-snapshot.cts` — both OUT OF
-    // SCOPE for this fix, and unrelated to it) enumerate phase directories via
-    // `readdirSync(..., { withFileTypes: true }).filter((e) => e.isDirectory())`,
-    // and `Dirent#isDirectory()` reports a directory SYMLINK as `false` (it is
-    // typed from the directory entry itself, never `stat`-resolved) — so the
-    // escaped entry is excluded from BOTH the windowed `phases` array and
-    // `orphan_phase_dirs` before `planning-inspect.cts` ever sees it. The
-    // `isPathContained` guard added to `buildPlanRows`/`buildUatRows` is
-    // still correct defense-in-depth (a direct call, a future refactor of the
-    // upstream filter, or a platform where a directory reparse point reports
-    // as a directory could all reach it) — this test proves the OUTCOME the
-    // security review actually cares about: end to end, nothing about the
-    // escaped directory or its contents is ever observable, and a healthy
-    // sibling phase is entirely unaffected.
+    // `.planning/phases/` never reaches `buildPlanRows`/`buildUatRows`:
+    // `listMilestonePhaseDirs` filters on `Dirent#isDirectory()`, which is false
+    // for a symlink. Since #6746 `planning inspect` also enumerates the
+    // symlinked entries (`listMilestoneSymlinkedPhaseDirs`) and reports an
+    // in-window one as a degraded `unreadable` row that carries no read content.
+    // The `isPathContained` guard in `buildPlanRows`/`buildUatRows` stays as
+    // defense-in-depth. This test proves the OUTCOME the security review cares
+    // about: end to end, no filename or content of the escaped directory is
+    // observable, and a healthy sibling phase is entirely unaffected.
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     const externalDir = createTempDir('gsd-2790-external-phase-');
@@ -2927,6 +2920,14 @@ describe('planning inspect — phase-directory and verification-file containment
     const sentinelFileName = 'TOP-SECRET-FILENAME-8f21ac.md';
     const sentinelContent = 'TOP_SECRET_PHASE_CONTENT_4d81af';
     fs.writeFileSync(path.join(externalDir, sentinelFileName), sentinelContent);
+    // A complete, verified phase's worth of canonically named documents (isRootPlanFile/isRootSummaryFile): were the target read, the row would be complete with plan_count 1 and summary_count 1.
+    const externalPlanName = '1-77-PLAN.md';
+    const externalSummaryName = '1-77-SUMMARY.md';
+    const externalVerificationName = '01-VERIFICATION.md';
+    const externalContent = 'TOP_SECRET_EXTERNAL_BODY_a90c3e';
+    writePlanDoc(externalDir, externalPlanName, [], ['<objective>', externalContent, '</objective>', '<tasks></tasks>']);
+    writeSummaryDoc(externalDir, externalSummaryName, ['status: complete'], [externalContent]);
+    writeVerification(externalDir, '01', 'passed');
 
     writeState(tmpDir, ["gsd_state_version: '1.0'", 'status: planning', 'milestone: v1.0']);
     writeRoadmap(tmpDir, [
@@ -2955,13 +2956,22 @@ describe('planning inspect — phase-directory and verification-file containment
     // rule (see `rejectsPlanSymlinkEscapingThePlanningRoot` above).
     assert.ok(!result.output.includes(sentinelFileName), 'the external filename must never appear anywhere in the payload');
     assert.ok(!result.output.includes(sentinelContent), 'the external content must never appear anywhere in the payload');
+    for (const leaked of [externalPlanName, externalSummaryName, externalVerificationName, externalContent]) {
+      assert.ok(!result.output.includes(leaked), `${leaked} from the escaped directory must never appear anywhere in the payload`);
+    }
 
     const payload = JSON.parse(result.output);
     const escaped = payload.phases.find((p) => p.dir === slugPhaseDirName('1', 'Foo'));
     const healthy = payload.phases.find((p) => p.dir === slugPhaseDirName('2', 'Bar'));
-    // The escaped directory is invisible end to end — neither a phase row nor
-    // an orphan entry names it (see the upstream Dirent-filtering note above).
-    assert.strictEqual(escaped, undefined, 'the escaped phase directory must not surface as a phase row');
+    // #6746: the declared, in-window symlinked phase directory is named (its own
+    // directory name, which is the roadmap's) as a degraded row, never dropped
+    // silently; nothing read from the escaped target reaches that row, and it is
+    // not an orphan.
+    assert.ok(escaped, 'the escaped phase directory is reported as a degraded phase row');
+    assert.strictEqual(escaped.scope, 'unreadable');
+    assert.strictEqual(escaped.complete, false);
+    assert.strictEqual(escaped.plan_count, 0);
+    assert.strictEqual(escaped.summary_count, 0);
     assert.ok(!payload.orphan_phase_dirs.includes(slugPhaseDirName('1', 'Foo')));
     assert.ok(healthy, 'the sibling phase must be entirely unaffected by the escape');
     assert.strictEqual(healthy.scope, 'complete');
