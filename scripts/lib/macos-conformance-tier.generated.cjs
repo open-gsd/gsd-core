@@ -79,6 +79,7 @@ module.exports = {
   "tests/core-utils.test.cjs",
   "tests/criterion-replay.test.cjs",
   "tests/cross-runtime-dispatch.test.cjs",
+  "tests/cursor-hooks-json-symlink-5950.test.cjs",
   "tests/cursor-subagent-isolation.test.cjs",
   "tests/custom-phase-readers.process.test.cjs",
   "tests/custom-phase-readers.test.cjs",
