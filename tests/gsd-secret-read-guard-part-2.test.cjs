@@ -1372,8 +1372,8 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     // after the first and third. dash, which has no `$'…'`, fails on the
     // second, fourth and fifth, where bash and zsh run it: a ${…} one reading
     // cannot close ends at its first `}`, never in a denial, and the commands
-    // inside it are scanned only when it closes (in the fourth and fifth the
-    // `$( )` and backticks are text inside a `$'…'` span). bash fails on the
+    // before that `}` are scanned outside its quotes (in the fourth and fifth
+    // the `$( )` and backticks are text inside a `$'…'` span). bash fails on the
     // last, where zsh and dash run it and print the `<( )` as text.
     for (const cmd of [
       "echo ${x#'$'}; ls", "echo a${x:-$'\\''}; ls", "echo $'a' ${x:-$(echo b)}; ls",

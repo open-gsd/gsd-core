@@ -1019,8 +1019,9 @@ function dashWordStart(str, i) {
 // parameter's name and then one more character before it reads the word
 // (dashWordStart). The commands of each `$( )`, `<( )` and
 // backtick span inside go to `nested`, when given: the shell runs them when
-// it expands the `${…}` (`echo ${x:-`cat .env`}`); tokenize keeps them only
-// when the `${…}` closes. The rest of its text is not scanned
+// it expands the `${…}` (`echo ${x:-`cat .env`}`); tokenize keeps them when
+// the `${…}` closes, and scans the spans before its first `}` when it does not
+// (unclosedWordSpans). The rest of its text is not scanned
 // (`cat ${x:-.env}` is the `$VAR` gap in the header). The shell runs nothing
 // from a line whose `${` never closes, and one reading's shell can fail where
 // another's runs (dash has no `$'…'`), so tokenize then ends the `${…}` at
@@ -1114,6 +1115,42 @@ function pushWordSpan(nested, str, paren, e, shell) {
   nested.push(inner);
   if (inner[0] === '(') collectShellSpans(inner, nested, false);
   pushSubshellReading(nested, str, paren, e, shell);
+}
+
+// #6115: the `$( )`, backtick, `<( )` and `>( )` commands in `text`, the text before the first `}` of a `${…}` word
+// that the reading `shell` could not close (tokenize ends the word at that `}`), so they are scanned and count toward
+// the nesting limit. A shell that ends the word there runs them: bash runs the read in
+// `echo ${x:-$(($(cat .env)${x#))}` and `echo ${x:-$((echo a) # ${x:+<newline>cat .env)}`, where the readings pair the
+// `${x#` or the `${x:+` and find no close. The text in a '…' or `$'…'` span is literal; a "…" holds a `$( )` or a
+// backtick span but no `<( )`.
+function unclosedWordSpans(text, nested, shell) {
+  let dq = false;
+  for (let i = 0; i < text.length;) {
+    const ch = text[i];
+    const paren = !dq && (ch === '<' || ch === '>') && text[afterContinuations(text, i + 1)] === '('
+      ? afterContinuations(text, i + 1) : dollarParenAt(text, i, shell, dq);
+    if (ch === '\\') {
+      i += 2;
+    } else if (ch === '"') {
+      dq = !dq;
+      i++;
+    } else if (!dq && (ch === "'" || (ch === '$' && text[i + 1] === "'"))) {
+      const end = ch === "'" ? text.indexOf("'", i + 1) : ansiCQuoteEnd(text, i + 1);
+      if (end === -1) return;
+      i = end + 1;
+    } else if (ch === '`') {
+      const j = backtickEnd(text, i + 1);
+      const e = j === -1 ? text.length : j;
+      nested.push(backtickBody(text.slice(i + 1, e), dq));
+      i = e + 1;
+    } else if (paren !== -1) {
+      const e = findParenClose(text, paren + 1, shell);
+      pushWordSpan(nested, text, paren, e, shell);
+      i = e + 1;
+    } else {
+      i++;
+    }
+  }
 }
 
 // The simple end of a `${…}`, for readAsBefore:
@@ -3602,6 +3639,8 @@ function tokenize(str, reading) {
       }
       if (j !== -1) for (const cmd of inner) nested.push(cmd);
       const k = j === -1 && reading && !asBefore ? str.indexOf('}', i) : j;
+      // #6115: a word the reading cannot close ends at its first `}` (unclosedWordSpans).
+      if (k !== j && k !== -1 && expectTag === null) unclosedWordSpans(str.slice(braceOpenAt(str, i, reading) + 1, k), nested, reading);
       const e = k === -1 ? str.length - 1 : k;
       buf += braceWordText(str.slice(i, e + 1), expectTag !== null);
       i = e + 1;

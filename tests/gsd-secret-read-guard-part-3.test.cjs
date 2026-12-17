@@ -1481,6 +1481,8 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       ["a `$( )` between quotes in an arithmetic `$((…))` (bash, dash, zsh)", "echo ${x:-$(( ' $(cat .env >&2) ' ))}"],
       ['a brace expansion whose `${…}` word holds a split `$(` with a `}` in it (bash)', 'cat {.env,${x:-$\\\n(echo } >/dev/null)}}'],
       ['the same brace expansion unsplit (bash)', 'cat {.env,${x:-$(echo } >/dev/null)}}', true],
+      ['a read after a `#` comment holding a `${` that does not close, in a `$((` read as a `$( (` subshell (bash, zsh)', 'echo ${x:-$((echo a) # ${x:+\ncat .env)}'],
+      ['a `$( )` before a `${` that does not close, in an arithmetic `$((…))` (bash)', 'echo ${x:-$(($(cat .env)${x#))}'],
     ];
     for (const [label, cmd, control] of deniedInWord) {
       test(`blocks ${label}: ${JSON.stringify(cmd)}${control ? ' (control)' : ''}`, () => {
@@ -1533,6 +1535,8 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       'echo ${x:-$((echo a) # )\necho hi)}',
       'echo ${x:-$(( # $(echo 1)\n))}',
       'cat {a,${x:-$\\\n(echo } >/dev/null)}}',
+      'echo ${x:-$((echo a) # ${x:+\necho hi)}',
+      'echo ${x:-$(($(echo 1)${x#))}',
     ];
     for (const cmd of allowed) {
       test(`allows ${JSON.stringify(cmd)} (control)`, () => {
