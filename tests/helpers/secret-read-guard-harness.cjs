@@ -5,6 +5,7 @@
 
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { Worker } = require('node:worker_threads');
 const fc = require('fast-check');
 const { runHook: runHookSeam, runNode } = require('./process-seam.cjs');
 const { QUICK_SPAWN_TIMEOUT_MS } = require('./timeouts.cjs');
@@ -47,9 +48,9 @@ const grammarScan = (cmd) => {
   const verdict = run(hookApi.scanBashByGrammar);
   return { verdict, steps: hookApi.spanReaderSteps() - before };
 };
-// Run in a child process by countInChild, never in this file's process: it patches the array
+// Run on a worker thread by countOnWorker, never on this file's thread: it patches the array
 // builtins, and an iterator patch leaves V8's array-iterator fast path off for the rest of the
-// process. It scans `cmd` as the hook does on a large budget and reports the verdict, the array
+// isolate. It scans `cmd` as the hook does on a large budget and reports the verdict, the array
 // elements the builtins copied or walked, and the bytes the scan allocated. Each call of slice,
 // concat, flat, toSpliced, toSorted, toReversed, with, Array.from and structuredClone is charged
 // the elements it returns; map, filter and an iterator over an array (spread, for...of,
@@ -57,9 +58,27 @@ const grammarScan = (cmd) => {
 // copy stops early. A copy written as a hand loop calls none of them and is not counted. The
 // bytes are the heap's growth up to each collection (v8.GCProfiler's statistics, returned when it
 // stops) plus its growth since the last one: what the code allocated, however often the engine
-// collects, with no wait for an event to arrive.
-function measureInChild(hookPath, cmd, cap) {
+// collects, with no wait for an event to arrive. A worker inherits the parent's V8 coverage, which
+// slows the scan and adds to what it allocates, so the thread stops precise coverage through an
+// inspector session before it measures and starts it again before it writes the result (v8.stopCoverage()
+// leaves it off at exit, and Node prints two "Precise coverage has not been started" lines). A failed
+// post reaches only its callback, where a throw becomes a warning, so `post` throws it after post returns.
+function measureOnWorker(hookPath, cmd, cap) {
   const v8 = require('node:v8');
+  let session = null;
+  const post = (method, params) => {
+    let failure = null;
+    session.post(method, params, (error) => {
+      failure = error;
+    });
+    if (failure) throw failure;
+  };
+  if (process.env.NODE_V8_COVERAGE) {
+    session = new (require('node:inspector').Session)();
+    session.connect();
+    post('Profiler.enable');
+    post('Profiler.stopPreciseCoverage');
+  }
   const hook = require(hookPath);
   const AP = Array.prototype;
   const CAP = new Error('array elements past the cap');
@@ -126,18 +145,46 @@ function measureInChild(hookPath, cmd, cap) {
     previous = afterGC.heapStatistics.usedHeapSize;
   }
   allocated += Math.max(0, end - previous);
-  process.stdout.write(JSON.stringify({ verdict, elements, capped, allocated }));
+  const { threadId } = require('node:worker_threads');
+  if (session) post('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
+  process.stdout.write(JSON.stringify({ verdict, elements, capped, allocated, pid: process.pid, threadId }));
 }
-// The command `build` returns, measured by measureInChild in a child process with coverage off
-// (an inherited NODE_V8_COVERAGE slows the scan and adds to what it allocates).
-const countInChild = (build, cap) => {
-  const src = `(${measureInChild})(${JSON.stringify(HOOK_PATH)}, (${build})(), ${cap});`;
-  const r = runNode(['-e', src], { env: { ...process.env, NODE_V8_COVERAGE: '' } });
-  assert.equal(r.exitCode, 0, `child exit ${r.exitCode}: ${r.stderr}`);
-  return JSON.parse(r.stdout);
-};
+// Runs `src` on a worker thread of this process and resolves the JSON it writes to stdout once
+// the thread has exited. No spawn, no timer: the wait ends when the thread does, so a slow
+// machine makes the measurement longer, never wrong. A non-zero exit rejects naming the code and
+// the thread's stderr; an uncaught throw in the thread rejects with that error.
+const runInWorker = (src) =>
+  new Promise((resolve, reject) => {
+    const worker = new Worker(src, { eval: true, stdout: true, stderr: true });
+    let out = '';
+    let err = '';
+    worker.stdout.setEncoding('utf8');
+    worker.stderr.setEncoding('utf8');
+    worker.stdout.on('data', (c) => {
+      out += c;
+    });
+    worker.stderr.on('data', (c) => {
+      err += c;
+    });
+    worker.once('error', reject);
+    worker.once('exit', (code) => {
+      if (code !== 0) return reject(new Error(`worker exit ${code}: ${err}`));
+      try {
+        resolve(JSON.parse(out));
+      } catch (e) {
+        reject(e);
+      }
+    });
+  });
+// The command `build` returns, measured by measureOnWorker on a worker thread awaited to its exit,
+// with no spawn bound. The worker's heap and array builtins are its own, so the patches never
+// reach this thread.
+const countOnWorker = (build, cap) =>
+  runInWorker(`(${measureOnWorker})(${JSON.stringify(HOOK_PATH)}, (${build})(), ${cap});`);
 // grammarScan in a child process whose stack is pinned at `stackKb` KB (V8's --stack-size),
-// for a row whose verdict depends on where the stack runs out.
+// for a row whose verdict depends on where the stack runs out. It stays a child process because
+// V8's `--stack-size` (KB, no worker bootstrap frames) is what pins the stack, and its scan is
+// bounded by reader steps, not CPU-heavy.
 function grammarScanChild(hookPath, cmd) {
   const hook = require(hookPath);
   const run = (scan) => {
@@ -220,8 +267,9 @@ module.exports = {
   MAX_COMMAND_LENGTH,
   checkBashCommand,
   grammarScan,
-  measureInChild,
-  countInChild,
+  measureOnWorker,
+  runInWorker,
+  countOnWorker,
   grammarScanChild,
   grammarScanOnStack,
   ON_CRASH_ENV,
