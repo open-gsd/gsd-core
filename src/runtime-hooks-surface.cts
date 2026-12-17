@@ -587,7 +587,9 @@ function resolveNodeRunner(opts?: NodeNormOpts): string | null {
  *   1. the baked installer path (absolute — keeps the #2979/#3002/#3017/#3022
  *      minimal-PATH guarantee: where the baked path exists it still wins,
  *      under any PATH, GUI launch included);
- *   2. `command -v node` (quoted — one word even with spaces in the result);
+ *   2. the first `node` in an ABSOLUTE `PATH` entry (an explicit walk, never
+ *      `command -v node`, which under bash POSIX mode answers "$PWD/./node"
+ *      for a `.` or empty entry and so would run a repo-planted ./node);
  *   3. the well-known stable layouts (`/usr/local/bin/node`, `/usr/bin/node`).
  *
  * The FIRST executable candidate wins; if none resolves the substitution
@@ -607,12 +609,22 @@ function buildNodeRunnerChainToken(opts?: NodeNormOpts): string | null {
   const stablePath = shellCmdProjection.posixNormalize(normalizeNodePath(execPath, opts));
   const baked = escapePosixDoubleQuoted(stablePath);
   // Absolute candidates only (leading / or a win32 drive letter): a relative
-  // `command -v node` hit (legal under a relative PATH entry) must never
-  // promote repo-cwd content into the runner slot. The gate uses parameter
-  // expansion + [ ] — deliberately NO `case` (its `)` terminates the command
-  // substitution under macOS's stock bash 3.2 /bin/sh, breaking the hook).
+  // hit must never promote repo-cwd content into the runner slot. The PATH
+  // walk (the same rule as path_walk in hooks/gsd-node-runner.sh) is ONE
+  // IFS=: word split of $PATH with globbing off (`set -o noglob`; `set -f` is
+  // NO_RCS in zsh and would leave a GLOB_SUBST zsh globbing a `?`/`*` entry):
+  // O(len(PATH)), where peeling an entry per pass with ${p#*:} is O(n^2). zsh
+  // does not split an unquoted $PATH, so it is detected by behaviour (an
+  // unquoted 'a b' stays one word) and given SH_WORD_SPLIT, never by the
+  // forgeable $ZSH_VERSION. It all runs in the substitution's own subshell, so
+  // IFS/noglob never reach the hook. Only `/…` entries are tried; `.`, empty
+  // and relative ones are skipped. `command -v node` is not used: under bash
+  // POSIX mode it answers "$PWD/./node" for a `.`/empty entry, which the gate
+  // below would accept as absolute. Parameter expansion + [ ] only, NO `case`
+  // (its `)` ends the command substitution under macOS's stock bash 3.2 sh).
   // \${…} below stays a literal shell parameter expansion, not TS interpolation.
-  return `"$(for n in "${baked}" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "\${n#/}" != "$n" ] || [ "\${n#?:}" != "$n" ]; } && printf '%s' "$n" && break; done)"`;
+  const pathWalk = `set -o noglob; t='a b'; c=; for x in $t; do c=$c.; done; [ "$c" = . ] && setopt SH_WORD_SPLIT; IFS=:; for d in $PATH; do [ "\${d#/}" != "$d" ] && [ -f "$d/node" ] && [ -x "$d/node" ] && { printf '%s/node' "$d"; break; }; done`;
+  return `"$(for n in "${baked}" "$(${pathWalk})" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "\${n#/}" != "$n" ] || [ "\${n#?:}" != "$n" ]; } && printf '%s' "$n" && break; done)"`;
 }
 
 /**
@@ -635,7 +647,8 @@ function buildBakedNodeToken(opts?: NodeNormOpts): string | null {
  * through it (`bash "<hooks>/gsd-node-runner.sh" "<baked-node>" "<script>.js"`)
  * so the SAME staged file works for every install: the install-time node path
  * travels as the resolver's first argument (tried first — the minimal-PATH
- * guarantee), ahead of `command -v node` and the well-known fallback list.
+ * guarantee), ahead of the first `node` in an absolute PATH entry and the
+ * well-known fallback list.
  */
 const NODE_RUNNER_RESOLVER_HOOK = 'gsd-node-runner.sh';
 
@@ -893,9 +906,23 @@ interface RewriteOpts {
 // works in every environment sharing the config root.
 const CHAIN_RUNNER_COMMAND = /^"\$\(for n in [\s\S]*?printf '%s' "\$n" && break; done\)"\s+\S/;
 const RESOLVER_RUNNER_COMMAND = /^(?:"[^"]*bash(\.exe)?"|bash)\s+"[^"]*gsd-node-runner\.sh"\s+"[^"]*"\s+\S/;
+// #6810 — the pre-fix chain's PATH slot was `"$(command -v node)"`, which under
+// bash POSIX mode answers "$PWD/./node" for a `.`/empty PATH entry. A chain
+// still carrying it is legacy: the rewriter re-projects it onto the current
+// runner token (hook commands and the GSD-managed statusLine alike).
+const LEGACY_CHAIN_PATH_SLOT = '"$(command -v node)"';
+const CHAIN_WITH_SCRIPT = /^("\$\(for n in [\s\S]*?printf '%s' "\$n" && break; done\)")\s+(?:("([^"]+)")|('([^']+)')|(\S+))\s*$/;
+
+function matchLegacyCommandVChain(command: string): { scriptToken: string; scriptPath: string } | null {
+  const m = command.trim().match(CHAIN_WITH_SCRIPT);
+  if (!m || !m[1].includes(LEGACY_CHAIN_PATH_SLOT)) return null;
+  const scriptToken = m[2] || m[4] || m[6] || '';
+  const scriptPath = m[3] || m[5] || m[6] || '';
+  return scriptPath ? { scriptToken, scriptPath } : null;
+}
 
 function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: string, opts?: RewriteOpts): boolean {
-  if (!settings || !settings.hooks || !runnerToken) return false;
+  if (!settings || !runnerToken) return false;
   if (!opts) opts = {};
   const platform = opts.platform || process.platform;
   const usePowerShell = usesPowerShellHookShell({ platform, runtime: opts.runtime });
@@ -905,7 +932,7 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
   // chain when a PowerShell statusLine reaches a POSIX host (shared config root).
   const statusLine = (settings as { statusLine?: HookEntry }).statusLine;
   const statusLineGroups: HookGroup[] = statusLine && typeof statusLine.command === 'string'
-    && (usePowerShell || POWERSHELL_STATUSLINE_COMMAND.test(statusLine.command))
+    && (usePowerShell || POWERSHELL_STATUSLINE_COMMAND.test(statusLine.command) || matchLegacyCommandVChain(statusLine.command) !== null)
     ? [{ hooks: [statusLine] }]
     : [];
   const toPowerShell = (h: HookEntry, scriptPath: string): string | null => (
@@ -922,7 +949,9 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
     if (h.shell === 'powershell' && !usePowerShell) delete h.shell;
     changed = true;
   };
-  for (const entries of [...Object.values(settings.hooks), statusLineGroups]) {
+  // A settings.json with only a statusLine (no `hooks` key) still converges it.
+  const hookGroups = settings.hooks && typeof settings.hooks === 'object' ? Object.values(settings.hooks) : [];
+  for (const entries of [...hookGroups, statusLineGroups]) {
     if (!Array.isArray(entries)) continue;
     for (const entry of entries) {
       if (!entry || !Array.isArray(entry.hooks)) continue;
@@ -970,6 +999,20 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
             const resolverScript = resolver[1] || resolver[2] || '';
             if (!isManagedHookBasename(resolverScript, { surface: 'settings-json' })) continue;
             assign(h, toPowerShell(h, resolverScript));
+            continue;
+          }
+        }
+        if (!usePowerShell) {
+          const legacyChain = matchLegacyCommandVChain(trimmed);
+          if (legacyChain) {
+            if (!isManagedHookBasename(legacyChain.scriptPath, { surface: 'settings-json' })) continue;
+            assign(h, projectLegacySettingsHookCommand({
+              runnerToken,
+              scriptPath: legacyChain.scriptPath,
+              scriptToken: legacyChain.scriptToken,
+              runtime: opts.runtime || 'generic',
+              platform,
+            }));
             continue;
           }
         }
@@ -1956,8 +1999,8 @@ function buildHookCommand(configDir: string, hookName: string, opts?: BuildHookC
   if (opts.portableHooks) {
     // Portable installs route through the staged resolver: the baked absolute
     // path travels as the resolver's FIRST argument (tried first, so the
-    // minimal-PATH guarantee holds), then `command -v node`, then the
-    // well-known list — one staged file, no per-install templating. The
+    // minimal-PATH guarantee holds), then the first `node` in an absolute PATH
+    // entry, then the well-known list — one staged file, no per-install templating. The
     // token is shell-escaped like the chain (the host shell expands the
     // argument before bash sees argv), not merely JSON-quoted.
     const bakedToken = buildBakedNodeToken(opts);

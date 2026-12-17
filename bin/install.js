@@ -1472,7 +1472,7 @@ if (hasHelp) {
 // the single implementation now, used internally by resolveNodeRunner there.)
 const resolveNodeRunner = hooksSurface.resolveNodeRunner;
 // #3662: the runtime-resolving runner token for managed JS hooks — the baked
-// absolute node path tried FIRST, then `command -v node`, then well-known
+// absolute node path tried FIRST, then the first node in an absolute PATH entry, then well-known
 // layouts, resolved by the shell at hook-fire time instead of bake time.
 const buildNodeRunnerChainToken = hooksSurface.buildNodeRunnerChainToken;
 const resolveBashRunner = hooksSurface.resolveBashRunner;
