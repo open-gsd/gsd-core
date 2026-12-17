@@ -28,6 +28,7 @@ tests/capability-ledger.test.cjs	baseline (#6551)
 tests/capability-lifecycle.test.cjs	baseline (#6551)
 tests/capability-loader.test.cjs	baseline (#6551)
 tests/capability-registry.test.cjs	baseline (#6551)
+tests/capability-shared-file-symlink.test.cjs	#5315: joins the tier: its symlinked shared-file cases are real macOS signal for the refuse-or-write-through policy
 tests/capability-source.test.cjs	baseline (#6551)
 tests/capability-state.test.cjs	baseline (#6551)
 tests/capability-trust.test.cjs	baseline (#6551)

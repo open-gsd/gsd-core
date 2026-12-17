@@ -24,6 +24,7 @@ tests/capability-lifecycle.test.cjs	baseline (#6551)
 tests/capability-loader.test.cjs	baseline (#6551)
 tests/capability-lock-lazy-self-probe-5327.test.cjs	baseline (#6551)
 tests/capability-probe-fallback.test.cjs	baseline (#6551)
+tests/capability-shared-file-symlink.test.cjs	#5315: joins the tier: its cases skip on win32, so the file is admitted for its import and skip paths only
 tests/capability-source.test.cjs	baseline (#6551)
 tests/capability-state.test.cjs	baseline (#6551)
 tests/changeset-new.test.cjs	baseline (#6551)

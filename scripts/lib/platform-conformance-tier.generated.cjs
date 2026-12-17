@@ -25,6 +25,7 @@ module.exports = {
   "tests/capability-loader.test.cjs",
   "tests/capability-lock-lazy-self-probe-5327.test.cjs",
   "tests/capability-probe-fallback.test.cjs",
+  "tests/capability-shared-file-symlink.test.cjs",
   "tests/capability-source.test.cjs",
   "tests/capability-state.test.cjs",
   "tests/changeset-new.test.cjs",
