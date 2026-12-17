@@ -323,8 +323,9 @@ async function measureFamiliesParallel(dir, jobs, {
     terminatedWith = SIGNAL_EXIT[sig] ?? 143;
     terminatedSignal = sig;
     for (const child of live) killWorker(child);
-    unlisten();
+    // Absorb before unlisten: removing a signal's last listener restores its default disposition.
     for (const name of Object.keys(SIGNAL_EXIT)) signals.on(name, ignoreRepeat);
+    unlisten();
   }
   for (const sig of Object.keys(SIGNAL_EXIT)) signals.on(sig, onSignal);
   try {

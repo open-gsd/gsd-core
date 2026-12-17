@@ -3601,6 +3601,9 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
     const signals = new EventEmitter();
     const killed = [];
     const exits = [];
+    const defaults = [];
+    // An emit with no listener is where a real process takes the default action.
+    const send = (sig) => { if (!signals.emit(sig, sig)) defaults.push(sig); };
     const pool = genBaseline.measureFamiliesParallel(REPO_ROOT, 2, {
       families: ['claude', 'codex'],
       signals,
@@ -3616,8 +3619,10 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
       }),
     });
     await new Promise((r) => setImmediate(r));
-    signals.emit('SIGTERM', 'SIGTERM');
-    signals.emit('SIGTERM', 'SIGTERM');
+    send('SIGTERM');
+    send('SIGTERM');
+    assert.deepEqual(defaults, []);
+    for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) assert.equal(signals.listenerCount(sig), 1);
     assert.deepEqual(killed, ['SIGTERM', 'SIGTERM']);
     assert.deepEqual(exits, []);
     await assert.rejects(pool, (err) => err instanceof ExitError && err.code === 143);

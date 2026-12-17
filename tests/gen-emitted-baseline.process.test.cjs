@@ -8,12 +8,15 @@
  * the manifests that cross that boundary compared with the in-process measurement.
  * Everything in the pool that needs no process (argument parsing, the pool itself,
  * signal handling, failure messages, the worker's output writer) is tested with fakes in
- * tests/emitted-attribution.test.cjs.
+ * tests/emitted-attribution.test.cjs. The one signal case that needs a real process is a
+ * SIGTERM pending when the worker starts: it must end the worker by that signal.
  */
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
+const { execFile } = require('node:child_process');
 
 const { cleanup, createTempDir } = require('./helpers.cjs');
 const { ExitError } = require('../scripts/lib/cli-exit.cjs');
@@ -47,4 +50,36 @@ test('real worker processes: two families fanned out equal the in-process measur
   assert.deepStrictEqual(fanned, currentManifests({ repoRoot: REPO_ROOT, families }));
   const order = MANIFEST_FAMILIES.map((f) => f.name).filter((name) => families.includes(name));
   assert.deepEqual(Object.keys(fanned), order);
+});
+
+// The preload queues a SIGTERM to the worker as soon as the worker registers its first
+// SIGTERM listener (the signal is dispatched at the next event-loop turn, which is main's
+// first yieldToSignals), so the worker must end by that signal and write no output.
+test('real worker process: a SIGTERM pending when the worker starts ends it by that signal before it writes output', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX signals: a self-sent SIGTERM is not delivered as a signal on win32');
+    return;
+  }
+  const tmp = createTempDir('gsd-test-7252-early-signal-');
+  try {
+    const preload = path.join(tmp, 'preload.cjs');
+    fs.writeFileSync(
+      preload,
+      "process.on('newListener', function once(name) { if (name === 'SIGTERM') { process.removeListener('newListener', once); process.kill(process.pid, 'SIGTERM'); } });\n",
+    );
+    const outFile = path.join(tmp, 'w.json');
+    const script = path.join(REPO_ROOT, 'scripts', 'gen-emitted-baseline.cjs');
+    const { error } = await new Promise((resolve) => {
+      const child = execFile(
+        process.execPath,
+        ['--require', preload, script, '--dir', REPO_ROOT, '--family', 'codex', '--out', outFile],
+        (err) => resolve({ error: err }),
+      );
+      if (child.stdin) child.stdin.end();
+    });
+    assert.equal(error && error.signal, 'SIGTERM');
+    assert.equal(fs.existsSync(outFile), false);
+  } finally {
+    cleanup(tmp);
+  }
 });
