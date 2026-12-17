@@ -148,6 +148,22 @@ function isExecutorStateReadingSweepLine(sign, body) {
     || (sign === '+' && body === QUICK_EXECUTOR_WORKSTREAM_6388_LINE);
 }
 
+// #6594: every sequential executor dispatch asks before dispatching onto a protected branch
+// (agents/gsd-executor.md step 0 refuses every commit there), so ordinary quick's Step 6 gains the
+// one-paragraph pointer to the shared check in execute-phase/steps/sequential-root-pin.md. That is a
+// change to the shared sequential-dispatch contract, not #3676 quick-batch phase work. Carved out
+// as exact paragraph lines on quick.md only; any OTHER quick.md line still trips row 48.
+const QUICK_SEQUENTIAL_CHECK_6594_LINES = new Set([
+  '**Sequential-dispatch check (#6594):** when `ISOLATION=none` (including the auto-degrade above),',
+  'read and execute the "Sequential-dispatch check" section of',
+  '`gsd-core/workflows/execute-phase/steps/sequential-root-pin.md` before the `Agent()` call below.',
+  'On `PROTECTED_SEQUENTIAL_DISPATCH`, ask its one question (plain-text list under `TEXT_MODE`) and',
+  'do not dispatch until the check passes.',
+]);
+function isSequentialDispatchCheckSweepLine(sign, body) {
+  return sign === '+' && QUICK_SEQUENTIAL_CHECK_6594_LINES.has(body);
+}
+
 /**
  * Does this path's diff say anything beyond the shared response-language
  * directive (#2529)?
@@ -184,6 +200,7 @@ function editsBeyondSharedDirective(base, file) {
     if (isScopedPlanningSweepLine(line[0], body, addedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isQuickTaskTitleSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isExecutorStateReadingSweepLine(line[0], body)) return false;
+    if (file === 'gsd-core/workflows/quick.md' && isSequentialDispatchCheckSweepLine(line[0], body)) return false;
     if (body === '' || body === INLINE_RESPONSE_LANGUAGE_DIRECTIVE) return false;
     if (body === CANONICAL_LAUNCHER_PREAMBLE.trim()) return false;
     if (looksLikeLauncherPreambleLine(body)) return false;
@@ -318,6 +335,17 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     assert.equal(isExecutorStateReadingSweepLine('-', '- ${STATE_PATH} (Project state — READ ONLY)'), false);
     assert.equal(isExecutorStateReadingSweepLine('+', '- ${STATE_PATH} (Project state)'), false);
     assert.equal(isExecutorStateReadingSweepLine('-', '- ./CLAUDE.md or ./.claude/CLAUDE.md (Project instructions, if exists)'), false);
+  });
+
+  test('positive control: the #6594 carve-out exempts only the added Step 6 check paragraph lines', () => {
+    for (const body of QUICK_SEQUENTIAL_CHECK_6594_LINES) {
+      assert.equal(isSequentialDispatchCheckSweepLine('+', body), true, body);
+      // Removing a paragraph line is an edit to ordinary quick, not the carve-out.
+      assert.equal(isSequentialDispatchCheckSweepLine('-', body), false, body);
+    }
+    // A reworded paragraph line and unrelated quick prose are not exempted.
+    assert.equal(isSequentialDispatchCheckSweepLine('+', 'do not dispatch until the check is green.'), false);
+    assert.equal(isSequentialDispatchCheckSweepLine('+', 'Spawn the executor with --validate'), false);
   });
 
   test('positive control: the #5118 allowance exempts exactly one path; every other quick path in the same branch shape still trips row 48', () => {

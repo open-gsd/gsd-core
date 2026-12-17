@@ -249,6 +249,7 @@ module.exports = {
   "tests/project-context.test.cjs",
   "tests/project-root.test.cjs",
   "tests/project-skills-manifest.test.cjs",
+  "tests/protected-branch-sequential-dispatch-6594.test.cjs",
   "tests/prune-orphaned-worktrees.test.cjs",
   "tests/quick-batch-command-router.stdin.test.cjs",
   "tests/quick-batch.test.cjs",
