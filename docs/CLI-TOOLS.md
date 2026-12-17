@@ -510,6 +510,8 @@ every template and every example uses — but neither spelling is an error:
 **Requirements**: [REQ-01, REQ-02, REQ-03]
 ```
 
+**The "missing from Traceability table" warning reads the same rows the Status write binds** (#6651). Under a `## Traceability` heading every table with a `Status` column counts, its ID in the column whose cells score highest as requirement IDs when no header names an ID (the first column on a tie, so `| Done | Item | Phase | Status |` with `☐ | REQ-01` rows reads `Item`). In a table with a named requirement-ID header, the `#` or `Key` column holding the most requirement IDs (`REQ-02`; a bare row number never admits one) and an unnamed first column holding one compete with the named columns; the ID column is the one with the most requirement-ID cells, then the most bare row numbers, a tie going to a header naming the ID (`ID`, `REQ-ID`), then a bare `Requirement` or `Req`, then `#` or `Key`, then an unnamed first column, then the leftmost, so `| # | ID | Status |` with `REQ-02 | 1` and `TBD | 2` rows reads `#` however many row numbers `ID` holds. Beside a table headed `Requirement`, `Requirement-ID`, `REQ-ID` or `Req #` with a `Status` column, an `ID`- or `Req`-headed risk or decisions table counts only under that heading and only for an ID the file lists as a `- [ ] **ID**` checkbox requirement, for the write and the warning alike; as the only `Status` table it still binds. Compared with earlier releases: a headingless `| Requirement | Phase | Status |` table no longer warns; a table under a level-2 heading other than `## Traceability` is outside the scanned section and warns. A `| Feature | Phase |` table with no `Status` column under the heading is still read on its first column, as before.
+
 **Ranges are not expanded** — `REQ-01 … REQ-05` selects the two endpoints and
 nothing between them, and `REQ-01..REQ-05` selects nothing at all, because the
 whole token fails the ID shape. This is a deliberate non-feature, not an
@@ -1691,6 +1693,11 @@ node gsd-tools.cjs milestone release-tags --map <file.json> [--dry-run]
 # Mark requirements as complete
 node gsd-tools.cjs requirements mark-complete <ids>
 # Accepts: REQ-01,REQ-02 or REQ-01 REQ-02 or [REQ-01, REQ-02]
+# Report: an ID whose traceability row exists but whose Status is not advanceable (e.g. `Blocked`) is listed in `status_refused` as `{requirement, status}`, not in `not_found` (#6651); a blank Status cell is reported as an empty string; an ID that matches more than one row of a table whose first column competes with its `Requirement` column is not written and is listed with `status` `""` and `reason` `"ambiguous requirement row"`
+
+# Revert requirements a failed phase completed (gaps_found): checkbox [x] -> [ ] and row Complete -> Gaps Found
+node gsd-tools.cjs requirements revert-phase <ids>
+# Report: `reverted`, `unchanged`, `refused`. An ID that matches more than one row of a table whose first column competes with its `Requirement` column is not reverted: its checkbox and row stay as they were and it is listed in `refused` as `{requirement, reason}` with `reason` `"ambiguous requirement row"` (#6651)
 ```
 
 **`milestone complete` flags**
