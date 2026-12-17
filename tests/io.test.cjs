@@ -703,7 +703,7 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   plans_no_line: 'FAIL',
   quick_resume_not_found: 'NO_INPUT',
   quick_resume_ambiguous: 'USAGE',
-  // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 35 -> 42.
+  // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 39 -> 46.
   review_scope_plan_not_found: 'NO_INPUT',
   review_scope_plan_ambiguous: 'USAGE',
   review_scope_plan_name_clash: 'UNAVAILABLE',
