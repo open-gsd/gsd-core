@@ -66,6 +66,19 @@ describe('#4777 inspect', () => {
     }
   });
 
+  test('the phaseFlag form is the two-spelling one; the retired space-only variant is drift (#4863)', () => {
+    assert.match(CANONICAL_FORMS.phaseFlag, /--phase\(=\|\[\[:space:\]\]\+\)/);
+    const retired = 'PHASE_ARG=$(echo "$GSD_ARGS" | sed -nE \'s/.*--phase[[:space:]]+([A-Za-z0-9._-]+).*/\\1/p\')';
+    const report = inspect(bash(retired, 'INIT=$(q "${PHASE_ARG}")'));
+    assert.equal(report.nonCanonical.length, 1);
+    const split = inspect(bash('PHASE_ARG=$(echo "$GSD_ARGS" | sed -nE \'s/.*--phase=([A-Za-z0-9._-]+).*/\\1/p\')', 'INIT=$(q "${PHASE_ARG}")'));
+    assert.equal(split.nonCanonical.length, 1);
+    // The earlier two-spelling form let `=` and blanks mix (`--phase==4`, `--phase = 4`): it is drift too.
+    const mixed = 'PHASE_ARG=$(echo "$GSD_ARGS" | sed -nE \'s/.*--phase[=[:space:]]+([A-Za-z0-9][A-Za-z0-9._-]*).*/\\1/p\')';
+    assert.equal(inspect(bash(mixed, 'INIT=$(q "${PHASE_ARG}")')).nonCanonical.length, 1);
+    assert.deepEqual(inspect(bash(CANONICAL_FORMS.phaseFlag, 'INIT=$(q "${PHASE_ARG}")')).nonCanonical, []);
+  });
+
   test('a hand-rolled pipeline is drift even though it assigns', () => {
     const report = inspect(bash('PHASE_ARG=$(echo "$ARGUMENTS" | cut -d" " -f1)', 'INIT=$(q "${PHASE_ARG}")'));
     assert.equal(report.nonCanonical.length, 1);
@@ -184,6 +197,19 @@ describe('#4777 review Minor — canonical forms against a quoted value', { skip
   test('phaseFlag: a quoted --phase value yields an empty PHASE_ARG, reproducing #4777 for this shape', () => {
     const result = runForm(CANONICAL_FORMS.phaseFlag, '--phase "4"');
     assert.equal(result, '', 'documents the current (wrong) output: phase_found would be false again');
+  });
+
+  test('phaseFlag: `--phase 4` and `--phase=4` both yield 4; a flag-looking value yields nothing (#4863)', () => {
+    assert.equal(runForm(CANONICAL_FORMS.phaseFlag, '--phase 4 --codex'), '4');
+    assert.equal(runForm(CANONICAL_FORMS.phaseFlag, '--codex --phase=4.1'), '4.1');
+    assert.equal(runForm(CANONICAL_FORMS.phaseFlag, '--phase --codex'), '');
+  });
+
+  test('phaseFlag: exactly one `=` or a run of blanks separates the value; `--phase==4` and `--phase = 4` yield nothing', () => {
+    assert.equal(runForm(CANONICAL_FORMS.phaseFlag, '--phase==4'), '');
+    assert.equal(runForm(CANONICAL_FORMS.phaseFlag, '--phase = 4'), '');
+    assert.equal(runForm(CANONICAL_FORMS.phaseFlag, '--phase =4'), '');
+    assert.equal(runForm(CANONICAL_FORMS.phaseFlag, '--phase   4'), '4');
   });
 });
 

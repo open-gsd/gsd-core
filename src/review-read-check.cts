@@ -17,6 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import frontmatter from './frontmatter.cjs';
+import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import planScan from './plan-scan.cjs';
 import { tryWithinRoot, PathAcceptance } from './security.cjs';
 import { scanFencedBlocks, stripFencedCode, stripInlineCode } from './markdown-sectionizer.cjs';
@@ -102,9 +103,12 @@ function planHeaders(prompt: string, inFence: boolean): string[] {
 function planHeaderPath(line: string): string | null {
   const m = /^#### (\S+)\s*$/.exec(line);
   if (!m || m[1].includes('\0')) return null; // no file name holds a NUL (#6286 Nit 3)
-  // plan-scan owns which filenames are plans (lint-plan-count-drift). review.md's glob is
-  // `*-PLAN.md`, so a bare PLAN.md, which has no id to restate, is not one of its plans.
-  const base = m[1].split(/[\\/]/).pop() ?? '';
+  // plan-scan owns which filenames are plans (lint-plan-count-drift). A root plan is `*-PLAN.md`; a bare
+  // PLAN.md has no id to restate. Nested `plans/<file>` plans reach the prompt since #4863; their id is
+  // the file name, as the manifest's `plans/<file>` id minus the directory, which parseReadCheckLines strips.
+  const segments = m[1].split(/[\\/]/);
+  const base = segments.pop() ?? '';
+  if (segments.pop() === 'plans' && planScan.isNestedPlanFile(base)) return m[1];
   return planScan.isCanonicalPlanFile(base) && planIdOf(base) !== base.normalize('NFC') ? m[1] : null;
 }
 
@@ -217,9 +221,46 @@ function countTaskOpenings(prose: string): number {
   return n;
 }
 
+export type ReadFrontmatterResult = { status: 'none' | 'ok' | 'unreadable'; fm: Record<string, unknown> };
+
+/** `text` cut to at most `capBytes` UTF-8 bytes (a character cut in two is replaced, which only matters past the closing fence). */
+function withinBytes(text: string, capBytes: number): string {
+  if (text.length * 3 <= capBytes || Buffer.byteLength(text) <= capBytes) return text;
+  return Buffer.from(text).subarray(0, capBytes).toString('utf8');
+}
+
+/**
+ * The frontmatter of `text`, parsed only when it is a CLOSED block (that ends within `capBytes` UTF-8 bytes when given): the
+ * parser re-reads a growing prefix when a value is malformed, so a block that never closes takes quadratic time.
+ * `none`: the text has no frontmatter fence; `unreadable`: it has one that never closes within the cap, or whose parse the reader
+ * marked unparseable (`FRONTMATTER_UNPARSEABLE`) or whose root is a sequence or non-null scalar (`FRONTMATTER_NON_MAPPING_ROOT`).
+ * A closed block that parses to nothing (`{}`, `~`, only comments, empty) is `ok`.
+ */
+export function readFrontmatter(text: string, capBytes?: number): ReadFrontmatterResult {
+  const head = capBytes === undefined ? text : withinBytes(text, capBytes);
+  const fence = locateFrontmatterFence(head);
+  if (!fence) return { status: 'none', fm: {} };
+  if (!fence.closed) return { status: 'unreadable', fm: {} };
+  try {
+    const fm = frontmatter.extractFrontmatter(head.slice(0, fence.closingFenceEnd));
+    // The reader answers `{}` for a block it cannot parse, or one whose root is a sequence or a non-null scalar, and marks that
+    // answer; a block that parses to nothing (`{}`, `~`, empty, only comments) is a null root and not marked.
+    const marked = fm as unknown as Record<symbol, unknown>;
+    if (marked[frontmatter.FRONTMATTER_UNPARSEABLE] === true || marked[frontmatter.FRONTMATTER_NON_MAPPING_ROOT] === true) return { status: 'unreadable', fm: {} };
+    return { status: 'ok', fm };
+  } catch {
+    return { status: 'unreadable', fm: {} };
+  }
+}
+
+/** `readFrontmatter`'s fields; `{}` for no frontmatter and for an unreadable block. */
+export function closedFrontmatter(text: string, capBytes?: number): Record<string, unknown> {
+  return readFrontmatter(text, capBytes).fm;
+}
+
 /** The expected facts for one plan file's content. */
 export function planFacts(planPath: string, content: string): PlanFacts {
-  const fm = frontmatter.extractFrontmatter(content) as Record<string, unknown>;
+  const fm = closedFrontmatter(content);
   // The plan parser's task grammar (`<task>` elements, else plan-document's `## Task N` heading
   // regex), run over the plan's prose only: a fenced example, an HTML comment or an inline-code
   // `<task>` is not a task a reader would count (#6286 Minor 5a). Counted here rather than by
@@ -546,12 +587,19 @@ export const MAX_TOTAL_PLAN_BYTES = 8 * MAX_PLAN_BYTES;
  * The production `readPlanBounded` (#6286 Minor 3): open once without blocking, `fstat` that
  * descriptor, and read at most `maxBytes + 1` bytes from it. Null for a FIFO, a device, a directory,
  * a file over `maxBytes`, or one that grew past its `fstat` size after the open. Throws when the
- * path cannot be opened.
+ * path cannot be opened. With `opts.noFollow` the open refuses a symlink (it throws); with
+ * `opts.expect` a file whose `dev`/`ino` differ from the pair the caller checked is null (#4863).
  */
-export function readPlanBounded(p: string, maxBytes: number): string | null {
-  const fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOCTTY ?? 0));
+export function readPlanBounded(
+  p: string,
+  maxBytes: number,
+  opts?: { noFollow?: boolean; expect?: { dev: number; ino: number } },
+): string | null {
+  const noFollow = opts?.noFollow === true ? (fs.constants.O_NOFOLLOW ?? 0) : 0;
+  const fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOCTTY ?? 0) | noFollow);
   try {
     const st = fs.fstatSync(fd);
+    if (opts?.expect !== undefined && (st.dev !== opts.expect.dev || st.ino !== opts.expect.ino)) return null;
     if (!st.isFile() || st.size > maxBytes) return null;
     // One byte past the fstat size shows the file grew after the open.
     const buf = Buffer.alloc(st.size + 1);

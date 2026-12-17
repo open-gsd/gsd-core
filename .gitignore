@@ -190,6 +190,7 @@ build/
 /gsd-core/bin/lib/schema-detect.cjs
 /gsd-core/bin/lib/runtime-name-policy.cjs
 /gsd-core/bin/lib/runtime-identity.cjs
+/gsd-core/bin/lib/lane-evidence.cjs
 /gsd-core/bin/lib/runtime-slash.cjs
 /gsd-core/bin/lib/observability/event.cjs
 /gsd-core/bin/lib/workstream-inventory-builder.cjs
@@ -302,6 +303,8 @@ build/
 /gsd-core/bin/lib/quick-batch-command-router.cjs
 # #6530: compiled from src/quick-resume.cts (ADR-457 build-at-publish).
 /gsd-core/bin/lib/quick-resume.cjs
+# #4863: compiled from src/review-scope.cts (ADR-457 build-at-publish).
+/gsd-core/bin/lib/review-scope.cjs
 /gsd-core/bin/lib/phase-estimation.cjs
 /gsd-core/bin/lib/estimate-cli.cjs
 /gsd-core/bin/lib/roadmap-parser.cjs

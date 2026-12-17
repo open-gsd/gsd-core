@@ -148,6 +148,14 @@ function resolveEnvWorkstream(): string | null {
   return value || null;
 }
 
+/** A project or workstream name that cannot be a path segment: a separator or `..` (`planningDirFrom` refuses it). */
+const BAD_SEGMENT = /[/\\]|\.\./;
+
+/** Whether `name` is a segment `planningDirFrom` builds as typed: non-empty, not padded with whitespace, no separator or `..`. */
+function isPlanningSegment(name: string): boolean {
+  return name !== '' && name === name.trim() && !BAD_SEGMENT.test(name);
+}
+
 /**
  * The pure directory form of `planningDir`, for the callers whose root is a directory per call (an ancestor walk, a hub
  * request directory, an option bag) and not a resolved project. A caller that holds a ProjectContext uses `planningDir`.
@@ -159,7 +167,6 @@ function planningDirFrom(cwd: string, ws?: string | null, project?: string | nul
   else if (typeof ws === 'string') ws = ws.trim() || null;
 
   // Reject path separators and traversal components in project/workstream names
-  const BAD_SEGMENT = /[/\\]|\.\./;
   if (project && BAD_SEGMENT.test(project)) {
     throw new Error(`GSD_PROJECT contains invalid path characters: ${project}`);
   }
@@ -838,6 +845,7 @@ export = {
   resolvePhaseIdConvention,
   listAvailableWorkstreams,
   planningPaths,
+  isPlanningSegment,
   quickDirFrom,
   debugDirFrom,
   debugDir,

@@ -1064,3 +1064,34 @@ describe('#5491 the stored unchecked list is capped (#6286 round 5 Nit 1)', () =
     assert.match(stampIncompleteRead('body', r), /z-9 and 2 more could not be checked/);
   });
 });
+
+describe('#4863 nested plans/ headers are plans the read-check checks', () => {
+  test('a nested plans/PLAN-NN.md header is read beside the root ones', () => {
+    const prompt = [
+      '#### .planning/phases/12-x/12-01-PLAN.md',
+      '#### .planning/phases/12-x/plans/PLAN-02.md',
+    ].join('\n');
+    assert.deepEqual(planPathsFromPrompt(prompt), [
+      '.planning/phases/12-x/12-01-PLAN.md',
+      '.planning/phases/12-x/plans/PLAN-02.md',
+    ]);
+  });
+
+  test('a PLAN-NN.md outside a plans/ directory, or a nested outline, is not a plan header', () => {
+    const prompt = [
+      '#### .planning/phases/12-x/notplans/PLAN-02.md',
+      '#### .planning/phases/12-x/PLAN-02.md',
+      '#### .planning/phases/12-x/plans/PLAN-02-OUTLINE.md',
+    ].join('\n');
+    assert.deepEqual(planPathsFromPrompt(prompt), []);
+  });
+
+  test('a restated nested id matches the nested plan', () => {
+    const facts = planFacts('.planning/phases/12-x/plans/PLAN-02.md', PLAN_A);
+    assert.equal(facts.id, 'PLAN-02.md');
+    const review = '## plans/PLAN-02.md\nREAD-CHECK plans/PLAN-02.md: requirements=[REQ-01, REQ-02]; wave=1; depends_on=[]; tasks=2';
+    const r = checkRead(review, [facts]);
+    assert.equal(r.complete, true);
+    assert.deepEqual(r.missing, []);
+  });
+});
