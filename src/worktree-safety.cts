@@ -1160,6 +1160,200 @@ interface WaveCleanupResult {
   warnings: WaveCleanupWarning[];
 }
 
+/**
+ * Build a linear-time collision predicate over the paths a merge writes: one
+ * Set holds those paths plus every ancestor directory of them, another holds the
+ * paths alone. An untracked path collides when it is a written path or an
+ * ancestor directory of one (first Set), or when it sits inside a written path
+ * (an ancestor of the untracked path is in the second Set). `foldCase` compares
+ * case-folded, for a case-insensitive filesystem (`core.ignorecase`), where
+ * untracked `N.txt` and a branch-added `n.txt` are one file to git. Two paths
+ * collide when they are equal or one is an ancestor directory of the other
+ * (untracked `d/x` against an added `d/y` does NOT collide; untracked `a`
+ * against an added `a/b`, or `a/b` against an added `a`, does). Paths are
+ * `/`-separated as git prints them.
+ */
+function createCollisionCheck(mergePaths: readonly string[], foldCase: boolean): (untracked: string) => boolean {
+  // toLowerCase maps a word-final capital sigma to ς, which differs from σ
+  // elsewhere in the same word; fold both to σ so `ΑΣ` meets `ασ`.
+  const fold = (p: string): string => (foldCase ? p.toLowerCase().replace(/ς/g, 'σ') : p);
+  const written = new Set<string>();
+  const writtenOrDir = new Set<string>();
+  for (const merged of mergePaths) {
+    const key = fold(merged);
+    written.add(key);
+    writtenOrDir.add(key);
+    for (let slash = key.lastIndexOf('/'); slash > 0; slash = key.lastIndexOf('/', slash - 1)) {
+      writtenOrDir.add(key.slice(0, slash));
+    }
+  }
+  return (untracked: string): boolean => {
+    const key = fold(untracked);
+    if (writtenOrDir.has(key)) return true;
+    for (let slash = key.lastIndexOf('/'); slash > 0; slash = key.lastIndexOf('/', slash - 1)) {
+      if (written.has(key.slice(0, slash))) return true;
+    }
+    return false;
+  };
+}
+
+interface PrimaryStatusRecord {
+  xy: string;
+  path: string;
+}
+
+/**
+ * Parse `git status --porcelain=v2 -z` output into v1-style records (`xy` with a
+ * space for "unmodified", `??` for untracked, `UU`-style for unmerged). Returns
+ * null when it is not well-formed, which the caller treats as an unreadable
+ * state.
+ *
+ * v2 is read because every v2 record starts with a type character (`1`, `2`,
+ * `u`, `?`, `!`), never a space, so the seam's trim of stdout cannot eat part of
+ * the first record the way it eats the leading space of a v1 ` M path`.
+ *   `1 XY sub mH mI mW hH hI path`            (8 fields before the path)
+ *   `2 XY sub mH mI mW hH hI Xscore path` NUL origPath   (9 fields)
+ *   `u XY sub m1 m2 m3 mW h1 h2 h3 path`      (10 fields)
+ *   `? path` / `! path`
+ */
+function parsePrimaryStatusZ(stdout: string): PrimaryStatusRecord[] | null {
+  const tokens = stdout.split('\0');
+  if (tokens.length > 0 && tokens[tokens.length - 1] === '') tokens.pop();
+  const afterFields = (token: string, fields: number): string | null => {
+    let at = 0;
+    for (let n = 0; n < fields; n += 1) {
+      const space = token.indexOf(' ', at);
+      if (space < 0) return null;
+      at = space + 1;
+    }
+    return token.slice(at);
+  };
+  const toV1 = (xy: string): string => xy.replace(/\./g, ' ');
+  const records: PrimaryStatusRecord[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    const kind = token[0];
+    if (token.length < 3 || token[1] !== ' ') return null;
+    if (kind === '?') {
+      records.push({ xy: '??', path: token.slice(2) });
+    } else if (kind === '!') {
+      // ignored entries are not asked for; skip defensively
+    } else if (kind === '1' || kind === '2' || kind === 'u') {
+      const xy = token.slice(2, 4);
+      const fields = kind === '1' ? 8 : kind === '2' ? 9 : 10;
+      const recordPath = afterFields(token, fields);
+      if (xy.length !== 2 || token[4] !== ' ' || recordPath === null || recordPath === '') return null;
+      records.push({ xy: toV1(xy), path: recordPath });
+      // A rename/copy record is followed by its origin path as a bare token.
+      if (kind === '2') i += 1;
+    } else {
+      return null;
+    }
+  }
+  return records;
+}
+
+/**
+ * Parse `git diff --name-status -z` output (status letter, then path, per
+ * change). The first token is a status letter, so the seam's trim cannot eat a
+ * leading space of a path. Returns null when it is not well-formed.
+ */
+function parseNameStatusZ(stdout: string): string[] | null {
+  const tokens = stdout.split('\0');
+  if (tokens.length > 0 && tokens[tokens.length - 1] === '') tokens.pop();
+  if (tokens.length % 2 !== 0) return null;
+  const paths: string[] = [];
+  for (let i = 0; i < tokens.length; i += 2) {
+    if (!/^[A-Z]$/.test(tokens[i]) || tokens[i + 1] === '') return null;
+    paths.push(tokens[i + 1]);
+  }
+  return paths;
+}
+
+/**
+ * #6917: decide, from read-only git calls, whether git will refuse to merge
+ * `branch` into the primary checkout over the primary's own uncommitted state.
+ * Returns the refusal text naming each clause and its paths, or null when the
+ * merge may proceed. NEVER writes to the index, the working tree or the stash;
+ * its only write is into the object database (`merge-tree --write-tree` stores
+ * the merged trees, and on a conflicted merge the blobs holding conflict
+ * markers), which no merge, rollback or stash apply reads.
+ *
+ * Any read that fails (old git without merge-tree --write-tree, a failed
+ * status, malformed output) returns null: the merge then runs as it did before
+ * this check existed, so the refusal is only decided before git runs when every
+ * read here succeeds. A branch already merged into HEAD returns null too: git
+ * answers "Already up to date." and touches nothing, whatever the primary holds.
+ */
+function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: string): string | null {
+  const ancestor = execGit(['merge-base', '--is-ancestor', branch, 'HEAD'], { cwd: repoRoot });
+  if (ancestor && !ancestor.timedOut && !ancestor.signal && ancestor.exitCode === 0) return null;
+
+  // merge.autostash=true: git stashes the primary's dirty state, merges, and
+  // reapplies it, so a staged change on another path does not stop the merge.
+  // The pre-check blocks only what git refuses, so it stands aside and the merge
+  // runs as it did before this check existed.
+  const autostash = execGit(['config', '--type=bool', '--get', 'merge.autostash'], { cwd: repoRoot });
+  if (autostash && autostash.exitCode === 0 && (autostash.stdout || '').trim() === 'true') return null;
+
+  // The exact set of paths the merge writes: the diff between HEAD and the tree
+  // merge-tree would produce. Exit 1 is a conflicted merge, which still prints
+  // the tree id on line 1; exit 0 is clean. Any other exit is an unusable read.
+  const mergeTree = execGit(['merge-tree', '--write-tree', 'HEAD', branch], { cwd: repoRoot });
+  if (!mergeTree || mergeTree.timedOut || mergeTree.signal) return null;
+  if (mergeTree.exitCode !== 0 && mergeTree.exitCode !== 1) return null;
+  const tree = (mergeTree.stdout || '').split('\n')[0].trim();
+  if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(tree)) return null;
+
+  const diff = execGit(['diff', '--no-renames', '--name-status', '-z', 'HEAD', tree], { cwd: repoRoot });
+  if (!gitResultOk(diff)) return null;
+  const mergePaths = parseNameStatusZ(diff.stdout || '');
+  if (mergePaths === null) return null;
+  const mergeSet = new Set(mergePaths);
+
+  // core.ignorecase true (read as a bool, so yes/on/1 count; exit 0, stdout
+  // "true") marks a case-insensitive filesystem, where untracked `N.txt` and a
+  // branch-added `n.txt` are one file.
+  const ignoreCase = execGit(['config', '--type=bool', '--get', 'core.ignorecase'], { cwd: repoRoot });
+  const foldCase = !!ignoreCase && ignoreCase.exitCode === 0 && (ignoreCase.stdout || '').trim() === 'true';
+  const collides = createCollisionCheck(mergePaths, foldCase);
+
+  const status = execGit(
+    ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--no-renames'],
+    { cwd: repoRoot },
+  );
+  if (!gitResultOk(status)) return null;
+  const records = parsePrimaryStatusZ(status.stdout || '');
+  if (records === null) return null;
+
+  const UNMERGED_XY = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
+  const staged: string[] = [];
+  const unmerged: string[] = [];
+  const unstaged: string[] = [];
+  const untracked: string[] = [];
+  for (const { xy, path: recordPath } of records) {
+    if (xy === '??') {
+      if (collides(recordPath)) untracked.push(recordPath);
+    } else if (UNMERGED_XY.has(xy)) {
+      unmerged.push(recordPath);
+    } else if (xy[0] !== ' ' && xy[0] !== '!') {
+      staged.push(recordPath);
+    } else if (xy[1] !== ' ' && xy[1] !== '!' && xy[1] !== 'D' && mergeSet.has(recordPath)) {
+      // A worktree deletion (` D`) of a path the branch modifies is not refused:
+      // git merges it.
+      unstaged.push(recordPath);
+    }
+  }
+
+  const clauses: string[] = [];
+  if (staged.length > 0) clauses.push(`staged changes in the primary checkout: ${staged.join(', ')}`);
+  if (unmerged.length > 0) clauses.push(`unmerged paths in the primary checkout: ${unmerged.join(', ')}`);
+  if (unstaged.length > 0) clauses.push(`unstaged changes on paths the branch changes: ${unstaged.join(', ')}`);
+  if (untracked.length > 0) clauses.push(`untracked files at paths the branch adds: ${untracked.join(', ')}`);
+  if (clauses.length === 0) return null;
+  return `merge not attempted: git would refuse it over the primary checkout's uncommitted state (checked before git ran; the primary was not touched) — ${clauses.join('; ')}`;
+}
+
 function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: WorktreeDeps = {}): WaveCleanupResult {
   const execGit = deps.execGit || execGitDefault;
   const entries = Array.isArray(plan?.entries) ? plan.entries : [];
@@ -1516,6 +1710,17 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       }
     }
 
+    // #6917: read the PRIMARY's own uncommitted state before git is asked to
+    // merge into it. A merge git refuses over that state may already have
+    // started touching the tree, and its rollback is not atomic. Refuse here, in
+    // our own code, with no git write. A failed read falls through to the merge
+    // as before.
+    const primaryRefusal = primaryMergeRefusal(execGit, plan.repoRoot, entry.branch);
+    if (primaryRefusal !== null) {
+      blockEntry(result, 'merge_failed', primaryRefusal);
+      continue; // #2852: isolate — nothing in repoRoot was touched
+    }
+
     // #4721: the merge runs user hooks, so it carries its own budget — see
     // DEFAULT_MERGE_TIMEOUT_MS. Every other call in this gauntlet keeps the
     // module default.
@@ -1571,7 +1776,12 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       //
       // ONLY when git was KILLED — at its budget, or by a signal from outside.
       // A merge git REFUSED (no MERGE_HEAD either) leaves the index exactly as
-      // it found it — and "your local changes would be overwritten" is precisely
+      // it found it when git's own rollback succeeds — and a refusal over the
+      // primary's own uncommitted state is decided BEFORE git runs when the
+      // pre-check's reads succeed (#6917, primaryMergeRefusal above), so git
+      // never starts the merge and never rolls anything back; when a read fails
+      // (AC4, e.g. git older than 2.38) the merge still runs and git's own
+      // rollback applies; "your local changes would be overwritten" is precisely
       // the refusal a pre-existing dirty index earns, so on that path anything
       // staged is the operator's own work and must not be touched (caught in
       // review). A kill is the one shape that stages a tree git never finished
@@ -3699,6 +3909,9 @@ export = {
   normalizeCleanupManifest,
   planWorktreeWaveCleanup,
   executeWorktreeWaveCleanupPlan,
+  createCollisionCheck,
+  parsePrimaryStatusZ,
+  parseNameStatusZ,
   WAVE_CLEANUP_WARNING,
   DEFAULT_MERGE_TIMEOUT_MS,
   planWaveScopeConformance,
