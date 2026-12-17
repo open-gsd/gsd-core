@@ -838,7 +838,7 @@ export function probeGitDirs(dir: string, runner: GitProbeRunner, opts?: GitProb
   return runner([...(opts?.leading ?? []), 'rev-parse', '--git-dir', '--git-common-dir'], probeOpts(dir, opts));
 }
 
-function readGitFacts(start: string, execGit: ExecGitFn): GitFacts {
+function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) => string): GitFacts {
   const run = (args: string[]): SpawnResultOutput => {
     try {
       return execGit(args, { cwd: start, timeout: DEFAULT_GIT_TIMEOUT_MS });
@@ -863,7 +863,11 @@ function readGitFacts(start: string, execGit: ExecGitFn): GitFacts {
   if (topText === '') return lexicalFacts(start, 'not_git_repo', false, []);
   const worktreeRoot = path.resolve(start, topText);
   const gitCommonDir = commonText !== '' ? path.resolve(start, commonText) : null;
-  const linked = gitDirText !== '' && gitCommonDir !== null && path.resolve(start, gitDirText) !== gitCommonDir;
+  // #6919: git prints --git-dir and --git-common-dir in different spellings for one `.git`.
+  // After path.resolve the strings still differ when the start directory is not in git's own
+  // spelling (an 8.3 short name or a symlinked alias), so linked is decided by directory
+  // identity through the resolver's realpath seam, not by comparing the strings.
+  const linked = gitDirText !== '' && gitCommonDir !== null && !sameCheckout(path.resolve(start, gitDirText), gitCommonDir, realpath);
 
   // A main checkout is its own repo root: no second git process.
   if (!linked) {
@@ -905,7 +909,7 @@ export function resolveProjectContext(startDir: string, opts: ResolveProjectCont
   // the reader does not recognise goes to git, as every layout did before.
   const fromFilesystem = layoutReader(start);
   const layout: ProjectContextProvenance['layout'] = fromFilesystem === null ? 'git' : 'filesystem';
-  const facts = fromFilesystem ?? readGitFacts(start, execGit);
+  const facts = fromFilesystem ?? readGitFacts(start, execGit, realpath);
   const isLinkedWorktree = !sameCheckout(facts.worktreeRoot, facts.repoRoot, realpath);
 
   let projectRoot = start;
