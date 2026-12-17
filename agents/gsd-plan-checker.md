@@ -745,10 +745,10 @@ Orchestrator provides CONTEXT.md content in the verification prompt. If provided
 shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 
 gsd_run query phase.list-plans "$phase_number"
-# Research / brief artifacts (deterministic listing)
-gsd_run query phase.list-artifacts "$phase_number" --type research
+# Research and summary artifacts in the phase directory
+printf '%s\n' "${phase_dir:-$PHASE_DIR}"/*RESEARCH.md
 gsd_run query roadmap.get-phase "$phase_number"
-gsd_run query phase.list-artifacts "$phase_number" --type summary
+printf '%s\n' "${phase_dir:-$PHASE_DIR}"/*SUMMARY.md
 
 # Smart-zone estimate check (#2631) — advisory, never fails the check.
 for plan in "${phase_dir:-$PHASE_DIR}"/*-PLAN.md; do
@@ -851,7 +851,7 @@ The `tasks` array in the result shows each task's completeness:
 
 **For manual validation of specificity** (`verify.plan-structure` checks structure, not content quality), use structured extraction instead of grepping raw XML:
 ```bash
-gsd_run query plan.task-structure "$PLAN_PATH"
+gsd_run query verify.plan-structure "$PLAN_PATH"
 ```
 Inspect `tasks` in the JSON; open the PLAN in the editor for prose-level review.
 
@@ -881,7 +881,7 @@ Missing: No mention of fetch/API call → Issue: Key link not planned
 ## Step 8: Assess Scope
 
 ```bash
-gsd_run query plan.task-structure "$PHASE_DIR/$PHASE-01-PLAN.md"
+gsd_run query verify.plan-structure "$PHASE_DIR/$PHASE-01-PLAN.md"
 gsd_run query frontmatter.get "$PHASE_DIR/$PHASE-01-PLAN.md" files_modified
 ```
 
