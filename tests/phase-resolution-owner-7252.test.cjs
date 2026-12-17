@@ -1,0 +1,455 @@
+/**
+ * #7252 (ADR-7241 Phase 1): one phase-resolution owner in the phase locator.
+ *
+ * `resolvePhase(ctx, phase, opts)` returns the phase resolution record and
+ * `findPhaseInternal` is its directory projection (the directory facts when
+ * one directory resolves, else null). The init verbs project their payloads
+ * from the same record. ADR-7241 §2 rules:
+ *   1. an active directory wins over any archive;
+ *   2. a reference matching more than one candidate is refused with the
+ *      candidates, never resolved to one of them (active pool or archives);
+ *   3. a foreign-prefixed reference never collapses to the bare number;
+ *   4. flat `vX.Y-phases` and `ws-*` archives are both searched;
+ *   5. a phase the current ROADMAP lists, with no active directory, is not yet
+ *      created, even when an archive holds that number.
+ */
+
+'use strict';
+
+const { test, describe, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const fc = require('./helpers/fast-check-setup.cjs');
+
+const phaseLocator = require('../gsd-core/bin/lib/phase-locator.cjs');
+const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+
+const { resolvePhase, findPhaseInternal } = phaseLocator;
+
+const ROADMAP_PHASE_1 = ['# Roadmap', '', '### Phase 1: Foundation Work', '', '**Goal:** bootstrap', ''].join('\n');
+
+function mkdirs(root, rels) {
+  for (const rel of rels) fs.mkdirSync(path.join(root, rel), { recursive: true });
+}
+
+function writePlanning(root, name, content) {
+  fs.writeFileSync(path.join(root, '.planning', name), content);
+}
+
+function activeDirs(root, names) {
+  mkdirs(root, names.map((n) => path.join('.planning', 'phases', n)));
+}
+
+function archiveDirs(root, archive, names) {
+  const base = archive.startsWith('ws-')
+    ? path.join('.planning', 'milestones', archive, 'phases')
+    : path.join('.planning', 'milestones', `${archive}-phases`);
+  mkdirs(root, names.map((n) => path.join(base, n)));
+}
+
+function runInitJson(argv, cwd) {
+  const result = runGsdTools(argv, cwd);
+  assert.ok(result.success, `gsd-tools ${argv.join(' ')} failed: ${result.error}`);
+  return JSON.parse(result.output);
+}
+
+let tmpDir;
+afterEach(() => {
+  if (tmpDir) { cleanup(tmpDir); tmpDir = null; }
+});
+
+describe('#7252 resolvePhase: one directory or none, never a guess', () => {
+  test('a single active directory resolves, active', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    activeDirs(tmpDir, ['01-setup']);
+    const record = resolvePhase(stubProjectContext(tmpDir), '1');
+    assert.equal(record.status, 'directory');
+    assert.equal(record.location, 'active');
+    assert.equal(record.archive, null);
+    assert.equal(record.phase.directory, '.planning/phases/01-setup');
+    assert.deepEqual(record.candidates, []);
+  });
+
+  test('no directory and no ROADMAP entry resolves to absent', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    activeDirs(tmpDir, ['02-other']);
+    const record = resolvePhase(stubProjectContext(tmpDir), '1');
+    assert.equal(record.status, 'absent');
+    assert.equal(record.phase, null);
+    assert.equal(findPhaseInternal(stubProjectContext(tmpDir), '1'), null);
+  });
+
+  test('a missing reference resolves to absent for every falsy form', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    activeDirs(tmpDir, ['01-setup']);
+    for (const ref of [null, undefined, '', 0]) {
+      assert.equal(resolvePhase(stubProjectContext(tmpDir), ref).status, 'absent', String(ref));
+      assert.equal(findPhaseInternal(stubProjectContext(tmpDir), ref), null, String(ref));
+    }
+  });
+
+  test('two active directories for one number are refused with both candidates (#2237)', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    activeDirs(tmpDir, ['01-alpha', '01-beta']);
+    const record = resolvePhase(stubProjectContext(tmpDir), '1');
+    assert.equal(record.status, 'ambiguous');
+    assert.equal(record.phase, null);
+    assert.deepEqual([...record.candidates].sort(), ['01-alpha', '01-beta']);
+    assert.equal(findPhaseInternal(stubProjectContext(tmpDir), '1'), null,
+      'the projection never hands a caller an unresolved object');
+  });
+
+  test('an active directory wins over an archived one (rule 1)', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    activeDirs(tmpDir, ['01-active']);
+    archiveDirs(tmpDir, 'v1.0.0', ['01-archived']);
+    const record = resolvePhase(stubProjectContext(tmpDir), '1');
+    assert.equal(record.status, 'directory');
+    assert.equal(record.location, 'active');
+    assert.equal(record.phase.directory, '.planning/phases/01-active');
+  });
+
+  test('a phase only one archive holds resolves, archived', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    archiveDirs(tmpDir, 'v1.0.0', ['01-setup']);
+    const record = resolvePhase(stubProjectContext(tmpDir), '1');
+    assert.equal(record.status, 'directory');
+    assert.equal(record.location, 'archived');
+    assert.equal(record.archive, 'v1.0.0');
+    assert.equal(record.phase.archived, 'v1.0.0');
+    assert.equal(record.phase.directory, '.planning/milestones/v1.0.0-phases/01-setup');
+  });
+
+  test('a number two flat archives hold is refused, never the newest (rule 2)', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    archiveDirs(tmpDir, 'v1.1.0', ['03-old']);
+    archiveDirs(tmpDir, 'v1.2.0', ['03-new']);
+    const record = resolvePhase(stubProjectContext(tmpDir), '3');
+    assert.equal(record.status, 'ambiguous');
+    assert.deepEqual([...record.candidates].sort(), [
+      '.planning/milestones/v1.1.0-phases/03-old',
+      '.planning/milestones/v1.2.0-phases/03-new',
+    ]);
+    assert.equal(findPhaseInternal(stubProjectContext(tmpDir), '3'), null);
+  });
+
+  test('archive candidates stay distinct when two archives use the same directory name', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    archiveDirs(tmpDir, 'v1.0', ['01-setup']);
+    archiveDirs(tmpDir, 'v2.0', ['01-setup']);
+    const record = resolvePhase(stubProjectContext(tmpDir), '1');
+    assert.equal(record.status, 'ambiguous');
+    assert.equal(new Set(record.candidates).size, 2);
+  });
+
+  test('a flat archive and a workstream archive holding one number are ambiguous (rules 2 and 4)', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    archiveDirs(tmpDir, 'v1.0', ['04-flat']);
+    archiveDirs(tmpDir, 'ws-api-2026-01-01', ['04-ws']);
+    const record = resolvePhase(stubProjectContext(tmpDir), '4');
+    assert.equal(record.status, 'ambiguous');
+    assert.deepEqual([...record.candidates].sort(), [
+      '.planning/milestones/v1.0-phases/04-flat',
+      '.planning/milestones/ws-api-2026-01-01/phases/04-ws',
+    ]);
+  });
+
+  test('a workstream archive alone resolves, labelled with its directory name (rule 4)', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    archiveDirs(tmpDir, 'ws-api-2026-01-01', ['05-ws-only']);
+    const record = resolvePhase(stubProjectContext(tmpDir), '5');
+    assert.equal(record.status, 'directory');
+    assert.equal(record.archive, 'ws-api-2026-01-01');
+  });
+
+  test('two matches inside one archive are ambiguous and project to null', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    archiveDirs(tmpDir, 'v1.0', ['06-a', '06-b']);
+    const record = resolvePhase(stubProjectContext(tmpDir), '6');
+    assert.equal(record.status, 'ambiguous');
+    assert.equal(record.candidates.length, 2);
+    assert.equal(findPhaseInternal(stubProjectContext(tmpDir), '6'), null);
+  });
+
+  test('traversal-shaped references resolve to nothing', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    activeDirs(tmpDir, ['01-setup']);
+    for (const ref of ['../01', '01/../../x', '..']) {
+      const record = resolvePhase(stubProjectContext(tmpDir), ref);
+      assert.notEqual(record.status, 'directory', ref);
+      assert.equal(findPhaseInternal(stubProjectContext(tmpDir), ref), null, ref);
+    }
+  });
+});
+
+describe('#7252 resolvePhase: the ROADMAP fallback lives in the owner (rule 5)', () => {
+  test('an archived match the current ROADMAP lists is not yet created', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    writePlanning(tmpDir, 'ROADMAP.md', ROADMAP_PHASE_1);
+    archiveDirs(tmpDir, 'v1.0', ['01-old-setup']);
+    const record = resolvePhase(stubProjectContext(tmpDir), '1');
+    assert.equal(record.status, 'roadmap_only');
+    assert.equal(record.phase.directory, null);
+    assert.equal(record.phase.found, true);
+    assert.equal(findPhaseInternal(stubProjectContext(tmpDir), '1'), null,
+      'callers that need a directory never get the previous milestone\'s one');
+  });
+
+  test('a ROADMAP-listed phase wins over archives that disagree', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    writePlanning(tmpDir, 'ROADMAP.md', ROADMAP_PHASE_1);
+    archiveDirs(tmpDir, 'v1.0', ['01-a']);
+    archiveDirs(tmpDir, 'v2.0', ['01-b']);
+    assert.equal(resolvePhase(stubProjectContext(tmpDir), '1').status, 'roadmap_only');
+  });
+
+  test('a ROADMAP-only phase carries the full not-yet-created record', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    writePlanning(tmpDir, 'ROADMAP.md', ROADMAP_PHASE_1);
+    const record = resolvePhase(stubProjectContext(tmpDir), '1');
+    assert.equal(record.status, 'roadmap_only');
+    assert.equal(record.displayName, 'Foundation Work');
+    assert.equal(record.slug, 'foundation-work');
+    assert.equal(record.roadmap.found, true);
+    assert.deepEqual(record.phase, {
+      found: true,
+      directory: null,
+      phase_number: record.roadmap.phase_number,
+      phase_name: 'Foundation Work',
+      phase_slug: 'foundation-work',
+      plans: [],
+      summaries: [],
+      incomplete_plans: [],
+      has_research: false,
+      has_context: false,
+      has_verification: false,
+      has_reviews: false,
+      halted_plans: [],
+      blocked_by: {},
+      runnable_plans: [],
+      ready_plans: [],
+    });
+  });
+
+  test('display name prefers the ROADMAP name and keeps the disk name', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    writePlanning(tmpDir, 'ROADMAP.md', ROADMAP_PHASE_1);
+    activeDirs(tmpDir, ['01-setup']);
+    const record = resolvePhase(stubProjectContext(tmpDir), '1');
+    assert.equal(record.status, 'directory');
+    assert.equal(record.displayName, 'Foundation Work');
+    assert.equal(record.diskName, 'setup');
+  });
+
+  test('display name falls back to the disk name with no ROADMAP entry', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    activeDirs(tmpDir, ['01-setup']);
+    const record = resolvePhase(stubProjectContext(tmpDir), '1');
+    assert.equal(record.displayName, 'setup');
+    assert.equal(record.diskName, 'setup');
+    assert.equal(record.slug, 'setup');
+  });
+
+  test('an unreadable ROADMAP does not throw and counts as no entry', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'ROADMAP.md'));
+    archiveDirs(tmpDir, 'v1.0', ['01-old']);
+    const record = resolvePhase(stubProjectContext(tmpDir), '1');
+    assert.equal(record.status, 'directory');
+    assert.equal(record.location, 'archived');
+    assert.equal(record.roadmap, null);
+  });
+});
+
+describe('#7252 resolvePhase: the foreign-prefix guard reaches every caller (rule 3)', () => {
+  function withProjectCode(root, code) {
+    writePlanning(root, 'config.json', JSON.stringify({ project_code: code }, null, 2));
+  }
+
+  test('a foreign-prefixed reference never collapses to the bare-number directory', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    withProjectCode(tmpDir, 'PROJ');
+    activeDirs(tmpDir, ['01-setup']);
+    const record = resolvePhase(stubProjectContext(tmpDir), 'OTHER-01');
+    assert.equal(record.status, 'foreign_prefix');
+    assert.equal(record.foreignPrefix, true);
+    assert.equal(record.phase, null);
+    assert.equal(findPhaseInternal(stubProjectContext(tmpDir), 'OTHER-01'), null);
+  });
+
+  test('a foreign-prefixed reference resolves its own exact directory', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    withProjectCode(tmpDir, 'PROJ');
+    activeDirs(tmpDir, ['OTHER-01-imported']);
+    const record = resolvePhase(stubProjectContext(tmpDir), 'OTHER-01');
+    assert.equal(record.status, 'directory');
+    assert.equal(record.foreignPrefix, true);
+  });
+
+  test('the configured project code is never foreign', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    withProjectCode(tmpDir, 'PROJ');
+    activeDirs(tmpDir, ['PROJ-01-setup']);
+    const record = resolvePhase(stubProjectContext(tmpDir), 'PROJ-01');
+    assert.equal(record.status, 'directory');
+    assert.equal(record.foreignPrefix, false);
+  });
+
+  test('a foreign-prefixed reference ignores the bare ROADMAP heading too', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    withProjectCode(tmpDir, 'PROJ');
+    writePlanning(tmpDir, 'ROADMAP.md', ROADMAP_PHASE_1);
+    const record = resolvePhase(stubProjectContext(tmpDir), 'OTHER-01');
+    assert.equal(record.roadmap, null);
+    assert.notEqual(record.status, 'roadmap_only');
+  });
+});
+
+describe('#7252 property: resolution names a directory only when its tier has exactly one', () => {
+  test('active tier first, then all archives together; projection parity holds', () => {
+    const archiveNames = ['v1.0', 'v1.1', 'ws-a-2026-01-01'];
+    const world = fc.record({
+      active: fc.integer({ min: 0, max: 3 }),
+      archives: fc.array(fc.integer({ min: 0, max: 2 }), { minLength: 3, maxLength: 3 }),
+    });
+    fc.assert(fc.property(world, ({ active, archives }) => {
+      const root = createTempProject('gsd-7252-prop-');
+      try {
+        activeDirs(root, ['02-noise', ...Array.from({ length: active }, (_, i) => `07-act${i}`)]);
+        archives.forEach((count, a) => {
+          archiveDirs(root, archiveNames[a], ['08-noise', ...Array.from({ length: count }, (_, i) => `07-arc${a}${i}`)]);
+        });
+        const ctx = stubProjectContext(root);
+        const record = resolvePhase(ctx, '7');
+        const archived = archives.reduce((s, n) => s + n, 0);
+        const tier = active > 0 ? active : archived;
+        const expected = tier === 0 ? 'absent' : tier === 1 ? 'directory' : 'ambiguous';
+        assert.equal(record.status, expected, JSON.stringify({ active, archives }));
+        if (expected === 'directory') assert.equal(record.location, active > 0 ? 'active' : 'archived');
+        if (expected === 'ambiguous') assert.equal(record.candidates.length, tier);
+        const projected = findPhaseInternal(ctx, '7');
+        assert.deepEqual(projected, record.status === 'directory' ? record.phase : null);
+      } finally {
+        cleanup(root);
+      }
+    }), { numRuns: 40 });
+  });
+});
+
+describe('#7252 init verbs refuse an ambiguous phase with their full payload', () => {
+  const PHASE_FOUND_VERBS = ['execute-phase', 'plan-phase', 'verify-work', 'code-review', 'discuss-phase-assumptions'];
+
+  for (const verb of PHASE_FOUND_VERBS) {
+    test(`init ${verb} reports phase_found false and the candidates`, () => {
+      tmpDir = createTempProject('gsd-7252-');
+      writePlanning(tmpDir, 'ROADMAP.md', ROADMAP_PHASE_1);
+      activeDirs(tmpDir, ['01-alpha', '01-beta']);
+      const out = runInitJson(['init', verb, '1'], tmpDir);
+      assert.equal(out.phase_found, false);
+      assert.equal(out.phase_dir, null);
+      assert.deepEqual([...out.ambiguous_matches].sort(), ['01-alpha', '01-beta']);
+      assert.ok('padded_phase' in out || 'phase_number' in out, 'the rest of the payload is still emitted');
+    });
+  }
+
+  test('init review reports no directory and the candidates', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    activeDirs(tmpDir, ['01-alpha', '01-beta']);
+    const out = runInitJson(['init', 'review', '1'], tmpDir);
+    assert.equal(out.phase_dir, null);
+    assert.deepEqual([...out.ambiguous_matches].sort(), ['01-alpha', '01-beta']);
+  });
+
+  test('init phase-op keeps its ambiguity payload', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    activeDirs(tmpDir, ['01-alpha', '01-beta']);
+    const out = runInitJson(['init', 'phase-op', '1'], tmpDir);
+    assert.equal(out.phase_found, false);
+    assert.equal(out.phase_dir, null);
+    assert.equal(out.phase_number, null);
+    assert.equal(out.phase_name, null);
+    assert.deepEqual([...out.ambiguous_matches].sort(), ['01-alpha', '01-beta']);
+    assert.match(out.warning, /ambiguous/);
+  });
+
+  test('init plan-phase refuses a number two archives hold', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    archiveDirs(tmpDir, 'v1.0', ['01-a']);
+    archiveDirs(tmpDir, 'v2.0', ['01-b']);
+    const out = runInitJson(['init', 'plan-phase', '1'], tmpDir);
+    assert.equal(out.phase_found, false);
+    assert.equal(out.phase_dir, null);
+    assert.equal(out.ambiguous_matches.length, 2);
+  });
+});
+
+describe('#7252 init verbs keep their payloads for resolved and ROADMAP-only phases', () => {
+  const VERBS = ['execute-phase', 'plan-phase', 'verify-work', 'code-review', 'discuss-phase-assumptions', 'phase-op'];
+
+  for (const verb of VERBS) {
+    test(`init ${verb}: a ROADMAP-only phase is found with no directory`, () => {
+      tmpDir = createTempProject('gsd-7252-');
+      writePlanning(tmpDir, 'ROADMAP.md', ROADMAP_PHASE_1);
+      const out = runInitJson(['init', verb, '1'], tmpDir);
+      assert.equal(out.phase_found, true);
+      assert.equal(out.phase_dir, null);
+      assert.equal(out.phase_name, 'Foundation Work');
+      assert.equal('ambiguous_matches' in out, false);
+    });
+
+    test(`init ${verb}: a resolved directory reports the ROADMAP display name`, () => {
+      tmpDir = createTempProject('gsd-7252-');
+      writePlanning(tmpDir, 'ROADMAP.md', ROADMAP_PHASE_1);
+      activeDirs(tmpDir, ['01-setup']);
+      const out = runInitJson(['init', verb, '1'], tmpDir);
+      assert.equal(out.phase_found, true);
+      assert.equal(out.phase_dir.endsWith('/.planning/phases/01-setup'), true, out.phase_dir);
+      assert.equal(out.phase_name, 'Foundation Work');
+      assert.equal('ambiguous_matches' in out, false);
+    });
+  }
+
+  test('init execute-phase: an archived match the ROADMAP lists is not yet created', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    writePlanning(tmpDir, 'ROADMAP.md', ROADMAP_PHASE_1);
+    archiveDirs(tmpDir, 'v1.0', ['01-old']);
+    const out = runInitJson(['init', 'execute-phase', '1'], tmpDir);
+    assert.equal(out.phase_found, true);
+    assert.equal(out.phase_dir, null);
+    assert.equal(out.phase_name, 'Foundation Work');
+  });
+});
+
+describe('#7252 writers never act on the project root for an ambiguous phase', () => {
+  test('phase list-plans reports no directory instead of scanning the project root', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    activeDirs(tmpDir, ['01-alpha', '01-beta']);
+    fs.writeFileSync(path.join(tmpDir, '01-01-PLAN.md'), '# stray plan at project root\n');
+    const out = runInitJson(['phase', 'list-plans', '1'], tmpDir);
+    assert.equal(out.phase_dir, null);
+    assert.equal(out.plan_count, 0);
+    assert.deepEqual(out.plans, []);
+  });
+
+  test('scaffold context refuses an ambiguous phase and writes nothing at the project root', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    activeDirs(tmpDir, ['01-alpha', '01-beta']);
+    const result = runGsdTools(['scaffold', 'context', '--phase', '1'], tmpDir);
+    assert.equal(result.success, false, 'scaffold must refuse');
+    assert.match(result.error, /not found/i);
+    assert.equal(fs.existsSync(path.join(tmpDir, '01-CONTEXT.md')), false);
+  });
+
+  test('phase complete refuses an ambiguous phase and leaves ROADMAP untouched', () => {
+    tmpDir = createTempProject('gsd-7252-');
+    writePlanning(tmpDir, 'ROADMAP.md', ROADMAP_PHASE_1);
+    writePlanning(tmpDir, 'STATE.md', '# State\n');
+    activeDirs(tmpDir, ['01-alpha', '01-beta']);
+    const before = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
+    const result = runGsdTools(['phase', 'complete', '1'], tmpDir);
+    assert.equal(result.success, false, 'phase complete must refuse');
+    assert.equal(fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8'), before);
+  });
+});
