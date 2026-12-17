@@ -238,6 +238,7 @@ tests/opencode-statusline-plugin.test.cjs	baseline (#6551)
 tests/opencode-uninstall-roundtrip.test.cjs	baseline (#6551)
 tests/opencode-uninstall-symlinked-settings-5948.test.cjs	#5948: joins the tier: it runs the shipped installer as a real subprocess against symlinked and regular settings.json files (the symlink cases skip themselves on win32), link and file-removal behavior only a real Windows lane proves
 tests/overlay-repo-helpers.test.cjs	baseline (#6551)
+tests/pack-file-list-npm-parity-7259.test.cjs	#7259: joins the tier: its only case skips on win32 (npm is npm.cmd, which the process seam spawns without a shell), so the file is admitted for its import and skip path only
 tests/packaging-shipped-scripts-require-only-shipped.test.cjs	baseline (#6551)
 tests/path-replacement.test.cjs	baseline (#6551)
 tests/pause-work-autopause-arm.test.cjs	baseline (#6551)
