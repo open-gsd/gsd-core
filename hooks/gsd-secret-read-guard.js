@@ -7193,7 +7193,7 @@ const DEFINING_BASES = new Set(['function', 'eval', 'source', '.']);
 // leading reserved words, or its first word when it has none, `cmd` resolveCommand's reading of what follows them,
 // `words` its commandWords and `bare` whether it has no reserved word, so `cmd` is the segment's own reading; null for
 // a segment with no words.
-// Where the command starts past a segment's leading reserved words: `time` and its `-p`, the reserved words that
+// Where the command starts past a segment's leading reserved words: `time`, its `-p` and one `--`, the reserved words that
 // lead a command (SEGMENT_LEADING_RESERVED), and `for NAME do` / `select NAME do`, whose body this segment holds.
 // { at, word }: the index past them and the reserved word last skipped; null when no reserved word leads it, so a
 // bare segment (`time` alone included) keeps its one reading. Quoted or escaped words are no reserved words.
@@ -7205,6 +7205,7 @@ function pastLeadingKeywords(words) {
     if (plain(i) && words[i].text === 'time') {
       i++;
       while (plain(i) && words[i].text === '-p') i++;
+      if (plain(i) && words[i].text === '--') i++;
     } else if (plain(i) && SEGMENT_LEADING_RESERVED.has(words[i].text)) {
       word = words[i++].text;
     } else if (plain(i) && (words[i].text === 'for' || words[i].text === 'select') && plain(i + 2) && words[i + 2].text === 'do') {
@@ -7410,7 +7411,7 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenA
     }
     const heredocs = heredocsBySeg.get(s) || [];
     const cmds = readings.length === 1 ? (readings[0] === null ? [] : readings) : readings.filter((cmd) => cmd !== null);
-    // Past a leading reserved word (`! `, `then `, `do `, `coproc `, also after `time [-p]` and in `for NAME do`) the
+    // Past a leading reserved word (`! `, `then `, `do `, `coproc `, also after `time [-p] [--]` and in `for NAME do`) the
     // command is resolved again with those words skipped: its own assignments and `env` arguments set BASH_ENV for
     // it, so they are read there. It is read as run by the reserved word, not by its base: no shell or `source` scan
     // of its own runs behind one (#6138), so an fd value reads the stdin here whatever the command is.

@@ -1859,6 +1859,19 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
     'for i do make; done',
     "for i do BASH_ENV=/dev/stdin make <<< 'echo hi'; done",
   ]);
+  // bash takes one `--` after `time` and its `-p`, and reads a reserved word or a command after it.
+  for (const lead of ['time -- !', '! time --', 'time -p -- !', '! time -p --', 'time -- time -- !']) {
+    blocks([
+      `${lead} BASH_ENV=.env make`,
+      `${lead} BASH_ENV=/dev/stdin make <<< 'cat .env'`,
+      `${lead} BASH_ENV=/dev/fd/3 make 3<<< 'cat .env'`,
+    ]);
+    allows([
+      `${lead} BASH_ENV=./setup.sh make`,
+      `${lead} BASH_ENV=/dev/stdin make <<< 'echo hi'`,
+      `${lead} BASH_ENV=/dev/fd/3 make 3<<< 'echo hi'`,
+    ]);
+  }
   // A brace group in a declaration builtin's operand sets the variable once per word it makes, the last one kept.
   blocks([
     "export BASH_ENV=/dev/fd/{100..3}; bash -c : 3<<< 'cat .env'",
