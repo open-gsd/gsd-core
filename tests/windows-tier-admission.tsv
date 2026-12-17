@@ -396,6 +396,7 @@ tests/workstream-inventory.test.cjs	baseline (#6551)
 tests/workstream-scoped-paths.test.cjs	baseline (#6551)
 tests/workstream.test.cjs	baseline (#6551)
 tests/worktree-baseref-layer.test.cjs	baseline (#6551)
+tests/worktree-cleanup-wave-half-removed-6512.test.cjs	#6512: joins the tier: it drives real git worktrees, a junction and folder renames, whose behaviour differs per OS
 tests/worktree-cleanup.test.cjs	baseline (#6551)
 tests/worktree-safety-reap.test.cjs	baseline (#6551)
 tests/worktree-safety.test.cjs	baseline (#6551)

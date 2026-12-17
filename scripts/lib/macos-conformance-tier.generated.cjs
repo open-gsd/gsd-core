@@ -341,6 +341,7 @@ module.exports = {
   "tests/workstream-inventory.test.cjs",
   "tests/workstream-scoped-paths.test.cjs",
   "tests/workstream.test.cjs",
+  "tests/worktree-cleanup-wave-half-removed-6512.test.cjs",
   "tests/worktree-cleanup.test.cjs",
   "tests/worktree-safety-reap.test.cjs",
   "tests/worktree-safety.test.cjs",
