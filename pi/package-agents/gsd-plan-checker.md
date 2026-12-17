@@ -806,7 +806,7 @@ Aggregate across plans for full picture of what phase delivers.
 
 ## Step 4: Check Requirement Coverage
 
-For each requirement: find covering task(s), verify action is specific, flag gaps.
+Apply Dimension 1.
 
 **Exhaustive cross-check:** Also read PROJECT.md requirements (not just phase goal). Verify no PROJECT.md requirement relevant to this phase is silently dropped. A requirement is "relevant" if the ROADMAP.md explicitly maps it to this phase or if the phase goal directly implies it — do NOT flag requirements that belong to other phases or future work. Any unmapped relevant requirement is an automatic blocker — list it explicitly in issues.
 
@@ -845,7 +845,7 @@ for plan in "$PHASE_DIR"/*-PLAN.md; do
 done
 ```
 
-Validate: all referenced plans exist, no cycles, wave numbers consistent, no forward references. If A -> B -> C -> A, report cycle.
+Apply Dimension 3.
 
 ## Step 7: Check Key Links
 
@@ -1053,8 +1053,7 @@ Plan verification complete when:
   - [ ] Locked decisions have implementing tasks
   - [ ] No tasks contradict locked decisions
   - [ ] Deferred ideas not included in plans
-- [ ] Research resolution checked (unless skipped): each step-1 question, any heading, cites only `D-NN`s under
-      CONTEXT.md `<decisions>` (not Discretion), one answering it
+- [ ] Research resolution checked (unless skipped): Dimension 11
 - [ ] Overall status determined (passed | issues_found)
 - [ ] Architectural tier compliance checked (tasks match responsibility map tiers)
 - [ ] Cross-plan data contracts checked (no conflicting transforms on shared data)

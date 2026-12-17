@@ -227,16 +227,13 @@ describe('plan-checker Dimension 11 requires provenance, not a marker (#5438)', 
 
   test('success_criteria includes the research resolution check', () => {
     const criteria = span(checker(), '<success_criteria>', /<\/success_criteria>/);
-    const item = criteria.match(/- \[ \] Research resolution checked[^\n]*\n[^\n]*/);
+    const item = criteria.match(/- \[ \] Research resolution checked[^\n]*/);
     assert.ok(item, 'success_criteria must list the research resolution check');
-    assert.match(item[0], /cites only `D-NN`s/);
-    assert.match(item[0], /CONTEXT\.md `<decisions>` \(not Discretion\)/);
-    assert.match(item[0], /any heading/);
-    assert.match(item[0], /one answering it/, 'the checklist must carry the body\'s relevance condition');
     // verify-work tells the checker to skip Dimension 11; an unconditional checklist item would contradict it.
     assert.match(item[0], /Research resolution checked \(unless skipped\):/);
-    // Scoped as the Question line is: step 1 excludes sourced facts, Discretion recommendations and [ASSUMED] facts.
-    assert.match(item[0], /each step-1 question, any heading/);
+    // The item points at the dimension rather than restating its rule, so the rule has one home in the checker.
+    assert.match(item[0], /: Dimension 11$/);
+    assert.match(checker(), /^## Dimension 11: Research Resolution\b/m, 'the item must point at a dimension that exists');
   });
 });
 
@@ -754,7 +751,6 @@ describe('the resolution rule says the same thing on every prompt surface (#5438
   const citing = once(() => ({
     'checker step 2': steps().find((l) => /\bpasses only\b/.test(l)) || '',
     'checker required_property': (dim11().match(/required_property:\s*"([^"]*)"/) || [])[1] || '',
-    'checker success_criteria': flat((span(checker(), '<success_criteria>', /<\/success_criteria>/).match(/- \[ \] Research resolution checked[^\n]*\n[^\n]*/) || [''])[0]),
     'researcher rule': flat(researchTemplateFence(researcher()).after),
     'research template': flat(span(researchTemplate(), '\n**Open Questions:**\n', /\n\n/)),
     'planner row': splitLines(plannerRevision()).find((l) => l.startsWith('| research_resolution |')) || '',
