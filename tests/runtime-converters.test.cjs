@@ -2843,6 +2843,37 @@ describe('#5447 — Antigravity agent tools start in agy 1.3.5', () => {
       );
     }
   });
+
+  // #6906: the two copies must also agree on the resolved-config-dir argument (6th positional
+  // of the skill converter, 3rd of the agent and content converters).
+  test('bin/install.js and the compiled module convert identically for a resolved config dir (#6906)', () => {
+    const compiled = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+    const install = require('../bin/install.js');
+    const home = require('node:os').homedir();
+    const body = 'Read @~/.claude/gsd-core/workflows/help.md, $HOME/.claude/gsd-core/x, ~/.claude, ~/.claude/skills/s.';
+    const source = `---\nname: gsd-x\ndescription: d\ntools: Read\n---\n\n${body}\n`;
+    const dirs = [undefined, path.join(home, '.gemini', 'antigravity'), path.join(home, '.gemini', 'antigravity-cli'), '/opt/agy'];
+    for (const dir of dirs) {
+      for (const isGlobal of [true, false]) {
+        const label = `${dir} global=${isGlobal}`;
+        assert.strictEqual(
+          install.convertClaudeAgentToAntigravityAgent(source, isGlobal, dir),
+          compiled.convertClaudeAgentToAntigravityAgent(source, isGlobal, dir),
+          `agent ${label}`,
+        );
+        assert.strictEqual(
+          install.convertClaudeCommandToAntigravitySkill(source, 'gsd-x', null, null, isGlobal, dir),
+          compiled.convertClaudeCommandToAntigravitySkill(source, 'gsd-x', null, null, isGlobal, dir),
+          `skill ${label}`,
+        );
+        assert.strictEqual(
+          install.convertClaudeToAntigravityContent(source, isGlobal, dir),
+          compiled.convertClaudeToAntigravityContent(source, isGlobal, dir),
+          `content ${label}`,
+        );
+      }
+    }
+  });
 });
 
 // Found while implementing #5105: every converter and frontmatter injector reads the block the
