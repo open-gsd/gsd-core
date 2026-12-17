@@ -22,7 +22,8 @@
  *                          active bracket project code)
  *   - ./runtime-homes.cjs (resolveGsdHome)
  *   - ./frontmatter.cjs / ./plan-dependency-graph.cjs (plan dependency evidence)
- *   - ./roadmap-parser.cjs / ./planning-scope.cjs (milestone membership/scope)
+ *   - ./roadmap-parser.cjs / ./planning-scope.cjs (milestone membership/scope; the ROADMAP phase entry for phase resolution)
+ *   - ./pattern.cjs (escapeRegex for the foreign-prefix ROADMAP guard)
  *   - ./io.cjs / ./shell-command-projection.cjs (typed write errors and files)
  */
 
@@ -33,6 +34,7 @@ import type { PhaseDirectoryContext } from './phase-id.cjs';
 import ioMod = require('./io.cjs');
 const { error, ERROR_REASON } = ioMod;
 import { platformEnsureDir, platformWriteSync } from './shell-command-projection.cjs';
+import { escapeRegex } from './pattern.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdModule = require('./phase-id.cjs');
 const {
@@ -42,6 +44,7 @@ const {
   customPhaseDirectoryParts,
   customPhaseQuery,
   foldBracketId,
+  isForeignPrefixedPhaseQuery,
   isSentinelPhaseId,
   matchPhaseDirs,
   normalizePhaseName,
@@ -67,7 +70,7 @@ import planDependencyGraphModule = require('./plan-dependency-graph.cjs');
 const { computeHaltPropagation, buildSummaryFileIndex, isSummaryFileHalted, isSummaryFileBlocked } = planDependencyGraphModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
-const { getMilestoneInfo, getMilestonePhaseFilter } = roadmapParserModule;
+const { getMilestoneInfo, getMilestonePhaseFilter, getRoadmapPhaseInternal } = roadmapParserModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdDisplayModule = require('./phase-id-display.cjs');
 const { milestoneToken, phaseToken } = phaseIdDisplayModule;
@@ -666,61 +669,219 @@ function searchPhaseInDir(
   }
 }
 
-function findPhaseInternal(ctx: ProjectContext, phase: unknown, convention?: string | null, context?: PhaseDirectoryContext): PhaseSearchResult | null {
-  requireProjectContext(ctx, 'findPhaseInternal');
+// ─── Phase resolution (ADR-7241) ──────────────────────────────────────────────
+
+/** ADR-7241 §1: what one phase reference resolves to. */
+type PhaseResolutionStatus = 'directory' | 'roadmap_only' | 'absent' | 'ambiguous' | 'foreign_prefix';
+
+type RoadmapPhaseEntry = NonNullable<ReturnType<typeof getRoadmapPhaseInternal>>;
+
+/** A phase the current ROADMAP lists that has no directory yet. */
+type NotYetCreatedPhase = Omit<PhaseSearchResult, 'directory' | 'archived' | 'ambiguous_matches'> & { directory: null };
+
+/**
+ * ADR-7241 §1: the phase resolution record. One owner decides, for a phase
+ * reference, which directory it names (if exactly one), whether it is only a
+ * ROADMAP entry, whether it is refused as ambiguous or foreign-prefixed, and
+ * which names describe it. Every caller projects from this record.
+ */
+interface PhaseResolution {
+  status: PhaseResolutionStatus;
+  /** Directory facts ('directory'), the not-yet-created record ('roadmap_only'), else null. */
+  phase: PhaseSearchResult | NotYetCreatedPhase | null;
+  /** Where the directory or the ambiguous candidates were found. */
+  location: 'active' | 'archived' | null;
+  /** Archive label (vX.Y, or the ws-* directory name) of a resolved archived directory. */
+  archive: string | null;
+  /** The current ROADMAP entry, after the foreign-prefix guard; null when absent or unread. */
+  roadmap: RoadmapPhaseEntry | null;
+  /** The reference carries a project code other than the configured one (#2056). */
+  foreignPrefix: boolean;
+  /** #4854: the ROADMAP name, else the disk-derived name, else null. */
+  displayName: string | null;
+  /** The disk-derived phase name of a resolved directory. */
+  diskName: string | null;
+  /** phase_slug of the directory, or the slugified ROADMAP name for 'roadmap_only'. */
+  slug: string | null;
+  /** 'ambiguous' only: active-pool directory names, or project-relative archive paths. */
+  candidates: string[];
+}
+
+/** When the owner reads the ROADMAP: always, or only when an archive matched (rule 5). */
+type RoadmapReadPolicy = 'always' | 'archive-hit';
+
+/**
+ * #2056/#2104 (moved from init.cts roadmapPhaseMatchesExactPrefix, #7252): a
+ * foreign-prefixed reference keeps a ROADMAP entry only when its heading names
+ * that exact reference.
+ */
+function roadmapSectionNamesPhase(section: string, phase: string): boolean {
+  // phase-id-owner: deliberately unmigrated (#4984 revert) — moved verbatim from init.cts (#7252).
+  return new RegExp(`^#{2,4}\\s*Phase\\s+${escapeRegex(phase)}(?:\\b|\\s|:)`, 'i').test(section);
+}
+
+function guardedRoadmapPhase(ctx: ProjectContext, phase: unknown, ref: string, foreign: boolean): RoadmapPhaseEntry | null {
+  const entry = getRoadmapPhaseInternal(ctx, phase);
+  if (!entry || !entry.found) return null;
+  if (foreign && !roadmapSectionNamesPhase(typeof entry.section === 'string' ? entry.section : '', ref)) return null;
+  return entry;
+}
+
+function notYetCreatedPhase(entry: RoadmapPhaseEntry): NotYetCreatedPhase {
+  const phaseName = typeof entry.phase_name === 'string' && entry.phase_name !== '' ? entry.phase_name : null;
+  return {
+    found: true,
+    directory: null,
+    phase_number: entry.phase_number,
+    phase_name: phaseName,
+    // #3883 (ADR-3473 §8.3): canonical slug formula, untruncated.
+    phase_slug: phaseName ? coreUtilsModule.generateSlugInternal(phaseName, null) : null,
+    plans: [],
+    summaries: [],
+    incomplete_plans: [],
+    has_research: false,
+    has_context: false,
+    has_verification: false,
+    has_reviews: false,
+    halted_plans: [],
+    blocked_by: {},
+    runnable_plans: [],
+    ready_plans: [],
+  };
+}
+
+function resolvePhaseRecord(
+  ctx: ProjectContext,
+  phase: unknown,
+  convention: string | null | undefined,
+  context: PhaseDirectoryContext | undefined,
+  roadmapPolicy: RoadmapReadPolicy,
+): PhaseResolution {
+  const empty: PhaseResolution = {
+    status: 'absent', phase: null, location: null, archive: null, roadmap: null,
+    foreignPrefix: false, displayName: null, diskName: null, slug: null, candidates: [],
+  };
+  const ref = typeof phase === 'string' ? phase : String(phase);
+  if (!phase) return empty;
   const cwd = ctx.projectRoot;
-  if (!phase) return null;
   // Existing callers may omit context; multi-phase readers supply one reusable context.
   context ??= phaseDirectoryOptions(ctx);
+  const foreign = isForeignPrefixedPhaseQuery(ref, context.projectCode);
+  // Rule 3 (#2056): a foreign-prefixed reference keeps only a match naming it exactly.
+  const passesPrefixGuard = (result: PhaseSearchResult): boolean =>
+    !foreign || String(result.phase_number).toUpperCase() === ref.toUpperCase();
 
   const phasesDir = path.join(planningDir(ctx), 'phases');
-  const {
-    normalized,
-    legacyNormalized,
-    convention: lookupConvention,
-    bracketContext,
-  } = resolvePhaseDirectoryLookup(ctx, phase, convention, context);
-
+  const { normalized, legacyNormalized, convention: lookupConvention, bracketContext } =
+    resolvePhaseDirectoryLookup(ctx, phase, convention, context);
   const relPhasesDir = toPosixPath(path.relative(cwd, phasesDir));
-  // #4801: convention threaded through to the matcher (see searchPhaseInDir).
-  const current = searchPhaseInDir(
-    phasesDir,
-    relPhasesDir,
-    normalized,
-    lookupConvention,
-    bracketContext,
-    legacyNormalized,
-    context,
-  );
-  if (current) return current;
 
-  // #2855: scope the archived-milestone fallback to the SAME workstream as the
-  // active-phase search above (planningDir(cwd) resolves GSD_WORKSTREAM/GSD_PROJECT
-  // the identical way both places), not the hardcoded project-root tree. Archived
-  // phases genuinely live under a workstream's own `.planning/workstreams/<ws>/
-  // milestones/` — that is where archivePhaseDirectories (milestone.cts) writes
-  // them via the same planningDir(cwd) resolution. Hardcoding root here let a
-  // pending workstream phase resolve to an unrelated workstream's (or a flat-mode
-  // project's) archived phase that merely shares a phase number. Shared with
-  // getArchivedPhaseDirs via listArchiveVersionDirs (see its doc comment).
-  for (const { version, archivePath } of listArchiveVersionDirs(ctx)) {
-    const relBase = toPosixPath(path.relative(cwd, archivePath));
-    const result = searchPhaseInDir(
-      archivePath,
-      relBase,
-      normalized,
-      lookupConvention,
-      null,
-      legacyNormalized,
-      context,
-    );
-    if (result) {
-      result.archived = version;
-      return result;
+  let selected: PhaseSearchResult | null = null;
+  let candidates: string[] = [];
+  let location: 'active' | 'archived' | null = null;
+  let archive: string | null = null;
+  let foreignRejected = false;
+
+  // #4801: convention threaded through to the matcher (see searchPhaseInDir).
+  const active = searchPhaseInDir(phasesDir, relPhasesDir, normalized, lookupConvention, bracketContext, legacyNormalized, context);
+  if (active && !passesPrefixGuard(active)) {
+    foreignRejected = true;
+  } else if (active) {
+    // Rule 1: an active match wins; more than one active directory is refused (#2237).
+    location = 'active';
+    if (active.ambiguous_matches) candidates = [...active.ambiguous_matches];
+    else selected = active;
+  } else {
+    // Rules 2 and 4: every archive of the current scope (#2855: flat vX.Y-phases
+    // and ws-*/phases, shared with getArchivedPhaseDirs via listArchiveVersionDirs)
+    // is searched, and the set is resolved together; newest never wins.
+    const hits: Array<{ version: string; relBase: string; result: PhaseSearchResult }> = [];
+    for (const { version, archivePath } of listArchiveVersionDirs(ctx)) {
+      const relBase = toPosixPath(path.relative(cwd, archivePath));
+      const result = searchPhaseInDir(archivePath, relBase, normalized, lookupConvention, null, legacyNormalized, context);
+      if (result) hits.push({ version, relBase, result });
+    }
+    const kept = hits.filter((hit) => passesPrefixGuard(hit.result));
+    if (hits.length > 0 && kept.length === 0) foreignRejected = true;
+    const archiveCandidates = kept.flatMap(({ relBase, result }) => (result.ambiguous_matches
+      ? result.ambiguous_matches.map((match) => toPosixPath(path.join(relBase, match)))
+      : [result.directory]));
+    if (archiveCandidates.length === 1) {
+      selected = kept[0].result;
+      selected.archived = kept[0].version;
+      archive = kept[0].version;
+      location = 'archived';
+    } else if (archiveCandidates.length > 1) {
+      candidates = archiveCandidates;
+      location = 'archived';
     }
   }
 
-  return null;
+  // Rule 5: the ROADMAP fallback lives here. findPhaseInternal reads the ROADMAP
+  // only when an archive matched, the one case where the entry changes its answer.
+  const roadmap = roadmapPolicy === 'always' || location === 'archived'
+    ? guardedRoadmapPhase(ctx, phase, ref, foreign)
+    : null;
+
+  let status: PhaseResolutionStatus;
+  let record: PhaseSearchResult | NotYetCreatedPhase | null = null;
+  if (location === 'active' || (location === 'archived' && !roadmap)) {
+    status = selected ? 'directory' : 'ambiguous';
+    record = selected;
+  } else if (roadmap) {
+    status = 'roadmap_only';
+    record = notYetCreatedPhase(roadmap);
+    location = null;
+    archive = null;
+    candidates = [];
+  } else {
+    status = foreignRejected ? 'foreign_prefix' : 'absent';
+  }
+  if (status !== 'directory') archive = null;
+  if (status !== 'ambiguous') candidates = status === 'directory' ? [] : candidates;
+
+  const diskName = status === 'directory' && selected ? selected.phase_name : null;
+  const roadmapName = roadmap && typeof roadmap.phase_name === 'string' && roadmap.phase_name !== ''
+    ? roadmap.phase_name
+    : null;
+  return {
+    status,
+    phase: record,
+    location: status === 'directory' || status === 'ambiguous' ? location : null,
+    archive,
+    roadmap,
+    foreignPrefix: foreign,
+    displayName: roadmapName || diskName || null,
+    diskName,
+    slug: record ? record.phase_slug : null,
+    candidates: status === 'ambiguous' ? candidates : [],
+  };
+}
+
+/**
+ * ADR-7241 §1: resolve one phase reference to its phase resolution record.
+ * `opts.convention` overrides the configured phase-id convention; `opts.context`
+ * reuses a caller's directory context (config naming, project code, ids).
+ */
+function resolvePhase(
+  ctx: ProjectContext,
+  phase: unknown,
+  opts: { convention?: string | null; context?: PhaseDirectoryContext } = {},
+): PhaseResolution {
+  requireProjectContext(ctx, 'resolvePhase');
+  return resolvePhaseRecord(ctx, phase, opts.convention, opts.context, 'always');
+}
+
+/**
+ * The directory projection of the phase resolution record (ADR-7241 §1): the
+ * directory facts when exactly one directory resolves, else null. An
+ * ambiguous, foreign-prefixed, ROADMAP-only or absent phase is null here, so
+ * no caller can act on a placeholder directory.
+ */
+function findPhaseInternal(ctx: ProjectContext, phase: unknown, convention?: string | null, context?: PhaseDirectoryContext): PhaseSearchResult | null {
+  requireProjectContext(ctx, 'findPhaseInternal');
+  const resolution = resolvePhaseRecord(ctx, phase, convention, context, 'archive-hit');
+  return resolution.status === 'directory' ? resolution.phase as PhaseSearchResult : null;
 }
 
 /**
@@ -944,6 +1105,7 @@ export = {
   searchPhaseInDir,
   resolvePhaseDirectoryLookup,
   matchPhaseDirsForLookup,
+  resolvePhase,
   findPhaseInternal,
   getArchivedPhaseDirs,
   getAllArchivedPhaseDirs,

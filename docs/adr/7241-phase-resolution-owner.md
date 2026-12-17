@@ -95,9 +95,9 @@ A drift lint, in the style of `scripts/lint-phase-id-drift.cjs` (ADR-2121), fail
 | Step | Content |
 |---|---|
 | ADR | This document; `CONTEXT.md` term facts. Doc-only. |
-| PR 1 | The owner and record in `src/phase-locator.cts`; every `findPhaseInternal` caller and the `init` verbs move onto it; the `init.cts` helpers are deleted; `SEAM.phase-resolution` claim. |
-| PR 2 | `cmdFindPhase` projects from the record, including `--milestone`; `/gsd-audit-milestone` and `/gsd-undo` updated; stale tests corrected. |
-| PR 3 | The drift lint at a zero baseline. |
+| PR 1 | The owner and record in `src/phase-locator.cts`; every `findPhaseInternal` caller and the `init` verbs move onto it; the `init.cts` helpers are deleted; `SEAM.phase-resolution` claim; the `tests/phase-locator.test.cjs` newest-archive-wins correction. |
+| PR 2 | `cmdFindPhase` projects from the record, including `--milestone`; `/gsd-audit-milestone` and `/gsd-undo` updated; the `milestone-archive`, `audit-milestone` and `undo` stale tests corrected. |
+| PR 3 | The drift lint at a zero baseline; this ADR ratified to `Accepted`. |
 
 **Done when** (ratifies this ADR):
 - [ ] `findPhaseInternal`, `cmdFindPhase` and the `init` phase verbs return the same directory for the same reference, proven by a parity test.
