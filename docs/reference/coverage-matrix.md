@@ -12,7 +12,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
 | [`gsd-tools` verbs](#gsd-tools-verbs) | 104 | 104 | 104 | 0 | 0 |
-| [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
+| [Config keys](#config-keys) | 134 | 134 | 134 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 32 | 32 | 32 | 0 | 0 |
 | [Templates](#templates) | 39 | 39 | 39 | 0 | 0 |
@@ -330,6 +330,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `workflow.cross_ai_timeout` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.cross_runtime_execution` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.discuss_mode` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
+| `workflow.dispatch_embed` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.human_verify_mode` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.inline_plan_threshold` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.max_discuss_passes` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
