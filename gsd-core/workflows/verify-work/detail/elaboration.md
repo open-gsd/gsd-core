@@ -104,6 +104,7 @@ Agent(
 <planning_context>
 
 **Phase:** {phase_number}
+**Workstream option:** {GSD_WS} (empty for root)
 **Mode:** gap_closure
 
 <required_reading>
@@ -167,6 +168,7 @@ Agent(
 <verification_context>
 
 **Phase:** {phase_number}
+**Workstream option:** {GSD_WS} (empty for root)
 **Phase Goal:** Close diagnosed gaps from UAT
 **Scope:** Gap-closure plans. Skip Dimension 11 (research resolution): this loop hands you no CONTEXT.md and records no user ruling.
 
@@ -208,6 +210,7 @@ Agent(
 <revision_context>
 
 **Phase:** {phase_number}
+**Workstream option:** {GSD_WS} (empty for root)
 **Mode:** revision
 
 <required_reading>

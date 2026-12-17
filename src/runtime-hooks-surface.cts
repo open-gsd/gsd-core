@@ -1212,6 +1212,12 @@ function _installEngineSymlinkGuard(): InstallEngineSymlinkGuard {
   return mod;
 }
 
+// #5940: typed codes for the two refusals below, so callers and tests branch on the code, not the message.
+const CODEX_HOOKS_JSON_SYMLINK_REFUSAL = Object.freeze({
+  REFUSED: 'codex_hooks_json_symlink_refused',
+  DANGLING: 'codex_hooks_json_symlink_dangling',
+} as const);
+
 // Shared by install preflight and the hooks writer; resolving never writes.
 function resolveCodexHooksJsonDestination(targetDir: string): string {
   const hooksJsonPath = path.join(targetDir, 'hooks.json');
@@ -1222,22 +1228,51 @@ function resolveCodexHooksJsonDestination(targetDir: string): string {
   // the same GSD_ALLOW_SYMLINKED_DEST opt-in every other install call site
   // honors) before reading or writing, so a symlinked hooks.json is neither
   // silently destroyed nor left the caller no escape hatch.
+  // #5940: the leaf is classified with lstat, never existsSync. existsSync
+  // follows a link, so a dangling hooks.json symlink read as absent, skipped
+  // this guard, and the rename replaced the link with a regular file.
   const symlinkGuard = _installEngineSymlinkGuard();
   // The path this function actually reads/writes. Defaults to the nominal
   // hooks.json path; reassigned below to the symlink's real target when the
   // opt-in is active, so the write lands on the file the user's symlink
   // points at instead of clobbering the symlink itself (see note below).
   let effectiveHooksJsonPath = hooksJsonPath;
-  if (fs.existsSync(hooksJsonPath) && fs.lstatSync(hooksJsonPath).isSymbolicLink()) {
+  let leafIsSymlink = false;
+  try {
+    leafIsSymlink = fs.lstatSync(hooksJsonPath).isSymbolicLink();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+  if (leafIsSymlink) {
+    // Read the target before the existence check: a link removed or replaced
+    // in between must still surface the typed code, not a raw ENOENT/EINVAL.
+    let linkTarget = '(unreadable)';
+    try {
+      linkTarget = fs.readlinkSync(hooksJsonPath);
+    } catch {
+      // keep the placeholder; the existence check below decides the outcome
+    }
+    if (!fs.existsSync(hooksJsonPath)) {
+      throw Object.assign(
+        new Error(
+          `hooks.json at "${hooksJsonPath}" is a symlink to "${linkTarget}", which does not exist — ` +
+            'refusing to replace the link or write through it, so nothing was written.',
+        ),
+        { code: CODEX_HOOKS_JSON_SYMLINK_REFUSAL.DANGLING },
+      );
+    }
     if (
       symlinkGuard.hasExistingSymlinkBetween(targetDir, hooksJsonPath, {
         allowOptInFollow: symlinkGuard.isSymlinkedDestOptIn(),
       })
     ) {
-      throw new Error(
-        `hooks.json at "${hooksJsonPath}" contains a symlink the install root "${targetDir}" does not trust — ` +
-          'refusing to read or write it. If this is an intentional user-owned symlink layout, re-run with ' +
-          'GSD_ALLOW_SYMLINKED_DEST=1.',
+      throw Object.assign(
+        new Error(
+          `hooks.json at "${hooksJsonPath}" contains a symlink the install root "${targetDir}" does not trust — ` +
+            'refusing to read or write it. If this is an intentional user-owned symlink layout, re-run with ' +
+            'GSD_ALLOW_SYMLINKED_DEST=1.',
+        ),
+        { code: CODEX_HOOKS_JSON_SYMLINK_REFUSAL.REFUSED },
       );
     }
     // hasExistingSymlinkBetween returned false only because the opt-in is
@@ -1611,7 +1646,16 @@ function isGsdOwnedCodexContextMonitorScript(filePath: string): boolean {
  */
 function hooksJsonReferencesCodexContextMonitor(targetDir: string): boolean {
   const hooksJsonPath = path.join(targetDir, 'hooks.json');
-  if (!fs.existsSync(hooksJsonPath)) return false;
+  if (!fs.existsSync(hooksJsonPath)) {
+    // #5940: existsSync follows links, so a dangling hooks.json link reads as
+    // absent here. Its contents are unknowable, so treat it as referenced and
+    // never delete the script on that basis.
+    try {
+      return fs.lstatSync(hooksJsonPath).isSymbolicLink();
+    } catch {
+      return false;
+    }
+  }
   let raw: string;
   try {
     raw = fs.readFileSync(hooksJsonPath, 'utf8');
@@ -3852,6 +3896,7 @@ export = {
 
   // Codex hooks.json
   resolveCodexHooksJsonDestination,
+  CODEX_HOOKS_JSON_SYMLINK_REFUSAL,
   reconcileCodexHooksJsonEvent,
   reconcileCodexHooksJsonSessionStart,
   ensureCodexHooksJsonSessionStart,

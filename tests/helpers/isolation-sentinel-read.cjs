@@ -4,17 +4,17 @@
  * Shared fixtures for the #5758 bounded dispatch-isolation sentinel read tests
  * (tests/isolation-sentinel-read.test.cjs, tests/isolation-sentinel-read.platform.test.cjs).
  *
- * Every hook run is a child process with a hard kill timer. A reader that blocks (FIFO with no
- * writer, an endless device) is killed by the timer and reports `signal: 'SIGKILL'`; a reader that
- * returns exits by itself with `signal: null`. That distinction is the regression signal.
+ * Every hook run is a child process under the process seam's default backstop. A reader that
+ * blocks (FIFO with no writer, an endless device) is SIGKILLed when the backstop fires and reports
+ * `signal: 'SIGKILL'`; a reader that returns exits by itself with `signal: null`. That distinction
+ * is the regression signal.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { spawnSync } = require('node:child_process');
 const { createFixture } = require('../fixtures/index.cjs');
-const { PROBE_TIMEOUT_MS } = require('./timeouts.cjs');
+const { runNode, requireExited } = require('./process-seam.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const SENTINEL_MODULE = path.join(REPO_ROOT, 'hooks', 'lib', 'isolation-sentinel.js');
@@ -54,16 +54,14 @@ function childEnv() {
   return env;
 }
 
-function spawnBounded(args, { input, cwd }) {
-  const r = spawnSync(process.execPath, args, {
+function spawnReader(args, { input, cwd }) {
+  const r = runNode(args, {
     input,
     cwd,
     env: childEnv(),
-    encoding: 'utf-8',
-    timeout: PROBE_TIMEOUT_MS,
     killSignal: 'SIGKILL',
   });
-  return { status: r.status, signal: r.signal, stdout: r.stdout || '', stderr: r.stderr || '', error: r.error };
+  return { status: r.exitCode, signal: r.signal, stdout: r.stdout, stderr: r.stderr, outcome: r.outcome };
 }
 
 /** readSentinel(root, {dispatchIds}) in a bounded child. `result` is the parsed return value. */
@@ -73,7 +71,7 @@ function readSentinelBounded(root, dispatchIds = null) {
     `const ids = JSON.parse(process.argv[2]);`,
     `process.stdout.write(JSON.stringify(readSentinel(process.argv[1], { dispatchIds: ids })));`,
   ].join('\n');
-  const r = spawnBounded(['-e', script, root, JSON.stringify(dispatchIds)], { input: '', cwd: os.tmpdir() });
+  const r = spawnReader(['-e', script, root, JSON.stringify(dispatchIds)], { input: '', cwd: os.tmpdir() });
   let result = null;
   try { result = JSON.parse(r.stdout); } catch { /* a killed child leaves no output */ }
   return { ...r, result };
@@ -85,7 +83,7 @@ function runGuard(root) {
     tool_name: 'Agent',
     tool_input: { subagent_type: 'gsd-executor', prompt: MARKER },
   };
-  return spawnBounded([GUARD_HOOK], { input: JSON.stringify(payload), cwd: root });
+  return requireExited(spawnReader([GUARD_HOOK], { input: JSON.stringify(payload), cwd: root }), 'agent guard');
 }
 
 function runCursor(root) {
@@ -102,7 +100,7 @@ function runCursor(root) {
     subagent_model: 'auto',
     is_parallel_worker: false,
   };
-  return spawnBounded([CURSOR_HOOK], { input: JSON.stringify(payload), cwd: os.tmpdir() });
+  return requireExited(spawnReader([CURSOR_HOOK], { input: JSON.stringify(payload), cwd: os.tmpdir() }), 'cursor hook');
 }
 
 /** Project whose config resolves the agent guard to harness-worktree (a flag-less dispatch is denied). */

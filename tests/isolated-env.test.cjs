@@ -58,7 +58,7 @@ function seamStdout(result) {
 
 /** Spawn a probe script in a child with EXACTLY `env`; returns the parsed JSON it printed. */
 function probe(script, env, args = []) {
-  const result = runNode(['-e', script, ...args], { env, timeoutMs: PROBE_TIMEOUT_MS });
+  const result = runNode(['-e', script, ...args], { env });
   return JSON.parse(seamStdout(result));
 }
 

@@ -144,6 +144,8 @@ interface UatDeferredModule {
    * drift on what an entry's text/boundaries are.
    */
   parseDeferredItemsWithStatus(content: string): Array<{ name: string; status: string }>;
+  /** #7046: the leading status keyword, lowercased (`resolved 2026-11-27 — abc` -> `resolved`); the one rule every status reader shares. */
+  leadingStatusKeyword(rawStatus: string | null | undefined): string;
   /**
    * Writer half of the #3458 follow-up seam (A4): sets a matched deferred
    * entry's `status:` field to `acknowledged` in place, verdict-preserving
@@ -513,7 +515,7 @@ function scanDebugSessions(debugPath: string): ScanOutcome<DebugSessionItem> {
   return { items: results, acknowledged };
 }
 
-// ─── resolveQuickTaskSummaryFile ───────────────────────────────────────────────
+// ─── resolveQuickTaskSummaryFile / resolveQuickTaskPlanFile ─────────────────────
 
 /**
  * Resolve a quick task's SUMMARY file, if any exists, under its own
@@ -541,17 +543,39 @@ function scanDebugSessions(debugPath: string): ScanOutcome<DebugSessionItem> {
  * SUMMARY-shaped file exists.
  */
 function resolveQuickTaskSummaryFile(taskDir: string, dirName: string): string | null {
-  let summaryFiles: fs.Dirent[];
+  return resolveQuickTaskArtifactFile(taskDir, dirName, 'SUMMARY.md');
+}
+
+/**
+ * The plan-side twin of `resolveQuickTaskSummaryFile` (#6530): a quick task's
+ * plan under the same rule, for `init.quick --resume`. The quick workflow
+ * writes `${quick_id}-PLAN.md`; a legacy directory may hold a bare `PLAN.md`.
+ * A prefixed plan wins over a bare one, so a resumed legacy run that writes
+ * `<id prefix>-PLAN.md` beside an old `PLAN.md` is read from its own file.
+ */
+function resolveQuickTaskPlanFile(taskDir: string, dirName: string): string | null {
+  return resolveQuickTaskArtifactFile(taskDir, dirName, 'PLAN.md');
+}
+
+/**
+ * The one file rule behind both finders above: `<artifact>` or `*-<artifact>`
+ * (regular files only), preferring `${dirName}-<artifact>`, then any
+ * `*-<artifact>`, then the bare name. Null (never throws) on an unreadable
+ * `taskDir` or when no such file exists.
+ */
+function resolveQuickTaskArtifactFile(taskDir: string, dirName: string, artifact: 'PLAN.md' | 'SUMMARY.md'): string | null {
+  const suffix = `-${artifact}`;
+  let files: fs.Dirent[];
   try {
-    summaryFiles = fs.readdirSync(taskDir, { withFileTypes: true })
-      .filter(e => e.isFile() && (e.name === 'SUMMARY.md' || e.name.endsWith('-SUMMARY.md')));
+    files = fs.readdirSync(taskDir, { withFileTypes: true })
+      .filter(e => e.isFile() && (e.name === artifact || e.name.endsWith(suffix)));
   } catch {
     return null;
   }
-  if (summaryFiles.length === 0) return null;
-  const preferred = summaryFiles.find(e => e.name === `${dirName}-SUMMARY.md`)
-    || summaryFiles.find(e => e.name.endsWith('-SUMMARY.md'))
-    || summaryFiles[0];
+  if (files.length === 0) return null;
+  const preferred = files.find(e => e.name === `${dirName}${suffix}`)
+    || files.find(e => e.name.endsWith(suffix))
+    || files[0];
   return path.join(taskDir, preferred.name);
 }
 
@@ -1319,9 +1343,9 @@ function scanDeferredItems(planDir: string, ctx: ProjectContext): ScanOutcome<De
     const content = normalizeLineEndings(rawContent);
 
     for (const item of uat.parseDeferredItemsWithStatus(content)) {
-      const rawStatus = (item.status || '').toLowerCase();
-      if (rawStatus === 'resolved') continue; // fixed for real — never counted
-      if (rawStatus === 'acknowledged') {
+      const statusKeyword = uat.leadingStatusKeyword(item.status);
+      if (statusKeyword === 'resolved') continue; // fixed for real — never counted
+      if (statusKeyword === 'acknowledged') {
         acknowledged++;
         continue;
       }
@@ -1935,4 +1959,6 @@ export = {
   // #2142: exported so src/milestone.cts's archiveQuickTaskDirectories README
   // index generator shares this ONE discovery rule rather than re-deriving it.
   resolveQuickTaskSummaryFile,
+  // #6530: the plan-side twin, for init.quick --resume (src/quick-resume.cts).
+  resolveQuickTaskPlanFile,
 };
