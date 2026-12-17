@@ -245,6 +245,7 @@ tests/project-context-cli.test.cjs	baseline (#6551)
 tests/project-context.test.cjs	baseline (#6551)
 tests/project-root.test.cjs	baseline (#6551)
 tests/project-skills-manifest.test.cjs	#6719: joins the tier: it lists a symlinked skill directory on the macOS lane
+tests/protected-branch-sequential-dispatch-6594.test.cjs	#6594: joins the tier: spawns bash and git through the process seam against fixture repos
 tests/prune-orphaned-worktrees.test.cjs	baseline (#6551)
 tests/quick-batch-command-router.stdin.test.cjs	baseline (#6551)
 tests/quick-batch.test.cjs	baseline (#6551)

@@ -281,6 +281,7 @@ tests/project-context-cli.test.cjs	baseline (#6551)
 tests/project-context.test.cjs	baseline (#6551)
 tests/project-root.test.cjs	baseline (#6551)
 tests/project-skills-manifest.test.cjs	#6719: joins the tier: it lists a skill directory that is a symlink or junction, a behavior only a real Windows lane can prove
+tests/protected-branch-sequential-dispatch-6594.test.cjs	#6594: joins the tier: its bash fixture cases skip on win32, so the file is admitted for its structural cases and skip path only
 tests/quick-batch-command-router.stdin.test.cjs	baseline (#6551)
 tests/quick-batch.test.cjs	baseline (#6551)
 tests/quick-branching.test.cjs	baseline (#6551)
