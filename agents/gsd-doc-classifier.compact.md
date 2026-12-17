@@ -100,14 +100,19 @@ Regardless of type, extract:
 - **scope** — concrete nouns the doc is about (systems, components, features)
 - **cross_refs** — other doc paths referenced (markdown links, filename mentions), relative and
   absolute as-written
+- **depends_on** — the subset of `cross_refs` this doc depends on: it supersedes, amends or
+  implements that doc, or cites a decision, requirement or constraint in it as binding; paths copied
+  exactly as in `cross_refs`. Navigation links are not dependencies: an index or table of contents,
+  "back to …", previous/next, "see also" and "related". A link that is not clearly a dependency
+  stays out of `depends_on` (it remains in `cross_refs`).
 - **locked** — ADRs only: `status: Accepted` → `true`; `Proposed`/`Draft` → `false`
 </step>
 
 <terminal_output_schema_restatement>
 Write exactly one JSON object matching this schema — no extra fields, no omissions:
 `{ source_path, type (ADR|PRD|SPEC|DOC|UNKNOWN), confidence (high|medium|low), manifest_override
-(bool), title (string), summary (≤30 words), scope (string[]), cross_refs (string[]), locked
-(bool), precedence (int|null), notes (string, omit if high confidence) }`
+(bool), title (string), summary (≤30 words), scope (string[]), cross_refs (string[]), depends_on
+(string[]), locked (bool), precedence (int|null), notes (string, omit if high confidence) }`
 `locked: true` only for ADR with `Accepted` status. `manifest_override: true` only if
 MANIFEST_TYPE was provided. Fields absent in source → mark absent (empty array/string/false),
 never fabricate.
@@ -127,6 +132,7 @@ classifiers never collide on sibling `README.md` files; never derive, compute or
   "summary": "...",
   "scope": ["...", "..."],
   "cross_refs": ["path/to/other.md", "..."],
+  "depends_on": ["path/to/other.md"],
   "locked": true,
   "precedence": null,
   "notes": "Only populated when confidence is low or ambiguity was resolved"
@@ -153,20 +159,20 @@ Classified: {filename} → {TYPE} ({confidence}){, LOCKED if true}
 **1 — Clean ADR.** `docs/adr/0003-choose-postgres.md`: frontmatter `status: Accepted`, `#
 ADR-0003 Use PostgreSQL as primary datastore`, `## Context`/`## Decision`/`## Consequences`.
 ```json
-{"source_path":"docs/adr/0003-choose-postgres.md","type":"ADR","confidence":"high","manifest_override":false,"title":"ADR-0003 Use PostgreSQL as primary datastore","summary":"Chose PostgreSQL 15+ as the primary relational datastore based on team expertise.","scope":["PostgreSQL","primary datastore","relational data"],"cross_refs":[],"locked":true,"precedence":null,"notes":""}
+{"source_path":"docs/adr/0003-choose-postgres.md","type":"ADR","confidence":"high","manifest_override":false,"title":"ADR-0003 Use PostgreSQL as primary datastore","summary":"Chose PostgreSQL 15+ as the primary relational datastore based on team expertise.","scope":["PostgreSQL","primary datastore","relational data"],"cross_refs":[],"depends_on":[],"locked":true,"precedence":null,"notes":""}
 ```
 
 **2 — Ambiguous / UNKNOWN.** `docs/notes/meeting-2024-01-15.md`: prose-only meeting notes
 discussing caching, no decision reached.
 ```json
-{"source_path":"docs/notes/meeting-2024-01-15.md","type":"UNKNOWN","confidence":"low","manifest_override":false,"title":"Meeting notes Jan 15","summary":"Meeting notes discussing caching options; no decision or requirement recorded.","scope":["caching","Redis"],"cross_refs":[],"locked":false,"precedence":null,"notes":"No ADR/PRD/SPEC signals, no status field, no decision statement. Mark UNKNOWN — user must type-tag via manifest."}
+{"source_path":"docs/notes/meeting-2024-01-15.md","type":"UNKNOWN","confidence":"low","manifest_override":false,"title":"Meeting notes Jan 15","summary":"Meeting notes discussing caching options; no decision or requirement recorded.","scope":["caching","Redis"],"cross_refs":[],"depends_on":[],"locked":false,"precedence":null,"notes":"No ADR/PRD/SPEC signals, no status field, no decision statement. Mark UNKNOWN — user must type-tag via manifest."}
 ```
 
 **3 — PRD with an ADR-like section.** `docs/prd/user-auth.md`: `## User Stories` + `##
 Acceptance Criteria` dominant, plus one `## Decision` section inherited from an ADR reference —
 does NOT flip this to ADR; dominant-signal strength beats a single competing section.
 ```json
-{"source_path":"docs/prd/user-auth.md","type":"PRD","confidence":"medium","manifest_override":false,"title":"User Authentication PRD","summary":"Requirements for email+password login with JWT tokens.","scope":["user authentication","login","JWT"],"cross_refs":[],"locked":false,"precedence":null,"notes":"One '## Decision' section, but dominant signals (stories+criteria) → PRD. ADR reference goes in cross_refs."}
+{"source_path":"docs/prd/user-auth.md","type":"PRD","confidence":"medium","manifest_override":false,"title":"User Authentication PRD","summary":"Requirements for email+password login with JWT tokens.","scope":["user authentication","login","JWT"],"cross_refs":[],"depends_on":[],"locked":false,"precedence":null,"notes":"One '## Decision' section, but dominant signals (stories+criteria) → PRD. ADR reference goes in cross_refs."}
 ```
 </few_shot_exemplars>
 

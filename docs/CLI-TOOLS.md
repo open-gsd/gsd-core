@@ -1849,6 +1849,31 @@ Closes a UAT session. The file must resolve inside the project root. The verb se
 
 A frontmatter block that cannot be parsed is refused: nothing is written or committed.
 
+### `ingest-docs cycle-check --dir <classifications-dir>`
+
+```bash
+node gsd-tools.cjs query ingest-docs.cycle-check --dir <classifications-dir>
+```
+
+The dependency-cycle check `/gsd-ingest-docs` runs before it synthesizes. It reads every `*.json` classification in `--dir` (file-name order) and builds a directed graph from each classification's `depends_on` list only: the subset of `cross_refs` that document supersedes, amends or implements, or cites as binding. Navigation links (an index or table of contents, "back to …", previous/next, "see also") stay in `cross_refs` and never make an edge, so an index that links to its sections, each linking back, is not a cycle. It reads the classification files in `--dir` (the pipeline passes `{intel_dir}/classifications`, under `.planning/intel`), plus the ancestor `.planning` directories and their `config.json` that it checks to find the project root, and writes nothing.
+
+Output: `{cycles, cyclic, depth_exceeded, max_depth}`.
+
+Classifications that share a normalised `source_path` are one document: the `depends_on` entries of all of them are merged, whatever their file-name order, so a duplicate never hides a dependency.
+
+| Field | Meaning |
+|-------|---------|
+| `cycles` | One entry per set of documents that depend on each other (two or more documents, or one that depends on itself), each sorted by path. Paths are normalised (surrounding whitespace trimmed, `\` becomes `/`, then POSIX-normalised: `.` and `..` segments and repeated `/` collapse, so a leading `./` is dropped; a trailing `/` is kept), not the raw `source_path`, so match them to classifications after the same normalisation |
+| `cyclic` | Every path in `cycles`, sorted, normalised the same way; the set the synthesizer does not synthesize |
+| `depth_exceeded` | `true` when the longest dependency path holds more than `max_depth` documents; `cycles` and `cyclic` still list every cycle found |
+| `max_depth` | `50`; a path of 50 documents is accepted, 51 sets `depth_exceeded` |
+
+The depth is the longest dependency path counted in documents, measured on the graph with each set of mutually dependent documents collapsed to one step that counts as all of its documents. It does not depend on file names, `source_path` order or the order the classifications are read in: the same graph gives the same verdict under any renaming.
+
+An entry of `depends_on` is copied from the classifier's `cross_refs` as written, so it is resolved against the directory of the document that lists it (`0002-b.md` and `../prd/x.md` from `/proj/docs/adr/0001-a.md`), and only if that names no classified document is it read as written, then as a project-root path: the project root is the nearest ancestor of the absolute `--dir` that holds a `.planning` directory, so the command gives the same result from the project root, a subdirectory, the project's parent, `/` or with `--cwd` (a relative `--dir` resolves against the `--project-dir` value when given, else `--cwd`, else the invoking directory); a `--dir` with no `.planning` ancestor uses the dispatcher-resolved project root when that holds a `.planning`, and when neither names a project, the run is refused on stderr (exit 1, no stdout) naming the missing project root, rather than reporting an empty cycle list, whenever a classification with an absolute `source_path` lists a `depends_on` entry that matches no classified document without the root (a dangling entry included; a case-only match counts as a match on a case-insensitive filesystem); `docs/adr/0002-b.md` or `/docs/adr/0002-b.md` is joined to that root, so absolute `source_path` values (which the `/gsd-ingest-docs` pipeline writes) match project-root entries; a leading-slash entry also matches a relative `source_path` with the slash removed, and an entry that climbs above the project root (`/../a.md`) names nothing as a project-root path (read as written it is a filesystem-absolute path, so it matches only an absolute `source_path` spelled that way). An entry is also tried percent-decoded (`my%20doc.md` names `my doc.md`; a malformed escape keeps the raw text). A path that differs only in letter case names the classified document only when no exact match exists and the filesystem holding `--dir` is case-insensitive (probed by an `lstat` of a classification file under the other letter case, when that name is not already a directory entry; a symbolic link, or a hardlink listed under that name, is never taken as proof); on a case-sensitive filesystem such paths are distinct documents. `source_path` may be relative or absolute.
+
+The check is lenient about its input: a classification with no `depends_on`, or one that is not a list, has no edges; a blank or non-string entry, and a path that is not a classified `source_path`, are dropped (except that, with no project root, a dangling entry listed by a classification with an absolute `source_path` exits 1 as above); `./a.md` and `a.md` name the same document, `\` and `/` are the same separator, and a `?query` or `#fragment` is ignored (`specs/a.md?plain=1` names `specs/a.md`). A classification file must be a regular file (a symbolic link is refused; the file is opened with `O_NOFOLLOW`, and where that flag does not exist, as on Windows, an `lstat` before the open and a device/inode check against the opened descriptor refuse a link and a swapped file) of at most 1 MiB, `--dir` may hold at most 5000 `*.json` files, and the files together may hold at most 16 MiB (16777216 bytes; a directory of more is refused, naming the limit, before the cycle search runs). A missing `--dir` flag, an unreadable directory, a refused file or a file that is not valid JSON is refused on stderr with exit 1 and nothing on stdout.
+
 ### `todo match-phase <phase>`
 
 Ranks the pending todos in `.planning/todos/pending/*.md` by relevance to a phase. Each todo's `title:` (default `Untitled`), `area:` (default `general`) and `files:` lines are read; the rest of the body contributes its first 200 characters. Output: `{phase, matches, todo_count}`, where `matches` is `[{file, title, area, score, reasons}]` for every todo scoring above zero, highest score first, and `todo_count` is the number of pending todos read. The score is the sum of:
@@ -2547,6 +2572,7 @@ Prints, as plain text, the project instruction file a runtime reads: `.claude/CL
 | GSD2 Import | `lib/gsd2-import.cjs` | Reverse-migration importer from GSD-2 projects (backs `/gsd-import --from-gsd2`) |
 | Intel | `lib/intel.cjs` | Queryable codebase intelligence index (backs `/gsd-map-codebase --query`) |
 | Context Predicates | `lib/context-predicates.cjs` | `CONTEXT.md` predicate fact-store parser/selector (ADR-1671, #2928) — backs `query context-predicates` and `scripts/gen-context-index.cjs`'s `docs/CONTEXT-INDEX.json` drift guard |
+| Ingest Docs | `lib/ingest-docs.cjs` | Dependency-cycle check over the `/gsd-ingest-docs` classifications (#6693) — backs `query ingest-docs.cycle-check` |
 | Capability State | `lib/capability-state.cjs` | Capability-state resolver — composes install profile, surface, and config into per-capability `enabled`/`active` view |
 | Capability Writer | `lib/capability-writer.cjs` | Capability-state writer (ADR-1213) — write-side inverse; projects `--on`/`--off`/`--gate` onto surface + config substrates then re-resolves |
 | Worktree Base Ref | `lib/worktree-base-ref.cjs` | Worktree fork-base detection and `worktree base-check` / `set-baseref` commands (#683) |

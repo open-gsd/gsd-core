@@ -227,6 +227,8 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
     multiwordFlags: ['name'],
   },
   'progress.bar': { positionals: 2 },
+  // #6693: the classifications directory is read as given (--dir); the project root for root-relative entries is resolveCycleRoot's, taken from --dir with the dispatcher's resolved root as the fallback.
+  'ingest-docs.cycle-check': { positionals: 2, valueFlags: ['dir'], requiredFlags: ['dir'] },
   'stats.json': { positionals: 2 },
   'uat.classify-coverage': { positionals: 2, valueFlags: ['file', 'summary'] },
   'uat.complete-session': { positionals: 3, valueFlags: ['message'] },

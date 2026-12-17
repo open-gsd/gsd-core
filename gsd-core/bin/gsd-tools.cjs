@@ -4157,6 +4157,22 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
   }
 
+  // #6693: the deterministic dependency-cycle check the ingest-docs synthesizer runs
+  // over the classifier's `depends_on` graph. It reads the one directory of classification
+  // JSON files the caller names with --dir, and matches root-relative `depends_on` entries
+  // against the project root derived from --dir (nearest ancestor with .planning; ctx.projectRoot only as the
+  // fallback), not the working directory. A relative --dir resolves against the --project-dir value when given, else --cwd, else the invoking directory.
+  function routeIngestDocs({ args, cwd, raw, error, ctx, invokingCwd }) {
+    const subcommand = args[1];
+    if (subcommand === 'cycle-check') {
+      const ingestDocs = require('./lib/ingest-docs.cjs');
+      const options = parseNamedArgsOrExit(args, specFor('ingest-docs.cycle-check'), error);
+      ingestDocs.cmdIngestDocsCycleCheck(options, raw, { projectRoot: ctx.projectRoot, cwd: invokingCwd || cwd });
+    } else {
+      error('Unknown ingest-docs subcommand. Available: cycle-check', ERROR_REASON.SDK_UNKNOWN_COMMAND);
+    }
+  }
+
   function routeStats({ args, raw, error, ctx }) {
     parseNamedArgsOrExit(args, specFor('stats.json'), error);
     const subcommand = args[1] || 'json';
@@ -5585,6 +5601,7 @@ const HOST_COMMAND_ROUTERS = {
     'milestone': routeMilestone,
     'progress': routeProgress,
     'uat': routeUat,
+    'ingest-docs': routeIngestDocs,
     'stats': routeStats,
     'todo': routeTodo,
     'scaffold': routeScaffold,
@@ -5948,7 +5965,7 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   'config-ensure-section, config-get, config-new-project, config-path, config-set, migrate-config, normalize-test-command, resolve-package-manager, ' +
   'context-predicates, current-timestamp, detect-custom-files, docs-init, drift-guard, effort, extract-messages, find-phase, ' +
   'from-gsd2, frontmatter, gap-analysis, generate-claude-md, generate-claude-profile, ' +
-  'generate-dev-preferences, generate-slug, graphify, history-digest, init, intel, lane-evidence-clear, lane-evidence-persist, lane-evidence-read, ' +
+  'generate-dev-preferences, generate-slug, graphify, history-digest, ingest-docs, init, intel, lane-evidence-clear, lane-evidence-persist, lane-evidence-read, ' +
   'capability, classify-confidence, git, learnings, list-seeds, list-todos, loop, milestone, package-legitimacy, phase, phase-plan-index, phases, planning, profile-questionnaire, ' +
   'profile-sample, progress, project-instruction-file, prompt-budget, quick-batch, quick-tasks-append, quick-tasks-migrate, requirements, research-plan, research-store, resolve-granularity, resolve-model, restore-custom-files, roadmap, runtime-identity, scaffold, smart-entry, state, ' +
   'config-set-model-profile, dispatch-capacity, dispatch-isolation, dispatch-should-flatten, inspect-dispatch-isolation, record-dispatch-isolation, estimate-calibrate, estimate-calibration, estimate-check, resolve-agent, resolve-dispatch-type, ' +

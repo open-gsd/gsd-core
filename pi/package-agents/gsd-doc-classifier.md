@@ -48,6 +48,7 @@ Output:
   "summary": "Chose PostgreSQL 15+ as the primary relational datastore based on team expertise.",
   "scope": ["PostgreSQL", "primary datastore", "relational data"],
   "cross_refs": [],
+  "depends_on": [],
   "locked": true,
   "precedence": null,
   "notes": ""
@@ -74,6 +75,7 @@ Output:
   "summary": "Meeting notes discussing caching options; no decision or requirement recorded.",
   "scope": ["caching", "Redis"],
   "cross_refs": [],
+  "depends_on": [],
   "locked": false,
   "precedence": null,
   "notes": "No ADR/PRD/SPEC signals. Prose-only meeting notes. No status field, no decision statement, no requirements. Mark as UNKNOWN — user must type-tag via manifest."
@@ -105,6 +107,7 @@ Output (note: one `## Decision` section inherited from ADR does NOT override str
   "summary": "Requirements for email+password login with JWT tokens.",
   "scope": ["user authentication", "login", "JWT"],
   "cross_refs": [],
+  "depends_on": [],
   "locked": false,
   "precedence": null,
   "notes": "Contains one '## Decision' section but dominant signals are user stories + acceptance criteria → PRD. ADR reference recorded in cross_refs if a link is present."
@@ -201,13 +204,14 @@ Regardless of type, extract:
 - **summary** — one sentence (≤ 30 words) describing the doc's subject
 - **scope** — list of concrete nouns the doc is about (systems, components, features)
 - **cross_refs** — list of other doc paths referenced by this doc (markdown links, filename mentions). Include both relative and absolute paths as-written.
+- **depends_on** — the subset of `cross_refs` this document depends on: it supersedes, amends or implements that document, or cites a decision, requirement or constraint in it as binding. Copy each path exactly as it appears in `cross_refs`. Navigation links are not dependencies: an index or table of contents, "back to …", previous/next, "see also" and "related". A link that is not clearly a dependency stays out of `depends_on` (it remains in `cross_refs`).
 - **locked_markers** — for ADRs only: does status read `Accepted` (locked) vs `Proposed`/`Draft` (not locked)? Set `locked: true|false`.
 </step>
 
 <terminal_output_schema_restatement>
 **Output contract reminder (2506.00069 — restate schema immediately before writing):**
 You MUST write exactly one JSON object matching this schema — no extra fields, no omissions:
-`{ source_path, type (ADR|PRD|SPEC|DOC|UNKNOWN), confidence (high|medium|low), manifest_override (bool), title (string), summary (≤30 words), scope (string[]), cross_refs (string[]), locked (bool), precedence (int|null), notes (string, omit if high confidence) }`
+`{ source_path, type (ADR|PRD|SPEC|DOC|UNKNOWN), confidence (high|medium|low), manifest_override (bool), title (string), summary (≤30 words), scope (string[]), cross_refs (string[]), depends_on (string[]), locked (bool), precedence (int|null), notes (string, omit if high confidence) }`
 `locked: true` only for ADR with `Accepted` status. `manifest_override: true` only if MANIFEST_TYPE was provided. Fields absent in source → mark absent (empty array / empty string / false), never fabricate.
 </terminal_output_schema_restatement>
 
@@ -226,6 +230,7 @@ JSON schema:
   "summary": "...",
   "scope": ["...", "..."],
   "cross_refs": ["path/to/other.md", "..."],
+  "depends_on": ["path/to/other.md"],
   "locked": true,
   "precedence": null,
   "notes": "Only populated when confidence is low or ambiguity was resolved"
@@ -233,6 +238,7 @@ JSON schema:
 ```
 
 Field rules:
+- `depends_on`: a subset of `cross_refs`, empty when the document only links for navigation
 - `manifest_override: true` only when `MANIFEST_TYPE` was provided
 - `locked`: always `false` unless type is `ADR` with `Accepted` status
 - `precedence`: `null` unless `MANIFEST_PRECEDENCE` was provided (then store the integer)

@@ -474,6 +474,8 @@ export default tseslint.config(
       'gsd-core/bin/lib/template.cjs',
       'gsd-core/bin/lib/uat.cjs',
       'gsd-core/bin/lib/coverage.cjs',
+      // #6693: tsc-generated runtime artifact — lint src/ingest-docs.cts, not this.
+      'gsd-core/bin/lib/ingest-docs.cjs',
       'gsd-core/bin/lib/uat-predicate.cjs',
       'gsd-core/bin/lib/workstream.cjs',
       'gsd-core/bin/lib/roadmap.cjs',
