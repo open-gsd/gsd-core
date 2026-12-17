@@ -157,6 +157,7 @@ module.exports = {
   "tests/hooks-crash-policy.test.cjs",
   "tests/hooks-opt-in.test.cjs",
   "tests/in-process-cli.test.cjs",
+  "tests/ingest-docs-dependency-cycles-6693.test.cjs",
   "tests/init-manager.test.cjs",
   "tests/init.test.cjs",
   "tests/install-fs-adapter-seam.test.cjs",
