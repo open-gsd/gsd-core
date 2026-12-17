@@ -7272,6 +7272,34 @@ function definesFunction(tokens) {
 // The separators that end a command for good: what follows one cannot supply the words of the command before it.
 const LIST_SEPS = new Set([';', '\n', '&&', '||', '&']);
 
+// A map from segment number to value, for the numbers tokenize gives out: 0 up, each one used. An array holds them,
+// so grouping a long command's tokens, done again in every reading of it, hashes nothing (#5492). A segment with no
+// value reads as undefined, as in a Map.
+class SegmentMap {
+  constructor() {
+    this.slots = [];
+  }
+
+  has(seg) {
+    return this.slots[seg] !== undefined;
+  }
+
+  get(seg) {
+    return this.slots[seg];
+  }
+
+  set(seg, value) {
+    while (this.slots.length < seg) this.slots.push(undefined);
+    this.slots[seg] = value;
+    return this;
+  }
+
+  // The segments holding a value, in order, as a Map's keys() gives those set in order.
+  * keys() {
+    for (let seg = 0; seg < this.slots.length; seg++) if (this.slots[seg] !== undefined) yield seg;
+  }
+}
+
 // The scan of `command` itself (scanCommand). A segment keeps the search carve-out only when the command's first
 // unseen word (unseenAt) lies after the list separator that ends it (`grep …; echo $?`).
 function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenAt, joined) {
@@ -7294,9 +7322,9 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenA
   // segment's seg and must reach the shell even though a data heredoc sits
   // between other separators. Heredocs are kept OUT of `words` so a data body
   // is never operand-checked (`cat <<EOF\n.env\nEOF` stays allowed).
-  const bySeg = new Map();
+  const bySeg = new SegmentMap();
   const heredocsBySeg = new Map();
-  const sepAfter = new Map();
+  const sepAfter = new SegmentMap();
   const writtenInto = new Set();
   let maxSeg = 0;
   for (const t of tokens) {
