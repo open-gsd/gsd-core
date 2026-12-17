@@ -1412,7 +1412,7 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
   });
 
   /**
-   * #6115: a `${…}` whose text before its first `}` holds a quote, a backslash, a backtick, a `$(`,
+   * #6115: a `${…}` whose text before its first `}` holds a quote, a backslash other than a line continuation, a backtick, a `$(`,
    * a `<(`, a `>(` or another `${` goes through the bash, zsh and dash readings, which pair its
    * braces and scan the `$( )`, backtick, `<( )` and `>( )` commands in its word. In process
    * (scanBashReadings), so the rows add no hook spawns.

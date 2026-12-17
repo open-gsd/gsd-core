@@ -309,8 +309,8 @@ const MAX_NESTING_DEPTH = 3;
 // plain words costs about 9 times its length, and one whose word holds a `$( )`
 // as long as the command about 25 times. The readings' pairing of the braces of
 // nested `${…}` words is charged to readerSteps, the reader budget
-// setCommandBudget sets to this size, so `echo` with 700 nested `${x:-` words
-// (4,206 characters) spends it and is denied as `command-too-complex`); a nested body that holds one (`$( )`, backticks, `<( )`,
+// setCommandBudget sets to this size, so `echo` with 683 nested `${x:-` words
+// (4,104 characters) spends it and is denied as `command-too-complex`); a nested body that holds one (`$( )`, backticks, `<( )`,
 // `eval`, `bash -c`, a heredoc or here-string fed to a shell) costs 8 times its
 // own length on top, at each level; and a command holding `<<` is scanned
 // again under #5513's other heredoc readings (findSecretReadUnderOtherReadings),
@@ -5249,7 +5249,7 @@ function findDebuggerCliSpawnEitherWay(command) {
 // `$'…'` word with no value to check (tokenize's `unreadable`) — or null. A command holding dollar-quoting,
 // a run of `$` before `{` or `(` (where bash and zsh read the run
 // differently, tokenize), or a `${…}` whose text before its first `}` holds a
-// quote, a backslash, a backtick, a `$(`, a `<(`, a `>(` or another `${` (#6115,
+// quote, a backslash other than a line continuation, a backtick, a `$(`, a `<(`, a `>(` or another `${` (#6115,
 // paramWordNeedsReading),
 // is scanned under every reading (see the
 // dollar-quoting section): bash's, zsh's and dash's readings first, then the
@@ -5748,8 +5748,9 @@ function probeBudgetLent(trigger) {
 // nested `${` comes before that `}`: then it looks for bash's close within NESTED_CLOSE_WINDOW and, where it finds one,
 // scans the commands in the word (tokenize, #6899).
 // A `${…}` whose text
-// before that `}` holds a quote, a backslash or a backtick (`${x:-'}'}`, where the quoted `}` does not end it), a `$(`, a
-// `<(` or a `>(` (`${x-$(cat .env)}`, `${x-<(cat .env)}`), or another `${` (`${x-${y} #}`, which ends at the second `}`),
+// before that `}` holds a quote, a backslash other than a line continuation, or a backtick (`${x:-'}'}`, where the
+// quoted `}` does not end it), a `$(`, a `<(` or a `>(` (`${x-$(cat .env)}`, `${x-<(cat .env)}`), or another `${`
+// (`${x-${y} #}`, which ends at the second `}`),
 // sends the command through the readings, which pair the braces and scan the `$( )`, backtick, `<( )` and `>( )` commands in
 // the word (ansiCBraceClose).
 // One pass, so the test stays linear in the command.
