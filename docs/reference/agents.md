@@ -60,7 +60,7 @@ GSD uses a multi-agent architecture where thin orchestrators (workflow files) sp
 
 | Property | Value |
 |----------|-------|
-| **Spawned by** | `/gsd-plan-phase` |
+| **Spawned by** | `/gsd-plan-phase`, `/gsd-quick`, `/gsd-quick-batch` |
 | **Parallelism** | 4 instances (same focus areas as project researcher) |
 | **Tools** | Read, Write, Edit, Bash, Grep, Glob, Skill, WebSearch, WebFetch, mcp__context7__*, mcp__plugin_context7_context7__*, mcp__firecrawl__*, mcp__exa__*, mcp__tavily__*, mcp__ref__*, mcp__jina__*, mcp__perplexity__*, mcp__serply__*, mcp__keenable__*, mcp__webrouter__* |
 | **Model (balanced)** | Sonnet |
@@ -195,7 +195,7 @@ GSD uses a multi-agent architecture where thin orchestrators (workflow files) sp
 
 | Property | Value |
 |----------|-------|
-| **Spawned by** | `/gsd-new-project` |
+| **Spawned by** | `/gsd-new-project`, `/gsd-new-milestone`, `/gsd-ingest-docs` |
 | **Parallelism** | Single instance |
 | **Tools** | Read, Edit, Write, Bash, Glob, Grep, Skill |
 | **Model (balanced)** | Sonnet |
@@ -241,7 +241,7 @@ GSD uses a multi-agent architecture where thin orchestrators (workflow files) sp
 
 | Property | Value |
 |----------|-------|
-| **Spawned by** | `/gsd-plan-phase` (verification loop, max 3 iterations) |
+| **Spawned by** | `/gsd-plan-phase` (verification loop, max 3 iterations), `/gsd-quick`, `/gsd-quick-batch` |
 | **Parallelism** | Single instance (iterative) |
 | **Tools** | Read, Bash, Glob, Grep, Skill |
 | **Disallowed Tools** | Write, Edit, MultiEdit |

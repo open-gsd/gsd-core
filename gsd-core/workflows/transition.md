@@ -253,6 +253,7 @@ if [ -e "${_SUMMARIES[0]}" ]; then cat "${_SUMMARIES[@]}"; fi
 4. **Decisions to log?**
    - Extract decisions from SUMMARY.md files
    - Add to Key Decisions table with outcome if known
+   - Leave a `🔒 Locked (ADR)` outcome unchanged when rewriting outcomes
 
 5. **"What This Is" still accurate?**
    - If the product has meaningfully changed, update the description
