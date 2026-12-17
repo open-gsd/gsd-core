@@ -1,0 +1,49 @@
+'use strict';
+
+/**
+ * Real-process tests for scripts/gen-emitted-baseline.cjs's worker pool (#7252).
+ *
+ * Each test here starts real `gen-emitted-baseline --family` worker processes, because
+ * its subject is the process boundary: the exit code a worker reports to the pool, and
+ * the manifests that cross that boundary compared with the in-process measurement.
+ * Everything in the pool that needs no process (argument parsing, the pool itself,
+ * signal handling, failure messages, the worker's output writer) is tested with fakes in
+ * tests/emitted-attribution.test.cjs.
+ */
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const { cleanup, createTempDir } = require('./helpers.cjs');
+const { ExitError } = require('../scripts/lib/cli-exit.cjs');
+const genBaseline = require('../scripts/gen-emitted-baseline.cjs');
+const { currentManifests, MANIFEST_FAMILIES, REPO_ROOT } = require('./helpers/emitted-runtime.cjs');
+
+test('real worker process: an unknown family makes the worker exit 2 and the pool reports it', async () => {
+  const tmp = createTempDir('gsd-test-7252-unknown-family-');
+  try {
+    await assert.rejects(
+      genBaseline.measureFamilyInWorker(REPO_ROOT, 'no-such-family', path.join(tmp, 'w.json')),
+      (err) => err instanceof ExitError && err.code === 1 && /\(exit 2\)/.test(err.message) && /unknown family/.test(err.message),
+    );
+  } finally {
+    cleanup(tmp);
+  }
+});
+
+// The worker runs currentManifests itself with a one-name families filter, so every family
+// takes the same code path as the in-process measurement. The whole 19-family run was
+// compared locally (concurrent vs --jobs 1 artifacts deep-equal); this test samples two
+// families because 19 extra real installs would dominate this file's run time.
+test('real worker processes: two families fanned out equal the in-process measurement', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('emitted parity is asserted on macOS + Linux; Windows install output is platform-specific');
+    return;
+  }
+  const families = ['claude-local', 'codex'];
+  const fanned = await genBaseline.measureFamiliesParallel(REPO_ROOT, 2, { families });
+  assert.deepStrictEqual(fanned, currentManifests({ repoRoot: REPO_ROOT, families }));
+  const order = MANIFEST_FAMILIES.map((f) => f.name).filter((name) => families.includes(name));
+  assert.deepEqual(Object.keys(fanned), order);
+});

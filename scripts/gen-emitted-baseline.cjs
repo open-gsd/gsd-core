@@ -65,12 +65,18 @@
  * spawn, which runMinimalInstall bounds inside the worker; stdin is closed. The whole
  * generator is bounded by buildBaselineAtRef's EMITTED_RUNTIME_BUILD_TIMEOUT_MS, and on
  * posix that bound's SIGTERM reaches the generator's handler (SIGTERM, SIGINT and SIGHUP
- * are handled): it kills each live worker's process group, removes the temp dir, starts
- * no further worker and re-raises the signal so the generator terminates by it. On win32
+ * are handled): it kills each live worker's process group and starts no further worker;
+ * once every killed worker has exited it removes the temp dir and re-raises the signal so
+ * the generator terminates by it. A worker listens for those signals too
+ * (deferTerminationUntilIdle), so it exits only after its installer has, and the
+ * generator's cleanup never races a writer. On win32
  * spawnSync's timeout terminates the generator without running a JS handler, so live
- * workers outlive it, each still bounded by the installer bound inside it. Other
- * terminations (SIGKILL, SIGQUIT) leave workers bounded the same way, and unable to
- * recreate the temp dir: a worker never creates its output directory.
+ * workers outlive it, each still bounded by the installer bound inside it. Each worker's
+ * TMPDIR/TEMP/TMP point inside the generator's temp dir, so a handled signal removes the
+ * workers' install roots too. On SIGKILL, SIGQUIT or a win32 timeout no handler runs, so
+ * the generator's temp dir (with the workers' install roots in it) is left behind; the
+ * orphaned workers stay bounded by their installer bound and never create directories
+ * outside it.
  *
  * Every git subprocess is bounded (CLAUDE.md → KNOWN DEFECTS: unbounded subprocesses
  * hang CI silently).
@@ -241,10 +247,24 @@ function measureFamilyInWorker(dir, family, outFile, live = new Set(), { spawn =
   return new Promise((resolve, reject) => {
     const args = [__filename, '--dir', dir, '--family', family, '--out', outFile];
     const fail = (message) => reject(new ExitError(1, `gen-emitted-baseline: family ${family} failed ${message}`));
+    // The worker's install roots (os.tmpdir() mkdtemp) live inside the pool's temp dir,
+    // which a handled signal and the pool's `finally` remove. The parent dir must already
+    // exist, so this is deliberately not recursive.
+    const workerTmp = path.join(path.dirname(outFile), `w-${family}`);
+    try {
+      fs.mkdirSync(workerTmp);
+    } catch (mkdirError) {
+      fail(`(temp dir): ${mkdirError.message}`);
+      return;
+    }
     const child = spawn(
       process.execPath,
       args,
-      { encoding: 'utf8', detached: process.platform !== 'win32' },
+      {
+        encoding: 'utf8',
+        detached: process.platform !== 'win32',
+        env: { ...process.env, TMPDIR: workerTmp, TEMP: workerTmp, TMP: workerTmp },
+      },
       (error, _stdout, stderr) => {
         live.delete(child);
         const tail = String(stderr || '').slice(-STDERR_TAIL_CHARS);
@@ -283,19 +303,20 @@ async function measureFamiliesParallel(dir, jobs, {
     }
   };
   let terminatedWith = null;
+  let terminatedSignal = null;
   const terminated = () => new ExitError(terminatedWith, `gen-emitted-baseline: terminated (exit ${terminatedWith})`);
   const unlisten = () => {
     for (const sig of Object.keys(SIGNAL_EXIT)) signals.removeListener(sig, onSignal);
   };
+  // Cleanup waits for the pool to settle, i.e. for every killed worker to have exited:
+  // killpg delivered SIGTERM to each worker's installer at the same instant, so by then no
+  // process of the group is still writing into the temp dir. Re-raising only after cleanup
+  // keeps the default action from cutting it short.
   function onSignal(sig) {
     terminatedWith = SIGNAL_EXIT[sig] ?? 143;
+    terminatedSignal = sig;
     for (const child of live) killWorker(child);
-    removeTmp();
-    // With this function's listeners gone, the re-raised signal takes Node's default action
-    // unless the process has another listener for it, in which case that listener receives
-    // it and the pool rejects with the signal's exit code.
     unlisten();
-    exit(sig);
   }
   for (const sig of Object.keys(SIGNAL_EXIT)) signals.on(sig, onSignal);
   try {
@@ -308,13 +329,52 @@ async function measureFamiliesParallel(dir, jobs, {
     const results = new Map(parts.map((part) => [part.family, part.manifest]));
     return assembleManifests(names, results);
   } catch (error) {
-    // The killed workers' failures are the signal's doing: report the signal's code.
-    if (terminatedWith !== null) throw terminated();
+    // The killed workers' failures are the signal's doing: clean up, then re-raise the
+    // signal (with this function's listeners gone it takes Node's default action unless the
+    // process has another listener for it, in which case the pool rejects with the signal's
+    // exit code).
+    if (terminatedWith !== null) {
+      removeTmp();
+      exit(terminatedSignal);
+      throw terminated();
+    }
     throw error;
   } finally {
     unlisten();
     removeTmp();
   }
+}
+
+/**
+ * Write a worker's `{family, manifest}` to `out`. The parent always creates the output
+ * directory (its mkdtemp dir); a worker that outlives its generator must not recreate it.
+ */
+function writeWorkerOutput(out, family, manifest) {
+  try {
+    fs.writeFileSync(out, `${JSON.stringify({ family, manifest })}\n`, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new ExitError(1, `gen-emitted-baseline: worker output directory is gone: ${path.dirname(out)}`);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Make a worker's termination wait until it is idle. A JS signal listener cannot run
+ * while the worker is blocked in spawnSync on its installer, and the generator's group
+ * SIGTERM has already reached that installer; so the listener runs only after spawnSync
+ * has returned (installer dead, runMinimalInstall's own cleanup done), and re-raising
+ * then terminates the worker strictly after its installer. The listeners remove
+ * themselves first so the re-raised signal takes Node's default action.
+ */
+function deferTerminationUntilIdle(signals = process, raise = (sig) => process.kill(process.pid, sig)) {
+  const names = Object.keys(SIGNAL_EXIT);
+  const onSignal = (sig) => {
+    for (const name of names) signals.removeListener(name, onSignal);
+    raise(sig);
+  };
+  for (const name of names) signals.on(name, onSignal);
 }
 
 async function main() {
@@ -326,6 +386,7 @@ async function main() {
 
   if (family !== null) {
     // Worker mode (#7252): measure ONE family; the parent already built the hooks.
+    deferTerminationUntilIdle();
     let manifest;
     try {
       manifest = currentManifests({ repoRoot: dir, families: [family] })[family];
@@ -333,16 +394,7 @@ async function main() {
       if (error.code === 'UNKNOWN_FAMILY') throw new ExitError(2, `gen-emitted-baseline: ${error.message}`);
       throw error;
     }
-    // The parent always creates the output directory (its mkdtemp dir); a worker that
-    // outlives its generator must not recreate it.
-    try {
-      fs.writeFileSync(out, `${JSON.stringify({ family, manifest })}\n`, 'utf8');
-    } catch (error) {
-      if (error.code === 'ENOENT') {
-        throw new ExitError(1, `gen-emitted-baseline: worker output directory is gone: ${path.dirname(out)}`);
-      }
-      throw error;
-    }
+    writeWorkerOutput(out, family, manifest);
     return 0;
   }
 
@@ -388,6 +440,8 @@ module.exports = {
   assembleManifests,
   runPool,
   killWorker,
+  writeWorkerOutput,
+  deferTerminationUntilIdle,
   measureFamilyInWorker,
   defaultJobs,
   measureFamiliesParallel,

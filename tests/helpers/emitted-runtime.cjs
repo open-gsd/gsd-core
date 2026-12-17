@@ -950,18 +950,18 @@ function measuredPackageVersion(repoRoot) {
 function selectFamilies(families) {
   if (families === undefined) return MANIFEST_FAMILIES;
   if (!Array.isArray(families) || families.length === 0) {
-    throw new Error(`currentManifests: families must be a non-empty array of family names, got ${JSON.stringify(families)}`);
+    throw new Error(`selectFamilies: families must be a non-empty array of family names, got ${JSON.stringify(families)}`);
   }
   const known = new Set(MANIFEST_FAMILIES.map((f) => f.name));
   const seen = new Set();
   for (const name of families) {
     if (!known.has(name)) {
-      const err = new Error(`currentManifests: unknown family ${JSON.stringify(name)} (known: ${[...known].join(', ')})`);
+      const err = new Error(`selectFamilies: unknown family ${JSON.stringify(name)} (known: ${[...known].join(', ')})`);
       err.code = 'UNKNOWN_FAMILY';
       throw err;
     }
     if (seen.has(name)) {
-      throw new Error(`currentManifests: duplicate family ${JSON.stringify(name)}`);
+      throw new Error(`selectFamilies: duplicate family ${JSON.stringify(name)}`);
     }
     seen.add(name);
   }

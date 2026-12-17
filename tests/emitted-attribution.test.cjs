@@ -3586,9 +3586,11 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
       assert.equal(signals.listenerCount(signal), 1);
       signals.emit(signal, signal);
       assert.deepEqual(killed, ['SIGTERM', 'SIGTERM']);
-      assert.deepEqual(exits, [signal]);
+      // The signal is re-raised only after the killed workers have settled.
+      assert.deepEqual(exits, []);
       // The workers' failures are reported as the signal's exit code, not as a worker failure.
       await assert.rejects(pool, (err) => err instanceof ExitError && err.code === code && /terminated/.test(err.message));
+      assert.deepEqual(exits, [signal]);
       for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) assert.equal(signals.listenerCount(sig), 0);
       assert.equal(fs.existsSync(outDirs[0]), false, 'the temp dir is removed');
     }
@@ -3675,6 +3677,42 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
     ));
   });
 
+  test('measureFamilyInWorker: the worker installs under a TMPDIR inside the pool temp dir', async () => {
+    const dir = createTempDir('gsd-test-7252-tmpdir-');
+    try {
+      const seen = [];
+      const pending = genBaseline.measureFamilyInWorker(REPO_ROOT, 'codex', path.join(dir, 'never-written.json'), new Set(), {
+        spawn: (_cmd, _args, opts, callback) => {
+          seen.push({ env: opts.env, existed: fs.existsSync(path.join(dir, 'w-codex')) });
+          setImmediate(() => callback({ code: 1, signal: null, killed: false }, '', ''));
+          return { stdin: { end() {} } };
+        },
+      });
+      await assert.rejects(pending, ExitError);
+      assert.equal(seen.length, 1);
+      for (const key of ['TMPDIR', 'TEMP', 'TMP']) assert.equal(seen[0].env[key], path.join(dir, 'w-codex'));
+      assert.equal(seen[0].existed, true, 'the worker temp dir exists at spawn time');
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  test('measureFamilyInWorker: an unusable pool temp dir fails before spawning', async () => {
+    const dir = createTempDir('gsd-test-7252-nodir-');
+    try {
+      let spawned = 0;
+      await assert.rejects(
+        genBaseline.measureFamilyInWorker(REPO_ROOT, 'codex', path.join(dir, 'missing', 'w.json'), new Set(), {
+          spawn: () => { spawned++; return { stdin: { end() {} } }; },
+        }),
+        (err) => err instanceof ExitError && err.code === 1 && /\(temp dir\)/.test(err.message),
+      );
+      assert.equal(spawned, 0);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
   test('measureFamilyInWorker: the child is live while pending and removed after', async () => {
     const live = new Set();
     await withFake({ code: 1, signal: null, killed: false }, 'x', async (pending) => {
@@ -3684,12 +3722,24 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
     }, live);
   });
 
-  test('measureFamilyInWorker: a worker whose output directory is gone fails without recreating it', { timeout: HEAVY_REAL_TREE_TEST_TIMEOUT_MS }, async () => {
+  test('deferTerminationUntilIdle: one listener per signal, each re-raises once and unlistens', () => {
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
+      const signals = new EventEmitter();
+      const raised = [];
+      genBaseline.deferTerminationUntilIdle(signals, (sig) => raised.push(sig));
+      for (const name of ['SIGTERM', 'SIGINT', 'SIGHUP']) assert.equal(signals.listenerCount(name), 1);
+      signals.emit(signal, signal);
+      assert.deepEqual(raised, [signal]);
+      for (const name of ['SIGTERM', 'SIGINT', 'SIGHUP']) assert.equal(signals.listenerCount(name), 0);
+    }
+  });
+
+  test('writeWorkerOutput: a missing output directory fails without being recreated', () => {
     const tmp = createTempDir('gsd-test-7252-gone-dir-');
     try {
-      await assert.rejects(
-        genBaseline.measureFamilyInWorker(REPO_ROOT, 'claude-local', path.join(tmp, 'gone', 'w.json')),
-        (err) => err instanceof ExitError && err.code === 1 && /\(exit 1\)/.test(err.message) && /output directory is gone/.test(err.message),
+      assert.throws(
+        () => genBaseline.writeWorkerOutput(path.join(tmp, 'gone', 'w.json'), 'codex', { a: 1 }),
+        (err) => err instanceof ExitError && err.code === 1 && /output directory is gone/.test(err.message),
       );
       assert.equal(fs.existsSync(path.join(tmp, 'gone')), false);
     } finally {
@@ -3697,13 +3747,12 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
     }
   });
 
-  test('measureFamilyInWorker: a real worker given an unknown family exits 2', async () => {
-    const tmp = createTempDir('gsd-test-7252-unknown-family-');
+  test('writeWorkerOutput: an existing directory receives the family and manifest as JSON', () => {
+    const tmp = createTempDir('gsd-test-7252-write-out-');
     try {
-      await assert.rejects(
-        genBaseline.measureFamilyInWorker(REPO_ROOT, 'no-such-family', path.join(tmp, 'w.json')),
-        (err) => err instanceof ExitError && err.code === 1 && /\(exit 2\)/.test(err.message) && /unknown family/.test(err.message),
-      );
+      const out = path.join(tmp, 'w.json');
+      genBaseline.writeWorkerOutput(out, 'codex', { a: 1 });
+      assert.deepEqual(JSON.parse(fs.readFileSync(out, 'utf8')), { family: 'codex', manifest: { a: 1 } });
     } finally {
       cleanup(tmp);
     }
@@ -3725,22 +3774,6 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
       () => selectFamilies(['no-such-family']),
       (err) => err.code === 'UNKNOWN_FAMILY' && /no-such-family/.test(err.message),
     );
-  });
-
-  // The worker runs currentManifests itself with a one-name families filter, so every family
-  // takes the same code path as the in-process measurement. The whole 19-family run was
-  // compared locally (concurrent vs --jobs 1 artifacts deep-equal); this test samples two
-  // families because 19 extra real installs on a loaded bench approach the per-test bound.
-  test('measureFamiliesParallel over two families equals the in-process measurement', { timeout: HEAVY_REAL_TREE_TEST_TIMEOUT_MS }, async (t) => {
-    if (process.platform === 'win32') {
-      t.skip('emitted parity is asserted on macOS + Linux; Windows install output is platform-specific');
-      return;
-    }
-    const families = ['claude-local', 'codex'];
-    const fanned = await genBaseline.measureFamiliesParallel(REPO_ROOT, 2, { families });
-    assert.deepStrictEqual(fanned, currentManifests({ repoRoot: REPO_ROOT, families }));
-    const order = MANIFEST_FAMILIES.map((f) => f.name).filter((name) => families.includes(name));
-    assert.deepEqual(Object.keys(fanned), order);
   });
 });
 

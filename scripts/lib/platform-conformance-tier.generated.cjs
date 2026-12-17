@@ -128,6 +128,7 @@ module.exports = {
   "tests/gate-tdd-review-order-5275.test.cjs",
   "tests/gate-ui-safety.unit.test.cjs",
   "tests/gemini-runtime-removed.test.cjs",
+  "tests/gen-emitted-baseline.process.test.cjs",
   "tests/git-base-branch.test.cjs",
   "tests/git-head-tree.test.cjs",
   "tests/git-layout-parity.process.test.cjs",
