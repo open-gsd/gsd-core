@@ -973,6 +973,34 @@ function ansiCQuoteEnd(str, i) {
   return i < str.length ? i : -1;
 }
 
+// #6115: under dash's reading, the index in the `${…}` whose text starts at `i` from which its word is read. dash 0.5.12
+// reads the parameter (a name, digits, or one of `@*#?$!-`) and then takes the character after it, or the two after
+// it when the first is `:`, as the operator whether or not it is one, so a backslash, a quote or a `$` there opens
+// nothing: `${x:-${x\} # }| cat .env` and `${x:-${x'} # }| cat .env` run the read in dash. A `}` there ends the
+// `${…}` (`${x}`), but not after a `:`. `${#name` is a length and takes nothing after the name. A character after
+// the `${` that is none of these is taken and the word starts after it. The `\<newline>` continuations dash deletes are passed over.
+function dashWordStart(str, i) {
+  let p = afterContinuations(str, i);
+  const c = str[p] || '';
+  if (c === '' || c === '}') return p;
+  const name = (q) => {
+    const re = /[A-Za-z_]/.test(str[q] || '') ? /[A-Za-z0-9_]/ : /[0-9]/;
+    while (q < str.length && re.test(str[q])) q = afterContinuations(str, q + 1);
+    return q;
+  };
+  if (/[A-Za-z0-9_]/.test(c)) {
+    p = name(p);
+  } else {
+    const after = afterContinuations(str, p + 1);
+    if (c === '#' && /[A-Za-z0-9_]/.test(str[after] || '')) return name(after);
+    if (!'@*#?$!-'.includes(c)) return after;
+    p = after;
+  }
+  if (str[p] === '}') return p;
+  if (str[p] === ':') p = afterContinuations(str, p + 1);
+  return p < str.length ? afterContinuations(str, p + 1) : p;
+}
+
 // Index of the `}` closing a `${` opened just before `i`, under the reading
 // `shell`, or -1 when none does. `inDq` is set for a `${…}` inside "…". The
 // shells read quoting inside `${…}`, so a `}` inside "…", a `$( )`, `<( )`
@@ -984,8 +1012,12 @@ function ansiCQuoteEnd(str, i) {
 // zsh, where bash reads on (bracePatternOp). A `${` inside is read the same
 // way, by its own operator, and a `$(` opens a substitution, each after a run
 // of `$` paired as the reading pairs one (tokenize), except that zsh opens a
-// `${` after any run outside "…". bash also skips a `<( )` or `>( )` within
-// "…" whole, and can run it there. The commands of each `$( )`, `<( )` and
+// `${` after any run outside "…". bash also skips a `<( )` or `>( )` whole,
+// within "…" too, and can run it there; dash has no process substitution and
+// zsh reads a `<(` in a `${…}` word as text, so their readings do not open
+// one there (`${x:-$(cat .env)<(}` ends at its `}` in both). dash reads the
+// parameter's name and then one more character before it reads the word
+// (dashWordStart). The commands of each `$( )`, `<( )` and
 // backtick span inside go to `nested`, when given: the shell runs them when
 // it expands the `${…}` (`echo ${x:-`cat .env`}`); tokenize keeps them only
 // when the `${…}` closes. The rest of its text is not scanned
@@ -1016,6 +1048,7 @@ function ansiCBraceClose(str, i, shell, nested, inDq) {
   const quotes = !inDq || shell === 'bash' || (shell === 'dash' && bracePatternOp(str, i));
   const span = (from, to) => { if (nested) nested.push(str.slice(from, to)); return to + 1; };
   let read = i;
+  if (shell === 'dash') i = dashWordStart(str, i);
   while (i < str.length) {
     chargeReader(i + 1 - read);
     read = i + 1;
@@ -1037,10 +1070,12 @@ function ansiCBraceClose(str, i, shell, nested, inDq) {
       const j = doubleQuoteEnd(str, i + 1, shell, nested);
       if (j >= str.length) return unclosed(str, read);
       i = j + 1;
-    } else if ((ch === '<' || ch === '>') && str[i + 1] === '(' && (!inDq || shell === 'bash')) {
-      const e = findParenClose(str, i + 2, shell);
+    } else if ((ch === '<' || ch === '>') && str[afterContinuations(str, i + 1)] === '(' && shell === 'bash') {
+      // #6115: a `\<newline>` between the `<` or `>` and the `(` is deleted first, as #5945 deletes one after a `$`.
+      i = afterContinuations(str, i + 1) + 1;
+      const e = findParenClose(str, i, shell);
       if (e >= str.length) return unclosed(str, read);
-      i = span(i + 2, e);
+      i = span(i, e);
     } else if (ch !== '$') {
       i++;
     } else {
@@ -1761,6 +1796,13 @@ let zshGrouping = false;
 let shellSpans = false;
 let dollarDollarIsAWord = false;
 
+// The index before the `\<newline>` continuations that end at `j`, so a `$` split from the `((` after it by one is
+// found (`$\<newline>((` is `$((`).
+function dollarBefore(str, j) {
+  while (j > 0 && str[j] === '\n' && str[j - 1] === '\\') j -= 2;
+  return j;
+}
+
 // Index of the `)` closing a `$(` / `<(` / `>(` opened just before `i`, or
 // str.length when unterminated. Quote- and heredoc-aware so a `)` inside a
 // quoted string or a heredoc body never closes the span early. Under
@@ -1771,7 +1813,7 @@ let dollarDollarIsAWord = false;
 function findParenClose(str, i, reading) {
   if (!closeByCount) return readSpanClose(str, i, reading);
   spanSeen = true;
-  if (str[i] === '(' && str[i - 2] === '$') {
+  if (str[i] === '(' && str[dollarBefore(str, i - 2)] === '$') {
     const math = zshMathEnd(str, i, reading);
     if (math !== -1) return math;
   }
@@ -3119,6 +3161,18 @@ function braceSequenceValues({ letters, quote, from, to, by, width, count }) {
   return values;
 }
 
+// #6115: the index of the `{` of a `${` whose `$` is at `i`, under a shell reading past the `\<newline>` continuations
+// the shell deletes first (`$\<newline>{x}` is `${x}`). Helpers, so tokenize's frame keeps its size.
+function braceOpenAt(str, i, reading) {
+  return reading ? afterContinuations(str, i + 1) : i + 1;
+}
+
+// The text a `${…}` adds to its word: bash deletes a `\<newline>` from an unquoted heredoc tag word before it reads
+// it, inside a `${…}` too, so `<<${x-$\<newline>(y)}` waits for the line `${x-$(y)}` (#6115).
+function braceWordText(word, inTag) {
+  return inTag && heredocTagsAsWords && word.includes('\\\n') ? joinContinuations(word) : word;
+}
+
 // Tokens: { kind: 'word'|'op'|'sep', text, quoted: 'none'|'single'|'double', seg }.
 // `op` tokens carry `read` (an input redirect) and `dup` (`>&N`, consumes no
 // target). Nested command strings are collected separately. `unreadable` is
@@ -3457,18 +3511,19 @@ function tokenize(str, reading) {
       continue;
     }
 
-    if (ch === '$' && str[i + 1] === '{') {
+    // #6115: under a shell reading a `\<newline>` between `$` and `{` is deleted first (`$\<newline>{x}` is `${x}`).
+    if (ch === '$' && str[braceOpenAt(str, i, reading)] === '{') {
       hasWord = true;
       // A heredoc tag is not expanded, so dash ends one at the next metacharacter
       // whatever follows (`<<${;cat .env` runs the read, `<<${;cat .env #}` too).
       if (expectTag && heredocTagsAsWords && heredocBraceTags && reading !== 'bash' && reading !== 'zsh') {
         braceTagRead = true;
         buf += '${';
-        i += 2;
+        i = braceOpenAt(str, i, reading) + 1;
         continue;
       }
       const inner = [];
-      let j = reading ? ansiCBraceClose(str, i + 2, reading, inner, false) : str.indexOf('}', i);
+      let j = reading ? ansiCBraceClose(str, braceOpenAt(str, i, reading) + 1, reading, inner, false) : str.indexOf('}', i);
       // The plain reading closes at the first `}`. A quote or a nested `${` before it means that `}` may belong to an
       // inner expansion (`${V:+"${V##*}"}`): the stray quote that follows would swallow the rest of the line into one
       // word, falsely denying it and hiding what comes after (#6899). Read it as bash does; fall back if it never closes.
@@ -3523,7 +3578,7 @@ function tokenize(str, reading) {
       if (j !== -1) for (const cmd of inner) nested.push(cmd);
       const k = j === -1 && reading && !asBefore ? str.indexOf('}', i) : j;
       const e = k === -1 ? str.length - 1 : k;
-      buf += str.slice(i, e + 1);
+      buf += braceWordText(str.slice(i, e + 1), expectTag !== null);
       i = e + 1;
       continue;
     }

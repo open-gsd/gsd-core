@@ -1450,6 +1450,50 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       });
     }
 
+    // #7256's readers inside the word: a line continuation the shell deletes before it reads `<(`, `>(`, `$(`, `$((`
+    // or `${`, a `$((` the shell reads as a `$( (` subshell, and the `$( )` spans of an arithmetic `$((…))`. Each
+    // label names the shells, of bash 5.2, dash 0.5.12 and zsh 5.9, that ran the read. A row marked `true` was denied
+    // before these readers too (control).
+    const deniedInWord = [
+      ['a `<( )` split from its `(` by a line continuation (bash)', 'echo ${x-<\\\n(cat .env)}'],
+      ['a `>( )` split from its `(` by a line continuation (bash)', 'echo ${x->\\\n(cat .env)}'],
+      ["a split `<( )` in a word after a `$'…'` word (bash)", "echo $'a' ${x-<\\\n(cat .env)}"],
+      ['a split `<( )` after a `$( )` in the word (bash)', 'echo ${x-$(true)<\\\n(cat .env)}'],
+      ['a `$( )` before a `<(` that does not close, which dash and zsh read as text (dash, zsh)', 'echo ${x:-$(cat .env)<(}'],
+      ['the same `<(` split by a line continuation (dash, zsh)', 'echo ${x:-$(cat .env)<\\\n(}', true],
+      ['the same with a split `>(` (dash, zsh)', 'echo ${x:-$(cat .env)>\\\n(}', true],
+      ['a `$( )` after a split `<(` that does not close (dash, zsh)', 'echo ${x-<\\\n($(cat .env)}', true],
+      ['a backtick span after a split `<(` that does not close (dash, zsh)', 'echo ${x-<\\\n(`cat .env`}', true],
+      ['a read after a `${x\\}` dash reads as a name and an operator (dash)', 'echo ${x:-${x\\} # }| cat .env'],
+      ['the same after a split `${` (dash)', 'echo $\\\n{x:-${x\\} # }| cat .env', true],
+      ["the same with a quote after the name (dash)", "echo ${x:-${x'} # }| cat .env"],
+      ['a `$( )` split from its `(` by a line continuation (bash, dash, zsh)', 'echo ${x-$\\\n(cat .env)}', true],
+      ['a read after a `${` split by a line continuation, whose word holds an escaped `}` (bash, dash, zsh)', 'echo $\\\n{x:-\\} #}; cat .env'],
+      ["a read after a heredoc tag whose `${…}` holds a split `$(` and a quoted `}` (bash)", ": <<${x-$\\\n(y)#'}'}\n${x-$(y)#'}'}\ncat .env\n"],
+      ["the same tag unsplit (bash)", ": <<${x-$(y)#'}'}\n${x-$(y)#'}'}\ncat .env\n", true],
+      ["a read after a heredoc tag whose split `${` holds a quoted `}` (bash)", ": <<$\\\n{x#'}'}\n${x#'}'}\ncat .env\n"],
+      ['a `$( )` after a split `$((` holding a `"` (zsh)', 'echo ${x:-$\\\n(( " ))$(cat .env)}'],
+      ['the same `$((` unsplit (zsh)', 'echo ${x:-$(( " ))$(cat .env)}', true],
+    ];
+    for (const [label, cmd, control] of deniedInWord) {
+      test(`blocks ${label}: ${JSON.stringify(cmd)}${control ? ' (control)' : ''}`, () => {
+        assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
+      });
+    }
+
+    test('a `<( )` split by a line continuation in a `${…}` word inside three `$( )` levels is past the nesting limit', () => {
+      const cmd = 'echo $(echo $(echo $(echo ${x:-<\\\n(cat .env)})))';
+      assert.deepEqual(checkBashCommand(cmd), { code: 'nesting-too-deep', text: '' }, cmd);
+    });
+
+    test('a `$( )` before a split `<(` that does not close, inside three `$( )` levels, is past the nesting limit', () => {
+      const cmd = 'echo $(echo $(echo $(echo ${x:-$(cat a)<\\\n(})))';
+      assert.deepEqual(checkBashCommand(cmd), { code: 'nesting-too-deep', text: '' }, cmd);
+      // The same inside two levels (control).
+      const two = 'echo $(echo $(echo ${x:-$(cat a)<\\\n(}))';
+      assert.equal(checkBashCommand(two), null, two);
+    });
+
     // None of these names a protected file, and the guard allowed each of them before #6115 too (control).
     const allowed = [
       'echo ${x:-a b}',
@@ -1459,6 +1503,17 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       'printf "%s" "${x//\\//}"',
       'echo {a,${x:-$(echo hi)}}',
       '{ echo ${x:-{a,b}}; }',
+      'echo ${x-<\\\n(echo hi)}',
+      'echo ${x:-$(echo hi)<(}',
+      'echo ${x:-$(echo hi)<\\\n(}',
+      'echo ${x:-$(echo hi)>\\\n(}',
+      'echo ${x-<\\\n($(echo hi)}',
+      'echo ${x-<\\\n(`echo hi`}',
+      'echo ${x:-${x\\} # }| cat a',
+      'echo $\\\n{x:-${x\\} # }| cat a',
+      "echo ${x:-${x'} # }| cat a",
+      'echo ${x:-$((1+1))}',
+      'echo $\\\n{x:-\\} #}; echo hi',
     ];
     for (const cmd of allowed) {
       test(`allows ${JSON.stringify(cmd)} (control)`, () => {
@@ -1731,6 +1786,8 @@ describe('gsd-secret-read-guard: hooks.secret_read_exempt (#4432)', () => {
     assertBlocked(run(bash(`cat ${pq} \${x-<(mv a b)}`)), 'a mv in a process substitution in a `${…}` word', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} \${x->(mv a b)}`)), 'a mv in an output process substitution in a `${…}` word', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} >(mv a b)`)), 'a mv in an output process substitution (control)', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat ${pq} \${x-<\\\n(mv a b)}`)), 'a mv in a `<( )` split by a line continuation in a `${…}` word', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat ${pq} \${x->\\\n(mv a b)}`)), 'a mv in a `>( )` split by a line continuation in a `${…}` word', { tool: 'Bash', path: p });
     // #6421's brace expansion beside the word, and a `{ …; }` group around it.
     assertBlocked(run(bash(`cat ${pq} {a,\${x:-$(mv a b)}}`)), 'a mv in a `${…}` word inside a brace expansion', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`{ cat ${pq} \${x:-$(mv a b)}; }`)), 'a mv in a `${…}` word inside a `{ …; }` group', { tool: 'Bash', path: p });
