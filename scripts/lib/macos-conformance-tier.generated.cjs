@@ -32,6 +32,7 @@ module.exports = {
   "tests/capability-lifecycle.test.cjs",
   "tests/capability-loader.test.cjs",
   "tests/capability-registry.test.cjs",
+  "tests/capability-shared-file-symlink.test.cjs",
   "tests/capability-source.test.cjs",
   "tests/capability-state.test.cjs",
   "tests/capability-trust.test.cjs",
