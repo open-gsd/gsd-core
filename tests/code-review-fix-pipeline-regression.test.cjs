@@ -268,7 +268,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     );
     // And no longer removed inside the loop — that is the regression this test now guards.
     assert.ok(
-      !/rm -f[\s\S]*?\.iter[\s\S]*?\*[\s\S]*?\.md/.test(loop),
+      !/rm -f[^\n]*\.iter[^\n]*\*[^\n]*\.md/.test(loop.replace(/\\\n[ \t]*/g, ' ')),
       'the loop must NOT remove the backups it wrote; the ledger has not read them yet',
     );
     // The token greps that stood here PASSED with the branch INVERTED — the round's own review drove
@@ -1009,14 +1009,21 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   const readSnippet = () => lines(stepRegion(FIX, 'auto_iteration_loop'), '# #5019: re-surface', READ_END);
   // What the read snippet leaves in EXTERNAL_EVIDENCE_BLOCK for a block the typed reader returns.
   const shellBlock = (typed) => (typed === '' ? '' : `${typed}\n\n`);
+  // The one line of a region that is exactly `call`: a longer line that merely contains it (an
+  // `|| { …; lane-evidence-clear … || true; exit 1; }` guard) is not the removal.
+  const wholeLine = (region, call) => {
+    const found = splitLines(region).filter((x) => x.trim() === call);
+    assert.strictEqual(found.length, 1, `exactly one line is ${call}`);
+    return found[0];
+  };
   const REMOVALS = {
-    'cleanup_iteration_backups': () => lines(stepRegion(FIX, 'cleanup_iteration_backups'), CALL, CALL),
-    'check_empty_scope': () => lines(stepRegion(REVIEW, 'check_empty_scope'), CALL_FLAG, CALL_FLAG),
+    'cleanup_iteration_backups': () => wholeLine(stepRegion(FIX, 'cleanup_iteration_backups'), CALL),
+    'check_empty_scope': () => wholeLine(stepRegion(REVIEW, 'check_empty_scope'), CALL_FLAG),
     // every early exit calls the one shared verb; each site's call is executed, not grepped
-    'check_config_gate': () => lines(stepRegion(FIX, 'check_config_gate'), CALL, CALL),
-    'check_review_exists': () => lines(stepRegion(FIX, 'check_review_exists'), CALL, CALL),
-    'check_review_status': () => lines(stepRegion(FIX, 'check_review_status'), CALL, CALL),
-    'spawn_fixer': () => lines(stepRegion(FIX, 'spawn_fixer'), CALL, CALL),
+    'check_config_gate': () => wholeLine(stepRegion(FIX, 'check_config_gate'), CALL),
+    'check_review_exists': () => wholeLine(stepRegion(FIX, 'check_review_exists'), CALL),
+    'check_review_status': () => wholeLine(stepRegion(FIX, 'check_review_status'), CALL),
+    'spawn_fixer': () => wholeLine(stepRegion(FIX, 'spawn_fixer'), CALL),
     // the reviewer-failure exit derives its own REVIEW_PATH: the step's last fence, its own shell
     'spawn_reviewer': () => {
       const l = splitLines(stepRegion(REVIEW, 'spawn_reviewer'));
