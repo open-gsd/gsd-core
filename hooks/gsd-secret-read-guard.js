@@ -4214,8 +4214,195 @@ function requestItemSecretRead(base, operands) {
 
 const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
-// `-c`, or a combined short flag ending in `c` (`-lc`, `-ec`, `-euc`): mode c.
-const DASH_C_RE = /^-[A-Za-z]*c$/;
+// `-c`, or a combined short flag holding `c` anywhere in it (`-lc`, `-ec`,
+// `-euc`, `-cx`, `-cs`): mode c. `c` need not end the cluster — a shell takes
+// the flag letters in any order (`bash -cx 'script'` traces while it runs) —
+// so a cluster that merely contains `c` is a mode-c word (#6202).
+const DASH_C_RE = /^-[A-Za-z]*c[A-Za-z]*$/;
+
+// fish's long form of `-c` (wgetopt_long): `--command` and every prefix of it
+// down to `--c`, bare or as `=SCRIPT` (group 2). bash, sh and zsh reject such
+// an option, so reading it as mode c over-scans, never under-scans.
+const LONG_COMMAND_RE = /^--(c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)(?:=([\s\S]*))?$/;
+const isModeCWord = (text) => DASH_C_RE.test(text) || LONG_COMMAND_RE.test(text);
+
+// Shells that read options after their first operand (GNU su, fish): the
+// `-c` marker is searched among all operands. bash, sh, zsh, dash, ksh and the
+// rest stop option parsing at the first operand (`bash .env -cx` runs `.env`
+// as a script with `-cx` as $1), so for them the search stops there too.
+const PERMUTING_SHELLS = new Set(['su', 'fish']);
+
+// Shells whose `-c` value is the very next word, with no option skipping.
+const UNCONDITIONAL_C_SHELLS = new Set(['fish', 'csh', 'tcsh']);
+
+// The value words an option word owes: one per `o`/`O` letter of a short
+// cluster (`-o pipefail`, `-eo pipefail`, `+eo pipefail`, `-co pipefail`),
+// plus one per ksh93 `T`/`R` letter (`ksh -c -T 1 'cat .env'`; over-counting is
+// safe, the skipped words are candidates), one for a `--long` option in
+// SHELL_VALUE_FLAGS, none for any other.
+function optionValueWords(text) {
+  if (text.startsWith('--')) return SHELL_VALUE_FLAGS.has(text) ? 1 : 0;
+  return text.slice(1).replace(/[^oOTR]/g, '').length;
+}
+
+// The index of the mode-c marker among a shell's operands, or -1 (#6202). Its
+// only caller is scanShellInterpreter, which wants the one marker the shell
+// itself honours; the other readers (findDebuggerCliSpawnUnder,
+// scanXargsShellScripts, the xargs holder check, xargsSubTakesWords) take every
+// possible script from modeCCandidates and do not search for a marker. For a
+// shell that stops at its first operand it walks the leading option words,
+// skipping their values, and ends at the first operand, at `--` or at a lone
+// `-`: past those the shell is in file mode and the marker is its script's $1.
+function findModeCIndex(operands, base) {
+  if (PERMUTING_SHELLS.has(base)) return operands.findIndex((w) => isModeCWord(w.text));
+  for (let m = 0; m < operands.length; m++) {
+    const text = operands[m].text;
+    // An unquoted expansion may split into options (`bash $UNSET -c '…'`): the shell is not yet at its script, so go on.
+    if (!isModeCWord(text) && text !== '--' && mayWordSplit(operands[m])) continue;
+    if (text.length < 2 || (text[0] !== '-' && text[0] !== '+')) return -1; // a literal operand, `-` or ''
+    if (text === '--') return -1;
+    if (isModeCWord(text)) return m;
+    m += optionValueWords(text);
+  }
+  return -1;
+}
+
+// Whether the shell word-splits `word` before it parses options: an unquoted
+// `$…` or substitution may become options plus the script.
+function mayWordSplit(word) {
+  const unquotedLead = word.quoted === undefined || word.quoted === 'none' || word.leadUnquoted === true;
+  return unquotedLead && (word.substituted === true || /[$`]/.test(word.text));
+}
+
+// The candidate script operands of a mode-c shell (#6202): the first operand
+// after the `-c` marker that is not an option word, [] without one. A `--long`
+// marker with `=` carries its script in the word. A bare `--` or `-` ends the
+// options: the script is the operand after it (a quoted `'--'` reads as the
+// separator too, the conservative direction). An unquoted expansion script
+// (`bash -c $OPTS 'cat .env'`) may split into options, so the next operand is
+// a candidate too, as is the word after a lone `+` (zsh and ksh end options
+// there; the walk goes on). fish, csh and tcsh take the word right after the
+// marker as the script (`fish -c '-x; cat .env'`): no option skipping.
+// Also returns `skipped`, the words the option skipping took as an option VALUE
+// (`-O`/`-o` take one in bash, not in every shell: `zsh -c -O 'cat .env' x`
+// runs the word), and `runsOut`, that no script word follows the options
+// (`sh -c --`), so a word an upstream `xargs` appends may be it.
+function modeCScan(operands, cIdx, base, walked = null) {
+  // Every operand the walk passes is charged to the scan budget, so a command of many `-c` words is denied as too
+  // complex rather than walked without bound. `walked`, from modeCCandidates, is the set of positions an earlier
+  // marker's walk already stood on: the walk from a position does not depend on the marker it started from, so
+  // reaching one ends this walk (what is past it is already among the candidates) and the markers of a command
+  // share one pass over its operands, not one pass each.
+  const skipped = [];
+  if (base === 'fish') {
+    // fish runs the value of every `-c`/`--command`, not only the first.
+    const values = [];
+    let runsOut = false;
+    chargeScan(operands.length - cIdx);
+    for (let i = cIdx; i < operands.length; i++) {
+      if (!isModeCWord(operands[i].text)) continue;
+      const eq = LONG_COMMAND_RE.exec(operands[i].text);
+      if (eq !== null && eq[2] !== undefined) values.push({ ...operands[i], text: eq[2] });
+      else if (i + 1 < operands.length) values.push(operands[i + 1]);
+      else runsOut = true;
+    }
+    return { scripts: values, skipped, runsOut };
+  }
+  const marker = operands[cIdx];
+  const long = LONG_COMMAND_RE.exec(marker.text);
+  if (long !== null && long[2] !== undefined) return { scripts: [{ ...marker, text: long[2] }], skipped, runsOut: false };
+  if (UNCONDITIONAL_C_SHELLS.has(base)) {
+    return { scripts: cIdx + 1 < operands.length ? [operands[cIdx + 1]] : [], skipped, runsOut: cIdx + 1 >= operands.length };
+  }
+  // A counted letter that takes no value in this shell leaves `--` or `-` as its "value": that word then ends the
+  // options (`bash -c -T -- '-x;cat .env'`), so the word after it is a candidate too.
+  const skip = (from, n) => {
+    for (let k = from; k < from + n && k < operands.length; k++) {
+      skipped.push(operands[k]);
+      if ((operands[k].text === '--' || operands[k].text === '-') && k + 1 < operands.length) skipped.push(operands[k + 1]);
+    }
+  };
+  skip(cIdx + 1, optionValueWords(marker.text));
+  let at = -1;
+  const afterPlus = [];
+  for (let m = cIdx + 1 + optionValueWords(marker.text); m < operands.length; m++) {
+    chargeScan(1);
+    if (walked !== null) {
+      if (walked.has(m)) return { scripts: afterPlus, skipped, runsOut: false }; // the rest is already a candidate
+      walked.add(m);
+    }
+    const text = operands[m].text;
+    if (text === '--' || text === '-') { at = m + 1; break; } // options end: the script is the word after
+    // A lone `+` ends the options in zsh and ksh (`zsh -c + 'cat .env'`) but bash and dash skip it and read on
+    // (`bash -c + -x 'cat .env'`): the word after it is a candidate and the walk goes on.
+    if (text === '+') {
+      if (m + 1 < operands.length) afterPlus.push(operands[m + 1]);
+      continue;
+    }
+    if (text.length > 1 && (text[0] === '-' || text[0] === '+')) {
+      const n = optionValueWords(text);
+      skip(m + 1, n);
+      m += n;
+      continue;
+    }
+    at = m; // the first operand that is not an option word
+    break;
+  }
+  if (at === -1 || at >= operands.length) return { scripts: afterPlus, skipped, runsOut: true };
+  const scripts = mayWordSplit(operands[at]) && at + 1 < operands.length ? [operands[at], operands[at + 1]] : [operands[at]];
+  // Merge in one pass: membership is a Set lookup (insertion order kept), so a command of thousands of lone `+`
+  // words costs time linear in its length, not the square of it. The merge is charged to the scan budget too.
+  chargeScan(afterPlus.length);
+  const merged = new Set(scripts);
+  for (const w of afterPlus) merged.add(w);
+  return { scripts: [...merged], skipped, runsOut: false };
+}
+
+// Whether an operand may expand into other words at run time (#6202): it holds
+// a `$` or backtick (text is the quote-stripped word, so quoting and escaping
+// are not visible: `"$X"`, `'$X'` and `\$X` all count), a `$( )` or backtick
+// span (`substituted`, which leaves no text), or a `<(…)`/`>(…)` (`procsub`).
+const holdsExpansion = (word) => word.substituted === true || word.procsub !== undefined || /[$`]/.test(word.text);
+
+// Every operand that may be a shell's script (#6202), and the one rule that
+// replaces modelling each shell's option parser: the UNION of
+//  (a) for each mode-c word anywhere (any shell): the operand after it (the
+//      shell may read options differently), modeCScan's option-skipping
+//      script, and for fish/csh/tcsh the word after a splitting value;
+//      plus every word that skipping took as an option value (`zsh -c -O 'cat
+//      .env'` runs it);
+//  (b) once an operand holds an expansion, every operand after it (it may
+//      split into `-c` or an option value, so any later word may be the script).
+// `pipedWordIsScript`: that expansion is the last operand, or a marker's
+// options run past the end (`sh -c --`, `bash -c -o pipefail`), so the word an
+// upstream `xargs` appends may be the script. [] with neither: file mode.
+function modeCCandidates(operands, base) {
+  // One pass over the operands, however many markers there are: a later marker's walk is a suffix of an earlier
+  // one's (modeCScan's `walked`), fish's walk from its first marker already reads every later one, and the
+  // candidates are a Set. The pass and every operand the walks pass are charged to the scan budget, so a command of
+  // thousands of `-c` words is denied as command-too-complex, not walked in time that grows with the square of its
+  // length.
+  chargeScan(operands.length); // the marker pass, the expansion search and the tail below
+  const scripts = new Set();
+  const walked = new Set();
+  let runsOut = false;
+  let fishScanned = false;
+  for (let m = 0; m < operands.length; m++) {
+    if (!isModeCWord(operands[m].text)) continue;
+    if (m + 1 < operands.length) scripts.add(operands[m + 1]);
+    if (base !== 'fish' || !fishScanned) {
+      const scan = modeCScan(operands, m, base, walked);
+      for (const w of scan.scripts) scripts.add(w);
+      for (const w of scan.skipped) scripts.add(w);
+      if (scan.runsOut) runsOut = true;
+      fishScanned = true;
+    }
+    if (UNCONDITIONAL_C_SHELLS.has(base) && m + 2 < operands.length && mayWordSplit(operands[m + 1])) scripts.add(operands[m + 2]);
+  }
+  const e = operands.findIndex(holdsExpansion);
+  if (e !== -1) for (let i = e + 1; i < operands.length; i++) scripts.add(operands[i]);
+  return { scripts: [...scripts], pipedWordIsScript: runsOut || (e !== -1 && e === operands.length - 1) };
+}
 
 const GROUPING_SEPS = new Set(['(', ')', '{', '}']);
 
@@ -6053,7 +6240,7 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
       for (const variant of named.variants) {
         const inner = resolveCommand([...variant.split(/\s+/).filter(Boolean).map((text) => ({ text })), ...operands]);
         let found = null;
-        if (inner && SHELL_INTERPRETERS.has(inner.base)) found = scanShellInterpreter(inner.operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading);
+        if (inner && SHELL_INTERPRETERS.has(inner.base)) found = scanShellInterpreter(inner.operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading, inner.base);
         else if (inner && inner.base === 'xargs') found = scanXargsPipe(inner.operands, s, bySeg, sepAfter, depth, reading);
         if (found) return found;
       }
@@ -6108,7 +6295,7 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     }
 
     if (SHELL_INTERPRETERS.has(base)) {
-      const hit = scanShellInterpreter(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading);
+      const hit = scanShellInterpreter(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading, base);
       if (hit) return hit;
       // `bash .env` (file mode) is caught by the operand check below.
     }
@@ -6282,10 +6469,12 @@ function findDebuggerCliSpawnUnder(command, depth, reading) {
     }
 
     if (SHELL_INTERPRETERS.has(base)) {
-      const cIdx = operands.findIndex((w) => DASH_C_RE.test(w.text));
-      if (cIdx !== -1 && operands[cIdx + 1] && depth < MAX_NESTING_DEPTH) {
-        const hit = findDebuggerCliSpawn(operands[cIdx + 1].text, depth + 1);
-        if (hit) return hit;
+      if (depth < MAX_NESTING_DEPTH) {
+        // Every script candidate modeCCandidates names is scanned (#6202).
+        for (const script of modeCCandidates(operands, base).scripts) {
+          const hit = findDebuggerCliSpawn(script.text, depth + 1);
+          if (hit) return hit;
+        }
       }
       continue;
     }
@@ -6303,31 +6492,57 @@ function findDebuggerCliSpawnUnder(command, depth, reading) {
   return null;
 }
 
-// A shell interpreter's script comes from `-c`, a file operand, or stdin.
-function scanShellInterpreter(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading) {
-  const cIdx = operands.findIndex((w) => DASH_C_RE.test(w.text));
-  if (cIdx !== -1) {
-    // Mode c: the next operand is the script; stdin is DATA (not scanned).
-    const script = operands[cIdx + 1];
-    if (script) return findSecretReadWithDefaults(script.text, depth + 1);
-    return null;
+// Whether a mode-c shell also reads stdin as a script (#6202): an option word before its first operand holds `s`
+// (`dash -cs true`, `-c -s`, `-sc`), so stdin runs after the `-c` script. An option-position word that may expand
+// into an option (`S=-s; dash -c $S true`, `dash -c "$S" true`, `X='-c -s'; dash $X true`) keeps stdin too, since the
+// walk cannot see the value: a word that starts with `-`, `+`, `$` or a backtick, or holds a substitution, and is
+// unquoted (it may split into words) or has another operand after it (it may be the option before the script). A
+// word that begins with a literal other character cannot expand into an option. Over-reads rather than under-reads.
+function modeCKeepsStdin(operands, base) {
+  if (PERMUTING_SHELLS.has(base) || UNCONDITIONAL_C_SHELLS.has(base)) return false;
+  for (let m = 0; m < operands.length; m++) {
+    const text = operands[m].text;
+    const word = operands[m];
+    if (!isModeCWord(text) && text !== '--' && holdsExpansion(word)
+      && (word.substituted === true || /^[-+$`]/.test(text))
+      && (mayWordSplit(word) || m + 1 < operands.length)) return true;
+    if (text.length < 2 || (text[0] !== '-' && text[0] !== '+') || text === '--') return false;
+    if (/^-[A-Za-z]*s[A-Za-z]*$/.test(text)) return true;
+    m += optionValueWords(text);
   }
+  return false;
+}
+
+// A shell interpreter's script comes from `-c`, a file operand, or stdin.
+function scanShellInterpreter(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading, base) {
+  // Every script candidate is scanned (#6202). A walk that finds the marker is mode c: stdin is DATA (not scanned).
+  // Otherwise the operands stay in file mode below (a marker a value word swallowed, or an expansion that hides one).
+  for (const script of modeCCandidates(operands, base).scripts) {
+    const hit = findSecretReadWithDefaults(script.text, depth + 1);
+    if (hit) return hit;
+  }
+  const modeC = findModeCIndex(operands, base) !== -1;
+  const keepsStdin = modeCKeepsStdin(operands, base);
+  if (modeC && !keepsStdin) return null;
   let fileTok;
-  let stdinScript = false;
+  // `-c` with `-s` (`dash -cs true`): the shell runs the -c script, then stdin. An expansion in option position
+  // (`X='-c -s'; dash $X true`) may hide both, so it keeps stdin as well.
+  let stdinScript = modeC || keepsStdin;
   for (let m = 0; m < operands.length; m++) {
     if (SHELL_VALUE_FLAGS.has(operands[m].text)) { m++; continue; }
     // `-s` keeps stdin as the script: the operands that follow (`sh -s -- a`) are its positional parameters (#6182).
     if (/^-[A-Za-z]*s[A-Za-z]*$/.test(operands[m].text)) { stdinScript = true; break; }
     if (!operands[m].text.startsWith('-')) { fileTok = operands[m]; break; }
   }
-  if (fileTok && !stdinScript) {
-    // Mode file: `bash <(echo 'cat .env')`; a plain file is checked as an operand.
-    if (fileTok.procsub !== undefined) {
-      const src = reconstructedProcsub(fileTok.procsub, reading);
-      if (src !== null) return findSecretReadWithDefaults(src, depth + 1);
+  // Mode file: `bash <(echo 'cat .env')`; a plain file is checked as an operand.
+  if (fileTok && fileTok.procsub !== undefined) {
+    const src = reconstructedProcsub(fileTok.procsub, reading);
+    if (src !== null) {
+      const hit = findSecretReadWithDefaults(src, depth + 1);
+      if (hit || !stdinScript) return hit;
     }
-    return null;
   }
+  if (fileTok && !stdinScript) return null;
   // Mode stdin: heredoc bodies, here-strings, and a piped echo/printf source.
   for (const h of heredocs) {
     const hit = findSecretReadWithDefaults(h.text, depth + 1);
@@ -6383,12 +6598,12 @@ function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading) {
   const subIsShell = SHELL_INTERPRETERS.has(subBase);
   if (subIsShell) {
     // Heredocs/here-strings belong to xargs, not the sub-shell; pass none.
-    const hit = scanShellInterpreter(subOperands, [], [], s, bySeg, sepAfter, depth, reading);
+    const hit = scanShellInterpreter(subOperands, [], [], s, bySeg, sepAfter, depth, reading, subBase);
     if (hit) return hit;
     // Before the arg-file and pipe returns below: a replace string is filled from `-a list` or `< list` too.
     const unseen = withUnseenWords(subOperands, replaceStr);
     if (unseen !== subOperands) {
-      const unseenHit = scanShellInterpreter(unseen, [], [], s, bySeg, sepAfter, depth, reading);
+      const unseenHit = scanShellInterpreter(unseen, [], [], s, bySeg, sepAfter, depth, reading, subBase);
       if (unseenHit) return unseenHit;
     }
   } else {
@@ -6411,7 +6626,7 @@ function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading) {
     if (subIsShell) {
       // The shell's script comes from xargs itself: `… | xargs sh -c` runs each piped word (quote-removed) as the
       // script, and `xargs -I{} sh -c 'cat {}'` runs the script with the word substituted for `{}`.
-      const hit = scanXargsShellScripts(subOperands, replaceStr, words, depth);
+      const hit = scanXargsShellScripts(subOperands, replaceStr, words, depth, subBase);
       if (hit) return hit;
     }
     for (const w of words) {
@@ -6461,7 +6676,7 @@ function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading) {
   // An undecodable delimiter counts only with texts to split: a pipe from a stage it cannot know gives none anyway.
   if (argFile === null) unseen = stdin.unseen !== null ? { code: stdin.code, text: stdin.unseen } : { code: 'xargs-delimiter-undecodable', text: split === null && stdin.texts.length > 0 ? delimiter : null };
   if (unseen.text !== null) {
-    if (!xargsSubTakesWords(subIsShell, subOperands, replaceStr)) return null;
+    if (!xargsSubTakesWords(subIsShell, subOperands, replaceStr, subBase)) return null;
     for (const w of operands.slice(0, subIdx)) if (operandNamesSecret(w.text)) return secretRead(w.text);
     return unseen;
   }
@@ -6476,12 +6691,12 @@ function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading) {
       return holder ? { code: 'xargs-input-unseen', text: holder.text } : null;
     }
     // The same for a shell's `-c` script holding the replace string (#6408 Nit 1): the script filled with each piece
-    // of a protected name is scanned as the script it becomes (`sh -c 'cat {}nv'` filled with `.e`).
-    const cIdx = subOperands.findIndex((w) => DASH_C_RE.test(w.text));
-    const script = cIdx === -1 ? undefined : subOperands[cIdx + 1];
-    if (replaceStr === '' || !script || !script.text.includes(replaceStr)) return null;
+    // of a protected name is scanned as the script it becomes (`sh -c 'cat {}nv'` filled with `.e`). The script is
+    // among the modeCCandidates (#6202), so options and `--` after `-c` do not hide it.
+    const script = replaceStr === '' ? null : modeCCandidates(subOperands, subBase).scripts.find((w) => w.text.includes(replaceStr));
+    if (!script) return null;
     chargeScan(NAME_FRAGMENTS.length * (script.text.length + XARGS_WORD_WORK));
-    const hit = scanXargsShellScripts(subOperands, replaceStr, NAME_FRAGMENTS.map((text) => ({ text })), depth);
+    const hit = scanXargsShellScripts(subOperands, replaceStr, NAME_FRAGMENTS.map((text) => ({ text })), depth, subBase);
     return hit ? { code: 'xargs-input-unseen', text: script.text } : null;
   };
   if (stdin.texts.length === 0) {
@@ -6494,7 +6709,7 @@ function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading) {
   const filled = filledReplaceRead(subIsShell ? [] : subOperands, replaceStr, stdinWords);
   if (filled) return filled;
   if (subIsShell) {
-    const hit = scanXargsShellScripts(subOperands, replaceStr, stdinWords, depth);
+    const hit = scanXargsShellScripts(subOperands, replaceStr, stdinWords, depth, subBase);
     if (hit) return hit;
   }
   // A compound's joined output the guard may have missed (#6408 Major 1) is unseen, but only where every check above
@@ -6504,7 +6719,7 @@ function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading) {
   const lastChecks = () => {
     const held = stdin.texts.length > 0 ? holderHit() : null;
     if (held) return held;
-    if (!stdin.unjoined || !xargsSubTakesWords(subIsShell, subOperands, replaceStr)) return null;
+    if (!stdin.unjoined || !xargsSubTakesWords(subIsShell, subOperands, replaceStr, subBase)) return null;
     for (const w of operands.slice(0, subIdx)) if (operandNamesSecret(w.text)) return secretRead(w.text);
     return { code: 'xargs-input-unseen', text: stdin.unjoined };
   };
@@ -6562,20 +6777,16 @@ function filledReplaceRead(subOperands, replaceStr, words) {
 
 // #6282: whether `sub` can read a file the words xargs adds name: any command but one that reads nothing (the
 // caller's test), and a shell unless its `-c` script is literal and holds no replace string (`sh -c 'echo hi'`).
-function xargsSubTakesWords(subIsShell, subOperands, replaceStr) {
+function xargsSubTakesWords(subIsShell, subOperands, replaceStr, base) {
   if (!subIsShell) return true;
-  const cIdx = subOperands.findIndex((w) => DASH_C_RE.test(w.text));
-  if (cIdx === -1) return true;
-  // The script is the first word after the shell's options (`sh -c -e '…'`, `sh -c -- '…'`, `sh -c -o x '…'`).
-  let k = cIdx + 1;
-  while (k < subOperands.length && /^[-+]/.test(subOperands[k].text)) {
-    const option = subOperands[k++].text;
-    if (option === '--') break;
-    if (SHELL_VALUE_FLAGS.has(option)) k++;
-  }
-  const script = subOperands[k];
-  return !script || SCRIPT_TAKES_WORDS_RE.test(script.text) || SCRIPT_TAKES_WORDS_RE.test(script.text.replace(/["']/g, ''))
-    || (replaceStr !== null && script.text.includes(replaceStr));
+  // The scripts are the modeCCandidates (#6202); none, or the piped word itself, means the shell may run what is added.
+  // No mode-c marker at all is file mode, which takes the added words as arguments (an expansion's later words are
+  // candidates only to the scanners, not evidence that a script is named here).
+  if (!subOperands.some((w) => isModeCWord(w.text))) return true;
+  const { scripts, pipedWordIsScript } = modeCCandidates(subOperands, base);
+  return scripts.length === 0 || pipedWordIsScript || scripts.some((script) => SCRIPT_TAKES_WORDS_RE.test(script.text)
+    || SCRIPT_TAKES_WORDS_RE.test(script.text.replace(/["']/g, ''))
+    || (replaceStr !== null && script.text.includes(replaceStr)));
 }
 // A script that expands words, re-reads text (source, `.`, eval, exec, /dev/stdin, /dev/fd) or holds an escape
 // a printf or echo in it may turn into one (`printf "cat \x241" | source /dev/stdin`).
@@ -7112,16 +7323,34 @@ function xargsUnquoted(text) {
 // `… | xargs [-I STR] SHELL -c [SCRIPT]` where the script is the piped word itself (no operand after -c, or the
 // operand is the replace string) or contains the replace string: each upstream operand, as xargs hands it on
 // (quotes and backslashes removed), is read as the script, or substituted into it.
-function scanXargsShellScripts(shellOperands, replaceStr, upstream, depth) {
-  const cIdx = shellOperands.findIndex((w) => DASH_C_RE.test(w.text));
-  if (cIdx === -1) return null;
-  const script = shellOperands[cIdx + 1];
-  for (const w of upstream) {
-    const word = xargsUnquoted(w.text);
-    let text = null;
-    if (!script || (replaceStr !== null && script.text === replaceStr)) text = word;
-    else if (replaceStr !== null && replaceStr !== '' && script.text.includes(replaceStr)) text = script.text.split(replaceStr).join(word);
-    if (text !== null) {
+function scanXargsShellScripts(shellOperands, replaceStr, upstream, depth, base) {
+  const { scripts: located, pipedWordIsScript } = modeCCandidates(shellOperands, base);
+  const anyMarker = shellOperands.some((w) => isModeCWord(w.text));
+  if (!anyMarker && located.length === 0 && !pipedWordIsScript) return null;
+  // The scripts are the modeCCandidates (#6202): `xargs … bash -c -- '…{}…'` names
+  // the substituted script, not the separator. No script at all, or an expansion
+  // as the last operand, means the piped word may be the script.
+  const scripts = located.length > 0 ? [...located] : [null];
+  if (pipedWordIsScript && located.length > 0) scripts.push(null);
+  // Only a script that yields a text is read (#6202): the piped word itself (null, or the replace string) or the script
+  // with the replace string substituted. Identical words and identical scripts read the same text, so each is read
+  // once, and the (word, script) pairs left are charged to the scan before any is read, since `echo w… | xargs -I{}
+  // bash {}…` holds as many of each as the command has words.
+  const kept = [];
+  const keptTexts = new Set();
+  for (const script of scripts) {
+    const yields = !script || (replaceStr !== null && script.text === replaceStr)
+      || (replaceStr !== null && replaceStr !== '' && script.text.includes(replaceStr));
+    const key = script ? script.text : null;
+    if (!yields || keptTexts.has(key)) continue;
+    keptTexts.add(key);
+    kept.push(script);
+  }
+  const words = [...new Set(upstream.map((w) => xargsUnquoted(w.text)))];
+  chargeScan(words.length * kept.length * XARGS_WORD_WORK);
+  for (const word of words) {
+    for (const script of kept) {
+      const text = !script || script.text === replaceStr ? word : script.text.split(replaceStr).join(word);
       const hit = findSecretRead(text, depth + 1);
       if (hit) return hit;
     }
@@ -7159,7 +7388,7 @@ function scanLaunchedCommand(words, s, bySeg, sepAfter, depth, reading) {
   if (!cmd) return null;
   const startupFile = startupFileAssignment(cmd);
   if (startupFile !== null) return secretRead(startupFile);
-  if (SHELL_INTERPRETERS.has(cmd.base)) return scanShellInterpreter(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading);
+  if (SHELL_INTERPRETERS.has(cmd.base)) return scanShellInterpreter(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading, cmd.base);
   if (cmd.base === 'eval') return findSecretReadWithDefaults(cmd.operands.map((w) => w.text).join(' '), depth + 1);
   if (cmd.base === 'watch') return scanWatch(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading);
   if (cmd.base === 'parallel' || cmd.base === 'sem') return scanParallel(cmd.operands, s, bySeg, sepAfter, depth, reading);
@@ -7656,6 +7885,7 @@ function main() {
 module.exports = {
   DIAGNOSTIC, decodeAnsiC, doubleQuoteEnd, findSecretRead, findSecretReadUnderOtherReadings, scanBashByGrammar, scanBashCommand, scanBashReadings, scanDebuggerSpawn, tokenize, workSpent,
   MAX_SCAN_SEPARATORS, GUARD_ERROR_CAUSE, MAX_SCAN_CHARACTERS, STDIN_TIMEOUT_MS, MAX_COMMAND_LENGTH, MAX_READER_DEPTH,
+  modeCScan, modeCCandidates, findModeCIndex, isModeCWord,
   spanReaderSteps: () => spanReaderSteps, stackRanOut,
 };
 
