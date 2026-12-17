@@ -450,3 +450,88 @@ describe('#5789 parity — unreadable input classes treated the same way by both
     });
   }
 });
+
+// #6643 r9: a renumbering destination occupied by a dangling symlink is occupied (`existsSync` follows the link and
+// calls it free). Symlink creation needs privilege on Windows, so this lives in the platform file (symlink-keyword).
+describe('phase remove renumbering destination held by a dangling symlink (#6643)', () => {
+  let tmpDir;
+  beforeEach(() => { tmpDir = createTempProject(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  const phasesPath = (...p) => path.join(tmpDir, '.planning', 'phases', ...p);
+  const roadmapPath = () => path.join(tmpDir, '.planning', 'ROADMAP.md');
+  const writeRoadmap = (ids) => {
+    const lines = ['# Roadmap', '', '## Phases', '', ...ids.map((id) => `- [ ] **Phase ${id}: N${id}**`), '', '## Phase Details', ''];
+    for (const id of ids) lines.push(`### Phase ${id}: N${id}`, `**Goal**: g${id}`, '');
+    lines.push('## Progress', '', '| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', ...ids.map((id) => `| ${id}. N${id} | 0/1 | Planned | - |`), '');
+    fs.writeFileSync(roadmapPath(), lines.join('\n'));
+  };
+
+  for (const [label, dirs, ids, arg, link, kept] of [
+    ['integer', ['01-a', '02-b', '03-c'], ['1', '2', '3'], '1', '01-b', ['01-a', '01-b', '02-b', '03-c']],
+    ['decimal', ['05-x', '05.1-w', '05.2-y'], ['5', '5.1', '5.2'], '5.1', '05.1-y', ['05-x', '05.1-w', '05.1-y', '05.2-y']],
+  ]) {
+    test(`#6643: a dangling symlink at the ${label} renumbering destination ${link} refuses with ROADMAP.md, STATE.md and the directories untouched`, {
+      skip: process.platform === 'win32' ? 'symlink creation needs privilege on Windows' : false,
+    }, () => {
+      for (const dir of dirs) {
+        fs.mkdirSync(phasesPath(dir), { recursive: true });
+        fs.writeFileSync(phasesPath(dir, `${dir.split('-')[0]}-01-PLAN.md`), '# Plan');
+      }
+      fs.symlinkSync(path.join(tmpDir, 'no-such-target'), phasesPath(link));
+      writeRoadmap(ids);
+      const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+      fs.writeFileSync(statePath, '# State\n\n**Current Phase:** 1\n');
+      const roadmapBefore = fs.readFileSync(roadmapPath(), 'utf8');
+      const stateBefore = fs.readFileSync(statePath, 'utf8');
+      const result = runGsdTools(`phase remove ${arg} --force`, tmpDir);
+      assert.equal(result.success, false);
+      assert.match(result.error, new RegExp(`${link.replace(/\./g, '\\.')} already exists`));
+      assert.deepEqual(fs.readdirSync(phasesPath()).sort(), kept, 'nothing was deleted or moved');
+      assert.ok(fs.lstatSync(phasesPath(link)).isSymbolicLink(), 'the symlink is still there');
+      assert.equal(fs.readFileSync(roadmapPath(), 'utf8'), roadmapBefore);
+      assert.equal(fs.readFileSync(statePath, 'utf8'), stateBefore);
+    });
+  }
+});
+
+// #6643 r10: the FILE destination (not the directory) held by a dangling symlink, and a displacement name held by one.
+describe('phase remove renumbering a file whose destination is a dangling symlink (#6643)', () => {
+  let tmpDir;
+  beforeEach(() => { tmpDir = createTempProject(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  const phasesPath = (...p) => path.join(tmpDir, '.planning', 'phases', ...p);
+  const writeRoadmap = (ids) => {
+    const lines = ['# Roadmap', '', '## Phases', '', ...ids.map((id) => `- [ ] **Phase ${id}: N${id}**`), '', '## Phase Details', ''];
+    for (const id of ids) lines.push(`### Phase ${id}: N${id}`, `**Goal**: g${id}`, '');
+    lines.push('## Progress', '', '| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', ...ids.map((id) => `| ${id}. N${id} | 0/1 | Planned | - |`), '');
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), lines.join('\n'));
+  };
+
+  for (const [label, dirs, ids, arg, movedDir, from, to] of [
+    ['integer', ['01-a', '02-b'], ['1', '2'], '1', '01-b', '02-01-PLAN.md', '01-01-PLAN.md'],
+    ['decimal', ['05-a', '05.1-a', '05.2-b'], ['5', '5.1', '5.2'], '5.1', '05.1-b', '05.2-01-PLAN.md', '05.1-01-PLAN.md'],
+  ]) {
+    for (const [variant, taken] of [['free', []], ['occupied', ['.orphaned']]]) {
+      test(`#6643: ${label} rename onto a dangling symlink ${to} moves the symlink aside to the ${variant === 'free' ? '.orphaned' : '.orphaned.2'} name, never overwrites it`, {
+        skip: process.platform === 'win32' ? 'symlink creation needs privilege on Windows' : false,
+      }, () => {
+        for (const dir of dirs) fs.mkdirSync(phasesPath(dir), { recursive: true });
+        const holder = dirs[dirs.length - 1];
+        fs.writeFileSync(phasesPath(holder, from), '# the phase plan');
+        const missing = path.join(tmpDir, 'no-such-target');
+        fs.symlinkSync(missing, phasesPath(holder, to));
+        for (const suffix of taken) fs.symlinkSync(missing, phasesPath(holder, `${to}${suffix}`));
+        writeRoadmap(ids);
+        const result = runGsdTools(`phase remove ${arg} --force`, tmpDir);
+        assert.equal(result.success, true, result.error);
+        const moved = phasesPath(movedDir);
+        assert.equal(fs.readFileSync(path.join(moved, to), 'utf8'), '# the phase plan', 'the phase artifact took the canonical name');
+        const aside = path.join(moved, variant === 'free' ? `${to}.orphaned` : `${to}.orphaned.2`);
+        assert.ok(fs.lstatSync(aside).isSymbolicLink(), 'the displaced dangling symlink is kept, not overwritten');
+        if (variant === 'occupied') assert.ok(fs.lstatSync(path.join(moved, `${to}.orphaned`)).isSymbolicLink(), 'the symlink already at .orphaned is untouched');
+      });
+    }
+  }
+});

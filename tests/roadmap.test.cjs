@@ -1577,6 +1577,10 @@ describe('#3057 B3: roadmap update-plan-progress — verification staleness-chec
  *
  * `tableCell` controls the Progress table's Phase cell for the target phase.
  */
+// A Progress Phase cell that names no phase number the Progress owner's cell grammar recognizes (#6643 made the
+// `Phase 68` spelling a recognized one, which these refusal tests used to rely on).
+const NON_MATCHING_CELL_4247 = 'Sixty-eight';
+
 function buildChecklistRoadmap4247(tableCell) {
   return [
     '# Roadmap: Mango Tree',
@@ -1633,7 +1637,7 @@ describe('#4247: roadmap update-plan-progress — checklist-form ROADMAP refuses
 
   // Row 1 — the issue's exact repro shape. FAILING FIRST.
   test('checklist form with non-matching table row and a stray plan row refuses with missing_phase_details and writes nothing', () => {
-    const roadmap = buildChecklistRoadmap4247('Phase 68').replace(
+    const roadmap = buildChecklistRoadmap4247(NON_MATCHING_CELL_4247).replace(
       '- [ ] **Phase 69: Packhouse**',
       '  - [ ] 68-01: calendar model\n  - [ ] 68-02: crew assignment\n- [ ] **Phase 69: Packhouse**',
     );
@@ -1679,9 +1683,9 @@ describe('#4247: roadmap update-plan-progress — checklist-form ROADMAP refuses
     );
   });
 
-  // Row 3 — isolates the non-matching cell (word-prefixed) from the plan-row trigger.
+  // Row 3 — isolates the non-matching cell from the plan-row trigger.
   test('checklist form whose table row does not match the phase-cell grammar refuses without writing', () => {
-    const roadmap = buildChecklistRoadmap4247('Phase 68');
+    const roadmap = buildChecklistRoadmap4247(NON_MATCHING_CELL_4247);
     seedPhase68WithPlans(tmpDir, { roadmap });
 
     const result = runGsdTools('roadmap update-plan-progress 68', tmpDir);
@@ -1830,13 +1834,9 @@ describe('#4247: roadmap update-plan-progress — checklist-form ROADMAP refuses
       const written = fs.readFileSync(roadmapPath, 'utf-8');
       assert.ok(written.includes('| 67 | 0/2 | Planned | - |'), 'adjacent row untouched');
       assert.ok(written.includes('| 69 | 0/2 | Planned | - |'), 'adjacent row untouched');
-      if (cell === '68') {
-        assert.strictEqual(output.updated, true, 'bare cell 68 between siblings updates');
-        assert.ok(written.includes('| 68 | 1/5 |'), 'middle row updated');
-      } else {
-        assert.strictEqual(output.updated, false, 'word-prefixed cell is not a writable target');
-        assert.strictEqual(written, roadmap, 'nothing written on refusal');
-      }
+      // #6643: `Phase 68` is the Progress owner's spelling of phase 68 too, so both cells are written in place.
+      assert.strictEqual(output.updated, true, `cell ${cell} between siblings updates`);
+      assert.ok(written.includes(`| ${cell} | 1/5 |`), `middle row (${cell}) updated`);
       cleanup(tmpDir);
       tmpDir = createTempProject('gsd-4247-roadmap-');
       roadmapPath = path.join(tmpDir, '.planning', 'ROADMAP.md');
@@ -1897,7 +1897,7 @@ describe('#4247: roadmap update-plan-progress — checklist-form ROADMAP refuses
   // Row 8 — the completion arm: the checklist entry's own checkbox IS the
   // writable phase row for a complete phase.
   test('checklist form completing the phase still checks the phase bullet and marks its plan rows', () => {
-    const roadmap = buildChecklistRoadmap4247('Phase 68').replace(
+    const roadmap = buildChecklistRoadmap4247(NON_MATCHING_CELL_4247).replace(
       '- [ ] **Phase 69: Packhouse**',
       '  - [ ] 68-01: calendar model\n  - [ ] 68-02: crew assignment\n- [ ] **Phase 69: Packhouse**',
     );
@@ -6815,7 +6815,7 @@ describe('#4906 Phase 2: cmdRoadmapUpdatePlanProgress Plans-line seam migration 
     assert.ok(written.includes('**Plans**: 1/2 plans executed\n- [x] 10-01-PLAN.md\n- [ ] 10-02-PLAN.md'), written);
   });
 
-  test('#4947 row 16: a word-prefixed Progress cell is reported, not silently skipped, when the heading is still written', () => {
+  test('#4947 row 16 (#6643): a word-prefixed Progress cell is a recognized row: written in place, no warning', () => {
     seedPhase10('**Plans**: 0/1 plans');
     fs.writeFileSync(
       roadmapPath,
@@ -6825,10 +6825,21 @@ describe('#4906 Phase 2: cmdRoadmapUpdatePlanProgress Plans-line seam migration 
     assert.ok(result.success, `command failed: ${result.error}`);
     const output = JSON.parse(result.output);
     assert.strictEqual(output.updated, true);
-    assert.ok(Array.isArray(output.warnings) && output.warnings.some((w) => /Progress table/.test(w)),
-      `expected a Progress-table warning, got ${JSON.stringify(output.warnings)}`);
-    assert.ok(fs.readFileSync(roadmapPath, 'utf-8').includes('| Phase 10 | 0/1 | Not started | - |'),
-      'the unrecognized row stays byte-identical (#4247 decision)');
+    assert.strictEqual(output.warnings, undefined, `no warning for a recognized row, got ${JSON.stringify(output.warnings)}`);
+    const written = fs.readFileSync(roadmapPath, 'utf-8');
+    assert.ok(written.includes('| Phase 10 | 1/1 |'), `the word-prefixed row carries the counted plans: ${written}`);
+    assert.ok(!written.includes('| Phase 10 | 0/1 | Not started | - |'), 'the row is no longer left stale');
+  });
+
+  test('#4947 row 16b (#6643): a Phase cell that names no phase number is left byte-identical', () => {
+    seedPhase10('**Plans**: 0/1 plans');
+    fs.writeFileSync(
+      roadmapPath,
+      fs.readFileSync(roadmapPath, 'utf-8').replace('| 10 Test Phase |', '| Ten Test Phase |'),
+    );
+    const result = runGsdTools('roadmap update-plan-progress 10', tmpDir);
+    assert.ok(result.success, `command failed: ${result.error}`);
+    assert.ok(fs.readFileSync(roadmapPath, 'utf-8').includes('| Ten Test Phase | 0/1 | Not started | - |'));
   });
 
   test('#4947 row 17: a recognized Progress row produces no warnings', () => {
