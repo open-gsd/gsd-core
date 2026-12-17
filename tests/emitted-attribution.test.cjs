@@ -34,6 +34,7 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -3424,12 +3425,16 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
   });
 
   test('parseArgs: --family sets the worker family, absent means null, and defaults are bounded', () => {
-    assert.equal(genBaseline.parseArgs(['--family', 'claude']).family, 'claude');
+    assert.equal(genBaseline.parseArgs(['--family', 'claude', '--out', 'x.json']).family, 'claude');
+    assert.throws(
+      () => genBaseline.parseArgs(['--family', 'claude']),
+      (err) => err instanceof ExitError && err.code === 2 && /--family requires --out/.test(err.message),
+    );
     const defaults = genBaseline.parseArgs([]);
     assert.equal(defaults.family, null);
     assert.ok(defaults.jobs >= 1 && defaults.jobs <= 4, `default jobs ${defaults.jobs} must be within 1..4`);
     assert.throws(
-      () => genBaseline.parseArgs(['--family', 'claude', '--family', 'codex']),
+      () => genBaseline.parseArgs(['--family', 'claude', '--family', 'codex', '--out', 'x.json']),
       (err) => err instanceof ExitError && /only once/.test(err.message),
     );
     assert.throws(
@@ -3582,12 +3587,107 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
       assert.equal(signals.listenerCount(signal), 1);
       signals.emit(signal, signal);
       assert.deepEqual(killed, ['SIGTERM', 'SIGTERM']);
-      assert.deepEqual(exits, [code]);
+      assert.deepEqual(exits, [signal]);
       // The workers' failures are reported as the signal's exit code, not as a worker failure.
       await assert.rejects(pool, (err) => err instanceof ExitError && err.code === code && /terminated/.test(err.message));
       assert.equal(signals.listenerCount('SIGTERM'), 0);
       assert.equal(signals.listenerCount('SIGINT'), 0);
       assert.equal(fs.existsSync(outDirs[0]), false, 'the temp dir is removed');
+    }
+  });
+
+  // Fake pool member whose call resolves only when the test says so.
+  function controllableMeasure() {
+    const names = [];
+    const resolvers = [];
+    const measure = (_dir, name) => new Promise((resolve) => {
+      names.push(name);
+      resolvers.push(() => resolve({ family: name, manifest: {} }));
+    });
+    return { names, resolvers, measure };
+  }
+
+  test('a worker that succeeds after the signal does not start another family', async () => {
+    const signals = new EventEmitter();
+    const fake = controllableMeasure();
+    const pool = genBaseline.measureFamiliesParallel(REPO_ROOT, 1, {
+      families: ['claude', 'codex', 'cursor'],
+      signals,
+      exit: () => {},
+      measure: fake.measure,
+    });
+    await new Promise((r) => setImmediate(r));
+    signals.emit('SIGTERM', 'SIGTERM');
+    fake.resolvers[0]();
+    await assert.rejects(pool, (err) => err instanceof ExitError && err.code === 143);
+    assert.deepEqual(fake.names, ['claude']);
+  });
+
+  test('a signal during the last in-flight call yields no artifact', async () => {
+    const signals = new EventEmitter();
+    const fake = controllableMeasure();
+    const pool = genBaseline.measureFamiliesParallel(REPO_ROOT, 1, {
+      families: ['claude'],
+      signals,
+      exit: () => {},
+      measure: fake.measure,
+    });
+    await new Promise((r) => setImmediate(r));
+    signals.emit('SIGTERM', 'SIGTERM');
+    fake.resolvers[0]();
+    await assert.rejects(pool, (err) => err instanceof ExitError && err.code === 143);
+  });
+
+  // measureFamilyInWorker with a fake spawner whose child calls back on a later tick.
+  function runFake(error, stderr, live = new Set()) {
+    return genBaseline.measureFamilyInWorker(REPO_ROOT, 'codex', path.join(os.tmpdir(), 'gsd-7252-never-written.json'), live, {
+      spawn: (_cmd, _args, _opts, callback) => {
+        setImmediate(() => callback(error, '', stderr));
+        return { stdin: { end() {} } };
+      },
+    });
+  }
+
+  test('measureFamilyInWorker: a worker exit failure names the exit code and carries stderr once', async () => {
+    await assert.rejects(
+      runFake({ code: 3, signal: null, killed: false, message: 'Command failed: boom' }, 'boom'),
+      (err) => err instanceof ExitError && err.code === 1
+        && /family codex failed \(exit 3\): boom$/.test(err.message)
+        && err.message.split('boom').length === 2,
+    );
+  });
+
+  test('measureFamilyInWorker: a killed worker names the signal', async () => {
+    await assert.rejects(
+      runFake({ code: null, signal: 'SIGTERM', killed: true }, ''),
+      (err) => err instanceof ExitError && err.message.includes('(exit null, signal SIGTERM, killed)'),
+    );
+  });
+
+  test('measureFamilyInWorker: a clean exit that wrote no output is an unreadable-output failure', async () => {
+    await assert.rejects(
+      runFake(null, ''),
+      (err) => err instanceof ExitError && err.code === 1 && /\(unreadable output\)/.test(err.message),
+    );
+  });
+
+  test('measureFamilyInWorker: the child is live while pending and removed after', async () => {
+    const live = new Set();
+    const pending = runFake({ code: 1, signal: null, killed: false }, 'x', live);
+    assert.equal(live.size, 1);
+    await assert.rejects(pending, ExitError);
+    assert.equal(live.size, 0);
+  });
+
+  test('measureFamilyInWorker: a real worker given an unknown family exits 2', async () => {
+    const tmp = createTempDir('gsd-test-7252-unknown-family-');
+    try {
+      await assert.rejects(
+        genBaseline.measureFamilyInWorker(REPO_ROOT, 'no-such-family', path.join(tmp, 'w.json')),
+        (err) => err instanceof ExitError && err.code === 1 && /\(exit 2\)/.test(err.message) && /unknown family/.test(err.message),
+      );
+    } finally {
+      cleanup(tmp);
     }
   });
 
@@ -3609,10 +3709,10 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
     );
   });
 
-  // Full 19-family worker-vs-in-process parity is enforced by "differential attribution over
-  // the real tree": its baseline is built by these workers at the merge base and its current
-  // side is measured in-process at HEAD, so a worker divergence in any family shows up there
-  // as unattributable drift on paths the PR did not change, named by path.
+  // The worker runs currentManifests itself with a one-name families filter, so every family
+  // takes the same code path as the in-process measurement. The whole 19-family run was
+  // compared locally (concurrent vs --jobs 1 artifacts deep-equal); this test samples two
+  // families because 19 extra real installs on a loaded bench approach the per-test bound.
   test('measureFamiliesParallel over two families equals the in-process measurement', { timeout: HEAVY_REAL_TREE_TEST_TIMEOUT_MS }, async (t) => {
     if (process.platform === 'win32') {
       t.skip('emitted parity is asserted on macOS + Linux; Windows install output is platform-specific');

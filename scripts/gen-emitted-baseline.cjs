@@ -64,8 +64,9 @@
  * A worker carries no wall-clock bound of its own: its only blocking step is the installer
  * spawn, which runMinimalInstall bounds inside the worker; stdin is closed. The whole
  * generator is bounded by buildBaselineAtRef's EMITTED_RUNTIME_BUILD_TIMEOUT_MS, and on
- * posix that bound's SIGTERM reaches the generator's handler, which kills each live
- * worker's process group and removes the temp dir. On win32 spawnSync's timeout terminates
+ * posix that bound's SIGTERM reaches the generator's handler: it kills each live
+ * worker's process group, removes the temp dir, starts no further worker and re-raises
+ * the signal so the generator terminates by it. On win32 spawnSync's timeout terminates
  * the generator without running a JS handler, and killWorker falls back to the worker
  * process alone.
  *
@@ -90,7 +91,8 @@ const { BASELINE_VERSION } = require('../tests/helpers/emitted-baseline.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const DEFAULT_OUT = path.join(REPO_ROOT, '.gsd-cache', 'emitted-baseline.json');
-// 4 matches scripts/run-tests.cjs's default --test-concurrency on linux/darwin.
+// 4 matches scripts/run-tests.cjs's default --test-concurrency on linux/darwin (it uses 2 on
+// win32; the workers here are installs, not test files).
 function defaultJobs(cores) {
   return Number.isFinite(cores) ? Math.max(1, Math.min(4, Math.floor(cores))) : 1;
 }
@@ -109,10 +111,12 @@ function parseArgs(argv) {
   let out = DEFAULT_OUT;
   let dir = REPO_ROOT;
   let family = null;
+  let outGiven = false;
   let jobs = DEFAULT_JOBS;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--out') {
       out = argv[i + 1];
+      outGiven = true;
       i++;
     } else if (argv[i] === '--dir') {
       dir = argv[i + 1];
@@ -136,6 +140,9 @@ function parseArgs(argv) {
     } else {
       throw new ExitError(2, `gen-emitted-baseline: unknown argument "${argv[i]}"`);
     }
+  }
+  if (family !== null && !outGiven) {
+    throw new ExitError(2, 'gen-emitted-baseline: --family requires --out (the worker must not overwrite the baseline cache)');
   }
   if (!out || typeof out !== 'string') {
     throw new ExitError(2, 'gen-emitted-baseline: --out requires a path');
@@ -224,11 +231,11 @@ function killWorker(child, { platform = process.platform, killProcess = process.
 }
 
 /** Spawn one worker (this script, `--family <name>`) and resolve its `{family, manifest}`. */
-function measureFamilyInWorker(dir, family, outFile, live = new Set()) {
+function measureFamilyInWorker(dir, family, outFile, live = new Set(), { spawn = execFile } = {}) {
   return new Promise((resolve, reject) => {
     const args = [__filename, '--dir', dir, '--family', family, '--out', outFile];
     const fail = (message) => reject(new ExitError(1, `gen-emitted-baseline: family ${family} failed ${message}`));
-    const child = execFile(
+    const child = spawn(
       process.execPath,
       args,
       { encoding: 'utf8', detached: process.platform !== 'win32' },
@@ -257,7 +264,7 @@ async function measureFamiliesParallel(dir, jobs, {
   families,
   measure = measureFamilyInWorker,
   signals = process,
-  exit = (code) => { process.exitCode = code; },
+  exit = (sig) => { process.kill(process.pid, sig); },
 } = {}) {
   const names = selectFamilies(families).map((f) => f.name);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gen-emitted-baseline-'));
@@ -270,27 +277,36 @@ async function measureFamiliesParallel(dir, jobs, {
     }
   };
   let terminatedWith = null;
-  const onSignal = (sig) => {
+  const terminated = () => new ExitError(terminatedWith, `gen-emitted-baseline: terminated (exit ${terminatedWith})`);
+  const unlisten = () => {
+    signals.removeListener('SIGTERM', onSignal);
+    signals.removeListener('SIGINT', onSignal);
+  };
+  function onSignal(sig) {
     terminatedWith = sig === 'SIGINT' ? 130 : 143;
     for (const child of live) killWorker(child);
     removeTmp();
-    exit(terminatedWith);
-  };
+    // With the listeners gone, the re-raised signal takes Node's default action.
+    unlisten();
+    exit(sig);
+  }
   signals.on('SIGTERM', onSignal);
   signals.on('SIGINT', onSignal);
   try {
-    const parts = await runPool(names, jobs, (name) =>
-      measure(dir, name, path.join(tmpDir, `${name}.json`), live),
-    );
+    const parts = await runPool(names, jobs, (name) => {
+      if (terminatedWith !== null) throw terminated();
+      return measure(dir, name, path.join(tmpDir, `${name}.json`), live);
+    });
+    // A signal during the last in-flight calls must not produce an artifact.
+    if (terminatedWith !== null) throw terminated();
     const results = new Map(parts.map((part) => [part.family, part.manifest]));
     return assembleManifests(names, results);
   } catch (error) {
     // The killed workers' failures are the signal's doing: report the signal's code.
-    if (terminatedWith !== null) throw new ExitError(terminatedWith, `gen-emitted-baseline: terminated (exit ${terminatedWith})`);
+    if (terminatedWith !== null) throw terminated();
     throw error;
   } finally {
-    signals.removeListener('SIGTERM', onSignal);
-    signals.removeListener('SIGINT', onSignal);
+    unlisten();
     removeTmp();
   }
 }
@@ -358,6 +374,7 @@ module.exports = {
   assembleManifests,
   runPool,
   killWorker,
+  measureFamilyInWorker,
   defaultJobs,
   measureFamiliesParallel,
   DEFAULT_OUT,

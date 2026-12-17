@@ -762,6 +762,9 @@ const BUILD_LIB_TIMEOUT_MS = 180_000;
 // (deps and lib built), not in a throwaway git worktree, so it excludes
 // worktree-checkout and cold-install cost; the CI history above is the loaded-machine
 // evidence.
+// These measurements are of the sequential generator (before #7252); the concurrent
+// generator runs the same installs in at most 4 lanes (darwin 2026-12-17: 4.7s vs
+// 14.9s sequential), so they remain an upper bound.
 const EMITTED_RUNTIME_BUILD_TIMEOUT_MS = 360_000;
 // Mirrors `scripts/run-tests.cjs:973`'s default. Duplicated deliberately and
 // narrowly: the bounds here must be checkable against it, and the alternative is
