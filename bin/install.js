@@ -7036,12 +7036,21 @@ function resolveSettingsWriteTarget(settingsPath) {
  */
 function assertCodexConfigLinkAllowed(configPath) {
   const isSymlink = fs.lstatSync(configPath).isSymbolicLink();
-  if (isSymlink && !isSymlinkedDestOptIn()) {
-    throw new Error(
-      `Codex config.toml at "${configPath}" is a symlink, refusing to change it. If this is an intentional user-owned symlink layout, re-run with GSD_ALLOW_SYMLINKED_DEST=1.`,
-    );
-  }
+  const refusal = codexConfigLinkRefusal(configPath, isSymlink);
+  if (refusal) throw new Error(refusal);
   return isSymlink;
+}
+
+/**
+ * #5716: the message assertCodexConfigLinkAllowed throws, or null when config.toml is not a
+ * symlink or the opt-in is set. Uninstall prints it instead of throwing, as its sibling
+ * preflights do.
+ */
+function codexConfigLinkRefusal(configPath, isSymlink = fs.lstatSync(configPath).isSymbolicLink()) {
+  if (isSymlink && !isSymlinkedDestOptIn()) {
+    return `Codex config.toml at "${configPath}" is a symlink, refusing to change it. If this is an intentional user-owned symlink layout, re-run with GSD_ALLOW_SYMLINKED_DEST=1.`;
+  }
+  return null;
 }
 
 /**
@@ -7052,15 +7061,26 @@ function assertCodexConfigLinkAllowed(configPath) {
  * are gone.
  */
 function assertCodexConfigLinkTargetWritable(configPath) {
+  const refusal = codexConfigLinkTargetWritableRefusal(configPath);
+  if (refusal) throw new Error(refusal.message, { cause: refusal.cause });
+}
+
+/**
+ * #5716: the refusal assertCodexConfigLinkTargetWritable throws, as `{ message, cause }`, or
+ * null when the file the link resolves to is writable. Uninstall prints the message instead
+ * of throwing, as its sibling preflights do.
+ */
+function codexConfigLinkTargetWritableRefusal(configPath) {
   const target = fs.realpathSync(configPath);
   try {
     fs.accessSync(target, fs.constants.W_OK);
   } catch (cause) {
-    throw new Error(
-      `Codex config.toml at "${configPath}" is a symlink to a file GSD cannot write ("${target}", ${cause.code}), refusing to change it. Make that file writable, then re-run.`,
-      { cause },
-    );
+    return {
+      message: `Codex config.toml at "${configPath}" is a symlink to a file GSD cannot write ("${target}", ${cause.code}), refusing to change it. Make that file writable, then re-run.`,
+      cause,
+    };
   }
+  return null;
 }
 
 /**
@@ -9264,6 +9284,19 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     }
   }
 
+  // #5953: Codex's hooks.json strip runs after skills, agent .toml files and config.toml are removed,
+  // so a symlink without GSD_ALLOW_SYMLINKED_DEST, a dangling link or unparseable JSON used to throw
+  // over a half-removed install. Refuse here, before anything is removed.
+  if (hostBehaviorsFor(runtime).tomlConfigInstall) {
+    const codexHooksRefusal = hooksSurface.codexHooksJsonRemovalRefusal(targetDir);
+    if (codexHooksRefusal) {
+      console.error(`  ${yellow}⚠${reset} ${codexHooksRefusal}`);
+      console.error('  Nothing was uninstalled.\n');
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   let removedCount = 0;
 
   // #5716: the config.toml strip further down refuses a symlinked config.toml it would
@@ -9276,9 +9309,16 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     const codexConfigPath = path.join(targetDir, 'config.toml');
     if (fs.existsSync(codexConfigPath)) {
       const content = fs.readFileSync(codexConfigPath, 'utf8');
-      if (stripGsdFromCodexConfigOnUninstall(codexConfigPath, content) !== content
-        && assertCodexConfigLinkAllowed(codexConfigPath)) {
-        assertCodexConfigLinkTargetWritable(codexConfigPath);
+      if (stripGsdFromCodexConfigOnUninstall(codexConfigPath, content) !== content) {
+        const isSymlink = fs.lstatSync(codexConfigPath).isSymbolicLink();
+        const configRefusal = codexConfigLinkRefusal(codexConfigPath, isSymlink)
+          ?? (isSymlink ? codexConfigLinkTargetWritableRefusal(codexConfigPath)?.message : null);
+        if (configRefusal) {
+          console.error(`  ${yellow}⚠${reset} ${configRefusal}`);
+          console.error('  Nothing was uninstalled.\n');
+          process.exitCode = 1;
+          return;
+        }
       }
     }
   }

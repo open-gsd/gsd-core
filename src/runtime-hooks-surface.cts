@@ -1288,6 +1288,31 @@ function resolveCodexHooksJsonDestination(targetDir: string): string {
   return effectiveHooksJsonPath;
 }
 
+type CodexHooksJsonRead =
+  | { ok: true; raw: string; parsed: Record<string, unknown> }
+  | { ok: false; error: string; stage: 'read' | 'parse' };
+
+/**
+ * #5953: the one reader of a Codex hooks.json, shared by the strip (reconcileCodexHooksJsonEvent) and
+ * the uninstall preflight (codexHooksJsonRemovalRefusal) so they cannot disagree on what is
+ * unparseable. Never throws: a read failure carries the raw fs message, a parse failure the
+ * "hooks.json parse failed" message; blank content parses to {}.
+ */
+function readCodexHooksJson(filePath: string): CodexHooksJsonRead {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch (err) {
+    return { ok: false, error: (err as Error).message, stage: 'read' };
+  }
+  if (!raw.trim()) return { ok: true, raw, parsed: {} };
+  try {
+    return { ok: true, raw, parsed: JSON.parse(raw) as Record<string, unknown> };
+  } catch (err) {
+    return { ok: false, error: `hooks.json parse failed: ${err && (err as Error).message ? (err as Error).message : String(err)}`, stage: 'parse' };
+  }
+}
+
 function reconcileCodexHooksJsonEvent(targetDir: string, eventName: string, opts: ReconcileCodexOpts = {}): ReconcileResult {
   const hooksJsonPath = path.join(targetDir, 'hooks.json');
   const managedCommand = typeof opts.managedCommand === 'string' ? opts.managedCommand : null;
@@ -1298,15 +1323,10 @@ function reconcileCodexHooksJsonEvent(targetDir: string, eventName: string, opts
   let parsed: Record<string, unknown> = {};
   let currentContent: string | null = null;
   if (fs.existsSync(effectiveHooksJsonPath)) {
-    const raw = fs.readFileSync(effectiveHooksJsonPath, 'utf8');
-    currentContent = raw;
-    if (raw.trim()) {
-      try {
-        parsed = JSON.parse(raw) as Record<string, unknown>;
-      } catch (err) {
-        throw new Error(`hooks.json parse failed: ${err && (err as Error).message ? (err as Error).message : String(err)}`);
-      }
-    }
+    const read = readCodexHooksJson(effectiveHooksJsonPath);
+    if (!read.ok) throw new Error(read.error);
+    currentContent = read.raw;
+    parsed = read.parsed;
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
 
@@ -2698,6 +2718,32 @@ function windsurfHooksJsonRemovalRefusal(targetDir: string): string | null {
   }
 }
 
+/**
+ * #5953: the refusal message when the Codex hooks.json strip would throw, else null. The strip runs
+ * after skills, agent .toml files and config.toml are already removed, so a symlink without
+ * GSD_ALLOW_SYMLINKED_DEST, a dangling link or unparseable JSON used to surface as an uncaught throw
+ * over a half-removed install. The uninstall runs this before its first removal. Mirrors the strip's
+ * own steps: resolve the destination through the one resolver, then parse what it points at.
+ */
+function codexHooksJsonRemovalRefusal(targetDir: string): string | null {
+  try {
+    fs.lstatSync(path.join(targetDir, 'hooks.json'));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    return (err as Error).message;
+  }
+  try {
+    const destination = resolveCodexHooksJsonDestination(targetDir);
+    if (!fs.existsSync(destination)) return null;
+    const read = readCodexHooksJson(destination);
+    if (read.ok) return null;
+    // A read failure (a directory, EACCES) names no file on its own; say which one.
+    return read.stage === 'read' ? `hooks.json unreadable: ${read.error}` : read.error;
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
 function reconcileWindsurfHooksJson(hooksJsonPath: string, managedEntries: WindsurfManagedEntries | null): ReconcileResult {
   const { nextContent, changed, shouldWrite } = planWindsurfHooksJson(hooksJsonPath, managedEntries);
   if (shouldWrite) {
@@ -3952,6 +3998,7 @@ export = {
   writeWindsurfHooksJson,
   removeWindsurfHooksJson,
   windsurfHooksJsonRemovalRefusal,
+  codexHooksJsonRemovalRefusal,
   windsurfHooksJsonInstallPreflight,
   WINDSURF_HOOK_EVENTS,
   WINDSURF_EVENT_SCRIPT_MAP,
@@ -3969,6 +4016,7 @@ export = {
 
   // Codex hooks.json
   resolveCodexHooksJsonDestination,
+  readCodexHooksJson,
   CODEX_HOOKS_JSON_SYMLINK_REFUSAL,
   reconcileCodexHooksJsonEvent,
   reconcileCodexHooksJsonSessionStart,
