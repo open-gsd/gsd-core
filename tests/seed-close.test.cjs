@@ -19,7 +19,6 @@ const path = require('node:path');
 
 const { createTempProject, createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -363,7 +362,7 @@ describe('plant-seed parse-idea routes close mode mechanically (#4647)', () => {
       + '\nprintf "close=%s enrich=%s idea=%s\\n" "${CLOSE_TARGET:-}" "${ENRICH_TARGET:-}" "${IDEA:-}"\n';
     const scriptPath = path.join(dir, 'parse-idea.sh');
     fs.writeFileSync(scriptPath, script);
-    const r = runHook(scriptPath, [], { interpreter: 'bash', cwd: dir, timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runHook(scriptPath, [], { interpreter: 'bash', cwd: dir });
     assert.strictEqual(r.outcome, OUTCOME.EXITED, `the script must exit: ${r.stderr}`);
     return r;
   }

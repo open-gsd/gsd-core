@@ -40,7 +40,6 @@ const {
 const { runGsdTools, createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -1816,7 +1815,7 @@ describe('#2590: emitted Workflow scripts satisfy the Workflow tool contract', (
         + script.replace(/^export /m, '')
         + '\n};\nexport const __parsed = gsdWorkflowScript;\n',
     );
-    const result = runNode(['--check', f], { timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode(['--check', f]);
     throwIfFailed(result, `node --check ${f} (emitted script must parse in the tool's async-body context)`);
   });
 
@@ -1955,7 +1954,7 @@ describe('#2590: the backend is reachable without hand-passed flags', () => {
       '--waves', 'waves.json', '--run-id', 'execute-1',
       '--phase-dir', '.planning/phases/01', '--raw',
       ...(extraArgs || []),
-    ], { cwd: dir, env: { ...process.env, ...env }, timeoutMs: PROBE_TIMEOUT_MS });
+    ], { cwd: dir, env: { ...process.env, ...env } });
     throwIfFailed(result, 'gsd-tools claude-orchestration resolve-wave-dispatch');
     return JSON.parse(result.stdout);
   }
