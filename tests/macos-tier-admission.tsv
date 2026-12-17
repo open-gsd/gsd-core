@@ -75,6 +75,7 @@ tests/copilot-install.test.cjs	baseline (#6551)
 tests/core-utils.test.cjs	baseline (#6551)
 tests/criterion-replay.test.cjs	baseline (#6551)
 tests/cross-runtime-dispatch.test.cjs	baseline (#6551)
+tests/cursor-hooks-json-symlink-5950.test.cjs	#5950: joins the tier: it runs the shipped installer as a real subprocess against a symlinked and a dangling hooks.json, symlink-policy behavior only a real macOS lane proves
 tests/cursor-subagent-isolation.test.cjs	baseline (#6551)
 tests/custom-phase-readers.process.test.cjs	baseline (#6551)
 tests/custom-phase-readers.test.cjs	baseline (#6551)
