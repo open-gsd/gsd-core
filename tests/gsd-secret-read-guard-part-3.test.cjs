@@ -1571,8 +1571,9 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       }
     });
 
-    // A command, process or arithmetic substitution in a flagged `${…}` word is one more level under the readings,
-    // so inside three `$( )` levels it is past the nesting limit. The guard allowed each of these before #6115.
+    // A command or process substitution holding a command, or an arithmetic substitution, in a flagged `${…}` word is
+    // one more level under the readings, so inside three `$( )` levels it is past the nesting limit. The guard allowed
+    // each of these before #6115.
     test('a substitution in a flagged `${…}` word counts toward the nesting limit', () => {
       const nested = (levels, inner) => {
         let cmd = `echo \${x:-${inner}}`;
