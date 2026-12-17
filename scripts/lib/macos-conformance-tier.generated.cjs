@@ -270,6 +270,8 @@ module.exports = {
   "tests/review-plan-coverage-manifest.test.cjs",
   "tests/review-read-check.test.cjs",
   "tests/review-reviewer-selection.test.cjs",
+  "tests/review-scope-workflow.test.cjs",
+  "tests/review-scope.test.cjs",
   "tests/reviewed-or-maintainer-policy.test.cjs",
   "tests/reviewer-manifest-body.test.cjs",
   "tests/reviewer-step-dispatch.test.cjs",
