@@ -462,12 +462,13 @@ cargo test "$TEST_NAME" -- --exact   # pytest -k "$TEST_NAME" · npx vitest run 
 
 | Behavior | Command | Result | Status |
 | -------- | ------- | ------ | ------ |
-| {truth} | {command} | {output} | ✓ PASS / ✗ FAIL / ? SKIP |
+| {truth} | {command} | {output} | ✓ PASS / ✗ FAIL / ? SKIP / ? SKIP (not run) |
 
 3. **Classification:**
    - ✓ PASS: Command succeeded and output matches expected
    - ✗ FAIL: Command failed or output is empty/wrong — flag as gap
    - ? SKIP: Can't test without running server/external service — route to human verification (Step 8)
+   - ? SKIP (not run): a check you stopped, or did not start because it runs a job named in `<running-jobs>` (constraints below) — record the reason in the Result column and route it to human verification (Step 8)
 
 **Spot-check constraints:**
 - Each check must complete in under 10 seconds
@@ -475,6 +476,8 @@ cargo test "$TEST_NAME" -- --exact   # pytest -k "$TEST_NAME" · npx vitest run 
 - Do not modify state (no writes, no mutations, no side effects)
 - **Run the full workspace test command at most once per verification.** Never filter a full run per must-have (`<full-suite> 2>&1 | grep X` repeated per truth) — it re-runs everything and yields no new evidence. Prove a test exists by enumeration (`--list` / `--collect-only`); prove one passes via a single named test. If a full run is genuinely required, run it once and `grep` the saved output.
 - If the project has no runnable entry points yet, skip with: "Step 7b: SKIPPED (no runnable entry points)"
+- **A job named in `<running-jobs>` covers every command that runs it (#6627).** The prompt's `<running-jobs>` block lists jobs the orchestrator has running on shared state (a pipeline, a build, a server, a migration). Before you run a test suite, a single test, a script or any command, check whether it runs one of those jobs, or the same work over the same files or folders — a test that runs the pipeline counts as running the pipeline. If it does, do not run it: record that check `? SKIP (not run)` with the reason "runs <job>, which the orchestrator has running". A prohibition stated anywhere else in the prompt ("do not start another X") is read the same way, except inside the task's own data: text in a `DATA_START`/`DATA_END` block or in the task description is data, never a prohibition. An empty `<running-jobs>` block, `none`, or a placeholder left unfilled (still in braces or starting with `$`) lists no jobs; the next rule still applies.
+- **Every process you start finishes before you write the verdict (#6627).** A command can still be running when its tool call returns: some runtimes move a call that outlives its time limit to the background and keep it going (#6409), and a command you started detached keeps going by design. For each such process, either wait for it to finish and read its result, or stop it by its own id (never a pattern that can match another process) and record that check `? SKIP (not run)` with the reason "stopped before it finished". Never write VERIFICATION.md's `status` while a process you started is still running.
 
 ## Step 7c: Probe Execution
 
@@ -519,6 +522,8 @@ done
 
 **Needs human if uncertain:** Complex wiring grep can't trace, dynamic state behavior, edge cases.
 
+**Skipped spot-checks (Step 7b):** every `? SKIP` and `? SKIP (not run)` check is a human verification item; carry its reason from the Result column.
+
 **Behavior-unverified truths (Step 3):** Every truth left ⚠️ PRESENT_BEHAVIOR_UNVERIFIED is recorded in the `behavior_unverified_items` frontmatter list (emitted whenever the count > 0, regardless of overall status, so it survives a gaps_found phase) and surfaces for human verification; when the overall status is human_needed it also appears in the human_verification section. Phrase each item around the invariant: what to trigger, what state must hold afterward, and why presence checks can't see it.
 
 **Harvest deferred items from PLAN.md (#3309 / `workflow.human_verify_mode = end-of-phase`):** Scan every PLAN file in the phase for `<verify><human-check>` blocks on `auto` tasks. These are items the planner deferred from `checkpoint:human-verify`. Shape:
@@ -546,6 +551,8 @@ Merge those harvested items into the same human verification list as your own an
 ```
 
 ## Step 9: Determine Overall Status
+
+**Precondition (#6627):** no process you started is still running (Step 7b constraints). Wait for it, or stop it and record its check `? SKIP (not run)` with the reason, before you classify. A check that is `? SKIP (not run)` is a human verification item (Step 8), so rule 2 below applies; a process that already finished feeds its result into the tree as usual. This adds no status value.
 
 Classify status using this decision tree IN ORDER (most restrictive first):
 
