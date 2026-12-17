@@ -648,6 +648,12 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   // the reader accepts — a broken prerequisite of the query, the same shape
   // as SUMMARY_EXTRACT_UNPARSEABLE just above.
   [ERROR_REASON.VERIFICATION_STATUS_INVALID]: 'UNAVAILABLE',
+  // #6216: the plan's ledger record exists but cannot be used (not a regular file, over the size cap, not a
+  // record of this phase and plan, or a base that is not a commit or not an ancestor of HEAD), or a filesystem
+  // read or write, or a git read, that the ledger needs failed (a HEAD that does not resolve to a commit
+  // included) — a broken prerequisite, as above.
+  [ERROR_REASON.LEDGER_RECORD_INVALID]: 'UNAVAILABLE',
+  [ERROR_REASON.LEDGER_IO_FAILED]: 'UNAVAILABLE',
   // #4863: the phase directory or REVIEWS.md could not be read — a broken prerequisite.
   [ERROR_REASON.REVIEW_SCOPE_UNREADABLE]: 'UNAVAILABLE',
   // #4863: two plan files whose ids are the same after Unicode normalization. It involves no argv, so it is not USAGE: the phase directory is the broken prerequisite, as for REVIEW_SCOPE_UNREADABLE.
@@ -656,12 +662,6 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.REVIEW_SCOPE_APPEND_REFUSED]: 'UNAVAILABLE',
   // #4863: the write itself failed; no other write failure here has a closer fit than the honest FAIL default.
   [ERROR_REASON.REVIEW_SCOPE_WRITE_FAILED]: 'FAIL',
-  // #6216: the plan's ledger record exists but cannot be used (not a regular file, over the size cap, not a
-  // record of this phase and plan, or a base that is not a commit or not an ancestor of HEAD), or a filesystem
-  // read or write, or a git read, that the ledger needs failed (a HEAD that does not resolve to a commit
-  // included) — a broken prerequisite, as above.
-  [ERROR_REASON.LEDGER_RECORD_INVALID]: 'UNAVAILABLE',
-  [ERROR_REASON.LEDGER_IO_FAILED]: 'UNAVAILABLE',
 
   // Self-failure: the run itself broke, not its inputs.
   [ERROR_REASON.SDK_FAIL_FAST]: 'INTERNAL',
