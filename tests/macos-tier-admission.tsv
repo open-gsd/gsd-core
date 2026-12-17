@@ -292,6 +292,7 @@ tests/self-test-report-policy.test.cjs	baseline (#6551)
 tests/session-handoff-readers.test.cjs	#6797: joins the tier: its symlinked-handoff case is real macOS signal for the statusline's non-following read
 tests/session-store.test.cjs	#6796: joins the tier: its symlink cases are real macOS signal for the non-following reads and the symlink-refusing record write
 tests/session-verbs.test.cjs	#6796: joins the tier: its symlink cases are real macOS signal for the non-following reads and the symlink-refusing record write
+tests/settings-json-symlink.test.cjs	#5037: joins the tier: its symlinked-settings cases are real macOS signal for the refuse-or-write-through policy
 tests/settings-jsonc.test.cjs	baseline (#6551)
 tests/shared-hooks-dir-resolution.test.cjs	baseline (#6551)
 tests/shared-install-fixture.test.cjs	baseline (#6551)

@@ -339,6 +339,7 @@ tests/session-handoff-readers.test.cjs	#6797: joins the tier: its symlinked-hand
 tests/session-store.test.cjs	#6796: joins the tier: its handoff-symlink and sessions-directory-symlink cases are real Windows signal (symlink creation needs privilege there and each case skips itself when it fails)
 tests/session-verbs.test.cjs	#6796: joins the tier: its handoff-symlink and sessions-directory-symlink cases are real Windows signal (symlink creation needs privilege there and each case skips itself when it fails)
 tests/session-workflow-fences.test.cjs	#6798: runs the shipped pause and resume shell fences under a real `bash` (runHook interpreter), the signal the tier exists for
+tests/settings-json-symlink.test.cjs	#5037: joins the tier: its symlinked-settings cases are real Windows signal for the refuse-or-write-through policy
 tests/settings-jsonc.test.cjs	baseline (#6551)
 tests/sh-hook-paths.test.cjs	baseline (#6551)
 tests/shared-hooks-dir-resolution.test.cjs	baseline (#6551)
