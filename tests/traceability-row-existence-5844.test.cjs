@@ -40,8 +40,10 @@ describe('#5844 traceabilityRowExists', () => {
     assert.strictEqual(exists(doc(['| Requirement | Phase |', '|---|---|', '| known-01 | Phase 1 |']), 'KNOWN-01'), true);
   });
 
-  test('keys on the first cell only', () => {
-    assert.strictEqual(exists(doc(['| Phase | Requirement |', '|---|---|', '| Phase 1 | KNOWN-01 |']), 'KNOWN-01'), false);
+  test('keys on the requirement-ID column, wherever it sits (#6651)', () => {
+    const table = ['| Phase | Requirement |', '|---|---|', '| Phase 1 | KNOWN-01 |'];
+    assert.strictEqual(exists(doc(table), 'KNOWN-01'), true);
+    assert.strictEqual(exists(doc(table), 'Phase 1'), false);
   });
 
   test('under an explicit Traceability heading the first table without a Status column is read on its first column, as before #6651 (#6651 r17 T1)', () => {
@@ -722,6 +724,9 @@ describe('#6651 table binding: ID shape, unheaded fallback, Status-less requirem
     // r29: an integer-like header enumerates first in a row object, so the ID cell must not be read by key position.
     ['Q headed ID | 2024, REQ-02 in the ID column of row 2 and the 2024 column of row 3', true, (s) => ['| ID | 2024 | Status |', '|---|---|---|', '| REQ-01 | n | Pending |', `| REQ-02 | note | ${s} |`, '| REQ-03 | REQ-02 | Pending |'], (s) => `| REQ-02 | note | ${s} |`],
     ['Q unheaded ID | 2024, REQ-02 in the ID column of row 2 and the 2024 column of row 3', false, (s) => ['| ID | 2024 | Status |', '|---|---|---|', '| REQ-01 | n | Pending |', `| REQ-02 | note | ${s} |`, '| REQ-03 | REQ-02 | Pending |'], (s) => `| REQ-02 | note | ${s} |`],
+    // r31: a repeated `Requirement` header: the Blocked status of the REQ-02 row (ID in column 0) must refuse the write.
+    ['DUP_blocked headed Requirement | Requirement, REQ-02 in column 0', true, (s) => ['| Requirement | Requirement | Status |', '|---|---|---|', '| REQ-01 | Login | Pending |', `| REQ-02 | Logout | ${s} |`], (s) => `| REQ-02 | Logout | ${s} |`],
+    ['DUP_blocked unheaded Requirement | Requirement, REQ-02 in column 0', false, (s) => ['| Requirement | Requirement | Status |', '|---|---|---|', '| REQ-01 | Login | Pending |', `| REQ-02 | Logout | ${s} |`], (s) => `| REQ-02 | Logout | ${s} |`],
   ];
   const eitherCellDoc = (isHeaded, lines) => ['# Requirements', '', '- [ ] **REQ-01**: first', '- [ ] **REQ-02**: second', '', ...(isHeaded ? ['## Traceability', ''] : []), ...lines, ''].join('\n');
   const phaseComplete = (text) => {
@@ -811,6 +816,9 @@ describe('#6651 table binding: ID shape, unheaded fallback, Status-less requirem
     ['R unheaded Requirement | Req, REQ-02 in row 1 column 0 and row 2 Req', false, ['| Requirement | Req | Status |', '|---|---|---|', '| REQ-02 | REQ-01 | Pending |', '| REQ-04 | REQ-02 | Pending |']],
     ['R_blocked headed Requirement | Req, REQ-02 in row 1 column 0 and row 2 Req (Blocked)', true, ['| Requirement | Req | Status |', '|---|---|---|', '| REQ-02 | REQ-01 | Pending |', '| REQ-03 | REQ-02 | Blocked |']],
     ['R_blocked unheaded Requirement | Req, REQ-02 in row 1 column 0 and row 2 Req (Blocked)', false, ['| Requirement | Req | Status |', '|---|---|---|', '| REQ-02 | REQ-01 | Pending |', '| REQ-03 | REQ-02 | Blocked |']],
+    // r31: a repeated header keeps one value per name in a row record; the write must read the cells by position as the reads do.
+    ['DUP_amb headed Requirement | Requirement, REQ-02 in row 1 column 0 and row 2 column 1', true, ['| Requirement | Requirement | Status |', '|---|---|---|', '| REQ-02 | Login | Pending |', '| REQ-05 | REQ-02 | Pending |']],
+    ['DUP_amb unheaded Requirement | Requirement, REQ-02 in row 1 column 0 and row 2 column 1', false, ['| Requirement | Requirement | Status |', '|---|---|---|', '| REQ-02 | Login | Pending |', '| REQ-05 | REQ-02 | Pending |']],
   ];
 
   // r27: REQ-01 sits only in the Requirement column of the W_mid table (the middle # column wins the score): the reads still find it.
