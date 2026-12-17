@@ -352,13 +352,15 @@ describe('research-provider: keenable and webrouter are opt-in (#6563, #7005)', 
     return result.items[0].fetch.provider;
   }
 
-  test('keenable and webrouter sit after serply and immediately before websearch', () => {
+  test('keenable, webrouter and tinyfish sit after serply, in that order, immediately before websearch', () => {
     const web = PROVIDER_WATERFALL.web;
     assert.ok(web.includes('keenable'));
     assert.ok(web.includes('webrouter'));
+    assert.ok(web.includes('tinyfish'));
     assert.ok(web.indexOf('serply') < web.indexOf('keenable'));
     assert.ok(web.indexOf('keenable') < web.indexOf('webrouter'));
-    assert.equal(web.indexOf('webrouter') + 1, web.indexOf('websearch'));
+    assert.equal(web.indexOf('webrouter') + 1, web.indexOf('tinyfish'));
+    assert.equal(web.indexOf('tinyfish') + 1, web.indexOf('websearch'));
     assert.equal(web[web.length - 1], 'websearch');
   });
 
@@ -434,6 +436,83 @@ describe('research-provider: keenable and webrouter are opt-in (#6563, #7005)', 
     const config = { ...NO_PREMIUM, webrouter_search: true };
     assert.notEqual(await pickWeb(config, 'docs'), 'webrouter');
     assert.notEqual(await pickWeb(config, 'scrape'), 'webrouter');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #7186: TinyFish is an opt-in web-discovery provider (no key detection)
+// ---------------------------------------------------------------------------
+
+describe('research-provider: tinyfish is opt-in (#7186)', () => {
+  const NO_PREMIUM = {
+    exa_search: false,
+    tavily_search: false,
+    brave_search: false,
+    firecrawl: false,
+    ref_search: false,
+    perplexity: false,
+    serply_search: false,
+    keenable_search: false,
+    webrouter_search: false,
+  };
+
+  async function pickWeb(config, kind = 'web') {
+    const result = await planResearch({
+      questions: [{ text: 'current js bundler comparison', kind }],
+      ecosystem: 'npm',
+      cwd: '/tmp',
+      config,
+      store: makeFakeStore({ hit: false, stale: false }),
+    });
+    return result.items[0].fetch.provider;
+  }
+
+  test('tinyfish sits after webrouter and immediately before the websearch terminal', () => {
+    const web = PROVIDER_WATERFALL.web;
+    assert.ok(web.includes('tinyfish'));
+    assert.ok(web.indexOf('webrouter') < web.indexOf('tinyfish'));
+    assert.equal(web.indexOf('tinyfish') + 1, web.indexOf('websearch'));
+    assert.equal(web[web.length - 1], 'websearch');
+  });
+
+  test('tinyfish is not in the docs or scrape waterfalls', () => {
+    assert.ok(!PROVIDER_WATERFALL.docs.includes('tinyfish'));
+    assert.ok(!PROVIDER_WATERFALL.scrape.includes('tinyfish'));
+  });
+
+  test('tinyfish is unavailable unless tinyfish_search is truthy', () => {
+    for (const unset of [undefined, null, false, 0, '']) {
+      assert.equal(providerAvailability({ tinyfish_search: unset }).tinyfish, false);
+    }
+    assert.equal(providerAvailability(NO_PREMIUM).tinyfish, false);
+    assert.equal(providerAvailability({}).tinyfish, false);
+    assert.equal(providerAvailability().tinyfish, false);
+    assert.equal(providerAvailability({ tinyfish_search: true }).tinyfish, true);
+  });
+
+  test('unset tinyfish_search falls through to websearch (nothing sent to TinyFish) (control)', async () => {
+    assert.equal(await pickWeb(NO_PREMIUM), 'websearch');
+    assert.equal(await pickWeb({}), 'websearch');
+  });
+
+  test('only tinyfish_search enabled picks tinyfish for web questions', async () => {
+    assert.equal(await pickWeb({ ...NO_PREMIUM, tinyfish_search: true }), 'tinyfish');
+  });
+
+  test('every earlier web provider still wins over tinyfish', async () => {
+    assert.equal(await pickWeb({ ...NO_PREMIUM, exa_search: true, tinyfish_search: true }), 'exa');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, tavily_search: true, tinyfish_search: true }), 'tavily');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, perplexity: true, tinyfish_search: true }), 'perplexity');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, brave_search: true, tinyfish_search: true }), 'brave');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, serply_search: true, tinyfish_search: true }), 'serply');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, keenable_search: true, tinyfish_search: true }), 'keenable');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, webrouter_search: true, tinyfish_search: true }), 'webrouter');
+  });
+
+  test('docs and scrape questions never route to tinyfish', async () => {
+    const config = { ...NO_PREMIUM, tinyfish_search: true };
+    assert.notEqual(await pickWeb(config, 'docs'), 'tinyfish');
+    assert.notEqual(await pickWeb(config, 'scrape'), 'tinyfish');
   });
 });
 

@@ -379,6 +379,11 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
     // WebRouter runs without an API key, so there is no key to detect: it is
     // off for every new project until the user sets webrouter_search: true.
     webrouter_search: false,
+    // The TinyFish MCP server signs in on its own (OAuth, or an API key in the
+    // server registration), so a key in GSD's environment would not show the
+    // server is registered: it is off for every new project until the user
+    // sets tinyfish_search: true.
+    tinyfish_search: false,
     git: {
       branching_strategy: CONFIG_DEFAULTS.branching_strategy,
       create_tag: true,
