@@ -1085,6 +1085,12 @@ describe('planning-inspect — containment (#5118)', () => {
     assert.deepStrictEqual(row.plans, []);
     assert.deepStrictEqual(row.uat, { unresolved: [], scope: 'unreadable' });
     assert.strictEqual(row.scope, 'unreadable');
+    // #6746 (AC5): nothing read through the escaped link counts as completion or as a plan.
+    assert.strictEqual(row.complete, false);
+    assert.strictEqual(row.plan_count, 0);
+    assert.strictEqual(row.summary_count, 0);
+    assert.strictEqual(result.progress.accepted_phases.completed, 0);
+    assert.strictEqual(result.progress.completed_plans.completed, 0);
     assert.strictEqual(result.progress.accepted_phases.percent, null);
     assert.deepStrictEqual(diagnosticRows(result, cwd), [
       ['uat_unreadable', '01-foo', UAT_LISTING_DETAIL],

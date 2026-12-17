@@ -2172,12 +2172,21 @@ describe('planning inspect — fault isolation and combinations', () => {
 
     const phaseDir = declarePhase(bareDir, '1', 'Foo');
     writePlanDoc(phaseDir, '1-01-PLAN.md', [], ['<objective>', 'relocated plan', '</objective>', '<tasks></tasks>']);
+    writeSummaryDoc(phaseDir, '1-01-SUMMARY.md', ['status: complete'], ['done']);
+    writeVerification(phaseDir, '01', 'passed');
 
     const payload = parseInspect(bareDir);
     const plan = payload.phases[0].plans.find((p) => p.id === '1-01');
     assert.ok(plan, 'plan row must exist through the symlinked planning root');
     assert.strictEqual(plan.scope, 'complete');
     assert.strictEqual(plan.objective, 'relocated plan');
+    // #6746: a whole-root relocation resolves inside its own root, so the
+    // completion flag and counts read normally, not degraded.
+    assert.strictEqual(payload.phases[0].complete, true);
+    assert.strictEqual(payload.phases[0].plan_count, 1);
+    assert.strictEqual(payload.phases[0].summary_count, 1);
+    assert.strictEqual(payload.progress.accepted_phases.completed, 1);
+    assert.strictEqual(payload.progress.completed_plans.percent, 100);
   });
 
   test('oneDocumentsFaultDoesNotDowngradeAnother', (t) => {
@@ -3028,6 +3037,8 @@ describe('planning inspect — phase-directory and verification-file containment
     writePlanDoc(phase1RealDir, '1-01-PLAN.md', [], [
       '<objective>', 'relocated-parent plan', '</objective>', '<tasks></tasks>',
     ]);
+    // Never overwritten below: lets the test pin the count fields (#6746).
+    writeAbs(path.join(phase1RealDir, '1-01-SUMMARY.md'), ['---', 'status: complete', '---', ''].join('\n'));
     // (b) Phase 2 gets a plain, non-symlink verification report, proving the
     // common case is unaffected by this fix.
     const phase2RealDir = path.join(realPhasesDir, slugPhaseDirName('2', 'Bar'));
@@ -3056,5 +3067,626 @@ describe('planning inspect — phase-directory and verification-file containment
     const phase2 = payload.phases.find((p) => p.dir === slugPhaseDirName('2', 'Bar'));
     assert.ok(phase2, 'the sibling phase reached through the same relocated parent must still be listed');
     assert.strictEqual(phase2.verification.status, 'passed', 'a normal verification file must still surface its status');
+    // #6746: a contained relocation keeps its completion flag and counts.
+    assert.strictEqual(phase1.plan_count, 1);
+    assert.strictEqual(phase1.summary_count, 1);
+    assert.strictEqual(phase1.complete, false, 'phase 1 has no verification report');
+    assert.strictEqual(phase2.complete, true);
+    assert.strictEqual(payload.progress.accepted_phases.completed, 1);
+    assert.strictEqual(payload.progress.accepted_phases.total, 2);
+    assert.strictEqual(payload.progress.completed_plans.completed, 1);
+    assert.strictEqual(payload.progress.completed_plans.total, 1);
   });
+});
+
+// ─── 9b. #6746: a `.planning/phases` symlinked OUTSIDE the planning root ─────────
+
+const ESCAPED_SENTINEL_FILE = 'TOP-SECRET-FILENAME-6746a1.md';
+const ESCAPED_ORPHAN_DIR = '99-orphan-secret-6746';
+
+/**
+ * A project whose `.planning/phases` is a symlink to an outside directory
+ * holding `phaseCount` phases (each: `planCount` plans, `summaryCount`
+ * summaries, a VERIFICATION report with `status`). Returns null when symlinks
+ * are unsupported.
+ */
+function buildEscapedPhasesProject(t, { status, phaseCount = 1, planCount = 1, summaryCount = 1, prefixSibling = false }) {
+  const tmpDir = createTempProject();
+  t.after(() => cleanup(tmpDir));
+  const externalDir = createTempDir('gsd-6746-external-phases-');
+  t.after(() => cleanup(externalDir));
+  const lines = ['## v1.0 Current 🚧', '', '## Phases', ''];
+  for (let n = 1; n <= phaseCount; n++) lines.push(`- [ ] **Phase ${n}: P${n}** - stub`);
+  lines.push('');
+  for (let n = 1; n <= phaseCount; n++) lines.push(`### Phase ${n}: P${n}`, '');
+  writeState(tmpDir, ["gsd_state_version: '1.0'", 'status: planning', 'milestone: v1.0']);
+  writeRoadmap(tmpDir, lines);
+  // `.planning-evil/` shares the `.planning` string prefix but is outside it.
+  const target = prefixSibling ? path.join(tmpDir, '.planning-evil', 'phases') : externalDir;
+  fs.mkdirSync(target, { recursive: true });
+  for (let n = 1; n <= phaseCount; n++) {
+    const dir = path.join(target, slugPhaseDirName(n, `P${n}`));
+    for (let k = 1; k <= planCount; k++) {
+      writePlanDoc(dir, `${n}-0${k}-PLAN.md`, [], ['<objective>', 'outside', '</objective>', '<tasks></tasks>']);
+    }
+    for (let k = 1; k <= summaryCount; k++) {
+      writeSummaryDoc(dir, `${n}-0${k}-SUMMARY.md`, ['status: complete'], ['done']);
+    }
+    writeVerification(dir, String(n).padStart(2, '0'), status);
+  }
+  writeAbs(path.join(target, ESCAPED_SENTINEL_FILE), 'x');
+  fs.mkdirSync(path.join(target, ESCAPED_ORPHAN_DIR), { recursive: true });
+  fs.rmdirSync(phasesDirOf(tmpDir));
+  try {
+    fs.symlinkSync(target, phasesDirOf(tmpDir));
+  } catch (_symlinkErr) {
+    t.skip('symlink creation unsupported on this platform/privilege');
+    return null;
+  }
+  return tmpDir;
+}
+
+function degradedView(payload) {
+  return {
+    phases: payload.phases.map((p) => ({
+      dir: p.dir,
+      scope: p.scope,
+      complete: p.complete,
+      verification: p.verification.status,
+      plan_count: p.plan_count,
+      summary_count: p.summary_count,
+      halted_count: p.halted_count,
+      plans: p.plans,
+    })),
+    orphans: payload.orphan_phase_dirs,
+    progress: payload.progress,
+  };
+}
+
+describe('planning inspect — #6746 phases/ symlinked outside the planning root', () => {
+  test('escapedPhasesSymlinkReportsDegradedRowAndZeroProgress', (t) => {
+    const tmpDir = buildEscapedPhasesProject(t, { status: 'passed' });
+    if (tmpDir === null) return;
+    const payload = parseInspect(tmpDir);
+    assert.strictEqual(payload.phases.length, 1);
+    const row = payload.phases[0];
+    assert.strictEqual(row.scope, 'unreadable');
+    assert.strictEqual(row.verification.status, 'missing');
+    assert.deepStrictEqual(row.plans, []);
+    assert.strictEqual(row.complete, false);
+    assert.strictEqual(row.plan_count, 0);
+    assert.strictEqual(row.summary_count, 0);
+    assert.strictEqual(row.halted_count, 0);
+    // Excluded from numerators AND totals; percentages stay withheld.
+    assert.deepStrictEqual(payload.progress.accepted_phases, { completed: 0, total: 0, percent: null, scope: 'unreadable' });
+    assert.deepStrictEqual(payload.progress.completed_plans, { completed: 0, total: 0, percent: null, scope: 'unreadable' });
+    assert.deepStrictEqual(payload.progress.halted_plans, { completed: 0, total: 0, percent: null, scope: 'unreadable' });
+  });
+
+  test('escapedPhasesSymlinkRowAndProgressDoNotDependOnOutsideVerificationStatus', (t) => {
+    const passed = buildEscapedPhasesProject(t, { status: 'passed' });
+    if (passed === null) return;
+    const gaps = buildEscapedPhasesProject(t, { status: 'gaps_found' });
+    if (gaps === null) return;
+    assert.deepStrictEqual(degradedView(parseInspect(gaps)), degradedView(parseInspect(passed)));
+  });
+
+  test('escapedPhasesSymlinkLeaksNoOutsideFilenameOrOrphanDirectoryName', (t) => {
+    const tmpDir = buildEscapedPhasesProject(t, { status: 'passed' });
+    if (tmpDir === null) return;
+    const result = runInspect(tmpDir);
+    assert.strictEqual(result.success, true, result.error);
+    assert.ok(!result.output.includes(ESCAPED_SENTINEL_FILE), 'outside filename must not appear');
+    assert.ok(!result.output.includes(ESCAPED_ORPHAN_DIR), 'outside orphan directory name must not appear');
+    assert.deepStrictEqual(JSON.parse(result.output).orphan_phase_dirs, []);
+  });
+
+  test('escapedPhasesSymlinkCountsNoPhaseInTheMultiPhaseProgressFractions', (t) => {
+    const tmpDir = buildEscapedPhasesProject(t, { status: 'passed', phaseCount: 3, planCount: 2, summaryCount: 2 });
+    if (tmpDir === null) return;
+    const payload = parseInspect(tmpDir);
+    assert.strictEqual(payload.phases.length, 3);
+    for (const row of payload.phases) {
+      assert.strictEqual(row.complete, false);
+      assert.strictEqual(row.plan_count, 0);
+      assert.strictEqual(row.summary_count, 0);
+    }
+    for (const key of ['accepted_phases', 'completed_plans', 'halted_plans']) {
+      assert.strictEqual(payload.progress[key].completed, 0, `${key}.completed`);
+      assert.strictEqual(payload.progress[key].total, 0, `${key}.total`);
+    }
+  });
+
+  test('inRootOrdinaryPhasesDirStillReportsCompleteAndCounts', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    const phaseDir = declarePhase(tmpDir, '1', 'Foo');
+    writePlanDoc(phaseDir, '1-01-PLAN.md', [], ['<objective>', 'x', '</objective>', '<tasks></tasks>']);
+    writeSummaryDoc(phaseDir, '1-01-SUMMARY.md', ['status: complete'], ['done']);
+    writeVerification(phaseDir, '01', 'passed');
+    const payload = parseInspect(tmpDir);
+    const row = payload.phases[0];
+    assert.strictEqual(row.complete, true);
+    assert.strictEqual(row.plan_count, 1);
+    assert.strictEqual(row.summary_count, 1);
+    assert.strictEqual(payload.progress.accepted_phases.percent, 100);
+    assert.strictEqual(payload.progress.completed_plans.percent, 100);
+  });
+
+  const UNREADABLE_FRACTION = { completed: 0, total: 0, percent: null, scope: 'unreadable' };
+  const COMPLETE_EMPTY_FRACTION = { completed: 0, total: 0, percent: 0, scope: 'complete' };
+
+  /** A project declaring Phase 1 whose `.planning/phases` is replaced by `makeLink(phasesDir)`. */
+  function buildProjectWithPhasesLink(t, makeLink) {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    writeState(tmpDir, ["gsd_state_version: '1.0'", 'status: planning', 'milestone: v1.0']);
+    writeRoadmap(tmpDir, ['## v1.0 Current 🚧', '', '### Phase 1: Foo', '']);
+    fs.rmdirSync(phasesDirOf(tmpDir));
+    try {
+      makeLink(phasesDirOf(tmpDir), tmpDir);
+    } catch (_symlinkErr) {
+      t.skip('symlink creation unsupported on this platform/privilege');
+      return null;
+    }
+    return tmpDir;
+  }
+
+  test('danglingPhasesSymlinkReportsUnreadablePhasesScopeNotAnEmptyCompleteAnswer', (t) => {
+    const gone = createTempDir('gsd-6746-gone-');
+    cleanup(gone);
+    const tmpDir = buildProjectWithPhasesLink(t, (link) => fs.symlinkSync(gone, link));
+    if (tmpDir === null) return;
+    const payload = parseInspect(tmpDir);
+    assert.deepStrictEqual(payload.phases, []);
+    assert.deepStrictEqual(payload.orphan_phase_dirs, []);
+    assert.deepStrictEqual(payload.progress, {
+      accepted_phases: UNREADABLE_FRACTION,
+      completed_plans: UNREADABLE_FRACTION,
+      halted_plans: UNREADABLE_FRACTION,
+    });
+    const degraded = payload.diagnostics.filter((d) => d.code === 'phase_scope_degraded');
+    assert.strictEqual(degraded.length, 1);
+    assert.ok(degraded[0].subject.endsWith('/.planning/phases'), degraded[0].subject);
+  });
+
+  test('loopingPhasesSymlinkReportsUnreadablePhasesScope', (t) => {
+    const tmpDir = buildProjectWithPhasesLink(t, (link) => fs.symlinkSync(link, link));
+    if (tmpDir === null) return;
+    const payload = parseInspect(tmpDir);
+    assert.deepStrictEqual(payload.phases, []);
+    assert.deepStrictEqual(payload.progress.accepted_phases, UNREADABLE_FRACTION);
+    assert.deepStrictEqual(payload.progress.completed_plans, UNREADABLE_FRACTION);
+  });
+
+  test('absentPhasesDirectoryStaysAnEmptyCompleteAnswer', (t) => {
+    const tmpDir = buildProjectWithPhasesLink(t, () => {});
+    if (tmpDir === null) return;
+    const payload = parseInspect(tmpDir);
+    assert.deepStrictEqual(payload.phases, []);
+    assert.deepStrictEqual(payload.progress.accepted_phases, COMPLETE_EMPTY_FRACTION);
+    assert.strictEqual(payload.diagnostics.some((d) => d.code === 'phase_scope_degraded'), false);
+  });
+
+  test('rootPrefixSiblingPhasesTargetIsTreatedAsEscaped', (t) => {
+    const built = buildEscapedPhasesProject(t, { status: 'passed', prefixSibling: true });
+    if (built === null) return;
+    const payload = parseInspect(built);
+    assert.strictEqual(payload.phases[0].complete, false);
+    assert.strictEqual(payload.phases[0].plan_count, 0);
+    assert.strictEqual(payload.progress.accepted_phases.completed, 0);
+  });
+
+  test('anEscapedCustomNamedPhasesDirectoryDerivesPhaseIdWithoutTheOutsideMarker', (t) => {
+    const idsFor = (marker) => {
+      const tmpDir = createTempProject();
+      t.after(() => cleanup(tmpDir));
+      const externalDir = createTempDir('gsd-6746-custom-');
+      t.after(() => cleanup(externalDir));
+      writeFile(tmpDir, '.planning/config.json', JSON.stringify({ phase_naming: 'custom' }));
+      writeState(tmpDir, ["gsd_state_version: '1.0'", 'status: planning', 'milestone: v1.0']);
+      writeRoadmap(tmpDir, [
+        '## v1.0 Current', '', '## Phases', '',
+        '- [ ] **Phase SETUP: Setup** - stub', '- [ ] **Phase SETUP-2: Setup two** - stub', '',
+        '### Phase SETUP: Setup', '', '### Phase SETUP-2: Setup two', '',
+      ]);
+      writeAbs(path.join(externalDir, 'SETUP-2-thing', '.phase-id'), `${marker}\n`);
+      fs.rmdirSync(phasesDirOf(tmpDir));
+      try {
+        fs.symlinkSync(externalDir, phasesDirOf(tmpDir));
+      } catch (_symlinkErr) {
+        t.skip('symlink creation unsupported on this platform/privilege');
+        return null;
+      }
+      return parseInspect(tmpDir).phases.map((p) => ({ dir: p.dir, phase_id: p.phase_id, goal: p.goal }));
+    };
+    const first = idsFor('SETUP-2');
+    if (first === null) return;
+    const second = idsFor('SETUP');
+    assert.deepStrictEqual(second, first);
+    assert.deepStrictEqual(first.map((p) => p.phase_id), ['SETUP-2']);
+  });
+
+  /**
+   * Custom naming; the roadmap declares only `SETUP`; the contained-or-escaped
+   * `SETUP-2-thing` directory is the one whose id a marker could change.
+   * `where` picks which root is symlinked outside `.planning/` and holds the
+   * outside marker: `phases` (the phases directory itself) or `milestones` (an
+   * archive `v1.0-phases/SETUP-2-thing` under a symlinked milestones directory,
+   * with the directory under a real `phases/`). `marker` is the outside
+   * `.phase-id` text, or null for none. Returns the inspect output with both
+   * temp roots masked, or null when symlinks are unsupported.
+   */
+  function inspectWithOutsideMarker(t, where, marker, { contained = false } = {}) {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    const externalDir = createTempDir('gsd-6746-marker-');
+    t.after(() => cleanup(externalDir));
+    writeFile(tmpDir, '.planning/config.json', JSON.stringify({ phase_naming: 'custom' }));
+    writeState(tmpDir, ["gsd_state_version: '1.0'", 'status: planning', 'milestone: v1.0']);
+    writeRoadmap(tmpDir, ['## v1.0 Current', '', '## Phases', '', '- [ ] **Phase SETUP: Setup** - stub', '', '### Phase SETUP: Setup', '']);
+    // A present REQUIREMENTS.md keeps `requirements_absent` (whose subject is the per-view temp root) out of the diagnostics.
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'REQUIREMENTS.md'), '# Requirements\n');
+    const outsideDir = path.join(externalDir, 'SETUP-2-thing');
+    if (where === 'phases') {
+      fs.mkdirSync(outsideDir, { recursive: true });
+      if (marker !== null) writeAbs(path.join(outsideDir, '.phase-id'), `${marker}\n`);
+      fs.rmdirSync(phasesDirOf(tmpDir));
+      try {
+        fs.symlinkSync(externalDir, phasesDirOf(tmpDir));
+      } catch (_symlinkErr) {
+        t.skip('symlink creation unsupported on this platform/privilege');
+        return null;
+      }
+    } else {
+      fs.mkdirSync(path.join(phasesDirOf(tmpDir), 'SETUP-2-thing'), { recursive: true });
+      const archived = path.join(externalDir, 'v1.0-phases', 'SETUP-2-thing');
+      fs.mkdirSync(archived, { recursive: true });
+      if (marker !== null) writeAbs(path.join(archived, '.phase-id'), `${marker}\n`);
+      const milestonesDir = path.join(tmpDir, '.planning', 'milestones');
+      cleanup(milestonesDir);
+      if (contained) {
+        fs.renameSync(externalDir, milestonesDir);
+      } else {
+        try {
+          fs.symlinkSync(externalDir, milestonesDir);
+        } catch (_symlinkErr) {
+          t.skip('symlink creation unsupported on this platform/privilege');
+          return null;
+        }
+      }
+    }
+    const result = runInspect(tmpDir);
+    assert.strictEqual(result.success, true, result.error);
+    return result.output.split(tmpDir).join('<PROJECT>').split(externalDir).join('<EXTERNAL>');
+  }
+
+  for (const where of ['phases', 'milestones']) {
+    test(`anOutsideMarkerUnderASymlinked_${where}_RootNeverChangesPhasesOrDiagnostics`, (t) => {
+      const markers = ['SETUP-2', 'SETUP', null];
+      const outputs = [];
+      for (const marker of markers) {
+        const out = inspectWithOutsideMarker(t, where, marker);
+        if (out === null) return;
+        outputs.push(out);
+      }
+      assert.strictEqual(outputs[1], outputs[0], 'outside marker SETUP must match SETUP-2');
+      assert.strictEqual(outputs[2], outputs[0], 'an absent outside marker must match SETUP-2');
+      // Not vacuous: the directory is still accounted for, as an unmarked one.
+      const payload = JSON.parse(outputs[0]);
+      assert.deepStrictEqual(payload.phases.map((p) => p.dir), ['SETUP-2-thing']);
+      assert.deepStrictEqual(payload.phases.map((p) => p.phase_id), ['SETUP']);
+    });
+  }
+
+  test('aMarkerUnderAMilestonesDirectoryInsideThePlanningRootStillCounts', (t) => {
+    const withMarker = inspectWithOutsideMarker(t, 'milestones', 'SETUP-2', { contained: true });
+    if (withMarker === null) return;
+    const without = inspectWithOutsideMarker(t, 'milestones', null, { contained: true });
+    assert.notStrictEqual(withMarker, without, 'a contained archive marker is still an ownership proof');
+    assert.deepStrictEqual(JSON.parse(withMarker).phases, []);
+    assert.deepStrictEqual(JSON.parse(withMarker).orphan_phase_dirs, ['SETUP-2-thing']);
+  });
+
+  test('everyEscapedRowIsDegradedOnAllSnapshotDerivedFieldsAtOnce', (t) => {
+    // Parity: a row the containment guards report `unreadable` for is
+    // degraded on ALL snapshot-derived fields at once (one decision, not three).
+    const tmpDir = buildEscapedPhasesProject(t, { status: 'passed', phaseCount: 2 });
+    if (tmpDir === null) return;
+    const payload = parseInspect(tmpDir);
+    for (const row of payload.phases) {
+      const guardFired = row.scope === 'unreadable' && row.verification.status === 'missing' && row.plans.length === 0;
+      assert.ok(guardFired);
+      assert.strictEqual(row.complete, false);
+      assert.strictEqual(row.plan_count, 0);
+      assert.strictEqual(row.summary_count, 0);
+    }
+  });
+
+  test('propertyEscapedRowAndProgressAreIndependentOfOutsideContent', (t) => {
+    const statuses = ['passed', 'gaps_found', 'human_needed', 'failed', 'diagnosed'];
+    // Build once first: skips (rather than passing vacuously) when symlinks are unsupported.
+    if (buildEscapedPhasesProject(t, { status: 'passed' }) === null) return;
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...statuses),
+        fc.integer({ min: 0, max: 3 }),
+        fc.integer({ min: 0, max: 3 }),
+        (status, planCount, summaryCount) => {
+          const subT = { after: (fn) => t.after(fn), skip: () => {} };
+          const tmpDir = buildEscapedPhasesProject(subT, { status, planCount, summaryCount });
+          assert.notStrictEqual(tmpDir, null, 'symlinks were supported on the first build');
+          const view = degradedView(parseInspect(tmpDir));
+          const row = view.phases[0];
+          assert.strictEqual(row.complete, false);
+          assert.strictEqual(row.plan_count, 0);
+          assert.strictEqual(row.summary_count, 0);
+          assert.strictEqual(row.verification, 'missing');
+          assert.deepStrictEqual(view.progress.accepted_phases, { completed: 0, total: 0, percent: null, scope: 'unreadable' });
+          assert.deepStrictEqual(view.progress.completed_plans, { completed: 0, total: 0, percent: null, scope: 'unreadable' });
+          return true;
+        },
+      ),
+      { numRuns: 12, seed: 674601 },
+    );
+  });
+});
+
+// ─── 9c. #6746: an individual phase directory that is a symlink ───────────────
+
+/**
+ * Phase 1 is an ordinary complete phase; phase 2's directory is a symlink in
+ * `.planning/phases` whose target is `kind`: `outside` (a directory outside
+ * the planning root), `inside` (a directory inside it, outside `phases/`) or
+ * `dangling`. Returns null when symlinks are unsupported.
+ */
+function buildSymlinkedPhaseDirProject(t, kind) {
+  const tmpDir = createTempProject();
+  t.after(() => cleanup(tmpDir));
+  writeState(tmpDir, ["gsd_state_version: '1.0'", 'status: planning', 'milestone: v1.0']);
+  writeRoadmap(tmpDir, [
+    '## v1.0 Current 🚧', '', '## Phases', '',
+    '- [ ] **Phase 1: P1** - stub', '- [ ] **Phase 2: P2** - stub', '',
+    '### Phase 1: P1', '', '### Phase 2: P2', '',
+  ]);
+  const real = path.join(phasesDirOf(tmpDir), slugPhaseDirName(1, 'P1'));
+  writePlanDoc(real, '1-01-PLAN.md', [], ['<objective>', 'one', '</objective>', '<tasks></tasks>']);
+  writeSummaryDoc(real, '1-01-SUMMARY.md', ['status: complete'], ['done']);
+  writeVerification(real, '01', 'passed');
+  const target = kind === 'outside'
+    ? path.join(createTempDir('gsd-6746-linked-phase-'), slugPhaseDirName(2, 'P2'))
+    : kind === 'inside'
+      ? path.join(tmpDir, '.planning', '_real', slugPhaseDirName(2, 'P2'))
+      : path.join(tmpDir, '.planning', '_gone', slugPhaseDirName(2, 'P2'));
+  if (kind === 'outside') t.after(() => cleanup(path.dirname(target)));
+  if (kind !== 'dangling') {
+    writePlanDoc(target, '2-01-PLAN.md', [], ['<objective>', 'two', '</objective>', '<tasks></tasks>']);
+    writeSummaryDoc(target, '2-01-SUMMARY.md', ['status: complete'], ['done']);
+    writeVerification(target, '02', 'passed');
+  }
+  try {
+    fs.symlinkSync(target, path.join(phasesDirOf(tmpDir), slugPhaseDirName(2, 'P2')));
+  } catch (_symlinkErr) {
+    t.skip('symlink creation unsupported on this platform/privilege');
+    return null;
+  }
+  return tmpDir;
+}
+
+describe('planning inspect — #6746 a symlinked phase directory inside phases/', () => {
+  for (const kind of ['outside', 'inside', 'dangling']) {
+    test(`symlinkedPhaseDirTo_${kind}_IsADegradedRowAndProgressIsNotComplete`, (t) => {
+      const tmpDir = buildSymlinkedPhaseDirProject(t, kind);
+      if (tmpDir === null) return;
+      const payload = parseInspect(tmpDir);
+      assert.deepStrictEqual(payload.phases.map((p) => p.dir), [slugPhaseDirName(1, 'P1'), slugPhaseDirName(2, 'P2')]);
+      const [ok, linked] = payload.phases;
+      // The ordinary sibling is unaffected.
+      assert.strictEqual(ok.complete, true);
+      assert.strictEqual(ok.scope, 'complete');
+      assert.strictEqual(ok.verification.status, 'passed');
+      assert.strictEqual(ok.plan_count, 1);
+      assert.strictEqual(ok.summary_count, 1);
+      // The linked phase is named but not read, and never claims completeness.
+      assert.strictEqual(linked.scope, 'unreadable');
+      assert.strictEqual(linked.complete, false);
+      assert.strictEqual(linked.verification.status, 'missing');
+      assert.deepStrictEqual(linked.plans, []);
+      assert.strictEqual(linked.plan_count, 0);
+      assert.strictEqual(linked.summary_count, 0);
+      assert.deepStrictEqual(linked.uat, { unresolved: [], scope: 'unreadable' });
+      // Progress is withheld, never 100%.
+      for (const key of ['accepted_phases', 'completed_plans', 'halted_plans']) {
+        assert.strictEqual(payload.progress[key].percent, null, `${key}.percent`);
+        assert.strictEqual(payload.progress[key].scope, 'unreadable', `${key}.scope`);
+      }
+      const subjects = payload.diagnostics.filter((d) => d.code === 'phase_scope_degraded').map((d) => d.subject);
+      assert.deepStrictEqual(subjects, [slugPhaseDirName(2, 'P2')]);
+      assert.deepStrictEqual(payload.orphan_phase_dirs, []);
+    });
+  }
+
+  test('theRowDoesNotDependOnTheLinkTargetsContent', (t) => {
+    const views = ['outside', 'inside', 'dangling'].map((kind) => {
+      const tmpDir = buildSymlinkedPhaseDirProject(t, kind);
+      return tmpDir === null ? null : degradedView(parseInspect(tmpDir));
+    });
+    if (views.includes(null)) return;
+    assert.deepStrictEqual(views[1], views[0]);
+    assert.deepStrictEqual(views[2], views[0]);
+  });
+
+  test('withoutAnyLinkTheSameProjectReportsHundredPercent', (t) => {
+    const tmpDir = buildSymlinkedPhaseDirProject(t, 'inside');
+    if (tmpDir === null) return;
+    const link = path.join(phasesDirOf(tmpDir), slugPhaseDirName(2, 'P2'));
+    fs.unlinkSync(link);
+    fs.renameSync(path.join(tmpDir, '.planning', '_real', slugPhaseDirName(2, 'P2')), link);
+    const payload = parseInspect(tmpDir);
+    assert.strictEqual(payload.progress.accepted_phases.percent, 100);
+    assert.strictEqual(payload.progress.accepted_phases.total, 2);
+    assert.strictEqual(payload.phases[1].complete, true);
+  });
+
+  /**
+   * A project declaring phases 1 and 2. `linkedPhase` names a phase (1..3) whose
+   * directory is a symlink to `target` kind (`inside`, `dangling`); the other
+   * declared phase is a real directory. Phase 3 is never declared, so linking
+   * or creating it puts it OUTSIDE the milestone window. Returns null when
+   * symlinks are unsupported.
+   */
+  function buildWindowProject(t, { linkedPhase, kind, realPhase3 = false }) {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    writeState(tmpDir, ["gsd_state_version: '1.0'", 'status: planning', 'milestone: v1.0']);
+    writeRoadmap(tmpDir, [
+      '## v1.0 Current 🚧', '', '## Phases', '',
+      '- [ ] **Phase 1: P1** - stub', '- [ ] **Phase 2: P2** - stub', '',
+      '### Phase 1: P1', '', '### Phase 2: P2', '',
+    ]);
+    const populate = (dir, n) => {
+      writePlanDoc(dir, `${n}-01-PLAN.md`, [], ['<objective>', 'x', '</objective>', '<tasks></tasks>']);
+      writeSummaryDoc(dir, `${n}-01-SUMMARY.md`, ['status: complete'], ['done']);
+      writeVerification(dir, `0${n}`, 'passed');
+    };
+    for (const n of [1, 2]) {
+      if (n !== linkedPhase) populate(path.join(phasesDirOf(tmpDir), slugPhaseDirName(n, `P${n}`)), n);
+    }
+    if (realPhase3) populate(path.join(phasesDirOf(tmpDir), slugPhaseDirName(3, 'P3')), 3);
+    if (linkedPhase !== undefined) {
+      const name = slugPhaseDirName(linkedPhase, `P${linkedPhase}`);
+      const target = path.join(tmpDir, '.planning', kind === 'inside' ? '_real' : '_gone', name);
+      if (kind === 'inside') populate(target, linkedPhase);
+      try {
+        fs.symlinkSync(target, path.join(phasesDirOf(tmpDir), name));
+      } catch (_symlinkErr) {
+        t.skip('symlink creation unsupported on this platform/privilege');
+        return null;
+      }
+    }
+    return tmpDir;
+  }
+
+  test('aSymlinkedPhaseOneBesideARealPhaseTwoKeepsPhaseOrder', (t) => {
+    const tmpDir = buildWindowProject(t, { linkedPhase: 1, kind: 'inside' });
+    if (tmpDir === null) return;
+    const payload = parseInspect(tmpDir);
+    assert.deepStrictEqual(payload.phases.map((p) => p.dir), [slugPhaseDirName(1, 'P1'), slugPhaseDirName(2, 'P2')]);
+    assert.strictEqual(payload.phases[0].scope, 'unreadable');
+    assert.strictEqual(payload.phases[1].scope, 'complete');
+  });
+
+  for (const kind of ['inside', 'dangling']) {
+    test(`aSymlinkedPhaseDirOutsideTheMilestoneWindow_${kind}_IsAnOrphanNotARow`, (t) => {
+      const tmpDir = buildWindowProject(t, { linkedPhase: 3, kind });
+      if (tmpDir === null) return;
+      const payload = parseInspect(tmpDir);
+      assert.deepStrictEqual(payload.phases.map((p) => p.dir), [slugPhaseDirName(1, 'P1'), slugPhaseDirName(2, 'P2')]);
+      assert.deepStrictEqual(payload.orphan_phase_dirs, [slugPhaseDirName(3, 'P3')]);
+      assert.ok(payload.diagnostics.some((d) => d.code === 'orphan_phase_dir' && d.subject === slugPhaseDirName(3, 'P3')));
+      assert.strictEqual(payload.progress.accepted_phases.percent, 100);
+    });
+  }
+
+  test('aRealPhaseDirOutsideTheMilestoneWindowIsStillAnOrphan', (t) => {
+    const tmpDir = buildWindowProject(t, { realPhase3: true });
+    const payload = parseInspect(tmpDir);
+    assert.deepStrictEqual(payload.phases.map((p) => p.dir), [slugPhaseDirName(1, 'P1'), slugPhaseDirName(2, 'P2')]);
+    assert.deepStrictEqual(payload.orphan_phase_dirs, [slugPhaseDirName(3, 'P3')]);
+  });
+
+  /**
+   * Phases 1 and 2 declared (phase 1 real and complete). `linkName` is a symlink
+   * under `phases/` whose target is `kind`: a directory or a file, inside the
+   * planning root or outside it. `linkName` is phase 2's directory (in window) or
+   * any other name (out of window). Returns null when symlinks are unsupported.
+   */
+  function buildTargetKindProject(t, { linkName, kind }) {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    writeState(tmpDir, ["gsd_state_version: '1.0'", 'status: planning', 'milestone: v1.0']);
+    writeRoadmap(tmpDir, [
+      '## v1.0 Current 🚧', '', '## Phases', '',
+      '- [ ] **Phase 1: P1** - stub', '- [ ] **Phase 2: P2** - stub', '',
+      '### Phase 1: P1', '', '### Phase 2: P2', '',
+    ]);
+    const populate = (dir, n) => {
+      writePlanDoc(dir, `${n}-01-PLAN.md`, [], ['<objective>', 'x', '</objective>', '<tasks></tasks>']);
+      writeSummaryDoc(dir, `${n}-01-SUMMARY.md`, ['status: complete'], ['done']);
+      writeVerification(dir, `0${n}`, 'passed');
+    };
+    // A present REQUIREMENTS.md keeps `requirements_absent` (whose subject is the per-view temp root) out of the diagnostics.
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'REQUIREMENTS.md'), '# Requirements\n');
+    populate(path.join(phasesDirOf(tmpDir), slugPhaseDirName(1, 'P1')), 1);
+    if (linkName !== slugPhaseDirName(2, 'P2')) populate(path.join(phasesDirOf(tmpDir), slugPhaseDirName(2, 'P2')), 2);
+    const outside = createTempDir('gsd-6746-target-kind-');
+    t.after(() => cleanup(outside));
+    const base = kind.startsWith('inside') ? path.join(tmpDir, '.planning', '_t') : outside;
+    const target = path.join(base, 'target');
+    if (kind.endsWith('Dir')) {
+      fs.mkdirSync(target, { recursive: true });
+    } else {
+      fs.mkdirSync(base, { recursive: true });
+      fs.writeFileSync(target, 'x');
+    }
+    try {
+      fs.symlinkSync(target, path.join(phasesDirOf(tmpDir), linkName));
+    } catch (_symlinkErr) {
+      t.skip('symlink creation unsupported on this platform/privilege');
+      return null;
+    }
+    return tmpDir;
+  }
+
+  const TARGET_KINDS = ['insideDir', 'insideFile', 'outsideDir', 'outsideFile'];
+
+  test('anOutOfWindowSymlinkedPhaseEntryIsAnOrphanWhateverItsTargetIs', (t) => {
+    const views = TARGET_KINDS.map((kind) => {
+      const tmpDir = buildTargetKindProject(t, { linkName: slugPhaseDirName(3, 'P3'), kind });
+      if (tmpDir === null) return null;
+      const payload = parseInspect(tmpDir);
+      return {
+        rows: payload.phases.map((p) => [p.dir, p.scope, p.complete]),
+        orphans: payload.orphan_phase_dirs,
+        diagnostics: payload.diagnostics.map((d) => `${d.code}:${d.subject}`),
+        percent: payload.progress.accepted_phases.percent,
+      };
+    });
+    if (views.includes(null)) return;
+    assert.deepStrictEqual(views[0].orphans, [slugPhaseDirName(3, 'P3')]);
+    for (const view of views.slice(1)) assert.deepStrictEqual(view, views[0]);
+  });
+
+  test('anInWindowSymlinkedPhaseEntryIsADegradedRowWhateverItsTargetIs', (t) => {
+    const views = TARGET_KINDS.map((kind) => {
+      const tmpDir = buildTargetKindProject(t, { linkName: slugPhaseDirName(2, 'P2'), kind });
+      return tmpDir === null ? null : degradedView(parseInspect(tmpDir));
+    });
+    if (views.includes(null)) return;
+    for (const view of views.slice(1)) assert.deepStrictEqual(view, views[0]);
+    assert.strictEqual(views[0].phases[1].complete, false);
+  });
+
+  for (const kind of ['dir', 'dangling']) {
+    test(`aSymlinkedSentinelPhaseDir_${kind}_IsAnOrphanLikeARealOne`, (t) => {
+      const real = buildWindowProject(t, {});
+      fs.mkdirSync(path.join(phasesDirOf(real), '999-icebox'), { recursive: true });
+      const expected = parseInspect(real).orphan_phase_dirs;
+      assert.deepStrictEqual(expected, ['999-icebox']);
+
+      const tmpDir = buildWindowProject(t, {});
+      const target = path.join(tmpDir, '.planning', '_sentinel', '999-icebox');
+      if (kind === 'dir') fs.mkdirSync(target, { recursive: true });
+      try {
+        fs.symlinkSync(target, path.join(phasesDirOf(tmpDir), '999-icebox'));
+      } catch (_symlinkErr) {
+        t.skip('symlink creation unsupported on this platform/privilege');
+        return;
+      }
+      const payload = parseInspect(tmpDir);
+      assert.deepStrictEqual(payload.orphan_phase_dirs, expected);
+      assert.ok(payload.diagnostics.some((d) => d.code === 'orphan_phase_dir' && d.subject === '999-icebox'));
+      assert.deepStrictEqual(payload.phases.map((p) => p.dir), [slugPhaseDirName(1, 'P1'), slugPhaseDirName(2, 'P2')]);
+    });
+  }
 });
