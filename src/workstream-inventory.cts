@@ -28,7 +28,7 @@ import { stateFieldValue } from './state-document.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module
 import frontmatterMod = require('./frontmatter.cjs');
 const { extractFrontmatter, stripFrontmatter } = frontmatterMod;
-import { locateRoadmapProgress } from './roadmap-progress.cjs';
+import { locateRoadmapProgress, parseProgressPhaseCell } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- verification.cjs is an export= CommonJS module
 import verificationMod = require('./verification.cjs');
 const { isPhaseComplete, isVerificationStatus, VERIFICATION_STATUS } = verificationMod;
@@ -163,7 +163,15 @@ function parseRoadmapProgressRows(content: string, directoryContext: ReturnType<
   });
   const rows: RoadmapProgressRow[] = [];
   for (const row of tableRows) {
-    const key = phaseKeyFromProse(row['Phase'], directoryContext, convention);
+    // #6643: the Progress owner's cell grammar names the phase (so a row the writers cannot find, `3)` or `3—C`, is
+    // no phase here either) and `phaseKeyFromProse` keys that id. A cell that does not begin with a digit may still
+    // be a custom id (`AUTH. Name`), which only `phaseKeyFromProse` with the directory context can read.
+    const cellText = row['Phase'] ?? '';
+    // `leadingInteger`: `3-01. X`, `10-12: X`, `3-1 X` key as phase 3 / 10 / 3 under a convention without `-NN` ids, as before the grammar.
+    const parsed = parseProgressPhaseCell(cellText, { convention, leadingInteger: true });
+    const key = parsed !== null
+      ? phaseKeyFromProse(parsed.id, directoryContext, convention)
+      : (/^[\W_]*(?:Phase\s+)?\d/i.test(cellText) ? null : phaseKeyFromProse(cellText, directoryContext, convention));
     if (key === null) continue;
     const cell = (row['Milestone'] ?? '').trim();
     rows.push({ key, version: /^v\d+(?:\.\d+)+$/.test(cell) ? cell : null });
@@ -887,6 +895,7 @@ export = {
   inspectWorkstream,
   isCompletedInventory,
   listWorkstreamInventories,
+  parseRoadmapProgressRows,
   readCurrentMilestoneVersion,
   sortWorkstreamInventories,
   workstreamsRoot,

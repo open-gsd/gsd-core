@@ -566,7 +566,7 @@ export function detectSignals(ctx: ProjectContext, now: () => number = Date.now)
   if (hasRoadmap) {
     try {
       const roadmapContent = fs.readFileSync(paths.roadmap, 'utf8');
-      const derived = deriveProgressFromRoadmap(roadmapContent);
+      const derived = deriveProgressFromRoadmap(roadmapContent, null, resolvePhaseIdConvention(ctx));
       roadmapTotalPhases = derived.totalPhases;
       roadmapCompletedPhases = derived.completedPhases;
       // #5228: the ordered phase list of the current milestone, from the same

@@ -37,9 +37,9 @@ const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestone
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
 import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet } from './markdown-sectionizer.cjs';
-import { findTableWithColumns, parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
+import { parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
 import { clampPercent } from './phase-lifecycle.cjs';
-import { normalizeMilestoneToken, editRoadmapProgress } from './roadmap-progress.cjs';
+import { normalizeMilestoneToken, editRoadmapProgress, parseProgressPhaseCell, progressPhaseCellRe } from './roadmap-progress.cjs';
 import { platformWriteSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
@@ -1028,9 +1028,17 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
       : null;
     for (const r of table.value.rows) {
       if (wantMilestone !== null && (wantMilestone === '' || normalizeMilestoneToken(r['Milestone']) !== wantMilestone)) continue;
-      const cell = (r['Phase'] ?? '').trim();
-      const token = cell.match(/^[A-Za-z]?\d\S*?(?=\.?(?:\s|$))/)?.[0] ?? cell.match(new RegExp(`^${CUSTOM_PHASE_ID_SRC}?(?=\\.?(?:\\s|$))`))?.[0];
-      if (token && (/^[A-Za-z]?\d/.test(token) ? !isSentinelPhase(token) : isCustomId(token))) fold(token, parseRoadmapStatusCell(r['Status']) === WIRE_STATUS.COMPLETE);
+      // #6643: the Progress owner's cell grammar, under the project's convention, names the phase: `Phase 3: C` is the
+      // phase's row like `3. C`, and a cell the writers cannot find (`3)`, `3—C`, `3-`) records nothing. A cell the parser
+      // rejects is still read with the checklist entry's own token grammar (`P3`, `3-01`; under phase_naming a custom id,
+      // `AUTH`), so the table never reads a phase the checklist reads as complete less strictly than it does.
+      const cellText = (r['Phase'] ?? '').trim();
+      const parsedCell = parseProgressPhaseCell(cellText, { convention });
+      const token = parsedCell !== null
+        ? parsedCell.id
+        : cellText.match(new RegExp(`^(?:Phase[ \\t]+)?(${CHECKLIST_NUMERIC_ID_SRC})(?![\\w-])(?=[.:]?(?:\\s|$))`, 'i'))?.[1]
+          ?? (customIds ? cellText.match(new RegExp(`^(?:Phase[ \\t]+)?(${CUSTOM_PHASE_ID_SRC})(?=[.:]?(?:\\s|$))`, 'i'))?.[1] : undefined);
+      if (token && (isCustomId(token) || !isSentinelPhase(token))) fold(token, parseRoadmapStatusCell(r['Status']) === WIRE_STATUS.COMPLETE);
     }
     return scoped;
   }, archivedForRecord.activeRange);
@@ -1159,13 +1167,16 @@ function insideOpenDetails(text: string, idx: number): boolean {
 /** #5221: a `phase_naming: custom` id (`Phase AUTH:`). */
 const CUSTOM_PHASE_ID_SRC = '[A-Za-z][\\w-]{0,63}';
 
+/** #6643: the numeric phase id a checklist entry carries (`3`, `P3`, `3A`, `3-01`, `3.1`); the Progress table's fallback read uses the same token. */
+// phase-id-owner: uses [.-] (dot-or-dash) separator variant, not the canonical dot-only token; swapping to PHASE_NUMBER_TOKEN_SOURCE would drop hyphenated phase-id matches.
+const CHECKLIST_NUMERIC_ID_SRC = '[A-Za-z]?\\d+[A-Z]?(?:[.-]\\d+)*';
+
 /**
  * #5221: source of a `- [ ] **Phase N:` checklist entry, the one shape `roadmap analyze` reads and
  * phase add/insert anchor on. Token is the last group; `custom` also admits a custom id before `:`.
  */
 function checklistEntrySrc(convention: string | null | undefined, capturing = false, custom = false): string {
-  // phase-id-owner: uses [.-] (dot-or-dash) separator variant, not the canonical dot-only token; swapping to PHASE_NUMBER_TOKEN_SOURCE would drop hyphenated phase-id matches.
-  const numeric = '[A-Za-z]?\\d+[A-Z]?(?:[.-]\\d+)*';
+  const numeric = CHECKLIST_NUMERIC_ID_SRC;
   // numeric must end at a word edge, else `P1-setup` matches as `P1` before the custom alternative is tried.
   const token = custom ? `(?:${numeric}(?![\\w-])|${CUSTOM_PHASE_ID_SRC}(?=:))` : numeric;
   return `${phaseEntryPrefixSrc({ bold: 'required' })}${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, capturing)}(${token})`;
@@ -1466,9 +1477,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   // roadmapper's own summary-checklist form) every phase-targeted grammar
   // below requires an ATX `#{2,4} Phase N` heading and therefore finds
   // nothing; the Progress-table row is the only other writable target, and
-  // when its Phase cell does not match `phaseCellRe` (e.g. a word-prefixed
-  // `Phase 68` cell — deliberately unrecognized on the read side too,
-  // `deriveProgressFromRoadmap`'s `/^\d/` data-row filter) the command used
+  // when its Phase cell does not match `phaseCellRe` (e.g. a cell that names
+  // no phase number the Progress owner's cell grammar recognizes) the command used
   // to fall through to unrelated byte deltas (an UN-scoped plan-checkbox mark
   // anywhere in the document) and report `updated: true` while the phase's
   // own row stayed untouched — with the file-global write then letting the
@@ -1553,7 +1563,9 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // rejects "2.5 Extra" (replicates OLD's `\.?\s` intent on the now-TRIMMED
     // cell value, where end-of-string is the trimmed equivalent of "no more
     // characters after the optional dot").
-    const phaseCellRe = new RegExp(`^${phasePattern}\\.?(?:\\s|$)`, 'i');
+    // #6643: the Progress owner's cell grammar (`N`, `N.`, `N:`, `Phase N`, `Phase N.`, `Phase N:`), the one the
+    // readers count and `phase complete` writes.
+    const phaseCellRe = progressPhaseCellRe(phasePattern);
     const rowMatch = (row: Record<string, string>): boolean => phaseCellRe.test((row['Phase'] ?? '').trim());
     const dateShape = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -1606,16 +1618,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
       return text;
     }, archived.activeRange);
 
-    // #4947: a word-prefixed Phase cell (`Phase 68`) is deliberately not a
-    // writable table target (#4247 — the read side ignores it too), but when the
-    // phase's heading section is still written the command reports
-    // `updated: true` and the unwritten Status cell looked like a silent bug.
-    // The row stays byte-identical; the output now says so.
-    const wordPrefixedCellRe = new RegExp(`^Phase\\s+${phasePattern}\\.?(?:\\s|$)`, 'i');
-    const progressTable = tableRowFound ? null : findTableWithColumns(originalContent, ['Phase', 'Status']);
-    if (progressTable && progressTable.rows.some((row) => wordPrefixedCellRe.test((row['Phase'] ?? '').trim()))) {
-      warnings.push(`Progress table row for phase ${formatDiagnosticToken(String(phaseNum))} was not updated: its Phase cell is word-prefixed ("Phase N"), and only a bare phase number (N or N.) is recognized. Edit that row by hand or rewrite the cell as the bare number.`);
-    }
+    // #4947 warned here that a word-prefixed Phase cell (`Phase 68`) was not a writable target, because the readers
+    // ignored it. #6643: the readers count it now and `phaseCellRe` matches it, so the row is written like `68`.
 
     // Update plan count in phase detail section.
     // Three recognised forms (all tolerated; canonical template uses the first):

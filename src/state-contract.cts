@@ -136,6 +136,7 @@ interface Owners {
   platformReadSync: typeof import('./shell-command-projection.cjs')['platformReadSync'];
   platformWriteSync: typeof import('./shell-command-projection.cjs')['platformWriteSync'];
   locateRoadmapProgress: typeof import('./roadmap-progress.cjs')['locateRoadmapProgress'];
+  parseProgressPhaseCell: typeof import('./roadmap-progress.cjs')['parseProgressPhaseCell'];
   isSentinelPhaseId: typeof import('./phase-id.cjs')['isSentinelPhaseId'];
   parsePhaseFromProse: typeof import('./phase-id.cjs')['parsePhaseFromProse'];
   resolvePhaseIdConvention: typeof import('./planning-workspace.cjs')['resolvePhaseIdConvention'];
@@ -174,6 +175,7 @@ function owners(): Owners {
     platformReadSync: shellCommandProjectionMod.platformReadSync,
     platformWriteSync: shellCommandProjectionMod.platformWriteSync,
     locateRoadmapProgress: roadmapProgressMod.locateRoadmapProgress,
+    parseProgressPhaseCell: roadmapProgressMod.parseProgressPhaseCell,
     isSentinelPhaseId: phaseIdMod.isSentinelPhaseId,
     parsePhaseFromProse: phaseIdMod.parsePhaseFromProse,
     resolvePhaseIdConvention: planningWorkspaceMod.resolvePhaseIdConvention,
@@ -203,13 +205,13 @@ function buildMilestone(ctx: ProjectContext): string | null {
 
 // ─── phases: Progress-table (primary) enumerator ───────────────────────────
 
-const PHASE_CELL_RE = /^(\d+(?:\.\d+)*)\s*[.:)–—-]?\s*(.*)$/;
-
-// #5626: under `milestone-prefixed` the phase id is the whole `M-NN` (`3-01`), so the number capture takes
-// one optional `-NN` segment. Chosen by the convention value alone: every other convention keeps the
-// dotted-only capture above, and the `\d+-\d+` shape stays an ordinary leading integer there.
+// #5626: under `milestone-prefixed` the phase id is the whole `M-NN` (`3-01`), so the id takes one optional
+// `-NN` segment. Chosen by the convention value alone: every other convention keeps the dotted-only id, and
+// the `\d+-\d+` shape stays an ordinary leading integer there. The cell grammar itself (#6643) is the Progress
+// owner's `parseProgressPhaseCell` (given the convention), so a cell no reader or writer finds (`3) C`, `3—C`) is never listed here.
+// `leadingInteger` reads a `N-NN` cell under a convention without `-NN` ids as phase `N` (`3-01. C` is phase 3 under the default
+// convention): such a row is listed even though the writers' row finder does not find it.
 const MILESTONE_PREFIXED = 'milestone-prefixed';
-const PHASE_CELL_MILESTONE_RE = /^(\d+(?:-\d+)?(?:\.\d+)*)\s*[.:)–—-]?\s*(.*)$/;
 
 /** The project's `phase_id_convention` (null when unset or unreadable), through its one owner. */
 function phaseIdConventionOf(ctx: ProjectContext): string | null {
@@ -224,17 +226,16 @@ function phasesFromProgressTable(
   table: { columns: string[]; rows: Record<string, string>[] },
   convention: string | null,
 ): StateContractPhase[] {
-  const { isSentinelPhaseId } = owners();
+  const { isSentinelPhaseId, parseProgressPhaseCell } = owners();
   const phases: StateContractPhase[] = [];
-  const cellRe = convention === MILESTONE_PREFIXED ? PHASE_CELL_MILESTONE_RE : PHASE_CELL_RE;
   for (const row of table.rows) {
-    const cell = (row['Phase'] ?? '').trim();
-    if (!/^\d/.test(cell)) continue; // stray note row, no leading digit
-    if (isSentinelPhaseId(cell)) continue; // phase 0 / 999.x sentinels
-    const m = cellRe.exec(cell);
-    const number = m ? m[1] : cell;
-    const name = m && m[2].trim().length > 0 ? m[2].trim() : null;
-    phases.push({ number, name, status: parseRoadmapStatusCell(row['Status']) });
+    // #6643: the Progress owner's cell grammar, so a `Phase 3: C` row is listed like `3. C`.
+    // `leadingInteger`: a `3-01. C` cell under a convention without `-NN` ids stays phase 3 (#5626).
+    const parsed = parseProgressPhaseCell(row['Phase'] ?? '', { convention, leadingInteger: true });
+    if (parsed === null) continue; // stray note row, or a cell no writer can find (`3) C`)
+    if (isSentinelPhaseId(parsed.id)) continue; // phase 0 / 999.x sentinels
+    const name = parsed.name.length > 0 ? parsed.name : null;
+    phases.push({ number: parsed.id, name, status: parseRoadmapStatusCell(row['Status']) });
   }
   return phases;
 }

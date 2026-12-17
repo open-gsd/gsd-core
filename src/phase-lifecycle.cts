@@ -21,7 +21,7 @@
  */
 
 // #5761: the Progress table and its milestone slice have one owner.
-import { locateRoadmapProgress } from './roadmap-progress.cjs';
+import { locateRoadmapProgress, parseProgressPhaseCell } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-id.cjs is an export= CommonJS module
 import phaseIdMod = require('./phase-id.cjs');
 const { isSentinelPhaseId } = phaseIdMod;
@@ -49,7 +49,7 @@ export interface RoadmapProgress {
  * 5-column milestone-grouped variant that inserts a `Milestone` column ahead
  * of them).
  */
-export function deriveProgressFromRoadmap(roadmapContent: string, milestoneFilter?: string | null): RoadmapProgress {
+export function deriveProgressFromRoadmap(roadmapContent: string, milestoneFilter?: string | null, convention?: string | null): RoadmapProgress {
   let completedPhases: number | null = null;
   let totalPhases: number | null = null;
   let totalPlans: number | null = null;
@@ -72,8 +72,10 @@ export function deriveProgressFromRoadmap(roadmapContent: string, milestoneFilte
     // Data rows only (exclude sentinel phases 0 and 999.x).
     // #3185: canonical sentinel predicate (SENTINEL_RANGES [0,999]) — this was a local 999-only literal that admitted Phase 0.
     const dataRows = scopedRows.filter((r) => {
-      const phase = (r['Phase'] ?? '').trim();
-      return /^\d/.test(phase) && !isSentinelPhaseId(phase);
+      // #6643: the Progress owner's cell grammar, so a `Phase 3: C` row counts like `3. C`.
+      // `convention`: the project's `phase_id_convention`, the same one the state contract reads the cell under.
+      const parsed = parseProgressPhaseCell(r['Phase'] ?? '', { convention, leadingInteger: true });
+      return parsed !== null && !isSentinelPhaseId(parsed.id);
     });
 
     totalPhases = dataRows.length > 0 ? dataRows.length : null;

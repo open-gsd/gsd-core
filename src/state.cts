@@ -3780,7 +3780,7 @@ function buildStateFrontmatter(
             // parameter) and the owner counts only that milestone's rows. No row
             // for it => nulls => the floor is inert and the disk count stands.
             const roadmapCompletedPhases = roadmapScope !== null && safeToUseRoadmapCount && !diskCountsWithheld
-              ? deriveProgressFromRoadmap(roadmapScope, assertedMilestoneVersion ?? storedMilestone).completedPhases
+              ? deriveProgressFromRoadmap(roadmapScope, assertedMilestoneVersion ?? storedMilestone, phaseConvention).completedPhases
               : null;
             const flooredCompletedPhases = roadmapCompletedPhases !== null
               ? Math.max(diskCompletedPhases, roadmapCompletedPhases)

@@ -271,16 +271,35 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # roadmap_entry says which ("checklist" | "progress_table" | "none")
 # (#6506) beside a checklist entry they also add the phase's Progress table row and its execution-order
 # entry; `progress_table` and `execution_order` each report "updated" or "not updated" (a milestone-grouped
-# table, no table, an order line that is not a plain id list)
+# table, no table, an order line that is not a plain id list); the new row is indented like the row
+# above it, and padded to the cell widths when the table is column-aligned
 
 # Remove phase, renumber subsequent
 # (bracket convention: also reports roadmap_lines_rewritten and
 # references_left_untouched, see below)
+# (#6643) Every directory rename is planned before anything is deleted, in ascending order (`02-x` -> `01-x`, then
+# `03-x` -> `02-x`); a destination already taken, or two directories renumbering onto one name, refuses with the
+# phase directory and ROADMAP.md untouched. Under milestone-prefixed ids, removing `3-01` renumbers no directory, `NN-MM`
+# plan reference or later `Depends on`: the later `M-NN` ids keep the ids their headings and Progress rows keep.
+# Every later Progress row is renumbered with its heading, in its own spelling: `N.`, `N:`, `Phase N:`, a decimal id, and a
+# cell holding only the number (`| 4 |`, `|4|`), which becomes `| 3 |` when phase 3 is removed, and a cell with emphasis around
+# the `Phase` word or the id (`Phase **4**`, `**Phase** 4`). Zero padding is dropped, as in headings; a column-aligned table keeps
+# each cell's width (`| 04    |` becomes `| 3     |`) and any other table keeps the cell's own trailing pad (`| 04 |` becomes
+# `| 3 |`, `| 10 |` becomes `| 9 |`, `|10|` becomes `|9|`). A letter-suffixed (`4A`) or multi-segment (`4.1.2`) id is left as it is.
 node gsd-tools.cjs phase remove <phase> [--force]
 
 # Mark phase complete, update state + roadmap
 # Also emits advisory `warnings[]` when a phase SUMMARY references a file that
 # is not on disk — see "Phase SUMMARY artifact check" below.
+# (#6643) A phase with no Progress table row (an insert from before #6506, a hand-edited ROADMAP.md) gets one,
+# in phase order and in the table's own id spelling, named from the phase's checklist entry (else its `### Phase N:`
+# heading, with tags such as `(INSERTED)` stripped, else its directory slug), with its plan count (under `Plans
+# Complete`, or a bare `Plans` column when the header has no `Plans Complete`), `Complete` and today's date, padded to the cell widths of a column-aligned table (a name wider than its column widens the column: the header, the delimiter row and every row are re-padded to match); `progress_table` is "updated" then. When the table cannot take a row (milestone-grouped,
+# malformed) `progress_table` is "not updated" and `warnings[]` names the phase. `progress_table` is absent when the
+# phase's row already existed (and the writers found it) or the ROADMAP.md has no Progress table. A row counts as the phase's row in any of the
+# spellings the readers count: `N`, `N.`, `N:`, `Phase N`, `Phase N.`, `Phase N:`, each optionally followed by a name
+# (`roadmap update-plan-progress` finds the row by the same spellings). The readers also count a `N-NN` cell under a convention without `-NN` ids as phase `N` (`3-01. C` is phase 3 under the default convention, `leadingInteger`); the writers cannot find such a cell, so `phase complete 3` appends no second row, leaves the row as written, reports `progress_table` "not updated" and `warnings[]` names the row. The row is ordered by phase id under the
+# project's convention: `3-02` between `3-01` and `4-01` under milestone-prefixed, `3` before `3A`, `2` before `2FA`.
 node gsd-tools.cjs phase complete <phase>
 
 # Evaluate HUMAN-UAT results for a phase (markdown-aware; ignores false-positive contexts)
