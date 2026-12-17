@@ -7,8 +7,9 @@
  * (oversize, boundary, directory-at-path, unchanged parse results, the property) are in
  * tests/isolation-sentinel-read.test.cjs.
  *
- * Every read runs in a child process under a hard kill timer. `signal === null` proves the child
- * returned by itself; a blocked reader is killed and reports SIGKILL. The decision of each hook with
+ * Every read runs in a child process under the process seam's default backstop. `signal === null`
+ * proves the child returned by itself; a blocked reader is SIGKILLed when the backstop fires and
+ * reports SIGKILL. The decision of each hook with
  * the hostile record in place must equal its decision with no record at all.
  */
 

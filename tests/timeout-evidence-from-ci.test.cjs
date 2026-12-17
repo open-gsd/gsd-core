@@ -653,7 +653,7 @@ describe('evidence report', () => {
     const COUNT = 400_000;
     const lines = [];
     for (let i = 0; i < COUNT; i++) {
-      lines.push(stall({ durationMs: i === 7 ? 2000 : 2000 + (i % 997) }));
+      lines.push(stall({ durationMs: i === 399_990 ? 2000 : 2500 + (i % 1000) }));
     }
     const view = viewOf(files);
     let ev;

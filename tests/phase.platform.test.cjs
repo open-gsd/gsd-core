@@ -309,7 +309,7 @@ function probePredicate5789(name, summaryPath) {
   const script =
     'const m = require(process.argv[1]); process.stdout.write(JSON.stringify(m[process.argv[2]](process.argv[3])));';
   const r = runChild5789(['-e', script, PLAN_MODULE_5789, name, summaryPath], os.tmpdir());
-  assert.equal(r.timedOut, false, `#5789: ${name}(${summaryPath}) did not return within the probe timeout`);
+  assert.equal(r.timedOut, false, `#5789: ${name}(${summaryPath}) did not exit before the seam backstop`);
   assertSeamExit(assert, r, 0);
   return JSON.parse(r.stdout);
 }

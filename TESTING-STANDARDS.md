@@ -204,7 +204,7 @@ The class-norm constants in `tests/helpers/timeouts.cjs` (`GIT_TIMEOUT_MS`, `BUI
 
 #### A spawn that bounded on PROBE_TIMEOUT_MS now finishes on child exit (#6059)
 
-Process-seam spawns carry no `PROBE_TIMEOUT_MS`; they finish when the child exits, and only the seam's default backstop applies. A test whose child is meant to exit must make that true: detach or redirect a backgrounded process's stdio (`cmd </dev/null >/dev/null 2>&1 &`) so the pipe closes when the shell exits, otherwise the spawn waits out the backstop (see `tests/stall-leftovers.test.cjs`). A test that deliberately exercises a kill keeps a local, named bound, derived as it is today and asserted on the TIMED_OUT outcome.
+Process-seam spawns carry no `PROBE_TIMEOUT_MS`; they finish when the child exits, and only the seam's default backstop applies. A test whose child is meant to exit must make that true: detach or redirect a backgrounded process's stdio (`cmd </dev/null >/dev/null 2>&1 &`) so the pipe closes when the shell exits, otherwise the spawn waits out the backstop (see `tests/stall-leftovers.test.cjs`). A test that deliberately exercises a kill keeps a local, named bound, derived from evidence per the section above and asserted on the TIMED_OUT outcome.
 
 #### Every new or changed timeout constant states its evidence
 
