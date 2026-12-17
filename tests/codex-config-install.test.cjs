@@ -2931,12 +2931,19 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
       assertLinkUntouched(missing);
     });
 
-    // Probed: uninstall reaches the hooks.json removal and refuses with DANGLING.
+    // #5953: uninstall refuses in its preflight like the Windsurf/Kimi/Cursor uninstalls: it prints,
+    // sets exit code 1 and returns, without throwing.
     test('uninstall is refused and leaves the link and its missing target as found', (t) => {
       const missing = plantDanglingHooksJson(t);
       if (missing === null) return;
-      assert.throws(() => runCodexUninstall(codexHome),
-        (err) => err.code === CODEX_HOOKS_JSON_SYMLINK_REFUSAL.DANGLING);
+      const previousExitCode = process.exitCode;
+      try {
+        process.exitCode = undefined;
+        assert.doesNotThrow(() => runCodexUninstall(codexHome));
+        assert.strictEqual(process.exitCode, 1, 'a refused uninstall must set exit code 1');
+      } finally {
+        process.exitCode = previousExitCode;
+      }
       assertLinkUntouched(missing);
     });
 
@@ -3099,6 +3106,26 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
       // The error a symlinked config.toml is refused with, so an unrelated earlier throw in
       // the install or uninstall cannot pass for the refusal.
       const LINK_REFUSAL = { message: /is a symlink, refusing to change it/ };
+
+      // Uninstall refuses in its preflight like the other runtimes' uninstalls: it prints,
+      // sets exit code 1 and returns, without throwing. `expectedMessage` must match what it
+      // printed, so an unrelated earlier refusal cannot pass for the config.toml one.
+      const LINK_TARGET_REFUSAL = /is a symlink to a file GSD cannot write/;
+      function assertUninstallRefused(expectedMessage) {
+        const previousExitCode = process.exitCode;
+        const previousConsoleError = console.error;
+        const printed = [];
+        try {
+          process.exitCode = undefined;
+          console.error = (...args) => { printed.push(args.join(' ')); };
+          assert.doesNotThrow(() => runCodexUninstall(codexHome));
+          assert.strictEqual(process.exitCode, 1, 'a refused uninstall must set exit code 1');
+        } finally {
+          console.error = previousConsoleError;
+          process.exitCode = previousExitCode;
+        }
+        assert.match(printed.join('\n'), expectedMessage, 'a refused uninstall must print the config.toml refusal');
+      }
 
       // Replaces the regular config.toml with a link to a file holding `content`.
       function linkConfigToml(content) {
@@ -3367,7 +3394,7 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
         const before = fs.readFileSync(realConfig, 'utf8');
         const tree = snapshotCodexHome();
 
-        assert.throws(() => runCodexUninstall(codexHome), LINK_REFUSAL);
+        assertUninstallRefused(LINK_REFUSAL.message);
 
         assertLinkedTo(realConfig);
         assert.strictEqual(fs.readFileSync(realConfig, 'utf8'), before);
@@ -3380,7 +3407,7 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
         const before = fs.readFileSync(realConfig, 'utf8');
         const tree = snapshotCodexHome();
 
-        assert.throws(() => runCodexUninstall(codexHome), LINK_REFUSAL);
+        assertUninstallRefused(LINK_REFUSAL.message);
 
         assertLinkedTo(realConfig);
         assert.strictEqual(fs.readFileSync(realConfig, 'utf8'), before);
@@ -3395,7 +3422,6 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
         : (process.getuid && process.getuid() === 0)
           ? 'root ignores write permissions, so chmod cannot make the file or directory read-only'
           : false;
-      const READ_ONLY_REFUSAL = { message: /is a symlink to a file GSD cannot write/ };
 
       test('uninstall with GSD_ALLOW_SYMLINKED_DEST=1 refuses a link whose target file is read-only before it removes anything', {
         skip: READ_ONLY_SKIP,
@@ -3409,7 +3435,7 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
         fs.chmodSync(realConfig, 0o444);
         const tree = snapshotCodexHome();
 
-        assert.throws(() => runCodexUninstall(codexHome), READ_ONLY_REFUSAL);
+        assertUninstallRefused(LINK_TARGET_REFUSAL);
 
         assertLinkedTo(realConfig);
         assert.strictEqual(fs.readFileSync(realConfig, 'utf8'), before);
