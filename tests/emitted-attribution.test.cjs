@@ -34,7 +34,6 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -3385,10 +3384,10 @@ describe('#3271: emitted-runtime-bounds', () => {
 // bench. The generator now fans them out over worker processes (`--family`, `--jobs`).
 describe('#7252: the emitted baseline measures families concurrently', () => {
   test('parseArgs: --jobs accepts integers >= 1 and rejects everything else', () => {
-    for (const [raw, expected] of [['1', 1], ['2', 2], ['4', 4], ['10', 10]]) {
+    for (const [raw, expected] of [['1', 1], ['2', 2], ['4', 4], ['10', 10], ['9007199254740991', Number.MAX_SAFE_INTEGER]]) {
       assert.equal(genBaseline.parseArgs(['--jobs', raw]).jobs, expected);
     }
-    for (const bad of [['--jobs', '0'], ['--jobs', '-1'], ['--jobs', '1.5'], ['--jobs', 'x'], ['--jobs']]) {
+    for (const bad of [['--jobs', '0'], ['--jobs', '-1'], ['--jobs', '1.5'], ['--jobs', 'x'], ['--jobs'], ['--jobs', '9007199254740992'], ['--jobs', '9'.repeat(400)]]) {
       assert.throws(
         () => genBaseline.parseArgs(bad),
         (err) => err instanceof ExitError && /--jobs requires an integer >= 1/.test(err.message),
@@ -3562,7 +3561,7 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
   });
 
   test('a termination signal kills every live worker and exits with the signal code', async () => {
-    for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]]) {
+    for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129]]) {
       const signals = new EventEmitter();
       const killed = [];
       const exits = [];
@@ -3590,8 +3589,7 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
       assert.deepEqual(exits, [signal]);
       // The workers' failures are reported as the signal's exit code, not as a worker failure.
       await assert.rejects(pool, (err) => err instanceof ExitError && err.code === code && /terminated/.test(err.message));
-      assert.equal(signals.listenerCount('SIGTERM'), 0);
-      assert.equal(signals.listenerCount('SIGINT'), 0);
+      for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) assert.equal(signals.listenerCount(sig), 0);
       assert.equal(fs.existsSync(outDirs[0]), false, 'the temp dir is removed');
     }
   });
@@ -3623,7 +3621,7 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
     assert.deepEqual(fake.names, ['claude']);
   });
 
-  test('a signal during the last in-flight call yields no artifact', async () => {
+  test('a signal during the last in-flight call rejects instead of returning manifests', async () => {
     const signals = new EventEmitter();
     const fake = controllableMeasure();
     const pool = genBaseline.measureFamiliesParallel(REPO_ROOT, 1, {
@@ -3638,45 +3636,65 @@ describe('#7252: the emitted baseline measures families concurrently', () => {
     await assert.rejects(pool, (err) => err instanceof ExitError && err.code === 143);
   });
 
-  // measureFamilyInWorker with a fake spawner whose child calls back on a later tick.
-  function runFake(error, stderr, live = new Set()) {
-    return genBaseline.measureFamilyInWorker(REPO_ROOT, 'codex', path.join(os.tmpdir(), 'gsd-7252-never-written.json'), live, {
-      spawn: (_cmd, _args, _opts, callback) => {
-        setImmediate(() => callback(error, '', stderr));
-        return { stdin: { end() {} } };
-      },
-    });
+  // measureFamilyInWorker with a fake spawner whose child calls back on a later tick; the
+  // out path lives in a per-test temp dir that is never written.
+  async function withFake(error, stderr, check, live = new Set()) {
+    const dir = createTempDir('gsd-test-7252-fake-');
+    try {
+      await check(genBaseline.measureFamilyInWorker(REPO_ROOT, 'codex', path.join(dir, 'never-written.json'), live, {
+        spawn: (_cmd, _args, _opts, callback) => {
+          setImmediate(() => callback(error, '', stderr));
+          return { stdin: { end() {} } };
+        },
+      }));
+    } finally {
+      cleanup(dir);
+    }
   }
 
   test('measureFamilyInWorker: a worker exit failure names the exit code and carries stderr once', async () => {
-    await assert.rejects(
-      runFake({ code: 3, signal: null, killed: false, message: 'Command failed: boom' }, 'boom'),
+    await withFake({ code: 3, signal: null, killed: false, message: 'Command failed: boom' }, 'boom', (pending) => assert.rejects(
+      pending,
       (err) => err instanceof ExitError && err.code === 1
         && /family codex failed \(exit 3\): boom$/.test(err.message)
         && err.message.split('boom').length === 2,
-    );
+    ));
   });
 
   test('measureFamilyInWorker: a killed worker names the signal', async () => {
-    await assert.rejects(
-      runFake({ code: null, signal: 'SIGTERM', killed: true }, ''),
+    await withFake({ code: null, signal: 'SIGTERM', killed: true }, '', (pending) => assert.rejects(
+      pending,
       (err) => err instanceof ExitError && err.message.includes('(exit null, signal SIGTERM, killed)'),
-    );
+    ));
   });
 
   test('measureFamilyInWorker: a clean exit that wrote no output is an unreadable-output failure', async () => {
-    await assert.rejects(
-      runFake(null, ''),
+    await withFake(null, '', (pending) => assert.rejects(
+      pending,
       (err) => err instanceof ExitError && err.code === 1 && /\(unreadable output\)/.test(err.message),
-    );
+    ));
   });
 
   test('measureFamilyInWorker: the child is live while pending and removed after', async () => {
     const live = new Set();
-    const pending = runFake({ code: 1, signal: null, killed: false }, 'x', live);
-    assert.equal(live.size, 1);
-    await assert.rejects(pending, ExitError);
-    assert.equal(live.size, 0);
+    await withFake({ code: 1, signal: null, killed: false }, 'x', async (pending) => {
+      assert.equal(live.size, 1);
+      await assert.rejects(pending, ExitError);
+      assert.equal(live.size, 0);
+    }, live);
+  });
+
+  test('measureFamilyInWorker: a worker whose output directory is gone fails without recreating it', { timeout: HEAVY_REAL_TREE_TEST_TIMEOUT_MS }, async () => {
+    const tmp = createTempDir('gsd-test-7252-gone-dir-');
+    try {
+      await assert.rejects(
+        genBaseline.measureFamilyInWorker(REPO_ROOT, 'claude-local', path.join(tmp, 'gone', 'w.json')),
+        (err) => err instanceof ExitError && err.code === 1 && /\(exit 1\)/.test(err.message) && /output directory is gone/.test(err.message),
+      );
+      assert.equal(fs.existsSync(path.join(tmp, 'gone')), false);
+    } finally {
+      cleanup(tmp);
+    }
   });
 
   test('measureFamilyInWorker: a real worker given an unknown family exits 2', async () => {

@@ -64,11 +64,13 @@
  * A worker carries no wall-clock bound of its own: its only blocking step is the installer
  * spawn, which runMinimalInstall bounds inside the worker; stdin is closed. The whole
  * generator is bounded by buildBaselineAtRef's EMITTED_RUNTIME_BUILD_TIMEOUT_MS, and on
- * posix that bound's SIGTERM reaches the generator's handler: it kills each live
- * worker's process group, removes the temp dir, starts no further worker and re-raises
- * the signal so the generator terminates by it. On win32 spawnSync's timeout terminates
- * the generator without running a JS handler, and killWorker falls back to the worker
- * process alone.
+ * posix that bound's SIGTERM reaches the generator's handler (SIGTERM, SIGINT and SIGHUP
+ * are handled): it kills each live worker's process group, removes the temp dir, starts
+ * no further worker and re-raises the signal so the generator terminates by it. On win32
+ * spawnSync's timeout terminates the generator without running a JS handler, so live
+ * workers outlive it, each still bounded by the installer bound inside it. Other
+ * terminations (SIGKILL, SIGQUIT) leave workers bounded the same way, and unable to
+ * recreate the temp dir: a worker never creates its output directory.
  *
  * Every git subprocess is bounded (CLAUDE.md → KNOWN DEFECTS: unbounded subprocesses
  * hang CI silently).
@@ -98,6 +100,7 @@ function defaultJobs(cores) {
 }
 const DEFAULT_JOBS = defaultJobs(os.availableParallelism());
 const STDERR_TAIL_CHARS = 400;
+const SIGNAL_EXIT = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 
 // Reuses emitted-runtime.cjs's `git()` (not a local execFileSync) so the
 // `-c safe.directory=<dir>` fix for the remote runner's dubious-ownership
@@ -136,6 +139,9 @@ function parseArgs(argv) {
         throw new ExitError(2, `gen-emitted-baseline: --jobs requires an integer >= 1, got ${JSON.stringify(raw)}`);
       }
       jobs = Number(raw);
+      if (!Number.isSafeInteger(jobs)) {
+        throw new ExitError(2, `gen-emitted-baseline: --jobs requires an integer >= 1, got ${JSON.stringify(raw)}`);
+      }
       i++;
     } else {
       throw new ExitError(2, `gen-emitted-baseline: unknown argument "${argv[i]}"`);
@@ -279,19 +285,19 @@ async function measureFamiliesParallel(dir, jobs, {
   let terminatedWith = null;
   const terminated = () => new ExitError(terminatedWith, `gen-emitted-baseline: terminated (exit ${terminatedWith})`);
   const unlisten = () => {
-    signals.removeListener('SIGTERM', onSignal);
-    signals.removeListener('SIGINT', onSignal);
+    for (const sig of Object.keys(SIGNAL_EXIT)) signals.removeListener(sig, onSignal);
   };
   function onSignal(sig) {
-    terminatedWith = sig === 'SIGINT' ? 130 : 143;
+    terminatedWith = SIGNAL_EXIT[sig] ?? 143;
     for (const child of live) killWorker(child);
     removeTmp();
-    // With the listeners gone, the re-raised signal takes Node's default action.
+    // With this function's listeners gone, the re-raised signal takes Node's default action
+    // unless the process has another listener for it, in which case that listener receives
+    // it and the pool rejects with the signal's exit code.
     unlisten();
     exit(sig);
   }
-  signals.on('SIGTERM', onSignal);
-  signals.on('SIGINT', onSignal);
+  for (const sig of Object.keys(SIGNAL_EXIT)) signals.on(sig, onSignal);
   try {
     const parts = await runPool(names, jobs, (name) => {
       if (terminatedWith !== null) throw terminated();
@@ -327,8 +333,16 @@ async function main() {
       if (error.code === 'UNKNOWN_FAMILY') throw new ExitError(2, `gen-emitted-baseline: ${error.message}`);
       throw error;
     }
-    fs.mkdirSync(path.dirname(out), { recursive: true });
-    fs.writeFileSync(out, `${JSON.stringify({ family, manifest })}\n`, 'utf8');
+    // The parent always creates the output directory (its mkdtemp dir); a worker that
+    // outlives its generator must not recreate it.
+    try {
+      fs.writeFileSync(out, `${JSON.stringify({ family, manifest })}\n`, 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        throw new ExitError(1, `gen-emitted-baseline: worker output directory is gone: ${path.dirname(out)}`);
+      }
+      throw error;
+    }
     return 0;
   }
 
