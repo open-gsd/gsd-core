@@ -699,6 +699,14 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   plans_no_line: 'FAIL',
   quick_resume_not_found: 'NO_INPUT',
   quick_resume_ambiguous: 'USAGE',
+  // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 35 -> 42.
+  review_scope_plan_not_found: 'NO_INPUT',
+  review_scope_plan_ambiguous: 'USAGE',
+  review_scope_plan_name_clash: 'UNAVAILABLE',
+  review_scope_empty: 'NO_INPUT',
+  review_scope_unreadable: 'UNAVAILABLE',
+  review_scope_append_refused: 'UNAVAILABLE',
+  review_scope_write_failed: 'FAIL',
   ledger_no_record: 'NO_INPUT',
   ledger_record_invalid: 'UNAVAILABLE',
   ledger_path_unsafe: 'FAIL',
@@ -720,7 +728,7 @@ function expectedErrorCode3912(reasonValue, version) {
   return CODE_FOR_3912.get(outcome);
 }
 
-describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 39-member enum', () => {
+describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 46-member enum', () => {
   afterEach(() => {
     resolveContractVersion({ argv: ['node', 'x'], env: {} }); // restore v1 default
   });
