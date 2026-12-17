@@ -17,7 +17,6 @@ const assert = require('node:assert/strict');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const path = require('node:path');
 const fc = require('fast-check');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const MODULE_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'api-coverage.cjs');
 
@@ -985,7 +984,6 @@ describe('api-coverage CLI — STDIN + exit codes', () => {
   function runCli(stdin) {
     const r = runNode([CLI, '--json'], {
       input: stdin,
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
     return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr };
@@ -1021,7 +1019,6 @@ describe('api-coverage CLI — NO_INPUT / UNAVAILABLE (ADR-3889 Phase 3, #3907)'
   function runCliJson(stdin, extraArgs = [], extraEnv = {}) {
     const r = runNode([CLI, '--json', ...extraArgs], {
       input: stdin,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, ...extraEnv },
     });
     return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr };
@@ -1094,7 +1091,7 @@ describe('api-coverage CLI — NO_INPUT / UNAVAILABLE (ADR-3889 Phase 3, #3907)'
   });
 
   test('a stdin read error exits UNAVAILABLE (injected via monkeypatched process.stdin, not chmod)', () => {
-    const r = runNode(['-r', INJECT_STDIN_ERROR, CLI, '--json'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode(['-r', INJECT_STDIN_ERROR, CLI, '--json']);
     assert.strictEqual(r.exitCode, exitCodeFor('UNAVAILABLE'));
     const body = JSON.parse(r.stdout);
     assert.deepStrictEqual(body, { skipped: true, reason: 'stdin_error' });
@@ -1108,7 +1105,6 @@ describe('api-coverage CLI — NO_INPUT / UNAVAILABLE (ADR-3889 Phase 3, #3907)'
       assert.strictEqual(emptyResult.exitCode, exitCodeFor('NO_INPUT'), `NO_INPUT under ${version}`);
 
       const errResult = runNode(['-r', INJECT_STDIN_ERROR, CLI, '--json'], {
-        timeoutMs: PROBE_TIMEOUT_MS,
         env: { ...process.env, GSD_EXIT_CONTRACT: version },
       });
       assert.strictEqual(errResult.exitCode, exitCodeFor('UNAVAILABLE'), `UNAVAILABLE under ${version}`);

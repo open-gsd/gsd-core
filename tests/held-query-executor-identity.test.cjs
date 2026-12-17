@@ -25,7 +25,6 @@ const {
   runGsdTools, createTempGitProject, createTempDir, homeSandboxEnv, cleanup, TOOLS_PATH, isolateGitConfigEnv, readFileNormalized,
 } = require('./helpers.cjs');
 const { runNode, runHook, runGit } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const sentinel = require('../hooks/lib/isolation-sentinel.js');
 const executorType = require('../gsd-core/bin/lib/executor-type.cjs');
 const { REASON_CODE } = require('../hooks/lib/isolation-deny-reason.js');
@@ -140,7 +139,7 @@ describe('#4904 a held query keeps the guards\' executor classification current'
   }
   // `git check-ignore -q` answers 0 (ignored) or 1 (not ignored); anything else is a failed probe, never an answer.
   function ignoredByGit(rel) {
-    const r = runGit(['check-ignore', '-q', rel], { cwd: root, timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runGit(['check-ignore', '-q', rel], { cwd: root });
     assert.ok(r.exitCode === 0 || r.exitCode === 1, `git check-ignore ${rel}: exit ${r.exitCode} ${r.stderr}`);
     return r.exitCode === 0;
   }
@@ -223,7 +222,7 @@ describe('#4904 a held query keeps the guards\' executor classification current'
   // classification closed, so the specialist below is guarded although no record names it.
   function plainJson(scopeArgs, now) {
     const r = runNode([TOOLS_PATH, 'dispatch-isolation', '--json', ...scopeArgs],
-      { cwd: root, env: { ...process.env, ...envAt(now) }, timeoutMs: PROBE_TIMEOUT_MS });
+      { cwd: root, env: { ...process.env, ...envAt(now) } });
     assert.equal(r.exitCode, 0, r.stderr);
     return { answer: JSON.parse(r.stdout), stderr: r.stderr };
   }
@@ -378,7 +377,7 @@ describe('#4904 a held query keeps the guards\' executor classification current'
     gsd(['dispatch-isolation', '--raw', '--phase', '02', '--plan', '02-01', '--force-isolation', 'none'], WRITTEN_AT);
     // The seam, not runGsdTools: the warning is on stderr, which runGsdTools drops on success.
     const r = runNode([TOOLS_PATH, 'dispatch-isolation', '--json', '--phase', '02'],
-      { cwd: root, env: { ...process.env, ...envAt(LATER) }, timeoutMs: PROBE_TIMEOUT_MS });
+      { cwd: root, env: { ...process.env, ...envAt(LATER) } });
     assert.equal(r.exitCode, 0, r.stderr);
     const answer = JSON.parse(r.stdout);
     assert.equal(answer.held, true);
@@ -737,7 +736,7 @@ describe('#4904 a held foreign plan\'s caller none does not outlive the hold', {
     const block = span(GATE_DOC, 'if [ "${USE_WORKTREES_FOR_PLAN:-}" = "false" ]', '# An EMPTY value');
     const script = ['set -e', `gsd_run() { "${process.execPath}" "${TOOLS_PATH}" "$@"; }`,
       `PHASE_NUMBER=${PHASE}; plan_id=${PLAN}; USE_WORKTREES_FOR_PLAN=true`, ...block, ''].join('\n');
-    const g = runHook('-c', [script], { interpreter: 'bash', cwd: root, env: envAt(GATE_AT), timeoutMs: PROBE_TIMEOUT_MS });
+    const g = runHook('-c', [script], { interpreter: 'bash', cwd: root, env: envAt(GATE_AT) });
     assert.equal(g.exitCode, 0, g.stderr);
     const planDispatch = JSON.parse(g.stdout.slice(g.stdout.indexOf('PLAN_DISPATCH=') + 'PLAN_DISPATCH='.length));
     const afterGate = keyedRecord();

@@ -21,7 +21,6 @@ const yaml = require('js-yaml');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const WORKFLOW = path.join(__dirname, '..', '.github', 'workflows', 'test.yml');
 const JOB = 'test-conformance';
@@ -247,7 +246,6 @@ describe('#5604: the required gate tolerates a skipped lane', () => {
       interpreter: 'bash',
       cwd: dir,
       env: { PATH: process.env.PATH, ...greenEnv, ...overrides },
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
   }
 

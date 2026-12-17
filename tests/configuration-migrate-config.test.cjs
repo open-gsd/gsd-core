@@ -17,14 +17,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempProject, cleanup, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 function runMigrateConfig(cwd, extraArgs = [], env = {}) {
   const result = runNode([TOOLS_PATH, 'migrate-config', ...extraArgs], {
     cwd,
     env: { ...process.env, ...TEST_ENV_BASE, ...env },
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
   return {
     stdout: result.stdout || '',

@@ -89,7 +89,6 @@ const { CLUSTERS } = require('../gsd-core/bin/lib/clusters.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { copyRuntimeFixture } = require('./helpers/install-shared.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -274,7 +273,6 @@ describe('#6689 the /gsd-surface command doc defines everything its snippets use
     t.after(() => cleanup(fx.root));
     const code = `${fences[setupAt]}\nprocess.stdout.write(JSON.stringify({ stems: [...manifest.keys()].filter((k) => !k.startsWith('_calls_agents_')).length, kinds: layout.kinds.length, dir: runtimeConfigDir }));`;
     const r = runHook('-e', [code], {
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, CLAUDE_CONFIG_DIR: fx.configDir },
     });
     assert.equal(r.exitCode, 0, r.stderr);
