@@ -9,7 +9,6 @@ const path = require('node:path');
 const { cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'changeset', 'cli.cjs');
@@ -28,7 +27,6 @@ function writeFragment(name, type, pr, body) {
 function runRender(args = []) {
   const r = runNode(
     [SCRIPT, 'render', '--repo', tmp, ...args, '--json'],
-    { timeoutMs: PROBE_TIMEOUT_MS },
   );
   return {
     status: r.exitCode,
@@ -38,7 +36,7 @@ function runRender(args = []) {
 }
 
 function runRenderRaw(args = []) {
-  const r = runNode([SCRIPT, 'render', '--repo', tmp, ...args], { timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runNode([SCRIPT, 'render', '--repo', tmp, ...args]);
   return toLegacyResult(r);
 }
 
@@ -85,7 +83,6 @@ function runExtract(args = [], changelogText = null) {
   }
   const r = runNode(
     [SCRIPT, 'extract', '--changelog', changelogFile, ...args],
-    { timeoutMs: PROBE_TIMEOUT_MS },
   );
   // Composes toLegacyResult with the site-specific parsed-JSON `json` field
   // rather than folding it into the shared helper — see git-fixture.cjs's
@@ -453,7 +450,6 @@ describe('changeset cli #690 regression: CHANGELOG.md has 1.3.0 and 1.3.1 entrie
   test('extract 1.2.0->1.3.1 against repo CHANGELOG returns both 1.3.x releases (regression #690)', () => {
     const r = runNode(
       [SCRIPT, 'extract', '--from', '1.2.0', '--to', '1.3.1', '--changelog', CHANGELOG_PATH, '--json'],
-      { timeoutMs: PROBE_TIMEOUT_MS },
     );
     const json = (() => { try { return JSON.parse(r.stdout); } catch { return null; } })();
     assert.equal(r.exitCode, 0, `expected exit 0 but got ${r.exitCode}; stderr=${r.stderr}; stdout=${r.stdout}`);
@@ -473,7 +469,6 @@ function runVerify(args, changelogText) {
   fs.writeFileSync(changelogFile, changelogText);
   const r = runNode(
     [SCRIPT, 'verify', '--changelog', changelogFile, ...args],
-    { timeoutMs: PROBE_TIMEOUT_MS },
   );
   return toLegacyResult(r);
 }
@@ -600,7 +595,6 @@ describe('changeset cli verify subcommand (not yet implemented — TDD red step)
     fs.writeFileSync(changelogFile, FIXTURE_DATED);
     const r = runNode(
       [SCRIPT, 'verify', '--version', '1.3.1', '--json', '--changelog', changelogFile],
-      { timeoutMs: PROBE_TIMEOUT_MS },
     );
     assert.equal(r.exitCode, 0, `expected exit 0; stderr=${r.stderr}`);
     const json = (() => { try { return JSON.parse(r.stdout); } catch { return null; } })();
@@ -626,7 +620,6 @@ describe('changeset cli render --allow-empty', () => {
   function runRenderIn(dir, args = []) {
     const r = runNode(
       [SCRIPT, 'render', '--repo', dir, ...args, '--json'],
-      { timeoutMs: PROBE_TIMEOUT_MS },
     );
     return {
       status: r.exitCode,
@@ -639,7 +632,6 @@ describe('changeset cli render --allow-empty', () => {
     const changelogPath = path.join(dir, 'CHANGELOG.md');
     const r = runNode(
       [SCRIPT, 'verify', '--version', version, '--changelog', changelogPath],
-      { timeoutMs: PROBE_TIMEOUT_MS },
     );
     return toLegacyResult(r);
   }

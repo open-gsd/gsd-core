@@ -17,7 +17,7 @@
      if [ "$_WAVE_DEGRADE" = "true" ]; then
        _WAVE_DEGRADE_MSG=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick message 2>/dev/null || true)
        [ -n "$_WAVE_DEGRADE_MSG" ] && printf '%s\n' "$_WAVE_DEGRADE_MSG" >&2
-       echo "⚠ [#1369] Worktree fork base diverged from orchestrator HEAD (wave merges advanced HEAD past origin/HEAD). Auto-degrading to sequential mode for this wave to avoid base-mismatch halts." >&2
+       echo "⚠ [#1369] Worktree fork base diverged from orchestrator HEAD (wave merges advanced HEAD past origin/HEAD). Degrading to sequential mode for remaining waves to avoid base-mismatch halts." >&2
        # Both must move together (#2652): dispatch keys on ISOLATION.
        USE_WORKTREES=false
        ISOLATION=none
@@ -25,17 +25,19 @@
    fi
    ```
 
-   If `shouldDegrade` is `true`, override `USE_WORKTREES=false` for **this wave only** —
-   all plans in this wave execute sequentially on the main working tree. Later waves re-run
-   this check and may re-enable worktree isolation once `origin/HEAD` matches HEAD again
-   (e.g. via `git fetch` or a push that advances it).
+   If `shouldDegrade` is `true`, override `USE_WORKTREES=false` and `ISOLATION=none` for the
+   **remaining waves of this run** — all plans in this wave and every later wave execute
+   sequentially on the main working tree. The degrade is not reversed within the run: the
+   guard condition above is false once the override is set, so later waves skip this check
+   and do not re-enable worktree isolation, even if `origin/HEAD` later matches HEAD again.
+   This is the same scope step 7c states ("sequential mode for remaining waves").
 
    **How `worktree.baseRef:"head"` interacts with this degrade (#3659, #4588):** with the
    setting in place the check trusts it and does not compare — the worktree creator forks from the
    orchestrator HEAD (GSD's own `git worktree add` by construction; the Claude Code harness as
    measured from all three settings layers, #4588; Cursor unmeasured), so outside the two
    exceptions below this guard only fires when the setting
-   is absent and HEAD has diverged from `origin/HEAD`. Parallel worktrees then return once HEAD
+   is absent and HEAD has diverged from `origin/HEAD`. In a later run, parallel worktrees return once HEAD
    is merged/pushed so `origin/HEAD` matches it, or once the setting is applied. The exceptions
    (#4588): a supplied `--observed-fork-base` is compared against HEAD instead of trusted, in
    both modes; and on a harness-created run with no observation, a Claude Code `WorktreeCreate`

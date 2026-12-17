@@ -34,7 +34,7 @@ const path = require('path');
 const { execFileSync } = require('node:child_process');
 const { readFileNormalized, readWorkflowCombined, createTempDir, cleanup } = require('./helpers.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS, QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('fast-check');
 
 // A nested bash → node → gsd-tools.cjs cold-start chain: `execFileSync('bash',
@@ -717,10 +717,10 @@ describe('plan-review-convergence workflow: convergence loop (#2306)', () => {
 
 describe('plan-review-convergence workflow: CYCLE_SUMMARY contract definition (#2306-v2, owned by gsd-review since #4617)', () => {
   // #4617: the counting rules moved out of the wrapper's spawn prompt into gsd-review's
-  // `cycle_summary` step, so the contract is read from review.md. The wrapper keeps only the
-  // return shape it parses.
+  // `cycle_summary` step, so the contract is read from review.md and its lazily loaded step file
+  // (review/steps/cycle-summary.md). The wrapper keeps only the return shape it parses.
   const workflow = fs.readFileSync(WORKFLOW_PATH, 'utf8');
-  const reviewWorkflow = fs.readFileSync(WORKFLOW_REVIEW_PATH, 'utf8');
+  const reviewWorkflow = readWorkflowCombined(WORKFLOW_REVIEW_PATH);
 
   test('review agent prompt states the CYCLE_SUMMARY current_high/current_actionable format', () => {
     assert.ok(
@@ -2141,13 +2141,19 @@ function read2398(p) {
   return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
 }
 
-/** The `cycle_summary` step body in review.md, from its opening tag to its closing `</step>`. */
+/**
+ * The `cycle_summary` step in review.md, from its opening tag to its closing `</step>`, followed by the body of the
+ * lazily loaded step file the stub reads and executes (`review/steps/cycle-summary.md`): the contract the step gates.
+ */
 function cycleSummaryStep2398(text) {
   const body = lf2398(text);
   const start = body.indexOf('<step name="cycle_summary">');
   if (start === -1) return '';
   const end = body.indexOf('</step>', start);
-  return end === -1 ? body.slice(start) : body.slice(start, end);
+  const stub = end === -1 ? body.slice(start) : body.slice(start, end);
+  const gated = /read and execute `gsd-core\/workflows\/(review\/steps\/[a-z-]+\.md)`/.exec(stub);
+  if (!gated) return stub;
+  return `${stub}\n${lf2398(read2398(path.join(__dirname, '..', 'gsd-core', 'workflows', gated[1])))}`;
 }
 
 /** The consensus-gate block: from its heading to the line before `Counting rules:`. */
@@ -2444,7 +2450,7 @@ function runOnEscalation4617(args) {
   const script = `GSD_ARGS="$1"\n${onEscalationBlock4617()}\nprintf '%s' "$ON_ESCALATION"`;
   // Through the process seam (not raw execFileSync): the seam resolves Git Bash on win32 and keeps
   // this spawn out of the raw-site census that tests/helpers/timeouts.cjs TIMEOUT_EVIDENCE counts.
-  const r = runHook('-c', [script, '_', args], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runHook('-c', [script, '_', args], { interpreter: 'bash' });
   return { status: r.exitCode, out: r.stdout, err: r.stderr };
 }
 
@@ -2457,7 +2463,7 @@ function cycleSummaryRegex4617() {
 
 function cycleSummaryEnabled4617(args) {
   const r = runHook('-c', ['echo " $1" | grep -qE "$2"', '_', args, cycleSummaryRegex4617()],
-    { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+    { interpreter: 'bash' });
   if (r.exitCode === 0) return true;
   if (r.exitCode === 1) return false;
   throw new Error(`token-match probe failed: ${r.summary}`);
@@ -2510,7 +2516,7 @@ describe('#4617 half B — gsd-review owns the CYCLE_SUMMARY contract', () => {
 
   test('the wrapper carries no copy of the counting rules (moved, not copied)', () => {
     const wrapper = read4617(WRAPPER_4617);
-    const review = read4617(REVIEW_4617);
+    const review = cycleSummaryStep2398(read4617(REVIEW_4617));
     for (const needle of ['Counting rules:', 'Consensus gate (applies', 'EXISTENCE-CLASS', 'JUDGMENT-CLASS',
       'PARTIALLY RESOLVED', 'FULLY RESOLVED', 'FAIL OPEN']) {
       assert.ok(!wrapper.includes(needle), `wrapper must not restate "${needle}" — gsd-review owns it`);
@@ -2661,7 +2667,6 @@ function runReviewsFileResolution3899(phaseDir, paddedPhase = '01') {
     return runHook(script, [], {
       interpreter: 'bash',
       env: { ...process.env, phase_dir: phaseDir, padded_phase: paddedPhase },
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
   } finally {
     cleanup(dir);

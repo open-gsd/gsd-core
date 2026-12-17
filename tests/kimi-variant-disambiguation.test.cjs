@@ -7,12 +7,11 @@ process.env.GSD_TEST_MODE = '1';
 
 const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { requireExited, runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const INSTALL_JS = path.join(__dirname, '..', 'bin', 'install.js');
@@ -26,14 +25,12 @@ function makeDisposableHome() {
 }
 
 function runInstall(args, home) {
-  // spawnSync captures stdout AND stderr separately regardless of exit code
+  // The seam captures stdout AND stderr separately regardless of exit code
   // (execFileSync drops stderr on success, which hid the console.error warnings).
-  const r = spawnSync('node', [INSTALL_JS, ...args], {
+  const r = requireExited(runNode([INSTALL_JS, ...args], {
     env: isolatedEnv({ home, override: { GSD_HOME: home, GSD_TEST_MODE: '1' } }),
-    encoding: 'utf8',
-    timeout: PROBE_TIMEOUT_MS,
-  });
-  return { stdout: r.stdout || '', stderr: r.stderr || '', exit: r.status };
+  }), 'bin/install.js ' + args.join(' '));
+  return { stdout: r.stdout, stderr: r.stderr, exit: r.exitCode };
 }
 
 describe('Kimi variant disambiguation (#2505 Phase 5 / #2513)', () => {

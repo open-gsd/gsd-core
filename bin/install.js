@@ -9143,6 +9143,17 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     return;
   }
 
+  // #5950: same policy for a symlinked Cursor hooks.json, refused before anything is removed.
+  if (hostBehaviorsFor(runtime).hooksJsonSurface) {
+    const cursorRefusal = hooksSurface.cursorHooksJsonRemovalRefusal(targetDir);
+    if (cursorRefusal) {
+      console.error(`  ${yellow}⚠${reset} ${cursorRefusal}`);
+      console.error('  Nothing was uninstalled.\n');
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   // #5978: a symlinked Windsurf hooks.json holding GSD entries is refused without
   // GSD_ALLOW_SYMLINKED_DEST. Refuse here, before anything is removed, so a refused run leaves
   // the link, its target and every other GSD file exactly as they were (as #5946 does for Copilot).
@@ -10234,7 +10245,10 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     const emptySettingsPath = path.join(targetDir, 'settings.json');
     try {
       const parsed = JSON.parse(fs.readFileSync(emptySettingsPath, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length === 0) {
+      // #5948: a symlinked settings.json is the user's link to a file they own; rmSync would delete the
+      // link itself. Leave it in place, with the opt-in set or not.
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length === 0
+        && !fs.lstatSync(emptySettingsPath).isSymbolicLink()) {
         fs.rmSync(emptySettingsPath, { force: true });
         removedCount++;
         console.log(`  ${green}✓${reset} Removed empty settings.json`);
@@ -10728,33 +10742,13 @@ function generateManifest(dir, baseDir) {
   return manifest;
 }
 
+// #6331: one implementation, shared with surface apply (src/install-engine.cts).
 function normalizeInstallRelativePath(relPath) {
-  if (typeof relPath !== 'string' || relPath.trim() === '' || relPath.includes('\0')) {
-    return null;
-  }
-  if (path.isAbsolute(relPath) || path.win32.isAbsolute(relPath)) {
-    return null;
-  }
-  const normalized = relPath.replace(/\\/g, '/');
-  const segments = normalized.split('/');
-  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
-    return null;
-  }
-  return segments.join('/');
+  return installEngine.normalizeInstallRelativePath(relPath);
 }
 
 function resolveInstallRelativePath(baseDir, relPath) {
-  const normalized = normalizeInstallRelativePath(relPath);
-  if (!normalized) return null;
-  const root = path.resolve(baseDir);
-  const fullPath = path.resolve(root, normalized);
-  if (fullPath !== root && !fullPath.startsWith(root + path.sep)) {
-    return null;
-  }
-  if (hasExistingSymlinkBetween(root, fullPath, { allowOptInFollow: isSymlinkedDestOptIn() })) {
-    return null;
-  }
-  return { relPath: normalized, fullPath };
+  return installEngine.resolveInstallRelativePath(baseDir, relPath);
 }
 
 // hasExistingSymlinkBetween: moved to src/install-engine.cts (ADR-1239 Phase B).
@@ -11372,32 +11366,16 @@ function saveLocalPatches(configDir, pristineCtx) {
   const patchScope = manifest.scope === 'local' ? 'local' : 'global';
   let skillsRedirect = null;
   if (patchRuntime) {
-    const skillsRoot = _resolveSkillsRootDir(patchRuntime, configDir, patchScope);
-    const resolvedConfig = path.resolve(configDir);
-    if (
-      skillsRoot &&
-      skillsRoot !== resolvedConfig &&
-      !skillsRoot.startsWith(resolvedConfig + path.sep)
-    ) {
-      const prefix = hostBehaviorsFor(patchRuntime).skillsManifestPrefix || 'skills/';
-      skillsRedirect = { root: skillsRoot, prefix };
-    }
+    let patchLayout = null;
+    try { patchLayout = resolveRuntimeArtifactLayout(patchRuntime, configDir, patchScope); } catch { /* skills stay under configDir */ }
+    skillsRedirect = installEngine.manifestSkillsRedirect(patchRuntime, patchLayout, configDir);
   }
 
   for (const [relPath, originalHash] of Object.entries(manifest.files || {})) {
-    const safeRef = resolveInstallRelativePath(configDir, relPath);
+    // #6331: the same key resolution surface apply uses to re-record hashes.
+    const safeRef = installEngine.resolveManifestKeyPath(configDir, relPath, skillsRedirect);
     if (!safeRef) continue;
-    const { relPath: safeRelPath, fullPath } = safeRef;
-    let installedPath = fullPath;
-    if (!fs.existsSync(installedPath) && skillsRedirect && safeRelPath.startsWith(skillsRedirect.prefix)) {
-      const altRef = resolveInstallRelativePath(
-        skillsRedirect.root,
-        safeRelPath.slice(skillsRedirect.prefix.length)
-      );
-      if (altRef && fs.existsSync(altRef.fullPath)) {
-        installedPath = altRef.fullPath;
-      }
-    }
+    const { relPath: safeRelPath, fullPath: installedPath } = safeRef;
     if (!fs.existsSync(installedPath)) continue;
     const currentHash = fileHash(installedPath);
     if (currentHash !== originalHash) {
@@ -12015,6 +11993,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // run HERE, before the first file of this install is written, instead of inside writeWindsurfHooksJson.
   if (plan.hooksSurface === 'windsurf-hooks-json') {
     hooksSurface.windsurfHooksJsonInstallPreflight(targetDir, src, { platform: process.platform });
+  }
+  // #5950: the same refusals for Cursor's hooks.json (a symlink without the opt-in, a dangling link).
+  if (plan.installSurface === 'cursor-hooks-json') {
+    hooksSurface.cursorHooksJsonInstallPreflight(targetDir, src, {
+      managedHookEvents: hostBehaviorsFor(runtime).managedHookEvents,
+    });
   }
 
   if (plan.hooksSurface === 'kimi-hooks-toml') {
