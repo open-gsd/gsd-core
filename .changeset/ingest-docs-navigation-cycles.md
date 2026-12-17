@@ -1,0 +1,5 @@
+---
+type: Fixed
+pr: 0
+---
+**`/gsd-ingest-docs` no longer blocks on an index page and its sections linking to each other** — every two-document cycle made of navigation links was recorded as an unresolved blocker and stopped the run at the BLOCKER gate. The classifier now records which links are real dependencies in a new `depends_on` field, and the synthesizer runs `query ingest-docs.cycle-check`, which builds the cycle graph from `depends_on` only; a genuine cycle (two ADRs that supersede each other) still blocks, whichever directory the command runs from: the project root is taken from the classifications directory (its nearest `.planning` ancestor), a relative `--dir` resolves against `--project-dir` when given, else `--cwd`, else the invoking directory, and a run that finds no project root fails with an error instead of reporting no cycles when a classification with an absolute source path lists a dependency that matches no classified document without the root (a dangling entry in that run exits 1 too).
