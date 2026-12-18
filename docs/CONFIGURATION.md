@@ -85,7 +85,8 @@ The block below is a reference sample with default values. It is not the file `/
   },
   "hooks": {
     "context_warnings": true,
-    "workflow_guard": false
+    "workflow_guard": false,
+    "agent_model_guard": "warn"
   },
   "statusline": {
     "context_position": "end"
