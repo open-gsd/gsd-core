@@ -799,6 +799,24 @@ describe('#6216: layouts, path resolution and ledger confinement', () => {
     assert.notEqual(json(first).plan_head_before, json(second).plan_head_before);
   });
 
+  test('a left-behind temporary file stays out of git status and both verbs, and neither verb removes a record', (t) => {
+    const { tmp, wt } = mkFixture(t);
+    const dir = path.join(wt, '.gsd', 'executor-ledger');
+    const verb = (action, plan) => run(['executor.ledger', action, '--phase', '01', '--plan', plan], wt, tmp);
+    assert.equal(verb('record', '01').exitCode, 0);
+    // What a process killed between writing the temporary file and removing it leaves behind.
+    const left = path.join(dir, '.tmp-99999-000000000000');
+    fs.writeFileSync(left, 'not a record');
+    commitFile(wt, 'next.txt');
+    assert.equal(json(verb('record', '02')).recorded, true);
+    assert.equal(json(verb('read', '01')).commits, 1);
+    assert.equal(json(verb('read', '02')).commits, 0);
+    assert.equal(json(verb('record', '01')).recorded, false);
+    assert.equal(fs.readFileSync(left, 'utf8'), 'not a record');
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['.gitignore', '.tmp-99999-000000000000', '01+01.json', '01+02.json']);
+    assert.equal(git(['status', '--porcelain', '--untracked-files=all'], wt), '');
+  });
+
   test('read refuses a recorded base that is not a commit (a tag object)', (t) => {
     const { tmp, wt } = mkFixture(t);
     run(['executor.ledger', 'record', '--phase', '01', '--plan', '01'], wt, tmp);
@@ -905,10 +923,15 @@ describe('#6216: separators, layouts, ledger ignore file, fail-closed exit', () 
 
   test('record refuses an executor-ledger/.gitignore that does not ignore everything', (t) => {
     const { tmp, wt } = mkFixture(t);
-    write(path.join(wt, '.gsd', 'executor-ledger', '.gitignore'), '');
-    const res = refusal(['executor.ledger', 'record', '--phase', '01', '--plan', '01'], wt, tmp);
-    assert.equal(res.exitCode, 1);
-    assert.equal(res.reason, 'ledger_path_unsafe');
+    const ignore = path.join(wt, '.gsd', 'executor-ledger', '.gitignore');
+    // An exception after `*` re-includes the file it names, so git would show that record.
+    for (const content of ['', '*\n!/01+01.json\n', '*\n!*.json\n']) {
+      write(ignore, content);
+      const res = refusal(['executor.ledger', 'record', '--phase', '01', '--plan', '01'], wt, tmp);
+      assert.equal(res.exitCode, 1, JSON.stringify(content));
+      assert.equal(res.reason, 'ledger_path_unsafe', JSON.stringify(content));
+      assert.ok(!fs.existsSync(path.join(wt, '.gsd', 'executor-ledger', '01+01.json')), JSON.stringify(content));
+    }
   });
 
   test('an unreadable git layout requires the agent namespace', () => {
@@ -1259,6 +1282,35 @@ describe('#6216: seams and properties', () => {
     assert.equal(written.branch, '');
   });
 
+  test('record refuses a record read would refuse for size, and writes one at the limit', (t) => {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6216-size-')));
+    t.after(() => cleanup(root));
+    const file = path.join(root, '.gsd', 'executor-ledger', '02+04.json');
+    const answer = stubGit(root);
+    const deps = (branch) => ({
+      execGit: (args, opts) => {
+        if (args[0] === 'symbolic-ref') return { exitCode: 0, stdout: `${branch}\n`, timedOut: false, signal: null };
+        if (args[0] === 'rev-list') return { exitCode: 0, stdout: '0\n' };
+        return answer(args, opts);
+      },
+      realpath: (p) => p,
+      now: () => new Date(Date.UTC(2026, 11, 18)),
+    });
+    // The record around an empty branch; each branch character adds one byte.
+    cmdExecutorLedgerRecord({ projectRoot: root }, root, '02', '04', false, deps(''));
+    const frame = fs.statSync(file).size;
+    fs.unlinkSync(file);
+    const over = ledgerRefusal(() => cmdExecutorLedgerRecord(
+      { projectRoot: root }, root, '02', '04', false, deps('b'.repeat(RECORD_MAX_BYTES - frame + 1))));
+    assert.equal(over.code, 1);
+    assert.equal(over.payload.reason, 'ledger_io_failed');
+    assert.ok(!fs.existsSync(file), 'an oversized record is not written');
+    cmdExecutorLedgerRecord({ projectRoot: root }, root, '02', '04', false, deps('b'.repeat(RECORD_MAX_BYTES - frame)));
+    assert.equal(fs.statSync(file).size, RECORD_MAX_BYTES);
+    const read = cmdExecutorLedgerRead({ projectRoot: root }, root, '02', '04', false, deps(''));
+    assert.equal(read.plan_head_before, 'd'.repeat(40));
+  });
+
   test('ledger read names each of its git reads the seam stopped, with exit 1', (t) => {
     const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6216-read-')));
     t.after(() => cleanup(root));
@@ -1424,27 +1476,39 @@ describe('#6216: seams and properties', () => {
       return outcome.code === null;
     };
 
-    // The form, written out here independently of Date: YYYY-MM-DDTHH:MM:SS.mmmZ on a real calendar day.
+    // The form, written out here independently of Date: YYYY-MM-DDTHH:MM:SS.mmmZ on a real calendar day,
+    // the year as four digits for 0000-9999 and otherwise a sign and six digits (ECMA-262's expanded
+    // years, which toISOString writes outside that range), within the time range a Date can hold.
     const leap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
     const daysIn = (y, m) => [31, leap(y) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+    const MIN_TIME = [-271821, 4, 20, 0, 0, 0, 0];
+    const MAX_TIME = [275760, 9, 13, 0, 0, 0, 0];
+    const compare = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; };
     const isRecordForm = (v) => {
-      const m = typeof v === 'string' && /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z$/.exec(v);
+      const m = typeof v === 'string' && /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z$/.exec(v);
       if (!m) return false;
-      const [y, mo, d, h, mi, sec] = m.slice(1, 7).map(Number);
-      return mo >= 1 && mo <= 12 && d >= 1 && d <= daysIn(y, mo) && h <= 23 && mi <= 59 && sec <= 59;
+      const [y, mo, d, h, mi, sec, ms] = m.slice(1, 8).map(Number);
+      if (m[1].length === 7 && y >= 0 && y <= 9999) return false;
+      if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= daysIn(y, mo) && h <= 23 && mi <= 59 && sec <= 59)) return false;
+      const time = [y, mo, d, h, mi, sec, ms];
+      return compare(time, MIN_TIME) >= 0 && compare(time, MAX_TIME) <= 0;
     };
 
     const pad = (n, w) => String(n).padStart(w, '0');
-    // Each field from just below its range to just above it, with near-miss separators and suffixes.
+    // Month, day and time fields from just below their range to just above it, years one past each end of the
+    // range Date holds, every three-digit millisecond, with near-miss separators, suffixes and fraction widths.
+    const year = fc.oneof(
+      fc.integer({ min: 0, max: 9999 }).map((y) => pad(y, 4)),
+      fc.integer({ min: -271822, max: 275761 }).map((y) => `${y < 0 ? '-' : '+'}${pad(Math.abs(y), 6)}`),
+    );
     const nearForm = fc.record({
-      y: fc.integer({ min: 0, max: 9999 }), mo: fc.integer({ min: 0, max: 13 }), d: fc.integer({ min: 0, max: 32 }),
+      y: year, mo: fc.integer({ min: 0, max: 13 }), d: fc.integer({ min: 0, max: 32 }),
       h: fc.integer({ min: 0, max: 24 }), mi: fc.integer({ min: 0, max: 60 }), sec: fc.integer({ min: 0, max: 60 }),
       ms: fc.integer({ min: 0, max: 999 }), t: fc.constantFrom('T', 'T', 'T', ' ', 't'),
       z: fc.constantFrom('Z', 'Z', 'Z', '', '+00:00', 'z'), frac: fc.constantFrom(3, 3, 3, 0, 2),
-    }).map((f) => `${pad(f.y, 4)}-${pad(f.mo, 2)}-${pad(f.d, 2)}${f.t}${pad(f.h, 2)}:${pad(f.mi, 2)}:${pad(f.sec, 2)}` +
+    }).map((f) => `${f.y}-${pad(f.mo, 2)}-${pad(f.d, 2)}${f.t}${pad(f.h, 2)}:${pad(f.mi, 2)}:${pad(f.sec, 2)}` +
       `${f.frac === 0 ? '' : `.${pad(f.ms, 3).slice(0, f.frac)}`}${f.z}`);
-    const written = fc.date({ min: new Date('0000-01-01T00:00:00.000Z'), max: new Date('9999-12-31T23:59:59.999Z'), noInvalidDate: true })
-      .map((date) => date.toISOString());
+    const written = fc.date({ noInvalidDate: true }).map((date) => date.toISOString());
     const other = fc.oneof(fc.anything(), fc.string({ maxLength: 30 }));
     fc.assert(
       fc.property(fc.oneof(nearForm, written, other), (value) => {
@@ -1452,7 +1516,10 @@ describe('#6216: seams and properties', () => {
       }),
       {
         examples: [['2024-02-29T00:00:00.000Z'], ['2023-02-29T00:00:00.000Z'], ['2026-12-31T23:59:59.999Z'],
-          ['2026-12-31T24:00:00.000Z'], ['2026-12-18T09:13:31Z'], [1766049211000], [null]],
+          ['2026-12-31T24:00:00.000Z'], ['2026-12-18T09:13:31Z'], [1766049211000], [null],
+          ['+010000-01-01T00:00:00.000Z'], ['-000001-01-01T00:00:00.000Z'], ['+002026-12-18T09:13:31.000Z'],
+          ['-000000-01-01T00:00:00.000Z'], ['+275760-09-13T00:00:00.000Z'], ['+275760-09-13T00:00:00.001Z'],
+          ['-271821-04-20T00:00:00.000Z'], ['-271821-04-19T23:59:59.999Z']],
       },
     );
   });

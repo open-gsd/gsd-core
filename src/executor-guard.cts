@@ -587,7 +587,8 @@ function ledgerDir(root: string, create: boolean): string {
   const gsd = path.join(root, '.gsd');
   const dir = path.join(gsd, LEDGER_DIR);
   if (!create) {
-    // A read polices each level that exists, as a record does; a missing level means no record.
+    // A read polices each directory level that exists, as a record does; a missing level means no
+    // record. A read does not create the ledger, so it does not check the ignore file.
     for (const level of [gsd, dir]) {
       try {
         fs.lstatSync(level);
@@ -600,21 +601,20 @@ function ledgerDir(root: string, create: boolean): string {
   }
   ensureRealDir(gsd, gsd, create);
   ensureRealDir(dir, dir, create);
-  if (create) {
-    const ignore = path.join(dir, '.gitignore');
+  const ignore = path.join(dir, '.gitignore');
+  try {
+    fs.writeFileSync(ignore, '*\n', { flag: 'wx' });
+  } catch (err) {
+    if (errCode(err) !== 'EEXIST') fail(`cannot write ${ignore}: ${(err as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
+    let content: string | null = null;
     try {
-      fs.writeFileSync(ignore, '*\n', { flag: 'wx' });
-    } catch (err) {
-      if (errCode(err) !== 'EEXIST') fail(`cannot write ${ignore}: ${(err as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
-      let content: string | null = null;
-      try {
-        if (fs.lstatSync(ignore).isFile()) content = fs.readFileSync(ignore, 'utf8');
-      } catch (readErr) {
-        fail(`cannot read ${ignore}: ${(readErr as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
-      }
-      if (content === null || !/^\*\r?$/m.test(content)) {
-        fail(`${ignore} must be a regular file that ignores '*'`, ERROR_REASON.LEDGER_PATH_UNSAFE);
-      }
+      if (fs.lstatSync(ignore).isFile()) content = fs.readFileSync(ignore, 'utf8');
+    } catch (readErr) {
+      fail(`cannot read ${ignore}: ${(readErr as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
+    }
+    // A `!` line re-includes what `*` ignored, so the file must have no such line.
+    if (content === null || !/^\*\r?$/m.test(content) || /^!/m.test(content)) {
+      fail(`${ignore} must be a regular file that ignores '*' with no '!' exception`, ERROR_REASON.LEDGER_PATH_UNSAFE);
     }
   }
   return dir;
@@ -706,9 +706,14 @@ export function cmdExecutorLedgerRecord(
   };
   // Written whole to a temp name, then linked into place: the link fails if the record exists,
   // and a reader never sees a partly written record.
+  const body = JSON.stringify(record, null, 2) + '\n';
+  if (Buffer.byteLength(body) > RECORD_MAX_BYTES) {
+    fail(`the record for ${file} would be over the ${RECORD_MAX_BYTES} bytes read accepts; nothing was written`,
+      ERROR_REASON.LEDGER_IO_FAILED);
+  }
   const tmp = path.join(dir, `.tmp-${process.pid}-${randomBytes(6).toString('hex')}`);
   try {
-    fs.writeFileSync(tmp, JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
+    fs.writeFileSync(tmp, body, { flag: 'wx' });
     fs.linkSync(tmp, file);
   } catch (err) {
     if (errCode(err) === 'EEXIST') {
