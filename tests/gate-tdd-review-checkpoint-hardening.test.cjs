@@ -261,7 +261,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
   });
 
   // `--since` is inclusive: the second the oldest plan file appeared is the first that counts.
-  for (const [name, offset, status] of [['(control) one second before', -1, TDD_ROW_STATUS.FAIL], ['in the second of', 0, TDD_ROW_STATUS.PASS]]) {
+  for (const [name, offset, status] of [['(control) one second before', -1, TDD_ROW_STATUS.FAIL], ['in the second of', 0, TDD_ROW_STATUS.PASS], ['one second after', 1, TDD_ROW_STATUS.PASS]]) {
     test(`an untracked record committed ${name} the plan files reads ${status}`, (t) => {
       const born = (dir) => Math.min(...[SUMMARY.replace('SUMMARY', 'PLAN'), SUMMARY].map((f) => Math.floor(fs.statSync(path.join(dir, f)).birthtimeMs / 1000)));
       const source = squashed(audit([[RED, GREEN]]), RG, { touchPhase: false });
@@ -278,10 +278,11 @@ describe('#5354 tdd review checkpoint after a squash', () => {
       fs.mkdirSync(path.join(root, name));
       git(path.join(root, name), 'init', '-q');
     }
-    git(path.join(root, 'app'), 'commit', '-q', '--allow-empty', '--cleanup=verbatim', '-m', audit([[RED, GREEN]]));
     w(root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['empty', 'app'] } }));
     writeTddPlan(root);
     w(root, SUMMARY, '# done\n');
+    // After the plan files: an untracked record counts only when it is not older than them.
+    git(path.join(root, 'app'), 'commit', '-q', '--allow-empty', '--cleanup=verbatim', '-m', audit([[RED, GREEN]]));
     const { rows, notes } = run(root).payload;
     assert.equal(rows[0].status, TDD_ROW_STATUS.PASS);
     assert.equal(notes, undefined);
@@ -357,10 +358,10 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     const app = path.join(root, 'app');
     fs.mkdirSync(app);
     git(app, 'init', '-q');
-    git(app, 'commit', '-q', '--allow-empty', '--cleanup=verbatim', '-m', audit([[RED, GREEN]]));
     w(root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['app'] } }));
     writeTddPlan(root);
     w(root, SUMMARY, '# done\n');
+    git(app, 'commit', '-q', '--allow-empty', '--cleanup=verbatim', '-m', audit([[RED, GREEN]]));
     assert.equal(run(root).payload.rows[0].status, TDD_ROW_STATUS.PASS);
   });
 
