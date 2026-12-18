@@ -85,9 +85,10 @@
  *   `mkfifo` and a real file symlink; there is no FIFO on Windows and the temp-file
  *   hardening they pin (#5759) is POSIX link semantics (process-platform,
  *   raw-child-process, symlink-keyword). Skipped on win32.
- * - #5681 "a save keeps the store file mode" and "a save whose mode lookup fails does
- *   not widen the store" — assert POSIX mode bits (0600) on the replaced store under a
- *   child-set umask; Windows has no such bits (process-platform). Skipped on win32.
+ * - #5681 "a save keeps the store file mode", "a save over a read-only 0400 store
+ *   succeeds and keeps its mode" and "a save whose mode lookup fails does not widen the
+ *   store" — assert POSIX mode bits (0600, 0400) on the replaced store under a child-set
+ *   umask; Windows has no such bits (process-platform). Skipped on win32.
  */
 
 const { test, describe, beforeEach, afterEach } = require('node:test');
@@ -876,11 +877,13 @@ describe('#5681: the defaults store is read bounded and replaced through an excl
     'config.cmdConfigSaveDefaults(stubProjectContext(gsdHome), process.argv[4], false);',
   ].join('\n');
 
-  for (const [label, kind] of [['a save keeps the store file mode', 'plain'],
-    ['a save whose mode lookup fails does not widen the store', 'stat-fails']]) {
+  // A 0400 store can be read but not opened for writing; the save replaces it by rename.
+  for (const [label, kind, mode] of [['a save keeps the store file mode', 'plain', 0o600],
+    ['a save over a read-only 0400 store succeeds and keeps its mode', 'plain', 0o400],
+    ['a save whose mode lookup fails does not widen the store', 'stat-fails', 0o600]]) {
     test(label, (t) => {
       const { gsdHome, defaultsPath } = seedStore(t, JSON.stringify({ runtime: 'codex' }));
-      fs.chmodSync(defaultsPath, 0o600);
+      fs.chmodSync(defaultsPath, mode);
 
       const r = runNode(['-e', MODE_SCRIPT, CONFIG_LIB_PATH, gsdHome, kind, PATCH], {
         cwd: gsdHome,
@@ -890,7 +893,7 @@ describe('#5681: the defaults store is read bounded and replaced through an excl
       assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
       assert.strictEqual(r.exitCode, 0, r.summary);
       if (process.platform !== 'win32') {
-        assert.strictEqual(fs.statSync(defaultsPath).mode & 0o777, 0o600);
+        assert.strictEqual(fs.statSync(defaultsPath).mode & 0o777, mode);
       }
       assert.deepStrictEqual(JSON.parse(fs.readFileSync(defaultsPath, 'utf-8')), { runtime: 'codex', model_profile: 'balanced' });
     });

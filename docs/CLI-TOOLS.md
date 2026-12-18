@@ -879,7 +879,8 @@ with indentation, and then no save is accepted until it is made smaller. A write
 random name and renamed over the store. The temp file is created with the store's own file mode,
 narrowed by the umask, or `0600` when that mode cannot be read (a `0400` store whose mode cannot be
 read comes back `0600`); a store the save creates gets
-`0666` narrowed by the umask. Depth counts toward the 1 MiB limit too:
+`0666` narrowed by the umask. A read-only store you can read (`0400`) is saved over too:
+the rename replaces it, and the store file itself is not opened for writing. Depth counts toward the 1 MiB limit too:
 each level of nesting adds a level of indentation, so a store of `{"a":…}` 722 levels deep, 4.3 KB
 compact, rewrites to more than 1 MiB and is refused like any oversized save. A store nested too deeply
 to merge into or serialize at all (several thousand levels on Node 24) is refused as such and left as
