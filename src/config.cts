@@ -11,7 +11,7 @@ import path from 'node:path';
 import os from 'node:os';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
-const { output, error, ERROR_REASON } = io;
+const { output, error, ERROR_REASON, formatDiagnosticToken } = io;
 type ErrorReasonValue = typeof ERROR_REASON[keyof typeof ERROR_REASON];
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitMod = require('./cli-exit.cjs');
@@ -782,7 +782,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
     try {
       parsedChoices = JSON.parse(choicesJson);
     } catch (err) {
-      error('Invalid JSON for config-new-project: ' + (err as Error).message);
+      error('Invalid JSON for config-new-project: ' + formatDiagnosticToken((err as Error).message));
     }
     // #5268: an array or a string parses as JSON and was then spread into the
     // config as index keys.
@@ -987,7 +987,7 @@ function cmdConfigSaveDefaults(ctx: ProjectContext, settingsJson: string | undef
   try {
     settings = JSON.parse(settingsJson ?? '');
   } catch (err) {
-    error('Invalid JSON for config-save-defaults: ' + (err as Error).message, ERROR_REASON.USAGE);
+    error('Invalid JSON for config-save-defaults: ' + formatDiagnosticToken((err as Error).message), ERROR_REASON.USAGE);
   }
   if (!isPlainObject(settings)) {
     error('Invalid settings for config-save-defaults: expected a JSON object of config keys.', ERROR_REASON.USAGE);
@@ -1141,7 +1141,7 @@ function updateDefaultsStore(
     try {
       parsed = JSON.parse(text);
     } catch (err) {
-      return { message: `Refusing to overwrite ${defaultsPath}: it is not valid JSON (${(err as Error).message}). Fix or remove it, then save again.`, reason: invalid };
+      return { message: `Refusing to overwrite ${defaultsPath}: it is not valid JSON (${formatDiagnosticToken((err as Error).message)}). Fix or remove it, then save again.`, reason: invalid };
     }
     if (!isPlainObject(parsed)) {
       return { message: `Refusing to overwrite ${defaultsPath}: it does not hold a JSON object. Fix or remove it, then save again.`, reason: invalid };

@@ -5362,6 +5362,29 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
     });
   }
 
+  // JSON.parse can quote part of its input in its message, so a newline or an
+  // escape character there must not reach the terminal as one.
+  describe('a JSON parse message is escaped', () => {
+    const HOSTILE = '{"mode":\n\u001b[31mx';
+    for (const [label, seed, args] of [
+      ['config-save-defaults, the settings argument', BEFORE, ['config-save-defaults', HOSTILE]],
+      ['config-save-defaults, the store', HOSTILE, ['config-save-defaults', '{"mode":"yolo"}']],
+      ['config-new-project, the choices argument', BEFORE, ['config-new-project', HOSTILE]],
+    ]) {
+      test(label, (t) => {
+        assert.throws(() => JSON.parse(HOSTILE), (err) => err.message.includes('\n') && err.message.includes('\u001b'), 'precondition: the parse message quotes the input');
+        const { gsdHome, env, readText } = storeWith(t, seed);
+        for (const flags of [['--json-errors'], []]) {
+          const result = runGsdTools([...flags, ...args], gsdHome, env);
+          assert.strictEqual(result.success, false);
+          const message = flags.length > 0 ? JSON.parse(result.error).message : result.error;
+          assert.ok(!message.includes('\n') && !message.includes('\u001b'), JSON.stringify(message));
+          assert.strictEqual(readText(), seed);
+        }
+      });
+    }
+  });
+
   // Both spellings in one save would both be stored, and the loader and
   // new-project creation each read a different one first.
   test('both spellings of one setting in one save is a usage error', (t) => {
