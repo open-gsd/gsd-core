@@ -1541,6 +1541,9 @@ function skipQuoted(str, i, ctx) {
       if (str[i] === '\\') { i += 2; continue; }
       const open = dollarParenAt(str, i, ctx.reading, true);
       if (open !== -1) { i = readParenClose(str, open + 1, ctx) + 1; continue; }
+      // #6115: bash reads the quotes and the `<( )` in a `${…}` word here as part of the word, so a `"` in one does not
+      // end the string: `echo $(echo "${x:-<(true # " )<newline>)}"; cat .env)`.
+      if (ctx.reading === 'bash' && str[i] === '$' && str[i + 1] === '{') { i = findBraceClose(str, i + 2, ctx) + 1; continue; }
       if (str[i] === '`') { i = skipQuoted(str, i, ctx); continue; }
       i = str[i] === '\n' ? afterNewline(str, i, ctx) : i + 1;
     }
@@ -1551,7 +1554,8 @@ function skipQuoted(str, i, ctx) {
 
 // Index of the `}` closing a `${` opened just before `i`, or str.length when
 // unterminated. The first unquoted `}` closes it; a nested `${` or `$(` is
-// skipped whole.
+// skipped whole, and so is a `<(` or `>(` under the bash reading, as
+// ansiCBraceClose skips one (#6115).
 function findBraceClose(str, i, ctx) {
   descend(ctx);
   while (i < str.length) {
@@ -1561,6 +1565,10 @@ function findBraceClose(str, i, ctx) {
     const open = dollarParenAt(str, i, ctx.reading, false);
     if (open !== -1) { i = readParenClose(str, open + 1, ctx) + 1; continue; }
     if (str[i] === '$' && str[i + 1] === '{') { i = findBraceClose(str, i + 2, ctx) + 1; continue; }
+    if (ctx.reading === 'bash' && (str[i] === '<' || str[i] === '>') && str[afterContinuations(str, i + 1)] === '(') {
+      i = readParenClose(str, afterContinuations(str, i + 1) + 1, ctx) + 1;
+      continue;
+    }
     if (str[i] === '}') break;
     i = str[i] === '\n' ? afterNewline(str, i, ctx) : i + 1;
   }

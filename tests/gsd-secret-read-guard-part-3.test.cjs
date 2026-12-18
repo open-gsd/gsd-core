@@ -1491,6 +1491,11 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       ['the same in an assignment (bash, dash, zsh)', 'x=$\\\n{x:-a #}; cat .env'],
       ['a `$( )` after a `#` in a `$((…))` split by a line continuation between its `(` (bash, dash, zsh)', 'echo ${x:-$(\\\n( # $(cat .env)\n))}'],
       ["a `$( )` between quotes in the same split `$((…))` (bash, dash, zsh)", "echo ${x:-$(\\\n( ' $(cat .env >&2) ' ))}"],
+      // bash reads a `#` comment in the `<( )` or `>( )` to its newline, so a closer in it closes nothing.
+      ['a read after a `${…}` in a `$( )`, whose `<( )` holds a `#` comment with a `}`, a `)` and a quote (bash)', "echo $(echo ${x:-<(true # } ) '\n)}; cat .env # '\n)"],
+      ['the same with a `>( )` (bash)', "echo $(echo ${x:->(true # } ) '\n)}; cat .env # '\n)"],
+      ['the same with a split `<( )` (bash)', "echo $(echo ${x:-<\\\n(true # } ) '\n)}; cat .env # '\n)"],
+      ['the same inside "…" (bash)', `echo $(echo "\${x:-<(true # " ) '\n)}"; cat .env # '\n)`],
     ];
     for (const [label, cmd, control] of deniedInWord) {
       test(`blocks ${label}: ${JSON.stringify(cmd)}${control ? ' (control)' : ''}`, () => {
@@ -1552,6 +1557,8 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       'x=$\\\n{x:-a #}; cat a',
       'echo ${x:-$(\\\n( # $(echo 1)\n))}',
       "echo ${x:-$(\\\n( ' $(echo 1 >&2) ' ))}",
+      "echo $(echo ${x:-<(true # } ) '\n)}; echo hi # '\n)",
+      `echo $(echo "\${x:-<(true # " ) '\n)}"; echo hi # '\n)`,
     ];
     for (const cmd of allowed) {
       test(`allows ${JSON.stringify(cmd)} (control)`, () => {
@@ -1672,7 +1679,7 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
     const OPTIONS = { seed: 6115, numRuns: 100 };
     const OPERATOR = fc.constantFrom('-', ':-', '+', ':+', '=', ':=');
     // `+` and `:+` expand the word when the name is set, the others when it is not.
-    const expand = (op, word) => `${op.includes('+') ? 'x=a; ' : ''}echo \${x${op}${word}}`;
+    const expand = (op, word, q = '') => `${op.includes('+') ? 'x=a; ' : ''}echo ${q}\${x${op}${word}}${q}`;
 
     test('property: a `$( )`, backtick, `<( )` or `>( )` span between generated words in an expansion word is scanned', () => {
       const span = fc.constantFrom('$(cat .env)', '`cat .env`', '<(cat .env)', '>(cat .env)');
@@ -1694,6 +1701,14 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       fc.assert(fc.property(WORD, WORD, OPERATOR, (a, b, op) => {
         const cmd = expand(op, `=(${a})${b}`);
         assert.equal(checkBashCommand(cmd)?.code, 'file-sub-unreadable', cmd);
+      }), OPTIONS);
+    });
+
+    test('property: a read after a `${…}` in a `$( )`, whose `<( )` or `>( )` holds a generated comment with closers in it, is scanned', () => {
+      const closers = fc.string({ unit: fc.constantFrom('}', ')', "'", '"', '(', 'a', ' '), maxLength: 8 });
+      fc.assert(fc.property(WORD, closers, fc.constantFrom('<(', '>('), fc.constantFrom('', '"'), OPERATOR, (a, comment, open, q, op) => {
+        const read = `echo $(${expand(op, `${a}${open}: # ${comment}\n)`, q)}; cat .env\n)`;
+        assert.deepEqual(checkBashCommand(read), SECRET_READ, read);
       }), OPTIONS);
     });
 
