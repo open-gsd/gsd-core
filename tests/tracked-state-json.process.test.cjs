@@ -308,6 +308,14 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     });
   }
 
+  test('stagedMigrationIgnoresDeclaredRemovals', (t) => {
+    const { tmpDir } = boundary(t, { preTracked: true });
+    fs.unlinkSync(path.join(tmpDir, '.planning', 'STATE.md'));
+    const run = runGsdTools(['commit', 'docs: untrack state.json', '--staged-migration', '--files-removed', '.planning/STATE.md'], tmpDir);
+    assert.strictEqual(JSON.parse(run.output).committed, true, run.error);
+    assert.deepStrictEqual(committedPaths(tmpDir).sort(), ['.planning/.gitignore', '.planning/state.json']);
+  });
+
   // The wave merge (`git merge --no-ff`) refuses a changed index, so execute-phase commits the migration its begin-phase staged.
   test('executePhaseCommitsTheStagedMigrationBeforeTheWaveMerge', { skip: skipUnless('bash') }, (t) => {
     const { tmpDir } = boundary(t, { preTracked: true });
@@ -315,6 +323,12 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'pre-execute-gate-hooks.md'), 'utf8');
     const line = workflow.split(/\r?\n/).find((l) => l.startsWith('gsd_run query commit') && l.includes('--staged-migration'));
     assert.ok(line, 'pre-execute-gate-hooks.md holds the migration commit line');
+    // The line sits in the step file's last section, which the host runs only after state.begin-phase.
+    assert.ok(workflow.indexOf('## After `state.begin-phase`') < workflow.indexOf(line));
+    // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped step order is what runs
+    const host = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
+    const begin = host.indexOf('gsd_run query state.begin-phase');
+    assert.ok(begin >= 0 && begin < host.indexOf("run that fragment's last section"));
     const bash = (gsdRun) => {
       const run = requireExited(runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH, override: { GIT_LITERAL_PATHSPECS: '1' } }) }), 'migration commit line');
       assert.strictEqual(run.exitCode, 0, run.stderr);

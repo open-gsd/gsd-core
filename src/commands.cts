@@ -2548,7 +2548,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   const migrationListed = explicitFiles || stagedMigrationOnly ? listStagedMigration(ctx, preStaged) : null;
   const migrationStaged = migrationListed?.ok ? migrationListed.value : [];
   // #4208: caller-declared removals -- see stageDeclaredRemovals.
-  const declaredRemovals = stageDeclaredRemovals(cwd, removedDeclared);
+  const declaredRemovals = stageDeclaredRemovals(cwd, stagedMigrationOnly ? [] : removedDeclared);
   const removedEntries = declaredRemovals.removedEntries;
   stagingFailures.push(...declaredRemovals.failures);
   stagedPaths.push(...declaredRemovals.removedPathspec);
