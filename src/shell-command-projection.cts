@@ -740,8 +740,6 @@ export function execGit(args: string[], opts: { cwd?: string; env?: Record<strin
     encoding: 'utf-8',
     stdio: 'pipe',
     timeout: opts.timeout ?? 10_000,
-    // a caller that only asks "is there any output" caps it: spawnSync kills git at the first byte past the cap (ENOBUFS)
-    ...(opts.maxBuffer === undefined ? {} : { maxBuffer: opts.maxBuffer }),
     windowsHide: true,
     ...(opts.maxBuffer !== undefined ? { maxBuffer: opts.maxBuffer } : {}),
   });
