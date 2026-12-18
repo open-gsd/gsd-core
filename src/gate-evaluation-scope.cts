@@ -43,8 +43,8 @@ import { tryWithinRoot, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
-import { readPlanScanEvidence, statEvidence, evidenceFound, evidenceNone, evidenceUnreadable } from './gate-evidence.cjs';
-import type { Evidence, Observed } from './gate-evidence.cjs';
+import { readPlanScanEvidence, statEvidence, evidenceFound } from './gate-evidence.cjs';
+import type { Observed } from './gate-evidence.cjs';
 import { requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -500,7 +500,7 @@ function commitGits(ctx: ProjectContext, runner: GitRunner): Git[] {
 }
 
 /** `planSubjectPattern` under the project's configured code, compiled; null for an unusable plan id. */
-export function planSubjectMatcher(ctx: ProjectContext, planId: string): RegExp | null {
+function planSubjectMatcher(ctx: ProjectContext, planId: string): RegExp | null {
   const pattern = planSubjectPattern(planId, configuredProjectCode(ctx));
   return pattern === null ? null : new RegExp(pattern);
 }
@@ -625,25 +625,6 @@ export function recordedPlanCommits(
     throw error;
   }
   return evidenceFound({ entries: recorded, skipped });
-}
-
-/**
- * The subject of commit `sha`, from the first repo of `commitGits` that holds it (#5354): `none` when no repo knows
- * it, `unreadable` when git could not answer (a timeout, no git, an unsafe argument): not a "none".
- */
-export function commitSubject(ctx: ProjectContext, sha: string, execGit?: GitRunner): Evidence<string> {
-  requireProjectContext(ctx, 'commitSubject');
-  if (!isSafeRefArgument(sha)) return evidenceUnreadable('unsafe revision argument');
-  try {
-    for (const git of commitGits(ctx, execGit ?? execGitSeam)) {
-      if (gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]) === null) continue;
-      return evidenceFound(git(['log', NO_SHOW_SIGNATURE, '-1', '--format=%s', sha, '--']));
-    }
-    return evidenceNone<string>();
-  } catch (error) {
-    if (error instanceof ScopeUnreadable) return evidenceUnreadable(error.reason);
-    throw error;
-  }
 }
 
 /**

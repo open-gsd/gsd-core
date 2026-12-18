@@ -2020,7 +2020,7 @@ gsd-tools commit-docs-guard disable
 gsd-tools check tdd-review-checkpoint <phase>
 ```
 
-Reviews the RED/GREEN/REFACTOR commits of each `type: tdd` plan in the phase and prints the review table as JSON. After a squash merge, the `## TDD Audit` table that the ship step records can pass a plan. A row can be `NotEvaluable`, not a violation, when neither commits nor a record exist. `gsd-core/references/execute-mvp-tdd.md` states the conditions.
+Reviews the RED/GREEN/REFACTOR commits of each `type: tdd` plan in the phase and prints the review table as JSON. After a squash merge, the `## TDD Audit` table that the ship step records can pass a plan. With no surviving commits and no record, the row is FAIL.
 
 ### Workstreams
 
