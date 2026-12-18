@@ -348,7 +348,7 @@ TDD Plans: {count} | Gate violations: {count}
 3. **Minimal GREEN:** Implementation is minimal — no premature optimization in GREEN phase
 4. **Refactor discipline:** If REFACTOR commit exists, tests still pass
 
-An input the gate could not read is listed in `notes`.
+A plan that this rule fails on its live commits still passes on its `## TDD Audit` record (conditions in `gsd-core/references/execute-mvp-tdd.md`). An input the gate could not read is listed in `notes`.
 
 This checkpoint is advisory — it does not block phase completion but surfaces TDD discipline issues for human review.
 </end_of_phase_review>

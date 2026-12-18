@@ -524,6 +524,7 @@ const [AUDIT_TEST_COLUMN, AUDIT_IMPL_COLUMN] = TABLE_SCHEMAS.TddAudit[0].columns
 export const AUDIT_SKIP_REASON = Object.freeze({
   NO_BIRTH_TIME: 'NO_BIRTH_TIME',
   UNREAD_AUDIT_TABLE: 'UNREAD_AUDIT_TABLE',
+  UNREAD_AUDIT_CELL: 'UNREAD_AUDIT_CELL',
   NO_PLAN_SUBJECT: 'NO_PLAN_SUBJECT',
 });
 export interface AuditSkip { reason: (typeof AUDIT_SKIP_REASON)[keyof typeof AUDIT_SKIP_REASON]; planId?: string }
@@ -531,27 +532,33 @@ export interface AuditSkip { reason: (typeof AUDIT_SKIP_REASON)[keyof typeof AUD
 const AUDIT_SKIP_DETAIL: Record<AuditSkip['reason'], (skip: AuditSkip) => string> = {
   NO_BIRTH_TIME: () => 'no plan file creation time for the fallback',
   UNREAD_AUDIT_TABLE: () => `a TDD Audit section has no readable table with the ${AUDIT_TEST_COLUMN} and ${AUDIT_IMPL_COLUMN} columns`,
+  UNREAD_AUDIT_CELL: () => 'a TDD Audit cell is not a `sha` subject pair',
   NO_PLAN_SUBJECT: (skip) => `plan id ${skip.planId} matches no commit subject`,
 };
 
 export const auditSkipDetail = (skip: AuditSkip): string => AUDIT_SKIP_DETAIL[skip.reason](skip);
 
 /** The subject of a `` `sha` subject`` cell, or null for an empty one (`—`). */
-const auditCellSubject = (cell: string | undefined): string | null => /^`[0-9a-f]{4,40}`\s+(.+)$/.exec(cell ?? '')?.[1] ?? null;
+const auditCellSubject = (cell: string | undefined): string | null => /^`[0-9a-f]{4,64}`\s+(.+)$/.exec(cell ?? '')?.[1] ?? null;
 
 /**
  * The table entries of one commit message, in table order. A subject matches its plan as a live one does.
  * `unreadSections` counts the `## TDD Audit` sections without a readable table of both columns (other headers, a
- * row of the wrong cell count): their entries are not in the result.
+ * row of the wrong cell count), `unreadCells` the filled cells that are not `—` and do not parse: their entries are
+ * not in the result.
  */
-export function auditEntries(message: string, patterns: readonly { planId: string; anchored: RegExp }[]): { entries: RecordedCommit[]; unreadSections: number } {
+export function auditEntries(message: string, patterns: readonly { planId: string; anchored: RegExp }[]): { entries: RecordedCommit[]; unreadSections: number; unreadCells: number } {
   const entries: RecordedCommit[] = [];
   let unreadSections = 0;
+  let unreadCells = 0;
   for (const section of collectSections(message, () => true)) {
     if (section.heading.level !== 2 || section.heading.text !== 'TDD Audit') continue;
     const table = findTableWithColumns(section.body, [AUDIT_TEST_COLUMN, AUDIT_IMPL_COLUMN]);
     if (table === null) unreadSections += 1;
     for (const row of table?.rows ?? []) {
+      for (const cell of [row[AUDIT_TEST_COLUMN], row[AUDIT_IMPL_COLUMN]]) {
+        if (cell && cell !== '—' && auditCellSubject(cell) === null) unreadCells += 1;
+      }
       const test = auditCellSubject(row[AUDIT_TEST_COLUMN]);
       for (const [subject, paired] of [[test, false], [auditCellSubject(row[AUDIT_IMPL_COLUMN]), test !== null]] as const) {
         const kind = subject === null ? undefined : subjectKind(subject);
@@ -560,7 +567,7 @@ export function auditEntries(message: string, patterns: readonly { planId: strin
       }
     }
   }
-  return { entries, unreadSections };
+  return { entries, unreadSections, unreadCells };
 }
 
 /**
@@ -607,6 +614,8 @@ export function recordedPlanCommits(
         for (const [sha, commit] of records.reverse()) commits.set(sha, commit);
         return records.length > 0;
       };
+      // A repo with no commit holds no record; `git log HEAD` there exits 128.
+      if (gitOrNo(git, ['rev-parse', '--verify', '--quiet', 'HEAD']) === null) continue;
       // `--follow` takes one path; `-M100%` follows a moved file, never a merely similar one.
       let tracked = false;
       for (const file of files) tracked = collect(['--follow', '-M100%', '--name-status', 'HEAD', '--', file]) || tracked;
@@ -618,6 +627,7 @@ export function recordedPlanCommits(
         const read = auditEntries(message, patterns);
         recorded.push(...read.entries);
         if (read.unreadSections > 0) skip(AUDIT_SKIP_REASON.UNREAD_AUDIT_TABLE);
+        if (read.unreadCells > 0) skip(AUDIT_SKIP_REASON.UNREAD_AUDIT_CELL);
       }
     }
   } catch (error) {

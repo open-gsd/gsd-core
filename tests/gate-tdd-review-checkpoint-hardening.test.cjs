@@ -186,15 +186,17 @@ function untrackedHistory(source, committed) {
   git(dir, 'add', 'code.txt');
   if (committed === undefined) git(dir, 'commit', '-q', '--cleanup=verbatim', '-m', message);
   else {
+    const date = typeof committed === 'function' ? committed(dir) : committed;
     // The commit date is the only input of the bound, so the fixture sets it: a past record needs no sleep.
     gitOrThrow(['-c', 'user.name=gate-test', '-c', 'user.email=gate-test@example.invalid', 'commit', '-q', '--cleanup=verbatim', '-m', message], {
-      cwd: dir, env: isolatedEnv({ home: dir, override: { GIT_COMMITTER_DATE: committed } }), timeoutMs: GIT_FIXTURE_TIMEOUT_MS,
+      cwd: dir, env: isolatedEnv({ home: dir, override: { GIT_COMMITTER_DATE: date } }), timeoutMs: GIT_FIXTURE_TIMEOUT_MS,
     });
   }
   return dir;
 }
 
 describe('#5354 tdd review checkpoint after a squash', () => {
+  const pattern = [{ planId: '01-01', anchored: /^[a-z]+\(0*1-0*1\)!?:/ }];
   const RED = 'test(01-01): red';
   const GREEN = 'feat(01-01): green';
   const PASS = { status: TDD_ROW_STATUS.PASS, violations: 0, block: false, outcome: 'pass' };
@@ -205,16 +207,16 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     { name: 'a record passes when the rows of parallel plans pair across plans', dir: () => squashed(audit([['test(01-02): red', GREEN], [RED, 'feat(01-02): green']])), expect: PASS },
     { name: 'a record passes after the phase directory is archived', dir: () => { const d = squashed(audit([[RED, GREEN]])); fs.mkdirSync(path.join(d, '.planning', 'milestones', 'v1.0-phases'), { recursive: true }); git(d, 'mv', PHASE, '.planning/milestones/v1.0-phases/01-x'); git(d, 'commit', '-q', '-m', 'docs: archive'); return d; }, expect: PASS },
     { name: 'a record passes when .planning is not tracked', dir: () => { const d = squashed(audit([[RED, GREEN]]), RG, { touchPhase: false }); git(d, 'rm', '-rq', '--cached', '.planning'); git(d, 'commit', '-q', '-m', 'chore: untrack planning'); return untrackedHistory(d); }, expect: PASS },
-    { name: 'a record older than the plan files gives no credit when .planning is not tracked (reset phase numbers)', dir: () => { const d = squashed(audit([[RED, GREEN]]), RG, { touchPhase: false }); git(d, 'rm', '-rq', '--cached', '.planning'); git(d, 'commit', '-q', '-m', 'chore: untrack planning'); return untrackedHistory(d, '2000-01-01T00:00:00Z'); }, expect: NONE },
+    { name: '(control) a record older than the plan files gives no credit when .planning is not tracked (reset phase numbers)', dir: () => { const d = squashed(audit([[RED, GREEN]]), RG, { touchPhase: false }); git(d, 'rm', '-rq', '--cached', '.planning'); git(d, 'commit', '-q', '-m', 'chore: untrack planning'); return untrackedHistory(d, '2000-01-01T00:00:00Z'); }, expect: NONE },
     { name: 'a record with CRLF lines is read', dir: () => squashed(audit([[RED, GREEN]]).replace(/\n/g, '\r\n')), expect: PASS },
-    { name: 'no record and no reachable commit fails', dir: () => squashed('feat: squashed'), expect: NONE },
-    { name: 'SUMMARY task commits pruned from the object store fail without a record', dir: () => squashed('feat: squashed', RG, { hash: (d) => git(d, 'rev-parse', 'HEAD') }), expect: NONE },
-    { name: 'a made-up SUMMARY commit hash fails without a record (#7115)', dir: () => squashed('feat: squashed', RG, { hash: () => 'f'.repeat(40) }), expect: NONE },
-    { name: 'a table outside the TDD Audit section is no record', dir: () => squashed(`## TDD Audit\n\n## Other\n\n| \`a1b2c3d\` ${RED} | \`e4f5a6b\` ${GREEN} |`), expect: NONE },
-    { name: 'a record in a commit that did not touch the phase directory is not read', dir: () => squashed(audit([[RED, GREEN]]), RG, { touchPhase: false }), expect: NONE },
+    { name: '(control) no record and no reachable commit fails', dir: () => squashed('feat: squashed'), expect: NONE },
+    { name: '(control) SUMMARY task commits pruned from the object store fail without a record', dir: () => squashed('feat: squashed', RG, { hash: (d) => git(d, 'rev-parse', 'HEAD') }), expect: NONE },
+    { name: '(control) a made-up SUMMARY commit hash fails without a record (#7115)', dir: () => squashed('feat: squashed', RG, { hash: () => 'f'.repeat(40) }), expect: NONE },
+    { name: '(control) a table outside the TDD Audit section is no record', dir: () => squashed(`## TDD Audit\n\n## Other\n\n| \`a1b2c3d\` ${RED} | \`e4f5a6b\` ${GREEN} |`), expect: NONE },
+    { name: '(control) a record in a commit that did not touch the phase directory is not read', dir: () => squashed(audit([[RED, GREEN]]), RG, { touchPhase: false }), expect: NONE },
     { name: '(control) a record without a RED fails', dir: () => squashed(audit([[null, GREEN]])), expect: { ...FAIL, missing: ['RED', 'GREEN'] } },
     { name: '(control) a recorded GREEN before its RED fails', dir: () => squashed(audit([[null, GREEN], [RED, null]])), expect: FAIL },
-    { name: "another plan's record gives no credit", dir: () => squashed(audit([['test(01-02): red', 'feat(01-02): green']])), expect: NONE },
+    { name: "(control) another plan's record gives no credit", dir: () => squashed(audit([['test(01-02): red', 'feat(01-02): green']])), expect: NONE },
     { name: '(control) a plan that never had RED still fails', dir: () => { const { dir } = tddProject([GREEN]); dirs.push(dir); return dir; }, expect: { ...FAIL, missing: ['RED'] } },
     { name: 'a later fix on the squash does not discard the record', dir: () => { const d = squashed(audit([[RED, GREEN]])); commit(d, 'later.txt', 'fix(01-01): follow-up'); return d; }, expect: PASS },
   ];
@@ -242,13 +244,13 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     });
   }
 
-  test("another workstream's record of a same-named phase gives no credit", () => {
+  test("(control) another workstream's record of a same-named phase gives no credit", () => {
     const dir = squashed('feat: squashed');
     commit(dir, `.planning/workstreams/other/${PHASE.replace('.planning/', '')}/x.md`, audit([[RED, GREEN]]), 'x');
     assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.FAIL);
   });
 
-  test("an earlier milestone's record at the same phase path gives no credit", () => {
+  test("(control) an earlier milestone's record at the same phase path gives no credit", () => {
     const dir = squashed(audit([[RED, GREEN]]));
     fs.mkdirSync(path.join(dir, '.planning', 'milestones', 'v0.9-phases'), { recursive: true });
     git(dir, 'mv', PHASE, '.planning/milestones/v0.9-phases/01-x');
@@ -256,6 +258,46 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     w(dir, SUMMARY, '# a later milestone, other work\n');
     commit(dir, SUMMARY.replace('SUMMARY', 'PLAN'), 'docs: new plan', plan('type: tdd\nobjective: something else entirely'));
     assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.FAIL);
+  });
+
+  // `--since` is inclusive: the second the oldest plan file appeared is the first that counts.
+  for (const [name, offset, status] of [['(control) one second before', -1, TDD_ROW_STATUS.FAIL], ['in the second of', 0, TDD_ROW_STATUS.PASS]]) {
+    test(`an untracked record committed ${name} the plan files reads ${status}`, (t) => {
+      const born = (dir) => Math.min(...[SUMMARY.replace('SUMMARY', 'PLAN'), SUMMARY].map((f) => Math.floor(fs.statSync(path.join(dir, f)).birthtimeMs / 1000)));
+      const source = squashed(audit([[RED, GREEN]]), RG, { touchPhase: false });
+      const dir = untrackedHistory(source, (d) => `@${born(d) + offset} +0000`);
+      if (born(dir) <= 0) return t.skip('no file creation time on this file system');
+      assert.equal(run(dir).payload.rows[0].status, status);
+    });
+  }
+
+  test('a sub-repo with no commit does not drop another repo\'s record', () => {
+    const root = createTempDir('gate-5354-ws-');
+    dirs.push(root);
+    for (const name of ['app', 'empty']) {
+      fs.mkdirSync(path.join(root, name));
+      git(path.join(root, name), 'init', '-q');
+    }
+    git(path.join(root, 'app'), 'commit', '-q', '--allow-empty', '--cleanup=verbatim', '-m', audit([[RED, GREEN]]));
+    w(root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['empty', 'app'] } }));
+    writeTddPlan(root);
+    w(root, SUMMARY, '# done\n');
+    const { rows, notes } = run(root).payload;
+    assert.equal(rows[0].status, TDD_ROW_STATUS.PASS);
+    assert.equal(notes, undefined);
+  });
+
+  for (const [length, kinds] of [[3, []], [4, ['test']], [64, ['test']], [65, []]]) {
+    test(`a cell with a ${length}-hex commit id gives ${kinds.length} entries`, () => {
+      const read = auditEntries(audit([['test(01-01): red', null]]).replace('a1b2c3d', 'a'.repeat(length)), pattern);
+      assert.deepEqual([read.entries.map((e) => e.kind), read.unreadCells], [kinds, kinds.length ? 0 : 1]);
+    });
+  }
+
+  test('a filled cell that does not parse is named as not read', () => {
+    const dir = squashed(audit([[RED, GREEN]]).replace('`a1b2c3d`', 'a1b2c3d'));
+    const read = recordedPlanCommits(resolveProjectContext(dir), ['01-01'], [path.join(dir, SUMMARY)]);
+    assert.deepEqual(read.value.skipped, [{ reason: AUDIT_SKIP_REASON.UNREAD_AUDIT_CELL }]);
   });
 
   test('a record passes after the phase moves into a workstream', (t) => {
@@ -322,8 +364,6 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     assert.equal(run(root).payload.rows[0].status, TDD_ROW_STATUS.PASS);
   });
 
-  const pattern = [{ planId: '01-01', anchored: /^[a-z]+\(0*1-0*1\)!?:/ }];
-
   test('any rendered table reads back its entries in order, LF or CRLF', () => {
     const kind = fc.constantFrom('test', 'feat', 'fix', 'refactor');
     const cell = fc.option(kind, { nil: null });
@@ -346,5 +386,6 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     assert.deepEqual(Object.keys(TDD_ROW_STATUS).sort(), ['FAIL', 'PASS']);
     assert.deepEqual(Object.keys(TDD_UNREAD).sort(), ['AUDIT_INPUT', 'AUDIT_RECORD']);
     assert.deepEqual(Object.keys(TDD_ROW_REASON).sort(), ['GREEN_BEFORE_RED']);
+    assert.deepEqual(Object.keys(AUDIT_SKIP_REASON).sort(), ['NO_BIRTH_TIME', 'NO_PLAN_SUBJECT', 'UNREAD_AUDIT_CELL', 'UNREAD_AUDIT_TABLE']);
   });
 });
