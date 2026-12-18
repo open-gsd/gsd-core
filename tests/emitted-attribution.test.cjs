@@ -34,6 +34,7 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
@@ -53,6 +54,7 @@ const {
   baseRefCandidates,
   buildBaselineAtRef,
   currentManifests,
+  selectFamilies,
   currentSizes,
   baselineFamilyNamesAtRef,
   MANIFEST_FAMILIES,
@@ -106,6 +108,8 @@ const {
  * second file was found sharing the exact same value and shape.
  */
 const { REAL_REPO_GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { ExitError } = require('../scripts/lib/cli-exit.cjs');
+const genBaseline = require('../scripts/gen-emitted-baseline.cjs');
 
 /**
  * git fixture CONSTRUCTION (init/config/add/commit) against a genuinely
@@ -3369,6 +3373,446 @@ describe('#3271: emitted-runtime-bounds', () => {
     assert.match(thrown.message, /git-worktree-add failed after [\d.]+s/);
     assert.match(thrown.message, /Step timings: git-worktree-add=FAILED@[\d.]+s/);
     assert.match(thrown.message, /bounds: worktree 60000ms, build:lib 180000ms, generator 360000ms/);
+  });
+});
+
+
+// ── #7252: the emitted baseline measures its families concurrently ───────────────────
+//
+// The 19 families are independent installer runs; measuring them one after another made
+// the generator's wall time 19x one install and crossed its 360000ms bound on a loaded
+// bench. The generator now fans them out over worker processes (`--family`, `--jobs`).
+describe('#7252: the emitted baseline measures families concurrently', () => {
+  test('parseArgs: --jobs accepts integers >= 1 and rejects everything else', () => {
+    for (const [raw, expected] of [['1', 1], ['2', 2], ['4', 4], ['10', 10], ['9007199254740991', Number.MAX_SAFE_INTEGER]]) {
+      assert.equal(genBaseline.parseArgs(['--jobs', raw]).jobs, expected);
+    }
+    for (const bad of [['--jobs', '0'], ['--jobs', '-1'], ['--jobs', '1.5'], ['--jobs', 'x'], ['--jobs'], ['--jobs', '9007199254740992'], ['--jobs', '9'.repeat(400)]]) {
+      assert.throws(
+        () => genBaseline.parseArgs(bad),
+        (err) => err instanceof ExitError && /--jobs requires an integer >= 1/.test(err.message),
+        `argv ${JSON.stringify(bad)} must be rejected`,
+      );
+    }
+  });
+
+  test('defaultJobs clamps the core count to 1..4 at its boundaries', () => {
+    for (const [cores, expected] of [[0, 1], [1, 1], [3, 3], [4, 4], [5, 4], [NaN, 1], [-2, 1]]) {
+      assert.equal(genBaseline.defaultJobs(cores), expected, `defaultJobs(${cores})`);
+    }
+  });
+
+  test('property: parseArgs --jobs accepts every positive integer and rejects non-numeric text', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 1_000_000 }), (k) => {
+        assert.equal(genBaseline.parseArgs(['--jobs', String(k)]).jobs, k);
+      }),
+      { seed: 7252, numRuns: 200 },
+    );
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          fc.string().filter((str) => !/^[1-9][0-9]*$/.test(str)),
+          fc.constantFrom('00', '01', '007', '+1', '1e3', '0x1', ' 1', '1 ', '1.0', '-0', '٣'),
+        ),
+        (str) => {
+          assert.throws(() => genBaseline.parseArgs(['--jobs', str]), (err) => err instanceof ExitError);
+        },
+      ),
+      { seed: 7252, numRuns: 200 },
+    );
+  });
+
+  test('parseArgs: --family sets the worker family, absent means null, and defaults are bounded', () => {
+    assert.equal(genBaseline.parseArgs(['--family', 'claude', '--out', 'x.json']).family, 'claude');
+    assert.throws(
+      () => genBaseline.parseArgs(['--family', 'claude']),
+      (err) => err instanceof ExitError && err.code === 2 && /--family requires --out/.test(err.message),
+    );
+    const defaults = genBaseline.parseArgs([]);
+    assert.equal(defaults.family, null);
+    assert.ok(defaults.jobs >= 1 && defaults.jobs <= 4, `default jobs ${defaults.jobs} must be within 1..4`);
+    assert.throws(
+      () => genBaseline.parseArgs(['--family', 'claude', '--family', 'codex', '--out', 'x.json']),
+      (err) => err instanceof ExitError && /only once/.test(err.message),
+    );
+    assert.throws(
+      () => genBaseline.parseArgs(['--family']),
+      (err) => err instanceof ExitError && /--family requires a family name/.test(err.message),
+    );
+  });
+
+  test('runPool: never exceeds `jobs` in flight and resolves in input order', async () => {
+    for (const jobs of [1, 2]) {
+      let inFlight = 0;
+      let peak = 0;
+      const gates = [];
+      const started = [];
+      const items = [0, 1, 2, 3, 4];
+      const pool = genBaseline.runPool(items, jobs, (item) => {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        started.push(item);
+        return new Promise((resolve) => {
+          gates.push(() => {
+            inFlight--;
+            resolve(item * 10);
+          });
+        });
+      });
+      // Release calls one at a time until the pool has drained, yielding between releases
+      // so the pool can start the next item.
+      let released = 0;
+      while (released < items.length) {
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.ok(inFlight <= jobs, `in flight ${inFlight} exceeds jobs ${jobs}`);
+        assert.ok(gates.length > released, 'the pool must keep a call in flight while items remain');
+        gates[released++]();
+      }
+      assert.deepEqual(await pool, [0, 10, 20, 30, 40]);
+      // Exactly `jobs`: a pool that never overlaps calls would pass a `<=` check.
+      assert.equal(peak, jobs, `peak ${peak} must reach jobs ${jobs}`);
+      assert.deepEqual(started, items);
+    }
+  });
+
+  test('runPool: a rejecting item rejects the pool and starts nothing after it', async () => {
+    const started = [];
+    await assert.rejects(
+      genBaseline.runPool([0, 1, 2, 3], 1, async (item) => {
+        started.push(item);
+        if (item === 1) throw new Error('item 1 failed');
+        return item;
+      }),
+      /item 1 failed/,
+    );
+    assert.deepEqual(started, [0, 1]);
+    await assert.rejects(genBaseline.runPool([1], 0, async () => 1), /jobs must be an integer >= 1/);
+  });
+
+  test('assembleManifests: keys follow the given family order, a missing family throws naming it', () => {
+    const results = new Map([['c', { n: 3 }], ['a', { n: 1 }], ['b', { n: 2 }]]);
+    assert.deepEqual(Object.keys(genBaseline.assembleManifests(['a', 'b', 'c'], results)), ['a', 'b', 'c']);
+    assert.deepEqual(
+      Object.keys(genBaseline.assembleManifests(['b', 'a'], { a: { n: 1 }, b: { n: 2 } })),
+      ['b', 'a'],
+    );
+    assert.throws(() => genBaseline.assembleManifests(['a', 'z'], results), /no manifest for family "z"/);
+  });
+
+  test('property: runPool peaks at min(jobs, n) in flight and resolves in input order', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 0, max: 12 }),
+        fc.integer({ min: 1, max: 8 }),
+        fc.array(fc.nat(), { maxLength: 40 }),
+        async (n, jobs, schedule) => {
+          const items = Array.from({ length: n }, (_, i) => i);
+          const pending = [];
+          let peak = 0;
+          const pool = genBaseline.runPool(items, jobs, (item) => new Promise((resolve) => {
+            pending.push({ resolve: () => resolve(item * 3) });
+            peak = Math.max(peak, pending.length);
+          }));
+          let step = 0;
+          let settled = false;
+          pool.then(() => { settled = true; }, () => { settled = true; });
+          while (!settled) {
+            await new Promise((r) => setImmediate(r));
+            if (pending.length === 0) continue;
+            const pick = step < schedule.length ? schedule[step] : 0;
+            step++;
+            pending.splice(pick % pending.length, 1)[0].resolve();
+          }
+          assert.deepEqual(await pool, items.map((i) => i * 3));
+          assert.equal(peak, n === 0 ? 0 : Math.min(jobs, n));
+        },
+      ),
+      { seed: 7252, numRuns: 100 },
+    );
+  });
+
+  test('killWorker signals the process group on posix and the child elsewhere', () => {
+    const calls = [];
+    const child = { pid: 42, kill: (sig) => calls.push(['kill', sig]) };
+    genBaseline.killWorker(child, { platform: 'linux', killProcess: (pid, sig) => calls.push(['group', pid, sig]) });
+    assert.deepEqual(calls, [['group', -42, 'SIGTERM']]);
+
+    const fallback = [];
+    genBaseline.killWorker(
+      { pid: 42, kill: (sig) => fallback.push(sig) },
+      { platform: 'darwin', killProcess: () => { throw new Error('ESRCH'); } },
+    );
+    assert.deepEqual(fallback, ['SIGTERM']);
+
+    const win = [];
+    genBaseline.killWorker(
+      { pid: 42, kill: (sig) => win.push(sig) },
+      { platform: 'win32', killProcess: () => { throw new Error('must not be called'); } },
+    );
+    assert.deepEqual(win, ['SIGTERM']);
+
+    const noPid = [];
+    genBaseline.killWorker(
+      { pid: undefined, kill: (sig) => noPid.push(sig) },
+      { platform: 'linux', killProcess: () => { throw new Error('must not be called'); } },
+    );
+    assert.deepEqual(noPid, ['SIGTERM']);
+  });
+
+  test('a termination signal kills every live worker and exits with the signal code', async () => {
+    for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129]]) {
+      const signals = new EventEmitter();
+      const killed = [];
+      const exits = [];
+      const outDirs = [];
+      // Each fake worker settles only when killed, the way a real one fails once SIGTERMed.
+      const pool = genBaseline.measureFamiliesParallel(REPO_ROOT, 2, {
+        families: ['claude', 'codex'],
+        signals,
+        exit: (c) => exits.push(c),
+        measure: (_dir, _name, outFile, live) => new Promise((_resolve, reject) => {
+          outDirs.push(path.dirname(outFile));
+          live.add({
+            pid: undefined,
+            kill: (sig) => {
+              killed.push(sig);
+              reject(new Error(`worker killed by ${sig}`));
+            },
+          });
+        }),
+      });
+      await new Promise((r) => setImmediate(r));
+      assert.equal(signals.listenerCount(signal), 1);
+      signals.emit(signal, signal);
+      assert.equal(fs.existsSync(outDirs[0]), true, 'the temp dir must survive while the workers drain');
+      assert.deepEqual(killed, ['SIGTERM', 'SIGTERM']);
+      // The signal is re-raised only after the killed workers have settled.
+      assert.deepEqual(exits, []);
+      // The workers' failures are reported as the signal's exit code, not as a worker failure.
+      await assert.rejects(pool, (err) => err instanceof ExitError && err.code === code && /terminated/.test(err.message));
+      assert.deepEqual(exits, [signal]);
+      for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) assert.equal(signals.listenerCount(sig), 0);
+      assert.equal(fs.existsSync(outDirs[0]), false, 'the temp dir is removed');
+    }
+  });
+
+  test('a repeated signal while the workers drain is absorbed', async () => {
+    const signals = new EventEmitter();
+    const killed = [];
+    const exits = [];
+    const defaults = [];
+    // An emit with no listener is where a real process takes the default action.
+    const send = (sig) => { if (!signals.emit(sig, sig)) defaults.push(sig); };
+    // A removal that leaves a signal with no listener restores its default action until the
+    // absorbing listener is added, so the absorbing listener must be registered first.
+    const gaps = [];
+    signals.on('removeListener', (name) => {
+      if (['SIGTERM', 'SIGINT', 'SIGHUP'].includes(name) && signals.listenerCount(name) === 0) gaps.push(name);
+    });
+    const pool = genBaseline.measureFamiliesParallel(REPO_ROOT, 2, {
+      families: ['claude', 'codex'],
+      signals,
+      exit: (c) => exits.push(c),
+      measure: (_dir, _name, _outFile, live) => new Promise((_resolve, reject) => {
+        live.add({
+          pid: undefined,
+          kill: (sig) => {
+            killed.push(sig);
+            reject(new Error(`worker killed by ${sig}`));
+          },
+        });
+      }),
+    });
+    await new Promise((r) => setImmediate(r));
+    send('SIGTERM');
+    send('SIGTERM');
+    assert.deepEqual(gaps, []);
+    assert.deepEqual(defaults, []);
+    for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) assert.equal(signals.listenerCount(sig), 1);
+    assert.deepEqual(killed, ['SIGTERM', 'SIGTERM']);
+    assert.deepEqual(exits, []);
+    await assert.rejects(pool, (err) => err instanceof ExitError && err.code === 143);
+    assert.deepEqual(exits, ['SIGTERM']);
+    for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) assert.equal(signals.listenerCount(sig), 0);
+  });
+
+  // Fake pool member whose call resolves only when the test says so.
+  function controllableMeasure() {
+    const names = [];
+    const resolvers = [];
+    const measure = (_dir, name) => new Promise((resolve) => {
+      names.push(name);
+      resolvers.push(() => resolve({ family: name, manifest: {} }));
+    });
+    return { names, resolvers, measure };
+  }
+
+  test('a worker that succeeds after the signal does not start another family', async () => {
+    const signals = new EventEmitter();
+    const fake = controllableMeasure();
+    const pool = genBaseline.measureFamiliesParallel(REPO_ROOT, 1, {
+      families: ['claude', 'codex', 'cursor'],
+      signals,
+      exit: () => {},
+      measure: fake.measure,
+    });
+    await new Promise((r) => setImmediate(r));
+    signals.emit('SIGTERM', 'SIGTERM');
+    fake.resolvers[0]();
+    await assert.rejects(pool, (err) => err instanceof ExitError && err.code === 143);
+    assert.deepEqual(fake.names, ['claude']);
+  });
+
+  test('a signal during the last in-flight call rejects instead of returning manifests', async () => {
+    const signals = new EventEmitter();
+    const fake = controllableMeasure();
+    const pool = genBaseline.measureFamiliesParallel(REPO_ROOT, 1, {
+      families: ['claude'],
+      signals,
+      exit: () => {},
+      measure: fake.measure,
+    });
+    await new Promise((r) => setImmediate(r));
+    signals.emit('SIGTERM', 'SIGTERM');
+    fake.resolvers[0]();
+    await assert.rejects(pool, (err) => err instanceof ExitError && err.code === 143);
+  });
+
+  // measureFamilyInWorker with a fake spawner whose child calls back on a later tick; the
+  // out path lives in a per-test temp dir that is never written.
+  async function withFake(error, stderr, check, live = new Set()) {
+    const dir = createTempDir('gsd-test-7252-fake-');
+    try {
+      await check(genBaseline.measureFamilyInWorker(REPO_ROOT, 'codex', path.join(dir, 'never-written.json'), live, {
+        spawn: (_cmd, _args, _opts, callback) => {
+          setImmediate(() => callback(error, '', stderr));
+          return { stdin: { end() {} } };
+        },
+      }));
+    } finally {
+      cleanup(dir);
+    }
+  }
+
+  test('measureFamilyInWorker: a worker exit failure names the exit code and carries stderr once', async () => {
+    await withFake({ code: 3, signal: null, killed: false, message: 'Command failed: boom' }, 'boom', (pending) => assert.rejects(
+      pending,
+      (err) => err instanceof ExitError && err.code === 1
+        && /family codex failed \(exit 3\): boom$/.test(err.message)
+        && err.message.split('boom').length === 2,
+    ));
+  });
+
+  test('measureFamilyInWorker: a killed worker names the signal', async () => {
+    await withFake({ code: null, signal: 'SIGTERM', killed: true }, '', (pending) => assert.rejects(
+      pending,
+      (err) => err instanceof ExitError && err.message.includes('(exit null, signal SIGTERM, killed)'),
+    ));
+  });
+
+  test('measureFamilyInWorker: a clean exit that wrote no output is an unreadable-output failure', async () => {
+    await withFake(null, '', (pending) => assert.rejects(
+      pending,
+      (err) => err instanceof ExitError && err.code === 1 && /\(unreadable output\)/.test(err.message),
+    ));
+  });
+
+  test('measureFamilyInWorker: the worker installs under a TMPDIR inside the pool temp dir', async () => {
+    const dir = createTempDir('gsd-test-7252-tmpdir-');
+    try {
+      const seen = [];
+      const pending = genBaseline.measureFamilyInWorker(REPO_ROOT, 'codex', path.join(dir, 'never-written.json'), new Set(), {
+        spawn: (_cmd, _args, opts, callback) => {
+          seen.push({ env: opts.env, existed: fs.existsSync(path.join(dir, 'w-codex')) });
+          setImmediate(() => callback({ code: 1, signal: null, killed: false }, '', ''));
+          return { stdin: { end() {} } };
+        },
+      });
+      await assert.rejects(pending, ExitError);
+      assert.equal(seen.length, 1);
+      for (const key of ['TMPDIR', 'TEMP', 'TMP']) assert.equal(seen[0].env[key], path.join(dir, 'w-codex'));
+      assert.equal(seen[0].existed, true, 'the worker temp dir exists at spawn time');
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  test('measureFamilyInWorker: an unusable pool temp dir fails before spawning', async () => {
+    const dir = createTempDir('gsd-test-7252-nodir-');
+    try {
+      let spawned = 0;
+      await assert.rejects(
+        genBaseline.measureFamilyInWorker(REPO_ROOT, 'codex', path.join(dir, 'missing', 'w.json'), new Set(), {
+          spawn: () => { spawned++; return { stdin: { end() {} } }; },
+        }),
+        (err) => err instanceof ExitError && err.code === 1 && /\(temp dir\)/.test(err.message),
+      );
+      assert.equal(spawned, 0);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  test('measureFamilyInWorker: the child is live while pending and removed after', async () => {
+    const live = new Set();
+    await withFake({ code: 1, signal: null, killed: false }, 'x', async (pending) => {
+      assert.equal(live.size, 1);
+      await assert.rejects(pending, ExitError);
+      assert.equal(live.size, 0);
+    }, live);
+  });
+
+  test('deferTerminationUntilIdle: one listener per signal, each re-raises once and unlistens', () => {
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
+      const signals = new EventEmitter();
+      const raised = [];
+      genBaseline.deferTerminationUntilIdle(signals, (sig) => raised.push(sig));
+      for (const name of ['SIGTERM', 'SIGINT', 'SIGHUP']) assert.equal(signals.listenerCount(name), 1);
+      signals.emit(signal, signal);
+      assert.deepEqual(raised, [signal]);
+      for (const name of ['SIGTERM', 'SIGINT', 'SIGHUP']) assert.equal(signals.listenerCount(name), 0);
+    }
+  });
+
+  test('writeWorkerOutput: a missing output directory fails without being recreated', () => {
+    const tmp = createTempDir('gsd-test-7252-gone-dir-');
+    try {
+      assert.throws(
+        () => genBaseline.writeWorkerOutput(path.join(tmp, 'gone', 'w.json'), 'codex', { a: 1 }),
+        (err) => err instanceof ExitError && err.code === 1 && /output directory is gone/.test(err.message),
+      );
+      assert.equal(fs.existsSync(path.join(tmp, 'gone')), false);
+    } finally {
+      cleanup(tmp);
+    }
+  });
+
+  test('writeWorkerOutput: an existing directory receives the family and manifest as JSON', () => {
+    const tmp = createTempDir('gsd-test-7252-write-out-');
+    try {
+      const out = path.join(tmp, 'w.json');
+      genBaseline.writeWorkerOutput(out, 'codex', { a: 1 });
+      assert.deepEqual(JSON.parse(fs.readFileSync(out, 'utf8')), { family: 'codex', manifest: { a: 1 } });
+    } finally {
+      cleanup(tmp);
+    }
+  });
+
+  test('currentManifests: bad families requests throw before any install', () => {
+    assert.throws(() => currentManifests({ repoRoot: REPO_ROOT, families: ['no-such-family'] }), /unknown family "no-such-family"/);
+    assert.throws(() => currentManifests({ repoRoot: REPO_ROOT, families: [] }), /non-empty array/);
+    assert.throws(
+      () => currentManifests({ repoRoot: REPO_ROOT, families: ['claude-local', 'claude-local'] }),
+      /duplicate family "claude-local"/,
+    );
+  });
+
+  test('an unknown family error carries the UNKNOWN_FAMILY code', () => {
+    assert.throws(
+      () => selectFamilies(['no-such-family']),
+      (err) => err.code === 'UNKNOWN_FAMILY' && /no-such-family/.test(err.message),
+    );
   });
 });
 

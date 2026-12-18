@@ -29,6 +29,9 @@ const { createHub, ERROR_KINDS, makeInvalidArgs } = commandRoutingHub;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import observabilityLogger = require('./observability/logger.cjs');
 const { resolveDispatchLogger } = observabilityLogger;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5178: io.cjs is an export= CommonJS module
+import io = require('./io.cjs');
+const { ERROR_REASON } = io;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -73,7 +76,7 @@ function routePhaseCommand({ phase, args, cwd, raw, error, ctx }: RoutePhaseComm
   const subcommand = args[1];
 
   if (subcommand && UNSUPPORTED[subcommand]) {
-    error(UNSUPPORTED[subcommand]);
+    error(UNSUPPORTED[subcommand], ERROR_REASON.SDK_UNKNOWN_COMMAND);
     return;
   }
 
@@ -84,7 +87,7 @@ function routePhaseCommand({ phase, args, cwd, raw, error, ctx }: RoutePhaseComm
   // must guard here to preserve the deterministic "Available: ..." error message.
   if (!subcommand) {
     const available = PHASE_SUBCOMMANDS.filter(s => !UNSUPPORTED[s]).join(', ');
-    error(`Unknown phase subcommand. Available: ${available}`);
+    error(`Unknown phase subcommand. Available: ${available}`, ERROR_REASON.SDK_MISSING_ARG);
     return;
   }
 
@@ -313,7 +316,7 @@ function routePhaseCommand({ phase, args, cwd, raw, error, ctx }: RoutePhaseComm
   if (!result.ok) {
     if (result.kind === ERROR_KINDS.UnknownCommand) {
       const available = availableSubcommands.join(', ');
-      error(`Unknown phase subcommand. Available: ${available}`);
+      error(`Unknown phase subcommand. Available: ${available}`, ERROR_REASON.SDK_UNKNOWN_COMMAND);
       return;
     }
     if (result.kind === ERROR_KINDS.InvalidArgs || result.kind === ERROR_KINDS.HandlerRefusal) {

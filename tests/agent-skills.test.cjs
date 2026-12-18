@@ -27,7 +27,7 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
  */
 function runGsdToolsWithStderr(args, cwd, env) {
   const childEnv = { ...process.env, ...TEST_ENV_BASE, ...(env || {}) };
-  const result = runNode([TOOLS_PATH, ...args], { cwd, env: childEnv, timeoutMs: PROBE_TIMEOUT_MS });
+  const result = runNode([TOOLS_PATH, ...args], { cwd, env: childEnv });
   return {
     success: result.exitCode === 0,
     stdout: result.stdout.trim(),
@@ -1973,7 +1973,6 @@ describe('#1400 regression: plain agent-skills output survives pipe/file stdout'
     const result = runNode([TOOLS_PATH, 'query', 'agent-skills', 'gsd-executor'], {
       cwd: tmpDir,
       env: isolatedEnv({ home: tmpDir, override: { GSD_HOME: tmpDir } }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     const out = result.stdout || '';
     assert.strictEqual(result.exitCode, 0, `command must exit 0; stderr=${result.stderr}`);
@@ -2138,7 +2137,7 @@ describe('regressions: workflows forward the started workstream to agent-skills 
   // WSL shim without node: probe for the exact capabilities the scripts need.
   // `sh -c <script>` through the process seam; runHook takes the `-c` flag as its target.
   const runShellScript = (sh, script, opts = {}) => runHook('-c', [script], {
-    interpreter: sh, timeoutMs: PROBE_TIMEOUT_MS, ...opts,
+    interpreter: sh, ...opts,
   });
   // Availability probe: a missing shell (SPAWN_FAILED) means "unavailable", not a failure.
   const shellUsable = (sh) => {
@@ -2284,7 +2283,6 @@ describe('regressions: workflows forward the started workstream to agent-skills 
       const r = runShellScript(sh, `${script}\n${printVars}`, {
         cwd: proj,
         env: isolatedEnv({ home: proj, override: { GSD_WORKSTREAM: '', GSD_ARGS: argumentsValue, GSD_HOME: proj } }),
-        timeoutMs: PROBE_TIMEOUT_MS * 4,
       });
       assertSeamExit(assert, r, 0, `${sh} failed: ${r.stderr}`);
       return r.stdout;
@@ -2324,7 +2322,6 @@ describe('regressions: workflows forward the started workstream to agent-skills 
       const r = runShellScript('bash', `${fence.script}\nprintf "%s" "$AGENT_SKILLS_PLANNER"`, {
         cwd: proj,
         env: isolatedEnv({ home: proj, override: { GSD_WORKSTREAM: '', GSD_ARGS: fence.argumentsValue, GSD_HOME: proj } }),
-        timeoutMs: PROBE_TIMEOUT_MS * 4,
       });
       assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
       assert.strictEqual(r.stdout, '');

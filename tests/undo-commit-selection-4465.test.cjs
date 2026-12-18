@@ -334,7 +334,6 @@ const { runHook: runHookSeam } = require('./helpers/process-seam.cjs');
 const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { createTempGitProject, cleanup, readFileNormalized } = require('./helpers.cjs');
 const { createFixture, seedPhase, seedWorkstream } = require('./fixtures/index.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const GSD_TOOLS_BIN = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -410,7 +409,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
     delete env.GSD_WORKSTREAM;
     delete env.GSD_PROJECT;
     Object.assign(env, extraEnv);
-    const r = runHookSeam('-c', [script], { interpreter: 'bash', cwd: runIn, env, timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runHookSeam('-c', [script], { interpreter: 'bash', cwd: runIn, env });
     throwIfFailed(r, 'bash <undo.md fences>');
     return r.stdout;
   }
@@ -726,7 +725,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
     ].join('\n');
     const env = isolatedEnv({ home: cwd, override: { GSD_TOOLS_BIN, GSD_WORKSTREAM: 'milestones' } });
     delete env.GSD_PROJECT;
-    const r = runHookSeam('-c', [script], { interpreter: 'bash', cwd, env, timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runHookSeam('-c', [script], { interpreter: 'bash', cwd, env });
     throwIfFailed(r, 'bash <undo.md fences>');
     assert.ok(r.stdout.includes('ARCHIVED=[]'),
       `a workstream NAMED "milestones" is a live scope, not an archive; got:\n${r.stdout}`);

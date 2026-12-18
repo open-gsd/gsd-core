@@ -27,7 +27,7 @@ const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 
 const NO_SH = process.platform === 'win32' || runHook('-c', ['exit 0'], {
-  interpreter: 'sh', timeoutMs: PROBE_TIMEOUT_MS,
+  interpreter: 'sh',
 }).exitCode !== 0;
 const { assertNoLeftoverStall } = require('./helpers/stall-leftovers.cjs');
 

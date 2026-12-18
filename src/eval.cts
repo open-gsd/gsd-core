@@ -4,6 +4,15 @@
  * into code, per the framework's code-delegation discipline.
  */
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5178: io.cjs is an export= CommonJS module
+import io = require('./io.cjs');
+
+/** #5178: a usage refusal (typed envelope under `--json-errors`, else the human text); exit code stays 1. */
+function refuse(message: string): void {
+  io.writeUsageRefusal((s) => process.stderr.write(s), message);
+  process.exitCode = 1;
+}
+
 interface EvalScoreResult {
   coverage_score: number;
   infra_score: number;
@@ -47,8 +56,7 @@ function cmdEvalScore(_cwd: string, args: string[], raw: boolean): void {
     !Number.isFinite(covered) || !Number.isFinite(total) ||
     infra.length !== 5
   ) {
-    process.stderr.write('Usage: gsd-tools query eval.score --covered N --total N --infra a,b,c,d,e (each ok|partial|missing)\n');
-    process.exitCode = 1;
+    refuse('Usage: gsd-tools query eval.score --covered N --total N --infra a,b,c,d,e (each ok|partial|missing)\n');
     return;
   }
   // Domain validation: this is a public CLI verb, so reject out-of-domain inputs
@@ -56,14 +64,12 @@ function cmdEvalScore(_cwd: string, args: string[], raw: boolean): void {
   // negative scores). Counts must be non-negative integers and covered cannot
   // exceed total; infra tokens must match the documented ok|partial|missing set.
   if (!Number.isInteger(covered) || !Number.isInteger(total) || covered < 0 || total < 0 || covered > total) {
-    process.stderr.write('Invalid eval.score domain: require integer counts with 0 <= covered <= total.\n');
-    process.exitCode = 1;
+    refuse('Invalid eval.score domain: require integer counts with 0 <= covered <= total.\n');
     return;
   }
   const invalidInfra = infra.find((s) => !INFRA_TOKENS.has(s));
   if (invalidInfra !== undefined) {
-    process.stderr.write(`Invalid eval.score infra token: ${invalidInfra || '<empty>'}. Expected ok|partial|missing.\n`);
-    process.exitCode = 1;
+    refuse(`Invalid eval.score infra token: ${invalidInfra || '<empty>'}. Expected ok|partial|missing.\n`);
     return;
   }
   const result = computeEvalScore(covered, total, infra);

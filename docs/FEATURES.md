@@ -221,11 +221,13 @@
   - [Project Exemptions for the Secret-Read Guard](#4432-project-exemptions-for-the-secret-read-guard)
   - [Unattended Plan-Review Convergence](#4617-unattended-plan-review-convergence)
   - [Graphify CLI Preferred for Planner and Researcher Graph Queries](#4836-graphify-cli-preferred-for-planner-and-researcher-graph-queries)
+  - [Lane Evidence Persist, Read and Clear](#5019-lane-evidence-persist-read-and-clear)
   - [Gate Evidence and Verdict-Driven Exit Status](#5170-gate-evidence-and-verdict-driven-exit-status)
 - [v1.23.0 Features](#v1230-features)
   - [Review-Prompt Capability Contributions](#3997-review-prompt-capability-contributions)
   - [Advisor Pre-filter](#4795-advisor-pre-filter)
   - [Milestone Close Ship-Gate Refusal](#5482-milestone-close-ship-gate-refusal)
+  - [Session Advisor Notice](#6208-session-advisor-notice)
 
 ---
 
@@ -1507,7 +1509,7 @@ When verification returns `human_needed`, items are persisted as a trackable HUM
 
 ### 42. Cross-AI Peer Review
 
-**Command:** `/gsd-review --phase N [--claude] [--codex] [--coderabbit] [--opencode] [--qwen] [--cursor] [--agy] [--antigravity] [--ollama] [--lm-studio] [--llama-cpp] [--kimi-code] [--all]`
+**Command:** `/gsd-review --phase N [--claude] [--codex] [--coderabbit] [--opencode] [--qwen] [--cursor] [--agy] [--antigravity] [--ollama] [--lm-studio] [--llama-cpp] [--kimi-code] [--all] [--plans <id,...> | --gaps | --unexecuted]`
 
 **Purpose:** Invoke external AI CLIs (Claude, Codex, CodeRabbit, OpenCode, Qwen Code, Cursor, Antigravity, Kimi Code) and local OpenAI-compatible servers (Ollama, LM Studio, llama.cpp) to independently review phase plans. Produces structured REVIEWS.md with per-reviewer feedback.
 
@@ -1521,6 +1523,8 @@ Each reviewer is a **declared lane**: its binary, prompt and output channels, ti
 - REQ-REVIEW-05: Reviews MUST be consumable by `/gsd-plan-phase --reviews`
 - REQ-REVIEW-06: System MUST support project-level no-flag defaults via `review.default_reviewers`
 - REQ-REVIEW-07: Reviewer precedence MUST be explicit flags > `--all` > `review.default_reviewers` > all detected reviewers
+- REQ-REVIEW-11: `--plans <id,...>`, `--gaps` and `--unexecuted` MUST limit the prompt to the selected plans; an unknown or ambiguous id, or an empty selection, MUST stop the run before any reviewer is dispatched (#4863)
+- REQ-REVIEW-12: A scoped run MUST keep the previous `REVIEWS.md` under `## Prior Review Cycles`, newest cycles first while their review text totals at most 1 MiB, with older cycles counted in one line naming the plan ids only they reviewed, and MUST mark the carried text as quoted data; a run with no scope flag MUST review every live plan (#4863)
 
 **Produces:** `{phase}-REVIEWS.md` — Per-reviewer structured feedback
 
@@ -4697,6 +4701,18 @@ default location.
 
 ---
 
+### 5019. Lane Evidence Persist, Read and Clear
+
+**Command:** `gsd_run lane-evidence-persist <review-path> <suffix> <auto|once>` (block on stdin), `gsd_run lane-evidence-read <review-path>`, `gsd_run lane-evidence-clear <review-path> [--keep-auto]`
+
+**Purpose:** `/gsd-code-review` carries the external-reviewer evidence into the `code-review-fix` workflow's `--auto` re-reviews. The evidence is kept under the temp directory, keyed to the review file, so nothing is written into the project or its git metadata; the three verbs are its single owner.
+
+**Behavior:** a `--fix --auto` `code-review` run persists the block at dispatch (a dispatch with no evidence persists nothing and removes its lane directory; a run without `--fix --auto` persists nothing and keeps its single lane-directory removal in `commit_review`), `code-review-fix` reads it back before each re-review, and both clear it: `code-review` at `check_empty_scope` (any `--fix` run), in `commit_review` (with `--keep-auto`, which keeps an `--auto` state for the fixer loop only when REVIEW.md is valid; otherwise it clears it), and when the reviewer agent fails; `code-review-fix` at every exit after `REVIEW_PATH` is computed. The state is `<suffix>\n<auto|once>\n<block>`, where only a 6-character alphanumeric suffix names a `$TMPDIR/gsd-review-lanes-<suffix>` (`/tmp` when unset, `os.tmpdir()` on Windows) directory. A symlinked or foreign-owned state, a malformed state, a state that is not `auto`, a state whose lane directory is missing, or one idle for 6 hours is not read; a rejected state read prints a warning, and only a usable read refreshes the mtime. Clearing a malformed state removes the state file but keeps the lane directory it may name, because its suffix cannot be trusted. The verbs exit 0 whether or not there was anything to do; non-zero only for a usage error and, for `lane-evidence-persist`, an unreadable stdin block (the lane directory is kept under a `once` state that `commit_review` then clears; `commit_review` also removes the lane directory when a `--fix --auto` run with a valid REVIEW.md finds no readable state, while its shell holds `LANE_RUN_DIR`).
+
+**Reference:** [`lane-evidence-persist`, `lane-evidence-read`, `lane-evidence-clear`](COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear)
+
+---
+
 ### 5170. Gate Evidence and Verdict-Driven Exit Status
 
 **Purpose:** A gate that could not read its evidence used to behave exactly like a gate that read it and found nothing. A phase directory that failed to list, a plan that was a directory, an unreadable `COVERAGE.md` or a nested `plans/` that errored all collapsed to an empty string, an empty list or `false`, and the gate passed over content it never saw. Separately, the exit code was chosen verb by verb: `phase uat-passed` and `verify artifacts` printed a failing verdict and exited `0`, so a script that branched on `$?` shipped a failed phase (#4686). This is the third and fourth bullet of [ADR-5057](adr/5057-one-owner-per-workflow-verdict.md) §4 (epic #5056, #5170).
@@ -4780,6 +4796,28 @@ See [ADR-4795](adr/4795-advisor-prefilter-in-review-pipeline.md), [Enable the ad
 - REQ-SHIPGATE-03: `/gsd-complete-milestone` (preflight) and `/gsd-audit-milestone` (step 5.6) pass `--check-gates`.
 
 See [CLI tools](CLI-TOOLS.md) and [json-errors](json-errors.md).
+
+---
+
+### 6208. Session Advisor Notice
+
+**Config:** none. GSD reads Claude Code's own `advisorModel` setting and `CLAUDE_CODE_DISABLE_ADVISOR_TOOL`. It never writes either.
+
+**Purpose:** A Claude Code session advisor is inherited by every agent a GSD run spawns. Each advisor call re-sends the calling agent's full transcript to the advisor model, uncached. Nothing in a run said so, so a user could pay for an advisor on every subagent without knowing one was set (#6208). The reverse case is a long `budget` or `balanced` run with no advisor, where the model-profiles guidance recommends one (#4796). Both now get one line at the start of the run.
+
+**Seam:** The Session Advisor Module (`src/session-advisor.cts`) reads `advisorModel` through the Claude Settings Sources Module (`src/claude-settings-sources.cts`). That module is the settings reader the #4747 workflow kill switches already used, moved out of the orchestration router so both consumers share it. `init.plan-phase`, `init.execute-phase` and `init.debug` carry the line as `advisor_notice`, and each workflow prints it verbatim. `resolve-model` carries an active advisor as `host_modifiers.advisor`.
+
+**Requirements:**
+- REQ-ADVNOTE-01: On Claude Code with an advisor set, plan-phase, execute-phase and debug print one line. It names the advisor model, says every spawned agent inherits it (subject to the pairing check), says each call re-sends the agent's full transcript uncached, and names `/advisor off` and `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`.
+- REQ-ADVNOTE-02: On Claude Code with no advisor set, execute-phase and debug print one line under the `budget` or `balanced` profile. It points to "When it's worth enabling" in model-profiles.md, states the same per-call cost, and makes no cache-amortization claim. Plan-phase and other profiles print nothing.
+- REQ-ADVNOTE-03: `advisorModel` is read in Claude Code's precedence order: managed (including `managed-settings.d/*.json`), project-local, project, user. `CLAUDE_CODE_DISABLE_ADVISOR_TOOL` (anything but empty, `0` or `false`) counts as no advisor and prints nothing.
+- REQ-ADVNOTE-04: The line is suppressed in three cases: a settings file at or above the winning scope cannot be parsed, the winning value is not a 1–200 character model id (the same id rule `gsd-tools` applies to model pins) in `A-Za-z0-9._:/@-`, or the runtime is not Claude Code. The value is never echoed.
+- REQ-ADVNOTE-05: `resolve-model` adds `host_modifiers: {advisor}` only when an advisor is active. `--raw` output and every payload without an advisor are unchanged.
+- REQ-ADVNOTE-06: The line never blocks a run and never sets anything.
+
+**Limits:** These cannot be seen from files, so GSD does not see them: an advisor set for one session with `--advisor`, a `--settings` file, and managed settings delivered by MDM or the Windows registry. Claude Code's pairing check, which skips an advisor ranked below a subagent's model, is not evaluated.
+
+See [Configuration: Claude Code session advisor](CONFIGURATION.md#claude-code-session-advisor-6208-4796) and the [advisor caveats](../gsd-core/references/model-profiles.md).
 
 ---
 
