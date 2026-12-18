@@ -1489,13 +1489,13 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'the host stop must sit outside the --wave-gated partial-wave section, or a plain run never reads it');
     assert.ok(guard < content.indexOf('<step name="verify_phase_goal">'),
       'the stop must come before verify_phase_goal');
-    assert.match(flat(content.substring(guard, guard + 400)), /never run `verify_phase_goal`/);
+    assert.match(flat(content.substring(guard, guard + 400)), /report the failed or incomplete plans, present the footer from `execute-phase\/steps\/wave-refresh\.md`, never run `verify_phase_goal`/);
   });
 
   test('#5966 row 7: the partial-wave text and its footer agree with the refresh', () => {
     const text = partial();
     assert.match(text, /# Continue remaining waves/, 'the footer still advertises the plain command');
-    assert.match(text, /A plain run re-reads at every wave boundary instead, and stops by the same rule below/,
+    assert.match(text, /A plain run re-reads at every wave boundary instead, and stops by the rule in `execute-phase\/steps\/wave-refresh\.md`/,
       'partial-wave must no longer read as the only re-read');
     assert.match(flat(refresh()), /This is the partial-wave rule \(`partial-wave\.md`\) applied to a plain run/);
   });
@@ -1588,8 +1588,8 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const fh = content.substring(content.indexOf('<failure_handling>'), content.indexOf('</failure_handling>'));
     assert.ok(fh.length > 0, 'failure_handling should exist');
     assert.ok(!/user chooses attempt or skip/.test(fh), '"attempt" meant dispatching a dependent whose predecessor failed');
-    assert.match(flat(fh), /its Wave 2 dependents are never dispatched in this run \(not ready while it has no SUMMARY, #4628; dropped by the refresh when the user continues past a failed spot-check\)/);
-    assert.match(flat(fh), /unless a retry completes it, a plain run's refresh stops on the dependents/,
+    assert.match(flat(fh), /its dependents are never dispatched in this run \(#4628\)/);
+    assert.match(flat(fh), /unless a retry completes it, a plain run's refresh stops on them/,
       'a successful retry must not stop the run on dependents that became ready');
     assert.ok(!/continuing may cascade into dependent plan failures/.test(content),
       'step 7.3 must not imply continuing dispatches dependents of a failed plan');
