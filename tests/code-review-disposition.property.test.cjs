@@ -48,7 +48,6 @@ const os = require('node:os');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { cleanup } = require('./helpers.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -74,7 +73,6 @@ const SCRIPT = shippedDispositionScript();
 
 function runOnce(dir, padded) {
   const res = runNode(['-e', SCRIPT], {
-    timeoutMs: PROBE_TIMEOUT_MS,
     env: {
       ...process.env,
       REVIEW_FILE: path.join(dir, padded + '-REVIEW.md'),

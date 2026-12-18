@@ -355,11 +355,9 @@ const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { runHook: runHookSeam } = require('./helpers/process-seam.cjs');
+const { requireExited, runHook: runHookSeam } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { spawnSync } = require('node:child_process');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { span } = require('./helpers/doc-bash-span.cjs');
 
@@ -512,9 +510,19 @@ describe('#4805 — discovery runs without any external search binary', { skip: 
 
   // Run `snippet` under `shell` with a PATH holding nothing, so any external command (find included) fails.
   function runWithoutBinaries(shell, args, snippet, cwd) {
-    const abs = spawnSync('sh', ['-c', `command -v ${shell}`], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS }).stdout.trim();
-    const r = spawnSync(abs, [...args, snippet], { cwd, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: tmpDir, path: emptyBin, base: {} }) });
-    return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+    const abs = requireExited(
+      runHookSeam('-c', [`command -v ${shell}`], { interpreter: 'sh' }),
+      `command -v ${shell}`,
+    ).stdout.trim();
+    const r = requireExited(
+      runHookSeam(args[0], [...args.slice(1), snippet], {
+        interpreter: abs,
+        cwd,
+        env: isolatedEnv({ home: tmpDir, path: emptyBin, base: {} }),
+      }),
+      `${shell} without binaries`,
+    );
+    return { status: r.exitCode, stdout: r.stdout, stderr: r.stderr };
   }
 
   const lines = (out) => out.split('\n').filter(Boolean).sort();
