@@ -24,14 +24,14 @@ const { createSkipUnless, platformSkip, skipUnless } = require('./helpers/bash-p
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const {
-  GIT_TIMEOUT_MS, PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS,
+  GIT_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS,
 } = require('./helpers/timeouts.cjs');
 
 // Every real-git fixture below runs under no developer or system git config (core.hooksPath,
 // status.showUntrackedFiles), so the stub, the fence and the real CLI see the same git settings.
 const GIT_CONFIG_OFF = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull };
 const T6_GIT_ENV = isolatedEnv({ home: os.tmpdir(), override: GIT_CONFIG_OFF });
-const T6_OPTS = { timeoutMs: PROBE_TIMEOUT_MS, env: T6_GIT_ENV };
+const T6_OPTS = { env: T6_GIT_ENV };
 const T6_GIT_OPTS = { timeoutMs: GIT_TIMEOUT_MS, env: T6_GIT_ENV };
 // The fence is POSIX bash: bash on PATH and not win32 (same gate as the property test).
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
@@ -1443,7 +1443,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
     while (end < lines.length && !/^```\s*$/.test(lines[end])) end++;
     const fence = lines.slice(start + 1, end).join('\n');
     const run = (inScope) => runHook('-c', [fence], {
-      interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS,
+      interpreter: 'bash',
       env: { ...process.env, FIX_STATUS: 'all_fixed', FINDINGS_IN_SCOPE: inScope, FIX_SCOPE: 'critical_warning',
         FIX_REPORT_PATH: 'x', REVIEW_PATH: 'y', PHASE_NUMBER: '1' },
     }).stdout;

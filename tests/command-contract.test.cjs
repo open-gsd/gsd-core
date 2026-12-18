@@ -37,7 +37,6 @@ const {
 } = require('../scripts/command-contract-helpers.cjs');
 
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 
 const LINT_SCRIPT = path.join(ROOT, 'scripts', 'lint-command-contract.cjs');
@@ -476,7 +475,7 @@ describe('#3560 — rule 6 fails the build on a real orphan', () => {
   }
 
   function runLint(dir) {
-    return runNode([LINT_SCRIPT, '--root', dir], { timeoutMs: PROBE_TIMEOUT_MS });
+    return runNode([LINT_SCRIPT, '--root', dir]);
   }
 
   test('clean fixture passes', (t) => {

@@ -16,7 +16,6 @@ const LINT_SCRIPT = path.join(ROOT, 'scripts', 'changeset', 'lint.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 /**
  * Build a minimal temp git repo shaped like a PR branch:
@@ -80,7 +79,6 @@ function runLint(repoDir) {
     {
       cwd: repoDir,
       env: { ...process.env, GITHUB_BASE_REF: 'main', GITHUB_EVENT_PATH: '' },
-      timeoutMs: PROBE_TIMEOUT_MS,
     },
   );
   let report = {};
@@ -105,7 +103,6 @@ function runLintWithPrEvent(repoDir, prNumber) {
     {
       cwd: repoDir,
       env: { ...process.env, GITHUB_BASE_REF: 'main', GITHUB_EVENT_PATH: eventPath },
-      timeoutMs: PROBE_TIMEOUT_MS,
     },
   );
   let report = {};
@@ -136,7 +133,6 @@ function runLintWithRefs(repoDir, { headRef, baseRef, headRepo }) {
     {
       cwd: repoDir,
       env: { ...process.env, GITHUB_BASE_REF: 'main', GITHUB_EVENT_PATH: eventPath, GITHUB_REPOSITORY: THIS_REPO },
-      timeoutMs: PROBE_TIMEOUT_MS,
     },
   );
   let report = {};
