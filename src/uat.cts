@@ -1593,15 +1593,16 @@ function checkRecordCandidate(before: string, after: string, input: RecordUatRes
   if ((written.has('reason') && gate.reason !== written.get('reason')) || gate.deferred !== deferred) {
     fail(`phase uat-passed reads test ${n}'s reason as \`${gate.reason}\``);
   }
-  const gateGap = (status: string): boolean => now.gate.gapEntries.some((e) => e.test === n && e.status.toLowerCase() === status);
+  const gateGap = (matches: (status: string) => boolean): boolean => now.gate.gapEntries.some((e) => e.test === n && matches(e.status));
   const item = now.audit.items.find((i) => i.test === n && i.result === input.result);
-  if (input.result !== 'pass' && !item && !(input.result === 'issue' && gateGap('resolved'))) {
+  // audit-uat drops an issue whose gap reads resolved by its leading keyword (#7046), so the excuse reads it the same way.
+  if (input.result !== 'pass' && !item && !(input.result === 'issue' && gateGap((s) => leadingStatusKeyword(s) === 'resolved'))) {
     fail(`audit-uat lists no \`${input.result}\` item for test ${n}`);
   }
   if (item && (item.reason !== written.get('reason') || item.blocked_by !== written.get('blocked_by') || (item.category === 'deferred') !== deferred)) {
     fail(`audit-uat reads test ${n} as ${JSON.stringify({ reason: item.reason, blocked_by: item.blocked_by, category: item.category })}`);
   }
-  if (input.result === 'issue' && !(gateGap('failed') && now.audit.items.some((i) => i.test === n && i.result.toLowerCase() === 'failed'))) {
+  if (input.result === 'issue' && !(gateGap((s) => s.toLowerCase() === 'failed') && now.audit.items.some((i) => i.test === n && i.result.toLowerCase() === 'failed'))) {
     fail(`phase uat-passed and audit-uat do not both read a failed \`## Gaps\` entry for test ${n}`);
   }
   const rowsIn = (text: string): Map<number, string> =>
@@ -1720,7 +1721,7 @@ function recordUatResult(
         ...[...next.matchAll(/gap_id:[ \t]*["']?([\w.-]+)["']?/g)].map((m) => m[1]),
       ]);
       const base = `G-${input.phaseNum}-${n}`;
-      const regression = forTest.some((e) => entryValue(e.fields, 'status')?.toLowerCase() === 'resolved');
+      const regression = forTest.some((e) => leadingStatusKeyword(entryValue(e.fields, 'status')) === 'resolved');
       gapId = base;
       if (regression || taken.has(base)) {
         let k = 2;
