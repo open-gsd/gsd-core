@@ -692,7 +692,7 @@ function _spawnResult(result: { error?: NodeJS.ErrnoException | null; status?: n
 // #5548: owned by read-only-git-env.cts (its default base is scrubbed); re-exported for callers.
 export { GIT_LOCATION_ENV_VARS, scrubGitLocationEnv } from './read-only-git-env.cjs';
 
-export function execGit(args: string[], opts: { cwd?: string; env?: Record<string, string>; timeout?: number } = {}): SpawnResultOutput {
+export function execGit(args: string[], opts: { cwd?: string; env?: Record<string, string>; timeout?: number; maxBuffer?: number } = {}): SpawnResultOutput {
   // Non-interactive defaults: a hung credential prompt or terminal-input
   // probe must surface as a timeout, not block the tool forever. Callers
   // can override via opts.env.
@@ -721,6 +721,7 @@ export function execGit(args: string[], opts: { cwd?: string; env?: Record<strin
     stdio: 'pipe',
     timeout: opts.timeout ?? 10_000,
     windowsHide: true,
+    ...(opts.maxBuffer !== undefined ? { maxBuffer: opts.maxBuffer } : {}),
   });
   return _spawnResult(result, 'git');
 }
@@ -1678,6 +1679,16 @@ function readPriorMarkdown(filePath: string, encoding: BufferEncoding): string |
   }
 }
 
+/**
+ * The `prior` that `platformWriteSync` normalizes a write against when the caller passes
+ * none: the document at `filePath` for a `.md` target, under the bounds of
+ * readPriorMarkdown, and undefined otherwise. A caller that predicts what the write will
+ * persist (generate-claude-md --auto, #7040) takes it from here, so the two agree.
+ */
+export function markdownWritePrior(filePath: string, encoding: BufferEncoding = 'utf-8'): string | undefined {
+  return path.extname(filePath).toLowerCase() === '.md' ? readPriorMarkdown(filePath, encoding) : undefined;
+}
+
 /** Collisions tolerated while creating a temp file before giving up (#5759). */
 const EXCLUSIVE_TEMP_ATTEMPTS = 5;
 
@@ -2215,8 +2226,8 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
   opts.writeSeams?.afterPathWalk?.();
   // #5165: a Markdown write is scoped to what it changed relative to the file it replaces.
   let prior = opts.prior;
-  if (prior === undefined && opts.verbatim !== true && path.extname(filePath).toLowerCase() === '.md') {
-    prior = readPriorMarkdown(filePath, opts.encoding ?? 'utf-8');
+  if (prior === undefined && opts.verbatim !== true) {
+    prior = markdownWritePrior(filePath, opts.encoding ?? 'utf-8');
   }
   const { content: normalized, encoding } = normalizeContent(filePath, content, { ...opts, prior });
   if (opts.allowSpecialTarget === true) {

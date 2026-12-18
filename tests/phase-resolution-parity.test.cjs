@@ -31,7 +31,7 @@ const fs = require('fs');
 const path = require('path');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 
-const { findPhaseInternal } = require('../gsd-core/bin/lib/phase-locator.cjs');
+const { findPhaseInternal, resolvePhase } = require('../gsd-core/bin/lib/phase-locator.cjs');
 const { detectSignals } = require('../gsd-core/bin/lib/smart-entry.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
@@ -169,11 +169,15 @@ describe('#2528 resolution-path parity — locator / find-phase / phase-plan-ind
         fs.writeFileSync(path.join(dir, `${padded}-01-PLAN.md`), '---\nwave: 1\n---\n');
       }
 
-      // ── Path 1: the shared locator (findPhaseInternal → searchPhaseInDir) ─
+      // ── Path 1: the shared locator (ADR-7241: resolvePhase owns the record;
+      // findPhaseInternal is its directory projection, null unless one resolves) ─
+      const record = resolvePhase(stubProjectContext(tmpDir), query);
       const located = findPhaseInternal(stubProjectContext(tmpDir), query);
-      const locatorDir =
-        located && located.found ? path.basename(located.directory) : null;
-      const locatorAmbiguous = Boolean(located && located.ambiguous_matches);
+      const locatorDir = record.status === 'directory' ? path.basename(record.phase.directory) : null;
+      const locatorAmbiguous = record.status === 'ambiguous';
+      const locatorCandidates = record.candidates;
+      assert.deepStrictEqual(located, record.status === 'directory' ? record.phase : null,
+        'findPhaseInternal is the record\'s directory projection');
 
       // ── Path 2: find-phase ────────────────────────────────────────────────
       const findRes = runGsdTools(`find-phase ${query}`, tmpDir);
@@ -202,7 +206,7 @@ describe('#2528 resolution-path parity — locator / find-phase / phase-plan-ind
         assert.ok(findAmbiguous, 'find-phase must surface ambiguity');
         assert.ok(idxAmbiguous, 'phase-plan-index must surface ambiguity');
         assert.deepStrictEqual(
-          [...(located.ambiguous_matches || [])].sort(),
+          [...locatorCandidates].sort(),
           [...(findOut.ambiguous_matches || [])].sort(),
           'locator and find-phase must list the same candidates',
         );
@@ -217,7 +221,7 @@ describe('#2528 resolution-path parity — locator / find-phase / phase-plan-ind
         // parity still requires is that it picks from the SAME candidate set —
         // so a failure in any ambiguous candidate must be reachable, and a
         // failure outside the set must not be.
-        const candidates = [...(located.ambiguous_matches || [])].map((c) => path.basename(c));
+        const candidates = [...locatorCandidates].map((c) => path.basename(c));
         assert.ok(
           smartEntrySeesFailureIn(tmpDir, dirs, candidates),
           'smart-entry must resolve into the ambiguous candidate set',

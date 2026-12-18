@@ -12,7 +12,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const {
   createTempProject,
@@ -287,7 +286,7 @@ describe('ADR-1817 Phase 2: `state rebuild` CLI subcommand dispatch (criterion #
     // so invoke gsd-tools directly to capture both streams separately.
     const r = runNode(
       [TOOLS_PATH, 'state', 'rebuild', '--verbose'],
-      { cwd, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd },
     );
     throwIfFailed(r, 'gsd-tools state rebuild --verbose');
     const stdout = r.stdout;
