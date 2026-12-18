@@ -2,8 +2,6 @@
 
 The whole execute:pre dispatch, extracted from the host's `discover_and_group_plans` step (#5848; the host file carries a frozen pre-phase-6 byte ceiling, #1168, so dispatch lives here). The host reaches this step once, after plan discovery and before STATE.md records the phase start. For gates it mirrors `wave-post-gate-hooks.md`. The difference is what a block stops: here it stops the whole phase before any plan is dispatched and before STATE.md records the phase start.
 
-A run that dispatches nothing must leave STATE.md Current Position, Status and Last activity unchanged.
-
 The host's `state.begin-phase` update has one follow-up, in the last section of this file. Run it on every execute path, also when no hook is active.
 
 ```bash
