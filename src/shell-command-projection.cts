@@ -1647,19 +1647,22 @@ export function retryRenameSync(fromPath: string, toPath: string): void {
 const MAX_PRIOR_BYTES = 2 * 1024 * 1024;
 
 /**
- * The Markdown document a write replaces, or undefined when there is none worth
- * diffing against: no file, not a regular file (a FIFO or device reports size 0
- * and would block or never end), unreadable, or larger than MAX_PRIOR_BYTES. The
- * bound is enforced on the bytes actually read from one open descriptor, so a
- * file that grows after the check cannot exceed it.
+ * The bounded regular-file reader: the text of `filePath`, or undefined when there is
+ * none worth reading: no file, not a regular file (a FIFO or device reports size 0
+ * and would block or never end), unreadable, or larger than maxBytes (MAX_PRIOR_BYTES unless a caller
+ * passes a smaller bound). The bound is enforced on the bytes actually read from one open descriptor, so a
+ * file that grows after the check cannot exceed it. Callers: the scoped Markdown
+ * write's read of the `prior` document it replaces, readCarry's read of the
+ * `init --ws` carry file in active-workstream-store, and readEscalation's read of the escalation record.
+ * The last two pass `noFollow`: a link at the path is refused, O_NOFOLLOW where the platform has it.
  */
-function readPriorMarkdown(filePath: string, encoding: BufferEncoding): string | undefined {
+export function readBoundedRegularFile(filePath: string, encoding: BufferEncoding, maxBytes = MAX_PRIOR_BYTES, noFollow = false): string | undefined {
   let fd: number | undefined;
   try {
     // O_NONBLOCK keeps opening a FIFO from waiting for a writer; it is absent on Windows.
-    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOCTTY ?? 0));
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOCTTY ?? 0) | (noFollow ? (fs.constants.O_NOFOLLOW ?? 0) : 0));
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_PRIOR_BYTES) return undefined;
+    if (!stat.isFile() || stat.size > maxBytes) return undefined;
     // One byte of headroom: reading it means the file grew past what was measured.
     const buffer = Buffer.alloc(stat.size + 1);
     let length = 0;
@@ -1671,7 +1674,7 @@ function readPriorMarkdown(filePath: string, encoding: BufferEncoding): string |
     if (length > stat.size) return undefined;
     return buffer.toString(encoding, 0, length);
   } catch {
-    return undefined; // no prior document (new file or unreadable): normalize it whole
+    return undefined; // absent, unreadable or refused: the caller decides what no text means
   } finally {
     if (fd !== undefined) {
       try { fs.closeSync(fd); } catch { /* already closed */ }
@@ -1682,11 +1685,11 @@ function readPriorMarkdown(filePath: string, encoding: BufferEncoding): string |
 /**
  * The `prior` that `platformWriteSync` normalizes a write against when the caller passes
  * none: the document at `filePath` for a `.md` target, under the bounds of
- * readPriorMarkdown, and undefined otherwise. A caller that predicts what the write will
+ * readBoundedRegularFile, and undefined otherwise. A caller that predicts what the write will
  * persist (generate-claude-md --auto, #7040) takes it from here, so the two agree.
  */
 export function markdownWritePrior(filePath: string, encoding: BufferEncoding = 'utf-8'): string | undefined {
-  return path.extname(filePath).toLowerCase() === '.md' ? readPriorMarkdown(filePath, encoding) : undefined;
+  return path.extname(filePath).toLowerCase() === '.md' ? readBoundedRegularFile(filePath, encoding) : undefined;
 }
 
 /** Collisions tolerated while creating a temp file before giving up (#5759). */

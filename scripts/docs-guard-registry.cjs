@@ -232,6 +232,7 @@ const DOCS_GUARD_TESTS = {
   // Walks docs/adr/ as a directory (builds/reads docs/adr/README.md and
   // fixture ADRs throughout) and separately reads docs/contributor-standards.md.
   'tests/adr-index-gate.test.cjs': ['docs/adr/', 'docs/contributor-standards.md'],
+  'tests/agent-model-guard-vocabulary.test.cjs': ['docs/CONFIGURATION.md'],
 
   // Walks docs/features/ as a directory (the fragment corpus) and asserts the
   // committed docs/FEATURES.md equals the generated projection of it (#3840).
