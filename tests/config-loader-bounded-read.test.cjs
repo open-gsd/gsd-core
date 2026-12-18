@@ -22,7 +22,6 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, TOOLS_PATH, installSpawnEnv } = require('./helpers.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -130,7 +129,6 @@ describe('#5759 parity — absent, corrupt, precedence are unchanged', () => {
     const r = runNode([TOOLS_PATH, 'resolve-model', 'gsd-executor', '--ws', 'ws1'], {
       cwd: tmpDir,
       env: installSpawnEnv({ GSD_RUNTIME: 'claude', GSD_WORKSTREAM: '' }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
     assert.strictEqual(r.exitCode, 0, r.summary);
@@ -143,7 +141,6 @@ describe('#5759 parity — absent, corrupt, precedence are unchanged', () => {
     const r = runNode([TOOLS_PATH, 'resolve-model', 'gsd-executor', '--ws', 'ws1'], {
       cwd: tmpDir,
       env: installSpawnEnv({ GSD_RUNTIME: 'claude', GSD_WORKSTREAM: '' }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
     assert.strictEqual(r.exitCode, 0, r.summary);

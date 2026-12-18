@@ -6,12 +6,13 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fc = require('fast-check');
-const { runHook: runHookSeam } = require('./helpers/process-seam.cjs');
+const { runSeamAsync } = require('./helpers/process-seam.cjs');
 const {
   HOOK_PATH,
   ON_CRASH_ENV,
   hookEnv,
   runHook,
+  countInChildAsync,
   read,
   grep,
   bash,
@@ -834,35 +835,38 @@ describe('gsd-secret-read-guard: gsd-debugger CLI spawn (#5214)', () => {
 
   // #5628: the `timeout DURATION` unwrap used to copy the remaining word list
   // twice per wrapper, so cost grew with the square of the wrapper count.
+  // #7259: measure work (array elements copied), not milliseconds, so a loaded
+  // host cannot kill the child at a tight wall-clock bound. Linear unwrap copies
+  // ~1.4 elements/char (~1.47M at 1 MiB); quadratic unwrap copies ~44B.
   const MAX_COMMAND_BYTES = 1024 * 1024;
-  const TAIL = 'claude --agent gsd-debugger';
-  const padded = (bytes) => 'timeout 1 '.repeat(Math.floor((bytes - TAIL.length) / 10)) + TAIL;
-  // A kill bound, not an elapsed-time assertion: a linear walk finishes in
-  // ~0.2 s at 1 MiB, the quadratic one took 6 s on a fast machine (triage) and
-  // ~20 s on a slower one, and OpenCode/Kilo kill a hook at 8 s. This bound sits
-  // below every quadratic measurement and ~20x above the linear one, so a fast
-  // host cannot pass pre-fix; the shared probe norm is too loose for that.
-  const LINEAR_WALK_KILL_BOUND_MS = 4000;
+  // Self-contained (no closure): the 1 MiB row ships its source to a child process, which builds the command there.
+  const padded = (bytes, tail = 'claude --agent gsd-debugger') => 'timeout 1 '.repeat(Math.floor((bytes - tail.length) / 10)) + tail;
 
-  test('blocks: 1 MiB of leading timeout wrappers finishes inside the hook budget', () => {
-    const r = runHookSeam(HOOK_PATH, [], {
-      input: JSON.stringify(bash(padded(MAX_COMMAND_BYTES - 1))),
-      env: hookEnv(),
-      timeoutMs: LINEAR_WALK_KILL_BOUND_MS,
-    });
-    assertBlocked({ status: r.exitCode, stdout: r.stdout, stderr: r.stderr }, '1 MiB padded', { code: 'debugger-cli-spawn', tool: 'Bash' });
+  // #7259: the 1 MiB rows run the hook through runSeamAsync (no kill bound), payload piped as stdin.
+  const runHookAsync = async (payload) => {
+    const r = await runSeamAsync(process.execPath, [HOOK_PATH], { input: JSON.stringify(payload), env: hookEnv() });
+    return { status: r.exitCode, stdout: r.stdout, stderr: r.stderr };
+  };
+
+  test('blocks: 1 MiB of leading timeout wrappers copies array elements linear in the command', async () => {
+    // Source text, not a closure: countInChildAsync passes it to measureProgram, which embeds it as `(${build})()` in the child's program.
+    const build = `() => (${padded})(${MAX_COMMAND_BYTES - 1})`;
+    const cmd = padded(MAX_COMMAND_BYTES - 1);
+    const cap = 64 * cmd.length;
+    const counted = await countInChildAsync(build, cap);
+    assert.ok(!counted.capped && counted.elements <= cap, `${counted.elements} array elements for ${cmd.length} characters`);
+    assert.equal(counted.verdict?.code, 'debugger-cli-spawn');
+
+    const r = await runHookAsync(bash(cmd));
+    assertBlocked(r, '1 MiB padded', { code: 'debugger-cli-spawn', tool: 'Bash' });
   });
 
   // limit: still scanned (debugger verdict); limit+1: denied unscanned by the cap.
   for (const [bytes, code] of [[MAX_COMMAND_BYTES, 'debugger-cli-spawn'], [MAX_COMMAND_BYTES + 1, 'command-too-large']]) {
-    test(`a ${bytes}-byte command is denied as ${code}`, () => {
+    test(`a ${bytes}-byte command is denied as ${code}`, async () => {
       const base = padded(bytes);
-      const r = runHookSeam(HOOK_PATH, [], {
-        input: JSON.stringify(bash(base + ' '.repeat(bytes - base.length))),
-        env: hookEnv(),
-        timeoutMs: LINEAR_WALK_KILL_BOUND_MS,
-      });
-      assertBlocked({ status: r.exitCode, stdout: r.stdout, stderr: r.stderr }, `${bytes} bytes`, { code });
+      const r = await runHookAsync(bash(base + ' '.repeat(bytes - base.length)));
+      assertBlocked(r, `${bytes} bytes`, { code });
     });
   }
 

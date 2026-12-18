@@ -22,7 +22,6 @@ const fc = require('fast-check');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runNode, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const {
   classifyIdentityProbe,
@@ -302,7 +301,7 @@ describe('explainVerdict', () => {
 
 describe('runtime-identity verb', () => {
   test('emits a parseable payload naming this package', () => {
-    const r = runNode([GSD_TOOLS, 'runtime-identity'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([GSD_TOOLS, 'runtime-identity']);
     assert.equal(r.outcome, OUTCOME.EXITED);
     assert.equal(r.exitCode, 0);
     const parsed = JSON.parse(r.stdout);
@@ -311,12 +310,12 @@ describe('runtime-identity verb', () => {
   });
 
   test('the real verb output classifies as ok', () => {
-    const r = runNode([GSD_TOOLS, 'runtime-identity'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([GSD_TOOLS, 'runtime-identity']);
     assert.equal(classifyIdentityProbe({ stdout: r.stdout, exitCode: r.exitCode }).reason, 'ok');
   });
 
   test('--raw emits the same identity on a single line', () => {
-    const r = runNode([GSD_TOOLS, 'runtime-identity', '--raw'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([GSD_TOOLS, 'runtime-identity', '--raw']);
     assert.equal(r.exitCode, 0);
     assert.equal(r.stdout.trim().split('\n').length, 1);
     assert.equal(JSON.parse(r.stdout).packageName, EXPECTED_PACKAGE_NAME);
@@ -348,7 +347,6 @@ describe('launcher resolver: PATH branch prefers the collision-free bin', () => 
       // before sourcing anything — making every assertion here vacuous.
       interpreter: '/bin/sh',
       cwd: dir,
-      timeoutMs: PROBE_TIMEOUT_MS,
       // PATH holds ONLY our fixture bin, so a real gsd_run installed on the
       // developer's machine cannot silently satisfy the resolver and turn a
       // failing case green.
@@ -503,7 +501,7 @@ describe('IDENTITY_RAW_PREFIX — the anchor the shell matches on', () => {
   // order or serialization ever changed, the preamble would silently stop
   // verifying a legitimate install and warn on every run.
   test('the real --raw payload starts with the prefix', () => {
-    const r = runNode([GSD_TOOLS, 'runtime-identity', '--raw'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([GSD_TOOLS, 'runtime-identity', '--raw']);
     assert.equal(r.exitCode, 0);
     assert.equal(r.stdout.startsWith(IDENTITY_RAW_PREFIX), true);
   });
@@ -575,7 +573,6 @@ function makeIdentityFixture() {
       // so a bare `sh` would not resolve and every assertion would be vacuous.
       interpreter: '/bin/sh',
       cwd: dir,
-      timeoutMs: PROBE_TIMEOUT_MS,
       // PATH holds only the fixture bin (plus a node symlink) so a real gsd_run
       // on the developer's machine cannot satisfy the resolver instead.
       env: isolatedEnv({ home: dir, path: binDir, base: {}, override: { RUNTIME_DIR: dir } }),
