@@ -2257,6 +2257,17 @@ describe('pruneQuickTaskRows (#6389)', () => {
     });
   }
 
+  // The keep count is checked first: an empty document never turns an invalid count into "nothing to prune".
+  for (const bad of [-1, 1.5, NaN]) {
+    test(`an empty document with an invalid keep count (${String(bad)}) is refused, never as the absent sentinel`, () => {
+      for (const empty of ['', '\n']) {
+        const result = pruneQuickTaskRows(empty, bad);
+        assert.equal(result.ok, false);
+        assert.notEqual(result.reason, QUICK_TASKS_SECTION_ABSENT);
+      }
+    });
+  }
+
   test('property: kept + moved rows are the original rows in order, and the rest of the file is unchanged', () => {
     const cell = fc.string({ unit: fc.constantFrom('a', 'Z', '0', ' ', '-', '[', ']', 'é', '\\|'), maxLength: 8 });
     const row = fc.tuple(cell, cell).map(([a, b]) => `| ${a.trim() || 'x'} | ${b} | d | c | — |`);
