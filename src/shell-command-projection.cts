@@ -2505,12 +2505,15 @@ export function platformRestoreFileSync(
  * #5831: a file's exact bytes, or null when it does not exist. Opened
  * non-blocking and checked with fstat, so a FIFO or device at the path fails
  * with ENXIO instead of blocking the caller (who may hold a lock); a directory
- * fails with EISDIR. There is no size cap: the caller needs every byte. Other
- * read errors throw. With `noFollow` the final component is opened O_NOFOLLOW, so
- * a symlink there fails with ELOOP instead of being read through (no effect where
- * the platform has no O_NOFOLLOW).
+ * fails with EISDIR. There is no size cap unless `maxBytes` is given: then a
+ * file larger than that fails with EFBIG, checked on the descriptor before the
+ * read, and the read never takes more than `maxBytes + 1` bytes (a file that
+ * grows past the cap during the read fails the same way). Other read errors
+ * throw. With `noFollow` the final component is opened O_NOFOLLOW, so a symlink
+ * there fails with ELOOP instead of being read through (no effect where the
+ * platform has no O_NOFOLLOW).
  */
-export function platformReadBytesSync(filePath: string, opts: { noFollow?: boolean } = {}): Buffer | null {
+export function platformReadBytesSync(filePath: string, opts: { noFollow?: boolean; maxBytes?: number } = {}): Buffer | null {
   let fd: number;
   try {
     fd = fs.openSync(
@@ -2526,7 +2529,14 @@ export function platformReadBytesSync(filePath: string, opts: { noFollow?: boole
     const st = fs.fstatSync(fd);
     if (st.isDirectory()) throw Object.assign(new Error(`EISDIR: ${filePath} is a directory`), { code: 'EISDIR' });
     if (!st.isFile()) throw Object.assign(new Error(`ENXIO: ${filePath} is not a regular file — refusing to read it`), { code: 'ENXIO' });
-    return fs.readFileSync(fd);
+    if (opts.maxBytes === undefined) return fs.readFileSync(fd);
+    const tooLarge = () => Object.assign(new Error(`EFBIG: ${filePath} is larger than ${opts.maxBytes} bytes — refusing to read it`), { code: 'EFBIG' });
+    if (st.size > opts.maxBytes) throw tooLarge();
+    const buf = Buffer.alloc(opts.maxBytes + 1);
+    let total = 0;
+    for (let n; total < buf.length && (n = fs.readSync(fd, buf, total, buf.length - total, null)) > 0;) total += n;
+    if (total > opts.maxBytes) throw tooLarge();
+    return buf.subarray(0, total);
   } finally {
     try { fs.closeSync(fd); } catch { /* already closed */ }
   }

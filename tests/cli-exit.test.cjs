@@ -647,9 +647,11 @@ describe('regressions', () => {
       // #6043 (ADR-4908 §3) adds COMMIT_NOT_GIT_REPO and COMMIT_OUTSIDE_WORKTREE
       // for the commit verb's typed refusals: 30 -> 32.
       // #6399 adds STATE_PLANS_NO_LINE for `state begin-phase --plans` with nowhere to record the count: 32 -> 33.
-      // #6530 adds QUICK_RESUME_NOT_FOUND and QUICK_RESUME_AMBIGUOUS for `init.quick --resume`: 33 -> 35.
-      // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 35 -> 42.
-      assert.strictEqual(seen.reasonCount, 42);
+      // #6389 adds STATE_PRUNE_QUICK_BATCH_UNFINISHED and STATE_PRUNE_QUICK_TABLE_UNRECOGNIZED for
+      // `state prune --keep-recent-quick`'s refusals: 33 -> 35.
+      // #6530 adds QUICK_RESUME_NOT_FOUND and QUICK_RESUME_AMBIGUOUS for `init.quick --resume`: 35 -> 37.
+      // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 37 -> 44.
+      assert.strictEqual(seen.reasonCount, 44);
       assert.deepEqual(seen.keys, [
         'CONFIG_KEY_NOT_FOUND', 'CONFIG_NO_FILE', 'CONFIG_PARSE_FAILED', 'CONFIG_INVALID_KEY',
         'SDK_FAIL_FAST', 'SDK_UNKNOWN_COMMAND', 'SDK_MISSING_ARG', 'PHASE_NOT_FOUND',
@@ -661,6 +663,7 @@ describe('regressions', () => {
         'PICK_OUTPUT_NOT_JSON', 'SUMMARY_EXTRACT_UNPARSEABLE', 'VERIFICATION_STATUS_INVALID',
         'USAGE', 'UNKNOWN', 'PHASE_ID_COLLISION', 'AMBIGUOUS_PHASE_OWNER', 'PHASE_NAMING_NOT_CUSTOM',
         'COMMIT_NOT_GIT_REPO', 'COMMIT_OUTSIDE_WORKTREE', 'STATE_PLANS_NO_LINE',
+        'STATE_PRUNE_QUICK_BATCH_UNFINISHED', 'STATE_PRUNE_QUICK_TABLE_UNRECOGNIZED',
         'QUICK_RESUME_NOT_FOUND', 'QUICK_RESUME_AMBIGUOUS',
         'REVIEW_SCOPE_PLAN_NOT_FOUND', 'REVIEW_SCOPE_PLAN_AMBIGUOUS', 'REVIEW_SCOPE_PLAN_NAME_CLASH',
         'REVIEW_SCOPE_EMPTY', 'REVIEW_SCOPE_UNREADABLE', 'REVIEW_SCOPE_APPEND_REFUSED', 'REVIEW_SCOPE_WRITE_FAILED',

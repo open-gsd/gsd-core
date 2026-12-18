@@ -248,6 +248,7 @@ tests/project-skills-manifest.test.cjs	#6719: joins the tier: it lists a symlink
 tests/protected-branch-sequential-dispatch-6594.test.cjs	#6594: joins the tier: spawns bash and git through the process seam against fixture repos
 tests/prune-orphaned-worktrees.test.cjs	baseline (#6551)
 tests/quick-batch-command-router.stdin.test.cjs	baseline (#6551)
+tests/quick-batch.process.test.cjs	#6389: joins the tier: it plants a real FIFO with `mkfifo` and a symlink to it, and runs the BATCH.json reader and `state prune` in a child under a kill timer, FIFO behavior only a real macOS lane proves
 tests/quick-batch.test.cjs	baseline (#6551)
 tests/quick-branching.test.cjs	baseline (#6551)
 tests/quick-commit-boundary.test.cjs	baseline (#6551)
@@ -305,6 +306,7 @@ tests/smart-entry.unit.test.cjs	baseline (#6551)
 tests/stall-leftovers.test.cjs	baseline (#6551)
 tests/state-document.test.cjs	baseline (#6551)
 tests/state-io.test.cjs	#6146: joins the tier: its confinement cases create file, directory, dangling and symlinked-root links, real macOS signal for the realpath containment (/var vs /private/var temp roots)
+tests/state-prune.test.cjs	#6389: joins the tier: its write-hook fixtures are realpath'd (macOS /var -> /private/var), path behavior only a real macOS lane proves
 tests/state-transition.test.cjs	baseline (#6551)
 tests/state.platform.test.cjs	baseline (#6551)
 tests/state.test.cjs	baseline (#6551)

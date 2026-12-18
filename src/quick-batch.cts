@@ -43,7 +43,7 @@ import {
 import type { Result } from './write-set.cjs';
 import { collectSections } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
+import { posixNormalize, platformWriteSync, platformReadBytesSync } from './shell-command-projection.cjs';
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -168,6 +168,11 @@ const BATCH_SCHEMA_VERSION = 2;
  * leaves a batch it cannot read.
  */
 const BATCH_JSON_MAX_LENGTH = 1048576;
+/**
+ * #6389: the most UTF-8 bytes a `BATCH.json` within `BATCH_JSON_MAX_LENGTH` code units can take (3 per code unit),
+ * the bound `findUnprunableBatchItems` reads a manifest within (checked with fstat on the descriptor it reads).
+ */
+const BATCH_JSON_MAX_BYTES = 3 * BATCH_JSON_MAX_LENGTH;
 
 /** The full `BATCH.json` document. */
 interface QuickBatchManifest {
@@ -932,7 +937,8 @@ interface CompleteQuickItemFields {
  * BEFORE calling `appendQuickTaskRow` — that function itself has no
  * idempotency of its own), then marks the item `complete` in `BATCH.json`.
  * Both steps run inside ONE `withPlanningLock` transaction. A repeat call for
- * an already-complete item is a no-op (no re-append, no re-write).
+ * an already-complete item is a no-op (no re-append, no re-write), checked
+ * before its row is looked for (#6389).
  *
  * `warnings` passes through `appendQuickTaskRow`'s advisory warnings (#5830:
  * a description over `QUICK_TASK_DESCRIPTION_MAX_CHARS` is written in full
@@ -956,18 +962,21 @@ function completeQuickItem(
       const item = manifest.items.find((it) => it.quick_id === quickId);
       if (!item) return { ok: false, reason: `batch ${batchId} has no item ${quickId}` };
 
+      // #6389: an item already marked complete is a no-op, checked BEFORE looking for its row:
+      // `state prune --keep-recent-quick` can have moved that row to STATE-ARCHIVE.md, and
+      // re-appending it would put a pruned row back.
+      if (item.status === 'complete') {
+        return { ok: true, value: { appended: false, manifest, warnings: [] } };
+      }
+
       // #6531: the manifest write is prepared (upgraded and size-checked) before
       // the STATE row is appended, so a refused write leaves both files as they were.
-      let manifestText: string | null = null;
-      if (item.status !== 'complete') {
-        // The item this write completes counts as planned if the write upgrades.
-        if (manifest.schema_version === 1) upgradeToSchemaTwo(manifest, plannedAtUpgrade(manifest).add(quickId));
-        item.status = 'complete';
-        item.commit = fields.commit;
-        const text = serializeManifest(manifest);
-        if (!text.ok) return text;
-        manifestText = text.value;
-      }
+      // The item this write completes counts as planned if the write upgrades.
+      if (manifest.schema_version === 1) upgradeToSchemaTwo(manifest, plannedAtUpgrade(manifest).add(quickId));
+      item.status = 'complete';
+      item.commit = fields.commit;
+      const manifestText = serializeManifest(manifest);
+      if (!manifestText.ok) return manifestText;
 
       const statePath = planningPaths(ctx).state;
       const stateContent = fs.existsSync(statePath) ? fs.readFileSync(statePath, 'utf-8') : '';
@@ -988,9 +997,7 @@ function completeQuickItem(
         warnings = appendResult.value.warnings;
       }
 
-      if (manifestText !== null) {
-        platformWriteSync(batchManifestPath(ctx, batchId), manifestText);
-      }
+      platformWriteSync(batchManifestPath(ctx, batchId), manifestText.value);
 
       return { ok: true, value: { appended, manifest, warnings } };
     }, clock);
@@ -1249,7 +1256,95 @@ function resumeBatch(
   }
 }
 
+// ─── Items the quick prune must not run past (#6389) ──────────────────────────
+
+/** One batch item whose STATE row the quick prune must leave alone. */
+interface UnprunableBatchItem {
+  batchId: string;
+  quickId: string;
+  status: string;
+}
+
+/**
+ * The items of every batch under `<planning dir>/quick-batches/` (the directory `createBatch` writes, workstream-
+ * and project-aware through `planningDir`) that `state prune --keep-recent-quick` (#6389) must not run past, in
+ * directory-name order: every `pending` item (it can still run and append its row), and every `failed` or `blocked`
+ * item with a row already in `stateContent`. `completeQuickItem` completes either status too, and when its STATE
+ * write lands but its status write fails the item keeps its status with its row in STATE.md; `resumeBatch` completes
+ * it from that row, and a retried completion reads STATE.md only, so a pruned row would be appended again (#7006
+ * review). The row is matched by quick id alone, as `resumeBatch` and `completeQuickItem` match it: another task's
+ * row with that id (quick ids are 2 s time blocks) counts too, so a collision refuses and no row is lost. A failed or
+ * blocked item without a row does not count, so such a batch never blocks the prune for good.
+ *
+ * Fails closed (`{ok:false}`) on a manifest that cannot be read (a FIFO, device or directory there, or a link to
+ * one, is never opened for a blocking read; an absent `BATCH.json` is not a batch), is not JSON, has no `items`
+ * array, or has an item with a status outside the batch schema. No `quick-batches` directory means no batch.
+ */
+function findUnprunableBatchItems(ctx: ProjectContext, stateContent: string): Result<UnprunableBatchItem[]> {
+  requireProjectContext(ctx, 'findUnprunableBatchItems');
+  const batchesDir = path.join(planningDir(ctx), 'quick-batches');
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(batchesDir).sort();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { ok: true, value: [] };
+    return { ok: false, reason: `unable to read ${batchesDir}: ${(err as Error).message}` };
+  }
+  const unprunable: UnprunableBatchItem[] = [];
+  for (const name of entries) {
+    const entryPath = path.join(batchesDir, name);
+    let isDir: boolean;
+    try {
+      isDir = fs.statSync(entryPath).isDirectory();
+    } catch (err) {
+      return { ok: false, reason: `unable to read ${entryPath}: ${(err as Error).message}` };
+    }
+    if (!isDir) continue;
+    const manifestPath = path.join(entryPath, 'BATCH.json');
+    let raw: string;
+    try {
+      // Non-blocking: a FIFO or device (or a link to one) is refused as unreadable instead of blocking the prune. A
+      // link to a regular file is read through, as loadBatch reads it, so a batch resumeBatch would see is seen here.
+      // Bounded (#7006 review): the size is checked with fstat on the descriptor that is read, and the read takes at
+      // most BATCH_JSON_MAX_BYTES + 1 bytes, so a file swapped in after a path check, or one that grows during the
+      // read, is never read whole. The cap counts UTF-16 code units, as loadBatch counts them, and one code unit takes
+      // at most 3 UTF-8 bytes: a file over 3 x the cap in bytes is over the cap in code units too, and no file
+      // loadBatch reads is refused here.
+      const bytes = platformReadBytesSync(manifestPath, { maxBytes: BATCH_JSON_MAX_BYTES });
+      if (bytes === null) continue;
+      raw = bytes.toString('utf-8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EFBIG') {
+        return {
+          ok: false,
+          reason: `${manifestPath} is larger than the ${BATCH_JSON_MAX_BYTES} bytes a BATCH.json within the loader's ` +
+            `${BATCH_JSON_MAX_LENGTH}-character cap can have; it was not parsed`,
+        };
+      }
+      return { ok: false, reason: `unable to read ${manifestPath}: ${(err as Error).message}` };
+    }
+    const parsed = safeJsonParse(raw, { maxLength: BATCH_JSON_MAX_LENGTH, label: 'BATCH.json' });
+    const obj = parsed.ok ? parsed.value : null;
+    if (obj === null || typeof obj !== 'object' || Array.isArray(obj) || !Array.isArray((obj as Record<string, unknown>).items)) {
+      return { ok: false, reason: `${manifestPath} is not a readable batch manifest` };
+    }
+    const batchId = typeof (obj as Record<string, unknown>).batch_id === 'string' ? (obj as Record<string, string>).batch_id : name;
+    for (const it of (obj as { items: unknown[] }).items) {
+      const item = it as Record<string, unknown> | null;
+      if (item === null || typeof item !== 'object' || typeof item.status !== 'string' || !VALID_STATUSES.has(item.status)) {
+        return { ok: false, reason: `${manifestPath} has an item without a valid status` };
+      }
+      const quickId = typeof item.quick_id === 'string' ? item.quick_id : '?';
+      if (item.status === 'pending' || (item.status !== 'complete' && hasQuickTaskRow(stateContent, quickId))) {
+        unprunable.push({ batchId, quickId, status: item.status });
+      }
+    }
+  }
+  return { ok: true, value: unprunable };
+}
+
 export = {
+  findUnprunableBatchItems,
   parseTaskList,
   parseTaskListFromFile,
   allocateQuickIds,

@@ -408,7 +408,8 @@ const RULE_W026: Rule = {
  * and several workflows read the whole file into context. Advisory only:
  * the fix is a judgement about which history to archive, so `--repair` never
  * acts. The remedy names what each tool really covers: `state prune` archives
- * Decisions/Recently Completed but never the Quick Tasks table, and
+ * Decisions/Recently Completed, and the Quick Tasks rows only when given
+ * `--keep-recent-quick N` (#6389), and
  * `milestone archive-quick <version>` (#2142, the command `/gsd-cleanup`
  * calls, opt-in) resets that table whenever it moves at least one directory
  * from `.planning/quick/`. The trigger is the directories on disk, not the
@@ -416,8 +417,9 @@ const RULE_W026: Rule = {
  * directory. That reset (`resetQuickTaskRows`) drops every data row without
  * reading the Directory cell, so it also deletes the rows with no directory
  * (`/gsd-fast`), whose text is archived nowhere, even when no row links to
- * any of the moved directories; the remedy says to copy them out (or trim
- * them) BEFORE running `archive-quick`.
+ * any of the moved directories; the remedy says to archive them with
+ * `state prune --keep-recent-quick 0` (or copy them out) BEFORE running
+ * `archive-quick`.
  * Fires only when the file is MORE than 3x the target, so a file modestly
  * over the target stays quiet.
  */
@@ -439,13 +441,14 @@ const RULE_W031: Rule = {
           `STATE.md is ${lines} lines, more than ${STATE_MD_OVERSIZE_FACTOR}x its ` +
           `${STATE_MD_LINE_TARGET}-line target — it is a digest, not an archive`,
         remedy: adviseRemedy(
-          'Run `gsd-tools state prune` to archive old Decisions/Recently Completed entries (it does not touch the Quick Tasks table). ' +
-          'For the Quick Tasks table, `gsd-tools milestone archive-quick <version>` moves every directory under .planning/quick/ into ' +
+          'Run `gsd-tools state prune` to archive old Decisions and Recently Completed entries, and add `--keep-recent-quick N` ' +
+          'to move all but the newest N Quick Tasks rows into STATE-ARCHIVE.md, unchanged (rows without a task directory included). ' +
+          '`gsd-tools milestone archive-quick <version>` instead moves every directory under .planning/quick/ into ' +
           'milestones/<version>-quick/ and then resets the table. ' +
-          'The reset runs whenever at least one directory exists under .planning/quick/, whether or not a row links to it, ' +
+          'The reset runs whenever at least one directory exists under .planning/quick/, whether or not a table row links to it, ' +
           'and it deletes every row, including rows without a task directory (logged by /gsd-fast), ' +
-          'so copy them out (or trim them) before running archive-quick. ' +
-          'When .planning/quick/ holds no directory, archive-quick leaves the table alone, so trim it by hand',
+          'so run `gsd-tools state prune --keep-recent-quick 0` (or copy the rows out) before running archive-quick. ' +
+          'When .planning/quick/ holds no directory, archive-quick leaves the table alone',
         ),
       },
     ];

@@ -267,6 +267,15 @@
         "shell-command-projection-path-sep.test.cjs"
       ],
       "issue": "#3854 — the tight-list suite pins the markdown write-normalizer's blank-line policy through the exported normalizeContent/platformWriteSync seam; a distinct concern from dispatch routing and path separation"
+    },
+    "quick-batch": {
+      "files": [
+        "quick-batch.process.test.cjs",
+        "quick-batch.property.test.cjs",
+        "quick-batch.test.cjs"
+      ],
+      "issue": "6389",
+      "justification": "#6389 (review of #7006, Minor 5): the named-pipe cases plant a FIFO with mkfifo and run the BATCH.json reader and state prune in a child under a kill timer, so they are the process-contract part of the quick-batch suite and go in its .process.test.cjs sibling (TESTING-STANDARDS.md, tests rule 2: a reader meeting a named pipe), as phase and state did under ADR-6315 item 16."
     }
   }
 }
