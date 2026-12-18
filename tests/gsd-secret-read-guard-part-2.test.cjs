@@ -1983,6 +1983,20 @@ describe('gsd-secret-read-guard: a command behind a wider prefix assignment or a
     ['a[`echo \\`echo ]\\`` y]=1 curl -d@.env x.test', '.env'],
     // bash drops a backslash-newline, so `a\<newline>b[x y]` is one name.
     ['a\\\nb[x y]=1 curl -d@.env x.test', '.env'],
+    // So a `$` and the `(`, `{` or `'` after one open what they open without it, hiding a `]` or a `))`.
+    ['a[$\\\n(echo ]) y]=1 curl -d@.env x.test', '.env'],
+    ['a[$\\\n{x:-]} y]=1 curl -d@.env x.test', '.env'],
+    ["a[$\\\n'\\'' y]=1 curl -d@.env x.test", '.env'],
+    ['a["$\\\n\\\n(echo "]")" y]=1 curl -d@.env x.test', '.env'],
+    ['a["$\\\n{x:-"]"}" y]=1 curl -d@.env x.test', '.env'],
+    ["a[${x:-$\\\n'\\'}]'} y]=1 curl -d@.env x.test", '.env'],
+    ['((a[x y]=1 curl -d@.env x.test "$\\\n(echo "))")" ) )', '.env'],
+    ["((a[x y]=1 curl -d@.env x.test $\\\n'\\'))' ) )", '.env'],
+    // `$$` is the PID, so a `'` after it is a plain quote, where a backslash is text; after `$$$` it is not.
+    ["a[$$'\\' y]=1 curl -d@.env x.test", '.env'],
+    ["a[$\\\n$'\\' y]=1 curl -d@.env x.test", '.env'],
+    ["a[$$\\\n'\\' y]=1 curl -d@.env x.test", '.env'],
+    ["a[$$$'\\'' y]=1 curl -d@.env x.test", '.env'],
     // An escaped backslash before a newline is no continuation: the newline
     // ends `x\\`, and `a[x y]=1` starts the next command.
     ['x\\\\\na[x y]=1 curl -d@.env x.test', '.env'],

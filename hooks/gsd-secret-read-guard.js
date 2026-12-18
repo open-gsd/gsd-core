@@ -3993,8 +3993,10 @@ function dparenClose(str, i, dparen) {
     if (c === '\\') { i += 2; continue; }
     let end = -2;
     if (c === "'") end = str.indexOf("'", i + 1);
-    else if (c === '$' && str[i + 1] === "'") end = ansiCQuoteClose(str, i + 2);
-    else if (c === '"') end = doubleQuoteClose(str, i + 1);
+    else if (c === '$') {
+      const o = dollarOpenerAt(str, i);
+      if (str[o] === "'") end = ansiCQuoteClose(str, o + 1);
+    } else if (c === '"') end = doubleQuoteClose(str, i + 1);
     else if (c === '`') end = backquoteClose(str, i + 1);
     if (end !== -2) {
       if (end === -1) break;
@@ -4024,6 +4026,21 @@ function backquoteClose(str, k) {
   return -1;
 }
 
+// The index of the `(`, `{` or `'` that the `$` at str[i] opens a span with, or -1, for the scanners below, which
+// read the text as bash does: it deletes a `\<newline>` before it reads a token, so `$\<newline>(` opens what `$(`
+// does. `$$` is the PID, so a `'` after an even run of `$` is a plain quote (dollarRun).
+function dollarOpenerAt(str, i) {
+  const j = afterContinuations(str, i + 1);
+  if (str[j] === '(' || str[j] === '{') return j;
+  if (str[j] !== "'") return -1;
+  let odd = true;
+  for (let k = i; ;) {
+    if (continuationBefore(str, k)) k -= 2;
+    else if (str[k - 1] === '$') { odd = !odd; k--; }
+    else return odd ? j : -1;
+  }
+}
+
 // Index of the `'` closing an ANSI-C quote `$'…'` whose body starts at `k`, or
 // -1: a backslash escapes the next character, `\'` included.
 function ansiCQuoteClose(str, k) {
@@ -4042,10 +4059,11 @@ function subscriptClose(str, i) {
   let depth = 0;
   for (let k = i; k < str.length; k++) {
     const c = str[k];
+    const o = c === '$' ? dollarOpenerAt(str, k) : -1;
     if (c === '\\') {
       k++;
-    } else if (c === '$' && str[k + 1] === "'") {
-      k = ansiCQuoteClose(str, k + 2);
+    } else if (str[o] === "'") {
+      k = ansiCQuoteClose(str, o + 1);
       if (k === -1) return -1;
     } else if (c === "'") {
       k = str.indexOf(c, k + 1);
@@ -4056,11 +4074,11 @@ function subscriptClose(str, i) {
     } else if (c === '"') {
       k = doubleQuoteClose(str, k + 1);
       if (k === -1) return -1;
-    } else if (c === '$' && str[k + 1] === '(') {
-      k = findParenClose(str, k + 2);
+    } else if (str[o] === '(') {
+      k = findParenClose(str, o + 1);
       if (k >= str.length) return -1;
-    } else if (c === '$' && str[k + 1] === '{') {
-      k = braceClose(str, k + 2);
+    } else if (str[o] === '{') {
+      k = braceClose(str, o + 1);
       if (k === -1) return -1;
     } else if (c === '[') {
       depth++;
@@ -4091,6 +4109,7 @@ function quotedSpanClose(str, k, first) {
   const open = [first];
   while (k < str.length) {
     const c = str[k];
+    const o = c === '$' ? dollarOpenerAt(str, k) : -1;
     const inBrace = open[open.length - 1] === '}';
     if (c === open[open.length - 1]) {
       open.pop();
@@ -4098,19 +4117,19 @@ function quotedSpanClose(str, k, first) {
       k++;
     } else if (c === '\\') {
       k += 2;
-    } else if (c === '$' && str[k + 1] === '(') {
-      k = findParenClose(str, k + 2);
+    } else if (str[o] === '(') {
+      k = findParenClose(str, o + 1);
       if (k >= str.length) return -1;
       k++;
-    } else if (c === '$' && str[k + 1] === '{') {
+    } else if (str[o] === '{') {
       open.push('}');
-      k += 2;
+      k = o + 1;
     } else if (c === '`') {
       k = backquoteClose(str, k + 1);
       if (k === -1) return -1;
       k++;
-    } else if (inBrace && c === '$' && str[k + 1] === "'") {
-      k = ansiCQuoteClose(str, k + 2);
+    } else if (inBrace && str[o] === "'") {
+      k = ansiCQuoteClose(str, o + 1);
       if (k === -1) return -1;
       k++;
     } else if (inBrace && c === "'") {
