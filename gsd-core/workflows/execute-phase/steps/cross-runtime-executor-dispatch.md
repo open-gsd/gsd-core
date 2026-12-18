@@ -46,5 +46,6 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 - **Completion is reconciliation.** A foreign worker is complete when `completion-reconciliation.md`
   finds its SUMMARY, plan-scoped commits and branch state, never when the process exits. It merges through
   the same manifest gauntlet, so declared scope (`files_modified`) is validated on the host.
+- **Unsupported RED.** On `UNSUPPORTED_REPORT`, the foreign executor must stop and return the record, not self-authorize. Follow `gsd-core/references/tdd.md` in the same worktree. If original evidence or explicit resumption is unavailable, keep the plan blocked. Process exit is not approval.
 - **No checkpoints.** Plans with `autonomous: false` or a checkpoint task cannot declare `executor_runtime`
   (refused at `verify plan-structure`), so the foreign worker never needs to raise one.
