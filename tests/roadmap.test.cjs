@@ -2775,6 +2775,26 @@ describe('#6169: plan-row insertion and count rewrite use the detection scope', 
     assert.ok(!lines(out)[summary + 1].includes('12-03'), `nothing added under **Plans:**\n${out}`);
   });
 
+  test('a fenced `# Phase N` line inside the phase does not end its scope: count rewritten, row lands in the Plans: list once', () => {
+    const out = run(phase12([
+      '',
+      '```sh',
+      '# Phase 3 check',
+      'npm test',
+      '```',
+      '',
+      '**Plans:** 3 plans',
+      '',
+    ]));
+    const fenceClose = lines(out).lastIndexOf('```');
+    const list = lines(out).findIndex((l) => l === 'Plans:');
+    const row = indexOfLine(out, '- [ ] 12-03-PLAN.md');
+    assert.ok(out.includes('**Plans:** 0/3 plans executed'), `count not rewritten\n${out}`);
+    assert.ok(row > list && list > fenceClose, `row must land in the Plans: list, below the fence\n${out}`);
+    assert.equal(out.match(/12-01-PLAN\.md/g).length, 1, `an existing row was inserted again\n${out}`);
+    assert.equal(out.match(/12-03-PLAN\.md/g).length, 1);
+  });
+
   test('a **Plans:** count line after a #### sub-heading is rewritten', () => {
     const out = run([
       '# ROADMAP',

@@ -2338,19 +2338,14 @@ function maskArchivedDetails(content: string, ctx: ProjectContext): { visible: s
  * (a plan list under a sub-heading) in the body, still ending at the next heading
  * that opens another phase, of any level. Serves the presence check and the
  * plan-row tick writer.
- *
- * `phaseSource` is an already-built phase-id regex source (as `findRoadmapPhaseInContent`
- * takes); a caller that built it with a `PhaseDirectoryContext` passes it so a custom
- * id such as `SETUP-2` is located literally, not as numeric phase 2 (#5186).
  */
 function withPhaseSection(
   content: string,
   phaseId: unknown,
   edit: (body: string) => string,
   levelBounded = false,
-  phaseSource?: string,
 ): string {
-  const src = phaseSource ?? phaseMarkdownRegexSource(phaseId);
+  const src = phaseMarkdownRegexSource(phaseId);
   const headingRe = new RegExp(`^\\s*(?:\\[[^\\]]{1,200}\\]\\s*)?Phase\\s+${src}(?=[\\s:(]|$)`, 'i');
   // levelBounded runs to the next same-or-higher heading, so cut at a deeper phase heading too.
   const ownBody = !levelBounded ? edit : (body: string): string => {
@@ -2358,6 +2353,28 @@ function withPhaseSection(
     return cut === -1 ? edit(body) : edit(body.slice(0, cut)) + body.slice(cut);
   };
   return withSection(content, (h: HeadingToken) => headingRe.test(h.text), ownBody, { levelBounded });
+}
+
+/**
+ * #6169: the one phase scope `roadmap update-plan-progress` detects, inserts,
+ * counts, ticks and drops plan rows in. It is `withPhaseSection(..., true)` with
+ * two differences: the cut at a deeper phase heading reads `tokenizeHeadings`, so
+ * a fenced `# Phase 3 check` line does not end the scope, and the heading is
+ * matched by `phaseSource`, the phase-id source the caller built with its
+ * directory context, so a custom id such as `SETUP-2` stays literal (#5186).
+ * Only that verb calls it; `withPhaseSection` keeps its semantics for the rest.
+ */
+function withPlanProgressScope(
+  content: string,
+  phaseSource: string,
+  edit: (body: string) => string,
+): string {
+  const headingRe = new RegExp(`^\\s*(?:\\[[^\\]]{1,200}\\]\\s*)?Phase\\s+${phaseSource}(?=[\\s:(]|$)`, 'i');
+  const ownBody = (body: string): string => {
+    const deeper = tokenizeHeadings(body).find((h) => /^(?:\[[^\]\n]{1,200}\][ \t]*)?Phase\s+\S/.test(h.text));
+    return deeper === undefined ? edit(body) : edit(body.slice(0, deeper.offset)) + body.slice(deeper.offset);
+  };
+  return withSection(content, (h: HeadingToken) => headingRe.test(h.text), ownBody, { levelBounded: true });
 }
 
 // ─── Roadmap phase lookup ─────────────────────────────────────────────────────
@@ -3419,6 +3436,7 @@ export = {
   getMilestonePhaseFilter,
   currentMilestoneRawRanges,
   withPhaseSection,
+  withPlanProgressScope,
   editOutsideShippedBlocks,
   editCurrentMilestone,
   readCurrentMilestone,
