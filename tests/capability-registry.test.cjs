@@ -5307,6 +5307,7 @@ describe('#1196 — discuss loop wiring + wired-point guard', () => {
         wavePre !== -1 && stepDispatch > wavePre && executorSpawn > stepDispatch,
         'wave-pre step dispatch must occur after hook rendering and before executor spawning',
       );
+
       const stepContract = workflow.slice(stepDispatch, executorSpawn);
       assert.match(stepContract, /kind == "step"/, 'wave-pre must select step hooks');
       assert.match(stepContract, /loop-hook-dispatch/, 'wave-pre must use the shared dispatch contract');
