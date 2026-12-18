@@ -2242,11 +2242,20 @@ describe('pruneQuickTaskRows (#6389)', () => {
     });
   }
 
-  test('empty or non-string content is refused', () => {
-    assert.equal(pruneQuickTaskRows(undefined, 0).ok, false);
-    assert.equal(pruneQuickTaskRows('', 0).ok, false);
-    assert.equal(pruneQuickTaskRows('   \n', 0).ok, false);
+  test('non-string content is refused, never as the absent sentinel', () => {
+    for (const bad of [undefined, null, 7]) {
+      const result = pruneQuickTaskRows(bad, 0);
+      assert.equal(result.ok, false);
+      assert.notEqual(result.reason, QUICK_TASKS_SECTION_ABSENT);
+    }
   });
+
+  // #7006 review (Minor 1): a document that is empty or only whitespace has no Quick Tasks section.
+  for (const empty of ['', '\n', '   \n', '  \r\n', '\r\n\r\n', '\t']) {
+    test(`an empty or whitespace-only document (${JSON.stringify(empty)}): QUICK_TASKS_SECTION_ABSENT`, () => {
+      assert.deepEqual(pruneQuickTaskRows(empty, 0), { ok: false, reason: QUICK_TASKS_SECTION_ABSENT });
+    });
+  }
 
   test('property: kept + moved rows are the original rows in order, and the rest of the file is unchanged', () => {
     const cell = fc.string({ unit: fc.constantFrom('a', 'Z', '0', ' ', '-', '[', ']', 'é', '\\|'), maxLength: 8 });

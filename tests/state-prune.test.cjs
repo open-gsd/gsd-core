@@ -1905,6 +1905,23 @@ describe('#6389: state prune --keep-recent-quick', () => {
     assertLastArchiveWrite({ cutoff: 5, keepRecent: 3, keepRecentQuick: 0 }, [ds([D1])]);
   });
 
+  // #7006 review (Minor 1): an empty or whitespace-only STATE.md has no Quick Tasks section either, so it is the
+  // documented "nothing to prune (exit 0)", not quick_table_unrecognized with a "repair the table" remedy.
+  for (const [label, content] of [['an empty STATE.md', ''], ['a STATE.md of one LF', '\n'], ['a STATE.md of spaces and CRLF', '  \r\n']]) {
+    test(`${label}: nothing to prune, exit 0, nothing written (quick only, both, dry-run)`, () => {
+      write(content);
+      for (const args of [['--keep-recent-quick', '0'], ['--keep-recent', '3', '--keep-recent-quick', '0'], ['--keep-recent-quick', '0', '--dry-run']]) {
+        const result = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
+        assert.strictEqual(result.exitCode, 0, `${args.join(' ')}: ${result.error}`);
+        const out = JSON.parse(result.output);
+        assert.strictEqual(out.pruned, false);
+        assert.deepStrictEqual(out.sections, []);
+        assert.deepStrictEqual(fs.readFileSync(statePath), Buffer.from(content), 'STATE.md byte-identical');
+        assert.strictEqual(archiveText(), null, 'no archive');
+      }
+    });
+  }
+
   for (const [label, header, delim, table] of [
     ['an unknown schema', '| # | Thing | When |', '|---|---|---|', ['| 1 | a | b |']],
     ['a ragged row', HEADER, DELIM, ['| 1 | only | three |']],
