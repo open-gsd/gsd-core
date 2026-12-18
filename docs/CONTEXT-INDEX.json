@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 329,
+  "count": 333,
   "classes": {
     "ARCH": 1,
     "CI": 2,
@@ -10,7 +10,7 @@
     "LEARNING": 1,
     "LIVE-CONFIG": 6,
     "META": 4,
-    "PHASE": 8,
+    "PHASE": 10,
     "PLANNING": 3,
     "PR": 2,
     "PRED": 68,
@@ -19,7 +19,7 @@
     "PROHIB": 10,
     "RELEASE-NOTES": 31,
     "RULESET": 61,
-    "SEAM": 56,
+    "SEAM": 58,
     "SESSION": 9,
     "WAVE": 5,
     "WORKSTREAM": 5,
@@ -230,6 +230,16 @@
       "id": "PHASE.REQ-LINE.SEAM.selector-identity",
       "klass": "PHASE",
       "value": "citedReqIds is BYTE-IDENTICAL to the pre-extraction expression and is the ONLY thing that reaches the ledger; every rule below adds to warnings[] and NOTHING else — a change that alters what phase.complete MARKS is out of this seam's contract, not a refinement of it"
+    },
+    {
+      "id": "PHASE.RESOLUTION.status",
+      "klass": "PHASE",
+      "value": "partially implemented (ADR-7241 PR 1, #7252): resolvePhase in phase-locator.cts owns the record; findPhaseInternal and the init phase verbs project from it. cmdFindPhase (phase.cts) still resolves on its own until PR 2 (#7253)"
+    },
+    {
+      "id": "PHASE.RESOLUTION.term",
+      "klass": "PHASE",
+      "value": "phase resolution: turning one phase reference (3, 03, PROJ-03, 2.7), optionally within a named milestone, into one phase resolution record (matched directory active or archived, ROADMAP entry, foreign-prefix verdict, display name, disk name, slug, or the reason no single directory is named with ambiguity candidates). Distinct from phase-identifier syntax (ADR-2121, phase-id.cts) and milestone-scoped enumeration (listMilestonePhaseDirs, ADR-3180 §7.3)"
     },
     {
       "id": "PLANNING.PATH.PARITY.project-scope",
@@ -1435,6 +1445,16 @@
       "id": "SEAM.phase-remove-window-guard-fences.owns",
       "klass": "SEAM",
       "value": "fencedRoadmapLineNumbers is the shared CommonMark fence exclusion for computeBracketRenumberMapping, bracketPhaseOwnSubphases, bracketOwnedLineOutsideActiveWindow, and updateRoadmapAfterBracketPhaseRemoval; fenced headings, checklists, tables, and references are documentation, never live phase inventory, mutation targets, or outside-window ownership evidence, and an unclosed fence owns through EOF (#4304)"
+    },
+    {
+      "id": "SEAM.phase-resolution.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/phase-locator.resolution.test.cjs"
+    },
+    {
+      "id": "SEAM.phase-resolution.owns",
+      "klass": "SEAM",
+      "value": "resolvePhase(ctx, phase, {convention, context}) in src/phase-locator.cts is the single owner of phase resolution (ADR-7241 §1-§2): active wins; ambiguity in the active pool or across archives is refused with candidates; the #2056 foreign-prefix guard; flat and ws-* archives; the ROADMAP fallback (an archived match the current ROADMAP lists is not yet created; resolvePhase only). findPhaseInternal is its directory projection under rules 1-4 (null unless exactly one directory resolves) and the init phase verbs project their payloads from it"
     },
     {
       "id": "SEAM.phase-status-owner.enforced-by",

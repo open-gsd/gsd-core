@@ -353,7 +353,6 @@ describe('prohibition-enforcement: deterministic test-tier producer (#1259 / ADR
     const fs = require('node:fs');
     const { runNode } = require('./helpers/process-seam.cjs');
     const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-    const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
     // Write a request file; the route reads it and runs the node-test descriptor's default runner
     // (its target does not exist, so it fail-closes deterministically — we assert the JSON SHAPE,
     // not a green verdict). We invoke the built CLI surface in a child process so output()
@@ -374,7 +373,7 @@ describe('prohibition-enforcement: deterministic test-tier producer (#1259 / ADR
       JSON.stringify(path.join(path.dirname(routerPath), 'project-context.cjs')) + ").resolveProjectContext(process.cwd()), raw: false });\n");
     t.after(() => cleanup(dir));
 
-    const r = runNode([runnerPath], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([runnerPath]);
     throwIfFailed(r, `node ${runnerPath}`);
     const parsed = JSON.parse(r.stdout);
     assert.equal(typeof parsed, 'object', 'route emits a JSON object');

@@ -12,6 +12,8 @@ const path = require('node:path');
 const { loadLib } = require('./lib/load-lib.cjs');
 
 const REVIEW = 'gsd-core/workflows/review.md';
+// The cycle_summary step's contract (the consensus gate) is read lazily from this file; review.md holds only the stub (#4863).
+const CYCLE_SUMMARY = 'gsd-core/workflows/review/steps/cycle-summary.md';
 const SECTIONIZER = 'gsd-core/bin/lib/markdown-sectionizer.cjs';
 const REAL_ROOT = path.join(__dirname, '..', '..', '..');
 
@@ -76,6 +78,12 @@ function buildCheck({ loadSectionizer }) {
       'build_prompt Review Instructions region must require source verification + file:line evidence');
     regionPhrases(['If you cannot read the repo (no file access)', 'downgrade that finding to an open question'],
       'build_prompt Review Instructions region must degrade gracefully for prompt-only reviewers');
+    // #4811: a combined-prompt lane receives several files concatenated into one document, so a line
+    // number must be stated against the file the citation names, never the assembled prompt.
+    regionPhrases(['counts within the file the citation names', 'never an offset into this assembled prompt'],
+      'build_prompt Review Instructions region must say a cited line number is relative to the named file (#4811)');
+    ctx.doc(CYCLE_SUMMARY).has('`[unresolved-citations]` note is not a discount marker',
+      'review workflow consensus gate must say the unresolved-citations note does not discount a verdict (#4811)');
   };
 }
 
