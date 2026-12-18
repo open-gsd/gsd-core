@@ -24,7 +24,7 @@ import { transitionCore } from './state-transition.cjs';
 import { writeSetComplete } from './write-set.cjs';
 import type { WriteSet } from './write-set.cjs';
 import { updateTraceabilityCell, leadingRequirementStatus, resetQuickTaskRows, traceabilityRowExists, QUICK_TASKS_SECTION_ABSENT } from './markdown-table.cjs';
-import { requireSafePath, safeJsonParse, PathAcceptance, type ContainedPath } from './security.cjs';
+import { requireSafePath, PathAcceptance, type ContainedPath } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- audit.cjs is an export= CommonJS module
 import auditMod = require('./audit.cjs');
 const { resolveQuickTaskSummaryFile } = auditMod;
@@ -43,6 +43,7 @@ const { isSentinelPhaseId, isSentinelPhaseDir, buildPhaseHeadingScanRegex, PHASE
 import { escapeRegex } from './pattern.cjs';
 import {
   loadReleaseMapFile,
+  readBoundedJsonFile,
   renderReleaseMapMarkdown,
   releaseMapArchivePath,
   serializeReleaseMapArchive,
@@ -139,26 +140,9 @@ type AccomplishmentsLoad = { ok: true; accomplishments: string[] } | { ok: false
  * `loadReleaseMapFile`. Entries are trimmed.
  */
 function loadAccomplishmentsFile(filePath: string): AccomplishmentsLoad {
-  const name = path.basename(filePath);
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(filePath);
-  } catch (err) {
-    return { ok: false, errors: [`accomplishments file cannot be read (${(err as NodeJS.ErrnoException).code ?? 'unknown'}): ${name}`] };
-  }
-  if (!stat.isFile()) return { ok: false, errors: [`accomplishments path is not a regular file: ${name}`] };
-  if (stat.size > MAX_ACCOMPLISHMENTS_FILE_BYTES) {
-    return { ok: false, errors: [`accomplishments file is ${stat.size} bytes; the maximum is ${MAX_ACCOMPLISHMENTS_FILE_BYTES}`] };
-  }
-  let text: string;
-  try {
-    text = fs.readFileSync(filePath, 'utf-8');
-  } catch (err) {
-    return { ok: false, errors: [`accomplishments file cannot be read (${(err as NodeJS.ErrnoException).code ?? 'unknown'}): ${name}`] };
-  }
-  const parsed = safeJsonParse(text, { maxLength: MAX_ACCOMPLISHMENTS_FILE_BYTES, label: 'accomplishments file' });
-  if (!parsed.ok) return { ok: false, errors: [parsed.error ?? 'accomplishments file: invalid JSON'] };
-  const list: unknown = parsed.value;
+  const read = readBoundedJsonFile(filePath, MAX_ACCOMPLISHMENTS_FILE_BYTES, 'accomplishments');
+  if (!read.ok) return { ok: false, errors: [read.error] };
+  const list: unknown = read.value;
   if (!Array.isArray(list)) return { ok: false, errors: ['accomplishments file must be a JSON array of strings'] };
   if (list.length === 0) return { ok: false, errors: ['accomplishments file must contain at least one entry'] };
   if (list.length > MAX_ACCOMPLISHMENTS_ENTRIES) {
@@ -174,8 +158,9 @@ function loadAccomplishmentsFile(filePath: string): AccomplishmentsLoad {
     const line = entry.trim();
     if (line.length === 0) errors.push(`entries[${i}] is blank`);
     else if (line.length > MAX_ACCOMPLISHMENT_LENGTH) errors.push(`entries[${i}] is ${line.length} characters; the maximum is ${MAX_ACCOMPLISHMENT_LENGTH}`);
-    // a bullet is one line: refuse CR, LF and every other control byte
-    else if (/[\u0000-\u001f\u007f]/.test(line)) errors.push(`entries[${i}] must be a single line without control characters`);
+    // a bullet is one line: refuse CR, LF, every other control byte, NEL (U+0085)
+    // and the Unicode line and paragraph separators (U+2028, U+2029)
+    else if (/[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(line)) errors.push(`entries[${i}] must be a single line without control characters or line separators`);
     else accomplishments.push(line);
   });
   return errors.length > 0 ? { ok: false, errors } : { ok: true, accomplishments };
@@ -716,7 +701,11 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
   if (typeof options.accomplishmentsFile === 'string') {
     const loaded = loadAccomplishmentsFile(path.resolve(cwd, options.accomplishmentsFile));
     if (!loaded.ok) {
-      error(`milestone complete: invalid --accomplishments-file — nothing has been changed.\n${loaded.errors.map((e) => `  - ${e}`).join('\n')}`);
+      error(
+        `milestone complete: invalid --accomplishments-file — nothing has been changed.\n${loaded.errors.map((e) => `  - ${e}`).join('\n')}`,
+        ioMod.ERROR_REASON.ACCOMPLISHMENTS_FILE_INVALID,
+        { errors: loaded.errors },
+      );
     } else {
       curatedAccomplishments = loaded.accomplishments;
     }

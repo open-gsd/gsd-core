@@ -286,7 +286,7 @@ If "Yes": set `ARCHIVE_QUICK_FLAG="--archive-quick"`. If "Skip" (or `.planning/q
 ARCHIVE=$(gsd_run query milestone.complete "v[X.Y]" --name "[Milestone Name]" --confirm $ARCHIVE_QUICK_FLAG --accomplishments-file "${TMPDIR:-/tmp}/gsd-accomplishments-v[X.Y].json")
 ```
 
-**Curated accomplishments (#6175).** `--accomplishments-file` is the file `extract_accomplishments` wrote, and it goes on EVERY `milestone complete` call in this step, including the `--no-archive-phases` form below. The command validates it before changing anything (a missing, oversized or malformed file refuses and writes nothing) and writes exactly those lines under "Key accomplishments". The `accomplishments` field of the result stays the raw SUMMARY one-liner list.
+**Curated accomplishments (#6175).** `--accomplishments-file` is the file `extract_accomplishments` wrote, and it goes on EVERY `milestone complete` call in this step, including the `--no-archive-phases` form below. The command validates it before changing anything (a missing, oversized or malformed file refuses and writes nothing) and writes exactly those lines under "Key accomplishments". If the file is missing (a resumed session, or a different `TMPDIR`), the command refuses: re-run `extract_accomplishments` to write it again, then repeat the call. The `accomplishments` field of the result stays the raw SUMMARY one-liner list.
 
 `--confirm` is required (#3726): the archive is irreversible (ROADMAP/REQUIREMENTS archived, phase
 directories MOVED, STATE.md rewritten), so `milestone complete` refuses to mutate without it. This

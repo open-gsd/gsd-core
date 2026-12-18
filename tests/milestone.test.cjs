@@ -4851,6 +4851,27 @@ describe('#6175: milestone complete accomplishments', () => {
     return out;
   };
   const complete = (...extra) => runGsdTools(['milestone', 'complete', 'v1.3', '--name', 'Example', '--confirm', ...extra], tmpDir);
+  // A refused call's `--json-errors` envelope: the last stderr line that parses as `{ ok: false }`.
+  const refusal = (args) => {
+    const r = runGsdTools(['--json-errors', ...args], tmpDir);
+    assert.equal(r.success, false, 'must exit non-zero');
+    const lines = String(r.error || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      try {
+        const parsed = JSON.parse(lines[i]);
+        if (parsed && parsed.ok === false) return parsed;
+      } catch {
+        // not the envelope line
+      }
+    }
+    return assert.fail(`expected a --json-errors envelope on stderr, got: ${r.error}`);
+  };
+  const COMPLETE = ['milestone', 'complete', 'v1.3', '--name', 'Example', '--confirm'];
+  // The typed refusal: the reason, and one or more listed problems.
+  const assertRefused = (envelope) => {
+    assert.equal(envelope.reason, 'accomplishments_file_invalid');
+    assert.ok(Array.isArray(envelope.errors) && envelope.errors.length > 0, 'errors lists the problems');
+  };
 
   test('no flag: repeats are dropped (first kept, order preserved) and the JSON keeps all three', () => {
     const r = complete();
@@ -4870,9 +4891,7 @@ describe('#6175: milestone complete accomplishments', () => {
   test('--dry-run validates the file too (a bad file is refused, a good one changes nothing)', () => {
     const bad = writeFile('bad.json', '{ nope');
     const before = snapshot();
-    const refused = runGsdTools(['milestone', 'complete', 'v1.3', '--dry-run', '--accomplishments-file', bad], tmpDir);
-    assert.equal(refused.success, false);
-    assert.match(refused.error, /nothing has been changed/);
+    assertRefused(refusal(['milestone', 'complete', 'v1.3', '--dry-run', '--accomplishments-file', bad]));
     const good = writeFile('good.json', ['x']);
     const ok = runGsdTools(['milestone', 'complete', 'v1.3', '--dry-run', '--accomplishments-file', good], tmpDir);
     assert.ok(ok.success, ok.error);
@@ -4888,34 +4907,37 @@ describe('#6175: milestone complete accomplishments', () => {
     'non-string entry': () => writeFile('a.json', ['ok', 7]),
     'blank entry': () => writeFile('a.json', ['ok', '   ']),
     'multi-line entry': () => writeFile('a.json', ['two\nlines']),
+    'entry with NEL (U+0085)': () => writeFile('a.json', ['two\u0085lines']),
+    'entry with LINE SEPARATOR (U+2028)': () => writeFile('a.json', ['two\u2028lines']),
+    'entry with PARAGRAPH SEPARATOR (U+2029)': () => writeFile('a.json', ['two\u2029lines']),
     'over-long entry': () => writeFile('a.json', ['x'.repeat(milestoneMod.MAX_ACCOMPLISHMENT_LENGTH + 1)]),
     'oversized file': () => writeFile('a.json', JSON.stringify(['x']) + ' '.repeat(milestoneMod.MAX_ACCOMPLISHMENTS_FILE_BYTES)),
   };
   for (const [label, makeFile] of Object.entries(badInputs)) {
-    test(`${label}: fails before any file is changed, with the "nothing has been changed" wording`, () => {
+    test(`${label}: refused with accomplishments_file_invalid before any file is changed`, () => {
       const file = makeFile();
       const before = snapshot();
-      const r = complete('--accomplishments-file', file);
-      assert.equal(r.success, false, 'must exit non-zero');
-      assert.match(r.error, /nothing has been changed/);
+      assertRefused(refusal([...COMPLETE, '--accomplishments-file', file]));
       assert.deepEqual(snapshot(), before, 'no file may be created, moved or edited');
     });
   }
 
   test('an empty path fails before any file is changed', () => {
     const before = snapshot();
-    const r = complete('--accomplishments-file', '');
-    assert.equal(r.success, false);
-    assert.match(r.error, /nothing has been changed/);
+    assert.equal(refusal([...COMPLETE, '--accomplishments-file', '']).reason, 'usage', 'a flag without a path is a usage refusal');
     assert.deepEqual(snapshot(), before);
   });
 
   test('a bare --accomplishments-file (no value) fails before any file is changed', () => {
     const before = snapshot();
-    const r = runGsdTools(['milestone', 'complete', 'v1.3', '--name', 'Example', '--confirm', '--accomplishments-file'], tmpDir);
-    assert.equal(r.success, false);
-    assert.match(r.error, /nothing has been changed/);
+    assert.equal(refusal([...COMPLETE, '--accomplishments-file']).reason, 'usage', 'a flag without a path is a usage refusal');
     assert.deepEqual(snapshot(), before);
+  });
+
+  test('the refusal message carries the "nothing has been changed" wording --release-map uses', () => {
+    const envelope = refusal([...COMPLETE, '--accomplishments-file', writeFile('a.json', 'not json')]);
+    assertRefused(envelope);
+    assert.match(envelope.message, /^milestone complete: invalid --accomplishments-file — nothing has been changed\./);
   });
 
   test('boundary: MAX-1, MAX and MAX+1 entries (the last is refused)', () => {
@@ -4975,7 +4997,7 @@ describe('#6175: milestone complete accomplishments', () => {
     }
     const r = loadText(fileOf(max + 1));
     assert.equal(r.ok, false, `${max + 1} bytes must be refused`);
-    assert.match(r.errors[0], new RegExp(`is ${max + 1} bytes; the maximum is ${max}`));
+    assert.match(r.errors[0], new RegExp(`over the size limit; the maximum is ${max} bytes`));
   });
 
   test('property: dedupe is idempotent, order-preserving, drops only exact repeats', () => {

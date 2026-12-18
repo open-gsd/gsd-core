@@ -4119,7 +4119,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             // bare-flag contract as --release-map.
             const accomplishmentsFile = parsed['accomplishments-file'];
             if (accomplishmentsFile !== null && accomplishmentsFile.trim() === '') {
-              error('milestone complete: --accomplishments-file requires a file path (a JSON array of accomplishment strings) — nothing has been changed.');
+              error('milestone complete: --accomplishments-file requires a file path (a JSON array of accomplishment strings) — nothing has been changed.', ERROR_REASON.USAGE);
             }
             milestone.cmdMilestoneComplete(ctx, args[2], { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap, accomplishmentsFile }, raw);
           } else if (subcommand === 'archive-quick') {
