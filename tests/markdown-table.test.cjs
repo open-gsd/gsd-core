@@ -2305,6 +2305,20 @@ describe('appendQuickTaskRow numbering after rows were pruned (#6389)', () => {
     assert.equal(firstCell(append(table([other('260101-abc'), other('260102-def'), ordinal(1)])).value.row), '4');
   });
 
+  // #7006 review (Minor 2): no prune needed. A migrated legacy table keeps its date-numbered `#` column, so the next
+  // directory-less row is one past the highest of those numbers (next gave rows.length + 1 = 3 here).
+  test('a migrated legacy table with date-numbered # cells: the next directory-less row skips past them', () => {
+    const legacy = ['# State', '', '## Quick Tasks Completed', '', '| # | Date | Slug |', '|---|------|------|',
+      '| 260101 | 2026-01-01 | first |', '| 260102 | 2026-01-02 | second |', ''].join('\n');
+    const migrated = migrateQuickTasksTable(legacy);
+    assert.equal(migrated.ok, true, migrated.reason);
+    assert.equal(migrated.value.migrated, true);
+    assert.deepEqual(findTableBySchema(migrated.value.content, 'QuickTasks').rows.map((r) => r['#']), ['260101', '260102']);
+    const appended = append(migrated.value.content);
+    assert.equal(appended.ok, true, appended.reason);
+    assert.deepEqual(findTableBySchema(appended.value.content, 'QuickTasks').rows.map((r) => r['#']), ['260101', '260102', '260103']);
+  });
+
   test('the highest number wins over the row count when rows were removed', () => {
     assert.equal(firstCell(append(table([ordinal(7), ordinal(9)])).value.row), '10');
   });
