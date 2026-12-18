@@ -1012,6 +1012,27 @@ describe('#6216: separators, layouts, ledger ignore file, fail-closed exit', () 
     assert.equal(res.exitCode, 1);
     assert.equal(res.reason, 'ledger_record_invalid');
   });
+
+  test('read refuses a linked .gsd as record does, with or without a ledger below it', (t) => {
+    const { tmp, wt } = mkFixture(t);
+    const readArgs = ['executor.ledger', 'read', '--phase', '01', '--plan', '01'];
+    // A real .gsd with no ledger below it has no record.
+    fs.mkdirSync(path.join(wt, '.gsd'));
+    assert.equal(refusal(readArgs, wt, tmp).reason, 'ledger_no_record');
+    cleanup(path.join(wt, '.gsd'));
+
+    const escaped = path.join(tmp, 'escaped-gsd');
+    fs.mkdirSync(escaped);
+    fs.symlinkSync(escaped, path.join(wt, '.gsd'));
+    const empty = refusal(readArgs, wt, tmp);
+    assert.equal(empty.exitCode, 1);
+    assert.equal(empty.reason, 'ledger_path_unsafe');
+    fs.mkdirSync(path.join(escaped, 'executor-ledger'));
+    const below = refusal(readArgs, wt, tmp);
+    assert.equal(below.exitCode, 1);
+    assert.equal(below.reason, 'ledger_path_unsafe');
+    assert.deepEqual(fs.readdirSync(path.join(escaped, 'executor-ledger')), []);
+  });
 });
 
 describe('#6216: seams and properties', () => {

@@ -587,11 +587,16 @@ function ledgerDir(root: string, create: boolean): string {
   const gsd = path.join(root, '.gsd');
   const dir = path.join(gsd, LEDGER_DIR);
   if (!create) {
-    try {
-      fs.lstatSync(dir);
-    } catch (err) {
-      if (errCode(err) === 'ENOENT') return dir;
+    // A read polices each level that exists, as a record does; a missing level means no record.
+    for (const level of [gsd, dir]) {
+      try {
+        fs.lstatSync(level);
+      } catch (err) {
+        if (errCode(err) === 'ENOENT') return dir;
+      }
+      ensureRealDir(level, level, false);
     }
+    return dir;
   }
   ensureRealDir(gsd, gsd, create);
   ensureRealDir(dir, dir, create);
