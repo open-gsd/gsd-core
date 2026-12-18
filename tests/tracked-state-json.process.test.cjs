@@ -27,6 +27,8 @@ const { buildStateJsonTracked, listStagedStateJsonRemovals, buildPlanningSnapsho
 const { RULES } = require('../gsd-core/bin/lib/health-diagnostic-rules/config-validation.cjs');
 
 const { publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
 const git = (cwd, ...args) => gitOrThrow(args, { cwd });
 // `isIgnored` asks git, so a developer's global ignore must not reach any test of this file (#5470).
@@ -77,7 +79,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
   const STATE_MD = '# Project State\n\n**Current Phase:** 2\n**Current Phase Name:** Hardening\n**Total Phases:** 3\n**Current Plan:** 0\n**Total Plans in Phase:** 0\n**Status:** Ready to plan\n**Last Activity:** 2024-01-01\n';
 
   // Seeds a committed repo, runs one boundary command, returns paths.
-  function boundary(t, { wsName, preTracked, commitDocsOff, priorIgnore } = {}) {
+  function boundary(t, { wsName, preTracked, commitDocsOff, priorIgnore, noBoundary } = {}) {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     // autocrlf=true would stage a CRLF rule file as LF and change what the carry check sees
@@ -92,6 +94,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     if (priorIgnore !== undefined) fs.writeFileSync(path.join(dir, '.gitignore'), priorIgnore === true ? 'scratch/\n' : priorIgnore);
     git(tmpDir, 'add', '-A');
     git(tmpDir, 'commit', '-q', '-m', 'seed');
+    if (noBoundary) return { tmpDir, rel };
     const r = runGsdTools(wsName ? [...BEGIN, '--ws', wsName] : BEGIN, tmpDir);
     assert.ok(r.success, `boundary command must succeed: ${r.error}`);
     assert.ok(fs.existsSync(path.join(dir, 'state.json')), 'state.json published');
@@ -308,6 +311,28 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     });
   }
 
+  // Real git and a real bash: begin-phase stages the untrack, so only a commit after it in the same fence leaves the wave merge a clean index.
+  test('realProcess: theBeginPhaseFenceCommitsTheMigrationItStaged', { skip: skipUnless('bash') }, (t) => {
+    const { tmpDir } = boundary(t, { preTracked: true, noBoundary: true });
+    const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-foundation');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '# Plan\n');
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: Foundation\n- [ ] w\n');
+    git(tmpDir, 'add', '-A');
+    git(tmpDir, 'commit', '-q', '-m', 'phase');
+    // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow fence is what runs
+    const lines = splitLines(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8'));
+    const block = scanFencedBlocks(lines).find((b) => b.closeLineIdx !== -1
+      && lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n').includes('state.begin-phase'));
+    const fence = lines.slice(block.openLineIdx + 1, block.closeLineIdx).join('\n').replaceAll('{phase_number}', '01');
+    const script = `set -u\ngsd_run() { "${toPosixPath(process.execPath)}" "${toPosixPath(TOOLS_PATH)}" "$@"; }\n${fence}`;
+    const run = requireExited(runHook('-s', [], { interpreter: 'bash', input: script, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH }) }), 'begin-phase fence');
+    assert.strictEqual(run.exitCode, 0, run.stderr);
+    assert.ok(!isTracked(tmpDir), 'the index no longer holds state.json');
+    assert.strictEqual(committedPaths(tmpDir).includes('.planning/state.json'), true, 'HEAD holds the removal');
+    assert.deepStrictEqual(stagedPaths(tmpDir), []);
+  });
+
   test('stagedMigrationIgnoresDeclaredRemovals', (t) => {
     const { tmpDir } = boundary(t, { preTracked: true });
     fs.unlinkSync(path.join(tmpDir, '.planning', 'STATE.md'));
@@ -321,8 +346,10 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const { tmpDir } = boundary(t, { preTracked: true });
     // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow line is what runs
     const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
-    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('gsd_run commit') && l.includes('--staged-migration'));
-    assert.ok(line, 'execute-phase.md holds the migration commit line');
+    const lines = workflow.split(/\r?\n/);
+    const commit = lines.find((l) => l.startsWith('gsd_run query commit') && l.includes('--staged-migration'));
+    assert.ok(commit, 'execute-phase.md holds the migration commit line');
+    const line = `${lines.find((l) => l.startsWith('WS='))}\n${commit}`;
     const bash = (gsdRun) => {
       const run = requireExited(runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH, override: { GIT_LITERAL_PATHSPECS: '1' } }) }), 'migration commit line');
       assert.strictEqual(run.exitCode, 0, run.stderr);

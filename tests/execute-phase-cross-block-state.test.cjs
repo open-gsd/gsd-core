@@ -398,7 +398,7 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
   }
 
   // `gsd_run` answers the lookups from env by their --pick field and logs every call; `set -u` makes an unassigned variable an error.
-  function runBegin({ name = 'Foundation Setup', nameRc = 0, count = '2', slug = 'foundation-setup', ws = '' }) {
+  function runBegin({ name = 'Foundation Setup', nameRc = 0, beginRc = 0, count = '2', slug = 'foundation-setup', ws = '' }) {
     const log = path.join(repo, 'begin-phase-calls.log');
     cleanup(log);
     const script = [
@@ -407,10 +407,11 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
       '  roadmap.get-phase:*"--pick phase_name") printf %s "$NAME_OUT"; return "$NAME_RC";;',
       '  find-phase:*"--pick plan_count") printf %s "$COUNT_OUT";;',
       '  find-phase:*"--pick phase_name") printf %s "$SLUG_OUT";;',
+      '  state.begin-phase:*) return "$BEGIN_RC";;',
       'esac; }',
       beginPhaseFence(),
     ].join('\n');
-    const env = { ...process.env, NAME_OUT: name, NAME_RC: String(nameRc), COUNT_OUT: count, SLUG_OUT: slug, CALL_LOG: log };
+    const env = { ...process.env, NAME_OUT: name, NAME_RC: String(nameRc), COUNT_OUT: count, SLUG_OUT: slug, BEGIN_RC: String(beginRc), CALL_LOG: log };
     if (ws) env.GSD_WS = ws; else delete env.GSD_WS;
     const res = runHook('-c', [script], { interpreter: 'bash', cwd: repo, env });
     const calls = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : [];
@@ -454,6 +455,12 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
     for (const c of calls) assert.ok(c.includes('--ws=alpha'), `missing --ws=alpha in: ${c}`);
   });
 
+  test('a failed state.begin-phase fails the block and commits nothing', () => {
+    const { res, calls } = runBegin({ beginRc: 1 });
+    assertSeamExit(assert, res, 1, 'the failure must reach the caller');
+    assert.equal(calls.filter((l) => l.startsWith('query commit')).length, 0);
+  });
+
   // The acceptance criterion: run the REAL commands against a fixture project and read STATE.md back.
   function realBegin({ roadmap }) {
     const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6258-'));
@@ -495,21 +502,4 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
     assert.doesNotMatch(state, /Previous/);
   });
 
-  // #5505: begin-phase stages the state.json untrack, so only a commit after it in the same block leaves the wave merge a clean index.
-  test('[end to end] the block commits the state.json migration that state.begin-phase staged', { skip: skipUnless('bash') }, (t) => {
-    const proj = createTempGitProject();
-    t.after(() => cleanup(proj));
-    fs.writeFileSync(path.join(proj, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: Foundation Setup\n- [ ] w\n');
-    fs.writeFileSync(path.join(proj, '.planning', 'STATE.md'), '# Project State\n\n## Current Position\n\nPhase: 0 of 8 (Previous)\nPlan: 1 of 1 in current phase\nStatus: Ready\n');
-    fs.writeFileSync(path.join(proj, '.planning', 'state.json'), '{}\n');
-    fs.mkdirSync(path.join(proj, '.planning', 'phases', '01-foundation-setup'), { recursive: true });
-    fs.writeFileSync(path.join(proj, '.planning', 'phases', '01-foundation-setup', '01-01-PLAN.md'), '# Plan\n');
-    gitOrThrow(['add', '-A'], { cwd: proj });
-    gitOrThrow(['commit', '-q', '-m', 'seed'], { cwd: proj });
-    const env = isolatedEnv({ home: proj, path: process.env.PATH, override: { GSD_TOOLS } });
-    const script = `set -u\ngsd_run() { node "$GSD_TOOLS" "$@"; }\n${beginPhaseFence()}`;
-    assertSeamExit(assert, runHook('-c', [script], { interpreter: 'bash', cwd: proj, env }), 0, 'the block must run to completion');
-    assert.equal(gitOrThrow(['ls-tree', '--name-only', 'HEAD', '.planning/state.json'], { cwd: proj }).trim(), '', 'HEAD holds the removal');
-    assert.equal(gitOrThrow(['diff', '--cached', '--name-only'], { cwd: proj }).trim(), '', 'the index is clean');
-  });
 });
