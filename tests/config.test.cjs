@@ -4759,6 +4759,20 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     assert.strictEqual(config.search_gitignored, true);
   });
 
+  // config-ensure-section and config-set-model-profile create a missing project
+  // config from the same store, so its nested commit_docs reaches theirs too.
+  for (const argv of [['config-ensure-section'], ['config-set-model-profile', 'quality']]) {
+    test(`a nested planning.commit_docs in the store reaches the config ${argv[0]} creates`, (t) => {
+      const { env } = defaultsHome(t, { planning: { commit_docs: false } });
+      const projectDir = tempProject(t);
+      const created = runGsdTools(argv, projectDir, env);
+      assert.ok(created.success, created.error);
+      const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+      assert.strictEqual(written.commit_docs, false);
+      assert.strictEqual(loadConfig(stubProjectContext(projectDir)).commit_docs, false);
+    });
+  }
+
   // A workstream config is merged over the root's before the loader's
   // flat-first read, so the new project must carry the flat key with the chosen
   // value: a nested-only workstream config would lose to the root's flat
