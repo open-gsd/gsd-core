@@ -6766,6 +6766,25 @@ describe('#6171: missing plan rows are merged into the Plans: list in plan order
     assert.ok(out.includes('- [ ] 12-01-PLAN.md\n\n- [ ] 12-02-PLAN.md\n\n- [ ] 12-03-PLAN.md\n'), out);
   });
 
+  // Review of #7210, Nit 1: a thematic break ends the list, including the `* * *` and `- - -` forms that start like a
+  // bullet, so a row after it is not the list's and the missing row stays with the list above the break.
+  for (const rule of ['* * *', '- - -', '***', '---', '___']) {
+    test(`a \`${rule}\` thematic break ends the list`, () => {
+      const out = run(['Plans:', '- [ ] 12-01-PLAN.md', '', rule, '', '- [ ] 12-03-PLAN.md'], ['12-01', '12-02', '12-03']);
+      assert.ok(out.includes(`Plans:\n- [ ] 12-01-PLAN.md\n- [ ] 12-02-PLAN.md\n\n${rule}\n\n- [ ] 12-03-PLAN.md\n`), out);
+    });
+  }
+
+  // Review of #7210, Nit 1: a prose line that only starts with "Wave N" is not a wave label, so it ends the list.
+  for (const prose of ['Wave 2 ships once the API is live.', '**Wave 2** is deferred to the next milestone.']) {
+    test(`a prose line starting with a wave name ends the list: ${prose}`, () => {
+      const out = run(['Plans:', '- [ ] 12-01-PLAN.md', prose, '- [ ] 12-03-PLAN.md'], ['12-01', '12-02', '12-03']);
+      assert.ok(out.includes('Plans:\n- [ ] 12-01-PLAN.md\n- [ ] 12-02-PLAN.md\n'), out);
+      assert.ok(out.indexOf('- [ ] 12-02-PLAN.md') < out.indexOf(prose), `12-02 must stay above the prose line\n${out}`);
+      assert.ok(out.includes(`${prose}\n- [ ] 12-03-PLAN.md\n`), out);
+    });
+  }
+
   // A custom id with no numeric prefix is matched by `planRowPattern` and ordered by `comparePlanIds`.
   test('a custom-id list (SETUP-2-01, SETUP-2-03) takes the missing SETUP-2-02 row between them', () => {
     const out = run([], ['SETUP-2-01', 'SETUP-2-02', 'SETUP-2-03'], {
