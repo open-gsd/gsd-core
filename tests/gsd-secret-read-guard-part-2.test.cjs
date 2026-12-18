@@ -973,7 +973,6 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     // Each is allowed on `next` too. A change that closes one updates the
     // header's list with it. Plain strings, not R``: `${` would interpolate.
     const shapes = [
-      'echo "$\\\n(cat .env)"',
       ": <<${x#'}'}\n${x#'}'}\ncat .env\n",
       "if((' $(cat .env >&2) '));then :;fi",
       "{((' $(cat .env >&2) '));}",
@@ -983,7 +982,6 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       "(( \\) ' $(cat .env >&2) ' ))",
       "zsh -c $'{cat .env}'",
       "\r#;cat $'\\''; cat .env #'",
-      'echo "$((echo a) # )\ncat .env)"',
     ];
     for (const cmd of shapes) {
       test(`allowed: ${JSON.stringify(cmd)}`, () => {
@@ -994,6 +992,13 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     // the arithmetic spans for `$((…))`.
     for (const cmd of ['cat <<E\n$\\\n(cat .env)\nE', "echo $(( ' $(cat .env >&2) ' ))"]) {
       test(`denied since #5523: ${JSON.stringify(cmd)}`, () => {
+        assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
+      });
+    }
+    // Listed here until #5945 closed them: a continuation between `$` and `(` inside "…", and a
+    // `)` in a `#` comment of a `$((` span, which bash 3.2 and zsh read as a `$( (` subshell.
+    for (const cmd of ['echo "$\\\n(cat .env)"', 'echo "$((echo a) # )\ncat .env)"']) {
+      test(`denied since #5945: ${JSON.stringify(cmd)}`, () => {
         assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
       });
     }

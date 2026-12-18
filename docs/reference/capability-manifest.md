@@ -209,7 +209,7 @@ Adding a key is a reviewed first-party change, which is [ADR-1016](../adr/1016-r
 
 > **History.** `hostBehaviors` went unvalidated until [#2801](https://github.com/open-gsd/gsd-core/issues/2801), and this page previously described it as a deliberate open seam sanctioned by ADR-1016. That attribution was wrong — ADR-1016 does not mention `hostBehaviors` at all. See the [ADR-1016 amendment](../adr/1016-runtime-capability-descriptor.md#amendment-2026-08-09-hostbehaviors-is-closed-2801).
 
-The vocabulary holds 80 keys: 79 are set by a shipped capability, 54 of them by exactly one, and one (`skipCompactAgents`) is deprecated and set by none. This table is not exhaustive — it lists the keys with the widest reuse so a reader can pattern-match new ones against the same shape:
+The vocabulary holds 79 keys: 79 are set by a shipped capability, 54 of them by exactly one. This table is not exhaustive — it lists the keys with the widest reuse so a reader can pattern-match new ones against the same shape:
 
 | Key | Capabilities declaring it |
 |---|---|
@@ -232,7 +232,6 @@ Install and hook code does not compare a runtime id to a literal; it reads one o
 |---|---|---|---|
 | `contentRewriteProfile` | string | 15 runtimes | Which path-rewrite profile the content-rewrite engine applies: `slash-own-tilde`, `slash-bare-own-tilde`, `slash-lookahead-own-tilde`, `slash-lookahead-nested-own-devin`, `slash-lookahead-own-derived`, `slash-bare-own-derived`, `slash-bare-own-tilde-bare`, `attribution-only`, `slash-tilde-restore`, `slash-lookahead-tilde-restore`, `branded-lookahead-own-derived`, `slash-bare`. Omitted: no path rewrites. Hosts that share a body share a profile. |
 | `skipRuntimeDefaultsStamp` | boolean | `claude` | Skip the non-Claude runtime-identity stamp. |
-| `skipCompactAgents` | boolean | none (deprecated) | Do not stage `*.compact.md` agent variants. Superseded by `excludeSuffixes` on the agents entries; see below. |
 | `omitBashRunnerOnWindows` | boolean | `claude` | Emit a shell hook as the bare script path on Windows. |
 | `powershellHooksOnWindows` | boolean | `claude` | On Windows, emit managed JS hooks as PowerShell commands with an explicit `shell: "powershell"`, whether or not Git Bash is installed. |
 | `specRootSkillPass` | boolean | `claude` | Run the global spec-root reference pass over staged skills. |
@@ -249,7 +248,7 @@ Install and hook code does not compare a runtime id to a literal; it reads one o
 
 The path and label accessors (`getDirName`, `getRuntimeLabel`, `getGlobalConfigHomeFragment`, `getGlobalConfigDir`, `getGlobalSkillsBase`) **refuse** an id that is not registered (`UnknownRuntimeError`) instead of returning Claude Code's values; an empty id is the generic "no runtime" path and keeps its defaults. `hostBehaviorsFor` itself answers `{}` for an unregistered or retired label — no declared behaviors, the generic path — because guard and hook code read it on user-supplied labels.
 
-**`skipCompactAgents` is deprecated.** It told the stager to skip `*.compact.md` agent variants for one runtime. That skip is now a property of the runtime's `artifactLayout` agents entries: claude declares `excludeSuffixes: [".compact.md"]` on them, as pi already did ([#6973](https://github.com/open-gsd/gsd-core/issues/6973)), and no shipped capability sets the flag. It is retained for one release: a descriptor that still sets it gets `.compact.md` added to its agents entries' exclude list, without a warning. The key is then removed from the vocabulary; removal is tracked by [#6997](https://github.com/open-gsd/gsd-core/issues/6997). To migrate, add `".compact.md"` to `excludeSuffixes` on each agents entry and drop the flag.
+**`skipCompactAgents` has been removed.** It was a boolean that told the stager to skip `*.compact.md` agent variants for one runtime. That skip is a property of the runtime's `artifactLayout` agents entries: claude declares `excludeSuffixes: [".compact.md"]` on them, as pi does ([#6973](https://github.com/open-gsd/gsd-core/issues/6973)). The flag survived one release (1.25.0) as a deprecated alias and was deleted by [#6997](https://github.com/open-gsd/gsd-core/issues/6997). No shipped capability declares it. A descriptor that still sets it draws the non-fatal unknown-key warning, and the key is ignored, so that runtime stages the compact variants next to the full agents. To migrate, add `".compact.md"` to `excludeSuffixes` on each agents entry and drop the flag.
 
 **`reviewerCli` has been removed.** It was a boolean that marked a runtime capability as also being a reviewer lane. [ADR-2782](../adr/2782-reviewer-lane-capability-surface.md) replaced it with the [`reviewer` body](#reviewer-body-role-reviewer-or-on-any-role); it survived one release (1.9.0 → 1.10.0) as a derived legacy alias and was deleted in Phase 7 ([#2801](https://github.com/open-gsd/gsd-core/issues/2801)). No shipped capability declares it.
 
