@@ -77,7 +77,7 @@ Exact per-category bash (including the `@file:` large-payload handling, the `tod
 **Security-audit reminder (opt-in — `workflow.security_audit_phase`, default `false`).** When the key is `false` this step prints nothing and changes nothing.
 
 ```bash
-SECURITY_AUDIT_PHASE=$(gsd_run query config-get workflow.security_audit_phase --raw 2>/dev/null || echo "false")
+SECURITY_AUDIT_PHASE=$(gsd_run query config-get workflow.security_audit_phase --raw --default "" 2>/dev/null || echo "false")
 ```
 
 If `SECURITY_AUDIT_PHASE` is not `"true"`: skip this step silently — zero output.
