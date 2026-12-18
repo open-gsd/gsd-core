@@ -246,6 +246,8 @@ describe('gsd-secret-read-guard: the brace alternative budget (#6142)', () => {
   test('a word over the budget behind a keyword or an assignment is denied as it is alone (#5779)', () => {
     assertBlocked('echo {1..100}', { code: 'glob-too-complex', path: '{1..100}' });
     assertBlocked('if true; then echo {1..100}; fi', { code: 'glob-too-complex', path: '{1..100}' });
+    assertBlocked('A+=b echo {1..100}', { code: 'glob-too-complex', path: '{1..100}' });
+    assertBlocked('a[x y]=1 echo {1..100}', { code: 'glob-too-complex', path: '{1..100}' });
   });
 
   test('65 words that cannot name a secret are allowed', () => {
