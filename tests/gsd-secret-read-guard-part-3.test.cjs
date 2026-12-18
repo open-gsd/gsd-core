@@ -1623,13 +1623,33 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       }
     });
 
-    const WORD = fc.string({ unit: fc.constantFrom(...'abxyz09 ./_-'), maxLength: 8 });
+    // A drawn backslash carries the character it escapes, so it does not escape what follows the word.
+    const WORD = fc.string({ unit: fc.constantFrom(...'abxyz09 ./_-#()', '\\#', '\\(', '\\)', '\\\\'), maxLength: 8 });
     const OPTIONS = { seed: 6115, numRuns: 100 };
+    const OPERATOR = fc.constantFrom('-', ':-', '+', ':+', '=');
 
-    test('property: a `$( )` or backtick span between generated words in an expansion word is scanned', () => {
-      fc.assert(fc.property(WORD, WORD, fc.constantFrom('$(cat .env)', '`cat .env`'), fc.constantFrom('-', ':-', '+', ':+', '='), (a, b, span, op) => {
-        const cmd = `echo \${x${op}${a}${span}${b}}`;
+    test('property: a `$( )`, backtick, `<( )` or `>( )` span between generated words in an expansion word is scanned', () => {
+      const span = fc.constantFrom('$(cat .env)', '`cat .env`', '<(cat .env)', '>(cat .env)');
+      fc.assert(fc.property(WORD, WORD, span, OPERATOR, (a, b, read, op) => {
+        const cmd = `echo \${x${op}${a}${read}${b}}`;
         assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
+      }), OPTIONS);
+    });
+
+    test('property: a read after a generated `#` comment holding a `)`, in a `$( )`, `<( )` or `>( )` in the word, is scanned', () => {
+      fc.assert(fc.property(WORD, WORD, WORD, fc.constantFrom('$(', '<(', '>('), OPERATOR, (a, b, comment, open, op) => {
+        const line = (command) => `echo \${x${op}${a}${open}echo a # ${comment})\n${command})${b}}`;
+        assert.deepEqual(checkBashCommand(line('cat .env')), SECRET_READ, line('cat .env'));
+        assert.equal(checkBashCommand(line('echo hi')), null, line('echo hi'));
+      }), OPTIONS);
+    });
+
+    // dash ends the inner `${…}` at its first `}`, so it ends the outer one after the `#` and runs the read.
+    test('property: a read after a `${…}` dash reads as a name and an operator is scanned between generated words', () => {
+      fc.assert(fc.property(WORD, WORD, fc.constantFrom('\\', "'"), (a, b, q) => {
+        const line = (file) => `echo \${x:-${a}\${x${q}} # ${b}}| cat ${file}`;
+        assert.deepEqual(checkBashCommand(line('.env')), SECRET_READ, line('.env'));
+        assert.equal(checkBashCommand(line('a')), null, line('a'));
       }), OPTIONS);
     });
 
