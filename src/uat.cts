@@ -3245,14 +3245,12 @@ function parseGapsItems(content: string): UatItem[] {
 }
 
 /**
- * #4983: the tests the UAT file's `## Gaps` section records as `status: resolved`
- * (by the status's leading keyword, `leadingStatusKeyword`, #7046, so
- * `resolved 2026-11-27 — abc1234` counts); #6390 reads them once per parse
- * instead of once per issue row. Reuses the same `collectSection` /
- * `splitGapsEntries` / `extractGapEntryFields` seam `parseGapsItems` above
- * already uses to find and read a Gaps entry, so this reader stays in
- * lockstep with that entry's own fence/nesting/quoting hardening rather than
- * re-deriving it.
+ * #4983: the tests the UAT file's `## Gaps` section records as `status: resolved`, read by the
+ * status's leading keyword (`leadingStatusKeyword`, #7046: `resolved 2026-11-27 — abc1234` counts);
+ * #6390 reads them once per parse instead of once per issue row. Reuses the same `collectSection` /
+ * `splitGapsEntries` / `extractGapEntryFields` seam `parseGapsItems` above already uses to find and
+ * read a Gaps entry, so this reader stays in lockstep with that entry's own fence/nesting/quoting
+ * hardening rather than re-deriving it.
  *
  * This is the READ-SIDE / audit view: it trusts the entry's `status:` text
  * exactly the way `parseGapsItems` already trusts it to skip a resolved Gaps
