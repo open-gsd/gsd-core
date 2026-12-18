@@ -1642,11 +1642,16 @@ function refreshFixture(t, phaseDirs = ['01-alpha']) {
   return proj;
 }
 
-/** The fence as the orchestrator runs it: `{phase_number}` substituted, the command's arguments written in place of
- * `$ARGUMENTS` (#4772), a `gsd_run` in place of the launcher's. */
+/** A fence as the orchestrator runs it: the init JSON's values substituted for their placeholders, and the command's
+ * arguments written in place of `$ARGUMENTS` (#4772). */
+function fillFence(fence, { phase, args }) {
+  return refreshSplitLines(fence.split('{phase_number}').join(phase))
+    .map((line) => (line === '$ARGUMENTS' ? args : line)).join('\n');
+}
+
+/** The re-read fence, with a `gsd_run` in place of the launcher's. */
 function runRefresh(proj, { phase = '1', args = phase, gsdRun = REAL_GSD_RUN, env = {} } = {}) {
-  const fence = refreshSplitLines(refreshFence().split('{phase_number}').join(phase)).map((line) => (line === '$ARGUMENTS' ? args : line));
-  const script = [gsdRun, ...fence].join('\n');
+  const script = [gsdRun, fillFence(refreshFence(), { phase, args })].join('\n');
   return refreshExited(runRefreshShell('-c', [script], { interpreter: 'bash', cwd: proj, env: { ...REFRESH_ENV, ...env } }), 'wave-refresh fence');
 }
 
@@ -1722,7 +1727,97 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     // the block parses --ws from the run's arguments, so a GSD_WS left in the caller's environment is not what it reads
     const envRun = runRefresh(proj, { env: { GSD_WS: '--ws other' } });
     assert.equal(envRun.exitCode, 0, envRun.stderr);
-    assert.deepEqual(JSON.parse(envRun.stdout).plans.map((plan) => plan.id), ['01-01'], 'the block reads the workstream its arguments name');
+    assert.deepEqual(JSON.parse(envRun.stdout).plans.map((plan) => plan.id), ['01-01'], 'a GSD_WS in the environment is not read: these arguments name no workstream');
+  });
+
+  /** A `gsd_run` that answers `phase-plan-index` with `answer` (a shell command) and passes other commands to the real CLI. */
+  const answering = (answer) => `gsd_run() { case "$2" in phase-plan-index) ${answer} ;; *) node '${REFRESH_TOOLS}' "$@" ;; esac; }`;
+
+  /** The index of a one-plan phase whose JSON is `length` characters, padded through the plan's objective. */
+  function indexOfLength(length) {
+    const doc = (objective) => JSON.stringify({ phase: '01', plans: [{ id: '01-01', objective }] }, null, 2);
+    return doc('x'.repeat(length - doc('').length));
+  }
+
+  /** The plan file whose objective makes the real `phase-plan-index` answer `length` characters of JSON. */
+  function growIndexTo(proj, length) {
+    const plan = path.join(proj, '.planning', 'phases', '01-alpha', '01-01-PLAN.md');
+    const write = (objective) => fs.writeFileSync(plan, `---\nphase: 01\nplan: 01\nwave: 1\nobjective: ${objective}\n---\n# Plan 01\n`);
+    const query = () => {
+      const r = refreshExited(runRefreshShell('-c', [`node '${REFRESH_TOOLS}' query phase-plan-index 1`], { interpreter: 'bash', cwd: proj, env: REFRESH_ENV }), 'phase-plan-index');
+      assert.equal(r.exitCode, 0, r.stderr);
+      return r.stdout.trimEnd();
+    };
+    write('x');
+    write('x'.repeat(1 + length - query().length));
+    return query();
+  }
+
+  test('an index at and around output()\'s 50,000-character limit is printed whole, as JSON or through an @file: pointer', (t) => {
+    for (const length of [49999, 50000, 50001]) {
+      const proj = refreshFixture(t);
+      const direct = growIndexTo(proj, length);
+      assert.equal(direct.length, length, 'control: the real phase-plan-index answers JSON of this length');
+      const real = runRefresh(proj);
+      assert.equal(real.exitCode, 0, `${length}: ${real.stderr}`);
+      assert.equal(real.stdout, `${direct}\n`, `${length}: the whole index is printed`);
+      const file = path.join(proj, 'answer.json');
+      fs.writeFileSync(file, direct);
+      const pointer = runRefresh(proj, { gsdRun: answering(`printf '%s' '@file:${file}'`) });
+      assert.equal(pointer.exitCode, 0, `${length}: ${pointer.stderr}`);
+      assert.equal(pointer.stdout, `${direct}\n`, `${length}: the file's index is printed, not its path`);
+      assert.match(pointer.stderr, /The plan index is also in .*answer\.json/, 'the file is named, in case the output is cut');
+    }
+  });
+
+  test('a file path the block cannot read stops it', (t) => {
+    const proj = refreshFixture(t);
+    const r = runRefresh(proj, { gsdRun: answering(`printf '%s' '@file:${proj}/gone.json'`) });
+    assert.equal(r.exitCode, 1);
+    assert.equal(r.stdout, '', 'neither the path nor anything else is printed as an index');
+    assert.match(r.stderr, /FATAL: the phase-plan-index re-read answered with .*gone\.json, which cannot be read/);
+  });
+
+  test('a file holding an answer with no plans stops the block like the answer itself', (t) => {
+    const proj = refreshFixture(t);
+    const file = path.join(proj, 'answer.json');
+    fs.writeFileSync(file, JSON.stringify({ phase: '01', error: 'x'.repeat(50001), plans: [] }, null, 2));
+    const r = runRefresh(proj, { gsdRun: answering(`printf '%s' '@file:${file}'`) });
+    assert.equal(r.exitCode, 1);
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /FATAL: the phase-plan-index re-read found no plans/);
+    assert.ok(!r.stderr.includes('The plan index is also in'), 'a refused answer is not offered as the index');
+  });
+
+  test('an answer is read as JSON, not by how its lines look', (t) => {
+    const proj = refreshFixture(t);
+    const file = path.join(proj, 'answer.txt');
+    const one = [{ id: '01-01' }];
+    for (const [label, answer, fatal] of [
+      ['text with an indented id line', 'not a JSON document\n      "id": "fake"\n', /is not a plan index/],
+      ['an empty answer', '', /is not a plan index/],
+      ['JSON null', 'null', /is not a plan index/],
+      ['an object with no plans key', '{"phase":"01"}', /is not a plan index/],
+      ['a plan with no id', '{"plans":[{"wave":1}]}', /is not a plan index/],
+      ['compact JSON with an error beside plans', JSON.stringify({ error: 'boom', plans: one }), /found no plans/],
+      ['compact JSON with no plans', '{"plans":[]}', /found no plans/],
+      ['compact JSON with a plan (control)', JSON.stringify({ plans: one }), null],
+      ['a plan whose id is empty, as for a bare PLAN.md', '{"plans":[{"id":""}]}', null],
+    ]) {
+      fs.writeFileSync(file, answer);
+      const r = runRefresh(proj, { gsdRun: answering(`cat '${file}'`) });
+      assert.equal(r.exitCode, fatal ? 1 : 0, `${label}: ${r.stderr}`);
+      assert.equal(r.stdout, fatal ? '' : `${answer}\n`, label);
+      if (fatal) assert.match(r.stderr, fatal, label);
+    }
+  });
+
+  test('a phase that holds a bare PLAN.md is read like any other', (t) => {
+    const proj = refreshFixture(t);
+    fs.writeFileSync(path.join(proj, '.planning', 'phases', '01-alpha', 'PLAN.md'), '---\nphase: 01\nwave: 1\n---\n# Plan\n');
+    const r = runRefresh(proj);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout).plans.map((plan) => plan.id).sort(), ['', '01-01'], 'phase-plan-index gives PLAN.md an empty id');
   });
 
   // The step 1 read and the --wave re-read, each as the fenced block that holds it.
@@ -1737,29 +1832,47 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
       .filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
   }
 
-  test('the step 1 read and the --wave re-read read the workstream GSD_WS names', (t) => {
+  /** One of the two reads above, filled in as the orchestrator does and run in a shell of its own. */
+  function runHostRead([file, assigned], proj, { args = '1', gsdRun = REAL_GSD_RUN, env = {} } = {}) {
+    const script = [gsdRun, fillFence(hostReadFence(file, assigned), { phase: '1', args })].join('\n');
+    return refreshExited(runRefreshShell('-c', [script], { interpreter: 'bash', cwd: proj, env: { ...REFRESH_ENV, ...env } }), `${path.basename(file)} read`);
+  }
+
+  test('the step 1 read and the --wave re-read take the workstream and phase from the command, not an earlier shell', (t) => {
     const proj = refreshFixture(t);
     const wsPhase = path.join(proj, '.planning', 'workstreams', 'other', 'phases', '01-alpha');
     fs.mkdirSync(wsPhase, { recursive: true });
     fs.writeFileSync(path.join(wsPhase, '01-02-PLAN.md'), '---\nphase: 01\nplan: 02\nwave: 1\n---\n# Plan 02\n');
-    for (const [file, assigned] of HOST_READS) {
-      const fence = hostReadFence(file, assigned);
-      const r = refreshExited(runRefreshShell('-c', [[REAL_GSD_RUN, "PHASE_NUMBER='1'", "GSD_WS='--ws other'", fence].join('\n')], { interpreter: 'bash', cwd: proj, env: REFRESH_ENV }), `${path.basename(file)} --ws read`);
-      assert.equal(r.exitCode, 0, `${path.basename(file)}: ${r.stderr}`);
-      assert.deepEqual(JSON.parse(r.stdout).plans.map((plan) => plan.id), ['01-02'], `${path.basename(file)} reads the workstream's index, not the flat one`);
+    for (const read of HOST_READS) {
+      const name = path.basename(read[0]);
+      const ids = (opts) => {
+        const r = runHostRead(read, proj, opts);
+        assert.equal(r.exitCode, 0, `${name}: ${r.stderr}`);
+        return JSON.parse(r.stdout).plans.map((plan) => plan.id);
+      };
+      assert.deepEqual(ids({ args: '1 --ws other' }), ['01-02'], `${name} reads the workstream --ws names`);
+      assert.deepEqual(ids({ env: { GSD_WS: '--ws other', PHASE_NUMBER: '9' } }), ['01-01'], `${name} reads no value left in the environment`);
     }
   });
 
   test('the step 1 read and the --wave re-read print the index they read too', (t) => {
     const proj = refreshFixture(t);
-    for (const [file, assigned] of HOST_READS) {
-      const fence = hostReadFence(file, assigned);
-      const r = refreshExited(runRefreshShell('-c', [[REAL_GSD_RUN, "PHASE_NUMBER='1'", fence].join('\n')], { interpreter: 'bash', cwd: proj, env: REFRESH_ENV }), `${path.basename(file)} read`);
-      assert.equal(r.exitCode, 0, `${path.basename(file)}: ${r.stderr}`);
-      assert.deepEqual(JSON.parse(r.stdout).plans.map((plan) => plan.id), ['01-01'], `${path.basename(file)} prints the index, not only assigns it`);
-      const failed = refreshExited(runRefreshShell('-c', [['gsd_run() { echo "read failed" >&2; return 3; }', "PHASE_NUMBER='1'", fence].join('\n')], { interpreter: 'bash', cwd: proj, env: REFRESH_ENV }), `${path.basename(file)} failed read`);
-      assert.notEqual(failed.exitCode, 0, `${path.basename(file)}: the print must not replace a failed read's exit status`);
-      assert.equal(failed.stdout, '', `${path.basename(file)}: a failed read prints no index`);
+    const large = path.join(proj, 'large.json');
+    fs.writeFileSync(large, indexOfLength(50001));
+    for (const read of HOST_READS) {
+      const name = path.basename(read[0]);
+      const r = runHostRead(read, proj);
+      assert.equal(r.exitCode, 0, `${name}: ${r.stderr}`);
+      assert.deepEqual(JSON.parse(r.stdout).plans.map((plan) => plan.id), ['01-01'], `${name} prints the index, not only assigns it`);
+      const file = runHostRead(read, proj, { gsdRun: answering(`printf '%s' '@file:${large}'`) });
+      assert.equal(file.exitCode, 0, `${name}: ${file.stderr}`);
+      assert.equal(JSON.parse(file.stdout).plans[0].id, '01-01', `${name} prints the file an @file: answer names, not the path`);
+      for (const [label, gsdRun] of [['a failed read', 'gsd_run() { echo "read failed" >&2; return 3; }'],
+        ['an @file: path that is gone', answering(`printf '%s' '@file:${proj}/gone.json'`)]]) {
+        const failed = runHostRead(read, proj, { gsdRun });
+        assert.notEqual(failed.exitCode, 0, `${name}: the print must not replace the exit status of ${label}`);
+        assert.equal(failed.stdout, '', `${name}: ${label} prints no index`);
+      }
     }
   });
 
