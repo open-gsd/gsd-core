@@ -41,8 +41,8 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { runHook, OUTCOME, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 // The stub driver never blocks, so one fence run is a handful of sh spawns; distinct
 // from PROBE (a single probe) and BUILD (a compiler) — its own class, bounded generously.
@@ -234,15 +234,15 @@ describe('<screenshot_approach> keeps the two paths apart', () => {
 // ---------------------------------------------------------------------------
 
 const HAS_BASH = (() => {
-  const r = spawnSync('bash', ['-c', 'exit 0'], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
-  return !r.error && r.status === 0;
+  const r = runHook('-c', ['exit 0'], { interpreter: 'bash' });
+  return r.outcome === OUTCOME.EXITED && r.exitCode === 0;
 })();
 
 /** Absolute paths of the coreutils the fence needs, so PATH can hold only the stubs. */
 function coreutilPaths() {
-  const r = spawnSync('bash', ['-c', 'for c in sed head mkdir rm tr date sleep; do command -v "$c" || exit 1; done'],
-    { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
-  assert.equal(r.status, 0, `coreutils must resolve: ${r.stderr}`);
+  const r = runHook('-c', ['for c in sed head mkdir rm tr date sleep; do command -v "$c" || exit 1; done'],
+    { interpreter: 'bash' });
+  assertSeamExit(assert, r, 0, 'coreutils must resolve');
   const [sed, head, mkdir, rm, tr, date, sleep] = r.stdout.trim().split(/\r?\n/);
   return { sed, head, mkdir, rm, tr, date, sleep };
 }

@@ -378,6 +378,32 @@
       "workstreamScoped": false
     },
     {
+      "verb": "lane-evidence-clear",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "keep-auto": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "lane-evidence-persist",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "lane-evidence-read",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
       "verb": "learnings.copy",
       "aliases": [
         "learnings copy"
@@ -914,6 +940,61 @@
       },
       "required": [],
       "workstreamScoped": false
+    },
+    {
+      "verb": "review-scope.append",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "block-file": "value",
+        "phase-dir": "value",
+        "reviews-file": "value"
+      },
+      "required": [
+        "block-file",
+        "phase-dir",
+        "reviews-file"
+      ],
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "block-file",
+        "phase-dir",
+        "reviews-file"
+      ]
+    },
+    {
+      "verb": "review-scope.carry",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase-dir": "value",
+        "reviews-file": "value"
+      },
+      "required": [
+        "phase-dir",
+        "reviews-file"
+      ],
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "phase-dir",
+        "reviews-file"
+      ]
+    },
+    {
+      "verb": "review-scope.select",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase-dir": "value"
+      },
+      "required": [
+        "phase-dir"
+      ],
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "phase-dir"
+      ],
+      "passthroughAfter": "--"
     },
     {
       "verb": "runtime-identity",

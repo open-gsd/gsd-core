@@ -184,3 +184,76 @@ describe('#2646 formatAuditReport: deferred items render in the report', () => {
     assert.match(result.output, /All artifact types clear/);
   });
 });
+
+// This scanner (`scanDeferredItems`, src/audit.cts) is the milestone-close audit's reader of deferred-items.md:
+// its only caller is `auditOpenArtifacts` (src/audit.cts), the pre-close gate behind `/gsd-complete-milestone`.
+describe('#7046 auditOpenArtifacts: deferred-items leading status keyword & H1-only lists', () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  test('resolved <date> — <sha> is not counted; acknowledged <detail> counts as acknowledged; non-leading keywords stay open', () => {
+    writeDeferred(tmpDir, '12-api', [
+      '## Deferred Items',
+      '',
+      '- Fixed entry with detail.',
+      '  status: resolved 2026-11-27 — abc1234 (delegates to baz)',
+      '- Acknowledged entry with detail.',
+      '  status: acknowledged 2026-12-01 — tracked in #99',
+      '- Negated entry stays open.',
+      '  status: not resolved',
+      '- Unresolved entry stays open.',
+      '  status: unresolved',
+      '- Explicit open entry.',
+      '  status: open',
+    ]);
+
+    const out = auditJson(tmpDir);
+
+    assert.strictEqual(out.counts.deferred_items, 3, JSON.stringify(out.items.deferred_items));
+    assert.strictEqual(out.acknowledged.deferred_items, 1);
+    assert.deepStrictEqual(out.items.deferred_items.map((i) => i.text).sort(), [
+      'Explicit open entry. status: open',
+      'Negated entry stays open. status: not resolved',
+      'Unresolved entry stays open. status: unresolved',
+    ]);
+  });
+
+  test('H1-only deferred-items file with resolved then open bullets reports only the open entry', () => {
+    writeDeferred(tmpDir, '12-api', [
+      '# Phase 12 deferred items',
+      '',
+      '- `fooBar` returns wrong reason.',
+      '  - status: resolved 2026-11-27 — abc1234 (fooBar now delegates to baz)',
+      '- `bazQux` drops timeout.',
+      '  - status: open',
+    ]);
+
+    const out = auditJson(tmpDir);
+
+    assert.strictEqual(out.counts.deferred_items, 1, JSON.stringify(out.items.deferred_items));
+    assert.strictEqual(out.items.deferred_items[0].text, '`bazQux` drops timeout. - status: open');
+
+    writeDeferred(tmpDir, '13-ui', [
+      '# Phase 13 deferred items',
+      '',
+      '- `alreadyFixed` item.',
+      '  - status: resolved',
+      '- `stillOpen` item.',
+      '  - status: open',
+    ]);
+
+    const out2 = auditJson(tmpDir);
+    assert.strictEqual(out2.counts.deferred_items, 2, JSON.stringify(out2.items.deferred_items));
+    assert.deepStrictEqual(
+      out2.items.deferred_items.map((i) => `${i.phase}:${i.text}`).sort(),
+      ['12:`bazQux` drops timeout. - status: open', '13:`stillOpen` item. - status: open'],
+    );
+  });
+});

@@ -32,7 +32,6 @@ const path = require('path');
 const { runGsdTools, cleanup, createTempDir, createTempProject } = require('./helpers.cjs');
 const { seedPhase } = require('./fixtures/index.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
@@ -391,7 +390,6 @@ function runSafetyCommitFence(tmpDir, args) {
     interpreter: 'bash',
     cwd: tmpDir,
     env: { ...process.env, GSD_TEST_TOOLS: GSD_TOOLS, GSD_TEST_COMMIT_ARGS: recordFile },
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
   assert.equal(r.outcome, OUTCOME.EXITED, `fence must run to completion: ${r.stderr}`);
   assert.equal(r.exitCode, 0, `fence exited non-zero: ${r.stderr}`);
@@ -481,7 +479,6 @@ describe('complete-milestone supplies the workstream fact; the PROJECT.md review
         interpreter: 'bash',
         cwd: tmpDir,
         env: { ...process.env, GSD_TEST_TOOLS: GSD_TOOLS },
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.equal(r.outcome, OUTCOME.EXITED, `gate fence must run to completion: ${r.stderr}`);
       assert.equal(r.exitCode, 0, `gate fence exited non-zero: ${r.stderr}`);
