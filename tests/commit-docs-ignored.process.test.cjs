@@ -14,7 +14,7 @@ const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { createTempGitProject, cleanup, isolateGitConfigEnv } = require('./helpers.cjs');
 const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { interceptGit, excludeFile, fakeGit } = require('./helpers/git-fixture.cjs');
-const { isGitIgnored, loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
+const { isGitIgnored, loadConfig, _warnedConfigKeys } = require('../gsd-core/bin/lib/config-loader.cjs');
 
 describe('isGitIgnored (#5505): real git decides what is ignored', () => {
   // git answers here, so a developer's global ignore must not reach it (#5470).
@@ -63,6 +63,8 @@ describe('isGitIgnored (#5505): real git decides what is ignored', () => {
     });
     assert.strictEqual(isGitIgnored(stubProjectContext(tmpDir), '.planning'), false); // fail open
     assert.strictEqual(timeouts, 1);
+    // ADR-1411: the fallback is visible, one stderr diagnostic per path.
+    assert.ok([..._warnedConfigKeys].includes(`${tmpDir}::.planning::git-ignore-timeout`));
     assert.strictEqual(isGitIgnored(stubProjectContext(tmpDir), '.planning'), true); // the real answer is read, not a cached guess
   });
 });

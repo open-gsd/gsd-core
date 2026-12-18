@@ -425,10 +425,26 @@ function probeGitIgnored(ctx: ProjectContext, targetPath: string, env?: Record<s
   if (_gitIgnoredCache.has(key)) return _gitIgnoredCache.get(key)!;
   // --no-index checks .gitignore rules regardless of whether the file is tracked.
   const result = execGit(['check-ignore', '-q', '--no-index', '--', normalized], { cwd, env, timeout: GIT_PROBE_TIMEOUT_MS });
-  if (result.timedOut) return undefined; // a bound hit says nothing about the rules: not cached
+  if (result.timedOut) { // a bound hit says nothing about the rules: not cached
+    _warnIgnoreProbeTimeout(cwd, normalized);
+    return undefined;
+  }
   const ignored = result.exitCode === 0;
   _gitIgnoredCache.set(key, ignored);
   return ignored;
+}
+
+/** #5505 (ADR-1411): callers fall back when the probe is unanswered, so say so once per path. */
+function _warnIgnoreProbeTimeout(cwd: string, targetPath: string): void {
+  const key = `${cwd}::${targetPath}::git-ignore-timeout`;
+  if (_warnedConfigKeys.has(key)) return;
+  _warnedConfigKeys.add(key);
+  try {
+    process.stderr.write(
+      `gsd: warning — "git check-ignore" for "${path.join(cwd, targetPath)}" did not answer (ETIMEDOUT). ` +
+      'Whether git ignores it is unknown for this run. (#5505)\n'
+    );
+  } catch { /* stderr might be closed in some test harnesses */ }
 }
 
 /** The commit_docs tiers for one decision: phase override, then commit_docs, then an ignored `.planning/`, then the default (#3587, #5505). */
