@@ -787,13 +787,13 @@ export interface QuickTaskFields {
   directory?: string;
   /**
    * The canonical `${quick_id}` cell (#3356 defect 1). When supplied, the `#`
-   * cell renders this value verbatim instead of the positional ordinal
-   * `rows.length + 1` — matching `workflows/quick.md`'s Step 7c row shape for
+   * cell renders this value verbatim instead of the ordinal
+   * `nextQuickTaskOrdinal` computes — matching `workflows/quick.md`'s Step 7c row shape for
    * callers that actually have a quick id and task directory (e.g. a
    * `--quick-id`-bearing `gsd-tools quick-tasks-append` invocation). Omitted
    * (the `fast.md` caller, which has neither a quick id nor a task
-   * directory — #2133) falls back to the ordinal exactly as before; this is
-   * a pure widening, never a behavior change for existing callers.
+   * directory — #2133), the row gets that ordinal: one more than the larger of
+   * the row count and the highest numeric `#` (#6389; see `nextQuickTaskOrdinal`).
    */
   quickId?: string;
 }
@@ -1166,13 +1166,13 @@ export function pruneQuickTaskRows(
   if (typeof stateContent !== 'string') {
     return { ok: false, reason: 'non-string input' };
   }
-  // #7006 review: an empty or whitespace-only STATE.md has no Quick Tasks section, so it is the absent case (nothing
-  // to prune, exit 0), not an unrecognized table.
-  if (stateContent.trim() === '') {
-    return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
-  }
   if (typeof keepRecent !== 'number' || !Number.isSafeInteger(keepRecent) || keepRecent < 0) {
     return { ok: false, reason: `the number of rows to keep must be a whole number >= 0 (got ${String(keepRecent)})` };
+  }
+  // #7006 review: an empty or whitespace-only STATE.md has no Quick Tasks section, so it is the absent case (nothing
+  // to prune, exit 0), not an unrecognized table. After the keep-count check, so an invalid count is always refused.
+  if (stateContent.trim() === '') {
+    return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
   }
 
   const section = selectQuickTasksSection(stateContent);
