@@ -160,7 +160,6 @@ const DOCS_GUARD_TESTS = {
   // #4647: the closed seed status must be named beside the open values in the CLI, user and command docs.
   'tests/seed-close.test.cjs': ['docs/CLI-TOOLS.md', 'docs/USER-GUIDE.md', 'docs/COMMANDS.md'],
   'tests/pi-unsupported-skill-docs.test.cjs': ['docs/how-to/start-a-gsd-workflow-from-pi.md'],
-  'tests/agent-model-guard-vocabulary.test.cjs': ['docs/CONFIGURATION.md'],
   'tests/pi-parity-matrix.test.cjs': ['docs/reference/pi-parity-matrix.md'],
   // #6337: copies the docs the shipped text contracts read into a temporary root to show a
   // contract fails when a contracted phrase is removed; a reword of any of them can break it.
@@ -233,6 +232,7 @@ const DOCS_GUARD_TESTS = {
   // Walks docs/adr/ as a directory (builds/reads docs/adr/README.md and
   // fixture ADRs throughout) and separately reads docs/contributor-standards.md.
   'tests/adr-index-gate.test.cjs': ['docs/adr/', 'docs/contributor-standards.md'],
+  'tests/agent-model-guard-vocabulary.test.cjs': ['docs/CONFIGURATION.md'],
 
   // Walks docs/features/ as a directory (the fragment corpus) and asserts the
   // committed docs/FEATURES.md equals the generated projection of it (#3840).
