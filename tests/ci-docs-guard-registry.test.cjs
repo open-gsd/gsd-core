@@ -53,7 +53,6 @@ const fs = require('fs');
 const os = require('node:os');
 const { cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -81,7 +80,7 @@ const {
 const { selectExplicitFiles, walkTestFiles } = require('../scripts/run-tests.cjs');
 
 function scopeFor(files) {
-  const r = runNode([SCRIPT, '--files', files.join(' ')], { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runNode([SCRIPT, '--files', files.join(' ')], { cwd: ROOT });
   assert.strictEqual(r.exitCode, 0, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
   return JSON.parse(r.stdout);
 }
