@@ -1019,6 +1019,23 @@ test('add-todo points at the severity table where it lives', () => {
   assert.match(read('gsd-core/workflows/add-todo.md'), /`gsd-core\/workflows\/verify-work\/detail\/elaboration\.md` § 5 \(`severity_inference`\)/);
 });
 
+// docs/INVENTORY.md's steps/ row: a step file with no section-manifest.json entry is an ungated one, so the row must
+// admit those, and the two it names must really have no entry.
+test('the inventory says which workflow step files are ungated', () => {
+  const row = splitLines(read('docs/INVENTORY.md')).find((l) => l.startsWith('| `<workflow>/steps/*.md` |'));
+  assert.ok(row, 'the steps row');
+  const named = row.match(/An \*\*ungated\*\* one has no `section-manifest\.json` entry[^|]*\(([^)]*)\)/);
+  assert.ok(named, 'the row admits ungated step files and names examples');
+  const manifest = read('gsd-core/workflows/section-manifest.json');
+  const files = [...named[1].matchAll(/`([a-z-]+\/steps\/[a-z-]+\.md)`/g)].map((m) => m[1]);
+  assert.deepEqual(files, ['autonomous/steps/gap-closure.md', 'complete-milestone/steps/release-map.md']);
+  for (const f of files) {
+    assert.ok(fs.existsSync(path.join(ROOT, 'gsd-core/workflows', f)), `${f} exists`);
+    assert.ok(!manifest.includes(f), `${f} has no manifest entry`);
+  }
+  assert.ok(manifest.includes('autonomous/steps/converge-loop.md'), 'control: a gated step is in the manifest');
+});
+
 // verify-work.md moves its severity table to § 5 of this detail file to stay under the workflow size cap, so § 5
 // is the file's last section. A lone fence after it would open a code block with no closing fence.
 test('verify-work\'s elaboration file closes every code fence it opens', () => {
