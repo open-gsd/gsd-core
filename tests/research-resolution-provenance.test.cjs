@@ -1013,6 +1013,12 @@ describe('plan-phase binds the Conflict Return protocol and adds no rule of its 
   });
 });
 
+// The severity table lives in verify-work's detail file § 5; whoever names it as the taxonomy's home must say so.
+test('add-todo points at the severity table where it lives', () => {
+  assert.match(read('gsd-core/workflows/verify-work/detail/elaboration.md'), /^## § 5 — severity_inference\b/m);
+  assert.match(read('gsd-core/workflows/add-todo.md'), /`gsd-core\/workflows\/verify-work\/detail\/elaboration\.md` § 5 \(`severity_inference`\)/);
+});
+
 // verify-work.md moves its severity table to § 5 of this detail file to stay under the workflow size cap, so § 5
 // is the file's last section. A lone fence after it would open a code block with no closing fence.
 test('verify-work\'s elaboration file closes every code fence it opens', () => {

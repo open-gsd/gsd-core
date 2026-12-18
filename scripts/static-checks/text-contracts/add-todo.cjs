@@ -18,7 +18,7 @@ module.exports = {
       .has(/AskUserQuestion/, 'severity must be confirmed via AskUserQuestion (with the TEXT_MODE fallback), not auto-assigned')
       .has(/TEXT_MODE/, 'the step must provide the non-Claude-runtime numbered-list fallback');
     for (const level of ['blocker', 'major', 'minor', 'cosmetic']) {
-      step.has(level, `the severity taxonomy must include "${level}" to stay aligned with verify-work.md's severity_inference`);
+      step.has(level, `the severity taxonomy must include "${level}" to stay aligned with severity_inference in gsd-core/workflows/verify-work/detail/elaboration.md § 5`);
     }
   },
 };
