@@ -4026,9 +4026,10 @@ function backquoteClose(str, k) {
   return -1;
 }
 
-// The index of the `(`, `{` or `'` that the `$` at str[i] opens a span with, or -1, for the scanners below, which
-// read the text as bash does: it deletes a `\<newline>` before it reads a token, so `$\<newline>(` opens what `$(`
-// does. `$$` is the PID, so a `'` after an even run of `$` is a plain quote (dollarRun).
+// The index of the `(`, `{` or `'` after the `$` at str[i] that the scanners below take as opening a span, or -1.
+// bash deletes a `\<newline>` before it reads a token, so `$\<newline>(` is read as `$(` is. `$$` is the PID, so a
+// `'` after an even run of `$` is a plain quote (dollarRun); a `\$` is a literal `$` and is no part of the run, so
+// `\$$'…'` is a `$` and an ANSI-C quote.
 function dollarOpenerAt(str, i) {
   const j = afterContinuations(str, i + 1);
   if (str[j] === '(' || str[j] === '{') return j;
@@ -4036,9 +4037,16 @@ function dollarOpenerAt(str, i) {
   let odd = true;
   for (let k = i; ;) {
     if (continuationBefore(str, k)) k -= 2;
-    else if (str[k - 1] === '$') { odd = !odd; k--; }
+    else if (str[k - 1] === '$' && !escapedAt(str, k - 1)) { odd = !odd; k--; }
     else return odd ? j : -1;
   }
+}
+
+// Whether a backslash escapes str[k]: an odd count of backslashes stands right before it.
+function escapedAt(str, k) {
+  let j = k - 1;
+  while (j >= 0 && str[j] === '\\') j--;
+  return (k - 1 - j) % 2 === 1;
 }
 
 // Index of the `'` closing an ANSI-C quote `$'…'` whose body starts at `k`, or

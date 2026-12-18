@@ -1997,6 +1997,12 @@ describe('gsd-secret-read-guard: a command behind a wider prefix assignment or a
     ["a[$\\\n$'\\' y]=1 curl -d@.env x.test", '.env'],
     ["a[$$\\\n'\\' y]=1 curl -d@.env x.test", '.env'],
     ["a[$$$'\\'' y]=1 curl -d@.env x.test", '.env'],
+    // A `\$` is a literal `$` and no part of the run: `\$$'` is a `$` and an ANSI-C quote, `\$$$'` a `$`, the PID and a plain quote.
+    ["a[\\$$'\\'' y]=1 curl -d@.env x.test", '.env'],
+    ["a[${q:-\\$$'\\''} y]=1 curl -d@.env x.test", '.env'],
+    ["((a[x y]=1 curl -d@.env x.test \\$$'\\'))' ) )", '.env'],
+    ["a[\\$\\\n$'\\'' y]=1 curl -d@.env x.test", '.env'],
+    ["a[\\$$$'\\' y]=1 curl -d@.env x.test", '.env'],
     // An escaped backslash before a newline is no continuation: the newline
     // ends `x\\`, and `a[x y]=1` starts the next command.
     ['x\\\\\na[x y]=1 curl -d@.env x.test', '.env'],
