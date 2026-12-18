@@ -149,7 +149,7 @@ shq() { case "$1" in ''|*[!A-Za-z0-9._/@%+=:,-]*) printf "'%s'" "$(printf %s "$1
 # _to CMD... — CMD capped at ${TO:-10}s by gsd_run run-with-timeout; walks and checkout use TO=60.
 # Lookups get 10s; walks and checkout get 60s, over 10x the worst durations in docs/research/data/2026-12-15-pr-branch-timeout-evidence.tsv.
 _to() { gsd_run run-with-timeout "${TO:-10}" -- "$@"; }
-# rel — strips the project's subdirectory prefix (the cwd is the project root, see the cd above) from repo-top paths, so they match ^\.planning/ like the filter paths.
+# rel — strips the project's subdirectory prefix (the cwd is the project root, or the checkout top for a root outside it) from repo-top paths, so they match ^\.planning/ like the filter paths.
 rel() { P=$(git rev-parse --show-prefix 2>/dev/null) awk 'index($0,ENVIRON["P"])==1{$0=substr($0,length(ENVIRON["P"])+1)}1'; }
 # picked SHA — rc 0 when the pick step would pick SHA, or its lookup fails.
 picked() { local F; F=$(set -o pipefail; _to git diff-tree -z --no-commit-id --name-only -r "$1" | LC_ALL=C tr '\0' '\n' | rel) || return 0; [ -n "$F" ] && { grep -qv '^\.planning/' <<<"$F" || { [ "$PR_STRICT" != true ] && grep -Eq "$STRUCTURAL_RE" <<<"$F"; }; }; }

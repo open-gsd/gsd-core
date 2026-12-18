@@ -30,6 +30,15 @@ describe('#5469 pr-branch published marker (real git): keyed', { skip: skipUnles
     assert.deepEqual(splitLines(git(dir, 'diff', '--name-only', 'main', 'feature-pr')), ['pkg/code.txt']);
   });
 
+  test('a project root outside the checkout does not move the publish out of it', () => {
+    const dir = repo();
+    write(dir, 'code.txt', 'v2\n');
+    commitAll(dir, 'feat: work');
+    const r = publish(dir, 'main', { root: path.dirname(dir) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(splitLines(git(dir, 'diff', '--name-only', 'main', 'feature-pr')), ['code.txt']);
+  });
+
   test('a package-subdirectory project keeps its rebased published rounds published, a planning-only commit included', () => {
     const dir = repo();
     const cwd = path.join(dir, 'pkg');
