@@ -34,11 +34,11 @@ it is told which workstream. Each
 resolution and hook activation use the invoking workstream.
 
 The resolver never treats a caller-supplied directory as a source of truth. It
-resolves `phaseDir` itself by calling `guardedFindPhase(ctx, phase,
-config.project_code, config.phase_naming)` (`src/phase-locator.cts`) — the same function `init.*`
-uses, not the bare `findPhaseInternal` it wraps — and surfaces both as an
+resolves `phaseDir` itself by calling `resolvePhase(ctx, phase, …)`
+(`src/phase-locator.cts`, [ADR-7241](7241-phase-resolution-owner.md)) with `config.project_code` and
+`config.phase_naming` — the same resolution record `init.*` projects from — and surfaces both as an
 additive `context: { phase, phaseDir }` field, where `phaseDir` is the
-literal on-disk directory name the underlying `findPhaseInternal` matched
+literal on-disk directory name the resolution matched
 (`toPosixPath(path.join(relBase, match))`), never a caller-supplied string.
 Because the result is drawn from a `readdirSync` listing filtered by
 `matchPhaseDirs`, path traversal and absolute-path substitution are
@@ -48,7 +48,7 @@ root (`ProjectContext.planningRoot`, [ADR-4908](4908-project-context.md), the re
 `.planning` symlinked to a store outside the checkout still resolves) and omits
 `context` with a warning when a workstream, `phases` link or phase directory
 leaves that root.
-Going through `guardedFindPhase` rather than the bare primitive also carries
+Going through `resolvePhase` also carries
 its `isForeignPrefixedPhaseQuery` check (`src/phase-id.cts`, the #2056/#2105
 guard): a `project_code`-scoped repo gets the identical #2237 foreign-prefix
 protection `init.*` already has, rather than reopening it for this new call
@@ -77,11 +77,10 @@ And a *wrong-phase* value — `--phase 05 --phase-dir .planning/phases/07-other`
 where both paths are inside the project and would survive any containment
 check — is rejected too, which confinement alone could never do.
 
-`guardedFindPhase` does not throw on a missing, ambiguous, or foreign-prefixed
-phase — it returns `null`/`found: false` (with `ambiguous_matches` when more
-than one directory matches), or a hit that exists only in an archived
-milestone (`archived` set). `cmdLoopRenderHooks` mirrors `cmdInitPhaseOp`'s
-existing #2237 handling of that same shape: `context` is omitted and a
+`resolvePhase` does not throw on a missing, ambiguous, or foreign-prefixed
+phase — it returns a status (`ambiguous` carries `candidates`, `location`
+`archived` marks an archived-milestone hit, and `roadmap_only`, `absent` and
+`foreign_prefix` carry no directory). `cmdLoopRenderHooks` handles each: `context` is omitted and a
 warning is appended to the envelope's existing `warnings` array, not thrown
 or exited non-zero — `--phase` degrades to "no context", it does not fail
 the render. Omitting `--phase` entirely preserves today's `{ point,
@@ -152,7 +151,7 @@ diverges from it whenever one phase plans/verifies while another executes.
   (in `plan-phase.md` and `plan-phase/steps/plan-pre-dispatch.md`) already
   hand-fill `${PHASE}`, and do so correctly: `$PHASE` there is the
   raw token `plan-phase.md` resolves from `$ARGUMENTS` (`PHASE="${BASH_REMATCH[1]}"`),
-  the same bare-tolerant spelling `guardedFindPhase` accepts as input and
+  the same bare-tolerant spelling `resolvePhase` accepts as input and
   denotes the same phase this ADR's `context.phase` derives — not literally
   identical (`5` vs the normalized `05`), but the same phase either way — so
   §5.6's `ref.skill` lines are unchanged. Its `ref.agent` line takes the phase fields from
@@ -175,7 +174,7 @@ diverges from it whenever one phase plans/verifies while another executes.
   with a hand-rolled path-confinement check. `--phase-dir` is accepted (see
   Decision), but never as its own source of truth, for two reasons that do not
   expire when confinement is available:
-  - It would need new containment logic where `guardedFindPhase` already
+  - It would need new containment logic where `resolvePhase` already
     resolves the same fact, duplicating an invariant this repo's own
     [ADR-3473](3473-enforcement-by-construction.md) ("one owner per invariant")
     argues against. Confinement helpers exist (`tryWithinRoot` /
@@ -218,4 +217,4 @@ be replaced, since the additive-envelope shape already accommodates new keys.
 - [ADR-857](857-capability-system.md) — capability system / loop extension points this field extends.
 - [ADR-3473](3473-enforcement-by-construction.md) — "one owner per invariant"; why `phaseDir` is derived, not caller-supplied.
 - `gsd-core/references/loop-hook-dispatch.md` — generic dispatch contract this ADR's `context` field extends.
-- `src/phase-locator.cts`'s `guardedFindPhase` / `findPhaseInternal` / `searchPhaseInDir` — existing phase-token-to-directory resolution this ADR reuses rather than re-implements. #4030 moved `guardedFindPhase` here from `src/init.cts` so its second consumer does not have to reach through the first.
+- `src/phase-locator.cts`'s `resolvePhase` / `findPhaseInternal` / `searchPhaseInDir` — existing phase-token-to-directory resolution this ADR reuses rather than re-implements ([ADR-7241](7241-phase-resolution-owner.md)).

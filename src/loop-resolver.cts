@@ -28,7 +28,7 @@
  *   - capability-state.cjs (resolveCapabilityRuntimeState — for capabilities list)
  *   - ./security.cjs       (isContainedIn, PathAcceptance)
  *   - ./phase-id.cjs       (isPhaseToken)
- *   - ./phase-locator.cjs  (guardedFindPhase)
+ *   - ./phase-locator.cjs  (resolvePhase, phaseDirectoryOptions)
  *   - ./planning-workspace.cjs (planningDir)
  *   - ./project-context.cjs (resolveProjectContext: the planning root phases are confined to; requirePlanningArtifactPath)
  *   - ./real-home-guard.cjs (sameDirectory: --phase-dir identity)
@@ -55,7 +55,7 @@ import phaseLocator = require('./phase-locator.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4030 planning-workspace.cjs is an `export =` module, which only `import x = require` can name
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { planningDir } = planningWorkspaceMod;
-const { guardedFindPhase } = phaseLocator;
+const { resolvePhase, phaseDirectoryOptions } = phaseLocator;
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderModule = require('./config-loader.cjs');
@@ -547,7 +547,7 @@ interface ResolvedActiveHooks {
 
 /**
  * #4030: optional --phase <token> → derived context: { phase, phaseDir }.
- * Resolved via guardedFindPhase (same #2237 foreign-prefix guard as `init.*`),
+ * Resolved via resolvePhase (ADR-7241, the same record `init.*` projects from),
  * so a phase-scoped handler gets the task-local phase instead of inferring it
  * from STATE.current_phase. Unresolvable or ambiguous input degrades to "no
  * context" plus a warning — never a hard error, never silent.
@@ -590,31 +590,26 @@ function resolvePhaseContext(
     drop = PHASE_DROP.INVALID_TOKEN;
     phaseWarnings.push(`--phase ${shown(phaseArg)} is not a phase token; context omitted.`);
   } else if (phaseArg !== undefined) {
-    // guardedFindPhase is typed Record<string, unknown> | null; narrow once to
-    // the fields read below.
-    type Lookup = {
-      found: boolean;
-      directory: string;
-      phase_number: string;
-      ambiguous_matches?: string[];
-      archived?: string;
-    } | null;
-    let phaseResult: Lookup = null;
+    let resolution: ReturnType<typeof resolvePhase> | null = null;
     let lookupFault: string | undefined;
     try {
-      phaseResult = guardedFindPhase(ctx, phaseArg, projectCode, phaseNaming) as Lookup;
+      resolution = resolvePhase(ctx, phaseArg, {
+        context: phaseDirectoryOptions(ctx, { phase_naming: phaseNaming, project_code: projectCode }),
+      });
     } catch (err) {
       // planningDir throws on a hostile GSD_WORKSTREAM; the docblock promises never a hard error.
       lookupFault = err instanceof Error ? err.message : String(err);
     }
+    // 'roadmap_only' has no directory, so like 'absent' and 'foreign_prefix' it is UNRESOLVED.
+    const hit = resolution?.status === 'directory' ? resolution.phase : null;
+    const directory = hit?.directory;
     if (lookupFault !== undefined) {
       drop = PHASE_DROP.CONFIG_FAULT;
       phaseWarnings.push(
         `--phase ${shown(phaseArg)} not resolved: the planning directory is unusable (${shown(lookupFault)}); context omitted.`,
       );
-    } else if (phaseResult?.found && phaseResult.archived) {
-      // guardedFindPhase falls back to archived milestone phases (init.* guards
-      // the same way). ADR-4030 scopes context to a direct child of the active
+    } else if (hit && directory && resolution?.location === 'archived') {
+      // resolvePhase falls back to archived milestone phases. ADR-4030 scopes context to a direct child of the active
       // .planning/phases, so an archived hit degrades like an unresolved token
       // rather than pointing a hook at retired plans. Omitting `context` keeps
       // any `phaseDir` off retired plans; the dispatch table still hands the
@@ -622,10 +617,10 @@ function resolvePhaseContext(
       drop = PHASE_DROP.ARCHIVED;
       phaseWarnings.push(
         `--phase ${shown(phaseArg)} resolved only to an archived phase ` +
-        `(${shown(phaseResult.directory)}, milestone ${shown(phaseResult.archived)}); ` +
+        `(${shown(directory)}, milestone ${shown(String(resolution.archive))}); ` +
         'context omitted.',
       );
-    } else if (phaseResult?.found) {
+    } else if (hit && directory) {
       // Confinement first, against the planning root (ProjectContext.planningRoot,
       // the native realpath of `.planning`, so a `.planning` symlinked to an
       // external store is a supported layout). Both sides use the same native
@@ -634,7 +629,7 @@ function resolvePhaseContext(
       // or phase dir that leaves that root drops, as does a dir that is not a
       // direct child of the real phases dir. Any throw (dangling symlink) fails
       // closed.
-      const resolvedDir = path.resolve(cwd, phaseResult.directory);
+      const resolvedDir = path.resolve(cwd, directory);
       let escapes = false;
       try {
         const { planningRoot } = ctx;
@@ -650,30 +645,30 @@ function resolvePhaseContext(
       if (escapes) {
         drop = PHASE_DROP.ESCAPES_ROOT;
         phaseWarnings.push(
-          `--phase ${shown(phaseArg)} resolved to ${shown(phaseResult.directory)}, ` +
+          `--phase ${shown(phaseArg)} resolved to ${shown(directory)}, ` +
           'which escapes the planning root\'s phases tree (symlink or unreadable path); context omitted.',
         );
       } else if (phaseDirArg !== undefined && !sameDir()) {
         drop = PHASE_DROP.DIR_MISMATCH;
         phaseWarnings.push(
           `--phase-dir ${shown(phaseDirArg)} does not match the directory ` +
-          `--phase ${shown(phaseArg)} resolves to (${shown(phaseResult.directory)}); context omitted.`,
+          `--phase ${shown(phaseArg)} resolves to (${shown(directory)}); context omitted.`,
         );
-      } else if (!isPhaseToken(phaseResult.phase_number, phaseNaming)) {
+      } else if (!isPhaseToken(hit.phase_number, phaseNaming)) {
         // The locator's own value, not the validated token, is what reaches a handler's argv.
         drop = PHASE_DROP.INVALID_TOKEN;
-        phaseWarnings.push(`--phase ${shown(phaseArg)} resolved to ${shown(String(phaseResult.phase_number))}, which is not a phase token; context omitted.`);
+        phaseWarnings.push(`--phase ${shown(phaseArg)} resolved to ${shown(String(hit.phase_number))}, which is not a phase token; context omitted.`);
       } else {
-        phaseContext = { phase: phaseResult.phase_number, phaseDir: phaseResult.directory };
+        phaseContext = { phase: hit.phase_number, phaseDir: directory };
       }
-    } else if (phaseResult?.ambiguous_matches?.length) {
+    } else if (resolution?.status === 'ambiguous') {
       // No context even when --phase-dir names a candidate: the directory would
       // become an independent source of truth, and `init.*` does not
       // disambiguate here either (#2237). The ambiguity is project state, not
       // caller input, so the dispatch table still hands the handler the host's
       // own PHASE_NUMBER, as `init.*` resolves it.
       drop = PHASE_DROP.AMBIGUOUS;
-      const candidates = phaseResult.ambiguous_matches;
+      const candidates = resolution.candidates;
       more = Math.max(0, candidates.length - 5);
       phaseWarnings.push(
         `--phase ${shown(phaseArg)} is ambiguous: ${candidates.length} ` +
