@@ -1438,6 +1438,34 @@ describe('#6390 an issue on a test with a resolved gap is a regression', () => {
     const ids = lib().parseUatItems(out).filter((i) => i.test === 2 && i.result === 'failed');
     assert.equal(ids.length, 1, 'only the new regression gap is open');
   });
+
+  // #7046 reads a gap's status by its leading keyword, so `resolved 2026-11-27 — abc1234 (...)` is
+  // resolved for audit-uat. A new issue on that test is a regression like one on a bare `resolved`:
+  // it is recorded (not refused by the write check) and its gap takes the -r2 id, with or without a
+  // gap_id on the resolved entry. A keyword that is not `resolved` (`resolved-pending`) is no regression.
+  const ANNOTATED = '  status: resolved 2026-11-27 — abc1234 (logout now redirects)';
+  for (const [label, status, withId, expectedId] of [
+    ['an annotated resolved status, with a gap_id', ANNOTATED, true, 'G-05-2-r2'],
+    ['an annotated resolved status, without a gap_id', ANNOTATED, false, 'G-05-2-r2'],
+    ['a `resolved-pending` status (not resolved), without a gap_id', '  status: resolved-pending', false, 'G-05-2'],
+  ]) {
+    test(`an issue on a test whose gap has ${label} gets ${expectedId}`, (t) => {
+      const old = RESOLVED.map((l) => (l === '  status: resolved' ? status : l)).filter((l) => withId || !l.startsWith('- gap_id:'));
+      if (!withId) old[0] = `- ${old[0].trimStart()}`;
+      const start = doc({ rows: { 2: ['result: issue', 'reported: "stuck"', 'severity: major'] }, sum: [3, 1, 1, 1, 0], gaps: ['## Gaps', '', ...old] });
+      const s = setup(t, start);
+      const r = record(s.dir, [REL, '2', '--result', 'issue', '--reason', 'stuck']);
+      assert.ok(r.success, r.error);
+      assert.equal(r.json.gap_id, expectedId);
+      const out = s.read();
+      assert.equal(out, doc({
+        updated: frontmatterOf(out).updated,
+        rows: { 2: ['result: issue', 'reported: "stuck"', 'severity: major'] },
+        sum: [3, 1, 1, 1, 0, 0],
+        gaps: ['## Gaps', '', ...old, ...gapEntry({ id: expectedId, test: 2, reason: 'stuck' })],
+      }));
+    });
+  }
 });
 
 // ─── Summary, Current Test, status, updated ─────────────────────────────────
