@@ -410,7 +410,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempProject, cleanup, TOOLS_PATH } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const WORKFLOW_FILE = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'ingest-docs.md');
@@ -428,7 +427,6 @@ function spawnGsdTools(args, projectDir) {
     [TOOLS_PATH, ...args, '--cwd', projectDir],
     {
       env: { ...process.env, GSD_SESSION_KEY: '' },
-      timeoutMs: PROBE_TIMEOUT_MS,
     }
   );
   const exitCode = result.exitCode ?? 1;

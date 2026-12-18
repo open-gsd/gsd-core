@@ -24,7 +24,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
@@ -116,7 +115,7 @@ describe('the joined-expansion detector is precise (#6048)', () => {
 // zsh is the macOS default shell; each case must behave the same there. A shell that is not installed is
 // left out (the precedent in tests/command-arguments-block.test.cjs): bash always runs.
 const SHELLS = ['bash', 'zsh'].filter((sh) => {
-  const r = runHook('--version', [], { interpreter: sh, timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runHook('--version', [], { interpreter: sh });
   return r.outcome === OUTCOME.EXITED && r.exitCode === 0;
 });
 
@@ -124,7 +123,7 @@ function runInShell(shell, script) {
   const args = shell === 'bash' ? ['--noprofile', '--norc', '-c', script] : ['-f', '-c', script];
   // The child's env comes from isolatedEnv (CONTRIBUTING.md, #4635); its HOME is a fixture directory.
   const home = createTempDir('gsd-4030-shell-');
-  const r = runHook(args[0], args.slice(1), { interpreter: shell, env: isolatedEnv({ home }), timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runHook(args[0], args.slice(1), { interpreter: shell, env: isolatedEnv({ home }) });
   cleanup(home);
   assert.equal(r.outcome, OUTCOME.EXITED, `${shell} did not complete: ${r.summary}`);
   assert.equal(r.exitCode, 0, `${shell} exited ${r.exitCode}: ${r.stderr}`);
@@ -262,7 +261,7 @@ describe('/gsd-code-review --files resolves the listed files under bash and zsh,
     const script = [gsdRunPrelude(), `FILES_OVERRIDE=${quoted}`, fenceAfter('**Tier 1'), 'printf "COUNT=%s\\n" "${#REVIEW_FILES[@]}"',
       'for f in "${REVIEW_FILES[@]}"; do printf "FILE=%s\\n" "$f"; done'].join('\n');
     const args = shell === 'bash' ? ['--noprofile', '--norc', '-c', script] : ['-f', '-c', script];
-    const r = runHook(args[0], args.slice(1), { interpreter: shell, timeoutMs: PROBE_TIMEOUT_MS, cwd: fx.repo, env: fx.env });
+    const r = runHook(args[0], args.slice(1), { interpreter: shell, cwd: fx.repo, env: fx.env });
     assert.equal(r.outcome, OUTCOME.EXITED, `${shell} did not complete: ${r.summary}`);
     const lines = splitLines(r.stdout);
     return { status: r.exitCode, stdout: r.stdout, files: lines.filter((l) => l.startsWith('FILE=')).map((l) => l.slice(5)) };
@@ -347,7 +346,7 @@ describe('/gsd-code-review --files resolves the listed files under bash and zsh,
       const snippet = text.slice(from, text.indexOf('\nfi\n', from) + 4);
       const script = `EXPLICIT_JOINED='codex,gemini,opencode'\n${snippet}\nprintf "COUNT=%s\\n" "\${#EXPLICIT_REVIEWER_SLUGS[@]}"\nfor s in "\${EXPLICIT_REVIEWER_SLUGS[@]}"; do printf "<%s>" "$s"; done`;
       const args = shell === 'bash' ? ['--noprofile', '--norc', '-c', script] : ['-f', '-c', script];
-      const r = runHook(args[0], args.slice(1), { interpreter: shell, timeoutMs: PROBE_TIMEOUT_MS });
+      const r = runHook(args[0], args.slice(1), { interpreter: shell });
       assert.equal(r.exitCode, 0, r.stderr);
       assert.match(r.stdout, /COUNT=3\n<codex><gemini><opencode>$/);
     });
@@ -396,7 +395,7 @@ describe('the executor path guard gives the same verdicts under zsh and bash (#6
   function runGuard(shell, fx, cmd) {
     const script = `${guardBlock()}\necho PASSED`;
     const args = shell === 'bash' ? ['--noprofile', '--norc', '-c', script] : ['-f', '-c', script];
-    const r = runHook(args[0], args.slice(1), { interpreter: shell, timeoutMs: PROBE_TIMEOUT_MS, cwd: fx.wt, env: { ...process.env, AUTOMATED_CMD: cmd } });
+    const r = runHook(args[0], args.slice(1), { interpreter: shell, cwd: fx.wt, env: { ...process.env, AUTOMATED_CMD: cmd } });
     assert.equal(r.outcome, OUTCOME.EXITED, `${shell} did not complete: ${r.summary}`);
     return { status: r.exitCode, out: `${r.stdout}${r.stderr}` };
   }
@@ -436,7 +435,7 @@ describe('the executor path guard gives the same verdicts under zsh and bash (#6
       const cases = [['/', '/'], ['/..', '/'], ['/a/../..', '/'], ['/a/b/../c', '/a/c'], ['//a///b/./c/', '/a/b/c']];
       const script = `${norm}\n${cases.map(([input]) => `printf '%s\\n' "$(_norm '${input}')"`).join('\n')}`;
       const args = shell === 'bash' ? ['--noprofile', '--norc', '-c', script] : ['-f', '-c', script];
-      const r = runHook(args[0], args.slice(1), { interpreter: shell, timeoutMs: PROBE_TIMEOUT_MS });
+      const r = runHook(args[0], args.slice(1), { interpreter: shell });
       assert.equal(r.exitCode, 0, r.stderr);
       assert.deepEqual(splitLines(r.stdout).filter(Boolean), cases.map(([, expected]) => expected));
     });
@@ -454,7 +453,7 @@ describe('the executor path guard gives the same verdicts under zsh and bash (#6
           const expected = inputs.map((input) => { const n = path.posix.normalize(input); return n.length > 1 ? n.replace(/\/$/, '') : n; });
           const script = `${norm}\n${inputs.map((input) => `printf '%s\\n' "$(_norm '${input}')"`).join('\n')}`;
           const args = shell === 'bash' ? ['--noprofile', '--norc', '-c', script] : ['-f', '-c', script];
-          const r = runHook(args[0], args.slice(1), { interpreter: shell, timeoutMs: PROBE_TIMEOUT_MS });
+          const r = runHook(args[0], args.slice(1), { interpreter: shell });
           assert.equal(r.exitCode, 0, r.stderr);
           assert.deepEqual(splitLines(r.stdout).slice(0, inputs.length), expected, `${shell}: ${JSON.stringify(inputs)}`);
         }),

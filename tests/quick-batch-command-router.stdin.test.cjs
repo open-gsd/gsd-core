@@ -18,7 +18,6 @@ const path = require('node:path');
 
 const { routeQuickBatchCommand } = require('../gsd-core/bin/lib/quick-batch-command-router.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { cleanup } = require('./helpers.cjs');
 
 const TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -106,7 +105,7 @@ function runTemplateWithText(typedText, workDir) {
   ].join('\n');
   const scriptPath = path.join(workDir, 'run.sh');
   fs.writeFileSync(scriptPath, script);
-  return runHook(scriptPath, [], { interpreter: 'bash', cwd: workDir, timeoutMs: PROBE_TIMEOUT_MS });
+  return runHook(scriptPath, [], { interpreter: 'bash', cwd: workDir });
 }
 
 describe('quick-batch template: hostile typed text cannot break out of the shell', () => {
@@ -174,7 +173,7 @@ describe('quick-batch template: hostile typed text cannot break out of the shell
         scriptPath,
         `cd "${dir}"\n"${process.execPath}" "${TOOLS}" quick-batch parse-args --raw --text "${hostile}" >/dev/null 2>&1\n`,
       );
-      const r = runHook(scriptPath, [], { interpreter: 'bash', cwd: dir, timeoutMs: PROBE_TIMEOUT_MS });
+      const r = runHook(scriptPath, [], { interpreter: 'bash', cwd: dir });
       assert.equal(r.outcome, OUTCOME.EXITED);
       assert.equal(fs.existsSync(canary), true, 'the control must demonstrate the breakout it guards against');
     });

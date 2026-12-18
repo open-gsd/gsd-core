@@ -18,6 +18,7 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
+const { runNode, requireExited } = require('./helpers/process-seam.cjs');
 
 const SKIP = skipUnless('bash', 'node');
 const UNRESOLVABLE = '{"status":"unresolvable","reason":"git-unavailable","commits":[],"files":[]}';
@@ -258,19 +259,17 @@ describe('plan-phase decision-coverage-plan gate: a gate that could not run stop
 // 5 for `.reason//""` and 5 for `.phase_number // empty`, expected values measured from real jq, which also
 // runs the last five where installed), refuse any other filter, and keep its known divergences explicit.
 describe('jq-subset-stub: jq semantics for the filters the extracted blocks use', () => {
-  const { runNode, runHook, requireExited } = require('./helpers/process-seam.cjs');
+  const { runHook } = require('./helpers/process-seam.cjs');
   const path = require('node:path');
   const os = require('node:os');
   const { isolatedEnv } = require('./helpers/isolated-env.cjs');
   const STUB = path.join(__dirname, 'helpers', 'jq-subset-stub.cjs');
   const PASSED = '(.passed // .data.passed) == true';
   const MESSAGE = '(.message // .data.message // "Decision coverage gate failed.")';
-  const { toLegacyResult } = require('./helpers/git-fixture.cjs');
-  const seamJq = (r) => (requireExited(r, 'jq'), toLegacyResult(r));
   const env = () => isolatedEnv({ home: os.tmpdir() });
-  const jq = (args, input) => seamJq(runNode([STUB, ...args], { input, env: env() }));
+  const jq = (args, input) => requireExited(runNode([STUB, ...args], { input, env: env() }), 'jq-subset-stub');
   // A real jq runs through the same seam: `runHook` takes the binary as its interpreter and the first flag as its target.
-  const realJqRun = (args, input) => seamJq(runHook(args[0], args.slice(1), { interpreter: 'jq', input, env: env() }));
+  const realJqRun = (args, input) => requireExited(runHook(args[0], args.slice(1), { interpreter: 'jq', input, env: env() }), 'jq');
 
   // The pinned matrix: every pair was measured against real jq (1.x) when this was written, so the expected
   // values below ARE jq's. Columns: document, `-e` exit status of PASSED, its stdout, `-r` stdout of MESSAGE.
@@ -291,10 +290,10 @@ describe('jq-subset-stub: jq semantics for the filters the extracted blocks use'
   ]) {
     test(`${doc}: -e PASSED prints ${printed} and exits ${exit}; -r MESSAGE prints ${JSON.stringify(message)}`, () => {
       const r = jq(['-e', PASSED], doc);
-      assert.equal(r.status, exit);
+      assert.equal(r.exitCode, exit);
       assert.equal(r.stdout.trim(), printed);
       const m = jq(['-r', MESSAGE], doc);
-      assert.equal(m.status, 0);
+      assert.equal(m.exitCode, 0);
       assert.equal(m.stdout, `${message}\n`);
     });
   }
@@ -310,7 +309,7 @@ describe('jq-subset-stub: jq semantics for the filters the extracted blocks use'
   ]) {
     test(`${doc}: -er REASON prints ${JSON.stringify(printed)} and exits 0`, () => {
       const r = jq(['-er', REASON], doc);
-      assert.equal(r.status, 0);
+      assert.equal(r.exitCode, 0);
       assert.equal(r.stdout, `${printed}\n`);
     });
   }
@@ -328,9 +327,9 @@ describe('jq-subset-stub: jq semantics for the filters the extracted blocks use'
   ]) {
     test(`${doc}: -r PHASE_NUMBER prints ${JSON.stringify(printed)} and exits 0; -er exits ${exitE}`, () => {
       const r = jq(['-r', PHASE_NUMBER], doc);
-      assert.equal(r.status, 0);
+      assert.equal(r.exitCode, 0);
       assert.equal(r.stdout, printed);
-      assert.equal(jq(['-er', PHASE_NUMBER], doc).status, exitE);
+      assert.equal(jq(['-er', PHASE_NUMBER], doc).exitCode, exitE);
     });
 
     // Where a real jq is installed the stub answers to it, not to the values above.
@@ -338,7 +337,7 @@ describe('jq-subset-stub: jq semantics for the filters the extracted blocks use'
       for (const flags of [['-r'], ['-er']]) {
         const stub = jq([...flags, PHASE_NUMBER], doc);
         const real = realJqRun([...flags, PHASE_NUMBER], doc);
-        assert.deepEqual({ status: stub.status, stdout: stub.stdout }, { status: real.status, stdout: real.stdout }, flags.join(''));
+        assert.deepEqual({ exitCode: stub.exitCode, stdout: stub.stdout }, { exitCode: real.exitCode, stdout: real.stdout }, flags.join(''));
       }
     });
   }
@@ -346,20 +345,20 @@ describe('jq-subset-stub: jq semantics for the filters the extracted blocks use'
   // KNOWN DIVERGENCES from real jq, pinned so they stay deliberate (see the stub's header): none of them is
   // reachable from the gate handler's JSON, and a block that starts to depend on one needs the real jq.
   test('known divergences: empty stdin, a non-object .data and a top-level array', () => {
-    assert.equal(jq(['-er', REASON], '[]').status, 0, '[]: jq errors (exit 5); the stub reads the missing .reason as null');
-    assert.equal(jq(['-e', PASSED], '').status, 2, 'jq exits 4 (-e over no output); the stub treats it as invalid JSON');
+    assert.equal(jq(['-er', REASON], '[]').exitCode, 0, '[]: jq errors (exit 5); the stub reads the missing .reason as null');
+    assert.equal(jq(['-e', PASSED], '').exitCode, 2, 'jq exits 4 (-e over no output); the stub treats it as invalid JSON');
     for (const doc of ['{"data":"x"}', '{"data":[1]}', '[]']) {
-      assert.equal(jq(['-e', PASSED], doc).status, 1, `${doc}: jq errors (exit 5); the stub reads the missing field as null`);
+      assert.equal(jq(['-e', PASSED], doc).exitCode, 1, `${doc}: jq errors (exit 5); the stub reads the missing field as null`);
       assert.equal(jq(['-r', MESSAGE], doc).stdout, 'Decision coverage gate failed.\n', `${doc}: jq errors (exit 5)`);
     }
     assert.equal(jq(['-r', MESSAGE], '{"message":{"a":1}}').stdout, '{"a":1}\n', 'jq pretty-prints an object; the stub prints it compact');
   });
 
   test('invalid JSON and several documents exit 2, and an unsupported filter is refused (exit 3), never passed through (control)', () => {
-    assert.equal(jq(['-e', PASSED], 'not json').status, 2, 'the stub must exit 2 on invalid JSON (jq 1.8.1 exits 5 there: a known divergence, see the stub\'s header)');
-    assert.equal(jq(['-e', PASSED], '{"passed":true}\n{"passed":true}').status, 2, 'the stub must exit 2 on several documents for a single-value filter (jq runs the filter on each document: a known divergence, see the stub\'s header)');
+    assert.equal(jq(['-e', PASSED], 'not json').exitCode, 2, 'the stub must exit 2 on invalid JSON (jq 1.8.1 exits 5 there: a known divergence, see the stub\'s header)');
+    assert.equal(jq(['-e', PASSED], '{"passed":true}\n{"passed":true}').exitCode, 2, 'the stub must exit 2 on several documents for a single-value filter (jq runs the filter on each document: a known divergence, see the stub\'s header)');
     const unsupported = jq(['-e', '.passed'], '{"passed":true}');
-    assert.equal(unsupported.status, 3);
+    assert.equal(unsupported.exitCode, 3);
     assert.match(unsupported.stderr, /unsupported filter/);
   });
 });
