@@ -395,14 +395,13 @@ describe('loadConfig ~/.gsd/defaults.json fallback (#1683)', () => {
 
     test('the resolved-path shell expression follows the loader rule (GSD_HOME when set and non-blank, else HOME)', () => {
       const { runHook } = require('./helpers/process-seam.cjs');
-      const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
       const script = `printf '%s' "${STORE}"`;
-      const run = (env) => runHook('-c', [script], { interpreter: 'bash', env: isolatedEnv({ home: '/h', override: env }), timeoutMs: PROBE_TIMEOUT_MS }).stdout;
+      const run = (env) => runHook('-c', [script], { interpreter: 'bash', env: isolatedEnv({ home: '/h', override: env }) }).stdout;
       assert.strictEqual(run({ GSD_HOME: '/g' }), '/g/.gsd/defaults.json');
       assert.strictEqual(run({ GSD_HOME: '' }), '/h/.gsd/defaults.json');
       const env = isolatedEnv({ home: '/h' });
       delete env.GSD_HOME;
-      assert.strictEqual(runHook('-c', [script], { interpreter: 'bash', env, timeoutMs: PROBE_TIMEOUT_MS }).stdout, '/h/.gsd/defaults.json');
+      assert.strictEqual(runHook('-c', [script], { interpreter: 'bash', env }).stdout, '/h/.gsd/defaults.json');
     });
   });
 }

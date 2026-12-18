@@ -188,7 +188,7 @@ const BUILD_SCRIPT = path.join(__dirname, '..', 'scripts', 'build-hooks.js');
 // scripts/build-hooks.js copies pre-built hook files into hooks/dist and
 // syntax-checks them with vm — it does not compile/bundle anything. See
 // tests/helpers/timeouts.cjs for the class-norm justification.
-const { INSTALL_TIMEOUT_MS, PROBE_TIMEOUT_MS, BUILD_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { INSTALL_TIMEOUT_MS, BUILD_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const SH_HOOKS = [
   'gsd-phase-boundary.sh',
@@ -435,7 +435,7 @@ describe('bug #2136 part 4: installed .sh hooks contain stamped concrete version
       process.stdout.write(JSON.stringify(staleHooks));
     `;
 
-    const probeResult = runNode(['-e', checkScript], { timeoutMs: PROBE_TIMEOUT_MS });
+    const probeResult = runNode(['-e', checkScript]);
     throwIfFailed(probeResult, 'node -e <bug-2136 stale-hook probe script>');
     const staleHooks = JSON.parse(probeResult.stdout);
 
@@ -498,7 +498,7 @@ const MANIFEST_NAME = 'gsd-file-manifest.json';
 // scripts/build-hooks.js copies pre-built hook files into hooks/dist and
 // syntax-checks them with vm — it does not compile/bundle anything. See
 // tests/helpers/timeouts.cjs for the class-norm justification.
-const { INSTALL_TIMEOUT_MS, PROBE_TIMEOUT_MS, BUILD_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { INSTALL_TIMEOUT_MS, BUILD_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const { HOOKS_TO_COPY } = require('../scripts/build-hooks.js');
 
@@ -549,7 +549,7 @@ function runInstaller(configDir) {
 function detectCustomFiles(configDir) {
   const result = runNode(
     [TOOLS_PATH, 'detect-custom-files', '--config-dir', configDir],
-    { env: { ...process.env, GSD_SESSION_KEY: '' }, timeoutMs: PROBE_TIMEOUT_MS },
+    { env: { ...process.env, GSD_SESSION_KEY: '' } },
   );
   throwIfFailed(result, `node ${TOOLS_PATH} detect-custom-files --config-dir ${configDir}`);
   return JSON.parse(result.stdout.trim());

@@ -762,6 +762,9 @@ const BUILD_LIB_TIMEOUT_MS = 180_000;
 // (deps and lib built), not in a throwaway git worktree, so it excludes
 // worktree-checkout and cold-install cost; the CI history above is the loaded-machine
 // evidence.
+// These measurements are of the sequential generator (before #7252); the concurrent
+// generator runs the same installs in at most 4 lanes (darwin 2026-12-17: 4.7s vs
+// 14.9s sequential), so they remain an upper bound.
 const EMITTED_RUNTIME_BUILD_TIMEOUT_MS = 360_000;
 // Mirrors `scripts/run-tests.cjs:973`'s default. Duplicated deliberately and
 // narrowly: the bounds here must be checkable against it, and the alternative is
@@ -938,6 +941,34 @@ function measuredPackageVersion(repoRoot) {
 }
 
 /**
+ * Validate a families request and return the MANIFEST_FAMILIES entries it names, in
+ * MANIFEST_FAMILIES order. `undefined` selects every family. Throws on a non-array, an
+ * empty array, an unknown name (`err.code === 'UNKNOWN_FAMILY'`) or a duplicate.
+ *
+ * @param {string[]} [families]
+ */
+function selectFamilies(families) {
+  if (families === undefined) return MANIFEST_FAMILIES;
+  if (!Array.isArray(families) || families.length === 0) {
+    throw new Error(`selectFamilies: families must be a non-empty array of family names, got ${JSON.stringify(families)}`);
+  }
+  const known = new Set(MANIFEST_FAMILIES.map((f) => f.name));
+  const seen = new Set();
+  for (const name of families) {
+    if (!known.has(name)) {
+      const err = new Error(`selectFamilies: unknown family ${JSON.stringify(name)} (known: ${[...known].join(', ')})`);
+      err.code = 'UNKNOWN_FAMILY';
+      throw err;
+    }
+    if (seen.has(name)) {
+      throw new Error(`selectFamilies: duplicate family ${JSON.stringify(name)}`);
+    }
+    seen.add(name);
+  }
+  return MANIFEST_FAMILIES.filter((f) => seen.has(f.name));
+}
+
+/**
  * Build the CURRENT emitted manifest set for real — one installer spawn per runtime.
  * This is the expensive, honest half: it reflects what the tree actually emits now,
  * not what the author regenerated into a fixture.
@@ -957,8 +988,16 @@ function measuredPackageVersion(repoRoot) {
  *   `measuredPackageVersion(repoRoot)` — i.e. `<repoRoot>/package.json`'s own version,
  *   NOT this checkout's — since `<repoRoot>/bin/install.js` is what stamped the emitted
  *   content in the first place (#2891).
+ * @param {string[]} [opts.families] - Names from MANIFEST_FAMILIES to measure (#7252).
+ *   Omitted/`undefined` measures every family (the original behavior). Result keys keep
+ *   MANIFEST_FAMILIES order regardless of the order requested. An unknown name, an empty
+ *   array or a duplicate name throws an Error naming the bad value: a request that would
+ *   silently measure nothing (or a family twice) is a caller defect, never a no-op. This
+ *   is what lets `gen-emitted-baseline.cjs` fan the independent per-family installs out
+ *   over worker processes.
  */
-function currentManifests({ repoRoot } = {}) {
+function currentManifests({ repoRoot, families } = {}) {
+  const selected = selectFamilies(families);
   // Gated the same way `measuredPackageVersion` gates its own repoRoot below: only an
   // omitted/`undefined` repoRoot means "this checkout" (installScript stays the
   // default). Any other falsy value falls through to `measuredPackageVersion`, which
@@ -967,7 +1006,7 @@ function currentManifests({ repoRoot } = {}) {
   const installScript = repoRoot !== undefined ? path.join(repoRoot, 'bin', 'install.js') : undefined;
   const pkgVersion = measuredPackageVersion(repoRoot);
   const manifests = {};
-  for (const { name, runtime, scope } of MANIFEST_FAMILIES) {
+  for (const { name, runtime, scope } of selected) {
     // This checkout's own install is only read here, so it is the shared fixture
     // (#6335). Another checkout's installer makes a tree of its own, removed below.
     const own = installScript === undefined;
@@ -1427,6 +1466,7 @@ module.exports = {
   baselineSizesAtRef,
   buildBaselineAtRef,
   measuredPackageVersion,
+  selectFamilies,
   currentManifests,
   currentSizes,
   readAckTrailers,

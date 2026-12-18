@@ -676,6 +676,23 @@ function outcomeForReason(reason: ErrorReasonValue): string {
   return REASON_TO_OUTCOME[reason] ?? 'FAIL';
 }
 
+/**
+ * #5178: the `--json-errors` envelope line (`{ ok, reason, message }` + newline) in the
+ * same shape `error()` writes, for a verb that keeps its own exit code. One trailing
+ * newline on `message` is dropped so the line stays a single JSON object.
+ */
+function formatJsonErrorEnvelope(reason: ErrorReasonValue, message: string): string {
+  return JSON.stringify({ ok: false, reason, message: message.replace(/\n$/, '') }) + '\n';
+}
+
+/**
+ * #5178: a verb's usage refusal. Under `--json-errors` it is one typed envelope line
+ * (reason `usage`); otherwise `text` is written unchanged. The verb keeps its own exit code.
+ */
+function writeUsageRefusal(write: (s: string) => void, text: string): void {
+  write(getJsonErrorMode() ? formatJsonErrorEnvelope(ERROR_REASON.USAGE, text) : text);
+}
+
 function error(message: string, reason: ErrorReasonValue = ERROR_REASON.UNKNOWN, extra?: Record<string, unknown>): never {
   if (getJsonErrorMode()) {
     const payload = JSON.stringify({ ok: false, reason, message, ...(extra || {}) }) + '\n';
@@ -711,6 +728,7 @@ export = {
   setJsonErrorMode,
   getJsonErrorMode,
   error,
+  writeUsageRefusal,
   formatDiagnosticToken,
   captureStdoutSyncWrites,
   captureStdoutMaybeSync,

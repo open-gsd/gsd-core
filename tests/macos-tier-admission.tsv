@@ -28,6 +28,7 @@ tests/capability-ledger.test.cjs	baseline (#6551)
 tests/capability-lifecycle.test.cjs	baseline (#6551)
 tests/capability-loader.test.cjs	baseline (#6551)
 tests/capability-registry.test.cjs	baseline (#6551)
+tests/capability-shared-file-symlink.test.cjs	#5315: joins the tier: its symlinked shared-file cases are real macOS signal for the refuse-or-write-through policy
 tests/capability-source.test.cjs	baseline (#6551)
 tests/capability-state.test.cjs	baseline (#6551)
 tests/capability-trust.test.cjs	baseline (#6551)
@@ -75,6 +76,7 @@ tests/copilot-install.test.cjs	baseline (#6551)
 tests/core-utils.test.cjs	baseline (#6551)
 tests/criterion-replay.test.cjs	baseline (#6551)
 tests/cross-runtime-dispatch.test.cjs	baseline (#6551)
+tests/cursor-hooks-json-symlink-5950.test.cjs	#5950: joins the tier: it runs the shipped installer as a real subprocess against a symlinked and a dangling hooks.json, symlink-policy behavior only a real macOS lane proves
 tests/cursor-subagent-isolation.test.cjs	baseline (#6551)
 tests/custom-phase-readers.process.test.cjs	baseline (#6551)
 tests/custom-phase-readers.test.cjs	baseline (#6551)
@@ -128,6 +130,7 @@ tests/gsd-path-export-hook.test.cjs	baseline (#6551)
 tests/gsd-pause-hook.test.cjs	#7027: joins the tier: it runs the shipped Stop hook script and the `ps` host-process lookup and creates a real directory symlink, behavior only a real macOS lane proves
 tests/gsd-resume-hook.test.cjs	#7028: joins the tier: it runs the shipped SessionStart hook script and the `ps` host-process lookup under a `claude`-named launcher and creates a real executable symlink, behavior only a real macOS lane proves
 tests/gsd-secret-read-guard-brace-expansion.test.cjs	#6142: pins zsh's own brace-range readings (macOS's default shell), the zsh-dispatch signal the tier exists for
+tests/gsd-secret-read-guard-comment-continuation-5945.test.cjs	#5945: joins the tier: it spawns the shipped hook and real shells (bash, dash, zsh readings of comments and line continuations inside substitutions), shell behavior only a real macOS lane proves
 tests/gsd-secret-read-guard-exempt-readings-6560.test.cjs	#6560: spawns the shipped hook and a real git repo through the process seam, shell and git behavior only a real macOS lane proves
 tests/gsd-secret-read-guard-part-2.test.cjs	#7102: carries a describe block split out of tests/gsd-secret-read-guard.test.cjs, which was already in the tier (the hook spawns real subprocesses and reads real paths, shell and path behavior only a real macOS lane proves)
 tests/gsd-secret-read-guard-part-3.test.cjs	#7102: carries a describe block split out of tests/gsd-secret-read-guard.test.cjs, which was already in the tier (the hook spawns real subprocesses and reads real paths, shell and path behavior only a real macOS lane proves)
@@ -210,6 +213,7 @@ tests/opencode-parity-hooks.test.cjs	baseline (#6551)
 tests/opencode-plugin-adapter.test.cjs	baseline (#6551)
 tests/opencode-statusline-plugin.test.cjs	baseline (#6551)
 tests/opencode-uninstall-roundtrip.test.cjs	baseline (#6551)
+tests/opencode-uninstall-symlinked-settings-5948.test.cjs	#5948: joins the tier: it runs the shipped installer as a real subprocess against symlinked and regular settings.json files, symlink and file-removal behavior only a real macOS lane proves
 tests/packaging-shipped-scripts-require-only-shipped.test.cjs	baseline (#6551)
 tests/path-replacement.test.cjs	baseline (#6551)
 tests/pause-work-autopause-arm.test.cjs	baseline (#6551)
@@ -242,6 +246,7 @@ tests/project-context-cli.test.cjs	baseline (#6551)
 tests/project-context.test.cjs	baseline (#6551)
 tests/project-root.test.cjs	baseline (#6551)
 tests/project-skills-manifest.test.cjs	#6719: joins the tier: it lists a symlinked skill directory on the macOS lane
+tests/protected-branch-sequential-dispatch-6594.test.cjs	#6594: joins the tier: spawns bash and git through the process seam against fixture repos
 tests/prune-orphaned-worktrees.test.cjs	baseline (#6551)
 tests/quick-batch-command-router.stdin.test.cjs	baseline (#6551)
 tests/quick-batch.test.cjs	baseline (#6551)
@@ -288,6 +293,7 @@ tests/self-test-report-policy.test.cjs	baseline (#6551)
 tests/session-handoff-readers.test.cjs	#6797: joins the tier: its symlinked-handoff case is real macOS signal for the statusline's non-following read
 tests/session-store.test.cjs	#6796: joins the tier: its symlink cases are real macOS signal for the non-following reads and the symlink-refusing record write
 tests/session-verbs.test.cjs	#6796: joins the tier: its symlink cases are real macOS signal for the non-following reads and the symlink-refusing record write
+tests/settings-json-symlink.test.cjs	#5037: joins the tier: its symlinked-settings cases are real macOS signal for the refuse-or-write-through policy
 tests/settings-jsonc.test.cjs	baseline (#6551)
 tests/shared-hooks-dir-resolution.test.cjs	baseline (#6551)
 tests/shared-install-fixture.test.cjs	baseline (#6551)
