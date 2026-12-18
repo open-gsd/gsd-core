@@ -579,7 +579,7 @@ AskUserQuestion([
 ])
 ```
 
-If "Yes": `config-save-defaults` merges into `${GSD_HOME:-$HOME}/.gsd/defaults.json`; never write it. Fill `<current>` as JSON from the answer, else `read_current`'s value (default included). Drop a valueless line and any comma before `}`. No `null`: it deletes the key.
+If "Yes": `config-save-defaults` merges into `${GSD_HOME:-$HOME}/.gsd/defaults.json`; never write it. Fill `<current>` as JSON from the answer, else `read_current`'s value or default. Drop a valueless line and any comma before `}`. No `null`: it deletes the key.
 
 ```bash
 DEFAULTS_JSON=$(cat <<'JSON'
@@ -627,7 +627,7 @@ JSON
 gsd_run query config-save-defaults "$DEFAULTS_JSON"
 ```
 
-On non-zero exit show the error; set Saved as Defaults: No unless it reads "Error: Saved".
+Exit 0: Saved as Defaults: Yes. Else show the error; set No unless it reads "Error: Saved".
 </step>
 
 <step name="confirm">
