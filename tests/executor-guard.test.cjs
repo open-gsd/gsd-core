@@ -924,14 +924,27 @@ describe('#6216: separators, layouts, ledger ignore file, fail-closed exit', () 
   test('record refuses an executor-ledger/.gitignore that does not ignore everything', (t) => {
     const { tmp, wt } = mkFixture(t);
     const ignore = path.join(wt, '.gsd', 'executor-ledger', '.gitignore');
-    // An exception after `*` re-includes the file it names, so git would show that record.
-    for (const content of ['', '*\n!/01+01.json\n', '*\n!*.json\n']) {
+    // An exception after `*` re-includes the file it names, so git would show that record. git splits
+    // lines at LF alone, so a `*` after a CR is part of the comment before it.
+    for (const content of ['', '*\n!/01+01.json\n', '*\n!*.json\r\n', '# ledger\r*\n']) {
       write(ignore, content);
       const res = refusal(['executor.ledger', 'record', '--phase', '01', '--plan', '01'], wt, tmp);
       assert.equal(res.exitCode, 1, JSON.stringify(content));
       assert.equal(res.reason, 'ledger_path_unsafe', JSON.stringify(content));
       assert.ok(!fs.existsSync(path.join(wt, '.gsd', 'executor-ledger', '01+01.json')), JSON.stringify(content));
     }
+  });
+
+  test('record accepts an executor-ledger/.gitignore git reads as ignoring everything, and git status agrees', (t) => {
+    const { tmp, wt } = mkFixture(t);
+    const dir = path.join(wt, '.gsd', 'executor-ledger');
+    const ignore = path.join(dir, '.gitignore');
+    ['*\r\n', '# ledger\n*\n'].forEach((content, i) => {
+      write(ignore, content);
+      const res = run(['executor.ledger', 'record', '--phase', '01', '--plan', `0${i + 1}`], wt, tmp);
+      assert.equal(res.exitCode, 0, `${JSON.stringify(content)}: ${res.error}`);
+      assert.equal(git(['status', '--porcelain', '--untracked-files=all'], wt), '', JSON.stringify(content));
+    });
   });
 
   test('an unreadable git layout requires the agent namespace', () => {
@@ -1305,6 +1318,7 @@ describe('#6216: seams and properties', () => {
     assert.equal(over.code, 1);
     assert.equal(over.payload.reason, 'ledger_io_failed');
     assert.ok(!fs.existsSync(file), 'an oversized record is not written');
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ['.gitignore'], 'nor is a temporary file left beside it');
     cmdExecutorLedgerRecord({ projectRoot: root }, root, '02', '04', false, deps('b'.repeat(RECORD_MAX_BYTES - frame)));
     assert.equal(fs.statSync(file).size, RECORD_MAX_BYTES);
     const read = cmdExecutorLedgerRead({ projectRoot: root }, root, '02', '04', false, deps(''));

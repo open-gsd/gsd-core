@@ -612,8 +612,10 @@ function ledgerDir(root: string, create: boolean): string {
     } catch (readErr) {
       fail(`cannot read ${ignore}: ${(readErr as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
     }
-    // A `!` line re-includes what `*` ignored, so the file must have no such line.
-    if (content === null || !/^\*\r?$/m.test(content) || /^!/m.test(content)) {
+    // Lines as git reads them: split at LF, one trailing CR dropped. A `!` line re-includes what
+    // `*` ignored, so the file must have no such line.
+    const lines = content === null ? [] : content.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
+    if (content === null || !lines.includes('*') || lines.some((l) => l.startsWith('!'))) {
       fail(`${ignore} must be a regular file that ignores '*' with no '!' exception`, ERROR_REASON.LEDGER_PATH_UNSAFE);
     }
   }
