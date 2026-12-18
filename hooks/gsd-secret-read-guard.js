@@ -174,15 +174,11 @@
 //   `echo $[ \[ ' $(cat .env >&2) ' ]` (bash, zsh),
 //   `echo $[ \] ' $(cat .env >&2) ' ]` (bash, zsh),
 //   `(( \( ' $(cat .env >&2) ' ))` (bash) and
-//   `(( \) ' $(cat .env >&2) ' ))` (bash, zsh);
-//   a `#` comment in a span that opens `$((`, whose `)` the scan counts
-//   (`echo "$((echo a) # )<newline>cat .env)"`); and a `$` before a line
-//   continuation that opens a `$(` inside "…"
-//   (`echo "$\<newline>(cat .env)"`). #5523's readings scan with the plain
+//   `(( \) ' $(cat .env >&2) ' ))` (bash, zsh). #5523's readings scan with the plain
 //   reading alone, so a command that needs one of them and #5255's
 //   reading of a `$'…'` span at once is not reached: `zsh -c $'{cat .env}'`
 //   (zsh) and `\r#;cat $'\''; cat .env #'` (bash). The tests
-//   pin each as allowed, and #5945 and #6132 track them with the further
+//   pin each as allowed, and #6132 tracks them with the further
 //   shapes found while closing #5255. The promise is "no looser than
 //   the retired rules on plain commands, without arming the compound-`cd`
 //   prompt". Writes to secret files are out of scope (Write/Edit were never
@@ -944,6 +940,24 @@ function classifyGrepGlob(glob) {
 // where it differed from 5.2 still held a backslash or a control byte, which
 // no protected name contains.
 
+// The index past the `\<newline>` continuations at `j`: the one place that skips them, shared by
+// dollarRun and dollarParenAt (which must not read a whole run at each `$` of the plain reading).
+function afterContinuations(str, j) {
+  while (str[j] === '\\' && str[j + 1] === '\n') j += 2;
+  return j;
+}
+
+// `text` without its `\<newline>` continuations; a `\\` pair is kept whole, so `\\<newline>` keeps its newline.
+function joinContinuations(text) {
+  let out = '';
+  for (let k = 0; k < text.length; k++) {
+    if (text[k] === '\\' && text[k + 1] === '\n') { k++; continue; }
+    if (text[k] === '\\' && text[k + 1] === '\\') out += text[k++];
+    out += text[k];
+  }
+  return out;
+}
+
 // The run of `$` starting at `i`: `end` is the index just past it, `last` the
 // index of its last `$`, `atQuote` whether a quote follows, and `owned`
 // whether a `$` opens that quote. `$$` is the PID and pairs left to right, so
@@ -965,9 +979,10 @@ function dollarRun(str, i) {
   // consume the whole run stops on `last`, never on `end - 1`, which can be
   // the newline of a continuation (`cat $$\<newline> .env` is `cat $$ .env`).
   for (;;) {
-    if (str[end] === '$') { dollars++; last = end; end++; }
-    else if (str[end] === '\\' && str[end + 1] === '\n') { end += 2; }
-    else break;
+    if (str[end] === '$') { dollars++; last = end; end++; continue; }
+    const past = afterContinuations(str, end);
+    if (past === end) break;
+    end = past;
   }
   const atQuote = str[end] === "'" || str[end] === '"';
   return { end, last, dollars, atQuote, owned: atQuote && dollars % 2 === 1 };
@@ -1006,6 +1021,23 @@ function quotedRun(str, i) {
   if (run.dollars < 2) return null;
   const odd = run.dollars % 2 === 1;
   return { text: '$'.repeat(odd ? run.dollars - 1 : run.dollars), next: odd ? run.last : run.end };
+}
+
+// #5945: the index of the `(` of a `$(` whose `$` is at str[i], or -1. bash and dash delete
+// a `\<newline>` before they read a token, so `$\<newline>(` opens a substitution inside "…"
+// and an unquoted heredoc body (`echo "$\<newline>(cat .env)"` runs the read). zsh opens it
+// in a body but keeps it as text inside "…" (`inQuotes`), so its reading takes only an
+// adjacent `(` there. A caller under a shell reading has paired its `$` run already; the
+// plain reading has not, so there a `$` straight after another is a PID's and a
+// continuation after it opens nothing (`"$$\<newline>(x)"`).
+function dollarParenAt(str, i, reading, inQuotes) {
+  if (str[i] !== '$') return -1;
+  const j = inQuotes && reading === 'zsh' ? i + 1 : afterContinuations(str, i + 1);
+  if (str[j] !== '(') return -1;
+  if (reading || j === i + 1) return j;
+  let k = i - 1;
+  while (k > 0 && str[k] === '\n' && str[k - 1] === '\\') k -= 2;
+  return str[k] === '$' ? -1 : j;
 }
 
 // Index of the `'` closing a `$'…'` span whose opening quote is at `i`, or -1
@@ -1478,7 +1510,8 @@ function skipQuoted(str, i, ctx) {
     while (i < str.length && str[i] !== '"') {
       spanStep(1);
       if (str[i] === '\\') { i += 2; continue; }
-      if (str[i] === '$' && str[i + 1] === '(') { i = readParenClose(str, i + 2, ctx) + 1; continue; }
+      const open = dollarParenAt(str, i, ctx.reading, true);
+      if (open !== -1) { i = readParenClose(str, open + 1, ctx) + 1; continue; }
       if (str[i] === '`') { i = skipQuoted(str, i, ctx); continue; }
       i = str[i] === '\n' ? afterNewline(str, i, ctx) : i + 1;
     }
@@ -1496,7 +1529,8 @@ function findBraceClose(str, i, ctx) {
     spanStep(1);
     const q = skipQuoted(str, i, ctx);
     if (q !== -1) { i = q; continue; }
-    if (str[i] === '$' && str[i + 1] === '(') { i = readParenClose(str, i + 2, ctx) + 1; continue; }
+    const open = dollarParenAt(str, i, ctx.reading, false);
+    if (open !== -1) { i = readParenClose(str, open + 1, ctx) + 1; continue; }
     if (str[i] === '$' && str[i + 1] === '{') { i = findBraceClose(str, i + 2, ctx) + 1; continue; }
     if (str[i] === '}') break;
     i = str[i] === '\n' ? afterNewline(str, i, ctx) : i + 1;
@@ -1664,6 +1698,26 @@ function readTagSpanClose(str, i, reading) {
     if (stackRanOut(err) && !(err instanceof RangeError)) throw new RangeError(err.message);
     throw err;
   }
+}
+
+// #5945: the span of a `$((` is counted by its parens alone, so a `)` in a `#` comment or a `case`
+// pattern closes it. bash 3.2 and zsh read the same text as a `$( (` subshell, where the comment or
+// the pattern hides that `)` and the span runs on (`echo "$((echo a) # )<newline>cat .env)"` and
+// `echo "$((case x in x) :;; esac); cat .env)"` run the read). When that reading closes later than
+// the counted close `e`, its text is pushed too: either reading's denial stands. Every `$((` span
+// is read both ways, as the readings differ on more than a `#`. `paren` is the `(` of the `$(`.
+function pushSubshellReading(nested, str, paren, e, reading) {
+  if (str[paren + 1] !== '(') return;
+  const ctx = { orphans: [], depth: 0, reading };
+  let at;
+  try {
+    descend(ctx);
+    at = scanCommandParenClose(str, paren + 1, ctx);
+  } catch (err) {
+    if (stackRanOut(err) && !(err instanceof RangeError)) throw new RangeError(err.message);
+    throw err;
+  }
+  if (at > e) pushParenSpan(nested, str.slice(paren + 1, at));
 }
 
 function readParenClose(str, i, ctx) {
@@ -1942,11 +1996,13 @@ function dqElement(str, i, reading, inTag, nested, keepOnClose) {
       return { next: j + 1, text: text + str.slice(i, j + 1) };
     }
   }
-  if (str[i] === '$' && str[i + 1] === '(') {
-    const e = findParenClose(str, i + 2, reading);
+  const paren = inTag ? (str[i] === '$' && str[i + 1] === '(' ? i + 1 : -1) : dollarParenAt(str, i, reading, true);
+  if (paren !== -1) {
+    const e = findParenClose(str, paren + 1, reading);
     if (nested) {
-      const inner = str.slice(i + 2, e);
+      const inner = str.slice(paren + 1, e);
       pushParenSpan(nested, inner);
+      if (!inTag) pushSubshellReading(nested, str, paren, e, reading);
       // `"$(( `cat \".env\"` ))"`: dash and zsh read the backtick as inside the double quotes, so `\"` loses its backslash (#6433)
       if (inner.startsWith('(') && inner.includes('`') && inner.includes('\\"')) nested.push(inner.replace(/\\"/g, '"'));
     }
@@ -2338,6 +2394,7 @@ function readHeredocTag(str, i, reading) {
     const q = str[i];
     const j = str.indexOf(q, i + 1);
     tag = str.slice(i + 1, j === -1 ? str.length : j);
+    if (q === '"') tag = joinContinuations(tag); // "…" drops a `\<newline>`; '…' keeps it as text
     quoted = true;
     i = j === -1 ? str.length : j + 1;
   } else {
@@ -2346,18 +2403,23 @@ function readHeredocTag(str, i, reading) {
     // newline, `;&|<>()`): a carriage return is not one, so `EOF` + CR is the tag and the
     // CRLF terminator line matches it; and a substitution inside the word belongs to it,
     // taken literally (`E$(x)F` waits for the line `E$(x)F`).
+    // #5945: bash and zsh delete a `\<newline>` from an unquoted tag word before they read it, so
+    // `E$\<newline>(x)F` is the tag `E$(x)F` (dash rejects it). The continuation is joined here, and
+    // after a `$`, before the `(` or `{` test; readDelimiterWord and tokenize do the same.
     while (i < str.length && !(heredocTagsAsWords ? /[ \t\n;&|<>()]/ : /[\s;&|<>()]/).test(str[i])) {
       if (!heredocTagsAsWords) { tag += str[i++]; continue; }
-      if (str[i] === '$' && str[i + 1] === '(') {
-        const e = findTagSpanClose(str, i + 2, reading);
-        tag += str.slice(i, e + 1);
+      if (str[i] === '\\' && str[i + 1] === '\n') { i += 2; continue; }
+      const o = str[i] === '$' ? afterContinuations(str, i + 1) : -1;
+      if (str[o] === '(') {
+        const e = findTagSpanClose(str, o + 1, reading);
+        tag += '$' + str.slice(o, e + 1);
         i = e + 1;
         continue;
       }
-      if (str[i] === '$' && str[i + 1] === '{') {
-        const j = str.indexOf('}', i);
+      if (str[o] === '{') {
+        const j = str.indexOf('}', o);
         const e = j === -1 ? str.length - 1 : j;
-        tag += str.slice(i, e + 1);
+        tag += '$' + str.slice(o, e + 1);
         i = e + 1;
         continue;
       }
@@ -2462,11 +2524,13 @@ function readDelimiterWord(str, i, reading) {
       continue;
     }
     let close = -1;
+    // #5945: a `\<newline>` after the `$` is deleted before the `(` or `{` is read (`E$\<newline>(x)F` is `E$(x)F`).
+    const open = ch === '$' ? afterContinuations(str, i + 1) : i + 1;
     if (ch === '`') close = skipQuoted(str, i, ctx) - 1;
-    else if ((ch === '$' || ch === '<' || ch === '>') && str[i + 1] === '(') close = readTagSpanClose(str, i + 2, reading);
-    else if (ch === '$' && str[i + 1] === '{') close = findBraceClose(str, i + 2, ctx);
+    else if ((ch === '$' || ch === '<' || ch === '>') && str[open] === '(') close = readTagSpanClose(str, open + 1, reading);
+    else if (ch === '$' && str[open] === '{') close = findBraceClose(str, open + 1, ctx);
     if (close !== -1) {
-      word += str.slice(i, close + 1);
+      word += ch === '$' ? '$' + str.slice(open, close + 1) : str.slice(i, close + 1);
       i = close + 1;
       continue;
     }
@@ -2666,9 +2730,11 @@ function collectSubstitutions(body, nested, reading) {
       const run = dollarRun(body, i);
       if (run.dollars > 1) { i = run.dollars % 2 === 1 ? run.last : run.end; continue; }
     }
-    if (body[i] === '$' && body[i + 1] === '(') {
-      const e = findParenClose(body, i + 2, reading);
-      nested.push(body.slice(i + 2, e));
+    const paren = dollarParenAt(body, i, reading);
+    if (paren !== -1) {
+      const e = findParenClose(body, paren + 1, reading);
+      nested.push(body.slice(paren + 1, e));
+      pushSubshellReading(nested, body, paren, e, reading);
       i = e + 1;
       continue;
     }
@@ -2714,9 +2780,10 @@ function collectSubstitutionSpans(body, nested, skipEscapes, collectArithmetic) 
       const run = dollarRun(body, i);
       if (run.dollars > 1) { i = run.dollars % 2 === 1 ? run.last : run.end; continue; }
     }
-    if (body[i] === '$' && body[i + 1] === '(') {
-      const e = findParenClose(body, i + 2);
-      pushParenSpan(nested, body.slice(i + 2, e), collectArithmetic);
+    const paren = dollarParenAt(body, i, undefined);
+    if (paren !== -1) {
+      const e = findParenClose(body, paren + 1);
+      pushParenSpan(nested, body.slice(paren + 1, e), collectArithmetic);
       i = e + 1;
       continue;
     }
@@ -3510,11 +3577,14 @@ function tokenize(str, reading) {
       continue;
     }
 
-    if (ch === '$' && str[i + 1] === '(') {
+    // #5945: in a heredoc tag word a `\<newline>` between `$` and `(` is deleted first (`E$\<newline>(x)F` is `E$(x)F`).
+    const tagParen = ch === '$' && expectTag && heredocTagsAsWords ? afterContinuations(str, i + 1) : i + 1;
+    if (ch === '$' && str[tagParen] === '(') {
       hasWord = true;
-      const e = expectTag ? findTagSpanClose(str, i + 2, reading) : findParenClose(str, i + 2, reading);
-      pushParenSpan(nested, str.slice(i + 2, e));
-      if (expectTag && heredocTagsAsWords) buf += str.slice(i, e + 1); // #5513: the tag is taken literally
+      const e = expectTag ? findTagSpanClose(str, tagParen + 1, reading) : findParenClose(str, tagParen + 1, reading);
+      pushParenSpan(nested, str.slice(tagParen + 1, e));
+      if (!expectTag) pushSubshellReading(nested, str, tagParen, e, reading);
+      if (expectTag && heredocTagsAsWords) buf += '$' + str.slice(tagParen, e + 1); // #5513: the tag is taken literally
       i = e + 1;
       continue;
     }

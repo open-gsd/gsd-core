@@ -284,7 +284,11 @@ const CATEGORIES = [
     // live `interpreter:` option on a real `runHook`/`runHookSeam` call. As
     // with all counts in this file, these are dated point-in-time
     // measurements, not standing facts.
-    test: (content) => /interpreter:\s*['"`](bash|sh|zsh|dash|pwsh|powershell|cmd)['"`]/.test(content),
+    // #7259: the same real-shell spawn, spelled as the async seam's command argument
+    // (`runSeamAsync('bash', [script])`) instead of an `interpreter` option.
+    test: (content) =>
+      /interpreter:\s*['"`](bash|sh|zsh|dash|pwsh|powershell|cmd)['"`]/.test(content) ||
+      /runSeamAsync\(\s*['"`](bash|sh|zsh|dash|pwsh|powershell|cmd)['"`]/.test(content),
   },
   {
     name: 'symlink-keyword',
