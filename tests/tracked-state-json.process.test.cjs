@@ -349,7 +349,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const lines = workflow.split(/\r?\n/);
     const commit = lines.find((l) => l.startsWith('gsd_run query commit') && l.includes('--staged-migration'));
     assert.ok(commit, 'execute-phase.md holds the migration commit line');
-    const line = `${lines.find((l) => l.startsWith('WS='))}\n${commit}`;
+    const line = `${lines.find((l) => l.startsWith('W='))}\n${commit}`;
     const bash = (gsdRun) => {
       const run = requireExited(runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH, override: { GIT_LITERAL_PATHSPECS: '1' } }) }), 'migration commit line');
       assert.strictEqual(run.exitCode, 0, run.stderr);

@@ -427,13 +427,13 @@ Report:
 **Update STATE.md for phase start — only now that at least one plan will be dispatched (#5843).** A run that dispatches nothing must leave STATE.md Current Position, Status and Last activity unchanged.
 ```bash
 PHASE_NUMBER="{phase_number}"
-WS=${GSD_WS:+--ws=${GSD_WS##* }}
-PHASE_NAME=$(gsd_run query roadmap.get-phase $WS "${PHASE_NUMBER}" --pick phase_name)
-PLAN_COUNT=$(gsd_run query find-phase $WS "${PHASE_NUMBER}" --pick plan_count)
+W=${GSD_WS:+--ws=${GSD_WS##* }}
+PHASE_NAME=$(gsd_run query roadmap.get-phase ${W:+"$W"} "${PHASE_NUMBER}" --pick phase_name)
+PLAN_COUNT=$(gsd_run query find-phase ${W:+"$W"} "${PHASE_NUMBER}" --pick plan_count)
 [[ "$PLAN_COUNT" =~ ^[0-9]+$ ]] || { echo "phase ${PHASE_NUMBER} not found" >&2; exit 1; }
-[ -n "$PHASE_NAME" ] || PHASE_NAME=$(gsd_run query find-phase $WS "${PHASE_NUMBER}" --pick phase_name)
+[ -n "$PHASE_NAME" ] || PHASE_NAME=$(gsd_run query find-phase ${W:+"$W"} "${PHASE_NUMBER}" --pick phase_name)
 gsd_run query state.begin-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE_NUMBER}" --name "${PHASE_NAME}" --plans "${PLAN_COUNT}" &&
-gsd_run query commit "docs: untrack state.json" --staged-migration $WS
+gsd_run query commit "docs: untrack state.json" --staged-migration ${W:+"$W"}
 ```
 </step>
 
