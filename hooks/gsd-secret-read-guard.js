@@ -552,6 +552,13 @@ let joinCandidate = false;
 // that keep it. When none met one, the command reads the same in them, so they are not run.
 let namedFdBeforeAmp = false;
 let namedFdAmpSeen = false;
+// The subscript and `((` readers decide whether a `$` opens a span by the run of `$` before it (dollarOpenerAt). Read
+// as written, a `\$` is no part of that run, and a `(` or `{` opens one whatever the run. When a pass met a run whose
+// reading those two choices change (dollarRunChoiceSeen), the further reading runs each pass again with every `$`
+// before the opener in the run and no `(` or `{` opened after an even run (dollarRunsBlind), so their denials add to
+// those of the passes read as written.
+let dollarRunsBlind = false;
+let dollarRunChoiceSeen = false;
 
 // Runs `read` with this file's further-reading state off, then restores it.
 // #4432 decides once per command whether every command on the line is a
@@ -4026,20 +4033,34 @@ function backquoteClose(str, k) {
   return -1;
 }
 
-// The index of the `(`, `{` or `'` after the `$` at str[i] that the scanners below take as opening a span, or -1.
-// bash deletes a `\<newline>` before it reads a token, so `$\<newline>(` is read as `$(` is. `$$` is the PID, so a
-// `'` after an even run of `$` is a plain quote (dollarRun); a `\$` is a literal `$` and is no part of the run, so
-// `\$$'…'` is a `$` and an ANSI-C quote.
+// The index of the `(`, `{` or `'` after the `$` at str[i] that dparenClose, subscriptClose and quotedSpanClose take
+// as opening a span, or -1. bash deletes a `\<newline>` before it reads a token, so `$\<newline>(` is read as `$(` is.
+// `$$` is the PID, so a `'` after an even run of `$` is a plain quote (dollarRun); read as written, a `\$` is a literal
+// `$` and is no part of the run, so `\$$'…'` is a `$` and an ANSI-C quote. Under dollarRunsBlind each `$` before it is
+// in the run, and no `(` or `{` opens after an even run.
 function dollarOpenerAt(str, i) {
   const j = afterContinuations(str, i + 1);
-  if (str[j] === '(' || str[j] === '{') return j;
-  if (str[j] !== "'") return -1;
+  const opener = str[j];
+  if (opener !== '(' && opener !== '{' && opener !== "'") return -1;
   let odd = true;
   for (let k = i; ;) {
-    if (continuationBefore(str, k)) k -= 2;
-    else if (str[k - 1] === '$' && !escapedAt(str, k - 1)) { odd = !odd; k--; }
-    else return odd ? j : -1;
+    if (continuationBefore(str, k)) {
+      k -= 2;
+    } else if (str[k - 1] === '$') {
+      if (escapedAt(str, k - 1)) {
+        dollarRunChoiceSeen = true;
+        if (!dollarRunsBlind) break;
+      }
+      odd = !odd;
+      k--;
+    } else {
+      break;
+    }
   }
+  if (opener === "'") return odd ? j : -1;
+  if (odd) return j;
+  dollarRunChoiceSeen = true;
+  return dollarRunsBlind ? -1 : j;
 }
 
 // Whether a backslash escapes str[k]: an odd count of backslashes stands right before it.
@@ -6646,7 +6667,9 @@ function scanBraceWords(scan) {
 // splitting reading once it met a split option, judging the #4432 line under each.
 // It runs without bash's subscript joins, then with them if that pass saw where a join could
 // start; when one met a raw `{name}` right before `&>` (namedFdAmpSeen), each that ran again,
-// taking zsh's named fd there (namedFdBeforeAmp). The passes run on one budget of their own the size
+// taking zsh's named fd there (namedFdBeforeAmp); when one met a run of `$` whose reading a `\$` or an even count
+// changes (dollarRunChoiceSeen), each ran again with every `$` in the run (dollarRunsBlind). The passes run on one
+// budget of their own the size
 // the plain scans get (`budget` and `separatorBudget` are for tests). A secret scan that met a brace group runs
 // again with the group's words (scanBraceWords), and each pass that
 // met a span ends with the grammar scan (#5267), as a reading does. Its verdict:
@@ -6667,7 +6690,7 @@ function underGnuEnvDash(read) {
   }
 }
 function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS) {
-  // Each pair is [namedFdBeforeAmp, subscriptJoins].
+  // Each pair is [namedFdBeforeAmp, subscriptJoins]; each runs read as written, then with dollarRunsBlind.
   const passes = [[false, false], [false, true], [true, false], [true, true]];
   setCommandBudget(budget, separatorBudget);
   furtherThrew = false;
@@ -6678,6 +6701,7 @@ function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudg
   joinCandidate = false;
   namedFdAmpSeen = false;
   envDashAfterEndSeen = false;
+  dollarRunChoiceSeen = false;
   // Each scan runs under its own catch, as scanBashReadings runs its own, so one
   // that throws leaves the scans and the pass after it their say.
   const attempt = (scan) => {
@@ -6690,8 +6714,9 @@ function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudg
     }
   };
   try {
-    for (const [ampFd, joins] of passes) {
-      if ((joins && !joinCandidate) || (ampFd && !namedFdAmpSeen)) continue;
+    for (const [ampFd, joins, blind] of [...passes.map((p) => [...p, false]), ...passes.map((p) => [...p, true])]) {
+      if ((joins && !joinCandidate) || (ampFd && !namedFdAmpSeen) || (blind && !dollarRunChoiceSeen)) continue;
+      dollarRunsBlind = blind;
       namedFdBeforeAmp = ampFd;
       subscriptJoins = joins;
       spanSeen = false;
@@ -6730,6 +6755,7 @@ function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudg
     furtherReading = false;
     subscriptJoins = false;
     namedFdBeforeAmp = false;
+    dollarRunsBlind = false;
     envSReading = ENV_S_READINGS[1];
   }
 }
