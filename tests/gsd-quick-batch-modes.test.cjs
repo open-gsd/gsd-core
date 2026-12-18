@@ -214,21 +214,29 @@ describe('create refuses an options value that is not a JSON object and writes n
 
 describe('#6532 item 2: a loaded batch with an invalid options.modes fails closed', () => {
   for (const [label, value] of INVALID_MODES) {
-    test(`a hand-edited ${label} fails resume and init --resume, naming the field, file untouched`, (t) => {
+    test(`a hand-edited ${label} fails resume, update, complete and init --resume, naming the field, nothing written`, (t) => {
       const dir = createTempProject('gsd-6532-corrupt-');
       t.after(() => cleanup(dir));
       const batchId = createOk(dir, '{"modes":["validate"]}');
+      const quickId = readManifest(dir, batchId).items[0].quick_id;
       editManifest(dir, batchId, (m) => { m.options.modes = JSON.parse(value); });
       const before = fs.readFileSync(manifestPath(dir, batchId));
+      const planningBefore = planningSnapshot(dir);
 
       const resume = errorPayload(runGsdTools(['--json-errors', 'quick-batch', 'resume', '--batch', batchId], dir));
       assert.equal(resume.field, 'options.modes');
       const update = errorPayload(runGsdTools(['--json-errors', 'quick-batch', 'update', '--batch', batchId, '--updates', '[]'], dir));
       assert.equal(update.field, 'options.modes');
+      const complete = errorPayload(runGsdTools([
+        '--json-errors', 'quick-batch', 'complete', '--batch', batchId, '--quick-id', quickId,
+        '--description', 'a', '--date', '2026-01-01', '--commit', 'abc1234',
+      ], dir));
+      assert.equal(complete.field, 'options.modes');
       const init = errorPayload(initQuickBatch(dir, ['--resume', batchId]));
       assert.equal(init.field, 'options.modes');
 
       assert.deepEqual(fs.readFileSync(manifestPath(dir, batchId)), before, 'core never rewrites or drops the field');
+      assert.deepEqual(planningSnapshot(dir), planningBefore, 'no verb wrote anything under .planning/ (no STATE.md row from complete)');
     });
   }
 });
