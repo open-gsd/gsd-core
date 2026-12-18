@@ -1689,14 +1689,14 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     }), { numRuns: 25, examples: [['', '', 'ws=..'], ['', '', 'cwd=x']] }); // each example renders twice through the CLI
   });
 
-  // loop-resolver destructures guardedFindPhase at load: wrap the locator's export (t.mock.method restores it
+  // loop-resolver destructures resolvePhase at load: wrap the locator's export (t.mock.method restores it
   // when the test ends, whatever throws), then reload the resolver so it binds the wrapper. The cache entry
   // is dropped in t.after, registered before the reload.
   function resolverWithLocator(t, wrap) {
     const lib = (n) => path.join(ROOT, 'gsd-core/bin/lib', n);
     const loc = require(lib('phase-locator.cjs'));
     t.after(() => { delete require.cache[require.resolve(lib('loop-resolver.cjs'))]; });
-    t.mock.method(loc, 'guardedFindPhase', wrap(loc.guardedFindPhase));
+    t.mock.method(loc, 'resolvePhase', wrap(loc.resolvePhase));
     delete require.cache[require.resolve(lib('loop-resolver.cjs'))];
     return require(lib('loop-resolver.cjs'));
   }
@@ -1722,7 +1722,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
   });
 
   // A hostile GSD_WORKSTREAM never gets this far through the CLI (gsd-tools rejects it at entry, with or
-  // without --phase), so the lookup throw is pinned in-process: planningDir throws inside guardedFindPhase.
+  // without --phase), so the lookup throw is pinned in-process: planningDir throws inside resolvePhase.
   test('[config] a throw from the phase lookup degrades --phase to a typed CONFIG_FAULT drop', (t) => {
     let hostile = false;
     const fresh = resolverWithLocator(t, (orig) => (...a) => {
@@ -1741,7 +1741,10 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
 
   test('[phase token] a locator value that differs from the validated token is dropped as INVALID_TOKEN', (t) => {
     let returned;
-    const fresh = resolverWithLocator(t, (orig) => (...a) => ({ ...orig(...a), phase_number: returned }));
+    const fresh = resolverWithLocator(t, (orig) => (...a) => {
+      const r = orig(...a);
+      return { ...r, phase: { ...r.phase, phase_number: returned } };
+    });
     const dir = plain('02-beta').make(t);
     returned = '02';
     assert.deepStrictEqual(fresh.resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', { phase: '02' }).context, resolves('02', '02-beta').context);

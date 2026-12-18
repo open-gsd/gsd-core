@@ -34,7 +34,7 @@ project it).
 **The resolver derives the directory; a supplied one is only ever a check.**
 `--phase` takes the bare token every workflow already holds (`"05"`,
 including decimal phases like `"07.5"`), and `phaseDir` is whatever on-disk
-directory `guardedFindPhase` matched. Path traversal and absolute-path
+directory `resolvePhase` matched. Path traversal and absolute-path
 substitution therefore have no input to travel through; a symlinked
 `.planning/phases` parent that leaves the planning root (the realpath of `.planning`, so an
 external `.planning` store still works) is realpath-confined and omits `context` with a warning.
