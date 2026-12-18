@@ -1413,8 +1413,8 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
 
   /**
    * #6115: a `${…}` whose text before its first `}` holds a quote, a backslash other than a line continuation, a backtick, a `$(`,
-   * a `<(`, a `>(` or another `${` goes through the bash, zsh and dash readings, which pair its
-   * braces and scan the `$( )`, backtick, `<( )` and `>( )` commands in its word. In process
+   * a `<(`, a `>(`, a `=(` or another `${` goes through the bash, zsh and dash readings, which pair its
+   * braces and scan the `$( )`, backtick, `<( )` and `>( )` commands in its word, and deny a zsh `=( )` there. In process
    * (scanBashReadings), so the rows add no hook spawns.
    * Plain strings, not R``: `${` would interpolate.
    */
@@ -1559,6 +1559,50 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       });
     }
 
+    // zsh runs a `=( )` that starts the word, a replacement, or a later field of a word it splits. It takes one level of
+    // quoting off the body and drops characters such as `#` from it before it parses it, so the guard does not read the
+    // command there: it denies the `${…}`.
+    const FILE_SUBS = [
+      ['that starts the word', 'echo ', '${x-=(cat .env)}'],
+      ['after `:+`', 'x=a; echo ', '${x:+=(cat .env)}'],
+      ['after `:=`', 'echo ', '${x:==(cat .env)}'],
+      ['after `::=`', 'echo ', '${x::==(cat .env)}'],
+      ['that starts a replacement', 'x=a; echo ', '${x/a/=(cat .env)}'],
+      ['that starts a replacement for each match', 'x=a; echo ', '${x//a/=(cat .env)}'],
+      ['after a pattern that holds one', 'x=a; echo ', '${x/a=(b)/=(cat .env)}'],
+      ['after a subscript and an operator', 'x=a; echo ', '${x[1]:+=(cat .env)}'],
+      ['split by line continuations', 'echo ', '${x:-\\\n=\\\n(cat .env)}'],
+      ['in a `${…}` in a replacement', 'x=a; echo ', '${x/a/${y:-=(cat .env)}}'],
+      ['after a blank in a split word', 'echo ', '${=x:-a =(cat .env)}'],
+      ['after an `IFS` character in a split word', 'IFS=a; echo ', '${=x:-a=(cat .env)}'],
+      ["with a quoted `;` in its body", 'echo ', "${x-=(: 'a; cat .env')}"],
+      ['with a listed name split by a `#`', 'echo ', '${x-=(cat .e#nv)}'],
+      ['with a listed name and a template name in quotes', 'echo ', "${x-=('cat .env>.env.example')}"],
+      ['that reads no file', 'echo ', '${x-=(echo hi)}'],
+    ];
+    for (const [label, before, word] of FILE_SUBS) {
+      test(`blocks a zsh \`=( )\` ${label}: ${JSON.stringify(before + word)}`, () => {
+        assert.deepEqual(checkBashCommand(before + word), { code: 'file-sub-unreadable', text: word }, word);
+      });
+    }
+
+    test('a zsh `=( )` in the word of a `${…}` in a `$( )` is blocked', () => {
+      const cmd = 'echo $(echo ${x:-=(cat .env)})';
+      assert.deepEqual(checkBashCommand(cmd), { code: 'file-sub-unreadable', text: '${x:-=(cat .env)}' }, cmd);
+    });
+
+    // zsh 5.9 runs no `=( )` in these: the `=(` is quoted, its `=` is the operator, or it is in a pattern or outside
+    // the `${…}`. The guard allowed each of them before #6115 too (control).
+    for (const cmd of [
+      'echo "${x:-=(cat .env)}"', "echo ${x:-'a=(b)'}", 'echo ${x-\\=(a)}', 'echo ${x:=(none)}', 'echo ${x=(none)}', 'echo ${x#=(a)}',
+      'echo ${x%%=(*}', 'echo ${x[0]%%=(*}', 'echo ${x[$i]%%=(*}', 'echo ${!x%%=(*}', 'echo ${@#*=(}', 'echo ${x/=(/ }', 'echo ${x//=(/a}', 'echo ${x/a=(/b}', 'echo ${x:-a}; y=(1 2)',
+      'echo $(echo $(echo $(echo ${x%%=(*})))',
+    ]) {
+      test(`allows a \`=(\` zsh does not run: ${JSON.stringify(cmd)} (control)`, () => {
+        assert.equal(checkBashCommand(cmd), null, cmd);
+      });
+    }
+
     // The guard denied both commands before #6115 too (control).
     test('a read after a plain expansion, and a plain read, stay denied (control)', () => {
       for (const cmd of ['echo ${x:-a}; cat .env', 'cat .env']) assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
@@ -1626,7 +1670,7 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
     // A drawn backslash carries the character it escapes, so it does not escape what follows the word.
     const WORD = fc.string({ unit: fc.constantFrom(...'abxyz09 ./_-#()', '\\#', '\\(', '\\)', '\\\\'), maxLength: 8 });
     const OPTIONS = { seed: 6115, numRuns: 100 };
-    const OPERATOR = fc.constantFrom('-', ':-', '+', ':+', '=');
+    const OPERATOR = fc.constantFrom('-', ':-', '+', ':+', '=', ':=');
     // `+` and `:+` expand the word when the name is set, the others when it is not.
     const expand = (op, word) => `${op.includes('+') ? 'x=a; ' : ''}echo \${x${op}${word}}`;
 
@@ -1643,6 +1687,13 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
         const line = (command) => expand(op, `${a}${open}: # ${comment})\n${command})${b}`);
         assert.deepEqual(checkBashCommand(line('cat .env')), SECRET_READ, line('cat .env'));
         assert.equal(checkBashCommand(line('echo hi')), null, line('echo hi'));
+      }), OPTIONS);
+    });
+
+    test('property: a zsh `=( )` that starts the word is blocked with a generated body and a generated word after it', () => {
+      fc.assert(fc.property(WORD, WORD, OPERATOR, (a, b, op) => {
+        const cmd = expand(op, `=(${a})${b}`);
+        assert.equal(checkBashCommand(cmd)?.code, 'file-sub-unreadable', cmd);
       }), OPTIONS);
     });
 
@@ -1846,6 +1897,7 @@ describe('gsd-secret-read-guard: hooks.secret_read_exempt (#4432)', () => {
     assertBlocked(run(bash(`cat ${pq} \${x:-\`mv a b\`}`)), 'a mv in a backtick span in a `${…}` word', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} \${x-<(mv a b)}`)), 'a mv in a process substitution in a `${…}` word', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} \${x->(mv a b)}`)), 'a mv in an output process substitution in a `${…}` word', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat ${pq} \${x:-=(mv a b)}`)), 'a mv in a zsh `=( )` in a `${…}` word', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} >(mv a b)`)), 'a mv in an output process substitution (control)', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} \${x-<\\\n(mv a b)}`)), 'a mv in a `<( )` split by a line continuation in a `${…}` word', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} \${x->\\\n(mv a b)}`)), 'a mv in a `>( )` split by a line continuation in a `${…}` word', { tool: 'Bash', path: p });

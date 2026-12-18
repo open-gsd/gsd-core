@@ -233,7 +233,7 @@
 // Triggers on: Read, Grep, Bash tool calls (Kimi: ReadFile, Grep, Shell)
 // Action: BLOCK (decision: 'block', exit 2) — codes secret-read |
 //         glob-too-complex | brace-word-unreadable | command-too-large | command-too-complex | nesting-too-deep |
-//         split-string-too-deep | ansi-c-unterminated | ansi-c-undecodable | xargs-input-unseen |
+//         file-sub-unreadable | split-string-too-deep | ansi-c-unterminated | ansi-c-undecodable | xargs-input-unseen |
 //         xargs-stdin-unrendered | xargs-delimiter-undecodable | debugger-cli-spawn, and guard-error
 //         when the host opted in to deny-on-crash (#5784)
 // No-op: other tools, non-secret targets, hook errors (fail open — a parser
@@ -1044,10 +1044,26 @@ function backtickBody(text, inDq) {
   return inDq ? text.replace(/\\([\\`$"])/g, '$1') : text.replace(/\\([\\`$])/g, '$1');
 }
 
+// #6115: whether zsh can run the `=( )` whose `=` is at `at`, in the unquoted `${…}` whose text starts at `i`: one that
+// starts the word, or a later field of a word it splits (`${=x:-a =(cat .env)}`). The `=` of `${x:=(a)}` is the operator,
+// and zsh runs no `=( )` in the pattern of a `#`, `%` or `/` (`${x%%=(*}`, `${x/=(/a}`), only after the `/` that ends one.
+// `op` is FILE_SUB_FREE's match at `i`, null for any other form (`${x:-…}`, or one with a flag): each `=( )` there
+// counts, though zsh runs none in some of them (`${x:+a=(b)}`).
+const FILE_SUB_FREE = /^(?:!?\w+|[@*])(?:\[[^\][=(]*\])?(?::?#|%|:{0,2}=|\/[/#%]?)/;
+function zshRunsFileSub(str, i, at, op) {
+  if (op === null) return true;
+  if (op[0].endsWith('=')) return op[0].length !== at + 1 - i;
+  let p = at - 1;
+  while (str[p] === '\n' && str[p - 1] === '\\') p -= 2;
+  return op[0].includes('/') && p >= i + op[0].length && str[p] === '/';
+}
+
 function ansiCBraceClose(str, i, shell, nested, inDq) {
   if (asBefore) return ansiCBraceCloseBefore(str, i, shell);
   const quotes = !inDq || shell === 'bash' || (shell === 'dash' && bracePatternOp(str, i));
   const span = (from, to) => { if (nested) nested.push(str.slice(from, to)); return to + 1; };
+  const start = i;
+  let op; // FILE_SUB_FREE's match at `start`, looked for at the first `=(`
   let read = i;
   if (shell === 'dash') i = dashWordStart(str, i);
   while (i < str.length) {
@@ -1056,6 +1072,10 @@ function ansiCBraceClose(str, i, shell, nested, inDq) {
     const ch = str[i];
     if (ch === '}') {
       return i;
+    } else if (ch === '=' && nested && nested.fileSub === undefined && shell === 'zsh' && !inDq && str[afterContinuations(str, i + 1)] === '(') {
+      if (op === undefined) op = FILE_SUB_FREE.exec(str.slice(start));
+      if (zshRunsFileSub(str, start, i, op)) nested.fileSub = i; // tokenize denies the command
+      i++;
     } else if (ch === '\\') {
       i += 2;
     } else if (ch === '`') {
@@ -3643,6 +3663,9 @@ function tokenize(str, reading) {
       // #6115: a word the reading cannot close ends at its first `}` (unclosedWordSpans).
       if (k !== j && k !== -1 && expectTag === null) unclosedWordSpans(str.slice(braceOpenAt(str, i, reading) + 1, k), nested, reading);
       const e = k === -1 ? str.length - 1 : k;
+      // #6115: zsh takes one level of quoting off the body of a `=( )` in a `${…}` word and drops characters such as `#` from
+      // it before it parses it (`${x-=(cat .e#nv)}` reads `.env`), so the command there is not read: it is denied.
+      if (inner.fileSub < e && unreadable === null) unreadable = { code: 'file-sub-unreadable', text: quoteExcerpt(str.slice(i, e + 1), 0) };
       buf += braceWordText(str.slice(i, e + 1), expectTag !== null);
       i = e + 1;
       continue;
@@ -5289,7 +5312,7 @@ function findDebuggerCliSpawnEitherWay(command) {
 // `$'…'` word with no value to check (tokenize's `unreadable`) — or null. A command holding dollar-quoting,
 // a run of `$` before `{` or `(` (where bash and zsh read the run
 // differently, tokenize), or a `${…}` whose text before its first `}` holds a
-// quote, a backslash other than a line continuation, a backtick, a `$(`, a `<(`, a `>(` or another `${`, or a `${`
+// quote, a backslash other than a line continuation, a backtick, a `$(`, a `<(`, a `>(`, a `=(` or another `${`, or a `${`
 // a line continuation splits (#6115, readingTrigger),
 // is scanned under every reading (see the
 // dollar-quoting section): bash's, zsh's and dash's readings first, then the
@@ -5791,10 +5814,10 @@ function probeBudgetLent(trigger) {
 // scans the commands in the word (tokenize, #6899).
 // A `${…}` whose text
 // before that `}` holds a quote, a backslash other than a line continuation, or a backtick (`${x:-'}'}`, where the
-// quoted `}` does not end it), a `$(`, a `<(` or a `>(` (`${x-$(cat .env)}`, `${x-<(cat .env)}`), or another `${`
+// quoted `}` does not end it), a `$(`, a `<(`, a `>(` or a `=(` (`${x-$(cat .env)}`, `${x-<(cat .env)}`), or another `${`
 // (`${x-${y} #}`, which ends at the second `}`),
 // sends the command through the readings, which pair the braces and scan the `$( )`, backtick, `<( )` and `>( )` commands in
-// the word (ansiCBraceClose).
+// the word (ansiCBraceClose); one with a `=( )` zsh can run is denied (zshRunsFileSub).
 // One pass, so the test stays linear in the command.
 function paramWordNeedsReading(text) {
   let open = false;
@@ -5810,7 +5833,7 @@ function paramWordNeedsReading(text) {
       open = false;
     } else if (ch === "'" || ch === '"' || ch === '\\' || ch === '`') {
       return true;
-    } else if (ch === '(' && (text[i - 1] === '$' || text[i - 1] === '<' || text[i - 1] === '>')) {
+    } else if (ch === '(' && '$<>='.includes(text[i - 1])) {
       return true;
     }
   }
@@ -7540,6 +7563,11 @@ function reasonFor(code, tool, target) {
       'CR, `<( )` or `>( )` runs into it before it closes, a `(` an extglob or zsh glob takes on follows it, or one ' +
       'of its words does not read back as one, so it cannot be checked for secret-file reads. Quote the braces, or ' +
       'put a space before the substitution.';
+  }
+  if (code === 'file-sub-unreadable') {
+    return `Secret read guard: '${target}' holds a '=(' that zsh may run as a command, by rules of its own, so it cannot ` +
+      "be checked for secret-file reads. If it is a command, run it outside the '${…}'; if it is text or a pattern, " +
+      "quote the '='.";
   }
   if (code === 'glob-too-complex') {
     return `Secret read guard: the Grep glob '${target}' expands to more than ${MAX_GLOB_ALTERNATIVES} ` +
