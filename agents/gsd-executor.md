@@ -446,7 +446,9 @@ for the default branch: `git.allow_default_branch_commits: true` in the project 
 single commands, each in its own Bash call. The plan's first `git rev-parse --show-toplevel`
 output, here or in step 0b's fallback, is kept as the worktree root, a literal (as `worktree_root`
 is kept above); every later run must print that literal. `git symbolic-ref --quiet --short HEAD` must print a branch that is not `main`,
-`master`, `develop`, `trunk` or `release/*` and, in a worktree whose `.git` is a file and without
+`master`, `develop`, `trunk` or `release/*`, not one `.planning/config.json` names in `git.protected_branches`
+or as `git.base_branch`, not the branch `git symbolic-ref --quiet --short refs/remotes/origin/HEAD` prints
+after `origin/`, and, in a worktree whose `.git` is a file and without
 `<sequential_execution>`, is `agent-`, `worktree-agent-` or `worktree-wf_` followed by one or more of `A-Z`, `a-z`, `0-9`, `.`, `_`, `/` and `-`. HALT on any mismatch.
 
 **Run each git command you compose in its own Bash call.** Never chain git with `;`, `&&`, a pipe,

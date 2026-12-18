@@ -130,10 +130,13 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     // The rules are read from the guard's own patterns, so a change to either pattern fails here
     // until both fallback texts state it.
     const { AGENT_BRANCH_RE, SPAWN_PROTECTED_RE } = require('../gsd-core/bin/lib/executor-guard.cjs');
+    // A flag changes what the source matches, so a flag is a change of shape too.
+    assert.equal(SPAWN_PROTECTED_RE.flags, '', `SPAWN_PROTECTED_RE gained flags: ${SPAWN_PROTECTED_RE.flags}`);
+    assert.equal(AGENT_BRANCH_RE.flags, '', `AGENT_BRANCH_RE gained flags: ${AGENT_BRANCH_RE.flags}`);
     const protectedSource = /^\^\((.+)\)\$$/.exec(SPAWN_PROTECTED_RE.source);
     assert.ok(protectedSource, `SPAWN_PROTECTED_RE changed shape: ${SPAWN_PROTECTED_RE.source}`);
     const protectedNames = protectedSource[1].split('|').map((name) => name.replace('\\/.*', '/*'));
-    assert.deepStrictEqual(protectedNames, ['main', 'master', 'develop', 'trunk', 'release/*']);
+    assert.ok(protectedNames.every((name) => /^[a-z]+(\/\*)?$/.test(name)), `a protected name is not a plain name: ${protectedNames}`);
     const namespaceSource = /^\^\(\(worktree-\)\?agent-\|worktree-wf_\)\[([^\]]+)\]\+\$$/.exec(AGENT_BRANCH_RE.source);
     assert.ok(namespaceSource, `AGENT_BRANCH_RE changed shape: ${AGENT_BRANCH_RE.source}`);
     // Split the tail's character class into ranges and single characters ('A-Z', …, '-').
@@ -163,6 +166,41 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
       assert.ok(fragFallback.includes(phrase), `worktree-branch-check.md fallback must state: ${phrase}`);
     }
     assert.match(fragFallback, /`git rev-parse HEAD` must print `\{EXPECTED_BASE\}` \(or a non-empty `\{EXPECTED_BASE_ALTERNATE\}`\)/);
+  });
+
+  test('the pre-commit fallback names each branch source the pre-commit guard refuses (#6216)', (t) => {
+    const { cleanup, createTempDir } = require('./helpers.cjs');
+    const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+    const { evaluateGuard } = require('../gsd-core/bin/lib/executor-guard.cjs');
+    const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@t',
+      GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@t' };
+    const repo = createTempDir('gsd-6216-fallback-');
+    t.after(() => cleanup(repo));
+    const git = (...args) => gitOrThrow(args, { cwd: repo, env });
+    git('init', '-q', '-b', 'feature-ctl');
+    git('commit', '-q', '--allow-empty', '-m', 'init');
+    git('update-ref', 'refs/remotes/origin/dev', 'HEAD');
+    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/dev');
+    fs.mkdirSync(path.join(repo, '.planning'));
+    fs.writeFileSync(path.join(repo, '.planning', 'config.json'),
+      JSON.stringify({ git: { protected_branches: ['prod'], base_branch: 'stable' } }));
+    const refused = (branch) => {
+      git('checkout', '-q', '-B', branch);
+      const result = evaluateGuard({ projectRoot: repo }, { sequential: true, invokedFrom: repo });
+      return !result.checks.find((c) => c.name === 'not-protected').ok;
+    };
+    assert.equal(refused('feature-ctl'), false, 'a branch no source names passes');
+    assert.equal(refused('prod'), true, 'git.protected_branches');
+    assert.equal(refused('stable'), true, 'git.base_branch');
+    // With git.base_branch set, the base comes from config; without it, from origin/HEAD.
+    fs.writeFileSync(path.join(repo, '.planning', 'config.json'), JSON.stringify({ git: { protected_branches: ['prod'] } }));
+    assert.equal(refused('dev'), true, 'origin/HEAD');
+
+    const executor = read('agents/gsd-executor.md');
+    const at = executor.indexOf('**If `gsd_run` cannot run (named fallback');
+    const fallback = executor.slice(at, executor.indexOf('**Run each git command', at)).replace(/\s+/g, ' ');
+    assert.match(fallback, /not one `\.planning\/config\.json` names in `git\.protected_branches` or as `git\.base_branch`/);
+    assert.match(fallback, /not the branch `git symbolic-ref --quiet --short refs\/remotes\/origin\/HEAD` prints after `origin\/`/);
   });
 
   test('the sequential blocks name the --sequential flag of the Step 0 guard command (#6216)', () => {
