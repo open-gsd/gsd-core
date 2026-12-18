@@ -320,9 +320,9 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
   test('executePhaseCommitsTheStagedMigrationBeforeTheWaveMerge', { skip: skipUnless('bash') }, (t) => {
     const { tmpDir } = boundary(t, { preTracked: true });
     // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow line is what runs
-    const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'pre-execute-gate-hooks.md'), 'utf8');
-    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('gsd_run query commit') && l.includes('--staged-migration'));
-    assert.ok(line, 'pre-execute-gate-hooks.md holds the migration commit line');
+    const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
+    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('gsd_run commit') && l.includes('--staged-migration'));
+    assert.ok(line, 'execute-phase.md holds the migration commit line');
     const bash = (gsdRun) => {
       const run = requireExited(runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH, override: { GIT_LITERAL_PATHSPECS: '1' } }) }), 'migration commit line');
       assert.strictEqual(run.exitCode, 0, run.stderr);

@@ -450,7 +450,7 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
   test('a workstream scope reaches every lookup and the write', () => {
     const { res, calls } = runBegin({ ws: '--ws alpha' });
     assertSeamExit(assert, res, 0, 'the block must run to completion');
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 4);
     for (const c of calls) assert.ok(c.includes('--ws=alpha'), `missing --ws=alpha in: ${c}`);
   });
 
@@ -493,5 +493,23 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
     assertSeamExit(assert, res, 0, 'the real commands must succeed');
     assert.match(state, /^current_phase_name: foundation-setup$/m);
     assert.doesNotMatch(state, /Previous/);
+  });
+
+  // #5505: begin-phase stages the state.json untrack, so only a commit after it in the same block leaves the wave merge a clean index.
+  test('[end to end] the block commits the state.json migration that state.begin-phase staged', { skip: skipUnless('bash') }, (t) => {
+    const proj = createTempGitProject();
+    t.after(() => cleanup(proj));
+    fs.writeFileSync(path.join(proj, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: Foundation Setup\n- [ ] w\n');
+    fs.writeFileSync(path.join(proj, '.planning', 'STATE.md'), '# Project State\n\n## Current Position\n\nPhase: 0 of 8 (Previous)\nPlan: 1 of 1 in current phase\nStatus: Ready\n');
+    fs.writeFileSync(path.join(proj, '.planning', 'state.json'), '{}\n');
+    fs.mkdirSync(path.join(proj, '.planning', 'phases', '01-foundation-setup'), { recursive: true });
+    fs.writeFileSync(path.join(proj, '.planning', 'phases', '01-foundation-setup', '01-01-PLAN.md'), '# Plan\n');
+    gitOrThrow(['add', '-A'], { cwd: proj });
+    gitOrThrow(['commit', '-q', '-m', 'seed'], { cwd: proj });
+    const env = isolatedEnv({ home: proj, path: process.env.PATH, override: { GSD_TOOLS } });
+    const script = `set -u\ngsd_run() { node "$GSD_TOOLS" "$@"; }\n${beginPhaseFence()}`;
+    assertSeamExit(assert, runHook('-c', [script], { interpreter: 'bash', cwd: proj, env }), 0, 'the block must run to completion');
+    assert.equal(gitOrThrow(['ls-tree', '--name-only', 'HEAD', '.planning/state.json'], { cwd: proj }).trim(), '', 'HEAD holds the removal');
+    assert.equal(gitOrThrow(['diff', '--cached', '--name-only'], { cwd: proj }).trim(), '', 'the index is clean');
   });
 });
