@@ -144,8 +144,8 @@ so they restate the operative rules inline; this section is the authority they m
    named constraint and apply the hint / amend the constraint itself. Each option resolves the
    conflict. Accepting the output with the blocker still open is NOT offered here — the blocking
    `required_property` still fails, and that choice belongs to the cap escalation.
-   For a `research_resolution` conflict, adopting the alternative means the user rules here: ask
-   each question the conflict names, and record each answer under the checker's CONTEXT.md
+   For a `research_resolution` conflict, offer no override: adopting the alternative means the user
+   rules here. Ask each question the conflict names, and record each answer under the checker's CONTEXT.md
    `<decisions>`, outside Claude's Discretion, as the next unused `D-NN` in the template's bullet
    form `- **D-NN:** <ruling>` (the form `gsd-core/templates/context.md` uses, which the step 13a
    gate reads), and commit CONTEXT.md at once (`gsd_run query commit
@@ -175,7 +175,7 @@ so they restate the operative rules inline; this section is the authority they m
    an earlier chain left set (step 15 persists it on success too), which a manual plan-phase clears
    only at its step 15, after this loop, would refuse a user who is present, and again on a
    `--research` re-run, which stops before step 15 too. This stop and leaving the loop both end
-   plan-phase with the line `PLANNING STOPPED: research questions need a user ruling`, which
+   the workflow (plan-phase or verify-work) with the line `PLANNING STOPPED: research questions need a user ruling`, which
    `/gsd:autonomous`, `/gsd:manager`, transition's `mode: yolo` hand-off and the
    `/gsd:progress --next --auto` chain read so that they do not execute the plans. The plans stay
    on disk, as after the cap gate's Abandon, so a `/gsd:progress --next` or `/gsd:execute-phase`

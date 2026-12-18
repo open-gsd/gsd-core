@@ -824,7 +824,7 @@ Display: `Sending back to planner for revision... (iteration {N}/3)`
 
 Spawn gsd-planner with revision context:
 
-Read existing PLAN.md files. Make targeted updates to address checker issues.
+Read existing PLAN.md files, CONTEXT.md and RESEARCH.md. Make targeted updates to address checker issues.
 
 `required_property` + evidence + severity BIND. `fix_hint` is ONE non-binding example route: a
 smaller or different mechanism reaching the same property addresses the issue in full — say which
@@ -850,7 +850,7 @@ handler** — never fall through to the checker spawn below, because a second co
 conflict, not a revised plan, and only a NON-conflict return may reach the checker or increment
 `iteration_count`.
 
-**A `research_resolution` conflict (Dimension 11):** ask each question it names and record the answers, or let the user leave, as `gsd-core/references/revision-loop.md`'s Resolve step says.
+**A `research_resolution` conflict (Dimension 11)** has no override: ask each question it names and record the answers in the phase's CONTEXT.md, or let the user leave, printing `PLANNING STOPPED`, as `gsd-core/references/revision-loop.md`'s Resolve step says.
 
 **Bounded:** a conflict naming the SAME `required_property` twice in a row (no successful revision in between) is a stall, and so is
 the THIRD conflict return of this loop whatever property it names — alternating property names

@@ -234,7 +234,7 @@ Inline verification:
 
 For each verification recommendation, dispatch by the recommended action's `command`:
 - If `command` contains `execute-phase`, run `Skill(skill="gsd-execute-phase", args="{PHASE_NUM} {manager_flags.execute}")`.
-- If `command` contains `verify-work`, run `Skill(skill="gsd-verify-work", args="{PHASE_NUM}")`.
+- If `command` contains `verify-work`, run `Skill(skill="gsd-verify-work", args="{PHASE_NUM}")`. If it printed `PLANNING STOPPED`, handle it as step 5 does.
 - If `command` is missing or unrecognized, stop and show the recommendation row instead of guessing.
 
 Inline discuss:

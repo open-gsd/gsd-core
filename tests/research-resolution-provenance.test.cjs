@@ -77,6 +77,7 @@ describe('plan-checker Dimension 11 requires provenance, not a marker (#5438)', 
     assert.ok(skip !== -1 && rule > skip && process > rule, 'the rule line follows Skip-if, and the steps follow the rule line');
     assert.ok(firstExample !== -1 && process < firstExample, 'the steps come before the examples');
     assert.doesNotMatch(plain, /gsd-core\/(references|templates|workflows)\//, 'the dimension sends the checker to no other file for its rule');
+    assert.doesNotMatch(plain, /\bRead `/, 'nor to a rule file of another kind');
     // Reading its two inputs is not reading its rule elsewhere: step 1 opens RESEARCH.md and CONTEXT.md.
     assert.deepEqual(plain.match(/\bRead\b[^.]*\.md[^.]*(?:\.md)?/g), ['Read RESEARCH.md and CONTEXT.md'], 'step 1 reads the two inputs, and no other file');
     assert.match(steps()[0], /^1\. Read RESEARCH\.md and CONTEXT\.md\. Collect /);
@@ -268,7 +269,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     // A D-NN recorded mid-loop is a trackable decision: cited only in RESEARCH.md, Dimension 7 and plan-phase's
     // step 13a decision-coverage gate would fail it next. Dimension 7 reads a task's action, and the gate scans
     // `<action>` bodies (XML_DECISION_TAG_NAMES), so the action is the one place both find it.
-    assert.match(row, /Also cite each `D-NN` recorded in this loop in the `<action>` of the task that implements it/);
+    assert.match(row, /Also cite each `D-NN` recorded in this loop in the `<action>` of the task that implements it, in a plan with no SUMMARY\.md \(an executed plan does not run again\),/);
     assert.doesNotMatch(row, /must_haves`\/`truths` of the plan/, 'Dimension 7 does not read must_haves or truths');
   });
 
@@ -287,8 +288,8 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
   });
 
   test('the Resolve step records the user\'s answer as a D-NN, so adopting the alternative clears the blocker inside the loop', () => {
-    assert.match(resolve(), /For a `research_resolution` conflict, adopting the alternative means the user rules here/);
-    assert.match(resolve(), /ask each question the conflict names/);
+    assert.match(resolve(), /For a `research_resolution` conflict, offer no override: adopting the alternative means the user rules here\. Ask each question the conflict names/);
+    assert.match(resolve(), /Ask each question the conflict names/);
     // A plain `- D-02:` bullet goes untracked and `- **D-02** — …` makes the step 13a gate return could-not-parse;
     // the CONTEXT.md template's form parses.
     assert.match(resolve(), /in the template's bullet form `- \*\*D-NN:\*\* <ruling>`/);
@@ -416,7 +417,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
   });
 
   test('both stops end plan-phase with a marker line, and autonomous routes a run that carries it to handle_blocker instead of executing its plans', () => {
-    assert.match(resolve(), /This stop and leaving the loop both end plan-phase with the line `PLANNING STOPPED: research questions need a user ruling`, which `\/gsd:autonomous`, `\/gsd:manager`, transition's `mode: yolo` hand-off and the `\/gsd:progress --next --auto` chain read so that they do not execute the plans\. The plans stay on disk, as after the cap gate's Abandon, so a `\/gsd:progress --next` or `\/gsd:execute-phase` the user starts can still run them\./);
+    assert.match(resolve(), /This stop and leaving the loop both end the workflow \(plan-phase or verify-work\) with the line `PLANNING STOPPED: research questions need a user ruling`, which `\/gsd:autonomous`, `\/gsd:manager`, transition's `mode: yolo` hand-off and the `\/gsd:progress --next --auto` chain read so that they do not execute the plans\. The plans stay on disk, as after the cap gate's Abandon, so a `\/gsd:progress --next` or `\/gsd:execute-phase` the user starts can still run them\./);
     assert.doesNotMatch(resolve(), /a caller never executes/, 'the line names the callers that execute plans, not every caller');
     const auto = read('gsd-core/workflows/autonomous.md').replace(/\s+/g, ' ');
     // Each plan run reads the stop where it checks its plans: 3b, the INTERACTIVE wait at 3c, and gap closure. At 3b a
@@ -443,6 +444,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     const discuss = 'Skill(skill="gsd-discuss-phase", args="{PHASE_NUM} {manager_flags.discuss}") ``` After discuss completes, if it printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), handle it as step 5 does; otherwise loop back to dashboard step.';
     assert.ok(mgr.includes(`Inline discuss: \`\`\` ${discuss}`), 'compound inline discuss');
     assert.ok(mgr.includes(`Run inline with any configured flags: \`\`\` ${discuss}`), 'Discuss Phase N');
+    assert.ok(mgr.includes('run `Skill(skill="gsd-verify-work", args="{PHASE_NUM}")`. If it printed `PLANNING STOPPED`, handle it as step 5 does.'), 'inline verification');
     assert.match(mgr, /- A phase in this session's `RESEARCH_STOPPED` list \(step 5\) → `✓ ⚠ ·` `⚠ Research ruling needed`, whatever its disk_status; drop its execute recommendation from `recommended_actions`, since its plans failed the research gate/);
     assert.match(mgr, /Skill\(skill="gsd-plan-phase", args="\{N\} --auto \{manager_flags\.plan\}"\) ``` Display while it runs: ``` ◆ Planning Phase \{N\}[^`]*``` If it printed `PLANNING STOPPED`, handle it as step 5 does; otherwise loop back to dashboard step\./);
     const bg = span(read('gsd-core/workflows/manager.md'), '<step name="background_completion">', /<\/step>/).replace(/\s+/g, ' ');
@@ -534,6 +536,16 @@ describe('the gate is described as failing the written plans, never as blocking 
     }
   });
 
+  // The source rule as the checker reads it, in the English pages the translations follow.
+  test('the English pages say which sources settle a factual gap, and that verify-work runs the dimension', () => {
+    for (const doc of ['docs/features/research-gate.md', 'docs/FEATURES.md', 'docs/reference/plan-md.md']) {
+      assert.match(read(doc), /A cited source other than RESEARCH\.md, a plan or agent output settles a factual gap/, doc);
+    }
+    for (const doc of ['docs/features/research-gate.md', 'docs/FEATURES.md']) {
+      assert.match(read(doc), /verify-work's gap-closure check runs this dimension too; there verify-work asks the user and records each answer the same way\./, doc);
+    }
+  });
+
   // The translated sections carry the English section whole: its two rule paragraphs and step 3, the four-line
   // diagram row, and row 11's "the check runs on the written plans". Exact text, so emptying or shortening one fails.
   test('each translated copy carries the English rule paragraphs, step 3, the full diagram row and row 11', () => {
@@ -620,6 +632,8 @@ describe('verify-work\'s gap-closure checker and import\'s both run Dimension 11
 
   test('the gap-closure checker is handed both inputs and told to skip nothing', () => {
     assert.match(spine('verify_gap_plans'), /Hand it the phase's CONTEXT\.md and RESEARCH\.md, if any: Dimension 11 reads both\./);
+    assert.match(spine('verify_gap_plans'), /Exact Agent\(\) prompt fields: `gsd-core\/workflows\/verify-work\/detail\/elaboration\.md` § 3\./);
+    assert.match(detail(), /^## § 3 [^\n]*\n(?:(?!^## )[^\n]*\n)*### verify_gap_plans$/m, 'the prompt the pointer names sits in § 3');
     const prompt = span(detail(), '<verification_context>', /<\/verification_context>/);
     assert.match(prompt, /\*\*Scope:\*\* Gap-closure plans\. Dimension 11 \(research resolution\) applies/);
     const inputs = span(prompt, '<required_reading>', /<\/required_reading>/);
@@ -631,6 +645,7 @@ describe('verify-work\'s gap-closure checker and import\'s both run Dimension 11
   });
 
   test('the revising planner is handed the files it cites in and from', () => {
+    assert.match(spine('revision_loop'), /Read existing PLAN\.md files, CONTEXT\.md and RESEARCH\.md\. Make targeted updates/);
     const inputs = span(span(detail(), '<revision_context>', /<\/revision_context>/), '<required_reading>', /<\/required_reading>/);
     assert.match(inputs, /^- \{phase_dir\}\/\*CONTEXT\.md /m);
     assert.match(inputs, /^- \{phase_dir\}\/\*RESEARCH\.md /m);
@@ -639,12 +654,12 @@ describe('verify-work\'s gap-closure checker and import\'s both run Dimension 11
   // The conflict handler points at the Resolve step rather than restating it, so the recorded form has one owner.
   test('the gap-closure conflict handler asks the user and records the answers by the Resolve step', () => {
     const step = spine('revision_loop');
-    const route = step.indexOf("**A `research_resolution` conflict (Dimension 11):** ask each question it names and record the answers, or let the user leave, as `gsd-core/references/revision-loop.md`'s Resolve step says.");
+    const route = step.indexOf("**A `research_resolution` conflict (Dimension 11)** has no override: ask each question it names and record the answers in the phase's CONTEXT.md, or let the user leave, printing `PLANNING STOPPED`, as `gsd-core/references/revision-loop.md`'s Resolve step says.");
     assert.ok(route > step.indexOf('**If the planner returns `## REVISION_CONFLICT`:**'), 'the route sits in the conflict handler');
     assert.ok(route < step.indexOf('**On any other return**'), 'and before the checker re-spawn');
     const flat = detail().replace(/\s+/g, ' ');
-    assert.match(flat, /its `\{context_path\}` is the `context_path` that `gsd_run query init\.phase-op [^`]*"\{phase\}"` returns/);
-    assert.match(flat, /If the user leaves the loop instead, name the command, leave the fix plans on disk and stop before `present_ready`\./);
+    assert.match(flat, /its `\{context_path\}` is the `context_path` that `gsd_run query init\.phase-op \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} "\{phase\}"` returns/);
+    assert.match(flat, /If the user leaves the loop instead, name the command, leave the fix plans on disk, print `PLANNING STOPPED: research questions need a user ruling` and stop before `present_ready`: `\/gsd:manager` and the `\/gsd:progress --next --auto` chain read that line and do not execute the fix plans\./);
   });
 
   // import --from must NOT skip it: /gsd-ultraplan-phase plans from the phase's RESEARCH.md and validates only
@@ -1017,6 +1032,9 @@ describe('plan-phase binds the Conflict Return protocol and adds no rule of its 
 test('add-todo points at the severity table where it lives', () => {
   assert.match(read('gsd-core/workflows/verify-work/detail/elaboration.md'), /^## § 5 — severity_inference\b/m);
   assert.match(read('gsd-core/workflows/add-todo.md'), /`gsd-core\/workflows\/verify-work\/detail\/elaboration\.md` § 5 \(`severity_inference`\)/);
+  const contract = read('scripts/static-checks/text-contracts/add-todo.cjs');
+  assert.match(contract, /severity_inference in gsd-core\/workflows\/verify-work\/detail\/elaboration\.md § 5/);
+  assert.doesNotMatch(contract, /taxonomy of verify-work\.md/);
 });
 
 // docs/INVENTORY.md's steps/ row: a step file with no section-manifest.json entry is an ungated one, so the row must

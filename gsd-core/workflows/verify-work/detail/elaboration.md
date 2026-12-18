@@ -210,7 +210,9 @@ A `research_resolution` conflict is ruled on here, by the user running verify-wo
 `gsd-core/references/revision-loop.md` gives the form each answer is recorded in and the commit; its
 `{context_path}` is the `context_path` that `gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "{phase}"`
 returns. The re-spawned planner cites the new `D-NN` in RESEARCH.md. If the user leaves the loop
-instead, name the command, leave the fix plans on disk and stop before `present_ready`.
+instead, name the command, leave the fix plans on disk, print `PLANNING STOPPED: research questions
+need a user ruling` and stop before `present_ready`: `/gsd:manager` and the `/gsd:progress --next
+--auto` chain read that line and do not execute the fix plans.
 
 
 ```
