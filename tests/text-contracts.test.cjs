@@ -2031,7 +2031,7 @@ describe('resolver-include-never-source finds every resolver include that owns n
   const INCLUDE = '@~/.claude/gsd-core/references/gsd-run-resolver.md';
   const SNIPPET = '"$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"';
   const GUARD = `Prefix each Bash call that runs \`gsd_run\` with \`source ${SNIPPET}\`, never the .md.`;
-  const RESOLVER = `# Resolver\n\nNever \`source\` this file; prefix each call with \`source ${SNIPPET}\`.\n`;
+  const RESOLVER = `# Resolver\n<!-- never source this file -->\n\nNever \`source\` this file; prefix each call with \`source ${SNIPPET}\`.\n\n\`\`\`bash\ngsd_run() { :; }\n\`\`\`\n`;
   const FIXTURE = 'gsd-core/workflows/fixture.md';
 
   // A root with one file under each scanned root, a guarded executor include, the reference, the snippet, and `text` at FIXTURE.
@@ -2062,6 +2062,9 @@ describe('resolver-include-never-source finds every resolver include that owns n
     ['one guard shared by two includes', `${INCLUDE}\n${GUARD}\n${INCLUDE}\n`, 'unguarded include at line 3'],
     ['an indented include', `  ${INCLUDE}\n`, 'unguarded include at line 1'],
     ['a guard hidden in an HTML comment', `${INCLUDE}\n<!-- ${GUARD} -->\n`, 'unguarded include at line 1'],
+    ['a rootless include, as quick-batch spells other references', '@gsd-core/references/gsd-run-resolver.md\n', 'unguarded include at line 1'],
+    ['a rootless include whose guard names a rooted snippet', `@gsd-core/references/gsd-run-resolver.md\n${GUARD}\n`, 'unguarded include at line 1'],
+    ['a guard inside a ${VAR:-…} default for another runtime', `${INCLUDE}\n\`source "\${CODEX_HOME:-$HOME/.codex}/gsd-core/workflows/_runtime-launcher.snippet.sh"\`, never the .md.\n`, 'unguarded include at line 1'],
     ['a Pi engine-root include among guarded ones', `${INCLUDE}\n${GUARD}\n\n\n\n@__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md\n`, 'unguarded include at line 6'],
   ]) {
     test(`finds: ${title}`, (t) => {
@@ -2075,6 +2078,9 @@ describe('resolver-include-never-source finds every resolver include that owns n
     ['two includes, each with its own guard', `${INCLUDE}\n${GUARD}\n\n\n\n${INCLUDE}\n${GUARD}\n`],
     ['a Pi engine-root include with its guard', '@__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md\n`source "__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.\n'],
     ['CRLF line endings', `${INCLUDE}\r\n${GUARD}\r\n`],
+    ['a guard written with the resolver\'s own ${CLAUDE_CONFIG_DIR:-$HOME/.claude} root', `${INCLUDE}\n\`source "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/workflows/_runtime-launcher.snippet.sh"\`, never the .md.\n`],
+    ['a guard without backticks', `${INCLUDE}\nPrefix each call with source ${SNIPPET}, never the .md.\n`],
+    ['a rootless include with a rootless guard', '@gsd-core/references/gsd-run-resolver.md\nFirst `source "gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.\n'],
     ['a mention of the reference that is not a line-start include', 'paste the bash block from gsd-run-resolver.md (@~/.claude/gsd-core/references/gsd-run-resolver.md) here\n'],
   ]) {
     test(`passes: ${title}`, (t) => {
@@ -2084,9 +2090,24 @@ describe('resolver-include-never-source finds every resolver include that owns n
 
   test('a reference file without the guard is a finding for each missing part', (t) => {
     const found = run(fixture(t, '# none\n', { resolver: '# Resolver\n' }));
-    assert.equal(found.length, 2, JSON.stringify(found));
+    assert.equal(found.length, 3, JSON.stringify(found));
     assert.ok(found.every((f) => f.file === 'gsd-core/references/gsd-run-resolver.md'), JSON.stringify(found));
   });
+
+  // The reference's own defence: its never-source comment is a shell syntax error, so it must come before the fence.
+  const REF = 'gsd-core/references/gsd-run-resolver.md';
+  const refMessages = (root) => run(root).filter((f) => f.file === REF).map((f) => f.message);
+  for (const [title, resolver, pattern] of [
+    ['the never-source comment moved below the code fence', `${RESOLVER.replace('<!-- never source this file -->\n', '')}<!-- never source this file -->\n`, /no never-source HTML comment before the first code fence/],
+    ['the never-source sentence only inside an HTML comment', RESOLVER.replace('Never `source` this file;', '<!-- Never `source` this file; -->'), /not said outside an HTML comment/],
+    ['the snippet named only inside an HTML comment', RESOLVER.replace(/prefix each call with `source [^`]*`/, '<!-- $& -->'), /not named outside an HTML comment/],
+  ]) {
+    test(`reference finds: ${title}`, (t) => {
+      const messages = refMessages(fixture(t, '# none\n', { resolver }));
+      assert.equal(messages.length, 1, JSON.stringify(messages));
+      assert.match(messages[0], pattern);
+    });
+  }
 
   test('an indented executor include with its guard still satisfies the scan sentinel', (t) => {
     const root = fixture(t, '# none\n');
@@ -2119,16 +2140,14 @@ describe('resolver-include-never-source finds every resolver include that owns n
     }));
   });
 
-  test('k packed include/guard pairs with one guard removed report exactly one unguarded include (property)', (t) => {
+  test('k packed include/guard pairs with one guard removed report exactly the include that lost it (property)', (t) => {
     const shape = fc.integer({ min: 1, max: 6 }).chain((k) => fc.record({ k: fc.constant(k), missing: fc.nat(k - 1) }));
     fc.assert(fc.property(shape, ({ k, missing }) => {
       const lines = [];
       for (let i = 0; i < k; i += 1) lines.push(INCLUDE, ...(i === missing ? [] : [GUARD]));
-      const includeLines = lines.flatMap((line, i) => (line === INCLUDE ? [i + 1] : []));
+      // The guardless include: pair `missing` starts at 2 * missing (0-based), every earlier pair being two lines.
       const findings = run(fixture(t, `${lines.join('\n')}\n`));
-      assert.equal(findings.length, 1, JSON.stringify(findings));
-      const flagged = /unguarded include at line (\d+)\)$/.exec(findings[0].message);
-      assert.ok(flagged && includeLines.includes(Number(flagged[1])), findings[0].message);
+      assert.deepEqual(findings, [finding(FIXTURE, `unguarded include at line ${2 * missing + 1}`)]);
     }));
   });
 });
