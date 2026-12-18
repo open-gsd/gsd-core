@@ -186,7 +186,7 @@ describe('bug #2924: worktree HEAD attachment + destructive recovery', () => {
       assert.ok(findGuardCommand(block), 'the allow-list is enforced by the executor.guard command');
       assert.match(block, /branch outside the `agent-\*` \/ `worktree-agent-\*` \/ `worktree-wf_\*` namespace/,
         'worktree_branch_check must say the guard refuses a branch outside agent-* / worktree-agent-* / worktree-wf_*');
-      assert.match(block, /is `agent-`, `worktree-agent-` or\s+`worktree-wf_` followed by one or more of/,
+      assert.match(block, /is `agent-`, `worktree-agent-` or\s+`worktree-wf_` followed by one or more of\s+`A-Z`, `a-z`, `0-9`, `\.`, `_`, `\/` and `-`/,
         'the single-command fallback must hold the same namespace');
     });
 
@@ -402,7 +402,7 @@ describe('bug #2924: worktree HEAD attachment + destructive recovery', () => {
       assert.ok(!cmd.includes('--sequential'), 'step 0\'s command must not hard-code --sequential (it is added only from <sequential_execution>, #4799)');
       assert.match(step0, /in an agent-isolated worktree, a branch outside `agent-\*` \/ `worktree-agent-\*` \/\s+`worktree-wf_\*` each exit 42/,
         'step 0 must say the guard refuses, in an agent-isolated worktree, a branch outside the agent namespaces, in addition to the protected-ref refusal (#2924/#3021 hardening)');
-      assert.match(step0, /is `agent-`, `worktree-agent-` or `worktree-wf_` followed by one or more of [^\n]*\. HALT on any mismatch/,
+      assert.match(step0, /is `agent-`, `worktree-agent-` or\s+`worktree-wf_` followed by one or more of\s+`A-Z`, `a-z`, `0-9`, `\.`, `_`, `\/` and `-`\. HALT on any mismatch/,
         'step 0\'s named fallback must hold the same namespace');
     });
   });
