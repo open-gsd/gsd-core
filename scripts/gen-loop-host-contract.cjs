@@ -48,7 +48,8 @@ const STEP_WORKFLOWS = [
       { file: 'execute-phase/steps/pre-execute-gate-hooks.md', point: 'execute:pre', kinds: ['contribution', 'step', 'gate'] },
       { file: 'execute-phase/steps/verify-phase-goal.md', point: 'execute:post', kinds: ['step', 'gate'] },
       // #7143: the executor's landing site — `--into executor` renders the block both executor templates hold.
-      { file: 'execute-phase/steps/per-plan-executor-routing.md', point: 'execute:wave:pre', kinds: ['contribution'], into: 'executor' },
+      { file: 'execute-phase/steps/per-plan-executor-routing.md', point: 'execute:wave:pre', kinds: ['contribution'], into: 'executor',
+        templates: ['execute-phase.md', 'execute-phase/steps/executor-isolation-dispatch.md'], placeholder: '${EXECUTOR_CONTRIBUTIONS}' },
       // #5984: the verifier's landing site — `verifier_dispatch` hands `into: verifier` contributions to gsd-verifier.
       { file: 'execute-phase/steps/verify-phase-goal.md', point: 'execute:post', kinds: ['contribution'], into: 'verifier' },
     ],
@@ -467,6 +468,20 @@ function buildContract(workflowsDir) {
           auxiliary.file + ': auxiliary host missing expected point "' + auxiliary.point + '"',
         );
         continue;
+      }
+
+      // #7143: the rendered block reaches the agent only where a template holds its placeholder line.
+      for (const template of auxiliary.templates || []) {
+        let text = '';
+        try {
+          text = fs.readFileSync(path.join(resolvedDir, template), 'utf8');
+        } catch (err) {
+          allErrors.push('Could not read template ' + template + ': ' + String(err.message));
+          continue;
+        }
+        if (!text.split(/\r?\n/).some((line) => line.trim() === auxiliary.placeholder)) {
+          allErrors.push(template + ': missing `' + auxiliary.placeholder + '` line');
+        }
       }
 
       const wiredKinds = scanWiredKinds(auxiliaryContent, auxiliary.into).get(auxiliary.point) || new Set();

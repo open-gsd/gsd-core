@@ -13,6 +13,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const fc = require('fast-check');
 
 const { runGsdToolsAsync, cleanup, TOOLS_PATH } = require('./helpers.cjs');
 const { runHook, requireExited } = require('./helpers/process-seam.cjs');
@@ -66,10 +67,33 @@ describe('renderRoleRules (#7143)', () => {
   });
 });
 
-/** The shipped routing-step line, run under bash with `gsd_run` defined by the test. */
+describe('renderRoleRules closing-tag escape bounds (#7143)', () => {
+  const spaces = (n) => ' '.repeat(n);
+
+  test('property: any fragment yields a block with exactly one close tag', () => {
+    const tag = fc.tuple(fc.nat({ max: 20 }), fc.nat({ max: 20 }), fc.boolean()).map(([a, b, upper]) => {
+      const name = 'capability_executor_rules';
+      return `<${spaces(a)}/${spaces(b)}${upper ? name.toUpperCase() : name}>`;
+    });
+    const fragment = fc.array(fc.oneof(fc.string(), tag), { minLength: 1, maxLength: 4 }).map((p) => p.join(''));
+    fc.assert(fc.property(fragment, (f) => {
+      const out = renderRoleRules([hook('executor', f)], 'executor');
+      return f === '' ? out === '' : out.match(/<\s*\/\s*capability_executor_rules/gi).length === 1;
+    }), { numRuns: 100 });
+  });
+
+  test('the escape covers 20 spaces on either side of the slash and stops at 21', () => {
+    for (const at of [(n) => `<${spaces(n)}/capability_executor_rules>`, (n) => `</${spaces(n)}capability_executor_rules>`]) {
+      assert.equal(renderRoleRules([hook('executor', at(20))], 'executor'), `${OPEN}\n<\\${at(20).slice(1)}\n${CLOSE}`);
+      assert.equal(renderRoleRules([hook('executor', at(21))], 'executor'), `${OPEN}\n${at(21)}\n${CLOSE}`);
+    }
+  });
+});
+
+/** The shipped routing-step lines, run under bash with `gsd_run` defined by the test. */
 function runShippedLine(gsdRun, cwd, env) {
-  const line = span(ROUTING_STEP, 'EXECUTOR_CONTRIBUTIONS=$(', 'EXECUTOR_CONTRIBUTIONS=$(').join('\n');
-  const script = `set -e\n${gsdRun}\n${line}\nprintf '%s' "$EXECUTOR_CONTRIBUTIONS"\n`;
+  const line = span(ROUTING_STEP, 'EXECUTOR_CONTRIBUTIONS=$(', '[ -z "$EXECUTOR_CONTRIBUTIONS" ]').join('\n');
+  const script = `set -e\n${gsdRun}\n${line}\n`;
   return requireExited(runHook('-c', [script], { interpreter: 'bash', cwd, env }), 'executor contribution line');
 }
 
@@ -94,7 +118,7 @@ describe('delivery to the executor prompt (#7143)', { skip: skipUnless('bash', '
     const gsdRun = `gsd_run() { "${process.execPath.replaceAll('\\', '/')}" "${TOOLS_PATH.replaceAll('\\', '/')}" "$@"; }`;
     const r = runShippedLine(gsdRun, cwd, { ...process.env, ...vars, GSD_WS: '' });
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(r.stdout, `${OPEN}\n${MARKER}\n${CLOSE}`);
+    assert.equal(r.stdout, `EXECUTOR_CONTRIBUTIONS=${OPEN}\n${MARKER}\n${CLOSE}\n`);
   });
 
   test('a failing render leaves the block empty and does not block', () => {

@@ -97,9 +97,10 @@ function makeValidWorkflowFiles() {
       'execute', ['execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post'],
       ['executor', 'verifier'],
       ['SUMMARY.md'], ['PLAN.md'],
-      'gsd-executor gsd-verifier',
+      'gsd-executor gsd-verifier\n${EXECUTOR_CONTRIBUTIONS}\n',
     ),
     // #7143: the executor's landing site.
+    'execute-phase/steps/executor-isolation-dispatch.md': '${EXECUTOR_CONTRIBUTIONS}\n',
     'execute-phase/steps/per-plan-executor-routing.md':
       'EXECUTOR_CONTRIBUTIONS=$(gsd_run loop render-hooks execute:wave:pre --into executor)\n',
     // #5848: execute:pre's dispatch lives in its step file.
@@ -685,6 +686,20 @@ describe('executor landing site (#7143)', () => {
     assert.deepEqual([...scanWiredKinds(site, 'executor').get('execute:wave:pre')], ['contribution']);
     assert.deepEqual([...scanWiredKinds(site).get('execute:wave:pre')], []);
   });
+
+  test('buildContract fails when either executor template loses the placeholder line', () => {
+    for (const file of ['execute-phase.md', 'execute-phase/steps/executor-isolation-dispatch.md']) {
+      const files = makeValidWorkflowFiles();
+      // A prose mention is not a landing site.
+      files[file] = files[file].replace('${EXECUTOR_CONTRIBUTIONS}\n', 'Keep `${EXECUTOR_CONTRIBUTIONS}`.\n');
+      const tmpDir = makeTempWorkflowsDir(files);
+      try {
+        assert.throws(() => buildContract(tmpDir), (e) => e.message.includes(`${file}: missing \`\${EXECUTOR_CONTRIBUTIONS}\` line`));
+      } finally {
+        cleanup(tmpDir);
+      }
+    }
+  });
 });
 
 // ─── #3778 — quick.md is auxiliary without becoming a 6th serialized step ────
@@ -1103,7 +1118,7 @@ describe('declared loop points are dispatched (#5848)', () => {
     const files = makeValidWorkflowFiles();
     files['execute-phase.md'] = makeWorkflow(
       'execute', ['execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post'],
-      ['executor', 'verifier'], ['SUMMARY.md'], ['PLAN.md'], 'gsd-executor gsd-verifier',
+      ['executor', 'verifier'], ['SUMMARY.md'], ['PLAN.md'], 'gsd-executor gsd-verifier\n${EXECUTOR_CONTRIBUTIONS}\n',
       ['execute:pre', 'execute:wave:pre', 'execute:wave:post'],
     );
     const tmpDir = makeTempWorkflowsDir(files);
