@@ -1909,6 +1909,11 @@ describe('gsd-secret-read-guard: hooks.secret_read_exempt (#4432)', () => {
     assertBlocked(run(bash(`env -S 'sort -o out.txt' cat ${pq}`)), 'env -S sort -o', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`env -S 'rg --pre sh KEY' cat ${pq}`)), 'env -S rg --pre', { tool: 'Bash', path: p });
     assertAllowed(run(bash(`env -S 'head -n 1' cat ${pq}`)), 'env -S head, read-only under every reading');
+    // #6115: the same readings with a `${…}` word on the line. The guard allowed the first before #6115; it judged the
+    // other two this way before too (control).
+    assertBlocked(run(bash(`env -S 'head -n 1' cat ${pq} \${x:-$(mv a b)}`)), 'env -S head, with a mv in a `${…}` word', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`env -S 'sort -o out.txt' cat ${pq} \${x:-'a'}`)), 'env -S sort -o, with a quoted `${…}` word (control)', { tool: 'Bash', path: p });
+    assertAllowed(run(bash(`env -S 'head -n 1' cat ${pq} \${x:-'a'}`)), 'env -S head, with a quoted `${…}` word (control)');
   });
 
   // Row 13.
