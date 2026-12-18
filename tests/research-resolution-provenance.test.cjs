@@ -783,11 +783,11 @@ describe('the resolution rule says the same thing on every prompt surface (#5438
     'planner row': splitLines(plannerRevision()).find((l) => l.startsWith('| research_resolution |')) || '',
   }));
   // Surfaces that record a user's answer as a decision.
-  const recording = once(() => {
-    const loop = flat(read('gsd-core/references/revision-loop.md'));
-    const cut = (t) => { const at = t.indexOf('For a `research_resolution` conflict'); return at === -1 ? '' : t.slice(at, at + 600); };
-    return { 'revision-loop Resolve': cut(loop) };
-  });
+  // Each cut ends at the next step or bullet, so it holds the whole instruction however long that grows.
+  const recording = once(() => ({
+    'revision-loop Resolve': flat(span(read('gsd-core/references/revision-loop.md'), 'For a `research_resolution` conflict', /\n4\. \*\*Close\*\*/)),
+    'import plan_validate': flat(span(read('gsd-core/workflows/import.md'), '- A `research_resolution` (Dimension 11) blocker', /\n(?:- |\n)/)),
+  }));
 
   test('every citing surface scopes a D-NN to <decisions>, excludes Claude\'s Discretion, and needs one that answers', () => {
     for (const [name, text] of Object.entries(citing())) {
@@ -803,7 +803,10 @@ describe('the resolution rule says the same thing on every prompt surface (#5438
       assert.ok(text, `surface not found: ${name}`);
       assert.match(text, /<decisions>/, `${name} does not record under <decisions>`);
       assert.match(text, /outside Claude's Discretion/, `${name} could record a ruling into the Discretion area`);
-      assert.match(text, /as the next unused `D-NN`/, `${name} does not record the answer as a citable D-NN`);
+      assert.match(text, /as the next (?:unused `D-NN`|`- \*\*D-NN:\*\* <ruling>`)/, `${name} does not record the answer as a citable D-NN`);
+      assert.match(text, /`- \*\*D-NN:\*\* <ruling>`/, `${name} does not name the bullet form the step 13a gate reads`);
+      assert.match(text, /docs\(\{(?:phase|NN)\}\): record research rulings/, `${name} does not commit the ruling`);
+      assert.match(text, /With no CONTEXT\.md\b[^.]*\/gsd:discuss-phase/, `${name} does not send a phase with no CONTEXT.md to discuss-phase`);
     }
   });
 
