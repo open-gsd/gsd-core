@@ -199,7 +199,9 @@ const ARCHIVE_ROOT = (tmpDir) => path.join(tmpDir, '.planning', 'milestones', 'v
 const ACTIVE_ROOT = (tmpDir) => path.join(tmpDir, '.planning', 'phases');
 
 describe('#6172: archived out-of-set verification status does not abort audit-open', () => {
-  for (const [status, shown] of [['Resolved', 'resolved'], ['verified', 'verified'], ['failed', 'failed'], ['pass_with_caveats', 'pass_with_caveats']]) {
+  // The item shows the raw status as written: case is not folded for display
+  // (`PASSED` is out of set precisely because the reader does not fold case).
+  for (const status of ['Resolved', 'PASSED', 'verified', 'failed', 'pass_with_caveats']) {
     test(`#6172: archived status "${status}" + clean active phase → exit 0, exactly one item`, (t) => {
       const tmpDir = createTempProject('gsd-6172-arch-');
       t.after(() => cleanup(tmpDir));
@@ -214,19 +216,21 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
       const item = out.items.verification_gaps[0];
       assert.equal(item.archived_milestone, 'v1.3');
       assert.equal(item.file, '12-VERIFICATION.md');
-      assert.equal(item.status, shown, 'the item carries the lowercased status');
+      assert.equal(item.status, status, 'the item carries the raw status as written');
       assert.equal(out.has_open_items, true);
     });
   }
 
-  test('#6172: the human report also succeeds and names the item', (t) => {
+  test('#6172: the human report also succeeds and names the item with its raw status', (t) => {
     const tmpDir = createTempProject('gsd-6172-human-');
     t.after(() => cleanup(tmpDir));
-    seedVerification(ARCHIVE_ROOT(tmpDir), '12-alpha', 'status: resolved');
-    const r = runGsdTools(['query', 'audit-open'], tmpDir);
-    assert.ok(r.success, r.error);
-    assert.match(r.output, /12-VERIFICATION\.md/);
-    assert.match(r.output, /archived v1\.3/);
+    seedVerification(ARCHIVE_ROOT(tmpDir), '12-alpha', 'status: Resolved');
+    assert.ok(runGsdTools(['query', 'audit-open'], tmpDir).success, 'the human report path exits 0');
+
+    const report = auditMod.formatAuditReport(auditMod.auditOpenArtifacts(stubProjectContext(tmpDir))).split('\n');
+    const line = report.find((l) => l.includes('12-VERIFICATION.md'));
+    assert.ok(line, 'the report lists the archived item');
+    assert.ok(line.includes('Phase 12 (archived v1.3): 12-VERIFICATION.md [Resolved]'), line);
   });
 
   test('#6172: the scan continues — a genuine gaps_found / human_needed report is still reported', (t) => {
@@ -249,7 +253,7 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
     seedVerification(ACTIVE_ROOT(tmpDir), '13-beta', 'status: resolved');
     const r = runGsdTools(['query', 'audit-open', '--json'], tmpDir);
     assert.equal(r.success, false, 'ADR-5057 hard refusal on the active root is unchanged');
-    assert.match(r.error, /resolved/);
+    assert.throws(() => auditMod.auditOpenArtifacts(stubProjectContext(tmpDir)), VerificationStatusError);
   });
 
   test('#6172: a workstream archive is archived too', (t) => {
@@ -290,7 +294,7 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
   // `status:` ({}) are the only non-string statuses a report can carry.
   const NON_STRING_STATUSES = [
     ['a list', 'status: [a, b]', '["a","b"]'],
-    ['a map', 'status: {k: V}', '{"k":"v"}'],
+    ['a map', 'status: {k: V}', '{"k":"V"}'],
     ['a bare `status:`', 'status:', '{}'],
   ];
   for (const [label, statusLine, shown] of NON_STRING_STATUSES) {
@@ -335,7 +339,7 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
     assert.equal(byFile['12-VERIFICATION.md'].out_of_set, true);
     assert.equal('out_of_set' in byFile['13-VERIFICATION.md'], false);
 
-    const human = runGsdTools(['query', 'audit-open'], tmpDir).output.split('\n');
+    const human = auditMod.formatAuditReport(auditMod.auditOpenArtifacts(stubProjectContext(tmpDir))).split('\n');
     // The label names the closed set as its owner holds it, so a new member shows up here too.
     const closedSet = [...VERIFIER_STATUSES].sort().join('/');
     assert.ok(human.find((l) => l.includes('12-VERIFICATION.md')).endsWith(` — status is not an exact ${closedSet}`));

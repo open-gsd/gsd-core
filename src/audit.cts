@@ -1129,16 +1129,26 @@ function scanUatGaps(planDir: string, ctx: ProjectContext): ScanOutcome<UatGapIt
 }
 
 /**
+ * A `verification_gaps` report's raw `status:` as a string (#6172): a string
+ * is kept as written (case and padding preserved); a list or map (the only
+ * non-strings the frontmatter parser yields, including the `{}` of a bare
+ * `status:`) is JSON text; an absent or empty status is `unknown`. This is
+ * the value an out-of-set archived item shows, after display sanitizing.
+ */
+function verificationStatusText(rawStatus: unknown): string {
+  if (!rawStatus) return 'unknown';
+  return typeof rawStatus === 'string' ? rawStatus : JSON.stringify(rawStatus);
+}
+
+/**
  * The value `audit_acknowledged.status` snapshots for a `verification_gaps`
- * item — shared by `scanVerificationGaps` (out-of-set archived reports) and
- * `cmdAuditAcknowledge` so the writer and the scanner cannot disagree (#6172).
- * A string is kept as is; a list or map (the only non-strings the frontmatter
- * parser yields, including the `{}` of a bare `status:`) is JSON text; an
- * absent or empty status is `unknown`. Lowercased, padding preserved.
+ * item: the raw status text, lowercased. Shared by `scanVerificationGaps`
+ * (out-of-set archived reports) and `cmdAuditAcknowledge` so the writer and
+ * the scanner cannot disagree (#6172). Used only for that comparison, never
+ * for display.
  */
 function deriveVerificationStatusSnapshotValue(rawStatus: unknown): string {
-  if (!rawStatus) return 'unknown';
-  return (typeof rawStatus === 'string' ? rawStatus : JSON.stringify(rawStatus)).toLowerCase();
+  return verificationStatusText(rawStatus).toLowerCase();
 }
 
 // ─── scanVerificationGaps ─────────────────────────────────────────────────────
@@ -1201,24 +1211,29 @@ function scanVerificationGaps(planDir: string, ctx: ProjectContext): ScanOutcome
       // is history: one stale status there must not abort the whole audit
       // (and with it /gsd-complete-milestone's pre-close gate), so for an
       // archived target the out-of-set value becomes ONE open item carrying
-      // the raw status, and the scan moves on. The closed-set reader itself
+      // the raw status (as written, sanitized for display), and the scan
+      // moves on. The closed-set reader itself
       // is unchanged.
       let status: string | null;
+      // The acknowledgement comparison value: the closed-set status, or for an
+      // out-of-set report the lowercased raw status `cmdAuditAcknowledge`
+      // snapshots, so an acknowledged item matches on the next scan.
+      let ackValue: string | null;
       let outOfSet = false;
       try {
         status = reportStatusOf(fm, safeFilePath);
+        ackValue = status;
       } catch (err) {
         if (!(err instanceof VerificationStatusError) || target.milestone === undefined) throw err;
         outOfSet = true;
-        // Same derivation `cmdAuditAcknowledge` snapshots, so an acknowledged
-        // item matches on the next scan.
-        status = deriveVerificationStatusSnapshotValue(fm['status']);
+        status = verificationStatusText(fm['status']);
+        ackValue = deriveVerificationStatusSnapshotValue(fm['status']);
       }
 
-      if (status === null) continue;
+      if (status === null || ackValue === null) continue;
       if (!outOfSet && status !== VERIFICATION_STATUS.GAPS_FOUND && status !== VERIFICATION_STATUS.HUMAN_NEEDED) continue;
 
-      if (isAuditItemAcknowledged(fm, { snapshotKey: 'status', currentValue: status })) {
+      if (isAuditItemAcknowledged(fm, { snapshotKey: 'status', currentValue: ackValue })) {
         acknowledged++;
         continue;
       }
@@ -1526,14 +1541,15 @@ function auditOpenArtifacts(ctx: ProjectContext): AuditResult {
 
 // ─── formatAuditReport ────────────────────────────────────────────────────────
 
+/** The closed verifier set as the human report names it, built from its owner (#6172). */
+const OUT_OF_SET_STATUS_LIST = [...VERIFIER_STATUSES].sort().join('/');
+
 /**
  * Format the audit result as a human-readable report.
  *
  * @param auditResult - Result from auditOpenArtifacts()
  * @returns Formatted report
  */
-/** The closed verifier set as the human report names it, built from its owner (#6172). */
-const OUT_OF_SET_STATUS_LIST = [...VERIFIER_STATUSES].sort().join('/');
 
 function formatAuditReport(auditResult: AuditResult): string {
   const { counts, items, has_open_items, acknowledged } = auditResult;
