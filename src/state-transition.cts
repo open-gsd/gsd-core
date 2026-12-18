@@ -1860,8 +1860,6 @@ type PlanPosition = {
   n: number | null;
   /** The value spelled `N of M`. */
   ofM: boolean;
-  /** A bare `N` with any trailing text and no total to fill; beside `Total Plans in Phase:` it is the legacy pair. */
-  bareTail: boolean;
   /** Inline total of an `N of M` value; `null` for a bare `N` or past the safe range. */
   m: number | null;
   /** A bare `N` whose tail opens with ` of` but holds no readable total. */
@@ -1884,15 +1882,15 @@ function readPlanValue(raw: string | null | undefined): PlanPosition | null {
   const ofM = PLAN_SHAPE_N_OF_M.exec(raw);
   if (ofM) {
     const mAt = ofM[0].length - ofM[3].length - ofM[2].length;
-    return { n: planNumberFrom(ofM[1]), ofM: true, bareTail: false, ofTail: false, m: planNumberFrom(ofM[2]), slot: [raw.slice(0, mAt), ofM[3]] };
+    return { n: planNumberFrom(ofM[1]), ofM: true, ofTail: false, m: planNumberFrom(ofM[2]), slot: [raw.slice(0, mAt), ofM[3]] };
   }
   const bare = PLAN_SHAPE_N.exec(raw);
   if (!bare) return null;
   const n = planNumberFrom(bare[1]);
   // `N of ?` (begin-phase without --plans) holds an unfilled total: a `?` is the slot, so no second " of" is written.
   const unfilled = /^(\s+of\s+)\?(?=\s|$)/.exec(bare[2]);
-  if (unfilled) return { n, ofM: false, bareTail: false, ofTail: false, m: null, slot: [`${bare[1]}${unfilled[1]}`, bare[2].slice(unfilled[0].length)] };
-  return { n, ofM: false, bareTail: !/^\s+TBD\b/.test(bare[2]), ofTail: PLAN_SHAPE_OF_TAIL.test(bare[2]), m: null, slot: [`${bare[1]} of `, bare[2].replace(/^\s+TBD\b/, '') || ' in current phase'] };
+  if (unfilled) return { n, ofM: false, ofTail: false, m: null, slot: [`${bare[1]}${unfilled[1]}`, bare[2].slice(unfilled[0].length)] };
+  return { n, ofM: false, ofTail: PLAN_SHAPE_OF_TAIL.test(bare[2]), m: null, slot: [`${bare[1]} of `, bare[2].replace(/^\s+TBD\b/, '') || ' in current phase'] };
 }
 
 /**
