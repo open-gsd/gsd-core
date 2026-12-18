@@ -71,8 +71,6 @@ import planScanMod = require('./plan-scan.cjs');
 const { scanPhasePlans } = planScanMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
 import phaseLocatorMod = require('./phase-locator.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module (#5482)
-import configLoader = require('./config-loader.cjs');
 const { phaseDirectoryOptions, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
 const { planningPaths, resolvePhaseIdConvention } = planningWorkspace;
 const { extractFrontmatter } = frontmatterMod;
@@ -626,15 +624,15 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
     return { blocked, warnings };
   }
   // Same token `init` hands ship.md as phase_number: findPhaseInternal on each roadmap id of the window
-  // (init.cts guardedFindPhase); a dir no roadmap id reaches keeps the literal dir token.
+  // (the projection of the record `init` reads); a dir no roadmap id reaches keeps the literal dir token.
   const tokenByDir = new Map<string, string>();
   if (gates.length > 0 && phaseDirs.length > 0) {
     const roadmapPath = planningPaths(ctx).roadmap;
     const roadmap = fs.existsSync(roadmapPath) ? fs.readFileSync(roadmapPath, 'utf-8') : '';
     const window = milestoneWindow(ctx, roadmap, version);
-    const config = configLoader.loadConfig(ctx);
+    const directoryContext = phaseDirectoryOptions(ctx);
     for (const id of roadmapParserMod.scanMilestonePhaseIds(window, resolvePhaseIdConvention(ctx))) {
-      const found = phaseLocatorMod.guardedFindPhase(ctx, id, config.project_code, config.phase_naming);
+      const found = phaseLocatorMod.findPhaseInternal(ctx, id, undefined, directoryContext);
       if (found) tokenByDir.set(path.basename(found.directory), found.phase_number);
     }
   }
