@@ -4553,6 +4553,15 @@ describe('#5681 regression: config-save-defaults merges into the global defaults
     });
   });
 
+  // The settings workflow runs the verb as `gsd_run query config-save-defaults`.
+  test('query config-save-defaults saves into the store and keeps a key the save does not give', (t) => {
+    const { gsdHome, env, read } = store(t, { model_profile: 'quality', effort: { default: 'high' } });
+    const result = runGsdTools(['query', 'config-save-defaults', JSON.stringify({ model_profile: 'balanced' })], gsdHome, env);
+    assert.ok(result.success, result.error);
+    assert.strictEqual(JSON.parse(result.output).saved, true);
+    assert.deepStrictEqual(read(), { model_profile: 'balanced', effort: { default: 'high' } });
+  });
+
   test('a missing store is created with the saved settings', (t) => {
     const { save, read } = store(t);
     const result = save({ mode: 'yolo', workflow: { verifier: true } });
