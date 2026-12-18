@@ -168,39 +168,54 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     assert.match(fragFallback, /`git rev-parse HEAD` must print `\{EXPECTED_BASE\}` \(or a non-empty `\{EXPECTED_BASE_ALTERNATE\}`\)/);
   });
 
-  test('the pre-commit fallback names each branch source the pre-commit guard refuses (#6216)', (t) => {
+  test('the pre-commit fallback states the base-branch rule the pre-commit guard applies (#6216)', (t) => {
     const { cleanup, createTempDir } = require('./helpers.cjs');
     const { gitOrThrow } = require('./helpers/git-fixture.cjs');
     const { evaluateGuard } = require('../gsd-core/bin/lib/executor-guard.cjs');
     const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@t',
       GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@t' };
-    const repo = createTempDir('gsd-6216-fallback-');
-    t.after(() => cleanup(repo));
-    const git = (...args) => gitOrThrow(args, { cwd: repo, env });
-    git('init', '-q', '-b', 'feature-ctl');
-    git('commit', '-q', '--allow-empty', '-m', 'init');
-    git('update-ref', 'refs/remotes/origin/dev', 'HEAD');
-    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/dev');
+    const root = createTempDir('gsd-6216-fallback-');
+    t.after(() => cleanup(root));
+    const origin = path.join(root, 'origin');
+    const repo = path.join(root, 'repo');
+    const git = (cwd, ...args) => gitOrThrow(args, { cwd, env });
+    fs.mkdirSync(origin);
+    git(origin, 'init', '-q', '-b', 'remote-default');
+    git(origin, 'commit', '-q', '--allow-empty', '-m', 'init');
+    git(root, 'clone', '-q', origin, repo);
+    git(repo, 'update-ref', 'refs/remotes/origin/dev', 'HEAD');
+    git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/dev');
     fs.mkdirSync(path.join(repo, '.planning'));
-    fs.writeFileSync(path.join(repo, '.planning', 'config.json'),
-      JSON.stringify({ git: { protected_branches: ['prod'], base_branch: 'stable' } }));
+    const config = (gitConfig) => fs.writeFileSync(path.join(repo, '.planning', 'config.json'), JSON.stringify({ git: gitConfig }));
     const refused = (branch) => {
-      git('checkout', '-q', '-B', branch);
+      git(repo, 'checkout', '-q', '-B', branch);
       const result = evaluateGuard({ projectRoot: repo }, { sequential: true, invokedFrom: repo });
       return !result.checks.find((c) => c.name === 'not-protected').ok;
     };
-    assert.equal(refused('feature-ctl'), false, 'a branch no source names passes');
+
+    config({ protected_branches: ['prod'], base_branch: 'stable' });
+    assert.equal(refused('feature-ctl'), false, 'a branch no rule names passes');
     assert.equal(refused('prod'), true, 'git.protected_branches');
     assert.equal(refused('stable'), true, 'git.base_branch');
-    // With git.base_branch set, the base comes from config; without it, from origin/HEAD.
-    fs.writeFileSync(path.join(repo, '.planning', 'config.json'), JSON.stringify({ git: { protected_branches: ['prod'] } }));
-    assert.equal(refused('dev'), true, 'origin/HEAD');
+    assert.equal(refused('dev'), false, 'git.base_branch takes the place of origin/HEAD');
+    config({ protected_branches: ['prod'] });
+    assert.equal(refused('dev'), true, 'without git.base_branch, the branch origin/HEAD names');
+    config({ allow_default_branch_commits: true });
+    assert.equal(refused('dev'), false, 'git.allow_default_branch_commits lifts the base-branch rule');
+    config({});
+    git(repo, 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD');
+    assert.equal(refused('remote-default'), true, "without origin/HEAD, git remote show origin's HEAD branch");
 
     const executor = read('agents/gsd-executor.md');
     const at = executor.indexOf('**If `gsd_run` cannot run (named fallback');
     const fallback = executor.slice(at, executor.indexOf('**Run each git command', at)).replace(/\s+/g, ' ');
-    assert.match(fallback, /not one `\.planning\/config\.json` names in `git\.protected_branches` or as `git\.base_branch`/);
-    assert.match(fallback, /not the branch `git symbolic-ref --quiet --short refs\/remotes\/origin\/HEAD` prints after `origin\/`/);
+    for (const phrase of [
+      'not one `.planning/config.json` lists in `git.protected_branches`',
+      'and not the base branch unless that file sets `git.allow_default_branch_commits: true`',
+      'The base branch is `git.base_branch` from that file; without it, the branch `git symbolic-ref --quiet --short refs/remotes/origin/HEAD` prints after `origin/`; if that prints nothing, the `HEAD branch:` line of `git remote show origin`.',
+    ]) {
+      assert.ok(fallback.includes(phrase), `executor step 0 fallback must state: ${phrase}`);
+    }
   });
 
   test('the sequential blocks name the --sequential flag of the Step 0 guard command (#6216)', () => {
