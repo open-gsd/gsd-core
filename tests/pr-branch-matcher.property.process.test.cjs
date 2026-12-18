@@ -20,6 +20,7 @@ const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { requireExited } = require('./helpers/process-seam.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { readWorkflowText, readPublishedStateText, extractBashBlockContaining, extractDeclarationLines, PRECONDITIONS_MARKER, runBashFile, classifyCommit, readWorkflow, LOCALE_STRICT_TR } = require('./helpers/pr-branch-filter.cjs');
 
@@ -36,7 +37,7 @@ const awkProgram = lazy(() => {
 // The one bash runner: `files` (name -> content) and `script` go into a fresh dir, bash runs the script there
 // under the isolated env and must exit 0; returns the trimmed stdout.
 function runBash(prefix, files, script) {
-  const r = runBashFile(script, { prefix, files, env: (home) => isolatedEnv({ home }) });
+  const r = requireExited(runBashFile(script, { prefix, files, env: (home) => isolatedEnv({ home }) }), 'runBash');
   assert.equal(r.exitCode, 0, r.stderr);
   return r.stdout.trim();
 }
