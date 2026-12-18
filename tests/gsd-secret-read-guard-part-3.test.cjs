@@ -1627,18 +1627,20 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
     const WORD = fc.string({ unit: fc.constantFrom(...'abxyz09 ./_-#()', '\\#', '\\(', '\\)', '\\\\'), maxLength: 8 });
     const OPTIONS = { seed: 6115, numRuns: 100 };
     const OPERATOR = fc.constantFrom('-', ':-', '+', ':+', '=');
+    // `+` and `:+` expand the word when the name is set, the others when it is not.
+    const expand = (op, word) => `${op.includes('+') ? 'x=a; ' : ''}echo \${x${op}${word}}`;
 
     test('property: a `$( )`, backtick, `<( )` or `>( )` span between generated words in an expansion word is scanned', () => {
       const span = fc.constantFrom('$(cat .env)', '`cat .env`', '<(cat .env)', '>(cat .env)');
       fc.assert(fc.property(WORD, WORD, span, OPERATOR, (a, b, read, op) => {
-        const cmd = `echo \${x${op}${a}${read}${b}}`;
+        const cmd = expand(op, `${a}${read}${b}`);
         assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
       }), OPTIONS);
     });
 
     test('property: a read after a generated `#` comment holding a `)`, in a `$( )`, `<( )` or `>( )` in the word, is scanned', () => {
       fc.assert(fc.property(WORD, WORD, WORD, fc.constantFrom('$(', '<(', '>('), OPERATOR, (a, b, comment, open, op) => {
-        const line = (command) => `echo \${x${op}${a}${open}echo a # ${comment})\n${command})${b}}`;
+        const line = (command) => expand(op, `${a}${open}: # ${comment})\n${command})${b}`);
         assert.deepEqual(checkBashCommand(line('cat .env')), SECRET_READ, line('cat .env'));
         assert.equal(checkBashCommand(line('echo hi')), null, line('echo hi'));
       }), OPTIONS);
