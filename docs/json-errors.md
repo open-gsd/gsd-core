@@ -322,7 +322,7 @@ text (unstable).
 | Code | When emitted |
 |------|-------------|
 | `ledger_no_record` | `executor.ledger read` for a phase and plan with no record yet; `executor.ledger record` writes it before the plan's first commit |
-| `ledger_record_invalid` | The plan's record is a link or not a regular file, is over 4096 bytes, is not a record of this phase and plan (not JSON, another phase or plan, or no commit id as `plan_head_before`), or its `plan_head_before` is not a commit in this repository or not an ancestor of HEAD |
+| `ledger_record_invalid` | The plan's record is a link or not a regular file, is over 4096 bytes, is not a record of this phase and plan (not JSON, another phase or plan, no commit id as `plan_head_before`, a `branch` that is not a string, or a `recorded_at` that is not a UTC time in the form `record` writes), or its `plan_head_before` is not a commit in this repository or not an ancestor of HEAD |
 | `ledger_path_unsafe` | `.gsd/` or `.gsd/executor-ledger/` is a link, not a directory, or resolves outside the worktree, or `executor-ledger/.gitignore` is not a regular file that ignores `*`; the record is not written |
 | `ledger_io_failed` | A filesystem read or write the ledger needs failed (an unreadable `executor-ledger/.gitignore` included), the worktree root could not be resolved, HEAD does not resolve to a commit (a branch with no commits included), or a git read failed; a git read that timed out, was stopped by a signal or could not run is also named in the payload's `stopped_read` field |
 | `not_git_repo` | git reports that the directory `executor.ledger record` or `read` runs from is outside any git worktree |

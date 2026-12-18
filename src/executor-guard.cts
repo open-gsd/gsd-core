@@ -620,6 +620,13 @@ function ledgerDir(root: string, create: boolean): string {
   return dir;
 }
 
+/** `recorded_at` as a record writes it: a UTC timestamp in `Date#toISOString` form. */
+function isRecordedAt(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === value;
+}
+
 function readRecord(file: string, phase: string, plan: string): LedgerRecord | null {
   let st: fs.Stats;
   try {
@@ -650,7 +657,8 @@ function readRecord(file: string, phase: string, plan: string): LedgerRecord | n
   try {
     const parsed = JSON.parse(text) as LedgerRecord;
     if (parsed && parsed.schema === 1 && parsed.phase === phase && parsed.plan === plan &&
-        typeof parsed.plan_head_before === 'string' && SHA_RE.test(parsed.plan_head_before)) {
+        typeof parsed.plan_head_before === 'string' && SHA_RE.test(parsed.plan_head_before) &&
+        typeof parsed.branch === 'string' && isRecordedAt(parsed.recorded_at)) {
       return parsed;
     }
   } catch { /* fall through */ }

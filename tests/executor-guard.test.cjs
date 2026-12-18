@@ -1033,6 +1033,34 @@ describe('#6216: separators, layouts, ledger ignore file, fail-closed exit', () 
     assert.equal(below.reason, 'ledger_path_unsafe');
     assert.deepEqual(fs.readdirSync(path.join(escaped, 'executor-ledger')), []);
   });
+
+  test("read refuses a record whose branch or recorded_at is not what a record writes", (t) => {
+    const { tmp, wt } = mkFixture(t);
+    const readArgs = ['executor.ledger', 'read', '--phase', '01', '--plan', '01'];
+    run(['executor.ledger', 'record', '--phase', '01', '--plan', '01'], wt, tmp);
+    const file = path.join(wt, '.gsd', 'executor-ledger', '01+01.json');
+    const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(run(readArgs, wt, tmp).exitCode, 0, 'the record as written reads back');
+    // A detached HEAD records an empty branch.
+    fs.writeFileSync(file, JSON.stringify({ ...record, branch: '' }));
+    assert.equal(run(readArgs, wt, tmp).exitCode, 0, 'an empty branch reads back');
+
+    const { branch: _branch, ...noBranch } = record;
+    const { recorded_at: _recordedAt, ...noRecordedAt } = record;
+    const bad = [
+      noBranch, noRecordedAt,
+      { ...record, branch: {} }, { ...record, branch: 7 }, { ...record, branch: null },
+      { ...record, recorded_at: 123 }, { ...record, recorded_at: 'yesterday' },
+      { ...record, recorded_at: '2026-12-18' }, { ...record, recorded_at: '2026-12-18T09:13:31Z' },
+      { ...record, recorded_at: '2026-02-30T00:00:00.000Z' },
+    ];
+    for (const body of bad) {
+      fs.writeFileSync(file, JSON.stringify(body));
+      const res = refusal(readArgs, wt, tmp);
+      assert.equal(res.exitCode, 1, JSON.stringify(body));
+      assert.equal(res.reason, 'ledger_record_invalid', JSON.stringify(body));
+    }
+  });
 });
 
 describe('#6216: seams and properties', () => {
@@ -1366,6 +1394,66 @@ describe('#6216: seams and properties', () => {
         assert.ok(name.endsWith('.json'), name);
         assert.deepEqual(name.slice(0, -'.json'.length).split('+'), [phase, plan]);
       }),
+    );
+  });
+
+  test('property: read accepts a recorded_at exactly when it is a UTC timestamp in the form a record writes', (t) => {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6216-at-')));
+    t.after(() => cleanup(root));
+    const dir = path.join(root, '.gsd', 'executor-ledger');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, ledgerFileName('01', '01'));
+    const base = 'b'.repeat(40);
+    const layout = stubGit(root);
+    const deps = {
+      execGit: (args, opts) => (args[0] === 'rev-list' ? { exitCode: 0, stdout: '0\n' }
+        : args[0] === 'rev-parse' && args[1] === '--verify' ? { exitCode: 0, stdout: `${base}\n` }
+          : layout(args, opts)),
+      protectedStatus: unprotectedStatus,
+      realpath: (p) => p,
+    };
+    const accepted = (recordedAt) => {
+      fs.writeFileSync(file, JSON.stringify({
+        schema: 1, phase: '01', plan: '01', plan_head_before: base, branch: 'agent-x', recorded_at: recordedAt,
+      }));
+      let outcome = null;
+      io.captureStdoutMaybeSync(() => {
+        outcome = ledgerRefusal(() => cmdExecutorLedgerRead({ projectRoot: root }, root, '01', '01', true, deps));
+      });
+      if (outcome.code !== null) assert.equal(outcome.payload.reason, 'ledger_record_invalid', JSON.stringify(recordedAt));
+      return outcome.code === null;
+    };
+
+    // The form, written out here independently of Date: YYYY-MM-DDTHH:MM:SS.mmmZ on a real calendar day.
+    const leap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    const daysIn = (y, m) => [31, leap(y) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+    const isRecordForm = (v) => {
+      const m = typeof v === 'string' && /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z$/.exec(v);
+      if (!m) return false;
+      const [y, mo, d, h, mi, sec] = m.slice(1, 7).map(Number);
+      return mo >= 1 && mo <= 12 && d >= 1 && d <= daysIn(y, mo) && h <= 23 && mi <= 59 && sec <= 59;
+    };
+
+    const pad = (n, w) => String(n).padStart(w, '0');
+    // Each field from just below its range to just above it, with near-miss separators and suffixes.
+    const nearForm = fc.record({
+      y: fc.integer({ min: 0, max: 9999 }), mo: fc.integer({ min: 0, max: 13 }), d: fc.integer({ min: 0, max: 32 }),
+      h: fc.integer({ min: 0, max: 24 }), mi: fc.integer({ min: 0, max: 60 }), sec: fc.integer({ min: 0, max: 60 }),
+      ms: fc.integer({ min: 0, max: 999 }), t: fc.constantFrom('T', 'T', 'T', ' ', 't'),
+      z: fc.constantFrom('Z', 'Z', 'Z', '', '+00:00', 'z'), frac: fc.constantFrom(3, 3, 3, 0, 2),
+    }).map((f) => `${pad(f.y, 4)}-${pad(f.mo, 2)}-${pad(f.d, 2)}${f.t}${pad(f.h, 2)}:${pad(f.mi, 2)}:${pad(f.sec, 2)}` +
+      `${f.frac === 0 ? '' : `.${pad(f.ms, 3).slice(0, f.frac)}`}${f.z}`);
+    const written = fc.date({ min: new Date('0000-01-01T00:00:00.000Z'), max: new Date('9999-12-31T23:59:59.999Z'), noInvalidDate: true })
+      .map((date) => date.toISOString());
+    const other = fc.oneof(fc.anything(), fc.string({ maxLength: 30 }));
+    fc.assert(
+      fc.property(fc.oneof(nearForm, written, other), (value) => {
+        assert.equal(accepted(value), isRecordForm(value), JSON.stringify(value));
+      }),
+      {
+        examples: [['2024-02-29T00:00:00.000Z'], ['2023-02-29T00:00:00.000Z'], ['2026-12-31T23:59:59.999Z'],
+          ['2026-12-31T24:00:00.000Z'], ['2026-12-18T09:13:31Z'], [1766049211000], [null]],
+      },
     );
   });
 
