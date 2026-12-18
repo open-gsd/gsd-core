@@ -442,7 +442,7 @@ single commands, each in its own Bash call. The plan's first `git rev-parse --sh
 output, here or in step 0b's fallback, is kept as the worktree root, a literal (as `worktree_root`
 is kept above); every later run must print that literal. `git symbolic-ref --quiet --short HEAD` must print a branch that is not `main`,
 `master`, `develop`, `trunk` or `release/*` and, in a worktree whose `.git` is a file and without
-`<sequential_execution>`, is in the `agent-*` / `worktree-agent-*` / `worktree-wf_*` namespace. HALT on any mismatch.
+`<sequential_execution>`, is `agent-`, `worktree-agent-` or `worktree-wf_` followed by one or more of `A-Z`, `a-z`, `0-9`, `.`, `_`, `/` and `-`. HALT on any mismatch.
 
 **Run each git command you compose in its own Bash call.** Never chain git with `;`, `&&`, a pipe,
 a loop or a heredoc: a worktree-isolated runtime may refuse the compound form (#6216).

@@ -126,6 +126,45 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     assert.match(adr, /The root it compares against is the plan's first `git rev-parse --show-toplevel` output, from step 0 or step 0b, whichever runs first, kept as a literal\. For step 0b it uses a relative path, and an absolute one only when it begins with that root followed by a path separator and has no `\.` or `\.\.` segment; otherwise it halts\./);
   });
 
+  test('both gsd_run-unavailable fallbacks state the protected names and the namespace the guard enforces (#6216)', () => {
+    // The rules are read from the guard's own patterns, so a change to either pattern fails here
+    // until both fallback texts state it.
+    const { AGENT_BRANCH_RE, SPAWN_PROTECTED_RE } = require('../gsd-core/bin/lib/executor-guard.cjs');
+    const protectedSource = /^\^\((.+)\)\$$/.exec(SPAWN_PROTECTED_RE.source);
+    assert.ok(protectedSource, `SPAWN_PROTECTED_RE changed shape: ${SPAWN_PROTECTED_RE.source}`);
+    const protectedNames = protectedSource[1].split('|').map((name) => name.replace('\\/.*', '/*'));
+    assert.deepStrictEqual(protectedNames, ['main', 'master', 'develop', 'trunk', 'release/*']);
+    const namespaceSource = /^\^\(\(worktree-\)\?agent-\|worktree-wf_\)\[([^\]]+)\]\+\$$/.exec(AGENT_BRANCH_RE.source);
+    assert.ok(namespaceSource, `AGENT_BRANCH_RE changed shape: ${AGENT_BRANCH_RE.source}`);
+    // Split the tail's character class into ranges and single characters ('A-Z', …, '-').
+    const cls = namespaceSource[1];
+    const items = [];
+    for (let i = 0; i < cls.length;) {
+      if (cls[i + 1] === '-' && i + 2 < cls.length) { items.push(cls.slice(i, i + 3)); i += 3; } else { items.push(cls[i]); i += 1; }
+    }
+    const quote = (s) => '`' + s + '`';
+    const list = (xs, last) => `${xs.slice(0, -1).map(quote).join(', ')} ${last} ${quote(xs[xs.length - 1])}`;
+    const wanted = [
+      `not ${list(protectedNames, 'or')}`,
+      '`agent-`, `worktree-agent-` or `worktree-wf_` followed by one or more of ' + list(items, 'and'),
+    ];
+
+    const flat = (s) => s.replace(/\s+/g, ' ');
+    const executor = read('agents/gsd-executor.md');
+    const execAt = executor.indexOf('**If `gsd_run` cannot run (named fallback');
+    assert.notStrictEqual(execAt, -1, 'executor step 0 names no fallback');
+    const execFallback = flat(executor.slice(execAt, executor.indexOf('**Run each git command', execAt)));
+    const fragment = read('gsd-core/references/worktree-branch-check.md');
+    const fragAt = fragment.indexOf('If `gsd_run` cannot run');
+    assert.notStrictEqual(fragAt, -1, 'worktree-branch-check.md names no fallback');
+    const fragFallback = flat(fragment.slice(fragAt, fragment.indexOf('</worktree_branch_check>', fragAt)));
+    for (const phrase of wanted) {
+      assert.ok(execFallback.includes(phrase), `executor step 0 fallback must state: ${phrase}`);
+      assert.ok(fragFallback.includes(phrase), `worktree-branch-check.md fallback must state: ${phrase}`);
+    }
+    assert.match(fragFallback, /`git rev-parse HEAD` must print `\{EXPECTED_BASE\}` \(or a non-empty `\{EXPECTED_BASE_ALTERNATE\}`\)/);
+  });
+
   test('the sequential blocks name the --sequential flag of the Step 0 guard command (#6216)', () => {
     for (const rel of ['gsd-core/workflows/execute-phase.md', 'gsd-core/workflows/quick.md', 'gsd-core/workflows/execute-plan.md']) {
       assert.match(read(rel), /SEQUENTIAL executor agent on the main working tree \(add --sequential to your Step 0 commit guard/, rel);

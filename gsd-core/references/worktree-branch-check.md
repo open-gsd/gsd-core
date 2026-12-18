@@ -30,7 +30,9 @@ FATAL or Error lines and let the orchestrator (the lifecycle owner) decide recov
 gsd_run query executor.guard --expected-base "{EXPECTED_BASE}" --expected-base-alternate "{EXPECTED_BASE_ALTERNATE}"
 ```
 If `gsd_run` cannot run, check with single commands, each in its own Bash call:
-`git symbolic-ref --quiet --short HEAD` must print an `agent-*`, `worktree-agent-*` or
-`worktree-wf_*` branch, and `git rev-parse HEAD` must print `{EXPECTED_BASE}` (or a
-non-empty `{EXPECTED_BASE_ALTERNATE}`). On any mismatch, HALT as above with exit 42.
+`git symbolic-ref --quiet --short HEAD` must print a branch that is not `main`,
+`master`, `develop`, `trunk` or `release/*` and is `agent-`, `worktree-agent-` or
+`worktree-wf_` followed by one or more of `A-Z`, `a-z`, `0-9`, `.`, `_`, `/` and `-`,
+and `git rev-parse HEAD` must print `{EXPECTED_BASE}` (or a non-empty
+`{EXPECTED_BASE_ALTERNATE}`). On any mismatch, HALT as above with exit 42.
 </worktree_branch_check>
