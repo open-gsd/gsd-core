@@ -3575,6 +3575,8 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     // Required here: the file must still load on a tree without the generator.
     const { sync: syncRecipe, main: recipeMain, REASON } = require('../scripts/gen-stop-tracking-recipe.cjs');
     const { SPLICE_REASON } = require('../scripts/gen-health-docs.cjs');
+    assert.deepStrictEqual(Object.keys(REASON).sort(), ['OUTSIDE_MARKERS', 'STALE', 'USAGE']);
+    assert.deepStrictEqual(Object.keys(SPLICE_REASON).sort(), ['DUPLICATED', 'MISSING']);
     const root = createTempDir('stop-tracking-gen-');
     t.after(() => cleanup(root));
     const doc = (rel, text) => {
