@@ -6687,7 +6687,9 @@ function underGnuEnvDash(read) {
   }
 }
 function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS) {
-  // Each pair is [namedFdBeforeAmp, subscriptJoins]; each runs read as written, then with dollarRunsBlind.
+  // Each pair is [namedFdBeforeAmp, subscriptJoins]. The loop runs them read as written, then again with
+  // dollarRunsBlind once a pass met a run of `$` whose reading a `\$` or an even count changes
+  // (dollarRunChoiceSeen); its first line skips a pair whose condition no earlier pass met.
   const passes = [[false, false], [false, true], [true, false], [true, true]];
   setCommandBudget(budget, separatorBudget);
   furtherThrew = false;
