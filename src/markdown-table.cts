@@ -1147,9 +1147,10 @@ export function resetQuickTaskRows(
  * #6389 (`state prune --keep-recent-quick N`): keep the last `keepRecent` data rows of the Quick Tasks table (table
  * order = append order) and remove the older ones; `resetQuickTaskRows` keeps its clear-all contract. The table is
  * `appendQuickTaskRow`'s (`selectQuickTasksSection`), with its fail-loud posture and nothing modified on failure:
- * no section -> `QUICK_TASKS_SECTION_ABSENT`; not a table, a ragged row, or table lines that do not match the parse
- * -> `quick-tasks table: ...`; an unknown
- * header -> `unrecognized Quick Tasks schema (...)`; also an empty document or a `keepRecent` that is not a whole
+ * no section, which includes a document that is empty or only whitespace -> `QUICK_TASKS_SECTION_ABSENT` (the one
+ * reason `pruneCore` treats as nothing to prune, so the empty case needs no second sentinel there); not a table, a
+ * ragged row, or table lines that do not match the parse -> `quick-tasks table: ...`; an unknown
+ * header -> `unrecognized Quick Tasks schema (...)`; also non-string input or a `keepRecent` that is not a whole
  * number >= 0. Only the removed row lines leave the document: a row is its text plus its own `\r` (CRLF), and its
  * `\n` goes with it, except that an unterminated last line of the document goes alone so the line before keeps its
  * terminator. Header, delimiter, kept rows, EOLs and prose are untouched. Returns the new content (the same string
@@ -1160,8 +1161,13 @@ export function pruneQuickTaskRows(
   stateContent: string,
   keepRecent: number,
 ): Result<{ content: string; archived: string[]; header: string; delimiter: string; variant: string; kept: number }> {
-  if (typeof stateContent !== 'string' || stateContent.trim() === '') {
-    return { ok: false, reason: 'empty or non-string input' };
+  if (typeof stateContent !== 'string') {
+    return { ok: false, reason: 'non-string input' };
+  }
+  // #7006 review: an empty or whitespace-only STATE.md has no Quick Tasks section, so it is the absent case (nothing
+  // to prune, exit 0), not an unrecognized table.
+  if (stateContent.trim() === '') {
+    return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
   }
   if (typeof keepRecent !== 'number' || !Number.isSafeInteger(keepRecent) || keepRecent < 0) {
     return { ok: false, reason: `the number of rows to keep must be a whole number >= 0 (got ${String(keepRecent)})` };

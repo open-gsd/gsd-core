@@ -3645,7 +3645,8 @@ function pruneCore(
   }
 
   // #6389: quick-task retention, through the table seam (ADR-2143). The section is created lazily, so its absence
-  // means nothing to prune; any other failure refuses the whole prune before anything is written.
+  // (an empty or whitespace-only STATE.md included: the seam reports that as absent too) means nothing to prune; any
+  // other failure refuses the whole prune before anything is written.
   if (typeof intent.keepRecentQuick === 'number') {
     const quick = pruneQuickTaskRows(c, intent.keepRecentQuick);
     if (quick.ok) {
