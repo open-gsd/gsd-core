@@ -7,6 +7,7 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -22,6 +23,19 @@ const skip = !POSIX && 'ps is POSIX-only';
 /** A bound much shorter than the stall: the stall is the thing the bound must catch. */
 const SHORT_BOUND_MS = PROBE_TIMEOUT_MS / 10;
 
+/**
+ * Start `marker` (`sleep N`) as a detached stall no test process waits on, and return its pid (#7248). spawn returns
+ * only once the child has exec'd, so a listing taken right after already reads `sleep N`. A shell's backgrounded
+ * job (`sleep N & echo $!`) prints the pid of a fork that may not have exec'd yet, and a listing taken then shows
+ * the child under the shell's own command line (`bash -c sleep N …`).
+ */
+function startStall(marker) {
+  const [command, ...args] = marker.split(' ');
+  const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+  child.unref();
+  return child.pid;
+}
+
 describe('stall-leftovers (#6086)', () => {
   test('an exec`d stall is the process the bound kills: nothing is left', { skip }, () => {
     const r = runHook('-c', ['exec sleep 31.0871'], { interpreter: 'bash', timeoutMs: SHORT_BOUND_MS });
@@ -31,12 +45,10 @@ describe('stall-leftovers (#6086)', () => {
 
   test('a stall left running after its parent exits is reported by the helper', { skip }, (t) => {
     const marker = 'sleep 31.0872';
-    // a backgrounded sleep outlives the shell that started it, exactly the reparented orphan of #6086;
-    // the shell prints the sleep's pid so the test ends exactly the process it made
-    const r = runHook('-c', [`${marker} </dev/null >/dev/null 2>&1 & echo $!`], { interpreter: 'bash' });
-    assert.equal(r.outcome, OUTCOME.EXITED);
-    const orphan = Number.parseInt(r.stdout.trim(), 10);
-    assert.ok(Number.isInteger(orphan) && orphan > 0, `the shell must print the sleep's pid; got ${JSON.stringify(r.stdout)}`);
+    // a detached sleep nothing waits on, the stall the reparented orphan of #6086 leaves running; the test keeps
+    // its pid so it ends exactly the process it made
+    const orphan = startStall(marker);
+    assert.ok(Number.isInteger(orphan) && orphan > 0, 'spawn must report the sleep\'s pid');
     t.after(() => {
       try {
         process.kill(orphan, 'SIGTERM');
@@ -70,9 +82,8 @@ describe('stall-leftovers (#6086)', () => {
 
   test('killRecordedStalls with a marker also ends a stall whose pid was never recorded (a hook that started after the file was read)', { skip }, () => {
     const marker = 'sleep 31.0874';
-    // a stall no pid file knows about: the late hook of a loaded host, reparented once its shell exits
-    const r = runHook('-c', [`${marker} </dev/null >/dev/null 2>&1 & echo $!`], { interpreter: 'bash' });
-    assert.equal(r.outcome, OUTCOME.EXITED);
+    // a stall no pid file knows about: the late hook of a loaded host, left running once its shell exits
+    startStall(marker);
     assert.deepEqual(leftoversOf(marker), [marker], 'the unrecorded stall is alive');
     const missing = path.join(os.tmpdir(), 'gsd-6086-no-such-pid-file.txt');
     killRecordedStalls(missing, marker);
