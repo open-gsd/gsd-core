@@ -2445,7 +2445,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // that names only removals must not fall through to the unscoped
   // `.planning/` sweep, which would commit everything under it.
   const removedDeclared = filesRemoved ?? [];
-  // `--staged-migration` ignores `--files`: it judges and commits the index alone.
+  // `--staged-migration` ignores `--files` and `--files-removed`: it judges and commits the index alone.
   const explicitFiles = !stagedMigrationOnly && ((files && files.length > 0) || removedDeclared.length > 0);
   // The default scope is a project-relative path too: rebase it like the declared ones.
   // `--staged-migration` stages nothing: it commits the index the gate above admitted.

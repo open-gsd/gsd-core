@@ -320,7 +320,7 @@ function checkW029(snapshot: PlanningSnapshot): Diagnostic[] {
 // refuses. publishStateContract untracks such a copy itself (staged, file kept) when commit_docs
 // keeps planning in git and the repo owns the project; W034 reports the copies it left: a
 // commit_docs false project, an enclosing repo, a user `!` rule, a `.gitignore` beside the copy that is a
-// symlink, not a regular file, over 1 MiB or holds an uncommitted edit of the user's, a `.git/info/exclude`
+// symlink, not a regular file, over 1 MiB or holds an unstaged edit of the user's, a `.git/info/exclude`
 // that is a symlink or not a regular file, or a git call that failed.
 // ADVISE-only, like W029, because `--repair` never edits an index. The fix uses --ignore-unmatch
 // so rerunning it is a no-op, and --literal-pathspecs so a tracked directory named with `*`, `?`

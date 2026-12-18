@@ -414,7 +414,7 @@ function isGitIgnored(ctx: ProjectContext, targetPath: string, env?: Record<stri
  * (git-info-exclude.cts), which is not cached. A caller that writes on "not ignored" must treat undefined as
  * unknown and do nothing (#5505: the state-contract publisher's exclude and migration path).
  */
-function probeGitIgnored(ctx: ProjectContext, targetPath: string, env?: Record<string, string>): boolean | undefined {
+function probeGitIgnored(ctx: ProjectContext, targetPath: string, env?: Record<string, string>, quiet = false): boolean | undefined {
   requireProjectContext(ctx, 'probeGitIgnored');
   const cwd = ctx.projectRoot;
   // #2206: strip trailing slashes — `git check-ignore` has a quirk where a
@@ -426,7 +426,7 @@ function probeGitIgnored(ctx: ProjectContext, targetPath: string, env?: Record<s
   // --no-index checks .gitignore rules regardless of whether the file is tracked.
   const result = execGit(['check-ignore', '-q', '--no-index', '--', normalized], { cwd, env, timeout: GIT_PROBE_TIMEOUT_MS });
   if (result.timedOut) { // a bound hit says nothing about the rules: not cached
-    _warnIgnoreProbeTimeout(cwd, normalized);
+    if (!quiet) _warnIgnoreProbeTimeout(cwd, normalized);
     return undefined;
   }
   const ignored = result.exitCode === 0;
@@ -1326,7 +1326,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
         if (projectExplicit !== undefined) return projectExplicit;
         // tiers 3-4 through the one tier resolver (tier 2 is the default value, so a false default stays false)
         // An unanswered probe reads as ignored: do not commit docs the user may keep out of git (#5505).
-        return resolveCommitDocsTiers(undefined, getAliased('commit_docs') ?? defaults.commit_docs, () => probeGitIgnored(ctx, '.planning/') ?? true).resolved;
+        return resolveCommitDocsTiers(undefined, getAliased('commit_docs') ?? defaults.commit_docs, () => probeGitIgnored(ctx, '.planning/', undefined, quiet) ?? true).resolved;
       })(),
       search_gitignored: getAliased('search_gitignored') ?? defaults.search_gitignored,
       branching_strategy: getAliased('branching_strategy') ?? defaults.branching_strategy,

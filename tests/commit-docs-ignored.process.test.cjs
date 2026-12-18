@@ -61,7 +61,16 @@ describe('isGitIgnored (#5505): real git decides what is ignored', () => {
       timeouts += 1;
       return { ...fakeGit(), status: null, signal: 'SIGTERM', output: null, error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
     });
+    const stderr = t.mock.method(process.stderr, 'write', () => true);
+    // A quiet config read probes too, and prints nothing.
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), '{}');
+    loadConfig(stubProjectContext(tmpDir), { persist: false, quiet: true });
+    assert.strictEqual(timeouts, 1);
+    assert.strictEqual(stderr.mock.callCount(), 0);
+    timeouts = 0;
     assert.strictEqual(isGitIgnored(stubProjectContext(tmpDir), '.planning'), false); // fail open
+    assert.strictEqual(stderr.mock.callCount(), 1);
+    stderr.mock.restore();
     assert.strictEqual(timeouts, 1);
     // ADR-1411: the fallback is visible, one stderr diagnostic per path.
     assert.ok([..._warnedConfigKeys].includes(`${tmpDir}::.planning::git-ignore-timeout`));
