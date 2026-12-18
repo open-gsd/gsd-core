@@ -430,7 +430,8 @@ const DOCS_GUARD_TESTS = {
     'docs/features/response-language-config.md',
   ],
   // #5438: pins the Research Gate's wording in the feature page, FEATURES.md, the plan-md reference and
-  // ARCHITECTURE.md (with their translations), and the unattended convergence how-to's research stop.
+  // ARCHITECTURE.md (with their translations), the unattended convergence how-to's research stop, and
+  // INVENTORY.md's workflow-steps row.
   'tests/research-resolution-provenance.test.cjs': [
     'docs/features/research-gate.md',
     'docs/FEATURES.md',
@@ -449,6 +450,7 @@ const DOCS_GUARD_TESTS = {
     'docs/ko-KR/ARCHITECTURE.md',
     'docs/pt-BR/ARCHITECTURE.md',
     'docs/how-to/run-plan-review-convergence-unattended.md',
+    'docs/INVENTORY.md',
   ],
   'tests/reversibility-tagging.test.cjs': ['docs/reference/plan-md.md'],
   'tests/reviewer-docs-parity.test.cjs': [

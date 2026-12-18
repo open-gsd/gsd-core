@@ -2,7 +2,7 @@
 
 // add-todo.md captures a severity (#2337): a confirm-based `infer_severity` step positioned BEFORE the todo is
 // written (create_file), confirmed through AskUserQuestion with the TEXT_MODE fallback, covering the
-// blocker/major/minor/cosmetic taxonomy of verify-work.md, and a `severity` field in the create_file frontmatter
+// blocker/major/minor/cosmetic taxonomy of verify-work/detail/elaboration.md § 5, and a `severity` field in the create_file frontmatter
 // template. Was tests/add-todo.test.cjs.
 
 module.exports = {
