@@ -136,12 +136,11 @@ describe('T15: fixed post-fingerprint verbs leave an unchanged report fresh (#48
     // should even be dispatched, since SECURITY/VALIDATION/UI-REVIEW already
     // exist. We assert this by checking skippedHooks names them.
     const { runNode } = require('./helpers/process-seam.cjs');
-    const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
     const ROOT = path.resolve(__dirname, '..');
     const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
     const hooksResult = runNode(
       [GSD_TOOLS, 'loop', 'render-hooks', 'verify:post', '--cwd', projectDir, '--raw', '--after-fingerprint', phaseDir],
-      { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: ROOT },
     );
     assert.strictEqual(hooksResult.exitCode, 0, `render-hooks must succeed: ${hooksResult.stderr}`);
     const envelope = JSON.parse(hooksResult.stdout.trim());
@@ -306,11 +305,10 @@ function runSharedVerificationStep(projectDir, phaseDir, declared) {
 // these fixtures (every report is written `passed`), so it is not simulated.
 function verifyWorkCycle(projectDir, phaseDir, { followRoute = null } = {}) {
   const { runNode } = require('./helpers/process-seam.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const gsdTools = path.join(ROOT_5118, 'gsd-core', 'bin', 'gsd-tools.cjs');
   const hooks = runNode(
     [gsdTools, 'loop', 'render-hooks', 'verify:post', '--cwd', projectDir, '--raw', '--after-fingerprint', phaseDir],
-    { cwd: ROOT_5118, timeoutMs: PROBE_TIMEOUT_MS },
+    { cwd: ROOT_5118 },
   );
   assert.strictEqual(hooks.exitCode, 0, `render-hooks must succeed: ${hooks.stderr}`);
   const uat = runGsdTools(['query', 'uat.complete-session', '.planning/phases/01-foo/01-UAT.md'], projectDir);
@@ -498,9 +496,8 @@ describe('#5118: the duplicate-phase-key warning prints once per command, not on
 
   function runCli(projectDir, args) {
     const { runNode } = require('./helpers/process-seam.cjs');
-    const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
     const gsdTools = path.join(ROOT_5118, 'gsd-core', 'bin', 'gsd-tools.cjs');
-    return runNode([gsdTools, ...args, '--cwd', projectDir], { cwd: ROOT_5118, timeoutMs: PROBE_TIMEOUT_MS });
+    return runNode([gsdTools, ...args, '--cwd', projectDir], { cwd: ROOT_5118 });
   }
 
   test('DEFAULT (control): a command that scans once — `state json` — warns exactly once', (t) => {

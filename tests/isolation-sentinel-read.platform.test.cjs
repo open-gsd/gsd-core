@@ -7,8 +7,9 @@
  * (oversize, boundary, directory-at-path, unchanged parse results, the property) are in
  * tests/isolation-sentinel-read.test.cjs.
  *
- * Every read runs in a child process under a hard kill timer. `signal === null` proves the child
- * returned by itself; a blocked reader is killed and reports SIGKILL. The decision of each hook with
+ * Every read runs in a child process under the process seam's default backstop. `signal === null`
+ * proves the child returned by itself; a blocked reader is SIGKILLed when the backstop fires and
+ * reports SIGKILL. The decision of each hook with
  * the hostile record in place must equal its decision with no record at all.
  */
 
@@ -16,17 +17,16 @@ const { describe, test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const h = require('./helpers/isolation-sentinel-read.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { readSentinelAt } = require('../hooks/lib/isolation-sentinel.js');
 
 const SKIP = process.platform === 'win32' ? 'POSIX-only: mkfifo and symlinks' : false;
 
 function mkfifo(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  execFileSync('mkfifo', [file], { timeout: PROBE_TIMEOUT_MS });
+  assertSeamExit(assert, runHook(file, [], { interpreter: 'mkfifo' }), 0, 'mkfifo');
 }
 
 function link(target, file) {
@@ -263,7 +263,7 @@ describe('#4904 states that stop a held query\'s identity write: it holds, and c
   }
   function heldQuery(root, phase = '02') {
     const r = runNode([TOOLS_PATH, 'dispatch-isolation', '--json', '--phase', phase],
-      { cwd: root, env: { ...process.env, ...env(root, 1_060_000) }, timeoutMs: PROBE_TIMEOUT_MS });
+      { cwd: root, env: { ...process.env, ...env(root, 1_060_000) } });
     assert.equal(r.exitCode, 0, r.stderr);
     return { answer: JSON.parse(r.stdout), stderr: r.stderr };
   }
@@ -395,7 +395,7 @@ describe('#4904 a held query never writes through a linked identity directory', 
     link(outside, path.join(root, IDENTITY_RECORD_DIR));
     const before = decisionBytes(root);
     const r = runNode([TOOLS_PATH, 'dispatch-isolation', '--json', '--phase', '02'],
-      { cwd: root, env: { ...process.env, ...env, GSD_NOW_MS: '1060000' }, timeoutMs: PROBE_TIMEOUT_MS });
+      { cwd: root, env: { ...process.env, ...env, GSD_NOW_MS: '1060000' } });
     assert.equal(r.exitCode, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout).held, true);
     assert.deepEqual(decisionBytes(root), before, 'the held query touches no decision record');

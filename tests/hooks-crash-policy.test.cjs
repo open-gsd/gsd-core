@@ -45,7 +45,7 @@ const os = require('node:os');
 const { createTempDir, cleanup, TEST_ENV_BASE } = require('./helpers.cjs');
 const { runHook: runHookSeam, runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS, STAGED_HOOK_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { STAGED_HOOK_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { assertNoLeftoverStall } = require('./helpers/stall-leftovers.cjs');
 const { ensureBuiltHooks } = require('../scripts/run-tests.cjs');
 const { BLOCKING_GUARD_PROBE_TIMEOUT_MS } = require('../hooks/lib/git-probe.js');
@@ -729,7 +729,7 @@ describe('hooks-crash-policy: hooks/dist/lib parity (#3911 review finding)', () 
       `const { terminateNow } = require(${JSON.stringify(distCliExitPath)});`,
       `terminateNow('HOOK_DENY', { x: 1 });`,
     ].join('\n');
-    const r = runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode(['-e', script]);
     assert.equal(r.outcome, OUTCOME.EXITED, `expected a clean exit; got ${r.outcome} stderr=${r.stderr}`);
     assert.equal(r.exitCode, 2, `expected HOOK_DENY's registered exit code 2; stdout=${r.stdout} stderr=${r.stderr}`);
   });
@@ -747,7 +747,7 @@ describe('hooks-crash-policy: crash() stderrPayload reaches fd 2 on DENY only (#
       `const { crash } = require(${JSON.stringify(HOOK_EXIT_PATH)});`,
       `crash(${argsSource});`,
     ].join('\n');
-    return runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
+    return runNode(['-e', script]);
   }
 
   test('DENY writes the payload to stdout and stderrPayload to stderr', () => {

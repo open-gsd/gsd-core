@@ -17,6 +17,7 @@ const {
   resolveCheckpointFrame,
   parseDeferredItems,
   parseDeferredItemsWithStatus,
+  leadingStatusKeyword,
   acknowledgeDeferredItem,
   parseUatItems,
   parseUatItemsWithStats,
@@ -9129,5 +9130,532 @@ describe('#6239 parseDeferredItems: a closure heading under an entry does not ma
       assert.strictEqual(got[0].status, resolved ? 'resolved' : 'open');
       assert.strictEqual(parseDeferredItems(doc).length, resolved ? 0 : 1);
     }), { numRuns: 100 });
+  });
+});
+
+// ─── #7046: leading status keyword matching + H1-only deferred-items lists ────
+
+describe('#7046 status keyword normalization and H1-only deferred-items lists', () => {
+  test('parseDeferredItems treats resolved with trailing date/sha/note across delimiters as resolved', () => {
+    const doc = [
+      '## Deferred Items',
+      '',
+      '- space detail',
+      '  status: resolved 2026-11-27 — abc1234 (fooBar now delegates)',
+      '- comma detail',
+      '  status: RESOLVED, fixed in #42',
+      '- semicolon detail',
+      '  status: resolved; see PR #43',
+      '- colon detail',
+      '  status: resolved: commit deadbeef',
+      '- paren detail',
+      '  status: resolved(2026-11-27)',
+      '- emdash detail',
+      '  status: resolved—abc1234',
+      '- endash detail',
+      '  status: resolved–abc1234',
+    ].join('\n');
+
+    assert.deepStrictEqual(parseDeferredItems(doc), []);
+  });
+
+  test('parseDeferredItems keeps not resolved, unresolved, resolved-pending, open, missing status, and fenced resolved open', () => {
+    const doc = [
+      '## Deferred Items',
+      '',
+      '- negated status',
+      '  status: not resolved',
+      '- prefixed status',
+      '  status: unresolved',
+      '- hyphenated compound status',
+      '  status: resolved-pending',
+      '- explicit open',
+      '  status: open',
+      '- missing status',
+      '- fenced resolved',
+      '  ```',
+      '  status: resolved 2026-11-27 — abc1234',
+      '  ```',
+    ].join('\n');
+
+    const names = parseDeferredItems(doc).map((i) => i.name).sort();
+    assert.deepStrictEqual(names, [
+      'explicit open status: open',
+      'fenced resolved ``` status: resolved 2026-11-27 — abc1234 ```',
+      'hyphenated compound status status: resolved-pending',
+      'missing status',
+      'negated status status: not resolved',
+      'prefixed status status: unresolved',
+    ]);
+  });
+
+  test('parseUatItems skips detailed resolved in ## Gaps bullets, ## Gaps tables, and test-gap reconciliation', () => {
+    const uatDoc = [
+      '---',
+      'status: testing',
+      '---',
+      '',
+      '## Tests',
+      '',
+      '### 1. Delegated handler',
+      'expected: delegates to baz',
+      'result: issue',
+      'reported: "wrong reason"',
+      '',
+      '### 2. Still broken handler',
+      'expected: returns 200',
+      'result: issue',
+      'reported: "returns 500"',
+      '',
+      '## Gaps',
+      '',
+      '- truth: "Delegated handler"',
+      '  status: resolved 2026-11-27 — abc1234',
+      '  test: 1',
+      '- truth: "Still broken handler"',
+      '  status: not resolved',
+      '  test: 2',
+      '',
+      '| Truth | Status |',
+      '| --- | --- |',
+      '| Table resolved item | resolved (2026-11-27) |',
+      '| Table open item | not resolved |',
+    ].join('\n');
+
+    const items = parseUatItems(uatDoc);
+    const names = items.map((i) => i.name);
+    assert.ok(!names.some((n) => n.includes('Delegated handler')), `expected resolved test/gap hidden: ${JSON.stringify(names)}`);
+    assert.ok(!names.some((n) => n.includes('Table resolved item')), `expected resolved table row hidden: ${JSON.stringify(names)}`);
+    assert.ok(names.some((n) => n.includes('Still broken handler')), `expected unresolved gap kept: ${JSON.stringify(names)}`);
+    assert.ok(names.some((n) => n.includes('Table open item')), `expected unresolved table row kept: ${JSON.stringify(names)}`);
+  });
+
+  test('acknowledgeDeferredItem returns already_resolved for detailed resolved status in headless and heading shapes', () => {
+    const headless = [
+      '## Deferred Items',
+      '',
+      '- `fooBar` returns wrong reason',
+      '  status: resolved 2026-11-27 — abc1234',
+      '- `bazQux` still open',
+      '  status: not resolved',
+    ].join('\n');
+    const headlessItems = parseDeferredItemsWithStatus(headless);
+    assert.strictEqual(acknowledgeDeferredItem(headless, headlessItems[0].name).status, 'already_resolved');
+    const ackHeadless = acknowledgeDeferredItem(headless, headlessItems[1].name);
+    assert.strictEqual(ackHeadless.status, 'ok');
+    assert.strictEqual(parseDeferredItemsWithStatus(ackHeadless.content)[1].status, 'acknowledged');
+
+    const heading = [
+      '## Deferred Items',
+      '',
+      '### Resolved item',
+      '',
+      '- **What:** fixed.',
+      '- **Status:** resolved 2026-11-27 — abc1234 (delegates to baz)',
+      '',
+      '### Open item',
+      '',
+      '- **What:** broken.',
+      '- **Status:** not resolved',
+    ].join('\n');
+    const headingItems = parseDeferredItemsWithStatus(heading);
+    assert.strictEqual(acknowledgeDeferredItem(heading, headingItems[0].name).status, 'already_resolved');
+    const ackHeading = acknowledgeDeferredItem(heading, headingItems[1].name);
+    assert.strictEqual(ackHeading.status, 'ok');
+    assert.strictEqual(parseDeferredItemsWithStatus(ackHeading.content)[1].status, 'acknowledged');
+  });
+
+  test('H1-only deferred-items file (no ## heading) splits bullets individually and supports acknowledge', () => {
+    const doc = [
+      '# Phase 12 deferred items',
+      '',
+      'Follow-ups recorded during execution.',
+      '',
+      '- `fooBar` returns the wrong reason when X.',
+      '  - status: resolved 2026-11-27 — abc1234 (fooBar now delegates to baz)',
+      '- `bazQux` drops the timeout flag.',
+      '  - status: open',
+    ].join('\n');
+
+    const all = parseDeferredItemsWithStatus(doc);
+    assert.strictEqual(all.length, 2, JSON.stringify(all));
+    const open = parseDeferredItems(doc);
+    assert.strictEqual(open.length, 1, JSON.stringify(open));
+    assert.match(open[0].name, /bazQux/);
+
+    // Reader and writer agree on both bullets
+    assert.strictEqual(acknowledgeDeferredItem(doc, all[0].name).status, 'already_resolved');
+    const ack = acknowledgeDeferredItem(doc, all[1].name);
+    assert.strictEqual(ack.status, 'ok');
+    const after = parseDeferredItemsWithStatus(ack.content);
+    assert.strictEqual(after.length, 2);
+    assert.strictEqual(after[1].status, 'acknowledged');
+  });
+
+  test('H2 title over item bullets (resolved, open) reports exactly the open item', () => {
+    const doc = [
+      '## Phase 12 deferred items',
+      '',
+      '- `fooBar` returns the wrong reason when X.',
+      '  - status: resolved 2026-11-27 — abc1234',
+      '- `bazQux` drops the timeout flag.',
+      '  - status: open',
+    ].join('\n');
+
+    const names = parseDeferredItems(doc).map((i) => i.name);
+    assert.strictEqual(names.length, 1, JSON.stringify(names));
+    assert.deepStrictEqual(names, parseDeferredItemsWithStatus(doc).filter((e) => e.status === 'open').map((e) => e.name));
+    assert.ok(names[0].startsWith('`bazQux`'), JSON.stringify(names));
+  });
+
+  test('one H1 per item with top-level field bullets stays one entry per H1 and acknowledge adds no second status', () => {
+    const doc = [
+      '# Resolved item',
+      '',
+      '- **What:** fixed already.',
+      '- **Status:** resolved',
+      '',
+      '# Open item',
+      '',
+      '- **What:** still broken.',
+      '- **Status:** open',
+    ].join('\n');
+
+    const all = parseDeferredItemsWithStatus(doc);
+    assert.strictEqual(all.length, 2, JSON.stringify(all));
+    assert.deepStrictEqual(all.map((e) => e.status), ['resolved', 'open']);
+    const open = parseDeferredItems(doc);
+    assert.deepStrictEqual(open.map((i) => i.name), [all[1].name]);
+
+    const ack = acknowledgeDeferredItem(doc, all[1].name);
+    assert.notStrictEqual(ack.status, 'already_resolved');
+    const after = parseDeferredItemsWithStatus(ack.content);
+    assert.strictEqual(after.length, 2, JSON.stringify(after));
+    assert.strictEqual(after[1].status, 'acknowledged');
+  });
+
+  test('a single heading whose status is a top-level field bullet stays one resolved entry', () => {
+    const doc = [
+      '## Fix login',
+      '',
+      '- step one',
+      '- step two',
+      '- status: resolved',
+    ].join('\n');
+
+    assert.deepStrictEqual(parseDeferredItems(doc), []);
+  });
+
+  test('[property] reader and writer agree on detailed resolved and acknowledged statuses across delimiters', () => {
+    const sep = fc.constantFrom(' ', ', ', '; ', ': ', '(', '—', '–');
+    const detail = fc.stringMatching(/^[a-zA-Z0-9 _#-]{1,24}$/);
+    const casing = fc.constantFrom('resolved', 'Resolved', 'RESOLVED', 'acknowledged', 'Acknowledged', 'ACKNOWLEDGED');
+    fc.assert(fc.property(casing, sep, detail, (kw, s, d) => {
+      const value = `${kw}${s}${d}`;
+      const doc = `## Deferred Items\n\n- item alpha\n  status: ${value}\n`;
+      const all = parseDeferredItemsWithStatus(doc);
+      assert.strictEqual(all.length, 1);
+      assert.strictEqual(leadingStatusKeyword(all[0].status), kw.toLowerCase());
+      if (kw.toLowerCase() === 'resolved') {
+        assert.strictEqual(parseDeferredItems(doc).length, 0);
+        assert.strictEqual(acknowledgeDeferredItem(doc, all[0].name).status, 'already_resolved');
+      } else {
+        // An acknowledged item is still open to parseDeferredItems; the audit counts it separately.
+        assert.strictEqual(parseDeferredItems(doc).length, 1);
+      }
+    }), { numRuns: 80 });
+  });
+
+  test('[property] a status keyword followed by a non-delimiter does not normalize to the keyword', () => {
+    const keyword = fc.constantFrom('resolved', 'acknowledged');
+    const suffix = fc.stringMatching(/^[A-Za-z0-9-][A-Za-z0-9 -]{0,12}$/);
+    fc.assert(fc.property(keyword, suffix, (kw, sfx) => {
+      assert.notStrictEqual(leadingStatusKeyword(kw + sfx), kw);
+    }), { numRuns: 100 });
+  });
+
+  test('leadingStatusKeyword ends the keyword only at the documented delimiters, so other punctuation stays open', () => {
+    assert.deepStrictEqual(
+      ['resolved.', 'resolved/x', '**resolved**', 'resolved 2026-11-27'].map((v) => leadingStatusKeyword(v)),
+      ['resolved.', 'resolved/x', '**resolved**', 'resolved'],
+    );
+  });
+
+  test('a deferred table row whose description starts with Pass/Done stays open; only the status cell closes it', () => {
+    const doc = [
+      '## Deferred Items',
+      '',
+      '| Item | Status |',
+      '| --- | --- |',
+      '| Pass timeout flag through to child | open |',
+      '| Done button stays disabled | open |',
+      '| real one | resolved 2026-11-27 |',
+    ].join('\n');
+
+    const names = parseDeferredItems(doc).map((i) => i.name);
+    assert.deepStrictEqual(names, [
+      'Pass timeout flag through to child — open',
+      'Done button stays disabled — open',
+    ]);
+  });
+
+  test('a deferred table row with description "Resolved paths are not absolute" and status open stays open', () => {
+    const doc = [
+      '## Deferred Items',
+      '',
+      '| Item | Status |',
+      '| --- | --- |',
+      '| Resolved paths are not absolute | open |',
+    ].join('\n');
+
+    assert.deepStrictEqual(
+      parseDeferredItems(doc).map((i) => i.name),
+      ['Resolved paths are not absolute — open'],
+    );
+  });
+
+  test('a headerless ## Gaps table row with a Resolved-leading description and a failed status is returned', () => {
+    const doc = [
+      '---',
+      'status: testing',
+      '---',
+      '',
+      '## Gaps',
+      '',
+      '| Resolved paths must stay absolute | failed |',
+    ].join('\n');
+
+    const names = parseUatItems(doc).map((i) => i.name);
+    assert.deepStrictEqual(names, ['Resolved paths must stay absolute — failed']);
+  });
+
+  test('a verification table result cell closes on its leading keyword; a negated one stays open', () => {
+    const doc = [
+      '## Human Verification',
+      '',
+      '| # | Item | Result |',
+      '| --- | --- | --- |',
+      '| 3 | closed with date | resolved (2026-11-27) |',
+      '| 4 | negated result | not resolved |',
+    ].join('\n');
+
+    const names = parseVerificationItems(doc, 'human_needed').map((i) => i.name);
+    assert.deepStrictEqual(names, ['negated result']);
+  });
+
+  test('a verification row with no Result/Status header never closes on a free-text last cell', () => {
+    const doc = [
+      '## Human Verification',
+      '',
+      '| 5 | flaky under load | Pass rate drops |',
+      '| 6 | cache | Resolved in follow-up PR |',
+      '| 7 | exact close | pass |',
+    ].join('\n');
+
+    const names = parseVerificationItems(doc, 'human_needed').map((i) => i.name);
+    assert.deepStrictEqual(names, ['flaky under load', 'cache']);
+  });
+
+  test('a headed verification table with no status column stays open on a free-text notes cell', () => {
+    const doc = [
+      '## Human Verification',
+      '',
+      '| # | Item | Notes |',
+      '| --- | --- | --- |',
+      '| 1 | x | Resolved later |',
+    ].join('\n');
+
+    const names = parseVerificationItems(doc, 'human_needed').map((i) => i.name);
+    assert.deepStrictEqual(names, ['x']);
+  });
+
+  test('a bare pipe row between data rows does not reset the status column', () => {
+    const doc = [
+      '## Human Verification',
+      '',
+      '| # | Item | Status |',
+      '|---|---|---|',
+      '| 1 | a | resolved (x) |',
+      '| 2 |',
+      '| 3 | b | resolved (y) |',
+    ].join('\n');
+
+    const names = parseVerificationItems(doc, 'human_needed').map((i) => i.name);
+    assert.deepStrictEqual(names, []);
+  });
+
+  test('free-text notes/reason cells in a deferred table never close a row when no column is headed status/result/state', () => {
+    const doc = [
+      '## Deferred Items',
+      '',
+      '| Test | Reason |',
+      '| --- | --- |',
+      '| flaky under load | Pass rate drops below 90% |',
+      '',
+      '| Item | Notes |',
+      '| --- | --- |',
+      '| login redirect | Done when X lands |',
+      '',
+      '| Item | Owner | Notes |',
+      '| --- | --- | --- |',
+      '| cache | bob | Resolved in follow-up PR |',
+    ].join('\n');
+
+    assert.deepStrictEqual(parseDeferredItems(doc).map((i) => i.name), [
+      'flaky under load — Pass rate drops below 90%',
+      'login redirect — Done when X lands',
+      'cache — bob — Resolved in follow-up PR',
+    ]);
+  });
+
+  test('a deferred table row closes on an annotated resolved only under a Status-headed column', () => {
+    const doc = [
+      '## Deferred Items',
+      '',
+      '| Item | Status |',
+      '| --- | --- |',
+      '| x | resolved (2026-11-27) — abc123 |',
+    ].join('\n');
+
+    assert.deepStrictEqual(parseDeferredItems(doc).map((i) => i.name), []);
+  });
+
+  test('a headerless ## Gaps table row whose last cell is free text starting with Done/Resolved stays open', () => {
+    const doc = [
+      '---',
+      'status: testing',
+      '---',
+      '',
+      '## Gaps',
+      '',
+      '| cache warm-up | Done when X lands |',
+      '| login redirect | Resolved in follow-up PR |',
+    ].join('\n');
+
+    const names = parseUatItems(doc).map((i) => i.name);
+    assert.deepStrictEqual(names, ['cache warm-up — Done when X lands', 'login redirect — Resolved in follow-up PR']);
+  });
+});
+
+describe('#7046 title-container rule: a lone title over items that each carry their own status', () => {
+  const resolvedNested = '  - status: resolved 2026-11-27 — abc';
+  const sortedOpenNames = (doc) => parseDeferredItems(doc).map((i) => i.name).sort();
+
+  test('limit-1: one item bullet with a nested status stays one entry', () => {
+    const doc = ['## Phase 3 deferred', '', '- alpha item', '  - status: open'].join('\n');
+    assert.deepStrictEqual(parseDeferredItemsWithStatus(doc), [
+      { name: 'Phase 3 deferred  - alpha item - status: open', status: 'open' },
+    ]);
+  });
+
+  test('limit: two item bullets (resolved, open) report exactly the open item', () => {
+    const doc = ['## Phase 3 deferred', '', '- alpha item', resolvedNested, '- beta item', '  - status: open'].join('\n');
+    assert.deepStrictEqual(sortedOpenNames(doc), ['beta item - status: open']);
+  });
+
+  test('limit+1: three item bullets (resolved, open, acknowledged) report exactly the open one', () => {
+    const doc = [
+      '## Phase 3 deferred', '',
+      '- alpha item', resolvedNested,
+      '- beta item', '  - status: open',
+      '- gamma item', '  - status: acknowledged 2026-12-01 — #9',
+    ].join('\n');
+    const all = parseDeferredItemsWithStatus(doc);
+    assert.deepStrictEqual(all.map((e) => e.status).sort(), ['acknowledged 2026-12-01 — #9', 'open', 'resolved 2026-11-27 — abc']);
+    const openKeywords = all.filter((e) => leadingStatusKeyword(e.status) === 'open').map((e) => e.name);
+    assert.deepStrictEqual(openKeywords, ['beta item - status: open']);
+  });
+
+  test('a lone title over steps with a status under only one step stays one resolved entry', () => {
+    const doc = ['## Fix login', '', '- step one', '- step two', '  - status: resolved'].join('\n');
+    assert.deepStrictEqual(parseDeferredItemsWithStatus(doc), [
+      { name: 'Fix login  - step one - step two - status: resolved', status: 'resolved' },
+    ]);
+    assert.deepStrictEqual(parseDeferredItems(doc), []);
+  });
+
+  test('a top-level field bullet beside two item bullets keeps one entry that reads the top-level status', () => {
+    const doc = [
+      '## Phase 3 deferred', '',
+      '- status: open',
+      '- alpha item', '  - status: resolved',
+      '- beta item', '  - status: resolved',
+    ].join('\n');
+    assert.deepStrictEqual(parseDeferredItemsWithStatus(doc).map((e) => e.status), ['open']);
+  });
+
+  test('a lone H1 whose top-level bullets are all fields stays one entry', () => {
+    const doc = ['# Phase 3 deferred', '', '- what: broken thing', '- status: open'].join('\n');
+    assert.deepStrictEqual(parseDeferredItemsWithStatus(doc), [
+      { name: 'Phase 3 deferred  - what: broken thing - status: open', status: 'open' },
+    ]);
+  });
+
+  test('status items inside a fenced block are not counted, so the title is not split into items', () => {
+    const doc = [
+      '## Phase 3 deferred', '',
+      '```', '- alpha item', resolvedNested, '- beta item', '  - status: open', '```',
+    ].join('\n');
+    assert.deepStrictEqual(parseDeferredItemsWithStatus(doc), []);
+  });
+
+  test('CRLF line endings give the same result as LF for the limit row', () => {
+    const lines = ['## Phase 3 deferred', '', '- alpha item', resolvedNested, '- beta item', '  - status: open'];
+    assert.deepStrictEqual(sortedOpenNames(lines.join('\r\n')), sortedOpenNames(lines.join('\n')));
+    assert.deepStrictEqual(sortedOpenNames(lines.join('\r\n')), ['beta item - status: open']);
+  });
+
+  test('frontmatter gaps: a resolved status with trailing detail is resolved; failed without a resolution stays open', () => {
+    const doc = `---
+status: gaps_found
+gaps:
+  - truth: "Delegated handler"
+    status: resolved 2026-11-27 — abc1234
+  - truth: "Still broken handler"
+    status: failed
+---
+`;
+    const items = parseVerificationItems(doc, 'gaps_found');
+    assert.deepStrictEqual(items.map((i) => i.result), ['failed']);
+    assert.strictEqual(items.length, 1);
+  });
+
+  test('deferred-items table: a status cell of resolved (date) closes the row, an open cell is reported', () => {
+    const doc = [
+      '## Deferred Items', '',
+      '| Item | Status |',
+      '| --- | --- |',
+      '| Fixed thing | resolved (2026-11-27) |',
+      '| Other thing | open |',
+    ].join('\n');
+    assert.deepStrictEqual(sortedOpenNames(doc), ['Other thing — open']);
+  });
+
+  test('[property] a lone title over 2..6 items with nested statuses reports exactly the open ones and acknowledge keeps the entry count', () => {
+    const kinds = fc.array(fc.constantFrom('resolved', 'acknowledged', 'open'), { minLength: 2, maxLength: 6 });
+    const statusText = (kind, k) => (kind === 'resolved'
+      ? `resolved 2026-11-27 — abc${k}`
+      : kind === 'acknowledged' ? `acknowledged 2026-12-01 — #${k}` : 'open');
+    fc.assert(fc.property(kinds, (list) => {
+      const lines = ['## Deferred', ''];
+      list.forEach((kind, k) => lines.push(`- item${k}`, `  - status: ${statusText(kind, k)}`));
+      const doc = lines.join('\n');
+      const expectedOpen = list
+        .map((kind, k) => (kind === 'resolved' ? null : `item${k} - status: ${statusText(kind, k)}`))
+        .filter((n) => n !== null)
+        .sort();
+      assert.deepStrictEqual(sortedOpenNames(doc), expectedOpen);
+
+      const all = parseDeferredItemsWithStatus(doc);
+      assert.strictEqual(all.length, list.length);
+      list.forEach((kind, k) => {
+        if (kind !== 'open') return;
+        const ack = acknowledgeDeferredItem(doc, all[k].name);
+        assert.notStrictEqual(ack.status, 'already_resolved');
+        const after = parseDeferredItemsWithStatus(ack.content);
+        assert.strictEqual(after.length, list.length);
+        assert.strictEqual(leadingStatusKeyword(after[k].status), 'acknowledged');
+      });
+    }), { numRuns: 60 });
   });
 });

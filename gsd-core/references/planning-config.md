@@ -191,6 +191,7 @@ To use uncommitted mode:
 **When `git.branching_strategy: "none"` (default):**
 - All work commits to current branch
 - Standard GSD behavior
+- On the project's default/protected branch, a sequential executor refuses to commit unless `git.allow_default_branch_commits: true`; GSD asks before dispatching (#6594)
 
 **When `git.branching_strategy: "phase"`:**
 - `execute-phase` creates/switches to a branch before execution
