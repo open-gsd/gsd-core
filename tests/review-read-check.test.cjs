@@ -30,7 +30,6 @@ const planDocument = require('../gsd-core/bin/lib/plan-document.cjs');
 const { runNode, runHook } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup, installSpawnEnv } = require('./helpers.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const LIB = require.resolve('../gsd-core/bin/lib/review-read-check.cjs');
@@ -537,7 +536,7 @@ describe('#5491 runReadCheck reads only bounded regular files inside the repo (#
 
   test('a FIFO named like a plan is not read', { skip: process.platform === 'win32' && 'no mkfifo on Windows' }, () => {
     const fifo = path.join(repo, '.planning', 'p', 'fifo-01-PLAN.md');
-    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), `mkfifo ${fifo}`);
+    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo' }), `mkfifo ${fifo}`);
     assertSkipped('.planning/p/fifo-01-PLAN.md');
   });
 
@@ -554,7 +553,7 @@ describe('#5491 runReadCheck reads only bounded regular files inside the repo (#
 
   test('a FIFO, a directory or an over-1-MiB plan is recorded as unchecked, not dropped (#6286 Minor 2)', { skip: process.platform === 'win32' && 'no mkfifo on Windows' }, () => {
     const fifo = path.join(repo, '.planning', 'p', 'fifo-01-PLAN.md');
-    if (!fs.existsSync(fifo)) throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), `mkfifo ${fifo}`);
+    if (!fs.existsSync(fifo)) throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo' }), `mkfifo ${fifo}`);
     for (const name of ['fifo-01', 'dir-01', 'big-01']) {
       assert.deepEqual(check(`.planning/p/${name}-PLAN.md`).unchecked, [name], name);
     }
@@ -935,7 +934,7 @@ describe('#5491 readPlanBounded opens once and reads within its bound (#6286 Min
 
   test('a FIFO with no writer is refused without blocking', { skip: process.platform === 'win32' && 'no mkfifo on Windows' }, () => {
     const fifo = path.join(dir, 'fifo-PLAN.md');
-    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), `mkfifo ${fifo}`);
+    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo' }), `mkfifo ${fifo}`);
     const r = answer(fifo);
     assert.equal(r.stdout, 'null', r.summary);
   });
@@ -988,7 +987,7 @@ describe('#5491 the real review-lane invoke reads plans through the bounded read
     fs.chmodSync(agy, 0o755);
     fs.writeFileSync(path.join(repo, '.planning', 'p', '12.6-02-PLAN.md'), PLAN_B);
     const fifo = path.join(repo, '.planning', 'p', 'fifo-01-PLAN.md');
-    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), `mkfifo ${fifo}`);
+    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo' }), `mkfifo ${fifo}`);
     const prompt = path.join(run, 'gsd-review-prompt.md');
     fs.writeFileSync(prompt, `#### .planning/p/12.6-02-PLAN.md\n${PLAN_B}\n#### .planning/p/fifo-01-PLAN.md\nbody\n`);
 

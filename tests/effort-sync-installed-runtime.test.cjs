@@ -27,7 +27,6 @@ const { runNode } = require('./helpers/process-seam.cjs');
 const { copyRuntimeFixture } = require('./helpers/install-shared.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 // Absolute path to the built module, spawned in a child process below so the
 // JSON `cmdEffortSync` writes straight to fd 1 (via io.cjs's writeAllSync) can
@@ -55,7 +54,7 @@ describe('#2071: effort sync runs in an installed runtime (no package-root bin/i
       const gsdTools = path.join(configDir, 'gsd-core', 'bin', 'gsd-tools.cjs');
       const result = runNode(
         [gsdTools, 'effort', 'sync', '--config-dir', configDir],
-        { cwd: root, env: isolatedEnv({ home: root }), timeoutMs: PROBE_TIMEOUT_MS },
+        { cwd: root, env: isolatedEnv({ home: root }) },
       );
       const combined = `${result.stdout || ''}${result.stderr || ''}`;
 

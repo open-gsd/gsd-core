@@ -663,7 +663,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const SDK_CLI = path.join(REPO_ROOT, 'sdk', 'dist', 'cli.js');
@@ -672,7 +671,6 @@ function runConfigSet(key, value, projectDir) {
   const argv = ['query', 'config-set', key, String(value), '--project-dir', projectDir];
   const result = runNode([SDK_CLI, ...argv], {
     env: { ...process.env, GSD_SESSION_KEY: '' },
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
   let json = null;
   try { json = JSON.parse(result.stdout.trim()); } catch { /* ok */ }
@@ -778,7 +776,6 @@ const { runNode: runNodeSeam, OUTCOME } = require('./helpers/process-seam.cjs');
 const GSD_TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 const { ERROR_REASON } = require(path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'io.cjs'));
 const { cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 describe('bug-2943: config-get returns schema default for context_window', () => {
   let tmpDir;
@@ -803,7 +800,7 @@ describe('bug-2943: config-get returns schema default for context_window', () =>
     // Windows/Node 22 under --test-concurrency=4 can starve subprocess slots when
     // sharing a wave with bug-2760-codex-install (8–15s install subtests). 15s covers
     // observed worst case (13.5s) with headroom.
-    const r = runNodeSeam(args, { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNodeSeam(args);
     // The legacy try/catch turned a timeout into exit 1 with empty output; assert
     // the outcome so a timeout or spawn failure never reads as a plain exit-code mismatch.
     assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);

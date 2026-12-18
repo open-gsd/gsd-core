@@ -1737,6 +1737,17 @@ function readSettings(settingsPath) {
  * at call time, after module evaluation, so the ordering is safe.
  */
 function writeSettings(settingsPath, settings) {
+  // #5037: the policy lives here, at the one seam every settings writer goes
+  // through — all five writeSettings call sites route through it: the primary
+  // finishInstall write, the #338 migration writes, the uninstall write and the
+  // Antigravity permissions write — so a symlinked destination is refused
+  // without GSD_ALLOW_SYMLINKED_DEST and written through (link kept) with it.
+  // uninstall() preflights its settings files the same way before removing
+  // anything, so a refused uninstall changes nothing. The #338
+  // migration preflights both of its destinations through
+  // resolveSettingsWriteTarget before its first write, so a refused migration
+  // writes neither file.
+  settingsPath = resolveSettingsWriteTarget(settingsPath);
   atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf8');
 }
 
@@ -6974,6 +6985,47 @@ function symlinkedDestRefusal(filePath) {
     'Re-run with GSD_ALLOW_SYMLINKED_DEST=1 to edit the file it points at (the link is kept).';
 }
 
+const SETTINGS_SYMLINK_REFUSAL = Object.freeze({
+  REFUSED: 'settings_symlink_refused',
+  DANGLING: 'settings_symlink_dangling',
+});
+
+/**
+ * #5037: the path a settings.json write must target. atomicWriteFileSync ends in a
+ * rename(2) that REPLACES a symlink at the destination, so a dotfiles-managed
+ * `settings.json -> ~/dotfiles/settings.json` became a plain file and the user's
+ * copy never saw the merge. Same policy as the hooks.json writers (#5978): refuse
+ * a symlink without GSD_ALLOW_SYMLINKED_DEST, refuse a dangling link whatever the
+ * opt-in says (it has no target to follow), and with the opt-in resolve to the
+ * real target so the link is kept. The Codex config.toml writers (#5301, #5716)
+ * share the refuse/write-through shape but delegate the dangling refusal to the
+ * install-root guard that covers their surfaces — settings.json sits outside that
+ * guard, so this seam enforces the dangling refusal itself. ENOENT is a fresh
+ * install creating the file, not a classification failure; any other lstat failure
+ * (EACCES, ELOOP) cannot be classified as "not a link", so it is not written
+ * through.
+ */
+function resolveSettingsWriteTarget(settingsPath) {
+  let stat;
+  try {
+    stat = fs.lstatSync(settingsPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return settingsPath;
+    throw err;
+  }
+  if (!stat.isSymbolicLink()) return settingsPath;
+  if (!isSymlinkedDestOptIn()) {
+    throw Object.assign(new Error(symlinkedDestRefusal(settingsPath)), { code: SETTINGS_SYMLINK_REFUSAL.REFUSED });
+  }
+  if (!fs.existsSync(settingsPath)) {
+    throw Object.assign(
+      new Error(`${settingsPath} is a dangling symlink, refusing to replace it or write through it.`),
+      { code: SETTINGS_SYMLINK_REFUSAL.DANGLING },
+    );
+  }
+  return fs.realpathSync(settingsPath);
+}
+
 /**
  * #5716: refuse a symlinked Codex config.toml unless GSD_ALLOW_SYMLINKED_DEST is set, as
  * installCodexConfig and the hooks.json writer refuse it. Callers run this only for a run
@@ -9042,6 +9094,20 @@ function reclaimKimiHooksRoot(kimiHooksRoot) {
 }
 
 /**
+ * #5037/#5952: the settings files an uninstall cleans, as names under its targetDir:
+ * settings.json, plus a local install's per-scope file (settings.local.json for Claude, #338).
+ * One owner, so the pre-removal symlink preflight and the step-6 cleanup read the same list.
+ */
+function uninstallSettingsFileNames(isGlobal, runtime, resolvedScope) {
+  const localFile = !isGlobal
+    ? ((resolvedScope && resolvedScope.settingsFile)
+      || (hostBehaviorsFor(runtime).settingsFileByScope || {}).local
+      || null)
+    : null;
+  return localFile && localFile !== 'settings.json' ? ['settings.json', localFile] : ['settings.json'];
+}
+
+/**
  * Uninstall GSD from the specified directory for a specific runtime
  * Removes only GSD-specific files/directories, preserves user content
  * @param {boolean} isGlobal - Whether to uninstall from global or local
@@ -9143,6 +9209,17 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     return;
   }
 
+  // #5950: same policy for a symlinked Cursor hooks.json, refused before anything is removed.
+  if (hostBehaviorsFor(runtime).hooksJsonSurface) {
+    const cursorRefusal = hooksSurface.cursorHooksJsonRemovalRefusal(targetDir);
+    if (cursorRefusal) {
+      console.error(`  ${yellow}⚠${reset} ${cursorRefusal}`);
+      console.error('  Nothing was uninstalled.\n');
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   // #5978: a symlinked Windsurf hooks.json holding GSD entries is refused without
   // GSD_ALLOW_SYMLINKED_DEST. Refuse here, before anything is removed, so a refused run leaves
   // the link, its target and every other GSD file exactly as they were (as #5946 does for Copilot).
@@ -9168,6 +9245,22 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
       console.error('  Nothing was uninstalled.\n');
       process.exitCode = 1;
       return;
+    }
+  }
+
+  // #5037: a symlinked settings file is refused without GSD_ALLOW_SYMLINKED_DEST (and a dangling one always). Refuse here, before anything is removed, so a refused run leaves the install whole instead of deleting the hook scripts while settings still registers them.
+  {
+    const _preflightSettingsFiles = uninstallSettingsFileNames(isGlobal, runtime, _resolveScopeSafe(isGlobal ? 'global' : 'local', runtime));
+    for (const _preflightName of _preflightSettingsFiles) {
+      try {
+        resolveSettingsWriteTarget(path.join(targetDir, _preflightName));
+      } catch (err) {
+        if (!err || !Object.values(SETTINGS_SYMLINK_REFUSAL).includes(err.code)) throw err;
+        console.error(`  ${yellow}⚠${reset} ${err.message}`);
+        console.error('  Nothing was uninstalled.\n');
+        process.exitCode = 1;
+        return;
+      }
     }
   }
 
@@ -9892,14 +9985,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
   // #5952: a local install of a runtime with a per-scope settings file (local Claude, #338)
   // registered its hooks in that file (settings.local.json), not settings.json, so both are
   // cleaned: settings.json still holds the entries of an install that predates the routing.
-  const _localSettingsFile = !isGlobal
-    ? ((_resolvedUninstallScope && _resolvedUninstallScope.settingsFile)
-      || (hostBehaviorsFor(runtime).settingsFileByScope || {}).local
-      || null)
-    : null;
-  const _uninstallSettingsFiles = _localSettingsFile && _localSettingsFile !== 'settings.json'
-    ? ['settings.json', _localSettingsFile]
-    : ['settings.json'];
+  const _uninstallSettingsFiles = uninstallSettingsFileNames(isGlobal, runtime, _resolvedUninstallScope);
   for (const _settingsFileName of _uninstallSettingsFiles) {
   const settingsPath = path.join(targetDir, _settingsFileName);
   if (fs.existsSync(settingsPath)) {
@@ -10234,7 +10320,10 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     const emptySettingsPath = path.join(targetDir, 'settings.json');
     try {
       const parsed = JSON.parse(fs.readFileSync(emptySettingsPath, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length === 0) {
+      // #5948: a symlinked settings.json is the user's link to a file they own; rmSync would delete the
+      // link itself. Leave it in place, with the opt-in set or not.
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length === 0
+        && !fs.lstatSync(emptySettingsPath).isSymbolicLink()) {
         fs.rmSync(emptySettingsPath, { force: true });
         removedCount++;
         console.log(`  ${green}✓${reset} Removed empty settings.json`);
@@ -11979,6 +12068,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // run HERE, before the first file of this install is written, instead of inside writeWindsurfHooksJson.
   if (plan.hooksSurface === 'windsurf-hooks-json') {
     hooksSurface.windsurfHooksJsonInstallPreflight(targetDir, src, { platform: process.platform });
+  }
+  // #5950: the same refusals for Cursor's hooks.json (a symlink without the opt-in, a dangling link).
+  if (plan.installSurface === 'cursor-hooks-json') {
+    hooksSurface.cursorHooksJsonInstallPreflight(targetDir, src, {
+      managedHookEvents: hostBehaviorsFor(runtime).managedHookEvents,
+    });
   }
 
   if (plan.hooksSurface === 'kimi-hooks-toml') {
@@ -14418,6 +14513,9 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
             }
           }
         }
+        // #5037: read-only preflight of both destinations, so a refused symlink fires before either file is written.
+        resolveSettingsWriteTarget(sharedSettingsPath);
+        resolveSettingsWriteTarget(settingsPath);
         fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
         writeSettings(settingsPath, localRaw);
 
@@ -16057,6 +16155,7 @@ module.exports = {
     // #1191 — exported so tests exercise the REAL readSettings, not a replica
     readSettings,
     writeSettings,
+    SETTINGS_SYMLINK_REFUSAL,
     writeNonClaudeDefaults,
     stripJsonComments,
     copyWithPathReplacement,
