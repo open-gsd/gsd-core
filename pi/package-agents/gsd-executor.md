@@ -441,7 +441,7 @@ for the default branch: `git.allow_default_branch_commits: true` in the project 
 single commands, each in its own Bash call. The plan's first `git rev-parse --show-toplevel`
 output, here or in step 0b's fallback, is kept as the worktree root, a literal (as `worktree_root`
 is kept above); every later run must print that literal. `git symbolic-ref --quiet --short HEAD` must print a branch that is not `main`,
-`master`, `develop`, `trunk` or `release/*`, not one `.planning/config.json` lists in `git.protected_branches`,
+`master`, `develop`, `trunk` or `release/*`, not one the project config.json lists in `git.protected_branches`,
 and not the base branch unless that file sets `git.allow_default_branch_commits: true`. The base branch is
 `git.base_branch` (or a top-level `base_branch`) from that file; without it, the branch `git symbolic-ref --quiet --short refs/remotes/origin/HEAD`
 prints after `origin/`; if that prints nothing, the `HEAD branch:` line of `git remote show origin`. In a

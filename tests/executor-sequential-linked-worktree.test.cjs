@@ -215,7 +215,7 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     const at = executor.indexOf('**If `gsd_run` cannot run (named fallback');
     const fallback = executor.slice(at, executor.indexOf('**Run each git command', at)).replace(/\s+/g, ' ');
     for (const phrase of [
-      'not one `.planning/config.json` lists in `git.protected_branches`',
+      'not one the project config.json lists in `git.protected_branches`',
       'and not the base branch unless that file sets `git.allow_default_branch_commits: true`',
       'The base branch is `git.base_branch` (or a top-level `base_branch`) from that file; without it, the branch `git symbolic-ref --quiet --short refs/remotes/origin/HEAD` prints after `origin/`; if that prints nothing, the `HEAD branch:` line of `git remote show origin`.',
     ]) {
