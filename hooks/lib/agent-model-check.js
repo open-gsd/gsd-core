@@ -40,19 +40,14 @@ function verdict(esc, mode, type, rawPassed, rawExpected) {
 // The expected model for `type` under the workstream `args` select (['--ws', name], or [] for
 // GSD_WORKSTREAM > the stored pointer): `undefined` where the guard does not apply under that candidate's
 // runtime (no native tier aliases there; the candidate contributes no baseline), `null` where the model is
-// unresolved or `inherit` (cannot verify). The pointer is keyed by the dispatching session: the
-// payload's session_id, which the host also exports to `init` as CLAUDE_CODE_SESSION_ID; the
-// WORKSTREAM_SESSION_ENV_KEYS entries ranked above it are cleared for the lookup. The caller's
-// session variables are restored in `finally`, so every candidate starts from them; the workstream travels as an argument, never through GSD_WORKSTREAM.
+// unresolved or `inherit` (cannot verify). The pointer is keyed as `init` keys it
+// (WORKSTREAM_SESSION_ENV_KEYS): the payload's session_id stands in for CLAUDE_CODE_SESSION_ID, which
+// the host exports to `init`, and a higher-ranked session variable still wins. The caller's variable is
+// restored in `finally`, so every candidate starts from it; the workstream travels as an argument, never through GSD_WORKSTREAM.
 function baselineFor(store, root, type, session, args) {
-  const keys = store.WORKSTREAM_SESSION_ENV_KEYS;
-  const outranking = keys.slice(0, keys.indexOf('CLAUDE_CODE_SESSION_ID'));
-  const saved = Object.fromEntries(['CLAUDE_CODE_SESSION_ID', ...outranking].map((k) => [k, process.env[k]]));
+  const saved = process.env.CLAUDE_CODE_SESSION_ID;
   try {
-    if (session !== undefined) {
-      for (const k of outranking) delete process.env[k];
-      process.env.CLAUDE_CODE_SESSION_ID = session;
-    }
+    if (session !== undefined) process.env.CLAUDE_CODE_SESSION_ID = session;
     const ctx = require('../../gsd-core/bin/lib/project-context.cjs').resolveProjectContext(root, { explicit: root });
     const { ws } = store.resolveActiveWorkstream(ctx, args, process.env, { getStored: store.peekActiveWorkstream });
     const resolver = require('../../gsd-core/bin/lib/model-resolver.cjs');
@@ -61,13 +56,8 @@ function baselineFor(store, root, type, session, args) {
     const expected = resolver.resolveModelInternal(ctx, type, { persist: false, workstream: ws });
     return expected && expected !== 'inherit' ? expected : null;
   } finally {
-    for (const [k, v] of Object.entries(saved)) {
-      if (v === undefined) {
-        delete process.env[k];
-      } else {
-        process.env[k] = v;
-      }
-    }
+    if (saved === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+    else process.env.CLAUDE_CODE_SESSION_ID = saved;
   }
 }
 

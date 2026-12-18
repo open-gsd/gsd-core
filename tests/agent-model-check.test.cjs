@@ -699,11 +699,25 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(parsedObject(r.output).model, 'haiku', 'init resolves the session workstream');
     assert.equal(evaluate({ ...dispatch('gsd-planner', 'haiku'), session_id: 'sess-ws' }).action, 'allow');
     assert.equal(evaluate({ ...dispatch('gsd-planner', 'haiku'), session_id: 'other' }).action, 'warn');
-    setEnvForTest(t, { GSD_SESSION_KEY: 'hook-env' }); // ranks above CLAUDE_CODE_SESSION_ID in WORKSTREAM_SESSION_ENV_KEYS
-    assert.equal(evaluate({ ...dispatch('gsd-planner', 'haiku'), session_id: 'sess-ws' }).action, 'allow', 'the payload session keys the pointer, not GSD_SESSION_KEY');
-    assert.equal(process.env.GSD_SESSION_KEY, 'hook-env', 'the hook restores the environment');
     assert.equal(process.env.CLAUDE_CODE_SESSION_ID, undefined, 'the hook restores the environment');
     assert.equal(process.env.GSD_WORKSTREAM, undefined, 'the hook restores the environment');
+  });
+
+  test('GSD_SESSION_KEY keys the session pointer for the hook as it does for init', (t) => {
+    isolateSessionEnv(t);
+    setup(t);
+    const ws = path.join(project, '.planning', 'workstreams', 'alpha');
+    fs.mkdirSync(ws, { recursive: true });
+    fs.writeFileSync(path.join(ws, 'config.json'), JSON.stringify({ model_overrides: { 'gsd-planner': 'haiku' } }));
+    setEnvForTest(t, { GSD_SESSION_KEY: 'shared-key' }); // ranks above CLAUDE_CODE_SESSION_ID in WORKSTREAM_SESSION_ENV_KEYS
+    const store = require('../gsd-core/bin/lib/active-workstream-store.cjs');
+    store.setActiveWorkstream(ctxAt(project), 'alpha');
+    const pointer = store.createSessionScopedPointerAdapter(ctxAt(project));
+    t.after(() => pointer.clear());
+    const r = runGsdTools(['resolve-model', 'gsd-planner'], project, { GSD_WORKSTREAM: '', GSD_SESSION_KEY: 'shared-key', CLAUDE_CODE_SESSION_ID: 'sess-ws' });
+    assert.ok(r.success, r.error);
+    assert.equal(parsedObject(r.output).model, 'haiku', 'init resolves the GSD_SESSION_KEY workstream');
+    assert.equal(evaluate({ ...dispatch('gsd-planner', 'haiku'), session_id: 'sess-ws' }).action, 'allow');
   });
 
   test('a workstream-level resolve_model_ids "omit" shapes the baseline as init resolves it', (t) => {
