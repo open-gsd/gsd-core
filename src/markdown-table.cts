@@ -811,11 +811,13 @@ export const QUICK_TASK_DESCRIPTION_MAX_CHARS = STATE_MD_ENTRY_MAX_CHARS;
 
 /**
  * #6389: the `#` for a row appended without a quick id (`/gsd-fast`). One more than the larger of the row count
- * and the highest numeric `#` in the table, so a table whose older rows were moved to STATE-ARCHIVE.md by
- * `state prune --keep-recent-quick` never gets a number it already holds (rows 11-30 kept: the next is 31, not 21).
- * A `#` is numeric only when it is ASCII digits and nothing else (quick ids such as `260101-abc` only count toward
- * the row count). BigInt keeps the result exact past Number.MAX_SAFE_INTEGER. For a table that never lost a row
- * this is `rows.length + 1`, as before.
+ * and the highest numeric `#` in the table, so the next number skips every numeric `#` the table already holds,
+ * pruned or not: a table whose older rows were moved to STATE-ARCHIVE.md by `state prune --keep-recent-quick`
+ * (rows 11-30 kept: the next is 31, not 21), and equally a table that never lost a row but holds a `#` above its
+ * row count, such as a legacy table migrated by `quick-tasks-migrate` with date-numbered `#` cells (260101, 260102:
+ * the next is 260103, where the plain `rows.length + 1` gave 3). Only when no numeric `#` exceeds the row count is
+ * this `rows.length + 1`. A `#` is numeric only when it is ASCII digits and nothing else (quick ids such as
+ * `260101-abc` only count toward the row count). BigInt keeps the result exact past Number.MAX_SAFE_INTEGER.
  */
 function nextQuickTaskOrdinal(rows: Record<string, string>[]): string {
   let highest = BigInt(rows.length);
