@@ -452,6 +452,30 @@ function renderLoopHooks(resolved: ResolveLoopHooksResult): string {
   return lines.join('\n');
 }
 
+// ─── Role landing block ────────────────────────────────────────────────────────
+
+/** Roles whose prompt block `--into <role>` renders; the tag each landing site expects (#7143). */
+const ROLE_RULES_TAGS: Record<string, string> = { executor: 'capability_executor_rules' };
+
+/**
+ * Pure: the block a landing site appends to `role`'s prompt, or '' when no active contribution
+ * targets it. A literal closing tag inside a fragment is escaped so it cannot end the block early.
+ */
+function renderRoleRules(activeHooks: readonly ActiveHook[], role: string): string {
+  if (!Object.hasOwn(ROLE_RULES_TAGS, role)) {
+    throw new Error(`--into supports: ${Object.keys(ROLE_RULES_TAGS).join(', ')}; got "${role}"`);
+  }
+  const tag = ROLE_RULES_TAGS[role];
+  const closing = new RegExp(`<(\\s{0,20}/\\s{0,20}${tag})`, 'gi');
+  const fragments: string[] = [];
+  for (const hook of activeHooks) {
+    const inline: unknown = hook.fragment?.inline;
+    if (hook.kind !== 'contribution' || hook.into !== role || typeof inline !== 'string' || inline === '') continue;
+    fragments.push(inline.replace(closing, '<\\$1'));
+  }
+  return fragments.length === 0 ? '' : `<${tag}>\n${fragments.join('\n\n')}\n</${tag}>`;
+}
+
 // ─── I/O command handler ───────────────────────────────────────────────────────
 
 /**
@@ -474,6 +498,8 @@ function renderLoopHooks(resolved: ResolveLoopHooksResult): string {
  * No JSON envelope is emitted — output is clean for shell $(…) capture.
  * Missing <capId> value → coreError + non-zero exit.
  * Unknown/inactive capId → `false` (not an error).
+ *
+ * --into <role>: prints only `renderRoleRules` for that role (empty when nothing targets it).
  */
 // #2009: a capability id surfaced inside the runnable `gsd capability remove <id>`
 // remediation must match the canonical kebab-case id shape (identical to
@@ -750,6 +776,19 @@ function cmdLoopRenderHooks(
     return;
   }
 
+  const into = typeof options['into'] === 'string' ? options['into'] : undefined;
+  if (into !== undefined) {
+    let block: string;
+    try {
+      block = renderRoleRules(result.activeHooks, into);
+    } catch (err: unknown) {
+      coreError((err instanceof Error) ? err.message : String(err));
+      return;
+    }
+    coreOutput(block, true, block);
+    return;
+  }
+
   const rendered = renderLoopHooks({ point: result.point, activeHooks: result.activeHooks });
   const envelope: {
     point: string;
@@ -775,6 +814,7 @@ function cmdLoopRenderHooks(
 export = {
   resolveLoopHooks,
   renderLoopHooks,
+  renderRoleRules,
   cmdLoopRenderHooks,
   resolveActiveHooksForPoint,
   partitionHooksByFingerprint,

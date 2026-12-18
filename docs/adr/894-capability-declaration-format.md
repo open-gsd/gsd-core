@@ -410,3 +410,22 @@ including the first-party mempalace contribution. This is the same shape #4790 f
 - **The first-party mempalace contribution moves to a delivered point.** `capture-problems` was declared at
   `execute:wave:post`, where no verifier runs; it now sits at `execute:post` and its wording speaks of the phase.
 
+## Amendment (2026-12-18): the executor gets a landing site at `execute:wave:pre`
+
+Issue [#7143](https://github.com/open-gsd/gsd-core/issues/7143).
+
+`executor` has been an admitted `contribution.into` role at every execute point, but no `gsd-executor` prompt
+rendered contributions, so the fragment installed, appeared in `loop render-hooks` output and was dropped.
+
+### Decision
+
+- **The role stays; it gets a landing site** (the #4790 and #5984 precedent).
+- **One owner renders the block:** `loop render-hooks <point> --into executor` filters, escapes and wraps the
+  contributions. `per-plan-executor-routing.md` calls it once per plan and both executor prompt templates hold the
+  result after `${AGENT_SKILLS}`. The host contract generator fails without that call. The owner serves `executor`
+  only; migrating the three inline renderers (verifier, code-reviewer, reviewer) is tracked separately.
+- **Delivery is advisory.** A failed render leaves the prompt without the block and blocks nothing.
+- **Delivery points are stated.** `gsd-core/references/loop-hook-dispatch.md` lists the delivered and
+  not-delivered points and paths.
+- **`external-job` moves** from `execute:wave:post`, where no executor of the wave remains, to `execute:wave:pre`.
+

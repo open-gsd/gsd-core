@@ -1,0 +1,5 @@
+---
+type: Fixed
+pr: 0
+---
+**Capability guidance addressed to the executor now reaches it** — a contribution declared `into: executor` at `execute:wave:pre` installed and rendered but never entered any executor prompt. The bundled `external-job` long-compute guidance now arrives before the wave runs.

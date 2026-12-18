@@ -47,6 +47,8 @@ const STEP_WORKFLOWS = [
     auxiliaryHosts: [
       { file: 'execute-phase/steps/pre-execute-gate-hooks.md', point: 'execute:pre', kinds: ['contribution', 'step', 'gate'] },
       { file: 'execute-phase/steps/verify-phase-goal.md', point: 'execute:post', kinds: ['step', 'gate'] },
+      // #7143: the executor's landing site — `--into executor` renders the block both executor templates hold.
+      { file: 'execute-phase/steps/per-plan-executor-routing.md', point: 'execute:wave:pre', kinds: ['contribution'], into: 'executor' },
       // #5984: the verifier's landing site — `verifier_dispatch` hands `into: verifier` contributions to gsd-verifier.
       { file: 'execute-phase/steps/verify-phase-goal.md', point: 'execute:post', kinds: ['contribution'], into: 'verifier' },
     ],
@@ -697,6 +699,12 @@ function coveredKindsInRegion(region, expectedInto) {
   // step hooks (`activeHooks` has no entry with `kind == "step"`)" — ship.md).
   const negationRe = /\b(?:no|without|absent|lacks?|missing)\b[^.|]*kind\s*={2,3}/;
   const deferralRe = /@\S*loop-hook-dispatch\.md/;
+  // `loop render-hooks <point> ... --into <role>` on the call-site line is itself the landing site
+  // for that one role (#7143). Checked before the prose scan; a generic host gets no credit.
+  if (expectedInto &&
+      new RegExp(`--into ${escapeRegExp(expectedInto)}(?![\\w-])`).test(region.split(/\r?\n/, 1)[0])) {
+    covered.add('contribution');
+  }
   for (const line of region.split(/\r?\n/)) {
     // Sentence segments: a `.`/`;` followed by whitespace ends a segment. A
     // period NOT followed by whitespace (the `.md` inside a deferral path,

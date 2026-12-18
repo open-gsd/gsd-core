@@ -29,6 +29,10 @@ default `gsd-executor`. `plan_id` (the current plan's id, same scope step 2.5 us
   `EXECUTOR_MODEL`.
 - A hint naming a GSD non-executor role (for example `gsd-verifier`) is refused:
   `resolve-agent` prints a warning and `EXECUTOR_TYPE` stays `gsd-executor`.
+- `EXECUTOR_CONTRIBUTIONS` is the `into: executor` capability block of `execute:wave:pre` (#7143):
+  advisory, delivered once per executor prompt, re-read for every plan. The block prints it after
+  the three lines only when non-empty; substitute it for `${EXECUTOR_CONTRIBUTIONS}`, or the empty
+  string when no `EXECUTOR_CONTRIBUTIONS` line is printed. Never reuse an earlier plan's value.
 - Effort comes from the hinted agent's own frontmatter; no `effort=` is passed.
 - A plan may instead declare `executor_runtime: <id>` (never together with `agent_hint`; refused at
   validation). With `workflow.cross_runtime_execution` on, the `dispatch-isolation` route resolves it
@@ -63,6 +67,8 @@ fi
 
 # The orchestrator reads these three lines and substitutes them into the Agent() template.
 printf 'EXECUTOR_TYPE=%s\nEXECUTOR_MODEL=%s\nEXECUTOR_MODEL_SOURCE=%s\n' "$EXECUTOR_TYPE" "$EXECUTOR_MODEL" "$EXECUTOR_MODEL_SOURCE"
+EXECUTOR_CONTRIBUTIONS=$(gsd_run loop render-hooks execute:wave:pre ${GSD_WS:+--ws=${GSD_WS##* }} --into executor 2>/dev/null) || EXECUTOR_CONTRIBUTIONS=""
+[ -z "$EXECUTOR_CONTRIBUTIONS" ] || printf 'EXECUTOR_CONTRIBUTIONS=%s\n' "$EXECUTOR_CONTRIBUTIONS"
 ```
 
 `gsd_run query resolve-agent` consults the **active runtime's agent directory**

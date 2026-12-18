@@ -99,6 +99,9 @@ function makeValidWorkflowFiles() {
       ['SUMMARY.md'], ['PLAN.md'],
       'gsd-executor gsd-verifier',
     ),
+    // #7143: the executor's landing site.
+    'execute-phase/steps/per-plan-executor-routing.md':
+      'EXECUTOR_CONTRIBUTIONS=$(gsd_run loop render-hooks execute:wave:pre --into executor)\n',
     // #5848: execute:pre's dispatch lives in its step file.
     'execute-phase/steps/pre-execute-gate-hooks.md': [
       'EXECUTE_PRE_HOOKS_JSON=$(gsd_run loop render-hooks execute:pre --raw)',
@@ -658,6 +661,29 @@ describe('module exports', () => {
     assert.strictEqual(Object.keys(EXPECTED_POINTS_BY_STEP).length, 6);
     assert.ok(Array.isArray(EXPECTED_POINTS_BY_STEP.execute));
     assert.strictEqual(EXPECTED_POINTS_BY_STEP.execute.length, 4);
+  });
+});
+
+// ─── #7143 — the executor landing site is asserted ──────────────────────────
+
+describe('executor landing site (#7143)', () => {
+  test('buildContract fails without a `--into executor` call site; generic hosts get no credit', () => {
+    const { scanWiredKinds } = require('../scripts/gen-loop-host-contract.cjs');
+    const routing = 'execute-phase/steps/per-plan-executor-routing.md';
+    for (const line of ['', 'X=$(gsd_run loop render-hooks execute:wave:pre --into verifier)\n']) {
+      const tmpDir = makeTempWorkflowsDir({ ...makeValidWorkflowFiles(), [routing]: line });
+      try {
+        assert.throws(
+          () => buildContract(tmpDir),
+          /per-plan-executor-routing\.md: auxiliary host.*"execute:wave:pre"/,
+        );
+      } finally {
+        cleanup(tmpDir);
+      }
+    }
+    const site = 'X=$(gsd_run loop render-hooks execute:wave:pre --into executor)\n';
+    assert.deepEqual([...scanWiredKinds(site, 'executor').get('execute:wave:pre')], ['contribution']);
+    assert.deepEqual([...scanWiredKinds(site).get('execute:wave:pre')], []);
   });
 });
 

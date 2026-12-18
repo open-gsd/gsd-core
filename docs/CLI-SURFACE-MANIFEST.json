@@ -480,6 +480,7 @@
         "active-cap": "value",
         "after-fingerprint": "value",
         "config-dir": "value",
+        "into": "value",
         "runtime": "value"
       },
       "required": [],
@@ -488,12 +489,14 @@
         "active-cap",
         "after-fingerprint",
         "config-dir",
+        "into",
         "runtime"
       ],
       "nonEmpty": [
         "active-cap",
         "after-fingerprint",
         "config-dir",
+        "into",
         "runtime"
       ]
     },

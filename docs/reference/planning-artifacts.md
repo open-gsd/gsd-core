@@ -262,7 +262,7 @@ actuals:
 
 **Stability contract (Hyrum's Law).** This schema is a depended-upon interface across the core loop and every scheduler backend. The core loop consumes only the named fields below and ignores any others; producers MUST write these fields and MAY add their own. The `version` field is the escape hatch for evolving the schema without breaking consumers. Coordinate any change with both the core half (#1165) and the producer capability (#1164).
 
-**Produced by**: a scheduler-adapter Capability at the `execute:wave:post` loop extension point (the capability half — tracked in #1164, default-off). Core never writes this file.
+**Produced by**: a scheduler-adapter Capability contributing at the `execute:wave:pre` loop extension point (the capability half — tracked in #1164, default-off). Core never writes this file.
 
 **Consumed by**: `execute-phase` safe-resume, `resume-project`, and `pause-work` (the core half — #1165).
 

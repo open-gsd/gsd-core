@@ -2,12 +2,9 @@
 process.env.GSD_TEST_MODE = '1';
 
 // Refinements for issue #1164 (PR #1998 follow-up):
-// - A: document the execute:wave:post choice (at the time of #1164, wave:pre
-//      was declared but not dispatched by execute-phase.md; wiring it was a
-//      core-loop change #1164 put out of scope. #2285 later wired wave:pre —
-//      see gsd-core/workflows/execute-phase.md step 2.75 and the
-//      claude-orchestration capability, which moved to wave:pre for that
-//      reason).
+// - A: document the loop point of the executor contribution. #1164 used
+//      execute:wave:post; #7143 moved it to execute:wave:pre, where the fragment
+//      reaches each executor prompt before the wave runs.
 // - B: external_job.artifact_dir is now consumed by the adapter (was declared
 //      but unused).
 // - C: external_job.submit_timeout_ms / poll_timeout_ms are now read from
