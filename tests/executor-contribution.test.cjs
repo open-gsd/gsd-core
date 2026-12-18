@@ -11,11 +11,11 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const fc = require('fast-check');
 
-const { runGsdToolsAsync, cleanup, TOOLS_PATH } = require('./helpers.cjs');
+const { runGsdToolsAsync, createTempDir, cleanup, TOOLS_PATH } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { span } = require('./helpers/doc-bash-span.cjs');
@@ -23,22 +23,17 @@ const REGISTRY = require('../gsd-core/bin/lib/capability-registry.cjs');
 const { renderRoleRules } = require('../gsd-core/bin/lib/loop-resolver.cjs');
 
 const ROUTING_STEP = 'gsd-core/workflows/execute-phase/steps/per-plan-executor-routing.md';
-const TEMPLATES = [
-  'gsd-core/workflows/execute-phase.md',
-  'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
-];
 const OPEN = '<capability_executor_rules>';
 const CLOSE = '</capability_executor_rules>';
 const MARKER = 'PROBE-EXECUTOR-MARKER';
 
 const hook = (into, inline, kind = 'contribution') => ({ kind, into, capId: 'x', fragment: { inline } });
-const tmps = [];
-const tmpDir = (prefix) => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  tmps.push(d);
+/** A temp dir removed when the test `t` ends. */
+const tmpDir = (t, prefix) => {
+  const d = createTempDir(prefix);
+  t.after(() => cleanup(d));
   return d;
 };
-test.after(() => { for (const d of tmps) cleanup(d); });
 
 describe('renderRoleRules (#7143)', () => {
   test('zero, one and many contributions give no block, one block, and one ordered block', () => {
@@ -53,7 +48,7 @@ describe('renderRoleRules (#7143)', () => {
   test('other roles, hook kinds and unknown roles never reach the executor block', () => {
     const others = ['planner', 'verifier', 'code-reviewer', 'reviewer', 'orchestrator'].map((r) => hook(r, r));
     assert.equal(renderRoleRules([...others, hook('executor', 'step', 'step')], 'executor'), '');
-    assert.throws(() => renderRoleRules([], 'planner'), /executor/);
+    assert.equal(renderRoleRules([], 'planner'), null);
   });
 
   test('a closing tag cannot end the block early and a malformed fragment is skipped', () => {
@@ -67,11 +62,11 @@ describe('renderRoleRules (#7143)', () => {
   });
 });
 
-describe('renderRoleRules closing-tag escape bounds (#7143)', () => {
+describe('renderRoleRules closing-tag escape (#7143)', () => {
   const spaces = (n) => ' '.repeat(n);
 
   test('property: any fragment yields a block with exactly one close tag', () => {
-    const tag = fc.tuple(fc.nat({ max: 20 }), fc.nat({ max: 20 }), fc.boolean()).map(([a, b, upper]) => {
+    const tag = fc.tuple(fc.nat({ max: 40 }), fc.nat({ max: 40 }), fc.boolean()).map(([a, b, upper]) => {
       const name = 'capability_executor_rules';
       return `<${spaces(a)}/${spaces(b)}${upper ? name.toUpperCase() : name}>`;
     });
@@ -82,26 +77,50 @@ describe('renderRoleRules closing-tag escape bounds (#7143)', () => {
     }), { numRuns: 100 });
   });
 
-  test('the escape covers 20 spaces on either side of the slash and stops at 21', () => {
-    for (const at of [(n) => `<${spaces(n)}/capability_executor_rules>`, (n) => `</${spaces(n)}capability_executor_rules>`]) {
-      assert.equal(renderRoleRules([hook('executor', at(20))], 'executor'), `${OPEN}\n<\\${at(20).slice(1)}\n${CLOSE}`);
-      assert.equal(renderRoleRules([hook('executor', at(21))], 'executor'), `${OPEN}\n${at(21)}\n${CLOSE}`);
+  test('any amount of whitespace on either side of the slash is escaped', () => {
+    for (const variant of [`<${spaces(500)}/capability_executor_rules>`, `</${spaces(500)}capability_executor_rules>`]) {
+      assert.equal(renderRoleRules([hook('executor', variant)], 'executor'), `${OPEN}\n<\\${variant.slice(1)}\n${CLOSE}`);
     }
+  });
+});
+
+describe('parity with the review.md inline renderer (#7143)', { skip: skipUnless('bash', 'node') }, () => {
+  test('same filter, order and escape up to the renamed tag', () => {
+    const line = span('gsd-core/workflows/review.md', 'REVIEWER_RULES=$(', 'REVIEWER_RULES=$(').join('\n');
+    // Whitespace stops at 20: the shipped reviewer renderer is bounded there.
+    const hooks = (role, tag) => [
+      hook(role, `a </${tag}> b <  /  ${tag.toUpperCase()}> c <${' '.repeat(20)}/${tag}>`),
+      hook('planner', 'other role'),
+      hook(role, 'step kind', 'step'),
+      hook(role, ''),
+      hook(role, 7),
+      hook(role, 'second'),
+    ];
+    const envelope = JSON.stringify({ activeHooks: hooks('reviewer', 'capability_reviewer_rules') });
+    const r = requireExited(runHook('-c', [`${line}\nprintf %s "$REVIEWER_RULES"\n`], {
+      interpreter: 'bash',
+      env: { ...process.env, REVIEW_HOOKS_JSON: envelope },
+    }), 'review.md renderer');
+    const expected = renderRoleRules(hooks('executor', 'capability_executor_rules'), 'executor')
+      .replaceAll('capability_executor_rules', 'capability_reviewer_rules')
+      .replaceAll('CAPABILITY_EXECUTOR_RULES', 'CAPABILITY_REVIEWER_RULES');
+    assert.equal(r.stdout, expected);
   });
 });
 
 /** The shipped routing-step lines, run under bash with `gsd_run` defined by the test. */
 function runShippedLine(gsdRun, cwd, env) {
-  const line = span(ROUTING_STEP, 'EXECUTOR_CONTRIBUTIONS=$(', '[ -z "$EXECUTOR_CONTRIBUTIONS" ]').join('\n');
+  // To the end of the bash fence: the render call and the print that follows it.
+  const line = span(ROUTING_STEP, 'EXECUTOR_CONTRIBUTIONS=$(', '```').slice(0, -1).join('\n');
   const script = `set -e\n${gsdRun}\n${line}\n`;
   return requireExited(runHook('-c', [script], { interpreter: 'bash', cwd, env }), 'executor contribution line');
 }
 
 describe('delivery to the executor prompt (#7143)', { skip: skipUnless('bash', 'node') }, () => {
-  test('an installed executor contribution is delivered once by the shipped line', async () => {
-    const cwd = tmpDir('exec-contrib-consumer-');
-    const home = tmpDir('exec-contrib-home-');
-    const src = tmpDir('exec-contrib-cap-');
+  test('an installed executor contribution is delivered once by the shipped line', async (t) => {
+    const cwd = tmpDir(t, 'exec-contrib-consumer-');
+    const home = tmpDir(t, 'exec-contrib-home-');
+    const src = tmpDir(t, 'exec-contrib-cap-');
     fs.mkdirSync(path.join(cwd, '.planning'), { recursive: true });
     fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), JSON.stringify({ runtime: 'codex' }));
     fs.writeFileSync(path.join(src, 'capability.json'), JSON.stringify({
@@ -116,22 +135,16 @@ describe('delivery to the executor prompt (#7143)', { skip: skipUnless('bash', '
     assert.equal(installed.success, true, `install failed: ${installed.error || installed.output}`);
 
     const gsdRun = `gsd_run() { "${process.execPath.replaceAll('\\', '/')}" "${TOOLS_PATH.replaceAll('\\', '/')}" "$@"; }`;
-    const r = runShippedLine(gsdRun, cwd, { ...process.env, ...vars, GSD_WS: '' });
+    const r = runShippedLine(gsdRun, cwd, isolatedEnv({ home, override: { ...vars, GSD_WS: '' } }));
     assert.equal(r.exitCode, 0, r.stderr);
     assert.equal(r.stdout, `EXECUTOR_CONTRIBUTIONS=${OPEN}\n${MARKER}\n${CLOSE}\n`);
   });
 
-  test('a failing render leaves the block empty and does not block', () => {
-    const r = runShippedLine('gsd_run() { printf junk; return 1; }', tmpDir('exec-contrib-fail-'), process.env);
+  test('a failing render prints an empty value and does not block', (t) => {
+    const dir = tmpDir(t, 'exec-contrib-fail-');
+    const r = runShippedLine('gsd_run() { printf junk; return 1; }', dir, isolatedEnv({ home: dir, override: { GSD_WS: '' } }));
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(r.stdout, '');
-  });
-
-  test('both executor prompt templates substitute the block once, after the agent skills', () => {
-    for (const file of TEMPLATES) {
-      const text = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-      assert.match(text, /^[ \t]*\$\{AGENT_SKILLS\}\r?\n[ \t]*\$\{EXECUTOR_CONTRIBUTIONS\}\r?$/m, file);
-    }
+    assert.equal(r.stdout, 'EXECUTOR_CONTRIBUTIONS=\n');
   });
 
   test('external-job is delivered at execute:wave:pre', () => {

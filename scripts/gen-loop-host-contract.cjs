@@ -479,8 +479,16 @@ function buildContract(workflowsDir) {
           allErrors.push('Could not read template ' + template + ': ' + String(err.message));
           continue;
         }
-        if (!text.split(/\r?\n/).some((line) => line.trim() === auxiliary.placeholder)) {
-          allErrors.push(template + ': missing `' + auxiliary.placeholder + '` line');
+        const lines = text.split(/\r?\n/).map((line) => line.trim());
+        const open = lines.indexOf('<objective>');
+        const close = lines.indexOf('</success_criteria>', open);
+        const count = open === -1 || close === -1
+          ? 0
+          : lines.slice(open, close).filter((line) => line === auxiliary.placeholder).length;
+        if (count !== 1) {
+          allErrors.push(
+            template + ': expected one `' + auxiliary.placeholder + '` line in the executor prompt, found ' + count,
+          );
         }
       }
 
@@ -717,7 +725,7 @@ function coveredKindsInRegion(region, expectedInto) {
   // `loop render-hooks <point> ... --into <role>` on the call-site line is itself the landing site
   // for that one role (#7143). Checked before the prose scan; a generic host gets no credit.
   if (expectedInto &&
-      new RegExp(`--into ${escapeRegExp(expectedInto)}(?![\\w-])`).test(region.split(/\r?\n/, 1)[0])) {
+      new RegExp(`(?<!\\S)--into(?:=|\\s+)${escapeRegExp(expectedInto)}(?![^\\s)])`).test(region.split(/\r?\n/, 1)[0])) {
     covered.add('contribution');
   }
   for (const line of region.split(/\r?\n/)) {

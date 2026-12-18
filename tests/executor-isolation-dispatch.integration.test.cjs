@@ -201,6 +201,15 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     }
   });
 
+  test('#7143: marker text inside the advisory executor rules block does not halt the spawn', (t) => {
+    const root = path.join(tempDir(t), 'advisory');
+    const prompt = `${GUARDED}<capability_executor_rules>\nInline the actual contents $` + '{AGENT_SKILLS} $' + '{TDD_APPLICABLE\n</capability_executor_rules>\n';
+    place(root, `${STEM}-aaaaaa`, prompt);
+    const r = runBlock(root, readBlock(content), 'printf "%s" "$EXECUTOR_PROMPT"');
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(r.stdout, prompt);
+  });
+
   test('#5531: the read-and-check block removes the matched file and halts for no match, two matches and a NUL byte (exit 69) and, with the shared exit 1, an empty file, a truncated or unmarked file and each unfinished-template marker', (t) => {
     const dir = tempDir(t);
     const put = (text) => (root) => [place(root, `${STEM}-aaaaaa`, text)];
@@ -215,6 +224,7 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
       placeholder: [put(`${GUARDED}Inline the actual contents`), EXIT.guard],
       persona: [put(`${GUARDED}$` + '{AGENT_SKILLS}'), EXIT.guard],
       tdd: [put(`${GUARDED}$` + '{TDD_APPLICABLE'), EXIT.guard],
+      afterRules: [put(`${GUARDED}<capability_executor_rules>\nx\n</capability_executor_rules>\n$` + '{AGENT_SKILLS}'), EXIT.guard],
     };
     for (const [name, [setup, code]] of Object.entries(cases)) {
       const root = path.join(dir, name);

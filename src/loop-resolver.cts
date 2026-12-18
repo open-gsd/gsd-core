@@ -454,19 +454,18 @@ function renderLoopHooks(resolved: ResolveLoopHooksResult): string {
 
 // ─── Role landing block ────────────────────────────────────────────────────────
 
-/** Roles whose prompt block `--into <role>` renders; the tag each landing site expects (#7143). */
-const ROLE_RULES_TAGS: Record<string, string> = { executor: 'capability_executor_rules' };
+/** The tag the executor's landing site expects (#7143). */
+const EXECUTOR_RULES_TAG = 'capability_executor_rules';
 
 /**
- * Pure: the block a landing site appends to `role`'s prompt, or '' when no active contribution
- * targets it. A literal closing tag inside a fragment is escaped so it cannot end the block early.
+ * Pure: the block a landing site appends to `role`'s prompt, '' when no active contribution targets
+ * it, null for a role without a landing site here. A literal closing tag inside a fragment is escaped
+ * so it cannot end the block early.
  */
-function renderRoleRules(activeHooks: readonly ActiveHook[], role: string): string {
-  if (!Object.hasOwn(ROLE_RULES_TAGS, role)) {
-    throw new Error(`--into supports: ${Object.keys(ROLE_RULES_TAGS).join(', ')}; got "${role}"`);
-  }
-  const tag = ROLE_RULES_TAGS[role];
-  const closing = new RegExp(`<(\\s{0,20}/\\s{0,20}${tag})`, 'gi');
+function renderRoleRules(activeHooks: readonly ActiveHook[], role: string): string | null {
+  if (role !== 'executor') return null;
+  const tag = EXECUTOR_RULES_TAG;
+  const closing = new RegExp(`<(\\s*/\\s*${tag})`, 'gi');
   const fragments: string[] = [];
   for (const hook of activeHooks) {
     const inline: unknown = hook.fragment?.inline;
@@ -778,11 +777,9 @@ function cmdLoopRenderHooks(
 
   const into = typeof options['into'] === 'string' ? options['into'] : undefined;
   if (into !== undefined) {
-    let block: string;
-    try {
-      block = renderRoleRules(result.activeHooks, into);
-    } catch (err: unknown) {
-      coreError((err instanceof Error) ? err.message : String(err));
+    const block = renderRoleRules(result.activeHooks, into);
+    if (block === null) {
+      coreError(`--into supports: executor; got "${into}"`);
       return;
     }
     coreOutput(block, true, block);

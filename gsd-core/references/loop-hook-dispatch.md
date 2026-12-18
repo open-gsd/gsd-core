@@ -43,9 +43,9 @@ only where a landing site reads it:
 
 A role with a row in this table is delivered only by its landing site: never inject its contributions by hand.
 A contribution declared at a point not listed as delivered installs and renders in `activeHooks` but reaches no
-prompt. Delivery is advisory: a failed render leaves the prompt without the fragments and blocks nothing, and a
-literal closing tag inside a fragment is escaped. The verify step (`verify:pre` / `verify:post`) stays
-orchestrator-only.
+prompt; declare it at a point the table lists as delivered. Delivery is advisory: a failed render leaves the
+prompt without the fragments and blocks nothing, and a literal closing tag inside a fragment is escaped so it
+cannot end the block early. The verify step (`verify:pre` / `verify:post`) stays orchestrator-only.
 
 ### `step`
 
