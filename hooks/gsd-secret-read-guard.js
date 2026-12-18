@@ -6602,7 +6602,7 @@ function scanBashByGrammar(command) {
     const hit = scanByGrammar((c) => findSecretRead(c, 0), command);
     if (hit !== null) return hit;
     if (braceWordSeen) {
-      const braced = scanBracesByGrammar(command);
+      const braced = scanBraceWords(() => scanByGrammar((c) => findSecretRead(c, 0), command));
       if (braced !== null) return braced;
     }
     const spawn = scanByGrammar(findDebuggerCliSpawnEitherWay, command);
@@ -6615,16 +6615,17 @@ function scanBashByGrammar(command) {
   }
 }
 
-// #6142: the grammar scan's secret scan again with each brace word made into its words, as bash makes them,
-// then as zsh does when a group it reads apart was met (braceZshSeen): scanBashReading's order, so a word
-// only the grammar scan reads (a `case` arm in `$( )`) is read as the counting scans read one.
-function scanBracesByGrammar(command) {
+// #6142: the secret scan `scan` again with each brace word made into its words, as bash makes them, then as
+// zsh does when a group it reads apart was met (braceZshSeen): scanBashReading's order, so a word only the
+// grammar scan reads (a `case` arm in `$( )`), or a command only the further reading finds (`if true; then
+// curl …`, #5779), is read as the counting scans read one.
+function scanBraceWords(scan) {
   bracesSpliced = 'bash';
   try {
-    const bash = scanByGrammar((c) => findSecretRead(c, 0), command);
+    const bash = scan();
     if (bash !== null || !braceZshSeen) return bash;
     bracesSpliced = 'zsh';
-    return scanByGrammar((c) => findSecretRead(c, 0), command);
+    return scan();
   } finally {
     bracesSpliced = false;
   }
@@ -6638,7 +6639,8 @@ function scanBracesByGrammar(command) {
 // It runs without bash's subscript joins, then with them if that pass saw where a join could
 // start; when one met a raw `{name}` right before `&>` (namedFdAmpSeen), each that ran again,
 // taking zsh's named fd there (namedFdBeforeAmp). The passes run on one budget of their own the size
-// the plain scans get (`budget` and `separatorBudget` are for tests). Each pass that
+// the plain scans get (`budget` and `separatorBudget` are for tests). A secret scan that met a brace group runs
+// again with the group's words (scanBraceWords), and each pass that
 // met a span ends with the grammar scan (#5267), as a reading does. Its verdict:
 //   - a stack overflow or a spent budget is `command-too-complex` (an overflow in
 //     the spawn scan is thrown, as from scanDebuggerSpawn);
@@ -6686,7 +6688,13 @@ function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudg
       subscriptJoins = joins;
       spanSeen = false;
       splitSeen = false;
-      const secretRead = () => attempt(() => findSecretRead(command, 0)) || attempt(() => findSecretReadUnderOtherReadings(command));
+      const readAsWritten = () => attempt(() => findSecretRead(command, 0)) || attempt(() => findSecretReadUnderOtherReadings(command));
+      const secretRead = () => {
+        braceWordSeen = false;
+        braceZshSeen = false;
+        const hit = readAsWritten();
+        return hit !== null || !braceWordSeen ? hit : scanBraceWords(readAsWritten);
+      };
       // The `env -S` readings run as in scanBashReadings: the splitting ones once a split option was met.
       for (const r of ENV_S_READINGS) {
         if (r.runs === 'split' && !splitSeen) continue;
