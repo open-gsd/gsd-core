@@ -482,6 +482,9 @@ const ERROR_REASON = Object.freeze({
   REVIEW_SCOPE_APPEND_REFUSED: 'review_scope_append_refused',
   // review-scope append (#4863): the checks passed but REVIEWS.md could not be written back.
   REVIEW_SCOPE_WRITE_FAILED: 'review_scope_write_failed',
+  // milestone complete --accomplishments-file (#6175): the file is missing, not a regular file, over the size cap,
+  // not JSON, or not a valid accomplishments list; `errors` lists every problem and nothing has been changed.
+  ACCOMPLISHMENTS_FILE_INVALID: 'accomplishments_file_invalid',
   // generic
   USAGE: 'usage',
   UNKNOWN: 'unknown',
@@ -646,6 +649,8 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.REVIEW_SCOPE_PLAN_NAME_CLASH]: 'UNAVAILABLE',
   // #4863: an input document the command cannot accept, the same shape as VERIFICATION_STATUS_INVALID above.
   [ERROR_REASON.REVIEW_SCOPE_APPEND_REFUSED]: 'UNAVAILABLE',
+  // #6175: an input document the command cannot accept, the same shape as REVIEW_SCOPE_APPEND_REFUSED above.
+  [ERROR_REASON.ACCOMPLISHMENTS_FILE_INVALID]: 'UNAVAILABLE',
   // #4863: the write itself failed; no other write failure here has a closer fit than the honest FAIL default.
   [ERROR_REASON.REVIEW_SCOPE_WRITE_FAILED]: 'FAIL',
 

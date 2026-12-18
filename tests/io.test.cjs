@@ -706,6 +706,8 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   review_scope_unreadable: 'UNAVAILABLE',
   review_scope_append_refused: 'UNAVAILABLE',
   review_scope_write_failed: 'FAIL',
+  // #6175 adds the --accomplishments-file refusal of milestone complete: 42 -> 43.
+  accomplishments_file_invalid: 'UNAVAILABLE',
   security_scan_failed: 'INTERNAL',
   pick_field_absent: 'UNAVAILABLE',
   pick_output_not_json: 'UNAVAILABLE',
@@ -723,7 +725,7 @@ function expectedErrorCode3912(reasonValue, version) {
   return CODE_FOR_3912.get(outcome);
 }
 
-describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 42-member enum', () => {
+describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 43-member enum', () => {
   afterEach(() => {
     resolveContractVersion({ argv: ['node', 'x'], env: {} }); // restore v1 default
   });
