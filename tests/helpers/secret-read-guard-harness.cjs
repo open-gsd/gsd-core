@@ -6,7 +6,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fc = require('fast-check');
-const { runHook: runHookSeam, runNode } = require('./process-seam.cjs');
+const { runHook: runHookSeam, runNode, runSeamAsync } = require('./process-seam.cjs');
 const { QUICK_SPAWN_TIMEOUT_MS } = require('./timeouts.cjs');
 
 const HOOK_PATH = path.join(__dirname, '..', '..', 'hooks', 'gsd-secret-read-guard.js');
@@ -130,9 +130,16 @@ function measureInChild(hookPath, cmd, cap) {
 }
 // The command `build` returns, measured by measureInChild in a child process with coverage off
 // (an inherited NODE_V8_COVERAGE slows the scan and adds to what it allocates).
+const measureProgram = (build, cap) => `(${measureInChild})(${JSON.stringify(HOOK_PATH)}, (${build})(), ${cap});`;
 const countInChild = (build, cap) => {
-  const src = `(${measureInChild})(${JSON.stringify(HOOK_PATH)}, (${build})(), ${cap});`;
-  const r = runNode(['-e', src], { env: { ...process.env, NODE_V8_COVERAGE: '' } });
+  const r = runNode(['-e', measureProgram(build, cap)], { env: { ...process.env, NODE_V8_COVERAGE: '' } });
+  assert.equal(r.exitCode, 0, `child exit ${r.exitCode}: ${r.stderr}`);
+  return JSON.parse(r.stdout);
+};
+// #7259: countInChild without the seam's 60 s kill bound, for the row whose scan covers 1 MiB and
+// must not be killed by a loaded host. Same child program, run through runSeamAsync.
+const countInChildAsync = async (build, cap) => {
+  const r = await runSeamAsync(process.execPath, ['-e', measureProgram(build, cap)], { env: { ...process.env, NODE_V8_COVERAGE: '' } });
   assert.equal(r.exitCode, 0, `child exit ${r.exitCode}: ${r.stderr}`);
   return JSON.parse(r.stdout);
 };
@@ -222,6 +229,7 @@ module.exports = {
   grammarScan,
   measureInChild,
   countInChild,
+  countInChildAsync,
   grammarScanChild,
   grammarScanOnStack,
   ON_CRASH_ENV,

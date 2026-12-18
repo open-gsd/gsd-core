@@ -66,7 +66,7 @@ The rules that make an answer correct live in `init.cts`, a consumer, so they re
 2. **Ambiguity is refused, never guessed.** Several matches in the active directory, or matches in more than one archive, name no directory; the record carries the candidates. `find-phase` and the `init` verbs report them as `ambiguous_matches` (additive for the verbs that lack it today). Other callers take their existing not-found path.
 3. **Foreign-prefix guard.** A prefixed reference whose code is not the configured `project_code` must match exactly (`isForeignPrefixedPhaseQuery`, `src/phase-id.cts`), as #2056 requires.
 4. **Both archive layouts.** Unscoped lookups search flat `milestones/vX.Y-phases/` and workstream `milestones/ws-*/phases/` archives, in the current workspace scope (#2855).
-5. **ROADMAP fallback.** A phase the current ROADMAP lists but no directory holds gets the synthetic not-yet-created record `init` builds today. An archived match that the current ROADMAP also lists is treated as not yet created.
+5. **ROADMAP fallback.** A phase the current ROADMAP lists but no directory holds gets the synthetic not-yet-created record `init` builds today. An archived match that the current ROADMAP also lists is treated as not yet created, whether one archive or several match: rule 2's archive ambiguity applies only to a phase the current ROADMAP does not list. Rule 5 governs the record the `init` phase verbs read. `findPhaseInternal`'s directory projection resolves under rules 1–4 only, so its callers keep an archived directory the ROADMAP lists (#4801).
 6. **A named milestone is an exact scope.** For the current milestone: the active directory and the current ROADMAP window. For any other milestone: only `milestones/vX-phases/`. There is no fallback to other archives. Workstream archives carry no version and never match a named milestone.
 
 ### 3. Output contract
@@ -95,9 +95,9 @@ A drift lint, in the style of `scripts/lint-phase-id-drift.cjs` (ADR-2121), fail
 | Step | Content |
 |---|---|
 | ADR | This document; `CONTEXT.md` term facts. Doc-only. |
-| PR 1 | The owner and record in `src/phase-locator.cts`; every `findPhaseInternal` caller and the `init` verbs move onto it; the `init.cts` helpers are deleted; `SEAM.phase-resolution` claim. |
-| PR 2 | `cmdFindPhase` projects from the record, including `--milestone`; `/gsd-audit-milestone` and `/gsd-undo` updated; stale tests corrected. |
-| PR 3 | The drift lint at a zero baseline. |
+| PR 1 | The owner and record in `src/phase-locator.cts`; every `findPhaseInternal` caller and the `init` verbs move onto it; the `init.cts` helpers are deleted; `SEAM.phase-resolution` claim; the `tests/phase-locator.test.cjs` newest-archive-wins correction. |
+| PR 2 | `cmdFindPhase` projects from the record, including `--milestone`; `/gsd-audit-milestone` and `/gsd-undo` updated; the `milestone-archive`, `audit-milestone` and `undo` stale tests corrected. |
+| PR 3 | The drift lint at a zero baseline; this ADR ratified to `Accepted`. |
 
 **Done when** (ratifies this ADR):
 - [ ] `findPhaseInternal`, `cmdFindPhase` and the `init` phase verbs return the same directory for the same reference, proven by a parity test.
