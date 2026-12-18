@@ -14,6 +14,7 @@ const path = require('node:path');
 
 const { createTempGitProject, cleanup, isolateGitConfigEnv } = require('./helpers.cjs');
 const { gitOrThrow, excludeFile, readExclude, isIgnored, canSymlink, symlinkSkip } = require('./helpers/git-fixture.cjs');
+const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 const { excludeFromGit, ignoreInTree, inspectIgnoreRule } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
@@ -102,8 +103,7 @@ describe('excludeFromGit callers agree, as real git judges it (#5505, #5551)', (
     const sub = path.join(tmpDir, 'sub');
     fs.mkdirSync(planningDirOf(sub), { recursive: true });
     const before = readExclude(tmpDir);
-    process.env.GIT_TRACE = '1';
-    t.after(() => { delete process.env.GIT_TRACE; });
+    setEnvForTest(t, { GIT_TRACE: '1' });
     publishStateContract(stubProjectContext(sub), fixedDeps());
     assert.strictEqual(readExclude(tmpDir), before);
   });

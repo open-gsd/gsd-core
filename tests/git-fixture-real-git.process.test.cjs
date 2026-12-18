@@ -15,13 +15,14 @@ const path = require('path');
 const childProcess = require('node:child_process');
 
 const { OUTCOME } = require('./helpers/process-seam.cjs');
+const { SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const {
-  gitOrThrow, DEFAULT_GIT_TIMEOUT_MS, fakeGit, failedGit, interceptGit,
+  gitOrThrow, fakeGit, failedGit, interceptGit,
   excludeFile, excludeSize, isIgnored, readExclude, writeInfoAttributes, commitJsonFiles,
 } = require('./helpers/git-fixture.cjs');
 const { createTempDir, createTempGitProject, cleanup, isolateGitConfigEnv } = require('./helpers.cjs');
 
-const SPAWN_OPTS = { timeout: DEFAULT_GIT_TIMEOUT_MS };
+const SPAWN_OPTS = { timeout: SEAM_DEFAULT_TIMEOUT_MS };
 
 describe('interceptGit', () => {
   test('fakes a git spawn, passes any other command through, and is restored when the test ends', async (t) => {
