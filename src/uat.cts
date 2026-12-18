@@ -1584,7 +1584,7 @@ function checkRecordCandidate(before: string, after: string, input: RecordUatRes
   const deferred = input.result === 'skipped' && Boolean(input.deferred);
   const written = new Map(ownedRowLines(input).map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]));
   // (a) Test n, as recorded: every reader's result, the gate's reason and deferral, audit-uat's item
-  // (unless the gate also sees a resolved gap for an issue) and an issue's failed gap in both.
+  // (unless an issue's gap reads resolved, which audit-uat drops) and an issue's failed gap in both.
   for (const [name, reader] of READERS) {
     const found = rowsOf(now, reader, n);
     if (found.length !== 1 || found[0].result !== input.result) fail(`${describeReading(name, found)} after the write`);
