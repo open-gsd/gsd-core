@@ -6660,19 +6660,16 @@ function scanBraceWords(scan) {
   }
 }
 
-// The further reading of `command` (#5779, furtherReading): the secret and
-// debugger-spawn scans again, with the command resolved past the words the plain
-// walk stops at. main runs it after scanBashReadings allowed, so it can add a
-// denial and cannot lose one. It reads an `env -S` string unsplit, then split by each
-// splitting reading once it met a split option, judging the #4432 line under each.
-// It runs without bash's subscript joins, then with them if that pass saw where a join could
-// start; when one met a raw `{name}` right before `&>` (namedFdAmpSeen), each that ran again,
-// taking zsh's named fd there (namedFdBeforeAmp); when one met a run of `$` whose reading a `\$` or an even count
-// changes (dollarRunChoiceSeen), each ran again with a `\$` counted in the run (dollarRunsBlind). The passes run on one
-// budget of their own the size
-// the plain scans get (`budget` and `separatorBudget` are for tests). A secret scan that met a brace group runs
-// again with the group's words (scanBraceWords), and each pass that
-// met a span ends with the grammar scan (#5267), as a reading does. Its verdict:
+// The further reading of `command` (#5779, furtherReading): the secret and debugger-spawn scans again, with the command
+// resolved past the words the plain walk stops at. main runs it after scanBashReadings allowed, so it can add a denial
+// and cannot lose one. It reads an `env -S` string unsplit, then split by each splitting reading once it met a split
+// option, judging the #4432 line under each. It runs without bash's subscript joins, then with them if that pass saw
+// where a join could start; when one met a raw `{name}` right before `&>` (namedFdAmpSeen), each that ran again, taking
+// zsh's named fd there (namedFdBeforeAmp); when one met a run of `$` whose reading a `\$` or an even count changes
+// (dollarRunChoiceSeen), each ran again with a `\$` counted in the run (dollarRunsBlind). The passes run on one budget
+// of their own the size the plain scans get (`budget` and `separatorBudget` are for tests). A secret scan that met a
+// brace group runs again with the group's words (scanBraceWords), and each pass that met a span ends with the grammar
+// scan (#5267), as a reading does. Its verdict:
 //   - a stack overflow or a spent budget is `command-too-complex` (an overflow in
 //     the spawn scan is thrown, as from scanDebuggerSpawn);
 //   - any other error is a scan error: null, and furtherThrew set, so main gives
