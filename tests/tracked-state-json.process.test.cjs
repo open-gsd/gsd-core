@@ -27,8 +27,7 @@ const { buildStateJsonTracked, listStagedStateJsonRemovals, buildPlanningSnapsho
 const { RULES } = require('../gsd-core/bin/lib/health-diagnostic-rules/config-validation.cjs');
 
 const { publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { beginPhaseFence } = require('./helpers/begin-phase-fence.cjs');
 
 const git = (cwd, ...args) => gitOrThrow(args, { cwd });
 // `isIgnored` asks git, so a developer's global ignore must not reach any test of this file (#5470).
@@ -312,7 +311,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
   }
 
   // Real git and a real bash: begin-phase stages the untrack, so only a commit after it in the same fence leaves the wave merge a clean index.
-  test('realProcess: theBeginPhaseFenceCommitsTheMigrationItStaged', { skip: skipUnless('bash') }, (t) => {
+  test('theBeginPhaseFenceCommitsTheMigrationItStagedInARealGitRepo', { skip: skipUnless('bash') }, (t) => {
     const { tmpDir } = boundary(t, { preTracked: true, noBoundary: true });
     const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-foundation');
     fs.mkdirSync(phaseDir, { recursive: true });
@@ -320,12 +319,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: Foundation\n- [ ] w\n');
     git(tmpDir, 'add', '-A');
     git(tmpDir, 'commit', '-q', '-m', 'phase');
-    // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow fence is what runs
-    const lines = splitLines(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8'));
-    const block = scanFencedBlocks(lines).find((b) => b.closeLineIdx !== -1
-      && lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n').includes('state.begin-phase'));
-    const fence = lines.slice(block.openLineIdx + 1, block.closeLineIdx).join('\n').replaceAll('{phase_number}', '01');
-    const script = `set -u\ngsd_run() { "${toPosixPath(process.execPath)}" "${toPosixPath(TOOLS_PATH)}" "$@"; }\n${fence}`;
+    const script = `set -u\ngsd_run() { "${toPosixPath(process.execPath)}" "${toPosixPath(TOOLS_PATH)}" "$@"; }\n${beginPhaseFence()}`;
     const run = requireExited(runHook('-s', [], { interpreter: 'bash', input: script, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH }) }), 'begin-phase fence');
     assert.strictEqual(run.exitCode, 0, run.stderr);
     assert.ok(!isTracked(tmpDir), 'the index no longer holds state.json');

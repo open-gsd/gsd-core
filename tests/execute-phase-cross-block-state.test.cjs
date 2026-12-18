@@ -30,6 +30,7 @@ const { cleanup, createTempGitProject } = require('./helpers.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { beginPhaseFence } = require('./helpers/begin-phase-fence.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
@@ -388,14 +389,6 @@ describe('#6813: the regression gate excludes exactly the current phase\'s direc
 // #6258: the begin-phase block is its own shell, so it must assign every value it passes.
 describe('#6258: the STATE.md phase-start block assigns the phase number, name and plan count', () => {
   const GSD_TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
-
-  function beginPhaseFence() {
-    const lines = splitLines(fs.readFileSync(FILES.executePhase, 'utf8'));
-    const hit = scanFencedBlocks(lines).find((b) => b.closeLineIdx !== -1
-      && lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n').includes('state.begin-phase'));
-    assert.ok(hit, 'the begin-phase block must still call state.begin-phase in a fence');
-    return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).join('\n').replaceAll('{phase_number}', '01');
-  }
 
   // `gsd_run` answers the lookups from env by their --pick field and logs every call; `set -u` makes an unassigned variable an error.
   function runBegin({ name = 'Foundation Setup', nameRc = 0, beginRc = 0, count = '2', slug = 'foundation-setup', ws = '' }) {
