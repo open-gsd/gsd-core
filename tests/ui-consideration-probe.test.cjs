@@ -22,7 +22,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { cleanup, createTempDir } = require('./helpers.cjs');
 
@@ -442,7 +441,7 @@ describe('ui-consideration-probe: text_en language-aware classification (#4657)'
       { id: 'U1', text: daList, text_en: enList },
       { id: 'U2', text: daForm, text_en: enForm },
     ]));
-    const r = runNode([BUILT_SCRIPT, elementsPath], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([BUILT_SCRIPT, elementsPath]);
     throwIfFailed(r, `node ${BUILT_SCRIPT} ${elementsPath}`);
     const rep = JSON.parse(r.stdout);
     assert.equal(rep.coverage.unclassified, 0);

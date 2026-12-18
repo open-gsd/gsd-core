@@ -448,6 +448,12 @@ fi
 gsd_run query dispatch-isolation --raw --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} >/dev/null 2>&1 || true
 ```
 
+**Sequential-dispatch check (#6594):** when `ISOLATION=none` (including the auto-degrade above),
+read and execute the "Sequential-dispatch check" section of
+`gsd-core/workflows/execute-phase/steps/sequential-root-pin.md` before the `Agent()` call below.
+On `PROTECTED_SEQUENTIAL_DISPATCH`, ask its one question (plain-text list under `TEXT_MODE`) and
+do not dispatch until the check passes.
+
 Capture current HEAD before spawning (used for worktree branch check):
 ```bash
 EXPECTED_BASE=$(git rev-parse HEAD)

@@ -29,11 +29,10 @@ const { CAP_MARKER } = lifecycle;
 
 const { runHook } = require('./helpers/process-seam.cjs');
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 /** POSIX-only: make a FIFO at `p` (returns false where mkfifo is unavailable). */
 function tryMkfifoLife(p) {
   if (process.platform === 'win32') return false;
-  const res = runHook(p, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS });
+  const res = runHook(p, [], { interpreter: 'mkfifo' });
   return res.exitCode === 0;
 }
 

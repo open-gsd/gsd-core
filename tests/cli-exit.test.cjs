@@ -10,7 +10,6 @@ const {
 } = require('../scripts/lib/cli-exit.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { ensureScriptsOut } = require('./helpers/exit-code-artifact-flags.cjs');
@@ -251,7 +250,7 @@ describe('regressions', () => {
       runMain(() => { throw ${throwExpr}; });
       setImmediate(() => {});
     `;
-    return toLegacyResult(runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS }));
+    return toLegacyResult(runNode(['-e', script]));
   }
 
   describe('bug-965: unexpected throw in json-error mode emits structured envelope', () => {
@@ -373,20 +372,20 @@ describe('regressions', () => {
      */
     function spawnScriptsRun(opts) {
       return toLegacyResult(
-        runNode(['-e', driver(SCRIPTS_CLI_EXIT_PATH, opts)], { timeoutMs: PROBE_TIMEOUT_MS }),
+        runNode(['-e', driver(SCRIPTS_CLI_EXIT_PATH, opts)]),
       );
     }
 
     /** The same driver, pointed at the BUILT copy, for the parity row. */
     function spawnBuiltRun(opts) {
       return toLegacyResult(
-        runNode(['-e', driver(BUILT_CLI_EXIT_PATH, opts)], { timeoutMs: PROBE_TIMEOUT_MS }),
+        runNode(['-e', driver(BUILT_CLI_EXIT_PATH, opts)]),
       );
     }
 
     /** Run a snippet that prints JSON on stdout, and return the parsed value. */
     function readJsonFromChild(lines) {
-      const r = toLegacyResult(runNode(['-e', lines.join('\n')], { timeoutMs: PROBE_TIMEOUT_MS }));
+      const r = toLegacyResult(runNode(['-e', lines.join('\n')]));
       assert.strictEqual(r.status, 0, `child exited ${r.status}; stderr: ${r.stderr}`);
       return JSON.parse(r.stdout);
     }
@@ -709,7 +708,7 @@ describe('regressions', () => {
         `c.setJsonErrorMode(true);`,
         `c.runMain(() => { throw new TypeError('still works'); });`,
         `setImmediate(() => {});`,
-      ].join('\n')], { cwd: dir, timeoutMs: PROBE_TIMEOUT_MS }));
+      ].join('\n')], { cwd: dir }));
 
       assert.ok(
         !r.stderr.includes('MODULE_NOT_FOUND'),
@@ -914,7 +913,6 @@ describe('#3906: parity — runMain and terminateNow project identically (mandat
       `setImmediate(() => {});`,
     ].join('\n');
     return toLegacyResult(runNode(['-e', script], {
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, GSD_EXIT_CONTRACT: version },
     }));
   }
@@ -925,7 +923,6 @@ describe('#3906: parity — runMain and terminateNow project identically (mandat
       `c.terminateNow(${JSON.stringify(outcome)}, { outcome: ${JSON.stringify(outcome)} });`,
     ].join('\n');
     return toLegacyResult(runNode(['-e', script], {
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, GSD_EXIT_CONTRACT: version },
     }));
   }
@@ -1038,7 +1035,7 @@ describe('#3906: ambient GSD_EXIT_CONTRACT/--exit-contract wiring (acceptance cr
     const r = toLegacyResult(runNode(['-e', [
       `const c = require(${JSON.stringify(BUILT_CLI_EXIT_PATH)});`,
       `c.terminateNow('DEGRADED', {});`,
-    ].join('\n')], { timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' } }));
+    ].join('\n')], { env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' } }));
     assert.equal(r.status, 80, `stderr: ${r.stderr}`);
   });
 
@@ -1048,7 +1045,7 @@ describe('#3906: ambient GSD_EXIT_CONTRACT/--exit-contract wiring (acceptance cr
     const r = toLegacyResult(runNode(['-e', [
       `const c = require(${JSON.stringify(BUILT_CLI_EXIT_PATH)});`,
       `c.terminateNow('DEGRADED', {});`,
-    ].join('\n')], { timeoutMs: PROBE_TIMEOUT_MS, env }));
+    ].join('\n')], { env }));
     assert.equal(r.status, 0, `stderr: ${r.stderr}`);
   });
 
@@ -1057,7 +1054,7 @@ describe('#3906: ambient GSD_EXIT_CONTRACT/--exit-contract wiring (acceptance cr
       `const c = require(${JSON.stringify(BUILT_CLI_EXIT_PATH)});`,
       `c.runMain(() => 'DEGRADED');`,
       `setImmediate(() => {});`,
-    ].join('\n')], { timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' } }));
+    ].join('\n')], { env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' } }));
     assert.equal(r.status, 80, `stderr: ${r.stderr}`);
   });
 
@@ -1068,7 +1065,7 @@ describe('#3906: ambient GSD_EXIT_CONTRACT/--exit-contract wiring (acceptance cr
       `const c = require(${JSON.stringify(BUILT_CLI_EXIT_PATH)});`,
       `c.runMain(() => 'DEGRADED');`,
       `setImmediate(() => {});`,
-    ].join('\n')], { timeoutMs: PROBE_TIMEOUT_MS, env }));
+    ].join('\n')], { env }));
     assert.equal(r.status, 0, `stderr: ${r.stderr}`);
   });
 
@@ -1088,7 +1085,7 @@ describe('#3906: ambient GSD_EXIT_CONTRACT/--exit-contract wiring (acceptance cr
     ].join('\n'));
     const env = { ...process.env };
     delete env.GSD_EXIT_CONTRACT;
-    const r = toLegacyResult(runNode([scriptPath, '--exit-contract=v2'], { timeoutMs: PROBE_TIMEOUT_MS, env }));
+    const r = toLegacyResult(runNode([scriptPath, '--exit-contract=v2'], { env }));
     assert.equal(r.status, 80, `stderr: ${r.stderr}`);
   });
 
@@ -1103,7 +1100,7 @@ describe('#3906: ambient GSD_EXIT_CONTRACT/--exit-contract wiring (acceptance cr
     ].join('\n'));
     const env = { ...process.env };
     delete env.GSD_EXIT_CONTRACT;
-    const r = toLegacyResult(runNode([scriptPath], { timeoutMs: PROBE_TIMEOUT_MS, env }));
+    const r = toLegacyResult(runNode([scriptPath], { env }));
     assert.equal(r.status, 0, `stderr: ${r.stderr}`);
   });
 
@@ -1117,7 +1114,7 @@ describe('#3906: ambient GSD_EXIT_CONTRACT/--exit-contract wiring (acceptance cr
       `const c = require(${JSON.stringify(BUILT_CLI_EXIT_PATH)});`,
       `c.resolveContractVersion({ argv: ['node','x','--exit-contract=v1'], env: {} });`,
       `c.terminateNow('DEGRADED', {});`,
-    ].join('\n')], { timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' } }));
+    ].join('\n')], { env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' } }));
     assert.equal(
       r.status, 0,
       `an explicit resolveContractVersion('v1') call must beat a later ambient GSD_EXIT_CONTRACT=v2 read; stderr: ${r.stderr}`,
@@ -1129,7 +1126,7 @@ describe('#3906: ambient GSD_EXIT_CONTRACT/--exit-contract wiring (acceptance cr
       `const c = require(${JSON.stringify(BUILT_CLI_EXIT_PATH)});`,
       `c.runMain(() => 'DEGRADED');`,
       `setImmediate(() => {});`,
-    ].join('\n')], { timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: 'v3' } }));
+    ].join('\n')], { env: { ...process.env, GSD_EXIT_CONTRACT: 'v3' } }));
     assert.equal(r.status, 1, `expected the generic-throw exit code 1; stderr: ${r.stderr}`);
     assert.ok(
       /unrecognized exit-contract version/.test(r.stderr),
@@ -1146,7 +1143,7 @@ describe('#3906: ambient GSD_EXIT_CONTRACT/--exit-contract wiring (acceptance cr
     const r = toLegacyResult(runNode(['-e', [
       `const c = require(${JSON.stringify(BUILT_CLI_EXIT_PATH)});`,
       `c.terminateNow('DEGRADED', {});`,
-    ].join('\n')], { timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: 'v3' } }));
+    ].join('\n')], { env: { ...process.env, GSD_EXIT_CONTRACT: 'v3' } }));
     assert.equal(r.status, 70, `expected INTERNAL (70); stderr: ${r.stderr}`);
     assert.ok(
       /unrecognized exit-contract version/.test(r.stderr),
@@ -1172,7 +1169,7 @@ describe('#3912: gsd-tools dispatcher splices --exit-contract=<v> regardless of 
   const GSD_TOOLS_BIN = path.resolve(__dirname, '../gsd-core/bin/gsd-tools.cjs');
 
   function run(args, options = {}) {
-    return toLegacyResult(runNode([GSD_TOOLS_BIN, ...args], { timeoutMs: PROBE_TIMEOUT_MS, ...options }));
+    return toLegacyResult(runNode([GSD_TOOLS_BIN, ...args], { ...options }));
   }
 
   // Fixture: a temp dir with a `.planning/` directory but no `STATE.md`, so
@@ -1292,7 +1289,7 @@ describe('#3912: gsd-tools dispatcher splices --exit-contract=<v> regardless of 
 
 describe('#3906: terminateNow', () => {
   function spawnTerminateNow(lines) {
-    return toLegacyResult(runNode(['-e', lines.join('\n')], { timeoutMs: PROBE_TIMEOUT_MS }));
+    return toLegacyResult(runNode(['-e', lines.join('\n')]));
   }
 
   test('HOOK_DENY exits 2 with the payload written to stdout', () => {
@@ -1518,7 +1515,6 @@ describe('#3906: terminateNow', () => {
       `const big = 'x'.repeat(n);`,
       `c.terminateNow('PASS', { big });`,
     ].join('\n')], {
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, PROBE_BIG_PAYLOAD_SIZE: String(size) },
     }));
     assert.equal(r.status, 0, `stderr: ${r.stderr}`);
@@ -1570,7 +1566,7 @@ describe('#3906: terminateNow', () => {
       const r = toLegacyResult(runNode(['-e', [
         `const c = require(${JSON.stringify(BUILT_CLI_EXIT_PATH)});`,
         `c.terminateNow('FAIL', {});`,
-      ].join('\n')], { timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: 'v3' } }));
+      ].join('\n')], { env: { ...process.env, GSD_EXIT_CONTRACT: 'v3' } }));
       assert.equal(r.status, 70, `expected INTERNAL (70), not a Node crash / silent v1; stderr: ${r.stderr}`);
       assert.notEqual(r.status, 1, 'FAIL under a valid v1 resolution would exit 1 — 70 proves the invalid version was not silently accepted as v1');
     });
@@ -1634,7 +1630,7 @@ describe('#3906: runMain stays drain-then-exit (the reason two terminators exist
       `process.on('exit', () => { fs.writeSync(1, 'ON_EXIT_FIRED\\n'); });`,
       `setTimeout(() => { fs.writeSync(1, 'TIMER_FIRED\\n'); }, 20);`,
       `c.runMain(() => 'FAIL');`,
-    ].join('\n')], { timeoutMs: PROBE_TIMEOUT_MS }));
+    ].join('\n')]));
 
     assert.equal(r.status, 1, `expected exit 1 from FAIL; stderr: ${r.stderr}`);
     // If runMain had hard-exited (like terminateNow), the 20ms timer below
@@ -1739,7 +1735,7 @@ describe('#3906: cross-copy — the built copy and the scripts copy agree', () =
       `  hasTerminateNow: typeof c.terminateNow,`,
       `  hasRunMain: typeof c.runMain,`,
       `}));`,
-    ].join('\n')], { cwd: dir, timeoutMs: PROBE_TIMEOUT_MS }));
+    ].join('\n')], { cwd: dir }));
 
     assert.ok(!r.stderr.includes('MODULE_NOT_FOUND'), `unexpected require failure; stderr: ${r.stderr}`);
     assert.equal(r.status, 0, `stderr: ${r.stderr}`);
@@ -1756,7 +1752,7 @@ describe('#3906: cross-copy — the built copy and the scripts copy agree', () =
       `  built: built.getContractVersion(),`,
       `  scripts: scripts.getContractVersion(),`,
       `}));`,
-    ].join('\n')], { timeoutMs: PROBE_TIMEOUT_MS }));
+    ].join('\n')]));
 
     assert.equal(r.status, 0, `stderr: ${r.stderr}`);
     assert.deepEqual(
@@ -1799,7 +1795,7 @@ describe('#3911: hooks/lib/cli-exit.js loads and terminates with no build presen
     const r = toLegacyResult(runNode(['-e', [
       `const c = require(${JSON.stringify(copiedExit)});`,
       `c.terminateNow('PASS', { ok: true, from: 'hooks-standalone' });`,
-    ].join('\n')], { cwd: dir, timeoutMs: PROBE_TIMEOUT_MS }));
+    ].join('\n')], { cwd: dir }));
 
     assert.ok(
       !r.stderr.includes('MODULE_NOT_FOUND'),
@@ -1814,7 +1810,7 @@ describe('#3911: hooks/lib/cli-exit.js loads and terminates with no build presen
     const r = toLegacyResult(runNode(['-e', [
       `const c = require(${JSON.stringify(copiedExit)});`,
       `c.terminateNow('HOOK_DENY', { reason: 'blocked-by-guard', from: 'hooks-standalone' });`,
-    ].join('\n')], { cwd: dir, timeoutMs: PROBE_TIMEOUT_MS }));
+    ].join('\n')], { cwd: dir }));
 
     assert.ok(
       !r.stderr.includes('MODULE_NOT_FOUND'),
@@ -1838,7 +1834,7 @@ describe('#3911: hooks/lib/cli-exit.js loads and terminates with no build presen
     const before = toLegacyResult(runNode(['-e', [
       `const c = require(${JSON.stringify(copiedExit)});`,
       `process.stdout.write(JSON.stringify({ hasTerminateNow: typeof c.terminateNow }));`,
-    ].join('\n')], { cwd: dir, timeoutMs: PROBE_TIMEOUT_MS }));
+    ].join('\n')], { cwd: dir }));
     assert.equal(before.status, 0, `stderr: ${before.stderr}`);
     assert.deepEqual(JSON.parse(before.stdout), { hasTerminateNow: 'function' });
 
@@ -1850,7 +1846,7 @@ describe('#3911: hooks/lib/cli-exit.js loads and terminates with no build presen
     try {
       const missing = toLegacyResult(runNode(['-e', [
         `require(${JSON.stringify(copiedExit)});`,
-      ].join('\n')], { cwd: dir, timeoutMs: PROBE_TIMEOUT_MS }));
+      ].join('\n')], { cwd: dir }));
       assert.notEqual(missing.status, 0, 'require must fail once the sibling registry is removed');
       assert.ok(
         missing.stderr.includes('MODULE_NOT_FOUND') || missing.stderr.includes('Cannot find module'),
@@ -1868,7 +1864,7 @@ describe('#3911: hooks/lib/cli-exit.js loads and terminates with no build presen
     const after = toLegacyResult(runNode(['-e', [
       `const c = require(${JSON.stringify(copiedExit)});`,
       `process.stdout.write(JSON.stringify({ hasTerminateNow: typeof c.terminateNow }));`,
-    ].join('\n')], { cwd: dir, timeoutMs: PROBE_TIMEOUT_MS }));
+    ].join('\n')], { cwd: dir }));
     assert.equal(after.status, 0, `stderr: ${after.stderr}`);
     assert.deepEqual(JSON.parse(after.stdout), { hasTerminateNow: 'function' });
   });
@@ -1957,7 +1953,7 @@ describe('#3911: the --check guards for the new hooks/lib artifacts can actually
     fs.copyFileSync(registryGenerator.DEFAULT_SH_OUTPUT_PATH, copiedShOut);
 
     fs.appendFileSync(copiedHooksOut, '\n// corrupted-by-A3-test\n');
-    const r = toLegacyResult(runNode([GEN_EXIT_CODE_REGISTRY, '--check', ...args], { timeoutMs: PROBE_TIMEOUT_MS }));
+    const r = toLegacyResult(runNode([GEN_EXIT_CODE_REGISTRY, '--check', ...args]));
     assert.notEqual(r.status, 0, `--check must fail on a corrupted artifact; stderr: ${r.stderr}`);
     assert.ok(
       r.stderr.includes(copiedHooksOut) && r.stderr.includes('hooks'),
@@ -1965,7 +1961,7 @@ describe('#3911: the --check guards for the new hooks/lib artifacts can actually
     );
 
     fs.writeFileSync(copiedHooksOut, original);
-    const restored = toLegacyResult(runNode([GEN_EXIT_CODE_REGISTRY, '--check', ...args], { timeoutMs: PROBE_TIMEOUT_MS }));
+    const restored = toLegacyResult(runNode([GEN_EXIT_CODE_REGISTRY, '--check', ...args]));
     assert.equal(restored.status, 0, `--check must pass again once the artifact is restored; stderr: ${restored.stderr}`);
 
     // The property this whole test exists to prove: the committed file was
@@ -2078,7 +2074,6 @@ describe('#3912: pending-outcome cell (runMain precedence + parity)', () => {
     ].join('\n');
     // Under v2, DEGRADED alone would project to 80; PASS must win with 0.
     const r = toLegacyResult(runNode(['-e', script], {
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' },
     }));
     assert.equal(r.status, 0, `explicit PASS return must win over the pending DEGRADED cell; stderr: ${r.stderr}`);
@@ -2092,7 +2087,6 @@ describe('#3912: pending-outcome cell (runMain precedence + parity)', () => {
       `setImmediate(() => {});`,
     ].join('\n');
     const r = toLegacyResult(runNode(['-e', script], {
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' },
     }));
     assert.equal(r.status, 42, `explicit numeric return must win over the pending DEGRADED cell; stderr: ${r.stderr}`);
@@ -2104,7 +2098,7 @@ describe('#3912: pending-outcome cell (runMain precedence + parity)', () => {
       `c.runMain(() => undefined);`,
       `setImmediate(() => {});`,
     ].join('\n');
-    const r = toLegacyResult(runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS }));
+    const r = toLegacyResult(runNode(['-e', script]));
     assert.equal(r.status, 0, `stderr: ${r.stderr}`);
   });
 
@@ -2116,11 +2110,11 @@ describe('#3912: pending-outcome cell (runMain precedence + parity)', () => {
       `setImmediate(() => {});`,
     ].join('\n');
     const v1 = toLegacyResult(runNode(['-e', script], {
-      timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: 'v1' },
+      env: { ...process.env, GSD_EXIT_CONTRACT: 'v1' },
     }));
     assert.equal(v1.status, 0, `stderr: ${v1.stderr}`);
     const v2 = toLegacyResult(runNode(['-e', script], {
-      timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' },
+      env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' },
     }));
     assert.equal(v2.status, 80, `stderr: ${v2.stderr}`);
   });
@@ -2142,11 +2136,11 @@ describe('#3912: pending-outcome cell (runMain precedence + parity)', () => {
       `setImmediate(() => {});`,
     ].join('\n');
     const v1 = toLegacyResult(runNode(['-e', script], {
-      timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: 'v1' },
+      env: { ...process.env, GSD_EXIT_CONTRACT: 'v1' },
     }));
     assert.equal(v1.status, 1, `an already-set non-zero exitCode must not be clobbered down to DEGRADED's v1 projection (0); stderr: ${v1.stderr}`);
     const v2 = toLegacyResult(runNode(['-e', script], {
-      timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' },
+      env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' },
     }));
     assert.equal(v2.status, 1, `an already-set non-zero exitCode must not be clobbered by DEGRADED's v2 projection (80) either; stderr: ${v2.stderr}`);
   });
@@ -2167,7 +2161,7 @@ describe('#3912: pending-outcome cell (runMain precedence + parity)', () => {
       `  viaScripts: scripts.getPendingOutcome(),`,
       `  viaHooks: hooks.getPendingOutcome(),`,
       `}));`,
-    ].join('\n')], { timeoutMs: PROBE_TIMEOUT_MS }));
+    ].join('\n')]));
     assert.strictEqual(r.status, 0, `stderr: ${r.stderr}`);
     assert.deepStrictEqual(
       JSON.parse(r.stdout),
@@ -2185,7 +2179,7 @@ describe('#3912: pending-outcome cell (runMain precedence + parity)', () => {
           `c.runMain(() => undefined);`,
           `setImmediate(() => {});`,
         ].join('\n')], {
-          timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: version },
+          env: { ...process.env, GSD_EXIT_CONTRACT: version },
         }));
         const expected = version === 'v1' ? 0 : 80;
         assert.equal(

@@ -12,7 +12,6 @@ const path = require('node:path');
 
 const { createTempDir, cleanup, TEST_ENV_BASE } = require('./helpers.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 // Workflows plus the shipped references they splice into their own fences.
@@ -52,7 +51,7 @@ function invocations(calls, gsdWs) {
     // reported "unexpected EOF while looking for matching ')'" on the last call line, where the file form reads it whole.
     const scriptFile = path.join(dir, 'calls.sh');
     fs.writeFileSync(scriptFile, `${script}\n`);
-    const r = runHook(posix(scriptFile), [], { interpreter: 'sh', cwd: dir, timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, ...TEST_ENV_BASE } });
+    const r = runHook(posix(scriptFile), [], { interpreter: 'sh', cwd: dir, env: { ...process.env, ...TEST_ENV_BASE } });
     assert.equal(r.exitCode, 0, r.stderr);
     out = fs.readFileSync(outFile, 'utf8');
   } finally {
