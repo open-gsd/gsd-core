@@ -3967,7 +3967,7 @@ function cmdWorktreeManifestPath(cwd: string, args: string[] = [], deps: Record<
   const phaseArg = flag('--phase');
 
   if (!phaseDir && !phaseArg) {
-    writeErr('Usage: worktree manifest-path (--phase-dir <dir> | --phase <phase-id>) [--wave <n>] [--raw]\n');
+    ioMod.writeUsageRefusal(writeErr, 'Usage: worktree manifest-path (--phase-dir <dir> | --phase <phase-id>) [--wave <n>] [--raw]\n');
     if (!isRaw) {
       write(`${JSON.stringify({ ok: false, reason: 'missing_phase_arg', error: 'Usage: worktree manifest-path (--phase-dir <dir> | --phase <phase-id>) [--wave <n>] [--raw]' }, null, 2)}\n`);
     }
