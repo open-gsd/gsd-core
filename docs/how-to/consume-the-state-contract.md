@@ -224,7 +224,7 @@ stays staged for you to commit. Each scope decides for itself: a copy whose own 
 `commit_docs` is `false`, or whose `.gitignore` holds a `!` rule for the file, stays tracked,
 even when a sibling workstream or project beside it is migrated. So does a copy whose
 `.gitignore` is a symlink or another file that is not a regular file, is larger than 1 MiB, or
-holds edits of your own that are not committed yet (staging it would take them). GSD never
+holds edits of your own that are not staged yet (staging it would take them). With a staged edit, GSD untracks the copy but leaves the change out of its own commits. GSD never
 writes through a symlinked `.gitignore`, and it applies the same check to `.git/info/exclude`.
 A teammate whose tracked copy is modified (the usual case) cannot pull that commit
 (`Your local changes ... would be overwritten by merge`): they run
