@@ -98,6 +98,18 @@ describe('security_audit_phase: config key registration and validation', () => {
 });
 
 describe('security_audit_phase: config template default', () => {
+  test('config new-project seeds workflow.security_audit_phase false in the written config.json', () => {
+    const dir = createTempProject();
+    try {
+      const result = runGsdTools(['config-new-project', '{}'], dir);
+      assert.ok(result.success, `config-new-project should succeed: ${result.error}`);
+      const cfg = JSON.parse(fs.readFileSync(path.join(dir, '.planning', 'config.json'), 'utf8'));
+      assert.strictEqual(cfg.workflow.security_audit_phase, false);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
   test('config template ships security_audit_phase default false', () => {
     const template = JSON.parse(fs.readFileSync(CONFIG_TEMPLATE_PATH, 'utf-8'));
     assert.strictEqual(
