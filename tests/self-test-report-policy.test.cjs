@@ -17,7 +17,6 @@ const fc = require('fast-check');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const {
   REASON,
   EXCERPT_MAX,
@@ -537,7 +536,6 @@ describe('main(): environment wiring and exit code', () => {
     }
     const result = runNode([SCRIPT], {
       cwd: dir,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: {
         PATH: process.env.PATH,
         MAINTAINERS_FILE: maintainersFile,

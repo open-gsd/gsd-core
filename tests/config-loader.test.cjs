@@ -801,7 +801,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempProject, cleanup, TOOLS_PATH, TEST_ENV_BASE, installSpawnHome } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 /**
  * Run gsd-tools and return { stdout, stderr, status }.
@@ -815,7 +814,6 @@ function runWithStderr(args, cwd, env = {}) {
     // these suites assert are stderr-clean (TEST_ENV_BASE only BLANKS the
     // var; an empty string falls through to the real homedir).
     env: { ...process.env, ...TEST_ENV_BASE, GSD_HOME: installSpawnHome(), ...env },
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
   return {
     stdout: result.stdout || '',

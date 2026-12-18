@@ -2063,7 +2063,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const DRIFT_LINT = path.join(ROOT, 'scripts', 'lint-shell-command-projection-drift.cjs');
@@ -2071,7 +2070,6 @@ const DRIFT_LINT = path.join(ROOT, 'scripts', 'lint-shell-command-projection-dri
 function runLint(targetFile) {
   const result = runNode([DRIFT_LINT, targetFile], {
     cwd: ROOT,
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
   result.status = result.exitCode;
   return result;

@@ -511,8 +511,13 @@ assert.equal(r.exitCode, 0);
 | `runNode(argv, opts)` | `process.execPath` |
 | `runGit(argv, opts)` | `git` |
 | `runHook(scriptPath, argv, opts)` | `opts.interpreter` (default `process.execPath`; pass `'bash'` for a shell script) |
+| `runSeamAsync(command, argv, opts)` | `command`, asynchronously; returns a Promise of the same union; no kill bound (#7259) |
+| `runGitAsync(argv, opts)` | `git`, asynchronously, as `runGit` without a kill bound (#7259) |
 
-`opts`: `{ cwd, env, input, timeoutMs, killSignal, interpreter }`.
+`opts` for the sync primitives: `{ cwd, env, input, timeoutMs, killSignal, interpreter }`. The async
+primitives take `{ cwd, env, input }` and apply the sync per-stream output cap (1 MiB of raw
+bytes, so a child past it is `BUFFER_OVERFLOW`); passing them `timeoutMs` or `holdStdin` throws a
+`TypeError` rather than being ignored.
 
 Every call returns the same discriminated union — `{ outcome, exitCode, stdout, stderr, timedOut,
 signal, killed, code }` — and **never throws** for a child's exit code, a timeout, a buffer
@@ -525,8 +530,13 @@ assert.equal(r.timedOut, true);
 
 Two rules the seam enforces for you:
 
-- **Every call is timeout-bounded.** `timeoutMs` defaults to 60s; there is no unbounded path. An
-  unbounded subprocess is an indefinite hang, and it is how macOS CI silently stops reporting.
+- **The sync primitives are timeout-bounded; the async ones prevent hangs instead.** `runNode`,
+  `runGit` and `runHook` carry the `timeoutMs` backstop (default 60s). `runSeamAsync` and
+  `runGitAsync` carry no kill bound, for work that legitimately outlasts it on a loaded host.
+  They close stdin (or write `input` once and end it), apply the seam's non-interactive
+  environment, and write an in-flight marker for the child and a stall record when it is slow.
+  A subprocess that can wait on stdin, a prompt or the network with none of that is an indefinite
+  hang, and it is how macOS CI silently stops reporting.
 - **`outcome` distinguishes cases that look identical.** A timeout and a `maxBuffer` overflow both
   report `exitCode: null` and `signal: 'SIGTERM'`, differing only in `code` (`ETIMEDOUT` vs
   `ENOBUFS`). Branch on `outcome`, never on `signal`.
@@ -541,9 +551,9 @@ local helper and delegate the spawn to the seam.
 the only bound: completion decides, and a child that is killed fails through `requireExited`
 (#7148). `local/spawn-timeout-below-backstop` reports a `timeout`/`timeoutMs` below the backstop;
 the existing sites are counted in `eslint-rules/spawn-timeout-below-backstop.baseline.json` and
-migrated by #7152. The class-norm constants in `tests/helpers/timeouts.cjs` (`PROBE_TIMEOUT_MS`,
-`GIT_TIMEOUT_MS`, `BUILD_TIMEOUT_MS`, `INSTALL_TIMEOUT_MS`) that sit below the backstop are
-grandfathered by that baseline pending #7152; do not add new uses. Write a local timeout constant
+migrated by #7174. The class-norm constants in `tests/helpers/timeouts.cjs` (`GIT_TIMEOUT_MS`,
+`BUILD_TIMEOUT_MS`, `INSTALL_TIMEOUT_MS`) that sit below the backstop are
+grandfathered by that baseline pending #7174; do not add new uses. Write a local timeout constant
 only for a bound ABOVE the backstop (a real `tsc` compile, a `regen:derived` run, ...), give it its
 own name, never a `timeouts.cjs` export name, and state the evidence that the command needs it.
 
