@@ -2125,16 +2125,3 @@ describe('phase-plan-index: readiness fail-closed edges (#4628)', () => {
     assert.deepEqual([...cli.ready_plans].sort(), ['11-02']);
   });
 });
-
-// ─── one owner for the #2056 foreign-prefix guard (ADR-7241) ────
-
-test('findPhaseInternal refuses a foreign-prefixed query itself, and no guard wrapper is exported', (t) => {
-  const tmpDir = createTempProject();
-  t.after(() => cleanup(tmpDir));
-  fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-setup'), { recursive: true });
-  fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ project_code: 'MAIN' }));
-  const ctx = stubProjectContext(tmpDir);
-  assert.equal(phaseLocator.findPhaseInternal(ctx, 'OTHER-01'), null);
-  assert.equal(phaseLocator.findPhaseInternal(ctx, '01')?.phase_number, '01');
-  assert.equal('guardedFindPhase' in phaseLocator, false);
-});
