@@ -161,6 +161,21 @@ describe('executor.guard (#6216): verify-only, fails closed with exit 42', () =>
     assert.ok(failed(res).includes('head-attached'));
   });
 
+  test('names a branch with no commits yet as such, and a detached HEAD as detached', (t) => {
+    const { tmp, wt } = mkFixture(t);
+    git(['checkout', '-q', '--orphan', 'agent-unborn'], wt);
+    const unborn = run(['executor.guard'], wt, tmp);
+    assert.equal(unborn.exitCode, GUARD_EXIT_CODE);
+    assert.ok(failed(unborn).includes('head-attached'));
+    assert.match(unborn.error, /FATAL: executor\.guard head-attached: HEAD is on 'agent-unborn', which has no commits yet/);
+    assert.doesNotMatch(unborn.error, /detached/);
+
+    git(['checkout', '-q', '--detach', 'main'], wt);
+    const detached = run(['executor.guard'], wt, tmp);
+    assert.equal(detached.exitCode, GUARD_EXIT_CODE);
+    assert.match(detached.error, /FATAL: executor\.guard head-attached: HEAD is detached or unreadable/);
+  });
+
   test('requires the agent namespace in a linked worktree unless --sequential', (t) => {
     const { tmp, wt } = mkFixture(t, { agentBranch: 'feature/login' });
     const isolated = run(['executor.guard'], wt, tmp);

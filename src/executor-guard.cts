@@ -325,7 +325,10 @@ export function evaluateGuard(
             ? `the worktree of ${opts.invokedFrom} could not be read: git rev-parse --show-toplevel failed`
             : attached && head !== ''
             ? `HEAD is on '${branch}'`
-            : headStops.length > 0 ? `HEAD could not be read: ${headStops.join('; ')}` : 'HEAD is detached or unreadable',
+            : headStops.length > 0 ? `HEAD could not be read: ${headStops.join('; ')}`
+            : attached && headResult !== null && headResult.exitCode === 1
+            ? `HEAD is on '${branch}', which has no commits yet`
+            : 'HEAD is detached or unreadable',
     });
   }
 
