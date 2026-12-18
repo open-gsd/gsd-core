@@ -1372,8 +1372,14 @@ function comparePlanIds(a: string, b: string): number {
 }
 
 // A `**Wave N**` group header the dependency annotator writes (`**Wave 2** *(blocked on Wave 1 completion)*`), or a
-// hand-written one (`**Wave 1: Name**`, `Wave 1:`): it sits inside the plan list and does not end it.
-const PLAN_LIST_WAVE_HEADER_RE = /^\*{0,2}Wave\s+\d+\b/i;
+// hand-written one (`**Wave 1: Name**`, `Wave 1:`, `Wave 1: Name`): it sits inside the plan list and does not end it.
+// The whole line must be the label, so a prose line that only starts with "Wave N" (`Wave 2 ships after 1.`,
+// `**Wave 9** is deferred`) ends the list.
+const PLAN_LIST_WAVE_HEADER_RE = /^(?:\*\*Wave\s+\d+\b[^*\n]*\*\*(?:[ \t]+\*\([^\n]*\)\*)?|Wave\s+\d+[ \t]*:[^\n]*)[ \t\r]*$/i;
+
+// A CommonMark thematic break (`---`, `***`, `* * *`, `- - -`, `___`): it ends the plan list, though `* * *` and
+// `- - -` start like a bullet.
+const THEMATIC_BREAK_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t\r]*$/;
 
 /**
  * #6171: merge plan rows into the plan list that follows a `Plans:` anchor, and drop the `TBD ... to break down` stub
@@ -1384,7 +1390,8 @@ const PLAN_LIST_WAVE_HEADER_RE = /^\*{0,2}Wave\s+\d+\b/i;
  * `*` bullet, or an unrelated checkbox (`- [ ] 2026-11-21 release`). Each missing row goes before the first existing
  * row whose id sorts after it, else after the last row (and that row's indented detail lines); a loose list
  * (blank lines between rows of one wave) keeps its blank-line separators, and rows are written in the list's own line ending
- * (`cr`). The list ends at a heading or prose line, not at a Wave header or an indented detail line.
+ * (`cr`). The list ends at a heading, a thematic break or a prose line (one that only starts with "Wave N"
+ * included), not at a Wave label line or an indented detail line.
  * A list with no real row (only the stub, or unrelated checkboxes) takes the rows at the stub's position, else
  * directly under the anchor, in plan-id order.
  */
@@ -1403,7 +1410,7 @@ function mergePlanRows(
   for (let i = 1; i < lines.length; i++) {
     const l = lines[i];
     if (l.trim() === '') continue;
-    if (!fenced.has(i) && /^#{1,6}\s/.test(l)) break;
+    if (!fenced.has(i) && (/^#{1,6}\s/.test(l) || THEMATIC_BREAK_RE.test(l))) break;
     if (fenced.has(i) || /^[ \t]/.test(l) || /^[-*+][ \t]/.test(l) || PLAN_LIST_WAVE_HEADER_RE.test(l)) { regionEnd = i + 1; continue; }
     break;
   }
