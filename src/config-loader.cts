@@ -1082,7 +1082,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
   // write-back for every existing caller.
   const persist = options['persist'] !== false;
   const quiet = options['quiet'] === true;
-  // The one place `quiet` is honoured: every stderr diagnostic of this read goes through it.
+  // `quiet` is honoured here for every stderr diagnostic of this read, and by the `quiet` argument of `probeGitIgnored`.
   const warn = (emit: () => void): void => { if (!quiet) emit(); };
   // NOTE: loadConfigResolved resolves from cwd AS-IS (no walk-up).
   // Callers that need ancestor-anchoring (e.g. cmdAgentSkills) must do so
