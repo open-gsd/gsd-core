@@ -22,10 +22,13 @@ const path = require('node:path');
 const { ExitError, runMain } = require('./lib/cli-exit.cjs');
 const { escapeRegex: escapeRegExp } = require('../gsd-core/bin/lib/pattern.cjs');
 const { normalizeEol } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { QUICK_CELL_VERSIONS } = require('../gsd-core/bin/lib/quick-cell-versions.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const WORKFLOWS_DIR = path.join(ROOT, 'gsd-core', 'workflows');
 const CONTRACT_PATH = path.join(ROOT, 'gsd-core', 'bin', 'lib', 'loop-host-contract.cjs');
+const REFERENCE_PATH = path.join(ROOT, 'gsd-core', 'references', 'loop-hook-dispatch.md');
 
 // The five step workflows in pipeline order
 const STEP_WORKFLOWS = [
@@ -34,7 +37,9 @@ const STEP_WORKFLOWS = [
     file: 'plan-phase.md',
     step: 'plan',
     auxiliaryHosts: [
-      { file: 'quick.md', point: 'plan:pre', kinds: ['contribution'], into: 'planner' },
+      // #6533 (ADR-6178 D5): the legacy seam. Scanned with every gsd:quick-cell region removed, counting only
+      // `--context quick-legacy` calls, so the annotated `--context quick` dispatch cannot stand in for it.
+      { file: 'quick.md', point: 'plan:pre', kinds: ['contribution'], into: 'planner', context: 'quick-legacy' },
     ],
   },
   {
@@ -459,15 +464,17 @@ function buildContract(workflowsDir) {
       }
       dispatchTexts.push(auxiliaryContent);
 
-      const wiredPoints = scanWiredPoints(auxiliaryContent);
+      const scanned = auxiliary.context ? scanContextKinds(auxiliaryContent, auxiliary.into, auxiliary.context) : null;
+      const wiredPoints = scanned ? new Set(scanned.keys()) : scanWiredPoints(auxiliaryContent);
       if (!wiredPoints.has(auxiliary.point)) {
         allErrors.push(
-          auxiliary.file + ': auxiliary host missing expected point "' + auxiliary.point + '"',
+          auxiliary.file + ': auxiliary host missing expected point "' + auxiliary.point + '"' +
+          (auxiliary.context ? ' (a `--context ' + auxiliary.context + '` call outside every gsd:quick-cell region)' : ''),
         );
         continue;
       }
 
-      const wiredKinds = scanWiredKinds(auxiliaryContent, auxiliary.into).get(auxiliary.point) || new Set();
+      const wiredKinds = (scanned || scanWiredKinds(auxiliaryContent, auxiliary.into)).get(auxiliary.point) || new Set();
       for (const kind of auxiliary.kinds) {
         if (!wiredKinds.has(kind)) {
           allErrors.push(
@@ -509,7 +516,7 @@ function buildContract(workflowsDir) {
  * @param {object[]} contract
  * @returns {string}
  */
-function serializeContract(contract) {
+function serializeContract(contract, quickContract = buildQuickHostContract()) {
   const lines = [];
 
   lines.push("'use strict';");
@@ -520,14 +527,290 @@ function serializeContract(contract) {
   lines.push(' * ADR-894 §3 — Loop Host Contract, generated from workflow markers.');
   lines.push(' * 13 points: discuss:pre/post, plan:pre/post, execute:pre/wave:pre/wave:post/post,');
   lines.push(' * verify:pre/post, ship:pre/post, review:pre. Per-step agentRoles and coreArtifacts.');
+  lines.push(' * QUICK_HOST_CONTRACT (ADR-6178 D5): the logical quick hosts\' cells, from gsd:quick-cell markers.');
   lines.push(' */');
   lines.push('');
   lines.push('const LOOP_HOST_CONTRACT = ' + JSON.stringify(contract, null, 2) + ';');
   lines.push('');
-  lines.push('module.exports = { LOOP_HOST_CONTRACT };');
+  lines.push('const QUICK_HOST_CONTRACT = ' + JSON.stringify(quickContract, null, 2) + ';');
+  lines.push('');
+  lines.push('module.exports = { LOOP_HOST_CONTRACT, QUICK_HOST_CONTRACT };');
   lines.push('');
 
   return lines.join('\n');
+}
+
+
+// ─── Logical quick hosts (#6533, ADR-6178 D5) ────────────────────────────────
+
+/**
+ * The logical quick hosts: a workflow plus its step files. Each `gsd:quick-cell` marker in them declares cells of the
+ * host, and the generator proves each against the call that follows it. Increment 1 declares the `quick` host only;
+ * the `quick-batch` host arrives with its first cell (increment 3).
+ */
+const QUICK_HOSTS = [
+  {
+    host: 'quick',
+    main: 'quick.md',
+    stepsDir: 'quick',
+    // The file a cell's gating mode places it in (D5 "The gating mode is declared and checked").
+    modeFiles: { always: 'quick.md', discuss: 'quick/steps/discussion-phase.md', validate: 'quick/steps/quick-verification.md' },
+  },
+];
+const QUICK_KINDS = ['step', 'gate', 'contribution'];
+const QUICK_TARGETS = ['planner', 'orchestrator'];
+const QUICK_CELL_MODES = ['always', 'discuss', 'validate'];
+const QUICK_CONTEXTS = ['quick', 'quick-legacy', 'quick-batch-legacy'];
+const QUICK_MARKER_RE = /<!--\s*gsd:quick-cell\b(.*?)-->/;
+const CONTEXT_FLAG_RE = /--context(?:=|\s+)(\S+)/;
+// A section end, counted only outside code fences: an ATX heading, a `<step`/`</step>` tag, a gsd:section marker.
+const SECTION_END_RE = /^\s{0,3}#{1,6}(?:\s|$)|^\s*<\/?step\b|<!--\s*\/?gsd:section\b/;
+
+/** Parse one marker's attributes; throws on an unknown key, a repeated key or a malformed pair. */
+function parseQuickMarker(attrs, where) {
+  const out = {};
+  for (const pair of attrs.trim().split(/\s+/).filter(Boolean)) {
+    const m = /^([a-z]+)=([^\s=]+)$/.exec(pair);
+    if (!m) throw new Error(where + ': malformed gsd:quick-cell attribute "' + pair + '"');
+    if (!['host', 'point', 'kinds', 'into', 'mode'].includes(m[1])) throw new Error(where + ': unknown gsd:quick-cell key "' + m[1] + '"');
+    if (Object.prototype.hasOwnProperty.call(out, m[1])) throw new Error(where + ': gsd:quick-cell key "' + m[1] + '" given twice');
+    out[m[1]] = m[2];
+  }
+  return out;
+}
+
+/**
+ * Scan one quick host file: its markers (outside fences), its render calls (anywhere: the calls sit in bash fences)
+ * and its section ends (outside fences). Lines are 0-based.
+ */
+function scanQuickHostFile(text) {
+  const lines = text.split(/\r?\n/);
+  const fenced = new Array(lines.length).fill(false);
+  for (const block of scanFencedBlocks(lines)) {
+    for (let i = block.openLineIdx; i <= Math.min(block.closeLineIdx, lines.length - 1); i++) fenced[i] = true;
+  }
+  const markers = [];
+  const calls = [];
+  const sectionEnds = [];
+  lines.forEach((line, i) => {
+    const marker = !fenced[i] && QUICK_MARKER_RE.exec(line);
+    if (marker) markers.push({ line: i, attrs: marker[1] });
+    const call = /loop render-hooks\s+([a-z:]+)/.exec(line);
+    if (call) {
+      const ctx = CONTEXT_FLAG_RE.exec(line);
+      calls.push({ line: i, point: call[1], context: ctx ? ctx[1] : null });
+    }
+    if (!fenced[i] && !marker && SECTION_END_RE.test(line)) sectionEnds.push(i);
+  });
+  // Consecutive marker lines form one group, which governs the next dispatch call.
+  const groups = [];
+  for (const m of markers) {
+    const last = groups[groups.length - 1];
+    if (last && last.markers[last.markers.length - 1].line === m.line - 1) last.markers.push(m);
+    else groups.push({ start: m.line, markers: [m] });
+  }
+  for (let g = 0; g < groups.length; g++) {
+    const group = groups[g];
+    const lastMarker = group.markers[group.markers.length - 1].line;
+    const nextGroup = g + 1 < groups.length ? groups[g + 1].start : lines.length;
+    const sectionEnd = sectionEnds.find((i) => i > lastMarker);
+    const limit = Math.min(nextGroup, sectionEnd === undefined ? lines.length : sectionEnd);
+    const own = calls.find((c) => c.line > lastMarker);
+    group.own = own && own.line < limit ? own : null;
+    const after = group.own ? calls.find((c) => c.line > group.own.line) : undefined;
+    group.end = Math.min(limit, after ? after.line : lines.length);
+  }
+  return { lines, calls, groups };
+}
+
+/** The text with every gsd:quick-cell region blanked out (line count kept), for the legacy auxiliary scan. */
+function stripQuickCellRegions(text) {
+  const { lines, groups } = scanQuickHostFile(text);
+  const out = lines.slice();
+  for (const group of groups) for (let i = group.start; i < group.end; i++) out[i] = '';
+  return out.join('\n');
+}
+
+/**
+ * Per point, the kinds the `--context <context>` calls of `text` dispatch, with every gsd:quick-cell region removed
+ * first (ADR-6178 D5, the legacy seam). Each call's dispatch text runs to the next render call of any context.
+ */
+function scanContextKinds(text, expectedInto, context) {
+  // A line naming the result of a `--context quick` render (`QUICK_PLAN_PRE_JSON`) is annotated dispatch text even
+  // outside a quick-cell region (the planner prompt), so it never credits a legacy call.
+  const annotatedVars = [...text.matchAll(/\b([A-Z][A-Z0-9_]*)=\$\(gsd_run loop render-hooks [^\n]*--context[ =]quick(?=\s|$)/gm)].map((v) => v[1]);
+  const namesAnnotated = (line) => annotatedVars.some((v) => new RegExp(`\\b${v}\\b`).test(line));
+  const stripped = stripQuickCellRegions(text).split('\n').map((line) => (namesAnnotated(line) ? '' : line)).join('\n');
+  const sites = [];
+  const re = new RegExp(CALL_SITE_RE.source, 'g');
+  let m;
+  while ((m = re.exec(stripped)) !== null) {
+    const lineEnd = stripped.indexOf('\n', m.index);
+    const line = stripped.slice(m.index, lineEnd === -1 ? stripped.length : lineEnd);
+    const ctx = CONTEXT_FLAG_RE.exec(line);
+    sites.push({ point: m[1], start: m.index, context: ctx ? ctx[1] : null });
+  }
+  const result = new Map();
+  sites.forEach((site, i) => {
+    if (site.context !== context) return;
+    const end = i + 1 < sites.length ? sites[i + 1].start : Math.min(stripped.length, site.start + 6000);
+    if (!result.has(site.point)) result.set(site.point, new Set());
+    for (const kind of coveredKindsInRegion(stripped.slice(site.start, end), expectedInto)) result.get(site.point).add(kind);
+  });
+  return result;
+}
+
+const walkMarkdown = (dir) => (fs.existsSync(dir)
+  ? fs.readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .flatMap((e) => (e.isDirectory() ? walkMarkdown(path.join(dir, e.name)) : e.name.endsWith('.md') ? [path.join(dir, e.name)] : []))
+  : []);
+
+/**
+ * Build QUICK_HOST_CONTRACT from the quick hosts' markers: `[{ host, cells: [{ point, kind, into, mode, file }] }]`.
+ * Throws with every problem found: a malformed marker, a region that does not hold its `--context quick` call and the
+ * dispatch text for each listed kind, a quick call outside every region, a `--context` that is not a literal quick
+ * context, a cell the version table lacks or gates on another mode, a marker outside the file its mode names, or a
+ * cell declared twice.
+ *
+ * @param {string} [workflowsDir]
+ * @param {{ versions?: ReadonlyArray<object> }} [options]  The version table (defaults to quick-cell-versions.cjs).
+ */
+function buildQuickHostContract(workflowsDir, options = {}) {
+  const resolvedDir = workflowsDir !== undefined ? workflowsDir : WORKFLOWS_DIR;
+  const versions = options.versions || QUICK_CELL_VERSIONS;
+  const errors = [];
+  const contract = [];
+  for (const hostDef of QUICK_HOSTS) {
+    const cells = [];
+    const seen = new Set();
+    const files = [path.join(resolvedDir, hostDef.main), ...walkMarkdown(path.join(resolvedDir, hostDef.stepsDir))];
+    for (const abs of files) {
+      const rel = path.relative(resolvedDir, abs).split(path.sep).join('/');
+      let text;
+      try {
+        text = fs.readFileSync(abs, 'utf8');
+      } catch (err) {
+        errors.push('Could not read quick host file ' + rel + ': ' + String(err.message));
+        continue;
+      }
+      const { lines, calls, groups } = scanQuickHostFile(text);
+      for (const call of calls) {
+        if (!QUICK_CONTEXTS.includes(call.context)) {
+          errors.push(rel + ':' + (call.line + 1) + ': a quick host render call must pass a literal --context ' +
+            QUICK_CONTEXTS.join(', ') + ' (got ' + (call.context === null ? 'none' : JSON.stringify(call.context)) + ')');
+        }
+      }
+      const owned = new Set();
+      for (const group of groups) {
+        const where = rel + ':' + (group.start + 1);
+        if (!group.own) {
+          errors.push(where + ': gsd:quick-cell region ends before any dispatch call');
+          continue;
+        }
+        owned.add(group.own.line);
+        if (group.own.context !== 'quick') {
+          errors.push(where + ': the call a gsd:quick-cell region governs must be a `--context quick` call (got ' +
+            JSON.stringify(group.own.context) + ' at line ' + (group.own.line + 1) + ')');
+          continue;
+        }
+        const dispatch = lines.slice(group.own.line, group.end).join('\n');
+        for (const m of group.markers) {
+          const mWhere = rel + ':' + (m.line + 1);
+          let attrs;
+          try {
+            attrs = parseQuickMarker(m.attrs, mWhere);
+          } catch (err) {
+            errors.push(String(err.message));
+            continue;
+          }
+          const kinds = (attrs.kinds || '').split(',').filter(Boolean);
+          const problems = [];
+          if (attrs.host !== hostDef.host) problems.push('host must be "' + hostDef.host + '" (got ' + JSON.stringify(attrs.host) + ')');
+          if (!CANONICAL_POINTS.includes(attrs.point)) problems.push('unknown point ' + JSON.stringify(attrs.point));
+          if (kinds.length === 0 || kinds.some((k) => !QUICK_KINDS.includes(k)) || new Set(kinds).size !== kinds.length) problems.push('kinds must be distinct values of ' + QUICK_KINDS.join(', '));
+          if (kinds.includes('contribution') && kinds.length > 1) problems.push('contribution is listed beside another kind');
+          if (kinds.includes('contribution') && !QUICK_TARGETS.includes(attrs.into)) problems.push('a contribution marker needs into= one of ' + QUICK_TARGETS.join(', '));
+          if (!kinds.includes('contribution') && attrs.into !== undefined) problems.push('a step/gate marker takes no into=');
+          if (!QUICK_CELL_MODES.includes(attrs.mode)) problems.push('mode must be one of ' + QUICK_CELL_MODES.join(', '));
+          if (problems.length > 0) {
+            errors.push(mWhere + ': invalid gsd:quick-cell marker: ' + problems.join('; '));
+            continue;
+          }
+          if (group.own.point !== attrs.point) {
+            errors.push(mWhere + ': the region\'s `--context quick` call renders ' + group.own.point + ', not ' + attrs.point);
+            continue;
+          }
+          const into = kinds[0] === 'contribution' ? attrs.into : null;
+          const covered = coveredKindsInRegion(dispatch, into || undefined);
+          for (const kind of kinds) {
+            if (!covered.has(kind)) {
+              errors.push(mWhere + ': the region dispatches no `kind == "' + kind + '"` hooks' + (into ? ' targeted `into == "' + into + '"`' : '') + ' after its call');
+              continue;
+            }
+            const row = versions.find((v) => v.host === hostDef.host && v.point === attrs.point && v.kind === kind && (v.into || null) === into);
+            if (!row) {
+              errors.push(mWhere + ': cell ' + attrs.point + ' ' + kind + (into ? ' into ' + into : '') + ' has no row in gsd-core/bin/lib/quick-cell-versions.cjs');
+              continue;
+            }
+            if (row.mode !== attrs.mode) {
+              errors.push(mWhere + ': cell ' + attrs.point + ' ' + kind + ' is gated on mode=' + row.mode + ' in the version table, not mode=' + attrs.mode);
+              continue;
+            }
+            if (hostDef.modeFiles[attrs.mode] !== rel) {
+              errors.push(mWhere + ': a mode=' + attrs.mode + ' cell belongs in ' + hostDef.modeFiles[attrs.mode] + ', not ' + rel);
+              continue;
+            }
+            const key = [attrs.point, kind, into || ''].join(' ');
+            if (seen.has(key)) {
+              errors.push(mWhere + ': cell ' + attrs.point + ' ' + kind + (into ? ' into ' + into : '') + ' is declared twice');
+              continue;
+            }
+            seen.add(key);
+            cells.push({ point: attrs.point, kind, into, mode: attrs.mode, file: rel });
+          }
+        }
+      }
+      for (const call of calls) {
+        if (call.context === 'quick' && !owned.has(call.line)) {
+          errors.push(rel + ':' + (call.line + 1) + ': a `--context quick` call outside every gsd:quick-cell region');
+        }
+      }
+    }
+    contract.push({ host: hostDef.host, cells });
+  }
+  if (errors.length > 0) {
+    throw new Error('Quick host contract generation failed:\n' + errors.map((e) => '  ' + e).join('\n'));
+  }
+  return contract;
+}
+
+const QUICK_MATRIX_START = '<!-- QUICK-HOST-MATRIX:START (generated by scripts/gen-loop-host-contract.cjs from the quick-cell markers and gsd-core/bin/lib/quick-cell-versions.cjs; do not edit) -->';
+const QUICK_MATRIX_END = '<!-- QUICK-HOST-MATRIX:END -->';
+
+/** The quick matrix table: one row per cell, with its call-site file and first version. */
+function renderQuickMatrix(quickContract, versions) {
+  const rows = ['| Host | Point | Kind | Target | Gated on | Call site | Since |', '|---|---|---|---|---|---|---|'];
+  for (const { host, cells } of quickContract) {
+    for (const c of cells) {
+      const row = versions.find((v) => v.host === host && v.point === c.point && v.kind === c.kind && (v.into || null) === (c.into || null));
+      rows.push('| `' + host + '` | `' + c.point + '` | ' + c.kind + ' | ' + (c.into ? '`' + c.into + '`' : '—') + ' | ' + c.mode +
+        ' | `' + c.file + '` | ' + (row ? row.since : '?') + ' |');
+    }
+  }
+  return rows.join('\n');
+}
+
+/** `text` with the region between QUICK_MATRIX_START and QUICK_MATRIX_END regenerated; throws when a marker is missing. */
+function syncQuickMatrixRegion(text, quickContract, versions) {
+  const start = text.indexOf(QUICK_MATRIX_START);
+  const end = text.indexOf(QUICK_MATRIX_END);
+  if (start === -1 || end === -1 || end < start) {
+    throw new Error('gsd-core/references/loop-hook-dispatch.md: missing the quick matrix region markers (' + QUICK_MATRIX_START + ' … ' + QUICK_MATRIX_END + ')');
+  }
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const body = renderQuickMatrix(quickContract, versions).split('\n').join(eol);
+  return text.slice(0, start + QUICK_MATRIX_START.length) + eol + body + eol + text.slice(end);
 }
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
@@ -563,6 +846,22 @@ function main() {
       throw new ExitError(1);
     }
 
+    const reference = fs.readFileSync(REFERENCE_PATH, 'utf8');
+    let synced;
+    try {
+      synced = syncQuickMatrixRegion(reference, buildQuickHostContract(), QUICK_CELL_VERSIONS);
+    } catch (err) {
+      process.stderr.write(String(err.message) + '\n');
+      throw new ExitError(1);
+    }
+    if (normalizeEol(synced) !== normalizeEol(reference)) {
+      process.stderr.write(
+        'gsd-core/references/loop-hook-dispatch.md has a stale quick matrix region. Run:\n' +
+        '  node scripts/gen-loop-host-contract.cjs --write\n',
+      );
+      throw new ExitError(1);
+    }
+
     process.stdout.write('gsd-core/bin/lib/loop-host-contract.cjs is up to date.\n');
   } else if (flag === '--write') {
     let contract;
@@ -576,6 +875,12 @@ function main() {
     fs.mkdirSync(path.dirname(CONTRACT_PATH), { recursive: true });
     fs.writeFileSync(CONTRACT_PATH, content, 'utf8');
     process.stdout.write('Wrote ' + CONTRACT_PATH + '\n');
+    const reference = fs.readFileSync(REFERENCE_PATH, 'utf8');
+    const synced = syncQuickMatrixRegion(reference, buildQuickHostContract(), QUICK_CELL_VERSIONS);
+    if (synced !== reference) {
+      fs.writeFileSync(REFERENCE_PATH, synced, 'utf8');
+      process.stdout.write('Wrote ' + REFERENCE_PATH + '\n');
+    }
   } else {
     // Default: print to stdout
     let contract;
@@ -829,6 +1134,14 @@ module.exports = {
   scanWiredKinds,
   getWiredKinds,
   HOOK_KINDS,
+  QUICK_HOSTS,
+  buildQuickHostContract,
+  scanContextKinds,
+  stripQuickCellRegions,
+  renderQuickMatrix,
+  syncQuickMatrixRegion,
+  QUICK_MATRIX_START,
+  QUICK_MATRIX_END,
 };
 
 // ─── CLI entry point ──────────────────────────────────────────────────────────

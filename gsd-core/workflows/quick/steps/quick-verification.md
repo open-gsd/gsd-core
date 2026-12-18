@@ -52,6 +52,8 @@ The query is **total** over the closed VerificationStatus set (#5118): beyond th
 | `gaps_found` | Display gap summary, offer: 1) Re-run executor to fix gaps, 2) Accept as-is. Store `$VERIFICATION_STATUS = "Gaps"` |
 | anything else — `missing`, `stale`, `unparseable`, `phase_dir_not_found` | Do **not** improvise a result. Report that verification produced no usable status, naming `$STATUS`, then offer: 1) Re-run the verifier, 2) Accept as-is without verification. Store `$VERIFICATION_STATUS = "Unverified (${STATUS})"` |
 
+**Re-run executor to fix gaps (`gaps_found`, ADR-6178 D2):** run Step 6 again under the same isolation (an isolated re-run spawns a new executor worktree and merges it back as Step 6 does). When it succeeds (the executor returned success and, when isolated, its merge-back succeeded), the annotated `execute:post` dispatch at the end of Step 6 runs again, then this verification runs again. Whether Step 6.25 runs again is unchanged.
+
 > **Why the status only, and not `next_action` / `next_command`.** The query projects those two for
 > the phase pipeline — they name `execute-phase`, `plan-phase --gaps` and `verify-work`, and they
 > append a phase-number argument taken from the directory basename. A quick task directory is named

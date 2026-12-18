@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 104 | 104 | 104 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 105 | 105 | 105 | 0 | 0 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 32 | 32 | 32 | 0 | 0 |
@@ -147,7 +147,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `learnings.query` | [CLI-TOOLS.md#learnings--the-global-knowledge-store](../CLI-TOOLS.md#learnings--the-global-knowledge-store) | Reference | 1/1 | — |
 | `list-seeds` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
 | `list-todos` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
-| `loop.render-hooks` | [CLI-TOOLS.md#loop-hooks](../CLI-TOOLS.md#loop-hooks) | Reference | 4/4 | — |
+| `loop.render-hooks` | [CLI-TOOLS.md#loop-hooks](../CLI-TOOLS.md#loop-hooks) | Reference | 7/7 | — |
 | `migrate-config` | [CLI-TOOLS.md#config-commands](../CLI-TOOLS.md#config-commands) | Reference | n/a | — |
 | `milestone.archive-quick` | [CLI-TOOLS.md#milestone-commands](../CLI-TOOLS.md#milestone-commands) | Reference | 1/1 | — |
 | `milestone.complete` | [CLI-TOOLS.md#milestone-complete-refuses-an-untrustworthy-window](../CLI-TOOLS.md#milestone-complete-refuses-an-untrustworthy-window) | Reference | 8/8 | — |
@@ -161,6 +161,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `prompt-budget` | [CLI-TOOLS.md#prompt-budget](../CLI-TOOLS.md#prompt-budget) | Reference | 12/12 | — |
 | `quick-tasks-append` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 5/5 | — |
 | `quick-tasks-migrate` | [CLI-TOOLS.md#quick-tasks-migrate](../CLI-TOOLS.md#quick-tasks-migrate) | Reference | n/a | — |
+| `quick-tasks-task-json` | [CLI-TOOLS.md#quick-tasks-task-json](../CLI-TOOLS.md#quick-tasks-task-json) | Reference | 2/2 | — |
 | `record-dispatch-isolation` | [CLI-TOOLS.md#executor-routing-and-dispatch-identity](../CLI-TOOLS.md#executor-routing-and-dispatch-identity) | Reference | 7/7 | — |
 | `research-plan` | [CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache](../CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache) | Reference | 1/1 | — |
 | `research-store.get` | [CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache](../CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache) | Reference | 1/1 | — |

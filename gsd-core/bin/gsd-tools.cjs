@@ -34,6 +34,10 @@
  *   list-todos [area]                  Count and enumerate pending todos
  *   list-seeds [status]                List captured seeds (optional status filter)
  *   verify-path-exists <path>          Check file/directory existence
+ *   quick-tasks-task-json --quick-id <id> --quick-modes <set>
+ *                                      Write the quick task's TASK.json when an
+ *                                      annotated hook is scheduled (#6533);
+ *                                      the description is read from stdin.
  *   quick-tasks-migrate                Migrate STATE.md's "Quick Tasks Completed"
  *                                      table onto the canonical schema (#3730).
  *                                      No-op when absent or already canonical.
@@ -242,6 +246,10 @@
  *                                        [--after-fingerprint <phaseDir>] (#5105: skip verify:post
  *                                        steps whose declared artifact already exists in phaseDir)
  *                                        Returns JSON envelope { point, activeHooks, rendered }
+ *                                        [--context quick|quick-legacy|quick-batch-legacy] (#6533, ADR-6178:
+ *                                        filter by executionContexts; default is the phase loop)
+ *                                        [--quick <quick_id> --quick-modes <set>] required with, and only with,
+ *                                        --context quick, which adds the quickContext key (null when no hook)
  *                                        Valid points: discuss:pre/post, plan:pre/post,
  *                                        execute:pre/wave:pre/wave:post/post, verify:pre/post, ship:pre/post
  *                                        --runtime: override the auto-detected runtime (#2003) so the config
@@ -1549,6 +1557,17 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   function routeVerifyPathExists({ args, cwd, raw, error, ctx }) {
     parseNamedArgsOrExit(args, specFor('verify-path-exists'), error);
     commands.cmdVerifyPathExists(invokingDirCtx(cwd, ctx), args[1], raw);
+  }
+
+  // #6533 (ADR-6178 D3): decide whether this quick task schedules an annotated hook, and write its TASK.json when
+  // it does. The description is read from stdin, and only when the file is written.
+  function routeQuickTasksTaskJson({ args, raw, error, ctx }) {
+    const parsed = parseNamedArgsOrExit(args, specFor('quick-tasks-task-json'), error);
+    loopResolver.cmdQuickTasksTaskJson(ctx, {
+      quickId: parsed['quick-id'],
+      quickModes: parsed['quick-modes'],
+      readDescription: () => fs.readFileSync(0, 'utf8'),
+    }, raw);
   }
 
   function routeQuickTasksMigrate({ args, cwd, raw, ctx }) {
@@ -4210,6 +4229,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
               activeCap: loopValue('active-cap'),
               runtime: loopValue('runtime'),
               afterFingerprint: loopValue('after-fingerprint'),
+              // #6533 (ADR-6178 D1, D3): the render's context and, with --context quick, the quick task.
+              context: loopValue('context'),
+              quick: loopValue('quick'),
+              quickModes: loopValue('quick-modes'),
             });
           } else {
             error(
@@ -5557,6 +5580,7 @@ const HOST_COMMAND_ROUTERS = {
     'list-seeds': routeListSeeds,
     'verify-path-exists': routeVerifyPathExists,
     'quick-tasks-append': routeQuickTasksAppend,
+    'quick-tasks-task-json': routeQuickTasksTaskJson,
     'quick-tasks-migrate': routeQuickTasksMigrate,
     // #3676 (Phase 4, epic #3344): quick-batch coordination verbs.
     'quick-batch': routeQuickBatchCommand,
@@ -5948,7 +5972,7 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   'from-gsd2, frontmatter, gap-analysis, generate-claude-md, generate-claude-profile, ' +
   'generate-dev-preferences, generate-slug, graphify, history-digest, init, intel, lane-evidence-clear, lane-evidence-persist, lane-evidence-read, ' +
   'capability, classify-confidence, git, learnings, list-seeds, list-todos, loop, milestone, package-legitimacy, phase, phase-plan-index, phases, planning, profile-questionnaire, ' +
-  'profile-sample, progress, project-instruction-file, prompt-budget, quick-batch, quick-tasks-append, quick-tasks-migrate, requirements, research-plan, research-store, resolve-granularity, resolve-model, restore-custom-files, roadmap, runtime-identity, scaffold, smart-entry, state, ' +
+  'profile-sample, progress, project-instruction-file, prompt-budget, quick-batch, quick-tasks-append, quick-tasks-migrate, quick-tasks-task-json, requirements, research-plan, research-store, resolve-granularity, resolve-model, restore-custom-files, roadmap, runtime-identity, scaffold, smart-entry, state, ' +
   'config-set-model-profile, dispatch-capacity, dispatch-isolation, dispatch-should-flatten, inspect-dispatch-isolation, record-dispatch-isolation, estimate-calibrate, estimate-calibration, estimate-check, resolve-agent, resolve-dispatch-type, ' +
   'resolve-execution, review-lane, review-scope, select-revert-commits, skill-manifest, skills-root, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, uat, update-context, verification, websearch, windows, ' +
   'task, template, user-story, validate, verify, verify-path-exists, verify-summary, eval, workstream, worktree\n\n' +

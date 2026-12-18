@@ -586,6 +586,7 @@
       "quick-batch-command-router.cjs",
       "quick-batch-dispatch.cjs",
       "quick-batch.cjs",
+      "quick-cell-versions.cjs",
       "quick-resume.cjs",
       "read-only-git-env.cjs",
       "real-home-guard.cjs",

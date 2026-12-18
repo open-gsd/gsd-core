@@ -119,6 +119,23 @@ Choose the hook kind that matches the behaviour:
 
 Declare file artefact flow with `produces` and `consumes`. The registry uses those arrays to order hooks and to reject unsatisfied dependencies.
 
+### Run a hook in `/gsd-quick`
+
+A hook without `executionContexts` keeps running where it always did: in the phase loop and at
+`/gsd-quick`'s legacy call sites. To dispatch it as part of a quick task with the quick arguments,
+add `"executionContexts": ["phase", "quick"]` (or `["quick"]` for quick tasks only); to keep it out
+of every quick call site, add `["phase"]`. An annotated hook must use a cell the quick host
+publishes, listed in the generated quick matrix of
+[`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md#quick-tasks): `plan:pre`
+steps, gates and planner contributions, and `execute:post` steps and gates. Raise the manifest's
+`engines.gsd` floor to the version that table names, since an older GSD would never dispatch it.
+A command step or query gate receives `--quick "<quick_id>" --quick-modes "<set>"` instead of
+`--phase`; a skill, agent or agent-verdict gate receives the `quickContext` object of
+`loop render-hooks <point> --context quick --quick <quick_id> --quick-modes <set>`. Either can read
+the description from `<quick_id>-TASK.json` in the task directory, when the task wrote one. It may run more
+than once for one task, so make it idempotent. See the
+[`executionContexts` reference](../reference/capability-manifest.md#executioncontexts).
+
 ### Check the point dispatches your kind
 
 A point having a call site does not mean it dispatches every kind. Each host workflow decides, per

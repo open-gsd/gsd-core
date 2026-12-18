@@ -1,0 +1,594 @@
+'use strict';
+
+/**
+ * #6533 (ADR-6178 increment 1): hooks that list `"quick"` in `executionContexts` (annotated) run in `/gsd-quick`
+ * at `plan:pre` and `execute:post` with the quick context; `["phase"]` hooks never run on a quick path; the render,
+ * the `quick-tasks-task-json` verb and the validator refuse what the ADR refuses.
+ *
+ * The capabilities are installed overlays under a temporary GSD_HOME and every check drives the real CLI or the
+ * exported seam. The quick cells ship in 1.26.0, after this tree's package.json version, so an overlay that
+ * declares that floor loads only on a host at it: `withHost` passes loadRegistry's own `hostVersion` option.
+ */
+
+const { describe, test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const { createTempProject, createTempDir, cleanup, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
+const { quickHookCallLines, recordInvocations, evalAssignments } = require('./helpers/quick-render-calls.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { resolveAtFileOutput } = require('../gsd-core/bin/lib/io.cjs');
+const loader = require('../gsd-core/bin/lib/capability-loader.cjs');
+const validator = require('../gsd-core/bin/lib/capability-validator.cjs');
+const registryGenerator = require('../scripts/gen-capability-registry.cjs');
+const loopResolver = require('../gsd-core/bin/lib/loop-resolver.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+
+const HOST_VERSION = '1.26.0';
+const QUICK_ID = '260101-abc';
+const SLUG = 'demo-task';
+const BOTH = ['phase', 'quick'];
+
+function withHost(fn) {
+  const original = loader.loadRegistry;
+  loader.loadRegistry = (options = {}) => original({ ...options, hostVersion: HOST_VERSION });
+  try {
+    return fn();
+  } finally {
+    loader.loadRegistry = original;
+  }
+}
+
+const manifest = (id, extra) => ({
+  id,
+  role: 'feature',
+  version: '1.0.0',
+  title: id,
+  description: 'ADR-6178 fixture',
+  tier: 'standard',
+  requires: [],
+  runtimeCompat: { supported: ['*'], unsupported: [] },
+  skills: [],
+  agents: [],
+  hooks: [],
+  config: {},
+  steps: [],
+  contributions: [],
+  gates: [],
+  ...extra,
+});
+const step = (point, command, executionContexts, more = {}) => ({
+  point, ref: { command }, produces: [], consumes: [], onError: 'skip', ...(executionContexts ? { executionContexts } : {}), ...more,
+});
+const contribution = (point, into, inline, executionContexts) => ({
+  point, into, produces: [], consumes: [], fragment: { inline }, ...(executionContexts ? { executionContexts } : {}),
+});
+const gate = (point, query, executionContexts, more = {}) => ({
+  point, check: { query }, blocking: false, onError: 'skip', ...(executionContexts ? { executionContexts } : {}), ...more,
+});
+
+const ANNOTATED = manifest('quick-demo', {
+  engines: { gsd: '>=1.26.0' },
+  steps: [step('plan:pre', 'demo plan-pre', BOTH), step('execute:post', 'demo execute-post', BOTH)],
+  contributions: [contribution('plan:pre', 'planner', 'ANNOTATED PLANNER FRAGMENT', BOTH)],
+  gates: [gate('plan:pre', 'demo-plan-gate', BOTH), gate('execute:post', 'demo-post-gate', BOTH, { blocking: true, onError: 'halt' })],
+});
+const QUICK_ONLY = manifest('quick-only', {
+  engines: { gsd: '>=1.26.0' },
+  steps: [step('execute:post', 'only execute-post', ['quick'])],
+});
+const PHASE_ONLY = manifest('phase-only', {
+  steps: [step('execute:post', 'phase execute-post', ['phase'])],
+  contributions: [contribution('plan:pre', 'planner', 'PHASE-ONLY FRAGMENT', ['phase'])],
+});
+const LEGACY = manifest('legacy-demo', {
+  steps: [step('execute:post', 'legacy execute-post')],
+  contributions: [contribution('plan:pre', 'planner', 'LEGACY FRAGMENT')],
+});
+const FIXTURE_IDS = new Set([ANNOTATED.id, QUICK_ONLY.id, PHASE_ONLY.id, LEGACY.id]);
+
+let project;
+let taskDir;
+let homeAll;
+let homeUnannotated;
+
+function installHome(prefix, manifests) {
+  const home = createTempDir(prefix);
+  for (const m of manifests) {
+    const dir = path.join(home, '.gsd', 'capabilities', m.id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'capability.json'), JSON.stringify(m));
+  }
+  return home;
+}
+
+function cli(argv, { home = homeAll, stdin, cwd = project } = {}) {
+  return withHost(() => require(TOOLS_PATH).runCliSync({ argv, cwd, env: { ...process.env, ...TEST_ENV_BASE, GSD_HOME: home }, stdin }));
+}
+
+function json(r, label) {
+  assert.equal(r.exitCode, 0, `${label}: ${r.stderr}`);
+  return JSON.parse(resolveAtFileOutput(r.stdout.trim()));
+}
+
+const ours = (hooks) => hooks.filter((h) => FIXTURE_IDS.has(h.capId));
+const names = (hooks) => ours(hooks).map((h) => `${h.capId}:${h.kind}`).sort();
+const listing = (dir) => fs.readdirSync(dir).sort();
+const posix = (p) => p.split(path.sep).join('/');
+
+function inProcess(point, options, home = homeAll) {
+  const saved = process.env.GSD_HOME;
+  process.env.GSD_HOME = home;
+  try {
+    return withHost(() => loopResolver.resolveActiveHooksForPoint(resolveProjectContext(project), point, options));
+  } finally {
+    if (saved === undefined) delete process.env.GSD_HOME;
+    else process.env.GSD_HOME = saved;
+  }
+}
+
+before(() => {
+  project = createTempProject('gsd-6533-ctx-');
+  fs.writeFileSync(path.join(project, '.planning', 'ROADMAP.md'), '# Roadmap\n');
+  taskDir = path.join(project, '.planning', 'quick', `${QUICK_ID}-${SLUG}`);
+  fs.mkdirSync(taskDir, { recursive: true });
+  homeAll = installHome('gsd-6533-home-all-', [ANNOTATED, QUICK_ONLY, PHASE_ONLY, LEGACY]);
+  homeUnannotated = installHome('gsd-6533-home-plain-', [PHASE_ONLY, LEGACY]);
+});
+
+after(() => {
+  cleanup(project);
+  cleanup(homeAll);
+  cleanup(homeUnannotated);
+});
+
+describe('#6533 the context filter of resolveActiveHooksForPoint (ADR-6178 D1)', () => {
+  test('control: every fixture capability loads, so the unqualified phase render sees the hooks that run in the phase loop', () => {
+    assert.ok(names(inProcess('execute:post', {}).activeHooks).includes('quick-demo:step'));
+  });
+
+  test('the default (phase) result holds unannotated, ["phase"] and ["phase","quick"] hooks and never a ["quick"] hook', () => {
+    assert.deepEqual(names(inProcess('execute:post', {}).activeHooks),
+      ['legacy-demo:step', 'phase-only:step', 'quick-demo:gate', 'quick-demo:step']);
+  });
+
+  test('context quick holds only the hooks that list "quick"', () => {
+    assert.deepEqual(names(inProcess('execute:post', { context: 'quick' }).activeHooks),
+      ['quick-demo:gate', 'quick-demo:step', 'quick-only:step']);
+  });
+
+  test('context quick-legacy holds only unannotated hooks', () => {
+    assert.deepEqual(names(inProcess('execute:post', { context: 'quick-legacy' }).activeHooks), ['legacy-demo:step']);
+    assert.deepEqual(names(inProcess('plan:pre', { context: 'quick-legacy' }).activeHooks), ['legacy-demo:contribution']);
+  });
+
+  test('context quick-batch-legacy holds unannotated and annotated hooks, never a ["phase"] one', () => {
+    assert.deepEqual(names(inProcess('plan:pre', { context: 'quick-batch-legacy' }).activeHooks),
+      ['legacy-demo:contribution', 'quick-demo:contribution', 'quick-demo:gate', 'quick-demo:step']);
+  });
+
+  test('an unknown context is refused', () => {
+    assert.throws(() => inProcess('plan:pre', { context: 'quick-batch' }));
+  });
+});
+
+describe('#6533 loop render-hooks --context (ADR-6178 D1, D3)', () => {
+  const quickArgs = (point, id = QUICK_ID, modes = 'none') => ['loop', 'render-hooks', point, '--context', 'quick', '--quick', id, '--quick-modes', modes, '--raw'];
+
+  test('with no annotated hook at the point it returns the empty envelope with quickContext null, also for a task with no directory', () => {
+    for (const id of [QUICK_ID, '260101-zzz']) {
+      const envelope = json(cli(quickArgs('execute:post', id), { home: homeUnannotated }), `no annotated hook, ${id}`);
+      assert.deepEqual(envelope.activeHooks, []);
+      assert.equal(envelope.rendered, '_No active hooks at execute:post._');
+      assert.equal(envelope.quickContext, null);
+    }
+  });
+
+  test('with an annotated hook it returns the hooks listing "quick" and the quick context object', () => {
+    const envelope = json(cli(quickArgs('execute:post', QUICK_ID, 'discuss,validate')), 'annotated');
+    assert.deepEqual(names(envelope.activeHooks), ['quick-demo:gate', 'quick-demo:step', 'quick-only:step']);
+    assert.deepEqual(envelope.quickContext, {
+      quick_id: QUICK_ID,
+      task_dir: posix(fs.realpathSync(taskDir)),
+      task_file: null,
+      cwd: posix(fs.realpathSync(project)),
+      modes: ['discuss', 'validate'],
+      batch_id: null,
+      planning: null,
+      items: null,
+    });
+  });
+
+  test('task_file names <quick_id>-TASK.json when it exists, and the render never reads it', () => {
+    const file = path.join(taskDir, `${QUICK_ID}-TASK.json`);
+    fs.writeFileSync(file, 'not json: the render must not read it');
+    try {
+      const envelope = json(cli(quickArgs('plan:pre')), 'with TASK.json');
+      assert.equal(envelope.quickContext.task_file, posix(fs.realpathSync(file)));
+      assert.deepEqual(envelope.quickContext.modes, []);
+    } finally {
+      cleanup(file);
+    }
+  });
+
+  test('refuses an unknown context, quick flags without --context quick, and --context quick without them', () => {
+    const refused = [
+      ['loop', 'render-hooks', 'plan:pre', '--context', 'phase', '--raw'],
+      ['loop', 'render-hooks', 'plan:pre', '--context', '$LEGACY_CONTEXT', '--raw'],
+      ['loop', 'render-hooks', 'plan:pre', '--quick', QUICK_ID, '--quick-modes', 'none', '--raw'],
+      ['loop', 'render-hooks', 'plan:pre', '--context', 'quick-legacy', '--quick', QUICK_ID, '--raw'],
+      ['loop', 'render-hooks', 'plan:pre', '--context', 'quick-batch-legacy', '--quick-modes', 'none', '--raw'],
+      ['loop', 'render-hooks', 'plan:pre', '--context', 'quick', '--quick-modes', 'none', '--raw'],
+      ['loop', 'render-hooks', 'plan:pre', '--context', 'quick', '--quick', QUICK_ID, '--raw'],
+    ];
+    for (const argv of refused) assert.notEqual(cli(argv).exitCode, 0, argv.join(' '));
+  });
+
+  test('refuses a malformed quick id or mode set, with or without annotated hooks', () => {
+    for (const id of ['26011-abc', '-260101-abc', '260101-ABC', '260101-abcd', '../260101-abc']) {
+      assert.notEqual(cli(quickArgs('plan:pre', id)).exitCode, 0, id);
+      assert.notEqual(cli(quickArgs('plan:pre', id), { home: homeUnannotated }).exitCode, 0, `${id} without annotated hooks`);
+    }
+    for (const modes of ['', 'full', 'validate,discuss', 'discuss,discuss', 'discuss, research', 'none,discuss']) {
+      assert.notEqual(cli(quickArgs('plan:pre', QUICK_ID, modes)).exitCode, 0, JSON.stringify(modes));
+    }
+  });
+
+  test('with an annotated hook, a task with no directory or with two is a render error', () => {
+    assert.notEqual(cli(quickArgs('plan:pre', '260101-zzz')).exitCode, 0, 'no directory');
+    const twin = path.join(project, '.planning', 'quick', `${QUICK_ID}-twin`);
+    fs.mkdirSync(twin);
+    try {
+      assert.notEqual(cli(quickArgs('plan:pre')).exitCode, 0, 'two directories');
+    } finally {
+      cleanup(twin);
+    }
+  });
+});
+
+describe('#6533 quick-tasks-task-json (ADR-6178 D3)', () => {
+  const taskJson = (modes = 'none', id = QUICK_ID) => ['quick-tasks-task-json', '--quick-id', id, '--quick-modes', modes, '--raw'];
+  const taskFiles = () => listing(taskDir).filter((f) => f.startsWith(`${QUICK_ID}-`));
+  const clear = () => { for (const f of taskFiles()) cleanup(path.join(taskDir, f)); };
+
+  test('writes nothing and returns written:false when no enabled quick cell has an active annotated hook', () => {
+    clear();
+    for (const modes of ['none', 'discuss,research,validate']) {
+      const result = json(cli(taskJson(modes), { home: homeUnannotated, stdin: 'demo task' }), modes);
+      assert.deepEqual(result, { written: false, task_file: null, scheduled: 0 });
+      assert.deepEqual(taskFiles(), []);
+    }
+  });
+
+  test('writes <quick_id>-TASK.json schema 1 when one has, and counts the scheduled hooks', () => {
+    clear();
+    const result = json(cli(taskJson(), { stdin: 'demo task' }), 'annotated');
+    const file = path.join(taskDir, `${QUICK_ID}-TASK.json`);
+    // quick-demo: plan:pre step, gate and contribution into planner, execute:post step and gate; quick-only: one step.
+    assert.deepEqual(result, { written: true, task_file: posix(fs.realpathSync(file)), scheduled: 6 });
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {
+      schema_version: 1, quick_id: QUICK_ID, slug: SLUG, batch_id: null, description: 'demo task', description_truncated: false,
+    });
+    assert.deepEqual(taskFiles(), [`${QUICK_ID}-TASK.json`]);
+  });
+
+  test('a description over 16 KiB is cut at a character boundary and kept whole in DESCRIPTION.md', () => {
+    clear();
+    const full = `${'é'.repeat(8191)}€${'x'.repeat(100)}`; // 16382 bytes of é, then a 3-byte character across the limit
+    json(cli(taskJson(), { stdin: full }), 'long description');
+    const task = JSON.parse(fs.readFileSync(path.join(taskDir, `${QUICK_ID}-TASK.json`), 'utf8'));
+    assert.equal(task.description_truncated, true);
+    assert.equal(task.description, 'é'.repeat(8191));
+    assert.ok(Buffer.byteLength(task.description, 'utf8') <= 16 * 1024);
+    assert.equal(fs.readFileSync(path.join(taskDir, `${QUICK_ID}-DESCRIPTION.md`), 'utf8'), full);
+  });
+
+  test('refuses a malformed id or mode set, a missing flag and a missing task directory, writing nothing', () => {
+    clear();
+    const refused = [
+      taskJson('none', '26011-abc'),
+      taskJson('full'),
+      taskJson('validate,discuss'),
+      taskJson('none', '260101-zzz'),
+      ['quick-tasks-task-json', '--quick-id', QUICK_ID, '--raw'],
+      ['quick-tasks-task-json', '--quick-modes', 'none', '--raw'],
+    ];
+    for (const argv of refused) assert.notEqual(cli(argv, { stdin: 'demo task' }).exitCode, 0, argv.join(' '));
+    assert.deepEqual(taskFiles(), []);
+  });
+
+  test('refuses an empty description and an unreadable stdin, writing nothing, and never rewrites a written task file', () => {
+    clear();
+    for (const stdin of ['', ' \n\t']) assert.notEqual(cli(taskJson(), { stdin }).exitCode, 0, JSON.stringify(stdin));
+    assert.deepEqual(taskFiles(), []);
+    const saved = process.env.GSD_HOME;
+    process.env.GSD_HOME = homeAll;
+    try {
+      const unreadable = () => { throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' }); };
+      assert.throws(() => withHost(() => loopResolver.cmdQuickTasksTaskJson(resolveProjectContext(project), { quickId: QUICK_ID, quickModes: 'none', readDescription: unreadable }, true)),
+        (err) => err.name === 'ExitError' && err.code !== 0);
+    } finally {
+      if (saved === undefined) delete process.env.GSD_HOME;
+      else process.env.GSD_HOME = saved;
+    }
+    assert.deepEqual(taskFiles(), []);
+    json(cli(taskJson(), { stdin: 'first description' }), 'first write');
+    const file = path.join(taskDir, `${QUICK_ID}-TASK.json`);
+    const first = fs.readFileSync(file, 'utf8');
+    assert.notEqual(cli(taskJson('discuss,research,validate'), { stdin: 'second description' }).exitCode, 0);
+    assert.equal(fs.readFileSync(file, 'utf8'), first);
+    clear();
+  });
+});
+
+describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
+  const errorsOf = (cap) => [...validator.validateCapability(cap, cap.id), ...validator.validateAgainstContract(cap, cap.id)];
+
+  test('control: the annotated fixture is valid', () => {
+    assert.deepEqual(errorsOf(ANNOTATED), []);
+  });
+
+  test('an empty, duplicate, unknown or non-array executionContexts is an error, and so is the field on a lifecycle hook', () => {
+    const bad = [[], ['quick', 'quick'], ['quick', 'batch'], 'quick', { quick: true }];
+    for (const value of bad) {
+      const cap = { ...ANNOTATED, steps: [step('execute:post', 'demo execute-post', value)] };
+      assert.notDeepEqual(errorsOf(cap), [], JSON.stringify(value));
+    }
+    const valid = manifest('lifecycle-demo', { hooks: [{ event: 'SessionStart', script: 'hooks/start.js' }] });
+    const baseline = validator.validateCapability(valid, valid.id).length;
+    const withField = { ...valid, hooks: [{ ...valid.hooks[0], executionContexts: ['phase'] }] };
+    assert.ok(validator.validateCapability(withField, withField.id).length > baseline);
+  });
+
+  test('an annotated hook with a shape no quick host supports is an error; without "quick" it is valid for the phase loop', () => {
+    const unsupported = [
+      { contributions: [contribution('execute:post', 'verifier', 'X', BOTH)] },
+      { contributions: [contribution('execute:post', 'executor', 'X', BOTH)] },
+      { contributions: [contribution('plan:pre', 'checker', 'X', BOTH)] },
+      { steps: [step('plan:post', 'demo plan-post', BOTH)] },
+      { gates: [gate('ship:pre', 'demo-ship-gate', BOTH)] },
+    ];
+    for (const shape of unsupported) {
+      const annotated = manifest('shape-demo', { engines: { gsd: '>=1.26.0' }, ...shape });
+      assert.notDeepEqual(errorsOf(annotated), [], JSON.stringify(shape));
+      const phaseOnly = JSON.parse(JSON.stringify(annotated).replace(/"executionContexts":\["phase","quick"\]/g, '"executionContexts":["phase"]'));
+      assert.deepEqual(errorsOf(phaseOnly), [], `["phase"] ${JSON.stringify(shape)}`);
+    }
+  });
+
+  test('an annotated hook needs an engines.gsd floor at the first version any quick host supports its shape', () => {
+    for (const engines of [undefined, { gsd: '>=1.0.0' }, { gsd: '>=1.25.0' }, { gsd: '^1.25.0' }]) {
+      const cap = { ...ANNOTATED, engines };
+      if (engines === undefined) delete cap.engines;
+      assert.notDeepEqual(errorsOf(cap), [], JSON.stringify(engines));
+    }
+    assert.deepEqual(errorsOf({ ...ANNOTATED, engines: { gsd: '>=1.26.0 <2.0.0' } }), []);
+  });
+
+  test('a floor below one host\'s cell, at or above another host\'s, is a warning (cells passed in)', () => {
+    const cells = [
+      { host: 'quick', point: 'execute:post', kind: 'step', into: null, mode: 'always', since: '1.26.0' },
+      { host: 'quick-batch', point: 'execute:post', kind: 'step', into: null, mode: 'always', since: '1.28.0' },
+    ];
+    const cap = { ...QUICK_ONLY };
+    assert.equal(validator.collectQuickCellWarnings(cap, cells).length, 1);
+    assert.deepEqual(validator.collectQuickCellWarnings({ ...cap, engines: { gsd: '>=1.28.0' } }, cells), []);
+    assert.deepEqual(validator.collectQuickCellWarnings(LEGACY, cells), []);
+    // A floor below every host's cell is validateQuickShapes's error; the warning does not repeat it.
+    assert.deepEqual(validator.collectQuickCellWarnings({ ...cap, engines: { gsd: '>=1.20.0' } }, cells), []);
+    assert.notDeepEqual(validator.validateQuickShapes({ ...cap, engines: { gsd: '>=1.20.0' } }, cap.id, cells), []);
+  });
+
+  test('the loader and the registry build surface the per-host floor warning', (t) => {
+    const cells = [
+      { host: 'quick', point: 'execute:post', kind: 'step', into: null, mode: 'always', since: '1.26.0' },
+      { host: 'quick-batch', point: 'execute:post', kind: 'step', into: null, mode: 'always', since: '1.28.0' },
+    ];
+    const original = validator.collectQuickCellWarnings;
+    const withCells = (cap) => original(cap, cells);
+    loader._setValidatorForTest({ ...validator, collectQuickCellWarnings: withCells });
+    t.after(() => loader._setValidatorForTest(null));
+    const home = installHome('gsd-6533-warn-', [QUICK_ONLY]);
+    t.after(() => cleanup(home));
+    const reg = loader.loadRegistry({ includeInstalled: true, gsdHome: home, cwd: home, hostVersion: HOST_VERSION });
+    assert.ok(reg.capabilities[QUICK_ONLY.id], 'the overlay is accepted');
+    assert.equal(reg._overlay.diagnostics.filter((d) => d.includes(QUICK_ONLY.id) && d.includes('quick-batch')).length, 1);
+
+    const capDir = createTempDir('gsd-6533-caps-');
+    t.after(() => cleanup(capDir));
+    fs.mkdirSync(path.join(capDir, QUICK_ONLY.id));
+    fs.writeFileSync(path.join(capDir, QUICK_ONLY.id, 'capability.json'), JSON.stringify(QUICK_ONLY));
+    validator.collectQuickCellWarnings = withCells;
+    try {
+      const { warnings } = registryGenerator.loadAndValidate(new Set(), capDir, []);
+      assert.equal(warnings.filter((w) => w.startsWith(`${QUICK_ONLY.id}/capability.json: `) && w.includes('quick-batch')).length, 1);
+    } finally {
+      validator.collectQuickCellWarnings = original;
+    }
+  });
+
+  test('a ["quick"] producer never satisfies a phase consumer; an unannotated one does', () => {
+    const consumer = manifest('consumer-demo', { steps: [step('execute:post', 'consume', undefined, { consumes: ['DEMO-ARTIFACT.md'] })] });
+    const producer = (contexts) => manifest('producer-demo', {
+      engines: { gsd: '>=1.26.0' },
+      steps: [step('plan:pre', 'produce', contexts, { produces: ['DEMO-ARTIFACT.md'] })],
+    });
+    const consumesErrors = (prod) => validator.validateConsumesGlobal(new Map([[prod.id, prod], [consumer.id, consumer]]));
+    assert.deepEqual(consumesErrors(producer(undefined)), []);
+    assert.notDeepEqual(consumesErrors(producer(['quick'])), []);
+    assert.deepEqual(consumesErrors(producer(BOTH)), []);
+  });
+
+  test('each quick host checks produces/consumes in its own pool, a producer counting when its cell runs whenever the consumer\'s does', () => {
+    const cells = [
+      { host: 'quick', point: 'plan:pre', kind: 'step', into: null, mode: 'always', since: '1.26.0' },
+      { host: 'quick', point: 'verify:pre', kind: 'step', into: null, mode: 'validate', since: '1.26.0' },
+      { host: 'quick', point: 'discuss:post', kind: 'step', into: null, mode: 'discuss', since: '1.26.0' },
+      { host: 'quick', point: 'execute:post', kind: 'step', into: null, mode: 'always', since: '1.26.0' },
+    ];
+    const ARTIFACT = 'DEMO-QUICK-ARTIFACT.md';
+    const consumerAt = (point) => manifest('quick-consumer', {
+      engines: { gsd: '>=1.26.0' },
+      steps: [step(point, 'consume', ['quick'], { consumes: [ARTIFACT] })],
+    });
+    const producerAt = (point, contexts) => manifest('quick-producer', {
+      engines: { gsd: '>=1.26.0' },
+      steps: [step(point, 'produce', contexts, { produces: [ARTIFACT] })],
+    });
+    const poolErrors = (prod, cons) => validator.validateConsumesGlobal(new Map([[prod.id, prod], [cons.id, cons]]), cells)
+      .filter((e) => e.includes('in the quick host'));
+    // A phase-only or unannotated producer is not in the quick pool.
+    assert.notDeepEqual(poolErrors(producerAt('plan:pre', ['phase']), consumerAt('execute:post')), []);
+    assert.notDeepEqual(poolErrors(producerAt('plan:pre', undefined), consumerAt('execute:post')), []);
+    // An annotated producer at an earlier always cell satisfies it.
+    assert.deepEqual(poolErrors(producerAt('plan:pre', ['quick']), consumerAt('execute:post')), []);
+    // A producer gated on discuss does not run whenever a validate-gated consumer does; one gated on always does.
+    assert.notDeepEqual(poolErrors(producerAt('discuss:post', ['quick']), consumerAt('verify:pre')), []);
+    assert.deepEqual(poolErrors(producerAt('plan:pre', ['quick']), consumerAt('verify:pre')), []);
+  });
+
+  test('installed-overlay composition: an overlay is accepted exactly when the base-manifest validation passes', () => {
+    const candidates = [
+      ANNOTATED,
+      manifest('overlay-bad-shape', { engines: { gsd: '>=1.26.0' }, contributions: [contribution('execute:post', 'verifier', 'X', ['quick'])] }),
+      manifest('overlay-bad-field', { engines: { gsd: '>=1.26.0' }, steps: [step('execute:post', 'bad', []), step('execute:post', 'good sibling', ['quick'])] }),
+      manifest('overlay-no-floor', { steps: [step('execute:post', 'no floor', ['quick'])] }),
+    ];
+    for (const cap of candidates) {
+      const home = installHome('gsd-6533-overlay-', [cap]);
+      try {
+        const rendered = json(cli(['loop', 'render-hooks', 'execute:post', '--context', 'quick', '--quick', QUICK_ID, '--quick-modes', 'none', '--raw'], { home }), cap.id);
+        const accepted = rendered.activeHooks.some((h) => h.capId === cap.id);
+        assert.equal(accepted, errorsOf(cap).length === 0, cap.id);
+      } finally {
+        cleanup(home);
+      }
+    }
+  });
+});
+
+describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178 D2)', () => {
+  const FLAG_SETS = [
+    { name: '/gsd-quick', modes: 'none' },
+    { name: '/gsd-quick --discuss', modes: 'discuss' },
+    { name: '/gsd-quick --research', modes: 'research' },
+    { name: '/gsd-quick --validate', modes: 'validate' },
+    { name: '/gsd-quick --full', modes: 'discuss,research,validate' },
+  ];
+  const calls = quickHookCallLines();
+
+  function run(flagSet) {
+    const recorded = recordInvocations(calls, { quickId: QUICK_ID, modes: flagSet.modes, resumed: flagSet.resumed, description: 'demo task' });
+    const renders = [];
+    const others = [];
+    for (const call of calls) {
+      for (const argv of recorded.get(`${call.file}:${call.line}`) || []) {
+        if (argv[0] === 'loop') renders.push({ call, argv, envelope: json(cli(argv), `${call.file}:${call.line}`) });
+        else others.push({ call, argv });
+      }
+    }
+    return { renders, others };
+  }
+
+  const returning = (renders, capId, kind) => renders.filter((r) => r.envelope.activeHooks.some((h) => h.capId === capId && h.kind === kind));
+
+  for (const flagSet of FLAG_SETS) {
+    test(`${flagSet.name}: the annotated execute:post step is rendered exactly once, with --quick and the modes, never --phase`, () => {
+      const { renders } = run(flagSet);
+      const hits = returning(renders, 'quick-demo', 'step').filter((r) => r.argv[2] === 'execute:post');
+      assert.equal(hits.length, 1);
+      assert.equal(hits[0].call.host, 'quick');
+      const argv = hits[0].argv;
+      assert.deepEqual(argv.slice(argv.indexOf('--context'), argv.indexOf('--context') + 2), ['--context', 'quick']);
+      assert.equal(argv[argv.indexOf('--quick') + 1], QUICK_ID);
+      assert.equal(argv[argv.indexOf('--quick-modes') + 1], flagSet.modes);
+      assert.deepEqual(hits[0].envelope.quickContext.modes, flagSet.modes === 'none' ? [] : flagSet.modes.split(','));
+    });
+
+    test(`${flagSet.name}: a ["phase"] hook is rendered by no quick or quick-batch call`, () => {
+      const { renders } = run(flagSet);
+      assert.deepEqual(renders.filter((r) => r.envelope.activeHooks.some((h) => h.capId === 'phase-only')).map((r) => r.argv.join(' ')), []);
+    });
+  }
+
+  test('a fresh run calls quick-tasks-task-json once, before the first annotated render, and it writes TASK.json', () => {
+    const { renders, others } = run(FLAG_SETS[0]);
+    const taskCalls = others.filter((o) => o.argv[0] === 'quick-tasks-task-json');
+    assert.equal(taskCalls.length, 1);
+    const firstAnnotated = renders.findIndex((r) => r.argv.includes('--context') && r.argv[r.argv.indexOf('--context') + 1] === 'quick');
+    assert.ok(firstAnnotated !== -1);
+    assert.ok(calls.indexOf(taskCalls[0].call) < calls.indexOf(renders[firstAnnotated].call));
+    const file = path.join(taskDir, `${QUICK_ID}-TASK.json`);
+    if (fs.existsSync(file)) cleanup(file);
+    assert.equal(json(cli(taskCalls[0].argv, { stdin: 'demo task' }), 'task json').written, true);
+    assert.ok(fs.existsSync(file));
+    cleanup(file);
+  });
+
+  test('a resumed run renders no annotated hook and makes no quick-tasks-task-json call', () => {
+    for (const modes of ['none', 'discuss,research,validate']) {
+      const { renders, others } = run({ modes, resumed: true });
+      // /gsd-quick resume <slug> runs the quick host only; the quick-batch call is another command's.
+      const quick = renders.filter((r) => r.call.host === 'quick');
+      assert.ok(quick.length > 0);
+      assert.deepEqual(quick.filter((r) => r.envelope.activeHooks.some((h) => h.capId === 'quick-demo' || h.capId === 'quick-only')).map((r) => r.argv.join(' ')), []);
+      assert.deepEqual(others.filter((o) => o.argv[0] === 'quick-tasks-task-json'), []);
+    }
+  });
+
+  test('an annotated plan:pre contribution into planner still reaches the quick-batch planner render; a ["phase"] one does not', () => {
+    const { renders } = run({ modes: 'research,validate' });
+    const batch = renders.filter((r) => r.call.host === 'quick-batch' && r.argv[2] === 'plan:pre');
+    assert.equal(batch.length, 1);
+    const contributions = batch[0].envelope.activeHooks.filter((h) => h.kind === 'contribution' && h.into === 'planner').map((h) => h.capId);
+    assert.ok(contributions.includes('quick-demo'));
+    assert.ok(contributions.includes('legacy-demo'));
+    assert.ok(!contributions.includes('phase-only'));
+  });
+
+  test('Step 2 derives the resume state from the presence of the resume key in the init.quick result', () => {
+    const resumed = (init) => evalAssignments(['QUICK_RESUMED'], { INIT: JSON.stringify(init) }).QUICK_RESUMED;
+    assert.equal(resumed({ quick_id: QUICK_ID }), '');
+    assert.equal(resumed({ quick_id: QUICK_ID, resume: { has_plan: true } }), 'true');
+    assert.equal(resumed({ quick_id: QUICK_ID, resume: null }), 'true');
+  });
+
+  test('Step 2 derives the mode set in the fixed order, with --full as all three and none for the empty set', () => {
+    const modes = (params) => evalAssignments(['QUICK_MODES'], { DISCUSS_PARAM: '', RESEARCH_PARAM: '', VALIDATE_PARAM: '', FULL_PARAM: '', ...params }).QUICK_MODES;
+    assert.equal(modes({}), 'none');
+    assert.equal(modes({ VALIDATE_PARAM: '--validate', DISCUSS_PARAM: '--discuss' }), 'discuss,validate');
+    assert.equal(modes({ RESEARCH_PARAM: '--research' }), 'research');
+    assert.equal(modes({ FULL_PARAM: '--full' }), 'discuss,research,validate');
+    assert.equal(modes({ FULL_PARAM: '--full', RESEARCH_PARAM: '--research' }), 'discuss,research,validate');
+  });
+});
+
+describe('#6533 the commit-subject rule resolves through the evaluation-scope resolver (ADR-6178 D3)', () => {
+  test('commits whose subject is <type>(quick-<quick_id>): … are the task\'s scope; another task\'s are not', () => {
+    const repo = createTempDir('gsd-6533-scope-');
+    try {
+      const git = (...args) => gitOrThrow(args, { cwd: repo });
+      git('init', '-q');
+      git('config', 'user.email', 't@example.com');
+      git('config', 'user.name', 'T');
+      git('config', 'commit.gpgsign', 'false');
+      const commit = (file, subject) => {
+        fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+        fs.writeFileSync(path.join(repo, file), `${subject}\n`);
+        git('add', '--', file);
+        git('commit', '-q', '-m', subject);
+      };
+      commit('README.md', 'chore: init');
+      commit('src/a.js', `feat(quick-${QUICK_ID}): add a`);
+      commit('src/other.js', 'feat(quick-260101-xyz): another task');
+      commit('tests/a.test.js', `test(quick-${QUICK_ID}): cover a`);
+      const scope = json(cli(['check', 'evaluation-scope', '--quick', QUICK_ID, '--include-files', '--raw'], { cwd: repo }), 'scope');
+      assert.equal(scope.status, 'resolved');
+      assert.equal(scope.commits.length, 2);
+      assert.deepEqual([...scope.files].sort(), ['src/a.js', 'tests/a.test.js']);
+    } finally {
+      cleanup(repo);
+    }
+  });
+});

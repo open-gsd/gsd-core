@@ -1172,6 +1172,7 @@ describe('bug #3683 — workflow/reference colon-namespace leak (Claude local in
     'live-dom-families',        // <!-- gsd:live-dom-families -->
     'write-continue',           // <!-- gsd:write-continue … -->
     'ui-interaction-capture',   // <!-- gsd:ui-interaction-capture --> / <!-- /gsd:ui-interaction-capture -->
+    'quick-cell',               // <!-- gsd:quick-cell host=… point=… kinds=… mode=… --> (#6533, ADR-6178 D5)
   ]);
   const BARE_MARKER_TOKENS = new Set([
     'guard',      // `# gsd:guard=orchestrator-cwd-drift`

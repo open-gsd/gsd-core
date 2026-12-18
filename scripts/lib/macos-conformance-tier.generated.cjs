@@ -255,6 +255,7 @@ module.exports = {
   "tests/quick-batch.test.cjs",
   "tests/quick-branching.test.cjs",
   "tests/quick-commit-boundary.test.cjs",
+  "tests/quick-execution-contexts.test.cjs",
   "tests/quick-research.test.cjs",
   "tests/quick-resume.test.cjs",
   "tests/quick-review-scope-tip-bound.test.cjs",

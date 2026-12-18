@@ -480,6 +480,9 @@
         "active-cap": "value",
         "after-fingerprint": "value",
         "config-dir": "value",
+        "context": "value",
+        "quick": "value",
+        "quick-modes": "value",
         "runtime": "value"
       },
       "required": [],
@@ -488,12 +491,18 @@
         "active-cap",
         "after-fingerprint",
         "config-dir",
+        "context",
+        "quick",
+        "quick-modes",
         "runtime"
       ],
       "nonEmpty": [
         "active-cap",
         "after-fingerprint",
         "config-dir",
+        "context",
+        "quick",
+        "quick-modes",
         "runtime"
       ]
     },
@@ -663,6 +672,20 @@
       "positionals": 1,
       "flags": {},
       "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "quick-tasks-task-json",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "quick-id": "value",
+        "quick-modes": "value"
+      },
+      "required": [
+        "quick-id",
+        "quick-modes"
+      ],
       "workstreamScoped": false
     },
     {
