@@ -83,6 +83,7 @@ REVIEWS.md is audit trail and feedback input, not a hidden execution contract. /
 
 - Extract current actionable findings from the human-readable per-reviewer and consensus content in REVIEWS.md. Do NOT look for a `CYCLE_SUMMARY: current_high=<N> current_actionable=<M>` line or `## Current HIGH Concerns` / `## Current Actionable Non-HIGH Concerns` section headers — those machine-readable fields exist only in the return message of the convergence orchestrator or of `/gsd:review --cycle-summary`, never in REVIEWS.md (which contains only human-readable review content).
 - Do not re-open historical findings that are already incorporated, explicitly deferred/rejected in PLAN.md, or marked fully resolved.
+- A scoped REVIEWS.md (`scope` not `full`): which findings are current follows the supersession rule in `gsd-core/references/planner-reviews.md`.
 - Verify each current actionable review finding appears in executable PLAN.md content: a task, `<action>`, `<acceptance_criteria>`, `<verify>`, `must_haves`, threat model, artifact list, stale-path correction, or explicit deferral/rejection rationale using the Review Dispositions Ledger in `gsd-core/references/planner-reviews.md`.
 - If a current actionable finding remains only in REVIEWS.md and would be invisible to /gsd:execute-phase, return `## ISSUES FOUND`. Use WARNING by default; use BLOCKER when the missing incorporation can prevent the phase goal, create unsafe execution, or invalidate verification.
 </upstream_input>
@@ -744,10 +745,10 @@ Orchestrator provides CONTEXT.md content in the verification prompt. If provided
 shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 
 gsd_run query phase.list-plans "$phase_number"
-# Research / brief artifacts (deterministic listing)
-gsd_run query phase.list-artifacts "$phase_number" --type research
+# Research and summary artifacts in the phase directory
+printf '%s\n' "${phase_dir:-$PHASE_DIR}"/*RESEARCH.md
 gsd_run query roadmap.get-phase "$phase_number"
-gsd_run query phase.list-artifacts "$phase_number" --type summary
+printf '%s\n' "${phase_dir:-$PHASE_DIR}"/*SUMMARY.md
 
 # Smart-zone estimate check (#2631) — advisory, never fails the check.
 for plan in "${phase_dir:-$PHASE_DIR}"/*-PLAN.md; do
@@ -850,7 +851,7 @@ The `tasks` array in the result shows each task's completeness:
 
 **For manual validation of specificity** (`verify.plan-structure` checks structure, not content quality), use structured extraction instead of grepping raw XML:
 ```bash
-gsd_run query plan.task-structure "$PLAN_PATH"
+gsd_run query verify.plan-structure "$PLAN_PATH"
 ```
 Inspect `tasks` in the JSON; open the PLAN in the editor for prose-level review.
 
@@ -880,7 +881,7 @@ Missing: No mention of fetch/API call → Issue: Key link not planned
 ## Step 8: Assess Scope
 
 ```bash
-gsd_run query plan.task-structure "$PHASE_DIR/$PHASE-01-PLAN.md"
+gsd_run query verify.plan-structure "$PHASE_DIR/$PHASE-01-PLAN.md"
 gsd_run query frontmatter.get "$PHASE_DIR/$PHASE-01-PLAN.md" files_modified
 ```
 
