@@ -313,6 +313,7 @@ Decided in principle, not yet ratified. Do not cite as settled architecture.
 | [ADR-6216](6216-executor-guard-verbs.md) | Executor worktree guards and the plan commit ledger as single commands | Proposed | — |
 | [ADR-6315](6315-ci-redesign.md) | CI redesign — a fast static tier, a sharded critical path, one full matrix per merge, and feedback loops that keep it fast | Proposed | — |
 | [ADR-7174](7174-timer-free-test-execution.md) | Timer-free test execution — prevent hangs by construction, name them with an in-flight ledger | Proposed | — |
+| [ADR-7241](7241-phase-resolution-owner.md) | Phase resolution — one owner turns a phase reference into one phase, for every caller | Proposed | — |
 
 ### Superseded, Retired, and Legacy
 

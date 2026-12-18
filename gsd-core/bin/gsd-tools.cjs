@@ -1761,7 +1761,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     const base = invokingCwd || cwd;
     const sub = args[1];
     if (sub !== 'select' && sub !== 'carry' && sub !== 'append') {
-      error('Usage: review-scope <select --phase-dir <dir> -- <review argv> | carry --phase-dir <dir> --reviews-file <path> | append --phase-dir <dir> --reviews-file <path> --block-file <path>>', ERROR_REASON.USAGE);
+      error('Usage: review-scope <select --phase-dir <dir> -- <review argv> | carry --phase-dir <dir> --reviews-file <path> | append --phase-dir <dir> --reviews-file <path> --block-file <path>>', sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
       return;
     }
     const parsed = parseNamedArgsOrExit(args, specFor(`review-scope.${sub}`), error);
@@ -1889,7 +1889,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // any of that work starts.
     const REVIEW_LANE_USAGE = 'Usage: review-lane <plan|invoke|sections|flags|availability|dispatch-step|explicit-from-argv> [--selected a,b] [--run-dir D] [--repo-root R]';
     if (!['plan', 'invoke', 'sections', 'flags', 'availability', 'dispatch-step', 'explicit-from-argv'].includes(sub)) {
-      error(REVIEW_LANE_USAGE);
+      error(REVIEW_LANE_USAGE, sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
       return;
     }
     // Each sub declares its own flags (`--explicit` is a value under dispatch-step and a boolean

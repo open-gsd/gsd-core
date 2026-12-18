@@ -1655,6 +1655,19 @@ node gsd-tools.cjs init execute-phase <phase> --ws <name>
 node gsd-tools.cjs init plan-phase <phase> --ws <name>
 ```
 
+**Phase resolution in the phase verbs** (ADR-7241): `execute-phase`, `plan-phase`, `verify-work`, `phase-op`, `code-review`, `review` and `discuss-phase-assumptions` resolve `<phase>` through the phase locator's resolver, the same one every other phase-reading command uses:
+
+| What the reference matches | `phase_found` | `phase_dir` | Notes |
+|---|---|---|---|
+| One directory in `.planning/phases/` | `true` | that directory | Wins over any archive. `phase_name` is the ROADMAP name, else the directory name. |
+| Several directories in `.planning/phases/` | `false` | `null` | `ambiguous_matches` lists the directory names. |
+| No active directory; one archived directory; the current ROADMAP does not list the phase | `true` | the archived directory | Flat `milestones/vX.Y-phases/` and `milestones/ws-*/phases/` archives are both searched. |
+| No active directory; directories in more than one archive (or several in one) | `false` | `null` | `ambiguous_matches` lists their project-relative paths. The newest archive is not chosen for you. |
+| No active directory; the current ROADMAP lists the phase | `true` | `null` | The phase is not created yet, even if an earlier milestone's archive used the same number. |
+| A reference with another project's code (`OTHER-01` when `project_code` is `PROJ`) | `false` unless a directory or ROADMAP heading names `OTHER-01` exactly | `null` | Never falls back to the bare number. |
+
+`review` has no `phase_found` key; it reports `phase_dir: null` and `ambiguous_matches` the same way. `phase-op` keeps its short ambiguity payload (`phase_found`, `phase_dir`, `phase_number`, `phase_name`, `ambiguous_matches`, `warning`). The other verbs keep their full payload and add `ambiguous_matches`. Commands that need a directory, such as `phase list-plans`, `phase complete` and `scaffold`, treat an ambiguous phase as not found and never act on the project root. The ROADMAP row does not apply to them: an archived directory the current ROADMAP lists still resolves for those commands.
+
 **Large payload handling:** When output exceeds ~50KB, the CLI writes to a temp file and returns `@file:/tmp/gsd-init-XXXXX.json`. Workflows check for the `@file:` prefix and read from disk:
 
 ```bash
