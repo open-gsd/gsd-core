@@ -939,7 +939,7 @@ describe('#6216: separators, layouts, ledger ignore file, fail-closed exit', () 
     const { tmp, wt } = mkFixture(t);
     const dir = path.join(wt, '.gsd', 'executor-ledger');
     const ignore = path.join(dir, '.gitignore');
-    ['*\r\n', '# ledger\n*\n'].forEach((content, i) => {
+    ['*\r\n', '# ledger\n*\n', '\uFEFF*\n'].forEach((content, i) => {
       write(ignore, content);
       const res = run(['executor.ledger', 'record', '--phase', '01', '--plan', `0${i + 1}`], wt, tmp);
       assert.equal(res.exitCode, 0, `${JSON.stringify(content)}: ${res.error}`);
