@@ -1437,6 +1437,10 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       ['a read after a backslash-escaped `}` in the word', 'echo ${x:-\\} #}; cat .env'],
       ['a `$( )` in the word of a `${…}` after a plain one', 'echo ${HOME}; echo ${x-$(cat .env)}'],
       ['a `$( )` on the line after the `${` that opens the word', 'echo ${x-\n$(cat .env)}'],
+      // A `)` in the `$( )` that does not close it: in a `#` comment, a `case` pattern and a heredoc body.
+      ['a read after a `#` comment holding a `)` in a `$( )` in the word', 'echo ${x:-$(echo a # )\ncat .env)}'],
+      ["a read after a `case` pattern's `)` in a `$( )` in the word", 'echo ${x:-$(case x in x) :;; esac; cat .env)}'],
+      ['a read after a heredoc body holding a `)` in a `$( )` in the word', 'echo ${x:-$(cat <<E\n)\nE\ncat .env)}'],
       // #6421's brace expansion beside a `${…}` word, and a `{ …; }` group around one.
       ['a `$( )` in a `${…}` word inside a brace expansion', 'echo {a,${x-$(cat .env)}}'],
       ['a `$( )` in a `${…}` word after a brace expansion', 'echo {a,b}${x-$(cat .env)}'],
@@ -1522,6 +1526,9 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       "echo ${x:-'a b'}",
       "echo ${x:-'}'}",
       'echo ${x:-$(echo hi)}',
+      'echo ${x:-$(echo a # )\necho hi)}',
+      'echo ${x:-$(case x in x) :;; esac; echo hi)}',
+      'echo ${x:-$(cat <<E\n)\nE\necho hi)}',
       'printf "%s" "${x//\\//}"',
       'echo {a,${x:-$(echo hi)}}',
       '{ echo ${x:-{a,b}}; }',
