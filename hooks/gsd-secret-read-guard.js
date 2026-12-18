@@ -554,8 +554,8 @@ let namedFdBeforeAmp = false;
 let namedFdAmpSeen = false;
 // The subscript and `((` readers decide whether a `$` opens a span by the run of `$` before it (dollarOpenerAt). Read
 // as written, a `\$` is no part of that run, and a `(` or `{` opens one whatever the run. When a pass met a run whose
-// reading those two choices change (dollarRunChoiceSeen), the further reading runs each pass again with every `$`
-// before the opener in the run and no `(` or `{` opened after an even run (dollarRunsBlind), so their denials add to
+// reading those two choices change (dollarRunChoiceSeen), the further reading runs each pass again with a `\$` before
+// the opener counted in the run and no `(` or `{` opened after an even run (dollarRunsBlind), so their denials add to
 // those of the passes read as written.
 let dollarRunsBlind = false;
 let dollarRunChoiceSeen = false;
@@ -6668,7 +6668,7 @@ function scanBraceWords(scan) {
 // It runs without bash's subscript joins, then with them if that pass saw where a join could
 // start; when one met a raw `{name}` right before `&>` (namedFdAmpSeen), each that ran again,
 // taking zsh's named fd there (namedFdBeforeAmp); when one met a run of `$` whose reading a `\$` or an even count
-// changes (dollarRunChoiceSeen), each ran again with every `$` in the run (dollarRunsBlind). The passes run on one
+// changes (dollarRunChoiceSeen), each ran again with a `\$` counted in the run (dollarRunsBlind). The passes run on one
 // budget of their own the size
 // the plain scans get (`budget` and `separatorBudget` are for tests). A secret scan that met a brace group runs
 // again with the group's words (scanBraceWords), and each pass that
