@@ -169,10 +169,13 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
   });
 
   test('the pre-commit fallback states the base-branch rule the pre-commit guard applies (#6216)', (t) => {
-    const { cleanup, createTempDir } = require('./helpers.cjs');
+    const { cleanup, createTempDir, isolateGitConfigEnv } = require('./helpers.cjs');
     const { gitOrThrow } = require('./helpers/git-fixture.cjs');
     const { evaluateGuard } = require('../gsd-core/bin/lib/executor-guard.cjs');
-    const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@t',
+    // The fixture clones a local origin and the guard runs git in-process; neither reads the
+    // developer's global git config.
+    t.after(isolateGitConfigEnv());
+    const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@t',
       GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@t' };
     const root = createTempDir('gsd-6216-fallback-');
     t.after(() => cleanup(root));
@@ -198,6 +201,8 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     assert.equal(refused('prod'), true, 'git.protected_branches');
     assert.equal(refused('stable'), true, 'git.base_branch');
     assert.equal(refused('dev'), false, 'git.base_branch takes the place of origin/HEAD');
+    fs.writeFileSync(path.join(repo, '.planning', 'config.json'), JSON.stringify({ base_branch: 'legacy' }));
+    assert.equal(refused('legacy'), true, 'a top-level base_branch');
     config({ protected_branches: ['prod'] });
     assert.equal(refused('dev'), true, 'without git.base_branch, the branch origin/HEAD names');
     config({ allow_default_branch_commits: true });
@@ -212,7 +217,7 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     for (const phrase of [
       'not one `.planning/config.json` lists in `git.protected_branches`',
       'and not the base branch unless that file sets `git.allow_default_branch_commits: true`',
-      'The base branch is `git.base_branch` from that file; without it, the branch `git symbolic-ref --quiet --short refs/remotes/origin/HEAD` prints after `origin/`; if that prints nothing, the `HEAD branch:` line of `git remote show origin`.',
+      'The base branch is `git.base_branch` (or a top-level `base_branch`) from that file; without it, the branch `git symbolic-ref --quiet --short refs/remotes/origin/HEAD` prints after `origin/`; if that prints nothing, the `HEAD branch:` line of `git remote show origin`.',
     ]) {
       assert.ok(fallback.includes(phrase), `executor step 0 fallback must state: ${phrase}`);
     }
