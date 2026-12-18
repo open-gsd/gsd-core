@@ -527,7 +527,7 @@ Verified patterns from official sources:
 
 **Open Questions — only the user closes one.** List only what your research could not answer, and list
 every such question in that section; a factual question you settled belongs in the findings, with its
-source. No source settles a choice that needs a user ruling (a name, a TTL, a scope call): list that
+source (never RESEARCH.md itself, a plan or agent output). No source settles a choice that needs a user ruling (a name, a TTL, a scope call): list that
 choice. In an area CONTEXT.md leaves to Claude's Discretion, recommend with a source instead of listing
 a question. An `[ASSUMED]` fact stays in the Assumptions Log, even awaiting confirmation; when an error
 in it would change the plan, also list the question it raises under Open Questions. Never mark a

@@ -607,7 +607,7 @@ issue:
 Only the user closes a question: discuss-phase or the orchestrator records the ruling as a `D-NN`, never the researcher or planner.
 
 **Process:**
-1. Collect every question RESEARCH.md leaves needing an answer or a user ruling before planning, under any heading, in prose or a list, whatever status it claims (resolved, decided, closed). Not one: a fact settled with a cited source (no source settles a ruling); a question with a sourced recommendation in an area CONTEXT.md lists under Claude's Discretion; an `[ASSUMED]` fact, even unconfirmed (a ruling is never a fact). None → PASS.
+1. Read RESEARCH.md and CONTEXT.md. Collect every question RESEARCH.md leaves needing an answer or a user ruling before planning, under any heading, in prose or a list, whatever status it claims (resolved, decided, closed). Not one: a fact settled with a cited source other than RESEARCH.md, a plan or agent output (no source settles a ruling); a question with a sourced recommendation in an area CONTEXT.md lists under Claude's Discretion; an `[ASSUMED]` fact, even unconfirmed (a ruling is never a fact). None → PASS.
 2. A question passes only when every `D-NN` it cites is under CONTEXT.md's `<decisions>`, outside Claude's Discretion, and one answers it.
 3. Every other question is a BLOCKER, however marked, in any letter case: no `D-NN`; a `D-NN` CONTEXT.md lacks or holds outside `<decisions>`; only `D-NN`s deciding something else; or resting only on a plan, a "planning-time disposition", the research itself, or another agent's output.
 4. A `(RESOLVED)` heading suffix is never evidence. No CONTEXT.md: every question is a BLOCKER.
@@ -622,12 +622,12 @@ issue:
   fix_hint: "Cite a D-NN under <decisions> that answers it: 'RESOLVED (D-NN): <ruling>'. Else the user rules (orchestrator records a D-NN, or /gsd:discuss-phase {phase} → /gsd:plan-phase {phase} --research) or a source settles a factual gap"
 ```
 
-**Example — self-resolved (BLOCKER); real D-01 decides cache backend:**
+**Example — self-resolved, each a BLOCKER; real D-01 decides cache backend:**
 ```markdown
 ## Open Questions (RESOLVED)
 
-1. **Hash prefix** — RESOLVED: keep "guest_contract:" (planning-time disposition, plan 01-03)
-2. **Cache TTL** — RESOLVED (D-01): 5 minutes
+1. **Hash prefix** — RESOLVED: keep "guest_contract:" (planning-time disposition, plan 01-03) → BLOCKER: no D-NN
+2. **Cache TTL** — RESOLVED (D-01): 5 minutes → BLOCKER: D-01 does not answer it
 ```
 
 ## Dimension 12: Pattern Compliance (#1861)
@@ -758,7 +758,7 @@ done
 Use `gsd-tools query` to validate plan structure:
 
 ```bash
-# #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
+# #2962: nullglob in both shells (Step 1).
 shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 
 for plan in "$PHASE_DIR"/*-PLAN.md; do
@@ -841,7 +841,7 @@ Inspect `tasks` in the JSON; open the PLAN in the editor for prose-level review.
 ## Step 6: Verify Dependency Graph
 
 ```bash
-# #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
+# #2962: nullglob in both shells (Step 1).
 shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 
 for plan in "$PHASE_DIR"/*-PLAN.md; do
