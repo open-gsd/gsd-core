@@ -40,7 +40,9 @@ Check preconditions. Run the bash blocks of this step and of the later steps in 
 ```bash
 # #5548: drop inherited repo-location vars (set inside git hooks) so cwd, not GIT_DIR, picks ROOT.
 unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
-ROOT=$(gsd_run query project-context --raw) && [ -n "$ROOT" ] && cd "$ROOT" || exit 1
+ROOT=$(gsd_run query project-context --raw) && PROJ=$(gsd_run query project-context --pick projectRoot) && [ -n "$ROOT" ] && [ -n "$PROJ" ] && cd "$PROJ" || exit 1
+# A project root outside this checkout (main checkout, a parent directory) is not the one to publish from.
+[ "$(gsd_run query project-context --raw)" = "$ROOT" ] || cd "$ROOT" || exit 1
 # Resolve the filter mode from config. A non-zero exit or an unset key means the default
 # mode; only the literal string `true` selects strict.
 PR_STRICT=$(gsd_run query config-get planning.pr_strict --raw 2>/dev/null)
@@ -580,7 +582,7 @@ PR_COMMITS=$(TO=60 _to git rev-list --count "$TARGET_SHA"..refs/heads/"$PR_BRANC
 # excludes content a cherry-picked commit ADDED; pre-existing target-tracked
 # planning files must survive byte-identical. The plain $DIFF_PATHS list cannot see
 # status, so gate on the --diff-filter=D read, across every planning category.
-PLANNING_DELETIONS=$(grep -c "^\.planning/" <<<"$DELETED" || true)
+PLANNING_DELETIONS=$(grep -c "\.planning/" <<<"$DELETED" || true)
 
 # Default mode preserves anything under .planning/ that is neither transient nor
 # structural — config.json, intel/, workstreams/. That is deliberate and unchanged, but it
@@ -593,7 +595,7 @@ did not do what this mode promised; report it and do not tell the user to push.
 
 `$PLANNING_DELETIONS` is a second hard gate (#3679) — it must also be `0`. A non-zero
 value means the PR branch would DELETE planning files the target branch tracks
-(`grep "^\.planning/" <<<"$DELETED"` lists
+(`grep "\.planning/" <<<"$DELETED"` lists
 them). That is data loss, not filtering — report it, do not tell the user to push, and
 rebuild the branch.
 

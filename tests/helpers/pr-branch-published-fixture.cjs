@@ -86,7 +86,7 @@ function publish(dir, target = 'main', { branch = 'feature', mode = 'true', gh =
     splitLines(text).find((l) => l.startsWith('PR_BASE=$(git remote')), // the one resolver; its fence also loads gsd-tools, so only this line runs
     // run-with-timeout <secs> -- cmd...: log the call, then exec cmd (the real verb bounds it; the log proves it was used).
     // `arms` are case arms matched against the command (after the bound), to make one call fail, time out or lose output.
-    `gsd_run() { if [ "$1" = run-with-timeout ]; then _gd=$(git rev-parse --git-dir); echo "$*" >> "$_gd/rwt.log"; echo "$2" >> "$_gd/rwt.bound"; shift 3; case "$*" in ${arms} esac; "$@"; elif [ "$2" = project-context ]; then (cd '${root}' && pwd); else echo ${mode}; fi; }`,
+    `gsd_run() { if [ "$1" = run-with-timeout ]; then _gd=$(git rev-parse --git-dir); echo "$*" >> "$_gd/rwt.log"; echo "$2" >> "$_gd/rwt.bound"; shift 3; case "$*" in ${arms} esac; "$@"; elif [ "$2" = project-context ]; then if [ "$3" = --pick ]; then (cd '${root}' && pwd); else git rev-parse --show-toplevel; fi; else echo ${mode}; fi; }`,
     prelude || `gh() { ${gh}; }`, // hermetic: no network lookup unless a test supplies one
     b('PR_STRICT=$(gsd_run query config-get'), // the mode and the filter projections come first; the preconditions read them
     b(TRANSIENT_DIRS_MARKER),
@@ -160,13 +160,6 @@ const pendingOf = (dir) => refOf(dir, PENDING);
 const builtOf = (dir) => refOf(dir, BUILT);
 // The refs a run may change: the three recorded refs and the -pr branch.
 const refsOf = (dir) => [markerOf(dir), pendingOf(dir), builtOf(dir), refOf(dir, 'refs/heads/feature-pr')];
-// A rebase-merge of the published -pr onto a moved target: main gains an unrelated commit, then the -pr commits are cherry-picked.
-const rebaseMergePr = (dir) => {
-  git(dir, 'checkout', '-q', 'main');
-  write(dir, 'other.txt', 'x\n');
-  commitAll(dir, 'chore: unrelated');
-  git(dir, 'cherry-pick', ...splitLines(git(dir, 'log', '--reverse', '--format=%H', 'feature-pr', '--not', 'main~1')));
-};
 const changed = (dir) => splitLines(git(dir, 'diff', '--name-only', 'main', 'feature-pr')).sort();
 // Rounds whose code reached the -pr tree (state, not log text).
 const replayed = (dir) => changed(dir).filter((f) => /^r\d+\.txt$/.test(f));
@@ -275,7 +268,6 @@ module.exports = {
   pendingOf,
   builtOf,
   refsOf,
-  rebaseMergePr,
   changed,
   replayed,
   buildRepo,

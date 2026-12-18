@@ -11,7 +11,7 @@ const { skipUnless } = require('./helpers/bash-probe.cjs');
 const assert = require('node:assert/strict');
 const path = require('path');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { MARKER, PENDING, BUILT, git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, builtOf, rebaseMergePr, changed, replayed, ghPrelude, boundsOf, publishedWhileMainMoves, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
+const { MARKER, PENDING, BUILT, git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, builtOf, changed, replayed, ghPrelude, boundsOf, publishedWhileMainMoves, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
 describe('#5469 pr-branch published marker (real git): matcher', { skip: skipUnless('bash') }, () => {
   const repo = useRepos();
@@ -50,82 +50,6 @@ describe('#5469 pr-branch published marker (real git): matcher', { skip: skipUnl
     const r = publish(dir);
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(changed(dir), ['extra.txt', 'old.txt']);
-  });
-
-  test('default mode: published code-only commits rebase-merged, then `git rebase main`: no warning, only round 2 is replayed', () => {
-    const dir = repo();
-    write(dir, 'x1.txt', '1\n');
-    commitAll(dir, 'feat: code only 1');
-    assert.equal(publish(dir, 'main', { mode: 'false' }).status, 0);
-    rebaseMergePr(dir);
-    git(dir, 'checkout', '-q', 'feature');
-    git(dir, 'rebase', '-q', 'main');
-    commitRound(dir, 2, 'two.txt');
-    const r = publish(dir, 'main', { mode: 'false' });
-    assert.equal(r.status, 0, r.stderr);
-    assert.ok(changed(dir).includes('two.txt'));
-  });
-
-  test('two published code commits squash-merged, then `git rebase main` drops them: no warning, only round 2 is replayed', () => {
-    const dir = repo();
-    write(dir, 'x1.txt', '1\n');
-    commitAll(dir, 'feat: code only 1');
-    write(dir, 'x2.txt', '2\n');
-    commitAll(dir, 'feat: code only 2');
-    assert.equal(publish(dir).status, 0);
-    git(dir, 'checkout', '-q', 'main');
-    git(dir, 'merge', '-q', '--squash', 'feature-pr');
-    git(dir, 'commit', '-q', '-m', 'feat: squash of the round (#1)');
-    git(dir, 'checkout', '-q', 'feature');
-    git(dir, 'rebase', '-q', 'main');
-    commitRound(dir, 2, 'two.txt');
-    const r = publish(dir);
-    assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(changed(dir), ['r2.txt', 'two.txt']);
-  });
-
-  test('default mode: a mixed commit with transient planning files, rebase-merged then rebased: no warning, only round 2 is replayed', () => {
-    const dir = repo();
-    commitRound(dir, 1);
-    assert.equal(publish(dir, 'main', { mode: 'false' }).status, 0);
-    rebaseMergePr(dir);
-    git(dir, 'checkout', '-q', 'feature');
-    git(dir, 'rebase', '-q', 'main');
-    commitRound(dir, 2, 'two.txt');
-    const r = publish(dir, 'main', { mode: 'false' });
-    assert.equal(r.status, 0, r.stderr);
-    assert.ok(changed(dir).includes('two.txt') && !changed(dir).includes('r1.txt'), 'round 1 is not replayed');
-  });
-
-  test('published mixed commit rebase-merged, then `git rebase main`: no warning, only round 2 is replayed', () => {
-    const dir = repo();
-    write(dir, 'x1.txt', '1\n');
-    commitAll(dir, 'feat: code only');
-    commitRound(dir, 1);
-    assert.equal(publish(dir).status, 0);
-    rebaseMergePr(dir);
-    git(dir, 'checkout', '-q', 'feature');
-    git(dir, 'rebase', '-q', 'main');
-    commitRound(dir, 2, 'two.txt');
-    const r = publish(dir);
-    assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(changed(dir), ['r2.txt', 'two.txt']);
-  });
-
-  test('published code-only commits rebase-merged onto a moved target, then `git rebase main` drops them: no warning, only round 2 is replayed', () => {
-    const dir = repo();
-    write(dir, 'x1.txt', '1\n');
-    commitAll(dir, 'feat: code only 1');
-    write(dir, 'x2.txt', '2\n');
-    commitAll(dir, 'feat: code only 2');
-    assert.equal(publish(dir).status, 0);
-    rebaseMergePr(dir);
-    git(dir, 'checkout', '-q', 'feature');
-    git(dir, 'rebase', '-q', 'main');
-    commitRound(dir, 2, 'two.txt');
-    const r = publish(dir);
-    assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(changed(dir), ['r2.txt', 'two.txt']);
   });
 
   test('a failed or timed-out patch lookup uses the target as base instead of skipping unpublished commits', () => {

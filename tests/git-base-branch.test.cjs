@@ -48,6 +48,7 @@ const {
   runBashFile,
   LOCALE_STRICT_TR,
 } = require('./helpers/pr-branch-filter.cjs');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -2703,7 +2704,7 @@ describe('handle_branching branches off origin/HEAD, not current HEAD (#2916)', 
 // (a deleted allowed/structural path verifies clean today — name-only
 // counting cannot see status).
 
-describe('#3679 — pr-branch pre-existing planning content + verify deletion gate', () => {
+describe('#3679 — pr-branch pre-existing planning content + verify deletion gate', { skip: skipUnless('bash') }, () => {
   const PR_BRANCH_MD = path.join(WORKFLOW_DIR, 'pr-branch.md');
 
   function extractStepBash(stepName) {
@@ -2864,6 +2865,7 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     const { gates } = runVerify(repo, undefined, undefined, path.join(repo, 'pkg'));
     assert.equal(gates.FORBIDDEN, '1');
     assert.equal(gates.PLANNING_DELETIONS, '1');
+    assert.equal(runVerify(repo).gates.PLANNING_DELETIONS, '1', 'a nested .planning/ deletion counts from the top too');
   });
 
   // the shipped path split must run under LC_ALL=C or the locale-strict `tr` fails and verify stops on a good branch.
@@ -2979,11 +2981,10 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     g(['commit', '-qm', 'two: deletes STATE.md']);
     g(['tag', 'pr', 'other']); // a tag on two commits that delete a planning file
     g(['checkout', '-q', 'main']);
-    const { out } = runVerify(repo);
-    const lines = splitLines(out);
-    assert.ok(lines.includes('GATE_FORBIDDEN=1'), `the branch's leaked file is counted: ${out}`);
-    assert.ok(lines.includes('GATE_PLANNING_DELETIONS=0'), `the tag's deletion is not read: ${out}`);
-    assert.ok(lines.includes('GATE_COMMITS=1'), `the branch's commit count, not the tag's: ${out}`);
+    const { out, gates } = runVerify(repo);
+    assert.equal(gates.FORBIDDEN, '1', `the branch's leaked file is counted: ${out}`);
+    assert.equal(gates.PLANNING_DELETIONS, '0', `the tag's deletion is not read: ${out}`);
+    assert.equal(gates.COMMITS, '1', `the branch's commit count, not the tag's: ${out}`);
   });
 
   test('verify names a -pr branch with shell metacharacters quoted, so the printed delete command runs as one command', (t) => {
