@@ -93,10 +93,12 @@ predecessor finished is dispatched here, never earlier. From here on, a plan's J
    remains. Because a refresh never selects a plan this run already dispatched, it can never select the
    same plans again: each refresh either dispatches plans no earlier wave ran or stops here.
 5. **Dispatch** the earliest wave of the refreshed selection along the path step 1's selection took.
-   First run the pre-wave dependency check (step 7b) on that wave's plans, since it ran before this
-   refresh chose them. Then `cross_ai_delegation` over that wave's plans only, then `execute_waves` from
-   its entry, the cwd-drift guard first, for the plans delegation did not handle. When delegation
-   handles all of them, run this fragment again from step 1.
+   First run the pre-wave dependency check (step 7b,
+   `gsd-core/references/execute-phase-between-wave-reset.md`) on that wave's plans: in a plain run this is
+   the only place it runs, because step 7b comes before the refresh has chosen them. Then
+   `cross_ai_delegation` over that wave's plans only, then `execute_waves` from its entry, the cwd-drift
+   guard first, for the plans delegation did not handle. When delegation handles all of them, run this
+   fragment again from step 1.
 
 **When the refreshed selection is empty and no incomplete plan in `RUN_SCOPE` remains**, the wave loop is
 done. Stop as below, naming the plan, when either holds:

@@ -1,4 +1,6 @@
 7b. **Pre-wave dependency check (waves 2+ only):**
+    A plain run (no `WAVE_FILTER`) skips this here: `wave-refresh.md` step 5 runs it once, on the plans the
+    refresh picked for the next wave.
     Before wave N+1, run `gsd_run query verify.key-links {phase_dir}/{plan}-PLAN.md` for each upcoming plan.
     If any PRIOR-wave artifact link fails, present:
     - `## Cross-Plan Wiring Gap` with plan/link/from/pattern rows
