@@ -183,6 +183,31 @@ describe('#6532 items 3-5, real bash (the shipped quick-batch.md init block run 
   });
 });
 
+describe('#6532 item 4, real bash (the shipped quick-batch.md init block run by a shell): a resume whose mode flags equal the stored set runs', () => {
+  for (const [stored, sections] of [
+    [['research', 'validate'], ['research-phase', 'verification-wave']],
+    [['validate'], ['verification-wave']],
+    [['research'], ['research-phase']],
+  ]) {
+    test(`stored ${JSON.stringify(stored)} resumed with exactly those flags runs with them`, (t) => {
+      const dir = createTempProject('gsd-6532-resume-equal-');
+      t.after(() => cleanup(dir));
+      const batchId = createOk(dir, JSON.stringify({ modes: stored }));
+      const before = fs.readFileSync(manifestPath(dir, batchId));
+      const res = runInitModes(t, dir, {
+        resumeId: batchId,
+        validate: stored.includes('validate'),
+        research: stored.includes('research'),
+      });
+      assert.equal(res.exitCode, 0, res.stderr);
+      assert.equal(res.values.VALIDATE_MODE, String(stored.includes('validate')));
+      assert.equal(res.values.RESEARCH_MODE, String(stored.includes('research')));
+      assert.deepEqual(res.values.SECTIONS.split(',').sort(), sections);
+      assert.deepEqual(fs.readFileSync(manifestPath(dir, batchId)), before, 'the resume leaves BATCH.json as it was');
+    });
+  }
+});
+
 // ─── Item 4: the block stops on a refused resume ────────────────────────────
 
 describe('#6532 item 4, real bash (the exit status of the shipped init block run by a shell): a resume whose flags differ stops the block', () => {
