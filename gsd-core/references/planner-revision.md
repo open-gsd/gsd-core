@@ -70,7 +70,7 @@ smaller route under Step 2 and report it as addressed.
 | key_links_planned | Add wiring task or update action |
 | scope_sanity | Split into multiple plans |
 | must_haves_derivation | Derive and add must_haves to frontmatter |
-| research_resolution | Cite a `D-NN` already under CONTEXT.md `<decisions>`, outside Claude's Discretion, on the question it answers in RESEARCH.md, dropping any other `D-NN` it cites, and add RESEARCH.md to the Step 6 commit (the orchestrator commits CONTEXT.md when it records an answer). That citation is the only mark you write on a question. Also cite each `D-NN` recorded in this loop in the `<action>` of the task that implements it, in a plan with no SUMMARY.md (an executed plan does not run again), or Dimension 7 and the decision-coverage gate flag it as unimplemented. With no such `D-NN`, return `## REVISION_CONFLICT` naming each question, with "the user rules" as the alternative: the orchestrator asks and records each answer as a `D-NN`. Never add a decision yourself |
+| research_resolution | Cite a `D-NN` already under CONTEXT.md `<decisions>`, outside Claude's Discretion, on the question it answers in RESEARCH.md, dropping any other `D-NN` it cites, and add RESEARCH.md to the Step 6 commit (the orchestrator commits CONTEXT.md when it records an answer). That citation is the only mark you write on a question. Also cite each `D-NN` recorded in this loop in the `<action>` of the task that implements it, or Dimension 7 and the decision-coverage gate flag it as unimplemented. For work a plan has already run, Step 4 says which task that is. With no such `D-NN`, return `## REVISION_CONFLICT` naming each question, with "the user rules" as the alternative: the orchestrator asks and records each answer as a `D-NN`. Never add a decision yourself |
 
 Each strategy is the usual route, not the only one. Any change that makes the issue's
 `required_property` true is a valid strategy.
@@ -84,6 +84,14 @@ including a mechanism smaller than, or different from, the one its `fix_hint` na
 **DO NOT:** Rewrite entire plans for minor issues, add unnecessary tasks, break existing working
 plans, or apply a `fix_hint` that contradicts a constraint from Step 2.5 — that one goes to
 `## REVISION_CONFLICT` instead.
+
+**A phase plan that has run:** `gsd_run query phase-plan-index "$PHASE"` reports it with
+`has_summary: true`. It does not run again, so an edit to it changes no code. When its built work
+already follows a ruling, cite the `D-NN` in the task that built it. When a ruling or an issue
+changes that work, put the change in a task of a plan that has yet to run (add one if none is
+left), with the plan that ran in its `depends_on`. Then edit the plan that ran so the two agree: in
+its `must_haves` and its tasks' `<action>`, `<verify>` and `<done>`, replace the old outcome with the
+ruled one, and name the `D-NN` and the task that makes the change.
 
 ### Step 5: Validate Changes
 

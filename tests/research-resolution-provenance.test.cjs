@@ -78,6 +78,7 @@ describe('plan-checker Dimension 11 requires provenance, not a marker (#5438)', 
     assert.ok(firstExample !== -1 && process < firstExample, 'the steps come before the examples');
     assert.doesNotMatch(plain, /gsd-core\/(references|templates|workflows)\//, 'the dimension sends the checker to no other file for its rule');
     assert.doesNotMatch(plain, /\bRead `/, 'nor to a rule file of another kind');
+    assert.equal(plain.match(/\bread\b/gi).length, 1, 'one read in the section');
     // Reading its two inputs is not reading its rule elsewhere: step 1 opens RESEARCH.md and CONTEXT.md.
     assert.deepEqual(plain.match(/\bRead\b[^.]*\.md[^.]*(?:\.md)?/g), ['Read RESEARCH.md and CONTEXT.md'], 'step 1 reads the two inputs, and no other file');
     assert.match(steps()[0], /^1\. Read RESEARCH\.md and CONTEXT\.md\. Collect /);
@@ -269,8 +270,18 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     // A D-NN recorded mid-loop is a trackable decision: cited only in RESEARCH.md, Dimension 7 and plan-phase's
     // step 13a decision-coverage gate would fail it next. Dimension 7 reads a task's action, and the gate scans
     // `<action>` bodies (XML_DECISION_TAG_NAMES), so the action is the one place both find it.
-    assert.match(row, /Also cite each `D-NN` recorded in this loop in the `<action>` of the task that implements it, in a plan with no SUMMARY\.md \(an executed plan does not run again\),/);
+    assert.match(row, /Also cite each `D-NN` recorded in this loop in the `<action>` of the task that implements it, or Dimension 7 and the decision-coverage gate flag it as unimplemented\. For work a plan has already run, Step 4 says which task that is\./);
     assert.doesNotMatch(row, /must_haves`\/`truths` of the plan/, 'Dimension 7 does not read must_haves or truths');
+  });
+
+  // A finished plan is skipped at execution but still read by the checker. Its text has to agree with a later ruling,
+  // or Dimension 7 reports the old value, and the work itself has to sit in a plan that will run.
+  test('a ruling that changes finished work goes in a plan that will run, and the finished plan is edited to agree', () => {
+    const step4 = span(plannerRevision(), '### Step 4: Make Targeted Updates', /^### Step 5/m).replace(/\s+/g, ' ');
+    assert.match(step4, /\*\*A phase plan that has run:\*\* `gsd_run query phase-plan-index "\$PHASE"` reports it with `has_summary: true`\. It does not run again, so an edit to it changes no code\./);
+    assert.match(step4, /When its built work already follows a ruling, cite the `D-NN` in the task that built it\./);
+    assert.match(step4, /When a ruling or an issue changes that work, put the change in a task of a plan that has yet to run \(add one if none is left\), with the plan that ran in its `depends_on`\./);
+    assert.match(step4, /Then edit the plan that ran so the two agree: in its `must_haves` and its tasks' `<action>`, `<verify>` and `<done>`, replace the old outcome with the ruled one, and name the `D-NN` and the task that makes the change\./);
   });
 
   // The row tells the re-spawned planner to edit RESEARCH.md, so plan-phase's revision prompt must hand it over.
@@ -445,6 +456,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     assert.ok(mgr.includes(`Inline discuss: \`\`\` ${discuss}`), 'compound inline discuss');
     assert.ok(mgr.includes(`Run inline with any configured flags: \`\`\` ${discuss}`), 'Discuss Phase N');
     assert.ok(mgr.includes('run `Skill(skill="gsd-verify-work", args="{PHASE_NUM}")`. If it printed `PLANNING STOPPED`, handle it as step 5 does.'), 'inline verification');
+    assert.ok(mgr.includes('- "Verify work": `Skill(skill="gsd-verify-work")`. If it printed `PLANNING STOPPED`, handle it as step 5 does, {N} being the phase it verified. Then loop to dashboard.'), 'the all-complete menu');
     assert.match(mgr, /- A phase in this session's `RESEARCH_STOPPED` list \(step 5\) → `✓ ⚠ ·` `⚠ Research ruling needed`, whatever its disk_status; drop its execute recommendation from `recommended_actions`, since its plans failed the research gate/);
     assert.match(mgr, /Skill\(skill="gsd-plan-phase", args="\{N\} --auto \{manager_flags\.plan\}"\) ``` Display while it runs: ``` ◆ Planning Phase \{N\}[^`]*``` If it printed `PLANNING STOPPED`, handle it as step 5 does; otherwise loop back to dashboard step\./);
     const bg = span(read('gsd-core/workflows/manager.md'), '<step name="background_completion">', /<\/step>/).replace(/\s+/g, ' ');
@@ -635,7 +647,7 @@ describe('verify-work\'s gap-closure checker and import\'s both run Dimension 11
     assert.match(spine('verify_gap_plans'), /Exact Agent\(\) prompt fields: `gsd-core\/workflows\/verify-work\/detail\/elaboration\.md` § 3\./);
     assert.match(detail(), /^## § 3 [^\n]*\n(?:(?!^## )[^\n]*\n)*### verify_gap_plans$/m, 'the prompt the pointer names sits in § 3');
     const prompt = span(detail(), '<verification_context>', /<\/verification_context>/);
-    assert.match(prompt, /\*\*Scope:\*\* Gap-closure plans\. Dimension 11 \(research resolution\) applies/);
+    assert.match(prompt, /\*\*Scope:\*\* Gap-closure plans\. Dimension 11 \(research resolution\) applies: an open RESEARCH\.md question blocks these plans too\.$/m);
     const inputs = span(prompt, '<required_reading>', /<\/required_reading>/);
     assert.match(inputs, /^- \{phase_dir\}\/\*CONTEXT\.md /m);
     assert.match(inputs, /^- \{phase_dir\}\/\*RESEARCH\.md /m);
@@ -1044,6 +1056,8 @@ test('the inventory says which workflow step files are ungated', () => {
   assert.ok(row, 'the steps row');
   const named = row.match(/An \*\*ungated\*\* one has no `section-manifest\.json` entry[^|]*\(([^)]*)\)/);
   assert.ok(named, 'the row admits ungated step files and names examples');
+  assert.match(row, /\| Section bodies kept outside the parent workflow file\. /);
+  assert.match(row, /the parent, or another of its steps, reads it where the prose says to/);
   const manifest = read('gsd-core/workflows/section-manifest.json');
   const files = [...named[1].matchAll(/`([a-z-]+\/steps\/[a-z-]+\.md)`/g)].map((m) => m[1]);
   assert.deepEqual(files, ['autonomous/steps/gap-closure.md', 'complete-milestone/steps/release-map.md']);
