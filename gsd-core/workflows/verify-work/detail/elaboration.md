@@ -170,10 +170,12 @@ Agent(
 **Phase:** {phase_number}
 **Workstream option:** {GSD_WS} (empty for root)
 **Phase Goal:** Close diagnosed gaps from UAT
-**Scope:** Gap-closure plans. Skip Dimension 11 (research resolution): this loop hands you no CONTEXT.md and records no user ruling.
+**Scope:** Gap-closure plans. Dimension 11 (research resolution) applies: an open RESEARCH.md question blocks these plans too.
 
 <required_reading>
 - {phase_dir}/*-PLAN.md (Plans to verify)
+- {phase_dir}/*CONTEXT.md (User decisions, if it exists)
+- {phase_dir}/*RESEARCH.md (Research, if it exists)
 </required_reading>
 
 ${AGENT_SKILLS_CHECKER}
@@ -202,7 +204,14 @@ The full conflict-handling contract (non-binding `fix_hint`, the BEFORE-editing 
 re-check, `## REVISION_CONFLICT` routing, the same-property/THIRD-conflict stall bound, and the
 max-iteration escalation) is stated verbatim in the spine — a pre-existing drift guard
 (`tests/revision-remediation-binding.test.cjs`, #3771) pins it there across every revision
-orchestrator in the repo. This section adds only the surrounding `Agent()` scaffolding:
+orchestrator in the repo. This section adds the surrounding `Agent()` scaffolding.
+
+A `research_resolution` conflict is ruled on here, by the user running verify-work. The Resolve step in
+`gsd-core/references/revision-loop.md` gives the form each answer is recorded in and the commit; its
+`{context_path}` is the `context_path` that `gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "{phase}"`
+returns. The re-spawned planner cites the new `D-NN` in RESEARCH.md. If the user leaves the loop
+instead, name the command, leave the fix plans on disk and stop before `present_ready`.
+
 
 ```
 Agent(
@@ -215,6 +224,8 @@ Agent(
 
 <required_reading>
 - {phase_dir}/*-PLAN.md (Existing plans)
+- {phase_dir}/*CONTEXT.md (User decisions, if it exists)
+- {phase_dir}/*RESEARCH.md (Research, if it exists)
 </required_reading>
 
 ${AGENT_SKILLS_PLANNER}

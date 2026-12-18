@@ -538,9 +538,9 @@ describe('the gate is described as failing the written plans, never as blocking 
   // diagram row, and row 11's "the check runs on the written plans". Exact text, so emptying or shortening one fails.
   test('each translated copy carries the English rule paragraphs, step 3, the full diagram row and row 11', () => {
     const features = {
-      'docs/ja-JP/FEATURES.md': ["**解決とはユーザーが決めたこと:** オープンクエスチョンが解決済みとみなされるのは、それが引用するすべての `D-NN` がフェーズの CONTEXT.md の `<decisions>` 内（Claude's Discretion の外）にあり、そのうち1つが質問に答えている場合だけです。そうした `D-NN` を書くのは discuss-phase か、ユーザーの回答を記録するオーケストレーターだけで、リサーチャー自身が書いた印は、見出しの `(RESOLVED)` 接尾辞を含め、何も解決しません。引用された出典（RESEARCH.md、プラン、エージェントの出力を除く）は事実の空白を埋めるため、それはオープンクエスチョンではありませんが、ユーザーの裁定を要する選択はどの出典でも決まりません。CONTEXT.md が Claude's Discretion に委ねた領域では、出典付きの推奨で足ります。", "**適用箇所:** plan-checker の Dimension 11。plan-phase の検証ループ内で、プランナーの実行後に動きます（#5438）。plan-phase の入口で止めるステップはありません。`--skip-verify`、`workflow.plan_check: false`、`--research-phase`（リサーチのみ）はプランチェッカーを、したがってこのゲートもスキップします。verify-work のギャップクロージャーのチェックもこの次元をスキップします: そのループはチェッカーに CONTEXT.md を渡さず、ユーザーの裁定を記録する経路もないためです。", "3. **表示** — 該当する決定がない場合、プランナーは各質問を挙げたコンフリクトを返し、plan-phase がユーザーに尋ねて各回答を `D-NN` として記録するか、ユーザーがループを離れて `/gsd-discuss-phase <N>` または `/gsd-plan-phase <N> --research` を実行します。誰にも尋ねられない場合（`--auto`、または plan-phase がバックグラウンドやネストされたエージェントとして動く場合。フラット化しないときに `/gsd-autonomous` が実行する場合や、そのコンバージェンス実行がこれにあたる）は回答を記録しません: plan-phase はただちにエスカレーションして先へ進まずにそこで止まり、`/gsd-autonomous` と `/gsd-manager` はプランを実行しません。プランはディスクに残り、`/gsd-progress --next` や `/gsd-execute-phase` からはまだ実行できます。`--chain` と `workflow.auto_advance` は discuss-phase のチェーンを通じて `--auto` として plan-phase に届き、`--auto` なしでインライン実行された plan-phase は尋ねます。"],
-      'docs/zh-CN/FEATURES.md': ["**已解决即由用户决定：** 只有当一个开放问题引用的每个 `D-NN` 都位于该阶段 CONTEXT.md 的 `<decisions>` 中、Claude's Discretion 之外，且其中一个回答了该问题时，它才算已解决。只有 discuss-phase，或记录用户回答的编排器，才会写入这样的 `D-NN`；研究员自己写下的标记，包括标题上的 `(RESOLVED)` 后缀，都不能解决任何问题。引用的来源（RESEARCH.md、计划和代理输出除外）可以填补事实空白，因此那不是开放问题，但任何来源都不能决定需要用户裁决的选择。在 CONTEXT.md 交由 Claude's Discretion 决定的范围内，有来源的建议即可。", "**执行位置：** plan-checker 的 Dimension 11，位于 plan-phase 的验证循环中、规划器运行之后（#5438）。plan-phase 没有在入口处拦截的步骤。`--skip-verify`、`workflow.plan_check: false` 和 `--research-phase`（仅研究）会跳过计划检查器，也就跳过此门控。verify-work 的差距修复检查同样跳过此维度：该循环不向检查器提供 CONTEXT.md，也没有记录用户裁决的途径。", "3. **呈现** — 若没有这样的决定，规划器返回一个列出每个问题的冲突；plan-phase 询问用户并把每个回答记录为 `D-NN`，或者用户离开循环去运行 `/gsd-discuss-phase <N>` 或 `/gsd-plan-phase <N> --research`。在无人可问的情况下（`--auto`，或 plan-phase 作为后台或嵌套代理运行，例如 `/gsd-autonomous` 在不展平时运行它，或其收敛运行）不会记录任何回答：plan-phase 立即升级并就此停止而不继续，`/gsd-autonomous` 和 `/gsd-manager` 不会执行这些计划；计划留在磁盘上，`/gsd-progress --next` 或 `/gsd-execute-phase` 仍可运行它们。`--chain` 和 `workflow.auto_advance` 通过 discuss-phase 的链以 `--auto` 的形式到达 plan-phase；不带 `--auto` 内联运行的 plan-phase 会询问。"],
-      'docs/ko-KR/FEATURES.md': ["**해결이란 사용자가 결정한 것:** 오픈 질문은 그것이 인용하는 모든 `D-NN`이 페이즈 CONTEXT.md의 `<decisions>` 안(Claude's Discretion 밖)에 있고 그중 하나가 질문에 답할 때만 해결된 것으로 봅니다. 그런 `D-NN`은 discuss-phase 또는 사용자의 답을 기록하는 오케스트레이터만 쓰며, 리서처가 직접 쓴 표시는 제목의 `(RESOLVED)` 접미사를 포함해 아무것도 해결하지 않습니다. 인용한 출처(RESEARCH.md, 계획, 에이전트 출력 제외)는 사실에 관한 공백을 메우므로 그것은 오픈 질문이 아니지만, 사용자의 결정이 필요한 선택은 어떤 출처로도 정해지지 않습니다. CONTEXT.md가 Claude's Discretion에 맡긴 영역에서는 출처가 있는 권고로 충분합니다.", "**적용 지점:** plan-checker Dimension 11, plan-phase의 검증 루프 안에서 플래너가 실행된 뒤에 동작합니다(#5438). plan-phase 진입 시점에 막는 단계는 없습니다. `--skip-verify`, `workflow.plan_check: false`, `--research-phase`(리서치만)는 계획 검사기를, 따라서 이 게이트도 건너뜁니다. verify-work의 갭 클로저 검사도 이 차원을 건너뜁니다: 그 루프는 검사기에 CONTEXT.md를 넘기지 않고 사용자의 결정을 기록할 경로도 없기 때문입니다.", "3. **표시** — 그런 결정이 없으면 플래너가 각 질문을 명시한 충돌을 반환하고, plan-phase가 사용자에게 물어 각 답을 `D-NN`으로 기록하거나, 사용자가 루프를 떠나 `/gsd-discuss-phase <N>` 또는 `/gsd-plan-phase <N> --research`를 실행합니다. 아무에게도 물을 수 없는 경우(`--auto`, 또는 plan-phase가 백그라운드나 중첩 에이전트로 실행되는 경우. 평탄화하지 않을 때 `/gsd-autonomous`가 실행하는 경우나 그 수렴 실행이 이에 해당)에는 답을 기록하지 않습니다: plan-phase는 즉시 에스컬레이션하고 진행하지 않고 그 자리에서 멈추며, `/gsd-autonomous`와 `/gsd-manager`는 계획을 실행하지 않습니다. 계획은 디스크에 남고 `/gsd-progress --next`나 `/gsd-execute-phase`로는 여전히 실행할 수 있습니다. `--chain`과 `workflow.auto_advance`는 discuss-phase의 체인을 통해 `--auto`로 plan-phase에 도달하며, `--auto` 없이 인라인으로 실행된 plan-phase는 묻습니다."],
+      'docs/ja-JP/FEATURES.md': ["**解決とはユーザーが決めたこと:** オープンクエスチョンが解決済みとみなされるのは、それが引用するすべての `D-NN` がフェーズの CONTEXT.md の `<decisions>` 内（Claude's Discretion の外）にあり、そのうち1つが質問に答えている場合だけです。そうした `D-NN` を書くのは discuss-phase か、ユーザーの回答を記録するオーケストレーターだけで、リサーチャー自身が書いた印は、見出しの `(RESOLVED)` 接尾辞を含め、何も解決しません。引用された出典（RESEARCH.md、プラン、エージェントの出力を除く）は事実の空白を埋めるため、それはオープンクエスチョンではありませんが、ユーザーの裁定を要する選択はどの出典でも決まりません。CONTEXT.md が Claude's Discretion に委ねた領域では、出典付きの推奨で足ります。", "**適用箇所:** plan-checker の Dimension 11。plan-phase の検証ループ内で、プランナーの実行後に動きます（#5438）。plan-phase の入口で止めるステップはありません。`--skip-verify`、`workflow.plan_check: false`、`--research-phase`（リサーチのみ）はプランチェッカーを、したがってこのゲートもスキップします。verify-work のギャップクロージャーのチェックもこの次元を実行します。そこでは verify-work がユーザーに尋ね、各回答を同じように記録します。", "3. **表示** — 該当する決定がない場合、プランナーは各質問を挙げたコンフリクトを返し、plan-phase がユーザーに尋ねて各回答を `D-NN` として記録するか、ユーザーがループを離れて `/gsd-discuss-phase <N>` または `/gsd-plan-phase <N> --research` を実行します。誰にも尋ねられない場合（`--auto`、または plan-phase がバックグラウンドやネストされたエージェントとして動く場合。フラット化しないときに `/gsd-autonomous` が実行する場合や、そのコンバージェンス実行がこれにあたる）は回答を記録しません: plan-phase はただちにエスカレーションして先へ進まずにそこで止まり、`/gsd-autonomous` と `/gsd-manager` はプランを実行しません。プランはディスクに残り、`/gsd-progress --next` や `/gsd-execute-phase` からはまだ実行できます。`--chain` と `workflow.auto_advance` は discuss-phase のチェーンを通じて `--auto` として plan-phase に届き、`--auto` なしでインライン実行された plan-phase は尋ねます。"],
+      'docs/zh-CN/FEATURES.md': ["**已解决即由用户决定：** 只有当一个开放问题引用的每个 `D-NN` 都位于该阶段 CONTEXT.md 的 `<decisions>` 中、Claude's Discretion 之外，且其中一个回答了该问题时，它才算已解决。只有 discuss-phase，或记录用户回答的编排器，才会写入这样的 `D-NN`；研究员自己写下的标记，包括标题上的 `(RESOLVED)` 后缀，都不能解决任何问题。引用的来源（RESEARCH.md、计划和代理输出除外）可以填补事实空白，因此那不是开放问题，但任何来源都不能决定需要用户裁决的选择。在 CONTEXT.md 交由 Claude's Discretion 决定的范围内，有来源的建议即可。", "**执行位置：** plan-checker 的 Dimension 11，位于 plan-phase 的验证循环中、规划器运行之后（#5438）。plan-phase 没有在入口处拦截的步骤。`--skip-verify`、`workflow.plan_check: false` 和 `--research-phase`（仅研究）会跳过计划检查器，也就跳过此门控。verify-work 的差距修复检查同样运行此维度；在那里由 verify-work 询问用户，并以同样方式记录每个回答。", "3. **呈现** — 若没有这样的决定，规划器返回一个列出每个问题的冲突；plan-phase 询问用户并把每个回答记录为 `D-NN`，或者用户离开循环去运行 `/gsd-discuss-phase <N>` 或 `/gsd-plan-phase <N> --research`。在无人可问的情况下（`--auto`，或 plan-phase 作为后台或嵌套代理运行，例如 `/gsd-autonomous` 在不展平时运行它，或其收敛运行）不会记录任何回答：plan-phase 立即升级并就此停止而不继续，`/gsd-autonomous` 和 `/gsd-manager` 不会执行这些计划；计划留在磁盘上，`/gsd-progress --next` 或 `/gsd-execute-phase` 仍可运行它们。`--chain` 和 `workflow.auto_advance` 通过 discuss-phase 的链以 `--auto` 的形式到达 plan-phase；不带 `--auto` 内联运行的 plan-phase 会询问。"],
+      'docs/ko-KR/FEATURES.md': ["**해결이란 사용자가 결정한 것:** 오픈 질문은 그것이 인용하는 모든 `D-NN`이 페이즈 CONTEXT.md의 `<decisions>` 안(Claude's Discretion 밖)에 있고 그중 하나가 질문에 답할 때만 해결된 것으로 봅니다. 그런 `D-NN`은 discuss-phase 또는 사용자의 답을 기록하는 오케스트레이터만 쓰며, 리서처가 직접 쓴 표시는 제목의 `(RESOLVED)` 접미사를 포함해 아무것도 해결하지 않습니다. 인용한 출처(RESEARCH.md, 계획, 에이전트 출력 제외)는 사실에 관한 공백을 메우므로 그것은 오픈 질문이 아니지만, 사용자의 결정이 필요한 선택은 어떤 출처로도 정해지지 않습니다. CONTEXT.md가 Claude's Discretion에 맡긴 영역에서는 출처가 있는 권고로 충분합니다.", "**적용 지점:** plan-checker Dimension 11, plan-phase의 검증 루프 안에서 플래너가 실행된 뒤에 동작합니다(#5438). plan-phase 진입 시점에 막는 단계는 없습니다. `--skip-verify`, `workflow.plan_check: false`, `--research-phase`(리서치만)는 계획 검사기를, 따라서 이 게이트도 건너뜁니다. verify-work의 갭 클로저 검사도 이 차원을 실행합니다. 거기서는 verify-work가 사용자에게 물어 각 답을 같은 방식으로 기록합니다.", "3. **표시** — 그런 결정이 없으면 플래너가 각 질문을 명시한 충돌을 반환하고, plan-phase가 사용자에게 물어 각 답을 `D-NN`으로 기록하거나, 사용자가 루프를 떠나 `/gsd-discuss-phase <N>` 또는 `/gsd-plan-phase <N> --research`를 실행합니다. 아무에게도 물을 수 없는 경우(`--auto`, 또는 plan-phase가 백그라운드나 중첩 에이전트로 실행되는 경우. 평탄화하지 않을 때 `/gsd-autonomous`가 실행하는 경우나 그 수렴 실행이 이에 해당)에는 답을 기록하지 않습니다: plan-phase는 즉시 에스컬레이션하고 진행하지 않고 그 자리에서 멈추며, `/gsd-autonomous`와 `/gsd-manager`는 계획을 실행하지 않습니다. 계획은 디스크에 남고 `/gsd-progress --next`나 `/gsd-execute-phase`로는 여전히 실행할 수 있습니다. `--chain`과 `workflow.auto_advance`는 discuss-phase의 체인을 통해 `--auto`로 plan-phase에 도달하며, `--auto` 없이 인라인으로 실행된 plan-phase는 묻습니다."],
     };
     for (const [doc, lines] of Object.entries(features)) {
       const text = read(doc);
@@ -611,16 +611,40 @@ describe('plan-phase\'s no-context option names the Dimension 11 consequence (#5
   });
 });
 
-// verify-work's gap-closure loop hands the checker only the fix plans: no CONTEXT.md, and its inline conflict
-// handler has no route to record a user ruling. Dimension 11 could block an open question there with
-// no way to clear it, so the loop scopes the dimension out. The spine states the skip for a compact-content
-// run, which does not read the detail file; the detail file, the prompt a full run sends, also gives the reason.
-describe('verify-work\'s gap-closure checker skips Dimension 11, and import\'s does not (#5438)', () => {
-  test('the spine tells the checker to skip it, so a compact-content run does too', () => {
-    const step = span(read('gsd-core/workflows/verify-work.md'), '<step name="verify_gap_plans">', /<\/step>/);
-    assert.match(step, /Tell it to skip Dimension 11\./);
-    // Not "the plans add no research": Dimension 11 checks the phase RESEARCH.md, not research a plan adds.
-    assert.doesNotMatch(step, /add no research/);
+// Dimension 11 reads the phase's RESEARCH.md, which is on disk for any researched phase, so neither caller below may
+// scope it out: verify-work's gap-closure loop and import --from both talk to the user, so both can clear its blocker.
+// The spine carries the hand-off and the conflict route for a compact-content run, which does not read the detail file.
+describe('verify-work\'s gap-closure checker and import\'s both run Dimension 11, each with a route that clears it (#5438)', () => {
+  const spine = (name) => span(read('gsd-core/workflows/verify-work.md'), `<step name="${name}">`, /<\/step>/).replace(/\s+/g, ' ');
+  const detail = () => read('gsd-core/workflows/verify-work/detail/elaboration.md');
+
+  test('the gap-closure checker is handed both inputs and told to skip nothing', () => {
+    assert.match(spine('verify_gap_plans'), /Hand it the phase's CONTEXT\.md and RESEARCH\.md, if any: Dimension 11 reads both\./);
+    const prompt = span(detail(), '<verification_context>', /<\/verification_context>/);
+    assert.match(prompt, /\*\*Scope:\*\* Gap-closure plans\. Dimension 11 \(research resolution\) applies/);
+    const inputs = span(prompt, '<required_reading>', /<\/required_reading>/);
+    assert.match(inputs, /^- \{phase_dir\}\/\*CONTEXT\.md /m);
+    assert.match(inputs, /^- \{phase_dir\}\/\*RESEARCH\.md /m);
+    for (const text of [spine('verify_gap_plans'), spine('revision_loop'), detail()]) {
+      assert.doesNotMatch(text, /skip\w*[^.\n]{0,40}(Dimension 11|research.resolution)/i, 'no wording of a research-resolution skip');
+    }
+  });
+
+  test('the revising planner is handed the files it cites in and from', () => {
+    const inputs = span(span(detail(), '<revision_context>', /<\/revision_context>/), '<required_reading>', /<\/required_reading>/);
+    assert.match(inputs, /^- \{phase_dir\}\/\*CONTEXT\.md /m);
+    assert.match(inputs, /^- \{phase_dir\}\/\*RESEARCH\.md /m);
+  });
+
+  // The conflict handler points at the Resolve step rather than restating it, so the recorded form has one owner.
+  test('the gap-closure conflict handler asks the user and records the answers by the Resolve step', () => {
+    const step = spine('revision_loop');
+    const route = step.indexOf("**A `research_resolution` conflict (Dimension 11):** ask each question it names and record the answers, or let the user leave, as `gsd-core/references/revision-loop.md`'s Resolve step says.");
+    assert.ok(route > step.indexOf('**If the planner returns `## REVISION_CONFLICT`:**'), 'the route sits in the conflict handler');
+    assert.ok(route < step.indexOf('**On any other return**'), 'and before the checker re-spawn');
+    const flat = detail().replace(/\s+/g, ' ');
+    assert.match(flat, /its `\{context_path\}` is the `context_path` that `gsd_run query init\.phase-op [^`]*"\{phase\}"` returns/);
+    assert.match(flat, /If the user leaves the loop instead, name the command, leave the fix plans on disk and stop before `present_ready`\./);
   });
 
   // import --from must NOT skip it: /gsd-ultraplan-phase plans from the phase's RESEARCH.md and validates only
@@ -648,13 +672,6 @@ describe('verify-work\'s gap-closure checker skips Dimension 11, and import\'s d
     assert.match(step, /at the `context_path` and `research_path` a fresh `gsd_run query init\.phase-op [^`]*"\{NN\}"` returns \(either file may be unnumbered\): `gsd_run query commit "docs\(\{NN\}\): record research rulings" --files "\$context_path" "\$research_path"`/);
     assert.doesNotMatch(step, /\{NN\}-(CONTEXT|RESEARCH)\.md/);
     assert.match(step, /With no CONTEXT\.md, the user runs `\/gsd:discuss-phase \{NN\} \$\{GSD_WS\}` first\. Then re-run this step/);
-  });
-
-  test('the checker prompt carries the same scope line', () => {
-    const prompt = span(read('gsd-core/workflows/verify-work/detail/elaboration.md'), '<verification_context>', /<\/verification_context>/);
-    assert.match(prompt, /\*\*Scope:\*\* Gap-closure plans\. Skip Dimension 11 \(research resolution\)/);
-    assert.match(prompt, /this loop hands you no CONTEXT\.md and records no user ruling/);
-    assert.doesNotMatch(prompt, /add no research/);
   });
 });
 
