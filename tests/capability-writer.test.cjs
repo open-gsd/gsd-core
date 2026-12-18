@@ -14,7 +14,6 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const { cleanup } = require('./helpers.cjs');
 
@@ -305,7 +304,6 @@ describe('capability-writer: setCapabilityState', () => {
       // Test: capability set ui --off (--config-dir rcd) exits 0
       const offResult = runNode([gsdToolsBin, 'capability', 'set', 'ui', '--off', '--config-dir', rcd], {
         cwd,
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.equal(offResult.exitCode, 0,
         `capability set ui --off should exit 0, got ${String(offResult.exitCode)}. stderr: ${offResult.stderr}`);
@@ -313,7 +311,6 @@ describe('capability-writer: setCapabilityState', () => {
       // Test: capability set ui --on (--config-dir rcd) exits 0
       const onResult = runNode([gsdToolsBin, 'capability', 'set', 'ui', '--on', '--config-dir', rcd], {
         cwd,
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.equal(onResult.exitCode, 0,
         `capability set ui --on should exit 0, got ${String(onResult.exitCode)}. stderr: ${onResult.stderr}`);
@@ -321,7 +318,6 @@ describe('capability-writer: setCapabilityState', () => {
       // Test: unknown id exits non-zero
       const unknownResult = runNode([gsdToolsBin, 'capability', 'set', 'does-not-exist', '--off', '--config-dir', rcd], {
         cwd,
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.notEqual(unknownResult.exitCode, 0,
         `capability set does-not-exist --off should exit non-zero, got ${String(unknownResult.exitCode)}`);
@@ -460,6 +456,35 @@ describe('capability-writer: setCapabilityState', () => {
     }
   });
 
+  // ── #6331: a layout module that fails to load is a materialize error, not a throw ──
+  test('#6331: a runtime-artifact-layout load failure is a materialize error, not an uncaught throw', (t) => {
+    const Module = require('node:module');
+    const { rcd, cwd } = makeTempDirs();
+    t.after(() => { cleanup(rcd); cleanup(cwd); });
+    const realLoad = Module._load;
+    let injected = 0;
+    t.mock.method(Module, '_load', function load(request, parent, isMain) {
+      if (request === './runtime-artifact-layout.cjs' && /capability-writer\.cjs$/.test(parent?.filename ?? '')) {
+        injected += 1;
+        throw new Error('injected: runtime-artifact-layout failed to load');
+      }
+      return realLoad.call(this, request, parent, isMain);
+    });
+    // A gate-only change: nothing but the materialization can produce an error, and the
+    // gate is written before materialization starts.
+    let result;
+    assert.doesNotThrow(() => {
+      result = setCapabilityState(
+        resolveProjectContext(cwd), rcd,
+        [{ id: 'code-review', gates: { 'workflow.code_review': false } }],
+        { materialize: { runtime: 'claude', scope: 'global' } },
+      );
+    }, 'the load failure must not escape setCapabilityState after the config writes');
+    assert.equal(injected, 1, 'precondition: the layout module load was attempted and failed');
+    assert.equal(readConfig(cwd).workflow?.code_review, false, 'precondition: the gate was written first');
+    assert.equal(result.errors.length, 1, `exactly the failed materialization is reported, got: ${JSON.stringify(result.errors)}`);
+  });
+
   // ── Test 16 (Fix D): malformed config.json → error, surface NOT written ───
   test('Fix D: malformed config.json pre-check blocks write and surface not created', () => {
     const { rcd, cwd } = makeTempDirs();
@@ -504,7 +529,7 @@ describe('capability-writer: setCapabilityState', () => {
 
       const conflictResult = runNode(
         [gsdToolsBin, 'capability', 'set', 'ui', '--on', '--off', '--config-dir', rcd],
-        { cwd, timeoutMs: PROBE_TIMEOUT_MS },
+        { cwd },
       );
       assert.notEqual(
         conflictResult.exitCode, 0,

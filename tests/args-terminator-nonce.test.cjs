@@ -16,7 +16,6 @@ const fc = require('fast-check');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runMinimalInstall, RUNTIME_META } = require('./helpers/install-shared.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runNode, runHook, OUTCOME, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const {
@@ -42,7 +41,7 @@ const FENCE = ['```bash', ...CAPTURE, 'printf "%s" "$GSD_ARGS"', '```'].join('\n
 
 /** Run `shell` with `argv` (e.g. ['-c', script]). runHook places its target first in argv, so argv[0] is passed as the target. */
 function runShell(shell, argv, opts = {}) {
-  return runHook(argv[0], argv.slice(1), { interpreter: shell, timeoutMs: PROBE_TIMEOUT_MS, ...opts });
+  return runHook(argv[0], argv.slice(1), { interpreter: shell, ...opts });
 }
 
 // Availability probe: a missing shell (SPAWN_FAILED) means "unavailable", not a failure.
@@ -302,7 +301,6 @@ describe('#5637 what an install writes', () => {
         cwd: root,
         // `base: {}`: the child had exactly PATH, HOME, USERPROFILE and GSD_HOME before; it does not inherit the rest.
         env: isolatedEnv({ home: root, path: process.env.PATH, base: {}, override: { GSD_HOME: root } }),
-        timeoutMs: PROBE_TIMEOUT_MS * 4,
       });
       assertSeamExit(assert, surfaceRun, 0);
       const surfaces = installedMarkdown(configDir).filter(({ rel }) => /(?:^|[\\/])(?:commands|skills)[\\/].*quick-batch/.test(rel));

@@ -27,7 +27,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const RUNTIME_NAME_POLICY_PATH = path.join(
@@ -75,7 +74,6 @@ function queryInstructionFile(runtime) {
   const r = runNode(args, {
     cwd: ROOT,
     env: { ...process.env, GSD_RUNTIME: '' },
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
   throwIfFailed(r, `node ${args.join(' ')}`);
   return r.stdout.trim();
@@ -110,7 +108,6 @@ describe('bug #1529: getProjectInstructionFile ↔ gsd-tools query parity', () =
     const r = runNode(args, {
       cwd: ROOT,
       env: { ...process.env, GSD_RUNTIME: '' },
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assert.notStrictEqual(
       r.exitCode, 0,

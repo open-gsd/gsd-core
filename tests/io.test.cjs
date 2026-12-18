@@ -25,12 +25,11 @@ const {
 const { EXIT_CODES } = require('../gsd-core/bin/lib/exit-code-registry.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const ts = require('typescript');
 
 function runScript(script) {
-  return toLegacyResult(runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS }));
+  return toLegacyResult(runNode(['-e', script]));
 }
 
 // ─── ERROR_REASON constants ───────────────────────────────────────────────────
@@ -697,6 +696,16 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   not_git_repo: 'UNAVAILABLE',
   outside_worktree: 'FAIL',
   plans_no_line: 'FAIL',
+  quick_resume_not_found: 'NO_INPUT',
+  quick_resume_ambiguous: 'USAGE',
+  // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 35 -> 42.
+  review_scope_plan_not_found: 'NO_INPUT',
+  review_scope_plan_ambiguous: 'USAGE',
+  review_scope_plan_name_clash: 'UNAVAILABLE',
+  review_scope_empty: 'NO_INPUT',
+  review_scope_unreadable: 'UNAVAILABLE',
+  review_scope_append_refused: 'UNAVAILABLE',
+  review_scope_write_failed: 'FAIL',
   security_scan_failed: 'INTERNAL',
   pick_field_absent: 'UNAVAILABLE',
   pick_output_not_json: 'UNAVAILABLE',
@@ -716,7 +725,7 @@ function expectedErrorCode3912(reasonValue, version) {
   return CODE_FOR_3912.get(outcome);
 }
 
-describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 35-member enum', () => {
+describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 44-member enum', () => {
   afterEach(() => {
     resolveContractVersion({ argv: ['node', 'x'], env: {} }); // restore v1 default
   });
@@ -832,7 +841,7 @@ describe('#3912 A3-A5: output({error}) records DEGRADED — shape-exhaustive plu
         io.output(${JSON.stringify(payload)}, false);
         process.stdout.write('|PENDING=' + c.getPendingOutcome());
       `;
-      const result = toLegacyResult(runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS }));
+      const result = toLegacyResult(runNode(['-e', script]));
       assert.strictEqual(result.status, 0, `stderr: ${result.stderr}`);
       assert.ok(result.stdout.includes('|PENDING=DEGRADED'), `expected DEGRADED recorded; got: ${result.stdout}`);
     });
@@ -854,7 +863,7 @@ describe('#3912 A3-A5: output({error}) records DEGRADED — shape-exhaustive plu
       io.output({ found: false, error: undefined }, false);
       process.stdout.write('|PENDING=' + c.getPendingOutcome());
     `;
-    const result = toLegacyResult(runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS }));
+    const result = toLegacyResult(runNode(['-e', script]));
     assert.strictEqual(result.status, 0, `stderr: ${result.stderr}`);
     assert.ok(
       !result.stdout.includes('|PENDING=DEGRADED'),
@@ -870,7 +879,7 @@ describe('#3912 A3-A5: output({error}) records DEGRADED — shape-exhaustive plu
       io.output({ ok: true, value: 1 }, false);
       process.stdout.write('|PENDING=' + c.getPendingOutcome());
     `;
-    const result = toLegacyResult(runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS }));
+    const result = toLegacyResult(runNode(['-e', script]));
     assert.strictEqual(result.status, 0, `stderr: ${result.stderr}`);
     assert.ok(!result.stdout.includes('|PENDING=DEGRADED'), `must not record DEGRADED; got: ${result.stdout}`);
   });
@@ -977,11 +986,11 @@ describe('#3912 C5/D: output({error}) DEGRADED reaches process.exitCode only thr
       setImmediate(() => {});
     `;
     const v1 = toLegacyResult(runNode(['-e', script], {
-      timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: 'v1' },
+      env: { ...process.env, GSD_EXIT_CONTRACT: 'v1' },
     }));
     assert.strictEqual(v1.status, 0, `stderr: ${v1.stderr}`);
     const v2 = toLegacyResult(runNode(['-e', script], {
-      timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' },
+      env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' },
     }));
     assert.strictEqual(v2.status, 80, `stderr: ${v2.stderr}`);
   });
@@ -997,7 +1006,7 @@ describe('#3912 C5/D: output({error}) DEGRADED reaches process.exitCode only thr
       setImmediate(() => {});
     `;
     const r = toLegacyResult(runNode(['-e', script], {
-      timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' },
+      env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' },
     }));
     assert.strictEqual(r.status, 0, `an explicit 0 return must win over the DEGRADED cell; stderr: ${r.stderr}`);
   });
@@ -1244,7 +1253,7 @@ describe('#3912 B1/B4/E1: projectOutcome-backed checks over the real registry', 
       setImmediate(() => {});
     `;
     const r = toLegacyResult(runNode(['-e', script], {
-      timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' },
+      env: { ...process.env, GSD_EXIT_CONTRACT: 'v2' },
     }));
     assert.strictEqual(r.status, 80, `stderr: ${r.stderr}`);
   });

@@ -187,7 +187,7 @@ caller, byte-identical to pre-#3912 behavior. See
 ### `error(message, reason)`
 
 `error()`'s `reason` argument now maps onto a declared outcome name (`USAGE`, `NO_INPUT`,
-`UNAVAILABLE`, `INTERNAL`, or `FAIL`) via a fixed table over all 27 `ERROR_REASON` members.
+`UNAVAILABLE`, `INTERNAL`, or `FAIL`) via a fixed table over every `ERROR_REASON` member.
 
 - **Under `v1`, the mapping is recorded but never projected.** `error()` still throws
   `ExitError(1)` unconditionally, exactly as before — stderr and the exit code are byte-identical to
@@ -305,6 +305,15 @@ text (unstable).
 |------|-------------|
 | `phase_not_found` | Phase directory lookup returns no match |
 | `summary_no_planning` | Summary operation when no `.planning/` directory exists |
+| `quick_resume_not_found` | `init.quick --resume <slug>` found no quick task directory named `<quick_id>-<slug>` (or a legacy `YYYYMMDD-<slug>` or three-digit `NNN-<slug>`) |
+| `quick_resume_ambiguous` | `init.quick --resume <slug>` found more than one task directory for the slug; `matches` lists them, sorted, and nothing is picked |
+| `review_scope_plan_not_found` | `review-scope select` was given a `--plans` id that no live plan of the phase has; `missing` lists every such id and `available` the phase's plan ids |
+| `review_scope_plan_ambiguous` | `review-scope select` was given a short plan id that matches more than one plan; `token` is the id and `matches` the plans it names |
+| `review_scope_plan_name_clash` | two plan files in the phase have the same id after Unicode (NFC) normalization; any `review-scope select`, scoped or not, refuses before reading a plan. `plan` and `matches` name them, and the message lists each file with non-ASCII escaped as `\uXXXX` and tagged `NFC`, `NFD` or `neither NFC nor NFD`; rename one |
+| `review_scope_empty` | `review-scope select` with `--gaps` and/or `--unexecuted` selected no plan; `scope` names the filter |
+| `review_scope_unreadable` | `review-scope select` could not list or read the phase's plans, or a plan is a symbolic link, resolves outside the phase directory, is not a regular file, exceeds 1 MiB or has an id outside letters, combining marks, digits, `.`, `_`, `+`, `/`, `-`, or holding an invisible (default-ignorable) character (`plan` names it); or `review-scope carry` or `append` could not read `--reviews-file` or `--block-file` as a regular file of at most 4 MiB |
+| `review_scope_append_refused` | `review-scope append` will not append the carried block: `--reviews-file` or `--block-file` is missing, `REVIEWS.md` already ends in a carried prior-review section, holds another prior-review marker line outside a code block, or ends inside an unclosed code block, or the result would not read back with exactly the block's entries; the file is unchanged |
+| `review_scope_write_failed` | `review-scope append` could not replace `--reviews-file` with the appended text; the file is unchanged |
 | `plans_no_line` | `state begin-phase --plans N` on a STATE.md with no `Total Plans in Phase:` field and no `Plan:` line in `## Current Position` to record the count; nothing is written. Add the field, or run without `--plans`. `state planned-phase --plans N` reports it too (#5320) when STATE.md has no `Total Plans in Phase:` line and: has no `Plan:` or `Current Plan:` line; only the frontmatter holds the plan line; or, on a same-phase replan, a plan line reads `N of` with no total (`2 of 5.5`, `2 OF 5`). It also reports it on a same-phase replan when the plan line starts with digits but reads no position (`3/5`) and no other plan line can hold the count. Nothing is written. |
 | `verification_status_invalid` | A phase's `*-VERIFICATION.md` frontmatter `status` is outside the closed set `passed \| gaps_found \| human_needed` (for example `verified`, `Passed`, `stale`, or a non-string value). Emitted, with stdout empty, by every surface that reads the report — `verification status`, `phase uat-passed`, `phase complete`, `roadmap analyze`, `state sync`, `planning inspect`, `init *`, `smart-entry`, `audit-open`, `audit-uat`. The message names the report file, the value, and the accepted values, and states the recovery: set the report's `status:` to an accepted value, or delete the report and re-run the phase's verification. `validate health` reports the file as warning `W030` instead (#5118) |
 | `plans_below_position` | `state planned-phase --plans` with no `Total Plans in Phase:` line: on a same-phase replan the count is below the plan position the document records; on any replan the count is negative. Nothing is written (#5320) |

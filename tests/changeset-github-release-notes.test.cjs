@@ -9,7 +9,6 @@ const path = require('node:path');
 const helpers = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'changeset', 'cli.cjs');
@@ -118,7 +117,6 @@ describe('changeset github release notes: tag-range renderer (#3382)', () => {
         '--output', output,
         '--json',
       ],
-      { timeoutMs: PROBE_TIMEOUT_MS },
     );
 
     assert.equal(result.exitCode, 0, `stdout=${result.stdout}\nstderr=${result.stderr}`);
