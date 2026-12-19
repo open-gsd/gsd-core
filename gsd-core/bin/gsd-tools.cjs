@@ -4201,8 +4201,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             // --config-dir, --active-cap <capId>, --runtime <r> (#2003: explicit runtime override so
             // the config-dir resolution bypasses the persisted-runtime fallback) and
             // --after-fingerprint <phaseDir> (#5105 R2: gate out verify:post steps whose declared
-            // artifact already exists) and --into <role> (#7143: print that role's prompt block) each take a value in the space or `=` form; the seam refuses
-            // a flag that is present without one, before any of it is used.
+            // artifact already exists) and --into <role> (#7143: print that role's prompt block)
+            // each take a value in the space or `=` form; the seam refuses a flag that is present
+            // without one, before any of it is used.
             const loopParsed = parseNamedArgsOrExit(args, specFor('loop.render-hooks'), error);
             // The spec trims the `=` form (`--runtime= claude` reads as `claude`); a space-form value is as typed.
             const loopValue = (name) => (loopParsed[name] === null ? undefined : loopParsed[name]);

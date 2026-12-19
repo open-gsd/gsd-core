@@ -21,7 +21,7 @@ const path = require('node:path');
 
 const { ExitError, runMain } = require('./lib/cli-exit.cjs');
 const { escapeRegex: escapeRegExp } = require('../gsd-core/bin/lib/pattern.cjs');
-const { normalizeEol } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { normalizeEol, splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const WORKFLOWS_DIR = path.join(ROOT, 'gsd-core', 'workflows');
@@ -479,7 +479,7 @@ function buildContract(workflowsDir) {
           allErrors.push('Could not read template ' + template + ': ' + String(err.message));
           continue;
         }
-        const lines = text.split(/\r?\n/).map((line) => line.trim());
+        const lines = splitLines(text).map((line) => line.trim());
         const open = lines.indexOf('<objective>');
         const close = lines.indexOf('</success_criteria>', open);
         const count = open === -1 || close === -1
@@ -725,7 +725,7 @@ function coveredKindsInRegion(region, expectedInto) {
   // `loop render-hooks <point> ... --into <role>` on the call-site line is itself the landing site
   // for that one role (#7143). Checked before the prose scan; a generic host gets no credit.
   if (expectedInto &&
-      new RegExp(`(?<!\\S)--into(?:=|\\s+)${escapeRegExp(expectedInto)}(?![^\\s)])`).test(region.split(/\r?\n/, 1)[0])) {
+      new RegExp(`(?<!\\S)--into(?:=|\\s+)${escapeRegExp(expectedInto)}(?![^\\s)])`).test(splitLines(region)[0])) {
     covered.add('contribution');
   }
   for (const line of region.split(/\r?\n/)) {
