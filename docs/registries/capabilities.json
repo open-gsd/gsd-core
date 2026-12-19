@@ -152,5 +152,27 @@
       "consumes": ["BEADS-RECALL.md", "BEADS.md", "CONTEXT.md", "PLAN.md", "UAT.md"]
     },
     "discussion": "https://github.com/open-gsd/gsd-core/discussions/5308"
+  },
+  {
+    "id": "labelore",
+    "name": "Labelore",
+    "type": "capability",
+    "repo": "whonoahexe/labelore",
+    "description": "Read-only web dashboard for a GSD project's .planning/ directory. /gsd-labelore [phase] starts a local server on 127.0.0.1 with no npm or build step, adds the current project and prints its link: where the work stands, what every phase and plan contains, and where decisions, learnings and review findings live, with full-text search across the planning files. /gsd-labelore stop stops it. A ship:post step prints the shipped phase's link and never starts or changes a server; labelore.announce turns it off. It never writes to .planning/.",
+    "author": "whonoahexe",
+    "license": "MIT",
+    "enginesGsd": ">=1.21.0",
+    "install": "gsd capability install npm:labelore@2.2.0 --integrity sha512-1DnTV2EKi6lgDsPoAZ3n7JBnqqNLJDQ22TcJzFGCBJOX4qa12l1IXdIgacs4FH8Pe8063xwao2RrkpKC63BJyw== --scope global",
+    "uninstall": "gsd capability remove labelore",
+    "interactions": {
+      "loopExtensionPoints": ["ship:post"],
+      "hookKinds": ["step"],
+      "configKeys": ["labelore.announce"],
+      "requires": [],
+      "runtimeCompat": ["all"],
+      "produces": [],
+      "consumes": [".planning/"]
+    },
+    "discussion": "https://github.com/open-gsd/gsd-core/discussions/7141"
   }
 ]
