@@ -310,37 +310,23 @@
       ]
     },
     {
-      "verb": "executor.guard",
+      "verb": "find-phase",
       "aliases": [],
-      "positionals": 2,
+      "positionals": "rest",
       "flags": {
-        "expected-base": "value",
-        "expected-base-alternate": "value-or-bare",
-        "path": "value",
-        "sequential": "boolean",
-        "toplevel": "value"
+        "milestone": "value"
       },
       "required": [],
-      "workstreamScoped": false,
-      "nonEmpty": [
-        "expected-base",
-        "path",
-        "toplevel"
-      ]
-    },
-    {
-      "verb": "executor.ledger",
-      "aliases": [],
-      "positionals": 3,
-      "flags": {
-        "phase": "value",
-        "plan": "value"
-      },
-      "required": [
-        "phase",
-        "plan"
+      "workstreamScoped": true,
+      "eq": [
+        "milestone"
       ],
-      "workstreamScoped": false
+      "nonEmpty": [
+        "milestone"
+      ],
+      "single": [
+        "milestone"
+      ]
     },
     {
       "verb": "frontmatter.get",
@@ -1390,7 +1376,6 @@
     "eval",
     "eval.score",
     "extract-messages",
-    "find-phase",
     "from-gsd2",
     "gap-analysis",
     "generate-claude-md",
