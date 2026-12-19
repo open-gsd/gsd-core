@@ -16,10 +16,10 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { cleanup } = require('./helpers.cjs');
-const { runNode } = require('./helpers/process-seam.cjs');
+const { OUTCOME, runHook, runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { INSTALL_SCRIPT, installerEnv } = require('./helpers/install-shared.cjs');
-const { INSTALL_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 // A pseudo-terminal capture of a real OpenCode terminal client: the capture window plus startup and teardown.
 const TERMINAL_CAPTURE_TIMEOUT_MS = 60000;
@@ -71,7 +71,8 @@ test('the plugin only runs GSD\'s own statusline script and strips colour codes'
 });
 
 const V2 = process.env.GSD_TEST_OPENCODE_V2_BIN;
-const PY = process.platform === 'win32' ? null : spawnSync('python3', ['--version'], { timeout: PROBE_TIMEOUT_MS }).status === 0 ? 'python3' : null;
+const pythonProbe = process.platform === 'win32' ? null : runHook('--version', [], { interpreter: 'python3' });
+const PY = pythonProbe && pythonProbe.outcome === OUTCOME.EXITED && pythonProbe.exitCode === 0 ? 'python3' : null;
 
 test('OpenCode 2.x terminal: the footer shows the GSD statusline for a GSD project', { skip: (!V2 && 'GSD_TEST_OPENCODE_V2_BIN not set') || (!PY && 'python3 pseudo-terminal unavailable') }, (t) => {
   const { home, configDir } = install(t, 'opencode');

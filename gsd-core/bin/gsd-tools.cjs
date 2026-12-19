@@ -18,7 +18,7 @@
  *   state signal-waiting --type T --question Q --options "A|B" --phase P  Write WAITING.json signal
  *   state signal-resume                Remove WAITING.json signal
  *   resolve-model <agent-type>         Get model for agent based on profile
- *   find-phase <phase>                 Find phase directory by number
+ *   find-phase <phase> [--milestone <v>] Find phase directory by number
  *   select-revert-commits (--phase P | --plan NN-MM) --range R
  *                                       List commits within R whose DECLARED conventional-commit
  *                                       scope identifies P or NN-MM (exact match; phase mode also
@@ -1026,6 +1026,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   function routeFindPhase({ args, cwd, raw, error, ctx }) {
+    // #6978: `--milestone <version>` scopes the lookup; cmdFindPhase validates the value.
+    const { milestone } = parseNamedArgsOrExit(args, specFor('find-phase'), error);
     // Phase 6 (#3575): dispatch via SDK executeForCjs when available.
           // SDK handler: findPhase in sdk/src/query/phase.ts.
           const handled = _dispatchNonFamily({
@@ -1038,7 +1040,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             error,
             output: output,
           });
-          if (!handled) phase.cmdFindPhase(ctx, args[1], raw);
+          if (!handled) phase.cmdFindPhase(ctx, args[1], raw, { milestone });
   }
 
   /**
@@ -1720,7 +1722,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     const base = invokingCwd || cwd;
     const sub = args[1];
     if (sub !== 'select' && sub !== 'carry' && sub !== 'append') {
-      error('Usage: review-scope <select --phase-dir <dir> -- <review argv> | carry --phase-dir <dir> --reviews-file <path> | append --phase-dir <dir> --reviews-file <path> --block-file <path>>', ERROR_REASON.USAGE);
+      error('Usage: review-scope <select --phase-dir <dir> -- <review argv> | carry --phase-dir <dir> --reviews-file <path> | append --phase-dir <dir> --reviews-file <path> --block-file <path>>', sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
       return;
     }
     const parsed = parseNamedArgsOrExit(args, specFor(`review-scope.${sub}`), error);
@@ -1848,7 +1850,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // any of that work starts.
     const REVIEW_LANE_USAGE = 'Usage: review-lane <plan|invoke|sections|flags|availability|dispatch-step|explicit-from-argv> [--selected a,b] [--run-dir D] [--repo-root R]';
     if (!['plan', 'invoke', 'sections', 'flags', 'availability', 'dispatch-step', 'explicit-from-argv'].includes(sub)) {
-      error(REVIEW_LANE_USAGE);
+      error(REVIEW_LANE_USAGE, sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
       return;
     }
     // Each sub declares its own flags (`--explicit` is a value under dispatch-step and a boolean
