@@ -37,6 +37,7 @@
     "ai_integration_phase": true,
     "agent_hint_routing": true,
     "cross_runtime_execution": false,
+    "dispatch_embed": "inline",
     "human_verify_mode": "end-of-phase",
     "auto_advance": false,
     "_auto_chain_active": false,

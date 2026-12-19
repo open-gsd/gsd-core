@@ -53,8 +53,72 @@ Before this dispatch, read `gsd-core/references/worktree-path-safety.md` step 0p
 ("Supplied-root pin") and copy its guard template into this prompt inside a
 `<project_root_pin>` block, substituting `{PINNED_ROOT}` with the literal value of
 `$ORCHESTRATOR_WT` resolved at execute_waves entry, shell-single-quoted per that section's
-composition contract — the dispatched prompt must carry the bound, runnable guard verbatim;
+composition contract — the dispatched prompt must carry the bound, runnable guard verbatim
+(or, under `workflow.dispatch_embed: path`, the one line below that runs it from a file);
 do not pass this instruction through in its place.
+
+**By path (#5080):** when `gsd_run query config-get workflow.dispatch_embed --raw` prints
+`path`, deliver the same bound guard by file instead of copying it into every prompt. Once per
+run, before the first sequential dispatch, write the guard (identical `{PINNED_ROOT}`
+substitution and quoting contract) to a file in the checkout's git dir, followed by a line
+that prints this run's ok line (`gsd-root-pin-ok-` and the `cksum` of the guard text above it),
+then prove it bound before any dispatch uses it. Start the Bash call that runs that config read, and the one that
+runs this block, with the `gsd_run` resolver line that opens the check's block above: a function defined in an earlier
+call is gone, and not every runtime puts `gsd_run` on PATH:
+
+```bash
+[ -n "${ORCHESTRATOR_WT:-}" ] || ORCHESTRATOR_WT=$(gsd_run query project-context --raw 2>/dev/null) || ORCHESTRATOR_WT=""
+GSD_PIN_GIT_DIR=""
+if [ -n "$ORCHESTRATOR_WT" ]; then GSD_PIN_GIT_DIR=$(git -C "$ORCHESTRATOR_WT" rev-parse --absolute-git-dir) || GSD_PIN_GIT_DIR=""; fi
+case "$GSD_PIN_GIT_DIR" in *'
+'*) GSD_PIN_GIT_DIR="" ;; esac
+if [ -z "$GSD_PIN_GIT_DIR" ]; then echo "ROOT_PIN_HALT=git-dir"; echo "FATAL: no usable git dir for ORCHESTRATOR_WT, root-pin guard file not written (#5080)" >&2; exit 1; fi
+ROOT_PIN_FILE="$GSD_PIN_GIT_DIR/gsd-root-pin.sh"
+if [ -e "$ROOT_PIN_FILE" ] && [ ! -f "$ROOT_PIN_FILE" ]; then echo "ROOT_PIN_HALT=path"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
+GSD_PIN_TMP=$(mktemp "$GSD_PIN_GIT_DIR/gsd-root-pin.XXXXXX") || { echo "ROOT_PIN_HALT=write"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; }
+if ! cat >| "$GSD_PIN_TMP" <<'GSD_ROOT_PIN'
+{the bound step-0p guard}
+GSD_ROOT_PIN
+then rm -f "$GSD_PIN_TMP"; echo "ROOT_PIN_HALT=write"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
+GSD_PIN_SUM=$(cksum < "$GSD_PIN_TMP") || GSD_PIN_SUM=""
+ROOT_PIN_OK=$(printf '%s\n' "$GSD_PIN_SUM" | awk 'NR == 1 && NF == 2 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { ok = "gsd-root-pin-ok-" $1 "-" $2 } END { if (NR == 1 && ok != "") print ok }') || ROOT_PIN_OK=""
+if [ -z "$ROOT_PIN_OK" ]; then rm -f "$GSD_PIN_TMP"; echo "ROOT_PIN_HALT=checksum"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
+if ! printf 'echo %s\n' "$ROOT_PIN_OK" | cat >> "$GSD_PIN_TMP"; then rm -f "$GSD_PIN_TMP"; echo "ROOT_PIN_HALT=append"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1; fi
+GSD_PIN_OTHER=$(mktemp -d) || { rm -f "$GSD_PIN_TMP"; echo "ROOT_PIN_HALT=self-check"; echo "FATAL: root-pin self-check could not run (#5080)" >&2; exit 1; }
+if ! git init -q "$GSD_PIN_OTHER" || ! git -C "$GSD_PIN_OTHER" -c core.hooksPath=/dev/null -c user.name=gsd -c user.email=gsd@localhost -c commit.gpgsign=false commit -q --no-verify --allow-empty -m pin || ! GSD_PIN_OUT=$(cd "$ORCHESTRATOR_WT" && BASH_ENV='' bash "$GSD_PIN_TMP") || [ "$GSD_PIN_OUT" != "$ROOT_PIN_OK" ] || [ "$(cd "$GSD_PIN_OTHER" && BASH_ENV='' bash "$GSD_PIN_TMP" 2>/dev/null)" = "$ROOT_PIN_OK" ]; then
+  rm -rf "$GSD_PIN_OTHER" "$GSD_PIN_TMP"; echo "ROOT_PIN_HALT=self-check"; echo "FATAL: root-pin guard file failed its bound self-check (#5080)" >&2; exit 1
+fi
+rm -rf "$GSD_PIN_OTHER"
+if ! mv -f "$GSD_PIN_TMP" "$ROOT_PIN_FILE" || [ ! -f "$ROOT_PIN_FILE" ] || [ -e "$GSD_PIN_TMP" ]; then
+  rm -f "$GSD_PIN_TMP"; echo "ROOT_PIN_HALT=install"; echo "FATAL: root-pin guard file could not be written (#5080)" >&2; exit 1
+fi
+echo "ROOT_PIN_FILE=$ROOT_PIN_FILE"
+echo "ROOT_PIN_OK=$ROOT_PIN_OK"
+```
+
+A shell that did not inherit `ORCHESTRATOR_WT` re-pins it with `gsd_run query project-context --raw`, and
+halts at `git-dir` when that prints nothing. The
+self-check runs the temp file from the pinned checkout, where it must exit 0 with
+`ROOT_PIN_OK` as its output, and from a new checkout with one empty commit, where its output must differ; only a
+file that passes both is renamed into place. When the write step halts, it prints `ROOT_PIN_HALT=` and the stage
+that stopped it (`git-dir`, `path`, `write`, `checksum`, `append`, `self-check` or `install`) before its FATAL line;
+when the git dir path it reads holds a newline (a checkout's own `.git` under a path that holds one, say), it halts at
+`git-dir`, since the printed path could not be read back. A failed
+self-check halts the phase (surface a blocker); never dispatch against that file. The quoted heredoc stops anything
+expanding at write time. Rewrite the file on every run and reuse it for each later dispatch this step composes in the
+run. Each dispatch's `<project_root_pin>` block then holds this one line, with the printed
+`ROOT_PIN_FILE` path and `ROOT_PIN_OK` value single-quoted per the same contract:
+
+```bash
+if ! GSD_PIN_OUT=$(BASH_ENV='' bash '<absolute value of $ROOT_PIN_FILE>') || [ "$GSD_PIN_OUT" != '<value of ROOT_PIN_OK>' ]; then echo 'FATAL: root-pin guard missing or failed (#5080)' >&2; exit 1; fi
+```
+
+The line passes only when the file exits 0 and prints the `ROOT_PIN_OK` this run's write step printed, which the bound
+guard does only from the pinned checkout or an immediate submodule of it, as the inline guard allows. A missing or empty
+file, one cut off before its last line, a file whose ok line differs from this run's (one written for an older
+gsd-core's guard text, say), an unbound pin and a foreign checkout all print FATAL and exit 1, which also stops any command after it in the same shell. The empty
+`BASH_ENV=''` keeps the child `bash` from sourcing a startup file first. Two runs that write the same guard text
+write the same file, so a rewrite leaves the lines composed before it passing.
 
 In this dispatch's `<required_reading>`, also replace the self-derivation line
 `PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)` with

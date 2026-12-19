@@ -231,6 +231,7 @@ GSD uses a multi-agent architecture where thin orchestrators (workflow files) sp
 - Handles task types: auto, tracer, checkpoint (human-verify, decision, human-action)
 - Tracer feedback gate: after a `tracer` slice, verifies it end-to-end before expansion tasks — autonomous runs halt on failure; interactive runs honor `workflow.human_verify_mode` (under the `end-of-phase` default an automated-only `<verify>` continues with no checkpoint; otherwise a human-verify checkpoint is emitted, #3299)
 - Reports deviations from plan in SUMMARY.md
+- When its prompt carries a `<project_root_pin>` block, runs it (step 0p) before its first Edit/Write and before every commit, whether the block holds the inline guard or the one line that runs the orchestrator's bound guard file (`workflow.dispatch_embed: "path"`, #5080); FATAL or any non-zero exit halts it
 - Invokes node repair on verification failure
 
 ---

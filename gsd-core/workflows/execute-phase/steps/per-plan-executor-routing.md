@@ -86,7 +86,8 @@ before composing each dispatch prompt, in every isolation mode.
 On `checkpoint:human-verify` / `checkpoint:decision` tasks, `gate="blocking"`
 (the default) is auto-approvable in auto-mode — that is the executor's own
 `<checkpoint_protocol>` (`agents/gsd-executor.md`), and `checkpoints.md` (the
-full gate table) is embedded in the dispatch `<execution_context>` verbatim.
+full gate table) is in the dispatch `<execution_context>` (verbatim, or by path
+under `workflow.dispatch_embed: path` outside GSD-managed worktree dispatch).
 Only `gate="blocking-human"` always surfaces to a human, regardless of
 auto-mode. An unmet `<precondition>` checkpoint (executor step 0, `Blocked by:
 Precondition not met` — unmet `user_setup` step, missing env var, absent
