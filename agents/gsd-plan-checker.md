@@ -728,8 +728,8 @@ issue:
 
 ## Step 1: Load Context
 
-Load phase operation context:
 @~/.claude/gsd-core/references/gsd-run-resolver.md
+In Bash, first `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
 ```bash
 INIT=$(gsd_run query init.phase-op "${PHASE_ARG}")

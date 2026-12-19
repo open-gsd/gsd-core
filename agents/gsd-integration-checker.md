@@ -88,6 +88,7 @@ For each phase, extract what it provides and what it should consume.
 **From SUMMARYs, extract:**
 
 @~/.claude/gsd-core/references/gsd-run-resolver.md
+Prefix each Bash call that runs `gsd_run` with `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
 ```bash
 # #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.

@@ -729,8 +729,8 @@ issue:
 
 ## Step 1: Load Context
 
-Load phase operation context:
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
+In Bash, first `source "__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
 ```bash
 INIT=$(gsd_run query init.phase-op "${PHASE_ARG}")

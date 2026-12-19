@@ -251,7 +251,8 @@ describe('execute-phase completion reconciliation (#4217 — split A of #3754)',
       const { lfByteCount } = require('../scripts/workflow-size.cjs');
       const bytes = lfByteCount(WORKFLOW_PATH);
       // #6451: raised from 93600 to accommodate the --force-mvp-gate parse_args entry — same rationale as #1298/#3771.
-      assert.ok(bytes < 93700, `execute-phase.md must stay below the frozen pre-phase-6 ceiling (93700); got ${bytes}`);
+      // #6905: raised from 93700 for the resolver include's never-source guard line (subagents sourced the .md and hung).
+      assert.ok(bytes < 93850, `execute-phase.md must stay below the frozen pre-phase-6 ceiling (93850); got ${bytes}`);
     });
 
     test('fragment keeps the #4003 anchored commit-scope probe and dispatch bound', () => {

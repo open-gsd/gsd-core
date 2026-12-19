@@ -2198,3 +2198,31 @@ describe('bug-444: resolver finds repo-local .claude install', () => {
 });
   });
 }
+
+// #6905: subagents `source` gsd-core/references/gsd-run-resolver.md although it is Markdown. Its code fence parses
+// as a command substitution that runs a bare `bash`, which waits on the caller's stdin, so a Bash tool call (stdin
+// left open) hung until the runtime moved it to the background, and `gsd_run` never reached the caller. The include
+// sites now say to source the launcher snippet instead; the HTML comment under the reference's title is a shell syntax
+// error, so a `source` of it fails at once, runs no prose, and leaves the caller's shell running. Not skipped on
+// win32: the seam runs Git for Windows' bash there, and Bash tool calls on Windows run that same bash.
+describe('bug-6905: sourcing the resolver reference stops before its code fence', () => {
+  const { requireExited } = require('./helpers/process-seam.cjs');
+  // Forward slashes, so Git Bash on win32 reads `C:/…` as one path.
+  const reference = path.join(__dirname, '..', 'gsd-core', 'references', 'gsd-run-resolver.md').replace(/\\/g, '/');
+
+  test('with stdin held open, `source` of the .md fails at once, defines no gsd_run, and the caller continues', async () => {
+    assert.ok(fs.existsSync(reference), 'the resolver reference ships');
+    // Distinct exit codes: 3 = the source succeeded, 4 = gsd_run became a function, 0 = neither, and the caller ran on.
+    const script = 'source "$1" >/dev/null 2>&1 && exit 3; [ "$(type -t gsd_run)" = function ] && exit 4; exit 0';
+    const r = await runHookSeam('-c', [script, 'bash', reference], {
+      interpreter: 'bash',
+      holdStdin: true,
+      env: snippetEnv(),
+    });
+    // Before the fix the source blocked on stdin until the seam's backstop killed it.
+    requireExited(r, 'sourcing the resolver reference with stdin held open');
+    assert.notEqual(r.exitCode, 3, 'a source of the .md must fail: the HTML comment under the title is a shell syntax error');
+    assert.notEqual(r.exitCode, 4, 'a source of the .md must not define gsd_run in the caller');
+    assert.equal(r.exitCode, 0, `the caller did not run on after the source: ${r.summary}`);
+  });
+});
