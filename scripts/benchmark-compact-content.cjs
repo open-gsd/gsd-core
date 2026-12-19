@@ -32,7 +32,8 @@
  *   node scripts/benchmark-compact-content.cjs --write             # write the committed baseline
  *   node scripts/benchmark-compact-content.cjs --check             # recompute, diff vs committed baseline, print drift
  *   node scripts/benchmark-compact-content.cjs --check --baseline-path=<path>
- *                                                                   # --check against a DIFFERENT baseline
+ *   node scripts/benchmark-compact-content.cjs --write --baseline-path=<path>
+ *                                                                   # --check or --write a DIFFERENT baseline
  *                                                                   # file (testability seam; defaults to the
  *                                                                   # committed path when omitted)
  *
@@ -202,7 +203,7 @@ const LABEL =
   "The on/off COMPARISON is exact under this pinned tokenizer; absolute counts are not Claude's real token counts.";
 
 /**
- * Build the full report object — the "committed baseline" shape. Keys of
+ * Build the full report object (stdout mode's output). Keys of
  * `splits` are sorted (`discoverRegisteredSplits` already returns
  * name-sorted records; `Object.keys` insertion order on a plain object built
  * in that order preserves it, and `--check`'s comparison re-sorts anyway so
@@ -225,6 +226,35 @@ function buildReport(workflowsDir = WORKFLOWS_DIR) {
     splits: splitReports,
     aggregate: computeAggregate(splitReports),
   };
+}
+
+/**
+ * The committed baseline shape: the report without `aggregate` (#6904). The
+ * aggregate is derived from the committed per-split counts wherever it is
+ * needed, so two PRs that refresh different splits do not meet in one block.
+ *
+ * @param {object} report
+ * @returns {object}
+ */
+function toBaseline(report) {
+  const baseline = { ...report };
+  delete baseline.aggregate;
+  return baseline;
+}
+
+/**
+ * Derive the aggregate from a baseline's per-split counts. Entries without finite
+ * `offTokens` and `onTokens` (a hand-edited baseline) are skipped rather than summed.
+ *
+ * @param {Record<string, unknown>} baselineSplits
+ * @returns {{offTokens: number, onTokens: number, reductionPct: number}}
+ */
+function deriveBaselineAggregate(baselineSplits) {
+  const usable = Object.create(null);
+  for (const [name, split] of Object.entries(baselineSplits)) {
+    if (split && Number.isFinite(split.offTokens) && Number.isFinite(split.onTokens)) usable[name] = split;
+  }
+  return computeAggregate(usable);
 }
 
 /**
@@ -296,7 +326,7 @@ function formatDriftReport(baselinePath, live) {
     }
   }
 
-  const ba = (baseline && baseline.aggregate) || {};
+  const ba = deriveBaselineAggregate(baselineSplits);
   const la = live.aggregate;
   if (ba.offTokens !== la.offTokens || ba.onTokens !== la.onTokens || ba.reductionPct !== la.reductionPct) {
     anyDrift = true;
@@ -330,10 +360,10 @@ function main() {
   const opts = parseArgs(process.argv.slice(2));
 
   if (opts.write) {
-    const report = buildReport();
-    fs.mkdirSync(path.dirname(BASELINE_PATH), { recursive: true });
-    fs.writeFileSync(BASELINE_PATH, JSON.stringify(report, null, 2) + '\n');
-    process.stdout.write(`Wrote ${BASELINE_PATH}\n`);
+    const baseline = toBaseline(buildReport());
+    fs.mkdirSync(path.dirname(opts.baselinePath), { recursive: true });
+    fs.writeFileSync(opts.baselinePath, JSON.stringify(baseline, null, 2) + '\n');
+    process.stdout.write(`Wrote ${opts.baselinePath}\n`);
     return;
   }
 
@@ -359,6 +389,8 @@ module.exports = {
   computeSplitTokens,
   computeAggregate,
   buildReport,
+  toBaseline,
+  deriveBaselineAggregate,
   formatDriftReport,
   getTokenizerVersion,
   parseArgs,
