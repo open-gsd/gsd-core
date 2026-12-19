@@ -32,7 +32,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
-const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader } = roadmapParserModule;
+const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPlanProgressScope, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader } = roadmapParserModule;
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
@@ -1494,28 +1494,17 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     let roadmapContent = originalContent;
     // #5186: a custom ID such as SETUP-2 is literal, not numeric phase 2.
     const phasePattern = phaseMarkdownRegexSource(phaseNum, directoryContext);
-    // #4247: ONE local source for the ATX phase-heading anchor that every
-    // section-scoped writer below (`planSectionPattern`,
-    // `insertRowsPatternA|B`) starts with — extracted so the target-detection
-    // gate below reads the SAME grammar the writers anchor on, and a future
-    // edit to one cannot drift from the other three copies.
-    // #4906 Phase 5 (#4984): NOT migrated onto the heading-baseline selector —
-    // this write-path anchor was never one of the five ADR-4910 §8 call sites
-    // this phase owns (init.cts/milestone.cts's buildPhaseHeadingScanRegex
-    // sites); a direct any-bracket selector call here would have added a
-    // fourth uncounted ANY_BRACKET consumer to roadmap.cts's pinned
-    // tests/adr-612-bracket-heading-selection.test.cjs census. Left
-    // bracket-blind deliberately, matching this call's pre-#4984 behavior;
-    // folding it into the census is Phase 6 work.
-    // phase-id-owner: deliberately unmigrated (#4984 revert) — see comment above.
-    const phaseHeadingAnchor = `#{2,4}\\s*Phase\\s+${phasePattern}${OPTIONAL_PHASE_TAG_SOURCE}(?=[:\\s])`;
     // #4247: target detection runs against the ORIGINAL content's active
     // (archive-masked) text — the same milestone scoping every writer
     // below applies — so the gate asks "does the file carry a writable phase
     // representation" rather than "did some regex fire mid-transform".
-    // Heading target: the exact grammar `planSectionPattern` /
-    // `insertRowsPatternA|B` anchor on (an ATX phase heading for this phase).
-    const headingTargetFound = new RegExp(phaseHeadingAnchor, 'i').test(originalContent);
+    // Heading target: #6169 the phase's heading scope, located by `withPlanProgressScope`,
+    // the same locator (and directory context, #5186) the writers below use.
+    let headingTargetFound = false;
+    withPlanProgressScope(originalContent, phasePattern, (scope: string): string => {
+      headingTargetFound = true;
+      return scope;
+    });
     // #5545: the phase-checklist bullet grammar, defined ONCE for the writer
     // (an unchecked bullet to tick) and the gate probe (`anyState`).
     // Line-anchored, with only an optional `**` before the label and horizontal
@@ -1657,15 +1646,11 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     //      `\n` in the first place.
     // #4906 Phase 2 (#4917/ADR-4910): migrated off the one-capture-group
     // regex that replaced to end of line onto the PlanningDoc `boldField`
-    // write seam. `planSectionPattern` scopes the match to phase N's OWN
-    // detail section (heading + body up to the next heading) — the same
-    // window `phaseHeadingAnchor`'s siblings anchor on — and the callback
-    // below runs parse -> classify -> (maybe) mutate -> serialize entirely
-    // within that section text, mirroring phase.cts's `writePlansField`.
-    const planSectionPattern = new RegExp(
-      `${phaseHeadingAnchor}(?:(?!\\n#{1,4}\\s)[\\s\\S])*`,
-      'i',
-    );
+    // write seam. `withPlanProgressScope` scopes the match to phase N's OWN
+    // detail section and hands the callback its body only (the lines after the
+    // heading, up to the next phase heading; the heading line is not part of
+    // it). The callback below runs parse -> classify -> (maybe) mutate ->
+    // serialize entirely within that body, mirroring phase.cts's `writePlansField`.
     const planCountText = isComplete
       ? `${summaryCount}/${planCount} plans complete`
       : `${summaryCount}/${planCount} plans executed`;
@@ -1737,8 +1722,14 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
         : `; ${stillPending.length} ${m[2]}plan${stillPending.length === 1 ? '' : 's'} pending (${stillPending.join(', ')})`;
       return tail.slice(0, m.index) + replacement + tail.slice(m.index + m[0].length);
     };
-    roadmapContent = roadmapContent.replace(planSectionPattern, (sectionText: string): string => {
-      const parsed = parsePlanningDoc(sectionText, 'ROADMAP.md');
+    // #6169: the level-bounded, fence-aware phase scope, so a `####` sub-heading or a
+    // fenced `#` line inside the phase no longer ends it early; `phasePattern` keeps a
+    // custom id (`SETUP-2`) literal (#5186).
+    roadmapContent = withPlanProgressScope(roadmapContent, phasePattern, (sectionText: string): string => {
+      // The body starts on the line after the heading, so a `---` rule there would sit
+      // at byte 0 and parse as a frontmatter fence. A leading newline keeps the parse
+      // reading it as body text; it is stripped from the serialized result below.
+      const parsed = parsePlanningDoc(`\n${sectionText}`, 'ROADMAP.md');
       if (!parsed.ok) {
         // Unreadable section (e.g. an unterminated frontmatter fence) —
         // leave it byte-identical rather than throwing.
@@ -1813,7 +1804,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
         // splice. Never throw; leave the section unchanged.
         return sectionText;
       }
-      return out.value;
+      return out.value.slice(1);
     });
 
     // If complete: check checkbox
@@ -1842,8 +1833,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // same-named row is never touched; only a phase with neither scope falls back
     // to the first row outside every phase bullet's rows. Archived blocks are
     // already hidden by maskArchivedDetails (#5553), which owns which regions are editable.
-    const editPhaseScopes = (text: string, edit: (scope: string) => string, levelBounded = false): string => {
-      let out = withPhaseSection(text, phaseNum, edit, levelBounded);
+    const editPhaseScopes = (text: string, edit: (scope: string) => string): string => {
+      let out = withPlanProgressScope(text, phasePattern, edit);
       const bullet = phaseChecklistBullet(true).exec(out);
       if (bullet) {
         const { start, end } = checklistBulletExtent(out, bullet);
@@ -1852,13 +1843,13 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
       return out;
     };
     // Read-only view of the scopes `editPhaseScopes` edits: the non-empty text of each.
-    const readPhaseScopes = (text: string, levelBounded = false): string[] => {
+    const readPhaseScopes = (text: string): string[] => {
       const scopes: string[] = [];
-      editPhaseScopes(text, (scope) => { if (scope.trim() !== '') scopes.push(scope); return scope; }, levelBounded);
+      editPhaseScopes(text, (scope) => { if (scope.trim() !== '') scopes.push(scope); return scope; });
       return scopes;
     };
     // Decided once on the pre-insertion text: insertion only adds rows under an existing section.
-    const phaseScopes = readPhaseScopes(roadmapContent, true);
+    const phaseScopes = readPhaseScopes(roadmapContent);
     const located = phaseScopes.length > 0;
     // Same-length copy of `text` with every phase's detail section and checklist-bullet rows blanked: what is
     // left is "unowned" text (e.g. rows under a non-phase heading inside the active milestone), which belongs to no sibling phase.
@@ -1884,7 +1875,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     const fallbackTicked = new Set<string>();
     const tickPlanRow = (text: string, planId: string): string => {
       // levelBounded: a row under the phase's own `#### Plans` sub-heading ticks too.
-      const out = editPhaseScopes(text, (scope) => coreUtils.tickAnchoredPlanRow(scope, planId), true);
+      const out = editPhaseScopes(text, (scope) => coreUtils.tickAnchoredPlanRow(scope, planId));
       if (out !== text) return out;
       // A located scope without the row: a row no sibling phase owns (under a non-phase heading) is still this phase's.
       if (located) return tickUnowned(text, planId);
@@ -1938,7 +1929,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // #5483: presence is judged in THIS phase's own scopes (plus rows hidden in collapsed active blocks), so a
     // sibling phase's same-named un-prefixed row never makes a plan look present; a phase with no scope reads the whole text.
     const presentRows = located
-      ? `${readPhaseScopes(roadmapContent, true).join('\n')}\n${archived.hiddenInActive}`
+      ? `${readPhaseScopes(roadmapContent).join('\n')}\n${archived.hiddenInActive}`
       : `${roadmapContent}\n${archived.hiddenInActive}`;
     const unownedNow = located ? unownedText(roadmapContent) : '';
     const hasUnownedAny = (planFile: string, stem: string): boolean =>
@@ -1965,23 +1956,20 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
       //
       // Pattern A: anchor to bare `Plans:` header (preferred).
       // Pattern B: fallback to bold summary when no bare header exists.
-      const insertRowsPatternA = new RegExp(
-        `(${phaseHeadingAnchor}(?:(?!\\n#{1,4}\\s)[\\s\\S])*?(?:^|\\n)(?:Plans:)[^\\n]*)`,
-        'i'
-      );
-      const insertRowsPatternB = new RegExp(
-        `(${phaseHeadingAnchor}(?:(?!\\n#{1,4}\\s)[\\s\\S])*?(?:\\*\\*Plans\\*\\*:|\\*\\*Plans:\\*\\*)[^\\n]*)`,
-        'i'
-      );
+      const insertRowsPatternA = /((?:^|\n)Plans:[^\n]*)/i;
+      const insertRowsPatternB = /((?:\*\*Plans\*\*:|\*\*Plans:\*\*)[^\n]*)/i;
 
       const sortedMissing = [...missingPlans].sort();
       const newRows = sortedMissing.map(p => `- [ ] ${p}`).join('\n');
       const inserter = (match: string) => `${match}\n${newRows}`;
 
       // Archived `<details>` blocks are already hidden (maskArchivedDetails), so
-      // archived duplicate phase headings cannot receive rows.
-      const regionA = roadmapContent.replace(insertRowsPatternA, inserter);
-      const withRows = regionA !== roadmapContent ? regionA : roadmapContent.replace(insertRowsPatternB, inserter);
+      // archived duplicate phase headings cannot receive rows. #6169: rows go into the
+      // phase's heading scope only (a phase found only by its checklist bullet gets none).
+      const withRows = withPlanProgressScope(roadmapContent, phasePattern, (scope: string): string => {
+        const regionA = scope.replace(insertRowsPatternA, inserter);
+        return regionA !== scope ? regionA : scope.replace(insertRowsPatternB, inserter);
+      });
       if (withRows !== roadmapContent) {
         roadmapContent = withRows;
         // Mark any newly-inserted rows that already have summaries as complete
@@ -1998,17 +1986,17 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     if (planPrefix !== null) {
       const onDisk = planFileStems(phaseDir);
       let sectionRows: string[] = [];
-      withPhaseSection(roadmapContent, phaseNum, (section) => { sectionRows = listedPlanRowStems(section, planPrefix); return section; }, true);
+      withPlanProgressScope(roadmapContent, phasePattern, (section) => { sectionRows = listedPlanRowStems(section, planPrefix); return section; });
       const gone = new Set(sectionRows.filter((stem) => !onDisk.has(stem)));
       if (gone.size > 0) {
         const droppedRows = new Set<string>();
         const keptRows = new Set<string>();
-        roadmapContent = withPhaseSection(roadmapContent, phaseNum, (section) => {
+        roadmapContent = withPlanProgressScope(roadmapContent, phasePattern, (section) => {
           const result = dropPlanRows(section, gone);
           result.dropped.forEach((stem) => droppedRows.add(stem));
           result.kept.forEach((stem) => keptRows.add(stem));
           return result.text;
-        }, true);
+        });
         if (droppedRows.size > 0) {
           warnings.push(`Dropped plan row(s) with no PLAN file on disk from phase ${formatDiagnosticToken(String(phaseNum))}: ${[...droppedRows].sort().join(', ')}.`);
         }
