@@ -22,7 +22,8 @@ Every executable task carries a runtime budget. Planners emit it via a
 `plan:post` fragment); executors branch on it (`execute:wave:pre` contribution).
 
 > **Contribution point.** The executor guidance is delivered at `execute:wave:pre`,
-> into each executor prompt before its plan runs (#7143).
+> into the executor prompts that `execute-phase` spawns (#7143). The delivery table in
+> [`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md) lists the other paths, which do not receive it.
 
 | Budget | Meaning | Execute behavior |
 |---|---|---|
