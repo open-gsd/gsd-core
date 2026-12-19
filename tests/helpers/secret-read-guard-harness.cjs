@@ -112,7 +112,7 @@ function measureInChild(hookPath, cmd, cap) {
   let verdict = null;
   let capped = false;
   try {
-    verdict = hook.scanBashCommand(cmd, big, big) || hook.scanDebuggerSpawn(cmd) || hook.scanBashByGrammar(cmd);
+    verdict = hook.scanBashCommand(cmd, big, big, big) || hook.scanDebuggerSpawn(cmd) || hook.scanBashByGrammar(cmd);
   } catch (e) {
     if (e !== CAP) throw e;
     capped = true;

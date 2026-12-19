@@ -505,6 +505,16 @@ describe('gsd-secret-read-guard: past the budget, only a word that could name a 
     'touch f{a..z}{0..9}',
     'touch f{1..100}.txt',
     'cat x{1..100}',
+    // Behind a reserved word the command after it is the one that judges the word (#5492).
+    'while read x; do mkdir -p d{1..100}; done',
+    'while true; do mkdir d{1..100}; done',
+    'if true; then touch f{a..z}{0..9}; fi',
+    'if true; then X=1 mkdir d{1..100}; fi',
+    'if true; then X={1..100} make; fi',
+    '! X={1..100} Y=1 mkdir d{1..100}',
+    'for i do X={1..100} make; done',
+    '! env mkdir d{1..100}',
+    'time -- ! mkdir d{1..100}',
   ];
   for (const cmd of allows) {
     test(`allows ${cmd}`, () => assertAllowed(cmd));
@@ -513,7 +523,9 @@ describe('gsd-secret-read-guard: past the budget, only a word that could name a 
 
   // echo and printf print their operands for whatever reads their output, a shell among them, so a word past the
   // budget is never judged as written there.
-  for (const [cmd, word] of [['echo {1..100}', '{1..100}'], ["printf '%s\\n' {001..500}", '{001..500}']]) {
+  for (const [cmd, word] of [['echo {1..100}', '{1..100}'], ["printf '%s\\n' {001..500}", '{001..500}'],
+    ['if true; then echo {1..100}; fi', '{1..100}'], ['if true; then X={1..100} echo {1..100}; fi', '{1..100}'],
+    ['! env X={1..100} make', 'X={1..100}']]) {
     test(`denies ${cmd}`, () => assertBlocked(cmd, { code: 'glob-too-complex', path: word }));
     test(`denies bash -c '${cmd}'`, () => {
       assertBlocked(`bash -c '${cmd.replace(/'/g, "'\\''")}'`, { code: 'glob-too-complex', path: word });
