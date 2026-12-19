@@ -223,10 +223,13 @@ describe('#5080 by-path root-pin guard: the write step', () => {
   });
 
   test('re-pins through the resolver line of the sequential-dispatch check when that line runs first', (t) => {
-    const { lane } = makeOrchestratorLane(t, 'gsd-5080-resolver-');
+    const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-resolver-');
     const resolver = splitLines(pinStepSrc).find((l) => l.startsWith('_GSD_SHIM_NAME='));
     assert.ok(resolver, 'the sequential-dispatch check must open with the gsd_run resolver line');
-    const prefix = `unset ORCHESTRATOR_WT CLAUDE_ENV_FILE\nRUNTIME_DIR=${shellQuote(bashPath(ROOT))}\n${resolver}\n`;
+    // Sourced from a file: Windows argument quoting does not keep the line's \" sequences in a `bash -c` string.
+    const resolverFile = path.join(primary, 'resolver.sh');
+    fs.writeFileSync(resolverFile, `${resolver}\n`);
+    const prefix = `unset ORCHESTRATOR_WT CLAUDE_ENV_FILE\nRUNTIME_DIR=${shellQuote(bashPath(ROOT))}\n. ${shellQuote(bashPath(resolverFile))}\n`;
     const { res, file } = writeGuardFile('', bindGuard(lane), lane, prefix);
     assert.equal(res.exitCode, 0, res.stderr);
     assert.ok(file && fs.existsSync(file), res.stdout);
