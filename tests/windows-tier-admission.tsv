@@ -142,6 +142,7 @@ tests/gsd-check-update-worker-platform-gate.test.cjs	baseline (#6551)
 tests/gsd-mcp-server.test.cjs	baseline (#6551)
 tests/gsd-path-export-hook.test.cjs	baseline (#6551)
 tests/gsd-pause-hook.test.cjs	#7027: joins the tier: it runs the shipped Stop hook script and the process-table host lookup, and creates a real directory symlink (the case skips itself when symlink creation fails), path and process behavior only a real Windows lane proves
+tests/gsd-phase-boundary-backslash-6816.test.cjs	#6816: joins the tier: it runs the shipped phase-boundary and session-state hooks under Git Bash with backslash and separator payloads (its sh and zsh rows skip themselves when that shell is absent), shell behavior only a real Windows lane proves
 tests/gsd-resume-hook.test.cjs	#7028: joins the tier: it runs the shipped SessionStart hook script and the process-table host lookup under a `claude`-named launcher and creates a real executable symlink, path and process behavior only a real Windows lane proves (the end-to-end cases skip themselves on win32)
 tests/gsd-secret-read-guard-exempt-readings-6560.test.cjs	#6560: spawns the shipped hook and a real git repo through the process seam, the signal the tier exists for
 tests/gsd-secret-read-guard-regex-escape.test.cjs	baseline (#6551)
