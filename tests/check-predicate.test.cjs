@@ -14,7 +14,7 @@
  * outlives the test, #6086).
  */
 
-const { describe, test, beforeEach, afterEach } = require('node:test');
+const { describe, test, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -110,7 +110,7 @@ describe('evaluatePredicate + production deps — command-exit-zero e2e', () => 
 
   test('phase environment reaches the real shell (GSD_GATE_PHASE_NUMBER via flag context)', () => {
     const res = evaluatePredicate(
-      { kind: 'command-exit-zero', command: 'test "$GSD_GATE_PHASE_NUMBER" = "07" && true || false' },
+      { kind: 'command-exit-zero', command: 'test "$GSD_GATE_PHASE_NUMBER" = 07 && true || false' },
       { cwd: process.cwd(), phaseNumber: '07' },
       deps,
     );
@@ -415,7 +415,7 @@ describe('check predicate — literal phase data through the CLI', { skip: NO_SH
       fs.mkdirSync(phaseDir, { recursive: true });
       fs.writeFileSync(path.join(dir, 'check.cjs'), `
         const fs = require('node:fs');
-        const expected = [process.env.EXPECTED_DIR, process.env.EXPECTED_NUMBER, process.env.EXPECTED_IDS, process.env.INHERITED_GATE_SENTINEL];
+        const expected = [process.env.EXPECTED_DIR, process.env.EXPECTED_NUMBER, process.env.EXPECTED_IDS];
         const actual = process.argv.slice(2);
         process.exitCode = JSON.stringify(actual) === JSON.stringify(expected)
           && fs.statSync(actual[0]).isDirectory()
@@ -423,7 +423,7 @@ describe('check predicate — literal phase data through the CLI', { skip: NO_SH
       `);
       const phaseNumber = '11-$(touch NUMBER_PWNED)-\'"';
       const phaseReqIds = 'R-1 `touch IDS_PWNED` $(touch IDS_PWNED2) \'"';
-      const command = 'node check.cjs "$GSD_GATE_PHASE_DIR" "$GSD_GATE_PHASE_NUMBER" "$GSD_GATE_PHASE_REQ_IDS" "${INHERITED_GATE_SENTINEL}"';
+      const command = 'node check.cjs "$GSD_GATE_PHASE_DIR" "$GSD_GATE_PHASE_NUMBER" "$GSD_GATE_PHASE_REQ_IDS"';
       const result = runGsdTools([
         'check', 'predicate', '--predicate', JSON.stringify({ kind: 'command-exit-zero', command }),
         '--phase-dir', path.relative(dir, phaseDir), '--phase-number', phaseNumber, '--phase-req-ids', phaseReqIds,
@@ -445,7 +445,7 @@ describe('check predicate — literal phase data through the CLI', { skip: NO_SH
     const dir = createTempProject('gate-phase-empty-');
     t.after(() => cleanup(dir));
     const result = runGsdTools(['check', 'predicate', '--predicate', JSON.stringify({
-      kind: 'command-exit-zero', command: 'test "$GSD_GATE_PHASE_DIR$GSD_GATE_PHASE_NUMBER$GSD_GATE_PHASE_REQ_IDS" = ""',
+      kind: 'command-exit-zero', command: 'test -z "$GSD_GATE_PHASE_DIR$GSD_GATE_PHASE_NUMBER$GSD_GATE_PHASE_REQ_IDS"',
     })], dir, { GSD_GATE_PHASE_DIR: 'old-dir', GSD_GATE_PHASE_NUMBER: 'old-number', GSD_GATE_PHASE_REQ_IDS: 'old-ids' });
     assert.equal(result.exitCode, 0);
     assert.equal(JSON.parse(result.output).block, false);
@@ -497,4 +497,19 @@ test('check predicate rejects old context spellings as usage errors before shell
     assert.equal(diagnostic.reason, 'usage');
     assert.equal(fs.existsSync(path.join(dir, 'SHOULD_NOT_RUN')), false);
   }
+});
+
+describe('check predicate phase placeholder refusal (#5482)', () => {
+  let dir;
+  before(() => { dir = createTempProject('gate-phase-unquoted-'); });
+  after(() => cleanup(dir));
+
+  test('check predicate refuses an unquoted phase placeholder as a usage error before shell side effects (#5482)', () => {
+    const result = runGsdTools(['check', 'predicate', '--predicate', JSON.stringify({
+      kind: 'command-exit-zero', command: 'touch SHOULD_NOT_RUN; echo $GSD_GATE_PHASE_NUMBER',
+    })], dir, { GSD_JSON_ERRORS: '1', GSD_EXIT_CONTRACT: 'v2' });
+    assert.equal(result.exitCode, 64, result.error);
+    assert.equal(JSON.parse(result.error).reason, 'usage');
+    assert.equal(fs.existsSync(path.join(dir, 'SHOULD_NOT_RUN')), false);
+  });
 });

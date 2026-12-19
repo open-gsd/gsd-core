@@ -118,7 +118,10 @@ export function buildPredicateDeps() {
   };
 }
 
-export function evaluateCheckPredicate(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
+export function evaluateCheckPredicate(
+  input: { ctx: ProjectContext; args: readonly string[] },
+  deps: ReturnType<typeof buildPredicateDeps> = buildPredicateDeps(),
+): GateResult {
   requireProjectContext(input.ctx, 'evaluateCheckPredicate');
   const ctx = input.ctx;
   const projectDir = ctx.projectRoot;
@@ -151,7 +154,7 @@ export function evaluateCheckPredicate(input: { ctx: ProjectContext; args: reado
   };
   let result;
   try {
-    result = evaluatePredicate(predicate, predicateCtx, buildPredicateDeps());
+    result = evaluatePredicate(predicate, predicateCtx, deps);
   } catch (e) {
     return gateUsageFailure(GATE_FAILURE_CODE.USAGE, `gate predicate evaluation failed: ${(e as Error).message}`);
   }

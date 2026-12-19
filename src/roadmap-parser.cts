@@ -2040,6 +2040,11 @@ function extractCurrentMilestone(content: string, ctx?: ProjectContext, ws?: str
   return extractCurrentMilestoneScoped(content, ctx, ws).value;
 }
 
+/** One window per version (ADR-3180 Decision 4(c)): the version's own slice, else the current-milestone window of a free-form roadmap. Shared by milestone complete's unstarted-phase guard and the ship gate token map. */
+function milestoneWindow(ctx: ProjectContext, content: string, version: string): string {
+  return sliceMilestoneWindow(content, version) ?? extractCurrentMilestone(content, ctx);
+}
+
 /**
  * Same-length copy of `s` with HTML comments blanked. An unterminated `<!--`, or
  * one whose `-->` lies beyond the next heading, is bounded at the end of its own
@@ -3434,6 +3439,7 @@ export = {
   // own doc comment. milestone.cts's destructive-consumer guard consumes
   // this instead of composing locate+select+section-end itself.
   sliceMilestoneWindow,
+  milestoneWindow,
   milestoneSections,
   hasVersionedMilestones,
   hasMilestoneSectioning,
