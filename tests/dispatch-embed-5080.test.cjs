@@ -9,9 +9,9 @@
  *     (`gsd-root-pin-ok-<cksum of the guard text>`); each <project_root_pin> block carries one line that
  *     requires exit 0 and that output and otherwise prints FATAL and exits 1.
  *
- * The rows run the shipped config read in a temp project, and the write step (without its shared gsd_run
- * preamble) and the block line against real git fixtures; each block-line row puts a write on the next line of
- * the same shell, as an executor running the pin and a commit in one call would.
+ * The rows run the shipped config read in a temp project, and the write step and the block line against real git
+ * fixtures; each block-line row puts a write on the next line of the same shell, as an executor running the pin
+ * and a commit in one call would.
  */
 
 // Source text is the product here (#5080): execute-phase.md, the
@@ -105,15 +105,10 @@ function makeOrchestratorLane(t, prefix, laneSuffix = '-orchestrator-wt') {
 
 /** Run the orchestrator's write step with `guardText` in the heredoc slot; `prefix` runs first in the same shell. */
 function writeGuardFile(orchestratorWt, guardText, cwd, prefix = '') {
-  // The block's first line is the shared gsd_run resolver preamble (sync-runtime-launcher.cjs, tested on its own);
-  // dropping it keeps these rows off the machine's installed gsd-core and lets a row stub gsd_run.
   const block = pinStepSrc.split('```bash\n').find((b) => b.includes('GSD_PIN_GIT_DIR=""'));
   assert.ok(block, 'sequential-root-pin.md must ship the guard-file write block');
   const snippet = block
     .split('```')[0]
-    .split('\n')
-    .filter((l) => !l.startsWith('_GSD_SHIM_NAME='))
-    .join('\n')
     .replace('{the bound step-0p guard}', guardText);
   const res = bash(`${prefix}${snippet}`, cwd, { ORCHESTRATOR_WT: orchestratorWt });
   // Every value printed for `key`, comma-joined, so a second line for the same key shows in the comparison.
