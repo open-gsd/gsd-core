@@ -1126,7 +1126,7 @@ When executor returns a checkpoint AND `AUTO_MODE` is `true`:
    - `{resume_task_number}` + `{resume_task_name}`: Current task
    - `{user_response}`: What user provided
    - `{resume_instructions}`: Based on checkpoint type
-   - `${EXECUTOR_CONTRIBUTIONS}`: paused plan's
+   - `${EXECUTOR_CONTRIBUTIONS}`: fresh spawns
    - A `harness-worktree` plan's commits are on its unmerged agent branch, not in a fresh worktree: follow `execute-phase/steps/worktree-recovery-policy.md` § checkpoint continuation (#6118)
 7. Continuation agent verifies previous commits, continues from resume point
 8. Repeat until plan completes or user stops
