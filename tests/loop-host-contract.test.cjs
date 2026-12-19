@@ -81,7 +81,6 @@ function makeWorkflow(step, points, roles, produces, consumes, extraContent, wir
 const EXECUTOR_PROMPT = '<objective>\n${EXECUTOR_CONTRIBUTIONS}\n</success_criteria>\n';
 
 // Minimal valid set of 5 workflows matching the canonical contract
-
 function makeValidWorkflowFiles() {
   return {
     'discuss-phase.md': makeWorkflow('discuss', ['discuss:pre', 'discuss:post'], ['orchestrator'], ['CONTEXT.md'], []),

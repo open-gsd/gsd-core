@@ -117,7 +117,8 @@ scope agreed in the Decision, refined to the lowest-risk first slice:
   actually renders: `execute:wave:post into:executor` (Workflow-backend guidance)
   and `plan:post into:planner` (ultraplan ownership declaration). `execute:wave:pre`
   and `execute:pre` were declared in the contract but **not wired** when this ADR was
-  written, so the capability registered at `wave:post`; both are wired now (#2285, #5848) and the registration is unchanged.
+  written, so the capability registered at `wave:post` (the constraint `external-job`
+  also documents); both are wired now (#2285, #5848) and the registration is unchanged.
 - **Config** is federated (`claude_orchestration.enabled` default false /
   `activationKey`, `execution_backend` enum `auto|workflow|inline` default `auto`,
   `min_agent_sdk_version`); the keys live only in the registry, so uninstall
@@ -231,3 +232,9 @@ still return. `metadata: null` on a worktree plan remains the #3302 halt conditi
 
 **Not changed:** the backend still has no loop dispatch path (2026-09-14 amendment). Which route
 should wire it is a separate decision, outside this amendment.
+
+## Amendment (2026-12-19): `external-job` no longer registers at `execute:wave:post`
+
+The 2026-07-06 amendment says that `external-job` also documents the `wave:post` registration constraint. It no
+longer does. [#7143](https://github.com/open-gsd/gsd-core/issues/7143) moved its executor contribution to
+`execute:wave:pre`, which now has an executor landing site.
