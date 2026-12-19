@@ -376,6 +376,10 @@ grep -q '\${AGENT_SKILLS}' <<<"$_PROMPT_TEMPLATE" && {
   echo "FATAL: executor prompt for plan {plan_number} still contains the un-substituted \${AGENT_SKILLS} marker — the role definition was not spliced in (#3637). Halting." >&2
   exit 1
 }
+grep -qF "\${EXECUTOR_CONTRIBUTIONS}" <<<"$_PROMPT_TEMPLATE" && {
+  echo "FATAL: executor prompt for plan {plan_number} still contains the un-substituted \${EXECUTOR_CONTRIBUTIONS} marker — the contributions block or its empty value was not spliced in (#7143). Halting." >&2
+  exit 1
+}
 if grep -q '\${TDD_APPLICABLE' <<<"$_PROMPT_TEMPLATE"; then
   echo "FATAL: executor prompt for plan {plan_number} still contains the un-substituted \${TDD_APPLICABLE marker — the TDD-applicability decision was not resolved into the prompt (#4266). Halting." >&2
   exit 1

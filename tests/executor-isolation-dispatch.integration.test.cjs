@@ -226,6 +226,7 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
       placeholder: [put(`${GUARDED}Inline the actual contents`), EXIT.guard],
       persona: [put(`${GUARDED}$` + '{AGENT_SKILLS}'), EXIT.guard],
       tdd: [put(`${GUARDED}$` + '{TDD_APPLICABLE'), EXIT.guard],
+      contributions: [put(`${GUARDED}$` + '{EXECUTOR_CONTRIBUTIONS}'), EXIT.guard],
       afterRules: [put(`${GUARDED}<capability_executor_rules>\nx\n</capability_executor_rules>\n$` + '{AGENT_SKILLS}'), EXIT.guard],
     };
     for (const [name, [setup, code]] of Object.entries(cases)) {
