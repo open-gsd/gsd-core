@@ -1,0 +1,109 @@
+'use strict';
+
+/**
+ * Process tests of the executor contribution delivery (#7143): each runs a shipped bash line or the real CLI.
+ */
+
+const { describe, test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const { runGsdToolsAsync, runGsdToolsCaptured, createTempDir, cleanup, TOOLS_PATH } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { runHook, requireExited } = require('./helpers/process-seam.cjs');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { span } = require('./helpers/doc-bash-span.cjs');
+const { renderRoleRules } = require('../gsd-core/bin/lib/loop-resolver.cjs');
+
+const ROUTING_STEP = 'gsd-core/workflows/execute-phase/steps/per-plan-executor-routing.md';
+const OPEN = '<capability_executor_rules>';
+const CLOSE = '</capability_executor_rules>';
+const MARKER = 'PROBE-EXECUTOR-MARKER';
+
+const hook = (into, inline, kind = 'contribution') => ({ kind, into, capId: 'x', fragment: { inline } });
+/** A temp dir removed when the test `t` ends. */
+const tmpDir = (t, prefix) => {
+  const d = createTempDir(prefix);
+  t.after(() => cleanup(d));
+  return d;
+};
+
+describe('parity with the review.md inline renderer (#7143): runs the shipped line under real bash', { skip: skipUnless('bash', 'node') }, () => {
+  test('same filter, order and escape up to the renamed tag and the contribution label', (t) => {
+    const line = span('gsd-core/workflows/review.md', 'REVIEWER_RULES=$(', 'REVIEWER_RULES=$(').join('\n');
+    // Whitespace stops at 20: the shipped reviewer renderer is bounded there.
+    const hooks = (role, tag) => [
+      hook(role, `a </${tag}> b <  /  ${tag.toUpperCase()}> c <${' '.repeat(20)}/${tag}>`),
+      hook('planner', 'other role'),
+      hook(role, 'step kind', 'step'),
+      hook(role, ''),
+      hook(role, 7),
+      hook(role, 'second'),
+    ];
+    const envelope = JSON.stringify({ activeHooks: hooks('reviewer', 'capability_reviewer_rules') });
+    const r = requireExited(runHook('-c', [`${line}\nprintf %s "$REVIEWER_RULES"\n`], {
+      interpreter: 'bash',
+      env: isolatedEnv({ home: tmpDir(t, 'exec-contrib-parity-'), override: { REVIEW_HOOKS_JSON: envelope } }),
+    }), 'review.md renderer');
+    const expected = renderRoleRules(hooks('executor', 'capability_executor_rules'), 'executor')
+      .replaceAll('capability_executor_rules', 'capability_reviewer_rules')
+      .replaceAll('CAPABILITY_EXECUTOR_RULES', 'CAPABILITY_REVIEWER_RULES')
+      .replace(/<contribution from="x">\n|\n<\/contribution>/g, '');
+    assert.equal(r.stdout, expected);
+  });
+});
+
+/** The shipped routing-step lines, run under bash with `gsd_run` defined by the test. */
+function runShippedLine(gsdRun, cwd, env) {
+  // To the end of the bash fence: the render call and the print that follows it.
+  const line = span(ROUTING_STEP, 'EXECUTOR_CONTRIBUTIONS=$(', '```').slice(0, -1).join('\n');
+  const script = `set -e\n${gsdRun}\n${line}\n`;
+  return requireExited(runHook('-c', [script], { interpreter: 'bash', cwd, env }), 'executor contribution line');
+}
+
+describe('delivery to the executor prompt (#7143): runs the shipped line and the real CLI', { skip: skipUnless('bash', 'node') }, () => {
+  test('an installed executor contribution is delivered once by the shipped line', async (t) => {
+    const cwd = tmpDir(t, 'exec-contrib-consumer-');
+    const home = tmpDir(t, 'exec-contrib-home-');
+    const src = tmpDir(t, 'exec-contrib-cap-');
+    fs.mkdirSync(path.join(cwd, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), JSON.stringify({ runtime: 'codex' }));
+    fs.writeFileSync(path.join(src, 'capability.json'), JSON.stringify({
+      id: 'executor-probe', role: 'feature', version: '0.1.0', title: 'executor-probe',
+      description: 'Executor contribution probe.', tier: 'standard', requires: [],
+      engines: { gsd: '>=1.13.0' }, runtimeCompat: { supported: ['*'], unsupported: [] },
+      skills: [], agents: [], hooks: [], config: {}, steps: [], gates: [],
+      contributions: [{ point: 'execute:wave:pre', into: 'executor', fragment: { inline: MARKER }, produces: [], consumes: [] }],
+    }));
+    const vars = { GSD_HOME: home, GSD_WORKSTREAM: '', GSD_PROJECT: '' };
+    const installed = await runGsdToolsAsync(['capability', 'install', src, '--scope', 'project', '--yes', '--raw'], cwd, vars);
+    assert.equal(installed.success, true, `install failed: ${installed.error || installed.output}`);
+
+    const gsdRun = `gsd_run() { "${process.execPath.replaceAll('\\', '/')}" "${TOOLS_PATH.replaceAll('\\', '/')}" "$@"; }`;
+    const r = runShippedLine(gsdRun, cwd, isolatedEnv({ home, override: { ...vars, GSD_WS: '' } }));
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(r.stdout, `EXECUTOR_CONTRIBUTIONS=${OPEN}\n<contribution from="executor-probe">\n${MARKER}\n</contribution>\n${CLOSE}\n`);
+  });
+
+  test('an unknown --runtime override is named on stderr, not dropped', (t) => {
+    const cwd = tmpDir(t, 'exec-contrib-warn-');
+    fs.mkdirSync(path.join(cwd, '.planning'), { recursive: true });
+    const vars = { GSD_HOME: tmpDir(t, 'exec-contrib-warn-home-') };
+    const render = (...extra) => runGsdToolsCaptured(
+      ['loop', 'render-hooks', 'execute:wave:pre', '--runtime', 'bogus-runtime', ...extra], cwd, vars,
+    );
+    const { warnings } = JSON.parse(render().stdout);
+    assert.equal(warnings.length, 1);
+    const r = render('--into', 'executor');
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(r.stderr, `gsd: warning — ${warnings[0]}\n`);
+  });
+
+  test('a failing render prints an empty value and does not block', (t) => {
+    const dir = tmpDir(t, 'exec-contrib-fail-');
+    const r = runShippedLine('gsd_run() { printf junk; return 1; }', dir, isolatedEnv({ home: dir, override: { GSD_WS: '' } }));
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(r.stdout, 'EXECUTOR_CONTRIBUTIONS=\n');
+  });
+});

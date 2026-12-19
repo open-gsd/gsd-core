@@ -77,6 +77,9 @@ function makeWorkflow(step, points, roles, produces, consumes, extraContent, wir
   );
 }
 
+// #7143: an executor prompt block as the two templates hold it.
+const EXECUTOR_PROMPT = '<objective>\n${EXECUTOR_CONTRIBUTIONS}\n</success_criteria>\n';
+
 // Minimal valid set of 5 workflows matching the canonical contract
 function makeValidWorkflowFiles() {
   return {
@@ -97,8 +100,12 @@ function makeValidWorkflowFiles() {
       'execute', ['execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post'],
       ['executor', 'verifier'],
       ['SUMMARY.md'], ['PLAN.md'],
-      'gsd-executor gsd-verifier',
+      `gsd-executor gsd-verifier\n${EXECUTOR_PROMPT}`,
     ),
+    // #7143: the executor's landing site.
+    'execute-phase/steps/executor-isolation-dispatch.md': EXECUTOR_PROMPT,
+    'execute-phase/steps/per-plan-executor-routing.md':
+      'EXECUTOR_CONTRIBUTIONS=$(gsd_run loop render-hooks execute:wave:pre --into executor)\n',
     // #5848: execute:pre's dispatch lives in its step file.
     'execute-phase/steps/pre-execute-gate-hooks.md': [
       'EXECUTE_PRE_HOOKS_JSON=$(gsd_run loop render-hooks execute:pre --raw)',
@@ -661,6 +668,54 @@ describe('module exports', () => {
   });
 });
 
+// ─── #7143 — the executor landing site is asserted ──────────────────────────
+
+describe('executor landing site (#7143)', () => {
+  const routing = 'execute-phase/steps/per-plan-executor-routing.md';
+  const templates = ['execute-phase.md', 'execute-phase/steps/executor-isolation-dispatch.md'];
+  const site = (flag) => `X=$(gsd_run loop render-hooks execute:wave:pre ${flag})\n`;
+  const fixtureDir = (t, files) => {
+    const dir = makeTempWorkflowsDir(files);
+    t.after(() => cleanup(dir));
+    return dir;
+  };
+
+  test('buildContract needs a `--into executor` call site', (t) => {
+    assert.doesNotThrow(() => buildContract(fixtureDir(t, makeValidWorkflowFiles())));
+    for (const line of ['', site('--into verifier')]) {
+      const dir = fixtureDir(t, { ...makeValidWorkflowFiles(), [routing]: line });
+      assert.throws(() => buildContract(dir));
+    }
+  });
+
+  test('only the complete `--into` token earns credit, and a generic host earns none', () => {
+    const { scanWiredKinds } = require('../scripts/gen-loop-host-contract.cjs');
+    const kinds = (flag, into) => [...scanWiredKinds(site(flag), into).get('execute:wave:pre')];
+    for (const flag of ['--into executor', '--into=executor']) assert.deepEqual(kinds(flag, 'executor'), ['contribution'], flag);
+    for (const flag of ['--into executor.foo', '--no--into executor', '--into executor-x']) {
+      assert.deepEqual(kinds(flag, 'executor'), [], flag);
+    }
+    assert.deepEqual(kinds('--into executor'), []);
+  });
+
+  test('each template holds the placeholder exactly once, inside the executor prompt', (t) => {
+    const line = '${EXECUTOR_CONTRIBUTIONS}\n';
+    const mutations = {
+      lost: (text) => text.replace(line, 'Keep `${EXECUTOR_CONTRIBUTIONS}`.\n'),
+      twice: (text) => text.replace(line, line + line),
+      'another fence': (text) => `${text.replace(line, '')}\n\`\`\`\n${line}\`\`\`\n`,
+    };
+    for (const file of templates) {
+      for (const [name, mutate] of Object.entries(mutations)) {
+        const files = makeValidWorkflowFiles();
+        files[file] = mutate(files[file]);
+        const dir = fixtureDir(t, files);
+        assert.throws(() => buildContract(dir), `${file}: ${name}`);
+      }
+    }
+  });
+});
+
 // ─── #3778 — quick.md is auxiliary without becoming a 6th serialized step ────
 
 describe('Quick auxiliary loop-host contract (#3778)', () => {
@@ -1077,7 +1132,7 @@ describe('declared loop points are dispatched (#5848)', () => {
     const files = makeValidWorkflowFiles();
     files['execute-phase.md'] = makeWorkflow(
       'execute', ['execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post'],
-      ['executor', 'verifier'], ['SUMMARY.md'], ['PLAN.md'], 'gsd-executor gsd-verifier',
+      ['executor', 'verifier'], ['SUMMARY.md'], ['PLAN.md'], `gsd-executor gsd-verifier\n${EXECUTOR_PROMPT}`,
       ['execute:pre', 'execute:wave:pre', 'execute:wave:post'],
     );
     const tmpDir = makeTempWorkflowsDir(files);

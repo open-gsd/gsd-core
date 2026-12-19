@@ -241,6 +241,8 @@
  *                                        [--config-dir <path>] [--runtime <r>] [--active-cap <capId>]
  *                                        [--after-fingerprint <phaseDir>] (#5105: skip verify:post
  *                                        steps whose declared artifact already exists in phaseDir)
+ *                                        [--into executor] (#7143: print only that role's
+ *                                        contribution block, empty when none)
  *                                        Returns JSON envelope { point, activeHooks, rendered }
  *                                        Valid points: discuss:pre/post, plan:pre/post,
  *                                        execute:pre/wave:pre/wave:post/post, verify:pre/post, ship:pre/post
@@ -4201,8 +4203,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             // --config-dir, --active-cap <capId>, --runtime <r> (#2003: explicit runtime override so
             // the config-dir resolution bypasses the persisted-runtime fallback) and
             // --after-fingerprint <phaseDir> (#5105 R2: gate out verify:post steps whose declared
-            // artifact already exists) each take a value in the space or `=` form; the seam refuses
-            // a flag that is present without one, before any of it is used.
+            // artifact already exists) and --into <role> (#7143: print that role's prompt block)
+            // each take a value in the space or `=` form; the seam refuses a flag that is present
+            // without one, before any of it is used.
             const loopParsed = parseNamedArgsOrExit(args, specFor('loop.render-hooks'), error);
             // The spec trims the `=` form (`--runtime= claude` reads as `claude`); a space-form value is as typed.
             const loopValue = (name) => (loopParsed[name] === null ? undefined : loopParsed[name]);
@@ -4212,6 +4215,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
               activeCap: loopValue('active-cap'),
               runtime: loopValue('runtime'),
               afterFingerprint: loopValue('after-fingerprint'),
+              into: loopValue('into'),
             });
           } else {
             error(

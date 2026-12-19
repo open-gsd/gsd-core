@@ -19,14 +19,11 @@ finite, and avoid blocking an agent turn on hours-long compute.
 
 Every executable task carries a runtime budget. Planners emit it via a
 `<runtime_budget>` element (taught by the `external-job` Capability's
-`plan:post` fragment); executors branch on it at `execute:wave:post`.
+`plan:post` fragment); executors branch on it (`execute:wave:pre` contribution).
 
-> **Contribution point.** `#1164` specifies classification at
-> `execute:wave:pre` and recording at `execute:wave:post`. This Capability still
-> contributes executor guidance at `execute:wave:post`; `execute-phase.md` now
-> renders `wave:pre` entries and dispatches generic step hooks there. Moving
-> external-job classification is a separate capability change, not part of
-> `#4148`. Until then, this guidance cannot classify the wave that already ran.
+> **Contribution point.** The executor guidance is delivered at `execute:wave:pre`,
+> into the executor prompts that `execute-phase` spawns (#7143). The delivery table in
+> [`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md) lists the other paths, which do not receive it.
 
 | Budget | Meaning | Execute behavior |
 |---|---|---|

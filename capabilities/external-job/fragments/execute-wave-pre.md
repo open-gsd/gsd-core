@@ -1,11 +1,3 @@
-<!-- external-job capability — execute:wave:post fragment, injected into the executor (#1164).
-
-     #1164 specifies classification at wave:pre and recording at wave:post. This
-     capability still contributes executor guidance at wave:post; execute-phase
-     now renders wave:pre entries and dispatches generic step hooks there. Moving
-     external-job classification is a separate capability change, not part of
-     #4148. Until then, this guidance cannot classify the wave that already ran. -->
-
 ## Externalize long-running compute (async external job)
 
 If the current plan's task is tagged `<runtime_budget>long_compute</runtime_budget>`

@@ -207,7 +207,7 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
     'capabilities/claude-orchestration/docs/workflow-backend-dispatch.md',
     'capabilities/claude-orchestration/fragments/plan-post.md',
     'capabilities/deep-verify/fragments/verify-pre.md',
-    'capabilities/external-job/fragments/execute-wave-post.md',
+    'capabilities/external-job/fragments/execute-wave-pre.md',
     'capabilities/external-job/fragments/plan-post.md',
     'capabilities/mempalace/fragments/recall-discuss.md',
     'capabilities/pattern-mapper/fragments/plan-pre.md',

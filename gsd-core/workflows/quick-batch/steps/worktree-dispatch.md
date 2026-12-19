@@ -146,6 +146,7 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
    - `{plan_padded}` = `${quick_id}`, so the worker-record summary path is
      `${ITEM_DIR}/${quick_id}-SUMMARY.md`.
    - `{GSD_WS}` = this run's `GSD_WS` (`--ws <name>`, or empty).
+   - `${EXECUTOR_CONTRIBUTIONS}` = empty (contributions are not delivered to quick items).
    - `{project_rel}` = `${SCOPE_REL}/PROJECT.md`;
      `{config_rel}` = `${SCOPE_REL}/config.json`. `SCOPE_REL="${PLANNING_ROOT#"${PROJECT_ROOT}"/}"`, with
      `PLANNING_ROOT` from `gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root`.
