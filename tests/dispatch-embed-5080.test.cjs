@@ -10,8 +10,8 @@
  *     requires exit 0 and that output and otherwise prints FATAL and exits 1.
  *
  * The rows run the shipped config read in a temp project, and the write step and the block line against real git
- * fixtures; each block-line row puts a write on the next line of the same shell, as an executor running the pin
- * and a commit in one call would.
+ * fixtures; the rows that run the block line put a write on the next line of the same shell, as an executor running
+ * the pin and a commit in one call would.
  */
 
 // Source text is the product here (#5080): execute-phase.md, the
@@ -222,6 +222,16 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     assert.ok(file && fs.existsSync(file), res.stdout);
   });
 
+  test('re-pins through the resolver line of the sequential-dispatch check when that line runs first', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-resolver-');
+    const resolver = splitLines(pinStepSrc).find((l) => l.startsWith('_GSD_SHIM_NAME='));
+    assert.ok(resolver, 'the sequential-dispatch check must open with the gsd_run resolver line');
+    const prefix = `unset ORCHESTRATOR_WT CLAUDE_ENV_FILE\nRUNTIME_DIR=${shellQuote(bashPath(ROOT))}\n${resolver}\n`;
+    const { res, file } = writeGuardFile('', bindGuard(lane), lane, prefix);
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.ok(file && fs.existsSync(file), res.stdout);
+  });
+
   test('a global commit hook does not fail the self-check of a bound guard', (t) => {
     const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-hooks-');
     const hooks = path.join(primary, 'global-hooks');
@@ -274,6 +284,14 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     const gitDir = gitOrThrow(['rev-parse', '--absolute-git-dir'], { cwd: lane }).trim();
     assert.deepEqual(fs.readdirSync(gitDir).filter((n) => n.startsWith('gsd-root-pin')), []);
   }
+
+  test('halts at git-dir when ORCHESTRATOR_WT is unset and gsd_run is not found, under errexit and nounset too', (t) => {
+    const { lane } = makeOrchestratorLane(t, 'gsd-5080-nogsdrun-');
+    for (const opts of ['', 'set -e\n', 'set -u\n', 'set -euo pipefail\n']) {
+      const prefix = `unset ORCHESTRATOR_WT\ngsd_run() { return 127; }\n${opts}`;
+      assertHalted(lane, writeGuardFile('', bindGuard(lane), lane, prefix), 'git-dir');
+    }
+  });
 
   test('halts at the self-check when the written guard is unbound', (t) => {
     const { lane } = makeOrchestratorLane(t, 'gsd-5080-writeunbound-');

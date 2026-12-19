@@ -62,10 +62,12 @@ do not pass this instruction through in its place.
 run, before the first sequential dispatch, write the guard (identical `{PINNED_ROOT}`
 substitution and quoting contract) to a file in the checkout's git dir, followed by a line
 that prints this run's ok line (`gsd-root-pin-ok-` and the `cksum` of the guard text above it),
-then prove it bound before any dispatch uses it:
+then prove it bound before any dispatch uses it. Start the Bash call that runs that config read, and the one that
+runs this block, with the `gsd_run` resolver line that opens the check's block above: a function defined in an earlier
+call is gone, and not every runtime puts `gsd_run` on PATH:
 
 ```bash
-[ -n "$ORCHESTRATOR_WT" ] || ORCHESTRATOR_WT=$(gsd_run query project-context --raw 2>/dev/null)
+[ -n "${ORCHESTRATOR_WT:-}" ] || ORCHESTRATOR_WT=$(gsd_run query project-context --raw 2>/dev/null) || ORCHESTRATOR_WT=""
 GSD_PIN_GIT_DIR=""
 if [ -n "$ORCHESTRATOR_WT" ]; then GSD_PIN_GIT_DIR=$(git -C "$ORCHESTRATOR_WT" rev-parse --absolute-git-dir) || GSD_PIN_GIT_DIR=""; fi
 case "$GSD_PIN_GIT_DIR" in *'
@@ -94,7 +96,8 @@ echo "ROOT_PIN_FILE=$ROOT_PIN_FILE"
 echo "ROOT_PIN_OK=$ROOT_PIN_OK"
 ```
 
-A shell that did not inherit `ORCHESTRATOR_WT` re-pins it with `gsd_run query project-context --raw`. The
+A shell that did not inherit `ORCHESTRATOR_WT` re-pins it with `gsd_run query project-context --raw`, and
+halts at `git-dir` when that prints nothing. The
 self-check runs the temp file from the pinned checkout, where it must exit 0 with
 `ROOT_PIN_OK` as its output, and from a new checkout with one empty commit, where its output must differ; only a
 file that passes both is renamed into place. When the write step halts, it prints `ROOT_PIN_HALT=` and the stage
