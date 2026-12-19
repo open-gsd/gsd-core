@@ -423,10 +423,11 @@ rendered contributions, so the fragment installed, appeared in `loop render-hook
 - **One owner renders the block:** `loop render-hooks <point> --into executor` filters, escapes and wraps the
   contributions. `per-plan-executor-routing.md` calls it once per plan and both executor prompt templates hold the
   result after `${AGENT_SKILLS}`. The host contract generator fails without that call. The owner serves `executor`
-  only; migrating the three inline renderers is tracked as `gsd-core-hn5w6` (the verifier and code-reviewer ones
+  only; migrating the three inline renderers is tracked as [#7281](https://github.com/open-gsd/gsd-core/issues/7281) (the verifier and code-reviewer ones
   escape only the exact lowercase closing tag).
 - **Delivery is advisory.** A failed render leaves the prompt without the block and blocks nothing.
 - **Delivery points are stated.** `gsd-core/references/loop-hook-dispatch.md` lists the delivered and
-  not-delivered points and paths.
+  not-delivered points and paths. Delivery on those paths is tracked as
+  [#7280](https://github.com/open-gsd/gsd-core/issues/7280).
 - **`external-job` moves** from `execute:wave:post`, where no executor of the wave remains, to `execute:wave:pre`.
 
