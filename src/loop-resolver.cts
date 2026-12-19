@@ -459,18 +459,19 @@ const EXECUTOR_RULES_TAG = 'capability_executor_rules';
 
 /**
  * Pure: the block a landing site appends to `role`'s prompt, '' when no active contribution targets
- * it, null for a role without a landing site here. A literal closing tag inside a fragment is escaped
- * so it cannot end the block early.
+ * it, null for a role without a landing site here. Each fragment is labelled with its capability
+ * (ADR-857 decision 6). A literal closing tag of either kind inside a fragment is escaped so it
+ * cannot end a block early.
  */
 function renderRoleRules(activeHooks: readonly ActiveHook[], role: string): string | null {
   if (role !== 'executor') return null;
   const tag = EXECUTOR_RULES_TAG;
-  const closing = new RegExp(`<(\\s*/\\s*${tag})`, 'gi');
+  const closing = new RegExp(`<(\\s*/\\s*(?:${tag}|contribution))`, 'gi');
   const fragments: string[] = [];
   for (const hook of activeHooks) {
     const inline: unknown = hook.fragment?.inline;
     if (hook.kind !== 'contribution' || hook.into !== role || typeof inline !== 'string' || inline === '') continue;
-    fragments.push(inline.replace(closing, '<\\$1'));
+    fragments.push(`<contribution from="${hook.capId}">\n${inline.replace(closing, '<\\$1')}\n</contribution>`);
   }
   return fragments.length === 0 ? '' : `<${tag}>\n${fragments.join('\n\n')}\n</${tag}>`;
 }
@@ -525,6 +526,8 @@ interface ResolvedActiveHooks {
   point: string;
   activeHooks: ActiveHook[];
   warnings: string[];
+  /** The `warnings` entries not yet written to stderr. */
+  stateWarnings?: string[];
 }
 
 /**
@@ -641,7 +644,7 @@ function resolveActiveHooksForPoint(
   // (in addition to the stderr emission above, which is the channel host workflows actually see).
   const combinedWarnings = [...(state.warnings || []), ...loadFailWarnings];
 
-  return { point: resolved.point, activeHooks: resolved.activeHooks, warnings: combinedWarnings };
+  return { point: resolved.point, activeHooks: resolved.activeHooks, warnings: combinedWarnings, stateWarnings: state.warnings };
 }
 
 // ─── #5105 R2: post-fingerprint hook gating ────────────────────────────────
@@ -765,7 +768,7 @@ function cmdLoopRenderHooks(
       coreError(`--after-fingerprint phase directory not found or unreadable: ${afterFingerprintDir} (${msg})`);
       return;
     }
-    result = { point: result.point, activeHooks: partition.activeHooks, warnings: result.warnings };
+    result = { ...result, activeHooks: partition.activeHooks };
     skippedHooks = partition.skippedHooks;
   }
 
@@ -781,6 +784,10 @@ function cmdLoopRenderHooks(
     if (block === null) {
       coreError(`--into supports: executor; got "${into}"`);
       return;
+    }
+    // The plain block carries no `warnings` channel, so name a degraded input on stderr (ADR-3473 §4).
+    for (const w of result.stateWarnings ?? []) {
+      process.stderr.write(`gsd: warning — ${w}\n`);
     }
     coreOutput(block, true, block);
     return;

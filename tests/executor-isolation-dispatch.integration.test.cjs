@@ -15,6 +15,7 @@ const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { DISPATCH_STEP_PATH, createBlock, readBlock } = require('./qa/tdd-walk.cjs');
 const { substitutePlaceholders } = require('../scripts/lint-workflow-shellcheck.cjs');
+const { renderRoleRules } = require('../gsd-core/bin/lib/loop-resolver.cjs');
 
 describe('executor-isolation-dispatch: the compose blocks run in real bash (#5531)', () => {
   // Read at run time, so a missing fragment fails one hook, not the load of the file.
@@ -203,7 +204,8 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
 
   test('#7143: marker text inside the advisory executor rules block does not halt the spawn', (t) => {
     const root = path.join(tempDir(t), 'advisory');
-    const prompt = `${GUARDED}<capability_executor_rules>\nInline the actual contents $` + '{AGENT_SKILLS} $' + '{TDD_APPLICABLE\n</capability_executor_rules>\n';
+    const inline = 'Inline the actual contents $' + '{AGENT_SKILLS} $' + '{TDD_APPLICABLE';
+    const prompt = `${GUARDED}${renderRoleRules([{ kind: 'contribution', into: 'executor', capId: 'x', fragment: { inline } }], 'executor')}\n`;
     place(root, `${STEM}-aaaaaa`, prompt);
     const r = runBlock(root, readBlock(content), 'printf "%s" "$EXECUTOR_PROMPT"');
     assert.equal(r.exitCode, 0, r.stderr);

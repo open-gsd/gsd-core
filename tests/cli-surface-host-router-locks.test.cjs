@@ -259,6 +259,7 @@ const CASES_B2 = [
   {"id":"loop fp eq","argv":["loop","render-hooks","plan:pre","--after-fingerprint=ph"],"expect":{"exit":1,"reason":"unknown","shape":"empty"}},
   {"id":"loop into sp","argv":["loop","render-hooks","plan:pre","--into","executor"],"expect":{"exit":0,"reason":null,"shape":"empty"}},
   {"id":"loop into eq","argv":["loop","render-hooks","plan:pre","--into=executor"],"expect":{"exit":0,"reason":null,"shape":"empty"}},
+  {"id":"loop into unknown","argv":["loop","render-hooks","plan:pre","--into","planner"],"expect":{"exit":1,"reason":"unknown","shape":"empty"}},
   {"id":"loop into missing","argv":["loop","render-hooks","plan:pre","--into"],"expect":{"exit":1,"reason":"usage","shape":"empty"}},
   {"id":"loop cfg missing","argv":["loop","render-hooks","plan:pre","--config-dir"],"expect":{"exit":1,"reason":"usage","shape":"empty"}},
   {"id":"loop cfg eq empty","argv":["loop","render-hooks","plan:pre","--config-dir="],"expect":{"exit":1,"reason":"usage","shape":"empty"}},

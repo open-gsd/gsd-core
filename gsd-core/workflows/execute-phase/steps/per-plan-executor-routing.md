@@ -67,7 +67,7 @@ fi
 
 # The orchestrator substitutes each printed KEY=value into the executor prompt.
 printf 'EXECUTOR_TYPE=%s\nEXECUTOR_MODEL=%s\nEXECUTOR_MODEL_SOURCE=%s\n' "$EXECUTOR_TYPE" "$EXECUTOR_MODEL" "$EXECUTOR_MODEL_SOURCE"
-EXECUTOR_CONTRIBUTIONS=$(gsd_run loop render-hooks execute:wave:pre ${GSD_WS:+--ws=${GSD_WS##* }} --into executor 2>/dev/null) || EXECUTOR_CONTRIBUTIONS=""
+EXECUTOR_CONTRIBUTIONS=$(gsd_run loop render-hooks execute:wave:pre ${GSD_WS:+--ws=${GSD_WS##* }} --into executor) || EXECUTOR_CONTRIBUTIONS=""
 printf 'EXECUTOR_CONTRIBUTIONS=%s\n' "$EXECUTOR_CONTRIBUTIONS"
 ```
 

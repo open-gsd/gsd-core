@@ -77,9 +77,10 @@ function makeWorkflow(step, points, roles, produces, consumes, extraContent, wir
   );
 }
 
-// Minimal valid set of 5 workflows matching the canonical contract
 // #7143: an executor prompt block as the two templates hold it.
 const EXECUTOR_PROMPT = '<objective>\n${EXECUTOR_CONTRIBUTIONS}\n</success_criteria>\n';
+
+// Minimal valid set of 5 workflows matching the canonical contract
 
 function makeValidWorkflowFiles() {
   return {
