@@ -1199,14 +1199,25 @@ describe('regressions: #6899 — a quote inside a nested ${…} must not end the
 
   // The close of a nested expansion is looked for within NESTED_CLOSE_WINDOW (2048) characters of its `${`. Past it the
   // first-brace close stands, as before #6899 (limit-1, limit, limit+1; the padding sits inside the expansion).
+  // Since #6115 the quote in the word also sends the command through the bash, zsh and dash readings, which pair the
+  // braces past that window, so limit+1 is blocked too.
   const padded = (pad) => `echo \${V:+"\${V##*/}${'a'.repeat(pad)}"}; cat .env`;
-  for (const [label, pad, verdict] of [['limit-1', 2033, 'blocked'], ['limit', 2034, 'blocked'], ['limit+1', 2035, 'allowed']]) {
+  for (const [label, pad, verdict] of [['limit-1', 2033, 'blocked'], ['limit', 2034, 'blocked'], ['limit+1', 2035, 'blocked']]) {
     test(`a read after a nested expansion that closes at the window: ${label} is ${verdict}`, () => {
       const result = runHook(bash(padded(pad)));
       if (verdict === 'blocked') assertBlocked(result, label, { tool: 'Bash' });
       else assertAllowed(result, label);
     });
   }
+  // The verdicts above no longer show the window, so the plain reading's look for the later close is pinned on
+  // tokenize: within the window it finds the later close and queues the text after the first `}`, one past it it does not.
+  test('the plain reading finds the later close within the window: limit-1 and limit do, limit+1 does not (control)', () => {
+    const { tokenize } = require(HOOK_PATH);
+    for (const [label, pad, found] of [['limit-1', 2033, true], ['limit', 2034, true], ['limit+1', 2035, false]]) {
+      const cmd = padded(pad);
+      assert.equal(tokenize(cmd).nested.includes(cmd.slice(cmd.indexOf('}') + 1)), found, label);
+    }
+  });
 
   test('property: a secret read after the nested expansion is blocked for every secret name', () => {
     fc.assert(

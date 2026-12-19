@@ -973,7 +973,6 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     // Each is allowed on `next` too. A change that closes one updates the
     // header's list with it. Plain strings, not R``: `${` would interpolate.
     const shapes = [
-      ": <<${x#'}'}\n${x#'}'}\ncat .env\n",
       "if((' $(cat .env >&2) '));then :;fi",
       "{((' $(cat .env >&2) '));}",
       "echo $[ \\[ ' $(cat .env >&2) ' ]",
@@ -1012,6 +1011,12 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     test('denied since #5513: a `<<` with no tag before the `)` of a `$( )`', () => {
       const cmd = '$(E<<\n)\ncat .env';
       assertBlocked(runHook(bash(cmd)), cmd);
+    });
+    // Listed here until #6115: a `${…}` holding a quote now sends the command through the
+    // bash and zsh readings, which read the tag as those shells do.
+    test('denied since #6115: a heredoc tag whose `${…}` holds a quoted `}`', () => {
+      const cmd = ": <<${x#'}'}\n${x#'}'}\ncat .env\n";
+      assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
     });
   });
 
@@ -1367,8 +1372,8 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     // after the first and third. dash, which has no `$'…'`, fails on the
     // second, fourth and fifth, where bash and zsh run it: a ${…} one reading
     // cannot close ends at its first `}`, never in a denial, and the commands
-    // inside it are scanned only when it closes (in the fourth and fifth the
-    // `$( )` and backticks are text inside a `$'…'` span). bash fails on the
+    // before that `}` are scanned outside its quotes (in the fourth and fifth
+    // the `$( )` and backticks are text inside a `$'…'` span). bash fails on the
     // last, where zsh and dash run it and print the `<( )` as text.
     for (const cmd of [
       "echo ${x#'$'}; ls", "echo a${x:-$'\\''}; ls", "echo $'a' ${x:-$(echo b)}; ls",

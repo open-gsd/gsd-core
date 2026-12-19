@@ -175,9 +175,7 @@
 //   expansion) is denied as the unquoted one; a word with no whitespace of its
 //   own and more than 12 optional defaults (or past 2 MB of variants) is denied
 //   outright, one with whitespace (a script, a sentence) gets each default on
-//   its own, all and none past that; a heredoc tag whose `${…}` holds a quoted `}`, which only
-//   the bash and zsh readings read and only with a trigger
-//   (`: <<${x#'}'}<newline>${x#'}'}<newline>cat .env`); some arithmetic the
+//   its own, all and none past that; some arithmetic the
 //   scan reads differently from the shell, given here by example with the
 //   shells that run each, not as a whole class:
 //   `if((' $(cat .env >&2) '));then :;fi` (bash),
@@ -235,7 +233,7 @@
 // Triggers on: Read, Grep, Bash tool calls (Kimi: ReadFile, Grep, Shell)
 // Action: BLOCK (decision: 'block', exit 2) — codes secret-read |
 //         glob-too-complex | brace-word-unreadable | command-too-large | command-too-complex | nesting-too-deep |
-//         split-string-too-deep | ansi-c-unterminated | ansi-c-undecodable | xargs-input-unseen |
+//         file-sub-unreadable | split-string-too-deep | ansi-c-unterminated | ansi-c-undecodable | xargs-input-unseen |
 //         xargs-stdin-unrendered | xargs-delimiter-undecodable | debugger-cli-spawn, and guard-error
 //         when the host opted in to deny-on-crash (#5784)
 // No-op: other tools, non-secret targets, hook errors (fail open — a parser
@@ -306,7 +304,13 @@ const MAX_NESTING_DEPTH = 3;
 // command holding a reading trigger (`$'`, `$"`, `$${`, `$$(`, or a quote with
 // `((` or `$[`; readsEachWay) is scanned under four readings and then, when
 // they find nothing, four more times by readAsBefore, so its text costs 8 times
-// its length; a nested body that holds one (`$( )`, backticks, `<( )`,
+// its length (a `${…}` paramWordNeedsReading flags starts them too, #6115, and
+// such a command can cost more: for example, `echo ${x:-'a'}` followed by 2,000
+// plain words costs about 9 times its length, and one whose word holds a `$( )`
+// as long as the command about 25 times. The readings' pairing of the braces of
+// nested `${…}` words is charged to readerSteps, the reader budget
+// setCommandBudget sets to this size, so `echo` with 683 nested `${x:-` words
+// (4,104 characters) spends it and is denied as `command-too-complex`); a nested body that holds one (`$( )`, backticks, `<( )`,
 // `eval`, `bash -c`, a heredoc or here-string fed to a shell) costs 8 times its
 // own length on top, at each level; and a command holding `<<` is scanned
 // again under #5513's other heredoc readings (findSecretReadUnderOtherReadings),
@@ -969,6 +973,34 @@ function ansiCQuoteEnd(str, i) {
   return i < str.length ? i : -1;
 }
 
+// #6115: under dash's reading, the index in the `${…}` whose text starts at `i` from which its word is read. dash 0.5.12
+// reads the parameter (a name, digits, or one of `@*#?$!-`) and then takes the character after it, or the two after
+// it when the first is `:`, as the operator whether or not it is one, so a backslash or a quote there is taken as
+// that operator: `${x:-${x\} # }| cat .env` and `${x:-${x'} # }| cat .env` run the read in dash. A `}` there ends the
+// `${…}` (`${x}`). `${#name` is a length, read to the end of the name. A character after
+// the `${` that is none of these is taken and the word starts after it. The `\<newline>` continuations dash deletes are passed over.
+function dashWordStart(str, i) {
+  let p = afterContinuations(str, i);
+  const c = str[p] || '';
+  if (c === '' || c === '}') return p;
+  const name = (q) => {
+    const re = /[A-Za-z_]/.test(str[q] || '') ? /[A-Za-z0-9_]/ : /[0-9]/;
+    while (q < str.length && re.test(str[q])) q = afterContinuations(str, q + 1);
+    return q;
+  };
+  if (/[A-Za-z0-9_]/.test(c)) {
+    p = name(p);
+  } else {
+    const after = afterContinuations(str, p + 1);
+    if (c === '#' && /[A-Za-z0-9_]/.test(str[after] || '')) return name(after);
+    if (!'@*#?$!-'.includes(c)) return after;
+    p = after;
+  }
+  if (str[p] === '}') return p;
+  if (str[p] === ':') p = afterContinuations(str, p + 1);
+  return p < str.length ? afterContinuations(str, p + 1) : p;
+}
+
 // Index of the `}` closing a `${` opened just before `i`, under the reading
 // `shell`, or -1 when none does. `inDq` is set for a `${…}` inside "…". The
 // shells read quoting inside `${…}`, so a `}` inside "…", a `$( )`, `<( )`
@@ -980,11 +1012,16 @@ function ansiCQuoteEnd(str, i) {
 // zsh, where bash reads on (bracePatternOp). A `${` inside is read the same
 // way, by its own operator, and a `$(` opens a substitution, each after a run
 // of `$` paired as the reading pairs one (tokenize), except that zsh opens a
-// `${` after any run outside "…". bash also skips a `<( )` or `>( )` within
-// "…" whole, and can run it there. The commands of each `$( )`, `<( )` and
+// `${` after any run outside "…". bash also skips a `<( )` or `>( )` whole,
+// within "…" too, and can run it there; dash has no process substitution and
+// zsh reads a `<(` in a `${…}` word as text, so their readings do not open
+// one there (`${x:-$(cat .env)<(}` ends at its `}` in both). dash reads the
+// parameter and the one or two characters it takes as its operator before it reads the word
+// (dashWordStart). The commands of each `$( )`, `<( )` and
 // backtick span inside go to `nested`, when given: the shell runs them when
-// it expands the `${…}` (`echo ${x:-`cat .env`}`); tokenize keeps them only
-// when the `${…}` closes. The rest of its text is not scanned
+// it expands the `${…}` (`echo ${x:-`cat .env`}`); tokenize keeps them when
+// the `${…}` closes, and scans the spans before its first `}` when it does not
+// (unclosedWordSpans). The rest of its text is not scanned
 // (`cat ${x:-.env}` is the `$VAR` gap in the header). The shell runs nothing
 // from a line whose `${` never closes, and one reading's shell can fail where
 // another's runs (dash has no `$'…'`), so tokenize then ends the `${…}` at
@@ -1007,17 +1044,38 @@ function backtickBody(text, inDq) {
   return inDq ? text.replace(/\\([\\`$"])/g, '$1') : text.replace(/\\([\\`$])/g, '$1');
 }
 
+// #6115: whether zsh can run the `=( )` whose `=` is at `at`, in the unquoted `${…}` whose text starts at `i`: one that
+// starts the word, or a later field of a word it splits (`${=x:-a =(cat .env)}`). The `=` of `${x:=(a)}` is the operator,
+// and zsh runs no `=( )` in the pattern of a `#`, `%` or `/` (`${x%%=(*}`, `${x/=(/a}`), only after the `/` that ends one.
+// `op` is FILE_SUB_FREE's match at `i`, null for any other form (`${x:-…}`, or one with a flag): each `=( )` there
+// counts, though zsh runs none in some of them (`${x:+a=(b)}`).
+const FILE_SUB_FREE = /^(?:!?\w+|[@*])(?:\[[^\][=(]*\])?(?::?#|%|:{0,2}=|\/[/#%]?)/;
+function zshRunsFileSub(str, i, at, op) {
+  if (op === null) return true;
+  if (op[0].endsWith('=')) return op[0].length !== at + 1 - i;
+  let p = at - 1;
+  while (str[p] === '\n' && str[p - 1] === '\\') p -= 2;
+  return op[0].includes('/') && p >= i + op[0].length && str[p] === '/';
+}
+
 function ansiCBraceClose(str, i, shell, nested, inDq) {
   if (asBefore) return ansiCBraceCloseBefore(str, i, shell);
   const quotes = !inDq || shell === 'bash' || (shell === 'dash' && bracePatternOp(str, i));
   const span = (from, to) => { if (nested) nested.push(str.slice(from, to)); return to + 1; };
+  const start = i;
+  let op; // FILE_SUB_FREE's match at `start`, looked for at the first `=(`
   let read = i;
+  if (shell === 'dash') i = dashWordStart(str, i);
   while (i < str.length) {
     chargeReader(i + 1 - read);
     read = i + 1;
     const ch = str[i];
     if (ch === '}') {
       return i;
+    } else if (ch === '=' && nested && nested.fileSub === undefined && shell === 'zsh' && !inDq && str[afterContinuations(str, i + 1)] === '(') {
+      if (op === undefined) op = FILE_SUB_FREE.exec(str.slice(start));
+      if (zshRunsFileSub(str, start, i, op)) nested.fileSub = i; // tokenize denies the command
+      i++;
     } else if (ch === '\\') {
       i += 2;
     } else if (ch === '`') {
@@ -1033,10 +1091,12 @@ function ansiCBraceClose(str, i, shell, nested, inDq) {
       const j = doubleQuoteEnd(str, i + 1, shell, nested);
       if (j >= str.length) return unclosed(str, read);
       i = j + 1;
-    } else if ((ch === '<' || ch === '>') && str[i + 1] === '(' && (!inDq || shell === 'bash')) {
-      const e = findParenClose(str, i + 2, shell);
+    } else if ((ch === '<' || ch === '>') && str[afterContinuations(str, i + 1)] === '(' && shell === 'bash') {
+      // #6115: a `\<newline>` between the `<` or `>` and the `(` is deleted first, as #5945 deletes one after a `$`.
+      i = afterContinuations(str, i + 1) + 1;
+      const e = findParenClose(str, i, shell);
       if (e >= str.length) return unclosed(str, read);
-      i = span(i + 2, e);
+      i = span(i, e);
     } else if (ch !== '$') {
       i++;
     } else {
@@ -1052,7 +1112,8 @@ function ansiCBraceClose(str, i, shell, nested, inDq) {
       } else if (run.dollars % 2 === 1 && str[run.end] === '(') {
         const e = findParenClose(str, run.end + 1, shell);
         if (e >= str.length) return unclosed(str, read);
-        i = span(run.end + 1, e);
+        if (nested) pushWordSpan(nested, str, run.end, e, shell);
+        i = e + 1;
       } else if ((run.dollars % 2 === 1 || (shell === 'zsh' && !inDq)) && str[run.end] === '{') {
         const e = ansiCBraceClose(str, run.end + 1, shell, nested, inDq);
         if (e === -1) return unclosed(str, read);
@@ -1063,6 +1124,54 @@ function ansiCBraceClose(str, i, shell, nested, inDq) {
     }
   }
   return unclosed(str, read);
+}
+
+// The commands of the `$( )` whose `(` is at `paren` and whose `)` is at `e`, in a `${…}` word (ansiCBraceClose). The
+// #5523 readings take such a word to its first `}` (tokenize), so the `$( )` and backtick spans of a `$((…))` in it
+// are collected here, as pushParenSpan collects them under shellSpans, and a `$((` is read as a `$( (` subshell too,
+// as #5945 reads one outside a `${…}` (pushSubshellReading).
+function pushWordSpan(nested, str, paren, e, shell) {
+  const inner = str.slice(paren + 1, e);
+  nested.push(inner);
+  // A `\<newline>` between the two `(` is deleted first: `$(\<newline>(` is `$((`.
+  if (inner[afterContinuations(inner, 0)] === '(') collectShellSpans(inner, nested, false);
+  pushSubshellReading(nested, str, paren, e, shell);
+}
+
+// #6115: the `$( )`, backtick, `<( )` and `>( )` commands in `text`, the text before the first `}` of a `${…}` word
+// that the reading `shell` could not close (tokenize ends the word at that `}`), so they are scanned and count toward
+// the nesting limit. A shell that ends the word there runs them: bash runs the read in
+// `echo ${x:-$(($(cat .env)${x#))}` and `echo ${x:-$((echo a) # ${x:+<newline>cat .env)}`, where the readings pair the
+// `${x#` or the `${x:+` and find no close. The text in a '…' or `$'…'` span is literal; a "…" holds a `$( )` or a
+// backtick span but no `<( )`.
+function unclosedWordSpans(text, nested, shell) {
+  let dq = false;
+  for (let i = 0; i < text.length;) {
+    const ch = text[i];
+    const paren = !dq && (ch === '<' || ch === '>') && text[afterContinuations(text, i + 1)] === '('
+      ? afterContinuations(text, i + 1) : dollarParenAt(text, i, shell, dq);
+    if (ch === '\\') {
+      i += 2;
+    } else if (ch === '"') {
+      dq = !dq;
+      i++;
+    } else if (!dq && (ch === "'" || (ch === '$' && text[i + 1] === "'"))) {
+      const end = ch === "'" ? text.indexOf("'", i + 1) : ansiCQuoteEnd(text, i + 1);
+      if (end === -1) return;
+      i = end + 1;
+    } else if (ch === '`') {
+      const j = backtickEnd(text, i + 1);
+      const e = j === -1 ? text.length : j;
+      nested.push(backtickBody(text.slice(i + 1, e), dq));
+      i = e + 1;
+    } else if (paren !== -1) {
+      const e = findParenClose(text, paren + 1, shell);
+      pushWordSpan(nested, text, paren, e, shell);
+      i = e + 1;
+    } else {
+      i++;
+    }
+  }
 }
 
 // The simple end of a `${…}`, for readAsBefore:
@@ -1109,8 +1218,9 @@ function quotedBraceOpen(str, i, shell) {
   return run.dollars === 1 && str[run.end] === '{' ? run.end : -1;
 }
 
-// The readings a command holding dollar-quoting, or a run of `$` before `{`
-// or `(`, is scanned under before the plain one (findSecretRead).
+// The readings a command holding dollar-quoting, a run of `$` before `{`
+// or `(`, or a `${…}` paramWordNeedsReading flags (#6115),
+// is scanned under before the plain one (findSecretRead).
 const READINGS = ['bash', 'zsh', 'dash'];
 
 // Single-character escapes of bash's `$'…'`, as byte values.
@@ -1431,6 +1541,9 @@ function skipQuoted(str, i, ctx) {
       if (str[i] === '\\') { i += 2; continue; }
       const open = dollarParenAt(str, i, ctx.reading, true);
       if (open !== -1) { i = readParenClose(str, open + 1, ctx) + 1; continue; }
+      // #6115: bash reads the quotes and the `<( )` in a `${…}` word here as part of the word, so a `"` in one does not
+      // end the string: `echo $(echo "${x:-<(true # " )<newline>)}"; cat .env)`.
+      if (ctx.reading === 'bash' && str[i] === '$' && str[i + 1] === '{') { i = findBraceClose(str, i + 2, ctx) + 1; continue; }
       if (str[i] === '`') { i = skipQuoted(str, i, ctx); continue; }
       i = str[i] === '\n' ? afterNewline(str, i, ctx) : i + 1;
     }
@@ -1441,7 +1554,8 @@ function skipQuoted(str, i, ctx) {
 
 // Index of the `}` closing a `${` opened just before `i`, or str.length when
 // unterminated. The first unquoted `}` closes it; a nested `${` or `$(` is
-// skipped whole.
+// skipped whole, and so is a `<(` or `>(` under the bash reading, as
+// ansiCBraceClose skips one (#6115).
 function findBraceClose(str, i, ctx) {
   descend(ctx);
   while (i < str.length) {
@@ -1451,6 +1565,10 @@ function findBraceClose(str, i, ctx) {
     const open = dollarParenAt(str, i, ctx.reading, false);
     if (open !== -1) { i = readParenClose(str, open + 1, ctx) + 1; continue; }
     if (str[i] === '$' && str[i + 1] === '{') { i = findBraceClose(str, i + 2, ctx) + 1; continue; }
+    if (ctx.reading === 'bash' && (str[i] === '<' || str[i] === '>') && str[afterContinuations(str, i + 1)] === '(') {
+      i = readParenClose(str, afterContinuations(str, i + 1) + 1, ctx) + 1;
+      continue;
+    }
     if (str[i] === '}') break;
     i = str[i] === '\n' ? afterNewline(str, i, ctx) : i + 1;
   }
@@ -1756,6 +1874,13 @@ let zshGrouping = false;
 let shellSpans = false;
 let dollarDollarIsAWord = false;
 
+// The index before the `\<newline>` continuations that end at `j`, so a `$` split from the `((` after it by one is
+// found (`$\<newline>((` is `$((`).
+function dollarBefore(str, j) {
+  while (j > 0 && str[j] === '\n' && str[j - 1] === '\\') j -= 2;
+  return j;
+}
+
 // Index of the `)` closing a `$(` / `<(` / `>(` opened just before `i`, or
 // str.length when unterminated. Quote- and heredoc-aware so a `)` inside a
 // quoted string or a heredoc body never closes the span early. Under
@@ -1766,7 +1891,7 @@ let dollarDollarIsAWord = false;
 function findParenClose(str, i, reading) {
   if (!closeByCount) return readSpanClose(str, i, reading);
   spanSeen = true;
-  if (str[i] === '(' && str[i - 2] === '$') {
+  if (str[i] === '(' && str[dollarBefore(str, i - 2)] === '$') {
     const math = zshMathEnd(str, i, reading);
     if (math !== -1) return math;
   }
@@ -2959,8 +3084,10 @@ function braceWordInPlace(word, cmd) {
 
 // bash 5.2's brace_gobbler: the index in `text`, from `i`, of the unquoted `satisfy` at brace level 0, or -1. A
 // backslash escapes the next character; quotes, `$( )` and `<( )` are passed over, and `${` raises the level
-// without opening a group. A `{` that starts the text and is followed by `}` (or nothing) is passed over. Looking
-// for `}`, one closes only after an unquoted `,` or `..` (not `..}`) at level 0, so `3{},Z}` is `3}` and `3Z`.
+// without opening a group. A `\<newline>` between the `$`, `<` or `>` and the `(` or `{` is deleted first, as bash
+// deletes it before it expands braces (#6115). A `{` that starts the text and is followed by `}` (or nothing) is
+// passed over. Looking for `}`, one closes only after an unquoted `,` or `..` (not `..}`) at level 0, so `3{},Z}` is
+// `3}` and `3Z`.
 // Each character looked at is charged to the scan's budget: bash looks for a `}` again from each `{`.
 // `shell` 'zsh' also closes on a `..` that a quoted or escaped dot makes, as zsh reads it after quote removal.
 function braceGobble(text, i, satisfy, reading, shell = 'bash') {
@@ -2980,19 +3107,30 @@ function braceGobble(text, i, satisfy, reading, shell = 'bash') {
     if (c === '\\' && quoted !== "'") {
       zshDot(text[i + 1] === '.' ? 'q' : '');
       i += 2;
-    } else if (c === '$' && text[i + 1] === '{' && quoted !== "'") {
+    } else if (c === '$' && text[afterContinuations(text, i + 1)] === '{' && quoted !== "'") {
       if (quoted === '') level++;
-      i += 2;
+      i = afterContinuations(text, i + 1) + 1;
     } else if (quoted !== '') {
       if (c === quoted) quoted = '';
       else zshDot(c === '.' ? 'q' : '');
-      if (quoted === '"' && c === '$' && text[i + 1] === '(') i = findParenClose(text, i + 2, reading) + 1;
+      // zsh keeps a `\<newline>` inside "…" as text (dollarParenAt).
+      const paren = quoted === '"' && c === '$' ? (shell === 'zsh' ? i + 1 : afterContinuations(text, i + 1)) : -1;
+      if (text[paren] === '(') i = findParenClose(text, paren + 1, reading) + 1;
       else i++;
     } else if (c === '"' || c === "'" || c === '`') {
       quoted = c;
       i++;
-    } else if ((c === '$' || c === '<' || c === '>') && text[i + 1] === '(') {
-      i = findParenClose(text, i + 2, reading) + 1;
+    } else if ((c === '$' || c === '<' || c === '>') && text[afterContinuations(text, i + 1)] === '(') {
+      const paren = afterContinuations(text, i + 1);
+      if (shell === 'zsh' && level > 0 && paren > i + 3) {
+        // zsh 5.9 does not open a span split from its `$`, `<` or `>` by two or more continuations inside a `${…}`, so a
+        // `}` in it ends the `${…}` (zsh reads `.env` in `cat {.env,${x:-${x:+$\<newline>\<newline>(echo a } )}}`): the
+        // group is one zsh reads apart.
+        braceZshSeen = true;
+        i++;
+      } else {
+        i = findParenClose(text, paren + 1, reading) + 1;
+      }
     } else if (c === satisfy && level === 0 && commas > 0) {
       if (c === '{' && i === 0 && (text[1] === undefined || text[1] === '}')) {
         i++;
@@ -3112,6 +3250,18 @@ function braceSequenceValues({ letters, quote, from, to, by, width, count }) {
   const values = [];
   for (let v = from; to >= from ? v <= to : v >= to; v += to >= from ? by : -by) values.push(format(v));
   return values;
+}
+
+// #6115: the index of the `{` of a `${` whose `$` is at `i`, under a shell reading past the `\<newline>` continuations
+// the shell deletes first (`$\<newline>{x}` is `${x}`). Helpers, so tokenize's frame keeps its size.
+function braceOpenAt(str, i, reading) {
+  return reading ? afterContinuations(str, i + 1) : i + 1;
+}
+
+// The text a `${…}` adds to its word: bash deletes a `\<newline>` from an unquoted heredoc tag word before it reads
+// it, inside a `${…}` too, so `<<${x-$\<newline>(y)}` waits for the line `${x-$(y)}` (#6115).
+function braceWordText(word, inTag) {
+  return inTag && heredocTagsAsWords && word.includes('\\\n') ? joinContinuations(word) : word;
 }
 
 // Tokens: { kind: 'word'|'op'|'sep', text, quoted: 'none'|'single'|'double', seg }.
@@ -3452,18 +3602,19 @@ function tokenize(str, reading) {
       continue;
     }
 
-    if (ch === '$' && str[i + 1] === '{') {
+    // #6115: under a shell reading a `\<newline>` between `$` and `{` is deleted first (`$\<newline>{x}` is `${x}`).
+    if (ch === '$' && str[braceOpenAt(str, i, reading)] === '{') {
       hasWord = true;
       // A heredoc tag is not expanded, so dash ends one at the next metacharacter
       // whatever follows (`<<${;cat .env` runs the read, `<<${;cat .env #}` too).
       if (expectTag && heredocTagsAsWords && heredocBraceTags && reading !== 'bash' && reading !== 'zsh') {
         braceTagRead = true;
         buf += '${';
-        i += 2;
+        i = braceOpenAt(str, i, reading) + 1;
         continue;
       }
       const inner = [];
-      let j = reading ? ansiCBraceClose(str, i + 2, reading, inner, false) : str.indexOf('}', i);
+      let j = reading ? ansiCBraceClose(str, braceOpenAt(str, i, reading) + 1, reading, inner, false) : str.indexOf('}', i);
       // The plain reading closes at the first `}`. A quote or a nested `${` before it means that `}` may belong to an
       // inner expansion (`${V:+"${V##*}"}`): the stray quote that follows would swallow the rest of the line into one
       // word, falsely denying it and hiding what comes after (#6899). Read it as bash does; fall back if it never closes.
@@ -3517,8 +3668,13 @@ function tokenize(str, reading) {
       }
       if (j !== -1) for (const cmd of inner) nested.push(cmd);
       const k = j === -1 && reading && !asBefore ? str.indexOf('}', i) : j;
+      // #6115: a word the reading cannot close ends at its first `}` (unclosedWordSpans).
+      if (k !== j && k !== -1 && expectTag === null) unclosedWordSpans(str.slice(braceOpenAt(str, i, reading) + 1, k), nested, reading);
       const e = k === -1 ? str.length - 1 : k;
-      buf += str.slice(i, e + 1);
+      // #6115: zsh takes one level of quoting off the body of a `=( )` in a `${…}` word and drops characters such as `#` from
+      // it before it parses it (`${x-=(cat .e#nv)}` reads `.env`), so the command there is not read: it is denied.
+      if (inner.fileSub < e && unreadable === null) unreadable = { code: 'file-sub-unreadable', text: quoteExcerpt(str.slice(i, e + 1), 0) };
+      buf += braceWordText(str.slice(i, e + 1), expectTag !== null);
       i = e + 1;
       continue;
     }
@@ -5112,8 +5268,8 @@ function findSecretReadUnderShellReadings(command) {
   try {
     return findSecretReadUnderEachShellReading(command);
   } finally {
-    // #4432: these readings' judgments of the line are theirs alone. The scan by grammar (#5267), which runs
-    // after them, finds the cached judgment as the scans before them left it.
+    // #4432: these readings' judgments of the line are theirs alone. The scans after them find the cached judgment
+    // as the scans before them left it; the scan by grammar (#5267) clears it, as it holds no exemption.
     exemption.bashReadOnly = readOnlyBefore;
   }
 }
@@ -5162,10 +5318,13 @@ function findDebuggerCliSpawnEitherWay(command) {
 
 // Returns the block as `{ code, text }` — a secret read (secretRead), or a
 // `$'…'` word with no value to check (tokenize's `unreadable`) — or null. A command holding dollar-quoting,
-// or a run of `$` before `{` or `(` (where bash and zsh read the run
-// differently, tokenize), is scanned under every reading (see the
+// a run of `$` before `{` or `(` (where bash and zsh read the run
+// differently, tokenize), or a `${…}` whose text before its first `}` holds a
+// quote, a backslash other than a line continuation, a backtick, a `$(`, a `<(`, a `>(`, a `=(` or another `${`, or a `${`
+// a line continuation splits (#6115, readingTrigger),
+// is scanned under every reading (see the
 // dollar-quoting section): bash's, zsh's and dash's readings first, then the
-// plain one, which is the scan as it was before #5255. A command holding neither
+// plain one, which is the scan as it was before #5255. A command holding none of these
 // gets the plain scan alone, so for it the guard is the pre-#5255 guard by
 // construction, and for a brace in a heredoc tag by the extra passes
 // (findSecretReadUnderOtherReadings). "Holding" is tested on the text with its `\<newline>`
@@ -5338,6 +5497,9 @@ function scanDebuggerSpawn(command) {
 function scanBashByGrammar(command) {
   if (!spanSeen) return null;
   budgetHeld = true;
+  // #4432: the scan by grammar holds no exemption (lineIsReadOnly is false while it runs), so it does not reuse the
+  // line judgment the counting scans cached.
+  exemption.bashReadOnly = null;
   braceWordSeen = false;
   braceZshSeen = false;
   try {
@@ -5605,8 +5767,10 @@ function readEachWay(command, depth) {
 // A secret read outranks a word with no value to check, so which block a
 // command gets does not hang on which reading reported first.
 function scanEachWay(command, depth) {
-  if (inShellReading || !readsEachWay(command)) return scanCommand(command, depth, false);
+  const trigger = inShellReading ? null : readingTrigger(command);
+  if (trigger === null) return scanCommand(command, depth, false);
   readingsRan = true;
+  const lent = probeBudgetLent(trigger);
   let unreadable = null;
   for (const shell of READINGS) {
     let hit = null;
@@ -5622,6 +5786,8 @@ function scanEachWay(command, depth) {
       // (findSecretRead).
       if (unfinishedBy(e)) scanUnfinished = true;
       else if (readingBug === null) readingBug = e;
+    } finally {
+      if (lent !== null) probeBudget = lent;
     }
     if (hit !== null && hit.code === 'secret-read') return hit;
     if (unreadable === null) unreadable = hit;
@@ -5631,10 +5797,55 @@ function scanEachWay(command, depth) {
 
 // Whether `command` holds a form the readings are for (findSecretRead).
 function readsEachWay(command) {
+  return readingTrigger(command) !== null;
+}
+
+// What in `command` calls for the readings: 'quoting' for the forms that called for them before #6115, 'word' for a
+// `${…}` paramWordNeedsReading flags, or a `${` a line continuation splits, in a command holding none of those, or
+// null. The plain reading does not open a split `${` (braceOpenAt), so it reads `echo $\<newline>{x:-a #}; cat .env`
+// as a comment after `{x:-a`; the readings open it, so the read after its `}` is scanned.
+function readingTrigger(command) {
   const joined = command.includes('\\\n') ? command.replace(/\\\n/g, '') : command;
-  return joined.includes("$'") || joined.includes('$"') || joined.includes('$${') || joined.includes('$$(')
+  if (joined.includes("$'") || joined.includes('$"') || joined.includes('$${') || joined.includes('$$(')
     // zsh's arithmetic holding a quote (zshMathEnd): `$[`, `$((` and `((`.
-    || ((joined.includes('"') || joined.includes("'")) && (joined.includes('((') || joined.includes('$[')));
+    || ((joined.includes('"') || joined.includes("'")) && (joined.includes('((') || joined.includes('$[')))) return 'quoting';
+  return paramWordNeedsReading(joined) || (joined !== command && /\$(?:\\\n)+\{/.test(command)) ? 'word' : null;
+}
+
+// #6115: restores probeBudget after readings triggered for this path.
+function probeBudgetLent(trigger) {
+  return trigger === 'word' ? probeBudget : null;
+}
+
+// #6115: the plain reading takes a `${…}` as text up to its first `}` and scans no command in it, unless a quote or a
+// nested `${` comes before that `}`: then it looks for bash's close within NESTED_CLOSE_WINDOW and, where it finds one,
+// scans the commands in the word (tokenize, #6899).
+// A `${…}` whose text
+// before that `}` holds a quote, a backslash other than a line continuation, or a backtick (`${x:-'}'}`, where the
+// quoted `}` does not end it), a `$(`, a `<(`, a `>(` or a `=(` (`${x-$(cat .env)}`, `${x-<(cat .env)}`), or another `${`
+// (`${x-${y} #}`, which ends at the second `}`),
+// sends the command through the readings, which pair the braces and scan the `$( )`, backtick, `<( )` and `>( )` commands in
+// the word (ansiCBraceClose); one with a `=( )` zsh can run is denied (zshRunsFileSub).
+// One pass, so the test stays linear in the command.
+function paramWordNeedsReading(text) {
+  let open = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '$' && text[i + 1] === '{') {
+      if (open) return true;
+      open = true;
+      i++;
+    } else if (!open) {
+      continue;
+    } else if (ch === '}') {
+      open = false;
+    } else if (ch === "'" || ch === '"' || ch === '\\' || ch === '`') {
+      return true;
+    } else if (ch === '(' && '$<>='.includes(text[i - 1])) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // A Bash block for a read of the secret file `text` names.
@@ -6156,8 +6367,9 @@ function isDebuggerAgent(value) {
 // them finds is the answer, so `claude --agent $'gsd-debugger'` is a launch as
 // the unquoted spelling is. readsEachWay joins `\<newline>` continuations first
 // (bash joins them before it reads a quote), then flags dollar-quoting (`$'`,
-// `$"`), a `$${` or `$$(`, and a quote in a command that also holds `((` or
-// `$[`, so `(( n = 1 )); echo "x"` is read every way too. Each body the scan
+// `$"`), a `$${` or `$$(`, a quote in a command that also holds `((` or
+// `$[`, so `(( n = 1 )); echo "x"` is read every way too, a `${…}`
+// paramWordNeedsReading flags and a split `${` (#6115). Each body the scan
 // rescans (a substitution, an `eval` operand, a `bash -c` body) comes back
 // through here and picks its own readings, so
 // `bash -c $'claude --agent gsd-debugger'` is decoded by the reading and then
@@ -6171,7 +6383,9 @@ function isDebuggerAgent(value) {
 // a reading is reported as readingBug and the scan goes on; an error in the
 // plain reading is thrown as before.
 function findDebuggerCliSpawn(command, depth) {
-  if (!readsEachWay(command)) return findDebuggerCliSpawnUnder(command, depth, false);
+  const trigger = readingTrigger(command);
+  if (trigger === null) return findDebuggerCliSpawnUnder(command, depth, false);
+  const lent = probeBudgetLent(trigger);
   let unfinished = null;
   for (const shell of READINGS) {
     try {
@@ -6183,6 +6397,8 @@ function findDebuggerCliSpawn(command, depth) {
       } else if (unfinished === null) {
         unfinished = e;
       }
+    } finally {
+      if (lent !== null) probeBudget = lent;
     }
   }
   const spawn = findDebuggerCliSpawnUnder(command, depth, false);
@@ -7355,6 +7571,11 @@ function reasonFor(code, tool, target) {
       'CR, `<( )` or `>( )` runs into it before it closes, a `(` an extglob or zsh glob takes on follows it, or one ' +
       'of its words does not read back as one, so it cannot be checked for secret-file reads. Quote the braces, or ' +
       'put a space before the substitution.';
+  }
+  if (code === 'file-sub-unreadable') {
+    return `Secret read guard: '${target}' holds a '=(' that zsh may run as a command, by rules of its own, so it cannot ` +
+      "be checked for secret-file reads. If it is a command, run it outside the '${…}'; if it is text or a pattern, " +
+      "quote the '='.";
   }
   if (code === 'glob-too-complex') {
     return `Secret read guard: the Grep glob '${target}' expands to more than ${MAX_GLOB_ALTERNATIVES} ` +
