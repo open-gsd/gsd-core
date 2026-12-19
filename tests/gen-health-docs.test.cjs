@@ -156,9 +156,10 @@ describe('gen-health-docs.cjs row content (representative codes)', () => {
   // #5830: W031 (STATE.md far over its line target) is the 35th.
   // #6430: W032 (the plugin's context monitor has no statusline feeding it) is the 36th.
   // #5249: W033 (a project skill with no description or over 500 lines) is the 37th.
-  test('produces a 40-row <error_codes> table: 37 rules + 3 pre-checks (E001, E010, I010)', () => {
+  // #5505: W034 (a tracked derived state.json) is the 38th.
+  test('produces a 41-row <error_codes> table: 38 rules + 3 pre-checks (E001, E010, I010)', () => {
     const rows = buildErrorCodeRows(rules);
-    assert.equal(rows.length, 40);
+    assert.equal(rows.length, 41);
     assert.ok(rows.some((r) => r.code === 'W030'), 'W030 has a generated row');
     assert.ok(rows.some((r) => r.code === 'W031'), 'W031 has a generated row');
     assert.ok(rows.some((r) => r.code === 'W032'), 'W032 has a generated row');

@@ -105,6 +105,7 @@ const MANUAL_RESOLUTIONS = [
   { file: 'tests/hooks-crash-policy.test.cjs', callee: '(not-direct-arg)', cls: 'SEAM', resolvedCallee: 'runHookSeam', note: 'default parameter of runHook, forwarded as opts.timeoutMs to runHookSeam' },
   { file: 'tests/code-review-fix-pipeline-regression.test.cjs', callee: '(not-direct-arg) var=T6_GIT_OPTS', cls: 'SEAM', resolvedCallee: 'gitOrThrow|runGit', note: 'T6_GIT_OPTS is passed to gitOrThrow and runGit' },
   { file: 'tests/install-regressions.test.cjs', callee: '(not-direct-arg) var=runOpts', cls: 'SEAM', resolvedCallee: 'runNode', note: 'runOpts is passed to runNode' },
+  { file: 'tests/git-fixture-real-git.process.test.cjs', callee: '(not-direct-arg) var=SPAWN_OPTS', cls: 'DIRECT', resolvedCallee: 'spawnSync|execFileSync', note: 'SPAWN_OPTS is passed to child_process spawnSync and execFileSync' },
   { file: 'tests/install-regressions.test.cjs', callee: '(not-direct-arg)', cls: 'SEAM', resolvedCallee: 'runNode', note: 'nested options object is passed to runNode' },
   { file: 'tests/helpers/opencode-real.cjs', callee: '(not-direct-arg)', cls: 'DIRECT', resolvedCallee: 'spawn', note: 'realRun default timeoutMs is passed to child_process spawn as {timeout}' },
   { file: 'tests/codex-config-install.test.cjs', callee: 'spawnNode', cls: 'SEAM', resolvedCallee: 'runNode', note: 'validateAgents spawnNode parameter defaults to the process seam runNode (injectable so the budget test reads the options without spawning)' },

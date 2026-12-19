@@ -83,7 +83,8 @@
         "amend": "boolean",
         "files": "list",
         "files-removed": "list",
-        "no-verify": "boolean"
+        "no-verify": "boolean",
+        "staged-migration": "boolean"
       },
       "required": [],
       "workstreamScoped": false,

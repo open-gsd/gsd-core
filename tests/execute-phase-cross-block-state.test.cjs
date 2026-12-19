@@ -30,6 +30,7 @@ const { cleanup, createTempGitProject } = require('./helpers.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { beginPhaseFence } = require('./helpers/begin-phase-fence.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
@@ -389,16 +390,8 @@ describe('#6813: the regression gate excludes exactly the current phase\'s direc
 describe('#6258: the STATE.md phase-start block assigns the phase number, name and plan count', () => {
   const GSD_TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 
-  function beginPhaseFence() {
-    const lines = splitLines(fs.readFileSync(FILES.executePhase, 'utf8'));
-    const hit = scanFencedBlocks(lines).find((b) => b.closeLineIdx !== -1
-      && lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n').includes('state.begin-phase'));
-    assert.ok(hit, 'the begin-phase block must still call state.begin-phase in a fence');
-    return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).join('\n').replaceAll('{phase_number}', '01');
-  }
-
   // `gsd_run` answers the lookups from env by their --pick field and logs every call; `set -u` makes an unassigned variable an error.
-  function runBegin({ name = 'Foundation Setup', nameRc = 0, count = '2', slug = 'foundation-setup', ws = '' }) {
+  function runBegin({ name = 'Foundation Setup', nameRc = 0, beginRc = 0, count = '2', slug = 'foundation-setup', ws = '' }) {
     const log = path.join(repo, 'begin-phase-calls.log');
     cleanup(log);
     const script = [
@@ -407,10 +400,11 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
       '  roadmap.get-phase:*"--pick phase_name") printf %s "$NAME_OUT"; return "$NAME_RC";;',
       '  find-phase:*"--pick plan_count") printf %s "$COUNT_OUT";;',
       '  find-phase:*"--pick phase_name") printf %s "$SLUG_OUT";;',
+      '  state.begin-phase:*) return "$BEGIN_RC";;',
       'esac; }',
       beginPhaseFence(),
     ].join('\n');
-    const env = { ...process.env, NAME_OUT: name, NAME_RC: String(nameRc), COUNT_OUT: count, SLUG_OUT: slug, CALL_LOG: log };
+    const env = { ...process.env, NAME_OUT: name, NAME_RC: String(nameRc), COUNT_OUT: count, SLUG_OUT: slug, BEGIN_RC: String(beginRc), CALL_LOG: log };
     if (ws) env.GSD_WS = ws; else delete env.GSD_WS;
     const res = runHook('-c', [script], { interpreter: 'bash', cwd: repo, env });
     const calls = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : [];
@@ -450,8 +444,14 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
   test('a workstream scope reaches every lookup and the write', () => {
     const { res, calls } = runBegin({ ws: '--ws alpha' });
     assertSeamExit(assert, res, 0, 'the block must run to completion');
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 4);
     for (const c of calls) assert.ok(c.includes('--ws=alpha'), `missing --ws=alpha in: ${c}`);
+  });
+
+  test('a failed state.begin-phase fails the block and commits nothing', () => {
+    const { res, calls } = runBegin({ beginRc: 1 });
+    assertSeamExit(assert, res, 1, 'the failure must reach the caller');
+    assert.equal(calls.filter((l) => l.startsWith('query commit')).length, 0);
   });
 
   // The acceptance criterion: run the REAL commands against a fixture project and read STATE.md back.
@@ -494,4 +494,5 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
     assert.match(state, /^current_phase_name: foundation-setup$/m);
     assert.doesNotMatch(state, /Previous/);
   });
+
 });

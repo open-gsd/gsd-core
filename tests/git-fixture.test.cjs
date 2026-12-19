@@ -3,20 +3,18 @@
 /**
  * git-fixture.test.cjs
  *
- * Behavioral tests for tests/helpers/git-fixture.cjs's `gitOrThrow`, driving
- * the real seam against real `git` in a temp fixture repo. Covers matrix
+ * Behavioral tests for tests/helpers/git-fixture.cjs: `gitOrThrow`, driving
+ * the real seam against real `git` in a temp fixture repo, then the in-process
+ * exports the #5505 state-contract tests use (the ones that spawn git live in
+ * git-fixture-real-git.process.test.cjs). Covers matrix
  * section E of .gsd/phase/chore-3143-no-unbounded-spawn-guard/50-test-matrix.md.
  *
- * E10 needs to observe the exact `timeoutMs` value `gitOrThrow` forwards to
- * the seam without any wall-clock measurement (both the documented default
- * and the seam's own bare default would let a normal git command succeed,
- * so a black-box timing test cannot distinguish them). This file installs a
- * pass-through call-recording spy on `process-seam.cjs`'s `runGit` *before*
- * `helpers/git-fixture.cjs` is required for the first time in this process,
- * so `gitOrThrow`'s own `const { runGit } = require('./process-seam.cjs')`
- * destructures the spy. With no custom implementation, `mock.method()`
- * calls straight through to the real `runGit` — every test below still
- * exercises real git — while additionally recording each call's arguments.
+ * E10 observes the exact `timeoutMs` that `gitOrThrow` forwards to the seam
+ * with no wall-clock measurement: a normal git command succeeds under both
+ * the documented default and the seam's bare default, so timing cannot tell
+ * them apart. This file installs a pass-through spy on `process-seam.cjs`'s
+ * `runGit` *before* `helpers/git-fixture.cjs` is first required, so
+ * `gitOrThrow` destructures the spy; it calls through to the real `runGit`.
  */
 
 const { describe, test, mock, after, beforeEach, afterEach } = require('node:test');
@@ -30,7 +28,10 @@ const { OUTCOME } = processSeam;
 const runGitSpy = mock.method(processSeam, 'runGit');
 after(() => mock.restoreAll());
 
-const { gitOrThrow, throwIfFailed, toLegacyResult, DEFAULT_GIT_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
+const {
+  gitOrThrow, throwIfFailed, toLegacyResult, DEFAULT_GIT_TIMEOUT_MS,
+  fakeGit, failedGit, isFsLegalName, canSymlink,
+} = require('./helpers/git-fixture.cjs');
 
 /**
  * Deliberately NOT DEFAULT_GIT_TIMEOUT_MS or any real class norm — chosen
@@ -359,5 +360,44 @@ describe('toLegacyResult', () => {
       code: null,
     });
     assert.deepEqual(Object.keys(r).sort(), ['status', 'stderr', 'stdout']);
+  });
+});
+
+describe('fakeGit and failedGit', () => {
+  test('fakeGit builds the spawnSync result shape, defaulting to an empty success', () => {
+    assert.deepEqual(fakeGit(), { status: 0, stdout: '', stderr: '', signal: null, pid: 0, output: [null, '', ''] });
+    assert.deepEqual(fakeGit('out', 2, 'err'), { status: 2, stdout: 'out', stderr: 'err', signal: null, pid: 0, output: [null, 'out', 'err'] });
+  });
+
+  test('failedGit is an exit 1 with the message on stderr and no stdout', () => {
+    assert.deepEqual(failedGit('fatal: nope'), { status: 1, stdout: '', stderr: 'fatal: nope', signal: null, pid: 0, output: [null, '', 'fatal: nope'] });
+  });
+});
+
+describe('isFsLegalName', () => {
+  const asPlatform = (platform, fn) => {
+    const real = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: platform });
+    try { return fn(); } finally { Object.defineProperty(process, 'platform', real); }
+  };
+  const NAMES = [['plain', 'abc', true], ['a colon', 'a:b', false], ['a backslash', 'a\\b', false], ['a trailing dot', 'a.', false],
+    ['a trailing space', 'a ', false], ['a control character', 'a\u0001b', false], ['a newline', 'a\nb', false], ['a dot inside', 'a.b', true],
+    ['a less-than sign', 'a<b', false], ['a greater-than sign', 'a>b', false], ['a double quote', 'a"b', false], ['a pipe', 'a|b', false],
+    ['a question mark', 'a?b', false], ['an asterisk', 'a*b', false], ['the last control character (0x1f)', 'a\u001fb', false], ['a space inside (0x20)', 'a b', true]];
+  for (const [label, name, legalOnWindows] of NAMES) {
+    test(`${label}: ${legalOnWindows ? 'legal' : 'illegal'} on win32, legal on linux`, () => {
+      assert.equal(asPlatform('win32', () => isFsLegalName(name)), legalOnWindows);
+      assert.equal(asPlatform('linux', () => isFsLegalName(name)), true);
+    });
+  }
+});
+
+describe('canSymlink', () => {
+  test('returns false on EPERM and throws any other error', (t) => {
+    let code = 'EPERM';
+    t.mock.method(fs, 'symlinkSync', () => { throw Object.assign(new Error(code), { code }); });
+    assert.equal(canSymlink('target', 'link'), false);
+    code = 'EEXIST';
+    assert.throws(() => canSymlink('target', 'link'), { code: 'EEXIST' });
   });
 });

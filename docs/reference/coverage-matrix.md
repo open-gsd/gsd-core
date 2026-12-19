@@ -112,7 +112,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `assumption-delta.scan` | [CLI-TOOLS.md#assumption-delta](../CLI-TOOLS.md#assumption-delta) | Reference | 2/2 | — |
 | `check-commit` | [CLI-TOOLS.md#commit-guard](../CLI-TOOLS.md#commit-guard) | Reference | n/a | — |
 | `classify-confidence` | [CLI-TOOLS.md#classify-confidence](../CLI-TOOLS.md#classify-confidence) | Reference | 4/4 | — |
-| `commit` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 4/4 | — |
+| `commit` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 5/5 | — |
 | `commit-docs-guard.disable` | [CLI-TOOLS.md#commit-guard](../CLI-TOOLS.md#commit-guard) | Reference | n/a | — |
 | `commit-docs-guard.enable` | [CLI-TOOLS.md#commit-guard](../CLI-TOOLS.md#commit-guard) | Reference | n/a | — |
 | `commit-to-subrepo` | [CLI-TOOLS.md#commit-to-subrepo-message---files-path](../CLI-TOOLS.md#commit-to-subrepo-message---files-path) | Reference | 1/1 | — |
