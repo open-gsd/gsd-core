@@ -1759,6 +1759,24 @@ function isCustomPhaseId(id: string): boolean {
     && !id.startsWith('[');
 }
 
+/** The characters a phase token may carry into a lookup, a warning or a handler argv (#4030). */
+const PHASE_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/**
+ * #4030: whether `token` names a phase. Custom naming takes any argv-safe id. Otherwise a token that
+ * starts with a number must be what `normalizePhaseName` reads from it, up to zero padding, alone or
+ * before a `-` slug (a directory name). `5abc` reads as `05a`, which is another phase.
+ */
+function isPhaseToken(token: string, phaseNaming?: unknown): boolean {
+  if (!PHASE_TOKEN_RE.test(token)) return false;
+  if (String(phaseNaming).toLowerCase() === 'custom') return true;
+  const body = stripProjectCodePrefix(token, false);
+  if (!/^\d/.test(body)) return true;
+  const unpad = (s: string): string => s.replace(/\d+/g, (d) => d.replace(/^0+(?=\d)/, ''));
+  const read = unpad(normalizePhaseName(body));
+  return unpad(body) === read || unpad(body).startsWith(`${read}-`);
+}
+
 /** Preserve every legacy segment while applying its normal padding rules. */
 function recordedPhaseKey(id: string): string {
   // Whole-token normalization can discard a letter-suffixed continuation
@@ -2470,6 +2488,8 @@ const phaseIdExports = {
   bracketQualifiedKey,
   stripProjectCodePrefix,
   normalizePhaseName,
+  PHASE_TOKEN_RE,
+  isPhaseToken,
   getMilestoneFromPhaseId,
   getPhaseDirFromPhaseId,
   parsePhaseId,

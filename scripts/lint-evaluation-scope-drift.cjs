@@ -32,6 +32,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { assertWithinAllowlist } = require('./lib/allowlist-ratchet.cjs');
 const { runMain } = require('./lib/cli-exit.cjs');
+const { joinContinuations } = require('./lint-verify-lifecycle-writes.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const ALLOWLIST_PATH = path.join(__dirname, 'lint-evaluation-scope-drift.allowlist.json');
@@ -59,23 +60,6 @@ const TS_RULES = [
 
 function toPosix(p) {
   return p.split(path.sep).join('/');
-}
-
-/** Join backslash-continued physical lines; `line` is the first physical line of each group. */
-function joinContinuations(lines) {
-  const out = [];
-  let i = 0;
-  while (i < lines.length) {
-    const startLine = i + 1;
-    let text = lines[i];
-    while (/\\\s*$/.test(text) && i + 1 < lines.length) {
-      text = `${text.replace(/\\\s*$/, '')} ${lines[i + 1].trim()}`;
-      i += 1;
-    }
-    out.push({ text, line: startLine });
-    i += 1;
-  }
-  return out;
 }
 
 /** Whitespace-normalize so a re-wrapped but otherwise identical site keys the same. */
@@ -227,5 +211,5 @@ if (require.main === module) runMain(main);
 
 module.exports = {
   scanText, scanRepo, listHosts, filterAllowedViolations, validateAllowlist, parseAllowlist,
-  SHELL_RULES, TS_RULES, RESOLVER_FILE,
+  SHELL_RULES, TS_RULES, RESOLVER_FILE, joinContinuations,
 };

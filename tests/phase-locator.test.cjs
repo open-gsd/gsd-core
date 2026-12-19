@@ -1850,6 +1850,36 @@ describe('migrated exemptions behave identically (#3882 rows E1/E2)', () => {
   });
 });
 
+describe('PHASE_TOKEN_RE (#4030)', () => {
+  const { PHASE_TOKEN_RE } = require('../gsd-core/bin/lib/phase-id.cjs');
+  const { numeric, prefixed, wide } = require('./helpers/phase-token-arbitraries.cjs');
+
+  test('PHASE_TOKEN_RE accepts phase grammar and rejects shell metacharacters', () => {
+    fc.assert(fc.property(fc.oneof(numeric, prefixed, wide), (t) => PHASE_TOKEN_RE.test(t)));
+    const meta = [...'$`;|&()<>\'" \t\n*?[]{}~!#\\'];
+    fc.assert(fc.property(
+      wide, fc.constantFrom(...meta), fc.nat(),
+      (t, c, k) => { const i = k % (t.length + 1); return !PHASE_TOKEN_RE.test(t.slice(0, i) + c + t.slice(i)); },
+    ));
+    assert.ok(!PHASE_TOKEN_RE.test(''));
+    assert.ok(PHASE_TOKEN_RE.test('a'.repeat(63)) && PHASE_TOKEN_RE.test('a'.repeat(64)));
+    assert.ok(!PHASE_TOKEN_RE.test('a'.repeat(65)));
+  });
+
+  // The phase-id owner decides which argv-safe token names a phase.
+  test('isPhaseToken takes a phase number and its directory name, and refuses the number with letters glued on', () => {
+    const { isPhaseToken } = require('../gsd-core/bin/lib/phase-id.cjs');
+    fc.assert(fc.property(fc.oneof(numeric, prefixed), (t) => isPhaseToken(t) && isPhaseToken(`${t}-widgets`)));
+    fc.assert(fc.property(numeric, (t) => !isPhaseToken(`${t}xx`) && isPhaseToken(`${t}xx`, 'custom')), { numRuns: 200 });
+    for (const t of ['12', '12.1', '2A-2', '1-02', '05-widgets', 'CK-01', 'PROJ-42', 'AUTH-101']) assert.ok(isPhaseToken(t), t);
+    for (const t of ['5abc', '5_x', '1..2', 'CK-5xx']) {
+      assert.ok(!isPhaseToken(t), t);
+      assert.ok(isPhaseToken(t, 'custom'), `custom naming takes ${t}`);
+    }
+    assert.ok(!isPhaseToken('a;b', 'custom'));
+  });
+});
+
 // ─── F. The guard — both detectors, proven fail-capable ──────────────────
 
 describe('lint-phase-enumeration-drift.cjs guard (#3882 rows F1-F3)', () => {

@@ -17,8 +17,10 @@
  * `false` or `null`, 0 otherwise; `-r` prints a string without quotes.
  *
  * Agreement with jq is PINNED, not asserted in general: the 13 documents x 2 filters (plus 5 for
- * `.reason//""`) in tests/gate-consumer-exit-awareness.test.cjs carry expected values measured from
- * real jq. KNOWN DIVERGENCES (each pinned there, or with the stream filters' pins named below; none is
+ * `.reason//""` and 5 for `.phase_number // empty`) in tests/gate-consumer-exit-awareness.test.cjs
+ * carry expected values measured from real jq. `// empty` yields NO output (not null) for a false or
+ * null left side; under -e that exits 4, as in jq. Where a real jq is installed the `.phase_number // empty`
+ * rows also run against it. KNOWN DIVERGENCES (each pinned there, or with the stream filters' pins named below; none is
  * reachable from the gate handler's, update-plan-progress's, phase.list-plans' or frontmatter.get's JSON):
  *   - empty stdin to a FILTERS filter: jq exits 4 under -e (0 and no output without it); the stub exits 2
  *     like invalid JSON;
@@ -55,6 +57,8 @@ const get = (doc, ...keys) => {
   return cur === undefined ? null : cur;
 };
 
+const NO_OUTPUT = Symbol('no output');
+
 /** filter text -> (document) => output value. Keyed by the exact text the workflows carry. */
 const FILTERS = new Map([
   ['(.passed // .data.passed) == true', (d) => alt(get(d, 'passed'), get(d, 'data', 'passed')) === true],
@@ -64,6 +68,9 @@ const FILTERS = new Map([
   ],
   // #5221: roadmap.update-plan-progress completion step (executor, execute-plan, execute-phase).
   ['.reason//""', (d) => alt(get(d, 'reason'), '')],
+  // #4030: the phase-bind of the discuss, plan, secure, validate and verify-work call sites. `// empty`
+  // produces NO output (not null) when the left side is false or null.
+  ['.phase_number // empty', (d) => (isFalsy(get(d, 'phase_number')) ? NO_OUTPUT : get(d, 'phase_number'))],
 ]);
 
 /** A jq runtime error ("Cannot iterate over null"): jq prints it to stderr and exits 5. */
@@ -136,6 +143,7 @@ function main(argv) {
     process.stderr.write(`jq: error (at <stdin>:0): ${err.message}\n`);
     return 5;
   }
+  if (outs.length === 1 && outs[0] === NO_OUTPUT) return flags.has('e') ? 4 : 0;
   for (const out of outs) process.stdout.write(`${flags.has('r') && typeof out === 'string' ? out : JSON.stringify(out)}\n`);
   return flags.has('e') && isFalsy(outs[0]) ? 1 : 0;
 }

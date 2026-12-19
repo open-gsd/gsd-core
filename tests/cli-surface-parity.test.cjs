@@ -299,7 +299,8 @@ describe('CLI_SURFACE registry', () => {
     assert.ok(Object.isFrozen(UNDECLARED_VERBS), 'UNDECLARED_VERBS must be frozen');
   });
 
-  test('T-G5: agent-skills is workstream scoped', () => {
+  test('T-G5: agent-skills and loop.render-hooks are workstream scoped', () => {
     assert.equal(CLI_SURFACE['agent-skills'].workstreamScoped, true);
+    assert.equal(CLI_SURFACE['loop.render-hooks'].workstreamScoped, true);
   });
 });
