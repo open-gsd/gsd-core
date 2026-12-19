@@ -649,7 +649,9 @@ describe('regressions', () => {
       // #6399 adds STATE_PLANS_NO_LINE for `state begin-phase --plans` with nowhere to record the count: 32 -> 33.
       // #6530 adds QUICK_RESUME_NOT_FOUND and QUICK_RESUME_AMBIGUOUS for `init.quick --resume`: 33 -> 35.
       // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 35 -> 42.
-      assert.strictEqual(seen.reasonCount, 42);
+      // #6216 adds four typed `executor.ledger` refusals (LEDGER_NO_RECORD, LEDGER_RECORD_INVALID,
+      // LEDGER_PATH_UNSAFE, LEDGER_IO_FAILED): 42 -> 46.
+      assert.strictEqual(seen.reasonCount, 46);
       assert.deepEqual(seen.keys, [
         'CONFIG_KEY_NOT_FOUND', 'CONFIG_NO_FILE', 'CONFIG_PARSE_FAILED', 'CONFIG_INVALID_KEY',
         'SDK_FAIL_FAST', 'SDK_UNKNOWN_COMMAND', 'SDK_MISSING_ARG', 'PHASE_NOT_FOUND',
@@ -664,6 +666,7 @@ describe('regressions', () => {
         'QUICK_RESUME_NOT_FOUND', 'QUICK_RESUME_AMBIGUOUS',
         'REVIEW_SCOPE_PLAN_NOT_FOUND', 'REVIEW_SCOPE_PLAN_AMBIGUOUS', 'REVIEW_SCOPE_PLAN_NAME_CLASH',
         'REVIEW_SCOPE_EMPTY', 'REVIEW_SCOPE_UNREADABLE', 'REVIEW_SCOPE_APPEND_REFUSED', 'REVIEW_SCOPE_WRITE_FAILED',
+        'LEDGER_NO_RECORD', 'LEDGER_RECORD_INVALID', 'LEDGER_PATH_UNSAFE', 'LEDGER_IO_FAILED',
       ].sort());
       assert.deepEqual(seen.phaseReasons, ['phase_id_collision', 'ambiguous_phase_owner', 'phase_naming_not_custom']);
       assert.ok(

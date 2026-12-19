@@ -4,9 +4,11 @@
  * oracle is the runtime itself: each distinct documented name is probed with a
  * bare `query <name> --json-errors`, and the typed error envelope decides.
  * An envelope whose `reason` is `sdk_unknown_command` (ERROR_REASON.SDK_UNKNOWN_COMMAND)
- * is a violation; any other envelope reason (usage, missing argument) or exit 0
- * proves the name resolved; a timeout or an unparseable envelope is
- * "cannot classify", never a pass.
+ * is a violation; any other envelope reason (usage, missing argument), exit 0, or
+ * a non-zero exit with the command's own JSON result on stdout (a check that ran
+ * and failed, such as `executor.guard`'s exit 42) proves the name resolved; a
+ * timeout or an unparseable envelope with no such result is "cannot classify",
+ * never a pass.
  * Extraction reads fenced blocks and backtick spans only (the repo's convention
  * for command references), so prose like "gsd-tools query into a display" is
  * not an invocation and placeholders never match the name character class.
@@ -117,16 +119,30 @@ function parseErrorEnvelope(stderr) {
   }
 }
 
+/** The command's own JSON result on stdout: an object carrying a boolean `ok`. */
+function hasJsonResult(stdout) {
+  try {
+    const parsed = JSON.parse(stdout || '');
+    return parsed !== null && typeof parsed === 'object' && typeof parsed.ok === 'boolean';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Classify a bare `query <name> --json-errors` probe by its typed envelope.
- * `sdk_unknown_command` means the name is not registered; any other reason or
- * exit 0 means the name resolved; a timeout or non-JSON failure proves nothing.
+ * `sdk_unknown_command` means the name is not registered; any other reason,
+ * exit 0, or a failure that printed the command's JSON result on stdout means
+ * the name resolved; a timeout or any other non-JSON failure proves nothing.
  */
 function classifyProbe(result) {
   if (result.timedOut) return { kind: 'cannot-classify', detail: 'probe timed out (seam backstop)' };
   if (result.exitCode === 0) return { kind: 'resolved', detail: 'exit 0' };
   const parsed = parseErrorEnvelope(result.stderr);
-  if (!parsed.ok) return { kind: 'cannot-classify', detail: parsed.detail };
+  if (!parsed.ok) {
+    if (hasJsonResult(result.stdout)) return { kind: 'resolved', detail: `exit ${result.exitCode} with a JSON result` };
+    return { kind: 'cannot-classify', detail: parsed.detail };
+  }
   const { envelope } = parsed;
   if (envelope && envelope.reason === ERROR_REASON.SDK_UNKNOWN_COMMAND) {
     return { kind: 'unresolved', detail: String(envelope.message).slice(0, 160) };
@@ -247,6 +263,11 @@ describe('documented query names resolve in the runtime (#5178)', () => {
     assert.equal(classifyProbe({ timedOut: false, exitCode: 0, stdout: '{"ok":true}', stderr: '' }).kind, 'resolved');
     assert.equal(classifyProbe({ timedOut: true, exitCode: null, stdout: '', stderr: '' }).kind, 'cannot-classify');
     assert.equal(classifyProbe({ timedOut: false, exitCode: 1, stdout: '', stderr: 'not json at all' }).kind, 'cannot-classify');
+    // A check that ran and failed: plain stderr, the command's own result on stdout.
+    assert.equal(classifyProbe({ timedOut: false, exitCode: 42, stdout: '{"ok":false,"checks":[]}', stderr: 'FATAL: x\nRefusing to continue' }).kind, 'resolved');
+    assert.equal(classifyProbe({ timedOut: false, exitCode: 42, stdout: '{"checks":[]}', stderr: 'FATAL: x' }).kind, 'cannot-classify');
+    assert.equal(classifyProbe({ timedOut: false, exitCode: 1, stdout: 'not json', stderr: 'FATAL: x' }).kind, 'cannot-classify');
+    assert.equal(classifyProbe({ timedOut: false, exitCode: 1, stdout: '{"ok":false}', stderr: envelope(ERROR_REASON.SDK_UNKNOWN_COMMAND, 'Unknown command: zz') }).kind, 'unresolved');
   });
 
   describe('extraction properties', () => {
