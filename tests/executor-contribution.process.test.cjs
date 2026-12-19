@@ -89,13 +89,15 @@ describe('delivery to the executor prompt (#7143): runs the shipped line and the
   test('an unknown --runtime override is named on stderr, not dropped', (t) => {
     const cwd = tmpDir(t, 'exec-contrib-warn-');
     fs.mkdirSync(path.join(cwd, '.planning'), { recursive: true });
-    const r = runGsdToolsCaptured(
-      ['loop', 'render-hooks', 'execute:wave:pre', '--runtime', 'bogus-runtime', '--into', 'executor'],
-      cwd,
-      { GSD_HOME: tmpDir(t, 'exec-contrib-warn-home-') },
+    const vars = { GSD_HOME: tmpDir(t, 'exec-contrib-warn-home-') };
+    const render = (...extra) => runGsdToolsCaptured(
+      ['loop', 'render-hooks', 'execute:wave:pre', '--runtime', 'bogus-runtime', ...extra], cwd, vars,
     );
+    const { warnings } = JSON.parse(render().stdout);
+    assert.equal(warnings.length, 1);
+    const r = render('--into', 'executor');
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.match(r.stderr, /bogus-runtime/);
+    assert.equal(r.stderr, `gsd: warning — ${warnings[0]}\n`);
   });
 
   test('a failing render prints an empty value and does not block', (t) => {
