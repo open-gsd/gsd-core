@@ -780,11 +780,20 @@ describe('auto-update', () => {
           fs.writeFileSync(lockPath, String(process.pid));
         }
         const mockBin = makeMockGraphifyBin(tmpDir);
-        // The binary-absent row leaves the mock graphify off PATH; the CI row sets CI; the others keep it on.
+        // The binary-absent row pins PATH to the system dirs (like the "graphify binary not on PATH" test),
+        // so a graphify installed on the developer's PATH cannot leak in (#6944); the CI row sets CI; the others keep the mock on.
         const options = gate === 'graphify binary absent'
-          ? {}
+          ? { env: { PATH: '/usr/bin:/bin' } }
           : { pathPrepend: mockBin, ...(gate === 'CI set' ? { env: { CI: 'true' } } : {}) };
-        const result = runHook(tmpDir, { tool_name: 'Bash', tool_input: { command: onboardingCommit(tmpDir) } }, options);
+        // Simulate a developer machine that has Graphify installed: the absent row must still see no binary.
+        const parentPath = process.env.PATH;
+        if (gate === 'graphify binary absent') process.env.PATH = `${mockBin}${path.delimiter}${parentPath || ''}`;
+        let result;
+        try {
+          result = runHook(tmpDir, { tool_name: 'Bash', tool_input: { command: onboardingCommit(tmpDir) } }, options);
+        } finally {
+          process.env.PATH = parentPath;
+        }
         assert.strictEqual(result.status, 0);
         assert.ok(!fs.existsSync(path.join(tmpDir, '.planning/graphs/.last-build-status.json')),
           `${gate} must suppress the rebuild for the onboarding commit`);
