@@ -486,6 +486,15 @@ describe('descriptor-driven equivalence: xdg runtimes (opencode, kilo)', () => {
     assert.strictEqual(String(getGlobalConfigDir('opencode')).replace(/\\/g, '/'), '/home/u/cfg');
   });
 
+  test('opencode: global skills base ignores OPENCODE_CONFIG (#7019)', () => {
+    process.env['OPENCODE_CONFIG'] = '/tmp/x/opencode.json';
+    assert.strictEqual(getGlobalSkillsBase('opencode'), path.join(HOME, '.config', 'opencode', 'skills'));
+    process.env['XDG_CONFIG_HOME'] = '/xdg';
+    assert.strictEqual(getGlobalSkillsBase('opencode'), path.join('/xdg', 'opencode', 'skills'));
+    process.env['OPENCODE_CONFIG_DIR'] = '/dir/wins';
+    assert.strictEqual(String(getGlobalSkillsBase('opencode')).replace(/\\/g, '/'), '/dir/wins/skills');
+  });
+
   test('opencode: OPENCODE_CONFIG_DIR takes precedence over OPENCODE_CONFIG', () => {
     process.env['OPENCODE_CONFIG_DIR'] = '/dir/wins';
     process.env['OPENCODE_CONFIG'] = '/file/loses.json';
