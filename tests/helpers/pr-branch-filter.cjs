@@ -1,8 +1,14 @@
 'use strict';
 
 /**
- * Parsing seam for `tests/pr-branch-planning-filter.test.cjs` against
- * `/gsd-pr-branch`'s planning-path filter.
+ * Parsing seam for `/gsd-pr-branch`'s shipped shell, shared by
+ * `tests/pr-branch-planning-filter.test.cjs`, `tests/git-base-branch.test.cjs`,
+ * `tests/pr-branch-published-marker-*.test.cjs` and
+ * `tests/pr-branch-matcher.property.process.test.cjs`. Besides the planning-path
+ * filter it exports `extractDeclarationLines` (one-line declarations) and
+ * `extractFunction` (a multi-line function) so tests run the shipped text, and
+ * `runBashFile`, which runs a shipped recipe from a file. It also
+ * exports `LOCALE_STRICT_TR`, the locale-strict `tr` stand-in for tests.
  *
  * The workflow (`gsd-core/workflows/pr-branch.md`) is the single source of
  * truth for which `.planning/` subdirectories are "transient" (excluded from
@@ -36,6 +42,34 @@ const fs = require('fs');
 const path = require('path');
 const { escapeRegex: escapeRe } = require('../../gsd-core/bin/lib/pattern.cjs');
 const { normalizeEol } = require('../../gsd-core/bin/lib/text-lines.cjs');
+const { createTempDir, cleanup } = require('../helpers.cjs');
+const { runHook } = require('./process-seam.cjs');
+const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./git-fixture.cjs');
+const { isolatedEnv } = require('./isolated-env.cjs');
+const { scrubGitLocationEnv } = require('../../gsd-core/bin/lib/read-only-git-env.cjs');
+const { isolatedGitEnv } = require('../../scripts/lint-removed-but-needed.cjs');
+
+// gitOrThrow alone inherits the developer's git config and a hook's GIT_DIR, so the fixture repos run under this env.
+// HOME is the fixture, so no global config is read; GIT_CONFIG_GLOBAL stays unset because git on Windows cannot open os.devNull.
+function gitChildEnv(home) {
+  const base = scrubGitLocationEnv(isolatedGitEnv(home));
+  delete base.GIT_CONFIG_GLOBAL;
+  return isolatedEnv({ home, base, override: { GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: home } });
+}
+
+function gitIn(dir, timeoutMs = GIT_FIXTURE_TIMEOUT_MS) {
+  return (args) => gitOrThrow(args, { cwd: dir, env: gitChildEnv(dir), timeoutMs });
+}
+
+// '' only when git ran and found no such ref (exit 1): a timeout or a failed git never reads as "no ref".
+function refOf(dir, ref, timeoutMs = GIT_FIXTURE_TIMEOUT_MS) {
+  try {
+    return gitIn(dir, timeoutMs)(['rev-parse', '-q', '--verify', ref]).trim();
+  } catch (e) {
+    if (e.status === 1) return '';
+    throw e;
+  }
+}
 
 const WORKFLOW_PATH = path.join(__dirname, '..', '..', 'gsd-core', 'workflows', 'pr-branch.md');
 
@@ -82,10 +116,18 @@ const parseWorkflow = (text) => {
   return { transientDirs, structuralRe };
 };
 
-const readWorkflow = () => parseWorkflow(fs.readFileSync(WORKFLOW_PATH, 'utf-8'));
+const readWorkflowText = () => fs.readFileSync(WORKFLOW_PATH, 'utf-8');
+const readWorkflow = () => parseWorkflow(readWorkflowText());
+// The template the workflow reads when an earlier publish left a ref or a -pr branch; it holds pr_merged and the pending verdict.
+const readPublishedStateText = () => fs.readFileSync(path.join(path.dirname(WORKFLOW_PATH), 'pr-branch', 'templates', 'published-state.md'), 'utf-8');
 
 const BASH_FENCE_OPEN_RE = /^```bash\s*$/;
 const BASH_FENCE_CLOSE_RE = /^```\s*$/;
+// A line that identifies each shipped bash block the tests run: the mode's TRANSIENT_DIRS, its FILTER_PATHS
+// projection, the preconditions (PR_BRANCH and the helpers declared with it), and the pick loop.
+const TRANSIENT_DIRS_MARKER = 'TRANSIENT_DIRS="phases';
+const FILTER_PATHS_MARKER = 'FILTER_PATHS=$(for d';
+const PRECONDITIONS_MARKER = 'PR_BRANCH="${CURRENT_BRANCH}-pr"';
 const PICK_LOOP_MARKER = 'for HASH in $(printf \'%s\' "$INCLUDED_COMMITS")';
 
 /**
@@ -146,7 +188,40 @@ const extractBashBlockContaining = (text, marker) => {
   return matches[0];
 };
 
-const extractPickLoop = (text) => extractBashBlockContaining(text, PICK_LOOP_MARKER);
+// The loop reads `rel()`, which the preconditions block declares in the same shell, so the shipped line leads it.
+const extractPickLoop = (text) => `${extractDeclarationLines(text, PRECONDITIONS_MARKER, ['rel() {'])[0]}\n${extractBashBlockContaining(text, PICK_LOOP_MARKER)}`;
+
+// The shipped one-line declarations that start with each of `names` (literal text, e.g. `refkey() {`), taken
+// from the one bash block holding `marker`; throws when a name is missing, so a rename fails the test.
+const extractDeclarationLines = (text, marker, names) => {
+  const block = extractBashBlockContaining(text, marker);
+  return names.map((n) => {
+    const m = block.match(new RegExp(`^${escapeRe(n)}.*$`, 'm'));
+    if (!m) throw new Error(`pr-branch.md: no line starting with ${n} in the block holding "${marker}"`);
+    return m[0];
+  });
+};
+
+// The shipped multi-line function `name`, from its `name() {` line to the closing `}` at column 0, taken from the
+// one bash block holding `marker`; throws when it is missing, so a rename fails the test.
+const extractFunction = (text, marker, name) => {
+  const m = extractBashBlockContaining(text, marker).match(new RegExp(`^${escapeRe(name)}\\(\\) \\{[\\s\\S]*?^\\}$`, 'm'));
+  if (!m) throw new Error(`pr-branch.md: no function ${name} in the block holding "${marker}"`);
+  return m[0];
+};
+
+// Runs a shipped bash recipe from a file, not argv (Windows MSYS2 mis-parses long quote-heavy
+// argv): `script` and `files` (name -> content) go into a fresh dir; bash runs the script in `cwd` (default the
+// fresh dir) under `env(dir)`. Returns the seam result.
+const runBashFile = (script, { prefix, env, cwd, files = {} }) => {
+  const dir = createTempDir(prefix);
+  try {
+    for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), content);
+    const file = path.join(dir, 'run.sh');
+    fs.writeFileSync(file, `${script}\n`);
+    return runHook(file, [], { interpreter: 'bash', cwd: cwd ?? dir, env: env(dir) });
+  } finally { cleanup(dir); }
+};
 
 const normalizePaths = (input) => {
   const raw = typeof input === 'string' ? input.split('\n') : input;
@@ -197,12 +272,28 @@ const otherPlanningPaths = (files, opts) => {
   );
 };
 
+// BSD tr stops on a byte its locale rejects (a non-UTF-8 path under a UTF-8 locale); GNU tr never does, so stand in for it:
+// only the shipped `LC_ALL=C tr '\0' ...` prefix satisfies it (`unset` keeps a host LC_ALL=C from doing so).
+const LOCALE_STRICT_TR = `unset LC_ALL\ntr() { [ "$1" != '\\0' ] || [ "\${LC_ALL:-}" = C ] || { echo 'tr: Illegal byte sequence' >&2; return 1; }; command tr "$@"; }`;
+
 module.exports = {
+  gitChildEnv,
+  gitIn,
+  refOf,
+  LOCALE_STRICT_TR,
   WORKFLOW_PATH,
   parseWorkflow,
   readWorkflow,
+  readWorkflowText,
+  readPublishedStateText,
   extractPickLoop,
   extractBashBlockContaining,
+  extractDeclarationLines,
+  extractFunction,
+  runBashFile,
+  TRANSIENT_DIRS_MARKER,
+  FILTER_PATHS_MARKER,
+  PRECONDITIONS_MARKER,
   normalizePaths,
   forbiddenRegex,
   forbiddenPaths,
