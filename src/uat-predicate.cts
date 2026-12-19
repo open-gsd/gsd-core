@@ -32,6 +32,7 @@ const { normalizeLineEndings, countMatchedSummaries } = coreUtils;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planScanMod = require('./plan-scan.cjs');
 const { isRootPlanFile } = planScanMod;
+import { escapeRegex } from './pattern.cjs';
 
 // Two CommonMark-legal line terminators (LINE SEPARATOR, PARAGRAPH SEPARATOR)
 // that a naive `split('\n')`-only scan would not treat as line breaks.
@@ -123,11 +124,17 @@ const PASSING_RESULTS = new Set(['passed', 'pass']);
 // deferral template prefix ("Deferred follow-up: …", #1921) is a deliberately
 // deferred follow-up: non-blocking. Quote-tolerant (the writer wraps the value
 // in double quotes) and case-insensitive (human-edited files vary). Anything
-// else — a reasonless skip, a non-deferral reason — still blocks. PARITY: this
-// matcher and the writer template in gsd-core/workflows/verify-work.md
-// (process_response) are two halves of one contract, pinned together by
-// tests/verify-work-deferred-promotion.test.cjs.
-const DEFERRED_REASON_RE = /^["']?deferred follow-up\b/i;
+// else — a reasonless skip, a non-deferral reason — still blocks.
+//
+// #6390: this module is the ONE owner of the prefix. The writer
+// (`uat.record-result --deferred`, src/uat.cts) writes `DEFERRED_REASON_PREFIX`
+// and the audit-uat categorizer tests `DEFERRED_REASON_RE`; no other copy
+// exists. Writer/reader parity is pinned by
+// tests/verify-work-deferred-promotion.test.cjs and tests/uat-complete-session.test.cjs.
+// The matcher is the prefix without its colon followed by a word boundary, the
+// same pattern as before.
+const DEFERRED_REASON_PREFIX = 'Deferred follow-up:';
+const DEFERRED_REASON_RE = new RegExp(`^["']?${escapeRegex(DEFERRED_REASON_PREFIX.replace(/:$/, ''))}\\b`, 'i');
 // Trust note (#4546 review): the reason line is user-authored state — an
 // author could equally write `result: passed` — so this prefix is an
 // AUTHORING contract with the verify-work writer, not a security boundary.
@@ -539,6 +546,34 @@ function planClaimsGapId(phaseFullDir: string, planBasename: string, gapId: stri
 // ─── evaluateUatPassed ────────────────────────────────────────────────────────
 
 /**
+ * #6390: one UAT file's text as `phase uat-passed` reads it: line endings normalized at the read
+ * boundary (#3078-CR, so a lone-CR file is not read as one unbroken line), the malformed-markdown
+ * signals, and the result items and Gaps entries parsed from the cleaned body. #4546: a `skipped`
+ * item whose reason matches the verify-work writer's "Deferred follow-up:" template is a
+ * deliberately deferred follow-up (#1921), non-blocking; quote-tolerant because the writer emits
+ * the reason with its wrapping quotes. `evaluateUatPassed` reads every UAT file through this, and
+ * `uat.record-result` checks its write against it.
+ */
+function readUatForGate(text: string): {
+  raw: string;
+  markdown: { unterminatedFence: boolean; unterminatedComment: boolean };
+  items: Array<{ test: number; name: string; result: string; reason: string; deferred: boolean }>;
+  gapEntries: GapEntry[];
+} {
+  const raw = normalizeLineEndings(text);
+  const cleanContent = stripFalsePositiveContexts(raw);
+  return {
+    raw,
+    markdown: analyzeMarkdown(raw),
+    items: parseUatResultItems(cleanContent).map((item) => ({
+      ...item,
+      deferred: item.result === 'skipped' && DEFERRED_REASON_RE.test(item.reason),
+    })),
+    gapEntries: parseGapsEntries(cleanContent),
+  };
+}
+
+/**
  * Evaluate all UAT/VERIFICATION files in a phase directory.
  * Returns a UatPassedReport with the locked, stable shape defined by the interface.
  *
@@ -610,21 +645,20 @@ function evaluateUatPassed(
     uatFiles.push(file);
     let raw = '';
     try {
-      // #3078-CR MEDIUM: normalize line endings at the read boundary — the
-      // same seam src/uat.cts and src/verification.cts route through — so a
-      // lone-CR *-UAT.md is not read as one unbroken line by the column-0
-      // scans below.
-      raw = normalizeLineEndings(fs.readFileSync(uatFilePath, 'utf-8'));
+      // #3078-CR MEDIUM: readUatForGate normalizes line endings at the read boundary.
+      raw = fs.readFileSync(uatFilePath, 'utf-8');
     } catch {
       blockers.push(`${file}: could not read file`);
       continue;
     }
+    const view = readUatForGate(raw);
+    raw = view.raw;
 
     // ── Per-file malformed markdown guard ──────────────────────────────────
     // FIX D: use accurate signals from analyzeMarkdown instead of heuristics.
     // unterminatedFence: CommonMark state machine detects a genuinely unclosed fence.
     // unterminatedComment: strips balanced comments first, then checks for leftover <!--.
-    const { unterminatedFence, unterminatedComment } = analyzeMarkdown(raw);
+    const { unterminatedFence, unterminatedComment } = view.markdown;
     if (unterminatedFence || unterminatedComment) {
       blockers.push(`${file}: malformed markdown (unterminated fence or comment)`);
     }
@@ -640,21 +674,14 @@ function evaluateUatPassed(
       blockers.push(`${file}: frontmatter result=${fm['result'] as string}`);
     }
 
-    // Parse test items from the cleaned body (hardened against false positives)
-    const cleanContent = stripFalsePositiveContexts(raw);
-    const items = parseUatResultItems(cleanContent);
-    // #4983: parsed once per file — `evaluateUatPassed` already has `dirEntries`
+    // Test items and Gaps entries from the cleaned body (hardened against false positives).
+    // #4983: the entries are parsed once per file — `evaluateUatPassed` already has `dirEntries`
     // from the readdir above, so `isTestGapResolved` can verify `resolved_by`
     // against this phase directory's own files.
-    const gapEntries = parseGapsEntries(cleanContent);
+    const { items, gapEntries } = view;
 
     for (const item of items) {
-      // #4546: a `skipped` item whose reason matches the verify-work writer's
-      // "Deferred follow-up:" template is a deliberately deferred follow-up
-      // (#1921) — non-blocking. Quote-tolerant because the writer emits the
-      // reason WITH its wrapping quotes. Everything else — pending, blocked,
-      // issue, missing, and a plain or non-deferral skipped — still blocks.
-      const deferred = item.result === 'skipped' && DEFERRED_REASON_RE.test(item.reason);
+      const { deferred } = item;
       // #4983: an `issue` item whose `## Gaps` entry has been verified-resolved
       // (see isTestGapResolved) is a genuinely fixed issue — non-blocking.
       const resolved = item.result === 'issue' && isTestGapResolved(gapEntries, item.test, dirEntries, phaseFullDir);
@@ -747,6 +774,7 @@ function evaluateUatPassed(
 }
 
 export = {
+  readUatForGate,
   stripFalsePositiveContexts,
   parseUatResultItems,
   analyzeMarkdown,
@@ -755,4 +783,7 @@ export = {
   // parser/validator, independent of a full evaluateUatPassed round-trip.
   parseGapsEntries,
   isTestGapResolved,
+  // #6390: the deferred-reason prefix's one owner (writer, gate and audit).
+  DEFERRED_REASON_PREFIX,
+  DEFERRED_REASON_RE,
 };
