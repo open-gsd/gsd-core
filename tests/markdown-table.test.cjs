@@ -1336,6 +1336,12 @@ describe('TABLE_SCHEMAS parity: registry headers must appear verbatim in their s
     }
   });
 
+  test('TddAudit variant appears in gsd-core/workflows/ship.md', () => {
+    for (const variant of TABLE_SCHEMAS.TddAudit) {
+      assertHeaderInFile('gsd-core/workflows/ship.md', variant);
+    }
+  });
+
   test('Security variants appear in gsd-core/templates/SECURITY.md', () => {
     for (const variant of TABLE_SCHEMAS.Security) {
       assertHeaderInFile('gsd-core/templates/SECURITY.md', variant);

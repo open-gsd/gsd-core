@@ -22,6 +22,10 @@
  * chain; the row carries `greenFrom` and the report names the supplier. Its own RED is still
  * required, and a plan nothing depends on is scored on its own commits alone.
  *
+ * A squash merge drops the plan's commits (#5354). The gate then reads the `## TDD Audit` table the ship step
+ * recorded (`recordedPlanCommits`): a RED followed by a GREEN there passes. With no such record the row is FAIL,
+ * whatever the plan's SUMMARY lists (#7115).
+ *
  * Argv after the verb: `<phase>` (a number; an unresolvable phase reports zero plans).
  */
 
@@ -30,31 +34,52 @@ import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from
 import type { GateResult } from './gate-verdict.cjs';
 import { resolvePhaseDir } from './gate-phase-context.cjs';
 import { readDirEvidence, readPlanSetEvidence, readTextEvidence } from './gate-evidence.cjs';
-import { resolveEvaluationScope, commitIsAncestor } from './gate-evaluation-scope.cjs';
+import type { RecordedCommit } from './gate-evaluation-scope.cjs';
+import type { GitRunner } from './gate-evaluation-scope.cjs';
+import { resolveEvaluationScope, commitIsAncestor, recordedPlanCommits, auditSkipDetail, subjectKind } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { frontmatterKeyHasValue, extractFrontmatter, rawFrontmatterMapping } = frontmatterMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module (#5354)
+import coreUtilsMod = require('./core-utils.cjs');
+const { summaryCandidates } = coreUtilsMod;
+import { toPosixPath } from './shell-command-projection.cjs';
 
 interface TddPlanRow {
   planId: string;
   red: boolean;
   green: boolean;
   refactor: boolean;
-  status: 'Pass' | 'FAIL';
-  missing: string[];
-  /** Set only on an order violation (#5275): both commit kinds exist but no GREEN follows a RED. A missing commit is told by `missing`. */
-  reason?: TddRowReason;
   /** Plans whose `feat(...)` or `fix(...)` commit supplied this plan's GREEN through `depends_on` (#4867). */
   greenFrom?: string[];
+  status: typeof TDD_ROW_STATUS[keyof typeof TDD_ROW_STATUS];
+  missing: string[];
+  /** Set only on an order violation (#5275): both commit kinds exist but no GREEN follows a RED. A missing commit is told by `missing`. */
+  reason?: typeof TDD_ROW_REASON.GREEN_BEFORE_RED;
   /** Only set on a FAIL row released by a recorded, attributed acceptance in the phase's TDD-DEVIATIONS.md (#6451). */
   deviationAccepted?: true;
 }
 
-export const TDD_ROW_REASON = {
+export const TDD_ROW_STATUS = Object.freeze({ PASS: 'Pass', FAIL: 'FAIL' } as const);
+
+/** An input a row could not read, listed in the payload `notes` and printed under the table (ADR-3473 §4). */
+export const TDD_UNREAD = Object.freeze({ AUDIT_RECORD: 'audit_record', AUDIT_INPUT: 'audit_input' } as const);
+
+interface TddNote {
+  planId: string;
+  input: typeof TDD_UNREAD[keyof typeof TDD_UNREAD];
+  detail: string;
+}
+
+const TDD_UNREAD_WHY: Readonly<Record<TddNote['input'], string>> = Object.freeze({
+  [TDD_UNREAD.AUDIT_RECORD]: 'TDD Audit record not read',
+  [TDD_UNREAD.AUDIT_INPUT]: 'TDD Audit record not read in full',
+});
+
+export const TDD_ROW_REASON = Object.freeze({
   GREEN_BEFORE_RED: 'green_before_red',
-} as const;
-type TddRowReason = (typeof TDD_ROW_REASON)[keyof typeof TDD_ROW_REASON];
+} as const);
 
 /**
  * True when the plan's frontmatter declares `type: tdd` (CRLF included, #2449). The block is the
@@ -113,7 +138,7 @@ function planCommits(ctx: ProjectContext, planId: string): PlanCommit[] {
   const scope = resolveEvaluationScope(ctx, { kind: 'plan', planId }, { pathspecs: ['.'], commitsOnly: true });
   const commits: PlanCommit[] = [];
   for (const commit of scope.commits) {
-    const kind = /^([a-z]+)\(/.exec(commit.subject)?.[1];
+    const kind = subjectKind(commit.subject);
     if (kind) commits.push({ sha: commit.sha, kind });
   }
   return commits;
@@ -169,7 +194,22 @@ function unreadableReview(phase: string, tddPlans: number, unreadable: Unreadabl
   });
 }
 
-export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
+/**
+ * The recorded evidence of one plan (#5354): `red` when the table has its `test(...)`, and the plans (itself or a
+ * dependent, #4867) whose GREEN the table holds. `ship.md` pairs a `test:` with the next implementation commit of
+ * any plan, so row order across plans is not commit order: only an unpaired GREEN listed before the RED is early.
+ */
+function recordedEvidence(planId: string, recorded: readonly RecordedCommit[]): { red: boolean; refactor: boolean; greenBy: string[] } {
+  const redAt = recorded.findIndex((c) => c.planId === planId && c.kind === 'test');
+  const greens = redAt < 0 ? [] : recorded.filter((c, at) => GREEN_KINDS.includes(c.kind) && (c.paired || at > redAt));
+  return {
+    red: redAt >= 0,
+    refactor: recorded.some((c) => c.planId === planId && c.kind === 'refactor'),
+    greenBy: [...new Set(greens.map((c) => c.planId))].sort(),
+  };
+}
+
+export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: readonly string[]; execGit?: GitRunner }): GateResult {
   requireProjectContext(input.ctx, 'evaluateTddReviewCheckpoint');
   const ctx = input.ctx;
   const phase = input.args[0] || '';
@@ -274,6 +314,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
 
   // For each TDD plan, extract the plan ID (e.g. "01-02-PLAN.md" → "01-02") and check git log
   const rows: TddPlanRow[] = [];
+  const notes: TddNote[] = [];
   for (const planPath of tddPlanFiles) {
     const planId = path.basename(planPath, '-PLAN.md');
     const commits = planCommits(ctx, planId);
@@ -303,22 +344,39 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     const missing: string[] = [];
     if (!red) missing.push('RED');
     if (!anyGreenCommit) missing.push('GREEN');
-    const status: 'Pass' | 'FAIL' = missing.length === 0 && green ? 'Pass' : 'FAIL';
+    // #5354: reachable commits that do not pass fall back to the recorded evidence of this phase.
+    const passed = missing.length === 0 && green;
+    const recordIds = [planId, ...transitiveDependents(planId, dependents)];
+    // The files whose history holds the record: each plan's, and this plan's SUMMARY under any candidate name.
+    const recordFiles = [
+      ...recordIds.flatMap((id) => [`${id}-PLAN.md`, `${id}-SUMMARY.md`].map((name) => path.join(path.dirname(planPath), name))),
+      ...summaryCandidates(toPosixPath(path.relative(phaseDir, planPath))).map((name) => path.join(phaseDir, name)),
+    ];
+    const read = passed ? null : recordedPlanCommits(ctx, recordIds, [...new Set(recordFiles)], input.execGit);
+    const record = read?.kind === 'found' ? recordedEvidence(planId, read.value.entries) : undefined;
+    if (read?.kind === 'unreadable') notes.push({ planId, input: TDD_UNREAD.AUDIT_RECORD, detail: read.reason });
+    if (read?.kind === 'found') for (const skipped of read.value.skipped) notes.push({ planId, input: TDD_UNREAD.AUDIT_INPUT, detail: auditSkipDetail(skipped) });
+    const recordPass = record !== undefined && record.greenBy.length > 0;
     // Both commit kinds exist but no GREEN follows a RED: its own reason. A row that fails for a
     // missing commit keeps the exact shape it always had (`missing` already says why).
-    const reason: TddRowReason | undefined = status === 'FAIL' && missing.length === 0
-      ? TDD_ROW_REASON.GREEN_BEFORE_RED
-      : undefined;
+    const status = passed || recordPass ? TDD_ROW_STATUS.PASS : TDD_ROW_STATUS.FAIL;
+    const reason = status === TDD_ROW_STATUS.FAIL && missing.length === 0 ? TDD_ROW_REASON.GREEN_BEFORE_RED : undefined;
+    const suppliers = recordPass ? (record.greenBy.includes(planId) ? [] : record.greenBy) : greenFrom;
 
     rows.push({
-      planId, red, green, refactor, status, missing,
+      planId,
+      red: recordPass || red,
+      green: recordPass || green,
+      refactor: refactor || (record?.refactor ?? false),
+      status,
+      missing: recordPass ? [] : missing,
       ...(reason ? { reason } : {}),
-      ...(greenFrom.length > 0 ? { greenFrom } : {}),
-      ...(status === 'FAIL' && acceptedDeviations.has(planId) ? { deviationAccepted: true as const } : {}),
+      ...(suppliers.length > 0 ? { greenFrom: suppliers } : {}),
+      ...(status === TDD_ROW_STATUS.FAIL && acceptedDeviations.has(planId) ? { deviationAccepted: true as const } : {}),
     });
   }
 
-  const violations = rows.filter((r) => r.status === 'FAIL' && !r.deviationAccepted).length;
+  const violations = rows.filter((r) => r.status === TDD_ROW_STATUS.FAIL && !r.deviationAccepted).length;
 
   // Build review table
   const tableHeader = '| Plan | RED | GREEN | REFACTOR | Status |';
@@ -341,6 +399,8 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     table += `\n\nPlan ${r.planId} GREEN is supplied by dependent plan ${(r.greenFrom ?? []).join(', ')}.`;
   }
 
+  for (const n of notes) table += `\n\nPlan ${n.planId} ${TDD_UNREAD_WHY[n.input]}: ${n.detail}.`;
+
   for (const r of rows.filter((row) => row.deviationAccepted)) {
     const a = acceptedDeviations.get(r.planId);
     if (a) table += `\n\nPlan ${r.planId} FAIL accepted as a recorded deviation (accepted_by ${a.acceptedBy}: "${a.reason}").`;
@@ -348,7 +408,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
 
   if (violations > 0) {
     table += '\n\n⚠ Gate violations are advisory — review before advancing.';
-    for (const r of rows.filter((row) => row.status === 'FAIL' && !row.deviationAccepted)) {
+    for (const r of rows.filter((row) => row.status === TDD_ROW_STATUS.FAIL && !row.deviationAccepted)) {
       table += r.reason === TDD_ROW_REASON.GREEN_BEFORE_RED
         ? `\n  Plan ${r.planId} GREEN precedes RED: no ${GREEN_KINDS.map((k) => `${k}(...)`).join(' or ')} commit descends from a test(...) commit.`
         : `\n  Plan ${r.planId} missing: ${r.missing.join(', ')} gate commit(s).`;
@@ -366,6 +426,8 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     violations,
     table,
     rows,
+    // Present only when a row had an input it could not read, so a clean run keeps its shape.
+    ...(notes.length > 0 ? { notes } : {}),
     message: table,
   });
 }

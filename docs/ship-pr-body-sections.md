@@ -21,7 +21,7 @@ Custom sections are append-only. They render after `Key Decisions` (and before t
 
 The `TDD Audit` section is always appended last. It walks the commits in the `merge-base..HEAD` range (merges excluded), reads each commit's `gate-status:` Git trailer (`skill` | `fallback` | `exempt`), and pairs each `test:` commit with its following `feat:`/`fix:` implementation commit in a table. Commits that carry no recognized trailer are counted as `missing`.
 
-The section closes with a single aggregate trailer line that a GitHub squash-merge carries into the base branch:
+`/gsd-ship` skips the section when every commit is `missing` and no commit subject starts with `test(<phase>-<plan>):`. When at least one commit has a `gate-status` value, the section closes with a single aggregate trailer line. A GitHub squash-merge carries that line into the base branch when the squash commit message is the PR description:
 
 ```
 gate-status: skill=3, fallback=1, exempt=0, missing=0
