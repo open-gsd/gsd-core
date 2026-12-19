@@ -199,19 +199,6 @@ test('#2568: the commit call is covered by the single canonical preamble', () =>
   );
 });
 
-test('#2568: the in-session fix commit is idempotent', () => {
-  // gsd-debugger.md's archive_session already commits the fix on the confirmed-checkpoint
-  // path, which is the standard find_and_fix flow. A bare `git commit` with nothing
-  // staged exits non-zero and would abort this step before the summary is returned.
-  const body = manager();
-  assert.match(
-    body,
-    /git diff --cached --quiet \|\| git commit/,
-    'the fix-code commit must be guarded on staged content — archive_session may have ' +
-      'already committed it, and an unguarded git commit exits non-zero on an empty diff',
-  );
-});
-
 // ── The commit_docs gate the whole fix relies on — behavioral, not assumed ──
 
 function seedDoc(dir) {

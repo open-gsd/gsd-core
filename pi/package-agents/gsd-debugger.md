@@ -966,8 +966,9 @@ git add src/path/to/fixed-file.ts
 git add src/path/to/other-file.ts
 git commit -m "fix: {brief description}
 
-Root cause: {root_cause}"
+Root cause: {root_cause}" -- ':(literal){path staged above}'
 ```
+A `'` in a path becomes `'\''`. One quoted word per path; name every removed path and both paths of a rename.
 
 Then commit planning docs via CLI (respects `commit_docs` config automatically):
 ```bash
