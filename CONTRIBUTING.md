@@ -1367,7 +1367,8 @@ and the hook names the offending commits. Unset the variable to disable it.
 `tests/commit-files-pathspec.test.cjs` scans every `.md` under `gsd-core/workflows/`,
 `gsd-core/references/`, `agents/`, `commands/`, `skills/` and `docs/` for invocations of
 the `commit` seam, and fails if any of them reaches the runtime without a `--files`
-scope. `commit --staged-migration` counts as scoped: it commits only the staged #5505 migration. An unscoped invocation lands on the blanket-stage default and sweeps the whole
+scope. `commit --staged-migration` counts as scoped: it commits only the staged
+[#5505](https://github.com/open-gsd/gsd-core/issues/5505) migration. An unscoped invocation lands on the blanket-stage default and sweeps the whole
 `.planning/` index into a commit whose message names one artifact — that is [#2269](https://github.com/open-gsd/gsd-core/issues/2269),
 and `cmdCommit` is a CRITICAL-blast-radius seam, so the guard is repo-wide rather than
 keyed to the three sites that were reported.
