@@ -2169,9 +2169,9 @@ const unlisted = (what: string, git: { stderr: string }): Result<never> => {
   return { ok: false, reason };
 };
 
-/** Every path the index of the worktree rooted at `cwd` changes against HEAD. */
+/** Every path the index of the worktree rooted at `cwd` changes against HEAD, a staged gitlink included. */
 function listIndexChanges(cwd: string): Result<Set<string>> {
-  const listed = execGit(['diff', '--cached', '--name-only', '-z', '--no-renames', '--relative'], { cwd });
+  const listed = execGit(['diff', '--cached', '--name-only', '-z', '--no-renames', '--relative', '--ignore-submodules=dirty'], { cwd });
   return listed.exitCode === 0 ? { ok: true, value: new Set(listed.stdout.split('\0').filter(Boolean)) } : unlisted('the staged index', listed);
 }
 

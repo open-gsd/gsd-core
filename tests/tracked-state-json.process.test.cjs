@@ -279,6 +279,15 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only', '--', `${rel}/.gitignore`), `${rel}/.gitignore\n`, 'the user\'s staged edit is still staged');
   });
 
+  // The carry makes the commit unscoped, so a staged gitlink the user's diff settings hide must turn it off too.
+  test('aStagedSubmoduleBumpHiddenByDiffIgnoreSubmodulesIsNotCarried', (t) => {
+    const { tmpDir, rel } = boundary(t, { preTracked: true });
+    git(tmpDir, 'config', 'diff.ignoreSubmodules', 'all');
+    git(tmpDir, 'update-index', '--add', '--cacheinfo', `160000,${git(tmpDir, 'rev-parse', 'HEAD').trim()},vendor`);
+    finalScopedCommit(tmpDir, rel);
+    assert.deepStrictEqual(committedPaths(tmpDir), [`${rel}/STATE.md`]);
+  });
+
   // The carry makes the commit unscoped, so a path the user staged outside a project nested in its repo must turn it off,
   // also under the user's `diff.relative=true` (it makes a plain `git diff --cached` list paths relative to cwd too).
   for (const relative of ['false', 'true']) {
