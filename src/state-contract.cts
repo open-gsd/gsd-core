@@ -497,7 +497,7 @@ function scopeOptsOutOfCommitDocs(ctx: ProjectContext, dir: string): boolean {
 function excludeWhenGitOwns(ctx: ProjectContext, stateDir: string): void {
   const cwd = ctx.projectRoot;
   const commitDocs = owners().loadConfig(ctx, { persist: false, quiet: true })['commit_docs'];
-  if (!owners().resolveCommitDocsTiers(undefined, commitDocs, () => owners().probeGitIgnored(ctx, '.planning/') ?? true).resolved) return;
+  if (!owners().resolveCommitDocsTiers(undefined, commitDocs, () => owners().probeGitIgnored(ctx, '.planning/', undefined, true) ?? true).resolved) return;
   if (owners().excludeFromGit(cwd, stateDir, 'state.json')) untrackTrackedStateJson(ctx);
 }
 

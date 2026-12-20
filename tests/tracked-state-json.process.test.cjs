@@ -461,13 +461,18 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     t.after(() => cleanup(tmpDir));
     fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), STATE_MD);
     fs.writeFileSync(statePathOf(tmpDir), '{}\n');
+    // an explicit true skips loadConfig's own probe, so the publisher's probe is the one that times out
+    fs.writeFileSync(path.join(planningDirOf(tmpDir), 'config.json'), '{"commit_docs": true}\n');
     git(tmpDir, 'add', '-A');
     git(tmpDir, 'commit', '-q', '-m', 'seed');
     const before = readExclude(tmpDir);
     interceptGitIn(t, (args) => (args.includes('check-ignore') && args.includes('-q')
       ? { ...failedGit(''), status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }) }
       : undefined));
+    const written = [];
+    t.mock.method(process.stderr, 'write', (chunk) => { written.push(String(chunk)); return true; });
     assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.deepStrictEqual(written, []);
     assert.strictEqual(readExclude(tmpDir), before);
     assert.ok(isTracked(tmpDir));
   });
