@@ -494,5 +494,4 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
     assert.match(state, /^current_phase_name: foundation-setup$/m);
     assert.doesNotMatch(state, /Previous/);
   });
-
 });
