@@ -69,7 +69,7 @@ Use existing area from step 2 if similar match exists.
 </step>
 
 <step name="infer_severity">
-Infer a **suggested** severity from the same blocker/major/minor/cosmetic taxonomy `verify-work.md`'s `severity_inference` uses — then CONFIRM it with the user before writing. Never silently auto-assign: a mis-tagged severity silently corrupts backlog triage, which is exactly the signal this field exists to provide.
+Infer a **suggested** severity from the same blocker/major/minor/cosmetic taxonomy `gsd-core/workflows/verify-work/detail/elaboration.md` § 5 (`severity_inference`) uses — then CONFIRM it with the user before writing. Never silently auto-assign: a mis-tagged severity silently corrupts backlog triage, which is exactly the signal this field exists to provide.
 
 Suggest from the user's natural-language description:
 
