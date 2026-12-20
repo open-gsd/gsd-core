@@ -58,25 +58,17 @@ For each phase of the milestone in ROADMAP.md (`PHASE` is its number, whether or
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || { echo "planning.inspect failed — see the error above." >&2; exit 1; }
 : "${PLANNING_ROOT:?}" "${VERSION:?}"
 _gsd_field() { node -e 'const v=JSON.parse(process.argv[1])[process.argv[2]];process.stdout.write(v==null?"":String(v))' "$1" "$2"; }
-# Per phase. find-phase searches the active phases, then each milestone archive, oldest first. It answers none when
-# the phase has none, and none with ambiguous_matches when the number matches several directories in one place.
-FOUND=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || { echo "find-phase failed for phase ${PHASE} — see the error above." >&2; exit 1; }
+# Per phase. find-phase --milestone searches this milestone's phases alone (#6978): its archive, and the active phases
+# when it is the current milestone, so another milestone's phase of the same number (--reset-phase-numbers) never
+# answers. It answers none when the phase has none here, and none with ambiguous_matches when the number matches
+# several of this milestone's directories in one place.
+FOUND=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --milestone "v${VERSION#v}") || { echo "find-phase failed for phase ${PHASE} — see the error above." >&2; exit 1; }
 PHASE_DIR=$(_gsd_field "$FOUND" directory) || { echo "find-phase gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
 AMBIGUOUS=$(_gsd_field "$FOUND" ambiguous_matches) || { echo "find-phase gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
-[ -z "$AMBIGUOUS" ] || { echo "Phase number ${PHASE} matches several directories (${AMBIGUOUS}), which may belong to another milestone; find-phase cannot scope by version. Audit this phase by hand. If they are this milestone's, give each its own number." >&2; exit 3; }
-# Only this milestone's archive holds its phases. After --reset-phase-numbers another archive or an active phase can hold
-# the same number, and find-phase answers the active one, else the oldest archive. The block cannot order versions: when
-# another archive (exit 4) or an active phase (exit 5) answers, it stops if this milestone has an archive of its own;
-# else another archive's phase means no directory. A failed read exits 1, an ambiguous number 3.
-case "$PHASE_DIR" in
-  */milestones/v"${VERSION#v}"-phases/*) ;;
-  */milestones/v*-phases/*) [ ! -d "${PLANNING_ROOT}/milestones/v${VERSION#v}-phases" ] || { echo "Phase ${PHASE} of v${VERSION#v} resolved to another milestone's archive (${PHASE_DIR}); find-phase cannot scope by version. Audit this phase by hand." >&2; exit 4; }
-    PHASE_DIR= ;;
-  ?*) [ ! -d "${PLANNING_ROOT}/milestones/v${VERSION#v}-phases" ] || { echo "Phase ${PHASE} of v${VERSION#v} resolved to an active phase (${PHASE_DIR}), not its archive; find-phase cannot scope by version. Audit this phase by hand." >&2; exit 5; } ;;
-esac
-# #6812: the status is the owner's, never the report's own. A phase with no directory is asked about under phases/,
-# where find-phase found none, so the owner answers phase_dir_not_found; an empty argument is a usage error.
-VERIFY_DIR="${PHASE_DIR:-${PLANNING_ROOT}/phases/${PHASE}}"
+[ -z "$AMBIGUOUS" ] || { echo "Phase number ${PHASE} matches several directories of v${VERSION#v} (${AMBIGUOUS}). Give each its own number, then audit again." >&2; exit 3; }
+# #6812: the status is the owner's, never the report's own. A phase with no directory is asked about in this milestone's
+# archive, where find-phase found none, so the owner answers phase_dir_not_found; an empty argument is a usage error.
+VERIFY_DIR="${PHASE_DIR:-${PLANNING_ROOT}/milestones/v${VERSION#v}-phases/${PHASE}}"
 # One owner read per phase, so the status and its next step describe the same files. A refusal (a report status
 # outside passed | gaps_found | human_needed) stops the audit; it is never "no status". planning.inspect reads every
 # active phase's report through the same owner, so it can refuse such a report first.

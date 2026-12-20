@@ -138,6 +138,14 @@ export interface NamedArgSpec {
    */
   repeatableFlags?: string[];
   /**
+   * May occur once: a second occurrence, in either form and with or without a
+   * value, is InvalidArgs `--name given more than once`, also under positionals
+   * 'rest'. Subset of `valueFlags`, disjoint from `repeatableFlags`. For a flag
+   * where taking the first of two values would silently drop a choice. Reader:
+   * find-phase `--milestone` (#6978).
+   */
+  singleFlags?: string[];
+  /**
    * Each occurrence starts a run collecting non-`--` tokens up to the next
    * list flag of this spec. A token consumed as the value of a value,
    * optional-value or eq flag is not collected; any other flag token inside a
@@ -275,6 +283,12 @@ function assertValidSpec(spec: unknown): asserts spec is NamedArgSpec {
     );
   }
   for (const kind of INDEPENDENT_KINDS) assertIndependentKind(spec, kind);
+  const repeatedSingle = (spec.singleFlags as string[] | undefined ?? []).filter((f) => (spec.repeatableFlags as string[] | undefined ?? []).includes(f));
+  if (repeatedSingle.length > 0) {
+    throw new TypeError(
+      `parseNamedArgs: spec.singleFlags must be disjoint from spec.repeatableFlags — declared in both: ${repeatedSingle.join(', ')}`,
+    );
+  }
   if (spec.passthroughAfter !== undefined && spec.passthroughAfter !== '--') {
     throw new TypeError(
       `parseNamedArgs: spec.passthroughAfter must be the literal "--" — received ${JSON.stringify(spec.passthroughAfter)}.`,
@@ -288,6 +302,7 @@ const VALUE_SUBSET_KINDS = [
   'nonEmptyFlags',
   'bareEmptyFlags',
   'repeatableFlags',
+  'singleFlags',
 ] as const;
 
 // Kinds that own their tokens: a flag may not also be a plain value, boolean or
@@ -363,6 +378,22 @@ function missingRequired(spec: NamedArgSpec, data: ParsedNamedArgs): NamedArgsRe
         kind: 'InvalidArgs',
         arg: `--${flag}`,
         reason: `missing required flag --${flag} <value>`,
+        exitReason: ERROR_REASON.USAGE,
+      };
+    }
+  }
+  return null;
+}
+
+/** #6978: the first `singleFlags` member (declaration order) that occurs more than once, as an InvalidArgs result. */
+function repeatedSingle(spec: NamedArgSpec, occurrences: Map<string, Occurrence[]>): NamedArgsResult | null {
+  for (const flag of spec.singleFlags ?? []) {
+    if ((occurrences.get(flag) ?? []).length > 1) {
+      return {
+        ok: false,
+        kind: 'InvalidArgs',
+        arg: `--${flag}`,
+        reason: `--${flag} given more than once`,
         exitReason: ERROR_REASON.USAGE,
       };
     }
@@ -673,6 +704,7 @@ export function parseNamedArgs(args: string[], spec: NamedArgSpec): NamedArgsRes
 
   const invalid =
     (spec.positionals === 'rest' ? null : walkTokens(head, spec)) ??
+    repeatedSingle(spec, occurrences) ??
     missingValue(head, spec, occurrences) ??
     missingRequired(spec, data);
   return invalid ?? { ok: true, data };

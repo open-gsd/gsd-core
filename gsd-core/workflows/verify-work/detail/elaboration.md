@@ -170,9 +170,12 @@ Agent(
 **Phase:** {phase_number}
 **Workstream option:** {GSD_WS} (empty for root)
 **Phase Goal:** Close diagnosed gaps from UAT
+**Scope:** Gap-closure plans. Dimension 11 (research resolution) applies: an open RESEARCH.md question blocks these plans too.
 
 <required_reading>
 - {phase_dir}/*-PLAN.md (Plans to verify)
+- {phase_dir}/*CONTEXT.md (User decisions, if it exists)
+- {phase_dir}/*RESEARCH.md (Research, if it exists)
 </required_reading>
 
 ${AGENT_SKILLS_CHECKER}
@@ -201,7 +204,16 @@ The full conflict-handling contract (non-binding `fix_hint`, the BEFORE-editing 
 re-check, `## REVISION_CONFLICT` routing, the same-property/THIRD-conflict stall bound, and the
 max-iteration escalation) is stated verbatim in the spine — a pre-existing drift guard
 (`tests/revision-remediation-binding.test.cjs`, #3771) pins it there across every revision
-orchestrator in the repo. This section adds only the surrounding `Agent()` scaffolding:
+orchestrator in the repo. This section adds the surrounding `Agent()` scaffolding.
+
+A `research_resolution` conflict is ruled on here, by the user running verify-work. The Resolve step in
+`gsd-core/references/revision-loop.md` gives the form each answer is recorded in and the commit; its
+`{context_path}` is the `context_path` that `gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "{phase}"`
+returns. The re-spawned planner cites the new `D-NN` in RESEARCH.md. If the user leaves the loop
+instead, name the command, leave the fix plans on disk, print `PLANNING STOPPED: research questions
+need a user ruling` and stop before `present_ready`: `/gsd:manager` and the `/gsd:progress --next
+--auto` chain read that line and do not execute the fix plans.
+
 
 ```
 Agent(
@@ -214,6 +226,8 @@ Agent(
 
 <required_reading>
 - {phase_dir}/*-PLAN.md (Existing plans)
+- {phase_dir}/*CONTEXT.md (User decisions, if it exists)
+- {phase_dir}/*RESEARCH.md (Research, if it exists)
 </required_reading>
 
 ${AGENT_SKILLS_PLANNER}
@@ -271,9 +285,25 @@ alongside `pending_count`/`blocked_count`/`skipped_no_reason`, and its issues-ro
 `issues` count from `## Summary`. The raw `issues` count is unchanged and still drives the
 presented summary numbers.
 
-## § 5 — canonicalizing the report after human UAT (#4663)
+## § 5 — severity_inference (severity from the user's words)
+
+<severity_inference>
+**Infer severity from user's natural language:**
+
+| User says | Infer |
+|-----------|-------|
+| "crashes", "error", "exception", "fails completely" | blocker |
+| "doesn't work", "nothing happens", "wrong behavior" | major |
+| "works but...", "slow", "weird", "minor issue" | minor |
+| "color", "spacing", "alignment", "looks off" | cosmetic |
+
+Default to **major** if unclear. User can correct if needed.
+
+**Never ask "how severe is this?"** - just infer and move on.
+</severity_inference>
+
+## § 6 — canonicalizing the report after human UAT (#4663)
 
 The `--uat-only` form skips the verification-status blockers, because the report still reads
 `human_needed` at this point and the full predicate could never pass here. `passed` means at least
 one UAT check passed, with no row pending, blocked, failed, or skipped without a reason.
-```

@@ -819,7 +819,7 @@ PLANNING COMPLETE proceeds to verify_gap_plans; PLANNING INCONCLUSIVE reports an
 </step>
 
 <step name="verify_gap_plans">
-Spawn gsd-plan-checker against the fix plans (iteration_count starts at 1), model="{checker_model}" (omit on inherit/empty, #2517).
+Spawn gsd-plan-checker against the fix plans (iteration_count starts at 1), model="{checker_model}" (omit on inherit/empty, #2517). Hand it the phase's CONTEXT.md and RESEARCH.md, if any: Dimension 11 reads both.
 
 <!-- gsd:protected -->
 > **ORCHESTRATOR RULE — CODEX RUNTIME**: After calling Agent() above, stop working on this task immediately. Do not read more files, edit code, or run tests related to this task while the subagent is active. Wait for the subagent to return its result. This prevents duplicate work, conflicting edits, and wasted context. Only resume when the subagent result is available.
@@ -828,7 +828,7 @@ On return:
 - **VERIFICATION PASSED:** If the return lists an entry whose severity is BLOCKER or WARNING, in the YAML issues block or listed in prose (a mention such as "no warnings" or a zero count is not an entry), handle it as ISSUES FOUND below, counting the prose entries as BLOCKER/WARNING entries; the sentinel never decides alone, and an entry with a missing or unrecognized severity counts as a BLOCKER (#5578). Otherwise proceed to `present_ready`
 - **ISSUES FOUND:** Count BLOCKER + WARNING entries in the YAML issues block; an entry whose severity is missing or unrecognized counts as a BLOCKER (fail closed). If zero — every entry is explicitly INFO — display `ℹ advisory — {dimension}: {description}` per entry and proceed to `present_ready`; INFO is advisory and never enters the loop (#3724). Otherwise proceed to `revision_loop`
 
-Exact Agent() prompt fields: `gsd-core/workflows/verify-work/detail/elaboration.md` § 2.
+Exact Agent() prompt fields: `gsd-core/workflows/verify-work/detail/elaboration.md` § 3.
 </step>
 
 <step name="revision_loop">
@@ -840,7 +840,7 @@ Display: `Sending back to planner for revision... (iteration {N}/3)`
 
 Spawn gsd-planner with revision context:
 
-Read existing PLAN.md files. Make targeted updates to address checker issues.
+Read existing PLAN.md files, CONTEXT.md and RESEARCH.md. Make targeted updates to address checker issues.
 
 `required_property` + evidence + severity BIND. `fix_hint` is ONE non-binding example route: a
 smaller or different mechanism reaching the same property addresses the issue in full — say which
@@ -865,6 +865,8 @@ the planner with the chosen resolution and then **re-evaluate its return from th
 handler** — never fall through to the checker spawn below, because a second conflict is still a
 conflict, not a revised plan, and only a NON-conflict return may reach the checker or increment
 `iteration_count`.
+
+**A `research_resolution` conflict (Dimension 11)** has no override: ask each question it names and record the answers in the phase's CONTEXT.md, or let the user leave, printing `PLANNING STOPPED`, as `gsd-core/references/revision-loop.md`'s Resolve step says.
 
 **Bounded:** a conflict naming the SAME `required_property` twice in a row (no successful revision in between) is a stall, and so is
 the THIRD conflict return of this loop whatever property it names — alternating property names
@@ -938,20 +940,7 @@ Keep results in memory. Write to file only when:
 On context reset: File shows last checkpoint. Resume from there.
 </update_rules>
 
-<severity_inference>
-**Infer severity from user's natural language:**
-
-| User says | Infer |
-|-----------|-------|
-| "crashes", "error", "exception", "fails completely" | blocker |
-| "doesn't work", "nothing happens", "wrong behavior" | major |
-| "works but...", "slow", "weird", "minor issue" | minor |
-| "color", "spacing", "alignment", "looks off" | cosmetic |
-
-Default to **major** if unclear. User can correct if needed.
-
-**Never ask "how severe is this?"** - just infer and move on.
-</severity_inference>
+Exact severity-inference table (`severity_inference`): `gsd-core/workflows/verify-work/detail/elaboration.md` § 5.
 
 <success_criteria>
 - [ ] UAT file created with all tests from SUMMARY.md
