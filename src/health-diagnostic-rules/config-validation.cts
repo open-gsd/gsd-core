@@ -359,7 +359,7 @@ function checkW034(snapshot: PlanningSnapshot): Diagnostic[] {
   const listed = `${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
   const untrack = w034UntrackCommand(paths);
   const advice = adviseRemedy(
-    `From the project directory (the one holding \`.planning/\`), run \`${untrack}\` once and commit the removal; the file stays on disk, and with commit_docs on GSD's .git/info/exclude entry keeps it ignored from then on. GSD runs this itself at the next boundary command when commit_docs is on, the repo owns the project, and neither the .gitignore beside the copy nor .git/info/exclude blocks it (a \`!\` rule of yours for the file, a symlink, a file that is not a regular file, a .gitignore over 1 MiB or with an edit of yours that is not staged)`,
+    `From the project directory (the one holding \`.planning/\`), run \`${untrack}\` once in a POSIX shell (bash for the \`$'..'\` form) and commit the removal; the file stays on disk, and with commit_docs on GSD's .git/info/exclude entry keeps it ignored from then on. GSD runs this itself at the next boundary command when commit_docs is on, the repo owns the project, and neither the .gitignore beside the copy nor .git/info/exclude blocks it (a \`!\` rule of yours for the file, a symlink, a file that is not a regular file, a .gitignore over 1 MiB or with an edit of yours that is not staged)`,
   );
   return [
     {
