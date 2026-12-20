@@ -722,14 +722,14 @@ issue:
 ## Step 1: Load Context
 
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
-In Bash, first `source "__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
+First `source "__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
 ```bash
 INIT=$(gsd_run query init.phase-op "${PHASE_ARG}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
-Extract from init JSON: `phase_dir`, `phase_number`, `has_plans`, `plan_count`.
+Extract from init JSON: `phase_dir`, `phase_number`.
 
 Orchestrator provides CONTEXT.md content in the verification prompt. If provided, parse for locked decisions, discretion areas, deferred ideas.
 
