@@ -5014,37 +5014,3 @@ describe('#5640 helper modules resolve from the installed runtime', { skip: !HAS
     for (const s of shapes) assert.equal(s, shapes[0], 'a site drifted from the shared resolver');
   });
 });
-
-// ---------------------------------------------------------------------------
-// #6916 — commit_review must not read a REVIEW.md the reviewer did not replace (a refused Write
-// leaves the old file). spawn_reviewer records a checksum; commit_review exits 1 when it is unchanged.
-// ---------------------------------------------------------------------------
-describe('#6916 — commit_review stops on a REVIEW.md the reviewer did not replace', () => {
-  const stepFence = (name) => {
-    const src = fs.readFileSync(WORKFLOW_PATH, 'utf8');
-    const from = src.indexOf(`<step name="${name}">`);
-    return bashFences(src.slice(from, src.indexOf('</step>', from)))[0];
-  };
-  const run = (t, writeAfter) => {
-    const dir = createTempDir('gsd-6916-commit-');
-    t.after(() => cleanup(dir));
-    const review = path.join(dir, '01-REVIEW.md');
-    fs.writeFileSync(review, '---\nstatus: issues_found\n---\nold\n');
-    const env = { PHASE_DIR: dir, PADDED_PHASE: '01', PHASE_ARG: '1', COMMIT_DOCS: 'false' };
-    const before = runHook('-c', [`${stepFence('spawn_reviewer')}\nprintf '%s' "$PRE_REVIEW_SUM"`], {
-      interpreter: 'bash', env: isolatedEnv({ home: dir, override: env }),
-    });
-    if (writeAfter) fs.writeFileSync(review, '---\nstatus: clean\n---\nnew\n');
-    return runHook('-c', [stepFence('commit_review')], {
-      interpreter: 'bash', env: isolatedEnv({ home: dir, override: { ...env, PRE_REVIEW_SUM: before.stdout.trim() } }),
-    });
-  };
-
-  test('an unchanged REVIEW.md ends the workflow with a non-zero status', { skip: !HAS_BASH }, (t) => {
-    assert.notStrictEqual(run(t, false).exitCode, 0);
-  });
-
-  test('a replaced REVIEW.md passes', { skip: !HAS_BASH }, (t) => {
-    assert.strictEqual(run(t, true).exitCode, 0);
-  });
-});

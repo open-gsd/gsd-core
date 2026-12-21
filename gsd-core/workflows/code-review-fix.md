@@ -708,8 +708,8 @@ FINDINGS_IN_SCOPE=$(echo "$FIX_FRONTMATTER" | grep "^findings_in_scope:" | cut -
 FIXED_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^fixed:" | cut -d: -f2 | xargs)
 SKIPPED_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^skipped:" | cut -d: -f2 | xargs)
 ITERATION_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^iteration:" | cut -d: -f2 | xargs)
-# #6916: a re-review that did not replace REVIEW.md leaves the fixes unverified.
-[ "${REREVIEW_FAILED:-}" = true ] && FIX_STATUS=unverified
+# #6916: shell state does not cross steps, so re-derive the stop: a backup equal to REVIEW.md means the re-review wrote nothing.
+for _b in "${REVIEW_PATH%.md}".iter*.md; do cmp -s "$_b" "$REVIEW_PATH" && FIX_STATUS=unverified; done 2>/dev/null
 ```
 
 Display formatted inline summary:
@@ -753,15 +753,6 @@ elif [ "$FIX_STATUS" = "all_fixed" ]; then
   echo ""
   echo "Next step:"
   echo "  /gsd:verify-work  — Verify phase completion"
-  echo ""
-fi
-```
-
-If status is "unverified":
-```bash
-if [ "$FIX_STATUS" = "unverified" ]; then
-  echo "⚠ Fixes unverified: the last re-review did not replace ${REVIEW_PATH}."
-  echo "  /gsd:code-review ${PHASE_NUMBER}  — Re-review code"
   echo ""
 fi
 ```

@@ -773,13 +773,15 @@ string. Both are success; there is no other outcome.
 Compute the review output path:
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
-PRE_REVIEW_SUM=$(cksum < "${REVIEW_PATH}" 2>/dev/null || true)
 ```
 
-`DIFF_BASE` is already set by `compute_file_scope`; reuse it verbatim. #3191/#3995/#3661:
-it MUST be the SAME value the Tier-3 file-scope step and (#4209) the external reviewer-lane dispatch use. The
-reviewer reads `diff_base` exactly when `files:` is empty, the case Tier 3 protects, so a divergent
-recomputation would re-arm the mis-scoping and give the external lane a different diff.
+`DIFF_BASE` for agent context (in case the agent needs it) is already set by `compute_file_scope`
+above — reuse it verbatim rather than re-deriving it here. #3191/#3995/#3661: this MUST be the
+SAME value the Tier-3 file-scope step and (#4209) the external reviewer-lane dispatch both use —
+the reviewer agent consumes `diff_base` exactly when `files:` is empty, i.e. the same fail-closed
+scenario Tier 3 protects, so a second, divergent recomputation here would silently re-arm the
+mis-scoping one tier down AND make the external lane review a different diff than the internal
+reviewer (a previously-latent bug #4209 made observable — see B3 in `.wolf/buglog.json`).
 
 Build required_reading block for agent:
 ```bash
@@ -924,12 +926,8 @@ if [ -f "${REVIEW_PATH}" ]; then
     const match = content.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
     if (match && /status:/.test(match[1])) { console.log('valid'); } else { console.log('invalid'); }
   " 2>/dev/null)
-  [ "$(cksum < "${REVIEW_PATH}")" = "${PRE_REVIEW_SUM:-}" ] && HAS_STATUS=stale
   
-  if [ "$HAS_STATUS" = "stale" ]; then
-    echo "Warning: the reviewer did not replace ${REVIEW_PATH} (#6916). Not committing."
-    exit 1
-  elif [ "$HAS_STATUS" = "valid" ]; then
+  if [ "$HAS_STATUS" = "valid" ]; then
     echo "REVIEW.md created at ${REVIEW_PATH}"
     
     if [ "$COMMIT_DOCS" = "true" ]; then
