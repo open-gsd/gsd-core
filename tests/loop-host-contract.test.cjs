@@ -117,6 +117,8 @@ function makeValidWorkflowFiles() {
       '',
     ].join('\n'),
     'verify-work.md': makeWorkflow('verify', ['verify:pre', 'verify:post'], ['orchestrator'], ['UAT.md'], ['SUMMARY.md']),
+    // #5745: the disposition step sits between verify and ship.
+    'execute-phase/steps/code-review-disposition.md': makeWorkflow('code-review', ['code-review:post'], ['orchestrator'], ['REVIEW-DISPOSITION.md'], ['REVIEW.md']),
     'ship.md': makeWorkflow('ship', ['ship:pre', 'ship:post'], ['orchestrator'], [], ['UAT.md']),
     // #3997: the review host is its own landing site for `into: reviewer` contributions.
     'review.md': makeWorkflow(
@@ -405,12 +407,13 @@ describe('crossCheckRoleFamilies (#4740)', () => {
 // ─── 3. assertPointsCoverage ─────────────────────────────────────────────────
 
 describe('assertPointsCoverage', () => {
-  test('passes when all 13 canonical points are covered', () => {
+  test('passes when every canonical point is covered', () => {
     const entries = [
       { step: 'discuss', points: ['discuss:pre', 'discuss:post'] },
       { step: 'plan', points: ['plan:pre', 'plan:post'] },
       { step: 'execute', points: ['execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post'] },
       { step: 'verify', points: ['verify:pre', 'verify:post'] },
+      { step: 'code-review', points: ['code-review:post'] },
       { step: 'ship', points: ['ship:pre', 'ship:post'] },
       { step: 'review', points: ['review:pre'] },
     ];
@@ -424,6 +427,7 @@ describe('assertPointsCoverage', () => {
       { step: 'plan', points: ['plan:pre', 'plan:post'] },
       { step: 'execute', points: ['execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post'] },
       { step: 'verify', points: ['verify:pre', 'verify:post'] },
+      { step: 'code-review', points: ['code-review:post'] },
       { step: 'ship', points: ['ship:pre', 'ship:post'] },
       { step: 'review', points: ['review:pre'] },
     ];
@@ -437,6 +441,7 @@ describe('assertPointsCoverage', () => {
       { step: 'plan', points: ['plan:pre', 'plan:post'] },
       { step: 'execute', points: ['execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post'] },
       { step: 'verify', points: ['verify:pre', 'verify:post'] },
+      { step: 'code-review', points: ['code-review:post'] },
       { step: 'ship', points: ['ship:pre', 'ship:post'] },
       { step: 'review', points: ['review:pre'] },
     ];
@@ -450,6 +455,7 @@ describe('assertPointsCoverage', () => {
       { step: 'plan', points: ['plan:pre', 'plan:post', 'discuss:pre'] }, // duplicate
       { step: 'execute', points: ['execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post'] },
       { step: 'verify', points: ['verify:pre', 'verify:post'] },
+      { step: 'code-review', points: ['code-review:post'] },
       { step: 'ship', points: ['ship:pre', 'ship:post'] },
       { step: 'review', points: ['review:pre'] },
     ];
@@ -464,8 +470,8 @@ describe('buildContract from real workflows', () => {
   test('produces a contract matching the inline LOOP_HOST_CONTRACT shape', () => {
     const contract = buildContract(); // reads real gsd-core/workflows/
 
-    // Five lifecycle steps plus the review step (#3997)
-    assert.strictEqual(contract.length, 6, 'contract must have 6 step entries');
+    // Five lifecycle steps plus the review (#3997) and code-review (#5745) steps
+    assert.strictEqual(contract.length, 7, 'contract must have 7 step entries');
 
     // Each entry must have step, points, agentRoles, coreArtifacts
     for (const entry of contract) {
@@ -481,12 +487,12 @@ describe('buildContract from real workflows', () => {
     assert.deepEqual(contract, LOOP_HOST_CONTRACT, 'built contract must match committed LOOP_HOST_CONTRACT');
   });
 
-  test('covers exactly the 13 canonical points', () => {
+  test('covers exactly the canonical points', () => {
     const contract = buildContract();
     const allPoints = contract.flatMap((e) => e.points);
-    assert.strictEqual(allPoints.length, 13, 'must cover exactly 13 points');
+    assert.strictEqual(allPoints.length, CANONICAL_POINTS.length, 'must cover every canonical point once');
     const pointSet = new Set(allPoints);
-    assert.strictEqual(pointSet.size, 13, 'all 13 points must be distinct');
+    assert.strictEqual(pointSet.size, CANONICAL_POINTS.length, 'all points must be distinct');
     for (const p of CANONICAL_POINTS) {
       assert.ok(pointSet.has(p), 'canonical point "' + p + '" must be declared');
     }
@@ -626,18 +632,19 @@ describe('normalizeLineEndings', () => {
 // ─── 7. STEP_WORKFLOWS and CANONICAL_POINTS exported constants ────────────────
 
 describe('module exports', () => {
-  test('STEP_WORKFLOWS has 6 entries in pipeline order (the review step last, #3997)', () => {
-    assert.strictEqual(STEP_WORKFLOWS.length, 6);
+  test('STEP_WORKFLOWS has 7 entries in pipeline order (code-review between verify and ship, #5745)', () => {
+    assert.strictEqual(STEP_WORKFLOWS.length, 7);
     assert.strictEqual(STEP_WORKFLOWS[0].step, 'discuss');
     assert.strictEqual(STEP_WORKFLOWS[1].step, 'plan');
     assert.strictEqual(STEP_WORKFLOWS[2].step, 'execute');
     assert.strictEqual(STEP_WORKFLOWS[3].step, 'verify');
-    assert.strictEqual(STEP_WORKFLOWS[4].step, 'ship');
-    assert.strictEqual(STEP_WORKFLOWS[5].step, 'review');
+    assert.strictEqual(STEP_WORKFLOWS[4].step, 'code-review');
+    assert.strictEqual(STEP_WORKFLOWS[5].step, 'ship');
+    assert.strictEqual(STEP_WORKFLOWS[6].step, 'review');
   });
 
-  test('CANONICAL_POINTS has exactly 13 entries', () => {
-    assert.strictEqual(CANONICAL_POINTS.length, 13);
+  test('CANONICAL_POINTS has exactly 14 entries', () => {
+    assert.strictEqual(CANONICAL_POINTS.length, 14);
   });
 
   test('ROLE_TO_AGENT covers all non-orchestrator roles', () => {
@@ -653,9 +660,9 @@ describe('module exports', () => {
     }
   });
 
-  test('EXPECTED_POINTS_BY_STEP covers all 6 steps', () => {
+  test('EXPECTED_POINTS_BY_STEP covers all 7 steps', () => {
     assert.ok(EXPECTED_POINTS_BY_STEP, 'EXPECTED_POINTS_BY_STEP must be exported');
-    assert.strictEqual(Object.keys(EXPECTED_POINTS_BY_STEP).length, 6);
+    assert.strictEqual(Object.keys(EXPECTED_POINTS_BY_STEP).length, 7);
     assert.ok(Array.isArray(EXPECTED_POINTS_BY_STEP.execute));
     assert.strictEqual(EXPECTED_POINTS_BY_STEP.execute.length, 4);
   });
@@ -684,10 +691,10 @@ describe('Quick auxiliary loop-host contract (#3778)', () => {
     const tmpDir = makeTempWorkflowsDir(files);
     try {
       const contract = buildContract(tmpDir);
-      assert.strictEqual(contract.length, 6, 'auxiliary hosts must not create a seventh serialized step');
+      assert.strictEqual(contract.length, 7, 'auxiliary hosts must not create an extra serialized step');
       assert.strictEqual(
         new Set(contract.flatMap((entry) => entry.points)).size,
-        13,
+        14,
         'auxiliary hosts must not create a duplicate lifecycle point',
       );
     } finally {
@@ -761,6 +768,7 @@ describe('assertPointsCoverage per-step ownership (FIX 1)', () => {
       { step: 'plan', points: ['discuss:pre', 'plan:post'] },          // wrong: has discuss:pre instead of plan:pre
       { step: 'execute', points: ['execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post'] },
       { step: 'verify', points: ['verify:pre', 'verify:post'] },
+      { step: 'code-review', points: ['code-review:post'] },
       { step: 'ship', points: ['ship:pre', 'ship:post'] },
     ];
     const errors = assertPointsCoverage(entries);
@@ -777,6 +785,7 @@ describe('assertPointsCoverage per-step ownership (FIX 1)', () => {
       { step: 'plan', points: ['plan:pre', 'plan:post'] },
       { step: 'execute', points: ['execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post'] },
       { step: 'verify', points: ['verify:pre', 'verify:post'] },
+      { step: 'code-review', points: ['code-review:post'] },
       { step: 'ship', points: ['ship:pre', 'ship:post'] },
     ];
     const errors = assertPointsCoverage(entries);
@@ -793,6 +802,7 @@ describe('assertPointsCoverage per-step ownership (FIX 1)', () => {
       { step: 'plan', points: ['plan:post'] }, // missing: plan:pre
       { step: 'execute', points: ['execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post'] },
       { step: 'verify', points: ['verify:pre', 'verify:post'] },
+      { step: 'code-review', points: ['code-review:post'] },
       { step: 'ship', points: ['ship:pre', 'ship:post'] },
     ];
     const errors = assertPointsCoverage(entries);

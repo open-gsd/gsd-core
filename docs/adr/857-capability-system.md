@@ -177,3 +177,11 @@ Each phase is its own `approved-*` issue under #857 (an approved epic does not a
 - Whether tier-1 (Claude Code / Codex / Antigravity) implies an automated cross-runtime test matrix as a merge gate.
 - ~~Whether predicate-generation (edge/prohibition probes) is core substrate or a Feature Capability~~ — **resolved 2026-06-12**: core substrate (contract) + core-default generator; not an off-by-default Capability. See *Verification substrate vs. plug-in tier*.
 - Whether the verifier↔predicate **contract** warrants a deterministic CI conformance test (a core-default generator producing a contract-shaped predicate set the verifier consumes), extending ADR-550 Decision 5's "test the contract, not the classifier" rule to the core rail — likely yes; deferred to the phase-3/phase-6 implementation issue.
+
+## Amendment (2026-12-21): code-review:post (#5745)
+
+- **Point and host.** Step `code-review` (orchestration family) lives in the shared `code-review-disposition.md` step file. It runs right after `<NN>-REVIEW-DISPOSITION.md` is written, so a step at `ship:pre` may consume the ledger.
+- **Single dispatch.** The step renders the point only when the run wrote the ledger. An unchanged, skipped or refused run renders nothing, so two callers never dispatch one ledger state twice.
+- **Advisory, step-only.** A failing hook records a warning and the step continues. A `gate` or `contribution` there fails the registry build.
+- **Additive.** The point is appended without renaming any existing point. Its `engines.gsd` floor is 1.26.0.
+- **One owner.** `EXPECTED_POINTS_BY_STEP` in `scripts/gen-loop-host-contract.cjs` owns the point list. Every other module reads it through the generated `LOOP_POINTS`.

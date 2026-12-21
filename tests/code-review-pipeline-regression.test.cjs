@@ -3384,6 +3384,34 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
       cleanup(dir);
     }
   });
+
+  test('block 2 renders code-review:post once per ledger write and never blocks (#5745)', { skip: !HAS_BASH }, () => {
+    const fence = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
+    // The stub replaces the shim line: the render prints an envelope or fails, and config-get answers false.
+    const runBlock2 = (dir, render) => {
+      const stub = 'gsd_run() { case "$1 $2 $3" in "loop render-hooks code-review:post") ' + render +
+        ' ;; "query config-get commit_docs") echo false ;; esac; }';
+      return runHook('-c', ['set -euo pipefail\n' + fence.replace(/^_GSD_SHIM_NAME=.*$/m, () => stub) + '\n'], {
+        interpreter: 'bash',
+        env: { ...process.env, PHASE_DIR: dir, PHASE_NUMBER: '1' },
+      });
+    };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5745-post-'));
+    try {
+      fs.writeFileSync(path.join(dir, '01-REVIEW.md'), ['---', 'phase: 01', 'status: issues_found', '---', '### CR-01: a finding'].join('\n'));
+      let res = runBlock2(dir, 'echo POST-ENVELOPE');
+      assert.strictEqual(res.exitCode, 0);
+      assert.match(res.stdout, /^POST-ENVELOPE$/m, 'a ledger write renders code-review:post');
+      res = runBlock2(dir, 'echo POST-ENVELOPE');
+      assert.strictEqual(res.exitCode, 0);
+      assert.doesNotMatch(res.stdout, /POST-ENVELOPE/, 'an unchanged ledger renders nothing');
+      fs.rmSync(path.join(dir, '01-REVIEW-DISPOSITION.md'));
+      res = runBlock2(dir, 'return 1');
+      assert.strictEqual(res.exitCode, 0, 'a failing render never blocks');
+    } finally {
+      cleanup(dir);
+    }
+  });
 });
 
 describe('#3861 round 12 — block 2 does not compute a shortfall from a self-contradicting findings block', () => {
