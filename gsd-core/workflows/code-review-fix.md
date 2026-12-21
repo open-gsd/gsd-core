@@ -82,6 +82,7 @@ Compute review and fix report paths:
 
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
+rm -f "${REVIEW_PATH%.md}.unverified"
 FIX_REPORT_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW-FIX.md"
 ```
 </step>
@@ -709,7 +710,6 @@ FINDINGS_IN_SCOPE=$(echo "$FIX_FRONTMATTER" | grep "^findings_in_scope:" | cut -
 FIXED_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^fixed:" | cut -d: -f2 | xargs)
 SKIPPED_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^skipped:" | cut -d: -f2 | xargs)
 ITERATION_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^iteration:" | cut -d: -f2 | xargs)
-# #6916: marker of a failed re-review (shell state is per step).
 UNVERIFIED=false
 if [ -f "${REVIEW_PATH%.md}.unverified" ]; then UNVERIFIED=true; rm -f "${REVIEW_PATH%.md}.unverified"; fi
 ```
