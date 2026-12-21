@@ -1648,18 +1648,18 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
   });
 
   // present_results runs in a later step, so it sees only the files the loop left behind.
-  function presentedStatus(t, backupBody) {
+  function presentedStatus(t, backupBody, review = OLD_REVIEW) {
     const dir = createTempDir('gsd-6916-present-');
     t.after(() => cleanup(dir));
     const fences = stepFences(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'present_results').join('\n');
     const fix = path.join(dir, '01-REVIEW-FIX.md');
     fs.writeFileSync(fix, '---\nstatus: all_fixed\n---\n');
-    fs.writeFileSync(path.join(dir, '01-REVIEW.md'), OLD_REVIEW);
+    fs.writeFileSync(path.join(dir, '01-REVIEW.md'), review);
     fs.writeFileSync(path.join(dir, '01-REVIEW.iter1.md'), backupBody);
     const state = path.join(dir, 'state');
     runHook('-c', [`${fences}\nprintf '%s' "$FIX_STATUS" > "$STATE_FILE"`], {
       interpreter: 'bash',
-      env: isolatedEnv({ home: dir, override: { FIX_REPORT_PATH: fix, REVIEW_PATH: path.join(dir, '01-REVIEW.md'), STATE_FILE: state } }),
+      env: isolatedEnv({ home: dir, override: { AUTO_MODE: 'true', FIX_REPORT_PATH: fix, REVIEW_PATH: path.join(dir, '01-REVIEW.md'), STATE_FILE: state } }),
     });
     return fs.readFileSync(state, 'utf8');
   }
@@ -1668,7 +1668,11 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
     assert.strictEqual(presentedStatus(t, OLD_REVIEW), 'unverified');
   });
 
+  test('present_results reports the fixes unverified when the re-review wrote no status', { skip: BASH_SKIP }, (t) => {
+    assert.strictEqual(presentedStatus(t, OLD_REVIEW, '---\n---\nnew\n'), 'unverified');
+  });
+
   test('present_results keeps the fix status when the re-review replaced REVIEW.md', { skip: BASH_SKIP }, (t) => {
-    assert.strictEqual(presentedStatus(t, '---\nstatus: issues_found\n---\nolder\n'), 'all_fixed');
+    assert.strictEqual(presentedStatus(t, '---\nstatus: issues_found\n---\nolder\n', '---\nstatus: issues_found\n---\nnew\n'), 'all_fixed');
   });
 });

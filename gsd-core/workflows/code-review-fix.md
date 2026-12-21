@@ -708,8 +708,12 @@ FINDINGS_IN_SCOPE=$(echo "$FIX_FRONTMATTER" | grep "^findings_in_scope:" | cut -
 FIXED_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^fixed:" | cut -d: -f2 | xargs)
 SKIPPED_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^skipped:" | cut -d: -f2 | xargs)
 ITERATION_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^iteration:" | cut -d: -f2 | xargs)
-# #6916: shell state does not cross steps, so re-derive the stop: a backup equal to REVIEW.md means the re-review wrote nothing.
-for _b in "${REVIEW_PATH%.md}".iter*.md; do cmp -s "$_b" "$REVIEW_PATH" && FIX_STATUS=unverified; done 2>/dev/null
+# #6916: shell state does not cross steps; a REVIEW.md equal to a backup or without a status
+# means the loop stopped on a failed re-review.
+if [ "$AUTO_MODE" = "true" ]; then
+  grep -q '^status:' "$REVIEW_PATH" 2>/dev/null || FIX_STATUS=unverified
+  for _b in "${REVIEW_PATH%.md}".iter*.md; do cmp -s "$_b" "$REVIEW_PATH" && FIX_STATUS=unverified; done
+fi
 ```
 
 Display formatted inline summary:
