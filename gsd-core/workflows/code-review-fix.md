@@ -731,7 +731,7 @@ if [ "$AUTO_MODE" = "true" ]; then
   echo "  Iterations:      ${ITERATION_COUNT}"
 fi
 echo "  Status:          ${FIX_STATUS}"
-[ "$UNVERIFIED" = true ] && echo "  Unverified:      REVIEW.md not replaced"
+[ "$UNVERIFIED" = true ] && echo "  Unverified:      REVIEW.md not replaced; run /gsd:code-review ${PHASE_NUMBER}"
 echo ""
 echo "───────────────────────────────────────────────────────────────"
 echo ""

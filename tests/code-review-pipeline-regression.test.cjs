@@ -5014,3 +5014,35 @@ describe('#5640 helper modules resolve from the installed runtime', { skip: !HAS
     for (const s of shapes) assert.equal(s, shapes[0], 'a site drifted from the shared resolver');
   });
 });
+
+// ---------------------------------------------------------------------------
+// #6916 — a refused Write leaves the old REVIEW.md, whose status must not read as this run's review.
+// spawn_reviewer saves a copy; commit_review marks the review stale when the file is still equal to it.
+// Each step runs in its own shell, as in a real run.
+// ---------------------------------------------------------------------------
+describe('#6916 — commit_review marks a REVIEW.md the reviewer did not replace', () => {
+  const stepFence = (name) => {
+    const src = fs.readFileSync(WORKFLOW_PATH, 'utf8');
+    const from = src.indexOf(`<step name="${name}">`);
+    return bashFences(src.slice(from, src.indexOf('</step>', from)))[0];
+  };
+  const hasStatusAfter = (t, replace) => {
+    const dir = createTempDir('gsd-6916-commit-');
+    t.after(() => cleanup(dir));
+    const review = path.join(dir, '01-REVIEW.md');
+    fs.writeFileSync(review, '---\nstatus: issues_found\n---\nold\n');
+    const env = isolatedEnv({ home: dir, override: { PHASE_DIR: dir, PADDED_PHASE: '01', PHASE_ARG: '1', COMMIT_DOCS: 'false', STATE_FILE: path.join(dir, 'state') } });
+    runHook('-c', [stepFence('spawn_reviewer')], { interpreter: 'bash', env });
+    if (replace) fs.writeFileSync(review, '---\nstatus: clean\n---\nnew\n');
+    runHook('-c', [`${stepFence('commit_review')}\nprintf '%s' "$HAS_STATUS" > "$STATE_FILE"`], { interpreter: 'bash', env });
+    return { status: fs.readFileSync(path.join(dir, 'state'), 'utf8'), leftover: fs.existsSync(path.join(dir, '01-REVIEW.pre')) };
+  };
+
+  test('an unchanged REVIEW.md is stale', { skip: !HAS_BASH }, (t) => {
+    assert.deepStrictEqual(hasStatusAfter(t, false), { status: 'stale', leftover: false });
+  });
+
+  test('a replaced REVIEW.md is valid', { skip: !HAS_BASH }, (t) => {
+    assert.deepStrictEqual(hasStatusAfter(t, true), { status: 'valid', leftover: false });
+  });
+});
