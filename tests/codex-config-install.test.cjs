@@ -2680,6 +2680,7 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
     cleanupOrphanedCodexContextMonitorScript,
     isGsdOwnedCodexContextMonitorScript,
     hooksJsonReferencesCodexContextMonitor,
+    CODEX_HOOKS_JSON_SYMLINK_REFUSAL,
   } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 
   let codexHome;
@@ -2861,7 +2862,8 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
     fs.unlinkSync(hooksJsonPath(codexHome));
     fs.symlinkSync(realHooksJson, hooksJsonPath(codexHome));
 
-    assert.throws(() => runCodexInstall(codexHome), /symlink/i);
+    assert.throws(() => runCodexInstall(codexHome),
+      (err) => err.code === CODEX_HOOKS_JSON_SYMLINK_REFUSAL.REFUSED);
 
     assert.ok(fs.lstatSync(hooksJsonPath(codexHome)).isSymbolicLink(),
       'the symlink itself must survive an aborted install — never replaced by a plain file');
@@ -2881,6 +2883,146 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
 
     assert.ok(fs.lstatSync(hooksJsonPath(codexHome)).isSymbolicLink(), 'still a symlink afterward');
     assert.ok(fs.existsSync(realHooksJson), 'the symlink target must have been written through');
+  });
+
+  // #5940: a hooks.json symlink whose target is missing used to read as absent (existsSync
+  // follows links), so the install renamed a regular file over the link. Refused in both
+  // opt-in states, link and missing target left as found.
+  describe('a dangling hooks.json symlink (#5940)', () => {
+    // Plants hooks.json as a link to a missing file; returns the link target, or null after
+    // skipping when the platform refuses to create symlinks.
+    function plantDanglingHooksJson(t) {
+      runCodexInstall(codexHome);
+      const missing = path.join(codexHome, 'missing-dir', 'hooks.json');
+      // install writes hooks.json only when the built hooks are present, so removal is tolerant.
+      cleanup(hooksJsonPath(codexHome));
+      try {
+        fs.symlinkSync(missing, hooksJsonPath(codexHome));
+      } catch (err) {
+        if (err && (err.code === 'EPERM' || err.code === 'EACCES')) {
+          t.skip('symlink creation not permitted on this platform');
+          return null;
+        }
+        throw err;
+      }
+      return missing;
+    }
+
+    function assertLinkUntouched(missing) {
+      assert.ok(fs.lstatSync(hooksJsonPath(codexHome)).isSymbolicLink(), 'the link must survive');
+      assert.strictEqual(fs.readlinkSync(hooksJsonPath(codexHome)), missing, 'the link target must be unchanged');
+      assert.strictEqual(fs.existsSync(missing), false, 'the missing target must not be created');
+    }
+
+    test('install is refused without GSD_ALLOW_SYMLINKED_DEST', (t) => {
+      const missing = plantDanglingHooksJson(t);
+      if (missing === null) return;
+      assert.throws(() => runCodexInstall(codexHome),
+        (err) => err.code === CODEX_HOOKS_JSON_SYMLINK_REFUSAL.DANGLING);
+      assertLinkUntouched(missing);
+    });
+
+    test('install is refused with GSD_ALLOW_SYMLINKED_DEST=1', (t) => {
+      const missing = plantDanglingHooksJson(t);
+      if (missing === null) return;
+      process.env.GSD_ALLOW_SYMLINKED_DEST = '1';
+      assert.throws(() => runCodexInstall(codexHome),
+        (err) => err.code === CODEX_HOOKS_JSON_SYMLINK_REFUSAL.DANGLING);
+      assertLinkUntouched(missing);
+    });
+
+    // Probed: uninstall reaches the hooks.json removal and refuses with DANGLING.
+    test('uninstall is refused and leaves the link and its missing target as found', (t) => {
+      const missing = plantDanglingHooksJson(t);
+      if (missing === null) return;
+      assert.throws(() => runCodexUninstall(codexHome),
+        (err) => err.code === CODEX_HOOKS_JSON_SYMLINK_REFUSAL.DANGLING);
+      assertLinkUntouched(missing);
+    });
+
+    test('a link to a link to a missing file is refused and the whole chain is left as found', (t) => {
+      runCodexInstall(codexHome);
+      const missing = path.join(codexHome, 'missing-dir', 'hooks.json');
+      const middle = path.join(codexHome, 'b.json');
+      cleanup(hooksJsonPath(codexHome));
+      try {
+        fs.symlinkSync(missing, middle);
+        fs.symlinkSync(middle, hooksJsonPath(codexHome));
+      } catch (err) {
+        if (err && (err.code === 'EPERM' || err.code === 'EACCES')) {
+          t.skip('symlink creation not permitted on this platform');
+          return;
+        }
+        throw err;
+      }
+      for (const optIn of [false, true]) {
+        if (optIn) process.env.GSD_ALLOW_SYMLINKED_DEST = '1';
+        assert.throws(() => runCodexInstall(codexHome),
+          (err) => err.code === CODEX_HOOKS_JSON_SYMLINK_REFUSAL.DANGLING);
+        assert.strictEqual(fs.readlinkSync(hooksJsonPath(codexHome)), middle, 'hooks.json must still link to the middle link');
+        assert.strictEqual(fs.readlinkSync(middle), missing, 'the middle link must still link to the missing file');
+        assert.strictEqual(fs.existsSync(missing), false, 'the missing target must not be created');
+      }
+    });
+
+    // existsSync follows links, so the monitor-reference scan used to read a dangling link as
+    // "no hooks.json" and let the cleanup delete the GSD-owned script.
+    test('a dangling hooks.json link counts as referencing the context monitor, so the script is kept', (t) => {
+      seedPreExisting2586Install(codexHome);
+      const missing = path.join(codexHome, 'missing-dir', 'hooks.json');
+      cleanup(hooksJsonPath(codexHome));
+      try {
+        fs.symlinkSync(missing, hooksJsonPath(codexHome));
+      } catch (err) {
+        if (err && (err.code === 'EPERM' || err.code === 'EACCES')) {
+          t.skip('symlink creation not permitted on this platform');
+          return;
+        }
+        throw err;
+      }
+      assert.ok(isGsdOwnedCodexContextMonitorScript(monitorScriptPath(codexHome)), 'fixture: the script is GSD-owned');
+      assert.strictEqual(hooksJsonReferencesCodexContextMonitor(codexHome), true);
+      const result = cleanupOrphanedCodexContextMonitorScript(codexHome);
+      assert.strictEqual(result.stillReferenced, true);
+      assert.deepStrictEqual(result.deleted, []);
+      assert.ok(fs.existsSync(monitorScriptPath(codexHome)), 'the script must survive');
+      assertLinkUntouched(missing);
+    });
+  });
+
+  test('an absent hooks.json is written as a regular file, never a symlink (#5940)', () => {
+    // A fresh install writes hooks.json only when the built hooks are present, so the
+    // writer is driven directly: absent in, regular file out.
+    runCodexInstall(codexHome);
+    cleanup(hooksJsonPath(codexHome));
+    assert.strictEqual(fs.existsSync(hooksJsonPath(codexHome)), false, 'fixture sanity: no hooks.json');
+    const hooksSurface = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
+    const result = hooksSurface.ensureCodexHooksJsonEvent(codexHome, CODEX_EXTENDED_HOOK_EVENTS[0], {
+      absoluteRunner: resolveNodeRunner(),
+      platform: process.platform,
+    });
+    assert.strictEqual(result.wrote, true);
+    const stat = fs.lstatSync(hooksJsonPath(codexHome));
+    assert.ok(stat.isFile() && !stat.isSymbolicLink());
+    assert.doesNotThrow(() => readHooksJson(codexHome));
+  });
+
+  test('removing an event from an absent hooks.json creates nothing (#5940)', () => {
+    const hooksSurface = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
+    fs.mkdirSync(codexHome, { recursive: true });
+    assert.strictEqual(fs.existsSync(hooksJsonPath(codexHome)), false, 'fixture sanity: no hooks.json');
+    const result = hooksSurface.removeCodexHooksJsonEvent(codexHome, CODEX_EXTENDED_HOOK_EVENTS[0]);
+    assert.strictEqual(result.wrote, false);
+    assert.throws(() => fs.lstatSync(hooksJsonPath(codexHome)), { code: 'ENOENT' });
+  });
+
+  test('a regular hooks.json stays a regular JSON file after reinstall (#5940)', () => {
+    runCodexInstall(codexHome);
+    fs.writeFileSync(hooksJsonPath(codexHome), JSON.stringify({ hooks: {} }) + '\n', 'utf8');
+    assert.doesNotThrow(() => runCodexInstall(codexHome));
+    const stat = fs.lstatSync(hooksJsonPath(codexHome));
+    assert.ok(stat.isFile() && !stat.isSymbolicLink());
+    assert.doesNotThrow(() => readHooksJson(codexHome));
   });
 
   // #5301: config.toml is written twice per install (the agent-block merge, then the

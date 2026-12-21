@@ -18,7 +18,7 @@
  *   state signal-waiting --type T --question Q --options "A|B" --phase P  Write WAITING.json signal
  *   state signal-resume                Remove WAITING.json signal
  *   resolve-model <agent-type>         Get model for agent based on profile
- *   find-phase <phase>                 Find phase directory by number
+ *   find-phase <phase> [--milestone <v>] Find phase directory by number
  *   select-revert-commits (--phase P | --plan NN-MM) --range R
  *                                       List commits within R whose DECLARED conventional-commit
  *                                       scope identifies P or NN-MM (exact match; phase mode also
@@ -415,6 +415,7 @@ const milestone = lazyModule('./lib/milestone.cjs');
 const milestoneReleaseTags = lazyModule('./lib/milestone-release-tags.cjs');
 const commands = lazyModule('./lib/commands.cjs');
 const runtimeIdentity = lazyModule('./lib/runtime-identity.cjs');
+const laneEvidence = lazyModule('./lib/lane-evidence.cjs');
 const init = lazyModule('./lib/init.cjs');
 const frontmatter = lazyModule('./lib/frontmatter.cjs');
 const workstream = lazyModule('./lib/workstream.cjs');
@@ -1025,6 +1026,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   function routeFindPhase({ args, cwd, raw, error, ctx }) {
+    // #6978: `--milestone <version>` scopes the lookup; cmdFindPhase validates the value.
+    const { milestone } = parseNamedArgsOrExit(args, specFor('find-phase'), error);
     // Phase 6 (#3575): dispatch via SDK executeForCjs when available.
           // SDK handler: findPhase in sdk/src/query/phase.ts.
           const handled = _dispatchNonFamily({
@@ -1037,7 +1040,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             error,
             output: output,
           });
-          if (!handled) phase.cmdFindPhase(ctx, args[1], raw);
+          if (!handled) phase.cmdFindPhase(ctx, args[1], raw, { milestone });
   }
 
   /**
@@ -1457,6 +1460,22 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     runtimeIdentity.cmdRuntimeIdentity(raw);
   }
 
+  // #5019: one owner for persisting, re-reading and removing the lane evidence.
+  function routeLaneEvidencePersist({ args, error }) {
+    parseNamedArgsOrExit(args, specFor('lane-evidence-persist'), error);
+    laneEvidence.cmdLaneEvidencePersist(args.slice(1), error);
+  }
+
+  function routeLaneEvidenceRead({ args, error }) {
+    parseNamedArgsOrExit(args, specFor('lane-evidence-read'), error);
+    laneEvidence.cmdLaneEvidenceRead(args[1], error);
+  }
+
+  function routeLaneEvidenceClear({ args, error }) {
+    const parsed = parseNamedArgsOrExit(args, specFor('lane-evidence-clear'), error);
+    laneEvidence.cmdLaneEvidenceClear(args[1], parsed['keep-auto'], error);
+  }
+
   function routeSkillsRoot({ args, raw, error }) {
     parseNamedArgsOrExit(args, specFor('skills-root'), error);
     // #3024: resolve the global skills base directory for a runtime.
@@ -1694,6 +1713,95 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   /**
+   * #4863 — `review-scope select|carry|append`: the plan subset a `/gsd-review` run covers, the
+   * prior-review block a scoped run carries, and the append of that block to REVIEWS.md. Touches only the paths it is given.
+   */
+  // File-path flags (--phase-dir, --reviews-file, --block-file) keep the invoking directory as the base a relative path resolves
+  // against (#2844); `cwd` here is the project root, used for containment and the repo-relative `rel`.
+  function routeReviewScope({ args, cwd, raw, error, invokingCwd }) {
+    const base = invokingCwd || cwd;
+    const sub = args[1];
+    if (sub !== 'select' && sub !== 'carry' && sub !== 'append') {
+      error('Usage: review-scope <select --phase-dir <dir> -- <review argv> | carry --phase-dir <dir> --reviews-file <path> | append --phase-dir <dir> --reviews-file <path> --block-file <path>>', sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
+      return;
+    }
+    const parsed = parseNamedArgsOrExit(args, specFor(`review-scope.${sub}`), error);
+    const lib = require('./lib/review-scope.cjs');
+    if (sub === 'select') {
+      const phaseDir = path.resolve(base, parsed['phase-dir']);
+      const tokens = parsed['--'] || [];
+      const request = lib.parseReviewScopeArgs(tokens);
+      if (!request.ok) {
+        error('review-scope: ' + request.detail, ERROR_REASON.USAGE);
+        return;
+      }
+      const collected = lib.collectReviewPlanCandidates(phaseDir);
+      if (!collected.ok && collected.reason === 'name_clash') {
+        error('review-scope: ' + collected.detail, ERROR_REASON.REVIEW_SCOPE_PLAN_NAME_CLASH, { plan: collected.plan, matches: collected.matches });
+        return;
+      }
+      if (!collected.ok) {
+        if (collected.file === undefined) {
+          error('review-scope: cannot read the phase directory ' + formatDiagnosticToken(phaseDir) + ': ' + collected.detail, ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
+        } else {
+          error('review-scope: cannot review plan ' + formatDiagnosticToken(collected.file) + ': ' + collected.detail, ERROR_REASON.REVIEW_SCOPE_UNREADABLE, { plan: collected.file });
+        }
+        return;
+      }
+      const { candidates } = collected;
+      const sel = lib.selectReviewPlans(candidates, request.request);
+      if (!sel.ok) {
+        if (sel.reason === 'plan_not_found') {
+          const { missing, available } = sel;
+          error('review-scope: no plan in this phase has the id ' + missing.map(formatDiagnosticToken).join(', ') + '. Plan ids: ' + (available.join(', ') || '(none)'), ERROR_REASON.REVIEW_SCOPE_PLAN_NOT_FOUND, { missing, available });
+        } else if (sel.reason === 'name_clash') {
+          error('review-scope: ' + sel.detail, ERROR_REASON.REVIEW_SCOPE_PLAN_NAME_CLASH, { plan: sel.plan, matches: sel.matches });
+        } else if (sel.reason === 'usage') {
+          error('review-scope: ' + sel.detail, ERROR_REASON.USAGE);
+        } else if (sel.reason === 'plan_ambiguous') {
+          const { token, matches } = sel;
+          error('review-scope: the plan id ' + formatDiagnosticToken(token) + ' matches more than one plan: ' + matches.map(formatDiagnosticToken).join(', ') + '. Name the full id.', ERROR_REASON.REVIEW_SCOPE_PLAN_AMBIGUOUS, { token, matches });
+        } else {
+          const { scope, detail } = sel;
+          error('review-scope: ' + detail, ERROR_REASON.REVIEW_SCOPE_EMPTY, { scope });
+        }
+        return;
+      }
+      const payload = {
+        scope: sel.scope,
+        total: candidates.length,
+        plans: sel.plans.map((c) => ({ id: c.id, file: c.file, path: path.join(phaseDir, c.file).replace(/\\/g, '/'), rel: lib.repoRelativePath(cwd, path.join(phaseDir, c.file), phaseDir, c.file), gap_closure: c.gapClosure, executed: c.executed })),
+        excluded: sel.excluded,
+      };
+      output(payload, raw, JSON.stringify(payload));
+      return;
+    }
+    const allowed = lib.checkReviewsFilePath(path.resolve(base, parsed['reviews-file']), path.resolve(base, parsed['phase-dir']), cwd);
+    if (!allowed.ok) {
+      error('review-scope ' + sub + ': ' + allowed.detail, ERROR_REASON.USAGE);
+      return;
+    }
+    const reviewsPath = allowed.path;
+    if (sub === 'append') {
+      const done = lib.appendPriorReviewBlockToFile(reviewsPath, path.resolve(base, parsed['block-file']));
+      if (!done.ok) {
+        error('review-scope append: ' + done.detail, done.reason === 'refused' ? ERROR_REASON.REVIEW_SCOPE_APPEND_REFUSED : done.reason === 'write_failed' ? ERROR_REASON.REVIEW_SCOPE_WRITE_FAILED : ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
+        return;
+      }
+      const payload = done.appended ? { appended: true, entries: done.entries } : { appended: false };
+      output(payload, raw, JSON.stringify(payload));
+      return;
+    }
+    const read = lib.readReviewsFile(reviewsPath);
+    if (!read.ok) {
+      error('review-scope carry: ' + read.detail, ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
+      return;
+    }
+    const block = lib.buildPriorReviewBlock(read.text);
+    output({ carried: block !== '', block }, raw, block);
+  }
+
+  /**
    * ADR-2782 Phase 5b (#2799) — the seam that lets `invoke_reviewers` iterate declared lanes.
    *
    * Replaces ~640 lines of hand-authored per-CLI bash with three subcommands:
@@ -1742,7 +1850,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // any of that work starts.
     const REVIEW_LANE_USAGE = 'Usage: review-lane <plan|invoke|sections|flags|availability|dispatch-step|explicit-from-argv> [--selected a,b] [--run-dir D] [--repo-root R]';
     if (!['plan', 'invoke', 'sections', 'flags', 'availability', 'dispatch-step', 'explicit-from-argv'].includes(sub)) {
-      error(REVIEW_LANE_USAGE);
+      error(REVIEW_LANE_USAGE, sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
       return;
     }
     // Each sub declares its own flags (`--explicit` is a value under dispatch-step and a boolean
@@ -1860,6 +1968,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       exists: (p) => fsx.existsSync(p),
       // #5491: a plan the read check reads, through one descriptor and within its bound.
       readPlanBounded: (p, maxBytes) => require('./lib/review-read-check.cjs').readPlanBounded(p, maxBytes),
+      // #4811: the files a bare-filename review citation is looked up among.
+      repoFiles: (root) => runner.listRepoFiles(root),
       // PATH scan rather than spawning `command -v` / `where`. Two reasons: it spawns nothing at
       // all (a probe that costs a process is a probe you avoid running, which is how the original
       // Kimi probe ended up unbounded), and `shell: true` with an args array is deprecated in
@@ -5441,6 +5551,9 @@ const HOST_COMMAND_ROUTERS = {
     'generate-slug': routeGenerateSlug,
     'current-timestamp': routeCurrentTimestamp,
     'runtime-identity': routeRuntimeIdentity,
+    'lane-evidence-clear': routeLaneEvidenceClear,
+    'lane-evidence-persist': routeLaneEvidencePersist,
+    'lane-evidence-read': routeLaneEvidenceRead,
     'project-instruction-file': routeProjectInstructionFile,
     'list-todos': routeListTodos,
     'list-seeds': routeListSeeds,
@@ -5491,6 +5604,7 @@ const HOST_COMMAND_ROUTERS = {
     'prompt-budget': routePromptBudget,
     'context-predicates': routeContextPredicates,
     'review-lane': routeReviewLane,
+    'review-scope': routeReviewScope,
     'update-context': routeUpdateContext,
     'classify-confidence': routeClassifyConfidence,
     'package-legitimacy': routePackageLegitimacy,
@@ -5834,11 +5948,11 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   'config-ensure-section, config-get, config-new-project, config-path, config-set, migrate-config, normalize-test-command, resolve-package-manager, ' +
   'context-predicates, current-timestamp, detect-custom-files, docs-init, drift-guard, effort, extract-messages, find-phase, ' +
   'from-gsd2, frontmatter, gap-analysis, generate-claude-md, generate-claude-profile, ' +
-  'generate-dev-preferences, generate-slug, graphify, history-digest, init, intel, ' +
+  'generate-dev-preferences, generate-slug, graphify, history-digest, init, intel, lane-evidence-clear, lane-evidence-persist, lane-evidence-read, ' +
   'capability, classify-confidence, git, learnings, list-seeds, list-todos, loop, milestone, package-legitimacy, phase, phase-plan-index, phases, planning, profile-questionnaire, ' +
   'profile-sample, progress, project-instruction-file, prompt-budget, quick-batch, quick-tasks-append, quick-tasks-migrate, requirements, research-plan, research-store, resolve-granularity, resolve-model, restore-custom-files, roadmap, runtime-identity, scaffold, smart-entry, state, ' +
   'config-set-model-profile, dispatch-capacity, dispatch-isolation, dispatch-should-flatten, inspect-dispatch-isolation, record-dispatch-isolation, estimate-calibrate, estimate-calibration, estimate-check, resolve-agent, resolve-dispatch-type, ' +
-  'resolve-execution, review-lane, select-revert-commits, skill-manifest, skills-root, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, uat, update-context, verification, websearch, windows, ' +
+  'resolve-execution, review-lane, review-scope, select-revert-commits, skill-manifest, skills-root, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, uat, update-context, verification, websearch, windows, ' +
   'task, template, user-story, validate, verify, verify-path-exists, verify-summary, eval, workstream, worktree\n\n' +
   'Global flags:\n' +
   '  --raw              Emit raw output without post-processing\n' +
@@ -5854,6 +5968,7 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
 // Multi-repo guard: resolve project root for commands that read/write .planning/.
 // Skip for pure-utility commands that don't touch .planning/ to avoid unnecessary
 // filesystem traversal on every invocation.
+// 'review-scope' is intentionally NOT in SKIP_ROOT_RESOLUTION (#4863): it needs the project root from a subdirectory.
 // 'loop' and 'capability' are intentionally NOT in SKIP_ROOT_RESOLUTION.
 // Both are registry/config queries that resolve activation via
 // .planning/config.json; they need the project root (cwd) for correct
@@ -5870,6 +5985,8 @@ const SKIP_ROOT_RESOLUTION = new Set([
   // It is probed from whatever cwd a workflow happens to be in — including
   // outside any project — so it must never require a resolvable project root.
   'runtime-identity',
+  // #5019: act on TMPDIR state keyed to the review path they are given; read no project state.
+  'lane-evidence-clear', 'lane-evidence-persist', 'lane-evidence-read',
   // #2844: verify-summary was previously skipped, leaving relative file-claim
   // paths resolved against the raw process.cwd() — invoking from a subdirectory
   // manufactured "missing files" on an otherwise-correct SUMMARY. It now goes
@@ -5962,6 +6079,25 @@ function captureTranslatingVerificationStatus(run) {
 function main() {
   let args = process.argv.slice(2);
 
+  // #4863: a verb whose spec declares `passthroughAfter: '--'` (review-scope select, review-lane explicit-from-argv)
+  // owns every token after a bare `--`: the user's own argv, which may hold `--json-errors` or `--exit-contract=...`.
+  // Split it off BEFORE the two position-independent global-flag blocks below, for these verbs only.
+  let passthrough = [];
+  {
+    const dd = args.indexOf('--');
+    if (dd !== -1) {
+      const words = [];
+      const head = args.slice(0, dd);
+      for (let i = 0; i < head.length && words.length < 3; i++) {
+        if (head[i] === 'query' && words.length === 0) continue;
+        if (head[i].startsWith('-')) { if (GLOBAL_FLAGS.valueFlags.includes(head[i].slice(2))) i++; continue; }
+        words.push(head[i]);
+      }
+      const owns = (key) => Object.prototype.hasOwnProperty.call(CLI_SURFACE, key) && CLI_SURFACE[key].passthroughAfter === '--';
+      if ((words.length >= 2 && owns(`${words[0]}.${words[1]}`)) || (words.length >= 1 && owns(words[0]))) passthrough = args.splice(dd);
+    }
+  }
+
   // These two global-flag blocks (--json-errors, --exit-contract) MUST run
   // BEFORE the run-with-timeout interception below. run-with-timeout treats
   // args[0] (post `query` stripping) as the sentinel and otherwise passes the
@@ -5997,8 +6133,10 @@ function main() {
 
   // --exit-contract=<v> / GSD_EXIT_CONTRACT: resolve FIRST, before the splice
   // below, so an invalid value (e.g. `v3`, or an empty `--exit-contract=`)
-  // throws EARLY — matching the --json-errors block's own "detect early,
-  // before any flag parsing that can fire error()" rationale above. This also
+  // is caught EARLY — matching the --json-errors block's own "detect early,
+  // before any flag parsing that can fire error()" rationale above. The catch
+  // below turns the rejection into a usage error (v1 pinned so error() can
+  // project its exit code); nothing escapes as an uncaught throw. This also
   // memoizes the resolved version into the shared contract-version cell so a
   // later terminateNow()/runMain() call projects against it correctly.
   //
@@ -6008,13 +6146,25 @@ function main() {
   // name). Splice EVERY occurrence, not just the first — findExitContractFlag
   // only consults the first match, so a stray second token would otherwise
   // survive into the dispatcher and reproduce the same "Unknown command".
-  resolveContractVersion({ argv: process.argv, env: process.env });
+  try {
+    resolveContractVersion({ argv: ['', ''].concat(args), env: process.env });
+  } catch (e) {
+    // An unrecognized --exit-contract / GSD_EXIT_CONTRACT value is a usage error, not a crash. Pin the default contract
+    // first: error() projects its exit code through the contract version, which would throw the same rejection again.
+    resolveContractVersion({ argv: ['', ''], env: {} });
+    error(String(e && e.message).replace(/^resolveContractVersion: /, ''), ERROR_REASON.USAGE);
+  }
   for (let i = args.length - 1; i >= 0; i--) {
     // eslint-disable-next-line local/named-args-spec-from-registry -- global flags are parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts)
     if (typeof args[i] === 'string' && args[i].startsWith('--exit-contract=')) {
       args.splice(i, 1);
     }
   }
+
+  // #4863: --json-errors and --exit-contract (above) stay position-independent, so they are read from the whole
+  // argv; every other global flag is read only before a bare `--`, and the tokens after it belong to the verb.
+  const ddIdx = args.indexOf('--');
+  if (passthrough.length === 0 && ddIdx !== -1) passthrough = args.splice(ddIdx);
 
   // #2351: run-with-timeout bounds a spawned command's wall clock portably
   // (coreutils-independent). It MUST intercept HERE, before the remaining
@@ -6028,7 +6178,7 @@ function main() {
     if (rwt[0] === 'run-with-timeout') {
       refuseAsyncInSyncCall('run-with-timeout', true);
       // Return the child's exit code; runMain() maps it to process.exitCode.
-      return runWithTimeout(rwt.slice(1));
+      return runWithTimeout(rwt.slice(1).concat(passthrough));
     }
   }
 
@@ -6238,6 +6388,9 @@ function main() {
       error(`Unknown flag: ${arg}\ngsd-tools does not accept version flags. Run "gsd-tools" with no arguments for usage.`, ERROR_REASON.USAGE);
     }
   }
+
+  // #4863: the verb's own parser sees `--` and its tail unchanged; no global-flag scan runs after this.
+  args.push(...passthrough);
 
   // #3881: an explicit --project-dir already IS the resolved project root
   // (validated above); the resolver reports it as `explicit` without a walk.

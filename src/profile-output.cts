@@ -22,7 +22,7 @@ const { output, error } = io;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
-import { platformReadSync as safeReadFile, platformWriteSync, platformEnsureDir } from './shell-command-projection.cjs';
+import { platformReadSync as safeReadFile, platformWriteSync, platformEnsureDir, normalizeContent, markdownWritePrior } from './shell-command-projection.cjs';
 import { getGlobalSkillDir, getGlobalConfigDir } from './runtime-homes.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveRuntimeNameFromCandidates, getProjectInstructionFile } from './runtime-name-policy.cjs';
@@ -363,11 +363,59 @@ function updateSection(fileContent: string, sectionName: string, newContent: str
   return { content: fileContent.trimEnd() + '\n\n' + newContent + '\n', action: 'appended' };
 }
 
-function detectManualEdit(fileContent: string, sectionName: string, expectedContent: string): boolean {
+/**
+ * What `--auto` does with a managed section (#7040): `edited` keeps a hand edit, `replace`
+ * writes the body generated now, `current` leaves a section that already holds that body,
+ * byte for byte as the write persists it under the marker written now, so the undone
+ * re-spacing cannot widen the write's scope. A section is unedited when it matches one of
+ * `references` (the body generated now, then the fallback body written while the source
+ * was missing), after trimming and collapsing 3+ newlines, either as written or in its
+ * persisted form: the reference replaces the section in the file as read and the whole
+ * document is normalized as `platformWriteSync` normalizes it (`prior` from `markdownWritePrior`),
+ * line endings aside. With a prior only the reference is re-spaced, so a hand edit still
+ * counts, except a blank line the write added and a person removed: the scoped write keeps
+ * that junction, so it counts as unedited. Without a prior (a file over 2 MiB) the section
+ * on disk is re-spaced too, as the write will do, so a change only to blank lines counts
+ * as unedited. Bad markers keep the comparison as written only.
+ */
+function classifyAutoSection(
+  fileContent: string,
+  persistedContent: string,
+  outputPath: string,
+  sectionName: string,
+  references: string[],
+  startTag: string,
+  writePrior: string | undefined,
+): 'edited' | 'replace' | 'current' {
   const currentContent = extractSectionContent(fileContent, sectionName);
-  if (currentContent === null) return false;
+  if (currentContent === null) return 'replace';
   const normalize = (s: string) => s.trim().replace(/\n{3,}/g, '\n\n');
-  return normalize(currentContent) !== normalize(expectedContent);
+  const asWritten = references.some((reference) => normalize(currentContent) === normalize(reference));
+
+  const endMarker = `<!-- GSD:${sectionName}-end -->`;
+  const startIdx = persistedContent.indexOf(`<!-- GSD:${sectionName}-start`);
+  const endIdx = persistedContent.indexOf(endMarker);
+  const startTagEnd = startIdx === -1 ? -1 : persistedContent.indexOf('-->', startIdx);
+  if (startIdx === -1 || endIdx === -1 || startTagEnd === -1 || startTagEnd + 3 > endIdx) return asWritten ? 'replace' : 'edited';
+  const before = persistedContent.substring(0, startTagEnd + 3);
+  const after = persistedContent.substring(endIdx);
+
+  const persist = (document: string): string | null => extractSectionContent(
+    normalizeContent(outputPath, document, { prior: writePrior }).content,
+    sectionName,
+  );
+  // The section as the write leaves it when nothing changes: against the file itself only
+  // CRLF turns into LF; with no prior (a file over 2 MiB) the whole document is normalized.
+  const current = persist(persistedContent);
+  if (current === null) return asWritten ? 'replace' : 'edited';
+  // A reference holding the end-marker text cannot be read back from the file; it keeps
+  // the comparison as written only, as before #7040.
+  const persisted = references.map((reference) => (reference.includes(endMarker)
+    ? null
+    : persist(`${before}\n${reference}\n${after}`)));
+  if (persisted[0] === current && persistedContent.substring(startIdx, startTagEnd + 3) === startTag) return 'current';
+  if (asWritten) return 'replace';
+  return persisted.some((form) => form !== null && normalize(form) === normalize(current)) ? 'replace' : 'edited';
 }
 
 function extractMarkdownSection(content: string | null, sectionName: string): string | null {
@@ -1313,6 +1361,9 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
   } else {
     action = 'updated';
     let fileContent = existingContent;
+    const autoFallbacks = buildClaudeMdFallbacks(resolveRuntime(cwd));
+    // The prior the write below normalizes against, read by the same rule (#7040).
+    const writePrior = options.auto ? markdownWritePrior(outputPath) : undefined;
 
     for (const name of MANAGED_SECTIONS) {
       const gen = generated[name];
@@ -1326,7 +1377,16 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
           const expectedBody = (effectiveMode === 'link' && gen.linkPath && !gen.hasFallback)
             ? `${heading}\n\n@${gen.linkPath}`
             : `${heading}\n\n${gen.content}`;
-          if (detectManualEdit(fileContent, name, expectedBody)) {
+          // #7040: a section still holding the fallback text this generator wrote while
+          // the source was missing is not a hand edit either.
+          const fallbackText = autoFallbacks[name];
+          const references = fallbackText === undefined || `${heading}\n\n${fallbackText}` === expectedBody
+            ? [expectedBody]
+            : [expectedBody, `${heading}\n\n${fallbackText}`];
+          const disposition = classifyAutoSection(
+            fileContent, existingContent, outputPath, name, references, `<!-- GSD:${name}-start source:${gen.source} -->`, writePrior,
+          );
+          if (disposition === 'edited') {
             sectionsSkipped.push(name);
             const genIdx = sectionsGenerated.indexOf(name);
             if (genIdx !== -1) sectionsGenerated.splice(genIdx, 1);
@@ -1334,6 +1394,8 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
             if (fbIdx !== -1) sectionsFallback.splice(fbIdx, 1);
             continue;
           }
+          // #7040: the section already holds the body generated now as the write keeps it.
+          if (disposition === 'current') continue;
         }
         const result = updateSection(fileContent, name, fullSection);
         fileContent = result.content;

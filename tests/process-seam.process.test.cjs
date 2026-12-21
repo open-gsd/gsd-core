@@ -25,6 +25,7 @@ const path = require('node:path');
 // with its retry and legacy-shape rules, is runGsdToolsProcess.
 const { createTempDir, cleanup, runGsdToolsProcess, TOOLS_PATH } = require('./helpers.cjs');
 const processSeam = require('./helpers/process-seam.cjs');
+const fc = require('./helpers/fast-check-setup.cjs');
 const { assertNoLeftoverStall } = require('./helpers/stall-leftovers.cjs');
 
 /** The stall the bash-timeout test plants; a duration no other fixture uses, so a leftover is attributable (#6086). */
@@ -1148,5 +1149,104 @@ describe('#7148: requireExited', () => {
     test('an input at the cap keeps its first character', () => {
       assert.equal(tailOf(`Q${'b'.repeat(CAP - 1)}`).startsWith('Q'), true);
     });
+  });
+});
+
+// #7259: runSeamAsync (no kill bound) classifies through the same finishSeamResult as the sync path.
+describe('runSeamAsync parity with the sync runner', () => {
+  const FIELDS = ['outcome', 'exitCode', 'signal', 'code', 'timedOut', 'killed', 'stdout', 'stderr'];
+  const pick = (r) => Object.fromEntries(FIELDS.map((f) => [f, r[f]]));
+
+  const cases = [
+    ['a known exit code', process.execPath, ['-e', "process.stdout.write('out'); process.stderr.write('err'); process.exitCode = 3;"], OUTCOME.EXITED],
+    ['a signal-killed child', process.execPath, ['-e', "process.kill(process.pid, 'SIGKILL');"], OUTCOME.KILLED, true],
+    ['a spawn ENOENT', 'gsd-7259-no-such-binary', [], OUTCOME.SPAWN_FAILED],
+  ];
+  for (const [name, command, args, outcome, signalRow] of cases) {
+    test(`${name} maps to the same fields from both runners`, async (t) => {
+      if (signalRow && process.platform === 'win32') {
+        t.skip('signal semantics differ on win32 — see design doc row on Windows signals');
+        return;
+      }
+      // The seam's sync path, with the binary as the interpreter: runHook spawns `command` with argv [args[0], ...args.slice(1)].
+      const syncResult = runHook(args[0] ?? '', args.slice(1), { interpreter: command });
+      const asyncResult = await processSeam.runSeamAsync(command, args);
+      assert.equal(asyncResult.outcome, outcome);
+      assert.deepEqual(pick(asyncResult), pick(syncResult));
+    });
+  }
+
+  test('2 MiB of stdout is BUFFER_OVERFLOW from both runners', async () => {
+    const prog = "process.stdout.write('x'.repeat(2 * 1024 * 1024))";
+    const syncResult = processSeam.runNode(['-e', prog]);
+    const asyncResult = await processSeam.runSeamAsync(process.execPath, ['-e', prog]);
+    assert.equal(syncResult.outcome, OUTCOME.BUFFER_OVERFLOW);
+    assert.equal(asyncResult.outcome, OUTCOME.BUFFER_OVERFLOW);
+    assert.equal(asyncResult.code, syncResult.code);
+    assert.equal(asyncResult.stdout.length < 2 * 1024 * 1024, true);
+  });
+
+  const MIB = 1024 * 1024;
+  for (const [bytes, outcome] of [[MIB - 1, OUTCOME.EXITED], [MIB, OUTCOME.EXITED], [MIB + 1, OUTCOME.BUFFER_OVERFLOW]]) {
+    test(`${bytes} bytes of stdout is ${outcome} from both runners (the cap counts raw bytes at the limit-1, limit, limit+1 boundary)`, async () => {
+      const prog = `process.stdout.write('x'.repeat(${bytes}))`;
+      const syncResult = processSeam.runNode(['-e', prog]);
+      const asyncResult = await processSeam.runSeamAsync(process.execPath, ['-e', prog]);
+      assert.equal(syncResult.outcome, outcome);
+      assert.equal(asyncResult.outcome, outcome);
+      assert.equal(asyncResult.code, syncResult.code);
+    });
+  }
+
+  test('1048566 raw 0xff bytes (invalid UTF-8) are EXITED from both runners: the cap counts raw bytes, not decoded characters', async () => {
+    const prog = `process.stdout.write(Buffer.alloc(${MIB - 10}, 0xff))`;
+    const syncResult = processSeam.runNode(['-e', prog]);
+    const asyncResult = await processSeam.runSeamAsync(process.execPath, ['-e', prog]);
+    assert.equal(syncResult.outcome, OUTCOME.EXITED);
+    assert.equal(asyncResult.outcome, OUTCOME.EXITED);
+    assert.equal(asyncResult.stdout, syncResult.stdout);
+  });
+
+  test('property: for any byte count near the cap or small, the async runner reports the sync runner\'s outcome', async () => {
+    const byteCount = fc.oneof(
+      fc.integer({ min: 0, max: 64 }),
+      fc.integer({ min: MIB - 3, max: MIB + 3 }),
+    );
+    await fc.assert(
+      fc.asyncProperty(byteCount, async (bytes) => {
+        const prog = `process.stdout.write('x'.repeat(${bytes}))`;
+        const syncResult = processSeam.runNode(['-e', prog]);
+        const asyncResult = await processSeam.runSeamAsync(process.execPath, ['-e', prog]);
+        assert.equal(asyncResult.outcome, syncResult.outcome);
+        assert.equal(asyncResult.outcome, bytes > MIB ? OUTCOME.BUFFER_OVERFLOW : OUTCOME.EXITED);
+        assert.equal(asyncResult.code, syncResult.code);
+      }),
+      { numRuns: 12 },
+    );
+  });
+
+  for (const option of [{ timeoutMs: processSeam.DEFAULT_TIMEOUT_MS }, { holdStdin: true }]) {
+    test(`runSeamAsync and runGitAsync throw a TypeError for ${Object.keys(option)[0]} instead of ignoring it`, () => {
+      assert.throws(() => processSeam.runSeamAsync(process.execPath, ['-e', '0'], option), { name: 'TypeError' });
+      assert.throws(() => processSeam.runGitAsync(['--version'], option), { name: 'TypeError' });
+    });
+  }
+
+  test('a cwd of the wrong type throws a TypeError from the sync runner and rejects with it from the async one', async () => {
+    assert.throws(() => processSeam.runNode(['-e', '0'], { cwd: 42 }), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' });
+    await assert.rejects(processSeam.runSeamAsync(process.execPath, ['-e', '0'], { cwd: 42 }), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' });
+  });
+
+  test('a spawn ENOENT resolves (never rejects) with the error code mapped', async () => {
+    const r = await processSeam.runSeamAsync('gsd-7259-no-such-binary', []);
+    assert.equal(r.outcome, OUTCOME.SPAWN_FAILED);
+    assert.equal(r.code, 'ENOENT');
+    assert.equal(r.exitCode, null);
+  });
+
+  test('input is written once to stdin and the stream is ended', async () => {
+    const r = await processSeam.runSeamAsync(process.execPath, ['-e', "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>process.stdout.write(d));"], { input: 'payload' });
+    assert.equal(r.outcome, OUTCOME.EXITED);
+    assert.equal(r.stdout, 'payload');
   });
 });

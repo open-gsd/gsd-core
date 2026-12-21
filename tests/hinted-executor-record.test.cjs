@@ -18,7 +18,6 @@ const fc = require('fast-check');
 
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const sentinelLib = require('../hooks/lib/isolation-sentinel.js');
 const writerLib = require('../gsd-core/bin/lib/executor-type.cjs');
 
@@ -71,7 +70,7 @@ describe('#6213 the dispatch-isolation record carries executor_type', () => {
   test('record-dispatch-isolation refuses a GSD non-executor role as --executor-type: null record, stderr warning; acme-x still lands', () => {
     for (const role of ['gsd-verifier', ' GSD-Planner ']) {
       // runGsdTools drops stderr on a zero exit, so spawn the CLI directly to read the warning.
-      const r = runNode([TOOLS, 'record-dispatch-isolation', '--isolation', 'harness-worktree', '--harness-flag=isolation="worktree"', '--phase', '02', '--plan', '02-01-api', '--executor-type', role], { cwd: root, env: { ...process.env, ...NOW_ENV }, timeoutMs: PROBE_TIMEOUT_MS });
+      const r = runNode([TOOLS, 'record-dispatch-isolation', '--isolation', 'harness-worktree', '--harness-flag=isolation="worktree"', '--phase', '02', '--plan', '02-01-api', '--executor-type', role], { cwd: root, env: { ...process.env, ...NOW_ENV } });
       assert.strictEqual(r.exitCode, 0, `${role}: ${r.stderr}`);
       assert.strictEqual(JSON.parse(r.stdout).recorded, true, role);
       assert.strictEqual(readRecord(root, LEGACY).executor_type, null, `legacy ${role}`);

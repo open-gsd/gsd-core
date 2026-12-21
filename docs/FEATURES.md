@@ -221,6 +221,7 @@
   - [Project Exemptions for the Secret-Read Guard](#4432-project-exemptions-for-the-secret-read-guard)
   - [Unattended Plan-Review Convergence](#4617-unattended-plan-review-convergence)
   - [Graphify CLI Preferred for Planner and Researcher Graph Queries](#4836-graphify-cli-preferred-for-planner-and-researcher-graph-queries)
+  - [Lane Evidence Persist, Read and Clear](#5019-lane-evidence-persist-read-and-clear)
   - [Gate Evidence and Verdict-Driven Exit Status](#5170-gate-evidence-and-verdict-driven-exit-status)
 - [v1.23.0 Features](#v1230-features)
   - [Review-Prompt Capability Contributions](#3997-review-prompt-capability-contributions)
@@ -1507,7 +1508,7 @@ When verification returns `human_needed`, items are persisted as a trackable HUM
 
 ### 42. Cross-AI Peer Review
 
-**Command:** `/gsd-review --phase N [--claude] [--codex] [--coderabbit] [--opencode] [--qwen] [--cursor] [--agy] [--antigravity] [--ollama] [--lm-studio] [--llama-cpp] [--kimi-code] [--all]`
+**Command:** `/gsd-review --phase N [--claude] [--codex] [--coderabbit] [--opencode] [--qwen] [--cursor] [--agy] [--antigravity] [--ollama] [--lm-studio] [--llama-cpp] [--kimi-code] [--all] [--plans <id,...> | --gaps | --unexecuted]`
 
 **Purpose:** Invoke external AI CLIs (Claude, Codex, CodeRabbit, OpenCode, Qwen Code, Cursor, Antigravity, Kimi Code) and local OpenAI-compatible servers (Ollama, LM Studio, llama.cpp) to independently review phase plans. Produces structured REVIEWS.md with per-reviewer feedback.
 
@@ -1521,6 +1522,8 @@ Each reviewer is a **declared lane**: its binary, prompt and output channels, ti
 - REQ-REVIEW-05: Reviews MUST be consumable by `/gsd-plan-phase --reviews`
 - REQ-REVIEW-06: System MUST support project-level no-flag defaults via `review.default_reviewers`
 - REQ-REVIEW-07: Reviewer precedence MUST be explicit flags > `--all` > `review.default_reviewers` > all detected reviewers
+- REQ-REVIEW-11: `--plans <id,...>`, `--gaps` and `--unexecuted` MUST limit the prompt to the selected plans; an unknown or ambiguous id, or an empty selection, MUST stop the run before any reviewer is dispatched (#4863)
+- REQ-REVIEW-12: A scoped run MUST keep the previous `REVIEWS.md` under `## Prior Review Cycles`, newest cycles first while their review text totals at most 1 MiB, with older cycles counted in one line naming the plan ids only they reviewed, and MUST mark the carried text as quoted data; a run with no scope flag MUST review every live plan (#4863)
 
 **Produces:** `{phase}-REVIEWS.md` — Per-reviewer structured feedback
 
@@ -2101,17 +2104,21 @@ Test suite that scans all agent, workflow, and command files for embedded inject
 
 **Part of:** `/gsd-plan-phase`
 
-**Purpose:** Block planning when RESEARCH.md has unresolved open questions, preventing plans built on incomplete information.
+**Purpose:** Fail plan verification while RESEARCH.md has unresolved open questions, so plans built on incomplete information are not accepted. The check runs after the planner has written the plans.
+
+**Resolved means user-decided:** an open question counts as resolved only when every `D-NN` it cites sits under the phase's CONTEXT.md `<decisions>`, outside Claude's Discretion, and one answers it. Only discuss-phase, or the orchestrator recording the user's answer, writes such a `D-NN`; a mark the researcher wrote itself, a `(RESOLVED)` heading suffix included, resolves nothing. A cited source other than RESEARCH.md, a plan or agent output settles a factual gap, so that is not an open question, but no source settles a choice that needs a user ruling. In an area CONTEXT.md leaves to Claude's Discretion, a sourced recommendation is enough.
+
+**Enforcement point:** plan-checker Dimension 11, in plan-phase's verify loop after the planner runs (#5438). No plan-phase step gates at entry. `--skip-verify`, `workflow.plan_check: false` and `--research-phase` (research only) skip the plan checker, and with it this gate. verify-work's gap-closure check runs this dimension too; there verify-work asks the user and records each answer the same way.
 
 **Requirements:**
-- REQ-RESGATE-01: System MUST scan RESEARCH.md for unresolved open questions before planning begins
-- REQ-RESGATE-02: System MUST block plan-phase entry when open questions exist
+- REQ-RESGATE-01: System MUST check RESEARCH.md for unresolved open questions when it verifies the plans
+- REQ-RESGATE-02: System MUST raise a blocker for each unresolved open question, so the plans are not accepted
 - REQ-RESGATE-03: System MUST surface the specific unresolved questions to the user
 
 **Process:**
-1. **Scan** — Check RESEARCH.md for open questions section with unresolved items
-2. **Gate** — Block planning if unresolved questions are found
-3. **Surface** — Display the specific open questions requiring resolution
+1. **Scan** — Dimension 11 collects every question RESEARCH.md leaves open, under any heading
+2. **Gate** — Each one with no qualifying `D-NN` is a blocker; the planner can cite a decision already on record, but cannot add one
+3. **Surface** — With no such decision, the planner returns a conflict naming each question; plan-phase asks the user and records each answer as a `D-NN`, or the user leaves to run `/gsd-discuss-phase <N>` or `/gsd-plan-phase <N> --research`. Where no one can be asked (`--auto`, or plan-phase running as a background or nested agent, as `/gsd-autonomous` runs it, or its convergence run, when it does not flatten) no answer is recorded: plan-phase escalates at once and stops there rather than proceeding, and `/gsd-autonomous` and `/gsd-manager` do not execute the plans; they stay on disk, where `/gsd-progress --next` or `/gsd-execute-phase` can still run them. `--chain` and `workflow.auto_advance` reach plan-phase as `--auto` through discuss-phase's chain; a plan-phase run inline without `--auto` asks the user.
 
 ---
 
@@ -4694,6 +4701,18 @@ default location.
   different unit.
 - With `graphify` absent from `PATH` the fallback runs and the injected graph
   context is byte-identical to before.
+
+---
+
+### 5019. Lane Evidence Persist, Read and Clear
+
+**Command:** `gsd_run lane-evidence-persist <review-path> <suffix> <auto|once>` (block on stdin), `gsd_run lane-evidence-read <review-path>`, `gsd_run lane-evidence-clear <review-path> [--keep-auto]`
+
+**Purpose:** `/gsd-code-review` carries the external-reviewer evidence into the `code-review-fix` workflow's `--auto` re-reviews. The evidence is kept under the temp directory, keyed to the review file, so nothing is written into the project or its git metadata; the three verbs are its single owner.
+
+**Behavior:** a `--fix --auto` `code-review` run persists the block at dispatch (a dispatch with no evidence persists nothing and removes its lane directory; a run without `--fix --auto` persists nothing and keeps its single lane-directory removal in `commit_review`), `code-review-fix` reads it back before each re-review, and both clear it: `code-review` at `check_empty_scope` (any `--fix` run), in `commit_review` (with `--keep-auto`, which keeps an `--auto` state for the fixer loop only when REVIEW.md is valid; otherwise it clears it), and when the reviewer agent fails; `code-review-fix` at every exit after `REVIEW_PATH` is computed. The state is `<suffix>\n<auto|once>\n<block>`, where only a 6-character alphanumeric suffix names a `$TMPDIR/gsd-review-lanes-<suffix>` (`/tmp` when unset, `os.tmpdir()` on Windows) directory. A symlinked or foreign-owned state, a malformed state, a state that is not `auto`, a state whose lane directory is missing, or one idle for 6 hours is not read; a rejected state read prints a warning, and only a usable read refreshes the mtime. Clearing a malformed state removes the state file but keeps the lane directory it may name, because its suffix cannot be trusted. The verbs exit 0 whether or not there was anything to do; non-zero only for a usage error and, for `lane-evidence-persist`, an unreadable stdin block (the lane directory is kept under a `once` state that `commit_review` then clears; `commit_review` also removes the lane directory when a `--fix --auto` run with a valid REVIEW.md finds no readable state, while its shell holds `LANE_RUN_DIR`).
+
+**Reference:** [`lane-evidence-persist`, `lane-evidence-read`, `lane-evidence-clear`](COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear)
 
 ---
 

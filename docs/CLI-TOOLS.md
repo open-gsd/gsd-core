@@ -32,7 +32,7 @@ node gsd-tools.cjs <command> [args] [--raw] [--cwd <path>]
 | `--ws <name>`       | Workstream context for `.planning/workstreams/<name>` paths |
 | `--pick <field>`    | Extract one field from a command's JSON output — see [`--pick <field>` contract](#--pick-field-contract) below |
 
-These global flags are read once, before the command runs, and are never passed on to the command. The full global set is recorded under `global` in [`CLI-SURFACE-MANIFEST.json`](CLI-SURFACE-MANIFEST.json). Besides the flags above, it includes `--project-dir`, `--default`, `--json-errors` and `--exit-contract=<v>`.
+These global flags are read once, before the command runs, and are never passed on to the command. The full global set is recorded under `global` in [`CLI-SURFACE-MANIFEST.json`](CLI-SURFACE-MANIFEST.json). Besides the flags above, it includes `--project-dir`, `--default`, `--json-errors` and `--exit-contract=<v>`. Global flags are read only before a bare `--`, so a `--cwd`, `--pick`, `--raw` or `-h` after it is passed to the command instead of being taken by gsd-tools (#4863). `--json-errors` and `--exit-contract=<v>` are the exception for most commands: they apply wherever they appear and are removed from the command's arguments, including the child argv of `run-with-timeout 30 -- <child command>`. Commands that take a whole argument list after `--` (`review-scope select … -- <review arguments>`, `review-lane explicit-from-argv`) are the exception to that: there, every token after `--` is the command's own, `--json-errors` and `--exit-contract` included.
 
 ---
 
@@ -58,7 +58,7 @@ Regenerate the manifest with `npm run gen:cli-surface-manifest`. `npm run lint:g
 | `list` | `--name a b c`. The values run until the command's next list flag, and repeated runs merge. |
 | `multiword` | `--name some words`. The words run until the next `--` token and are joined with spaces. |
 
-A command whose manifest entry lists `eq` also accepts those flags as `--name=<value>`. The flags listed under `nonEmpty` must have a value whenever they are passed; `emptyValue` and `emptyEq` name the ones for which a literal empty value (`--name ''`, `--name=`) still counts as a value. When a flag is repeated, the first occurrence wins. A command with `passthroughAfter: "--"` does not check anything after a literal `--`.
+A command whose manifest entry lists `eq` also accepts those flags as `--name=<value>`. The flags listed under `nonEmpty` must have a value whenever they are passed; `emptyValue` and `emptyEq` name the ones for which a literal empty value (`--name ''`, `--name=`) still counts as a value. When a flag is repeated, the first occurrence wins, except for the flags listed under `single` (`singleFlags` in `src/cli-surface.cts`): each of those may occur once, and a second occurrence (`--name <value>`, a bare `--name`, or `--name=<value>` when the flag is also listed under `eq`) is a usage error, even when both give the same value. A command with `passthroughAfter: "--"` does not check anything after a literal `--`.
 
 A declared command rejects bad arguments before it does any work. Each rejection exits non-zero with reason `usage`, which `--json-errors` reports as `reason: "usage"`:
 
@@ -67,6 +67,7 @@ A declared command rejects bad arguments before it does any work. Each rejection
 | A flag the command does not declare | the flag, and the flags it accepts |
 | A required flag missing, or given an empty value | `missing required flag --name` |
 | A flag that must not be empty given without a value | `Missing value for --name` |
+| A `single` flag given more than once | `--name given more than once` |
 | A positional word the command does not take | the word |
 
 Commands listed under `undeclared` in the manifest still parse their own flags. Their declarations land in [#6088](https://github.com/open-gsd/gsd-core/issues/6088), [#6089](https://github.com/open-gsd/gsd-core/issues/6089) and [#6090](https://github.com/open-gsd/gsd-core/issues/6090); the last one removes the `undeclared` list.
@@ -253,7 +254,8 @@ Manage phases — directories, numbering, and roadmap sync.
 
 ```bash
 # Find phase directory by number
-node gsd-tools.cjs find-phase <phase>
+# (--milestone: only that milestone's phases, see "find-phase --milestone" below)
+node gsd-tools.cjs find-phase <phase> [--milestone <version>]
 
 # Calculate next decimal phase number for insertions
 # (bracket convention: canonical two-digit sub-phase, see below)
@@ -382,6 +384,30 @@ directory. It excludes both `999.*` (backlog) and `0-*` (pre-milestone)
 directories via the same canonical sentinel predicate `phases list` uses —
 previously its own regex excluded `999` but not `0`, so a `0-*` directory was
 archived with the rest.
+
+### `find-phase --milestone` (one milestone's phases)
+
+Without the flag, `find-phase` searches the active `phases/`, then every
+`milestones/v*-phases/` archive, oldest first, and answers the first directory
+that matches. After `--reset-phase-numbers` several milestones reuse the same
+numbers, so that answer can belong to another milestone.
+
+`--milestone <version>` (or `--milestone=<version>`, written `1.0` or `v1.0`)
+searches only that milestone's phases:
+
+- its archive, `milestones/v<version>-phases/`;
+- the active `phases/`, only when `<version>` is the current milestone (the one
+  `STATE.md` / `ROADMAP.md` name). When no current milestone can be read, the
+  active phases are not searched.
+
+`ambiguous_matches` and `searched_directories` cover that scope only; a scope
+with no directory on disk searches nothing and answers `found: false` with
+`searched_directories: []`. A value that is not a milestone version (no leading
+digit after the optional `v`, a path separator, whitespace), an empty value, or
+`--milestone` given twice, or `--milestone` with no phase before it, is a
+`usage` error and nothing is searched. Other
+tokens after the phase are ignored, with or without the flag, as before.
+`/gsd-audit-milestone` resolves each phase with `--milestone "v${VERSION#v}"`.
 
 ### `find-phase` plan/summary counts (live vs physical)
 
@@ -874,7 +900,7 @@ Mutates one capability, re-resolves, and reports the result. Two axes:
 - `--gate <key>=<true|false>` (repeatable): toggles one of the capability's own config keys (a hook gate) within an enabled capability.
 - `--runtime` / `--scope`: materialise the surface change for that runtime's artifact layout.
 
-After writing, the command re-resolves and prints two message classes to stderr: errors (non-zero exit) — unknown capability id, a `--gate` key the capability does not own, a non-boolean gate value, or `--on` for a capability whose skills are not in the install profile; warnings (exit 0) — `--on`/`--off` on a skill-less capability, or a capability left surfaced while every hook is gated off ("present but dead"). Exit status is non-zero only when a requested change could not be applied.
+After writing, the command re-resolves and prints two message classes to stderr: errors (non-zero exit) — unknown capability id, a `--gate` key the capability does not own, a non-boolean gate value, or `--on` for a capability whose skills are not in the install profile; warnings (exit 0) — `--on`/`--off` on a skill-less capability, a capability left surfaced while every hook is gated off ("present but dead"), or `materialize skipped: …` when `--runtime` on a global layout could stage only from an installed gsd-core source it cannot verify (`gsd-file-manifest.json` missing or unparseable while the source directories are present, and no `.gsd-source` marker names another complete source): the capability state is saved, nothing is re-staged, and the next gsd-core install re-stages it. Exit status is non-zero only when a requested change could not be applied; with no usable source at all, `--runtime` still fails with `materialize failed: …`.
 
 **Examples:**
 
@@ -1628,6 +1654,19 @@ node gsd-tools.cjs init execute-phase <phase> --ws <name>
 node gsd-tools.cjs init plan-phase <phase> --ws <name>
 ```
 
+**Phase resolution in the phase verbs** (ADR-7241): `execute-phase`, `plan-phase`, `verify-work`, `phase-op`, `code-review`, `review` and `discuss-phase-assumptions` resolve `<phase>` through the phase locator's resolver, the same one every other phase-reading command uses:
+
+| What the reference matches | `phase_found` | `phase_dir` | Notes |
+|---|---|---|---|
+| One directory in `.planning/phases/` | `true` | that directory | Wins over any archive. `phase_name` is the ROADMAP name, else the directory name. |
+| Several directories in `.planning/phases/` | `false` | `null` | `ambiguous_matches` lists the directory names. |
+| No active directory; one archived directory; the current ROADMAP does not list the phase | `true` | the archived directory | Flat `milestones/vX.Y-phases/` and `milestones/ws-*/phases/` archives are both searched. |
+| No active directory; directories in more than one archive (or several in one) | `false` | `null` | `ambiguous_matches` lists their project-relative paths. The newest archive is not chosen for you. |
+| No active directory; the current ROADMAP lists the phase | `true` | `null` | The phase is not created yet, even if an earlier milestone's archive used the same number. |
+| A reference with another project's code (`OTHER-01` when `project_code` is `PROJ`) | `false` unless a directory or ROADMAP heading names `OTHER-01` exactly | `null` | Never falls back to the bare number. |
+
+`review` has no `phase_found` key; it reports `phase_dir: null` and `ambiguous_matches` the same way. `phase-op` keeps its short ambiguity payload (`phase_found`, `phase_dir`, `phase_number`, `phase_name`, `ambiguous_matches`, `warning`). The other verbs keep their full payload and add `ambiguous_matches`. Commands that need a directory, such as `phase list-plans`, `phase complete` and `scaffold`, treat an ambiguous phase as not found and never act on the project root. The ROADMAP row does not apply to them: an archived directory the current ROADMAP lists still resolves for those commands.
+
 **Large payload handling:** When output exceeds ~50KB, the CLI writes to a temp file and returns `@file:/tmp/gsd-init-XXXXX.json`. Workflows check for the `@file:` prefix and read from disk:
 
 ```bash
@@ -1939,6 +1978,31 @@ The lane roster is the first-party lanes plus installed third-party lanes. Witho
 - **`availability`** prints one `<slug>:available|missing` line per first-party local OpenAI-compatible lane (`ollama`, `lm_studio`, `llama_cpp`), in roster order. The probe is a bounded GET of `/v1/models` on the host `review.<lane>_host` names, or the lane's built-in default host when that key is unset. A host left at the built-in default counts as `available` only when the listing answers with a 2xx OpenAI-style `/v1/models` response, and warnings go to stderr.
 - **`dispatch-step`** is what a capability step calls to run the reviewer lanes a caller asked for. `--explicit` is a comma-separated list of lane flags; `--depth` and `--base-sha` are passed through to the dispatch. `--cap-id` and `--point` together name the capability and loop point whose `supportsReviewerLanes` trait is resolved; giving only one of them prints a warning and leaves the trait off. The changed file paths are read from stdin, one per line (none when stdin is a terminal).
 - **`invoke`** runs the lane named by `--slug` and prints its result as JSON; an unknown or not-ok lane prints `{ slug, ok: false, reason, detail }`. `--as <name>` runs the lane as a [reviewer instance](CONFIGURATION.md#review-settings) of that name, writing `gsd-review-<name>.md` under `--run-dir`, with `--model` and `--agent` supplying the instance's model and agent. `--prompt-file` substitutes a different prompt. `--explicit` marks the lane as explicitly requested. A prompt over the lane's cap is refused, never trimmed.
+
+### Review scope
+
+```bash
+gsd-tools review-scope select --phase-dir <dir> [--raw] -- <review arguments>
+gsd-tools review-scope carry --phase-dir <dir> --reviews-file <path> [--raw]
+gsd-tools review-scope append --phase-dir <dir> --reviews-file <path> --block-file <path>
+```
+
+Picks the plans a `/gsd-review` run covers and carries the previous `REVIEWS.md` forward (#4863). Each runs from any directory inside the project (the project root is found as for other commands); only `append` writes a file.
+
+- **`select`** reads only `--plans <id,...>`, `--gaps` and `--unexecuted` from the tokens after `--` and ignores every other token, so the whole review argument list can be passed through. The candidates are the phase's live plans in phase order: root `*-PLAN.md` files and nested `plans/PLAN-NN.md` files, minus superseded plans, with the `executed` and `gap_closure` facts `phase-plan-index` reports. It prints `{ scope, total, plans: [{ id, file, path, rel, gap_closure, executed }], excluded: [{ id, reason }] }`, where `scope` is `full`, `plans`, `gaps`, `unexecuted` or `gaps+unexecuted`, `path` is absolute with `/` separators, `rel` is the POSIX path relative to the project root (the phase directory's own name and the file when the plan lies outside it), which is what a review prompt shows, and `reason` is `not-named`, `not-gap-closure` or `executed`. A plan is never dropped silently: a plan the review cannot send safely stops the run with `review_scope_unreadable` instead (see the table). A `--plans` id matches a full id exactly, or else the part after its last `-` (`.md` removed).
+
+  | Reason | When | Extra JSON fields |
+  |---|---|---|
+  | `usage` | `--plans` with no list, an empty list item, `--plans` twice, `--plans` with `--gaps` or `--unexecuted`, a value on `--gaps=`/`--unexecuted=`, a token starting with `,`, a `--plans` item starting with `-`, a near miss of a scope flag (`--gap`, `--plan`, `--unexecute`, in any case), a token holding a control character, a plan id among the other bare words after the `--plans` list, skipping value-less flags and not counting a value-taking flag's value (`--plans 02 03` or `--plans 02 --codex 03`: write `--plans 02,03`) | |
+  | `review_scope_plan_not_found` | a named id matches no plan | `missing`, `available` |
+  | `review_scope_plan_ambiguous` | a short id matches more than one plan | `token`, `matches` |
+  | `review_scope_plan_name_clash` | two plan files have the same id after Unicode (NFC) normalization (any run, scoped or not, checked before any plan is read; the message names each file with non-ASCII escaped as `\uXXXX` and tagged `NFC`, `NFD` or `neither NFC nor NFD`, so the one to rename can be told apart) | `plan`, `matches` |
+  | `review_scope_empty` | `--gaps`/`--unexecuted` leave no plan | `scope` |
+  | `review_scope_unreadable` | the phase directory, its `plans/` directory or a plan file cannot be read; or a plan is a symbolic link, resolves outside the phase directory, is not a regular file, is larger than 1 MiB, or has an id holding a character other than a letter, combining mark, digit, `.`, `_`, `+`, `/` or `-`, or an invisible (default-ignorable) character | `plan` when one plan is named |
+
+- **`carry`** prints the prior-review block a scoped run appends to `REVIEWS.md`: the current file's body (its live Plan-Revision Conflicts block removed, since the workflow keeps that separately) inside a fence longer than any backtick run it holds, labelled from its `reviewed_at`, `scope` and `plans_reviewed` (values with control, invisible or bidirectional characters stripped and cut to 200 characters; only a closed frontmatter block that ends within 64 KiB (UTF-8 bytes) is read), followed by the older cycles that file already carried, so the chain stays flat and newest first. Cycles are kept newest first, whole, while their text totals at most 1 MiB (the newest is always kept, even when it alone is over); the older ones are replaced by one note that counts them, names up to 20 plan ids only they reviewed (`and up to N more` when more were counted, an upper bound), says when a dropped cycle reviewed every plan or when a dropped cycle's plans are unknown because its frontmatter could not be read, and says git history holds them. The block says that everything in it is earlier review text quoted as data. `--reviews-file` must be named `*-REVIEWS.md` and sit directly in `--phase-dir`, and `--phase-dir` must lie, symbolic links resolved, directly in a `phases` directory (`.planning/phases`, or under a project directory or `workstreams/<name>`) or in an archived `milestones/<version>-phases` directory (or a `phases` directory, or a `milestones/<version>-phases` directory, in a `milestones/ws-<name>-<date>[-N]` workstream archive) of the project's `.planning` directory (`.planning` itself, a directory below a phase, and any other directory do not count), else the command exits with `usage` (as for `append`), before the file is touched. A `REVIEWS.md` in the right place that is a symbolic link, is not a regular file or cannot be read exits with `review_scope_unreadable`. Relative `--phase-dir`, `--reviews-file` and `--block-file` paths resolve against the directory the command is run from (or the `--cwd` / `--project-dir` value when given); the project root, found as for other commands, is used for the containment check and `rel`. The file is read and written under its resolved path. A missing file prints nothing. A symbolic link, a path that is not a regular file, a file larger than 4 MiB, or one that cannot be read exits with `review_scope_unreadable`. Without `--raw` the result is `{ carried, block }`.
+
+- **`append`** appends a `carry` block to the `REVIEWS.md` a `/gsd-review` run has just written, after a blank line, writing the block's frame lines (markers, headings, fence lines) in the line ending of the file's first line and each carried review's text byte for byte, keeping the file's bytes otherwise (only trailing blank lines are dropped), and replaces the file atomically. It refuses with `review_scope_append_refused`, leaving the file unchanged, when `REVIEWS.md` or the block file is missing, when `REVIEWS.md` already ends in a carried prior-review section, holds another prior-review marker line outside a code block, or ends inside an unclosed code block, and when the result would not read back with exactly the block's entries. An empty block file (a full run) appends nothing but still runs those checks, printing `{ appended: false }` when they pass; otherwise it prints `{ appended: true, entries }`. An unreadable file exits with `review_scope_unreadable`; a failed write leaves the file unchanged and exits with `review_scope_write_failed`.
 
 ### Loop hooks
 

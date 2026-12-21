@@ -18,7 +18,6 @@ const fs = require('fs');
 const path = require('path');
 const { runGsdTools, createTempProject, cleanup, parseFrontmatter, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
 const { runNode, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
@@ -61,7 +60,6 @@ describe('planPathPattern builds a literal pattern from a file name (#7047)', ()
 function skipIfNoZsh(t) {
   const probe = runHook('-c', ['command -v zsh >/dev/null'], {
     interpreter: 'bash',
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
   if (probe.outcome !== OUTCOME.EXITED || probe.exitCode !== 0) {
     t.skip('zsh is not installed');
@@ -1745,7 +1743,6 @@ describe('execute-plan.md update_requirements block runs as written (#4956)', ()
     const result = runHook('-c', [script], {
       interpreter: 'bash',
       cwd: tmpDir,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, ...TEST_ENV_BASE },
     });
     assertShellExit(result, result.stderr);
@@ -1829,7 +1826,7 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
     );
   }
 
-  function runExtractedExecutorBash(cwd, envOverrides = {}, scriptPrefix = '', shell = 'bash', scriptSuffix = '', timeoutMs = PROBE_TIMEOUT_MS) {
+  function runExtractedExecutorBash(cwd, envOverrides = {}, scriptPrefix = '', shell = 'bash', scriptSuffix = '') {
     const bashSnippet = extractExecutorReadyIdsBash();
     const fullScript = [
       `gsd_run() { node "${TOOLS_PATH}" "$@"; }`,
@@ -1859,7 +1856,6 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
       interpreter: shell,
       cwd,
       env: baseEnv,
-      timeoutMs,
     });
   }
 
@@ -4616,7 +4612,7 @@ describe('#5038 explicit `milestone: null` — no false warning, counters withhe
   function stateJsonRawWithStderr(tmpDir) {
     const rec = runNode(
       [TOOLS_PATH, 'state', 'json', '--raw'],
-      { cwd: tmpDir, env: { ...process.env, ...TEST_ENV_BASE }, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: tmpDir, env: { ...process.env, ...TEST_ENV_BASE } },
     );
     assert.equal(rec.exitCode, 0, `state json --raw failed: ${rec.stderr}`);
     return { parsed: JSON.parse(rec.stdout), stderr: rec.stderr || '' };
@@ -4749,7 +4745,7 @@ describe('#5038 explicit `milestone: null` — no false warning, counters withhe
     };
     const sync = () => runNode(
       [TOOLS_PATH, 'state', 'sync', '--raw'],
-      { cwd: tmpDir, env: { ...process.env, ...TEST_ENV_BASE }, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: tmpDir, env: { ...process.env, ...TEST_ENV_BASE } },
     );
     mkPhaseDir(tmpDir, '01-belt-alignment', { plan: true });
     mkPhaseDir(tmpDir, '02-motor-calibration', { plan: true });

@@ -153,6 +153,10 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   // ─── small readers ─────────────────────────────────────────────────────────
   'current-timestamp': { positionals: 2 },
   'runtime-identity': { positionals: 1 },
+  // #5019: lane evidence verbs; the router reads --keep-auto here, not the module.
+  'lane-evidence-persist': { positionals: 4 },
+  'lane-evidence-read': { positionals: 2 },
+  'lane-evidence-clear': { positionals: 2, booleanFlags: ['keep-auto'] },
   // The runtime is a bare token OR a flag, in either order, so the bare token is a free word.
   'project-instruction-file': { positionals: 1, freePositionals: true, valueFlags: ['runtime'], eqFlags: ['runtime'] },
   'list-todos': { positionals: 2 },
@@ -249,6 +253,16 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   },
   // `--json` is accepted and ignored: the index is JSON either way and callers pass it.
   'phase-plan-index': { positionals: 2, booleanFlags: JSON_FLAG },
+  // #6978: `--milestone` (or `--milestone=`) scopes the lookup to one milestone; a second one is refused. Tokens past
+  // the phase were always ignored, so `rest` keeps that (Hyrum's Law); only `--milestone` is read from them.
+  'find-phase': {
+    positionals: 'rest',
+    valueFlags: ['milestone'],
+    eqFlags: ['milestone'],
+    nonEmptyFlags: ['milestone'],
+    singleFlags: ['milestone'],
+    workstreamScoped: true,
+  },
   'state-snapshot': { positionals: 1 },
   'summary-extract': { positionals: 2, valueFlags: ['fields'] },
   websearch: { positionals: 2, valueFlags: ['freshness', 'limit'] },
@@ -394,6 +408,12 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   'review-lane.plan': { positionals: 2, valueFlags: RUN_LANE_COMMON },
   'review-lane.sections': { positionals: 2, valueFlags: RUN_LANE_COMMON },
 
+  // ─── review-scope (#4863) ──────────────────────────────────────────────────
+  // Tokens after `--` are the raw /gsd-review argv; review-scope reads only its scope flags from them.
+  'review-scope.select': { positionals: 2, valueFlags: ['phase-dir'], requiredFlags: ['phase-dir'], nonEmptyFlags: ['phase-dir'], passthroughAfter: '--' },
+  'review-scope.carry': { positionals: 2, valueFlags: ['reviews-file', 'phase-dir'], requiredFlags: ['reviews-file', 'phase-dir'], nonEmptyFlags: ['reviews-file', 'phase-dir'] },
+  'review-scope.append': { positionals: 2, valueFlags: ['reviews-file', 'block-file', 'phase-dir'], requiredFlags: ['reviews-file', 'block-file', 'phase-dir'], nonEmptyFlags: ['reviews-file', 'block-file', 'phase-dir'] },
+
   // ─── per-session pause (#6796, ADR-4962) ───────────────────────────
   // The session id comes from --session or a runtime key, never a terminal token; with neither, both verbs write and delete nothing.
   'state.session-resume': {
@@ -428,7 +448,6 @@ export const UNDECLARED_VERBS: readonly string[] = deepFreeze([
   'eval',
   'eval.score',
   'extract-messages',
-  'find-phase',
   'from-gsd2',
   'gap-analysis',
   'generate-claude-md',
