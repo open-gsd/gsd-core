@@ -773,12 +773,15 @@ string. Both are success; there is no other outcome.
 Compute the review output path:
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
-cp "${REVIEW_PATH}" "${REVIEW_PATH%.md}.pre" 2>/dev/null
 ```
 
-`DIFF_BASE` is already set by `compute_file_scope`; reuse it verbatim (#3191/#3995/#3661). It MUST equal
-the value the Tier-3 file-scope step and (#4209) the external reviewer lane use: the reviewer reads `diff_base`
-when `files:` is empty, so a divergent value re-arms the mis-scoping and gives the lane a different diff.
+`DIFF_BASE` for agent context (in case the agent needs it) is already set by `compute_file_scope`
+above — reuse it verbatim rather than re-deriving it here. #3191/#3995/#3661: this MUST be the
+SAME value the Tier-3 file-scope step and (#4209) the external reviewer-lane dispatch both use —
+the reviewer agent consumes `diff_base` exactly when `files:` is empty, i.e. the same fail-closed
+scenario Tier 3 protects, so a second, divergent recomputation here would silently re-arm the
+mis-scoping one tier down AND make the external lane review a different diff than the internal
+reviewer (a previously-latent bug #4209 made observable — see B3 in `.wolf/buglog.json`).
 
 Build required_reading block for agent:
 ```bash
@@ -898,7 +901,6 @@ No REVIEW.md created. You can retry with /gsd:code-review ${PHASE_ARG} or check 
 Run:
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
-rm -f "${REVIEW_PATH%.md}.pre"
 if [ "${FIX_AUTO:-}" != "false" ]; then
   gsd_run lane-evidence-clear "$REVIEW_PATH" || true
   # The clear removes the lane dir the state names; a fresh shell needs no LANE_RUN_DIR.
@@ -924,11 +926,8 @@ if [ -f "${REVIEW_PATH}" ]; then
     const match = content.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
     if (match && /status:/.test(match[1])) { console.log('valid'); } else { console.log('invalid'); }
   " 2>/dev/null)
-  cmp -s "${REVIEW_PATH%.md}.pre" "${REVIEW_PATH}" && HAS_STATUS=stale
   
-  if [ "$HAS_STATUS" = "stale" ]; then
-    echo "Warning: the reviewer did not replace ${REVIEW_PATH}. Not committing."
-  elif [ "$HAS_STATUS" = "valid" ]; then
+  if [ "$HAS_STATUS" = "valid" ]; then
     echo "REVIEW.md created at ${REVIEW_PATH}"
     
     if [ "$COMMIT_DOCS" = "true" ]; then
@@ -944,7 +943,6 @@ else
   echo "Warning: Agent completed but REVIEW.md not found at ${REVIEW_PATH}. This may indicate an agent issue."
   echo "No REVIEW.md to commit. Please retry with /gsd:code-review ${PHASE_ARG}"
 fi
-rm -f "${REVIEW_PATH%.md}.pre"
 
 KEEP_AUTO=""
 if [ "${FIX_AUTO:-}" = "true" ]; then
