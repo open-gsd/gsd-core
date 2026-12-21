@@ -304,7 +304,6 @@ if [ "$AUTO_MODE" = "true" ]; then
   }
   NO_SCOPE_LEFT=false
   REREVIEW_FAILED=false
-  rm "${REVIEW_PATH%.md}.unverified" 2>/dev/null
   if _gsd_fix_scope_empty "${FIX_REPORT_PATH}"; then
     NO_SCOPE_LEFT=true
     echo "No findings in fix scope (${FIX_SCOPE}) — skipping the re-review loop. Out-of-scope findings remain in ${REVIEW_PATH}."

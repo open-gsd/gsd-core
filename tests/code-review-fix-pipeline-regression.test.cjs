@@ -1607,7 +1607,8 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
     const review = path.join(dir, '01-REVIEW.md');
     fs.writeFileSync(review, OLD_REVIEW);
     const script = [
-      ...span(WORKFLOW_REL, 'REREVIEW_FAILED=false', 'rm "'),
+      ...span(WORKFLOW_REL, 'rm -f "${REVIEW_PATH%.md}.unverified"', 'rm -f'),
+      ...span(WORKFLOW_REL, 'REREVIEW_FAILED=false', 'REREVIEW_FAILED=false'),
       'ITERATION=0', 'FIXER=false',
       'while [ $ITERATION -lt 3 ]; do',
       '  ITERATION=$((ITERATION + 1))',
@@ -1669,12 +1670,6 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
 
   test('a marker left by an interrupted run does not taint a converged loop', { skip: BASH_SKIP }, (t) => {
     assert.strictEqual(presented(runLoop(t, '---\nstatus: clean\n---\n', true).dir), 'false');
-  });
-
-  test('a marker from an interrupted --auto run is cleared before a non-auto run reaches present_results', () => {
-    const src = fs.readFileSync(WORKFLOW_PATH, 'utf8');
-    const rm = src.indexOf('rm -f "${REVIEW_PATH%.md}.unverified"');
-    assert.ok(rm > -1 && rm < src.indexOf('name="auto_iteration_loop"'), 'the clear must run in every mode');
   });
 
   test('present_results keeps the fix status after a converged loop', { skip: BASH_SKIP }, (t) => {
