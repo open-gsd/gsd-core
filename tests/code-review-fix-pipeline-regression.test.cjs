@@ -1598,57 +1598,53 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
   const OLD_REVIEW = '---\nstatus: issues_found\n---\nsentinel-6916\n';
 
   // The shipped checksum and status blocks run around a stub reviewer that writes `stubReview`
-  // (nothing when null). FIXER_REACHED marks a loop that went on to spawn the fixer; the @@ marker
-  // reports the loop's own state variables.
+  // (nothing when null). The script writes the loop's state variables to a JSON file; FIXER=true
+  // marks a loop that went on to spawn the fixer.
   function runLoop(t, stubReview) {
     const dir = createTempDir('gsd-6916-');
     t.after(() => cleanup(dir));
     const review = path.join(dir, '01-REVIEW.md');
     fs.writeFileSync(review, OLD_REVIEW);
     const script = [
-      'ITERATION=0',
+      'ITERATION=0', 'FIXER=false',
       'while [ $ITERATION -lt 3 ]; do',
       '  ITERATION=$((ITERATION + 1))',
       ...span(WORKFLOW_REL, 'PRE_REVIEW_SUM=$(', 'fi'),
       '  [ -n "$STUB_REVIEW" ] && printf "%b" "$STUB_REVIEW" > "$REVIEW_PATH"',
       ...span(WORKFLOW_REL, 'NEW_STATUS=$(', 'echo "Issues remain'),
-      '  echo FIXER_REACHED; break',
+      '  FIXER=true; break',
       'done',
-      'echo "@@NEW_STATUS=${NEW_STATUS-} REREVIEW_FAILED=$REREVIEW_FAILED@@"',
+      'printf \'{"fixer":%s,"newStatus":"%s","failed":%s}\' "$FIXER" "${NEW_STATUS-}" "$REREVIEW_FAILED" > "$STATE_FILE"',
     ];
-    const res = runBash(script, { stdout: '', rc: 0 }, {
+    runBash(script, { stdout: '', rc: 0 }, {
       setE: false,
       preamble: [
         `REVIEW_PATH="${review}"`, `FIX_REPORT_PATH="${path.join(dir, '01-REVIEW-FIX.md')}"`,
         'REREVIEW_FAILED=false',
       ],
-      env: isolatedEnv({ home: dir, override: { STUB_REVIEW: stubReview ?? '' } }),
+      env: isolatedEnv({ home: dir, override: { STUB_REVIEW: stubReview ?? '', STATE_FILE: path.join(dir, 'state.json') } }),
     });
-    return {
-      fixerReached: res.stdout.includes('FIXER_REACHED'),
-      state: /@@(.*)@@/.exec(res.stdout)[1],
-      review: fs.readFileSync(review, 'utf8'),
-    };
+    return { ...JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), review: fs.readFileSync(review, 'utf8') };
   }
 
   test('a re-review that writes nothing stops the loop before the fixer', { skip: BASH_SKIP }, (t) => {
     const r = runLoop(t, null);
-    assert.strictEqual(r.fixerReached, false, 'the fixer must not run on a stale verdict');
-    assert.match(r.state, /REREVIEW_FAILED=true/);
+    assert.strictEqual(r.fixer, false, 'the fixer must not run on a stale verdict');
+    assert.strictEqual(r.failed, true);
     assert.strictEqual(r.review, OLD_REVIEW, 'the old review stays in place');
   });
 
   test('a re-review that writes a review without a status stops the loop before the fixer',
     { skip: BASH_SKIP }, (t) => {
     const r = runLoop(t, '---\n---\nnew\n');
-    assert.strictEqual(r.fixerReached, false);
-    assert.match(r.state, /REREVIEW_FAILED=true/);
+    assert.strictEqual(r.fixer, false);
+    assert.strictEqual(r.failed, true);
   });
 
   test('a re-review that writes status clean converges', { skip: BASH_SKIP }, (t) => {
     const r = runLoop(t, '---\nstatus: clean\n---\n');
-    assert.strictEqual(r.fixerReached, false, 'no fixer after convergence');
-    assert.match(r.state, /NEW_STATUS=clean REREVIEW_FAILED=false/);
+    assert.strictEqual(r.fixer, false, 'no fixer after convergence');
+    assert.deepStrictEqual([r.newStatus, r.failed], ['clean', false]);
   });
 
   test('present_results reports the fixes unverified after a failed re-review', { skip: BASH_SKIP }, (t) => {
@@ -1657,10 +1653,11 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
     const fences = stepFences(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'present_results').join('\n');
     const fix = path.join(dir, '01-REVIEW-FIX.md');
     fs.writeFileSync(fix, '---\nstatus: all_fixed\n---\n');
-    const res = runHook('-c', [`${fences}\necho "@@FIX_STATUS=$FIX_STATUS@@"`], {
+    const state = path.join(dir, 'state');
+    runHook('-c', [`${fences}\nprintf '%s' "$FIX_STATUS" > "$STATE_FILE"`], {
       interpreter: 'bash',
-      env: isolatedEnv({ home: dir, override: { FIX_REPORT_PATH: fix, REREVIEW_FAILED: 'true' } }),
+      env: isolatedEnv({ home: dir, override: { FIX_REPORT_PATH: fix, REREVIEW_FAILED: 'true', STATE_FILE: state } }),
     });
-    assert.match(res.stdout, /@@FIX_STATUS=unverified@@/);
+    assert.strictEqual(fs.readFileSync(state, 'utf8'), 'unverified');
   });
 });
