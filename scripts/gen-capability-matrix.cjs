@@ -31,16 +31,8 @@ const ROOT = path.resolve(__dirname, '..');
 const REGISTRY_PATH = path.join(ROOT, 'gsd-core', 'bin', 'lib', 'capability-registry.cjs');
 const MATRIX_PATH = path.join(ROOT, 'docs', 'reference', 'capability-matrix.md');
 
-/** Canonical loop extension points, in order (mirrors the phase loop). */
-const LOOP_POINTS = [
-  'discuss:pre', 'discuss:post',
-  'plan:pre', 'plan:post',
-  'execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post',
-  'verify:pre', 'verify:post',
-  'code-review:post',
-  'ship:pre', 'ship:post',
-  'review:pre',
-];
+/** Canonical loop extension points, in order, from the generated host contract. */
+const { LOOP_POINTS } = require('../gsd-core/bin/lib/loop-host-contract.cjs');
 const POINT_ORDER = new Map(LOOP_POINTS.map((p, i) => [p, i]));
 
 /**
@@ -264,7 +256,7 @@ and the [capability manifest reference](capability-manifest.md).
 
 - [ADR-1244 — Capability Ecosystem](../adr/1244-capability-ecosystem.md)
 - [The capability trust model](../explanation/capability-trust-model.md) — why the trust rules are structured as they are
-- [The phase loop](../explanation/the-phase-loop.md) — the 12 loop extension points in context
+- [The phase loop](../explanation/the-phase-loop.md) — the loop extension points in context
 - [Capability manifest reference](capability-manifest.md) — the full \`capability.json\` schema
 - [ADR-857](../adr/857-capability-system.md) — the original capability architecture (D7/D8 extended by ADR-1244)
 `;

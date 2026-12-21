@@ -13,13 +13,10 @@
  * runtime/ADR closed vocabularies they describe — they are a documentation-
  * registry-scoped mirror, not the runtime source of truth:
  *
- *   - `LOOP_POINTS` mirrors ADR-857 "Loop Extension Points" (12, plus review:pre from #3997 and code-review:post from #5745)
- *     (docs/adr/857-capability-system.md §"Loop Extension Points (the 12)").
- *     The canonical runtime set lives in `src/loop-resolver.cts`
- *     (`CANONICAL_POINTS` / `CANONICAL_POINTS_FALLBACK`, derived from
- *     `loop-host-contract.cjs`) — changing that set requires updating this
- *     list too, since a registry entry's `loopExtensionPoints` describes
- *     which of those 12 points a third-party capability extends.
+ *   - `LOOP_POINTS` is ADR-857 "Loop Extension Points", read from the generated
+ *     `loop-host-contract.cjs` (the generator's `EXPECTED_POINTS_BY_STEP` owns the list).
+ *     A registry entry's `loopExtensionPoints` describes which of those points
+ *     a third-party capability extends.
  *   - `HOOK_KINDS` mirrors ADR-857 Decision 4 "three hook kinds": `step`
  *     (runs as its own sequenced unit), `contribution` (injects into the
  *     core step's prompt/context), `gate` (checks and optionally blocks).
@@ -57,23 +54,8 @@
  * CLI wrappers that perform I/O around these functions.
  */
 
-// ─── ADR-857 "Loop Extension Points" (12, plus review:pre from #3997, code-review:post from #5745) ────────────────────────────────
-const LOOP_POINTS = Object.freeze([
-  'discuss:pre',
-  'discuss:post',
-  'plan:pre',
-  'plan:post',
-  'execute:pre',
-  'execute:wave:pre',
-  'execute:wave:post',
-  'execute:post',
-  'verify:pre',
-  'verify:post',
-  'code-review:post',
-  'ship:pre',
-  'ship:post',
-  'review:pre',
-]);
+// ─── ADR-857 "Loop Extension Points" — the generated host contract's list ───────────────────────────
+const { LOOP_POINTS } = require('../gsd-core/bin/lib/loop-host-contract.cjs');
 
 // ─── ADR-857 Decision 4 — three hook kinds ───────────────────────────────────
 const HOOK_KINDS = Object.freeze(['step', 'contribution', 'gate']);

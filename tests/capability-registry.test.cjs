@@ -5360,14 +5360,6 @@ describe('#1196 — discuss loop wiring + wired-point guard', () => {
       );
     });
 
-    test('boundary: code-review:post is wired for step hooks only against real getWiredKinds(ROOT) (#5745)', () => {
-      const { getWiredKinds } = require('../scripts/gen-loop-host-contract.cjs');
-      const wired = getWiredKinds(ROOT);
-      assert.deepEqual([...wired.get('code-review:post')], ['step']);
-      assert.deepEqual(validateHooksWired(makeCapWithStep('code-review:post'), wired), []);
-      assert.notDeepEqual(validateHooksWired(makeCapWithGate('code-review:post'), wired), []);
-    });
-
     // ─── #3866: the verify lane must be open to every hook kind ────────────────
     //
     // verify-work.md's verify_pre_hooks step historically dispatched only

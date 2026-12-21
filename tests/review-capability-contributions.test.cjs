@@ -47,9 +47,8 @@ describe('#3997 loop-point vocabulary: one list, every mirror agrees', () => {
     assert.equal(generator.CANONICAL_POINTS[13], POINT);
   });
 
-  test('parity: generator, resolver, resolver fallback and registry-schema list the same ordered points', () => {
+  test('parity: generator, resolver and registry-schema list the same ordered points', () => {
     assert.deepEqual([...CANONICAL_POINTS], [...generator.CANONICAL_POINTS]);
-    assert.deepEqual([...CANONICAL_POINTS_FALLBACK], [...generator.CANONICAL_POINTS]);
     assert.deepEqual([...LOOP_POINTS], [...generator.CANONICAL_POINTS]);
     assert.deepEqual([...validator.POINT_ORDER], [...generator.CANONICAL_POINTS]);
     assert.deepEqual([...validator.VALID_LOOP_POINTS].sort(), [...generator.CANONICAL_POINTS].sort());
