@@ -1121,6 +1121,14 @@ describe('#5745 code-review:post', () => {
     const { errors } = load('>=1.25.0');
     assert.ok(errors.some((e) => /engines\.gsd/.test(e) && e.includes('code-review:post')), JSON.stringify(errors));
   });
+
+  test('the host workflow wires step hooks only; a gate there fails the registry build', () => {
+    const { getWiredKinds } = require('../scripts/gen-loop-host-contract.cjs');
+    const wired = getWiredKinds(ROOT);
+    assert.deepEqual([...wired.get('code-review:post')], ['step']);
+    const gateCap = { id: 'test-cap', role: 'feature', steps: [], contributions: [], gates: [{ point: 'code-review:post', check: { query: 'test-query' }, blocking: false, onError: 'skip' }], config: {} };
+    assert.match(validateHooksWired(gateCap, wired).join('; '), /code-review:post/);
+  });
 });
 
 // ─── 5. Registry shape from multiple capabilities ────────────────────────────

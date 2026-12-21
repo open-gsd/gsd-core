@@ -3385,33 +3385,30 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
     }
   });
 
-  test('block 2 renders code-review:post once per ledger write and never blocks (#5745)', { skip: !HAS_BASH }, () => {
+  test('block 2 renders code-review:post once per ledger write and never blocks (#5745)', { skip: !HAS_BASH }, (t) => {
     const fence = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
-    // The stub replaces the shim line: the render prints an envelope or fails, and config-get answers false.
-    const runBlock2 = (dir, render) => {
-      const stub = 'gsd_run() { case "$1 $2 $3" in "loop render-hooks code-review:post") ' + render +
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5745-post-'));
+    t.after(() => cleanup(dir));
+    const renderLog = path.join(dir, 'render.log');
+    const renders = () => fs.statSync(renderLog).size;
+    // The stub replaces the shim line: every post render appends one byte to the call log, then prints or fails; config-get answers false.
+    const runBlock2 = (render) => {
+      const stub = 'gsd_run() { case "$1 $2 $3" in "loop render-hooks code-review:post") printf x >> "$PHASE_DIR/render.log"; ' + render +
         ' ;; "query config-get commit_docs") echo false ;; esac; }';
       return runHook('-c', ['set -euo pipefail\n' + fence.replace(/^_GSD_SHIM_NAME=.*$/m, () => stub) + '\n'], {
         interpreter: 'bash',
         env: isolatedEnv({ home: dir, override: { PHASE_DIR: dir, PHASE_NUMBER: '1' } }),
-        timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
       });
     };
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5745-post-'));
-    try {
-      fs.writeFileSync(path.join(dir, '01-REVIEW.md'), ['---', 'phase: 01', 'status: issues_found', '---', '### CR-01: a finding'].join('\n'));
-      let res = runBlock2(dir, 'echo POST-ENVELOPE');
-      assert.strictEqual(res.exitCode, 0);
-      assert.deepStrictEqual(res.stdout.split('\n').filter((l) => l.startsWith('POST-')), ['POST-ENVELOPE'], 'a ledger write renders code-review:post');
-      res = runBlock2(dir, 'echo POST-ENVELOPE');
-      assert.strictEqual(res.exitCode, 0);
-      assert.deepStrictEqual(res.stdout.split('\n').filter((l) => l.startsWith('POST-')), [], 'an unchanged ledger renders nothing');
-      fs.unlinkSync(path.join(dir, '01-REVIEW-DISPOSITION.md'));
-      res = runBlock2(dir, 'return 1');
-      assert.strictEqual(res.exitCode, 0, 'a failing render never blocks');
-    } finally {
-      cleanup(dir);
-    }
+    fs.writeFileSync(renderLog, '');
+    fs.writeFileSync(path.join(dir, '01-REVIEW.md'), ['---', 'phase: 01', 'status: issues_found', '---', '### CR-01: a finding'].join('\n'));
+    assert.strictEqual(runBlock2('echo POST-ENVELOPE').exitCode, 0);
+    assert.strictEqual(renders(), 1, 'a ledger write renders code-review:post once');
+    assert.strictEqual(runBlock2('echo POST-ENVELOPE').exitCode, 0);
+    assert.strictEqual(renders(), 1, 'an unchanged ledger renders nothing');
+    fs.unlinkSync(path.join(dir, '01-REVIEW-DISPOSITION.md'));
+    assert.strictEqual(runBlock2('return 1').exitCode, 0, 'a failing render never blocks');
+    assert.strictEqual(renders(), 2, 'the failing render ran');
   });
 });
 
