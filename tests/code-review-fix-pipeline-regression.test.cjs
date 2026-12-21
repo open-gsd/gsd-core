@@ -1624,7 +1624,7 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
       ],
       env: isolatedEnv({ home: dir, override: { STUB_REVIEW: stubReview ?? '', STATE_FILE: path.join(dir, 'state.json') } }),
     });
-    return { ...JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), review: fs.readFileSync(review, 'utf8') };
+    return { dir, ...JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), review: fs.readFileSync(review, 'utf8') };
   }
 
   test('a re-review that writes nothing stops the loop before the fixer', { skip: BASH_SKIP }, (t) => {
@@ -1647,32 +1647,26 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
     assert.deepStrictEqual([r.newStatus, r.failed], ['clean', false]);
   });
 
-  // present_results runs in a later step, so it sees only the files the loop left behind.
-  function presentedStatus(t, backupBody, review = OLD_REVIEW) {
-    const dir = createTempDir('gsd-6916-present-');
-    t.after(() => cleanup(dir));
+  // present_results runs in a later step and a fresh shell: it sees only the files the loop left behind.
+  function presented(dir) {
     const fences = stepFences(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'present_results').join('\n');
     const fix = path.join(dir, '01-REVIEW-FIX.md');
     fs.writeFileSync(fix, '---\nstatus: all_fixed\n---\n');
-    fs.writeFileSync(path.join(dir, '01-REVIEW.md'), review);
-    fs.writeFileSync(path.join(dir, '01-REVIEW.iter1.md'), backupBody);
-    const state = path.join(dir, 'state');
-    runHook('-c', [`${fences}\nprintf '%s' "$FIX_STATUS" > "$STATE_FILE"`], {
+    const state = path.join(dir, 'present.txt');
+    runHook('-c', [`${fences}\nprintf '%s' "$UNVERIFIED" > "$STATE_FILE"`], {
       interpreter: 'bash',
-      env: isolatedEnv({ home: dir, override: { AUTO_MODE: 'true', FIX_REPORT_PATH: fix, REVIEW_PATH: path.join(dir, '01-REVIEW.md'), STATE_FILE: state } }),
+      env: isolatedEnv({ home: dir, override: { FIX_REPORT_PATH: fix, REVIEW_PATH: path.join(dir, '01-REVIEW.md'), STATE_FILE: state } }),
     });
     return fs.readFileSync(state, 'utf8');
   }
 
-  test('present_results reports the fixes unverified when REVIEW.md equals the last backup', { skip: BASH_SKIP }, (t) => {
-    assert.strictEqual(presentedStatus(t, OLD_REVIEW), 'unverified');
+  test('present_results reports the fixes unverified after a failed re-review', { skip: BASH_SKIP }, (t) => {
+    const loop = runLoop(t, null);
+    assert.strictEqual(presented(loop.dir), 'true');
+    assert.strictEqual(fs.existsSync(path.join(loop.dir, '01-REVIEW.unverified')), false, 'the marker is spent');
   });
 
-  test('present_results reports the fixes unverified when the re-review wrote no status', { skip: BASH_SKIP }, (t) => {
-    assert.strictEqual(presentedStatus(t, OLD_REVIEW, '---\n---\nnew\n'), 'unverified');
-  });
-
-  test('present_results keeps the fix status when the re-review replaced REVIEW.md', { skip: BASH_SKIP }, (t) => {
-    assert.strictEqual(presentedStatus(t, '---\nstatus: issues_found\n---\nolder\n', '---\nstatus: issues_found\n---\nnew\n'), 'all_fixed');
+  test('present_results keeps the fix status after a converged loop', { skip: BASH_SKIP }, (t) => {
+    assert.strictEqual(presented(runLoop(t, '---\nstatus: clean\n---\n').dir), 'false');
   });
 });
