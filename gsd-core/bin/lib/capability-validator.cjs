@@ -15,7 +15,7 @@
 
 const path = require('node:path');
 
-const { LOOP_HOST_CONTRACT, LOOP_POINTS } = require('./loop-host-contract.cjs');
+const { LOOP_HOST_CONTRACT } = require('./loop-host-contract.cjs');
 
 // ─── Shared schema-version constant ──────────────────────────────────────────
 
@@ -23,9 +23,24 @@ const SCHEMA_VERSION = '1';
 
 // ─── Loop Host Contract ───────────────────────────────────────────────────────
 
-// Canonical point order, derived from the generated contract (do NOT rely on Set insertion order).
+// Canonical point order — explicit constant (do NOT rely on Set insertion order).
 // Used for point-ordering semantics in consumes-satisfiability validation and topo-sort.
-const POINT_ORDER = LOOP_POINTS;
+const POINT_ORDER = [
+  'discuss:pre',
+  'discuss:post',
+  'plan:pre',
+  'plan:post',
+  'execute:pre',
+  'execute:wave:pre',
+  'execute:wave:post',
+  'execute:post',
+  'verify:pre',
+  'verify:post',
+  'code-review:post',
+  'ship:pre',
+  'ship:post',
+  'review:pre', // #3997 — pinned to the generated contract by tests/review-capability-contributions.test.cjs
+];
 
 // C1: Artifact availability — host-produced artifacts become available at their step's :post
 // point. Build a map: artifact → earliest POINT_ORDER index at which it is available.

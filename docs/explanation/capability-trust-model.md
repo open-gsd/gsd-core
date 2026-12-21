@@ -567,4 +567,4 @@ the code at all.
 - [ADR-2363 — Instruction surfaces](../adr/2363-capability-instruction-surface-trust.md) — why skill bodies are trusted and unscanned, and why content scanning was rejected
 - [Capability matrix](../reference/capability-matrix.md) — the generated catalogue of all capabilities
 - [PRD-1244 §6 — Out of scope](../prd/1244-capability-ecosystem.md#6-scope-160) — why sandboxing is explicitly out of scope
-- [ADR-857](../adr/857-capability-system.md) — the loop extension points; D7 and D8 extended by ADR-1244
+- [ADR-857](../adr/857-capability-system.md) — the 12 loop extension points; D7 and D8 extended by ADR-1244

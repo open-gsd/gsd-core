@@ -62,7 +62,7 @@ enforcing its block until the command uses `GSD_GATE_PHASE_*`.
 ## Step 2 — declare the gate
 
 Add a `gates` entry to your `capability.json`. Pick the loop `point` (one of
-the canonical points), set `blocking` and `onError`, and gate it on a
+the 12 canonical points), set `blocking` and `onError`, and gate it on a
 config key with `when`:
 
 ```json

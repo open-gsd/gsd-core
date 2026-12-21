@@ -167,6 +167,6 @@ before spawning it.
 - [Capability manifest → `taskContentResolver`](../reference/capability-manifest.md#taskcontentresolver) —
   the full field table
 - [`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md#the-executetask-point-a-different-shape) —
-  how `execute:task` differs from the loop extension points
+  how `execute:task` differs from the twelve loop extension points
 - [Develop a Capability for GSD 1.5+](develop-a-capability.md) — manifests, registry generation,
   and federated config
