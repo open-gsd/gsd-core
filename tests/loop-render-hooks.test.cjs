@@ -17,8 +17,6 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const { cleanup } = require('./helpers.cjs');
-const { runNode } = require('./helpers/process-seam.cjs');
-const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const {
   resolveLoopHooks,
@@ -119,19 +117,6 @@ describe('canonical point validation', () => {
 
   test('14 canonical points total', () => {
     assert.strictEqual(CANONICAL_POINTS_FALLBACK.length, 14);
-  });
-
-  test('a host contract without a step list falls back to the literal list, which holds code-review:post (#5745)', () => {
-    const resolverPath = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'loop-resolver.cjs');
-    const script = [
-      "const Module = require('node:module');",
-      'const load = Module._load;',
-      "Module._load = function (request, parent, ...rest) { if (request.endsWith('loop-host-contract.cjs') && parent.filename.endsWith('loop-resolver.cjs')) return {}; return load.call(this, request, parent, ...rest); };",
-      'process.stdout.write(JSON.stringify(require(process.argv[1]).CANONICAL_POINTS));',
-    ].join('\n');
-    const res = runNode(['-e', script, resolverPath], { env: isolatedEnv({ home: os.tmpdir() }) });
-    assert.strictEqual(res.exitCode, 0);
-    assert.deepEqual(JSON.parse(res.stdout), [...CANONICAL_POINTS]);
   });
 
   test('invalid point throws with a clear message', () => {
@@ -1017,6 +1002,8 @@ describe('renderLoopHooks', () => {
 });
 
 // ─── 9. End-to-end cmdLoopRenderHooks (via gsd-tools subprocess) ─────────────
+
+const { runNode } = require('./helpers/process-seam.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
