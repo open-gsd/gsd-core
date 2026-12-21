@@ -3402,10 +3402,10 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
       fs.writeFileSync(path.join(dir, '01-REVIEW.md'), ['---', 'phase: 01', 'status: issues_found', '---', '### CR-01: a finding'].join('\n'));
       let res = runBlock2(dir, 'echo POST-ENVELOPE');
       assert.strictEqual(res.exitCode, 0);
-      assert.match(res.stdout, /^POST-ENVELOPE$/m, 'a ledger write renders code-review:post');
+      assert.deepStrictEqual(res.stdout.split('\n').filter(Boolean), ['POST-ENVELOPE'], 'a ledger write renders code-review:post');
       res = runBlock2(dir, 'echo POST-ENVELOPE');
       assert.strictEqual(res.exitCode, 0);
-      assert.doesNotMatch(res.stdout, /POST-ENVELOPE/, 'an unchanged ledger renders nothing');
+      assert.deepStrictEqual(res.stdout.split('\n').filter(Boolean), [], 'an unchanged ledger renders nothing');
       fs.rmSync(path.join(dir, '01-REVIEW-DISPOSITION.md'));
       res = runBlock2(dir, 'return 1');
       assert.strictEqual(res.exitCode, 0, 'a failing render never blocks');
