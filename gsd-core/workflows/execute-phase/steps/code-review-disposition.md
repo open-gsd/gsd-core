@@ -1063,7 +1063,7 @@ printf '%s\n' "$_CRD_OUT"
 # code-review:post (#5745): rendered only when this run wrote the ledger, so two callers never dispatch one ledger state twice.
 if printf '%s\n' "$_CRD_OUT" | LC_ALL=C grep -q '^Code review disposition recorded:'; then
   CODE_REVIEW_POST_HOOKS_JSON=$(gsd_run loop render-hooks code-review:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || CODE_REVIEW_POST_HOOKS_JSON=""
-  printf 'CODE_REVIEW_POST_HOOKS_JSON=%s\n' "$CODE_REVIEW_POST_HOOKS_JSON"
+  [ -z "$CODE_REVIEW_POST_HOOKS_JSON" ] || printf 'CODE_REVIEW_POST_HOOKS_JSON=%s\n' "$CODE_REVIEW_POST_HOOKS_JSON"
 fi
 
 COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw 2>/dev/null || echo "true")
@@ -1074,4 +1074,4 @@ if [ "$COMMIT_DOCS" = "true" ] && [ -f "${DISPOSITION_FILE}" ] && [ ! -L "${DISP
 fi
 ```
 
-**`code-review:post` (#5745).** When the block above printed a `CODE_REVIEW_POST_HOOKS_JSON=` line with a non-empty value, read its `activeHooks` in-context and dispatch each `kind == "step"` hook per @gsd-core/references/loop-hook-dispatch.md, passing `PHASE_NUMBER`. No such line means this run did not change the ledger; an empty value means the render failed. Dispatch nothing in both cases. A failing hook records a warning and this step continues, whatever its `onError`.
+**`code-review:post` (#5745).** When the block above printed a `CODE_REVIEW_POST_HOOKS_JSON=` line, read its `activeHooks` in-context and dispatch each `kind == "step"` hook per @gsd-core/references/loop-hook-dispatch.md, passing `PHASE_NUMBER`. With no such line, dispatch nothing: the ledger did not change or the render failed. A failing hook records a warning and this step continues, whatever its `onError`.

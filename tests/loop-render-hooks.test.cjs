@@ -1004,7 +1004,6 @@ describe('renderLoopHooks', () => {
 // ─── 9. End-to-end cmdLoopRenderHooks (via gsd-tools subprocess) ─────────────
 
 const { runNode } = require('./helpers/process-seam.cjs');
-
 const ROOT = path.resolve(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
 

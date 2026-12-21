@@ -3,7 +3,7 @@
 Generic reference for consuming the `--raw` JSON output of `gsd_run loop render-hooks <point>`
 in any host-loop workflow. This document is point-agnostic — it applies to every loop
 extension point (discuss:pre, discuss:post, plan:pre, plan:post, execute:pre, execute:wave:pre,
-execute:wave:post, execute:post, verify:pre, verify:post, ship:pre, ship:post).
+execute:wave:post, execute:post, verify:pre, verify:post, code-review:post, ship:pre, ship:post).
 
 ## Envelope shape
 

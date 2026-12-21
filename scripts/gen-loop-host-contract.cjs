@@ -3,7 +3,7 @@
 
 /**
  * gen-loop-host-contract.cjs — generates gsd-core/bin/lib/loop-host-contract.cjs
- * from the <!-- gsd:loop-host ... --> blocks in the step workflows.
+ * from the <!-- gsd:loop-host ... --> blocks in the five step workflows.
  *
  * Usage:
  *   node scripts/gen-loop-host-contract.cjs              # print to stdout
@@ -12,7 +12,7 @@
  *
  * ADR-894 phase 3a-impl-2. Parses structured markers from workflow files,
  * cross-checks declared agent-roles against actual agent references in each
- * workflow, asserts that the union of all points equals the canonical points,
+ * workflow, asserts that the union of all points equals the 12 canonical points,
  * and emits a committed CommonJS module exporting the contract array.
  */
 
@@ -27,7 +27,7 @@ const ROOT = path.resolve(__dirname, '..');
 const WORKFLOWS_DIR = path.join(ROOT, 'gsd-core', 'workflows');
 const CONTRACT_PATH = path.join(ROOT, 'gsd-core', 'bin', 'lib', 'loop-host-contract.cjs');
 
-// The step workflows in pipeline order
+// The five step workflows in pipeline order
 const STEP_WORKFLOWS = [
   { file: 'discuss-phase.md', step: 'discuss' },
   {
@@ -319,11 +319,11 @@ function crossCheckRoleFamilies(step, agentRoles, fileName) {
   return errors;
 }
 
-// ─── points coverage assertion ────────────────────────────────────────────
+// ─── 12-points coverage assertion ────────────────────────────────────────────
 
 /**
  * Assert that the union of all points across all contract entries equals
- * exactly the canonical points (no more, no fewer), AND that each step
+ * exactly the 12 canonical points (no more, no fewer), AND that each step
  * declares exactly its own canonical points (FIX 1: per-step ownership).
  *
  * @param {{ step: string, points: string[] }[]} entries
@@ -367,7 +367,7 @@ function assertPointsCoverage(entries) {
   const canonical = new Set(CANONICAL_POINTS);
   for (const p of allPoints) {
     if (!canonical.has(p)) {
-      errors.push('declared point "' + p + '" is not in the canonical point set');
+      errors.push('declared point "' + p + '" is not in the canonical 13-point set');
     }
   }
   for (const p of canonical) {
@@ -381,7 +381,7 @@ function assertPointsCoverage(entries) {
 // ─── Contract builder ─────────────────────────────────────────────────────────
 
 /**
- * Read and parse all step workflows. Returns the contract array.
+ * Read and parse all five step workflows. Returns the contract array.
  * Throws on any parse or cross-check error.
  *
  * @param {string} [workflowsDir]  Override for testing
@@ -483,7 +483,7 @@ function buildContract(workflowsDir) {
     throw new Error('Loop host contract generation failed:\n' + allErrors.map((e) => '  ' + e).join('\n'));
   }
 
-  // Assert points coverage
+  // Assert 12-points coverage
   const pointErrors = assertPointsCoverage(contract);
   if (pointErrors.length > 0) {
     throw new Error('Loop host contract points coverage failed:\n' + pointErrors.map((e) => '  ' + e).join('\n'));

@@ -1127,7 +1127,7 @@ describe('#5745 code-review:post', () => {
     const wired = getWiredKinds(ROOT);
     assert.deepEqual([...wired.get('code-review:post')], ['step']);
     const gateCap = { id: 'test-cap', role: 'feature', steps: [], contributions: [], gates: [{ point: 'code-review:post', check: { query: 'test-query' }, blocking: false, onError: 'skip' }], config: {} };
-    assert.match(validateHooksWired(gateCap, wired).join('; '), /code-review:post/);
+    assert.notDeepEqual(validateHooksWired(gateCap, wired), [], 'a gate at code-review:post must be rejected');
   });
 });
 

@@ -3400,15 +3400,21 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
         env: isolatedEnv({ home: dir, override: { PHASE_DIR: dir, PHASE_NUMBER: '1' } }),
       });
     };
+    const postLine = 'CODE_REVIEW_POST_HOOKS_JSON=POST-ENVELOPE\n';
+    const ledger = path.join(dir, '01-REVIEW-DISPOSITION.md');
     fs.writeFileSync(renderLog, '');
     fs.writeFileSync(path.join(dir, '01-REVIEW.md'), ['---', 'phase: 01', 'status: issues_found', '---', '### CR-01: a finding'].join('\n'));
-    assert.strictEqual(runBlock2('echo POST-ENVELOPE').exitCode, 0);
+    const written = runBlock2('echo POST-ENVELOPE');
+    assert.strictEqual(written.exitCode, 0);
     assert.strictEqual(renders(), 1, 'a ledger write renders code-review:post once');
+    assert.strictEqual(written.stdout.slice(-postLine.length), postLine, 'the envelope is the last, labelled line');
     assert.strictEqual(runBlock2('echo POST-ENVELOPE').exitCode, 0);
     assert.strictEqual(renders(), 1, 'an unchanged ledger renders nothing');
-    fs.unlinkSync(path.join(dir, '01-REVIEW-DISPOSITION.md'));
-    assert.strictEqual(runBlock2('return 1').exitCode, 0, 'a failing render never blocks');
+    fs.unlinkSync(ledger);
+    const failed = runBlock2('return 1');
+    assert.strictEqual(failed.exitCode, 0, 'a failing render never blocks');
     assert.strictEqual(renders(), 2, 'the failing render ran');
+    assert.strictEqual(failed.stdout, written.stdout.slice(0, -postLine.length), 'a failed render prints no envelope line');
   });
 });
 
