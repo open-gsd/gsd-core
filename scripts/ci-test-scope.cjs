@@ -293,6 +293,8 @@ const RULES = [
       'tests/text-contracts.test.cjs',
       // #6577: agent-required-reading-consistency is now a text contract; its mutation cases live here.
       'tests/text-contracts.batch10.test.cjs',
+      // #6916: reviewer-read-before-write is a text contract over the agent copies; its mutation cases live here.
+      'tests/text-contracts.reviewer-read-before-write.test.cjs',
       'tests/docs-parity-live-registry.test.cjs',
     ],
   },
