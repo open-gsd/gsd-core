@@ -2,4 +2,4 @@
 type: Fixed
 pr: 6916
 ---
-**`/gsd-code-review --fix --auto` no longer treats a failed re-review as a clean pass** — the loop left the old REVIEW.md in place, the host refused the reviewer's Write, and the old status read as the new verdict; the loop now moves the old review aside and stops with the fixes marked unverified when the re-review writes none. (#6916)
+**`/gsd-code-review --fix --auto` no longer treats a failed re-review as a clean pass** — the host refused the reviewer's Write over the unread REVIEW.md, the old file stayed, and its old status read as the new verdict; the reviewer now Reads an existing REVIEW.md first, and the loop stops with a warning that the fixes are unverified when the re-review did not replace REVIEW.md. (#6916)

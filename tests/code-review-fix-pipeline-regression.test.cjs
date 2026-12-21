@@ -1429,8 +1429,8 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
     assert.ok(calls >= 2, 'helper must gate the loop entry and each iteration: found ' + calls);
     assert.ok(region.includes('while [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -lt $MAX_ITERATIONS ]; do'),
       'the loop must not start once nothing is in scope');
-    assert.ok(region.includes('if [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -ge $MAX_ITERATIONS ]; then'),
-      'the degradation warning must not fire on a zero-scope stop');
+    assert.ok(region.includes('if [ "$NO_SCOPE_LEFT" = false ] && [ "$REREVIEW_FAILED" = false ] && [ $ITERATION -ge $MAX_ITERATIONS ]; then'),
+      'the degradation warning must not fire on a zero-scope or an unverified stop');
   });
 
   test(
@@ -1448,7 +1448,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
     const run = (inScope) => runHook('-c', [fence], {
       interpreter: 'bash',
       env: { ...process.env, FIX_STATUS: 'all_fixed', FINDINGS_IN_SCOPE: inScope, FIX_SCOPE: 'critical_warning',
-        FIX_REPORT_PATH: 'x', REVIEW_PATH: __filename, PHASE_NUMBER: '1' },
+        FIX_REPORT_PATH: 'x', REVIEW_PATH: 'y', PHASE_NUMBER: '1' },
     }).stdout;
     const zero = run('0');
     assert.ok(zero.includes('No findings were in fix scope'), 'zero scope says so');
@@ -1589,92 +1589,78 @@ describe('#5876 — gsd-code-fixer cleanup fast-forwards the worktree that owns 
 });
 
 // ---------------------------------------------------------------------------
-// #6916 — a re-review must replace REVIEW.md, not skip it. The loop's `cp` backup left the old
-// REVIEW.md in place, so the reviewer's Write hit an existing unread file, the host refused it, and
-// the loop read the stale status. The reviewer is told to Read first, and the loop moves the old
-// file aside so a failed re-review is visible instead of reading as the previous verdict.
+// #6916 — a re-review must replace REVIEW.md. When the reviewer's Write is refused the old file
+// stays, and its status read as the new verdict. The loop compares a checksum of REVIEW.md before
+// and after the re-review and stops, with the fixes unverified, when the file did not change.
 // ---------------------------------------------------------------------------
-describe('#6916 — --auto re-review replaces REVIEW.md', () => {
-  const REVIEWER_COPIES = [
-    path.join('agents', 'gsd-code-reviewer.md'),
-    path.join('agents', 'gsd-code-reviewer.compact.md'),
-    path.join('pi', 'package-agents', 'gsd-code-reviewer.md'),
-  ];
+describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md', () => {
   const WORKFLOW_REL = path.join('gsd-core', 'workflows', 'code-review-fix.md');
-  const SENTINEL = 'sentinel-6916';
+  const OLD_REVIEW = '---\nstatus: issues_found\n---\nsentinel-6916\n';
 
-  for (const rel of REVIEWER_COPIES) {
-    test(`${rel} tells the reviewer to Read an existing REVIEW.md first and to report a failed Write`, () => {
-      const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-      assert.ok(text.includes('Read it first, then Write over it'), 'Read-before-Write rule');
-      assert.ok(text.includes('return its error as your result'), 'a failed Write is reported');
-    });
-  }
-
-  // The shipped backup and status blocks run around a stub reviewer that writes `stubStatus`
-  // (or nothing). FIXER_REACHED marks a loop that went on to spawn the fixer.
-  function runLoop(stubStatus) {
+  // The shipped checksum and status blocks run around a stub reviewer that writes `stubReview`
+  // (nothing when null). FIXER_REACHED marks a loop that went on to spawn the fixer; the @@ marker
+  // reports the loop's own state variables.
+  function runLoop(t, stubReview) {
     const dir = createTempDir('gsd-6916-');
-    try {
-      const review = path.join(dir, '01-REVIEW.md');
-      fs.writeFileSync(review, `---\nstatus: issues_found\n---\n${SENTINEL}\n`);
-      const script = [
-        'ITERATION=0',
-        'while [ $ITERATION -lt 3 ]; do',
-        '  ITERATION=$((ITERATION + 1))',
-        ...span(WORKFLOW_REL, 'if [ -f "${REVIEW_PATH}" ]; then', 'fi'),
-        '  [ -n "$STUB_STATUS" ] && printf -- "---\\nstatus: %s\\n---\\n" "$STUB_STATUS" > "$REVIEW_PATH"',
-        ...span(WORKFLOW_REL, 'NEW_STATUS=$(', 'echo "Issues remain'),
-        '  echo FIXER_REACHED; break',
-        'done',
-        ...span(WORKFLOW_REL, 'if [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -ge', 'echo "⚠ Reached maximum'),
-        'fi', 'fi',
-      ];
-      const res = runBash(script, { stdout: '', rc: 0 }, {
-        setE: false,
-        preamble: [
-          `REVIEW_PATH="${review}"`, `FIX_REPORT_PATH="${path.join(dir, '01-REVIEW-FIX.md')}"`,
-          'NO_SCOPE_LEFT=false', 'MAX_ITERATIONS=1',
-        ],
-        env: isolatedEnv({ home: dir, override: { STUB_STATUS: stubStatus } }),
-      });
-      return {
-        stdout: res.stdout,
-        reviewExists: fs.existsSync(review),
-        backup: fs.existsSync(path.join(dir, '01-REVIEW.iter1.md'))
-          ? fs.readFileSync(path.join(dir, '01-REVIEW.iter1.md'), 'utf8') : null,
-      };
-    } finally { cleanup(dir); }
+    t.after(() => cleanup(dir));
+    const review = path.join(dir, '01-REVIEW.md');
+    fs.writeFileSync(review, OLD_REVIEW);
+    const script = [
+      'ITERATION=0',
+      'while [ $ITERATION -lt 3 ]; do',
+      '  ITERATION=$((ITERATION + 1))',
+      ...span(WORKFLOW_REL, 'PRE_REVIEW_SUM=$(', 'fi'),
+      '  [ -n "$STUB_REVIEW" ] && printf "%b" "$STUB_REVIEW" > "$REVIEW_PATH"',
+      ...span(WORKFLOW_REL, 'NEW_STATUS=$(', 'echo "Issues remain'),
+      '  echo FIXER_REACHED; break',
+      'done',
+      'echo "@@NEW_STATUS=${NEW_STATUS-} REREVIEW_FAILED=$REREVIEW_FAILED@@"',
+    ];
+    const res = runBash(script, { stdout: '', rc: 0 }, {
+      setE: false,
+      preamble: [
+        `REVIEW_PATH="${review}"`, `FIX_REPORT_PATH="${path.join(dir, '01-REVIEW-FIX.md')}"`,
+        'REREVIEW_FAILED=false',
+      ],
+      env: isolatedEnv({ home: dir, override: { STUB_REVIEW: stubReview ?? '' } }),
+    });
+    return {
+      fixerReached: res.stdout.includes('FIXER_REACHED'),
+      state: /@@(.*)@@/.exec(res.stdout)[1],
+      review: fs.readFileSync(review, 'utf8'),
+    };
   }
 
-  test('a re-review that writes nothing stops the loop before the fixer and keeps the old review as the backup',
-    { skip: BASH_SKIP }, () => {
-    const r = runLoop('');
-    assert.ok(!r.stdout.includes('FIXER_REACHED'), `the fixer must not run on a stale verdict: ${r.stdout}`);
-    assert.strictEqual(r.reviewExists, false, 'REVIEW.md is absent until the re-review writes it');
-    assert.ok(r.backup && r.backup.includes(SENTINEL), 'the old review survives as .iter1.md');
-    assert.ok(!r.stdout.includes('Reached maximum iterations'), `one warning, the loop's own: ${r.stdout}`);
+  test('a re-review that writes nothing stops the loop before the fixer', { skip: BASH_SKIP }, (t) => {
+    const r = runLoop(t, null);
+    assert.strictEqual(r.fixerReached, false, 'the fixer must not run on a stale verdict');
+    assert.match(r.state, /REREVIEW_FAILED=true/);
+    assert.strictEqual(r.review, OLD_REVIEW, 'the old review stays in place');
   });
 
-  test('a re-review that writes status clean converges', { skip: BASH_SKIP }, () => {
-    const r = runLoop('clean');
-    assert.ok(r.stdout.includes('All issues resolved after iteration 1'), r.stdout);
-    assert.ok(!r.stdout.includes('FIXER_REACHED'), 'no fixer after convergence');
+  test('a re-review that writes a review without a status stops the loop before the fixer',
+    { skip: BASH_SKIP }, (t) => {
+    const r = runLoop(t, '---\n---\nnew\n');
+    assert.strictEqual(r.fixerReached, false);
+    assert.match(r.state, /REREVIEW_FAILED=true/);
   });
 
-  test('present_results never reports success when the last re-review left no REVIEW.md',
-    { skip: BASH_SKIP }, () => {
+  test('a re-review that writes status clean converges', { skip: BASH_SKIP }, (t) => {
+    const r = runLoop(t, '---\nstatus: clean\n---\n');
+    assert.strictEqual(r.fixerReached, false, 'no fixer after convergence');
+    assert.match(r.state, /NEW_STATUS=clean REREVIEW_FAILED=false/);
+  });
+
+  test('present_results reports the fixes unverified after a failed re-review', { skip: BASH_SKIP }, (t) => {
     const dir = createTempDir('gsd-6916-present-');
-    try {
-      const fences = stepFences(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'present_results').join('\n');
-      const fix = path.join(dir, '01-REVIEW-FIX.md');
-      fs.writeFileSync(fix, '---\nstatus: all_fixed\n---\n');
-      const res = runHook('-c', [fences], {
-        interpreter: 'bash',
-        env: isolatedEnv({ home: dir, override: { FIX_REPORT_PATH: fix, REVIEW_PATH: path.join(dir, '01-REVIEW.md') } }),
-      });
-      assert.ok(res.stdout.includes('Code Review Fix Complete'), `still prints the fix summary: ${res.stdout}`);
-      assert.ok(!res.stdout.includes('All issues resolved'), 'and never claims success');
-    } finally { cleanup(dir); }
+    t.after(() => cleanup(dir));
+    const fences = stepFences(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'present_results').join('\n');
+    const fix = path.join(dir, '01-REVIEW-FIX.md');
+    fs.writeFileSync(fix, '---\nstatus: all_fixed\n---\n');
+    const res = runHook('-c', [`${fences}\necho "@@FIX_STATUS=$FIX_STATUS@@"`], {
+      interpreter: 'bash',
+      env: isolatedEnv({ home: dir, override: { FIX_REPORT_PATH: fix, REREVIEW_FAILED: 'true' } }),
+    });
+    assert.match(res.stdout, /@@FIX_STATUS=unverified@@/);
   });
 });

@@ -302,6 +302,7 @@ if [ "$AUTO_MODE" = "true" ]; then
     [ "$_gsd_n" = "0" ]
   }
   NO_SCOPE_LEFT=false
+  REREVIEW_FAILED=false
   if _gsd_fix_scope_empty "${FIX_REPORT_PATH}"; then
     NO_SCOPE_LEFT=true
     echo "No findings in fix scope (${FIX_SCOPE}) — skipping the re-review loop. Out-of-scope findings remain in ${REVIEW_PATH}."
@@ -319,9 +320,11 @@ if [ "$AUTO_MODE" = "true" ]; then
     # Re-review using same depth and file scope as original review
     echo "Re-reviewing phase ${PHASE_ARG} at ${REVIEW_DEPTH} depth..."
     
-    # #6916: move REVIEW.md (re-review creates it); copy REVIEW-FIX.md
+    # Backup previous REVIEW.md and REVIEW-FIX.md before overwriting
+    # #6916: the checksum tells a replaced REVIEW.md from one whose Write the host refused.
+    PRE_REVIEW_SUM=$(cksum < "${REVIEW_PATH}" 2>/dev/null || true)
     if [ -f "${REVIEW_PATH}" ]; then
-      mv "${REVIEW_PATH}" "${REVIEW_PATH%.md}.iter${ITERATION}.md" || { echo "Warning: could not move ${REVIEW_PATH} aside. Stopping auto-loop."; break; }
+      cp "${REVIEW_PATH}" "${REVIEW_PATH%.md}.iter${ITERATION}.md" 2>/dev/null || true
     fi
     if [ -f "${FIX_REPORT_PATH}" ]; then
       cp "${FIX_REPORT_PATH}" "${FIX_REPORT_PATH%.md}.iter${ITERATION}.md" 2>/dev/null || true
@@ -338,7 +341,7 @@ if [ "$AUTO_MODE" = "true" ]; then
     fi
     
     # Spawn gsd-code-reviewer agent to re-review (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)
-    # (This creates REVIEW_PATH with latest review state)
+    # (This overwrites REVIEW_PATH with latest review state)
     # #5019: re-surface the lane evidence code-review.md persisted; absent => prompt unchanged.
     LANE_EVIDENCE=$(gsd_run lane-evidence-read "$REVIEW_PATH" || true)
     # The prompt below starts with exactly what this prints (nothing: no evidence).
@@ -370,8 +373,11 @@ ${AGENT_SKILLS_REVIEWER}")
       }
     " 2>/dev/null)
     
-    if [ -z "$NEW_STATUS" ] || [ "$NEW_STATUS" = "unknown" ]; then
-      echo "Warning: Iteration ${ITERATION} re-review wrote no valid ${REVIEW_PATH}; fixes unverified. Stopping auto-loop."
+    if [ -z "$NEW_STATUS" ] || [ "$NEW_STATUS" = "unknown" ] \
+      || [ "$(cksum < "${REVIEW_PATH}" 2>/dev/null)" = "$PRE_REVIEW_SUM" ]; then
+      REREVIEW_FAILED=true
+      echo "Warning: Iteration ${ITERATION} re-review did not replace ${REVIEW_PATH};"
+      echo "fixes unverified. Stopping auto-loop."
       break
     fi
     if [ "$NEW_STATUS" = "clean" ]; then
@@ -422,7 +428,7 @@ ${AGENT_SKILLS_FIXER}")
   # every finding was fixed — telling the operator the opposite of what happened, on the one path
   # where the cap and convergence coincide. Convergence is re-derived from the review the loop left
   # behind, the same signal cleanup_iteration_backups reads, so the two cannot disagree.
-  if [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -ge $MAX_ITERATIONS ]; then
+  if [ "$NO_SCOPE_LEFT" = false ] && [ "$REREVIEW_FAILED" = false ] && [ $ITERATION -ge $MAX_ITERATIONS ]; then
     LOOP_END_STATUS=$(REVIEW_PATH="${REVIEW_PATH}" node -e "
       const fs = require('fs');
       try {
@@ -431,7 +437,7 @@ ${AGENT_SKILLS_FIXER}")
         console.log(match && /status:\s*(\S+)/.test(match[1]) ? match[1].match(/status:\s*(\S+)/)[1] : 'unknown');
       } catch (e) { console.log('unknown'); }
     " 2>/dev/null)
-    if [ "$LOOP_END_STATUS" = clean ] || [ "$LOOP_END_STATUS" = unknown ]; then
+    if [ "$LOOP_END_STATUS" = "clean" ]; then
       # SILENT on convergence, deliberately. The loop's own break already printed "All issues
       # resolved after iteration N" on its way out, and reaching the cap does not make that less
       # true — adding a second success line here printed both, which is noise the first cut shipped.
@@ -452,7 +458,7 @@ fi
 
 Key design decisions for --auto (addresses ALL review HIGH concerns):
 1. **Re-review scope**: Uses REVIEW_FILES_ARRAY from original REVIEW.md frontmatter, falling back to full phase scope. Scope is NOT lost between iterations. Uses portable while-read loop (bash 3.2+ compatible, handles spaces in paths).
-2. **Artifact semantics**: Each re-review recreates REVIEW.md. REVIEW-FIX.md is overwritten by each fixer iteration (latest fix state with iteration count). There is ONE final version of each artifact, not per-iteration copies.
+2. **Artifact semantics**: REVIEW.md is overwritten by each re-review (latest review state). REVIEW-FIX.md is overwritten by each fixer iteration (latest fix state with iteration count). There is ONE final version of each artifact, not per-iteration copies.
    Backup files (.iterN.md) preserve history for post-mortem analysis if iterations degrade. On
    successful convergence (#3190) the backups are spent scratch and removed; on degradation (hit
    MAX_ITERATIONS / fixer failure) they are retained for post-mortem. With `commit_docs` on, both
@@ -465,7 +471,7 @@ Key design decisions for --auto (addresses ALL review HIGH concerns):
    one per iteration (plus a separate one for the backups, see above). In --auto the
    fix-report commit also stages the converged REVIEW.md alongside REVIEW-FIX.md (#3190), so the
    two committed artifacts agree — the initial code-review commit held iteration-1 REVIEW.md
-   content, and the --auto re-review loop recreated it each iteration. In --auto, REVIEW.md is also
+   content, and the --auto re-review loop overwrote it each iteration. In --auto, REVIEW.md is also
    committed when the fix report is invalid or missing (#5527); the malformed report is never
    staged.
 </step>
@@ -503,7 +509,7 @@ else
 fi
 
 if [ "$COMMIT_DOCS" = "true" ]; then
-  # #3190: --auto's re-review loop recreated REVIEW.md each iteration
+  # #3190: --auto's re-review loop overwrote REVIEW.md each iteration
   # (auto_iteration_loop), but the only prior REVIEW.md commit is the
   # initial code-review pass (iteration-1 content). Stage the converged
   # REVIEW.md alongside REVIEW-FIX.md in this single docs commit so the two
@@ -709,6 +715,8 @@ FINDINGS_IN_SCOPE=$(echo "$FIX_FRONTMATTER" | grep "^findings_in_scope:" | cut -
 FIXED_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^fixed:" | cut -d: -f2 | xargs)
 SKIPPED_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^skipped:" | cut -d: -f2 | xargs)
 ITERATION_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^iteration:" | cut -d: -f2 | xargs)
+# #6916: a re-review that did not replace REVIEW.md leaves the fixes unverified.
+[ "${REREVIEW_FAILED:-}" = true ] && FIX_STATUS=unverified
 ```
 
 Display formatted inline summary:
@@ -745,13 +753,24 @@ if [ "${FINDINGS_IN_SCOPE:-}" = "0" ]; then
     echo "  /gsd:code-review ${PHASE_NUMBER} --fix --all  — Include them in the fix scope"
     echo ""
   fi
-elif [ "$FIX_STATUS" = "all_fixed" ] && [ -f "${REVIEW_PATH}" ]; then
+elif [ "$FIX_STATUS" = "all_fixed" ]; then
   echo "✓ All issues resolved."
   echo ""
   echo "Full report: ${FIX_REPORT_PATH}"
   echo ""
   echo "Next step:"
   echo "  /gsd:verify-work  — Verify phase completion"
+  echo ""
+fi
+```
+
+If status is "unverified":
+```bash
+if [ "$FIX_STATUS" = "unverified" ]; then
+  echo "⚠ Fixes unverified: the last re-review did not replace ${REVIEW_PATH}."
+  echo ""
+  echo "Next step:"
+  echo "  /gsd:code-review ${PHASE_NUMBER}  — Re-review code"
   echo ""
 fi
 ```
