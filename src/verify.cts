@@ -527,7 +527,8 @@ function pipefailSwitch(command: string): boolean | null {
 // The programs whose status replaces the gating command's.
 const PIPED_GATE_FILTERS: ReadonlySet<string> = new Set(['tail', 'head', 'grep']);
 // Text filters. A `grep` fed by these alone is not flagged: they are the
-// shapes of the #429 `grep -v '^#' | grep -c token` recipe and of the #968
+// shapes of the per-language `grep -vE '<comment pattern>' f | grep -c token`
+// filters (#6884; the legacy `grep -v '^#'` form of #429 included) and of the #968
 // region-scoped gate (`sed -n … | grep`, `awk … | grep`; `cat` / `tac` are the
 // file-wide producers that scanner names).
 const TEXT_FILTER_PRODUCERS: ReadonlySet<string> = new Set(['grep', 'sed', 'awk', 'cat', 'tac']);
