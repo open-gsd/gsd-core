@@ -283,6 +283,7 @@ These govern the system as it stands. Cite these.
 | [ADR-5057](5057-one-owner-per-workflow-verdict.md) | One owner per workflow verdict — phase status, verification, gates, runtime activation, planning writes | Accepted | — |
 | [ADR-5559](5559-pi-agent-role-dispatch.md) | Agent-role dispatch on Pi — a GSD-owned `gsd_dispatch` tool that runs each role in an isolated `pi` child process | Accepted | — |
 | [ADR-5812](5812-worktree-residue-removal-guards.md) | Residue-removal guard standard for `worktree.reap-orphans` | Accepted | — |
+| [ADR-6222](6222-security-audit-milestone-reminder.md) | Security-audit milestone-close reminder — opt-in workflow key with a tool-agnostic advisory banner | Accepted | — |
 | [ADR-7025](7025-autopause-host-hooks-and-clear-handoff.md) | Autopause — a capability owns its behavior, `hooks.json` owns hook registration, and a per-process pending record carries the pause-to-resume handshake | Accepted | — |
 
 ### Proposed
