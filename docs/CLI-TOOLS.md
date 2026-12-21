@@ -58,7 +58,7 @@ Regenerate the manifest with `npm run gen:cli-surface-manifest`. `npm run lint:g
 | `list` | `--name a b c`. The values run until the command's next list flag, and repeated runs merge. |
 | `multiword` | `--name some words`. The words run until the next `--` token and are joined with spaces. |
 
-A command whose manifest entry lists `eq` also accepts those flags as `--name=<value>`. The flags listed under `nonEmpty` must have a value whenever they are passed; `emptyValue` and `emptyEq` name the ones for which a literal empty value (`--name ''`, `--name=`) still counts as a value. When a flag is repeated, the first occurrence wins. A command with `passthroughAfter: "--"` does not check anything after a literal `--`.
+A command whose manifest entry lists `eq` also accepts those flags as `--name=<value>`. The flags listed under `nonEmpty` must have a value whenever they are passed; `emptyValue` and `emptyEq` name the ones for which a literal empty value (`--name ''`, `--name=`) still counts as a value. When a flag is repeated, the first occurrence wins, except for the flags listed under `single` (`singleFlags` in `src/cli-surface.cts`): each of those may occur once, and a second occurrence (`--name <value>`, a bare `--name`, or `--name=<value>` when the flag is also listed under `eq`) is a usage error, even when both give the same value. A command with `passthroughAfter: "--"` does not check anything after a literal `--`.
 
 A declared command rejects bad arguments before it does any work. Each rejection exits non-zero with reason `usage`, which `--json-errors` reports as `reason: "usage"`:
 
@@ -67,6 +67,7 @@ A declared command rejects bad arguments before it does any work. Each rejection
 | A flag the command does not declare | the flag, and the flags it accepts |
 | A required flag missing, or given an empty value | `missing required flag --name` |
 | A flag that must not be empty given without a value | `Missing value for --name` |
+| A `single` flag given more than once | `--name given more than once` |
 | A positional word the command does not take | the word |
 
 Commands listed under `undeclared` in the manifest still parse their own flags. Their declarations land in [#6088](https://github.com/open-gsd/gsd-core/issues/6088), [#6089](https://github.com/open-gsd/gsd-core/issues/6089) and [#6090](https://github.com/open-gsd/gsd-core/issues/6090); the last one removes the `undeclared` list.
@@ -253,7 +254,8 @@ Manage phases — directories, numbering, and roadmap sync.
 
 ```bash
 # Find phase directory by number
-node gsd-tools.cjs find-phase <phase>
+# (--milestone: only that milestone's phases, see "find-phase --milestone" below)
+node gsd-tools.cjs find-phase <phase> [--milestone <version>]
 
 # Calculate next decimal phase number for insertions
 # (bracket convention: canonical two-digit sub-phase, see below)
@@ -382,6 +384,30 @@ directory. It excludes both `999.*` (backlog) and `0-*` (pre-milestone)
 directories via the same canonical sentinel predicate `phases list` uses —
 previously its own regex excluded `999` but not `0`, so a `0-*` directory was
 archived with the rest.
+
+### `find-phase --milestone` (one milestone's phases)
+
+Without the flag, `find-phase` searches the active `phases/`, then every
+`milestones/v*-phases/` archive, oldest first, and answers the first directory
+that matches. After `--reset-phase-numbers` several milestones reuse the same
+numbers, so that answer can belong to another milestone.
+
+`--milestone <version>` (or `--milestone=<version>`, written `1.0` or `v1.0`)
+searches only that milestone's phases:
+
+- its archive, `milestones/v<version>-phases/`;
+- the active `phases/`, only when `<version>` is the current milestone (the one
+  `STATE.md` / `ROADMAP.md` name). When no current milestone can be read, the
+  active phases are not searched.
+
+`ambiguous_matches` and `searched_directories` cover that scope only; a scope
+with no directory on disk searches nothing and answers `found: false` with
+`searched_directories: []`. A value that is not a milestone version (no leading
+digit after the optional `v`, a path separator, whitespace), an empty value, or
+`--milestone` given twice, or `--milestone` with no phase before it, is a
+`usage` error and nothing is searched. Other
+tokens after the phase are ignored, with or without the flag, as before.
+`/gsd-audit-milestone` resolves each phase with `--milestone "v${VERSION#v}"`.
 
 ### `find-phase` plan/summary counts (live vs physical)
 
@@ -1627,6 +1653,19 @@ node gsd-tools.cjs init transition
 node gsd-tools.cjs init execute-phase <phase> --ws <name>
 node gsd-tools.cjs init plan-phase <phase> --ws <name>
 ```
+
+**Phase resolution in the phase verbs** (ADR-7241): `execute-phase`, `plan-phase`, `verify-work`, `phase-op`, `code-review`, `review` and `discuss-phase-assumptions` resolve `<phase>` through the phase locator's resolver, the same one every other phase-reading command uses:
+
+| What the reference matches | `phase_found` | `phase_dir` | Notes |
+|---|---|---|---|
+| One directory in `.planning/phases/` | `true` | that directory | Wins over any archive. `phase_name` is the ROADMAP name, else the directory name. |
+| Several directories in `.planning/phases/` | `false` | `null` | `ambiguous_matches` lists the directory names. |
+| No active directory; one archived directory; the current ROADMAP does not list the phase | `true` | the archived directory | Flat `milestones/vX.Y-phases/` and `milestones/ws-*/phases/` archives are both searched. |
+| No active directory; directories in more than one archive (or several in one) | `false` | `null` | `ambiguous_matches` lists their project-relative paths. The newest archive is not chosen for you. |
+| No active directory; the current ROADMAP lists the phase | `true` | `null` | The phase is not created yet, even if an earlier milestone's archive used the same number. |
+| A reference with another project's code (`OTHER-01` when `project_code` is `PROJ`) | `false` unless a directory or ROADMAP heading names `OTHER-01` exactly | `null` | Never falls back to the bare number. |
+
+`review` has no `phase_found` key; it reports `phase_dir: null` and `ambiguous_matches` the same way. `phase-op` keeps its short ambiguity payload (`phase_found`, `phase_dir`, `phase_number`, `phase_name`, `ambiguous_matches`, `warning`). The other verbs keep their full payload and add `ambiguous_matches`. Commands that need a directory, such as `phase list-plans`, `phase complete` and `scaffold`, treat an ambiguous phase as not found and never act on the project root. The ROADMAP row does not apply to them: an archived directory the current ROADMAP lists still resolves for those commands.
 
 **Large payload handling:** When output exceeds ~50KB, the CLI writes to a temp file and returns `@file:/tmp/gsd-init-XXXXX.json`. Workflows check for the `@file:` prefix and read from disk:
 

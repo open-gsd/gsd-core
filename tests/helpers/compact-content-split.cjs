@@ -403,7 +403,8 @@ function parseBoundaryMoveTrailerValues(values) {
  * Read `Boundary-Move-Declared` commit trailers over `<merge-base>..<headRef>`
  * (never `<baseRef>..<headRef>` — a two-dot range would let the diff and the
  * commit range being checked disagree about what "this PR" means, the same
- * correction ADR-3942 made for its own ack trailers).
+ * correction ADR-3942 made for its own ack trailers). When the range is exactly one commit
+ * whose parent is the merge-base, its message body's strict-format declaration lines are read too (#7287).
  *
  * Fails closed: an uncomputable merge-base (shallow clone, unrelated
  * histories, a bad ref) THROWS — never returns an empty Map, which would
@@ -453,7 +454,40 @@ function readBoundaryMoveTrailers({ baseRef, headRef = 'HEAD', cwd = REPO_ROOT, 
     for (const v of field.split(BOUNDARY_VALUE_SEP)) if (v !== '') values.push(v);
   }
 
-  return parseBoundaryMoveTrailerValues(values);
+  // The merge queue's test commit for a squash-merge repo is a single commit whose
+  // parent is the base tip, with the PR title plus the PR's concatenated commit
+  // bodies as its message. The declaring commit is not an ancestor of that test
+  // commit, so its trailer sits outside the range above, and the declaration text
+  // survives only column-0 mid-message in the squash message — where git's trailer
+  // parser never looks (#7287). When the range is exactly that shape — one commit,
+  // whose parent is the merge-base — also read strict-format declaration lines from
+  // that commit's full message body and feed them through the same parser. A
+  // multi-commit range (an ordinary PR context) is not scanned, so an
+  // already-merged squash commit sitting in a wider range can never lend its
+  // declaration. Fail-closed is preserved: an uncomputable range throws above, and
+  // a message with no declaration lines yields nothing.
+  let bodyValues = [];
+  try {
+    const rangeShas = boundaryTrailerGit(['log', `${mergeBase}..${headRef}`, '--format=%H'], { cwd, timeoutMs })
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (rangeShas.length === 1) {
+      const parents = boundaryTrailerGit(['log', '-1', '--format=%P', rangeShas[0]], { cwd, timeoutMs }).trim();
+      if (parents.split(' ')[0] === mergeBase) {
+        const bodyDeclaration = new RegExp(`^${ACK_TRAILER_BOUNDARY_MOVE}:[ \\t]+(.*)$`);
+        const body = boundaryTrailerGit(['log', '-1', '--format=%B', rangeShas[0]], { cwd, timeoutMs });
+        for (const line of body.replace(/\r/g, '').split('\n')) {
+          const m = bodyDeclaration.exec(line);
+          if (m && m[1].trim() !== '') bodyValues.push(m[1]);
+        }
+      }
+    }
+  } catch (err) {
+    throw new Error(`boundary-move-trailer: could not read the squash-commit shape or message body over the range: ${err.message}`);
+  }
+
+  return parseBoundaryMoveTrailerValues([...values, ...bodyValues]);
 }
 
 /**
