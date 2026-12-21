@@ -183,5 +183,5 @@ Each phase is its own `approved-*` issue under #857 (an approved epic does not a
 - **Point and host.** Step `code-review` (orchestration family) lives in the shared `code-review-disposition.md` step file. It runs right after `<NN>-REVIEW-DISPOSITION.md` is written, so a step at `ship:pre` may consume the ledger.
 - **Single dispatch.** The step renders the point only when the run wrote the ledger. An unchanged, skipped or refused run renders nothing, so two callers never dispatch one ledger state twice.
 - **Advisory, step-only.** A failing hook records a warning and the step continues. A `gate` or `contribution` there fails the registry build.
-- **Additive.** The point is appended without renaming any existing point. Its `engines.gsd` floor is 1.26.0.
+- **Additive.** The step inserts the point in pipeline order between `verify:post` and `ship:pre`. It renames no existing point. Its `engines.gsd` floor is 1.26.0.
 - **One owner.** `EXPECTED_POINTS_BY_STEP` in `scripts/gen-loop-host-contract.cjs` owns the point list. Every other module reads it through the generated `LOOP_POINTS`.

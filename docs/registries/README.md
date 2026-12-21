@@ -60,7 +60,7 @@ Every entry is one JSON object in `docs/registries/capabilities.json`, `docs/reg
 
 | Field | Required | Meaning |
 |---|---|---|
-| `loopExtensionPoints` | yes, non-empty | Subset of the Loop Extension Points (`LOOP_POINTS` in `scripts/registry-schema.cjs`) the capability registers on. |
+| `loopExtensionPoints` | yes, non-empty | Subset of the Loop Extension Points (`LOOP_POINTS` in `scripts/registry-schema.cjs`; values listed in [Valid `point` values](../reference/capability-manifest.md#valid-point-values)) the capability registers on. |
 | `hookKinds` | yes | Subset of `step`, `contribution`, `gate` — the hook kind registered at each point above. |
 | `configKeys` | yes | Array of federated config keys the capability owns (may be empty). |
 | `requires` | yes | Array of other Capability ids this capability depends on (may be empty). |
