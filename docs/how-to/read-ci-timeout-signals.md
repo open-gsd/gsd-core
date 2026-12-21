@@ -195,7 +195,7 @@ A bounded child that runs to its timeout used to fail as `null !== 0`. Every spa
 slow or killed spawn leaves a line in the uploaded `test-timings-<os>-job<n>` artifact.
 
 1. Open the artifact's `.jsonl` and find lines with `"type":"seam:spawn-stall"`. A spawn is
-   recorded when it took 2 s or longer (`GSD_SEAM_SLOW_SPAWN_MS` changes the bound), was killed, or used at least half of its own timeout (a near-miss). Every shared bound is 5 s or more, so with the default threshold a near-miss adds no records; it adds the fields below to records already written, and adds records only for a bound under 4 s or a raised `GSD_SEAM_SLOW_SPAWN_MS`. Each record carries `boundFraction` (duration divided by timeout, floored to three decimals) and `nearMiss`. A class creeping toward its bound shows as a rising `boundFraction`.
+   recorded when it took 2 s or longer (`GSD_SEAM_SLOW_SPAWN_MS` changes the bound), was killed, or used at least half of its own timeout (a near-miss). Every shared bound is 5 s or more, so with the default threshold a near-miss adds no records; it adds the fields below to records already written, and adds records only for a bound under 4 s or a raised `GSD_SEAM_SLOW_SPAWN_MS`. Each record carries `boundFraction` (duration divided by timeout, floored to three decimals) and `nearMiss`. A record from `runSeamAsync` or `runGitAsync` has no bound: `timeoutMs` is `null`, `boundFraction` is 0 and `nearMiss` is false. A class creeping toward its bound shows as a rising `boundFraction`.
 2. Read `file` (the test file), `command` and `argv` (first three arguments), `outcome`
    (`timed_out`, `killed`, `exited`), `signal`, `durationMs`, `timeoutMs`, `pid`, and the UTC
    `startedAt`/`endedAt`.
