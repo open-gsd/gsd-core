@@ -3394,6 +3394,7 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
       return runHook('-c', ['set -euo pipefail\n' + fence.replace(/^_GSD_SHIM_NAME=.*$/m, () => stub) + '\n'], {
         interpreter: 'bash',
         env: { ...process.env, PHASE_DIR: dir, PHASE_NUMBER: '1' },
+        timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
       });
     };
     const postEnvelopes = (res) => res.stdout.split('\n')
