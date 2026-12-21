@@ -422,12 +422,9 @@ ${AGENT_SKILLS_FIXER}")
     fi
   done
   
-  # After loop completes. The iteration COUNTER alone does not distinguish degradation from success:
-  # a loop that converges on the final iteration exits with ITERATION == MAX_ITERATIONS and printed
-  # "Reached maximum iterations. Remaining issues documented in REVIEW-FIX.md" over a run in which
-  # every finding was fixed — telling the operator the opposite of what happened, on the one path
-  # where the cap and convergence coincide. Convergence is re-derived from the review the loop left
-  # behind, the same signal cleanup_iteration_backups reads, so the two cannot disagree.
+  # After loop completes. The iteration COUNTER alone cannot tell degradation from success: a loop
+  # that converges on the final iteration also exits with ITERATION == MAX_ITERATIONS. Convergence
+  # is re-derived from the review the loop left behind, the signal cleanup_iteration_backups reads.
   if [ "$NO_SCOPE_LEFT" = false ] && [ "$REREVIEW_FAILED" = false ] && [ $ITERATION -ge $MAX_ITERATIONS ]; then
     LOOP_END_STATUS=$(REVIEW_PATH="${REVIEW_PATH}" node -e "
       const fs = require('fs');
@@ -438,11 +435,7 @@ ${AGENT_SKILLS_FIXER}")
       } catch (e) { console.log('unknown'); }
     " 2>/dev/null)
     if [ "$LOOP_END_STATUS" = "clean" ]; then
-      # SILENT on convergence, deliberately. The loop's own break already printed "All issues
-      # resolved after iteration N" on its way out, and reaching the cap does not make that less
-      # true — adding a second success line here printed both, which is noise the first cut shipped.
-      # What this branch exists for is to NOT print the degradation warning; saying nothing is the
-      # whole behaviour.
+      # Silent on convergence: the loop printed "All issues resolved"; skip the warning.
       :
     else
       echo ""
@@ -768,8 +761,6 @@ If status is "unverified":
 ```bash
 if [ "$FIX_STATUS" = "unverified" ]; then
   echo "⚠ Fixes unverified: the last re-review did not replace ${REVIEW_PATH}."
-  echo ""
-  echo "Next step:"
   echo "  /gsd:code-review ${PHASE_NUMBER}  — Re-review code"
   echo ""
 fi
