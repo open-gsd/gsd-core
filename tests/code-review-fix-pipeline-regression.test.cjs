@@ -1600,12 +1600,14 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
   // The shipped checksum and status blocks run around a stub reviewer that writes `stubReview`
   // (nothing when null). The script writes the loop's state variables to a JSON file; FIXER=true
   // marks a loop that went on to spawn the fixer.
-  function runLoop(t, stubReview) {
+  function runLoop(t, stubReview, staleMarker = false) {
     const dir = createTempDir('gsd-6916-');
     t.after(() => cleanup(dir));
+    if (staleMarker) fs.writeFileSync(path.join(dir, '01-REVIEW.unverified'), '');
     const review = path.join(dir, '01-REVIEW.md');
     fs.writeFileSync(review, OLD_REVIEW);
     const script = [
+      ...span(WORKFLOW_REL, 'REREVIEW_FAILED=false', 'rm "'),
       'ITERATION=0', 'FIXER=false',
       'while [ $ITERATION -lt 3 ]; do',
       '  ITERATION=$((ITERATION + 1))',
@@ -1620,7 +1622,6 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
       setE: false,
       preamble: [
         `REVIEW_PATH="${review}"`, `FIX_REPORT_PATH="${path.join(dir, '01-REVIEW-FIX.md')}"`,
-        'REREVIEW_FAILED=false',
       ],
       env: isolatedEnv({ home: dir, override: { STUB_REVIEW: stubReview ?? '', STATE_FILE: path.join(dir, 'state.json') } }),
     });
@@ -1664,6 +1665,10 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
     const loop = runLoop(t, null);
     assert.strictEqual(presented(loop.dir), 'true');
     assert.strictEqual(fs.existsSync(path.join(loop.dir, '01-REVIEW.unverified')), false, 'the marker is spent');
+  });
+
+  test('a marker left by an interrupted run does not taint a converged loop', { skip: BASH_SKIP }, (t) => {
+    assert.strictEqual(presented(runLoop(t, '---\nstatus: clean\n---\n', true).dir), 'false');
   });
 
   test('present_results keeps the fix status after a converged loop', { skip: BASH_SKIP }, (t) => {

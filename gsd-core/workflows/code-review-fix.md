@@ -303,6 +303,7 @@ if [ "$AUTO_MODE" = "true" ]; then
   }
   NO_SCOPE_LEFT=false
   REREVIEW_FAILED=false
+  rm "${REVIEW_PATH%.md}.unverified" 2>/dev/null
   if _gsd_fix_scope_empty "${FIX_REPORT_PATH}"; then
     NO_SCOPE_LEFT=true
     echo "No findings in fix scope (${FIX_SCOPE}) — skipping the re-review loop. Out-of-scope findings remain in ${REVIEW_PATH}."
@@ -321,7 +322,7 @@ if [ "$AUTO_MODE" = "true" ]; then
     echo "Re-reviewing phase ${PHASE_ARG} at ${REVIEW_DEPTH} depth..."
     
     # Backup previous REVIEW.md and REVIEW-FIX.md before overwriting
-    # #6916: an unchanged checksum after the re-review means the Write was refused.
+    # #6916: an unchanged checksum after the re-review = a refused Write.
     PRE_REVIEW_SUM=$(cksum < "${REVIEW_PATH}" 2>/dev/null || true)
     if [ -f "${REVIEW_PATH}" ]; then
       cp "${REVIEW_PATH}" "${REVIEW_PATH%.md}.iter${ITERATION}.md" 2>/dev/null || true
@@ -377,7 +378,7 @@ ${AGENT_SKILLS_REVIEWER}")
       || [ "$(cksum < "${REVIEW_PATH}" 2>/dev/null)" = "$PRE_REVIEW_SUM" ]; then
       REREVIEW_FAILED=true; : > "${REVIEW_PATH%.md}.unverified"
       echo "Warning: Iteration ${ITERATION} re-review did not replace ${REVIEW_PATH};"
-      echo "fixes unverified. Stopping."
+      echo "Fixes unverified."
       break
     fi
     if [ "$NEW_STATUS" = "clean" ]; then
@@ -708,7 +709,7 @@ FINDINGS_IN_SCOPE=$(echo "$FIX_FRONTMATTER" | grep "^findings_in_scope:" | cut -
 FIXED_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^fixed:" | cut -d: -f2 | xargs)
 SKIPPED_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^skipped:" | cut -d: -f2 | xargs)
 ITERATION_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^iteration:" | cut -d: -f2 | xargs)
-# #6916: the loop's marker for a failed re-review (shell state is per step).
+# #6916: marker of a failed re-review (shell state is per step).
 UNVERIFIED=false
 if [ -f "${REVIEW_PATH%.md}.unverified" ]; then UNVERIFIED=true; rm -f "${REVIEW_PATH%.md}.unverified"; fi
 ```
@@ -731,7 +732,7 @@ if [ "$AUTO_MODE" = "true" ]; then
   echo "  Iterations:      ${ITERATION_COUNT}"
 fi
 echo "  Status:          ${FIX_STATUS}"
-[ "$UNVERIFIED" = true ] && echo "  Unverified:      REVIEW.md not replaced; run /gsd:code-review ${PHASE_NUMBER}"
+[ "$UNVERIFIED" = true ] && echo "  Unverified:      REVIEW.md not replaced; /gsd:code-review ${PHASE_NUMBER}"
 echo ""
 echo "───────────────────────────────────────────────────────────────"
 echo ""
