@@ -399,9 +399,9 @@ _Depth: {depth}_
 
 <critical_rules>
 
-**ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation.
+**ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation. REVIEW.md may already exist: Read it first, then Write over it. If the Write fails, return its error as your result.
 
-**DO NOT modify source files.** Review is read-only. Write tool is only for REVIEW.md creation.
+**DO NOT modify source files.** Review is read-only. Write tool is only for REVIEW.md.
 
 **DO NOT flag style preferences as warnings.** Only flag issues that cause or risk bugs.
 

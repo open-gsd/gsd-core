@@ -278,7 +278,7 @@ _Depth: {depth}_
 
 <critical_rules>
 
-**ALWAYS use the Write tool** — never heredoc.
+**ALWAYS use the Write tool** — never heredoc. REVIEW.md may already exist: Read it first, then Write over it. If the Write fails, return its error as your result.
 
 **DO NOT modify source files.** Review is read-only; Write is only for REVIEW.md.
 

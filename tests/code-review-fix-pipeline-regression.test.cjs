@@ -62,18 +62,21 @@ const lines = require('./helpers/lines.cjs');
 // local/no-adhoc-markdown-parsing, and a bare \n against readFileSync content trips
 // local/no-crlf-fragile-split (Windows autocrlf yields \r\n). Same shape as bashFences() in
 // tests/code-review-pipeline-regression.test.cjs, which solved this first.
-function stepFence(src, name) {
+function stepFences(src, name) {
   const open = src.indexOf(`<step name="${name}">`);
   assert.notStrictEqual(open, -1, `step "${name}" not found`);
   const close = src.indexOf('</step>', open);
   const lines = src.slice(open, close).replace(/\r\n/g, '\n').split('\n');
+  const fences = [];
   let start = -1;
   for (let i = 0; i < lines.length; i++) {
     if (start === -1 && /^```bash\s*$/.test(lines[i])) { start = i + 1; continue; }
-    if (start !== -1 && /^```\s*$/.test(lines[i])) return lines.slice(start, i).join('\n');
+    if (start !== -1 && /^```\s*$/.test(lines[i])) { fences.push(lines.slice(start, i).join('\n')); start = -1; }
   }
-  assert.fail(`step "${name}" carries no bash fence`);
+  assert.ok(fences.length > 0, `step "${name}" carries no bash fence`);
+  return fences;
 }
+const stepFence = (src, name) => stepFences(src, name)[0];
 const laneSandbox = require('./helpers/lane-sandbox.cjs');
 // The helper loads lane-evidence.cjs (new in this PR) so a tree without it still loads this file.
 const { persistLaneEvidence, readLaneEvidence, laneStatePath } = laneSandbox.laneEvidence;
@@ -1445,7 +1448,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
     const run = (inScope) => runHook('-c', [fence], {
       interpreter: 'bash',
       env: { ...process.env, FIX_STATUS: 'all_fixed', FINDINGS_IN_SCOPE: inScope, FIX_SCOPE: 'critical_warning',
-        FIX_REPORT_PATH: 'x', REVIEW_PATH: 'y', PHASE_NUMBER: '1' },
+        FIX_REPORT_PATH: 'x', REVIEW_PATH: __filename, PHASE_NUMBER: '1' },
     }).stdout;
     const zero = run('0');
     assert.ok(zero.includes('No findings were in fix scope'), 'zero scope says so');
@@ -1583,4 +1586,95 @@ describe('#5876 — gsd-code-fixer cleanup fast-forwards the worktree that owns 
       });
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// #6916 — a re-review must replace REVIEW.md, not skip it. The loop's `cp` backup left the old
+// REVIEW.md in place, so the reviewer's Write hit an existing unread file, the host refused it, and
+// the loop read the stale status. The reviewer is told to Read first, and the loop moves the old
+// file aside so a failed re-review is visible instead of reading as the previous verdict.
+// ---------------------------------------------------------------------------
+describe('#6916 — --auto re-review replaces REVIEW.md', () => {
+  const REVIEWER_COPIES = [
+    path.join('agents', 'gsd-code-reviewer.md'),
+    path.join('agents', 'gsd-code-reviewer.compact.md'),
+    path.join('pi', 'package-agents', 'gsd-code-reviewer.md'),
+  ];
+  const WORKFLOW_REL = path.join('gsd-core', 'workflows', 'code-review-fix.md');
+  const SENTINEL = 'sentinel-6916';
+
+  for (const rel of REVIEWER_COPIES) {
+    test(`${rel} tells the reviewer to Read an existing REVIEW.md first and to report a failed Write`, () => {
+      const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+      assert.ok(text.includes('Read it first, then Write over it'), 'Read-before-Write rule');
+      assert.ok(text.includes('return its error as your result'), 'a failed Write is reported');
+    });
+  }
+
+  // The shipped backup and status blocks run around a stub reviewer that writes `stubStatus`
+  // (or nothing). FIXER_REACHED marks a loop that went on to spawn the fixer.
+  function runLoop(stubStatus) {
+    const dir = createTempDir('gsd-6916-');
+    try {
+      const review = path.join(dir, '01-REVIEW.md');
+      fs.writeFileSync(review, `---\nstatus: issues_found\n---\n${SENTINEL}\n`);
+      const script = [
+        'ITERATION=0',
+        'while [ $ITERATION -lt 3 ]; do',
+        '  ITERATION=$((ITERATION + 1))',
+        ...span(WORKFLOW_REL, 'if [ -f "${REVIEW_PATH}" ]; then', 'fi'),
+        '  [ -n "$STUB_STATUS" ] && printf -- "---\\nstatus: %s\\n---\\n" "$STUB_STATUS" > "$REVIEW_PATH"',
+        ...span(WORKFLOW_REL, 'NEW_STATUS=$(', 'echo "Issues remain'),
+        '  echo FIXER_REACHED; break',
+        'done',
+        ...span(WORKFLOW_REL, 'if [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -ge', 'echo "⚠ Reached maximum'),
+        'fi', 'fi',
+      ];
+      const res = runBash(script, { stdout: '', rc: 0 }, {
+        setE: false,
+        preamble: [
+          `REVIEW_PATH="${review}"`, `FIX_REPORT_PATH="${path.join(dir, '01-REVIEW-FIX.md')}"`,
+          'NO_SCOPE_LEFT=false', 'MAX_ITERATIONS=1',
+        ],
+        env: isolatedEnv({ home: dir, override: { STUB_STATUS: stubStatus } }),
+      });
+      return {
+        stdout: res.stdout,
+        reviewExists: fs.existsSync(review),
+        backup: fs.existsSync(path.join(dir, '01-REVIEW.iter1.md'))
+          ? fs.readFileSync(path.join(dir, '01-REVIEW.iter1.md'), 'utf8') : null,
+      };
+    } finally { cleanup(dir); }
+  }
+
+  test('a re-review that writes nothing stops the loop before the fixer and keeps the old review as the backup',
+    { skip: BASH_SKIP }, () => {
+    const r = runLoop('');
+    assert.ok(!r.stdout.includes('FIXER_REACHED'), `the fixer must not run on a stale verdict: ${r.stdout}`);
+    assert.strictEqual(r.reviewExists, false, 'REVIEW.md is absent until the re-review writes it');
+    assert.ok(r.backup && r.backup.includes(SENTINEL), 'the old review survives as .iter1.md');
+    assert.ok(!r.stdout.includes('Reached maximum iterations'), `one warning, the loop's own: ${r.stdout}`);
+  });
+
+  test('a re-review that writes status clean converges', { skip: BASH_SKIP }, () => {
+    const r = runLoop('clean');
+    assert.ok(r.stdout.includes('All issues resolved after iteration 1'), r.stdout);
+    assert.ok(!r.stdout.includes('FIXER_REACHED'), 'no fixer after convergence');
+  });
+
+  test('present_results never reports success when the last re-review left no REVIEW.md',
+    { skip: BASH_SKIP }, () => {
+    const dir = createTempDir('gsd-6916-present-');
+    try {
+      const fences = stepFences(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'present_results').join('\n');
+      const fix = path.join(dir, '01-REVIEW-FIX.md');
+      fs.writeFileSync(fix, '---\nstatus: all_fixed\n---\n');
+      const res = runHook('-c', [fences], {
+        interpreter: 'bash',
+        env: isolatedEnv({ home: dir, override: { FIX_REPORT_PATH: fix, REVIEW_PATH: path.join(dir, '01-REVIEW.md') } }),
+      });
+      assert.ok(res.stdout.includes('Code Review Fix Complete'), `still prints the fix summary: ${res.stdout}`);
+      assert.ok(!res.stdout.includes('All issues resolved'), 'and never claims success');
+    } finally { cleanup(dir); }
+  });
 });
