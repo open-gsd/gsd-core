@@ -110,6 +110,7 @@ const {
   editCurrentMilestone,
   findMilestoneScopeHeadingLines,
   getMilestoneInfo,
+  sameMilestoneVersion,
   // #5679: the STATE.md milestone read getMilestoneInfo itself uses, and the
   // archive-aware owner of a ROADMAP offset.
   readStateMilestoneScalar,
@@ -613,9 +614,39 @@ function cmdPhaseTddApplicable(ctx: ProjectContext, args: string[], raw: boolean
   );
 }
 
-function cmdFindPhase(ctx: ProjectContext, phase: string, raw: boolean): void {
+/**
+ * #6978: a `find-phase --milestone` value: a milestone version written `1.0` or `v1.0` (a leading digit after the
+ * optional `v`, then letters, digits, `.`, `_` or `-`; the archive grammar `milestones/v<version>-phases/` admits only a
+ * digit-led version). It is compared with directory names and never joined into a path.
+ */
+const FIND_PHASE_MILESTONE_RE = /^[vV]?\d[A-Za-z0-9._-]{0,62}$/;
+
+/**
+ * #6978: the milestone a `find-phase --milestone` names, or null without the flag. The CLI seam has already refused a
+ * missing, empty or second value.
+ */
+function findPhaseMilestone(milestone: string | null | undefined): string | null {
+  if (milestone == null) return null;
+  if (!FIND_PHASE_MILESTONE_RE.test(milestone)) {
+    error(`find-phase: --milestone ${JSON.stringify(milestone.slice(0, 80))} is not a milestone version; write it 1.0 or v1.0`, ERROR_REASON.USAGE);
+  }
+  return milestone;
+}
+
+function cmdFindPhase(
+  ctx: ProjectContext,
+  phase: string,
+  raw: boolean,
+  options: { milestone?: string | null } = {},
+): void {
   requireProjectContext(ctx, 'cmdFindPhase');
   const cwd = ctx.projectRoot;
+  // #6978: refused before anything is searched. With --milestone the phase slot must hold a phase, not the flag (no
+  // phase given) or another flag; without it a flag-shaped phase is looked up as before.
+  const milestone = findPhaseMilestone(options.milestone);
+  if (milestone !== null && (!phase || phase.startsWith('--'))) {
+    error('find-phase: --milestone needs a phase first: find-phase <phase> --milestone <version>', ERROR_REASON.USAGE);
+  }
   if (!phase) {
     error('phase identifier required');
   }
@@ -646,12 +677,18 @@ function cmdFindPhase(ctx: ProjectContext, phase: string, raw: boolean): void {
 
   const searchDirs: string[] = [];
   const flatPhasesDir = path.join(planBase, 'phases');
-  if (fs.existsSync(flatPhasesDir)) searchDirs.push(flatPhasesDir);
+  // #6978: with --milestone, the active phases belong to the scope only when the milestone is the current one; an
+  // unresolvable current milestone matches none.
+  const currentMilestone = milestone === null ? null : getMilestoneInfo(ctx).value?.version ?? null;
+  const activeInScope = milestone === null || (currentMilestone !== null && sameMilestoneVersion(currentMilestone, milestone));
+  if (activeInScope && fs.existsSync(flatPhasesDir)) searchDirs.push(flatPhasesDir);
   try {
     const milestonesDir = path.join(planBase, 'milestones');
     const entries = fs
       .readdirSync(milestonesDir, { withFileTypes: true })
       .filter((e) => e.isDirectory() && /^v\d+.*-phases$/.test(e.name))
+      // #6978: with --milestone, only that milestone's archive.
+      .filter((e) => milestone === null || sameMilestoneVersion(e.name.slice(0, -'-phases'.length), milestone))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     for (const e of entries) {
       searchDirs.push(path.join(milestonesDir, e.name));

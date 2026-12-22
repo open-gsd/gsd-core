@@ -10,7 +10,9 @@
 // #6943's `skipped` (ADR-3180 Amendment 11), which has no report, so only where its SUMMARY lists the requirement; under
 // `passed`, a `? NEEDS HUMAN` requirement row gives partial, with no catch-all `passed` row above it. The output schema's
 // `verification_status` lists the same set plus the audit's own `orphaned`. The set is read from the owner, so a member
-// it gains or loses is a finding here until the workflow follows.
+// it gains or loses is a finding here until the workflow follows. #6978: step 2 resolves each phase with
+// `find-phase --milestone "v${VERSION#v}"`, stopping on a failure, so the phase-lookup owner scopes the answer to the
+// audited milestone; step 2 does not filter that answer by matching PHASE_DIR against a milestone archive itself.
 
 const { loadLib } = require('./lib/load-lib.cjs');
 
@@ -22,6 +24,10 @@ const TABLE = 'gsd-core/bin/lib/markdown-table.cjs';
 // failure.
 const OWNER_READ = /^VERIFICATION=\$\(gsd_run query verification\.status "[^"\n]+"\) \|\| \{ [^\n]*exit 1; \}$/m;
 const OWNER_CALL = /gsd_run query verification\.status\b/g;
+// #6978: the phase lookup, scoped to the audited milestone (its version as the quoted v-prefixed `VERSION`), stopping
+// on a failure; and a filter of its answer by archive (a `case` on PHASE_DIR, or a milestone-archive glob).
+const FIND_READ = /^FOUND=\$\(gsd_run query find-phase [^\n]*--milestone "v\$\{VERSION#v\}"[^\n]*\) \|\| \{ [^\n]*exit 1; \}$/m;
+const ARCHIVE_FILTER = /\bcase "?\$\{?PHASE_DIR\}?"? in\b|\*\/milestones\/v/;
 const fieldRead = (name, field) => new RegExp(`^${name}=\\$\\(_gsd_field "\\$VERIFICATION" ${field}\\) \\|\\| \\{ [^\\n]*exit 1; \\}$`, 'm');
 const STATUS_READ = fieldRead('VERIFICATION_STATUS', 'status');
 const NEXT_READS = [fieldRead('NEXT_ACTION', 'next_action'), fieldRead('NEXT_COMMAND', 'next_command')];
@@ -115,6 +121,8 @@ function buildCheck({
 
     doc
       .slice('## 2. Read All Phase Verifications', '## 3. ')
+      .has(FIND_READ, 'step 2 must resolve each phase with find-phase --milestone "v${VERSION#v}", stopping on a failure')
+      .lacks(ARCHIVE_FILTER, "step 2 must not filter find-phase's answer by milestone archive; --milestone scopes it")
       .has(OWNER_READ, 'step 2 must read each phase from verification.status into VERIFICATION, stopping on a failure')
       .has(STATUS_READ, "step 2 must take the status from the owner's answer, stopping on a failure")
       .has(NEXT_READS[0], "step 2 must take next_action from the owner's answer, stopping on a failure")

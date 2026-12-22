@@ -29,7 +29,7 @@ const path = require('node:path');
 const fc = require('fast-check');
 const { runHook, runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { toLegacyResult, gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, createTempGitProject, cleanup, readFileNormalized } = require('./helpers.cjs');
 const { findShellFencedMatches } = require('./helpers/shell-doc-scan.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -185,7 +185,6 @@ describe('Bug 1 — compute_file_scope SUMMARY parser', () => {
 
     const result = runHook('-n', ['-c', script], {
       interpreter: 'bash',
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assert.equal(result.exitCode, 0, `bash rejected the shipped fence:\n${result.stderr}`);
@@ -236,7 +235,6 @@ describe('Bug 1 — compute_file_scope SUMMARY parser', () => {
       const result = toLegacyResult(runHook('-c', [script, 'bash'], {
         interpreter: 'bash',
         env: { ...process.env, SUMMARY_PATH: shellSummary },
-        timeoutMs: PROBE_TIMEOUT_MS,
       }));
       assert.equal(result.status, 0, result.stderr);
       assert.deepStrictEqual(result.stdout.trim().split('\n'), [dollarPath, backtickPath, quotePath]);
@@ -767,7 +765,6 @@ describe('Bug 4 (#2352) — compute_file_scope tilde-path expansion', () => {
       runHook('-c', [script, 'bash', ...files], {
         interpreter: 'bash',
         env: isolatedEnv({ home: homeDir }),
-        timeoutMs: PROBE_TIMEOUT_MS,
       })
     );
   }
@@ -1276,7 +1273,6 @@ function runShippedDisposition({ reviewText, priorText, fixText, iterFixText, pa
     }
     // Bounded by construction via the process seam — an unbounded spawn is an indefinite hang.
     const res = runNode(['-e', shippedDispositionScript()], {
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: {
         ...process.env,
         REVIEW_FILE: reviewPath,
@@ -1495,7 +1491,6 @@ describe('#3829 — code_review_gate per-finding disposition record', () => {
       const reviewText = ['---', 'status: issues_found', '---', '', '### CR-01: a finding'].join('\n');
       fs.writeFileSync(reviewPath, reviewText);
       const res = runNode(['-e', shippedDispositionScript()], {
-        timeoutMs: PROBE_TIMEOUT_MS,
         env: {
           ...process.env,
           REVIEW_FILE: reviewPath,
@@ -2586,7 +2581,7 @@ describe('#3861 round 2 — the shell-sharing guard, EXECUTED', () => {
         const env = { ...process.env, PHASE_DIR: dir, PHASE_NUMBER: phaseNumber, RUNTIME_DIR: ROOT };
         for (const k of ['PADDED', 'REVIEW_FILE', 'DISPOSITION_FILE', 'FIX_REPORT_FILE']) delete env[k];
         const res = runHook('-c', ['set -euo pipefail\n' + fence + '\n'], {
-          interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS, env,
+          interpreter: 'bash', env,
         });
         assert.strictEqual(res.outcome, OUTCOME.EXITED, 'the block must run to completion');
         assert.strictEqual(res.exitCode, 0, 'advisory: it must not abort' + drawn + ': ' + res.stderr);
@@ -2652,7 +2647,6 @@ function runShippedGateCounts({ reviewText, padded = '01', writeReview = true, m
     const script = 'set -euo pipefail\n' + fence + '\n';
     const res = runHook('-c', [script], {
       interpreter: 'bash',
-      timeoutMs: PROBE_TIMEOUT_MS,
       // `Number(padded)` is deliberate for the integer case (strips the leading zero the way a
       // caller's parsed phase_number does) but must not mangle a DOTTED phase: Number('03.1') is
       // 3.1, which is what we want, while a non-numeric padded value would become NaN.
@@ -2731,7 +2725,6 @@ describe('#3861 round 2 — the ledger write refuses a non-regular file', () => 
     return dir;
   };
   const runAt = (dir) => runNode(['-e', shippedDispositionScript()], {
-    timeoutMs: PROBE_TIMEOUT_MS,
     env: {
       ...process.env,
       REVIEW_FILE: path.join(dir, '03-REVIEW.md'),
@@ -2785,7 +2778,7 @@ describe('#3861 round 2 — the ledger write refuses a non-regular file', () => 
     try {
       // Through the process seam, like every other spawn in this file.
       const fifoPath = path.join(dir, '03-REVIEW-DISPOSITION.md');
-      runHook('-c', ['mkfifo "$1"', '_', fifoPath], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+      runHook('-c', ['mkfifo "$1"', '_', fifoPath], { interpreter: 'bash' });
       // GATE ON WHAT WAS CREATED, never on mkfifo's exit code. On the Windows lane mkfifo EXISTS
       // and exits 0 while producing something that is not a FIFO, so an exit-code guard let this
       // test run against an ordinary path: the ledger wrote normally and the assertion below
@@ -3373,7 +3366,7 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
   test('block 2 names the same distinction: unparsed for a read file, none for an absent one', { skip: !HAS_BASH }, () => {
     const script = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
     const runBlock2 = (dir, padded) => runHook('-c', ['set -euo pipefail\n' + script + '\n'], {
-      interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS,
+      interpreter: 'bash',
       env: { ...process.env, PHASE_DIR: dir, PHASE_NUMBER: String(Number(padded)) },
     });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-unparsed-'));
@@ -3412,7 +3405,7 @@ describe('#3861 round 12 — block 2 does not compute a shortfall from a self-co
   const runBlock2 = (dir) => {
     const script = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
     return runHook('-c', ['set -euo pipefail\n' + script + '\n'], {
-      interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS,
+      interpreter: 'bash',
       env: { ...process.env, PHASE_DIR: dir, PHASE_NUMBER: '1' },
     });
   };
@@ -3906,7 +3899,7 @@ describe('#3861 round 1 — the tests must run what BASH would run', () => {
       // `printf %s` with the SAME double-quoted string the step uses: whatever bash does to it
       // on the way to node, it does here too.
       const probe = 'printf %s "' + quoted + '" > ' + JSON.stringify(out) + '\n';
-      const res = runHook('-c', [probe], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+      const res = runHook('-c', [probe], { interpreter: 'bash' });
       assert.strictEqual(res.outcome, OUTCOME.EXITED, 'the probe must run to completion');
       assert.strictEqual(
         res.stderr.trim(), '',
@@ -3938,7 +3931,6 @@ describe('#3861 round 1 — the tests must run what BASH would run', () => {
       const script = 'set -euo pipefail\n' + fence.slice(0, cut) + '\nprintf "PROCEEDED\\n"\n';
       const res = runHook('-c', [script], {
         interpreter: 'bash',
-        timeoutMs: PROBE_TIMEOUT_MS,
         env: { ...process.env, PHASE_DIR: dir, PHASE_NUMBER: '1' },
       });
       assert.strictEqual(res.outcome, OUTCOME.EXITED, 'the guard must run to completion');
@@ -4487,7 +4479,6 @@ describe('#3861 round 1 — an absent review still reconciles', () => {
       fs.writeFileSync(dispPath, ['| CR-01 | critical | deferred | waiting on ADR-9 |',
         '| WR-09 | warning | open | - |'].join('\n'));
       const res = runNode(['-e', shippedDispositionScript()], {
-        timeoutMs: PROBE_TIMEOUT_MS,
         env: {
           ...process.env,
           REVIEW_FILE: path.join(dir, '01-REVIEW.md'),   // deliberately absent
@@ -4581,7 +4572,6 @@ describe('#3829 — the step\'s REVIEW.md lookup resolves a letter-suffixed phas
       interpreter: 'bash',
       input: script,
       env: { ...process.env, ...env },
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     // A timeout, kill or spawn failure has no status; reject it rather than return a null status.
     assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);

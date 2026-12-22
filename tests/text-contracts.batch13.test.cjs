@@ -174,7 +174,9 @@ describe('verifier-fingerprint-version (#6811)', () => {
  * matrix keys every row on that set, with a row per member, satisfied only from a member that completes the phase
  * (`verificationCompletesPhase`: `passed`, and #6943's `skipped`, which has no report, so only where its SUMMARY lists
  * the requirement) and, under `passed`, a row for a `? NEEDS HUMAN` requirement that no catch-all `passed` row above it
- * shadows; the schema lists the same set plus `orphaned`.
+ * shadows; the schema lists the same set plus `orphaned`. #6978: step 2 resolves each phase with
+ * `find-phase --milestone "v${VERSION#v}"`, with a hard stop, and no longer filters find-phase's answer by matching
+ * PHASE_DIR against a milestone archive itself.
  * The real workflow passes; each edit below breaks one rule and must be a finding. The `(control)` rows pass without
  * #6812 too: they pin the contract's own plumbing, not the fix.
  */
@@ -207,6 +209,9 @@ describe('audit-milestone-verification-owner (#6812)', () => {
   const replaceLine = (pattern, to) => (text) => text.replace(pattern, to);
   const OWNER_LINE = /^(VERIFICATION=\$\(gsd_run query verification\.status "[^"]+"\)) \|\| \{.*\}$/m;
   const fieldLine = (field) => new RegExp(`^([A-Z_]+=\\$\\(_gsd_field "\\$VERIFICATION" ${field}\\)) \\|\\| \\{.*\\}$`, 'm');
+  const FIND_LINE = /^(FOUND=\$\(gsd_run query find-phase [^\n]*\)) \|\| \{.*\}$/m;
+  const ARCHIVE_FILTER = 'case "$PHASE_DIR" in\n  */milestones/v"${VERSION#v}"-phases/*) ;;\n  */milestones/v*-phases/*) PHASE_DIR= ;;\nesac';
+  const afterAmbiguousStop = (line) => replaceLine(/^(\[ -z "\$AMBIGUOUS" \] \|\|.*\n)/m, (_, stop) => `${stop}${line}\n`);
   const afterOwnerRead = (line) => replaceLine(/^(VERIFICATION_STATUS=\$\(_gsd_field "\$VERIFICATION" status\).*\n)/m, `$1${line}\n`);
   const matrixRow = (status) => new RegExp(`^\\| ${status} +\\|.*\\n`, 'gm');
   const reportRow = (row) => new RegExp(`^(\\| passed +\\| \`${escapeRegex(row)}\` *\\|.*)\\*\\*[a-z]+\\*\\*(.*)$`, 'm');
@@ -233,6 +238,13 @@ describe('audit-milestone-verification-owner (#6812)', () => {
     ['the status is read from the report instead of the owner', replaceLine(fieldLine('status'), 'VERIFICATION_STATUS=$$(_gsd_field "$$REPORT" status) || { echo unreadable >&2; exit 1; }'), STEP2],
     ['the next_action read is removed', replaceLine(/^NEXT_ACTION=.*\n/m, ''), STEP2],
     ['the next_command read is removed', replaceLine(/^NEXT_COMMAND=.*\n/m, ''), STEP2],
+    ['the find-phase read is removed', replaceLine(/^FOUND=\$\(gsd_run query find-phase.*\n/m, ''), STEP2],
+    ['find-phase is asked without --milestone', replaceLine(/ --milestone "v\$\{VERSION#v\}"/, ''), STEP2],
+    ['find-phase is asked for a fixed milestone', replaceLine(/--milestone "v\$\{VERSION#v\}"/, () => '--milestone v1.0'), STEP2],
+    ['find-phase is asked for the milestone unquoted', replaceLine(/--milestone "v\$\{VERSION#v\}"/, () => '--milestone v${VERSION#v}'), STEP2],
+    ['the hard stop on the find-phase read is removed', replaceLine(FIND_LINE, '$1'), STEP2],
+    ["the block's own archive filter on PHASE_DIR is restored", afterAmbiguousStop(ARCHIVE_FILTER), STEP2],
+    ["a glob of another milestone's archive is matched against PHASE_DIR", afterAmbiguousStop('[[ "$PHASE_DIR" == */milestones/v*-phases/* ]] && PHASE_DIR='), STEP2],
     ...MEMBERS.map((m) => [`${m} is dropped from the step 2 list`, dropFromList(m), STEP2]),
     ['a value outside the set is added to the step 2 list', replaceLine(listLine, (line) => line.replace('`phase_dir_not_found`.', '`phase_dir_not_found`, `verified`.')), STEP2],
     ['the raw **Status:** passed | gaps_found read is restored in step 2', replaceLine('- **Critical gaps:**', '- **Status:** passed | gaps_found\n- **Critical gaps:**'), DOC],
