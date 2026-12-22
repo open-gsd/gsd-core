@@ -1401,8 +1401,10 @@ user chose explicitly.
   phase directory (its workstream or project, archives included), never the caller's `--ws` or
   `GSD_PROJECT`: the workflow steps name a directory without a scope, and one directory must have one
   answer. A completed workstream's archive is no scope a command can run in; it reads the root config.
+  The `config.json` that moved with the archive is not read, so completing a workstream that had the verifier
+  off returns its skipped phases to `missing` unless the root has it off too.
   One exception: a `phases` store that two scopes link to is read for the scope its `.planning` path names,
-  so the two paths can answer differently (the store's own path gets the answer of one of them).
+  so the two paths can answer differently (the store's own path gets the answer of the scope with the longer path).
 - **The gates record (#7070 review).** `skipped` must not stand in for the gates that run before the
   verifier (security, code review, close-parent, regression). With the verifier off, the shared verify
   step runs `verification record-gates` where it would dispatch the verifier, which it reaches only when no

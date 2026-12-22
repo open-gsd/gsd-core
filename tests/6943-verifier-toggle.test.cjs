@@ -877,6 +877,8 @@ describe('#6943: the toggle is read for the scope that holds the phase directory
     ['a phase of a workstream that inherits the root', 'workstreams/feat/phases', ['.'], ['workstreams/other', 'acme']],
     ['a project phase', 'acme/phases', ['acme'], ['.', 'workstreams/feat', 'workstreams/other']],
     ['a project workstream phase', 'acme/workstreams/feat/phases', ['acme/workstreams/feat'], ['.', 'acme', 'workstreams/feat', 'workstreams/other']],
+    ['a project milestone archive', 'acme/milestones/v1.0-phases', ['acme'], ['.', 'workstreams/feat', 'workstreams/other']],
+    ['a project workstream milestone archive', 'acme/workstreams/feat/milestones/v1.0-phases', ['acme/workstreams/feat'], ['.', 'acme', 'workstreams/feat', 'workstreams/other']],
     ['a phase in a completed workstream\'s archive', 'milestones/ws-feat-2026-01-01/phases', ['.'], ['workstreams/feat', 'workstreams/other', 'acme']],
   ]) {
     test(`${layout} has one answer for every caller scope, whichever side turns the verifier off`, (t) => {
@@ -902,8 +904,11 @@ describe('#6943: the toggle is read for the scope that holds the phase directory
   });
 
   test('a `*-phases` directory no scope owns reads the root config, whatever the caller', (t) => {
-    const { root, phaseDir } = scoped(t, 'workstreams/other/x-phases', { '.': ON, 'workstreams/feat': OFF, 'workstreams/other': ON, acme: OFF });
-    sameForEveryCaller(root, phaseDir, phaseDir, false);
+    for (const off of [true, false]) {
+      const [own, opposite] = off ? [OFF, ON] : [ON, OFF];
+      const { root, phaseDir } = scoped(t, 'workstreams/other/x-phases', { '.': own, 'workstreams/feat': opposite, 'workstreams/other': opposite, acme: opposite });
+      sameForEveryCaller(root, phaseDir, phaseDir, off);
+    }
   });
 
   test('a project that sets nothing does not inherit the root toggle, from any caller scope', (t) => {
@@ -1007,7 +1012,9 @@ describe('#6943: the consumer workflows carry the owner\'s answer', () => {
     assert.ok(open !== -1 && close !== -1, 'the completion predicate block must exist');
     const block = text.slice(open, close);
     assert.match(block, /^NEXT_ACTION=\$\(printf '%s' "\$VERIFICATION_STATUS" \| jq -r '\.next_action'\)$/m);
-    assert.ok(block.indexOf('$NEXT_ACTION', block.indexOf('{PHASE_COMPLETE_BLOCKERS}')) !== -1, 'the blocked report prints it');
+    const blockers = block.indexOf('{PHASE_COMPLETE_BLOCKERS}');
+    assert.notEqual(blockers, -1, 'the blocked report lists the blockers');
+    assert.ok(block.indexOf('$NEXT_ACTION', blockers) !== -1, 'the blocked report prints it');
   });
 
   test('audit-milestone never calls a requirement of a skipped phase orphaned: matrix 5d decides both SUMMARY cases', () => {
