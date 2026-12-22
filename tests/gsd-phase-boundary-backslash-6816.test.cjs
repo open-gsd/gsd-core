@@ -9,8 +9,8 @@
  * semantics and are pinned here as explicit differences from the Cursor matcher,
  * not changed. There is no shared matcher between the bash hook and the Cursor hooks.
  *
- * The bash hook runs on every platform: process-seam runHook maps interpreter
- * 'bash' to Git Bash on win32 (resolveInterpreter).
+ * The bash hook runs on every platform: the process seam (runSeamAsync and
+ * runHook) maps 'bash' to Git Bash on win32 (resolveInterpreter).
  */
 
 'use strict';
@@ -236,7 +236,8 @@ describe('phase-boundary .planning match across separators (#6816)', () => {
   // The tool-supplied path reaches node on stdin, never argv: a path above the OS argv limit
   // (128 KiB per argument on Linux, ARG_MAX of 1 MiB on macOS) used to fail E2BIG and exit 1, and a
   // `/`-led argv entry is rewritten to a Windows path by MSYS2 (Git Bash). The 2 MiB output is
-  // larger than the seam's spawnSync buffer, so a pipeline reduces it to its verdict first.
+  // larger than the seam's maxBuffer, so a pipeline reduces it to its verdict first. The seam has no
+  // time limit (#7259), so a return of the quadratic substitution shows as a slow row, not a failed one.
   for (const [sepLabel, head] of [['backslash', '.planning\\'], ['forward-slash', '.planning/']]) {
     test(`a 2 MiB ${sepLabel} .planning path fires and exits 0 (no argv limit)`, async () => {
       const size = 2 * 1024 * 1024;
