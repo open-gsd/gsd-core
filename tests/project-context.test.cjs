@@ -1135,6 +1135,7 @@ describe('#6919 readGitFacts decides linked by directory identity, not path spel
     assert.equal(result.calls.length, 1, `exactly one git process, got: ${JSON.stringify(result.calls)}`);
     assert.equal(result.ctx.isLinkedWorktree, false);
     assert.equal(result.ctx.repoRoot, MAIN);
+    assert.equal(result.ctx.gitCommonDir, MAIN_GIT);
   });
 
   test('10: a linked worktree reached through a symlink still runs worktree list', () => {
