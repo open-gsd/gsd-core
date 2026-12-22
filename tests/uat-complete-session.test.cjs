@@ -1761,6 +1761,11 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
       ['an indented code block and note after a blank line', ['result: [pending]', '', '    $ npm run beta   # how to reproduce', '', '  Tester note: retest on staging.', 'notes: keep me'],
         ['result: pass', '', '    $ npm run beta   # how to reproduce', '', '  Tester note: retest on staging.', 'notes: keep me']],
       ['an indented note after a blank line, a quoted reason above it', ['result: [pending]', 'reason: "old"', '', '  Tester note'], ['result: pass', '', '  Tester note']],
+      // A value on several lines whose end YAML fixes is replaced whole, and nothing after it is.
+      ['a block scalar', ['result: [pending]', 'reason: |', '  line one', '    deeper', '  line two', 'notes: keep me'], ['result: pass', 'notes: keep me']],
+      ['a stripped folded scalar that ends the row', ['result: [pending]', 'reason: >-', '  line one', '  line two'], ['result: pass']],
+      ['a double-quoted value over two lines', ['result: [pending]', 'reason: "a \\"b\\"', '  line two"', 'notes: "keep"'], ['result: pass', 'notes: "keep"']],
+      ['a single-quoted value over two lines', ['result: [pending]', "reason: 'it''s", "  line two'", "notes: 'keep'"], ['result: pass', "notes: 'keep'"]],
       ['an indented comment line directly below', ['result: [pending]', '  <!-- tester: Ann -->'], ['result: pass', '  <!-- tester: Ann -->']],
     ]) {
       test(`${label} (${eolName})`, (t) => {
@@ -1773,8 +1778,7 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
     }
   }
 
-  // Indented text that could be the value's or the tester's: never dropped, so an owned field on
-  // more than one line is refused, whichever way it continues.
+  // Indented text that could be the value's or the tester's: never dropped, so the write is refused.
   for (const [label, lines] of [
     ['indented text directly below the result', ['result: [pending]', '  Tester note']],
     ['an indented fence directly below the result', ['result: [pending]', '  ```', 'notes: x', '  ```']],
@@ -1782,8 +1786,10 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
     ['indented text directly below a quote closed on its second line', ['result: [pending]', 'reason: "one', '  two"', '  Tester note']],
     ['indented text directly below a plain value', ['result: [pending]', 'reason: old', '  Tester note']],
     ['a tester note indented less than a `|4` block', ['result: [pending]', 'reason: |4', '    value', '  Tester note']],
-    ['a block scalar', ['result: [pending]', 'reason: |', '  line one', '  line two']],
-    ['a double-quoted value over two lines', ['result: [pending]', 'reason: "line one', '  line two"']],
+    ['a tester note indented less than a `|` block', ['result: [pending]', 'reason: |', '    value', '  Tester note']],
+    ['a block that mixes tabs and spaces', ['result: [pending]', 'reason: |', '    value', '\tTester note']],
+    ['text after the closing quote on the second line', ['result: [pending]', 'reason: "one', '  two" Tester note']],
+    ['a quote that never closes', ['result: [pending]', 'reason: "one', '  two']],
     ['a blank line inside a block scalar', ['result: [pending]', 'reason: |', '  one', '', '  two']],
     ['a blank line inside an open quote', ['result: [pending]', 'reason: "one', '', '  two"']],
   ]) {
@@ -1794,6 +1800,32 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
       assert.equal(s.read(), start);
     });
   }
+
+  test('a recorded result with a value on several lines needs --replace, which replaces it', (t) => {
+    const s = setup(t, doc({ rows: { 2: ['result: skipped', 'reason: |', '  no device', '  here', 'notes: keep me'] }, sum: [3, 1, 0, 1, 1, 0] }));
+    assert.equal(refusalOf(record(s.dir, [REL, '2', '--result', 'pass'])), R().NOT_PENDING);
+    const r = record(s.dir, [REL, '2', '--result', 'pass', '--replace']);
+    assert.ok(r.success, r.error);
+    const out = s.read();
+    assert.equal(out, doc({ updated: frontmatterOf(out).updated, rows: { 2: ['result: pass', 'notes: keep me'] }, sum: [3, 2, 0, 1, 0, 0] }));
+  });
+
+  test('the write check refuses a candidate that lost a line next to a value on several lines', () => {
+    const { checkRecordCandidate } = lib();
+    const input = { test: 2, result: 'pass', phaseNum: '05' };
+    const after = doc({ rows: { 2: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0] });
+    for (const lines of [
+      ['reason: |', '    value', '  Tester note'],
+      ['reason: |', '  value', 'notes: x'],
+      ['reason: "one', '  two" Tester note'],
+      ['reason: "one', 'notes: "x"'],
+    ]) {
+      assert.throws(() => checkRecordCandidate(doc({ rows: { 2: ['result: [pending]', ...lines] } }), after, input),
+        (err) => err.refusal === R().WRITE_CHECK_FAILED, lines.join(' / '));
+    }
+    // (control) with only the value gone, the same candidate is fine.
+    checkRecordCandidate(doc({ rows: { 2: ['result: [pending]', 'reason: |', '    value', '      deeper'] } }), after, input);
+  });
 
   // What follows the removed entry in its section.
   const PROSE = 'See 05-VERIFICATION.md for the background of these gaps.';
@@ -2080,8 +2112,8 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
       ['1', '--result', 'issue', '--reason', 'Nope'], 'MALFORMED_ROW', /more than one `result:` line/],
     ['a second result line in upper case (`RESULT: pass`)', () => doc({ rows: { 1: ['result: [pending]', 'RESULT: pass'] } }),
       ['1', '--result', 'issue', '--reason', 'Nope'], 'MALFORMED_ROW', /more than one `result:` line, in any case/],
-    ['an indented fence opened on the reason field\'s continuation', () => doc({ rows: { 1: ['result: [pending]', 'reason: |', '  ```', 'notes: x', '  ```'] } }),
-      ['1', '--result', 'pass'], 'MALFORMED_ROW'],
+    ['an indented fence opened on the reason field\'s continuation (the rewrite would leave its closer open)', () => doc({ rows: { 1: ['result: [pending]', 'reason: |', '  ```', 'notes: x', '  ```'] } }),
+      ['1', '--result', 'pass'], 'WRITE_CHECK_FAILED'],
     ['a row heading with no name (`### 1.`), which the gate does not read as a test', () => doc().replace(`### 1. ${NAMES[1]}`, '### 1.'),
       ['1', '--result', 'pass'], 'MALFORMED_ROW', /phase uat-passed finds no such test/],
     ['a lone carriage return in a row (`expected: ok\\rresult: pass`)', () => doc({ rows: { 1: PENDING } }).replace(`expected: ${EXPECTED[1]}`, 'expected: ok\rresult: pass'),
