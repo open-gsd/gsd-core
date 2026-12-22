@@ -514,9 +514,10 @@ function buildContract(workflowsDir) {
  * Serialize the contract array to a CommonJS module string.
  *
  * @param {object[]} contract
+ * @param {object[]} quickContract  buildQuickHostContract()'s result.
  * @returns {string}
  */
-function serializeContract(contract, quickContract = buildQuickHostContract()) {
+function serializeContract(contract, quickContract) {
   const lines = [];
 
   lines.push("'use strict';");
@@ -815,19 +816,27 @@ function syncQuickMatrixRegion(text, quickContract, versions) {
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
+/** Everything the command generates, built before anything is written; a failure is reported, not thrown raw. */
+function buildOutputs() {
+  try {
+    const quickContract = buildQuickHostContract();
+    const committedReference = fs.readFileSync(REFERENCE_PATH, 'utf8');
+    return {
+      contract: serializeContract(buildContract(), quickContract),
+      reference: syncQuickMatrixRegion(committedReference, quickContract, QUICK_CELL_VERSIONS),
+      committedReference,
+    };
+  } catch (err) {
+    process.stderr.write(String(err.message) + '\n');
+    throw new ExitError(1, 'loop-host contract generation failed; no file written');
+  }
+}
+
 function main() {
   const flag = process.argv[2];
+  const { contract, reference, committedReference } = buildOutputs();
 
   if (flag === '--check') {
-    let contract;
-    try {
-      contract = buildContract();
-    } catch (err) {
-      process.stderr.write(String(err.message) + '\n');
-      throw new ExitError(1, 'loop-host contract generation failed');
-    }
-    const live = serializeContract(contract);
-
     if (!fs.existsSync(CONTRACT_PATH)) {
       process.stderr.write(
         'gsd-core/bin/lib/loop-host-contract.cjs does not exist. Run:\n' +
@@ -838,7 +847,7 @@ function main() {
 
     const committed = fs.readFileSync(CONTRACT_PATH, 'utf8');
     // FIX 4: Compare full content (no generated-by stripping) so header drift is caught.
-    if (normalizeEol(committed) !== normalizeEol(live)) {
+    if (normalizeEol(committed) !== normalizeEol(contract)) {
       process.stderr.write(
         'gsd-core/bin/lib/loop-host-contract.cjs is stale. Run:\n' +
         '  node scripts/gen-loop-host-contract.cjs --write\n',
@@ -846,15 +855,7 @@ function main() {
       throw new ExitError(1);
     }
 
-    const reference = fs.readFileSync(REFERENCE_PATH, 'utf8');
-    let synced;
-    try {
-      synced = syncQuickMatrixRegion(reference, buildQuickHostContract(), QUICK_CELL_VERSIONS);
-    } catch (err) {
-      process.stderr.write(String(err.message) + '\n');
-      throw new ExitError(1);
-    }
-    if (normalizeEol(synced) !== normalizeEol(reference)) {
+    if (normalizeEol(reference) !== normalizeEol(committedReference)) {
       process.stderr.write(
         'gsd-core/references/loop-hook-dispatch.md has a stale quick matrix region. Run:\n' +
         '  node scripts/gen-loop-host-contract.cjs --write\n',
@@ -864,33 +865,16 @@ function main() {
 
     process.stdout.write('gsd-core/bin/lib/loop-host-contract.cjs is up to date.\n');
   } else if (flag === '--write') {
-    let contract;
-    try {
-      contract = buildContract();
-    } catch (err) {
-      process.stderr.write(String(err.message) + '\n');
-      throw new ExitError(1, 'loop-host contract generation failed — file not written');
-    }
-    const content = serializeContract(contract);
     fs.mkdirSync(path.dirname(CONTRACT_PATH), { recursive: true });
-    fs.writeFileSync(CONTRACT_PATH, content, 'utf8');
+    fs.writeFileSync(CONTRACT_PATH, contract, 'utf8');
     process.stdout.write('Wrote ' + CONTRACT_PATH + '\n');
-    const reference = fs.readFileSync(REFERENCE_PATH, 'utf8');
-    const synced = syncQuickMatrixRegion(reference, buildQuickHostContract(), QUICK_CELL_VERSIONS);
-    if (synced !== reference) {
-      fs.writeFileSync(REFERENCE_PATH, synced, 'utf8');
+    if (reference !== committedReference) {
+      fs.writeFileSync(REFERENCE_PATH, reference, 'utf8');
       process.stdout.write('Wrote ' + REFERENCE_PATH + '\n');
     }
   } else {
     // Default: print to stdout
-    let contract;
-    try {
-      contract = buildContract();
-    } catch (err) {
-      process.stderr.write(String(err.message) + '\n');
-      throw new ExitError(1, 'loop-host contract generation failed');
-    }
-    process.stdout.write(serializeContract(contract) + '\n');
+    process.stdout.write(contract + '\n');
   }
 }
 
@@ -1135,6 +1119,7 @@ module.exports = {
   getWiredKinds,
   HOOK_KINDS,
   QUICK_HOSTS,
+  QUICK_CONTEXTS,
   buildQuickHostContract,
   scanContextKinds,
   stripQuickCellRegions,

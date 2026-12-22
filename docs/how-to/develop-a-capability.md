@@ -133,7 +133,17 @@ A command step or query gate receives `--quick "<quick_id>" --quick-modes "<set>
 `--phase`; a skill, agent or agent-verdict gate receives the `quickContext` object of
 `loop render-hooks <point> --context quick --quick <quick_id> --quick-modes <set>`. Either can read
 the description from `<quick_id>-TASK.json` in the task directory, when the task wrote one. It may run more
-than once for one task, so make it idempotent. See the
+than once for one task, so make it idempotent.
+
+What a gate can check in a quick task depends on the form of its `check`:
+
+- `query`: no core check answers for a quick task yet. Each one refuses the quick flags, so the
+  gate errors and follows its `onError`; under `"halt"` it stops every quick task.
+- `predicate`: runs, and may block, but is not told which task it runs for. Use it for a condition on
+  the whole checkout, such as a test command that must pass.
+- `agentVerdict`: receives the `quickContext` object, and is always advisory.
+
+See the
 [`executionContexts` reference](../reference/capability-manifest.md#executioncontexts).
 
 ### Check the point dispatches your kind

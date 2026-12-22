@@ -93,7 +93,9 @@ flags you passed, and after the merge-back when the task runs in a worktree. Hoo
 behave as before. When such a hook is scheduled, GSD writes `{quick_id}-TASK.json` in the task
 directory so the hook can read the task description. A blocking gate that fails stops the task
 before the next step and reports why; it does not offer `resume`, so fix the cause and start the
-task again. `resume` itself runs no annotated hook. Commits a quick task makes are named
+task again. `resume` itself runs no annotated hook.
+
+With or without hooks, the executor names every commit of a quick task
 `<type>(quick-<quick_id>): <description>`, which is how a hook finds the task's commits.
 
 ---

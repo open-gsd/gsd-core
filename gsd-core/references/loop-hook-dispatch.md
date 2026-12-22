@@ -192,6 +192,15 @@ For the annotated (`--context quick`) render:
 
 - A `ref.command` step or a query gate gets `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"`
   in place of `--phase` (validated as above; a quick id is never a phase number).
+- What a gate gets depends on the form of its `check`:
+  - A `query` gate gets those two flags. No core check answers a gate for a quick task in this
+    version: given the flags, each exits non-zero, so the gate follows its `onError`.
+  - A `predicate` gate gets neither the phase flags nor the quick ones: run
+    `gsd_run check predicate --predicate '<json>' --raw`. Nothing tells it which task it runs for
+    (every `GSD_GATE_PHASE_*` value is empty, and an artifact kind looks in the project root), so it
+    can check the checkout, not the task.
+  - An `agentVerdict` gate gets `quickContext` as a `<quick_context>` block at the start of its
+    prompt. It is always advisory.
 - A skill step gets `quickContext` as JSON in the `args` of its `Skill(...)` call; an agent step
   gets it as a `<quick_context>` block at the start of its prompt; contributions go into their
   target prompt behind one `<quick_context>` block. `quickContext` is

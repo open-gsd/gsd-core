@@ -658,14 +658,14 @@ function validateFeatureBody(cap) {
               'absolute path, or ".." segment) — it contains unsafe characters: ' + JSON.stringify(h.script),
             );
           }
-          // #1634: optional tool-scoping `matcher` (a settings.json concept — exact tool name,
-          // pipe-separated list, wildcard, or regex; e.g. "Write|Edit"). When present it must be a
-          // non-empty string without control characters; absent => match-all (omitted at projection
-          // so existing shipped capabilities are unchanged).
           // #6533 (ADR-6178 D1): lifecycle hooks are not dispatched at loop points, so they have no context.
           if (Object.prototype.hasOwnProperty.call(h, 'executionContexts')) {
             errors.push('hooks[' + i + '].executionContexts is valid only on steps, contributions and gates (lifecycle hooks are not dispatched at loop points)');
           }
+          // #1634: optional tool-scoping `matcher` (a settings.json concept — exact tool name,
+          // pipe-separated list, wildcard, or regex; e.g. "Write|Edit"). When present it must be a
+          // non-empty string without control characters; absent => match-all (omitted at projection
+          // so existing shipped capabilities are unchanged).
           if (h.matcher !== undefined) {
             if (typeof h.matcher !== 'string' || h.matcher.length === 0) {
               errors.push('hooks[' + i + '].matcher must be a non-empty string when present');
@@ -2974,17 +2974,6 @@ function validateFragment(fragment, prefix) {
   return errors;
 }
 
-/**
- * Validate a single step entry.
- *
- * @param {object}   step            The step to validate.
- * @param {string}   prefix          Path prefix for error messages (e.g. "steps[0]").
- * @param {Set|null} declaredSkills  Set of skill stems declared in this capability's skills array,
- *                                   or null if the skills array was not valid (skip membership check).
- * @param {Set|null} declaredAgents  Set of agent names declared in this capability's agents array,
- *                                   or null if the agents array was not valid (skip membership check).
- * @returns {string[]}
- */
 // ─── Execution contexts (#6533, ADR-6178 D1, D2, D5) ─────────────────────────
 
 const EXECUTION_CONTEXTS = new Set(['phase', 'quick']);
@@ -3073,7 +3062,7 @@ function annotatedHooks(cap) {
 function validateQuickShapes(cap, prefix, cells = quickCells()) {
   const errors = [];
   let floor = null;
-  const { semverSatisfies, compareSemverCore } = require('./semver-compare.cjs');
+  const { compareSemverCore } = require('./semver-compare.cjs');
   for (const { hook, kind, label } of annotatedHooks(cap)) {
     const serving = cellsForShape(cells, hook, kind);
     if (serving.length === 0) {
@@ -3085,15 +3074,7 @@ function validateQuickShapes(cap, prefix, cells = quickCells()) {
     if (floor === null || compareSemverCore(first, floor) > 0) floor = first;
   }
   if (floor === null) return errors;
-  const range = cap.engines && cap.engines.gsd;
-  const message = prefix + ' has hooks that list "quick" in executionContexts (quick cells first supported in GSD ' + floor + ') so engines.gsd must exclude older cores, e.g. ">=' + floor + '"';
-  if (typeof range !== 'string' || range.trim() === '') {
-    errors.push(message + '; engines.gsd is absent');
-  } else {
-    const admitted = olderCoreProbes(floor).find((v) => semverSatisfies(v, range));
-    if (admitted !== undefined) errors.push(message + '; engines.gsd ' + JSON.stringify(range) + ' still admits ' + admitted);
-  }
-  return errors;
+  return errors.concat(engineFloorErrors(cap, floor, prefix + ' has hooks that list "quick" in executionContexts (quick cells first supported in GSD ' + floor + ')'));
 }
 
 /**
@@ -3132,6 +3113,17 @@ function collectQuickCellWarnings(cap, cells) {
   }
 }
 
+/**
+ * Validate a single step entry.
+ *
+ * @param {object}   step            The step to validate.
+ * @param {string}   prefix          Path prefix for error messages (e.g. "steps[0]").
+ * @param {Set|null} declaredSkills  Set of skill stems declared in this capability's skills array,
+ *                                   or null if the skills array was not valid (skip membership check).
+ * @param {Set|null} declaredAgents  Set of agent names declared in this capability's agents array,
+ *                                   or null if the agents array was not valid (skip membership check).
+ * @returns {string[]}
+ */
 function validateStep(step, prefix, declaredSkills, declaredAgents) {
   const errors = [];
 
@@ -3309,7 +3301,6 @@ function validateGate(gate, prefix) {
     errors.push(prefix + '.onError must be "skip" or "halt" (got: ' + gate.onError + ')');
   }
 
-
   errors.push(...validateExecutionContexts(gate, prefix));
 
   return errors;
@@ -3437,16 +3428,19 @@ function validateEngineForNewerPoints(cap, prefix) {
   const hooks = [].concat(cap.steps || [], cap.contributions || [], cap.gates || []);
   const gated = [...new Set(hooks.map((h) => h && h.point).filter((p) => typeof p === 'string' && Object.prototype.hasOwnProperty.call(POINT_MIN_ENGINE, p)))];
   if (gated.length === 0) return [];
-  const { semverSatisfies, compareSemverCore } = require('./semver-compare.cjs');
+  const { compareSemverCore } = require('./semver-compare.cjs');
   const minVersion = gated.map((p) => POINT_MIN_ENGINE[p]).sort(compareSemverCore).pop();
+  return engineFloorErrors(cap, minVersion, prefix + ' declares a hook at ' + gated.join(', ') + ' (introduced in GSD ' + minVersion + ')');
+}
+
+/** The error, if any, of a capability whose `engines.gsd` is absent or admits a core older than `floor`; `why` opens it. */
+function engineFloorErrors(cap, floor, why) {
+  const { semverSatisfies } = require('./semver-compare.cjs');
   const range = cap.engines && cap.engines.gsd;
-  const message = prefix + ' declares a hook at ' + gated.join(', ') + ' (introduced in GSD ' + minVersion + ') so engines.gsd must exclude older cores, e.g. ">=' + minVersion + '"';
+  const message = why + ' so engines.gsd must exclude older cores, e.g. ">=' + floor + '"';
   if (typeof range !== 'string' || range.trim() === '') return [message + '; engines.gsd is absent'];
-  const admitted = olderCoreProbes(minVersion).find((v) => semverSatisfies(v, range));
-  if (admitted !== undefined) {
-    return [message + '; engines.gsd ' + JSON.stringify(range) + ' still admits ' + admitted];
-  }
-  return [];
+  const admitted = olderCoreProbes(floor).find((v) => semverSatisfies(v, range));
+  return admitted === undefined ? [] : [message + '; engines.gsd ' + JSON.stringify(range) + ' still admits ' + admitted];
 }
 
 /**

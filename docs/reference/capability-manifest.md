@@ -127,12 +127,12 @@ Optional on any `steps`, `contributions` or `gates` entry ([ADR-6178](../adr/617
 
 | Value | The hook runs |
 |---|---|
-| absent | In the phase loop and at the legacy `/gsd-quick` call sites (the behavior before the field existed). |
+| absent | In the phase loop and at the legacy `/gsd-quick` and `/gsd-quick-batch` call sites (the behavior before the field existed). |
 | `["phase"]` | In the phase loop only; no `/gsd-quick` or quick-batch call site renders it. |
-| `["quick"]` | At the logical `quick` host's cells only (an *annotated* hook), with `--quick <quick_id> --quick-modes <set>` in place of `--phase`. |
+| `["quick"]` | At the logical `quick` host's cells only (an *annotated* hook), with `--quick <quick_id> --quick-modes <set>` in place of `--phase`. A `plan:pre` contribution into `planner` also reaches the `/gsd-quick-batch` planners, without the quick context. |
 | `["phase", "quick"]` | In both. |
 
-An empty array, a repeated value, any other value or a non-array fails validation, and so does the field on a lifecycle `hooks` entry. An annotated hook must use a point, kind and target the quick host publishes (the generated quick matrix in [`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md#quick-tasks)); any other shape is an error. Its `engines.gsd` range must also exclude every version older than the first one any quick host supports that cell: a range admitting an older one is an error, and a range admitting a version before one particular host's cell is a registry-build warning. Annotated hooks may run more than once for the same task (a re-run after `gaps_found`), so they must be idempotent.
+An empty array, a repeated value, any other value or a non-array fails validation, and so does the field on a lifecycle `hooks` entry. An annotated hook must use a point, kind and target the quick host publishes (the generated quick matrix in [`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md#quick-tasks)); any other shape is an error. Its `engines.gsd` range must also exclude every version older than the first one any quick host supports that cell: a range admitting an older one is an error, and a range admitting a version before one particular host's cell is a registry-build warning. Annotated hooks may run more than once for the same task (a re-run after `gaps_found`), so they must be idempotent. What a gate receives in a quick task depends on its `check` form: see [Run a hook in `/gsd-quick`](../how-to/develop-a-capability.md#run-a-hook-in-gsd-quick).
 
 ### `taskContentResolver`
 

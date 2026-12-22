@@ -38,7 +38,7 @@ import verificationMod = require('./verification.cjs');
 const { resolvePhaseArtifactFile } = verificationMod;
 import { PathAcceptance } from './security.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
-import { platformWriteSync } from './shell-command-projection.cjs';
+import { platformWriteSync, toPosixPath } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6533: CJS module without typed exports
 import planningWorkspace = require('./planning-workspace.cjs');
 
@@ -148,8 +148,6 @@ interface ActiveHook {
   onError?: string;
   /** Resolved capability-owned config values declared in the contribution's configValues map. */
   configValues?: Record<string, unknown>;
-  /** #6533 (ADR-6178 D1): the hook's `executionContexts`, projected only when the manifest declares it. */
-  executionContexts?: string[];
   /**
    * #4209 DISP-02: step-only reviewer-lane opt-in trait. Only present (and only
    * ever `true`) when the source step declared a literal `true`; omitted or
@@ -190,8 +188,10 @@ interface ResolveLoopHooksResult {
 
 // ─── Execution contexts (#6533, ADR-6178 D1) ──────────────────────────────────
 
-/** The contexts a resolution filters by; `phase` is the default and never a `--context` value. */
-const RESOLVE_CONTEXTS: ReadonlyArray<string> = ['phase', 'quick', 'quick-legacy', 'quick-batch-legacy'];
+/** The `--context` values a render accepts; the phase context is the absence of the flag. */
+const RENDER_CONTEXT_VALUES: ReadonlyArray<string> = ['quick', 'quick-legacy', 'quick-batch-legacy'];
+/** The contexts a resolution filters by; `phase` is the default. */
+const RESOLVE_CONTEXTS: ReadonlyArray<string> = ['phase', ...RENDER_CONTEXT_VALUES];
 
 /**
  * Whether a hook belongs to `context`. A present field that is not an array (a manifest the validator refuses)
@@ -204,11 +204,6 @@ function matchesExecutionContext(hook: RawHook, context: string): boolean {
   if (context === 'phase') return value.includes('phase');
   if (context === 'quick' || context === 'quick-batch-legacy') return value.includes('quick');
   return false;
-}
-
-function toExecutionContexts(hook: RawHook): string[] | undefined {
-  const value = hook['executionContexts'];
-  return Array.isArray(value) && value.every((v) => typeof v === 'string') ? [...value] : undefined;
 }
 
 // ─── Pure resolver ─────────────────────────────────────────────────────────────
@@ -346,8 +341,6 @@ function resolveLoopHooks(input: ResolveLoopHooksInput): ResolveLoopHooksResult 
     if (onError !== undefined) active.onError = onError;
     // #4209 DISP-02: only a literal `true` projects; absent/false stay inert.
     if (hook['supportsReviewerLanes'] === true) active.supportsReviewerLanes = true;
-    const stepContexts = toExecutionContexts(hook);
-    if (stepContexts !== undefined) active.executionContexts = stepContexts;
     activeHooks.push(active);
   }
 
@@ -375,8 +368,6 @@ function resolveLoopHooks(input: ResolveLoopHooksInput): ResolveLoopHooksResult 
     if (consumes.length > 0) active.consumes = consumes;
     if (onError !== undefined) active.onError = onError;
     if (configValuesResolved !== undefined) active.configValues = configValuesResolved;
-    const contributionContexts = toExecutionContexts(hook);
-    if (contributionContexts !== undefined) active.executionContexts = contributionContexts;
     activeHooks.push(active);
   }
 
@@ -398,8 +389,6 @@ function resolveLoopHooks(input: ResolveLoopHooksInput): ResolveLoopHooksResult 
     if (check !== undefined) active.check = check;
     if (blocking !== undefined) active.blocking = blocking;
     if (onError !== undefined) active.onError = onError;
-    const gateContexts = toExecutionContexts(hook);
-    if (gateContexts !== undefined) active.executionContexts = gateContexts;
     activeHooks.push(active);
   }
 
@@ -737,12 +726,19 @@ function partitionHooksByFingerprint(
 
 // ─── The quick invocation contract (#6533, ADR-6178 D3) ──────────────────────
 
-/** The `--context` values a render accepts; the phase context is the absence of the flag. */
-const RENDER_CONTEXT_VALUES: ReadonlyArray<string> = ['quick', 'quick-legacy', 'quick-batch-legacy'];
 const QUICK_ID_RE = /^\d{6}-[0-9a-z]{3}$/;
 const QUICK_MODES_RE = /^(none|discuss(,research)?(,validate)?|research(,validate)?|validate)$/;
 /** The most UTF-8 bytes `description` holds in `<quick_id>-TASK.json`; the full text then goes to DESCRIPTION.md. */
 const TASK_DESCRIPTION_MAX_BYTES = 16 * 1024;
+
+/** One cell of a quick host, as the generated QUICK_HOST_CONTRACT declares it. */
+interface QuickCell {
+  host: string;
+  point: string;
+  kind: string;
+  into: string | null;
+  mode: string;
+}
 
 interface QuickContext {
   quick_id: string;
@@ -754,8 +750,6 @@ interface QuickContext {
   planning: null;
   items: null;
 }
-
-const toPosix = (p: string): string => p.split(path.sep).join('/');
 
 /** Throw unless `quickId` and `modes` follow the D3 grammars (validated before any use). */
 function validateQuickArgs(quickId: unknown, modes: unknown): void {
@@ -781,7 +775,7 @@ function findQuickTaskDir(ctx: ProjectContext, quickId: string): { dir: string; 
   const prefix = `${quickId}-`;
   const matches = entries.filter((e) => e.isDirectory() && e.name.startsWith(prefix) && e.name.length > prefix.length);
   if (matches.length !== 1) {
-    throw new Error(`quick task ${quickId}: expected exactly one directory ${toPosix(path.join(quickRoot, prefix))}*/, found ${matches.length}`);
+    throw new Error(`quick task ${quickId}: expected exactly one directory ${toPosixPath(path.join(quickRoot, prefix))}*/, found ${matches.length}`);
   }
   return { dir: fs.realpathSync(path.join(quickRoot, matches[0].name)), slug: matches[0].name.slice(prefix.length) };
 }
@@ -798,9 +792,9 @@ function buildQuickContext(ctx: ProjectContext, quickId: string, modes: string):
   }
   return {
     quick_id: quickId,
-    task_dir: toPosix(dir),
-    task_file: hasTaskFile ? toPosix(taskFile) : null,
-    cwd: toPosix(fs.realpathSync(ctx.projectRoot)),
+    task_dir: toPosixPath(dir),
+    task_file: hasTaskFile ? toPosixPath(taskFile) : null,
+    cwd: toPosixPath(fs.realpathSync(ctx.projectRoot)),
     modes: modesArray(modes),
     batch_id: null,
     planning: null,
@@ -822,26 +816,47 @@ function truncateUtf8(text: string, maxBytes: number): string {
   return text.slice(0, end);
 }
 
+/** Every quick-host cell of the generated contract, each with its host. */
+function quickHostCells(): QuickCell[] {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6533: generated CJS contract, loaded on use
+  const { QUICK_HOST_CONTRACT = [] } = require('./loop-host-contract.cjs') as { QUICK_HOST_CONTRACT?: Array<{ host: string; cells: Array<Omit<QuickCell, 'host'>> }> };
+  return QUICK_HOST_CONTRACT.flatMap(({ host, cells }) => cells.map((c) => ({ ...c, host })));
+}
+
 /**
  * `quick-tasks-task-json --quick-id <id> --quick-modes <set>` (ADR-6178 D3): decide whether this quick task schedules
  * an annotated hook and, when it does, write `<quick_id>-TASK.json` schema 1 (and `<quick_id>-DESCRIPTION.md` first,
  * when the description is cut). For every quick-host cell of QUICK_HOST_CONTRACT the mode set enables (`always`, plus
  * `discuss`/`validate` when set), the hooks the quick context resolves at its point that match the cell's kind and
- * target count as scheduled. `readDescription` is called only when the file is written.
+ * target count as scheduled. With none, nothing past the grammar is checked: the task directory is not looked up, so
+ * a second directory for the id never stops a task that has no annotated hook. `readDescription` is called only when
+ * the file is written.
  */
 function cmdQuickTasksTaskJson(
   ctx: ProjectContext,
   options: { quickId?: unknown; quickModes?: unknown; readDescription: () => string },
   raw: boolean,
+  hostCells: ReadonlyArray<QuickCell> = quickHostCells(),
 ): void {
   requireProjectContext(ctx, 'cmdQuickTasksTaskJson');
+  const quickId = options.quickId as string;
+  const modes = options.quickModes as string;
+  let scheduled = 0;
   let taskDir: { dir: string; slug: string };
-  let modes: string;
-  let quickId: string;
   try {
-    validateQuickArgs(options.quickId, options.quickModes);
-    quickId = options.quickId as string;
-    modes = options.quickModes as string;
+    validateQuickArgs(quickId, modes);
+    const enabled = modesArray(modes);
+    const cells = hostCells.filter((c) => c.host === 'quick' && (c.mode === 'always' || enabled.includes(c.mode)));
+    for (const point of new Set(cells.map((c) => c.point))) {
+      const { activeHooks } = resolveActiveHooksForPoint(ctx, point, { context: 'quick' });
+      for (const hook of activeHooks) {
+        if (cells.some((c) => c.point === point && c.kind === hook.kind && (c.kind !== 'contribution' || c.into === hook.into))) scheduled += 1;
+      }
+    }
+    if (scheduled === 0) {
+      coreOutput({ written: false, task_file: null, scheduled: 0 }, raw);
+      return;
+    }
     taskDir = findQuickTaskDir(ctx, quickId);
   } catch (err: unknown) {
     coreError(`quick-tasks-task-json: ${err instanceof Error ? err.message : String(err)}`);
@@ -850,29 +865,7 @@ function cmdQuickTasksTaskJson(
   const taskFile = path.join(taskDir.dir, `${quickId}-TASK.json`);
   // ADR-6178 D3: no field changes after the write, so a second call never rewrites the file.
   if (fs.existsSync(taskFile)) {
-    coreError(`quick-tasks-task-json: ${toPosix(taskFile)} already exists; the task file is written once`);
-    return;
-  }
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6533: generated CJS contract, loaded on use
-  const { QUICK_HOST_CONTRACT = [] } = require('./loop-host-contract.cjs') as { QUICK_HOST_CONTRACT?: Array<{ host: string; cells: Array<{ point: string; kind: string; into: string | null; mode: string }> }> };
-  const enabled = modesArray(modes);
-  const cells = QUICK_HOST_CONTRACT.filter((h) => h.host === 'quick')
-    .flatMap((h) => h.cells)
-    .filter((c) => c.mode === 'always' || enabled.includes(c.mode));
-  let scheduled = 0;
-  try {
-    for (const point of [...new Set(cells.map((c) => c.point))]) {
-      const { activeHooks } = resolveActiveHooksForPoint(ctx, point, { context: 'quick' });
-      for (const hook of activeHooks) {
-        if (cells.some((c) => c.point === point && c.kind === hook.kind && (c.kind !== 'contribution' || c.into === hook.into))) scheduled += 1;
-      }
-    }
-  } catch (err: unknown) {
-    coreError(`quick-tasks-task-json: ${err instanceof Error ? err.message : String(err)}`);
-    return;
-  }
-  if (scheduled === 0) {
-    coreOutput({ written: false, task_file: null, scheduled: 0 }, raw);
+    coreError(`quick-tasks-task-json: ${toPosixPath(taskFile)} already exists; the task file is written once`);
     return;
   }
   let description: string;
@@ -901,10 +894,10 @@ function cmdQuickTasksTaskJson(
     };
     platformWriteSync(taskFile, JSON.stringify(body, null, 2) + '\n', { atomic: true });
   } catch (err: unknown) {
-    coreError(`quick-tasks-task-json: could not write ${toPosix(taskFile)}: ${err instanceof Error ? err.message : String(err)}`);
+    coreError(`quick-tasks-task-json: could not write ${toPosixPath(taskFile)}: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
-  coreOutput({ written: true, task_file: toPosix(taskFile), scheduled }, raw);
+  coreOutput({ written: true, task_file: toPosixPath(taskFile), scheduled }, raw);
 }
 
 function cmdLoopRenderHooks(
@@ -1040,6 +1033,7 @@ export = {
   cmdLoopRenderHooks,
   cmdQuickTasksTaskJson,
   resolveActiveHooksForPoint,
+  RENDER_CONTEXT_VALUES,
   partitionHooksByFingerprint,
   // Exported for tests
   _getNestedConfigValue,
