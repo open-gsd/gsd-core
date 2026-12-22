@@ -1766,6 +1766,7 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
       ['a stripped folded scalar that ends the row', ['result: [pending]', 'reason: >-', '  line one', '  line two'], ['result: pass']],
       ['a double-quoted value over two lines', ['result: [pending]', 'reason: "a \\"b\\"', '  line two"', 'notes: "keep"'], ['result: pass', 'notes: "keep"']],
       ['a single-quoted value over two lines', ['result: [pending]', "reason: 'it''s", "  line two'", "notes: 'keep'"], ['result: pass', "notes: 'keep'"]],
+      ['an indented note after a blank line, a quote closed on its second line above it', ['result: [pending]', 'reason: "one', '  two"', '', '  Tester note'], ['result: pass', '', '  Tester note']],
       ['an indented comment line directly below', ['result: [pending]', '  <!-- tester: Ann -->'], ['result: pass', '  <!-- tester: Ann -->']],
     ]) {
       test(`${label} (${eolName})`, (t) => {
@@ -1858,12 +1859,28 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
 
   for (const [label, start] of [
     ['a gap followed by indented text after a blank line', doc({ rows: { 2: ISSUE2 }, sum: [3, 1, 1, 1, 0, 0], gaps: ['## Gaps', '', ...GAP2, '', '    $ repro.sh'] })],
+    ['a gap with a comment line in it', doc({ rows: { 2: ISSUE2 }, sum: [3, 1, 1, 1, 0, 0], gaps: ['## Gaps', '', ...GAP2.slice(0, 3), '  <!-- triaged -->', ...GAP2.slice(3)] })],
+    ['a gap that ends in a comment line', doc({ rows: { 2: ISSUE2 }, sum: [3, 1, 1, 1, 0, 0], gaps: ['## Gaps', '', ...GAP2, '  <!-- triaged -->'] })],
+    ['an only follow-up that is not the deferral\'s', doc({ rows: { 2: DEFER2 }, sum: [3, 1, 0, 1, 1, 0], tail: deferredSection(...followUp(2, 'add dark mode')) })],
     ['two follow-ups for the test, neither with the recorded idea', doc({ rows: { 2: DEFER2 }, sum: [3, 1, 0, 1, 1, 0], tail: deferredSection(...followUp(2, 'one'), ...followUp(2, 'two')) })],
   ]) {
     test(`--replace refuses ${label}`, (t) => {
       const s = setup(t, start);
       assert.equal(refusalOf(record(s.dir, [REL, '2', '--result', 'pass', '--replace'])), R().MALFORMED_SECTION);
       assert.equal(s.read(), start);
+    });
+  }
+
+  for (const line of ['total: 3   # test 2 moved here', 'pending: 2 (one waits on the device)', 'passed: one']) {
+    test(`a Summary count line with other text on it (\`${line}\`) is refused, not dropped`, (t) => {
+      const start = BASE.replace(new RegExp(`^${line.split(':')[0]}: \\d+$`, 'm'), line);
+      assert.ok(start.includes(line));
+      const s = setup(t, start);
+      assert.equal(refusalOf(record(s.dir, [REL, '2', '--result', 'pass'])), R().MALFORMED_SECTION);
+      assert.equal(s.read(), start);
+      const { checkRecordCandidate } = lib();
+      assert.throws(() => checkRecordCandidate(start, doc({ rows: { 2: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0] }), { test: 2, result: 'pass', phaseNum: '05' }),
+        (err) => err.refusal === R().WRITE_CHECK_FAILED);
     });
   }
 
@@ -1919,6 +1936,12 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
         }
       }
     }
+    // An entry of another test cannot go in place of this test's.
+    const deferral = { test: 2, result: 'skipped', deferred: true, reason: 'new', phaseNum: '05', replace: true };
+    const both = doc({ rows: { 2: DEFER2 }, sum: [3, 1, 0, 1, 1, 0], tail: deferredSection(...followUp(2, 'later'), ...followUp(9, 'other')) });
+    const replaced = recordUatResult(both, deferral).content;
+    assert.equal(refusal(both, replaced, deferral), null);
+    assert.equal(refusal(both, replaced.replace(followUp(9, 'other').join('\n'), followUp(2, 'later').join('\n')), deferral), R().WRITE_CHECK_FAILED);
     for (const lost of ['  Tester note\n', 'notes: keep\n', `${PROSE}\n`, 'Owner comment\n', `${followUp(9, 'other').join('\n')}\n`]) {
       assert.ok(written.includes(lost), lost);
       assert.equal(refusal(start, written.replace(lost, ''), input), R().WRITE_CHECK_FAILED, lost);
