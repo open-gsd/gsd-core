@@ -1122,6 +1122,37 @@ describe('#6919 readGitFacts decides linked by directory identity, not path spel
     assert.deepEqual(result.calls.map((c) => c[0]), ['rev-parse', 'worktree']);
   });
 
+  test('9: the start is a symlink straight to the nested dir, --git-common-dir relative to the physical dir: one git call', () => {
+    const alias = path.join(ROOT, 'links', 'deep', 'proj-link');
+    const result = resolveWith({
+      start: alias,
+      top: MAIN,
+      gitDir: MAIN_GIT,
+      common: REL_MAIN_GIT,
+      list: porcelain(MAIN),
+      realpathOf: mapping([[alias, NESTED], [MAIN_GIT, MAIN_GIT]]),
+    });
+    assert.equal(result.calls.length, 1, `exactly one git process, got: ${JSON.stringify(result.calls)}`);
+    assert.equal(result.ctx.isLinkedWorktree, false);
+    assert.equal(result.ctx.repoRoot, MAIN);
+  });
+
+  test('10: a linked worktree reached through a symlink still runs worktree list', () => {
+    const alias = path.join(ROOT, 'wt-link');
+    const wt = path.join(ROOT, 'wt');
+    const result = resolveWith({
+      start: alias,
+      top: wt,
+      gitDir: path.join(MAIN_GIT, 'worktrees', 'wt'),
+      common: MAIN_GIT,
+      list: porcelain(MAIN, wt),
+      realpathOf: (p) => (p === alias ? wt : p),
+    });
+    assert.deepEqual(result.calls.map((c) => c[0]), ['rev-parse', 'worktree']);
+    assert.equal(result.ctx.isLinkedWorktree, true);
+    assert.equal(result.ctx.repoRoot, MAIN);
+  });
+
   test('8: property: two spellings the seam maps to one directory cost one git call, to two directories cost two', () => {
     const segment = fc
       .array(fc.constantFrom(...'abcdefghij0123456789~'.split('')), { minLength: 1, maxLength: 8 })

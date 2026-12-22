@@ -838,6 +838,22 @@ export function probeGitDirs(dir: string, runner: GitProbeRunner, opts?: GitProb
   return runner([...(opts?.leading ?? []), 'rev-parse', '--git-dir', '--git-common-dir'], probeOpts(dir, opts));
 }
 
+/**
+ * #6919: git runs in the physical directory, so a relative path it prints is relative to that, not to
+ * a start that is itself a symlink to a nested directory. Same question as the check on `start`,
+ * asked again from the real start; false when the start has no other spelling or cannot be resolved.
+ */
+function sameFromPhysicalStart(start: string, gitDirText: string, commonText: string, realpath: (p: string) => string): boolean {
+  let physical: string;
+  try {
+    physical = realpath(start);
+  } catch {
+    return false;
+  }
+  if (physical === start) return false;
+  return sameCheckout(path.resolve(physical, gitDirText), path.resolve(physical, commonText), realpath);
+}
+
 function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) => string): GitFacts {
   const run = (args: string[]): SpawnResultOutput => {
     try {
@@ -867,7 +883,9 @@ function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) =
   // After path.resolve the strings still differ when the start directory is not in git's own
   // spelling (an 8.3 short name or a symlinked alias), so linked is decided by directory
   // identity through the resolver's realpath seam, not by comparing the strings.
-  const linked = gitDirText !== '' && gitCommonDir !== null && !sameCheckout(path.resolve(start, gitDirText), gitCommonDir, realpath);
+  const linked = gitDirText !== '' && gitCommonDir !== null
+    && !sameCheckout(path.resolve(start, gitDirText), gitCommonDir, realpath)
+    && !sameFromPhysicalStart(start, gitDirText, commonText, realpath);
 
   // A main checkout is its own repo root: no second git process.
   if (!linked) {
