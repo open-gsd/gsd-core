@@ -527,7 +527,7 @@ const NON_SECRET_ENV_SUFFIXES = new Set(['example', 'sample', 'template', 'dist'
 //   short    letters of short options that take a value (`-n 5`, `-n5`)
 //   long     long options that take a SEPARATE value word (`--adjustment 5`);
 //            `--opt=value` is one word and needs no entry
-//   assigns  leading `VAR=value` words belong to the wrapper (env, time; sudo's are read in FURTHER_WRAPPERS)
+//   assigns  leading `VAR=value` words belong to the wrapper (env, sudo, time)
 //   reads    letters of short options whose value is a file the wrapper reads
 //            (`sshpass -f <file>`), checked like an operand
 //   split    the option whose value is itself a command line: `env -S STRING`
@@ -540,13 +540,14 @@ const WRAPPERS = new Map([
   ['sudo', { short: 'aCcDghpRrTtUu', long: ['--auth-type', '--close-from', '--login-class', '--chdir', '--group', '--host', '--prompt', '--chroot', '--role', '--command-timeout', '--type', '--other-user', '--user'],
     // No-value long options, so an exact one never prefix-matches a longer
     // valued one (`--login` vs `--login-class`).
-    flags: ['--askpass', '--background', '--bell', '--edit', '--help', '--list', '--login', '--non-interactive', '--preserve-env', '--preserve-groups', '--remove-timestamp', '--reset-timestamp', '--set-home', '--shell', '--stdin', '--validate', '--version'] }],
+    flags: ['--askpass', '--background', '--bell', '--edit', '--help', '--list', '--login', '--non-interactive', '--preserve-env', '--preserve-groups', '--remove-timestamp', '--reset-timestamp', '--set-home', '--shell', '--stdin', '--validate', '--version'],
+    assigns: true, dashDashEndsAssigns: true }],
   ['doas', { short: 'aCu' }],
   ['env', { short: 'uCSaP', long: ['--unset', '--chdir', '--split-string', '--argv0'], assigns: true, dash: true, split: { short: 'S', long: '--split-string' } }],
   ['nice', { short: 'n', long: ['--adjustment'] }],
   ['nohup', {}],
   ['command', {}],
-  // bash's `time` keyword times a pipeline, which may start with assignments (#5492); see commandReadings.
+  // bash's `time` keyword times a pipeline, which may start with assignments (#5492).
   ['time', { short: 'fo', long: ['--format', '--output'], assigns: true }],
   ['timeout', { short: 'sk', long: ['--signal', '--kill-after'], operands: 1 }],
   ['stdbuf', { short: 'ioe', long: ['--input', '--output', '--error'] }],
@@ -558,7 +559,9 @@ const WRAPPERS = new Map([
   ['exec', { short: 'a' }],
   ['sshpass', { short: 'fdpP', reads: 'f' }],
 ]);
+// `time` and `sudo` as read before #5492 (commandReadings).
 const TIME_WITHOUT_ASSIGNS = { ...WRAPPERS.get('time'), assigns: false };
+const SUDO_WITHOUT_ASSIGNS = { ...WRAPPERS.get('sudo'), assigns: false };
 
 // A further reading of a segment's command (#5779). The WRAPPERS walk stops at a
 // word it does not know and takes it for the command, so `then curl …`, `! bash
@@ -580,7 +583,6 @@ const FURTHER_WRAPPERS = new Map([
   ['sudo', {
     ...WRAPPERS.get('sudo'),
     assigns: /^[^/=][^=]*=/,
-    dashDashEndsAssigns: true,
   }],
   ['env', { ...WRAPPERS.get('env'), assigns: /=/, dash: true }],
   ['builtin', {}],
@@ -588,7 +590,8 @@ const FURTHER_WRAPPERS = new Map([
   ['nocorrect', { keyword: true }],
   ['-', {}],
   ['repeat', { count: true, keyword: true }],
-  ['time', { ...WRAPPERS.get('time'), keyword: true }],
+  // The assignments after it are read as the shell's (skipShellPrefixes), which end its reserved words.
+  ['time', { ...TIME_WITHOUT_ASSIGNS, keyword: true }],
 ]);
 // Homebrew's coreutils, findutils and gnu-time install these under a `g` name.
 const G_WRAPPERS = ['env', 'nice', 'nohup', 'timeout', 'stdbuf'];
@@ -5651,6 +5654,8 @@ function requestItemSecretRead(base, operands) {
 
 // `NAME=value`, or bash's appending `NAME+=value`.
 const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
+// The assignment words of the reading from before #5492 (commandReadings), which took `NAME+=value` for a command.
+const EARLIER_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 // The further reading's prefix assignment: bash and zsh also take `NAME+=value`
 // and a subscripted `NAME[sub]=value` / `NAME[sub]+=value` in front of a command
 // and run the command. A subscript may hold brackets (`a[b[1]]=x`), so the
@@ -5824,9 +5829,9 @@ function pushSplitWords(pending, value, source) {
 // walk is the one before #5514, with one addition: `env -S STRING` puts the
 // words STRING splits into where the option stood, and env goes on reading
 // options (#5514). `splitting` is false for a walk that must keep word indices (launchedCommandIndex).
-function skipWrapperArgs(pending, spec, splitting = envSReading.split) {
+function skipWrapperArgs(pending, spec, splitting = envSReading.split, earlier = false) {
   const top = () => pending[pending.length - 1].text;
-  const assigns = spec.assigns === true ? ASSIGNMENT_RE : spec.assigns;
+  const assigns = spec.assigns === true ? (earlier ? EARLIER_ASSIGNMENT_RE : ASSIGNMENT_RE) : spec.assigns;
   const taken = [];
   const take = () => {
     const word = pending.pop();
@@ -5903,9 +5908,10 @@ function dashAfterEndIsOption() {
 // Pops the words in front of a command off `pending`: `VAR=val` assignments and,
 // under the further reading, the reserved words in front of them and the wider
 // assignment forms (`A+=b`, `a[0]=x`). The assignments go into `prefix` (#6445).
-function skipShellPrefixes(pending, prefix) {
+function skipShellPrefixes(pending, prefix, earlier = false) {
   if (furtherReading) pending.length -= reservedWordCount(pending);
-  while (pending.length && isPrefixAssignment(pending[pending.length - 1].text)) prefix.push(pending.pop());
+  const assignment = furtherReading ? FURTHER_ASSIGNMENT_RE : earlier ? EARLIER_ASSIGNMENT_RE : ASSIGNMENT_RE;
+  while (pending.length && assignment.test(pending[pending.length - 1].text)) prefix.push(pending.pop());
 }
 
 // How many words from the top of `pending` (the next word last) are reserved
@@ -5986,27 +5992,27 @@ function flockShellScript(pending) {
 // the pending stack rather than spliced into a copy of the list. `word` is the
 // command word as written: after a split string it can be one of that string's
 // words, which `words` does not hold. `flock FILE -c STRING` resolves as `sh -c STRING` (#6565).
-// `assigns` are the prefix's `VAR=val`
-// words, which the command and everything it runs inherit; `reads` are files a
-// wrapper reads itself. A wrapper reads them whatever it runs (`sshpass -f
-// .env`, `sshpass -f .env env`), so prefixes with reads and no command give an
-// empty `base`. `timeAssigns` false reads `time` as it was read before #5492,
-// taking no assignments (commandReadings).
+//
+// `assigns` are the prefix's `VAR=val` words, which the command and everything it runs inherit; `reads` are files a
+// wrapper reads itself, whatever it runs (`sshpass -f .env`, `sshpass -f .env env`), so prefixes with reads and no
+// command give an empty `base`. `earlier` reads the words as before #5492 (commandReadings): the plain reading, where
+// `time` and `sudo` took no assignments and `NAME+=value` was a command, and either one where `sshpass` was no wrapper.
 // The empty `assigns`, `reads` and `wrappers` most commands get, shared: one per command would cost five arrays a
 // segment on every pass.
 const NO_WORDS = Object.freeze([]);
 const prefixAssigns = (prefix) => (prefix.length === 0 ? NO_WORDS : prefix.map((w) => w.text).filter((t) => ASSIGNMENT_RE.test(t)));
-function resolveCommand(words, timeAssigns = true) {
+function resolveCommand(words, earlier = false) {
   const table = furtherReading ? FURTHER_WRAPPERS : WRAPPERS;
   const pending = words.slice().reverse();
   const prefix = [];
   let reads = NO_WORDS;
   let wrappers = NO_WORDS;
-  skipShellPrefixes(pending, prefix);
+  const before = earlier && !furtherReading;
+  skipShellPrefixes(pending, prefix, before);
   while (pending.length) {
     const name = lastSegment(pending[pending.length - 1].text).toLowerCase();
-    const spec = name === 'time' && !timeAssigns ? TIME_WITHOUT_ASSIGNS : table.get(name);
-    if (!spec) break;
+    const spec = before && name === 'time' ? TIME_WITHOUT_ASSIGNS : before && name === 'sudo' ? SUDO_WITHOUT_ASSIGNS : table.get(name);
+    if (!spec || (earlier && name === 'sshpass')) break;
     if (wrappers === NO_WORDS) wrappers = [];
     wrappers.push(pending.pop());
     if (name === 'flock') {
@@ -6014,7 +6020,7 @@ function resolveCommand(words, timeAssigns = true) {
       const script = flockShellScript(pending);
       if (script) return { base: 'sh', operands: [{ ...script, text: '-c' }, script], word: 'sh', reads, assigns: prefixAssigns(prefix), wrappers };
     }
-    const taken = skipWrapperArgs(pending, spec);
+    const taken = skipWrapperArgs(pending, spec, envSReading.split, before);
     // Loops, not push(...): a spread of a command-sized array overflows the stack.
     for (const w of taken) prefix.push(w);
     if (spec.reads) {
@@ -6035,16 +6041,18 @@ function resolveCommand(words, timeAssigns = true) {
   };
 }
 
-// The commands a segment's words may run: resolveCommand's, and where it read assignments after `time` (#5492), the
-// reading from before, first, which took the first of them for the command (`time X=1 ls .env` ran `X=1` with the
-// operands `ls .env`), so a command blocked before is still blocked, for the same reason. `keepNull` keeps a null
-// reading (nothing but prefixes) in the list; `resolved` is resolveCommand(words) when the caller has it already.
-// A cheap test every word passing the lastSegment one passes (it drops trailing separators), so most skip the copies.
-const TIME_SUFFIX_RE = /time[/\\]*$/i;
+// The commands a segment's words may run: resolveCommand's, and where it read assignments after `time` or `sudo`, or
+// stepped over `NAME+=value` or `sshpass` (#5492), the reading from before, first, which took that word for the command
+// (`time X=1 ls .env` ran `X=1` with the operands `ls .env`), so a command blocked before is still blocked, for the same
+// reason. `keepNull` keeps a null reading (nothing but prefixes) in the list; `resolved` is resolveCommand(words) when
+// the caller has it already. The wrappers it stepped over are looked at too, since one may come out of an `env -S`
+// string. Most segments hold no such word, and skip the second reading.
+const EARLIER_WORD_RE = /(?:^|[/\\])(?:time|sudo|sshpass)[/\\]*$|^[A-Za-z_][A-Za-z0-9_]*\+=/i;
+const readEarlier = (w) => EARLIER_WORD_RE.test(w.text);
 function commandReadings(words, keepNull = false, resolved = resolveCommand(words)) {
   const cmds = [resolved];
-  if (words.some((w) => TIME_SUFFIX_RE.test(w.text) && lastSegment(w.text).toLowerCase() === 'time')) {
-    const before = resolveCommand(words, false);
+  if (words.some(readEarlier) || (resolved !== null && resolved.wrappers.some(readEarlier))) {
+    const before = resolveCommand(words, true);
     if (before !== null && (cmds[0] === null || before.operands.length !== cmds[0].operands.length)) cmds.unshift(before);
   }
   return keepNull ? cmds : cmds.filter((cmd) => cmd !== null);
@@ -6850,7 +6858,7 @@ function scanGitAliasDefinitions(configs, invoked, depth, ctx) {
 // and those a declaration builtin sets (`export BASH_ENV=.env`, `declare -x ENV=.env`).
 function startupFileInWords(words) {
   let k = 0;
-  while (k < words.length && (LEADING_RESERVED.has(words[k].text) || words[k].text === 'builtin' || words[k].text === 'command')) k++;
+  while (k < words.length && (LEADING_RESERVED.has(words[k].text) || SEGMENT_LEADING_RESERVED.has(words[k].text) || words[k].text === 'builtin' || words[k].text === 'command')) k++;
   const texts = [];
   while (k < words.length && isPrefixAssignment(words[k].text)) texts.push(words[k++].text);
   if (k < words.length && DECLARATION_BUILTINS.has(words[k].text)) {
@@ -8827,9 +8835,9 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx, unseenA
       ctx.shellVars = scriptScope;
       if (hit) return hit;
     }
+    for (const cmd of cmds) for (const file of cmd.reads) if (namesSecret(file)) return secretRead(file);
     for (const cmd of cmds) {
       const { base, operands } = cmd;
-      for (const file of cmd.reads) if (namesSecret(file)) return secretRead(file);
       // A prefix's variables reach this command and everything it runs.
       ctx.shellVars = shellVarFrame(scriptScope, cmd.assigns);
       // An assignment with no command after it sources nothing; `export` / `declare` themselves run no bash.
@@ -9012,8 +9020,8 @@ function scanSource(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, 
 
 // Commands with a rule of their own for what they launch (GNU `parallel` too, #6419), which scanLauncherOperands
 // leaves to that rule; and the reserved words and `coproc` of #6138, whose command the further reading (#5779)
-// resolves instead.
-const LAUNCHING_BASES = new Set(['git', 'git.exe', ...SSH_CLIENTS, ...SHELL_INTERPRETERS, 'eval', 'source', '.', ...XARGS_COMMANDS,
+// resolves instead. `gxargs` and `xargs.exe` have xargs's rule (#5779) and keep this one, which read them before it.
+const LAUNCHING_BASES = new Set(['git', 'git.exe', ...SSH_CLIENTS, ...SHELL_INTERPRETERS, 'eval', 'source', '.', 'xargs',
   'find', 'find.exe', 'watch', 'if', 'then', 'else', 'elif', 'while', 'until', 'do', '!', 'coproc', 'parallel']);
 // Operand words that start a command when another command runs them (#5492): git, a shell and an ssh client by
 // their last path segment, and eval, xargs, find, watch, dd and the wrappers only as the bare word or an absolute
@@ -9042,9 +9050,10 @@ function bareLauncherName(text) {
 // segment's pipe): starting each of them here too would cost exponentially many rescans. Every other launcher word
 // is started here, with the segment's pipe, which a rescan does not have, and so is a re-entering one when the
 // segment is piped into (the work meter bounds the extra starts).
-// Under a CURL_WORD_LAUNCHERS command a curl started here is not scanned again: markCurlArguments has read which of
-// the segment's words are its arguments, and there `exec` may be a subcommand or a package, not the shell's `exec`
-// (`docker exec curl grep 'x@.env' f`, `npm install exec curl …`, #5779).
+// Under a CURL_WORD_LAUNCHERS command a curl started from the word `exec` is not scanned again: markCurlArguments has
+// read which of the segment's words are its arguments, and there `exec` may be a subcommand or a package, not the
+// shell's `exec` (`docker exec curl grep 'x@.env' f`, `npm install exec curl …`, #5779). A word an `env -S` string
+// made is not one of the segment's, so such a curl is scanned.
 const REENTERING_WORDS = new Set(['dd', 'dd.exe', ...WRAPPER_WORDS]);
 const XARGS_REENTERING_WORDS = new Set([...REENTERING_WORDS, ...XARGS_COMMANDS, 'find', 'find.exe', 'watch']);
 function scanLauncherOperands(base, operands, nameOnly, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading, ctx) {
@@ -9075,11 +9084,18 @@ function scanLauncherOperands(base, operands, nameOnly, heredocs, hereStrings, s
       const { subIdx } = xargsSubCommand(launched.operands);
       if (subIdx !== -1) cover(resolveCommand(launched.operands.slice(subIdx)), XARGS_REENTERING_WORDS);
     }
-    const curlRead = launched !== null && CURL_COMMANDS.has(launched.base) && CURL_WORD_LAUNCHERS.has(launcherKey(base));
+    const curlRead = launched !== null && bareLauncherName(operands[j].text) === 'exec' && CURL_COMMANDS.has(launched.base)
+      && CURL_WORD_LAUNCHERS.has(launcherKey(base)) && holdsAll(tail, launched.operands);
     const hit = scanLaunchedCommand(tail, s, bySeg, sepAfter, depth, reading, ctx, heredocs, hereStrings, !curlRead);
     if (hit) return hit;
   }
   return null;
+}
+
+// Whether every one of `some` is one of `words`, the same token and not only the same text.
+function holdsAll(words, some) {
+  const own = new Set(words);
+  return some.every((w) => own.has(w));
 }
 
 // Whether scanScript runs scanLauncherOperands on a command with this base.
@@ -9948,9 +9964,11 @@ function scanXargsSub(resolvedSub, operands, { subIdx, argFile, replaceStr, deli
       // Any other sub-command (`git -c …`, `ssh -o …`, `watch 'cat .env'`) is scanned as the command xargs runs, at
       // xargs's depth (#5492, #6282): the words are xargs's, not a new script body, and each rescan holds one xargs
       // fewer, so it ends. The words xargs adds are ones the guard does not see, so a search tool in it keeps no
-      // carve-out. Scanned once, plainly: the words are quoted, so the readings would only repeat it.
+      // carve-out, and one that ends in wrappers or another xargs has a command, theirs (`xargs xargs -a list`).
+      // Scanned once, plainly: the words are quoted, so the readings would only repeat it.
       const stdin = argFile !== null && subLaunches ? [...heredocs.map((h) => h.text), ...hereStrings].map((text) => `<<< ${shellQuote(text)}`) : [];
-      const text = [...operands.slice(subIdx).map((w) => shellQuote(w.text)), ...stdin].join(' ');
+      const added = resolvedSub === null || XARGS_COMMANDS.has(subBase) ? ['"$@"'] : [];
+      const text = [...operands.slice(subIdx).map((w) => shellQuote(w.text)), ...added, ...stdin].join(' ');
       charge(ctx, text.length);
       const inherited = noSearchCarveOut;
       noSearchCarveOut = true;
@@ -11015,14 +11033,23 @@ function upstreamOutput(prevSeg, s, ctx) {
 
 // What stage `seg` writes (stageOutput), with what one that passes its stdin on, or a filter, does with its input:
 // the input itself, or, for a filter whose input holds anything, an unseen source named by the filter. `compoundIn` is
-// the stdin of a compound the stage is in, when there is one.
+// the stdin of a compound the stage is in, when there is one. Under each reading of its command (commandReadings) it is
+// unseen where any is, and otherwise what the last writes.
 function stageWrites(seg, ctx, compoundIn) {
-  const out = stageOutput(seg, ctx);
+  let written = NO_TEXTS;
+  for (const cmd of commandReadings(stageWords(seg, ctx))) {
+    written = commandWrites(cmd, seg, ctx, compoundIn);
+    if (written.unseen !== null) return written;
+  }
+  return written;
+}
+function commandWrites(cmd, seg, ctx, compoundIn) {
+  const out = stageOutput(cmd, seg, ctx);
   if (out !== PASSES_STDIN && out !== FILTER) return out || NO_TEXTS;
   const input = ownStdin(seg, ctx) || pipedStdin(seg, ctx) || compoundIn || ctx.ambient;
   if (out === PASSES_STDIN) return input || NO_TEXTS;
   if (input === null || (input.unseen === null && input.texts.length === 0)) return NO_TEXTS;
-  return unseenStdin(stageCommandWords(seg, ctx).base);
+  return unseenStdin(cmd.base);
 }
 
 // precedingOp for every segment at once, so a run of empty segments (`{ { {`) is walked once, not once per segment:
@@ -11226,15 +11253,17 @@ function echoEndsLine(cmd) {
 const FILTER = { texts: [], unseen: null, filter: true };
 const SCRIPT_RUNNERS = new Set(['eval', 'source', '.', 'watch', ...SHELL_INTERPRETERS]);
 const STDIN_PATHS = new Set(['-', '/dev/stdin', '/dev/fd/0', '/proc/self/fd/0']);
-function stageCommandWords(seg, ctx) {
+function stageWords(seg, ctx) {
   const words = commandWords(ctx.bySeg.get(seg) || []);
   let k = 0;
   while (k < words.length && (SEGMENT_LEADING_RESERVED.has(words[k].text) || words[k].text === 'builtin')) k++;
-  return resolveCommand(words.slice(k)) || { base: '', operands: [] };
+  return words.slice(k);
 }
-function stageOutput(seg, ctx) {
+function stageCommandWords(seg, ctx) {
+  return resolveCommand(stageWords(seg, ctx)) || { base: '', operands: [] };
+}
+function stageOutput(cmd, seg, ctx) {
   const segTokens = ctx.bySeg.get(seg) || [];
-  const cmd = stageCommandWords(seg, ctx);
   if (cmd.base === '') return null;
   if (SCRIPT_RUNNERS.has(cmd.base) || ctx.functions.has(cmd.base)
     || (cmd.base === 'find' && cmd.operands.some((w) => FIND_ACTIONS.has(w.text)))) return unseenStdin(cmd.base);
@@ -11614,7 +11643,8 @@ function scanLaunched(cmd, s, bySeg, sepAfter, depth, reading, ctx, heredocs, he
     if (cmd.base === 'parallel' || cmd.base === 'sem') return scanParallel(cmd.operands, s, bySeg, sepAfter, depth, reading, ctx);
     if (XARGS_COMMANDS.has(cmd.base)) {
       return scanXargsPipe(cmd.operands, s, bySeg, sepAfter, depth, reading, ctx, heredocs, hereStrings)
-        || scanXargsPipeWords(cmd.operands, s, bySeg, sepAfter, depth, reading, ctx);
+        || scanXargsPipeWords(cmd.operands, s, bySeg, sepAfter, depth, reading, ctx)
+        || (cmd.base === 'xargs' ? null : RESCAN_WORDS); // LAUNCHING_BASES
     }
     return RESCAN_WORDS;
   } finally {
