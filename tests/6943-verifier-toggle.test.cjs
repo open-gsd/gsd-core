@@ -80,6 +80,14 @@ function writeReport(phaseDir, frontmatter) {
   fs.utimesSync(file, REPORT_TIME, REPORT_TIME);
 }
 
+/** A passed report fingerprinted over src/a.js, as gsd-verifier writes one. */
+function writeCoveredReport(root, phaseDir) {
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'src', 'a.js'), 'module.exports = 1;\n');
+  const fingerprint = json(runGsdTools(['verification', 'fingerprint', phaseDir, 'src/a.js'], root), 'verification fingerprint');
+  writeReport(phaseDir, `status: passed\ncovered_files: ${JSON.stringify(fingerprint.covered_files)}\ncovered_digest: ${JSON.stringify(fingerprint.covered_digest)}`);
+}
+
 function json(result, label) {
   assert.ok(result.success, `${label} should run: ${result.error}`);
   return JSON.parse(result.output);
@@ -104,6 +112,17 @@ const PROGRESS_TABLE = [
   '| --- | --- | --- | --- |',
   '| 1. Alpha | 0/1 | In Progress | - |', '',
 ].join('\n');
+/** Creating a symlink needs privilege on Windows: a case that cannot create one skips itself. */
+const linked = (t, target, link, type) => {
+  try {
+    fs.symlinkSync(target, link, type);
+    return true;
+  } catch (err) {
+    t.skip(`symlink creation failed here (${err.code})`);
+    return false;
+  }
+};
+
 const OFF = { workflow: { verifier: false } };
 const ON = { workflow: { verifier: true } };
 
@@ -190,7 +209,7 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
   });
 
   test('with the toggle off, a report execute-phase cannot regenerate names the remedy, not execute-phase', (t) => {
-    const remedy = /delete .*or set workflow\.verifier to true/;
+    const remedy = /delete .*GATES\.json.*or set workflow\.verifier to true/;
     const stale = project(t, OFF);
     writeReport(stale.phaseDir, 'status: passed');
     fs.utimesSync(path.join(stale.phaseDir, '01-01-SUMMARY.md'), LATER_TIME, LATER_TIME);
@@ -198,7 +217,12 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     writeReport(blank.phaseDir, 'phase: 01');
     const broken = project(t, OFF);
     writeReport(broken.phaseDir, 'status: [unclosed');
-    for (const [label, { root, phaseDir }, expected] of [['stale', stale, 'stale'], ['status-less', blank, 'missing'], ['unparseable', broken, 'unparseable']]) {
+    // A fingerprinted report whose covered file changed has its own stale detail; the remedy still wins over it.
+    const moved = project(t, OFF);
+    writeCoveredReport(moved.root, moved.phaseDir);
+    assert.equal(status(moved.root, moved.phaseDir).status, 'passed', 'precondition: the fingerprint matches');
+    fs.writeFileSync(path.join(moved.root, 'src', 'a.js'), 'module.exports = 2;\n');
+    for (const [label, { root, phaseDir }, expected] of [['stale', stale, 'stale'], ['fingerprint-stale', moved, 'stale'], ['status-less', blank, 'missing'], ['unparseable', broken, 'unparseable']]) {
       const r = status(root, phaseDir);
       assert.equal(r.status, expected, label);
       assert.equal(r.route, '', `${label}: execute-phase would stop on the same report again`);
@@ -212,6 +236,39 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.equal(status(on.root, on.phaseDir).route, 'execute-phase', 'with the verifier on, execute-phase regenerates a stale report');
   });
 
+  test('the remedy for a report under the toggle reruns the gates, even over an earlier gates record', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    assert.equal(recordGates(root, phaseDir).recorded, true);
+    // The verifier runs once (its report covers src/a.js), is turned off again, and the covered file changes.
+    writeCoveredReport(root, phaseDir);
+    fs.writeFileSync(path.join(root, 'src', 'a.js'), 'module.exports = 2;\n');
+    const stale = status(root, phaseDir);
+    assert.equal(stale.status, 'stale');
+    // Follow the remedy: remove every file it names. The record still matches the plan set, so it has to name it.
+    const named = ['01-alpha-VERIFICATION.md', 'GATES.json'].filter((file) => stale.next_action.includes(file.replace(/^01-alpha/, '')));
+    for (const file of named) fs.unlinkSync(path.join(phaseDir, file));
+    assert.equal(status(root, phaseDir).status, 'missing');
+    assert.equal(allSummarized(root, phaseDir, 'false').decision, 'resume-at-gates', 'the gates rerun');
+  });
+
+  test('turning the verifier back on returns a recorded phase to missing, marked or not', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    recordGates(root, phaseDir);
+    json(runGsdTools(['phase', 'complete', '1'], root), 'phase complete');
+    assert.equal(status(root, phaseDir).status, 'skipped', 'precondition: the phase is recorded and closed');
+    fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(ON));
+    assert.equal(status(root, phaseDir).status, 'missing', 'the record alone never reads skipped');
+    assert.notEqual(phase1Analysis(root).disk_status, 'complete');
+    assert.equal(allSummarized(root, phaseDir, 'true').decision, 'resume-at-gates');
+  });
+
+  test('a phase directory that is its own phases root is not a phase', (t) => {
+    const { root } = project(t, OFF);
+    const loop = path.join(root, '.planning', 'phases', '02-loop');
+    if (!linked(t, path.join(root, '.planning', 'phases'), loop, 'dir')) return;
+    assert.deepEqual(recordGates(root, loop), { recorded: false, reason: 'not_a_phase_directory' });
+  });
+
   test('a quick task directory is not a phase: it reads missing with the toggle off', (t) => {
     const { root } = project(t, OFF);
     const quickDir = path.join(root, '.planning', 'quick', '260101-abc-fix-thing');
@@ -220,6 +277,9 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     fs.writeFileSync(path.join(quickDir, '260101-abc-SUMMARY.md'), '---\nquick_id: 260101-abc\n---\n\n# Summary\n');
     assert.deepEqual(recordGates(root, quickDir), { recorded: false, reason: 'not_a_phase_directory' });
     assert.equal(status(root, quickDir).status, 'missing');
+    // Quick runs its own verifier whatever the toggle says, so its report keeps the ordinary route.
+    fs.writeFileSync(path.join(quickDir, '260101-abc-VERIFICATION.md'), '---\nquick_id: 260101-abc\n---\n\n# Verification\n');
+    assert.equal(status(root, quickDir).route, 'execute-phase');
   });
 
   test('a phases/ directory outside the planning tree is not a phase, whatever its name', (t) => {
@@ -236,17 +296,6 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     fs.copyFileSync(path.join(phaseDir, 'GATES.json'), path.join(outside, 'GATES.json'));
     assert.equal(status(root, relative).status, 'missing');
   });
-
-  /** Creating a symlink needs privilege on Windows: a case that cannot create one skips itself. */
-  const linked = (t, target, link, type) => {
-    try {
-      fs.symlinkSync(target, link, type);
-      return true;
-    } catch (err) {
-      t.skip(`symlink creation failed here (${err.code})`);
-      return false;
-    }
-  };
 
   test('a phase directory symlinked out of the planning tree is not a phase (Codex on #7070)', (t) => {
     const { root, phaseDir } = project(t, OFF);
@@ -731,6 +780,7 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
   test('the workstream verification ledger records real verdicts, never skipped', (t) => {
     const { root } = project(t, OFF);
     const wsDir = path.join(root, '.planning', 'workstreams', 'beta');
+    const skippedDir = path.join(wsDir, 'phases', '01-one');
     const phase = (slug, report) => {
       const dir = path.join(wsDir, 'phases', slug);
       fs.mkdirSync(dir, { recursive: true });
@@ -748,6 +798,8 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
       '| 1. One | 1/1 | In Progress | - |',
       '| 2. Two | 1/1 | In Progress | - |', '',
     ].join('\n'));
+    recordGates(root, skippedDir);
+    assert.equal(status(root, skippedDir).status, 'skipped', 'precondition: the ledger is offered a skipped phase');
     json(runGsdTools(['workstream', 'status', 'beta'], root), 'workstream status');
     const ledger = JSON.parse(fs.readFileSync(path.join(wsDir, '.verification-ledger.json'), 'utf8'));
     const verdicts = [];
@@ -772,6 +824,112 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
     const blocked = runGsdTools(['phase', 'uat-passed', '1', '--require-verification'], on.root);
     assert.equal(blocked.exitCode, 1);
     assert.equal(JSON.parse(blocked.output).passed, false);
+  });
+});
+
+/**
+ * The toggle belongs to the planning scope that holds the phase directory, not to the caller's: the workflow steps
+ * name the directory without `--ws`, while `init execute-phase` and `phase complete` run in the workstream.
+ */
+describe('#6943: the toggle is read for the scope that holds the phase directory', () => {
+  const CALLERS = [
+    ['no scope', [], {}],
+    ['--ws=feat', ['--ws=feat'], {}],
+    ['--ws=other', ['--ws=other'], {}],
+    ['GSD_PROJECT=acme', [], { GSD_PROJECT: 'acme' }],
+  ];
+  const writeConfig = (dir, config) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(config));
+  };
+  /** An executed phase 1 at `phasesRel` below .planning, in a project whose scopes carry `configs` (dir below .planning → config). */
+  function scoped(t, phasesRel, configs) {
+    const root = createTempProject('gsd-6943-scope-');
+    t.after(() => cleanup(root));
+    const planning = path.join(root, '.planning');
+    for (const ws of ['feat', 'other']) fs.mkdirSync(path.join(planning, 'workstreams', ws), { recursive: true });
+    fs.mkdirSync(path.join(planning, 'acme'), { recursive: true });
+    for (const [scope, config] of Object.entries(configs)) writeConfig(path.join(planning, scope), config);
+    const phaseDir = path.join(planning, phasesRel, '01-alpha');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '---\nphase: 01\nplan: 01\n---\n\n# Plan\n');
+    fs.writeFileSync(path.join(phaseDir, '01-01-SUMMARY.md'), '---\nphase: 01\nplan: 01\n---\n\n# Summary\n');
+    return { root, planning, phaseDir };
+  }
+  /** Every caller scope records and reads the directory the same way: `off` is what its own scope says. */
+  function sameForEveryCaller(root, spelled, recordAt, off) {
+    for (const [caller, flags, env] of CALLERS) {
+      const earlier = path.join(recordAt, 'GATES.json');
+      if (fs.existsSync(earlier)) fs.unlinkSync(earlier);
+      const label = `${spelled} from ${caller}`;
+      const recorded = json(runGsdTools(['verification', 'record-gates', spelled, ...flags], root, env), label);
+      assert.deepEqual([recorded.recorded, recorded.reason], off ? [true, undefined] : [false, 'verifier_on'], label);
+      assert.equal(json(runGsdTools(['verification', 'status', spelled, ...flags], root, env), label).status, off ? 'skipped' : 'missing', label);
+    }
+  }
+
+  // [layout, phases root, scopes that say what the directory's scope says, scopes that say the opposite]
+  for (const [layout, phasesRel, own, opposite] of [
+    ['a root phase', 'phases', ['.'], ['workstreams/feat', 'workstreams/other', 'acme']],
+    ['a root milestone archive', 'milestones/v1.0-phases', ['.'], ['workstreams/feat', 'workstreams/other', 'acme']],
+    ['a workstream phase', 'workstreams/feat/phases', ['workstreams/feat'], ['.', 'workstreams/other', 'acme']],
+    ['a workstream milestone archive', 'workstreams/feat/milestones/v1.0-phases', ['workstreams/feat'], ['.', 'workstreams/other', 'acme']],
+    ['a phase of a workstream that inherits the root', 'workstreams/feat/phases', ['.'], ['workstreams/other', 'acme']],
+    ['a project phase', 'acme/phases', ['acme'], ['.', 'workstreams/feat', 'workstreams/other']],
+    ['a project workstream phase', 'acme/workstreams/feat/phases', ['acme/workstreams/feat'], ['.', 'acme', 'workstreams/feat', 'workstreams/other']],
+    ['a phase in a completed workstream\'s archive', 'milestones/ws-feat-2026-01-01/phases', ['.'], ['workstreams/feat', 'workstreams/other', 'acme']],
+  ]) {
+    test(`${layout} has one answer for every caller scope, whichever side turns the verifier off`, (t) => {
+      for (const off of [true, false]) {
+        const configs = Object.fromEntries([...own.map((s) => [s, off ? OFF : ON]), ...opposite.map((s) => [s, off ? ON : OFF])]);
+        const { root, phaseDir } = scoped(t, phasesRel, configs);
+        sameForEveryCaller(root, phaseDir, phaseDir, off);
+        sameForEveryCaller(root, path.relative(root, phaseDir), phaseDir, off);
+      }
+    });
+  }
+
+  test('a project that sets nothing does not inherit the root toggle, from any caller scope', (t) => {
+    const { root, phaseDir } = scoped(t, 'acme/phases', { '.': OFF, 'workstreams/feat': OFF, 'workstreams/other': OFF });
+    sameForEveryCaller(root, phaseDir, phaseDir, false);
+  });
+
+  test('a flat legacy verifier key in the directory\'s own scope leaves the verifier on, from any caller scope', (t) => {
+    const { root, phaseDir } = scoped(t, 'acme/phases', { '.': OFF, acme: { verifier: false } });
+    sameForEveryCaller(root, phaseDir, phaseDir, false);
+  });
+
+  test('a workstream phases store behind a symlink reads its workstream\'s toggle, by either spelling', (t) => {
+    for (const off of [true, false]) {
+      const { root, planning, phaseDir } = scoped(t, 'workstreams/feat/phases', { '.': off ? ON : OFF, 'workstreams/feat': off ? OFF : ON });
+      const store = path.join(root, 'store', 'phases');
+      fs.mkdirSync(path.dirname(store), { recursive: true });
+      fs.renameSync(path.dirname(phaseDir), store);
+      if (!linked(t, store, path.join(planning, 'workstreams', 'feat', 'phases'), 'dir')) return;
+      sameForEveryCaller(root, phaseDir, phaseDir, off);
+      sameForEveryCaller(root, path.join(store, '01-alpha'), phaseDir, off);
+    }
+  });
+
+  test('a phases store two scopes share is read under the scope the path names', (t) => {
+    const { root, planning, phaseDir } = scoped(t, 'phases', { '.': OFF, 'workstreams/feat': ON });
+    if (!linked(t, path.join(planning, 'phases'), path.join(planning, 'workstreams', 'feat', 'phases'), 'dir')) return;
+    sameForEveryCaller(root, phaseDir, phaseDir, true);
+    sameForEveryCaller(root, path.join(planning, 'workstreams', 'feat', 'phases', '01-alpha'), phaseDir, false);
+  });
+
+  test('execute-phase --ws: init, the step and phase complete agree for both config splits', (t) => {
+    for (const off of [true, false]) {
+      const { root, planning, phaseDir } = scoped(t, 'workstreams/feat/phases', { '.': off ? ON : OFF, 'workstreams/feat': off ? OFF : ON });
+      fs.writeFileSync(path.join(planning, 'workstreams', 'feat', 'ROADMAP.md'), ROADMAP);
+      fs.writeFileSync(path.join(planning, 'workstreams', 'feat', 'STATE.md'), STATE);
+      const init = json(runGsdTools(['init', 'execute-phase', '1', '--ws=feat'], root), 'init execute-phase');
+      assert.equal(init.verifier_enabled, !off);
+      // The workflow steps name the directory and pass no --ws.
+      assert.equal(recordGates(root, phaseDir).recorded, off);
+      assert.equal(status(root, phaseDir).status, off ? 'skipped' : 'missing');
+      assert.equal(runGsdTools(['phase', 'complete', '1', '--ws=feat'], root).success, off);
+    }
   });
 });
 
@@ -816,6 +974,45 @@ describe('#6943: execute-phase reads the toggle before dispatching the verifier'
       const gate = step(name);
       assert.ok(text.indexOf(`<step name="${name}"`) < text.indexOf('<step name="verifier_dispatch"'), `${name} runs before the verifier`);
       assert.doesNotMatch(gate, /verifier_enabled|workflow\.verifier/, `${name} must run whatever the toggle says`);
+    }
+  });
+});
+
+describe('#6943: the consumer workflows carry the owner\'s answer', () => {
+  // allow-test-rule: source-text-is-the-product (#6943) — these decisions live in the workflow prose an orchestrator
+  // follows; no runtime surface executes them.
+  const workflow = (...rel) => fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', ...rel), 'utf8').replace(/\r\n/g, '\n');
+
+  test('verify-work shows the owner\'s next action when completion is blocked, the only field with the remedy', () => {
+    const text = workflow('verify-work.md');
+    const open = text.indexOf('PHASE_COMPLETE=$(gsd_run phase uat-passed');
+    const close = text.indexOf('**Auto-transition: mark phase complete', open);
+    assert.ok(open !== -1 && close !== -1, 'the completion predicate block must exist');
+    const block = text.slice(open, close);
+    assert.match(block, /^NEXT_ACTION=\$\(printf '%s' "\$VERIFICATION_STATUS" \| jq -r '\.next_action'\)$/m);
+    assert.ok(block.indexOf('$NEXT_ACTION', block.indexOf('{PHASE_COMPLETE_BLOCKERS}')) !== -1, 'the blocked report prints it');
+  });
+
+  test('audit-milestone never calls a requirement of a skipped phase orphaned: matrix 5d decides both SUMMARY cases', () => {
+    const rule = workflow('audit-milestone.md').split('\n').find((line) => line.startsWith('**Orphan detection:**'));
+    assert.ok(rule, 'the orphan rule must exist');
+    const exemption = rule.split(/(?<=\.)\s+/).find((sentence) => sentence.includes('`skipped`'));
+    assert.ok(exemption, 'the rule must exempt a skipped phase');
+    assert.doesNotMatch(exemption, /SUMMARY/, 'an unlisted requirement of a skipped phase is partial (5d), not orphaned');
+  });
+
+  test('completion is read from phase_complete, never restated as a status list', () => {
+    const readiness = workflow('complete-milestone.md').split('\n').find((line) => line.includes('.phase_complete == true'));
+    assert.equal(readiness.trim(), '| .phase_complete == true');
+    for (const line of workflow('autonomous.md').split('\n').filter((l) => l.includes('phase_complete !== true'))) {
+      assert.doesNotMatch(line, /verification_status/, line);
+    }
+  });
+
+  test('the closed-phase gate never says a closed phase passed verification', () => {
+    const gate = workflow('plan-phase', 'steps', 'closed-phase-gate.md');
+    for (const [, message] of gate.matchAll(/cat <<EOF >&2\n([\s\S]*?)\nEOF\n/g)) {
+      assert.doesNotMatch(message, /passed/, 'a skipped phase is closed too');
     }
   });
 });
