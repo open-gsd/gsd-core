@@ -192,6 +192,7 @@ tests/isolation-sentinel-read.platform.test.cjs	baseline (#6551)
 tests/isolation-sentinel.test.cjs	baseline (#6551)
 tests/kimi-agent-converter.test.cjs	baseline (#6551)
 tests/kimi-config-toml-symlink.test.cjs	baseline (#6551)
+tests/kimi-uninstall-blank-linked-config-6523.test.cjs	#6523: joins the tier: its link rows create real symlinked config.toml files (symlink creation needs privilege there and each case skips itself when it fails), real Windows signal for the link-kept, same-target behaviour
 tests/kimi-upgrades.test.cjs	baseline (#6551)
 tests/lane-evidence.test.cjs	#5019: joins the tier: its symlinked-state and symlinked-lane-dir cases are real Windows signal (symlink creation needs privilege there and each case skips itself when it fails)
 tests/launcher-homes-derivation.test.cjs	baseline (#6551)
@@ -238,6 +239,7 @@ tests/opencode-statusline-plugin.test.cjs	baseline (#6551)
 tests/opencode-uninstall-roundtrip.test.cjs	baseline (#6551)
 tests/opencode-uninstall-symlinked-settings-5948.test.cjs	#5948: joins the tier: it runs the shipped installer as a real subprocess against symlinked and regular settings.json files (the symlink cases skip themselves on win32), link and file-removal behavior only a real Windows lane proves
 tests/overlay-repo-helpers.test.cjs	baseline (#6551)
+tests/pack-file-list-npm-parity-7259.test.cjs	#7259: joins the tier: its only case skips on win32 (npm is npm.cmd, which the process seam spawns without a shell), so the file is admitted for its import and skip path only
 tests/packaging-shipped-scripts-require-only-shipped.test.cjs	baseline (#6551)
 tests/path-replacement.test.cjs	baseline (#6551)
 tests/pause-work-autopause-arm.test.cjs	baseline (#6551)
@@ -339,6 +341,7 @@ tests/session-handoff-readers.test.cjs	#6797: joins the tier: its symlinked-hand
 tests/session-store.test.cjs	#6796: joins the tier: its handoff-symlink and sessions-directory-symlink cases are real Windows signal (symlink creation needs privilege there and each case skips itself when it fails)
 tests/session-verbs.test.cjs	#6796: joins the tier: its handoff-symlink and sessions-directory-symlink cases are real Windows signal (symlink creation needs privilege there and each case skips itself when it fails)
 tests/session-workflow-fences.test.cjs	#6798: runs the shipped pause and resume shell fences under a real `bash` (runHook interpreter), the signal the tier exists for
+tests/settings-json-symlink.test.cjs	#5037: joins the tier: its symlinked-settings cases are real Windows signal for the refuse-or-write-through policy
 tests/settings-jsonc.test.cjs	baseline (#6551)
 tests/sh-hook-paths.test.cjs	baseline (#6551)
 tests/shared-hooks-dir-resolution.test.cjs	baseline (#6551)
