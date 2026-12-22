@@ -216,6 +216,39 @@ describe('#5992: own-line comments above preserved [agents] scalars', () => {
     assert.strictEqual(fs.readFileSync(configPath, 'utf8'), installed, 'second install is a no-op');
   });
 
+  test('row 12 (CRLF): a comment directly above a user table below the marker stays directly above that table, CRLF throughout', () => {
+    const lines = [MARKER, '', '[agents]', 'max_threads = 3', 'max_depth = 1', '# user mcp note', '[mcp_servers.a]', 'command = "x"', ''];
+    const installed = install(lines, '\r\n');
+    assert.ok(installed.includes('# user mcp note\r\n[mcp_servers.a]\r\n'), 'comment stays directly above [mcp_servers.a]');
+    assert.doesNotMatch(installed, /(^|[^\r])\n/, 'no LF-only line');
+  });
+
+  test('row 14: a file banner above the marker stays first when a top-level key below the marker is hoisted', () => {
+    const lines = ['# my codex config', '', '[model]', 'name = "x"', '', MARKER, 'approval_policy = "never"', '', '[agents]', 'max_depth = 1', ''];
+    const installed = install(lines, '\n');
+    assert.ok(installed.startsWith('# my codex config'), 'the banner stays first');
+    assert.ok(installed.indexOf('# my codex config') < installed.indexOf('approval_policy'), 'banner precedes the hoisted key');
+    assert.ok(installed.indexOf('approval_policy') < installed.indexOf('[model]'), 'the key is hoisted above [model]');
+    const configPath = path.join(tmp, 'config.toml');
+    mergeCodexConfig(configPath, block);
+    assert.strictEqual(fs.readFileSync(configPath, 'utf8'), installed, 'second install is a no-op');
+  });
+
+  test('row 15: a comment directly above the first table above the marker stays directly above it when a key is hoisted', () => {
+    const lines = ['# about model', '[model]', 'name = "x"', '', MARKER, 'approval_policy = "never"', '', '[agents]', 'max_depth = 1', ''];
+    const installed = install(lines, '\n');
+    assert.ok(installed.includes('# about model\n[model]\n'), 'comment stays directly above [model]');
+    assert.ok(installed.indexOf('approval_policy') < installed.indexOf('# about model'), 'the key is hoisted above the comment');
+    const configPath = path.join(tmp, 'config.toml');
+    mergeCodexConfig(configPath, block);
+    assert.strictEqual(fs.readFileSync(configPath, 'utf8'), installed, 'second install is a no-op');
+  });
+
+  test('a comment above a multiline-string value is dropped with it', () => {
+    const lines = ['[agents]', '# multi', 'interrupt_message = """', 'text', '"""', '# kept', 'max_threads = 3', ''];
+    assert.deepStrictEqual(extractCodexUserAgentsScalars(lines.join('\n')), ['# kept', 'max_threads = 3']);
+  });
+
   test('row 8 (property): comments above a preserved scalar (blank lines ignored) precede it; comments above max_depth never survive', () => {
     const KEYS = ['max_threads = 3', 'interrupt_message = "hi"', 'enabled = true', 'max_depth = 9'];
     const item = fc.oneof(

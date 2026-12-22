@@ -4854,7 +4854,8 @@ function extractCodexUserAgentsScalars(content) {
     if (key === 'max_depth') continue; // GSD-managed — GSD's value wins.
     if (!CODEX_AGENTS_TOML_SCALAR_KEYS.has(key)) continue;
     if (tomlAssignmentStartsMultilineString(record.text)) continue; // only its first line would be kept
-    preserved.push(...run, trimmed);
+    for (const comment of run) preserved.push(comment); // no spread: a very long run would throw RangeError
+    preserved.push(trimmed);
   }
   return preserved;
 }
@@ -6955,18 +6956,21 @@ const __atomicWrittenTmps = hooksSurface.__atomicWrittenTmps;
  *
  * Table headers inside multiline strings do not start the "rest" region (the
  * record parser already excludes them via startsInMultilineString).
+ * `attachAcrossBlank: false` (region above the marker): a file banner above a
+ * blank line is not the first table's comment, so only a touching run moves (#5992).
  */
-function splitTopLevelKeys(content) {
+function splitTopLevelKeys(content, { attachAcrossBlank = true } = {}) {
   const records = getTomlLineRecords(content);
   for (let i = 0; i < records.length; i++) {
     const record = records[i];
     if (record.tableHeader && !record.startsInMultilineString) {
       // #5992: an own-line comment run above the first header documents that
-      // table, so it stays with the table, with any blank lines between kept.
+      // table, so it stays with the table, with any blank lines between kept
+      // (unless attachAcrossBlank is false: then a blank line detaches it).
       const isPlain = (r) => !r.startsInMultilineString;
       let commentEnd = i;
       while (
-        commentEnd > 0 && isPlain(records[commentEnd - 1]) &&
+        attachAcrossBlank && commentEnd > 0 && isPlain(records[commentEnd - 1]) &&
         records[commentEnd - 1].text.trim() === ''
       ) commentEnd--;
       let splitAt = i;
@@ -7205,7 +7209,7 @@ function mergeCodexConfigContent(existing, gsdBlock) {
     // default real-world layout: user tables precede the marker) would merely
     // capture them into THAT table instead of [agents], and the schema
     // validator is blind to non-agents tables.
-    const beforeSplit = before ? splitTopLevelKeys(before) : { topLevel: '', rest: '' };
+    const beforeSplit = before ? splitTopLevelKeys(before, { attachAcrossBlank: false }) : { topLevel: '', rest: '' };
     const { topLevel: afterTopLevel, rest: afterTables } = splitTopLevelKeys(afterUser);
 
     const parts = [];
