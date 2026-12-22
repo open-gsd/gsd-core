@@ -57,7 +57,7 @@ Parse `$QB_PARSE_JSON` for `jobs` (`"auto"` or an integer), `validate` (bool), `
 
 Extract the raw task-list text / `--file <path>` from the `<arguments>` block (everything that is not `--jobs <v>`, `--validate`, `--research`, `--resume <id>`, or `--file <path>`'s own flag pair).
 
-Init loads the batch first on a resume (#6532): its section manifest and `modes` come from the modes `quick-batch create` stored in `BATCH.json`, and a resume whose mode flags differ from them is refused. A batch created before #6532 has no stored modes and keeps the flags. The block sets `$VALIDATE_MODE` and `$RESEARCH_MODE` from init's `modes`, never from the flags:
+Init loads the batch first on a resume (#6532): its section manifest and `modes` come from the modes `quick-batch create` stored in `BATCH.json`, and a resume whose mode flags differ from them is refused. A batch created before #6532 has no stored modes and keeps the flags. The block sets `$VALIDATE_MODE` and `$RESEARCH_MODE` from init's `modes`, never from the flags. Init and every `quick-batch create`/`resume`/`update`/`complete` call in the steps get the same `--ws`, so a workstream's batch is read where it was created:
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -67,9 +67,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 VALIDATE_PARAM=""; if [ "$VALIDATE_MODE" = true ]; then VALIDATE_PARAM="--validate"; fi
 RESEARCH_PARAM=""; if [ "$RESEARCH_MODE" = true ]; then RESEARCH_PARAM="--research"; fi
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
-INIT=$(gsd_run query init.quick-batch ${GSD_WS:+--ws=${GSD_WS##* }} ${RESUME_BATCH_ID:+--resume} ${RESUME_BATCH_ID:+"$RESUME_BATCH_ID"} $VALIDATE_PARAM $RESEARCH_PARAM)
-QB_INIT_RC=$?
-if [ $QB_INIT_RC -ne 0 ]; then exit 1; fi
+INIT=$(gsd_run query init.quick-batch ${GSD_WS:+--ws=${GSD_WS##* }} ${RESUME_BATCH_ID:+--resume} ${RESUME_BATCH_ID:+"$RESUME_BATCH_ID"} $VALIDATE_PARAM $RESEARCH_PARAM) || exit 1
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 QB_MODES=$(printf '%s' "$INIT" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const m=JSON.parse(s).modes;if(!Array.isArray(m))throw 0;process.stdout.write(m.join(" "))}catch{console.error("init.quick-batch: no modes array");process.exit(1)}})') || exit 1
 VALIDATE_MODE=false; RESEARCH_MODE=false

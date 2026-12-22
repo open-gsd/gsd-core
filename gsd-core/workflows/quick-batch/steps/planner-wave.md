@@ -142,7 +142,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    `gsd_run query frontmatter.get "${item_dir}/${quick_id}-PLAN.md" depends_on`
    and `... files_modified`, then:
    ```bash
-   QB_UPDATE_JSON=$(gsd_run quick-batch update --batch "$BATCH_ID" --updates "$LAYER_UPDATES_JSON" --raw)
+   QB_UPDATE_JSON=$(gsd_run quick-batch update ${GSD_WS:+--ws=${GSD_WS##* }} --batch "$BATCH_ID" --updates "$LAYER_UPDATES_JSON" --raw)
    ```
    `$LAYER_UPDATES_JSON` is a JSON array of `{quickId, dependsOn, plannedFiles}`
    objects, one per item planned this round. **If this call fails** (an

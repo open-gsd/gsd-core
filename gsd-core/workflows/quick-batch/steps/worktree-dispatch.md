@@ -32,7 +32,7 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
 1. Re-derive eligibility (also reconciles crash-window/blocked-propagation —
    safe to call repeatedly, idempotent when nothing changed):
    ```bash
-   QB_ELIG_JSON=$(gsd_run quick-batch resume --batch "$BATCH_ID" --raw)
+   QB_ELIG_JSON=$(gsd_run quick-batch resume ${GSD_WS:+--ws=${GSD_WS##* }} --batch "$BATCH_ID" --raw)
    ```
    Parse `eligible` (quick ids ready to execute — every dependency already
    `complete`) and refresh `$BATCH_MANIFEST_JSON` from its `manifest`.
@@ -166,7 +166,7 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
    **Record the HEAD the executor left behind (#6203):** the executor's commits
    move the primary checkout's HEAD, which is the batch's own movement, not a
    divergence. After each inline executor returns, run
-   `gsd_run quick-batch update --batch "$BATCH_ID" --head-revision "$(git rev-parse HEAD)"`
+   `gsd_run quick-batch update ${GSD_WS:+--ws=${GSD_WS##* }} --batch "$BATCH_ID" --head-revision "$(git rev-parse HEAD)"`
    so `/gsd:quick-batch --resume` expects that HEAD.
 
    **Durable worktree-recovery persistence (#3677 — `harness-worktree`/
@@ -175,7 +175,7 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
    EPHEMERAL `$QUICK_BATCH_WORKTREE_MANIFEST` above, ALSO persist the same
    triple durably onto this item in `BATCH.json`:
    ```bash
-   gsd_run quick-batch update --batch "$BATCH_ID" --updates '[{"quickId":"'"$quick_id"'","dispatchedWorktree":"'"$worktree_path"'","dispatchedBranch":"'"$branch"'","dispatchedBase":"'"$expected_base"'"}]'
+   gsd_run quick-batch update ${GSD_WS:+--ws=${GSD_WS##* }} --batch "$BATCH_ID" --updates '[{"quickId":"'"$quick_id"'","dispatchedWorktree":"'"$worktree_path"'","dispatchedBranch":"'"$branch"'","dispatchedBase":"'"$expected_base"'"}]'
    ```
    The ephemeral manifest is a per-process `mktemp` file (same shape
    `/gsd:quick`'s own `QUICK_WORKTREE_MANIFEST` uses) — it does NOT survive
