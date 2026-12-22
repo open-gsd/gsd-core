@@ -194,6 +194,7 @@ module.exports = {
   "tests/isolation-sentinel.test.cjs",
   "tests/kimi-agent-converter.test.cjs",
   "tests/kimi-config-toml-symlink.test.cjs",
+  "tests/kimi-uninstall-blank-linked-config-6523.test.cjs",
   "tests/kimi-upgrades.test.cjs",
   "tests/lane-evidence.test.cjs",
   "tests/launcher-homes-derivation.test.cjs",

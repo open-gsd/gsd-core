@@ -193,6 +193,7 @@ tests/isolation-sentinel-read.platform.test.cjs	baseline (#6551)
 tests/isolation-sentinel.test.cjs	baseline (#6551)
 tests/kimi-agent-converter.test.cjs	baseline (#6551)
 tests/kimi-config-toml-symlink.test.cjs	baseline (#6551)
+tests/kimi-uninstall-blank-linked-config-6523.test.cjs	#6523: joins the tier: its link rows create real symlinked config.toml files (symlink creation needs privilege there and each case skips itself when it fails), real Windows signal for the link-kept, same-target behaviour
 tests/kimi-upgrades.test.cjs	baseline (#6551)
 tests/lane-evidence.test.cjs	#5019: joins the tier: its symlinked-state and symlinked-lane-dir cases are real Windows signal (symlink creation needs privilege there and each case skips itself when it fails)
 tests/launcher-homes-derivation.test.cjs	baseline (#6551)
