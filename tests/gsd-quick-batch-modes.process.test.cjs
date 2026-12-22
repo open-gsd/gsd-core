@@ -289,11 +289,34 @@ describe('#6532, real bash (the exit status of the shipped init block run by a s
 
 // ─── A hostile resume id ─────────────────────────────────────────────────────
 
+const HOSTILE_RESUME_ID = 'x $(touch pwned) ; touch pwned2';
+
+/**
+ * A `gsd_run` stand-in that writes the argv `init.quick-batch` got to `init-argv`, one NUL-terminated token each, and
+ * answers with an empty modes array, so the block runs to its end.
+ */
+const ARGV_STUB = `gsd_run() { case "$2" in init.quick-batch) printf '%s\\0' "$@" > init-argv; printf '%s' '{"modes":[]}' ;; esac; }`;
+
 describe('#6532, real bash (shell quoting of the shipped init block is the subject): a hostile resume id', () => {
-  test('the workflow block passes a hostile resume id as one argument, never to the shell', (t) => {
+  test('the workflow block passes a hostile resume id to init.quick-batch as one argument', (t) => {
+    const dir = createTempProject('gsd-6532-hostile-argv-');
+    t.after(() => cleanup(dir));
+    const res = runBlocks(
+      t,
+      dir,
+      [ARGV_STUB, initModesBlock()],
+      { RESUME_BATCH_ID: HOSTILE_RESUME_ID, GSD_WS: '', VALIDATE_MODE: 'false', RESEARCH_MODE: 'false' },
+      [],
+    );
+    assert.equal(res.exitCode, 0, res.stderr);
+    const argv = fs.readFileSync(path.join(dir, 'init-argv'), 'utf8').split('\0').slice(0, -1);
+    assert.deepEqual(argv, ['query', 'init.quick-batch', '--resume', HOSTILE_RESUME_ID]);
+  });
+
+  test('the real init refuses a hostile resume id, and the shell runs no part of it', (t) => {
     const dir = createTempProject('gsd-6532-hostile-');
     t.after(() => cleanup(dir));
-    const res = runInitModes(t, dir, { resumeId: 'x $(touch pwned) ; touch pwned2' });
+    const res = runInitModes(t, dir, { resumeId: HOSTILE_RESUME_ID });
     assert.equal(res.exitCode, 1);
     assert.equal(fs.existsSync(path.join(dir, 'pwned')), false);
     assert.equal(fs.existsSync(path.join(dir, 'pwned2')), false);
