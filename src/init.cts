@@ -1054,8 +1054,9 @@ function cmdInitExecutePhase(
     // #6943: only an explicit `workflow.verifier: false` turns the verifier off —
     // a blocked `workflow: null` section (#5096) and the flat legacy `verifier`
     // key leave it on, so this key is not `flagOrFalse`. The owner's `skipped`
-    // reads the same predicate. verify-phase-goal.md branches on it.
-    verifier_enabled: !verificationMod.workflowVerifierOff(ctx),
+    // reads the same predicate, for the same phase directory. verify-phase-goal.md
+    // branches on it.
+    verifier_enabled: !verificationMod.workflowVerifierOff(ctx, phaseInfo?.['directory'] as string | undefined),
 
     phase_found: !!phaseInfo,
     // #2376: absolute (anchored on cwd/project_root), not orchestrator-cwd-relative —

@@ -1012,6 +1012,9 @@ function _warnUnusableConfig(fault: ConfigFault, fallback: ConfigFallback = 'def
  * ASK the config something (a predicate, a status readout) pass it so that a read
  * cannot dirty the working tree; the ~30 callers that omit it keep persisting, so
  * a legacy config is still migrated exactly once by ordinary use.
+ *
+ * `options.project` (#6943) names the project scope as `planningDir`'s argument does:
+ * null for none, omitted for GSD_PROJECT's.
  */
 function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string, unknown> = {}): ConfigResolution {
   // Opt-OUT, not opt-in: omitting the option must preserve the historical
@@ -1031,6 +1034,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
   // wsRequested: true when caller explicitly requested a non-empty workstream.
   // Used for source labeling (Fix 4) and early absent-dir intercept (Fix 2).
   const wsRequested = ws != null && ws !== '';
+  const project = options['project'] as string | null | undefined;
 
   let cachedSubRepos: string[] | undefined;
   const getDetectedSubRepos = (): string[] => {
@@ -1107,7 +1111,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
     }
   }
 
-  const configPath = path.join(planningDir(ctx, ws), 'config.json');
+  const configPath = path.join(planningDir(ctx, ws, project), 'config.json');
   const defaults = CONFIG_DEFAULTS;
 
   try {
@@ -1392,7 +1396,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
     }
 
     // Branch B, C, D, E
-    if (fs.existsSync(planningDir(ctx, ws))) {
+    if (fs.existsSync(planningDir(ctx, ws, project))) {
       if (rootParsed) {
         // Branch B: workstream requested but ws config.json absent; root config present.
         // (Only reached when wsRequested is false — e.g. ws='' with .planning/workstreams//config.json)

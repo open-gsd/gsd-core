@@ -706,8 +706,8 @@ PHASE_NUMBER=$(printf '%s' "$EXECUTE_INIT" | jq -r '.phase_number')
 ```
 
 Read and execute `gsd-core/workflows/execute-phase/steps/verify-phase-goal.md`. If it stopped,
-stop and present its reason; otherwise re-check `verification.status` afterwards — the regenerated
-report is the only authority for the transition — before the completion predicate below:
+stop and present its reason; otherwise re-check `verification.status`, the only authority for the
+transition:
 
 ```bash
 VERIFICATION_STATUS=$(gsd_run query verification.status "$PHASE_DIR") || { echo "verification.status refused the regenerated report — see the error above." >&2; exit 1; }
@@ -725,6 +725,7 @@ PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification) && P
 if [ "$PHASE_COMPLETE_EXIT" -gt 1 ] || { [ "$PHASE_COMPLETE_EXIT" -eq 1 ] && [ -z "$PHASE_COMPLETE" ]; }; then echo "phase uat-passed could not run (exit $PHASE_COMPLETE_EXIT) — see the error above." >&2; exit 1; fi
 PHASE_COMPLETE_PASSED=$(printf '%s' "$PHASE_COMPLETE" | jq -r '.passed' 2>/dev/null || echo "false")
 PHASE_COMPLETE_BLOCKERS=$(printf '%s' "$PHASE_COMPLETE" | jq -r '.blockers[]?' 2>/dev/null || true)
+NEXT_ACTION=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.next_action')
 ```
 
 If `PHASE_COMPLETE_PASSED` is not `true`, stop before phase advancement and present:
@@ -735,7 +736,8 @@ All UAT tests passed, but phase advancement is blocked until canonical verificat
 Blocking completion:
 {PHASE_COMPLETE_BLOCKERS}
 
-- `$NEXT_COMMAND` — the verification owner's next command (when non-empty)
+- `$NEXT_ACTION` — the verification owner's next step
+- `$NEXT_COMMAND` — its command (when non-empty)
 - `/gsd:verify-work {phase}` — resume UAT if blockers remain
 ```
 

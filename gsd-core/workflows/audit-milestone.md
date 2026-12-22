@@ -193,7 +193,7 @@ For each REQ-ID, determine status from the three sources. The first two columns 
 
 **REQUIRED:** Any `unsatisfied` requirement MUST force `gaps_found` status on the milestone audit.
 
-**Orphan detection:** Requirements present in REQUIREMENTS.md traceability table but absent from ALL phase VERIFICATION.md files MUST be flagged as orphaned. Orphaned requirements are treated as `unsatisfied` — they were assigned but never verified by any phase. A requirement whose phase reads `skipped` and whose SUMMARY lists it is not orphaned: matrix 5d decides it.
+**Orphan detection:** Requirements present in REQUIREMENTS.md traceability table but absent from ALL phase VERIFICATION.md files MUST be flagged as orphaned. Orphaned requirements are treated as `unsatisfied` — they were assigned but never verified by any phase. A requirement of a phase that reads `skipped` is not orphaned (that phase has no VERIFICATION.md): matrix 5d decides it.
 
 ## 5.5. Nyquist Compliance Discovery
 

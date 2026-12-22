@@ -145,7 +145,7 @@ It writes `GATES.json` (a digest of the phase's plans and summaries, not a repor
 executed phase with no report, and the owner reads `skipped` while that digest matches: a new or
 changed plan or summary reads `missing` until the gates run again. An existing report still
 governs: a `stale`, `unparseable` or status-less one stops below, and its next action names the
-remedy (delete it, or set `workflow.verifier` back to `true`). On `skipped`, the caller reports
+remedy (delete it and `GATES.json`, or set `workflow.verifier` back to `true`). On `skipped`, the caller reports
 `Verification skipped (workflow.verifier: false)` and treats the phase as complete (ADR-3180
 Amendment 11).
 

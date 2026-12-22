@@ -1597,9 +1597,11 @@ interface RouteResultContext {
  * #6943 (Minor 1 on #7070): with `workflow.verifier: false`, execute-phase never regenerates a
  * report, so routing a stale or status-less report back to it would stop on the same report again,
  * and an unparseable one gains a second remedy. These name the way out and route nowhere, so
- * `verification all-summarized` presents them instead of rerunning the gates.
+ * `verification all-summarized` presents them instead of rerunning the gates. GATES.json is named
+ * because a record from before the report still matches its plan set: once the report is gone nothing
+ * on disk says the verifier ever ran, so only its removal makes the gates run again.
  */
-const VERIFIER_OFF_REMEDY = 'delete it (execute-phase then reruns the gates and reads skipped), or set workflow.verifier to true and re-run execute-phase.';
+const VERIFIER_OFF_REMEDY = 'delete it and any GATES.json beside it (execute-phase then reruns the gates and reads skipped), or set workflow.verifier to true and re-run execute-phase.';
 const VERIFIER_OFF_REPORT_ROUTES: Readonly<Partial<Record<VerificationStatus, Readonly<VerificationRoute>>>> = Object.freeze({
   stale: Object.freeze<VerificationRoute>({
     next_action: `Verification is stale, and workflow.verifier is false, so execute-phase never regenerates the *-VERIFICATION.md: ${VERIFIER_OFF_REMEDY}`,
@@ -2161,14 +2163,37 @@ interface ReadVerificationStatusOptions {
  * ignores, never turns the verifier off. With neither set, the resolved value
  * decides (the `~/.gsd/defaults.json` layer); a blocked `workflow: null`
  * section (#5096) resolves to undefined and leaves the verifier on. init's
- * `verifier_enabled` and the owner's `skipped` share this one predicate.
+ * `verifier_enabled` and the owner's `skipped` share this one predicate. With
+ * a `phaseDir` it is read for the scope that holds that directory
+ * (`phaseConfigScope`), so one directory has one answer whatever workstream or
+ * project the caller runs in; without one, for the caller's scope.
  */
-function workflowVerifierOff(ctx: ProjectContext): boolean {
+function workflowVerifierOff(ctx: ProjectContext, phaseDir?: string): boolean {
   requireProjectContext(ctx, 'workflowVerifierOff');
-  const nested = planningWorkspaceMod.readScopedConfigValue(ctx, ['workflow', 'verifier']);
+  const scope = phaseDir ? phaseConfigScope(ctx, phaseDir) : {};
+  const own = (...keyPath: [string, ...string[]]) => planningWorkspaceMod.readScopedConfigValue(ctx, keyPath, scope.workstream, scope.project);
+  const nested = own('workflow', 'verifier');
   if (nested.present) return nested.value === false;
-  if (planningWorkspaceMod.readScopedConfigValue(ctx, ['verifier']).present) return false;
-  return configLoaderMod.loadConfig(ctx, { persist: false })['verifier'] === false;
+  if (own('verifier').present) return false;
+  return configLoaderMod.loadConfig(ctx, { persist: false, ...scope })['verifier'] === false;
+}
+
+/**
+ * The project and workstream whose config governs a phase directory, from its planning root
+ * (`phasePlanningRoot`, live or archived). The root-relative spelling the caller gave decides, so a
+ * phases store two scopes share is read under the scope the path names; a path spelled outside the
+ * tree (an external store's own) is mapped back by realpath. Any other root, such as a completed
+ * workstream's archive, is no scope a command can run in and reads the root config. `{}`, the
+ * caller's scope, only for a directory outside every planning root, which is never a phase.
+ */
+function phaseConfigScope(ctx: ProjectContext, phaseDir: string): { project?: string | null; workstream?: string | null } {
+  const spelled = normalizeRel(path.relative(ctx.projectRoot, phaseDirUnderRoot(ctx, phaseDir)));
+  const root = phasePlanningRoot(spelled, true)
+    ?? phasePlanningRoot(mappedPhaseDirOf(path.resolve(ctx.projectRoot, phaseDir), resolveContainmentRoots(ctx)) ?? '', true);
+  if (root === null) return {};
+  const names = /^\.planning(?:\/([^/]+))?(?:\/workstreams\/([^/]+))?$/.exec(root)?.slice(1) ?? [];
+  const [project = null, workstream = null] = names.every((name) => name === undefined || planningWorkspaceMod.isPlanningSegment(name)) ? names : [];
+  return { project, workstream };
 }
 
 /**
@@ -2228,7 +2253,7 @@ function samePhaseDir(phaseDir: string, ctx: ProjectContext, validated: PhaseDir
 function verifierTurnedOff(phaseDir: string, ctx: ProjectContext): boolean {
   if (!isPlanningPhaseDirectory(phaseDir, ctx)) return false;
   if (!scanPhasePlans(phaseDir).completed) return false;
-  return workflowVerifierOff(ctx);
+  return workflowVerifierOff(ctx, phaseDir);
 }
 
 /**
@@ -2497,7 +2522,7 @@ function readVerificationStatus(
   // #6943 (Minor 1 on #7070): a report this phase has but execute-phase cannot regenerate under the
   // toggle (stale, status-less, unparseable) names the remedy instead of routing back into the step.
   const reportRoute = (status: VerificationStatus, extra: Partial<RouteResultContext> = {}): VerificationStatusResult =>
-    route(status, { ...extra, verifierOff: isPlanningPhaseDirectory(phaseDir, opts.ctx) && workflowVerifierOff(opts.ctx) });
+    route(status, { ...extra, verifierOff: isPlanningPhaseDirectory(phaseDir, opts.ctx) && workflowVerifierOff(opts.ctx, phaseDir) });
 
   // Steps 0-2 (no phase dir → usage error; find the report; parse its
   // frontmatter and judge `status`) are the frontmatter-only locator shared
@@ -2881,7 +2906,7 @@ function recordGatesForPhase(phaseDir: string, ctx: ProjectContext, seams?: Gate
   const validated = planningPhaseDirIdentity(phaseDir, ctx);
   if (validated === null) return refuse('not_a_phase_directory');
   if (!(located.kind === 'missing' && located.noReport === true)) return refuse('report_exists');
-  if (!workflowVerifierOff(ctx)) return refuse('verifier_on');
+  if (!workflowVerifierOff(ctx, phaseDir)) return refuse('verifier_on');
   if (!verifierTurnedOff(phaseDir, ctx)) return refuse('plans_not_summarized');
   const digest = planSetDigest(validated.real);
   if (digest === null) return refuse('plan_set_unreadable');

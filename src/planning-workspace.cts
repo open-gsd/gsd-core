@@ -198,12 +198,12 @@ function planningRoot(ctx: ProjectContext): string {
 /**
  * The one place that names a project's own `config.json` (ADR-1411 Decision 5, #6032): the file the
  * active workstream or project owns. `ws` selects a workstream the way `planningDir` does; omit it
- * for the environment's. Readers, probes and pre-write checks take the path from here, so
+ * for the environment's, and `project` the same way. Readers, probes and pre-write checks take the path from here, so
  * `local/no-adhoc-config-merge` can flag any other construction of it. This module defines it
  * because it owns the directory half (`planningDir`); `config-loader.cts` re-exports it.
  */
-function projectConfigPathFrom(cwd: string, ws?: string | null): string {
-  return path.join(planningDirFrom(cwd, ws), 'config.json');
+function projectConfigPathFrom(cwd: string, ws?: string | null, project?: string | null): string {
+  return path.join(planningDirFrom(cwd, ws, project), 'config.json');
 }
 
 function projectConfigPath(ctx: ProjectContext, ws?: string | null): string {
@@ -271,11 +271,12 @@ function ownConfigValue(configPath: string, keyPath: readonly string[]): ScopedC
  * The value is returned uncoerced; each caller applies its own strict
  * comparison. Never throws: planningDir/planningRoot reject a
  * GSD_PROJECT/GSD_WORKSTREAM value containing path separators or `..`, and
- * that shape resolves to "not present".
+ * that shape resolves to "not present". `workstream` and `project` name a scope
+ * other than the environment's, as in `planningDir` (null is none).
  */
-function readScopedConfigValueFrom(cwd: string, keyPath: readonly [string, ...string[]], workstream?: string | null): ScopedConfigValue {
+function readScopedConfigValueFrom(cwd: string, keyPath: readonly [string, ...string[]], workstream?: string | null, project?: string | null): ScopedConfigValue {
   try {
-    const scoped = ownConfigValue(projectConfigPathFrom(cwd, workstream), keyPath);
+    const scoped = ownConfigValue(projectConfigPathFrom(cwd, workstream, project), keyPath);
     if (scoped.present) return scoped;
     if ((workstream === undefined ? resolveEnvWorkstream() : workstream) !== null) {
       return ownConfigValue(rootConfigPathFrom(cwd), keyPath);
@@ -286,9 +287,9 @@ function readScopedConfigValueFrom(cwd: string, keyPath: readonly [string, ...st
   return CONFIG_VALUE_ABSENT;
 }
 
-function readScopedConfigValue(ctx: ProjectContext, keyPath: readonly [string, ...string[]], workstream?: string | null): ScopedConfigValue {
+function readScopedConfigValue(ctx: ProjectContext, keyPath: readonly [string, ...string[]], workstream?: string | null, project?: string | null): ScopedConfigValue {
   requireProjectContext(ctx, 'readScopedConfigValue');
-  return readScopedConfigValueFrom(ctx.projectRoot, keyPath, workstream);
+  return readScopedConfigValueFrom(ctx.projectRoot, keyPath, workstream, project);
 }
 
 /**

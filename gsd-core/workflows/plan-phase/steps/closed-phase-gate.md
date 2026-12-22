@@ -1,6 +1,6 @@
 # Closed-Phase Gate (#3569)
 
-The init JSON includes `phase_status` — one of `Pending | Planned | In Progress | Executed | Complete | Needs Review`. `Complete` means the phase has all summaries AND a `VERIFICATION.md` with `status: passed`. Replanning a closed phase silently rewrites plan docs that no longer match the shipped code, so the workflow must hard-stop here unless the operator explicitly overrides.
+The init JSON includes `phase_status` — one of `Pending | Planned | In Progress | Executed | Complete | Needs Review`. `Complete` means the phase has all summaries AND a `VERIFICATION.md` with `status: passed`, or reads `skipped` (`workflow.verifier: false`, #6943). Replanning a closed phase silently rewrites plan docs that no longer match the shipped code, so the workflow must hard-stop here unless the operator explicitly overrides.
 
 Parse `phase_status` from the init JSON, then:
 
@@ -19,7 +19,7 @@ if [ "${phase_status}" = "Complete" ]; then
     # --reviews on a closed phase is never legitimate — concerns belong in a
     # new phase or issue against the closed phase's commits.
     cat <<EOF >&2
-Phase ${phase_number} (${phase_name}) is already CLOSED (VERIFICATION status: passed).
+Phase ${phase_number} (${phase_name}) is already CLOSED.
 /gsd:plan-phase --reviews cannot replan a closed phase. If the review surfaced
 real concerns, open a follow-up phase or file an issue against the closed
 phase's commits. There is no --force override for --reviews on a closed phase.
@@ -28,12 +28,12 @@ EOF
   fi
   if [ "$FORCE_REPLAN" != "true" ]; then
     cat <<EOF >&2
-Phase ${phase_number} (${phase_name}) is already CLOSED (VERIFICATION status: passed).
+Phase ${phase_number} (${phase_name}) is already CLOSED.
 Replanning a closed phase will overwrite plan docs that no longer match the
 shipped code. If you intentionally want to replan over closed work, re-run
 with: /gsd:plan-phase ${phase_number} --force
 
-Otherwise, to view what shipped, see: ${verification_path}
+Otherwise, to view what shipped, see: ${verification_path:-$phase_dir}
 EOF
     exit 1
   fi
@@ -43,4 +43,4 @@ EOF
 fi
 ```
 
-The gate fires only when `init plan-phase`'s `phase_status` is `Complete` — the Phase Status Module's COMPLETE rung, i.e. `isPhaseComplete` reports complete (a fresh `passed` VERIFICATION.md; a stale one reads `Executed` and does not trip the gate). `Executed` and `Needs Review` are not gated — those states mean planning was finished but verification did not pass (or has gone stale), and replanning is a legitimate next step.
+The gate fires only when `init plan-phase`'s `phase_status` is `Complete` — the Phase Status Module's COMPLETE rung, i.e. `isPhaseComplete` reports complete (a fresh `passed` VERIFICATION.md, or `skipped`; a stale one reads `Executed` and does not trip the gate). `Executed` and `Needs Review` are not gated — those states mean planning was finished but verification did not pass (or has gone stale), and replanning is a legitimate next step.
