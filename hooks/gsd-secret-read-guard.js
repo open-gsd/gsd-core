@@ -7016,12 +7016,38 @@ function scanEachWay(command, depth) {
   return scanCommand(command, depth, false) || unreadable;
 }
 
+// A `${` inside "…" whose text holds a quote before its first `}` (#7249). The plain reading opens no `${…}` inside
+// "…" (dqElement), so it ends the string at the nested quote: in `echo "${x#"'"}"; cat .env; : '"'` it then takes the
+// `'` for an opening quote that runs to the last `'` and hides `cat .env`, which every shell runs. The readings open
+// the `${…}` and read its quotes as each shell does. Over-matching only runs them for a command they read the same way.
+// One pass, not a regex: `"${${${…` makes a backtracking regex for this quadratic in the command. After a `"`, a `${`
+// stays open until a `}`, and a `'` or `"` met while one is open is the shape, if a `}` follows it: with none, the `${`
+// never closes, no shell runs what is after it, and the readings would only nest a call per `"${` of a long run.
+function quotedBraceHoldsQuote(command) {
+  let afterQuote = false;
+  let open = false;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (ch === '"' || ch === "'") {
+      if (open) return command.includes('}', i + 1);
+      if (ch === '"') afterQuote = true;
+    } else if (ch === '}') {
+      open = false;
+    } else if (ch === '$' && command[i + 1] === '{' && afterQuote) {
+      open = true;
+      i++;
+    }
+  }
+  return false;
+}
+
 // Whether `command` holds a form the readings are for (findSecretRead).
 function readsEachWay(command) {
   const joined = command.includes('\\\n') ? command.replace(/\\\n/g, '') : command;
   return joined.includes("$'") || joined.includes('$"') || joined.includes('$${') || joined.includes('$$(')
     // zsh's arithmetic holding a quote (zshMathEnd): `$[`, `$((` and `((`.
-    || ((joined.includes('"') || joined.includes("'")) && (joined.includes('((') || joined.includes('$[')));
+    || ((joined.includes('"') || joined.includes("'")) && (joined.includes('((') || joined.includes('$[')))
+    || quotedBraceHoldsQuote(joined);
 }
 
 // A Bash block for a read of the secret file `text` names.
