@@ -418,7 +418,11 @@ RECORDED=$(gsd_run query uat.record-result "$uat_path" {N} --result {outcome} {f
 - **Deferred follow-up**, NOT a current-phase blocker ("later", "future", "follow-up", "next version", "out of scope", "nice to have", "not now", "defer", "down the road", "separate phase", "phase 2"): `--result skipped --deferred --reason-file "{reply_file}"`. The verb adds the Deferred Follow-Ups entry and never a gap (#1921: a deferral never becomes a blocking gap or a fix plan), so the row passes both the session and `phase uat-passed`.
 - **Anything else** is an issue: `--result issue --severity {inferred} --reason-file "{reply_file}"`. Severity: crash, error, exception, fails, broken, unusable → `blocker`; doesn't work, wrong, missing, can't → `major`; slow, weird, off, minor, small → `minor`; color, font, spacing, alignment, visual → `cosmetic`; unclear → `major`. The verb appends the Gaps entry for plan-phase --gaps (stable `gap_id: G-{phase}-{N}`, `-r{k}` for a regression on a resolved gap).
 
-A refusal names its reason: fix the flags, never the file. To change a recorded result, add `--replace`.
+A refusal writes nothing and names its reason (add `--json-errors` for the `refusal` code):
+- `invalid_flags`: fix the flags.
+- `not_pending`: add `--replace`, if the user means to change the recorded result.
+- `gap_not_removable`: the gap is diagnosed; close it through gap closure.
+- Any other code is about the file. Show the user the message, repair only the spot it names together with the user, then run the verb again; never write the result by hand.
 
 Delete `{reply_file}` once `uat.record-result` returns with the result recorded; after a refusal, keep it for the corrected run.
 

@@ -92,23 +92,23 @@ blocked: [N]
 - `updated`: OVERWRITE - update on every change
 
 **Current Test:**
-- OVERWRITE entirely on each test transition
+- OVERWRITE entirely on each test transition (`uat.record-result` does it)
 - Shows which test is active and what's awaited
 - On completion: "[testing complete]"
 
 **Tests:**
-- Each test: OVERWRITE result field when user responds
+- Each test: `gsd-tools query uat.record-result` writes the result and the fields below when the user responds; never by hand
 - `result` values: [pending], pass, issue, skipped, blocked
 - If issue: add `reported` (verbatim) and `severity` (inferred)
 - If skipped: add `reason` (required; a deferred follow-up's starts with `Deferred follow-up:`)
 - If blocked: add `blocked_by` (tag) and `reason` (if provided)
 
 **Summary:**
-- OVERWRITE counts after each response
+- Counts: recomputed by `uat.record-result` after each response
 - Tracks: total, passed, issues, pending, skipped, blocked
 
 **Gaps:**
-- APPEND only when issue found (YAML format)
+- APPENDED by `uat.record-result` only when an issue is found (YAML format)
 - After diagnosis: fill `root_cause`, `artifacts`, `missing`, `debug_session`
 - This section feeds directly into /gsd:plan-phase --gaps
 - `status: resolved` (#1921, #4983): when `/gsd:verify-work`'s `reconcile_gaps`
@@ -169,10 +169,7 @@ blocked: [N]
 **During testing:**
 - Present test from Current Test section
 - User responds with pass confirmation or issue description
-- Update test result (pass/issue/skipped)
-- Update Summary counts
-- If issue: append to Gaps section (YAML format), infer severity
-- Move Current Test to next pending test
+- Infer the outcome (and an issue's severity), then run `uat.record-result`: it writes the test's result, its Gaps or Deferred Follow-Ups entry, the Summary counts and Current Test (the next pending test)
 
 **On completion:**
 - status → "complete"
