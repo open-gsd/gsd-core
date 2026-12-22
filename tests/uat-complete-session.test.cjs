@@ -1933,11 +1933,26 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
     }
   });
 
-  test('--replace finds a hand-written follow-up in single quotes', (t) => {
-    const s = setup(t, doc({ rows: { 2: ["result: skipped", "reason: 'Deferred follow-up: later'"] }, sum: [3, 1, 0, 1, 1, 0], tail: deferredSection('- test: 2', "  idea: 'later'", '  deferred_at: 2026-11-01') }));
-    const r = record(s.dir, [REL, '2', '--result', 'pass', '--replace']);
-    assert.ok(r.success, r.error);
-    assert.equal(s.read().includes('later'), false);
+  test('--replace never takes a follow-up whose idea only resembles the deferral\'s, and its two remedies work', () => {
+    const { recordUatResult } = lib();
+    const pass = (content) => recordUatResult(content, { test: 2, result: 'pass', phaseNum: '05', replace: true }, FIXED).content;
+    const deferredWith = (reason, tail) => doc({ rows: { 2: ['result: skipped', `reason: ${reason}`] }, sum: [3, 1, 0, 1, 1, 0], tail });
+    const passed = (...lines) => pass(deferredWith('"Deferred follow-up: zz"', deferredSection('- test: 2', '  idea: "zz"', ...lines)));
+    for (const [reason, idea, other] of [
+      ['"Deferred follow-up: fix login"', 'fix login', '"fix login # also the SSO redirect"'],
+      ['"Deferred follow-up: dark mode"', 'dark mode', '"\'dark mode\'"'],
+      ['"Deferred follow-up: x "', 'x ', '"x"'],
+      ['Deferred follow-up: later', 'later', '"add dark mode"'],
+      ['"deferred follow-up - later"', '- later', '"later"'],
+    ]) {
+      const kept = ['- test: 2', `  idea: ${other}`, '  deferred_at: 2026-11-01'];
+      const own = ['- test: 2', `  idea: "${idea}"`];
+      assert.throws(() => pass(deferredWith(reason, deferredSection(...kept))), (e) => e.refusal === R().MALFORMED_SECTION, reason);
+      // Remedy 1: the entry is the deferral's, so it gets the idea. Remedy 2: it is not, so the deferral gets an entry.
+      assert.ok(!pass(deferredWith(reason, deferredSection(...own, '  deferred_at: 2026-11-01'))).includes('idea:'), reason);
+      assert.equal(pass(deferredWith(reason, deferredSection(...kept, ...own))), passed(...kept), reason);
+      assert.equal(pass(deferredWith(reason, deferredSection(...own, ...kept))), passed(...kept), reason);
+    }
   });
 
   test('the write check refuses a candidate that lost unowned text of the row or of a list section', () => {
