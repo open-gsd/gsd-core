@@ -2630,6 +2630,8 @@ describe('gsd-secret-read-guard: a long line read once per xargs action or word 
     const cmd = `xargs -I{} sh -c 'ls {} ${`${BS}${BS} `.repeat(100)}| find . ${actions}' <<'EOF'\n${Array.from({ length: 1150 }, (_, i) => `a${i}`).join('\n')}\nEOF\ncat .env`;
     const r = runHook(bash(cmd));
     assert.equal(r.status, 2, `fed lines into a script: ${r.stderr}`);
+    const { code } = JSON.parse(r.stdout);
+    assert.ok(['secret-read', 'command-too-complex', 'xargs-input-unseen'].includes(code), `fed lines into a script: code ${code}`);
   });
   test('blocks 8,000 fed lines into a script nested past the limit inside the kill bound', () => {
     const lines = Array.from({ length: 8000 }, (_, i) => `a${String(i).padStart(4, '0')}`).join('\n');

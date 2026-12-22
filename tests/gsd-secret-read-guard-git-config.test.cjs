@@ -447,6 +447,10 @@ describe('gsd-secret-read-guard: git command lines beyond -c keys (#5492)', () =
     ["git bisect run sh -c 'eval \"cat .env\"'", '.env'],
     ["git bisect run git -c 'core.fsmonitor=bash -c \"cat .env\"' status", '.env'],
     ["git for-each-repo --config=x.repos -- -c alias.z='!cat .env' z", '.env'],
+    ["git for-each-repo --config x.repos -- -c alias.z='!cat .env' z", '.env'],
+    ["git for-each-repo --conf x.repos -- -c alias.z='!cat .env' z", '.env'],
+    ["git for-each-repo --c x.repos -- -c alias.z='!cat .env' z", '.env'],
+    ["git for-each-repo --conf=x.repos -- -c alias.z='!cat .env' z", '.env'],
     // ext:: URLs: words split on a space, `% ` is a space inside one word,
     // and %G/%V words are git-remote-ext's own.
     ["git archive '--remote=ext::cat .env' HEAD", '.env'],
@@ -2551,6 +2555,18 @@ describe('gsd-secret-read-guard: large git command lines decide within the scan 
   // bare name is only exec'd.
   for (const cmd of ['git -c core.pager=.env log', 'git -c pager.log=.env log', 'GIT_PAGER=.env git log', 'PAGER=.env git log',
     'git -c core.pager=.env grep -O x f']) {
+    test(`allows ${JSON.stringify(cmd)}`, () => {
+      assertAllowed(runHook(bash(cmd)), cmd);
+    });
+  }
+
+  // `for-each-repo --config` names the variable that lists the repositories; it sets nothing. git rejects a
+  // `key=value` there (`error: invalid key`, exit 129) and runs no command, so the value is not a script.
+  // A relative credential helper runs as `git credential-./cat`, which is no command (gitcredentials(7)).
+  for (const cmd of ["git for-each-repo --config 'sequence.editor=cat .e{n,x}v' rebase -i --root",
+    "git for-each-repo --config='sequence.editor=cat .e{n,x}v' rebase -i --root",
+    "git for-each-repo --config 'sequence.editor=cat .env' rebase -i --root",
+    "git -c credential.helper='./cat .env' fetch"]) {
     test(`allows ${JSON.stringify(cmd)}`, () => {
       assertAllowed(runHook(bash(cmd)), cmd);
     });

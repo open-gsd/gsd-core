@@ -57,8 +57,8 @@ const grammarScan = (cmd) => {
 // copy stops early. A copy written as a hand loop calls none of them and is not counted. The
 // bytes are the heap's growth up to each collection (v8.GCProfiler's statistics, returned when it
 // stops) plus its growth since the last one: what the code allocated, however often the engine
-// collects, with no wait for an event to arrive.
-function measureInChild(hookPath, cmd, cap) {
+// collects, with no wait for an event to arrive. `shippedWork` keeps the hook's own MAX_SCAN_WORK.
+function measureInChild(hookPath, cmd, cap, shippedWork) {
   const v8 = require('node:v8');
   const hook = require(hookPath);
   const AP = Array.prototype;
@@ -112,7 +112,7 @@ function measureInChild(hookPath, cmd, cap) {
   let verdict = null;
   let capped = false;
   try {
-    verdict = hook.scanBashCommand(cmd, big, big, big) || hook.scanDebuggerSpawn(cmd) || hook.scanBashByGrammar(cmd);
+    verdict = hook.scanBashCommand(cmd, big, big, shippedWork ? hook.MAX_SCAN_WORK : big) || hook.scanDebuggerSpawn(cmd) || hook.scanBashByGrammar(cmd);
   } catch (e) {
     if (e !== CAP) throw e;
     capped = true;
@@ -130,9 +130,9 @@ function measureInChild(hookPath, cmd, cap) {
 }
 // The command `build` returns, measured by measureInChild in a child process with coverage off
 // (an inherited NODE_V8_COVERAGE slows the scan and adds to what it allocates).
-const measureProgram = (build, cap) => `(${measureInChild})(${JSON.stringify(HOOK_PATH)}, (${build})(), ${cap});`;
-const countInChild = (build, cap) => {
-  const r = runNode(['-e', measureProgram(build, cap)], { env: { ...process.env, NODE_V8_COVERAGE: '' } });
+const measureProgram = (build, cap, shippedWork = false) => `(${measureInChild})(${JSON.stringify(HOOK_PATH)}, (${build})(), ${cap}, ${shippedWork});`;
+const countInChild = (build, cap, shippedWork) => {
+  const r = runNode(['-e', measureProgram(build, cap, shippedWork)], { env: { ...process.env, NODE_V8_COVERAGE: '' } });
   assert.equal(r.exitCode, 0, `child exit ${r.exitCode}: ${r.stderr}`);
   return JSON.parse(r.stdout);
 };

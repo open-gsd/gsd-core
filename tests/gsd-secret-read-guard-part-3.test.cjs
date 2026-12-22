@@ -1162,6 +1162,14 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
     assert.deepEqual(counted.verdict, { code: 'secret-read', text: '.env' });
   });
 
+  // The rows above lift every budget. This one keeps the work budget the hook ships with (#5492) and lifts the
+  // others, so only MAX_SCAN_WORK can stop it; without that bound the read at the end is what blocks.
+  test('shells named after an unknown command: the shipped work budget blocks them, and only it does', () => {
+    const shellsCommand = () => `caffeinate ${'sh '.repeat(5000)}; cat .env`;
+    assert.deepEqual(countInChild(shellsCommand, Infinity, true).verdict, { code: 'command-too-complex', text: '' });
+    assert.deepEqual(countInChild(shellsCommand, Infinity).verdict, { code: 'secret-read', text: '.env' });
+  });
+
   const allows = [
     // The triage control, and the inline-value idiom this must keep working.
     'x=$(echo case); echo hi',

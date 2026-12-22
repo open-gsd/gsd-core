@@ -557,7 +557,9 @@ describe('gsd-secret-read-guard: past the budget, only a word that could name a 
   // budget is never judged as written there.
   for (const [cmd, word] of [['echo {1..100}', '{1..100}'], ["printf '%s\\n' {001..500}", '{001..500}'],
     ['if true; then echo {1..100}; fi', '{1..100}'], ['if true; then X={1..100} echo {1..100}; fi', '{1..100}'],
-    ['! env X={1..100} make', 'X={1..100}']]) {
+    ['! env X={1..100} make', 'X={1..100}'],
+    // xargs reads its operands by position, under each name it is installed as.
+    ...['xargs', 'gxargs', 'xargs.exe'].map((x) => [`${x} cat X={1..100}`, 'X={1..100}'])]) {
     test(`denies ${cmd}`, () => assertBlocked(cmd, { code: 'glob-too-complex', path: word }));
     test(`denies bash -c '${cmd}'`, () => {
       assertBlocked(`bash -c '${cmd.replace(/'/g, "'\\''")}'`, { code: 'glob-too-complex', path: word });
