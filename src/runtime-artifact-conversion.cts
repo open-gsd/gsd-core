@@ -3678,6 +3678,8 @@ function computePathPrefix({
  *   default-home include a converter did not write.) `@~/<root>/` and
  *   `@$HOME/<root>/` become `@<pathPrefix>`. A default install (pathPrefix is
  *   already `$HOME/<root>/`) is returned unchanged, so it stays byte-identical.
+ *   When the install root is itself under the default home, an include that already
+ *   names it is left alone, so its prefix is never emitted twice.
  * - `retargetsGsdCoreProsePath` (Kimi): Kimi has no `@` include, so its prompt
  *   converter turns `~/.claude/gsd-core` into the prose "GSD core", leaving
  *   `@GSD core/x.md` pointing nowhere. A `GSD core/<path>` reference followed
@@ -3706,9 +3708,12 @@ function retargetInstalledIncludes(
   }
   const home = behaviors.defaultHomeIncludeRoot;
   if (typeof home === 'string' && home.length > 0 && pathPrefix !== `$HOME/${home}/`) {
+    const defaultPrefix = `$HOME/${home}/`;
+    const nested = pathPrefix.startsWith(defaultPrefix) ? pathPrefix.slice(defaultPrefix.length) : '';
+    const notResolved = nested ? `(?!${escapeRegExp(nested)})` : '';
     rules.push(
-      { pattern: '@~\\/' + escapeRegExp(home) + '\\/', replacement: `@${pathPrefix}` },
-      { pattern: '@\\$HOME\\/' + escapeRegExp(home) + '\\/', replacement: `@${pathPrefix}` },
+      { pattern: '@~\\/' + escapeRegExp(home) + '\\/' + notResolved, replacement: `@${pathPrefix}` },
+      { pattern: '@\\$HOME\\/' + escapeRegExp(home) + '\\/' + notResolved, replacement: `@${pathPrefix}` },
     );
   }
   return rewriteSourceFormsOnce(content, rules);

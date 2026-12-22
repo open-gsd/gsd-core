@@ -10596,7 +10596,8 @@ function buildAntigravityAllowRules(configDir, { isGlobal = false, stripTrailing
 /**
  * GSD-owned allow rules earlier versions wrote for this config dir and that the
  * current rules no longer produce: the configDir-relative agents/skills pair
- * (#6906) and the same rules with an unstripped trailing separator (`<dir>//...`).
+ * (#6906) and the same rules with an unstripped trailing separator (`<dir>//...`),
+ * whether or not the config dir of this run ends in one.
  * Exact GSD path strings only; never matches a user-authored rule.
  */
 function buildAntigravityLegacyAllowRules(configDir, { isGlobal = false } = {}) {
@@ -10604,6 +10605,7 @@ function buildAntigravityLegacyAllowRules(configDir, { isGlobal = false } = {}) 
   return [
     ...buildAntigravityAllowRules(configDir),
     ...buildAntigravityAllowRules(configDir, { stripTrailing: false }),
+    ...buildAntigravityAllowRules(`${configDir.replace(/[\\/]+$/, '')}/`, { stripTrailing: false }),
   ].filter((rule, i, all) => !current.has(rule) && all.indexOf(rule) === i);
 }
 
