@@ -10,7 +10,7 @@
  * {ok,data|kind}; the two never mix (different modules).
  */
 
-import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice } from './markdown-sectionizer.cjs';
+import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken, Section } from './markdown-sectionizer.cjs';
 import type { Result } from './write-set.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
@@ -779,22 +779,22 @@ function selectQuickTasksSection(stateContent: string): Section | null {
 }
 
 /**
- * #7006: the index in `lines` of the last row that a blank line or prose cuts off from the table ending at
- * `tableEnd`, or -1. `parseMarkdownTable` stops at the gap, so its row count misses such rows. A later run of pipe
- * lines counts when it has no delimiter row of its own (that is another table) and holds a line of `width` cells
- * (a `|` note does not).
+ * #7006: does a blank line or prose cut rows off from the table ending at `tableEnd`? `parseMarkdownTable` stops at
+ * the gap, so its row count misses such rows. A later run of pipe lines counts when it is outside fenced code, has no
+ * delimiter row of its own (that is another table) and holds a line of `width` cells (a `|` note does not).
  */
-function lastRowAfterGap(lines: string[], tableEnd: number, width: number): number {
-  let last = -1;
+function hasRowsAfterGap(body: string[], tableEnd: number, width: number): boolean {
+  const lines = [...body];
+  for (const f of scanFencedBlocks(body)) lines.fill('', f.openLineIdx, f.closeLineIdx === -1 ? undefined : f.closeLineIdx + 1);
   for (let i = tableEnd + 1; i < lines.length; i++) {
     let end = i;
     while (end < lines.length && lines[end].trim().startsWith('|')) end++;
     if (end === i) continue;
     const run = lines.slice(i, end).map(splitTableRow);
-    if (!(run.length > 1 && isDelimiterRow(run[1])) && run.some((cells) => cells.length === width)) last = end - 1;
+    if (!(run.length > 1 && isDelimiterRow(run[1])) && run.some((cells) => cells.length === width)) return true;
     i = end;
   }
-  return last;
+  return false;
 }
 
 /** Fields needed to render one "Quick Tasks Completed" row (schema-driven). */
@@ -926,8 +926,6 @@ export function appendQuickTaskRow(
   while (lastTableLineIdx + 1 < lines.length && lines[lastTableLineIdx + 1].trim().startsWith('|')) {
     lastTableLineIdx++;
   }
-  // Rows a blank line cuts off from the table are older than the new one.
-  lastTableLineIdx = Math.max(lastTableLineIdx, lastRowAfterGap(lines, lastTableLineIdx, columns.length));
   const newLines = [
     ...lines.slice(0, lastTableLineIdx + 1),
     row,
@@ -1172,7 +1170,7 @@ export function resetQuickTaskRows(
  * `appendQuickTaskRow`'s (`selectQuickTasksSection`), with its fail-loud posture and nothing modified on failure:
  * no section, which includes a document that is empty or only whitespace -> `QUICK_TASKS_SECTION_ABSENT` (the one
  * reason `pruneCore` treats as nothing to prune, so the empty case needs no second sentinel there); not a table, a
- * ragged row, or rows below a gap (`lastRowAfterGap`) -> `quick-tasks table: ...`; an unknown
+ * ragged row, or rows below a gap (`hasRowsAfterGap`) -> `quick-tasks table: ...`; an unknown
  * header -> `unrecognized Quick Tasks schema (...)`; also non-string input or a `keepRecent` that is not a whole
  * number >= 0. Only the removed row lines leave the document: a row is its text plus its own `\r` (CRLF), and its
  * `\n` goes with it, except that an unterminated last line of the document goes alone so the line before keeps its
@@ -1217,7 +1215,7 @@ export function pruneQuickTaskRows(
   const body = section.body.split(/\r?\n/);
   const headerIdx = body.findIndex(isTableHeaderLine);
   const tableEnd = headerIdx + 1 + parsed.value.rows.length;
-  if (lastRowAfterGap(body, tableEnd, parsed.value.columns.length) !== -1) {
+  if (hasRowsAfterGap(body, tableEnd, parsed.value.columns.length)) {
     return { ok: false, reason: 'quick-tasks table: a blank line or other text splits its rows' };
   }
   const starts = splitLinesWithOffsets(stateContent.slice(section.bodyStart)).map((l) => section.bodyStart + l.start);

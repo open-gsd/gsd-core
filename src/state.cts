@@ -283,7 +283,8 @@ interface StatePreWriteSnapshot {
 }
 
 interface ReadModifyWriteOptions {
-  resync?: boolean;
+  /** A function is asked after the transform ran, for a caller whose transform decides what it changes (#6389). */
+  resync?: boolean | (() => boolean);
   /** #2440: when true, total_plans/total_phases take derived values even under !resync. */
   deriveProgressKeys?: boolean;
   /**
@@ -5221,7 +5222,6 @@ function syncAndPreserveStateMd(
  */
 function readModifyWriteStateMd(statePath: string, transformFn: (content: string) => string, ctx: ProjectContext, options?: ReadModifyWriteOptions, clock?: StateLockClock): boolean {
   requireProjectContext(ctx, 'readModifyWriteStateMd');
-  const resync = !options || options.resync !== false;
   const lockPath = acquireStateLock(statePath, clock);
   try {
     // Read through the non-blocking seam (O_NONBLOCK + fstat): a FIFO or device swapped in at
@@ -5229,6 +5229,7 @@ function readModifyWriteStateMd(statePath: string, transformFn: (content: string
     const content = platformReadBytesSync(statePath)?.toString('utf-8') ?? '';
 
     const modified = transformFn(content);
+    const resync = (typeof options?.resync === 'function' ? options.resync() : options?.resync) !== false;
 
     // Bug #948: no-op guard — if the transform produced no change, do NOT write
     // the file. An unconditional write would bump `last_updated`, reset
@@ -8676,8 +8677,9 @@ function cmdStatePruneQuick(
     archived.push(...published.run.archivedSections);
     return published.run.newContent;
   }, ctx, {
-    // Without a phase part only the Quick Tasks table changes, so curated `progress.*` stays, as in quick-tasks-append (#3356).
-    resync: cutoff !== null,
+    // Without a phase part only the Quick Tasks table changes, so curated `progress.*` stays, as in
+    // quick-tasks-append (#3356). Asked of the run applied: it can be an interrupted one with a phase part.
+    resync: () => applied.cutoff !== null,
     atomicWrite: true,
     onWriteFailure: (stateErr) => {
       if (rollback !== null) rollback.restore(stateErr);
