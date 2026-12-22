@@ -1762,8 +1762,6 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
         ['result: pass', '', '    $ npm run beta   # how to reproduce', '', '  Tester note: retest on staging.', 'notes: keep me']],
       ['an indented note after a blank line, a quoted reason above it', ['result: [pending]', 'reason: "old"', '', '  Tester note'], ['result: pass', '', '  Tester note']],
       ['an indented comment line directly below', ['result: [pending]', '  <!-- tester: Ann -->'], ['result: pass', '  <!-- tester: Ann -->']],
-      ['a block scalar reason, which goes whole', ['result: [pending]', 'reason: |', '  line one', '  line two', 'notes: keep me'], ['result: pass', 'notes: keep me']],
-      ['a double-quoted reason over two lines, which goes whole', ['result: [pending]', 'reason: "line one', '  line two"', 'notes: keep me'], ['result: pass', 'notes: keep me']],
     ]) {
       test(`${label} (${eolName})`, (t) => {
         const s = setup(t, doc({ rows: { 2: before } }).replace(/\n/g, eol));
@@ -1775,13 +1773,17 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
     }
   }
 
-  // Indented text that could be the value's or the tester's.
+  // Indented text that could be the value's or the tester's: never dropped, so an owned field on
+  // more than one line is refused, whichever way it continues.
   for (const [label, lines] of [
     ['indented text directly below the result', ['result: [pending]', '  Tester note']],
     ['an indented fence directly below the result', ['result: [pending]', '  ```', 'notes: x', '  ```']],
     ['indented text directly below a closed quote', ['result: [pending]', 'reason: "old"', '  Tester note']],
     ['indented text directly below a quote closed on its second line', ['result: [pending]', 'reason: "one', '  two"', '  Tester note']],
     ['indented text directly below a plain value', ['result: [pending]', 'reason: old', '  Tester note']],
+    ['a tester note indented less than a `|4` block', ['result: [pending]', 'reason: |4', '    value', '  Tester note']],
+    ['a block scalar', ['result: [pending]', 'reason: |', '  line one', '  line two']],
+    ['a double-quoted value over two lines', ['result: [pending]', 'reason: "line one', '  line two"']],
     ['a blank line inside a block scalar', ['result: [pending]', 'reason: |', '  one', '', '  two']],
     ['a blank line inside an open quote', ['result: [pending]', 'reason: "one', '', '  two"']],
   ]) {
@@ -1870,6 +1872,21 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
     });
     const written = recordUatResult(start, input).content;
     assert.equal(refusal(start, written, input), null);
+    // The lines below an owned field count, whatever the field's value; so does each copy of an entry.
+    const scalar = doc({ rows: { 2: ['result: [pending]', 'reason: |4', '    value', '  Tester note'] } });
+    assert.equal(refusal(scalar, doc({ rows: { 2: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0] }), input), R().WRITE_CHECK_FAILED);
+    for (const n of [2, 9]) {
+      const copy = `${followUp(n, 'same').join('\n')}\n`;
+      const [one, two, three] = [1, 2, 3].map((k) => doc({ tail: ['', '## Deferred Follow-Ups', ''] }) + copy.repeat(k));
+      const out = recordUatResult(two, input).content;
+      assert.equal(refusal(two, out, input), null);
+      assert.ok(out.includes(copy + copy));
+      for (const [label, other] of [['lost', one], ['added', three]]) {
+        for (const recorded of [input, { ...input, result: 'skipped', deferred: true, reason: 'later' }]) {
+          assert.equal(refusal(two, recordUatResult(other, recorded).content, recorded), R().WRITE_CHECK_FAILED, `${label} copy, test ${n}, ${recorded.result}`);
+        }
+      }
+    }
     for (const lost of ['  Tester note\n', 'notes: keep\n', `${PROSE}\n`, 'Owner comment\n', `${followUp(9, 'other').join('\n')}\n`]) {
       assert.ok(written.includes(lost), lost);
       assert.equal(refusal(start, written.replace(lost, ''), input), R().WRITE_CHECK_FAILED, lost);
@@ -1896,7 +1913,7 @@ describe('#6390 the verb records what the readers can read (adversarial review)'
     assert.equal('tests_outside_section' in payloadOf(record(s.dir, [REL, '99', '--result', 'pass'])), false);
   });
 
-  test('a pending test without `expected:` does not block another test, and becomes the current test without one', (t) => {
+  test('a pending test without `expected:` does not block the session: record, render, record', (t) => {
     const without = (text) => text.replace(`### 2. ${NAMES[2]}\nexpected: ${EXPECTED[2]}\n`, `### 2. ${NAMES[2]}\n`);
     const s = setup(t, without(BASE));
     const r = record(s.dir, [REL, '1', '--result', 'pass']);
@@ -1904,7 +1921,14 @@ describe('#6390 the verb records what the readers can read (adversarial review)'
     assert.deepEqual(r.json.next_test, { number: 2, name: NAMES[2] });
     const out = s.read();
     assert.equal(out, without(doc({ updated: frontmatterOf(out).updated, current: 2, rows: { 1: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0] }))
-      .replace(`expected: |\n  ${EXPECTED[2]}\nawaiting`, 'awaiting'));
+      .replace(`  ${EXPECTED[2]}\nawaiting`, '  (this test has no `expected:` line)\nawaiting'));
+    const rendered = runGsdTools(['query', 'uat.render-checkpoint', '--file', REL], s.dir);
+    assert.ok(rendered.success, rendered.error);
+    assert.equal(JSON.parse(rendered.output).test_number, 2);
+    const last = record(s.dir, [REL, '2', '--result', 'issue', '--reason', 'broken']);
+    assert.ok(last.success, last.error);
+    assert.equal(last.json.next_test, null);
+    assert.equal(last.json.summary.pending, 0);
   });
 
   for (const pending of ['result: pending  # waiting on device', 'result: PENDING']) {
@@ -1957,6 +1981,50 @@ describe('#6390 the verb records what the readers can read (adversarial review)'
     assert.ok(s.read().includes('expected: |\n  Shows `&lt;!-- draft --&gt;` marker\nawaiting:'));
   });
 
+  const FENCE = ['```text', '- total: 99', 'Passed: 98', '```', ''];
+  for (const [label, before, after] of [
+    ['before the live counts', (sum) => ['## Summary', '', ...FENCE, ...summary(...sum).slice(2)], null],
+    ['after the live counts', (sum) => [...summary(...sum), ...FENCE], null],
+    ['with no live counts', () => ['## Summary', ...FENCE], (sum) => ['## Summary', ...summary(...sum).slice(2, -1), ...FENCE]],
+  ]) {
+    test(`a fenced example in \`## Summary\` ${label} is kept`, (t) => {
+      const withSummary = (text, sum, lines) => text.replace(summary(...sum).join('\n'), lines.join('\n'));
+      const [old, now] = [[3, 1, 0, 2, 0], [3, 2, 0, 1, 0, 0]];
+      const start = withSummary(BASE, old, before(old));
+      const s = setup(t, start);
+      const r = record(s.dir, [REL, '1', '--result', 'pass']);
+      assert.ok(r.success, r.error);
+      const out = s.read();
+      assert.equal(out, withSummary(doc({ updated: frontmatterOf(out).updated, current: 2, rows: { 1: ['result: pass'] }, sum: now }), now, (after || before)(now)));
+    });
+  }
+
+  test('counts kept only inside a fence are refused, not rewritten', (t) => {
+    const start = BASE.replace('total: 3\n', '```\ntotal: 3\n').replace('skipped: 0\n', 'skipped: 0\n```\n');
+    const s = setup(t, start);
+    assert.equal(refusalOf(record(s.dir, [REL, '1', '--result', 'pass'])), R().WRITE_CHECK_FAILED);
+    assert.equal(s.read(), start);
+  });
+
+  test('a fenced `[none yet]` in `## Gaps` is kept', (t) => {
+    const EXAMPLE = ['```', '[none yet]', '```'];
+    const s = setup(t, doc({ gaps: ['## Gaps', '', ...EXAMPLE] }));
+    const r = record(s.dir, [REL, '1', '--result', 'issue', '--reason', 'Nope']);
+    assert.ok(r.success, r.error);
+    assert.ok(s.read().includes(['## Gaps', '', ...EXAMPLE, ...gapEntry({ id: 'G-05-1', test: 1, reason: 'Nope' })].join('\n')));
+  });
+
+  test('the write check refuses a candidate that changed other text of `## Summary`', () => {
+    const { checkRecordCandidate, recordUatResult } = lib();
+    const input = { test: 1, result: 'pass', phaseNum: '05' };
+    const start = BASE.replace('total: 3\n', `${FENCE.join('\n')}\nBy Ann\ntotal: 3\n`);
+    const written = recordUatResult(start, input).content;
+    for (const lost of ['- total: 99\n', 'Passed: 98\n', 'By Ann\n']) {
+      assert.ok(written.includes(lost), lost);
+      assert.throws(() => checkRecordCandidate(start, written.replace(lost, ''), input), (err) => err.refusal === R().WRITE_CHECK_FAILED, lost);
+    }
+  });
+
   test('Summary counts in another case or as bullets are replaced; other lines stay', (t) => {
     const s = setup(t, BASE.replace('total: 3\npassed: 1\n', 'Total: 3\n- passed: 1\n- Pending: see the notes\n'));
     const r = record(s.dir, [REL, '1', '--result', 'pass']);
@@ -1984,7 +2052,7 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
     ['a comment closed on the result line', () => doc({ rows: { 2: ['result: [pending] <!-- pass or issue -->'] } }),
       ['2', '--result', 'pass'], 'MALFORMED_ROW', /HTML comment on the `result:` field/],
     ['a comment that opens in a field\'s continuation', () => doc({ rows: { 2: ['result: [pending]', 'reason: |', '  first line <!--', 'result: pass', '-->'] } }),
-      ['2', '--result', 'pass'], 'MALFORMED_ROW', /HTML comment on the `reason:` field/],
+      ['2', '--result', 'pass'], 'MALFORMED_ROW'],
     // Kept refused: `audit-uat` reads the raw row, so the commented-out line is a second `result:` to it.
     ['a commented-out column-0 result in the row', () => doc({ rows: { 2: ['result: [pending]', '<!--', 'result: pass', '-->'] } }),
       ['2', '--result', 'pass'], 'MALFORMED_ROW', /more than one `result:` line, .*commented-out/],
@@ -2012,8 +2080,8 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
       ['1', '--result', 'issue', '--reason', 'Nope'], 'MALFORMED_ROW', /more than one `result:` line/],
     ['a second result line in upper case (`RESULT: pass`)', () => doc({ rows: { 1: ['result: [pending]', 'RESULT: pass'] } }),
       ['1', '--result', 'issue', '--reason', 'Nope'], 'MALFORMED_ROW', /more than one `result:` line, in any case/],
-    ['an indented fence opened on the reason field\'s continuation (the rewrite would leave its closer open)', () => doc({ rows: { 1: ['result: [pending]', 'reason: |', '  ```', 'notes: x', '  ```'] } }),
-      ['1', '--result', 'pass'], 'WRITE_CHECK_FAILED'],
+    ['an indented fence opened on the reason field\'s continuation', () => doc({ rows: { 1: ['result: [pending]', 'reason: |', '  ```', 'notes: x', '  ```'] } }),
+      ['1', '--result', 'pass'], 'MALFORMED_ROW'],
     ['a row heading with no name (`### 1.`), which the gate does not read as a test', () => doc().replace(`### 1. ${NAMES[1]}`, '### 1.'),
       ['1', '--result', 'pass'], 'MALFORMED_ROW', /phase uat-passed finds no such test/],
     ['a lone carriage return in a row (`expected: ok\\rresult: pass`)', () => doc({ rows: { 1: PENDING } }).replace(`expected: ${EXPECTED[1]}`, 'expected: ok\rresult: pass'),
