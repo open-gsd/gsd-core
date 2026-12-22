@@ -414,3 +414,23 @@ describe('#6532: init.quick-batch --resume negative inputs', () => {
     assert.equal(payload.reason, 'usage');
   });
 });
+
+describe('#6532: a batch started with --ws can follow its own repair command', () => {
+  test('the command a diverged resume prints records the head of the workstream batch', (t) => {
+    const dir = createTempProject('gsd-6532-ws-repair-');
+    t.after(() => cleanup(dir));
+    fs.mkdirSync(path.join(dir, '.planning', 'workstreams', 'foo'), { recursive: true });
+    const created = runGsdTools(['--ws=foo', 'quick-batch', 'create', '--file', writeTasks(dir), '--base-revision', 'a'.repeat(40), '--raw'], dir);
+    assert.ok(created.success, created.error);
+    const { batchId } = JSON.parse(created.output);
+    const resume = () => runGsdTools(['--ws=foo', 'quick-batch', 'resume', '--batch', batchId, '--current-base-revision', 'b'.repeat(40), '--raw'], dir);
+
+    const refused = resume();
+    assert.equal(refused.success, false);
+    const printed = /`(quick-batch update [^`]*)`/.exec(refused.error);
+    assert.ok(printed, 'the refusal prints a command to run');
+    const repaired = runGsdTools(printed[1].split(' '), dir);
+    assert.ok(repaired.success, repaired.error);
+    assert.ok(resume().success, 'the resume goes on after the printed command ran');
+  });
+});
