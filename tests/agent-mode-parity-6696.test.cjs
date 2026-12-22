@@ -553,6 +553,10 @@ describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', 
     assert.deepEqual(misplaced, []);
   });
 
+  test('a self-closing tag in a <modes> selector sentence names no block', () => {
+    assert.deepEqual(selectorTags('<modes>\nA `Mode:` line after `<hr class="a"/>` selects a block.\n</modes>'), []);
+  });
+
   test('every line-leading Mode: <name> in a caller file is attributed to a parsed delegation', () => {
     const unattributed = [];
     for (const file of callerFiles()) {

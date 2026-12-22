@@ -270,7 +270,7 @@ function selectorTags(agentText) {
     const tags = [];
     for (let k = 1; k < parts.length; k += 2) {
       const span = BLOCK_TAG.exec(parts[k]);
-      if (span !== null && span[1] === '' && span[0] === parts[k]) tags.push(span[2]);
+      if (span !== null && span[1] === '' && span[0] === parts[k] && !span[0].endsWith('/>')) tags.push(span[2]);
     }
     return tags;
   }
