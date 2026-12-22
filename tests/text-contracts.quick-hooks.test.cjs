@@ -193,6 +193,13 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
       return text.slice(0, from) + 'giving a command step or query gate `--phase "${quick_id}"`' + text.slice(from + ARGUMENTS.length);
     },
   }, /quick arguments in place of --phase.* \(execute:post: no quick arguments\)/],
+  ['executePostGivesEveryGateTheQuickContext', {
+    [QUICK]: (text) => {
+      const from = text.indexOf('agent-verdict gate', text.indexOf('QUICK_EXECUTE_POST_JSON=""'));
+      assert.ok(from !== -1);
+      return text.slice(0, from) + text.slice(from).replace('agent-verdict gate', 'gate');
+    },
+  }, /\(execute:post: the quick context for the wrong hooks\)/],
   ['executePostBeforeTheMergeBack', {
     [QUICK]: (text) => {
       const from = text.indexOf('**Annotated `execute:post` (ADR-6178 D2):**');
@@ -238,6 +245,9 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
   ['anEmptyScopeIsAFailure', {
     [DISPATCH_REFERENCE]: replaceOnce('nothing to evaluate', 'a failure'),
   }, /an empty resolved scope is nothing to evaluate.* \(missing: nothing to evaluate\)/],
+  ...['A `query` gate gets', 'A `predicate` gate gets neither', 'An `agentVerdict` gate gets'].map((part) => [`theReferenceWithout ${part}`, {
+    [DISPATCH_REFERENCE]: replaceOnce(part, 'something'),
+  }, new RegExp(`what each form of a gate's check gets \\(missing: ${escapeRegex(part)}\\)`)]),
 ]);
 
 const COMMIT_RULE = '- Every commit subject names this task as `<type>(quick-${quick_id}): <description>`: put `quick-${quick_id}` where your commit format puts `{phase}-{plan}`';

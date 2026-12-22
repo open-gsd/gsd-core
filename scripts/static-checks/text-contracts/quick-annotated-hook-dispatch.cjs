@@ -154,10 +154,11 @@ module.exports = {
         const block = squash(dispatchText(text, call));
         if (!block.includes('`--quick "${quick_id}" --quick-modes "${QUICK_MODES}"`') || !block.includes('in place of `--phase`')) return `${call.point}: no quick arguments`;
         if (/--phase "/.test(block)) return `${call.point}: passes --phase`;
+        if (!block.includes('a skill, agent or agent-verdict gate the envelope\'s `quickContext`')) return `${call.point}: the quick context for the wrong hooks`;
         if (!block.includes(STOP)) return `${call.point}: no gate stop`;
       }
       return true;
-    }, 'annotated command steps and query gates must get the quick arguments in place of --phase, and a gate stop its stop report');
+    }, 'annotated command steps and query gates must get the quick arguments in place of --phase, skills, agents and agent-verdict gates the quick context, and a gate stop its stop report');
 
     ctx.doc(QUICK).satisfies((text) => {
       const at = text.indexOf(`${STOP} A failing`);
@@ -186,10 +187,10 @@ module.exports = {
       const at = text.indexOf('## Quick tasks');
       if (at === -1) return 'no Quick tasks section';
       const s = squash(text.slice(at));
-      for (const part of ['`no-matching-commits`', '`merge-only`', '`empty-after-exclusions`', 'nothing to evaluate', 'exit 69', '`--context quick-batch-legacy`', '<quick_context>']) {
+      for (const part of ['`no-matching-commits`', '`merge-only`', '`empty-after-exclusions`', 'nothing to evaluate', 'exit 69', '`--context quick-batch-legacy`', '<quick_context>', 'A `query` gate gets', 'A `predicate` gate gets neither', 'An `agentVerdict` gate gets']) {
         if (!s.includes(part)) return `missing: ${part}`;
       }
       return true;
-    }, 'loop-hook-dispatch.md must state the quick contract: an empty resolved scope is nothing to evaluate, exit 69 is a hook error');
+    }, 'loop-hook-dispatch.md must state the quick contract: an empty resolved scope is nothing to evaluate, exit 69 is a hook error, and what each form of a gate\'s check gets');
   },
 };

@@ -14,6 +14,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const { copyScriptWithDeps } = require('./helpers/copy-script-fixture.cjs');
+const { runNode, requireExited } = require('./helpers/process-seam.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const generator = require('../scripts/gen-loop-host-contract.cjs');
 const { QUICK_CELL_VERSIONS } = require('../gsd-core/bin/lib/quick-cell-versions.cjs');
@@ -161,6 +163,57 @@ describe('#6533 a gsd:quick-cell region (ADR-6178 D5)', () => {
 
   test('a marker for a cell the table lacks fails', (t) => {
     assert.throws(() => build(hostTree(t, [MARKER, fenced(CALL), DISPATCH, ''].join('\n')), EXECUTE_POST_CELLS.slice(0, 1)));
+  });
+});
+
+describe('#6533 the generator command writes both generated files or neither', () => {
+  const SCRIPT = 'scripts/gen-loop-host-contract.cjs';
+  const CONTRACT_REL = path.join('gsd-core', 'bin', 'lib', 'loop-host-contract.cjs');
+  const REFERENCE_REL = path.join('gsd-core', 'references', 'loop-hook-dispatch.md');
+  const QUICK_REL = path.join('gsd-core', 'workflows', 'quick.md');
+  const STALE = '// stale\n';
+
+  /** A copy of the generator with its inputs, a stale contract, and `edit` applied to one input. */
+  function generatorTree(t, rel, edit) {
+    const root = createTempDir('gsd-6533-generator-');
+    t.after(() => cleanup(root));
+    const script = copyScriptWithDeps(ROOT, root, SCRIPT);
+    fs.cpSync(WORKFLOWS, path.join(root, 'gsd-core', 'workflows'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'gsd-core', 'references'), { recursive: true });
+    fs.copyFileSync(REFERENCE, path.join(root, REFERENCE_REL));
+    fs.writeFileSync(path.join(root, CONTRACT_REL), STALE);
+    if (rel) {
+      const before = fs.readFileSync(path.join(root, rel), 'utf8');
+      const after = edit(before);
+      assert.notEqual(after, before, `the edit must change ${rel}`);
+      fs.writeFileSync(path.join(root, rel), after);
+    }
+    const run = (...args) => requireExited(runNode([script, ...args], { cwd: root }), `${SCRIPT} ${args.join(' ')}`);
+    return { run, read: (file) => fs.readFileSync(path.join(root, file), 'utf8') };
+  }
+  const reported = (r, label) => {
+    assert.equal(r.exitCode, 1, label);
+    assert.doesNotMatch(r.stderr, /^\s+at /m, `${label}: a reported failure, not an uncaught stack`);
+  };
+
+  test('control: --write replaces a stale contract and a stale matrix, and --check then passes', (t) => {
+    const tree = generatorTree(t, REFERENCE_REL, (text) => text.replace('| 1.26.0 |', '| 1.25.0 |'));
+    assert.equal(tree.run('--check').exitCode, 1);
+    assert.equal(tree.run('--write').exitCode, 0);
+    assert.equal(tree.read(REFERENCE_REL), fs.readFileSync(REFERENCE, 'utf8'));
+    assert.equal(tree.run('--check').exitCode, 0);
+  });
+
+  test('a bad quick-cell marker is a reported failure in every mode, and --write leaves the contract as it was', (t) => {
+    const tree = generatorTree(t, QUICK_REL, (text) => text.replace('kinds=step,gate', 'kinds=step,hook'));
+    for (const args of [['--check'], ['--write'], []]) reported(tree.run(...args), args.join(' ') || 'print');
+    assert.equal(tree.read(CONTRACT_REL), STALE);
+  });
+
+  test('a reference without its matrix markers is a reported failure, and --write leaves the contract as it was', (t) => {
+    const tree = generatorTree(t, REFERENCE_REL, (text) => text.replace(generator.QUICK_MATRIX_END, ''));
+    for (const flag of ['--check', '--write']) reported(tree.run(flag), flag);
+    assert.equal(tree.read(CONTRACT_REL), STALE);
   });
 });
 

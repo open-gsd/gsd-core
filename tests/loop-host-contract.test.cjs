@@ -24,6 +24,7 @@ const {
   assertPointsCoverage,
   buildContract,
   serializeContract,
+  buildQuickHostContract,
   normalizeLineEndings,
   STEP_WORKFLOWS,
   CANONICAL_POINTS,
@@ -951,7 +952,7 @@ describe('crossCheckRoles word-boundary match (FIX 3)', () => {
 describe('--check full-content comparison (FIX 4)', () => {
   test('committed file with tampered header is detected as stale', () => {
     const contract = buildContract();
-    const live = serializeContract(contract);
+    const live = serializeContract(contract, buildQuickHostContract());
     // Tamper: replace the DO-NOT-EDIT line with something else
     const tampered = live.replace(
       ' * DO NOT EDIT BY HAND. Run: node scripts/gen-loop-host-contract.cjs --write',
@@ -966,7 +967,7 @@ describe('--check full-content comparison (FIX 4)', () => {
 
   test('committed file with tampered body JSON is detected as stale', () => {
     const contract = buildContract();
-    const live = serializeContract(contract);
+    const live = serializeContract(contract, buildQuickHostContract());
     // Tamper: add a phantom step name
     const tampered = live.replace('"step": "discuss"', '"step": "discuss-tampered"');
     assert.notStrictEqual(
@@ -978,7 +979,7 @@ describe('--check full-content comparison (FIX 4)', () => {
 
   test('un-tampered committed file passes full-content comparison', () => {
     const contract = buildContract();
-    const live = serializeContract(contract);
+    const live = serializeContract(contract, buildQuickHostContract());
     const committed = fs.readFileSync(CONTRACT_PATH, 'utf8');
     assert.strictEqual(
       normalizeLineEndings(committed),

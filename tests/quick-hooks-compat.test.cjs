@@ -2,10 +2,10 @@
 
 /**
  * #6533 (ADR-6178 increment 1): the compatibility test. A manifest whose hooks carry no `executionContexts` keeps
- * the v1.21.0 quick dispatch on every quick and quick-batch path and flag set, `resume <slug>` included.
+ * the v1.21.0 quick dispatch at every quick and quick-batch call, for every mode set, fresh and resumed.
  *
  * This file measures which hooks each quick `loop render-hooks` call returns: every call line is taken verbatim from
- * the shipped fences (tests/helpers/quick-render-calls.cjs), run under a stub `gsd_run` per flag set, and each
+ * the shipped fences (tests/helpers/quick-render-calls.cjs), run under a stub `gsd_run` per mode set and resume state, and each
  * recorded argument vector goes through the real CLI against an installed, unannotated capability. In v1.21.0 each
  * host renders each point once with every active hook, so per host and point exactly one render returns the array an
  * unqualified render returns and every other render returns none of the capability's hooks. Which kinds the text
@@ -53,24 +53,14 @@ const MANIFEST = {
   ],
 };
 
-// The flag sets of both quick commands, as the modes and resume state a run carries into its hook calls.
-const FLAG_SETS = [
-  { name: '/gsd-quick', modes: 'none' },
-  { name: '/gsd-quick --discuss', modes: 'discuss' },
-  { name: '/gsd-quick --research', modes: 'research' },
-  { name: '/gsd-quick --validate', modes: 'validate' },
-  { name: '/gsd-quick --discuss --research', modes: 'discuss,research' },
-  { name: '/gsd-quick --discuss --validate', modes: 'discuss,validate' },
-  { name: '/gsd-quick --research --validate', modes: 'research,validate' },
-  { name: '/gsd-quick --discuss --research --validate', modes: 'discuss,research,validate' },
-  { name: '/gsd-quick --full', modes: 'discuss,research,validate' },
-  { name: '/gsd-quick resume <slug>', modes: 'none', resumed: true },
-  { name: '/gsd-quick resume <slug> --full', modes: 'discuss,research,validate', resumed: true },
-  { name: '/gsd-quick-batch', modes: 'none' },
-  { name: '/gsd-quick-batch --research', modes: 'research' },
-  { name: '/gsd-quick-batch --validate', modes: 'validate' },
-  { name: '/gsd-quick-batch --research --validate', modes: 'research,validate' },
-  { name: '/gsd-quick-batch --resume <batch-id>', modes: 'none', resumed: true },
+// What a quick run varies in its hook calls: the mode set (every one ADR-6178 D3 allows) and whether it resumes. Each
+// row runs every call line of both hosts. Which call a command reaches under which flag (`--full` is the full mode
+// set) is the `quick-legacy-hook-dispatch` text contract's, not a row here.
+const RUNS = [
+  ...['none', 'discuss', 'research', 'validate', 'discuss,research', 'discuss,validate', 'research,validate', 'discuss,research,validate']
+    .map((modes) => ({ name: `fresh run, modes ${modes}`, modes })),
+  { name: 'resumed run, modes none', modes: 'none', resumed: true },
+  { name: 'resumed run, modes discuss,research,validate', modes: 'discuss,research,validate', resumed: true },
 ];
 
 let project;
@@ -126,9 +116,9 @@ describe('#6533 an unannotated manifest dispatches exactly as v1.21.0 on every q
     assert.deepEqual(points('quick-batch'), ['plan:pre']);
   });
 
-  for (const flagSet of FLAG_SETS) {
-    test(`${flagSet.name}: per host and point, one render returns the v1.21.0 hook set and no other render returns any of its hooks`, () => {
-      const recorded = recordInvocations(calls, { quickId: QUICK_ID, modes: flagSet.modes, resumed: flagSet.resumed });
+  for (const run of RUNS) {
+    test(`${run.name}: per host and point, one render returns the v1.21.0 hook set and no other render returns any of its hooks`, () => {
+      const recorded = recordInvocations(calls, { quickId: QUICK_ID, modes: run.modes, resumed: run.resumed });
       const baseline = new Map();
       const unqualified = (point) => {
         if (!baseline.has(point)) baseline.set(point, render(['loop', 'render-hooks', point, '--raw']).activeHooks);
@@ -156,15 +146,15 @@ describe('#6533 an unannotated manifest dispatches exactly as v1.21.0 on every q
   }
 
   test('a quick call that is not a render leaves the task directory as it was for an unannotated manifest', () => {
-    for (const flagSet of FLAG_SETS) {
-      const recorded = recordInvocations(calls, { quickId: QUICK_ID, modes: flagSet.modes, resumed: flagSet.resumed });
+    for (const run of RUNS) {
+      const recorded = recordInvocations(calls, { quickId: QUICK_ID, modes: run.modes, resumed: run.resumed });
       for (const call of calls) {
         for (const argv of recorded.get(`${call.file}:${call.line}`) || []) {
           if (argv[0] === 'loop') continue;
           const before = listing(taskDir);
           const r = runOther(argv, 'demo task');
-          assert.equal(r.exitCode, 0, `${flagSet.name}: ${argv.join(' ')}: ${r.stderr}`);
-          assert.deepEqual(listing(taskDir), before, `${flagSet.name}: ${argv.join(' ')} must write nothing`);
+          assert.equal(r.exitCode, 0, `${run.name}: ${argv.join(' ')}: ${r.stderr}`);
+          assert.deepEqual(listing(taskDir), before, `${run.name}: ${argv.join(' ')} must write nothing`);
         }
       }
     }
