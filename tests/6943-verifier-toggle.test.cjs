@@ -889,6 +889,23 @@ describe('#6943: the toggle is read for the scope that holds the phase directory
     });
   }
 
+  test('a stale report routes by the toggle of the directory\'s scope, from every caller scope', (t) => {
+    for (const off of [true, false]) {
+      const { root, phaseDir } = scoped(t, 'workstreams/feat/phases', { '.': off ? ON : OFF, 'workstreams/feat': off ? OFF : ON });
+      writeReport(phaseDir, 'status: passed');
+      fs.utimesSync(path.join(phaseDir, '01-01-SUMMARY.md'), LATER_TIME, LATER_TIME);
+      for (const [caller, flags, env] of CALLERS) {
+        const r = json(runGsdTools(['verification', 'status', phaseDir, ...flags], root, env), caller);
+        assert.deepEqual([r.status, r.route], ['stale', off ? '' : 'execute-phase'], `${caller}, off in the scope: ${off}`);
+      }
+    }
+  });
+
+  test('a `*-phases` directory no scope owns reads the root config, whatever the caller', (t) => {
+    const { root, phaseDir } = scoped(t, 'workstreams/other/x-phases', { '.': ON, 'workstreams/feat': OFF, 'workstreams/other': ON, acme: OFF });
+    sameForEveryCaller(root, phaseDir, phaseDir, false);
+  });
+
   test('a project that sets nothing does not inherit the root toggle, from any caller scope', (t) => {
     const { root, phaseDir } = scoped(t, 'acme/phases', { '.': OFF, 'workstreams/feat': OFF, 'workstreams/other': OFF });
     sameForEveryCaller(root, phaseDir, phaseDir, false);
@@ -1009,7 +1026,9 @@ describe('#6943: the consumer workflows carry the owner\'s answer', () => {
 
   test('the closed-phase gate never says a closed phase passed verification', () => {
     const gate = workflow('plan-phase', 'steps', 'closed-phase-gate.md');
-    for (const [, message] of gate.matchAll(/cat <<EOF >&2\n([\s\S]*?)\nEOF\n/g)) {
+    const messages = [...gate.matchAll(/cat <<EOF >&2\n([\s\S]*?)\nEOF\n/g)];
+    assert.equal(messages.length, 2);
+    for (const [, message] of messages) {
       assert.doesNotMatch(message, /passed/, 'a skipped phase is closed too');
     }
   });
