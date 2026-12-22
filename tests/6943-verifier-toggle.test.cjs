@@ -1001,12 +1001,10 @@ describe('#6943: the consumer workflows carry the owner\'s answer', () => {
     assert.doesNotMatch(exemption, /SUMMARY/, 'an unlisted requirement of a skipped phase is partial (5d), not orphaned');
   });
 
-  test('completion is read from phase_complete, never restated as a status list', () => {
+  // autonomous.md's two filters are pinned by the autonomous-converge text contract.
+  test('complete-milestone reads completion from phase_complete, never from a status list', () => {
     const readiness = workflow('complete-milestone.md').split('\n').find((line) => line.includes('.phase_complete == true'));
     assert.equal(readiness.trim(), '| .phase_complete == true');
-    for (const line of workflow('autonomous.md').split('\n').filter((l) => l.includes('phase_complete !== true'))) {
-      assert.doesNotMatch(line, /verification_status/, line);
-    }
   });
 
   test('the closed-phase gate never says a closed phase passed verification', () => {

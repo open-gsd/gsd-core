@@ -130,7 +130,9 @@ function checkVerificationDeferral(ctx) {
     .has(/INIT_MANAGER=\$\(gsd_run query init\.manager[^)]*\)/, 'discovery must read init.manager')
     .has(INIT_MANAGER_DEREF, 'autonomous discovery must dereference large init.manager payloads before parsing')
     .has(/phase_complete !== true/, 'discovery must filter on phase_complete')
-    .has(/verification_status !== "passed"/, 'discovery must filter on the verification status')
+    // #6943: phase_complete is the verification owner's own verdict (ADR-3180 §7.4); a status list beside it is a second
+    // copy of `verificationCompletesPhase` that the next completing status would miss.
+    .lacks(/verification_status !==/, 'discovery must not restate the completion predicate as a status list')
     // #4455: STATE.md is read through the workstream-resolved path from init.manager (state_path), not a
     // hardcoded .planning/STATE.md literal: a GSD_WORKSTREAM run must read its own workstream's STATE.md.
     .has(STATE_PATH_FROM_INIT, 'autonomous discovery must resolve STATE.md through init.manager, not a hardcoded path')
@@ -144,7 +146,7 @@ function checkVerificationDeferral(ctx) {
     .has(/INIT_MANAGER=\$\(gsd_run query init\.manager[^)]*\)/, 'iteration must read init.manager')
     .has(INIT_MANAGER_DEREF, 'autonomous iteration must dereference large init.manager payloads before parsing')
     .has(/phase_complete !== true/, 'iteration must filter on phase_complete')
-    .has(/verification_status !== "passed"/, 'iteration must filter on the verification status')
+    .lacks(/verification_status !==/, 'iteration must not restate the completion predicate as a status list')
     .has(STATE_PATH_FROM_INIT, 'autonomous iteration must resolve STATE.md through init.manager, not a hardcoded path')
     .has(/STATE_CONTENT=\$\(cat "\$STATE_PATH" 2>\/dev\/null \|\| true\)/, 'iteration must read STATE.md through STATE_PATH')
     .lacks(/STATE_CONTENT=\$\(cat \.planning\/STATE\.md 2>\/dev\/null \|\| true\)/, 'autonomous iteration must not regress to a hardcoded root .planning/STATE.md read (#4455)')
