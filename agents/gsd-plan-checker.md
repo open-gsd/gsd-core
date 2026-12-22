@@ -597,44 +597,36 @@ issue:
   fix_hint: "Add eslint verification step to each task's <verify> block"
 ```
 
-## Dimension 11: Research Resolution (#1602)
+## Dimension 11: Research Resolution (#1602, #5438)
 
-**Question:** Are all research questions resolved before planning proceeds?
+**Question:** Does every open question (step 1) cite a recorded user decision?
 
 **Skip if:** No RESEARCH.md exists for this phase.
 
-**Process:**
-1. Read the phase's RESEARCH.md file
-2. Search for a `## Open Questions` section
-3. If section heading has `(RESOLVED)` suffix → PASS
-4. If section exists: check each listed question for inline `RESOLVED` marker
-5. FAIL if any question lacks a resolution
+Only the user closes a question: discuss-phase or the orchestrator records the ruling as a `D-NN`, never the researcher or planner.
 
-**Red flags:**
-- RESEARCH.md has `## Open Questions` section without `(RESOLVED)` suffix
-- Individual questions listed without resolution status
-- Prose-style open questions that haven't been addressed
+**Process:**
+1. Read RESEARCH.md and CONTEXT.md. Collect every question RESEARCH.md leaves needing an answer or a user ruling before planning, under any heading, in prose or a list, whatever status it claims (resolved, decided, closed). Not one: a fact settled with a cited source other than RESEARCH.md, a plan or agent output (no source settles a ruling); a question with a sourced recommendation in an area CONTEXT.md lists under Claude's Discretion; an `[ASSUMED]` fact, even unconfirmed (a ruling is never a fact). None → PASS.
+2. A question passes only when every `D-NN` it cites is under CONTEXT.md's `<decisions>`, outside Claude's Discretion, and one answers it.
+3. Every other question is a BLOCKER, however marked, in any letter case: no `D-NN`; a `D-NN` CONTEXT.md lacks or holds outside `<decisions>`; only `D-NN`s deciding something else; or resting only on a plan, a "planning-time disposition", the research itself, or another agent's output.
+4. A `(RESOLVED)` heading suffix is never evidence. No CONTEXT.md: every question is a BLOCKER.
 
 **Example — unresolved questions:**
 ```yaml
 issue:
   dimension: research_resolution
   severity: blocker
-  required_property: "RESEARCH.md carries no unresolved open question"
-  description: "RESEARCH.md has unresolved open questions"
-  file: "01-RESEARCH.md"
-  unresolved_questions:
-    - "Hash prefix — keep or change?"
-    - "Cache TTL — what duration?"
-  fix_hint: "Resolve questions and mark section as '## Open Questions (RESOLVED)'"
+  required_property: "Each open question cites only D-NNs under CONTEXT.md <decisions> (not Discretion), one answering it"
+  description: "01-RESEARCH.md: 'Hash prefix?' cites no D-NN"
+  fix_hint: "Cite a D-NN under <decisions> that answers it: 'RESOLVED (D-NN): <ruling>'. Else the user rules (orchestrator records a D-NN, or /gsd:discuss-phase {phase} → /gsd:plan-phase {phase} --research) or a source settles a factual gap"
 ```
 
-**Example — resolved (PASS):**
+**Example — self-resolved, each a BLOCKER; real D-01 decides cache backend:**
 ```markdown
 ## Open Questions (RESOLVED)
 
-1. **Hash prefix** — RESOLVED: Use "guest_contract:"
-2. **Cache TTL** — RESOLVED: 5 minutes with Redis
+1. **Hash prefix** — RESOLVED: keep "guest_contract:" (planning-time disposition, plan 01-03) → BLOCKER: no D-NN
+2. **Cache TTL** — RESOLVED (D-01): 5 minutes → BLOCKER: D-01 does not answer it
 ```
 
 ## Dimension 12: Pattern Compliance (#1861)
@@ -765,7 +757,7 @@ done
 Use `gsd-tools query` to validate plan structure:
 
 ```bash
-# #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
+# #2962: nullglob in both shells (Step 1).
 shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 
 for plan in "$PHASE_DIR"/*-PLAN.md; do
@@ -817,17 +809,7 @@ Aggregate across plans for full picture of what phase delivers.
 
 ## Step 4: Check Requirement Coverage
 
-Map requirements to tasks:
-
-```
-Requirement          | Plans | Tasks | Status
----------------------|-------|-------|--------
-User can log in      | 01    | 1,2   | COVERED
-User can log out     | -     | -     | MISSING
-Session persists     | 01    | 3     | COVERED
-```
-
-For each requirement: find covering task(s), verify action is specific, flag gaps.
+Apply Dimension 1.
 
 **Exhaustive cross-check:** Also read PROJECT.md requirements (not just phase goal). Verify no PROJECT.md requirement relevant to this phase is silently dropped. A requirement is "relevant" if the ROADMAP.md explicitly maps it to this phase or if the phase goal directly implies it — do NOT flag requirements that belong to other phases or future work. Any unmapped relevant requirement is an automatic blocker — list it explicitly in issues.
 
@@ -858,7 +840,7 @@ Inspect `tasks` in the JSON; open the PLAN in the editor for prose-level review.
 ## Step 6: Verify Dependency Graph
 
 ```bash
-# #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
+# #2962: nullglob in both shells (Step 1).
 shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 
 for plan in "$PHASE_DIR"/*-PLAN.md; do
@@ -866,17 +848,11 @@ for plan in "$PHASE_DIR"/*-PLAN.md; do
 done
 ```
 
-Validate: all referenced plans exist, no cycles, wave numbers consistent, no forward references. If A -> B -> C -> A, report cycle.
+Apply Dimension 3.
 
 ## Step 7: Check Key Links
 
-For each key_link in must_haves: find source artifact task, check if action mentions the connection, flag missing wiring.
-
-```
-key_link: Chat.tsx -> /api/chat via fetch
-Task 2 action: "Create Chat component with message list..."
-Missing: No mention of fetch/API call → Issue: Key link not planned
-```
+Apply Dimension 4 to each `must_haves.key_links` entry.
 
 ## Step 8: Assess Scope
 
@@ -885,15 +861,11 @@ gsd_run query verify.plan-structure "$PHASE_DIR/$PHASE-01-PLAN.md"
 gsd_run query frontmatter.get "$PHASE_DIR/$PHASE-01-PLAN.md" files_modified
 ```
 
-Thresholds: 2-3 tasks/plan good, 4 warning, 5+ blocker (split required).
+Apply Dimension 5's thresholds.
 
 ## Step 9: Verify must_haves Derivation
 
-**Truths:** user-observable (not "bcrypt installed" but "passwords are secure"), testable, specific.
-
-**Artifacts:** map to truths, reasonable min_lines, list expected exports/content.
-
-**Key_links:** connect dependent artifacts, specify method (fetch, Prisma, import), cover critical wiring.
+Apply Dimension 6. Truths are also testable and specific; artifacts give a reasonable min_lines and their expected exports or content; key_links name their method (fetch, Prisma, import).
 
 ## Step 10: Determine Overall Status
 
@@ -1084,6 +1056,7 @@ Plan verification complete when:
   - [ ] Locked decisions have implementing tasks
   - [ ] No tasks contradict locked decisions
   - [ ] Deferred ideas not included in plans
+- [ ] Research resolution checked (unless skipped): Dimension 11
 - [ ] Overall status determined (passed | issues_found)
 - [ ] Architectural tier compliance checked (tasks match responsibility map tiers)
 - [ ] Cross-plan data contracts checked (no conflicting transforms on shared data)
