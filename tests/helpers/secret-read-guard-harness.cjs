@@ -262,7 +262,8 @@ const assertBashAllowed = (cmd) => assert.equal(checkedBashVerdict(cmd), null, c
 // `expected` is the path a secret-read reports, or `{ code }` where another reading of the
 // command blocks it first with a code of its own (next's xargs reading, #6408).
 function assertVerdict(v, expected, cmd) {
-  if (typeof expected === 'string') assert.deepEqual(v, { code: 'secret-read', text: expected }, cmd);
+  // `via` lists the git steps a read was reached through (#5492); these rows pin the read alone.
+  if (typeof expected === 'string') assert.deepEqual(v && { code: v.code, text: v.text }, { code: 'secret-read', text: expected }, cmd);
   else assert.equal(v && v.code, expected.code, cmd);
 }
 const assertBashBlocked = (cmd, expected) => assertVerdict(checkedBashVerdict(cmd), expected, cmd);

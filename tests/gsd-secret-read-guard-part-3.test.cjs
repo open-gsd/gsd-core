@@ -2210,10 +2210,17 @@ describe('gsd-secret-read-guard: an xargs replace string inside an option cluste
     "echo x | xargs -0n 1 sh -c 'cat notes.txt'",
     "echo x | xargs --max-args 1 sh -c 'cat notes.txt'",
     // --max-lines takes its count attached, so `1` is the command.
-    "echo x | xargs --max-lines 1 sh -c 'cat .env'",
+    "echo x | xargs --max-lines 1 sh -c 'cat notes.txt'",
     // After `--`, `-0I` is the command GNU xargs runs, not an option.
-    "echo x | xargs -- -0I {} sh -c 'cat .env'",
+    "echo x | xargs -- -0I {} sh -c 'cat notes.txt'",
   ];
+  // The same two commands, `1` and `-0I`, are ones the guard has no rule for, so the shell among their operands is
+  // read as one they launch (#5492).
+  for (const cmd of ["echo x | xargs --max-lines 1 sh -c 'cat .env'", "echo x | xargs -- -0I {} sh -c 'cat .env'"]) {
+    test(`denies ${JSON.stringify(cmd)}`, () => {
+      assertBashBlocked(cmd, '.env');
+    });
+  }
   for (const cmd of ALLOWED) {
     test(`allows ${JSON.stringify(cmd)}`, () => {
       assertBashAllowed(cmd);
@@ -2288,6 +2295,11 @@ describe("gsd-secret-read-guard: a shell's script after -c's options (#5779)", (
     "bash -noprofile -ce 'cat .env'",
     "bash -verbose -ce 'cat .env'",
     "bash -noediting -ce 'cat .env'",
+    // bash takes `-restricted` as its long option and runs a file of the next word's name; a shell that takes it as
+    // a cluster holding `c` runs that word, so the guard, which reads both (#5492), denies it.
+    "bash -restricted 'cat .env'",
+    // Past the options after a `-c` that is not among the leading ones (#5492's reader of `su`).
+    "su root -c -- 'cat .env'",
     // A cluster -c read for xargs's shell scripts.
     "printf .e | xargs -I{} sh -ce 'cat {}nv'",
     // Pin next's verdicts, though neither reads anything when run: a -c ending a
@@ -2336,9 +2348,6 @@ describe("gsd-secret-read-guard: a shell's script after -c's options (#5779)", (
     // A script file's arguments are not its shell's options, `c` or not.
     "bash notify.sh -channel 'do not commit .env'",
     "sh ./release.sh -commit 'stop reading .env'",
-    // bash takes a long option after one dash: `-restricted` is not a cluster,
-    // and bash runs a file of the next word's name.
-    "bash -restricted 'cat .env'",
   ];
   for (const cmd of ALLOWED) {
     test(`allows ${JSON.stringify(cmd)}`, () => {

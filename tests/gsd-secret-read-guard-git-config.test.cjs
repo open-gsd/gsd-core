@@ -841,8 +841,8 @@ describe('gsd-secret-read-guard: pinned git gaps the guide documents (#5492)', (
   // paragraph and the hook header with it. Plain strings: the rows hold `$E`.
   const GIT = "git -c core.editor='cat .env #' log";
 
-  // #6138: the word after a reserved word is not resolved as the command, so
-  // the git scan never runs on it.
+  // The word after a reserved word was not resolved as the command (#6138), a gap here until #5779's further reading
+  // resolved it: the git, ssh, shell and launcher scans, prefix assignments and the debugger check run on it.
   const behindReservedWord = [
     `if true; then ${GIT}; fi`,
     `if ${GIT}; then :; fi`,
@@ -863,23 +863,29 @@ describe('gsd-secret-read-guard: pinned git gaps the guide documents (#5492)', (
     'E=\'!cat .env\'; git -c alias.x="$E" x',
     'E=\'cat .env\'; ssh -o ProxyCommand="$E" host',
   ];
-  // The command-specific checks that do not run behind a reserved word either
-  // (the rescans, prefix assignments and the debugger check). The ssh row is
-  // above.
-  const otherReservedWordGaps = [
+  const otherChecksBehindReservedWord = [
     "if true; then sh -c 'cat .env'; fi",
     "if true; then eval 'cat .env'; fi",
     "if true; then find . -exec sh -c 'cat .env' \\;; fi",
     "if true; then watch 'cat .env'; fi",
     "if true; then GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0='cat .env' git status; fi",
-    'if true; then claude --agent gsd-debugger; fi',
-  ];
-  // A wrapper the scan does not follow, and a command substitution in a value.
-  const unfollowed = [
-    'git -c sequence.editor=$(echo cat .env) rebase -i --root',
     "coproc git -c core.editor='cat .env #' log",
   ];
-  for (const cmd of [...behindReservedWord, ...otherReservedWordGaps, ...unfollowed, ...throughVariable]) {
+  for (const cmd of [...behindReservedWord, ...otherChecksBehindReservedWord]) {
+    test(`blocks ${JSON.stringify(cmd)}`, () => {
+      assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
+    });
+  }
+  test('blocks "if true; then claude --agent gsd-debugger; fi"', () => {
+    const cmd = 'if true; then claude --agent gsd-debugger; fi';
+    assertBlocked(runHook(bash(cmd)), cmd, { code: 'debugger-cli-spawn', tool: 'Bash' });
+  });
+
+  // A command substitution in a value.
+  const unfollowed = [
+    'git -c sequence.editor=$(echo cat .env) rebase -i --root',
+  ];
+  for (const cmd of [...unfollowed, ...throughVariable]) {
     test(`allowed: ${JSON.stringify(cmd)}`, () => {
       assertAllowed(runHook(bash(cmd)), cmd);
     });
@@ -891,7 +897,7 @@ describe('gsd-secret-read-guard: pinned git gaps the guide documents (#5492)', (
     assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
   });
 
-  // The checks that do run behind a reserved word.
+  // The checks that ran behind a reserved word before #5779 too.
   const blockedBehindReservedWord = [
     'if true; then source .env; fi',
     'if true; then cat < .env; fi',
@@ -1394,8 +1400,7 @@ describe('gsd-secret-read-guard: shapes the 2026-11-20 review found (#5492)', ()
   blocks(["echo 'sutats vne. tac=rotinomsf.eroc c-' | rev | xargs git"], { code: 'xargs-input-unseen', path: 'rev' });
 
   // Documented gaps, pinned as allowed (each really reads .env when run): a command inside a quoted argument of a
-  // program or on the stdin of one that is not a shell (D1); a producer that computes what it writes, and printf
-  // conversions other than %s, %b, %c and %% (D2); an alias defined on the line and used later on it (D3); and a key,
+  // program or on the stdin of one that is not a shell (D1); a producer that computes what it writes (D2); an alias defined on the line and used later on it (D3); and a key,
   // value or option that reaches the command through a shell variable, `read` or `printf -v` included (D4).
   allows([
     `tmux new -d "${G}"`,
@@ -1405,15 +1410,13 @@ describe('gsd-secret-read-guard: shapes the 2026-11-20 review found (#5492)', ()
     "printf 'all:\\n\\tcat .env\\n' | make -f -",
     'echo Y2F0IC5lbnY= | base64 -d | sh',
     "echo 'vne. tac' | rev | sh",
-    "printf '%s%.2s' 'cat .e' 'nvx' | sh",
-    "printf 'cat %.4s' .envx | sh",
     `alias g='git -c core.fsmonitor="cat .env"'\nshopt -s expand_aliases\ng status`,
     "K=core.fsmonitor; GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=$K GIT_CONFIG_VALUE_0='cat .env' git status",
     "read GIT_CONFIG_VALUE_0 <<< 'cat .env'; export GIT_CONFIG_VALUE_0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor; git status",
     "printf -v GIT_CONFIG_VALUE_0 'cat %s' .env; export GIT_CONFIG_VALUE_0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor; git status",
     `O=--upload-pack; git ls-remote "$O=cat .env" .`,
     // Stdin gaps: a `-c` script that itself reads stdin, a process substitution as an input redirect, an fd name
-    // relative to a `cd`, an fd path given through `--rcfile`, and a doubled `builtin`.
+    // relative to a `cd`, and an fd path given through `--rcfile`.
     "bash -c '. /dev/stdin' <<< 'cat .env'",
     "bash -c bash <<< 'cat .env'",
     'bash < <(echo cat .env)',
@@ -1421,6 +1424,11 @@ describe('gsd-secret-read-guard: shapes the 2026-11-20 review found (#5492)', ()
     'bash /dev/fd/3 3< <(echo cat .env)',
     "cd /dev && source stdin <<< 'cat .env'",
     "bash --rcfile /dev/stdin -ic : <<< 'cat .env'",
+  ]);
+  // Gaps here until #5779: a printf conversion with a precision, and a doubled `builtin`.
+  blocks([
+    "printf '%s%.2s' 'cat .e' 'nvx' | sh",
+    "printf 'cat %.4s' .envx | sh",
     "builtin builtin source /dev/stdin <<< 'cat .env'",
   ]);
 
