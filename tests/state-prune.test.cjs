@@ -2000,6 +2000,20 @@ describe('#6389: state prune --keep-recent-quick', () => {
       assert.strictEqual(cli('--keep-recent', '3', '--keep-recent-quick', '2').exitCode, 0);
       assert.deepStrictEqual(progress(), phaseOnly);
     });
+
+    // The retry's own phase part would be skipped (8 - 10 < 0), but it completes the interrupted run at cutoff 5.
+    test('a retry that completes an interrupted run with a phase part writes the counters that run writes', () => {
+      seedCurated({ phase: 8 });
+      const before = fs.readFileSync(statePath);
+      assert.strictEqual(cli('--keep-recent', '3', '--keep-recent-quick', '2').exitCode, 0);
+      const uninterrupted = progress();
+      assert.notDeepStrictEqual(uninterrupted, PROGRESS);
+      fs.writeFileSync(statePath, before);
+      const retry = cli('--keep-recent', '10', '--keep-recent-quick', '2');
+      assert.strictEqual(retry.exitCode, 0, retry.error);
+      assert.strictEqual(JSON.parse(retry.output).cutoff_phase, 5, 'the interrupted run was completed');
+      assert.deepStrictEqual(progress(), uninterrupted);
+    });
   });
 
   test('a workstream prunes its own STATE.md and writes its own STATE-ARCHIVE.md', () => {

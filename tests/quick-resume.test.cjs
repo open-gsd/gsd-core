@@ -960,6 +960,19 @@ describe('#6530 quick-tasks-append writes no second row for an existing quick id
     assert.equal(fs.readFileSync(statePath(), 'utf8'), before);
   });
 
+  // #7006: the row goes where the check reads, so a retry sees it even when a blank line splits the table.
+  test('a table split by a blank line: a second append of the same task is skipped, and resume sees its row', () => {
+    makeTask(tmpDir, '260103-ghi-new-task');
+    const old = (id) => `| ${id} | Old | 2026-01-01 | abc1234 | — |\n`;
+    writeState([]);
+    fs.appendFileSync(statePath(), `${old('260101-abc')}\n${old('260102-def')}`);
+    assert.notEqual(okJson(append('--quick-id', '260103-ghi', '--slug', 'new-task')).skipped, true);
+    const afterFirst = fs.readFileSync(statePath(), 'utf8');
+    assert.equal(okJson(append('--quick-id', '260103-ghi', '--slug', 'new-task')).skipped, true);
+    assert.equal(fs.readFileSync(statePath(), 'utf8'), afterFirst);
+    assert.equal(okJson(initQuick(tmpDir, ['--resume', 'new-task'])).resume.state_row, true);
+  });
+
   // #6389: `state prune --keep-recent-quick` moves rows to STATE-ARCHIVE.md. A resumed task is still recorded there.
   describe('a row moved to STATE-ARCHIVE.md by the quick prune', () => {
     const link = (name) => `[${name}](./quick/${name}/)`;

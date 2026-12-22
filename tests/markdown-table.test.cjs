@@ -282,6 +282,8 @@ describe('appendQuickTaskRow (#2133)', () => {
   for (const [label, before, after] of [
     ['a second table later in the section', [], ['', '| Note | Value |', '|---|---|', '| keep | me |']],
     ['a one-pipe note after a blank line', [], ['', '| see the archive']],
+    // Below the gap no reader of the table would see the new row (the prune refuses such a table).
+    ['a row cut off by a blank line', [], ['', '| 7 | old | 2026-01-01 | abc1234 | — |']],
     ['a one-pipe line before the table and a note after it', ['| note', ''], ['', '| see the archive']],
   ]) {
     test(`${label}: the row is appended to the Quick Tasks table`, () => {
@@ -293,17 +295,6 @@ describe('appendQuickTaskRow (#2133)', () => {
       assert.deepEqual(appendQuickTaskRow([...head, ...tail].join('\n'), { description: 'add import', date: '2026-07-13', commit: 'a574966' }), {
         ok: true, value: { content: [...head, row, ...tail].join('\n'), row, variant: 'no-status', warnings: [] },
       });
-    });
-  }
-
-  // #7006: rows cut off from the table by a blank line are still its rows; the new row goes after the last of them.
-  for (const [label, after] of [['nothing after it', []], ['a second table after it', ['', '| Note | Value |', '|---|---|', '| keep | me |']]]) {
-    test(`a table split by a blank line, ${label}: the row is appended after its last row`, () => {
-      const old = (n) => `| ${n} | t${n} | 2026-01-01 | c${n} | — |`;
-      const head = ['### Quick Tasks Completed', '', '| # | Description | Date | Commit | Directory |', '|---|---|---|---|---|', old(1), old(2), '', old(3), old(4)];
-      const result = appendQuickTaskRow([...head, ...after].join('\n'), { description: 'new', date: '2026-07-13', commit: 'a574966' });
-      assert.equal(result.ok, true);
-      assert.equal(result.value.content, [...head, result.value.row, ...after].join('\n'));
     });
   }
 
@@ -2201,7 +2192,7 @@ describe('pruneQuickTaskRows (#6389)', () => {
   });
 
   // #7006: rows after a gap are rows the parse never counted, so "the last N" would be wrong: refused at any N.
-  for (const [label, gap] of [['a blank line', ['']], ['two blank lines', ['', '']], ['prose', ['', 'prose', '']]]) {
+  for (const [label, gap] of [['a blank line', ['']], ['two blank lines', ['', '']], ['prose', ['', 'prose', '']], ['a fenced example', ['', '```', 'x', '```', '']]]) {
     test(`a table split by ${label} is refused, never pruned in part`, () => {
       for (const eol of ['\n', '\r\n']) {
         const state = stateWith(HEADER_5, DELIM_5, [...rows5(2), ...gap, ...rows5(2, 3)], eol);
@@ -2218,6 +2209,8 @@ describe('pruneQuickTaskRows (#6389)', () => {
     ['a table of its own with as many columns', ['', HEADER_5, DELIM_5, ...rows5(2, 100)]],
     ['a one-pipe note', ['', '| see the archive']],
     ['a pipe line with another number of cells', ['', '| see | the archive |']],
+    ['a row in a fenced example', ['', '```', ...rows5(1, 100), '```']],
+    ['a row in an indented ~~~ example', ['', '  ~~~md', '', ...rows5(1, 100), '  ~~~']],
   ]) {
     test(`${label} after the table does not count as a split`, () => {
       const result = pruneQuickTaskRows(stateWith(HEADER_5, DELIM_5, [...rows5(3), ...tail]), 1);
