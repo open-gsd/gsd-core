@@ -1323,6 +1323,12 @@ function entryValue(fields: Record<string, string>, key: string): string | undef
   return raw.replace(/\s+#.*$/, '').trim().replace(/^"(.*)"$/, '$1').trim();
 }
 
+/** `text` without outer blanks and one pair of matching quotes. */
+function unquoted(text: string): string {
+  const pair = /^(["'])(.*)\1$/s.exec(text.trim());
+  return (pair ? pair[2] : text).trim();
+}
+
 function entryTest(fields: Record<string, string>): number | null {
   const v = entryValue(fields, 'test')?.replace(/[[\]]/g, '');
   return v && /^\d+$/.test(v) ? parseInt(v, 10) : null;
@@ -1462,9 +1468,10 @@ function writeSummary(content: string, counts: UatSummaryCounts): string {
   const lines = found.section.body.split('\n');
   const masked = found.maskedBody.split('\n');
   const countRe = new RegExp(`^(?:${SUMMARY_KEYS.join('|')}):`);
-  const variantRe = new RegExp(`^(?:[-*+][ \\t]+)?(?:${SUMMARY_KEYS.join('|')}):[ \\t]*\\d+[ \\t]*\\r?$`, 'i');
+  // Another case or a bullet is a count too when a number or placeholder follows (`- Pending: see the notes` is a note).
+  const variantRe = new RegExp(`^(?:[-*+][ \\t]+)?(?:${SUMMARY_KEYS.join('|')}):[ \\t]*(?:\\d|\\[\\w*\\])`, 'i');
   // What a count may read: a number, a `[N]` placeholder or nothing.
-  const plainRe = /^[^:]*:[ \t]*(?:\d+|\[[^\]]*\])?[ \t]*\r?$/;
+  const plainRe = /^[^:]*:[ \t]*(?:\d+|\[\w*\])?[ \t]*\r?$/;
   const fenced = fencedLineSet(masked);
   let at = -1;
   const kept: string[] = [];
@@ -1479,7 +1486,11 @@ function writeSummary(content: string, counts: UatSummaryCounts): string {
     }
     if (!plainRe.test(line)) {
       throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_SECTION,
-        `the \`## Summary\` line \`${line.trim()}\` has other text next to the count; move that text to its own line first`);
+        `the \`## Summary\` line \`${line.trim()}\` holds more than a count; leave only a number there and move other text to its own line first`);
+    }
+    if (/^[ \t]+\S/.test(masked[i + 1] ?? '')) {
+      throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_SECTION,
+        `the \`## Summary\` line \`${line.trim()}\` has indented text under it, which would lose its count; move that text below the counts, unindented, first`);
     }
     if (at === -1) at = kept.length;
   });
@@ -1674,7 +1685,7 @@ function missingFrom(a: string[], b: string[]): string[] {
 function summaryNotes(body: string): string {
   const lines = body.split('\n').map((line) => line.replace(/\r$/, ''));
   const fenced = fencedLineSet(lines);
-  const count = new RegExp(`^(?:[-*+][ \\t]+)?(?:${SUMMARY_KEYS.join('|')}):[ \\t]*(?:\\d+|\\[[^\\]]*\\])?[ \\t]*$`, 'i');
+  const count = new RegExp(`^(?:[-*+][ \\t]+)?(?:${SUMMARY_KEYS.join('|')}):[ \\t]*(?:\\d+|\\[\\w*\\])?[ \\t]*$`, 'i');
   return lines.filter((line, i) => line.trim() !== '' && (fenced.has(i) || !count.test(line))).join('\n');
 }
 
@@ -1834,12 +1845,13 @@ function recordUatResult(
       next = removeSectionEntries(next, GAPS_HEADING, failedGaps(next), true);
     } else if (row.resultToken === 'skipped' && DEFERRED_REASON_RE.test(oldReason)) {
       // The deferral's own entry has its idea; any other could be a follow-up of its own.
-      const idea = oldReason.replace(DEFERRED_REASON_RE, '').replace(/^:?\s*/, '').replace(/["']$/, '');
+      const reasonText = unquoted(oldReason).replace(DEFERRED_REASON_RE, '').replace(/^:? ?/, '');
       const entries = followUps(next);
-      const own = entries.find((e) => e.fields.idea === idea);
+      const own = entries.find((e) => e.fields.idea === reasonText)
+        ?? entries.find((e) => [e.fields.idea, entryValue(e.fields, 'idea')].some((v) => v !== undefined && unquoted(v) === unquoted(reasonText)));
       if (!own && entries.length > 0) {
         throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_SECTION,
-          `test ${n} has ${entries.length > 1 ? `${entries.length} entries` : 'an entry'} in \`## Deferred Follow-Ups\`, but none with the deferral's idea; give the deferral's entry the text of the row's reason as its \`idea:\` first`);
+          `test ${n} has ${entries.length > 1 ? `${entries.length} entries` : 'an entry'} in \`## Deferred Follow-Ups\`, but none with the deferral's idea; record the same deferral again to write its entry, or set \`idea: "${reasonText}"\` in the entry that is the deferral's, first`);
       }
       next = removeSectionEntries(next, DEFERRED_HEADING, own ? [own] : [], false);
     }
@@ -1850,7 +1862,7 @@ function recordUatResult(
   if (input.result === 'skipped' && input.deferred) {
     const idea = serializeUatText(input.reason!);
     const entries = followUps(next);
-    if (!entries.some((e) => e.fields.idea === idea.slice(1, -1)) && !(rowEqual && entries.length === 1)) {
+    if (!entries.some((e) => e.fields.idea === idea.slice(1, -1))) {
       next = appendSectionEntry(next, DEFERRED_HEADING, 'Deferred Follow-Ups', [
         `- test: ${n}`, `  idea: ${idea}`, `  deferred_at: ${localDateStamp(clock())}`,
       ]);
