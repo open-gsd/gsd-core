@@ -48,7 +48,7 @@ import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { withPlanningLock, planningDir, planningRoot, planningPaths, quickDirFrom } = planningWorkspace;
+const { withPlanningLock, planningDir, planningRoot, planningPaths, quickDirFrom, resolveEnvWorkstream } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import fileOverlapPartitioner = require('./file-overlap-partitioner.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -1299,13 +1299,15 @@ function resumeBatch(
       && manifest.base_revision !== null
       && expectedRevision !== options.currentBaseRevision
     ) {
+      // The printed command must reach this batch from a shell with no active workstream (#6532).
+      const ws = resolveEnvWorkstream();
       return {
         ok: false,
         reason: `batch ${batchId} base revision diverged: created against ${manifest.base_revision}, `
           + (manifest.head_revision !== null ? `last recorded batch head is ${manifest.head_revision}, ` : '')
           + `current is ${options.currentBaseRevision}. `
           + `If the commits since then are this batch's own (a step was interrupted before it recorded its head), `
-          + `record the current head with \`quick-batch update --batch ${batchId} --head-revision ${options.currentBaseRevision}\` and resume again; `
+          + `record the current head with \`quick-batch update ${ws === null ? '' : `--ws=${ws} `}--batch ${batchId} --head-revision ${options.currentBaseRevision}\` and resume again; `
           + `otherwise start a fresh batch.`,
       };
     }

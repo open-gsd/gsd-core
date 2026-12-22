@@ -61,13 +61,13 @@ Batch ${BATCH_ID}: ${ITEM_COUNT} item(s)
   Needs review: ${human_needed_count}
   Blocked: ${blocked_count}
 
-${failed_count + human_needed_count > 0 ? 'Resume after resolving: /gsd:quick-batch --resume ' + BATCH_ID : ''}
+${failed_count + human_needed_count > 0 ? 'Resume after resolving: /gsd:quick-batch ' + (GSD_WS ? GSD_WS + ' ' : '') + '--resume ' + BATCH_ID : ''}
 ---
 ```
 
 If EVERY item is `complete`, this is a clean finish — no further action
 needed. If any item is `failed`/`human_needed`/`blocked`, the batch stays
 resumable: fix the underlying issue (or accept the failure), then re-run
-`/gsd:quick-batch --resume ${BATCH_ID}` — `resumeBatch`'s own propagation
+`/gsd:quick-batch --resume ${BATCH_ID}`, with the run's `--ws` if it had one — `resumeBatch`'s own propagation
 (unmodified from Phase 3) re-evaluates eligibility from the current state, no
 special quick-batch-side recovery logic needed.
