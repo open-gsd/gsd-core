@@ -313,8 +313,10 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
     ['3[ ](#p3)Three', '3'], ['3[ ](z)X', '3'], ['3[\t](z)X', '3'], ['3[](z)A', '3'], ['3.[ ](z)X', '3'], ['3[ ](z) X', '3'], ['Phase[ ](z)3', null],
     // Cells a random search found where a hand-kept matcher and the parser disagreed.
     ['[3*](x).', null], ['[ ](z)3](x)', null], ['_ __3', '3'], ['~~ **3', '3'], ['3[**](x)', '3'], ['[*](x)3', '3'], ['3**A', '3A'],
-    // Owner ruling "read as phase 3": a single `*`/`_` between a digit id and the letter after it (alone, or beside an empty link) is decoration or a separator.
-    ['3*X', '3'], ['3_X', '3'], ['3*[ ](z)X', '3'], ['3_[ ](z)X', '3'], ['3[ ](z)_X', '3'], ['3[ ](z)*X', '3'], ['Phase 3*X', '3'], ['3*X Y', '3'],
+    // `*` cannot be part of an id, so a single one between a number and the letter after it (alone, or beside an empty link) is decoration or a separator.
+    ['3*X', '3'], ['3*[ ](z)X', '3'], ['3[ ](z)*X', '3'], ['Phase 3*X', '3'], ['3*X Y', '3'], ['3.1*X', '3.1'],
+    // `_` can be part of a custom id, so it stays in the id.
+    ['3_X', '3_X'], ['3_[ ](z)X', '3_X'], ['3[ ](z)_X', '3_X'], ['2_FA. Name', '2_FA'],
     ['3*.', null], ['3*1', null], ['3**', '3'],
   ];
   // `milestone-prefixed` ids carry one `-NN` segment; under the default convention that cell names no phase.
@@ -399,12 +401,23 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
     for (const [cell, bare] of [['3*[ ](z)X', '3*X'], ['3_[ ](z)X', '3_X'], ['3[ ](z)_X', '3_X'], ['3[ ](z)*X', '3*X'], ['3\u0001X', '3X']]) {
       assert.deepEqual(parseProgressPhaseCell(cell), parseProgressPhaseCell(bare), JSON.stringify(cell));
     }
-    // ...and the bare `3*X` / `3_X` is phase 3 named `X` (owner ruling), so the id is the readers' `3`, never a custom id `3_X`.
-    for (const cell of ['3*X', '3_X', '3*[ ](z)X', '3_[ ](z)X', '3[ ](z)_X']) {
+    // ...the bare `3*X` is phase 3 named `X` (`*` cannot be part of an id)...
+    for (const cell of ['3*X', '3*[ ](z)X', '3[ ](z)*X']) {
       assert.deepEqual(parseProgressPhaseCell(cell), { id: '3', name: 'X' }, JSON.stringify(cell));
       assert.equal(progressPhaseCellRe('3').test(cell), true, JSON.stringify(cell));
       assert.equal(progressPhaseCellRe('3_X').test(cell), false, `${JSON.stringify(cell)} is not the id 3_X`);
     }
+    // ...and `3_X` is its own custom id, not phase 3.
+    for (const cell of ['3_X', '3_[ ](z)X', '3[ ](z)_X']) {
+      assert.equal(parseProgressPhaseCell(cell)?.id, '3_X', JSON.stringify(cell));
+      assert.equal(progressPhaseCellRe('3').test(cell), false, `${JSON.stringify(cell)} is not phase 3`);
+      assert.equal(progressPhaseCellRe('3_X').test(cell), true, JSON.stringify(cell));
+    }
+    assert.equal(parseProgressPhaseCell('2_FA. Name')?.id, '2_FA');
+    assert.equal(progressPhaseCellRe('2_FA').test('2_FA. Name'), true);
+    assert.equal(progressPhaseCellRe('2').test('2_FA. Name'), false, '2_FA is not phase 2');
+    assert.equal(parseProgressPhaseCell('3.1*X')?.id, '3.1');
+    assert.equal(progressPhaseCellRe('3\\.1').test('3.1*X'), true);
   });
 
   test('the convention decides the `-NN` segment: `3-01` is one id under milestone-prefixed and no phase otherwise', () => {
