@@ -1180,22 +1180,22 @@ function rowResultToken(maskedBlock: string): string | null {
 
 interface RowAnalysis {
   lines: string[];
-  /** Owned key → its line span `[start, end)` within `lines`. */
-  owned: Map<string, { start: number; end: number }>;
+  /** Owned key → its line within `lines`. */
+  owned: Map<string, number>;
   resultToken: string;
 }
 
 /**
- * Split a row block into lines and find the owned field spans, in the masked view: a column-0
- * `key:` line plus the indented lines directly below it, when the value can continue there (a `|`/`>`
- * header or an open quote). Indented text below any other value, or after a blank line inside such a
- * value, could be the tester's and is refused; other text after a blank line is kept. Owned keys are
- * matched in any case (`RESULT:` is a `result:` line to both readers). Refuses a row whose `result`
- * line is missing, that declares an owned key twice (in the masked view, the raw text or with a
- * line's comments removed), or that holds a column-0 fence (its lines could not be told apart from
- * structure). A line the verb rewrites (an owned span) with comment bytes on it is refused: the
- * rewrite would split or drop the comment. Every other comment is kept byte for byte; whether the
- * real readers still read the row as the verb does is checked against them (validateRecordDocument).
+ * Split a row block into lines and find the owned fields, in the masked view: each is one column-0
+ * `key:` line, which is how the verb writes it. Indented text directly below one, or below a `|`/`>`
+ * header or an open quote after blank lines, could be the value's or the tester's and is refused;
+ * other text after a blank line is kept. Owned keys are matched in any case (`RESULT:` is a
+ * `result:` line to both readers). Refuses a row whose `result` line is missing, that declares an
+ * owned key twice (in the masked view, the raw text or with a line's comments removed), or that
+ * holds a column-0 fence (its lines could not be told apart from structure). An owned line with
+ * comment bytes on it is refused: the rewrite would split or drop the comment. Every other comment
+ * is kept byte for byte; whether the real readers still read the row as the verb does is checked
+ * against them (validateRecordDocument).
  */
 function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis {
   const malformed = (why: string): never => {
@@ -1203,7 +1203,7 @@ function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis 
   };
   const lines = block.split('\n');
   const masked = maskedBlock.split('\n');
-  const owned = new Map<string, { start: number; end: number }>();
+  const owned = new Map<string, number>();
   const blank = (line: string): boolean => line.replace(/\r$/, '').trim() === '';
   const ownedKey = (line: string): string | undefined => {
     const key = line.match(/^([A-Za-z_][\w-]*):/)?.[1]?.toLowerCase();
@@ -1214,22 +1214,15 @@ function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis 
     if (/^(?:`{3,}|~{3,})/.test(line)) malformed('a fenced block inside the row');
     const key = ownedKey(line);
     if (!key) continue;
-    const indented = (at: number): boolean => at < masked.length && /^[ \t]+\S/.test(masked[at]);
-    let end = i + 1;
-    while (indented(end)) end += 1;
-    for (let j = i; j < end; j += 1) {
-      if (lines[j] !== masked[j]) malformed(`an HTML comment on the \`${key}:\` field, which the verb rewrites`);
-    }
-    const value = line.slice(line.indexOf(':') + 1);
-    // Whether the value, read up to line `to`, still continues: a block scalar, or a quote not yet closed.
-    const open = (to: number): boolean => SCALAR_HEADER_RE.test(value)
-      || /^\s*(?:"(?:[^"\\]|\\[^])*|'(?:[^']|'')*)$/.test([value, ...masked.slice(i + 1, to)].join('\n'));
-    if (end > i + 1 && !open(end - 1)) malformed(`indented text below the \`${key}:\` line that is not part of its value`);
-    let next = end;
+    if (lines[i] !== masked[i]) malformed(`an HTML comment on the \`${key}:\` field, which the verb rewrites`);
+    let next = i + 1;
     while (next < masked.length && blank(masked[next])) next += 1;
-    if (next > end && indented(next) && open(end)) malformed(`a blank line inside the \`${key}:\` value`);
-    owned.set(key, { start: i, end });
-    i = end - 1;
+    const value = line.slice(line.indexOf(':') + 1);
+    const continues = SCALAR_HEADER_RE.test(value) || /^\s*(?:"(?:[^"\\]|\\.)*|'(?:[^']|'')*)$/.test(value);
+    if (/^[ \t]/.test(masked[next] ?? '') && (next === i + 1 || continues)) {
+      malformed(`indented text below the \`${key}:\` line, which may be the field's or a note; write the field on one line, or start the note at the first column`);
+    }
+    owned.set(key, i);
   }
   // Each owned key is declared once: in the masked view, in the raw text (audit-uat reads comments
   // as text) and with the line's comments removed (as the gate's comment stripping exposes them).
@@ -1242,40 +1235,22 @@ function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis 
       declared.add(key);
     }
   }
-  const resultSpan = owned.get('result');
-  if (!resultSpan) malformed('no `result:` line');
-  const resultToken = resultLineToken(masked[resultSpan!.start]);
+  const resultLine = owned.get('result');
+  if (resultLine === undefined) malformed('no `result:` line');
+  const resultToken = resultLineToken(masked[resultLine!]);
   if (!resultToken) malformed('an empty `result:` line');
   return { lines, owned, resultToken: resultToken! };
 }
 
-/** The owned spans' text, key → joined lines without `\r`, for the equality check. */
-function ownedText(lines: string[], owned: Map<string, { start: number; end: number }>): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const [key, span] of owned) out.set(key, lines.slice(span.start, span.end).map((l) => l.replace(/\r$/, '')).join('\n'));
-  return out;
-}
-
-/** The row block with its owned spans replaced by `newLines` at the `result:` line. */
+/** The row block with its owned lines replaced by `newLines` at the `result:` line. */
 function rewriteRow(row: RowAnalysis, newLines: string[], eol: string): string {
-  const resultSpan = row.owned.get('result')!;
   const cr = eol === '\r\n' ? '\r' : '';
-  const skip = new Map<number, number>();
-  for (const span of row.owned.values()) skip.set(span.start, span.end);
-  const out: string[] = [];
-  let insertedEnd = -1;
-  for (let i = 0; i < row.lines.length; i += 1) {
-    const end = skip.get(i);
-    if (end === undefined) { out.push(row.lines[i]); continue; }
-    if (i === resultSpan.start) {
-      out.push(...newLines.map((l) => l + cr));
-      insertedEnd = out.length;
-    }
-    i = end - 1;
-  }
+  const resultLine = row.owned.get('result');
+  const owned = new Set(row.owned.values());
+  const out = row.lines.flatMap((line, i) => (i === resultLine ? newLines.map((l) => l + cr) : owned.has(i) ? [] : [line]));
   // A row that runs to the end of the file stops before its last line's ending, which follows the
-  // block: the last written line then takes none of its own.
-  if (insertedEnd === out.length) out[out.length - 1] = out[out.length - 1].replace(/\r$/, '');
+  // block: a last line the verb wrote then takes none of its own.
+  if (row.lines.slice(resultLine! + 1).every((_, i) => owned.has(resultLine! + 1 + i))) out.push(out.pop()!.replace(/\r$/, ''));
   return out.join('\n');
 }
 
@@ -1376,7 +1351,9 @@ function removeSectionEntries(
 /** A section body without its standalone `[none yet]` placeholders (found in the masked view; comments kept). */
 function withoutPlaceholder(body: string, maskedBody: string): string {
   const masked = maskedBody.split('\n');
+  const fenced = fencedLineSet(masked);
   return body.split('\n').flatMap((line, i) => {
+    if (fenced.has(i)) return [line];
     const at = masked[i].search(/\[none yet\]/);
     if (at === -1 || !/^[ \t]*\[none yet\][ \t]*\r?$/.test(masked[i])) return [line];
     const rest = line.slice(0, at) + line.slice(at + '[none yet]'.length);
@@ -1450,7 +1427,7 @@ const SUMMARY_HEADING = (h: { text: string; level: number }): boolean => /^summa
 
 /**
  * Rewrite the `## Summary` count lines in place (`Total: 3` and `- total: 3` are count lines too;
- * other lines and comments are kept); create the section when absent. A count line with comment bytes on it is refused: the rewrite would drop
+ * fenced text, other lines and comments are kept); create the section when absent. A count line with comment bytes on it is refused: the rewrite would drop
  * or split the comment.
  */
 function writeSummary(content: string, counts: UatSummaryCounts): string {
@@ -1462,10 +1439,11 @@ function writeSummary(content: string, counts: UatSummaryCounts): string {
   const masked = found.maskedBody.split('\n');
   const countRe = new RegExp(`^(?:${SUMMARY_KEYS.join('|')}):`);
   const variantRe = new RegExp(`^(?:[-*+][ \\t]+)?(?:${SUMMARY_KEYS.join('|')}):[ \\t]*\\d+[ \\t]*\\r?$`, 'i');
+  const fenced = fencedLineSet(masked);
   let at = -1;
   const kept: string[] = [];
   lines.forEach((line, i) => {
-    if (!countRe.test(masked[i]) && !variantRe.test(masked[i])) {
+    if (fenced.has(i) || (!countRe.test(masked[i]) && !variantRe.test(masked[i]))) {
       kept.push(line);
       return;
     }
@@ -1475,7 +1453,7 @@ function writeSummary(content: string, counts: UatSummaryCounts): string {
     }
     if (at === -1) at = kept.length;
   });
-  if (at === -1) at = Math.min(1, kept.length);
+  if (at === -1) at = kept[0].trim() === '' ? 1 : 0;
   kept.splice(at, 0, ...countLines);
   // The collected body is trimmed, so only its last line lacks the CRLF document's `\r`.
   const body = eol === '\r\n'
@@ -1502,9 +1480,9 @@ function writeCurrentTest(content: string, test: CurrentTest): string {
       comments.push(comments.length === 0 && body.slice(0, open).trim() === '' ? body.slice(0, close) : body.slice(open, close));
       i = close;
     }
-    const expected = test.expected === undefined ? []
-      : ['expected: |', ...test.expected.split('\n').map((l) => (l.trim() === '' ? '' : `  ${l}`))];
-    const lines = [`number: ${test.number}`, `name: ${test.name}`, ...expected, 'awaiting: user response'];
+    // `uat render-checkpoint` needs an `expected:`; a test that has none says so.
+    const expected = (test.expected ?? '(this test has no `expected:` line)').split('\n').map((l) => (l.trim() === '' ? '' : `  ${l}`));
+    const lines = [`number: ${test.number}`, `name: ${test.name}`, 'expected: |', ...expected, 'awaiting: user response'];
     return `${comments.join(eol)}${comments.length > 0 ? eol : ''}${eol}${lines.join(eol)}`;
   });
 }
@@ -1630,20 +1608,37 @@ function withoutTrailingBlankLines(text: string): string {
   return lines.join('\n').replace(/\r$/, '');
 }
 
-/** A row without its owned `key:` lines and the indented lines directly below them (apart from analyzeRow, whose spans it checks). */
+/** A row without its owned `key:` lines; every other line counts, whatever field it follows. */
 function unownedRowText(row: string): string {
-  const owned = new RegExp(`^(?:${[...ROW_OWNED_KEYS].join('|')}):[^\\n]*(?:\\n[ \\t]+(?!<!--)\\S[^\\n]*)*\\n?`, 'gim');
-  return withoutTrailingBlankLines(row.replace(owned, ''));
+  return withoutTrailingBlankLines(row.replace(new RegExp(`^(?:${[...ROW_OWNED_KEYS].join('|')}):[^\\n]*\\n?`, 'gim'), ''));
 }
 
 /** A list section's entries and its other non-blank lines (apart from sectionEntries, whose spans it checks). */
-function listParts(body: string): { entries: Set<string>; rest: string } {
-  const entries = new Set<string>();
+function listParts(body: string): { entries: string[]; rest: string } {
+  const entries: string[] = [];
   const rest = body.replace(/\r(?=\n|$)/g, '').replace(/^([ \t]*)(?:[-*+]|\d{1,9}[.)])[ \t][^\n]*(?:\n\1[ \t]+\S[^\n]*)*/gm, (entry) => {
-    entries.add(entry);
+    entries.push(entry);
     return '';
   });
   return { entries, rest: rest.replace(/\[none yet\]/g, '').split('\n').filter((line) => line.trim() !== '').join('\n') };
+}
+
+/** The items of `a` that `b` lacks, each copy counted. */
+function missingFrom(a: string[], b: string[]): string[] {
+  const left = [...b];
+  return a.filter((item) => {
+    const at = left.indexOf(item);
+    if (at !== -1) left.splice(at, 1);
+    return at === -1;
+  });
+}
+
+/** The non-blank lines of a `## Summary` body that are no count: fenced text included. */
+function summaryNotes(body: string): string {
+  const lines = body.split('\n').map((line) => line.replace(/\r$/, ''));
+  const fenced = fencedLineSet(lines);
+  const count = new RegExp(`^(?:[-*+][ \\t]+)?(?:${SUMMARY_KEYS.join('|')}):[ \\t]*(?:[\\d[]|$)`, 'i');
+  return lines.filter((line, i) => line.trim() !== '' && (fenced.has(i) || !count.test(line))).join('\n');
 }
 
 /** The level-2 sections the verb may add to a document that has none. */
@@ -1655,7 +1650,7 @@ const CREATED_SECTIONS = ['2 Summary', '2 Gaps', '2 Deferred Follow-Ups'];
  * write goes ahead only when (a) test `n` reads back as recorded, (b) every other test, gap, parse
  * gap and row reads as in the input, (c) the raw `## Summary` count lines match the gate's items,
  * (d) no fence or comment is left open and (e) no section was added (beyond the ones the verb
- * creates), repeated or hidden, and (f) no line of test `n`'s row or of the two entry sections that
+ * creates), repeated or hidden, and (f) no line of test `n`'s row, of Summary or of the two entry sections that
  * the verb does not own was lost. No reader returns `reported:` or `severity:`, so the owned fields are
  * read with audit-uat's field reader from the row the verb located; no reader reads `## Deferred
  * Follow-Ups`, so its entries are read with audit-uat's entry parser from the raw section. Any
@@ -1741,12 +1736,19 @@ function checkRecordCandidate(before: string, after: string, input: RecordUatRes
   });
   // (f) What the verb does not own around what it rewrote.
   if (unownedRowText(rowsBefore.get(n) ?? '') !== unownedRowText(rowsAfter.get(n) ?? '')) fail(`text of test ${n}'s row that the verb does not own changed`);
-  for (const [heading, title, mayAdd] of [[GAPS_HEADING, 'Gaps', input.result === 'issue'], [DEFERRED_HEADING, 'Deferred Follow-Ups', deferred]] as const) {
-    const [a, b] = [before, after].map((text) => listParts(maskedSection(text, heading)?.section.body ?? ''));
-    const removed = [...a.entries].filter((e) => !b.entries.has(e));
-    const added = [...b.entries].filter((e) => !a.entries.has(e));
+  const sections = (heading: (h: { text: string; level: number }) => boolean): string[] =>
+    [before, after].map((text) => maskedSection(text, heading)?.section.body ?? '');
+  const [notesBefore, notesAfter] = sections(SUMMARY_HEADING).map(summaryNotes);
+  if (notesBefore !== notesAfter) fail('text of the `## Summary` section that the verb does not own changed');
+  const wasIssue = was.gate.items.some((i) => i.test === n && i.result === 'issue');
+  for (const [heading, title, mayRemove, mayAdd] of [
+    [GAPS_HEADING, 'Gaps', wasIssue ? Infinity : 0, input.result === 'issue' ? 1 : 0],
+    [DEFERRED_HEADING, 'Deferred Follow-Ups', wasDeferred ? 1 : 0, deferred ? 1 : 0],
+  ] as const) {
+    const [a, b] = sections(heading).map(listParts);
+    const [removed, added] = [missingFrom(a.entries, b.entries), missingFrom(b.entries, a.entries)];
     const ofTestN = new RegExp(`\\btest:[\\s*"'[]*${n}\\b`, 'i');
-    if (a.rest !== b.rest || added.length > (mayAdd ? 1 : 0) || ![...removed, ...added].every((e) => ofTestN.test(e))) {
+    if (a.rest !== b.rest || removed.length > mayRemove || added.length > mayAdd || ![...removed, ...added].every((e) => ofTestN.test(e))) {
       fail(`text of the \`## ${title}\` section that the verb does not own changed`);
     }
   }
@@ -1768,7 +1770,7 @@ function recordUatResult(
   const { target, block, maskedBlock, row, readings } = validateRecordDocument(content, n);
   const newLines = ownedRowLines(input);
 
-  const oldText = ownedText(row.lines, row.owned);
+  const oldText = new Map([...row.owned].map(([key, i]) => [key, row.lines[i].replace(/\r$/, '')]));
   const newText = new Map(newLines.map((l) => [l.slice(0, l.indexOf(':')), l] as [string, string]));
   const rowEqual = oldText.size === newText.size && [...newText].every(([k, v]) => oldText.get(k) === v);
   if (!rowEqual && row.resultToken !== 'pending' && !input.replace) {
