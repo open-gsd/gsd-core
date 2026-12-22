@@ -131,6 +131,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `drift-guard.phase-status` | [CLI-TOOLS.md#drift-guard-phase-status---phase-n](../CLI-TOOLS.md#drift-guard-phase-status---phase-n) | Reference | 1/1 | — |
 | `drift-guard.severity` | [CLI-TOOLS.md#drift-guard-severity---status-status---authority-authority](../CLI-TOOLS.md#drift-guard-severity---status-status---authority-authority) | Reference | 2/2 | — |
 | `effort.sync` | [COMMANDS.md#effort-sync](../COMMANDS.md#effort-sync) | Reference | 4/4 | — |
+| `find-phase` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
 | `frontmatter.get` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 1/1 | — |
 | `frontmatter.merge` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 1/1 | — |
 | `frontmatter.set` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 2/2 | — |
