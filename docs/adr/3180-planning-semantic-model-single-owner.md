@@ -1397,15 +1397,18 @@ user chose explicitly.
   phase's current plan set (below). A report file of any kind wins over the toggle — a report without a
   `status` still reads `missing`, a stale one still reads `stale`. A null or non-object `workflow` section
   is not an explicit `false`, and the legacy flat `verifier` key (which the loader warns it ignores) does
-  not count: neither disables the verifier.
+  not count: neither disables the verifier. The value is the one of the planning scope that holds the
+  phase directory (its workstream or project, archives included), never the caller's `--ws` or
+  `GSD_PROJECT`: the workflow steps name a directory without a scope, and one directory must have one
+  answer. A completed workstream's archive is no scope a command can run in; it reads the root config.
 - **The gates record (#7070 review).** `skipped` must not stand in for the gates that run before the
   verifier (security, code review, close-parent, regression). With the verifier off, the shared verify
   step runs `verification record-gates` where it would dispatch the verifier, which it reaches only when no
   gate halted. That writes `GATES.json` in the phase directory: the digest of every plan and summary file
   there, by name and content (CRLF read as LF). The owner reads `skipped` only while the digest matches;
   otherwise `missing`, whose route reruns the gates. So a gate that halted leaves no record, and a new plan,
-  a new or re-executed summary, or a renamed file moves the digest — the same events that make a report
-  stale with the verifier on. The record is not a report: it carries no status, no agent writes it (the
+  a new or re-executed summary, or a renamed file moves the digest. A change to covered source, which makes
+  a fingerprinted report stale, does not: the record speaks for the plan set, not for the source. The record is not a report: it carries no status, no agent writes it (the
   CLI does, from disk state, and only for a phase the owner would otherwise read as `skipped`), and the
   report resolver never reads it. What the code checks: the phase directory's realpath sits in its
   `phases` root's realpath, and that root's in an anchored planning scope (a symlinked `.planning` or
@@ -1438,11 +1441,13 @@ user chose explicitly.
 | init `verification_passed` | stays `false` | It names a verdict. Nothing passed; completion is carried by `phase_complete`. |
 | Workstream verification ledger | never records `skipped` | `skipped` reflects config, not a verdict; remembering it would outlive the toggle. |
 | execute-phase routing, `transition`, `autonomous` | proceeds, says so | The phase transitions like `passed`, with "Verification skipped (workflow.verifier: false)" displayed. |
-| a `stale`, status-less or `unparseable` report under the toggle | routes nowhere, names the remedy | execute-phase never regenerates a report with the verifier off, so routing back to it would stop on the same report. `next_action` says to delete the report or set `workflow.verifier: true`; `all-summarized` presents it instead of rerunning the gates. |
+| a `stale`, status-less or `unparseable` report under the toggle | routes nowhere, names the remedy | execute-phase never regenerates a report with the verifier off, so routing back to it would stop on the same report. `next_action` says to delete the report and any `GATES.json` beside it, or set `workflow.verifier: true`; `all-summarized` presents it instead of rerunning the gates. The record is named because one from before the report still matches the plan set, and once the report is gone nothing on disk shows it existed; the alternative, a status read that deletes the record, would make a read write. |
+| `workflow.verifier` set back to `true` | incomplete again | `skipped` is the current config, not a verdict: every skipped phase reads `missing`, its roadmap mark notwithstanding, and autonomous queues it. execute-phase reruns the gates and the verifier. |
+| plan-phase's closed-phase gate (`phase_status: Complete`) | closed | A skipped phase shipped like a passed one, so replanning it needs `--force`. |
 | `progress` | routes as complete | A `skipped` row precedes the non-passed Route V row and is reported as skipped. |
 | `ship` | may ship | Blocking would be a dead end with no remedy short of turning the verifier on. The PR body states that verification was skipped instead of "Verified". |
-| `complete-milestone` | verified closeout allowed | The skipped phases are listed in the MILESTONES.md entry, so the closeout never reads as fully verified. |
-| `audit-milestone` | not an "unverified phase" blocker | Listed under tech debt as "verification skipped"; a requirement its SUMMARY lists is satisfied, not orphaned. |
+| `complete-milestone` | verified closeout allowed (keyed on `phase_complete`) | The skipped phases are listed in the MILESTONES.md entry, so the closeout never reads as fully verified. |
+| `audit-milestone` | not an "unverified phase" blocker | Listed under tech debt as "verification skipped"; a requirement its SUMMARY lists is satisfied, one it does not list partial; neither is orphaned. |
 | `audit` / `uat` report scanners | unaffected | They scan report files; a skipped phase has none. |
 
 **Goodhart check.** §7.4 inverted #2645's incentive: deleting a report lowers completion. That still holds

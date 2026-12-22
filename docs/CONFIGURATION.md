@@ -443,7 +443,7 @@ All workflow toggles follow the **absent = enabled** pattern. If a key is missin
 |---------|------|---------|-------------|
 | `workflow.research` | boolean | `true` | Domain investigation before planning each phase |
 | `workflow.plan_check` | boolean | `true` | Plan verification loop (up to 3 iterations) |
-| `workflow.verifier` | boolean | `true` | Post-execution verification against phase goals. With `false`, execute-phase skips the gsd-verifier dispatch (the security, code-review, close-parent and regression gates still run) and `verification.status` reads `skipped` for an executed phase with no VERIFICATION.md; `skipped` completes the phase. An existing VERIFICATION.md still governs. Only an explicit `false` disables it (#6943). |
+| `workflow.verifier` | boolean | `true` | Post-execution verification against phase goals. With `false`, execute-phase skips the gsd-verifier dispatch (the security, code-review, close-parent and regression gates still run) and once execute-phase has run them and written the phase's `GATES.json`, `verification.status` reads `skipped` for an executed phase with no VERIFICATION.md (until then, `missing`); `skipped` completes the phase. An existing VERIFICATION.md still governs. The value is read for the workstream or project that holds the phase. Setting it back to `true` returns every skipped phase to `missing`. Only an explicit `false` disables it (#6943). |
 | `workflow.auto_advance` | boolean | `false` | Auto-chain discuss → plan → execute without stopping |
 | `workflow.nyquist_validation` | boolean | `true` | Test coverage mapping during plan-phase research |
 | `workflow.ui_phase` | boolean | `true` | Generate UI design contracts for frontend phases |

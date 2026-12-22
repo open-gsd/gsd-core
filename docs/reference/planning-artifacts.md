@@ -47,6 +47,7 @@ The `.planning/` directory is GSD Core's shared memory for a project. Every work
 │       ├── <NN>-<PP>-PLAN.md           # Executable plan (plan-phase, one per plan)
 │       ├── <NN>-<PP>-SUMMARY.md        # Execution record (execute-phase, one per plan)
 │       ├── <NN>-VERIFICATION.md        # Phase goal verification report (verify-phase)
+│       ├── GATES.json                  # Gates record (execute-phase, only with workflow.verifier: false)
 │       ├── <NN>-UI-SPEC.md             # UI design contract (ui-phase)
 │       ├── <NN>-UI-REVIEW.md           # Visual audit scores (ui-review)
 │       ├── <NN>-UAT.md                 # Persistent UAT session state (execute-phase)
@@ -238,7 +239,15 @@ actuals:
 |---|---|
 | **Purpose** | Phase goal verification report. Checks `must_haves.truths`, `must_haves.artifacts`, and `must_haves.key_links` from all plans against the actual codebase after execution. Records `status: passed \| gaps_found \| human_needed`. A truth whose correctness depends on runtime behaviour — a state transition or a cancellation/cleanup/ordering invariant — is marked `⚠️ PRESENT_BEHAVIOR_UNVERIFIED` (not `VERIFIED`) when no test exercises it: it is excluded from `score`, counted in the `behavior_unverified` frontmatter field, and routed to `human_needed`, so a behaviour-dependent gap can no longer count toward a clean N/N. A truth that *does* reach `✓ VERIFIED` but holds for an incidental reason (`undeclared-precondition`, `incidental-ordering`, `fixture-only`) is qualified `✓ VERIFIED (coincidental-reliance)` and listed in `coincidental_reliance_items` — **advisory only**: it still counts toward `score`, does not change `status`, and emits no human-verification item (#1955). During re-verification (after a `/gsd-plan-phase --gaps` cycle), an anti-pattern blocker that is neither a carried-forward gap nor found in a file modified since the prior pass, and carries no deterministic evidence (a test run red, or another concrete reproducible artifact), is downgraded to the `advisory:` frontmatter list instead of reopening `status: gaps_found` — it does not revert a completed must-have (#3304). |
 | **Produced by** | `/gsd-verify-work` (or the verify step within `/gsd-execute-phase`). |
-| **Consumed by** | `plan-phase` closed-phase gate (a `status: passed` VERIFICATION.md marks the phase `Complete` and blocks replanning without `--force`); `/gsd-progress`; human review. |
+| **Consumed by** | `plan-phase` closed-phase gate (a `status: passed` VERIFICATION.md marks the phase `Complete` and blocks replanning without `--force`; so does a phase that reads `skipped`, see `GATES.json`); `/gsd-progress`; human review. |
+
+### `GATES.json`
+
+| | |
+|---|---|
+| **Purpose** | With `workflow.verifier: false`, evidence that the gates before the verifier ran for the phase's current plans and summaries (a digest of them, #6943). It is not a report and carries no status. Commit it with the phase. |
+| **Produced by** | `verification record-gates`, run by the verify step within `/gsd-execute-phase`. |
+| **Consumed by** | `verification status`, which reads `skipped` for a phase with no VERIFICATION.md only while the digest matches. |
 
 ### `<NN>-UAT.md`
 
