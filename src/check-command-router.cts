@@ -151,7 +151,7 @@ interface RouteCheckCommandOptions {
 const QUICK_FLAG_RE = /^--quick(?:-modes)?(?:=|$)/;
 /**
  * The verbs that may be given one (#6533, ADR-6178 D3: a quick id is never passed as a phase number).
- * `evaluation-scope` resolves `--quick <id>` itself, and `predicate` reads named flags only. Every other verb would
+ * `evaluation-scope` resolves `--quick <id>` itself (and refuses `--quick-modes`), and `predicate` reads named flags only. Every other verb would
  * take the flag for its phase or path, or answer for no phase at all, so the router refuses it: no verdict is
  * delivered, and the gate follows its `onError`.
  */

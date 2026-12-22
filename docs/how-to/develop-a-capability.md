@@ -137,8 +137,8 @@ than once for one task, so make it idempotent.
 
 What a gate can check in a quick task depends on the form of its `check`:
 
-- `query`: no core check answers for a quick task yet. Each one refuses the quick flags, so the
-  gate errors and follows its `onError`; under `"halt"` it stops every quick task.
+- `query`: no core check answers a gate for a quick task yet. Given the quick flags, each one exits
+  with an error, so the gate follows its `onError`; under `"halt"` it stops every quick task.
 - `predicate`: runs, and may block, but is not told which task it runs for. Use it for a condition on
   the whole checkout, such as a test command that must pass.
 - `agentVerdict`: receives the `quickContext` object, and is always advisory.

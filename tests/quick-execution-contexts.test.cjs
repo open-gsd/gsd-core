@@ -270,7 +270,7 @@ describe('#6533 a gate\'s check in a quick task (ADR-6178 D3)', () => {
 
   test('a core check query refuses the quick flags and delivers no verdict: a quick id is never read as a phase', () => {
     for (const query of QUERIES) {
-      for (const flags of [QUICK_FLAGS, [`--quick=${QUICK_ID}`]]) {
+      for (const flags of [QUICK_FLAGS, [`--quick=${QUICK_ID}`], ['--quick-modes', 'none'], ['--quick-modes=none']]) {
         const r = check(query, ...flags);
         assert.notEqual(r.exitCode, 0, `${query} ${flags.join(' ')}`);
         assert.equal(r.stdout, '', `${query} ${flags.join(' ')} printed a verdict`);
