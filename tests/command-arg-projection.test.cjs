@@ -6,6 +6,7 @@ const {
   parseNamedArgs,
   parseMultiwordArg,
 } = require('../gsd-core/bin/lib/command-arg-projection.cjs');
+const { specFor } = require('../gsd-core/bin/lib/cli-surface.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 const { runCli } = require('./helpers/cli-negative.cjs');
@@ -1168,5 +1169,68 @@ describe('#6087 list runs and value flags agree', () => {
         (err) => err instanceof TypeError && err.message.includes('blankIsMissingFlags'),
       );
     });
+  });
+});
+
+// #6978: a `singleFlags` member may occur once. A second occurrence in any form, with or without a value, is a usage
+// rejection naming the flag, also under positionals 'rest' (which skips the undeclared-token walk).
+describe('parseNamedArgs singleFlags (#6978)', () => {
+  const base = { valueFlags: ['m'], eqFlags: ['m'], nonEmptyFlags: ['m'], singleFlags: ['m'] };
+  for (const positionals of [0, 'rest']) {
+    const spec = { ...base, positionals };
+    test(`one occurrence is the value, absent is null (positionals ${positionals})`, () => {
+      assert.deepStrictEqual(parseNamedArgs(['--m', 'v'], spec), { ok: true, data: { m: 'v' } });
+      assert.deepStrictEqual(parseNamedArgs(['--m=v'], spec), { ok: true, data: { m: 'v' } });
+      assert.deepStrictEqual(parseNamedArgs([], spec), { ok: true, data: { m: null } });
+    });
+
+    test(`a second occurrence is rejected naming the flag (positionals ${positionals})`, () => {
+      for (const argv of [['--m', 'a', '--m', 'b'], ['--m', 'a', '--m', 'a'], ['--m', '', '--m', 'a'], ['--m', '--m', 'a'], ['--m', 'a', '--m'], ['--m', 'a', '--m=a']]) {
+        const result = parseNamedArgs(argv, spec);
+        assert.strictEqual(result.ok, false, JSON.stringify(argv));
+        assert.strictEqual(result.kind, 'InvalidArgs', JSON.stringify(argv));
+        assert.strictEqual(result.arg, '--m', JSON.stringify(argv));
+        assert.strictEqual(result.exitReason, 'usage', JSON.stringify(argv));
+      }
+    });
+  }
+
+  // Required fast-check property (parsers get one), on find-phase's shipped spec: any two `--milestone` values, each a
+  // milestone version with or without a leading `v` or any string at all, each in the space form or the `=` form, are
+  // refused with `usage` naming the flag, wherever they sit among the phase and other tokens. One occurrence of the
+  // same value parses, so the refusal comes from the repetition.
+  test('fc: a --milestone given twice, in either form, is refused with usage', () => {
+    const spec = specFor('find-phase');
+    const version = fc.tuple(fc.constantFrom('', 'v'), fc.stringMatching(/^\d[A-Za-z0-9._-]{0,62}$/)).map(([v, rest]) => v + rest);
+    const value = fc.oneof(version, fc.string());
+    const occurrence = fc.tuple(fc.boolean(), value).map(([eq, v]) => (eq ? [`--milestone=${v}`] : ['--milestone', v]));
+    const other = fc.array(fc.oneof(fc.constantFrom('01', 'extra', '--json'), fc.stringMatching(/^[a-z0-9]{1,8}$/)), { maxLength: 3 });
+    fc.assert(
+      fc.property(occurrence, occurrence, other, other, (first, second, middle, after) => {
+        const argv = ['01', ...first, ...middle, ...second, ...after];
+        const result = parseNamedArgs(argv, spec);
+        assert.strictEqual(result.ok, false, JSON.stringify(argv));
+        assert.strictEqual(result.kind, 'InvalidArgs', JSON.stringify(argv));
+        assert.strictEqual(result.arg, '--milestone', JSON.stringify(argv));
+        assert.strictEqual(result.exitReason, 'usage', JSON.stringify(argv));
+      }),
+    );
+    fc.assert(
+      fc.property(version, fc.boolean(), (v, eq) => {
+        const once = parseNamedArgs(['01', ...(eq ? [`--milestone=${v}`] : ['--milestone', v])], spec);
+        assert.deepStrictEqual(once, { ok: true, data: { milestone: v } });
+      }),
+    );
+  });
+
+  test('singleFlags must be a subset of valueFlags and cannot be repeatable', () => {
+    assert.throws(
+      () => parseNamedArgs([], { valueFlags: ['m'], singleFlags: ['n'], positionals: 0 }),
+      (err) => err instanceof TypeError && err.message.includes('singleFlags'),
+    );
+    assert.throws(
+      () => parseNamedArgs([], { valueFlags: ['m'], singleFlags: ['m'], repeatableFlags: ['m'], positionals: 0 }),
+      (err) => err instanceof TypeError && err.message.includes('singleFlags'),
+    );
   });
 });

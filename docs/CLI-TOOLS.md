@@ -58,7 +58,7 @@ Regenerate the manifest with `npm run gen:cli-surface-manifest`. `npm run lint:g
 | `list` | `--name a b c`. The values run until the command's next list flag, and repeated runs merge. |
 | `multiword` | `--name some words`. The words run until the next `--` token and are joined with spaces. |
 
-A command whose manifest entry lists `eq` also accepts those flags as `--name=<value>`. The flags listed under `nonEmpty` must have a value whenever they are passed; `emptyValue` and `emptyEq` name the ones for which a literal empty value (`--name ''`, `--name=`) still counts as a value. When a flag is repeated, the first occurrence wins. A command with `passthroughAfter: "--"` does not check anything after a literal `--`.
+A command whose manifest entry lists `eq` also accepts those flags as `--name=<value>`. The flags listed under `nonEmpty` must have a value whenever they are passed; `emptyValue` and `emptyEq` name the ones for which a literal empty value (`--name ''`, `--name=`) still counts as a value. When a flag is repeated, the first occurrence wins, except for the flags listed under `single` (`singleFlags` in `src/cli-surface.cts`): each of those may occur once, and a second occurrence (`--name <value>`, a bare `--name`, or `--name=<value>` when the flag is also listed under `eq`) is a usage error, even when both give the same value. A command with `passthroughAfter: "--"` does not check anything after a literal `--`.
 
 A declared command rejects bad arguments before it does any work. Each rejection exits non-zero with reason `usage`, which `--json-errors` reports as `reason: "usage"`:
 
@@ -67,6 +67,7 @@ A declared command rejects bad arguments before it does any work. Each rejection
 | A flag the command does not declare | the flag, and the flags it accepts |
 | A required flag missing, or given an empty value | `missing required flag --name` |
 | A flag that must not be empty given without a value | `Missing value for --name` |
+| A `single` flag given more than once | `--name given more than once` |
 | A positional word the command does not take | the word |
 
 Commands listed under `undeclared` in the manifest still parse their own flags. Their declarations land in [#6088](https://github.com/open-gsd/gsd-core/issues/6088), [#6089](https://github.com/open-gsd/gsd-core/issues/6089) and [#6090](https://github.com/open-gsd/gsd-core/issues/6090); the last one removes the `undeclared` list.
@@ -306,7 +307,8 @@ Manage phases — directories, numbering, and roadmap sync.
 
 ```bash
 # Find phase directory by number
-node gsd-tools.cjs find-phase <phase>
+# (--milestone: only that milestone's phases, see "find-phase --milestone" below)
+node gsd-tools.cjs find-phase <phase> [--milestone <version>]
 
 # Calculate next decimal phase number for insertions
 # (bracket convention: canonical two-digit sub-phase, see below)
@@ -435,6 +437,30 @@ directory. It excludes both `999.*` (backlog) and `0-*` (pre-milestone)
 directories via the same canonical sentinel predicate `phases list` uses —
 previously its own regex excluded `999` but not `0`, so a `0-*` directory was
 archived with the rest.
+
+### `find-phase --milestone` (one milestone's phases)
+
+Without the flag, `find-phase` searches the active `phases/`, then every
+`milestones/v*-phases/` archive, oldest first, and answers the first directory
+that matches. After `--reset-phase-numbers` several milestones reuse the same
+numbers, so that answer can belong to another milestone.
+
+`--milestone <version>` (or `--milestone=<version>`, written `1.0` or `v1.0`)
+searches only that milestone's phases:
+
+- its archive, `milestones/v<version>-phases/`;
+- the active `phases/`, only when `<version>` is the current milestone (the one
+  `STATE.md` / `ROADMAP.md` name). When no current milestone can be read, the
+  active phases are not searched.
+
+`ambiguous_matches` and `searched_directories` cover that scope only; a scope
+with no directory on disk searches nothing and answers `found: false` with
+`searched_directories: []`. A value that is not a milestone version (no leading
+digit after the optional `v`, a path separator, whitespace), an empty value, or
+`--milestone` given twice, or `--milestone` with no phase before it, is a
+`usage` error and nothing is searched. Other
+tokens after the phase are ignored, with or without the flag, as before.
+`/gsd-audit-milestone` resolves each phase with `--milestone "v${VERSION#v}"`.
 
 ### `find-phase` plan/summary counts (live vs physical)
 
