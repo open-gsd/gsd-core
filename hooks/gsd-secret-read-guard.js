@@ -3259,7 +3259,7 @@ function braceWordInPlace(word, cmd) {
     if (isLauncherWord(w.text)) return false;
   }
   // echo and printf print their operands for whatever reads their output, a shell among them (reconstructedScript).
-  return !['xargs', 'find', 'find.exe', 'watch', 'git', 'git.exe', 'cp', 'mv', 'echo', 'printf'].includes(base);
+  return !XARGS_COMMANDS.has(base) && !['find', 'find.exe', 'watch', 'git', 'git.exe', 'cp', 'mv', 'echo', 'printf'].includes(base);
 }
 
 // bash 5.2's brace_gobbler: the index in `text`, from `i`, of the unquoted `satisfy` at brace level 0, or -1. A
@@ -6760,9 +6760,12 @@ function gitTrailingScripts(sub, args) {
   if (sub === 'bisect' && args[0] === 'run') return [['bisect run', args.slice(1).map(shellQuote).join(' ')]];
   if (sub === 'for-each-repo') {
     let k = 0;
+    // git takes any prefix of `--config` (`--conf x.repos`). Its value names the variable listing the repositories
+    // and sets nothing, so it is not scanned: git refuses a `key=value` there as an invalid key.
     while (k < args.length && args[k].startsWith('-')) {
-      if (args[k++] === '--') break;
-      if (args[k - 1] === '--config') k++;
+      const option = args[k++];
+      if (option === '--') break;
+      if (option.length > 2 && '--config'.startsWith(option)) k++;
     }
     return [[sub, ['git', ...args.slice(k)].map(shellQuote).join(' ')]];
   }
