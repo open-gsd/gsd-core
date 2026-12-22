@@ -313,6 +313,7 @@ exactly as specified in the canonical `~/.claude/gsd-core/references/tdd.md` ref
 commits only on change), the "Gate Enforcement Rules" section's "Fail-Fast Rules" subsection,
 and the "Error Handling" section. The reference is the single source; do not improvise a
 variant.
+On `UNSUPPORTED_REPORT`, stop for parent review as specified in `tdd.md`.
 </tdd_plan_execution>
 
 <precommit_failure_handling>
