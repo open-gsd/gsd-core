@@ -998,6 +998,16 @@ describe('#6530 quick-tasks-append writes no second row for an existing quick id
       prune();
       makeTask(tmpDir, '260101-abc-fix-login', {}, quickRoot(tmpDir, 'alpha'));
       assert.equal(okJson(initQuick(tmpDir, ['--resume', 'fix-login'], { GSD_WORKSTREAM: 'alpha' })).resume.state_row, false);
+      // The same task pruned inside the workstream is found in the workstream's archive.
+      const alphaDir = path.join(tmpDir, '.planning', 'workstreams', 'alpha');
+      writeState([['260101-abc', link('260101-abc-fix-login')], ['260102-def', link('260102-def-newer')]]);
+      fs.renameSync(statePath(), path.join(alphaDir, 'STATE.md'));
+      fs.unlinkSync(path.join(tmpDir, '.planning', 'STATE-ARCHIVE.md'));
+      const pruned = runGsdTools(['state', 'prune', '--keep-recent-quick', '1'], tmpDir, { GSD_WORKSTREAM: 'alpha' });
+      assert.ok(pruned.success, pruned.error);
+      assert.equal(JSON.parse(pruned.output).total_archived, 1);
+      assert.ok(fs.existsSync(path.join(alphaDir, 'STATE-ARCHIVE.md')));
+      assert.equal(okJson(initQuick(tmpDir, ['--resume', 'fix-login'], { GSD_WORKSTREAM: 'alpha' })).resume.state_row, true);
     });
 
     // Documented limit: the append checks STATE.md only.

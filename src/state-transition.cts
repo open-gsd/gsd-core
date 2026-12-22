@@ -3523,7 +3523,7 @@ export class StatePruneQuickTableError extends Error {
   constructor(public readonly reason: string) {
     super(
       `state prune --keep-recent-quick: the Quick Tasks table cannot be pruned (${reason}); nothing was written. ` +
-      'Repair the table (`gsd-tools quick-tasks-migrate` converts a legacy table) or run without --keep-recent-quick.',
+      'Repair the table (remove a blank line or text between its rows; `gsd-tools quick-tasks-migrate` converts a legacy table) or run without --keep-recent-quick.',
     );
     this.name = 'StatePruneQuickTableError';
   }
