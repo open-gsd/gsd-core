@@ -236,23 +236,34 @@ function syncRuntimeSurfaceCorpusSymlinkRefusalMessage(destination: string, inst
   return `syncRuntimeSurfaceCorpus: destination "${destination}" contains a symlink the install root "${installRoot}" does not trust \u2014 refusing to write.`;
 }
 
-// #5951: GSD_ALLOW_SYMLINKED_DEST never admits a dangling link (the opt-in walk refuses when realpath
-// throws), so its opt-in advice would be false for one. Both the agent-roles and the no-roles refusal
-// come through installCodexConfigSymlinkRefusalMessage, so the two stay character-identical.
-function isDanglingCodexConfigLink(targetDir: string): boolean {
+// #5951: GSD_ALLOW_SYMLINKED_DEST never admits a link that does not resolve, whether its target is
+// missing or it fails another way such as a loop (the opt-in walk refuses when realpath throws), so
+// the opt-in advice would be false for one. Both the agent-roles and the no-roles refusal come
+// through installCodexConfigSymlinkRefusalMessage, so the two stay character-identical.
+function codexConfigLinkFailureCode(targetDir: string): string | null {
+  const configPath = path.join(targetDir, 'config.toml');
   try {
-    const configPath = path.join(targetDir, 'config.toml');
-    return fs.lstatSync(configPath).isSymbolicLink() && !fs.existsSync(configPath);
+    if (!fs.lstatSync(configPath).isSymbolicLink()) return null;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
     throw err;
+  }
+  try {
+    fs.statSync(configPath);
+    return null;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code ?? 'UNKNOWN';
   }
 }
 
 function installCodexConfigSymlinkRefusalMessage(targetDir: string): string {
-  if (isDanglingCodexConfigLink(targetDir)) {
+  const failureCode = codexConfigLinkFailureCode(targetDir);
+  if (failureCode === 'ENOENT' || failureCode === 'ENOTDIR') {
     return `installCodexConfig: Codex config.toml under "${targetDir}" is a symlink to a path that does not exist — refusing to write. Fix or remove the link, then re-run.`;
+  }
+  if (failureCode !== null) {
+    return `installCodexConfig: Codex config.toml under "${targetDir}" is a symlink that cannot be resolved (${failureCode}) — refusing to write. Fix or remove the link, then re-run.`;
   }
   return `installCodexConfig: a Codex config path under "${targetDir}" contains a symlink the install root does not trust \u2014 refusing to write. If this is an intentional user-owned symlink layout, re-run with GSD_ALLOW_SYMLINKED_DEST=1.`;
 }

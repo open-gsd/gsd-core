@@ -984,7 +984,7 @@ function preflightInstallSymlinkDestinations(runtime, configDir, scope, installM
     // symlinked config.toml is refused even when the strip has nothing to change. Refuse here,
     // before the install's first write, so a refused run changes nothing instead of depending on
     // the best-effort pre-config rollback.
-    // #5951: a dangling link is also refused, in both opt-in states, with the refusal
+    // #5951: a link that does not resolve (dangling, a loop) is also refused, in both opt-in states, with the refusal
     // installCodexConfig gives it when roles are registered: the strip skips it (existsSync
     // follows it) but the rewrite would replace it with a regular file.
     const configPath = assertDestWithinConfigHome(configDir, 'config.toml');

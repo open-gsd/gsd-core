@@ -44,10 +44,11 @@ function freshInstalledHome(t, { agentless }) {
   return home;
 }
 
-function danglingLink(home) {
+function danglingLink(t, home) {
   const configPath = path.join(home, 'config.toml');
-  const target = path.join(home, 'dotfiles', 'codex.toml');
-  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const dotfiles = createTempDir('gsd-5951-dotfiles-');
+  t.after(() => cleanup(dotfiles));
+  const target = path.join(dotfiles, 'codex.toml');
   fs.unlinkSync(configPath);
   fs.symlinkSync(target, configPath);
   return { configPath, target };
@@ -82,7 +83,7 @@ describe('#5951: a dangling Codex config.toml link', () => {
 
     test(`an install that registers no agent roles refuses it ${state}`, { skip: SKIP_LINKS }, (t) => {
       const home = freshInstalledHome(t, { agentless: true });
-      const link = danglingLink(home);
+      const link = danglingLink(t, home);
       const linkBefore = fs.readlinkSync(link.configPath);
 
       const result = install(home, { optIn });
@@ -94,9 +95,9 @@ describe('#5951: a dangling Codex config.toml link', () => {
 
     test(`it refuses the same layout the same way as an install that registers agent roles ${state}`, { skip: SKIP_LINKS }, (t) => {
       const agentlessHome = freshInstalledHome(t, { agentless: true });
-      const agentlessLink = danglingLink(agentlessHome);
+      const agentlessLink = danglingLink(t, agentlessHome);
       const rolesHome = freshInstalledHome(t, { agentless: false });
-      const rolesLink = danglingLink(rolesHome);
+      const rolesLink = danglingLink(t, rolesHome);
 
       const agentless = install(agentlessHome, { optIn });
       const roles = install(rolesHome, { optIn });
@@ -107,6 +108,21 @@ describe('#5951: a dangling Codex config.toml link', () => {
       assert.notEqual(refusalLine(roles, rolesHome), null, 'the agent-roles install prints the refusal');
       assert.equal(refusalLine(agentless, agentlessHome), refusalLine(roles, rolesHome), 'the same refusal message');
       assertHomeRegistersNoAgentRoles(agentlessHome, agentlessLink, { optIn });
+    });
+
+    test(`an install that registers no agent roles refuses a config.toml link loop ${state}`, { skip: SKIP_LINKS }, (t) => {
+      const home = freshInstalledHome(t, { agentless: true });
+      const configPath = path.join(home, 'config.toml');
+      fs.unlinkSync(configPath);
+      fs.symlinkSync(configPath, configPath);
+
+      const result = install(home, { optIn });
+
+      const output = `${result.stderr}\n${result.stdout}`;
+      assert.notEqual(result.exitCode, 0, `the install must be refused\n${output}`);
+      assert.match(output, /is a symlink that cannot be resolved \(ELOOP\) — refusing to write\. Fix or remove the link, then re-run\./);
+      assert.doesNotMatch(output, REFUSAL);
+      assert.equal(fs.readlinkSync(configPath), configPath, 'the link must point where it did');
     });
   }
 
