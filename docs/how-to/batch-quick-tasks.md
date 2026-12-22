@@ -101,8 +101,9 @@ a dependent item's wave always comes strictly after its dependency's.
 
 ## Resuming and failure recovery
 
-A batch's `BATCH.json` (`.planning/quick-batches/<batch-id>/`) tracks every
-item's status. Re-run with `--resume <batch-id>` at any point — including
+A batch's `BATCH.json` (`.planning/quick-batches/<batch-id>/`, or
+`.planning/workstreams/<name>/quick-batches/<batch-id>/` for a batch run with
+`--ws <name>`, which its resume needs too) tracks every item's status. Re-run with `--resume <batch-id>` at any point — including
 after a crash — and the coordinator re-derives which items are still
 runnable:
 

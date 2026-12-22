@@ -589,7 +589,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     'gsd-core/references/untrusted-input-boundary.md', 'package-lock.json', '.github/workflows/test.yml',
     // #6532.
     'gsd-core/workflows/quick-batch/steps/verification-wave.md', 'gsd-core/workflows/quick-batch/steps/research-phase.md',
-    ...QUICK_BATCH_WS_STEPS,
+    ...QUICK_BATCH_WS_STEPS, 'gsd-core/workflows/quick-batch.md',
     // agent-skills-awareness (#4649): the 21 canonical agents, their 15 compact variants and the shared reference.
     ...PROJECT_SKILLS.DISCOVERY_FILES, PROJECT_SKILLS.REFERENCE,
     // advisor-prefilter (#4795): the fragment and the two workflows that deliver it.
@@ -697,6 +697,15 @@ describe('the shipped contracts hold on the real files, and fail when a contract
       }
     });
   }
+
+  test('mutation: a new unscoped quick-batch call in a step that has none fails quick-batch-workstream', (t) => {
+    const root = copyOfRepoFiles(t);
+    const abs = path.join(root, 'gsd-core', 'workflows', 'quick-batch', 'steps', 'verification-wave.md');
+    fs.appendFileSync(abs, '\n```bash\ngsd_run quick-batch update --batch "$BATCH_ID"\n```\n');
+    const findings = runShipped(root);
+    assert.equal(findings.length, 1, JSON.stringify(findings.map((f) => f.message)));
+    assert.match(findings[0].message, /quick-batch-workstream/);
+  });
 
   // quick-batch-mode-gates (#6532): the wording around the variable is free, and an Agent() in prose is not the dispatch.
   for (const [title, rel, edit] of [
