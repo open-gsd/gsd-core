@@ -1323,12 +1323,6 @@ function entryValue(fields: Record<string, string>, key: string): string | undef
   return raw.replace(/\s+#.*$/, '').trim().replace(/^"(.*)"$/, '$1').trim();
 }
 
-/** `text` without outer blanks and one pair of matching quotes. */
-function unquoted(text: string): string {
-  const pair = /^(["'])(.*)\1$/s.exec(text.trim());
-  return (pair ? pair[2] : text).trim();
-}
-
 function entryTest(fields: Record<string, string>): number | null {
   const v = entryValue(fields, 'test')?.replace(/[[\]]/g, '');
   return v && /^\d+$/.test(v) ? parseInt(v, 10) : null;
@@ -1845,13 +1839,13 @@ function recordUatResult(
       next = removeSectionEntries(next, GAPS_HEADING, failedGaps(next), true);
     } else if (row.resultToken === 'skipped' && DEFERRED_REASON_RE.test(oldReason)) {
       // The deferral's own entry has its idea; any other could be a follow-up of its own.
-      const reasonText = unquoted(oldReason).replace(DEFERRED_REASON_RE, '').replace(/^:? ?/, '');
+      // It is matched exactly: a looser match could take a follow-up that only resembles it.
+      const idea = oldReason.trim().replace(/^(["'])(.*)\1$/, '$2').replace(DEFERRED_REASON_RE, '').replace(/^:? ?/, '');
       const entries = followUps(next);
-      const own = entries.find((e) => e.fields.idea === reasonText)
-        ?? entries.find((e) => [e.fields.idea, entryValue(e.fields, 'idea')].some((v) => v !== undefined && unquoted(v) === unquoted(reasonText)));
+      const own = entries.find((e) => e.fields.idea === idea);
       if (!own && entries.length > 0) {
         throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_SECTION,
-          `test ${n} has ${entries.length > 1 ? `${entries.length} entries` : 'an entry'} in \`## Deferred Follow-Ups\`, but none with the deferral's idea; record the same deferral again to write its entry, or set \`idea: "${reasonText}"\` in the entry that is the deferral's, first`);
+          `test ${n} has ${entries.length > 1 ? `${entries.length} entries` : 'an entry'} in \`## Deferred Follow-Ups\`, but none with the deferral's idea; first set \`idea: "${idea}"\` in the entry that is the deferral's or, if none is, add an entry with \`- test: ${n}\` and that idea`);
       }
       next = removeSectionEntries(next, DEFERRED_HEADING, own ? [own] : [], false);
     }
