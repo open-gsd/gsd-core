@@ -3516,8 +3516,8 @@ export const QUICK_TASKS_ARCHIVE_SECTION = 'Quick Tasks Completed';
 
 /**
  * #6389: `state prune --keep-recent-quick` found a Quick Tasks section it cannot address (not a table, a ragged
- * row, or a header that is not a known Quick Tasks schema). Thrown by `pruneCore` before it returns, so nothing is
- * written; the prune adapter turns it into the typed `quick_table_unrecognized` refusal.
+ * row, rows split by a gap, or a header that is not a known Quick Tasks schema). Thrown by `pruneCore` before it
+ * returns, so nothing is written; the prune adapter turns it into the typed `quick_table_unrecognized` refusal.
  */
 export class StatePruneQuickTableError extends Error {
   constructor(public readonly reason: string) {

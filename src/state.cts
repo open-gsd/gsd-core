@@ -7612,16 +7612,14 @@ interface ParsedArchiveBlock {
 }
 
 /**
- * #6389: the phase retention K a heading records, as the canonical number its token prints as. The legacy
- * `--keep-recent` parsing can record any number `parseInt(...) || 3` yields, negative and unsafe ones included
- * (`-2`, `-9007199254740992`, `-1e+21`), so the token is kept whenever `String(Number(token)) === token`; it is
- * compared with this run's K through that same representation.
+ * #6389: the phase retention K a heading records: ASCII digits forming a safe integer, else null. Read only for a
+ * block that also records a quick part, whose K always followed `parseKeepRecent`'s rule.
  */
 function parseHeadingKeepRecent(heading: string): number | null {
-  const m = /\(phases (?:1-\S+?|none), kept recent (\S+?)(?:\)|; )/.exec(heading);
+  const m = /\(phases (?:1-\S+?|none), kept recent ([0-9]+)(?:\)|; )/.exec(heading);
   if (m === null) return null;
   const n = Number(m[1]);
-  return String(n) === m[1] ? n : null;
+  return Number.isSafeInteger(n) ? n : null;
 }
 
 /**
@@ -7637,12 +7635,6 @@ function parseHeadingKeepRecentQuick(heading: string): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
-/** #6389: does `line` (its `\r` ignored) read as a Quick Tasks header row? */
-function isQuickTasksHeaderLine(line: string): boolean {
-  const match = matchTableSchema(splitTableRow(line.replace(/\r$/, '')));
-  return match !== null && match.id === 'QuickTasks';
-}
-
 /**
  * Pure (#5831): the archive's most recent `## Pruned <date> (phases 1-<N>, ...)`
  * block, or null when the archive has no `## Pruned ` heading. `cutoff` is N, or
@@ -7652,38 +7644,38 @@ function isQuickTasksHeaderLine(line: string): boolean {
  * non-blank line is an entry of the current section (trailing `\r` stripped).
  * Lines before the first `###` are ignored.
  *
- * #6389: also `keepRecent` (the K of the phase part) and `keepRecentQuick` (the N of the quick part). In the
- * `Quick Tasks Completed` section the lines keep a trailing `\r` (rows are matched byte-exactly), and its first two
- * lines become `head` when they are a Quick Tasks header and a delimiter row of the same width.
+ * #6389: also `keepRecent` (the K of the phase part) and `keepRecentQuick` (the N of the quick part). The first two
+ * lines of the `Quick Tasks Completed` section become `head` when they are a Quick Tasks header and a delimiter row
+ * of the same width.
  */
 function parseLastArchiveBlock(archiveText: string): ParsedArchiveBlock | null {
-  const all = archiveText.split(/\n/);
+  const all = archiveText.split(/\r?\n/);
   let start = -1;
   for (let i = all.length - 1; i >= 0; i--) {
     if (all[i].startsWith('## Pruned ')) { start = i; break; }
   }
   if (start === -1) return null;
-  const headingLine = all[start].replace(/\r$/, '');
+  const headingLine = all[start];
   const heading = /\(phases 1-(\d+), /.exec(headingLine);
   const parsed = heading === null ? NaN : Number(heading[1]);
   const sections: ArchiveSection[] = [];
   let current: ArchiveSection | null = null;
   for (let i = start + 1; i < all.length; i++) {
-    const rawLine = all[i];
-    const line = rawLine.replace(/\r$/, '');
+    const line = all[i].replace(/\r$/, '');
     if (line.startsWith('## ')) break;
     if (line.startsWith('### ')) {
       current = { section: line.slice(4).trimEnd(), lines: [] };
       sections.push(current);
     } else if (current !== null && line.trim().length > 0) {
-      current.lines.push(current.section === QUICK_ARCHIVE_SECTION ? rawLine : line);
+      current.lines.push(line);
     }
   }
   for (const s of sections) {
     if (s.section !== QUICK_ARCHIVE_SECTION || s.lines.length < 2) continue;
     const [h, d] = s.lines;
-    const dCells = splitTableRow(d.replace(/\r$/, ''));
-    if (isQuickTasksHeaderLine(h) && isDelimiterRow(dCells) && dCells.length === splitTableRow(h.replace(/\r$/, '')).length) {
+    const hCells = splitTableRow(h);
+    const dCells = splitTableRow(d);
+    if (matchTableSchema(hCells)?.id === 'QuickTasks' && isDelimiterRow(dCells) && dCells.length === hCells.length) {
       s.head = [h, d];
       s.lines = s.lines.slice(2);
     }
@@ -7696,15 +7688,10 @@ function parseLastArchiveBlock(archiveText: string): ParsedArchiveBlock | null {
   };
 }
 
-/** The match key of an archived line: quick rows byte-exactly (#6389), every other entry with its `\r` ignored. */
-function lineKey(section: string, line: string): string {
-  return section === QUICK_ARCHIVE_SECTION ? line : line.replace(/\r$/, '');
-}
-
-function countLines(section: string, lines: string[]): Map<string, number> {
+function countLines(lines: string[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const l of lines) {
-    const k = lineKey(section, l);
+    const k = l.replace(/\r$/, '');
     counts.set(k, (counts.get(k) ?? 0) + 1);
   }
   return counts;
@@ -7715,8 +7702,7 @@ function countLines(section: string, lines: string[]): Map<string, number> {
  * `parseLastArchiveBlock`) already hold part of this prune? It does when the
  * block has at least one entry and, for every section it names, its lines are a
  * sub-multiset of the same-named pruned section's lines (trailing `\r`
- * ignored, except in the Quick Tasks section, whose rows match byte-exactly, #6389). `remainder` is then the pruned
- * sections minus the block's lines
+ * ignored). `remainder` is then the pruned sections minus the block's lines
  * (one occurrence removed per block occurrence, original strings and order
  * kept, empty sections dropped, `count` recomputed, a table `head` carried); otherwise it is `sections`.
  */
@@ -7728,7 +7714,7 @@ function subtractPendingBlock(
   const prunedBySection = new Map<string, Map<string, number>>();
   for (const s of sections) {
     const into = prunedBySection.get(s.section) ?? new Map<string, number>();
-    for (const [k, n] of countLines(s.section, s.lines)) into.set(k, (into.get(k) ?? 0) + n);
+    for (const [k, n] of countLines(s.lines)) into.set(k, (into.get(k) ?? 0) + n);
     prunedBySection.set(s.section, into);
   }
   const consumedBySection = new Map<string, Map<string, number>>();
@@ -7738,7 +7724,7 @@ function subtractPendingBlock(
       if (b.lines.length === 0) continue;
       return { pending: false, remainder: sections };
     }
-    const blockCounts = countLines(b.section, b.lines);
+    const blockCounts = countLines(b.lines);
     const consumed = consumedBySection.get(b.section) ?? new Map<string, number>();
     for (const [k, n] of blockCounts) {
       if ((prunedCounts.get(k) ?? 0) - (consumed.get(k) ?? 0) < n) return { pending: false, remainder: sections };
@@ -7751,7 +7737,7 @@ function subtractPendingBlock(
     const consumed = consumedBySection.get(s.section);
     const kept: string[] = [];
     for (const l of s.lines) {
-      const k = lineKey(s.section, l);
+      const k = l.replace(/\r$/, '');
       const left = consumed?.get(k) ?? 0;
       if (left > 0) consumed!.set(k, left - 1);
       else kept.push(l);
@@ -8071,7 +8057,7 @@ function chooseQuickRun(
   }
 
   // 2. same options: this run's own pending publication
-  if (String(block.keepRecent) === String(params.keepRecent) && block.keepRecentQuick === params.keepRecentQuick) {
+  if (block.keepRecent === params.keepRecent && block.keepRecentQuick === params.keepRecentQuick) {
     const { pending, remainder } = subtractPendingBlock(block.sections, first.archivedSections);
     if (pending) {
       return { run: first, params, publication: remainder.length > 0 ? { kind: 'extend', sections: remainder } : { kind: 'none' } };
@@ -8119,12 +8105,11 @@ const _statePruneTestHooks: StatePruneTestHooks = {};
  */
 function writeArchiveWithRollback(
   statePath: string,
+  stateBytes: Buffer,
   archivePath: string,
   archiveBytes: Buffer | null,
   text: string,
 ): ArchiveRollback {
-  const stateBytes = platformReadBytesSync(statePath);
-  if (stateBytes === null) throw new Error(`state prune: ${statePath} disappeared while its lock was held`);
   // STATE.md's permission bits, so a restore from the snapshot puts them back too. Only a regular
   // file has bits worth keeping: a symlink's own mode (0o777) is never applied to the restored file.
   const stateStat = fs.lstatSync(statePath);
@@ -8233,7 +8218,8 @@ function publishPrunedToArchive(
   currentPhase: number,
   keepRecent: number,
 ): { run: PruneRun; cutoff: number; rollback: ArchiveRollback | null } {
-  if (platformReadBytesSync(statePath) === null) throw new Error(`state prune: ${statePath} disappeared while its lock was held`);
+  const stateBytes = platformReadBytesSync(statePath);
+  if (stateBytes === null) throw new Error(`state prune: ${statePath} disappeared while its lock was held`);
   const archiveBytes = readArchiveSnapshot(archivePath);
   const existing = archiveBytes === null ? null : archiveBytes.toString('utf-8');
   const lastBlock = phaseOnlyView(existing === null ? null : parseLastArchiveBlock(existing));
@@ -8244,7 +8230,7 @@ function publishPrunedToArchive(
   if (pending && remainder.length === 0) return { run, cutoff: effectiveCutoff, rollback: null };
 
   const plan = planStateArchiveAppend(existing, remainder, { date: realClock.localToday(), cutoff: effectiveCutoff, keepRecent });
-  const rollback = writeArchiveWithRollback(statePath, archivePath, archiveBytes, renderStateArchiveAppend(plan));
+  const rollback = writeArchiveWithRollback(statePath, stateBytes, archivePath, archiveBytes, renderStateArchiveAppend(plan));
   if (_statePruneTestHooks.onArchivePublication) _statePruneTestHooks.onArchivePublication({ archivePath, kind: 'append', block: plan.block });
   return { run, cutoff: effectiveCutoff, rollback };
 }
@@ -8264,7 +8250,8 @@ function publishQuickPruneToArchive(
   params: QuickPruneParams,
   currentPhase: number,
 ): { run: PruneRun; params: QuickPruneParams; rollback: ArchiveRollback | null } {
-  if (platformReadBytesSync(statePath) === null) throw new Error(`state prune: ${statePath} disappeared while its lock was held`);
+  const stateBytes = platformReadBytesSync(statePath);
+  if (stateBytes === null) throw new Error(`state prune: ${statePath} disappeared while its lock was held`);
   const archiveBytes = readArchiveSnapshot(archivePath);
   const existing = archiveBytes === null ? null : archiveBytes.toString('utf-8');
   const lastBlock = existing === null ? null : parseLastArchiveBlock(existing);
@@ -8296,7 +8283,7 @@ function publishQuickPruneToArchive(
       })),
     };
   }
-  const rollback = writeArchiveWithRollback(statePath, archivePath, archiveBytes, text);
+  const rollback = writeArchiveWithRollback(statePath, stateBytes, archivePath, archiveBytes, text);
   if (_statePruneTestHooks.onArchivePublication) {
     _statePruneTestHooks.onArchivePublication({ archivePath, kind: chosen.publication.kind, block });
   }
@@ -8652,12 +8639,7 @@ function cmdStatePruneQuick(
   });
 
   if (dryRun) {
-    const dryBytes = platformReadBytesSync(statePath);
-    if (dryBytes === null) {
-      emit({ error: 'STATE.md not found' }, raw);
-      return { pruned: false, error: 'STATE.md not found' };
-    }
-    const dryContent = dryBytes.toString('utf-8');
+    const dryContent = stateBytesBefore.toString('utf-8');
     refuseQuickPruneDuringBatchItems(ctx, dryContent);
     const first = runPruneCore(dryContent, params);
     // The same decision the real run makes, with the archive read-only.
@@ -8694,6 +8676,8 @@ function cmdStatePruneQuick(
     archived.push(...published.run.archivedSections);
     return published.run.newContent;
   }, ctx, {
+    // Without a phase part only the Quick Tasks table changes, so curated `progress.*` stays, as in quick-tasks-append (#3356).
+    resync: cutoff !== null,
     atomicWrite: true,
     onWriteFailure: (stateErr) => {
       if (rollback !== null) rollback.restore(stateErr);

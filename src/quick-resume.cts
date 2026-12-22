@@ -151,8 +151,8 @@ function hasLegacyQuickTaskRow(stateContent: string, datePrefix: string, dirName
  * not enough for any form: a legacy date is shared by same-day tasks, and
  * `init.quick` mints quick ids from two-second clock blocks, so two tasks
  * started in one block share an id. No slug: no answer, so false (the caller
- * appends; a row is never lost). `state_row` and `quick-tasks-append`'s skip
- * share it.
+ * appends; a row is never lost). `state_row` (which also asks it of
+ * STATE-ARCHIVE.md) and `quick-tasks-append`'s skip (STATE.md only) share it.
  */
 function quickTaskRowExists(stateContent: string, quickId: string, slug?: string): boolean {
   return typeof slug === 'string' && slug !== '' && hasLegacyQuickTaskRow(stateContent, quickId, `${quickId}-${slug}`);
@@ -169,9 +169,9 @@ function isPlanRunnable(taskDir: string, idPrefix: string): boolean {
   }
 }
 
-function readStateContent(ctx: ProjectContext): string {
+function readPlanningFile(ctx: ProjectContext, name: string): string {
   try {
-    return fs.readFileSync(path.join(planningDir(ctx), 'STATE.md'), 'utf-8');
+    return fs.readFileSync(path.join(planningDir(ctx), name), 'utf-8');
   } catch {
     return '';
   }
@@ -232,7 +232,9 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
       // number, or a legacy directory's date prefix (gsd-core/workflows/quick.md
       // Step 2), and it must also name this directory: same-day legacy tasks
       // share a date, and two quick ids minted in one two-second block are equal.
-      state_row: quickTaskRowExists(readStateContent(ctx), match.prefix, slug),
+      // `state prune --keep-recent-quick` moves rows to STATE-ARCHIVE.md, under the same heading and table header; the
+      // task is recorded there too (#6389).
+      state_row: ['STATE.md', 'STATE-ARCHIVE.md'].some((f) => quickTaskRowExists(readPlanningFile(ctx, f), match.prefix, slug)),
     },
   };
 }

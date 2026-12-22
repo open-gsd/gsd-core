@@ -778,6 +778,25 @@ function selectQuickTasksSection(stateContent: string): Section | null {
   return firstBounded;
 }
 
+/**
+ * #7006: the index in `lines` of the last row that a blank line or prose cuts off from the table ending at
+ * `tableEnd`, or -1. `parseMarkdownTable` stops at the gap, so its row count misses such rows. A later run of pipe
+ * lines counts when it has no delimiter row of its own (that is another table) and holds a line of `width` cells
+ * (a `|` note does not).
+ */
+function lastRowAfterGap(lines: string[], tableEnd: number, width: number): number {
+  let last = -1;
+  for (let i = tableEnd + 1; i < lines.length; i++) {
+    let end = i;
+    while (end < lines.length && lines[end].trim().startsWith('|')) end++;
+    if (end === i) continue;
+    const run = lines.slice(i, end).map(splitTableRow);
+    if (!(run.length > 1 && isDelimiterRow(run[1])) && run.some((cells) => cells.length === width)) last = end - 1;
+    i = end;
+  }
+  return last;
+}
+
 /** Fields needed to render one "Quick Tasks Completed" row (schema-driven). */
 export interface QuickTaskFields {
   description: string;
@@ -907,6 +926,8 @@ export function appendQuickTaskRow(
   while (lastTableLineIdx + 1 < lines.length && lines[lastTableLineIdx + 1].trim().startsWith('|')) {
     lastTableLineIdx++;
   }
+  // Rows a blank line cuts off from the table are older than the new one.
+  lastTableLineIdx = Math.max(lastTableLineIdx, lastRowAfterGap(lines, lastTableLineIdx, columns.length));
   const newLines = [
     ...lines.slice(0, lastTableLineIdx + 1),
     row,
@@ -1151,7 +1172,7 @@ export function resetQuickTaskRows(
  * `appendQuickTaskRow`'s (`selectQuickTasksSection`), with its fail-loud posture and nothing modified on failure:
  * no section, which includes a document that is empty or only whitespace -> `QUICK_TASKS_SECTION_ABSENT` (the one
  * reason `pruneCore` treats as nothing to prune, so the empty case needs no second sentinel there); not a table, a
- * ragged row, or table lines that do not match the parse -> `quick-tasks table: ...`; an unknown
+ * ragged row, or rows below a gap (`lastRowAfterGap`) -> `quick-tasks table: ...`; an unknown
  * header -> `unrecognized Quick Tasks schema (...)`; also non-string input or a `keepRecent` that is not a whole
  * number >= 0. Only the removed row lines leave the document: a row is its text plus its own `\r` (CRLF), and its
  * `\n` goes with it, except that an unterminated last line of the document goes alone so the line before keeps its
@@ -1191,58 +1212,32 @@ export function pruneQuickTaskRows(
     };
   }
 
-  // Walk the document's own lines from the section body on (offsets into `stateContent`, so the splice below is
-  // byte-exact and knows whether a line really has a terminator; `section.body` is trimEnd()-ed).
-  interface Line { text: string; start: number; end: number; next: number; terminated: boolean }
-  const lineAt = (start: number): Line => {
-    const nl = stateContent.indexOf('\n', start);
-    return nl === -1
-      ? { text: stateContent.slice(start), start, end: stateContent.length, next: stateContent.length, terminated: false }
-      : { text: stateContent.slice(start, nl), start, end: nl, next: nl + 1, terminated: true };
-  };
-  // The header is found with parseMarkdownTable's own test (`isTableHeaderLine`), so a one-pipe prose line before the
-  // table is skipped here as it is there. The lines found are then checked against the parse: the same columns, a
-  // delimiter row of the same width and the same number of data rows. Any difference refuses the prune.
-  const mismatch = (what: string) => ({ ok: false as const, reason: `quick-tasks table: ${what} does not match the parsed table` });
-  let line = lineAt(section.bodyStart);
-  while (!isTableHeaderLine(line.text)) {
-    if (!line.terminated) return mismatch('header row');
-    line = lineAt(line.next);
+  // The parsed table's lines: its header (found with the parser's own test), delimiter and rows. They are cut from
+  // `stateContent`, not from `section.body`, which is trimEnd()-ed and could drop the last row's own ending.
+  const body = section.body.split(/\r?\n/);
+  const headerIdx = body.findIndex(isTableHeaderLine);
+  const tableEnd = headerIdx + 1 + parsed.value.rows.length;
+  if (lastRowAfterGap(body, tableEnd, parsed.value.columns.length) !== -1) {
+    return { ok: false, reason: 'quick-tasks table: a blank line or other text splits its rows' };
   }
-  const header = line;
-  const headerCells = splitTableRow(header.text);
-  if (headerCells.length !== parsed.value.columns.length || headerCells.some((c, i) => c !== parsed.value.columns[i])) {
-    return mismatch('header row');
-  }
-  if (!header.terminated) return mismatch('delimiter row');
-  const delimiter = lineAt(header.next);
-  const delimiterCells = splitTableRow(delimiter.text);
-  if (!delimiter.text.trim().startsWith('|') || !isDelimiterRow(delimiterCells) || delimiterCells.length !== headerCells.length) {
-    return mismatch('delimiter row');
-  }
-  const rows: Line[] = [];
-  let cursor = delimiter.terminated ? lineAt(delimiter.next) : null;
-  while (cursor !== null && cursor.text.trim().startsWith('|')) {
-    rows.push(cursor);
-    cursor = cursor.terminated && cursor.next < stateContent.length ? lineAt(cursor.next) : null;
-  }
-  if (rows.length !== parsed.value.rows.length) return mismatch('data row count');
+  const starts = splitLinesWithOffsets(stateContent.slice(section.bodyStart)).map((l) => section.bodyStart + l.start);
+  const lineAt = (i: number): string => stateContent.slice(starts[i], starts[i + 1]).replace(/\n$/, '');
+  const rows = parsed.value.rows.map((_, k) => lineAt(headerIdx + 2 + k));
+  const header = lineAt(headerIdx);
+  const delimiter = lineAt(headerIdx + 1);
 
   const moveCount = Math.max(0, rows.length - keepRecent);
   const kept = rows.length - moveCount;
   if (moveCount === 0) {
-    return { ok: true, value: { content: stateContent, archived: [], header: header.text, delimiter: delimiter.text, variant: match.label, kept } };
+    return { ok: true, value: { content: stateContent, archived: [], header, delimiter, variant: match.label, kept } };
   }
-  const lastMoved = rows[moveCount - 1];
-  const spanStart = rows[0].start;
-  const spanEnd = lastMoved.terminated ? lastMoved.next : lastMoved.end;
   return {
     ok: true,
     value: {
-      content: stateContent.slice(0, spanStart) + stateContent.slice(spanEnd),
-      archived: rows.slice(0, moveCount).map((r) => r.text),
-      header: header.text,
-      delimiter: delimiter.text,
+      content: stateContent.slice(0, starts[headerIdx + 2]) + stateContent.slice(starts[headerIdx + 2 + moveCount] ?? stateContent.length),
+      archived: rows.slice(0, moveCount),
+      header,
+      delimiter,
       variant: match.label,
       kept,
     },
