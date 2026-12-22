@@ -1218,7 +1218,7 @@ describe('#6699 review pass history', () => {
       assert.match(doc, /### WR-02: known\n\n\*\*File:\*\*/);
     });
 
-    test('a severity that is not critical, warning or info (an Object.prototype name included) sorts after the known ones, by prefix then number', () => {
+    test('a severity cell that is not critical, warning or info (an Object.prototype name included) takes the severity of the id prefix', () => {
       const { computeOpenFindings } = require('../gsd-core/bin/lib/review-history.cjs');
       const rows = [['IN-01', 'constructor'], ['WR-02', 'warning'], ['WR-01', 'toString'], ['IN-03', 'info'], ['CR-10', 'critical'], ['CR-9', 'critical']];
       const sorted = () => {
@@ -1226,9 +1226,10 @@ describe('#6699 review pass history', () => {
         put('07-REVIEW-DISPOSITION.md', ['| ID | Severity | Disposition | Title |', '|---|---|---|---|', ...rows.map(([id, sev]) => `| ${id} | ${sev} | open | t ${id} |`), ''].join('\n'));
         const res = computeOpenFindings(phaseDir, { scope: 'all' });
         assert.equal(res.ok, true);
+        assert.deepEqual(res.findings.map((f) => f.severity), ['critical', 'critical', 'warning', 'warning', 'info', 'info']);
         return res.findings.map((f) => f.id);
       };
-      const expected = ['CR-9', 'CR-10', 'WR-02', 'IN-03', 'WR-01', 'IN-01'];
+      const expected = ['CR-9', 'CR-10', 'WR-01', 'WR-02', 'IN-01', 'IN-03'];
       assert.deepEqual(sorted(), expected);
       rows.reverse();
       assert.deepEqual(sorted(), expected, 'the order does not depend on the ledger order');
