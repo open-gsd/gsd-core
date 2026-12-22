@@ -1780,6 +1780,7 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
     ['indented text directly below the result', ['result: [pending]', '  Tester note']],
     ['an indented fence directly below the result', ['result: [pending]', '  ```', 'notes: x', '  ```']],
     ['indented text directly below a closed quote', ['result: [pending]', 'reason: "old"', '  Tester note']],
+    ['indented text directly below a quote closed on its second line', ['result: [pending]', 'reason: "one', '  two"', '  Tester note']],
     ['indented text directly below a plain value', ['result: [pending]', 'reason: old', '  Tester note']],
     ['a blank line inside a block scalar', ['result: [pending]', 'reason: |', '  one', '', '  two']],
     ['a blank line inside an open quote', ['result: [pending]', 'reason: "one', '', '  two"']],
@@ -1802,6 +1803,8 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
     ['a paragraph and a code block between two gaps', ISSUE2, [3, 1, 1, 1, 0, 0],
       { gaps: ['## Gaps', '', ...GAP2, '', PROSE, '', '    $ repro.sh', '', ...GAP9] },
       { gaps: ['## Gaps', '', '', PROSE, '', '    $ repro.sh', '', ...GAP9] }],
+    ['a thematic break and a sentence after the gap', ISSUE2, [3, 1, 1, 1, 0, 0],
+      { gaps: ['## Gaps', '', ...GAP2, '- - -', PROSE, '', ...GAP9] }, { gaps: ['## Gaps', '', '- - -', PROSE, '', ...GAP9] }],
     ['a comment line after the gap', ISSUE2, [3, 1, 1, 1, 0, 0],
       { gaps: ['## Gaps', '', ...GAP2, '<!-- reviewed -->', ...GAP9] }, { gaps: ['## Gaps', '', '<!-- reviewed -->', ...GAP9] }],
     ['an owner comment between two follow-ups', DEFER2, [3, 1, 0, 1, 1, 0],
@@ -2410,16 +2413,15 @@ describe('#6390 the write is atomic', () => {
     assert.deepEqual(fs.readdirSync(s.phaseDir), ['05-UAT.md']);
   });
 
-  const posix = { skip: process.platform === 'win32' && 'POSIX file modes' };
-  test('the rewritten file keeps its mode', posix, (t) => {
+  test('the rewritten file keeps its mode', (t) => {
     const s = setup(t, BASE);
     fs.chmodSync(s.file, 0o600);
     assert.ok(record(s.dir, [REL, '1', '--result', 'pass']).success);
     assert.notEqual(s.read(), BASE);
-    assert.equal(fs.statSync(s.file).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(s.file).mode & 0o777, 0o600);
   });
 
-  test('a read-only file is not replaced', { skip: posix.skip || (process.getuid() === 0 && 'root writes read-only files') }, (t) => {
+  test('a read-only file is not replaced', { skip: process.getuid?.() === 0 && 'root writes read-only files' }, (t) => {
     const s = setup(t, BASE);
     fs.chmodSync(s.file, 0o444);
     assert.equal(record(s.dir, [REL, '1', '--result', 'pass']).success, false);
