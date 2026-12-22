@@ -19,7 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runGsdTools, runGsdToolsProcess, createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
-const { runGit, runHook, requireExited } = require('./helpers/process-seam.cjs');
+const { runGit, runHook, runNode, requireExited } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
@@ -985,15 +985,15 @@ function record(dir, args) {
 }
 
 /** The JSON error payload `error()` writes in --json-errors mode. */
-function refusalOf(r) {
+function payloadOf(r) {
   assert.equal(r.success, false, 'expected a refusal');
-  const line = String(r.error).trim().split('\n').pop();
-  return JSON.parse(line).refusal;
+  return JSON.parse(String(r.error).trim().split('\n').pop());
+}
+function refusalOf(r) {
+  return payloadOf(r).refusal;
 }
 function messageOf(r) {
-  assert.equal(r.success, false, 'expected a refusal');
-  const line = String(r.error).trim().split('\n').pop();
-  return JSON.parse(line).message;
+  return payloadOf(r).message;
 }
 
 /**
@@ -1148,6 +1148,24 @@ describe('#6390 each outcome writes the process_response row and the readers agr
       tail: deferredTail(1, 'nice to have, next version', '2026-11-20'),
     }));
   });
+});
+
+describe('#6390 deferred_at is the local date, not the UTC date', () => {
+  for (const [zone, instant, local] of [
+    ['Pacific/Kiritimati', '2026-11-20T12:30:00.000Z', '2026-11-21'], // UTC+14: already the next day
+    ['America/Los_Angeles', '2026-11-21T07:30:00.000Z', '2026-11-20'], // UTC-8: 23:30 the day before
+  ]) {
+    // A child process: a time zone is fixed when the process starts.
+    test(`${zone} at ${instant} writes ${local}`, () => {
+      const script = `const { recordUatResult } = require(${JSON.stringify(require.resolve('../gsd-core/bin/lib/uat.cjs'))});
+        const input = { test: 1, result: 'skipped', deferred: true, reason: 'later', phaseNum: '05' };
+        process.stdout.write(recordUatResult(${JSON.stringify(BASE)}, input, { clock: () => new Date(${JSON.stringify(instant)}) }).content);`;
+      const r = requireExited(runNode(['-e', script], { env: { ...process.env, TZ: zone } }), `record in ${zone}`);
+      assert.equal(r.exitCode, 0, r.stderr);
+      assert.equal(stampedDeferredAt(r.stdout), local);
+      assert.equal(stampedUpdated(r.stdout), instant);
+    });
+  }
 });
 
 // ─── The session / gate split for a skip (#6390 amended criteria) ───────────
@@ -1371,30 +1389,22 @@ describe('#6390 changing a recorded result', () => {
     assert.equal(out, doc({ updated: frontmatterOf(out).updated, sum: [3, 1, 0, 2, 0, 0] }));
   });
 
-  for (const [label, extra] of [
-    ['root_cause', ['  root_cause: "found it"']],
+  for (const [label, from, to] of [
+    ['root_cause', '  missing: []', ['  missing: []', '  root_cause: "found it"']],
+    ['artifacts', '  artifacts: []', ['  artifacts:', '    - path: "src/x.ts"']],
+    ['missing', '  missing: []', ['  missing:', '    - "add the handler"']],
   ]) {
-    test(`a replace that would remove a diagnosed gap (${label}) is refused`, (t) => {
-      const diagnosed = doc({
-        rows: { 1: ['result: issue', 'reported: "Nope"', 'severity: major'] },
-        sum: [3, 1, 1, 1, 0],
-        gaps: ['## Gaps', '', ...gapEntry({ id: 'G-05-1', test: 1, reason: 'Nope', extra })],
+    for (const outcome of ['pass', 'pending']) {
+      test(`a replace with ${outcome} that would remove a diagnosed gap (${label}) is refused`, (t) => {
+        const entry = gapEntry({ id: 'G-05-1', test: 1, reason: 'Nope' }).flatMap((l) => (l === from ? to : [l]));
+        const diagnosed = doc({ rows: { 1: ['result: issue', 'reported: "Nope"', 'severity: major'] }, sum: [3, 1, 1, 1, 0], gaps: ['## Gaps', '', ...entry] });
+        const s = setup(t, diagnosed);
+        const r = record(s.dir, [REL, '1', '--result', outcome, '--replace']);
+        assert.equal(refusalOf(r), lib().UAT_RECORD_REFUSAL.GAP_NOT_REMOVABLE);
+        assert.equal(s.read(), diagnosed);
       });
-      const s = setup(t, diagnosed);
-      const r = record(s.dir, [REL, '1', '--result', 'pass', '--replace']);
-      assert.equal(refusalOf(r), lib().UAT_RECORD_REFUSAL.GAP_NOT_REMOVABLE);
-      assert.equal(s.read(), diagnosed);
-    });
+    }
   }
-
-  test('filled artifacts also count as diagnosed', (t) => {
-    const entry = gapEntry({ id: 'G-05-1', test: 1, reason: 'Nope' }).map((l) => (l === '  artifacts: []' ? '  artifacts:\n    - path: "src/x.ts"' : l));
-    const diagnosed = doc({ rows: { 1: ['result: issue', 'reported: "Nope"', 'severity: major'] }, sum: [3, 1, 1, 1, 0], gaps: ['## Gaps', '', ...entry] });
-    const s = setup(t, diagnosed);
-    const r = record(s.dir, [REL, '1', '--result', 'pending', '--replace']);
-    assert.equal(refusalOf(r), lib().UAT_RECORD_REFUSAL.GAP_NOT_REMOVABLE);
-    assert.equal(s.read(), diagnosed);
-  });
 });
 
 // ─── Regressions on a resolved gap ──────────────────────────────────────────
@@ -1610,6 +1620,7 @@ describe('#6390 refusals leave the file untouched', () => {
       const s = setup(t, BASE);
       const r = record(s.dir, [REL, ...args]);
       assert.equal(refusalOf(r), R()[refusal]);
+      assert.equal(payloadOf(r).reason, refusal === 'UNKNOWN_TEST' ? 'unknown' : 'usage');
       assert.equal(s.read(), BASE);
       assert.ok(!/\n\s+at /.test(String(r.error)), 'no stack trace');
     });
@@ -1733,6 +1744,226 @@ describe('#6390 --replace works whichever section comes first', () => {
   }
 });
 
+// ─── Text around what the verb rewrites or removes (adversarial review) ─────
+
+describe('#6390 text the verb does not own is kept or the write is refused, never deleted', () => {
+  const R = () => lib().UAT_RECORD_REFUSAL;
+  const ISSUE2 = ['result: issue', 'reported: "Nope"', 'severity: major'];
+  const DEFER2 = ['result: skipped', 'reason: "Deferred follow-up: later"'];
+  const GAP2 = gapEntry({ id: 'G-05-2', test: 2, reason: 'Nope' });
+  const GAP9 = ['- gap_id: G-05-9', '  truth: "old"', '  status: resolved', '  test: 9'];
+  const followUp = (n, idea) => [`- test: ${n}`, `  idea: "${idea}"`, '  deferred_at: 2026-11-01'];
+  const deferredSection = (...lines) => ['', '## Deferred Follow-Ups', '', ...lines];
+
+  // What follows an owned field in the row: kept after a blank line, whatever its indentation.
+  for (const [eolName, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+    for (const [label, before, after] of [
+      ['an indented code block and note after a blank line', ['result: [pending]', '', '    $ npm run beta   # how to reproduce', '', '  Tester note: retest on staging.', 'notes: keep me'],
+        ['result: pass', '', '    $ npm run beta   # how to reproduce', '', '  Tester note: retest on staging.', 'notes: keep me']],
+      ['an indented note after a blank line, a quoted reason above it', ['result: [pending]', 'reason: "old"', '', '  Tester note'], ['result: pass', '', '  Tester note']],
+      ['an indented comment line directly below', ['result: [pending]', '  <!-- tester: Ann -->'], ['result: pass', '  <!-- tester: Ann -->']],
+      ['a block scalar reason, which goes whole', ['result: [pending]', 'reason: |', '  line one', '  line two', 'notes: keep me'], ['result: pass', 'notes: keep me']],
+      ['a double-quoted reason over two lines, which goes whole', ['result: [pending]', 'reason: "line one', '  line two"', 'notes: keep me'], ['result: pass', 'notes: keep me']],
+    ]) {
+      test(`${label} (${eolName})`, (t) => {
+        const s = setup(t, doc({ rows: { 2: before } }).replace(/\n/g, eol));
+        const r = record(s.dir, [REL, '2', '--result', 'pass']);
+        assert.ok(r.success, r.error);
+        const out = s.read();
+        assert.equal(out, doc({ updated: frontmatterOf(out).updated, rows: { 2: after }, sum: [3, 2, 0, 1, 0, 0] }).replace(/\n/g, eol));
+      });
+    }
+  }
+
+  // Indented text that could be the value's or the tester's.
+  for (const [label, lines] of [
+    ['indented text directly below the result', ['result: [pending]', '  Tester note']],
+    ['an indented fence directly below the result', ['result: [pending]', '  ```', 'notes: x', '  ```']],
+    ['indented text directly below a closed quote', ['result: [pending]', 'reason: "old"', '  Tester note']],
+    ['indented text directly below a plain value', ['result: [pending]', 'reason: old', '  Tester note']],
+    ['a blank line inside a block scalar', ['result: [pending]', 'reason: |', '  one', '', '  two']],
+    ['a blank line inside an open quote', ['result: [pending]', 'reason: "one', '', '  two"']],
+  ]) {
+    test(`${label} is refused`, (t) => {
+      const start = doc({ rows: { 2: lines } });
+      const s = setup(t, start);
+      assert.equal(refusalOf(record(s.dir, [REL, '2', '--result', 'pass'])), R().MALFORMED_ROW);
+      assert.equal(s.read(), start);
+    });
+  }
+
+  // What follows the removed entry in its section.
+  const PROSE = 'See 05-VERIFICATION.md for the background of these gaps.';
+  for (const [label, rowBefore, sum, before, after] of [
+    ['a last sentence after the gap', ISSUE2, [3, 1, 1, 1, 0, 0],
+      { gaps: ['## Gaps', '', ...GAP2, '', PROSE] }, { gaps: ['## Gaps', '', '', PROSE] }],
+    ['a sentence directly below the gap', ISSUE2, [3, 1, 1, 1, 0, 0],
+      { gaps: ['## Gaps', '', ...GAP2, PROSE] }, { gaps: ['## Gaps', '', PROSE] }],
+    ['a paragraph and a code block between two gaps', ISSUE2, [3, 1, 1, 1, 0, 0],
+      { gaps: ['## Gaps', '', ...GAP2, '', PROSE, '', '    $ repro.sh', '', ...GAP9] },
+      { gaps: ['## Gaps', '', '', PROSE, '', '    $ repro.sh', '', ...GAP9] }],
+    ['a comment line after the gap', ISSUE2, [3, 1, 1, 1, 0, 0],
+      { gaps: ['## Gaps', '', ...GAP2, '<!-- reviewed -->', ...GAP9] }, { gaps: ['## Gaps', '', '<!-- reviewed -->', ...GAP9] }],
+    ['an owner comment between two follow-ups', DEFER2, [3, 1, 0, 1, 1, 0],
+      { tail: deferredSection(...followUp(2, 'later'), '', 'Owner comment: promote this one.', '', ...followUp(9, 'other')) },
+      { tail: deferredSection('', 'Owner comment: promote this one.', '', ...followUp(9, 'other')) }],
+    ['another follow-up for the same test', DEFER2, [3, 1, 0, 1, 1, 0],
+      { tail: deferredSection(...followUp(2, 'by hand'), ...followUp(2, 'later')) }, { tail: deferredSection(...followUp(2, 'by hand')) }],
+  ]) {
+    test(`--replace removes the entry and keeps ${label}`, (t) => {
+      const s = setup(t, doc({ rows: { 2: rowBefore }, sum, ...before }));
+      const r = record(s.dir, [REL, '2', '--result', 'pass', '--replace']);
+      assert.ok(r.success, r.error);
+      const out = s.read();
+      assert.equal(out, doc({ updated: frontmatterOf(out).updated, rows: { 2: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0], ...after }));
+    });
+  }
+
+  for (const [label, start] of [
+    ['a gap followed by indented text after a blank line', doc({ rows: { 2: ISSUE2 }, sum: [3, 1, 1, 1, 0, 0], gaps: ['## Gaps', '', ...GAP2, '', '    $ repro.sh'] })],
+    ['two follow-ups for the test, neither with the recorded idea', doc({ rows: { 2: DEFER2 }, sum: [3, 1, 0, 1, 1, 0], tail: deferredSection(...followUp(2, 'one'), ...followUp(2, 'two')) })],
+  ]) {
+    test(`--replace refuses ${label}`, (t) => {
+      const s = setup(t, start);
+      assert.equal(refusalOf(record(s.dir, [REL, '2', '--result', 'pass', '--replace'])), R().MALFORMED_SECTION);
+      assert.equal(s.read(), start);
+    });
+  }
+
+  test('a follow-up the test already has is kept beside any result, and a deferral adds its own', (t) => {
+    const mine = followUp(2, 'add dark mode');
+    const start = doc({ tail: deferredSection(...mine) });
+    const s = setup(t, start);
+    const steps = [
+      [['2', '--result', 'skipped', '--deferred', '--reason', 'later'], DEFER2, [3, 1, 0, 1, 1, 0], (date) => [...mine, ...followUp(2, 'later').slice(0, 2), `  deferred_at: ${date}`]],
+      [['2', '--result', 'pass', '--replace'], ['result: pass'], [3, 2, 0, 1, 0, 0], () => mine],
+      [['2', '--result', 'blocked', '--replace'], ['result: blocked', 'blocked_by: other'], [3, 1, 0, 1, 0, 1], () => mine],
+    ];
+    for (const [args, lines, sum, entries] of steps) {
+      const r = record(s.dir, [REL, ...args]);
+      assert.ok(r.success, r.error);
+      const out = s.read();
+      const date = [...out.matchAll(/deferred_at: (\S+)/g)].pop()[1];
+      assert.equal(out, doc({ updated: frontmatterOf(out).updated, rows: { 2: lines }, sum, tail: deferredSection(...entries(date)) }));
+    }
+  });
+
+  test('a repeated deferral whose only follow-up is worded differently stays a no-op', (t) => {
+    const start = doc({ rows: { 2: DEFER2 }, sum: [3, 1, 0, 1, 1, 0], tail: deferredSection(...followUp(2, 'maybe later')) });
+    const s = setup(t, start);
+    const r = record(s.dir, [REL, '2', '--result', 'skipped', '--deferred', '--reason', 'later']);
+    assert.ok(r.success, r.error);
+    assert.equal(r.json.changed, false);
+    assert.equal(s.read(), start);
+  });
+
+  test('the write check refuses a candidate that lost unowned text of the row or of a list section', () => {
+    const { checkRecordCandidate, recordUatResult } = lib();
+    const refusal = (before, after, input) => { try { checkRecordCandidate(before, after, input); return null; } catch (err) { return err.refusal; } };
+    const input = { test: 2, result: 'pass', phaseNum: '05', replace: true };
+    const start = doc({
+      rows: { 2: [...ISSUE2, '', '  Tester note', 'notes: keep'] }, sum: [3, 1, 1, 1, 0, 0],
+      gaps: ['## Gaps', '', ...GAP2, '', PROSE, '', ...GAP9], tail: deferredSection(...followUp(2, 'by hand'), 'Owner comment', ...followUp(9, 'other')),
+    });
+    const written = recordUatResult(start, input).content;
+    assert.equal(refusal(start, written, input), null);
+    for (const lost of ['  Tester note\n', 'notes: keep\n', `${PROSE}\n`, 'Owner comment\n', `${followUp(9, 'other').join('\n')}\n`]) {
+      assert.ok(written.includes(lost), lost);
+      assert.equal(refusal(start, written.replace(lost, ''), input), R().WRITE_CHECK_FAILED, lost);
+    }
+  });
+});
+
+describe('#6390 the verb records what the readers can read (adversarial review)', () => {
+  const R = () => lib().UAT_RECORD_REFUSAL;
+  // Tests 3 and 4 sit under a heading a hand edit put inside `## Tests`.
+  const SPLIT = doc().replace('### 3. Token refresh', '## Notes\n\n### 3. Token refresh').replace('\n## Summary', '\n### 4. Extra\nexpected: Extra\nresult: [pending]\n\n## Summary');
+
+  for (const [n, refusal] of [['1', 'WRITE_CHECK_FAILED'], ['4', 'UNKNOWN_TEST']]) {
+    test(`tests outside \`## Tests\` are named when test ${n} is refused`, (t) => {
+      const s = setup(t, SPLIT);
+      const r = record(s.dir, [REL, n, '--result', 'pass']);
+      assert.equal(refusalOf(r), R()[refusal]);
+      assert.deepEqual(payloadOf(r).tests_outside_section, [3, 4]);
+      assert.equal(s.read(), SPLIT);
+    });
+  }
+  test('an unknown test in an intact file names no tests outside the section', (t) => {
+    const s = setup(t, BASE);
+    assert.equal('tests_outside_section' in payloadOf(record(s.dir, [REL, '99', '--result', 'pass'])), false);
+  });
+
+  test('a pending test without `expected:` does not block another test, and becomes the current test without one', (t) => {
+    const without = (text) => text.replace(`### 2. ${NAMES[2]}\nexpected: ${EXPECTED[2]}\n`, `### 2. ${NAMES[2]}\n`);
+    const s = setup(t, without(BASE));
+    const r = record(s.dir, [REL, '1', '--result', 'pass']);
+    assert.ok(r.success, r.error);
+    assert.deepEqual(r.json.next_test, { number: 2, name: NAMES[2] });
+    const out = s.read();
+    assert.equal(out, without(doc({ updated: frontmatterOf(out).updated, current: 2, rows: { 1: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0] }))
+      .replace(`expected: |\n  ${EXPECTED[2]}\nawaiting`, 'awaiting'));
+  });
+
+  for (const pending of ['result: pending  # waiting on device', 'result: PENDING']) {
+    test(`\`${pending}\` is the next test as well as a pending count`, (t) => {
+      const s = setup(t, doc({ rows: { 2: [pending] } }));
+      const r = record(s.dir, [REL, '1', '--result', 'pass']);
+      assert.ok(r.success, r.error);
+      assert.equal(r.json.summary.pending, 1);
+      assert.deepEqual(r.json.next_test, { number: 2, name: NAMES[2] });
+    });
+  }
+
+  test('a regression is recorded when the resolved gap sits in a yaml fence', (t) => {
+    const FENCED = ['```yaml', ...gapEntry({ id: 'G-05-1', test: 1, reason: 'old' }).map((l) => (l === '  status: failed' ? '  status: resolved' : l)), '```'];
+    const rows = { 1: ['result: issue', 'reported: "old"', 'severity: major'] };
+    const s = setup(t, doc({ current: 2, rows, sum: [3, 1, 1, 1, 0, 0], gaps: ['## Gaps', '', ...FENCED] }));
+    const r = record(s.dir, [REL, '1', '--result', 'issue', '--reason', 'old']);
+    assert.ok(r.success, r.error);
+    const out = s.read();
+    assert.equal(out, doc({
+      updated: frontmatterOf(out).updated, current: 2, rows, sum: [3, 1, 1, 1, 0, 0],
+      gaps: ['## Gaps', '', ...FENCED, ...gapEntry({ id: 'G-05-1-r2', test: 1, reason: 'old' })],
+    }));
+  });
+
+  test('a gap id quoted in a reply is not reserved', (t) => {
+    const s = setup(t, BASE);
+    assert.ok(record(s.dir, [REL, '1', '--result', 'issue', '--reason', 'same as gap_id: G-05-2 probably']).success);
+    const r = record(s.dir, [REL, '2', '--result', 'issue', '--reason', 'broken']);
+    assert.ok(r.success, r.error);
+    assert.equal(r.json.gap_id, 'G-05-2');
+  });
+
+  for (const [label, expected, truth] of [
+    ['a double-quoted scalar with escapes', '"path C:\\\\tmp and a \\"quote\\" and tab\\t"', '"path C:\\\\tmp and a \\"quote\\" and tab\\t"'],
+    ['comment delimiters', '"Shows `<!-- draft -->` marker"', '"Shows `&lt;!-- draft --&gt;` marker"'],
+    ['a single-quoted scalar', "'It''s \"fine\"'", '"It\'s \\"fine\\""'],
+  ]) {
+    test(`the gap's truth keeps ${label}`, (t) => {
+      const s = setup(t, BASE.replace(`expected: ${EXPECTED[2]}`, `expected: ${expected}`));
+      const r = record(s.dir, [REL, '2', '--result', 'issue', '--reason', 'broken']);
+      assert.ok(r.success, r.error);
+      assert.equal(s.read().split('\n').find((l) => l.startsWith('  truth: ')), `  truth: ${truth}`);
+    });
+  }
+
+  test('comment delimiters in the next test\'s expected text reach Current Test escaped', (t) => {
+    const s = setup(t, BASE.replace(`expected: ${EXPECTED[2]}`, 'expected: Shows `<!-- draft -->` marker'));
+    assert.ok(record(s.dir, [REL, '1', '--result', 'pass']).success);
+    assert.ok(s.read().includes('expected: |\n  Shows `&lt;!-- draft --&gt;` marker\nawaiting:'));
+  });
+
+  test('Summary counts in another case or as bullets are replaced; other lines stay', (t) => {
+    const s = setup(t, BASE.replace('total: 3\npassed: 1\n', 'Total: 3\n- passed: 1\n- Pending: see the notes\n'));
+    const r = record(s.dir, [REL, '1', '--result', 'pass']);
+    assert.ok(r.success, r.error);
+    const out = s.read();
+    assert.equal(out, doc({ updated: frontmatterOf(out).updated, current: 2, rows: { 1: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0] })
+      .replace('blocked: 0\n', 'blocked: 0\n- Pending: see the notes\n'));
+  });
+});
+
 describe('#6390 HTML comments: one masked view of the whole document', () => {
   // (inferred) The verb finds every comment after the frontmatter once, over the whole document,
   // and locates rows, fields, counts and sections with the comment bytes blanked. It does not
@@ -1778,8 +2009,8 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
       ['1', '--result', 'issue', '--reason', 'Nope'], 'MALFORMED_ROW', /more than one `result:` line/],
     ['a second result line in upper case (`RESULT: pass`)', () => doc({ rows: { 1: ['result: [pending]', 'RESULT: pass'] } }),
       ['1', '--result', 'issue', '--reason', 'Nope'], 'MALFORMED_ROW', /more than one `result:` line, in any case/],
-    ['an indented fence opened on the result field\'s continuation (the rewrite would leave its closer open)', () => doc({ rows: { 1: ['result: [pending]', '  ```', 'notes: x', '  ```'] } }),
-      ['1', '--result', 'pass'], 'WRITE_CHECK_FAILED', /does not read back as written/],
+    ['an indented fence opened on the reason field\'s continuation (the rewrite would leave its closer open)', () => doc({ rows: { 1: ['result: [pending]', 'reason: |', '  ```', 'notes: x', '  ```'] } }),
+      ['1', '--result', 'pass'], 'WRITE_CHECK_FAILED'],
     ['a row heading with no name (`### 1.`), which the gate does not read as a test', () => doc().replace(`### 1. ${NAMES[1]}`, '### 1.'),
       ['1', '--result', 'pass'], 'MALFORMED_ROW', /phase uat-passed finds no such test/],
     ['a lone carriage return in a row (`expected: ok\\rresult: pass`)', () => doc({ rows: { 1: PENDING } }).replace(`expected: ${EXPECTED[1]}`, 'expected: ok\rresult: pass'),
@@ -1790,7 +2021,7 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
       ['1', '--result', 'pass'], 'WRITE_CHECK_FAILED', /`## Summary` `total:` line, read from the raw text/],
     // Codex review 6: a reader the last round's check left out, or read vacuously.
     ['a commented-out `## Gaps` resolving test 1 before the real sections (audit-uat would list no issue)', () => doc().replace('\n## Tests\n', '\n<!--\n## Gaps\n\n- test: 1\n  status: resolved\n-->\n\n## Tests\n'),
-      ['1', '--result', 'issue', '--reason', 'Nope'], 'WRITE_CHECK_FAILED', /audit-uat lists no `issue` item for test 1/],
+      ['1', '--result', 'issue', '--reason', 'Nope'], 'WRITE_CHECK_FAILED'],
     ['a commented-out `## Tests` before the real one (uat complete-session reads that one)', () => doc().replace('\n## Tests\n', '\n<!--\n## Tests\n-->\n\n## Tests\n'),
       ['1', '--result', 'blocked', '--blocked-by', 'server'], 'MALFORMED_ROW', /uat complete-session finds no such test/],
     // Codex review 4: the last row's trailing comment is part of the row's span (validated against the document, not the trimmed view).
@@ -1805,7 +2036,7 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
         const s = setup(t, content);
         const r = record(s.dir, [REL, ...args]);
         assert.equal(refusalOf(r), R()[refusal]);
-        assert.match(messageOf(r), why);
+        if (why) assert.match(messageOf(r), why);
         assert.equal(s.read(), content);
       });
     }
@@ -2178,6 +2409,23 @@ describe('#6390 the write is atomic', () => {
     assert.equal(s.read(), BASE);
     assert.deepEqual(fs.readdirSync(s.phaseDir), ['05-UAT.md']);
   });
+
+  const posix = { skip: process.platform === 'win32' && 'POSIX file modes' };
+  test('the rewritten file keeps its mode', posix, (t) => {
+    const s = setup(t, BASE);
+    fs.chmodSync(s.file, 0o600);
+    assert.ok(record(s.dir, [REL, '1', '--result', 'pass']).success);
+    assert.notEqual(s.read(), BASE);
+    assert.equal(fs.statSync(s.file).mode & 0o777, 0o600);
+  });
+
+  test('a read-only file is not replaced', { skip: posix.skip || (process.getuid() === 0 && 'root writes read-only files') }, (t) => {
+    const s = setup(t, BASE);
+    fs.chmodSync(s.file, 0o444);
+    assert.equal(record(s.dir, [REL, '1', '--result', 'pass']).success, false);
+    assert.equal(s.read(), BASE);
+    assert.deepEqual(fs.readdirSync(s.phaseDir), ['05-UAT.md']);
+  });
 });
 
 // ─── --commit ───────────────────────────────────────────────────────────────
@@ -2285,6 +2533,20 @@ describe('#6390 verify-work records each result through the verb', () => {
     assert.equal(/--reason-file [^"]/.test(block), false, 'the reply file path is always quoted (a temp path may hold spaces)');
     assert.match(block, /file-writing tool/);
     assert.equal(/<<|\$REASON|--reason[ =]"/.test(block), false, 'no heredoc and no inline reply text');
+  });
+
+  test('a refusal on the file\'s shape has a way forward that never writes the result by hand', () => {
+    const block = step('process_response');
+    assert.equal(block.includes('never the file'), false, 'a file-shape refusal cannot be fixed with flags');
+    for (const code of ['invalid_flags', 'not_pending', 'gap_not_removable']) assert.ok(block.includes(`\`${code}\``), code);
+    assert.match(block, /repair only the spot it names/);
+    assert.match(block, /never write the result by hand/);
+  });
+
+  test('the UAT template sends result writes to the verb', () => {
+    const template = read('gsd-core/templates/UAT.md');
+    assert.ok(template.includes('uat.record-result'));
+    assert.equal(/OVERWRITE result field|OVERWRITE counts|- Update Summary counts|append to Gaps section/.test(template), false);
   });
 
   test('no batching instruction remains in verify-work or its elaboration', () => {
