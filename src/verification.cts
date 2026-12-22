@@ -2170,7 +2170,7 @@ interface ReadVerificationStatusOptions {
  */
 function workflowVerifierOff(ctx: ProjectContext, phaseDir?: string): boolean {
   requireProjectContext(ctx, 'workflowVerifierOff');
-  const scope = phaseDir ? phaseConfigScope(ctx, phaseDir) : {};
+  const scope: { project?: string | null; workstream?: string | null } = phaseDir ? phaseConfigScope(ctx, phaseDir) : {};
   const own = (...keyPath: [string, ...string[]]) => planningWorkspaceMod.readScopedConfigValue(ctx, keyPath, scope.workstream, scope.project);
   const nested = own('workflow', 'verifier');
   if (nested.present) return nested.value === false;
@@ -2182,16 +2182,14 @@ function workflowVerifierOff(ctx: ProjectContext, phaseDir?: string): boolean {
  * The project and workstream whose config governs a phase directory, from its planning root
  * (`phasePlanningRoot`, live or archived). The root-relative spelling the caller gave decides, so a
  * phases store two scopes share is read under the scope the path names; a path spelled outside the
- * tree (an external store's own) is mapped back by realpath. Any other root, such as a completed
- * workstream's archive, is no scope a command can run in and reads the root config. `{}`, the
- * caller's scope, only for a directory outside every planning root, which is never a phase.
+ * tree (an external store's own) is mapped back by realpath. Any other directory, such as a
+ * completed workstream's archive, is in no scope a command can run in and reads the root config.
  */
-function phaseConfigScope(ctx: ProjectContext, phaseDir: string): { project?: string | null; workstream?: string | null } {
+function phaseConfigScope(ctx: ProjectContext, phaseDir: string): { project: string | null; workstream: string | null } {
   const spelled = normalizeRel(path.relative(ctx.projectRoot, phaseDirUnderRoot(ctx, phaseDir)));
   const root = phasePlanningRoot(spelled, true)
     ?? phasePlanningRoot(mappedPhaseDirOf(path.resolve(ctx.projectRoot, phaseDir), resolveContainmentRoots(ctx)) ?? '', true);
-  if (root === null) return {};
-  const names = /^\.planning(?:\/([^/]+))?(?:\/workstreams\/([^/]+))?$/.exec(root)?.slice(1) ?? [];
+  const names = /^\.planning(?:\/([^/]+))?(?:\/workstreams\/([^/]+))?$/.exec(root ?? '')?.slice(1) ?? [];
   const [project = null, workstream = null] = names.every((name) => name === undefined || planningWorkspaceMod.isPlanningSegment(name)) ? names : [];
   return { project, workstream };
 }
