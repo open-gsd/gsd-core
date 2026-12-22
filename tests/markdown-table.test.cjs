@@ -296,6 +296,17 @@ describe('appendQuickTaskRow (#2133)', () => {
     });
   }
 
+  // #7006: rows cut off from the table by a blank line are still its rows; the new row goes after the last of them.
+  for (const [label, after] of [['nothing after it', []], ['a second table after it', ['', '| Note | Value |', '|---|---|', '| keep | me |']]]) {
+    test(`a table split by a blank line, ${label}: the row is appended after its last row`, () => {
+      const old = (n) => `| ${n} | t${n} | 2026-01-01 | c${n} | — |`;
+      const head = ['### Quick Tasks Completed', '', '| # | Description | Date | Commit | Directory |', '|---|---|---|---|---|', old(1), old(2), '', old(3), old(4)];
+      const result = appendQuickTaskRow([...head, ...after].join('\n'), { description: 'new', date: '2026-07-13', commit: 'a574966' });
+      assert.equal(result.ok, true);
+      assert.equal(result.value.content, [...head, result.value.row, ...after].join('\n'));
+    });
+  }
+
   test('5-col no-status table: appends a 5-cell row, content contains it, variant is no-status', () => {
     const result = appendQuickTaskRow(noStatusState, {
       description: 'add missing import',
@@ -2188,6 +2199,33 @@ describe('pruneQuickTaskRows (#6389)', () => {
     assert.equal(result.ok, true);
     assert.equal(result.value.content, ['### Quick Tasks Completed', '', HEADER_5, DELIM_5, ...rows5(1, 3), ...tail].join('\n'));
   });
+
+  // #7006: rows after a gap are rows the parse never counted, so "the last N" would be wrong: refused at any N.
+  for (const [label, gap] of [['a blank line', ['']], ['two blank lines', ['', '']], ['prose', ['', 'prose', '']]]) {
+    test(`a table split by ${label} is refused, never pruned in part`, () => {
+      for (const eol of ['\n', '\r\n']) {
+        const state = stateWith(HEADER_5, DELIM_5, [...rows5(2), ...gap, ...rows5(2, 3)], eol);
+        for (const keep of [0, 1, 2, 3, 4, 5]) {
+          const result = pruneQuickTaskRows(state, keep);
+          assert.equal(result.ok, false, `N = ${keep}`);
+          assert.notEqual(result.reason, QUICK_TASKS_SECTION_ABSENT);
+        }
+      }
+    });
+  }
+
+  for (const [label, tail] of [
+    ['a table of its own with as many columns', ['', HEADER_5, DELIM_5, ...rows5(2, 100)]],
+    ['a one-pipe note', ['', '| see the archive']],
+    ['a pipe line with another number of cells', ['', '| see | the archive |']],
+  ]) {
+    test(`${label} after the table does not count as a split`, () => {
+      const result = pruneQuickTaskRows(stateWith(HEADER_5, DELIM_5, [...rows5(3), ...tail]), 1);
+      assert.equal(result.ok, true, result.reason);
+      assert.deepEqual(result.value.archived, rows5(2));
+      assert.equal(result.value.content, stateWith(HEADER_5, DELIM_5, [...rows5(1, 3), ...tail]));
+    });
+  }
 
   test('suffixed sections: only the first recognized table is pruned, an older (v1.0) table is left alone', () => {
     const legacy = ['### Quick Tasks Completed (v1.0)', '', HEADER_5, DELIM_5, ...rows5(3, 100), ''];

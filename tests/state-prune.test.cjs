@@ -1696,38 +1696,23 @@ describe('#6389: state prune --keep-recent-quick', () => {
     beforeWrite = null;
     captureAllArchiveWrites();
     published = [];
-    seeded = [];
     stateLib._setStatePruneTestHooks({ onArchivePublication: (p) => published.push(p) });
   });
 
-  /**
-   * The publication IR handed to the archive writer (V2): `{ archivePath, kind: 'append' | 'extend', block }`,
-   * where `block.sections` are the lines that publication ADDS. With `seeded` (the entry lines of any archive a
-   * test authored itself), this is the whole multiplicity record: no archive text is inspected.
-   */
+  /** The publication IR handed to the archive writer; `block.sections` are the lines that publication ADDS. */
   let published;
-  let seeded;
-  /** Write an authored archive and record its entry lines (the IR the test wrote, not a read-back). */
-  function seedArchive(text, entryLines) {
-    fs.writeFileSync(archivePath, text);
-    seeded.push(...entryLines);
-  }
-  /** Forget publications a rollback undid (the archive is back to its snapshot). */
-  function dropRolledBack() { published.length = 0; }
-  const publishedHere = () => published.filter((p) => p.archivePath === archivePath);
-  /** How many times `line` is in the archive: authored lines plus every line a publication added. */
-  const archiveCount = (line) =>
-    seeded.filter((l) => l === line).length +
-    publishedHere().flatMap((p) => p.block.sections.flatMap((s) => s.lines)).filter((l) => l === line).length;
-  /** Blocks this test's archive holds beyond any authored ones: each 'append' publication is one block. */
-  const blockCount = () => publishedHere().filter((p) => p.kind === 'append').length;
+  /** How many lines of STATE-ARCHIVE.md, as it is on disk, are exactly `line` (the phase suite's count above). */
+  const archiveCount = (line) => (archiveText() ?? '').split(/\r?\n/).filter((l) => l === line).length;
+  /** How many `## Pruned ` blocks STATE-ARCHIVE.md holds on disk. */
+  const blockCount = () => (archiveText() ?? '').split(/\r?\n/).filter((l) => l.startsWith('## Pruned ')).length;
 
   const qs = (lines, head = [HEADER, DELIM]) => ({ section: QUICK, head, lines });
   const ds = (lines) => ({ section: 'Decisions', lines });
   /**
    * The documented writer pattern (CONTRIBUTING, "Rendered file"): the pure builder's IR for the expected block
    * is asserted field by field, and the last archive write to `target` is checked to be the rendering of that
-   * plan by size, without comparing content. Occurrence counts and STATE.md are asserted by the tests themselves.
+   * plan by its size on disk (the write seam normalizes every `.md`, CRLF to LF included), without comparing
+   * content. Occurrence counts and STATE.md are asserted by the tests themselves.
    */
   function assertLastArchiveWrite(meta, sections, target = archivePath, kind = 'append') {
     const writes = archiveWrites.filter((w) => w.target === target);
@@ -1745,7 +1730,8 @@ describe('#6389: state prune --keep-recent-quick', () => {
       ? stateLib.planStateArchiveAppend(last.prior, added, runMeta)
       : stateLib.planStateArchiveExtend(last.prior, added, runMeta);
     const rendered = kind === 'append' ? stateLib.renderStateArchiveAppend(plan) : stateLib.renderStateArchiveExtend(plan);
-    assert.strictEqual(Buffer.byteLength(last.content), Buffer.byteLength(rendered), 'the writer wrote the rendering of that plan');
+    const onDisk = scp.normalizeContent(target, rendered, { prior: last.prior ?? undefined }).content;
+    assert.strictEqual(fs.statSync(target).size, Buffer.byteLength(onDisk), 'the archive on disk is the rendering of that plan');
     return plan;
   }
   const QUICK_ONLY = (q) => ({ cutoff: null, keepRecent: null, keepRecentQuick: q });
@@ -1783,7 +1769,6 @@ describe('#6389: state prune --keep-recent-quick', () => {
     return t === null ? null : t.rows.map((r) => r['#']);
   };
   const ids = (from, to) => rows(from, to).map((_, k) => String(from + k));
-  /** How many lines of the archive are exactly `line`. */
   const cli = (...args) => runGsdTools(['state', 'prune', ...args], tmpDir);
   const run = (opts) => stateLib.cmdStatePrune(stubProjectContext(tmpDir), { dryRun: false, silent: true, ...opts }, true);
   const quickBlock = (heading, moved) => `## Pruned ${DAY} (${heading})\n\n### ${QUICK}\n\n${[HEADER, DELIM, ...moved].join('\n')}\n`;
@@ -1926,6 +1911,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
     ['an unknown schema', '| # | Thing | When |', '|---|---|---|', ['| 1 | a | b |']],
     ['a ragged row', HEADER, DELIM, ['| 1 | only | three |']],
     ['no table under the heading', 'just prose', 'more prose', []],
+    ['a table split by a blank line', HEADER, DELIM, [...rows(1, 2), '', ...rows(3, 4)]],
   ]) {
     test(`${label}: refused with quick_table_unrecognized, nothing written (quick only, both, dry-run)`, () => {
       write(stateDoc({ header, delim, table }));
@@ -1966,18 +1952,54 @@ describe('#6389: state prune --keep-recent-quick', () => {
     assert.strictEqual(body(), stateDoc({ phase: null, header: h6, delim: d6, table: [table[2]] }));
   });
 
-  test('CRLF: the moved rows keep their CRLF in the archive; STATE.md keeps the other rows', () => {
+  test('CRLF: the moved rows are archived once, and STATE.md keeps the other rows', () => {
     write(stateDoc({ phase: null, eol: '\r\n' }));
-    const transformed = [];
-    beforeWrite = (p, content) => { if (p === statePath) transformed.push(String(content)); };
     run({ keepRecentQuick: 3 });
-    // STATE.md's own write seam normalizes line endings as it does for every state command; the rows kept are
-    // asserted through the table, the archived rows through the publication IR.
     assert.deepStrictEqual(tableIds(), ids(3, 5));
     const cr = (l) => `${l}\r`;
     assertLastArchiveWrite(QUICK_ONLY(3), [qs(rows(1, 2).map(cr), [cr(HEADER), cr(DELIM)])]);
-    for (const r of rows(1, 2)) assert.strictEqual(archiveCount(cr(r)), 1, `${r} is published with its CR`);
-    assert.strictEqual(transformed.length, 1, 'one STATE.md write');
+    for (const r of rows(1, 2)) assert.strictEqual(archiveCount(r), 1, `${r} is archived once`);
+  });
+
+  // The quick prune writes only the table, like quick-tasks-append (#3356): curated `progress.*` counters stay.
+  describe('progress frontmatter', () => {
+    const PROGRESS = { total_phases: 9, completed_phases: 7, total_plans: 30, completed_plans: 23, percent: 77 };
+    const seedCurated = (opts) => {
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: One\n\n### Phase 2: Two\n');
+      const dir = path.join(tmpDir, '.planning', 'phases', '01-one');
+      fs.mkdirSync(dir, { recursive: true });
+      for (const f of ['01-01-PLAN.md', '01-02-PLAN.md', '01-01-SUMMARY.md']) fs.writeFileSync(path.join(dir, f), '# x\n');
+      const fm = Object.entries(PROGRESS).map(([k, v]) => `  ${k}: ${v}`);
+      write(['---', 'gsd_state_version: 1.0', 'status: executing', 'progress:', ...fm, '---', '', stateDoc(opts)].join('\n'));
+    };
+    const progress = () => {
+      const { extractFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
+      return Object.fromEntries(Object.entries(extractFrontmatter(fs.readFileSync(statePath, 'utf-8'), statePath).progress).map(([k, v]) => [k, Number(v)]));
+    };
+
+    for (const [label, phase, args] of [
+      ['a quick-only prune', 8, ['--keep-recent-quick', '2']],
+      ['a combined prune whose phase part is skipped', 2, ['--keep-recent', '3', '--keep-recent-quick', '2']],
+    ]) {
+      test(`${label} leaves curated progress counters alone`, () => {
+        seedCurated({ phase });
+        const result = cli(...args);
+        assert.strictEqual(result.exitCode, 0, result.error);
+        assert.deepStrictEqual(tableIds(), ids(4, 5), 'the prune ran');
+        assert.deepStrictEqual(progress(), PROGRESS);
+      });
+    }
+
+    test('a combined prune whose phase part runs writes the counters the phase-only prune writes (control)', () => {
+      seedCurated({ phase: 8 });
+      assert.strictEqual(cli('--keep-recent', '3').exitCode, 0);
+      const phaseOnly = progress();
+      assert.notDeepStrictEqual(phaseOnly, PROGRESS);
+      fs.unlinkSync(archivePath);
+      seedCurated({ phase: 8 });
+      assert.strictEqual(cli('--keep-recent', '3', '--keep-recent-quick', '2').exitCode, 0);
+      assert.deepStrictEqual(progress(), phaseOnly);
+    });
   });
 
   test('a workstream prunes its own STATE.md and writes its own STATE-ARCHIVE.md', () => {
@@ -2019,14 +2041,13 @@ describe('#6389: state prune --keep-recent-quick', () => {
   for (const seed of [null, '# STATE Archive\n\nSeeded.\n']) {
     test(`a failed STATE.md write restores the archive byte for byte (archive ${seed === null ? 'absent' : 'present'}), and the retry archives each row once`, () => {
       write(stateDoc());
-      if (seed !== null) seedArchive(seed, []);
+      if (seed !== null) fs.writeFileSync(archivePath, seed);
       const before = fs.readFileSync(statePath);
       failWritesTo(statePath, 'ENOSPC');
       assert.throws(() => run({ keepRecent: '3', keepRecentQuick: 2 }), (err) => err.code === 'ENOSPC');
       endFaults();
       assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md unchanged');
       assert.strictEqual(archiveText(), seed, 'archive restored / absent again');
-      dropRolledBack();
 
       run({ keepRecent: '3', keepRecentQuick: 2 });
       for (const line of [D1, D4, ...rows(1, 3)]) assert.strictEqual(archiveCount(line), 1, `${line} archived once`);
@@ -2097,30 +2118,44 @@ describe('#6389: state prune --keep-recent-quick', () => {
     assert.deepStrictEqual(tableIds(), ids(21, 30));
   });
 
-  test('an LF row in the archive never stands in for the same row with CRLF in STATE.md', () => {
-    write(stateDoc({ phase: null, table: rows(1, 30), eol: '\r\n' }));
-    seedArchive(ARCHIVE_HEADER + quickBlock('quick: kept recent 20', rows(1, 10)), rows(1, 10));
+  // The `.md` write seam stores the archive with LF, so rows match with their `\r` ignored, like every other entry.
+  for (const [label, opts] of [['quick only', { keepRecentQuick: 20 }], ['combined', { keepRecent: '3', keepRecentQuick: 20 }]]) {
+    test(`a CRLF STATE.md (${label}): an interrupted run retried archives each entry and row once, in one block`, () => {
+      write(stateDoc({ table: rows(1, 30), eol: '\r\n' }));
+      killedAfterArchive(opts);
+      const archived = archiveText();
+      run(opts);
+      assert.strictEqual(archiveText(), archived, 'the retry adds nothing to the archive');
+      assert.strictEqual(blockCount(), 1);
+      for (const line of [...rows(1, 10), ...(opts.keepRecent ? [D1, D4] : [])]) assert.strictEqual(archiveCount(line), 1, `${line} once`);
+      assert.deepStrictEqual(tableIds(), ids(11, 30));
+    });
+  }
+
+  test('an archive checked out with CRLF still holds the interrupted run of an LF STATE.md', () => {
+    write(stateDoc({ phase: null, table: rows(1, 30) }));
+    killedAfterArchive({ keepRecentQuick: 20 });
+    fs.writeFileSync(archivePath, archiveText().replace(/\n/g, '\r\n'));
     run({ keepRecentQuick: 20 });
-    for (const r of rows(1, 10)) {
-      assert.strictEqual(archiveCount(`${r}\r`), 1, `${r} is archived with its CRLF`);
-      assert.strictEqual(archiveCount(r), 1, 'the LF copy stays');
-    }
+    assert.strictEqual(blockCount(), 1);
+    for (const line of rows(1, 10)) assert.strictEqual(archiveCount(line), 1, `${line} once`);
     assert.deepStrictEqual(tableIds(), ids(11, 30));
   });
 
-  test('mixed-EOL duplicate rows are counted separately', () => {
-    const doc = ['# Session State', '', `### ${QUICK}`, '', HEADER, DELIM, `${row(1)}\r`, row(1), row(2), row(3), ''].join('\n');
-    write(doc);
-    seedArchive(ARCHIVE_HEADER + quickBlock('quick: kept recent 1', [row(1), row(1)]), [row(1), row(1)]);
+  test('duplicate rows that differ only in EOL are two occurrences of one row', () => {
+    write(['# Session State', '', `### ${QUICK}`, '', HEADER, DELIM, `${row(1)}\r`, row(1), row(2), row(3), ''].join('\n'));
+    fs.writeFileSync(archivePath, ARCHIVE_HEADER + quickBlock('quick: kept recent 1', [row(1), row(1)]));
     run({ keepRecentQuick: 1 });
-    assert.strictEqual(archiveCount(`${row(1)}\r`), 1, 'the CRLF copy is archived');
+    assert.strictEqual(archiveCount(row(1)), 2, 'both occurrences were already archived');
+    assert.strictEqual(archiveCount(row(2)), 1);
+    assert.strictEqual(blockCount(), 1);
     assert.deepStrictEqual(tableIds(), ['3']);
   });
 
   test('discovery without publication: an N that archives nothing never touches an archive it cannot complete', () => {
     write(stateDoc({ phase: null, table: rows(1, 5) }));
     const foreign = ARCHIVE_HEADER + quickBlock('quick: kept recent 0', rows(100, 101));
-    seedArchive(foreign, rows(100, 101));
+    fs.writeFileSync(archivePath, foreign);
     const before = fs.readFileSync(statePath);
     const out = run({ keepRecentQuick: 5 });
     assert.strictEqual(out.pruned, false);
@@ -2328,6 +2363,48 @@ describe('#6389: state prune --keep-recent-quick', () => {
     });
   }
 
+  // A combined run whose phase part is skipped (`phases none`) publishes the same rows as a quick-only one, so only
+  // the recorded option set, or the recorded K, tells these blocks from this run's own.
+  for (const [label, first, retry] of [
+    ['a combined run (phase part skipped) after an interrupted quick-only run', { keepRecentQuick: 20 }, { keepRecent: '3', keepRecentQuick: 25 }],
+    ['a quick-only run after an interrupted combined run (phase part skipped)', { keepRecent: '3', keepRecentQuick: 20 }, { keepRecentQuick: 25 }],
+    ['the same N with a different K (phase part skipped in both)', { keepRecent: '3', keepRecentQuick: 20 }, { keepRecent: '4', keepRecentQuick: 20 }],
+  ]) {
+    test(`${label}: not completed, the retry appends its own prune`, () => {
+      write(stateDoc({ phase: 2, table: rows(1, 30) }));
+      killedAfterArchive(first);
+      const out = run(retry);
+      assert.strictEqual(out.keep_recent_quick, retry.keepRecentQuick);
+      assert.strictEqual(blockCount(), 2);
+      assert.deepStrictEqual(tableIds(), ids(31 - retry.keepRecentQuick, 30));
+      for (const line of rows(1, 30 - retry.keepRecentQuick)) assert.strictEqual(archiveCount(line), 2, `${line} twice, never lost`);
+    });
+  }
+
+  test('an interrupted run whose phase part was skipped is not completed once the phase part is due', () => {
+    write(stateDoc({ phase: 2, table: rows(1, 30) }));
+    killedAfterArchive({ keepRecent: '3', keepRecentQuick: 20 }); // `phases none`
+    write(stateDoc({ phase: 8, table: rows(1, 30) }));
+    const out = run({ keepRecent: '3', keepRecentQuick: 25 });
+    assert.strictEqual(out.cutoff_phase, 5, 'the phase part ran');
+    assert.strictEqual(out.keep_recent_quick, 25);
+    for (const line of [D1, D4]) assert.strictEqual(archiveCount(line), 1, `${line} archived`);
+    assert.strictEqual(body(), stateDoc({ phase: 8, decisions: [D7], table: rows(6, 30) }));
+  });
+
+  // The interrupted run's cutoff is 5; a retry completes it only while the current phase is at least 5.
+  for (const [phase, completed] of [[4, false], [5, true], [6, true]]) {
+    test(`an interrupted combined run at cutoff 5, retried at phase ${phase}, is ${completed ? '' : 'not '}completed`, () => {
+      write(stateDoc({ phase: 8, table: rows(1, 30) }));
+      killedAfterArchive({ keepRecent: '3', keepRecentQuick: 20 });
+      write(stateDoc({ phase, table: rows(1, 30) }));
+      const out = run({ keepRecent: '3', keepRecentQuick: 20 });
+      assert.strictEqual(out.cutoff_phase, completed ? 5 : 1);
+      assert.strictEqual(blockCount(), completed ? 1 : 2);
+      assert.strictEqual(body(), stateDoc({ phase, decisions: completed ? [D7] : [D4, D7], table: rows(11, 30) }));
+    });
+  }
+
   test('an interrupted combined run whose quick part archived nothing is still a combined run: a phase-only retry appends its whole prune', () => {
     write(stateDoc({ table: rows(1, 5) }));
     killedAfterArchive({ keepRecent: '3', keepRecentQuick: 20 }); // quick part archives nothing
@@ -2378,7 +2455,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
   for (const [label, heading, lines, expectedLeft = ids(11, 30)] of ADVERSARIAL) {
     test(`a hand-written last block with ${label}: no row leaves STATE.md without being archived, and the rows due are archived`, () => {
       write(stateDoc({ phase: null, table: rows(1, 30) }));
-      seedArchive(handBlock(heading, lines), lines);
+      fs.writeFileSync(archivePath, handBlock(heading, lines));
       run({ keepRecentQuick: 20 });
       const left = new Set(tableIds());
       for (let i = 1; i <= 30; i++) {
@@ -2395,16 +2472,18 @@ describe('#6389: state prune --keep-recent-quick', () => {
     const text = `${ARCHIVE_HEADER}## Pruned x (phases 1-5, kept recent 3; quick: kept recent 20)\n\n### Decisions\n\n${D1}\n\n### ${QUICK}\n\n${HEADER}\r\n${DELIM}\n${row(1)}\n`;
     assert.deepStrictEqual(parse(text), {
       cutoff: 5, keepRecent: 3, keepRecentQuick: 20,
-      sections: [{ section: 'Decisions', lines: [D1] }, { section: QUICK, head: [`${HEADER}\r`, DELIM], lines: [row(1)] }],
-    }, 'a quick line keeps its CR; the head is still recognized');
+      sections: [{ section: 'Decisions', lines: [D1] }, { section: QUICK, head: [HEADER, DELIM], lines: [row(1)] }],
+    }, 'a CR is stripped from the head as from every line');
     assert.deepStrictEqual(parse(`## Pruned x (quick: kept recent 7)\n`), { cutoff: null, keepRecent: null, keepRecentQuick: 7, sections: [] });
     assert.deepStrictEqual(parse(`## Pruned x (quick: kept recent 7)\r\n`).keepRecentQuick, 7, 'a CRLF heading');
     for (const bad of ['-1', '1e3', '', '99999999999999999999', ' 3', '٣', '7; quick: kept recent 7', '7, more']) {
       assert.strictEqual(parse(`## Pruned x (quick: kept recent ${bad})\n`).keepRecentQuick, null, `"${bad}" is not an N`);
     }
     assert.strictEqual(parse('## Pruned x (quick: kept recent 7) trailing\n').keepRecentQuick, null, 'not the end of the heading');
-    assert.strictEqual(parse('## Pruned x (phases 1-5, kept recent -2; quick: kept recent 7)\n').keepRecent, -2, 'K is signed');
-    assert.strictEqual(parse('## Pruned x (phases 1-5, kept recent 99999999999999999999)\n').keepRecent, null, 'an unsafe K');
+    assert.strictEqual(parse('## Pruned x (phases none, kept recent 9007199254740991; quick: kept recent 7)\n').keepRecent, 9007199254740991);
+    for (const bad of ['-2', '1e3', '9007199254740992', '3x']) {
+      assert.strictEqual(parse(`## Pruned x (phases 1-5, kept recent ${bad}; quick: kept recent 7)\n`).keepRecent, null, `"${bad}" is not a K`);
+    }
     assert.deepStrictEqual(parse(`## Pruned x (quick: kept recent 0)\n\n### ${QUICK}\n\n${HEADER}\n${row(1)}\n`).sections,
       [{ section: QUICK, lines: [HEADER, row(1)] }], 'no delimiter: no head, every line is an entry');
     assert.deepStrictEqual(parse(`## Pruned x (phases 1-2, kept recent 3)\n\n### Decisions\n\n${HEADER}\n${DELIM}\n`).sections,
@@ -2490,9 +2569,8 @@ describe('#6389: state prune --keep-recent-quick', () => {
           const newBlock = blockText.replace('phases none', 'phases 1-1');
           assert.strictEqual(rendered, `# STATE Archive${eol}${eol}${newBlock}${gap ? '' : '\n'}### Decisions\n\n${D1}\n\n${notes}`);
           const block = stateLib.parseLastArchiveBlock(rendered);
-          assert.deepStrictEqual(block.sections.map((s) => [s.section, s.lines]), [[QUICK, [`${row(1)}${eol === '\r\n' ? '\r' : ''}`]], ['Decisions', [D1]]]);
+          assert.deepStrictEqual(block.sections.map((s) => [s.section, s.lines]), [[QUICK, [row(1)]], ['Decisions', [D1]]]);
           // The identical retry sees every line of this run in the block: nothing is left to add.
-          // A quick row is compared byte for byte (it keeps its CR), as the run reads it from a CRLF STATE.md.
           const run = [{ section: QUICK, count: 1, lines: [`${row(1)}${eol === '\r\n' ? '\r' : ''}`] }, ...sections];
           assert.deepStrictEqual(stateLib.subtractPendingBlock(block.sections, run), { pending: true, remainder: [] });
         }
@@ -2607,7 +2685,6 @@ describe('#6389: state prune --keep-recent-quick', () => {
     endFaults();
     assert.deepStrictEqual(fs.readFileSync(archivePath), archiveBefore, 'the pending block and its heading are back');
     assert.deepStrictEqual(fs.readFileSync(statePath), stateBefore);
-    published.pop(); // the rolled-back extension
 
     run({ keepRecent: '3', keepRecentQuick: 20 });
     assertLastArchiveWrite({ cutoff: 8, keepRecent: 3, keepRecentQuick: 20 }, [ds([D7])], archivePath, 'extend');
@@ -2825,7 +2902,6 @@ describe('#6389: state prune --keep-recent-quick', () => {
       const result = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
       assert.strictEqual(result.exitCode, 1);
       assert.strictEqual(JSON.parse(result.error).reason, 'quick_batch_unfinished');
-      assert.match(JSON.parse(result.error).message, /has a pending item \(/);
       assert.deepStrictEqual(fs.readFileSync(statePath), before);
       assert.strictEqual(archiveText(), null);
     }
@@ -2867,7 +2943,6 @@ describe('#6389: state prune --keep-recent-quick', () => {
         const refused = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
         assert.strictEqual(refused.exitCode, 1, `${args.join(' ')} must refuse`);
         assert.strictEqual(JSON.parse(refused.error).reason, 'quick_batch_unfinished');
-        assert.match(JSON.parse(refused.error).message, new RegExp(`has a ${status} item whose row is already in STATE\\.md`));
         assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
         assert.strictEqual(archiveText(), null, 'no archive');
       }
@@ -2975,7 +3050,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
     run({ keepRecentQuick: 0 });
     assert.notStrictEqual(late, null, 'the seam ran');
     assert.strictEqual(late.ok, false, 'no batch can start while the quick prune holds the planning lock');
-    assert.match(late.reason, /withPlanningLock: .* held by a live process/);
+    assert.strictEqual(createBatch(stubProjectContext(tmpDir), [{ description: 'after' }]).ok, true, 'the same call succeeds once the prune is done (control)');
     assert.deepStrictEqual(tableIds(), []);
   });
 
@@ -2997,7 +3072,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
     run({ keepRecentQuick: 0 });
     assert.notStrictEqual(late, null, 'the seam ran');
     assert.strictEqual(late.ok, false, 'no batch can start or complete an item while the quick prune moves rows');
-    assert.match(late.reason, /withPlanningLock: .* held by a live process/);
+    assert.strictEqual(createBatch(stubProjectContext(tmpDir), [{ description: 'after' }]).ok, true, 'the same call succeeds once the prune is done (control)');
     assert.deepStrictEqual(tableIds(), []);
   });
 

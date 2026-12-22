@@ -960,6 +960,40 @@ describe('#6530 quick-tasks-append writes no second row for an existing quick id
     assert.equal(fs.readFileSync(statePath(), 'utf8'), before);
   });
 
+  // #6389: `state prune --keep-recent-quick` moves rows to STATE-ARCHIVE.md. A resumed task is still recorded there.
+  describe('a row moved to STATE-ARCHIVE.md by the quick prune', () => {
+    const link = (name) => `[${name}](./quick/${name}/)`;
+    const prune = () => {
+      const result = runGsdTools(['state', 'prune', '--keep-recent-quick', '1'], tmpDir);
+      assert.ok(result.success, result.error);
+      assert.equal(JSON.parse(result.output).total_archived, 1);
+    };
+    beforeEach(() => {
+      for (const name of ['260101-abc-fix-login', '260101-abc-other']) {
+        makeTask(tmpDir, name, { '260101-abc-PLAN.md': '# plan\n', '260101-abc-SUMMARY.md': '---\nstatus: complete\n---\n' });
+      }
+      writeState([['260101-abc', link('260101-abc-fix-login')], ['260102-def', link('260102-def-newer')]]);
+    });
+
+    test('init.quick --resume still reports the task as recorded, and only that task', () => {
+      prune();
+      assert.equal(okJson(initQuick(tmpDir, ['--resume', 'fix-login'])).resume.state_row, true);
+      assert.equal(okJson(initQuick(tmpDir, ['--resume', 'other'])).resume.state_row, false, 'the shared id alone is not a row');
+    });
+
+    test('a workstream reads its own archive, never the root one', () => {
+      prune();
+      makeTask(tmpDir, '260101-abc-fix-login', {}, quickRoot(tmpDir, 'alpha'));
+      assert.equal(okJson(initQuick(tmpDir, ['--resume', 'fix-login'], { GSD_WORKSTREAM: 'alpha' })).resume.state_row, false);
+    });
+
+    // Documented limit: the append checks STATE.md only.
+    test('quick-tasks-append called by hand for the pruned task appends a row again', () => {
+      prune();
+      assert.notEqual(okJson(append('--quick-id', '260101-abc', '--slug', 'fix-login')).skipped, true);
+    });
+  });
+
   test('(control) a new quick id, or no quick id, appends a row', () => {
     writeState([['260101-abc', '[260101-abc-fix-login](./quick/260101-abc-fix-login/)']]);
     const before = fs.readFileSync(statePath(), 'utf8');
