@@ -1871,9 +1871,9 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
     });
   }
 
-  for (const line of ['total: 3   # test 2 moved here', 'pending: 2 (one waits on the device)', 'passed: one']) {
+  for (const line of ['total: 3   # test 2 moved here', 'pending: 2 (one waits on the device)', 'passed: one', 'pending: [2 - one waits on the device]', 'Total: 3   # note', '- total: 3 (note)', 'pending: 2\n  (one waits on the device)']) {
     test(`a Summary count line with other text on it (\`${line}\`) is refused, not dropped`, (t) => {
-      const start = BASE.replace(new RegExp(`^${line.split(':')[0]}: \\d+$`, 'm'), line);
+      const start = BASE.replace(new RegExp(`^${line.split(':')[0].replace('- ', '')}: \\d+$`, 'im'), line);
       assert.ok(start.includes(line));
       const s = setup(t, start);
       assert.equal(refusalOf(record(s.dir, [REL, '2', '--result', 'pass'])), R().MALFORMED_SECTION);
@@ -1902,13 +1902,42 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
     }
   });
 
-  test('a repeated deferral whose only follow-up is worded differently stays a no-op', (t) => {
-    const start = doc({ rows: { 2: DEFER2 }, sum: [3, 1, 0, 1, 1, 0], tail: deferredSection(...followUp(2, 'maybe later')) });
-    const s = setup(t, start);
-    const r = record(s.dir, [REL, '2', '--result', 'skipped', '--deferred', '--reason', 'later']);
+  test('a deferral whose only follow-up is another one: recording it again writes its entry, and --replace then removes that one', (t) => {
+    const other = followUp(2, 'add dark mode');
+    const s = setup(t, doc({ rows: { 2: DEFER2 }, sum: [3, 1, 0, 1, 1, 0], tail: deferredSection(...other) }));
+    const deferral = [REL, '2', '--result', 'skipped', '--deferred', '--reason', 'later'];
+    const r = record(s.dir, deferral);
     assert.ok(r.success, r.error);
-    assert.equal(r.json.changed, false);
-    assert.equal(s.read(), start);
+    assert.equal(r.json.changed, true);
+    assert.ok(s.read().includes([...other, ...followUp(2, 'later').slice(0, 2)].join('\n')));
+    assert.equal(record(s.dir, deferral).json.changed, false);
+    const undone = record(s.dir, [REL, '2', '--result', 'pass', '--replace']);
+    assert.ok(undone.success, undone.error);
+    const out = s.read();
+    assert.equal(out, doc({ updated: frontmatterOf(out).updated, rows: { 2: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0], tail: deferredSection(...other) }));
+  });
+
+  const FIXED = { clock: () => new Date('2026-05-05T00:00:00Z') };
+  // The verb must find the entry it wrote, whatever the reason.
+  test('--replace undoes a deferral the verb wrote, whatever its reason', () => {
+    const { recordUatResult } = lib();
+    const other = followUp(2, 'by hand');
+    for (const eol of ['\n', '\r\n']) {
+      const start = doc({ tail: deferredSection(...other) }).replace(/\n/g, eol);
+      const passed = recordUatResult(start, { test: 2, result: 'pass', phaseNum: '05' }, FIXED).content;
+      for (const reason of [' later', '\nlater on\n', ': later', '  : x', 'say "x"', '"x"', "'x'", 'x"', "x'", 'back\\', '<!-- x -->', 'a # b', 'Deferred follow-up: twice', 'later  ']) {
+        const deferred = recordUatResult(start, { test: 2, result: 'skipped', deferred: true, reason, phaseNum: '05' }, FIXED).content;
+        assert.notEqual(deferred, start);
+        assert.equal(recordUatResult(deferred, { test: 2, result: 'pass', phaseNum: '05', replace: true }, FIXED).content, passed, JSON.stringify(reason));
+      }
+    }
+  });
+
+  test('--replace finds a hand-written follow-up in single quotes', (t) => {
+    const s = setup(t, doc({ rows: { 2: ["result: skipped", "reason: 'Deferred follow-up: later'"] }, sum: [3, 1, 0, 1, 1, 0], tail: deferredSection('- test: 2', "  idea: 'later'", '  deferred_at: 2026-11-01') }));
+    const r = record(s.dir, [REL, '2', '--result', 'pass', '--replace']);
+    assert.ok(r.success, r.error);
+    assert.equal(s.read().includes('later'), false);
   });
 
   test('the write check refuses a candidate that lost unowned text of the row or of a list section', () => {
