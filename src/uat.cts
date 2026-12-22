@@ -1180,16 +1180,33 @@ function rowResultToken(maskedBlock: string): string | null {
 
 interface RowAnalysis {
   lines: string[];
-  /** Owned key → its line within `lines`. */
-  owned: Map<string, number>;
+  /** Owned key → its line span `[start, end)` within `lines`. */
+  owned: Map<string, { start: number; end: number }>;
   resultToken: string;
 }
 
 /**
+ * How many of `below` (the masked lines under an owned `key:` line) belong to its `value`: the
+ * directly following indented lines when they are a `|`/`>` block with no line indented less than
+ * its first, or finish a quote that closes at the end of the last one. Otherwise 0: a plain value, an
+ * indentation indicator (`|4`) or text after the closing quote leaves open whose the lines are.
+ */
+function ownedValueLines(value: string, below: string[]): number {
+  const stop = below.findIndex((line) => !/^[ \t]+\S/.test(line));
+  const body = stop === -1 ? below : below.slice(0, stop);
+  if (body.length === 0) return 0;
+  const indent = body[0].match(/^[ \t]+/)![0];
+  const isBlock = /^[ \t]*[|>][+-]?[ \t]*\r?$/.test(value) && body.every((line) => line.startsWith(indent));
+  const isQuoted = /^[ \t]*(?:"(?:[^"\\]|\\[^])*"|'(?:[^']|'')*')[ \t]*\r?$/.test([value, ...body].join('\n'));
+  return isBlock || isQuoted ? body.length : 0;
+}
+
+/**
  * Split a row block into lines and find the owned fields, in the masked view: each is one column-0
- * `key:` line, which is how the verb writes it. Indented text directly below one, or below a `|`/`>`
- * header or an open quote after blank lines, could be the value's or the tester's and is refused;
- * other text after a blank line is kept. Owned keys are matched in any case (`RESULT:` is a
+ * `key:` line, which is how the verb writes it, plus the indented lines directly below it when YAML
+ * fixes where the value ends (ownedValueLines). Other indented text directly below one, or below a
+ * `|`/`>` header or an open quote after blank lines, could be the value's or the tester's and is
+ * refused; other text after a blank line is kept. Owned keys are matched in any case (`RESULT:` is a
  * `result:` line to both readers). Refuses a row whose `result` line is missing, that declares an
  * owned key twice (in the masked view, the raw text or with a line's comments removed), or that
  * holds a column-0 fence (its lines could not be told apart from structure). An owned line with
@@ -1203,7 +1220,7 @@ function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis 
   };
   const lines = block.split('\n');
   const masked = maskedBlock.split('\n');
-  const owned = new Map<string, number>();
+  const owned = new Map<string, { start: number; end: number }>();
   const blank = (line: string): boolean => line.replace(/\r$/, '').trim() === '';
   const ownedKey = (line: string): string | undefined => {
     const key = line.match(/^([A-Za-z_][\w-]*):/)?.[1]?.toLowerCase();
@@ -1214,15 +1231,19 @@ function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis 
     if (/^(?:`{3,}|~{3,})/.test(line)) malformed('a fenced block inside the row');
     const key = ownedKey(line);
     if (!key) continue;
-    if (lines[i] !== masked[i]) malformed(`an HTML comment on the \`${key}:\` field, which the verb rewrites`);
-    let next = i + 1;
-    while (next < masked.length && blank(masked[next])) next += 1;
     const value = line.slice(line.indexOf(':') + 1);
+    const end = i + 1 + ownedValueLines(value, masked.slice(i + 1));
+    for (let j = i; j < end; j += 1) {
+      if (lines[j] !== masked[j]) malformed(`an HTML comment on the \`${key}:\` field, which the verb rewrites`);
+    }
+    let next = end;
+    while (next < masked.length && blank(masked[next])) next += 1;
     const continues = SCALAR_HEADER_RE.test(value) || /^\s*(?:"(?:[^"\\]|\\.)*|'(?:[^']|'')*)$/.test(value);
-    if (/^[ \t]/.test(masked[next] ?? '') && (next === i + 1 || continues)) {
+    if (/^[ \t]/.test(masked[next] ?? '') && (next === end || continues)) {
       malformed(`indented text below the \`${key}:\` line, which may be the field's or a note; write the field on one line, or start the note at the first column`);
     }
-    owned.set(key, i);
+    owned.set(key, { start: i, end });
+    i = end - 1;
   }
   // Each owned key is declared once: in the masked view, in the raw text (audit-uat reads comments
   // as text) and with the line's comments removed (as the gate's comment stripping exposes them).
@@ -1237,20 +1258,20 @@ function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis 
   }
   const resultLine = owned.get('result');
   if (resultLine === undefined) malformed('no `result:` line');
-  const resultToken = resultLineToken(masked[resultLine!]);
+  const resultToken = resultLineToken(masked[resultLine!.start]);
   if (!resultToken) malformed('an empty `result:` line');
   return { lines, owned, resultToken: resultToken! };
 }
 
-/** The row block with its owned lines replaced by `newLines` at the `result:` line. */
+/** The row block with its owned spans replaced by `newLines` at the `result:` line. */
 function rewriteRow(row: RowAnalysis, newLines: string[], eol: string): string {
   const cr = eol === '\r\n' ? '\r' : '';
-  const resultLine = row.owned.get('result');
-  const owned = new Set(row.owned.values());
+  const resultLine = row.owned.get('result')!.start;
+  const owned = new Set([...row.owned.values()].flatMap(({ start, end }) => Array.from({ length: end - start }, (_, i) => start + i)));
   const out = row.lines.flatMap((line, i) => (i === resultLine ? newLines.map((l) => l + cr) : owned.has(i) ? [] : [line]));
   // A row that runs to the end of the file stops before its last line's ending, which follows the
   // block: a last line the verb wrote then takes none of its own.
-  if (row.lines.slice(resultLine! + 1).every((_, i) => owned.has(resultLine! + 1 + i))) out.push(out.pop()!.replace(/\r$/, ''));
+  if (row.lines.slice(resultLine + 1).every((_, i) => owned.has(resultLine + 1 + i))) out.push(out.pop()!.replace(/\r$/, ''));
   return out.join('\n');
 }
 
@@ -1608,9 +1629,16 @@ function withoutTrailingBlankLines(text: string): string {
   return lines.join('\n').replace(/\r$/, '');
 }
 
-/** A row without its owned `key:` lines; every other line counts, whatever field it follows. */
+/**
+ * A row without its owned fields: each `key:` line and, for a `|`/`>` block or a quote that closes
+ * on a later line, that value's lines (apart from ownedValueLines, whose spans it checks).
+ */
 function unownedRowText(row: string): string {
-  return withoutTrailingBlankLines(row.replace(new RegExp(`^(?:${[...ROW_OWNED_KEYS].join('|')}):[^\\n]*\\n?`, 'gim'), ''));
+  const block = String.raw`[|>][+-]?[ \t]*\r?\n([ \t]+)\S[^\n]*(?:\n\1[ \t]*\S[^\n]*)*`;
+  const fold = String.raw`\r?\n[ \t]+(?=\S)`;
+  const quoted = String.raw`(?:"(?:[^"\\\r\n]|\\.|\\?${fold})*"|'(?:[^'\r\n]|''|${fold})*')[ \t]*\r?$`;
+  const owned = new RegExp(`^(?:${[...ROW_OWNED_KEYS].join('|')}):[ \\t]*(?:${block}|${quoted}|[^\\n]*)\\n?`, 'gim');
+  return withoutTrailingBlankLines(row.replace(owned, ''));
 }
 
 /** A list section's entries and its other non-blank lines (apart from sectionEntries, whose spans it checks). */
@@ -1770,7 +1798,7 @@ function recordUatResult(
   const { target, block, maskedBlock, row, readings } = validateRecordDocument(content, n);
   const newLines = ownedRowLines(input);
 
-  const oldText = new Map([...row.owned].map(([key, i]) => [key, row.lines[i].replace(/\r$/, '')]));
+  const oldText = new Map([...row.owned].map(([key, { start, end }]) => [key, row.lines.slice(start, end).join('\n').replace(/\r$/, '')]));
   const newText = new Map(newLines.map((l) => [l.slice(0, l.indexOf(':')), l] as [string, string]));
   const rowEqual = oldText.size === newText.size && [...newText].every(([k, v]) => oldText.get(k) === v);
   if (!rowEqual && row.resultToken !== 'pending' && !input.replace) {
