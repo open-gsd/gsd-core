@@ -2129,7 +2129,7 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
       ['1', '--result', 'pass'], 'MALFORMED_ROW', /more than one `result:` line, .*commented-out/],
     // Codex review 4, refused now on the candidate: the raw text reads a second `total:` line in `## Summary`.
     ['a commented-out Summary count line', () => doc().replace('\nskipped: 0\n', '\nskipped: 0\n<!--\ntotal: 9\n-->\n'),
-      ['1', '--result', 'pass'], 'WRITE_CHECK_FAILED', /`## Summary` `total:` line, read from the raw text/],
+      ['1', '--result', 'pass'], 'WRITE_CHECK_FAILED'],
     // Codex review 5: every case where the verb's reading and a real reader's disagreed.
     ['a result line the gate\'s comment stripping exposes (`<!-- x -->result: pass`)', () => doc({ rows: { 1: ['<!-- x -->result: pass', 'result: [pending]'] } }),
       ['1', '--result', 'issue', '--reason', 'Nope'], 'MALFORMED_ROW', /more than one `result:` line/],

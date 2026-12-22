@@ -419,7 +419,7 @@ RECORDED=$(gsd_run query uat.record-result "$uat_path" {N} --result {outcome} {f
 - **Anything else** is an issue: `--result issue --severity {inferred} --reason-file "{reply_file}"`. Severity: crash, error, exception, fails, broken, unusable → `blocker`; doesn't work, wrong, missing, can't → `major`; slow, weird, off, minor, small → `minor`; color, font, spacing, alignment, visual → `cosmetic`; unclear → `major`. The verb appends the Gaps entry for plan-phase --gaps (stable `gap_id: G-{phase}-{N}`, `-r{k}` for a regression on a resolved gap).
 
 A refusal writes nothing and names its reason (add `--json-errors` for the `refusal` code):
-- `invalid_flags`: fix the flags.
+- `invalid_flags`, `invalid_test_number`, or `unknown_test` that names no test outside `## Tests`: fix the call.
 - `not_pending`: add `--replace`, if the user means to change the recorded result.
 - `gap_not_removable`: the gap is diagnosed; close it through gap closure.
 - Any other code is about the file. Show the user the message, repair only the spot it names together with the user, then run the verb again; never write the result by hand.

@@ -1228,7 +1228,7 @@ function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis 
   };
   for (let i = 1; i < masked.length; i += 1) {
     const line = masked[i].replace(/\r$/, '');
-    if (/^(?:`{3,}|~{3,})/.test(line)) malformed('a fenced block inside the row');
+    if (/^(?:`{3,}|~{3,})/.test(line)) malformed('a fenced block inside the row, which has to be indented');
     const key = ownedKey(line);
     if (!key) continue;
     const value = line.slice(line.indexOf(':') + 1);
@@ -1238,7 +1238,8 @@ function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis 
     }
     let next = end;
     while (next < masked.length && blank(masked[next])) next += 1;
-    const continues = SCALAR_HEADER_RE.test(value) || /^\s*(?:"(?:[^"\\]|\\.)*|'(?:[^']|'')*)$/.test(value);
+    const continues = SCALAR_HEADER_RE.test(value)
+      || (end === i + 1 && /^\s*(?:"(?:[^"\\]|\\.)*|'(?:[^']|'')*)$/.test(value));
     if (/^[ \t]/.test(masked[next] ?? '') && (next === end || continues)) {
       malformed(`indented text below the \`${key}:\` line, which may be the field's or a note; write the field on one line, or start the note at the first column`);
     }
@@ -1300,10 +1301,12 @@ function sectionEntries(content: string, heading: (h: { text: string; level: num
   // The splitter's span runs to the next entry, over any text between the two.
   return splitGapsEntriesWithSpans(found.maskedBody, markers).map((e) => {
     const lines = found.maskedBody.slice(e.start, e.end).split('\n');
+    const raw = found.section.body.slice(e.start, e.end).split('\n');
     const indent = lines[0].search(/\S/);
     const under = (line: string | undefined): boolean => line !== undefined && line.search(/\S/) > indent;
+    // An indented comment line is the entry's too, so its removal is refused for the comment.
     let count = 1;
-    while (under(lines[count])) count += 1;
+    while (under(lines[count]) || (lines[count]?.trim() === '' && under(raw[count]))) count += 1;
     return {
       start: e.start,
       end: e.start + lines.slice(0, count).join('\n').replace(/\r$/, '').length,
@@ -1448,8 +1451,8 @@ const SUMMARY_HEADING = (h: { text: string; level: number }): boolean => /^summa
 
 /**
  * Rewrite the `## Summary` count lines in place (`Total: 3` and `- total: 3` are count lines too;
- * fenced text, other lines and comments are kept); create the section when absent. A count line with comment bytes on it is refused: the rewrite would drop
- * or split the comment.
+ * fenced text, other lines and comments are kept); create the section when absent. A count line
+ * with a comment or other text on it is refused: the rewrite would drop it.
  */
 function writeSummary(content: string, counts: UatSummaryCounts): string {
   const eol = documentEol(content);
@@ -1460,6 +1463,8 @@ function writeSummary(content: string, counts: UatSummaryCounts): string {
   const masked = found.maskedBody.split('\n');
   const countRe = new RegExp(`^(?:${SUMMARY_KEYS.join('|')}):`);
   const variantRe = new RegExp(`^(?:[-*+][ \\t]+)?(?:${SUMMARY_KEYS.join('|')}):[ \\t]*\\d+[ \\t]*\\r?$`, 'i');
+  // What a count may read: a number, a `[N]` placeholder or nothing.
+  const plainRe = /^[^:]*:[ \t]*(?:\d+|\[[^\]]*\])?[ \t]*\r?$/;
   const fenced = fencedLineSet(masked);
   let at = -1;
   const kept: string[] = [];
@@ -1471,6 +1476,10 @@ function writeSummary(content: string, counts: UatSummaryCounts): string {
     if (line !== masked[i]) {
       throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_SECTION,
         `the \`## Summary\` line \`${masked[i].trim()}\` has an HTML comment on it; move the comment to its own line first`);
+    }
+    if (!plainRe.test(line)) {
+      throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_SECTION,
+        `the \`## Summary\` line \`${line.trim()}\` has other text next to the count; move that text to its own line first`);
     }
     if (at === -1) at = kept.length;
   });
@@ -1550,14 +1559,14 @@ function describeReading(reader: string, found: Array<{ name: string; result: st
   return `${reader} reads "${found[0].name}" with \`result: ${found[0].result}\``;
 }
 
-/** The tests `phase uat-passed` finds that are not rows of `## Tests`: another heading cuts the section short. */
+/** The tests `phase uat-passed` finds that are not rows of `## Tests`: in another section, or after a heading that cuts it short. */
 function testsOutside(rows: TestRowBlock[], gate: ReaderReadings['gate']): number[] {
   const inside = new Set(rows.map((r) => r.number));
   return [...new Set(gate.items.map((i) => i.test))].filter((test) => !inside.has(test));
 }
 
 function outsideMessage(tests: number[]): string {
-  return `test ${tests.join(', ')} ${tests.length > 1 ? 'sit' : 'sits'} outside \`## Tests\`, which another heading ends early; move that heading's section below the tests`;
+  return `phase uat-passed also reads test ${tests.join(', ')}, outside the \`## Tests\` section; move those rows into it, or, when another section splits the tests, move that section below them`;
 }
 
 /**
@@ -1665,7 +1674,7 @@ function missingFrom(a: string[], b: string[]): string[] {
 function summaryNotes(body: string): string {
   const lines = body.split('\n').map((line) => line.replace(/\r$/, ''));
   const fenced = fencedLineSet(lines);
-  const count = new RegExp(`^(?:[-*+][ \\t]+)?(?:${SUMMARY_KEYS.join('|')}):[ \\t]*(?:[\\d[]|$)`, 'i');
+  const count = new RegExp(`^(?:[-*+][ \\t]+)?(?:${SUMMARY_KEYS.join('|')}):[ \\t]*(?:\\d+|\\[[^\\]]*\\])?[ \\t]*$`, 'i');
   return lines.filter((line, i) => line.trim() !== '' && (fenced.has(i) || !count.test(line))).join('\n');
 }
 
@@ -1748,6 +1757,7 @@ function checkRecordCandidate(before: string, after: string, input: RecordUatRes
   const summary = collectSection(after, SUMMARY_HEADING, { levelBounded: true })?.body ?? '';
   for (const key of SUMMARY_KEYS) {
     const values = [...summary.matchAll(new RegExp(`^${key}:[ \\t]*(\\d+)[ \\t]*\\r?$`, 'gm'))].map((m) => Number(m[1]));
+    if (values.length > 1) fail(`the \`## Summary\` section, read from the raw text, has more than one \`${key}:\` line; a fenced or commented-out one counts`);
     if (values.length !== 1 || values[0] !== counts[key]) fail(`the \`## Summary\` \`${key}:\` line, read from the raw text, does not read ${counts[key]}`);
   }
   // (d) No unterminated fence or comment.
@@ -1823,13 +1833,13 @@ function recordUatResult(
     if (row.resultToken === 'issue') {
       next = removeSectionEntries(next, GAPS_HEADING, failedGaps(next), true);
     } else if (row.resultToken === 'skipped' && DEFERRED_REASON_RE.test(oldReason)) {
-      // The deferral's own entry has its idea; an only entry worded differently is taken as its own.
+      // The deferral's own entry has its idea; any other could be a follow-up of its own.
       const idea = oldReason.replace(DEFERRED_REASON_RE, '').replace(/^:?\s*/, '').replace(/["']$/, '');
       const entries = followUps(next);
-      const own = entries.find((e) => e.fields.idea === idea) ?? (entries.length === 1 ? entries[0] : undefined);
+      const own = entries.find((e) => e.fields.idea === idea);
       if (!own && entries.length > 0) {
         throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_SECTION,
-          `test ${n} has ${entries.length} \`## Deferred Follow-Ups\` entries and none has the deferral's idea; remove the deferral's entry by hand first`);
+          `test ${n} has ${entries.length > 1 ? `${entries.length} entries` : 'an entry'} in \`## Deferred Follow-Ups\`, but none with the deferral's idea; give the deferral's entry the text of the row's reason as its \`idea:\` first`);
       }
       next = removeSectionEntries(next, DEFERRED_HEADING, own ? [own] : [], false);
     }
