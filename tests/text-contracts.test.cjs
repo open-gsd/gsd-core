@@ -532,6 +532,10 @@ describe('ctx.docs, ctx.exists and ctx.absent', () => {
   });
 });
 
+// quick-batch-workstream (#6532): the step files whose quick-batch calls open BATCH.json.
+const QUICK_BATCH_WS_STEPS = ['batch-init', 'completion', 'merge-wave', 'planner-wave', 'resume-mode', 'worktree-dispatch']
+  .map((step) => `gsd-core/workflows/quick-batch/steps/${step}.md`);
+
 const SHIPPED = [
   'adr-15-progress-converge', 'autonomous-converge',
   'autonomous-allowed-tools', 'autonomous-decomposition', 'autonomous-interactive', 'autonomous-to-flag',
@@ -546,6 +550,7 @@ const SHIPPED = [
   'ci-durations-upload-nonfatal', 'reachability-check', 'review-timeout-guidance', 'quick-planner-scope-guard',
   'roadmapper-contract-guard', 'untrusted-input-isolation', 'verifier-spotcheck-test-discipline',
   'advisor-prefilter', 'review-lane-declared-flags', 'reviewer-lane-docs', 'quick-batch-mode-gates',
+  'quick-batch-workstream',
 ];
 
 describe('the shipped contracts hold on the real files, and fail when a contracted phrase goes', () => {
@@ -584,6 +589,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     'gsd-core/references/untrusted-input-boundary.md', 'package-lock.json', '.github/workflows/test.yml',
     // #6532.
     'gsd-core/workflows/quick-batch/steps/verification-wave.md', 'gsd-core/workflows/quick-batch/steps/research-phase.md',
+    ...QUICK_BATCH_WS_STEPS,
     // agent-skills-awareness (#4649): the 21 canonical agents, their 15 compact variants and the shared reference.
     ...PROJECT_SKILLS.DISCOVERY_FILES, PROJECT_SKILLS.REFERENCE,
     // advisor-prefilter (#4795): the fragment and the two workflows that deliver it.
@@ -672,6 +678,23 @@ describe('the shipped contracts hold on the real files, and fail when a contract
       const findings = runShipped(root);
       assert.equal(findings.length, 1, JSON.stringify(findings.map((f) => f.message)));
       assert.match(findings[0].message, expected);
+    });
+  }
+
+  // quick-batch-workstream (#6532): any one call that loses the flag is a finding, not only a file with none left.
+  for (const rel of QUICK_BATCH_WS_STEPS) {
+    test(`mutation: each quick-batch call of ${rel} that loses --ws fails quick-batch-workstream`, (t) => {
+      const root = copyOfRepoFiles(t);
+      const abs = path.join(root, ...rel.split('/'));
+      const before = fs.readFileSync(abs, 'utf8');
+      const calls = [...before.matchAll(/(gsd_run quick-batch (?:create|resume|update|complete)) \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}/g)];
+      assert.ok(calls.length > 0, `${rel} has a forwarding call to start with`);
+      for (const call of calls) {
+        fs.writeFileSync(abs, before.slice(0, call.index) + call[1] + before.slice(call.index + call[0].length));
+        const findings = runShipped(root);
+        assert.equal(findings.length, 1, JSON.stringify(findings.map((f) => f.message)));
+        assert.match(findings[0].message, /quick-batch-workstream/);
+      }
     });
   }
 

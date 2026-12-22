@@ -4,7 +4,7 @@
  * gsd-quick-batch-modes.test.cjs — #6532: a quick-batch stores its modes at
  * `quick-batch create` (`options.modes`) and every `init.quick-batch --resume`
  * uses them (items 1-6 and their acceptance criteria; item 7, the completion
- * condition, waits for #6531 and is not covered here).
+ * condition, is not part of this change and is not covered here).
  *
  * The verbs run in-process through `runGsdTools`, and the mode rules are
  * checked directly as properties. The shipped workflow bash blocks, run by a

@@ -30,7 +30,9 @@ const { writeTasks, manifestPath, readManifest, createOk } = require('./helpers/
 
 const REPO_ROOT = path.join(__dirname, '..');
 const WORKFLOW_PATH = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'quick-batch.md');
-const BATCH_INIT_PATH = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'quick-batch', 'steps', 'batch-init.md');
+const STEPS_DIR = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'quick-batch', 'steps');
+const BATCH_INIT_PATH = path.join(STEPS_DIR, 'batch-init.md');
+const RESUME_MODE_PATH = path.join(STEPS_DIR, 'resume-mode.md');
 
 // ─── helpers ──────────────────────────────────────────────────────────────
 
@@ -84,9 +86,12 @@ function launcherBlock() {
   return extractBashFence(WORKFLOW_PATH, ['gsd_run()', 'RESPONSE_LANGUAGE=']);
 }
 
-/** quick-batch.md: the block that runs `init.quick-batch` and sets the mode variables from its result. */
-function initModesBlock() {
-  return extractBashFence(WORKFLOW_PATH, ['query init.quick-batch', 'VALIDATE_MODE=']);
+/**
+ * quick-batch.md: the block that runs `init.quick-batch` and sets the mode variables from its result. `args` is the
+ * invocation's argument text, which the runtime puts in place of `$ARGUMENTS`.
+ */
+function initModesBlock(args = '') {
+  return extractBashFence(WORKFLOW_PATH, ['query init.quick-batch', 'VALIDATE_MODE=']).split('$ARGUMENTS').join(args);
 }
 
 /** A `gsd_run` stand-in whose `init.quick-batch` prints `$QB_STUB_INIT` (an init from another gsd-tools build). */
@@ -95,12 +100,14 @@ const INIT_STUB = 'gsd_run() { case "$*" in *init.quick-batch*) printf \'%s\' "$
 /**
  * Runs quick-batch.md's init+modes block for a resume (or a new batch when `resumeId` is empty).
  * With `stubInit`, `init.quick-batch` prints that text instead of running the real gsd-tools.
+ * `ws` is the workstream of a `--ws <name>` in the invocation's arguments.
  */
-function runInitModes(t, dir, { resumeId = '', validate = false, research = false, stubInit }) {
+function runInitModes(t, dir, { resumeId = '', validate = false, research = false, stubInit, ws }) {
   return runBlocks(
     t,
     dir,
-    [stubInit === undefined ? launcherBlock() : INIT_STUB, initModesBlock(), 'printf \'VAR:SECTIONS=%s\\n\' "$(printf \'%s\' "$INIT" | node -e \'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(JSON.parse(s).section_manifest.included.join(","))})\')"'],
+    [stubInit === undefined ? launcherBlock() : INIT_STUB, initModesBlock(ws ? `--ws ${ws}` : ''), 'printf \'VAR:SECTIONS=%s\\n\' "$(printf \'%s\' "$INIT" | node -e \'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(JSON.parse(s).section_manifest.included.join(","))})\')"',
+      'printf \'VAR:QUICK_DIR=%s\\n\' "$(printf \'%s\' "$INIT" | node -e \'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(String(JSON.parse(s).quick_dir))})\')"'],
     {
       RESUME_BATCH_ID: resumeId,
       VALIDATE_PARAM: validate ? '--validate' : '',
@@ -115,35 +122,48 @@ function runInitModes(t, dir, { resumeId = '', validate = false, research = fals
   );
 }
 
+/** What finds batch-init.md's create block for a `--file` task list, and a line that reports the id it made. */
+const TASK_FILE_CREATE = ['quick-batch create', 'gsd_run()'];
+const PRINT_BATCH = 'printf \'VAR:BATCH=%s\\n\' "$(printf \'%s\' "$QB_CREATE_JSON" | node -e \'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(JSON.parse(s).batchId)})\')"';
+
 // ─── Item 1: batch-init.md passes the modes to create ───────────────────────
 
 describe('#6532 item 1, real bash (the shipped batch-init.md blocks run by a shell): create gets the parsed modes', () => {
-  test('batch-init.md passes the parsed modes to create', (t) => {
-    const dir = createTempGitProject('gsd-6532-batch-init-');
-    t.after(() => cleanup(dir));
-    const tasks = writeTasks(dir);
-    for (const [validate, research, expected] of [
-      [true, false, ['validate']],
-      [false, true, ['research']],
-      [true, true, ['research', 'validate']],
-      [false, false, []],
-    ]) {
-      const res = runBlocks(
-        t,
-        dir,
-        [
-          extractBashFence(BATCH_INIT_PATH, ['QB_OPTIONS_JSON=']),
-          extractBashFence(BATCH_INIT_PATH, ['quick-batch create --file "$TASK_FILE"', 'gsd_run()']),
-          'printf \'VAR:BATCH=%s\\n\' "$(printf \'%s\' "$QB_CREATE_JSON" | node -e \'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(JSON.parse(s).batchId)})\')"',
-        ],
-        { TASK_FILE: tasks, VALIDATE_MODE: String(validate), RESEARCH_MODE: String(research) },
-        [],
-      );
-      assert.equal(res.exitCode, 0, res.stderr);
-      assert.ok(res.values.BATCH, `no batch id reported: ${res.stderr}`);
-      assert.deepEqual(readManifest(dir, res.values.BATCH).options, { modes: expected });
-    }
-  });
+  for (const [label, createFence, listVars] of [
+    ['a task file', TASK_FILE_CREATE, (dir) => ({ TASK_FILE: writeTasks(dir) })],
+    [
+      'an inline list',
+      ['quick-batch create', '"$INLINE_TASK_LIST"'],
+      (dir) => ({ INLINE_TASK_LIST: '- first task\n- second task', quick_dir: path.join(dir, '.planning', 'quick') }),
+    ],
+  ]) {
+    test(`batch-init.md passes the parsed modes to create for ${label}`, (t) => {
+      const dir = createTempGitProject('gsd-6532-batch-init-');
+      t.after(() => cleanup(dir));
+      for (const [validate, research, expected] of [
+        [true, false, ['validate']],
+        [false, true, ['research']],
+        [true, true, ['research', 'validate']],
+        [false, false, []],
+      ]) {
+        const res = runBlocks(
+          t,
+          dir,
+          [
+            launcherBlock(),
+            extractBashFence(BATCH_INIT_PATH, ['QB_OPTIONS_JSON=']),
+            extractBashFence(BATCH_INIT_PATH, createFence),
+            PRINT_BATCH,
+          ],
+          { ...listVars(dir), VALIDATE_MODE: String(validate), RESEARCH_MODE: String(research) },
+          [],
+        );
+        assert.equal(res.exitCode, 0, res.stderr);
+        assert.ok(res.values.BATCH, `no batch id reported: ${res.stderr}`);
+        assert.deepEqual(readManifest(dir, res.values.BATCH).options, { modes: expected });
+      }
+    });
+  }
 });
 
 // ─── Items 3-5: the resume block sets the variables from the stored modes ───
@@ -206,6 +226,67 @@ describe('#6532 item 4, real bash (the shipped quick-batch.md init block run by 
       assert.deepEqual(fs.readFileSync(manifestPath(dir, batchId)), before, 'the resume leaves BATCH.json as it was');
     });
   }
+});
+
+// ─── A batch in a workstream (`--ws <name>`) ───────────────────────────────
+
+describe('#6532, real bash (the shipped create, init and resume blocks run by a shell): a batch started with --ws', () => {
+  /** A project with workstream `foo`, and the id of a `--validate` batch that batch-init.md's create block made with `--ws foo`. */
+  function workstreamBatch(t) {
+    const dir = createTempGitProject('gsd-6532-ws-');
+    t.after(() => cleanup(dir));
+    const wsDir = path.join(dir, '.planning', 'workstreams', 'foo');
+    fs.mkdirSync(wsDir, { recursive: true });
+    const created = runBlocks(
+      t,
+      dir,
+      [extractBashFence(BATCH_INIT_PATH, ['QB_OPTIONS_JSON=']), extractBashFence(BATCH_INIT_PATH, TASK_FILE_CREATE), PRINT_BATCH],
+      { TASK_FILE: writeTasks(dir), VALIDATE_MODE: 'true', RESEARCH_MODE: 'false', GSD_WS: '--ws foo' },
+      [],
+    );
+    assert.equal(created.exitCode, 0, created.stderr);
+    const batchId = created.values.BATCH;
+    assert.ok(batchId, `no batch id reported: ${created.stderr}`);
+    return { dir, wsDir, batchId };
+  }
+
+  function assertValidateInWorkstream(res) {
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.equal(res.values.VALIDATE_MODE, 'true');
+    assert.equal(res.values.RESEARCH_MODE, 'false');
+    assert.deepEqual(res.values.SECTIONS.split(','), ['verification-wave']);
+    assert.ok(res.values.QUICK_DIR.endsWith('/.planning/workstreams/foo/quick'), res.values.QUICK_DIR);
+  }
+
+  test('a resume with --ws uses the stored modes', (t) => {
+    const { dir, batchId } = workstreamBatch(t);
+    assertValidateInWorkstream(runInitModes(t, dir, { resumeId: batchId, ws: 'foo' }));
+  });
+
+  test('a root batch with the same id does not lend its modes to it', (t) => {
+    const { dir, wsDir, batchId } = workstreamBatch(t);
+    const stored = JSON.parse(fs.readFileSync(path.join(wsDir, 'quick-batches', batchId, 'BATCH.json'), 'utf8'));
+    fs.mkdirSync(path.dirname(manifestPath(dir, batchId)), { recursive: true });
+    fs.writeFileSync(manifestPath(dir, batchId), JSON.stringify({ ...stored, options: { modes: ['research'] } }));
+    assertValidateInWorkstream(runInitModes(t, dir, { resumeId: batchId, ws: 'foo' }));
+  });
+
+  test('the resume step opens the same batch', (t) => {
+    const { dir, wsDir, batchId } = workstreamBatch(t);
+    const res = runBlocks(
+      t,
+      dir,
+      [
+        extractBashFence(RESUME_MODE_PATH, ['quick-batch resume', 'gsd_run()']),
+        'printf \'VAR:ELIGIBLE=%s\\n\' "$(printf \'%s\' "$QB_RESUME_JSON" | node -e \'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(JSON.parse(s).eligible.join(","))})\')"',
+      ],
+      { RESUME_BATCH_ID: batchId, GSD_WS: '--ws foo' },
+      ['QB_RESUME_RC'],
+    );
+    assert.equal(res.values.QB_RESUME_RC, '0', res.stderr);
+    const { items } = JSON.parse(fs.readFileSync(path.join(wsDir, 'quick-batches', batchId, 'BATCH.json'), 'utf8'));
+    assert.deepEqual(res.values.ELIGIBLE.split(','), items.map((item) => item.quick_id));
+  });
 });
 
 // ─── Item 4: the block stops on a refused resume ────────────────────────────
@@ -285,6 +366,17 @@ describe('#6532, real bash (the exit status of the shipped init block run by a s
       assert.equal(res.values.VALIDATE_MODE, undefined, 'no mode variable is reported after the stop');
     });
   }
+});
+
+describe('#6532, real bash (the shipped init block run by a shell): init\'s modes replace the flag variables', () => {
+  test('flags that init does not return as modes are off', (t) => {
+    const dir = createTempProject('gsd-6532-replace-');
+    t.after(() => cleanup(dir));
+    const res = runInitModes(t, dir, { validate: true, research: true, stubInit: '{"modes":[],"section_manifest":{"included":[]}}' });
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.equal(res.values.VALIDATE_MODE, 'false');
+    assert.equal(res.values.RESEARCH_MODE, 'false');
+  });
 });
 
 // ─── A hostile resume id ─────────────────────────────────────────────────────
