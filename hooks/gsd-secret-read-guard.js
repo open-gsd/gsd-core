@@ -8654,15 +8654,15 @@ function definesFunction(tokens) {
 const LIST_SEPS = new Set([';', '\n', '&&', '||', '&']);
 
 // A map from segment number to value, for the numbers tokenize gives out: 0 up, each one used. An array holds them,
-// so grouping a long command's tokens, done again in every reading of it, hashes nothing (#5492). A segment with no
-// value reads as undefined, as in a Map.
+// so grouping a long command's tokens, done again in every reading of it, hashes nothing (#5492). A skipped number is
+// a hole, not a stored `undefined`: it takes no write, and a value of undefined counts as set, as in a Map.
 class SegmentMap {
   constructor() {
     this.slots = [];
   }
 
   has(seg) {
-    return this.slots[seg] !== undefined;
+    return seg in this.slots;
   }
 
   get(seg) {
@@ -8670,14 +8670,13 @@ class SegmentMap {
   }
 
   set(seg, value) {
-    while (this.slots.length < seg) this.slots.push(undefined);
     this.slots[seg] = value;
     return this;
   }
 
   // The segments holding a value, in order, as a Map's keys() gives those set in order.
   * keys() {
-    for (let seg = 0; seg < this.slots.length; seg++) if (this.slots[seg] !== undefined) yield seg;
+    for (let seg = 0; seg < this.slots.length; seg++) if (seg in this.slots) yield seg;
   }
 }
 
