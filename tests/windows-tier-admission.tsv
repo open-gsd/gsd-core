@@ -200,6 +200,7 @@ tests/launcher-main-checkout-install.test.cjs	#6046: joins the tier: it runs the
 tests/library-root-contract.test.cjs	#6935: joins the tier: its symlinked-planning-store case is real Windows signal (symlink creation needs privilege there and the case skips itself when it fails)
 tests/lint-phase-arg-assignment.test.cjs	baseline (#6551)
 tests/lint-workflow-shellcheck-fetch.test.cjs	baseline (#6551)
+tests/live-config-guard.test.cjs	checks which OpenCode folder the guard watches, a path rule that differs by OS (#7019)
 tests/lockfile-cve-audit.test.cjs	baseline (#6551)
 tests/locking-bugs-1909-1916-1925-1927.test.cjs	baseline (#6551)
 tests/mcp-catalog.test.cjs	baseline (#6551)
