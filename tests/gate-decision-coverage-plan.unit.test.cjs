@@ -164,7 +164,7 @@ const CASES = [
         unreadable: [
           'D4x-01',
         ],
-        message: 'Decision coverage gate: decisions could not be fully parsed — one or more `- **D-NN ...**` bullets appear malformed (missing `:` or ` — ` separator, or a phase prefix that is not a digit run, e.g. `D4x-01`). Fix the bullet format so all decisions can be read before re-running the gate. Unreadable ids: D4x-01.',
+        message: 'Decision coverage gate: decisions could not be fully parsed — one or more decision lines are not in a form the gate reads (a `- **D-NN ...**` bullet missing its `:` or ` — ` separator or with a phase prefix that is not a digit run, e.g. `D4x-01`, or a decision written as a heading, a plain or starred bullet, or a bare bold line). Rewrite them as `- **D-NN:** text` so all decisions can be read before re-running the gate. Unreadable ids: D4x-01.',
       };
     },
   },
