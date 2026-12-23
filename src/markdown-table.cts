@@ -748,6 +748,9 @@ export const QUICK_TASKS_SECTION_ABSENT = 'no Quick Tasks Completed section';
 const isQuickTasksHeading = (h: HeadingToken): boolean =>
   /^quick tasks completed\b/i.test(h.text.trim());
 
+/** Where the Markdown of `content` starts: a `#` line in its frontmatter is a YAML comment, not a heading (#6532). */
+const frontmatterEnd = (content: string): number => locateFrontmatterFence(content)?.closingFenceEnd ?? 0;
+
 /**
  * #3860: among ALL heading-matching sections, pick the first whose body is a
  * table with a recognized Quick Tasks schema — a legacy/unparseable table
@@ -771,7 +774,8 @@ const isQuickTasksHeading = (h: HeadingToken): boolean =>
  * for which milestone is active, so document order is the pinned tie-break.
  */
 function selectQuickTasksSection(stateContent: string): Section | null {
-  const candidates = collectSections(stateContent, isQuickTasksHeading);
+  const bodyStart = frontmatterEnd(stateContent);
+  const candidates = collectSections(stateContent, (h: HeadingToken) => h.offset >= bodyStart && isQuickTasksHeading(h));
   if (candidates.length === 0) return null;
 
   const boundedOf = (cand: Section): Section | null =>
@@ -929,9 +933,9 @@ export function ensureQuickTasksSection(stateContent: string): string {
     `| ${columns.join(' | ')} |`,
     `|${columns.map((c) => '-'.repeat(c.length + 2)).join('|')}|`,
   ].join(eol);
-  // A `#` line in the frontmatter is a YAML comment. Below a heading deeper than
-  // the new one, the sections that follow it would become part of the new one.
-  const bodyStart = locateFrontmatterFence(stateContent)?.closingFenceEnd ?? 0;
+  // Below a heading deeper than the new one, the sections that follow it would
+  // become part of the new one.
+  const bodyStart = frontmatterEnd(stateContent);
   const after = collectSection(
     stateContent,
     (h: HeadingToken) => h.offset >= bodyStart && h.level <= 3 && /^blockers\/concerns$/i.test(h.text.trim()),
