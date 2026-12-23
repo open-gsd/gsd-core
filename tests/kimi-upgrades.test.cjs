@@ -788,3 +788,110 @@ describe('#3031 — opt-in reclaim of orphaned ~/.kimi GSD artifacts', () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// #6979: generated Kimi Code skills name their own install root
+// ---------------------------------------------------------------------------
+
+describe('#6979 — Kimi Code skills name the Kimi Code install root', () => {
+  const conversion = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+
+  const SOURCE = [
+    '---', 'name: gsd:x', 'description: X', '---',
+    '@~/.claude/gsd-core/workflows/x.md',
+    'Skill dirs: `~/.claude/skills/gsd-x/`',
+    'node "$HOME/.claude/gsd-core/bin/gsd-tools.cjs"',
+    '',
+  ].join('\n');
+
+  // Rows 1-3: the converter output, run through the staged-skill rewrite the install uses.
+  function stagedSkill(t, source, configDirName) {
+    const home = createTempDir('gsd-6979-home-');
+    const staged = createTempDir('gsd-6979-staged-');
+    t.after(() => { cleanup(home); cleanup(staged); });
+    const skill = path.join(staged, 'SKILL.md');
+    fs.writeFileSync(skill, conversion.convertClaudeCommandToKimiCodeSkill(source, 'gsd-x', 'kimi-code', ['help']));
+    const configDir = configDirName ? path.join(staged, configDirName) : path.join(home, '.kimi-code');
+    const rewrite = () => {
+      conversion.rewriteStagedSkillBodies(staged, { runtime: 'kimi-code', configDir, scope: 'global', homedir: () => home });
+      return fs.readFileSync(skill, 'utf8');
+    };
+    return { configDir: toPosixPath(path.resolve(configDir)), rewrite };
+  }
+
+  for (const [label, configDirName] of [['default root'], ['custom root', 'kc'], ['custom root with a space', 'my kimi']]) {
+    test(`includes and bare paths name the ${label}`, (t) => {
+      const { configDir, rewrite } = stagedSkill(t, SOURCE, configDirName);
+      const root = configDirName ? configDir : '$HOME/.kimi-code';
+      const out = rewrite();
+      for (const expected of [
+        `@${root}/gsd-core/workflows/x.md`,
+        `\`${root}/skills/gsd-x/\``,
+        `node "${root}/gsd-core/bin/gsd-tools.cjs"`,
+      ]) {
+        assert.ok(out.includes(expected), `missing ${expected} in:\n${out}`);
+      }
+      assert.equal(rewrite(), out, 'a second pass must not change the text');
+    });
+  }
+
+  test('other runtimes\' folders and Claude-only names stay as they are', (t) => {
+    const kept = [
+      'for _h in "" /.claude /.codex',
+      '"${CODEX_HOME:-$HOME/.codex}" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" ~/.codex/x',
+      'Claude Code keeps project skills in .claude/skills/ and state in ~/.claude.json and .claude-plugin',
+    ];
+    const out = stagedSkill(t, `---\ndescription: X\n---\n${kept.join('\n')}\n`).rewrite();
+    for (const line of kept) assert.ok(out.includes(line), `changed: ${line}\n${out}`);
+  });
+
+  function installGlobal(home, configDir) {
+    const args = [INSTALL_SCRIPT, '--kimi-code', '--global'];
+    if (configDir) args.push('--config-dir', configDir);
+    const result = runNode(args, {
+      cwd: home,
+      env: installerEnv(isolatedEnv({ home })),
+      timeoutMs: INSTALL_TIMEOUT_MS,
+    });
+    assert.equal(result.exitCode, 0, `${result.stdout}\n${result.stderr}`);
+    return `${result.stdout}${result.stderr}`;
+  }
+
+  function readSkills(configDir) {
+    const skillsDir = path.join(configDir, 'skills');
+    return new Map(fs.readdirSync(skillsDir)
+      .filter((name) => name.startsWith('gsd-'))
+      .map((name) => [name, fs.readFileSync(path.join(skillsDir, name, 'SKILL.md'), 'utf8')]));
+  }
+
+  for (const [label, customName] of [['default root'], ['custom root with a space', 'my kimi']]) {
+    test(`a global install into the ${label} leaks nothing and every include exists`, (t) => {
+      const home = createTempDir('gsd-6979-install-');
+      t.after(() => cleanup(home));
+      const custom = customName ? path.join(home, customName) : null;
+      const configDir = custom || path.join(home, '.kimi-code');
+
+      const output = installGlobal(home, custom);
+      assert.doesNotMatch(output, /unreplaced \.claude path reference/);
+
+      // A config dir under HOME is emitted in `$HOME/…` form.
+      const prefix = `$HOME/${customName || '.kimi-code'}/`;
+      const skills = readSkills(configDir);
+      assert.ok(skills.size > 0, 'the install must generate skills');
+      let includes = 0;
+      for (const [name, body] of skills) {
+        assert.doesNotMatch(body, /(?:~|\$HOME)\/\.claude\b/, `${name} names the Claude config home`);
+        for (const piece of body.split(`@${prefix}`).slice(1)) {
+          const relative = /^[\w./-]+\.(?:md|cjs|json)/.exec(piece);
+          assert.ok(relative, `${name}: unreadable include ${piece.slice(0, 60)}`);
+          assert.ok(fs.existsSync(path.join(configDir, relative[0])), `${name}: missing ${relative[0]}`);
+          includes += 1;
+        }
+      }
+      assert.ok(includes > 0, 'at least one include must name the install root');
+
+      installGlobal(home, custom);
+      assert.deepEqual(readSkills(configDir), skills, 'a reinstall must not change the skills');
+    });
+  }
+});
