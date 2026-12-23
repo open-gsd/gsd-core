@@ -22,8 +22,8 @@
  *     they need no PR diff, just the files on disk.
  *   - checks 1/4/5 (completeness, protected content, boundary moves) are PR-diff-scoped:
  *     they compare the merged base that `tests/helpers/emitted-runtime.cjs`'s
- *     `resolveAttributionBase` returns (the emitted-attribution gate's, #6951) against
- *     HEAD. When no base ref resolves (a fresh clone, a shallow/detached CI context), they
+ *     `resolveAttributionBase` returns, the same base the emitted-attribution gate uses (#6951),
+ *     against HEAD.When no base ref resolves (a fresh clone, a shallow/detached CI context), they
  *     skip cleanly — this is the ambient-run guard the dispatch brief calls out, and it is
  *     deliberately asymmetric with `readBoundaryMoveTrailers`'s own contract: THAT function
  *     throws on an uncomputable range because it is answering "did THIS PR declare its
@@ -407,7 +407,9 @@ describe('compact-content partition guard — real repo state (ADR-4139 Decision
     const { root } = makeStalePinRepo(t, {
       seed: { [SPINE]: 'alpha rule\n' }, baseOnly: {}, pr: { 'other.txt': 'x\n' }, branch: 'main',
     });
-    assert.equal(runPrDiffScopedChecks({ env: {}, cwd: root }).skipped, true);
+    const result = runPrDiffScopedChecks({ env: {}, cwd: root });
+    assert.equal(result.skipped, true);
+    assert.match(result.reason, /no resolvable base ref/);
   });
 
   test('plan-phase spine references the shared compact-content gate exactly once (real-repo sanity, folded in from the retired pilot test)', () => {

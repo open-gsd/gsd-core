@@ -12,6 +12,8 @@ const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./git-fixture.cjs');
  * B0 (`seed`, the pin) -> B1 (`baseOnly`, landed on next) and a PR (`pr`) forked at B0;
  * HEAD is the detached merge of the PR onto B1, and next exists only as origin/next.
  * File maps are `{ repoRelativePath: content }`.
+ * `branch` is the base branch name (default `next`); it exists only as origin/<branch>.
+ * `baseOnlyTrailer`, when set, is added to B1's commit message as its own paragraph.
  */
 function makeStalePinRepo(t, { seed, baseOnly, pr, baseOnlyTrailer, branch = 'next' }) {
   const root = createTempDir('gsd-stale-pin-');
@@ -41,7 +43,7 @@ function makeStalePinRepo(t, { seed, baseOnly, pr, baseOnlyTrailer, branch = 'ne
   git('merge', '-q', '--no-ff', '--no-edit', 'pr');
   git('update-ref', `refs/remotes/origin/${branch}`, b1);
   git('branch', '-q', '-D', branch, 'pr');
-  return { root, b0, b1, env: { GSD_EMITTED_BASE: b0, GITHUB_BASE_REF: branch } };
+  return { root, b1, env: { GSD_EMITTED_BASE: b0, GITHUB_BASE_REF: branch } };
 }
 
 module.exports = { makeStalePinRepo };
