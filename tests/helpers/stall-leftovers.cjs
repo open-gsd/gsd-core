@@ -156,4 +156,4 @@ function killRecordedStalls(pidFile, marker) {
   }
 }
 
-module.exports = { liveProcessArgs, leftoversOf, assertNoLeftoverStall, killRecordedStalls };
+module.exports = { liveProcessArgs, leftoversOf, assertNoLeftoverStall, killRecordedStalls, settle };
