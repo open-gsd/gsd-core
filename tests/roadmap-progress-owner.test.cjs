@@ -308,23 +308,23 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
     ['[\t](z)3', '3'], ['[ ](z)3.', '3'], ['[\t](z)*3', '3'], ['[\t](z)**3**', '3'], ['[ ](z)Phase 3', '3'],
     // A link after the id whose text starts with whitespace leaves the id followed by that whitespace once the reader replaces the link by its text.
     ['3.[ Name](url)', '3'], ['3[ Name](url)', '3'], ['Phase 3[ Setup](#s)', '3'], ['**3.**[ C](#c)', '3'], ['3[ -](x)A', '3'], ['[3](x)[ y](z)', '3'],
-    ['3[Name](url)', null], ['3[ x', null], ['3[ x](y', null],
+    ['3[ x', null], ['3[ x](y', null],
     // An empty or whitespace-only link between the id and the word after it is a separator (`3[ ](#p3)Three` is phase 3, not an id `3Three`).
     ['3[ ](#p3)Three', '3'], ['3[ ](z)X', '3'], ['3[\t](z)X', '3'], ['3[](z)A', '3'], ['3.[ ](z)X', '3'], ['3[ ](z) X', '3'], ['Phase[ ](z)3', null],
     // Cells a random search found where a hand-kept matcher and the parser disagreed.
     ['[3*](x).', null], ['[ ](z)3](x)', null], ['_ __3', '3'], ['~~ **3', '3'], ['3[**](x)', '3'], ['[*](x)3', '3'], ['3**A', '3A'],
     // `*` cannot be part of an id, so a single one between a number and the letter after it (alone, or beside an empty link) is decoration or a separator.
     ['3*X', '3'], ['3*[ ](z)X', '3'], ['3[ ](z)*X', '3'], ['Phase 3*X', '3'], ['3*X Y', '3'], ['3.1*X', '3.1'],
-    // `_` can be part of a custom id, so it stays in the id.
-    ['3_X', '3_X'], ['3_[ ](z)X', '3_X'], ['3[ ](z)_X', '3_X'], ['2_FA. Name', '2_FA'],
     ['3*.', null], ['3*1', null], ['3**', '3'],
   ];
   // `milestone-prefixed` ids carry one `-NN` segment; under the default convention that cell names no phase.
-  const MILESTONE_ONLY = [['3-01. X', '3-01'], ['Phase 3-01: X', '3-01'], ['3-01: X', '3-01'], ['3-01', '3-01']];
+  // The optional third element is the id the readers take under the default convention: the cell's leading integer (#5626).
+  const MILESTONE_ONLY = [['3-01. X', '3-01', '3'], ['Phase 3-01: X', '3-01'], ['3-01: X', '3-01', '3'], ['3-01', '3-01', '3']];
   const CONVENTIONS = [null, 'milestone-prefixed'];
+  // [cell, the parser's id, the readers' id when it differs]
   const rowsFor = (convention) => [
     ...SPELLINGS,
-    ...MILESTONE_ONLY.map(([cell, id]) => [cell, convention === 'milestone-prefixed' ? id : null]),
+    ...MILESTONE_ONLY.map(([cell, id, leading]) => (convention === 'milestone-prefixed' ? [cell, id] : [cell, null, leading])),
   ];
   // The token a `- [ ] **Phase N:` checklist entry carries (`3`, `P3`, `3A`, `3-01`, `3.1`), restated here independently of the source.
   const CHECKLIST_TOKEN_RE = /^(?:Phase[ \t]+)?([A-Za-z]?\d+[A-Z]?(?:[.-]\d+)*)(?![\w-])(?=[.:]?(?:\s|$))/i;
@@ -416,6 +416,10 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
     assert.equal(parseProgressPhaseCell('2_FA. Name')?.id, '2_FA');
     assert.equal(progressPhaseCellRe('2_FA').test('2_FA. Name'), true);
     assert.equal(progressPhaseCellRe('2').test('2_FA. Name'), false, '2_FA is not phase 2');
+    // A link is read as its text, so `3[Name](url)` is the bare `3Name`: a digit-led custom id, like `2_FA`, not phase 3.
+    assert.equal(parseProgressPhaseCell('3[Name](url)')?.id, '3Name');
+    assert.equal(parseProgressPhaseCell('3Name')?.id, '3Name');
+    assert.equal(progressPhaseCellRe('3').test('3[Name](url)'), false, '3Name is not phase 3');
     assert.equal(parseProgressPhaseCell('3.1*X')?.id, '3.1');
     assert.equal(progressPhaseCellRe('3\\.1').test('3.1*X'), true);
   });
@@ -440,13 +444,14 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
 
   // #6643 reader parity: every reader of the Progress `Phase` cell, under each convention, names the phase the parser
   // names and no other: derive (the progress counters), the state contract (state.json `phases`), the workstream
-  // inventory's row keys, `roadmap analyze`'s `roadmap_record` and the order scan the writers use.
-  test('every reader counts a row exactly when the parser accepts its cell, under both conventions', () => {
+  // inventory's row keys, `roadmap analyze`'s `roadmap_record` and the order scan the writers use. The one difference:
+  // under the default convention the readers take the leading integer of a `3-01` cell, which the order scan does not.
+  test('every reader counts the rows the parser accepts, plus the leading integer of `3-01`, under both conventions', () => {
     for (const convention of CONVENTIONS) {
       const tmp = createFixture({ planning: true, git: false });
       try {
         if (convention !== null) fs.writeFileSync(path.join(tmp, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: convention }));
-        for (const [cell, id] of rowsFor(convention)) {
+        for (const [cell, id, readerId = id] of rowsFor(convention)) {
           if (cell === '') continue; // an empty cell is not a table row any reader could see
           const label = `${convention ?? 'default'} ${JSON.stringify(cell)}`;
           const content = roadmapWith(cell);
@@ -458,10 +463,10 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
           const analyzed = runGsdTools('roadmap analyze', tmp);
           assert.ok(analyzed.success, `roadmap analyze failed: ${analyzed.error}`);
           const recorded = Object.keys(JSON.parse(analyzed.output).roadmap_record);
-          assert.equal(derived.totalPhases, id === null ? null : 1, `derive: ${label}`);
-          assert.equal(derived.completedPhases, id === null ? null : 1, `derive complete: ${label}`);
-          assert.deepEqual(listed, id === null ? [] : [id], `state.json phases: ${label}`);
-          assert.deepEqual(wsKeys, id === null ? [] : [phaseKeyFromToken(id)], `workstream inventory key: ${label}`);
+          assert.equal(derived.totalPhases, readerId === null ? null : 1, `derive: ${label}`);
+          assert.equal(derived.completedPhases, readerId === null ? null : 1, `derive complete: ${label}`);
+          assert.deepEqual(listed, readerId === null ? [] : [readerId], `state.json phases: ${label}`);
+          assert.deepEqual(wsKeys, readerId === null ? [] : [phaseKeyFromToken(readerId)], `workstream inventory key: ${label}`);
           // `roadmap_record` also keeps a cell the parser rejects when the checklist entry's own token grammar reads it
           // (`P3`, `3-01` under the default convention), so the ship gate sees a row the checklist reads as complete.
           const checklistToken = CHECKLIST_TOKEN_RE.exec(cell.trim())?.[1];
@@ -482,8 +487,8 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
     const tmp = createFixture({ planning: true, git: false });
     try {
       fs.writeFileSync(path.join(tmp, '.planning', 'config.json'), JSON.stringify({ phase_naming: 'custom' }));
-      const declared = '- [ ] **Phase 2FA: X**\n- [ ] **Phase 7B: Y**\n- [ ] **Phase P3: Z**\n';
-      const directoryContext = phaseDirectoryContext({ phase_naming: 'custom' }, declared, ['2FA', '7B', 'P3']);
+      const declared = '- [ ] **Phase 2FA: X**\n- [ ] **Phase 7B: Y**\n- [ ] **Phase P3: Z**\n- [ ] **Phase 2_FA: X**\n- [ ] **Phase 3_X: Y**\n- [ ] **Phase 3Name: Z**\n';
+      const directoryContext = phaseDirectoryContext({ phase_naming: 'custom' }, declared, ['2FA', '7B', 'P3', '2_FA', '3_X', '3Name']);
       // [cell, derive total, state.json numbers, workstream keys, roadmap_record keys]
       const CASES = [
         ['2FA. X', 1, ['2FA'], ['2FA'], ['2FA']],
@@ -491,6 +496,11 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
         ['7B. Y', 1, ['7B'], ['07B'], ['7B']],
         ['P3. Z', null, [], ['P3'], ['P3']],
         ['P3', null, [], ['P3'], ['P3']],
+        // `_` is part of the id, not emphasis: every reader keys it whole.
+        ['2_FA. X', 1, ['2_FA'], ['2_FA'], ['2_FA']],
+        ['3_X. Y', 1, ['3_X'], ['3_X'], ['3_X']],
+        // Digit-led like `2_FA`; the workstream key is the directory context's upper-cased form of the id.
+        ['3[Name](url)', 1, ['3Name'], ['3NAME'], ['3Name']],
       ];
       for (const [cell, total, listedWant, wsWant, recordWant] of CASES) {
         const content = roadmapWith(cell);

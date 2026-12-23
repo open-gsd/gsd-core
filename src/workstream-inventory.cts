@@ -35,7 +35,7 @@ const { isPhaseComplete, isVerificationStatus, VERIFICATION_STATUS } = verificat
 type VerificationStatus = verificationMod.VerificationStatus;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-id.cjs is an export= CommonJS module
 import phaseIdMod = require('./phase-id.cjs');
-const { phaseKeyFromDir, phaseKeyFromProse, parentPhaseKey } = phaseIdMod;
+const { phaseKeyFromDir, phaseKeyFromProse, phaseKeyFromToken, customPhaseQuery, parentPhaseKey } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- roadmap-parser.cjs is an export= CommonJS module
 import roadmapParserMod = require('./roadmap-parser.cjs');
 const { getMilestonePhaseFilter, isMilestoneShippedInRoadmap } = roadmapParserMod;
@@ -169,9 +169,12 @@ function parseRoadmapProgressRows(content: string, directoryContext: ReturnType<
     const cellText = row['Phase'] ?? '';
     // `leadingInteger`: `3-01. X`, `10-12: X`, `3-1 X` key as phase 3 / 10 / 3 under a convention without `-NN` ids, as before the grammar.
     const parsed = parseProgressPhaseCell(cellText, { convention, leadingInteger: true });
+    // A custom id is keyed as a token: `phaseKeyFromProse` drops `_` as emphasis (`2_FA` would key as `2FA`).
     const key = parsed !== null
-      ? phaseKeyFromProse(parsed.id, directoryContext, convention)
-      : (/^[\W_]*(?:Phase\s+)?\d/i.test(cellText) ? null : phaseKeyFromProse(cellText, directoryContext, convention));
+      ? (directoryContext && customPhaseQuery(parsed.id, directoryContext)
+        ? phaseKeyFromToken(parsed.id, directoryContext)
+        : phaseKeyFromProse(parsed.id, directoryContext, convention))
+      : (/^[\W_]*(?:Phase[\W_]+)?\d/i.test(cellText) ? null : phaseKeyFromProse(cellText, directoryContext, convention));
     if (key === null) continue;
     const cell = (row['Milestone'] ?? '').trim();
     rows.push({ key, version: /^v\d+(?:\.\d+)+$/.test(cell) ? cell : null });
