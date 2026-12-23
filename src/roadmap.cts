@@ -1406,10 +1406,11 @@ function comparePlanIds(a: string, b: string): number {
 }
 
 // A `**Wave N**` group header the dependency annotator writes (`**Wave 2** *(blocked on Wave 1 completion)*`), or a
-// hand-written one (`**Wave 1: Name**`, `Wave 1:`, `Wave 1: Name`): it sits inside the plan list and does not end it.
+// hand-written one (`**Wave 1: Name**`, `**Wave 1:** Name`, `**Wave 1** (parallel)`, `**Wave 1** — Name`, `Wave 1:`,
+// `Wave 1: Name`): it sits inside the plan list and does not end it.
 // The whole line must be the label, so a prose line that only starts with "Wave N" (`Wave 2 ships after 1.`,
 // `**Wave 9** is deferred`) ends the list.
-const PLAN_LIST_WAVE_HEADER_RE = /^(?:\*\*Wave\s+\d+\b[^*\n]*\*\*(?:[ \t]+\*\([^\n]*\)\*)?|Wave\s+\d+[ \t]*:[^\n]*)[ \t\r]*$/i;
+const PLAN_LIST_WAVE_HEADER_RE = /^(?:\*\*Wave\s+\d+\b[^*\n]*(?::\*\*[^\n]*|\*\*(?:[ \t]*:[^\n]*|[ \t]+(?:\*?\(|[-–—][ \t])[^\n]*)?)|Wave\s+\d+[ \t]*:[^\n]*)[ \t\r]*$/i;
 
 // A CommonMark thematic break (`---`, `***`, `* * *`, `- - -`, `___`): it ends the plan list, though `* * *` and
 // `- - -` start like a bullet.
@@ -1421,11 +1422,11 @@ const THEMATIC_BREAK_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t\r]*$/;
  * newline); `missingPlanFiles` may be empty (then only the stub is dropped); `listedPlans` are the ids of the
  * phase's PLAN files, superseded ones included, with the regex `planRowPattern` builds for each, so a row is "real" by
  * the same test that decided which plans were missing: a `-` checkbox row naming one of this phase's plans, never a
- * fenced line, a `*` bullet, or an unrelated checkbox (`- [ ] 2026-11-21 release`). Each missing row goes before the
+ * fenced line, a `*` bullet, a checkbox nested under a row, or an unrelated checkbox (`- [ ] 2026-11-21 release`). Each missing row goes before the
  * first existing row whose id sorts after it, else after the last row (and that row's fenced or indented detail
  * lines); a loose list (blank lines between rows of one wave) keeps its blank-line separators, and rows are written in
  * the list's own line ending (`cr`). The list ends at a heading, a thematic break, a fence that never closes or a prose
- * line (one that only starts with "Wave N" included), not at a Wave label line or an indented detail line.
+ * line (one that only starts with "Wave N" included), not at a Wave label line, a one-line HTML comment or an indented detail line.
  * A list with no real row (only the stub, or unrelated checkboxes) takes the rows at the stub's position, else
  * directly under the anchor, in plan-id order.
  */
@@ -1447,24 +1448,29 @@ function mergePlanRows(
   for (let i = 1; i < scanEnd; i++) {
     const l = lines[i];
     if (l.trim() === '') continue;
-    if (!fenced.has(i) && (/^#{1,6}\s/.test(l) || THEMATIC_BREAK_RE.test(l))) break;
-    if (fenced.has(i) || /^[ \t]/.test(l) || /^[-*+][ \t]/.test(l) || PLAN_LIST_WAVE_HEADER_RE.test(l)) { regionEnd = i + 1; continue; }
+    if (!fenced.has(i) && (/^ {0,3}#{1,6}(?:\s|$)/.test(l) || THEMATIC_BREAK_RE.test(l))) break;
+    if (fenced.has(i) || /^[ \t]/.test(l) || /^[-*+][ \t]/.test(l) || /^<!--.*-->\s*$/.test(l) || PLAN_LIST_WAVE_HEADER_RE.test(l)) { regionEnd = i + 1; continue; }
     break;
   }
   const stubs = new Set<number>();
-  const real: Array<{ index: number; id: string }> = [];
+  const named: Array<{ index: number; id: string; indent: number }> = [];
   for (let i = 1; i < regionEnd; i++) {
     if (fenced.has(i)) continue;
     if (coreUtils.isPlanListStubRow(lines[i])) { stubs.add(i); continue; }
-    const plan = listedPlans.find((p) => p.row.test(lines[i]));
-    if (plan) real.push({ index: i, id: plan.id });
+    // The longest id wins: the row pattern of `12-01` also matches a `12-01-setup` row.
+    const plan = listedPlans.filter((p) => p.row.test(lines[i])).sort((a, b) => b.id.length - a.id.length)[0];
+    if (plan) named.push({ index: i, id: plan.id, indent: lines[i].search(/\S/) });
   }
+  // A checkbox indented deeper than the list's rows is a detail of the row above it (a sub-task, or a code sample).
+  const rowIndent = Math.min(...named.map((r) => r.indent));
+  const real = named.filter((r) => r.indent === rowIndent);
   const incoming = missingPlanFiles
     .map((file) => ({ id: file.replace(/-PLAN\.md$/i, ''), file }))
     .sort((a, b) => comparePlanIds(a.id, b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   // A list that is loose (a blank line between two rows of one wave) gets a blank line between the rows it receives too.
-  const loose = real.some((r, k) => {
-    const between = k > 0 ? lines.slice(real[k - 1].index + 1, r.index) : [];
+  const rowLines = [...real.map((r) => r.index), ...stubs].sort((a, b) => a - b);
+  const loose = rowLines.some((index, k) => {
+    const between = k > 0 ? lines.slice(rowLines[k - 1] + 1, index).filter((_, j) => !fenced.has(rowLines[k - 1] + 1 + j)) : [];
     return between.some((l) => l.trim() === '') && !between.some((l) => PLAN_LIST_WAVE_HEADER_RE.test(l));
   });
   const rowLine = (file: string): string => `- [ ] ${file}${cr}`;

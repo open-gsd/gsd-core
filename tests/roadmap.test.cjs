@@ -6785,6 +6785,51 @@ describe('#6171: missing plan rows are merged into the Plans: list in plan order
     });
   }
 
+  test('an indented heading ends the list, and a re-run adds nothing', () => {
+    const out = run(['Plans:', '- [ ] 12-01-PLAN.md', '', ' ### Phase 13: Next'], ['12-01', '12-02']);
+    assert.ok(out.indexOf('- [ ] 12-02-PLAN.md') < out.indexOf('### Phase 13'), out);
+    assert.ok(runGsdTools(['roadmap', 'update-plan-progress', '12'], tmpDir).success);
+    assert.equal(fs.readFileSync(roadmapPath, 'utf-8'), out);
+  });
+
+  for (const label of ['**Wave 1:** Foundations', '**Wave 1**: Foundations', '**Wave 1** (parallel)', '**Wave 1** — Foundations', '<!-- foundations -->']) {
+    test(`the label line \`${label}\` is part of the list`, () => {
+      const out = run(['Plans:', label, '- [ ] 12-01-PLAN.md', '- [ ] 12-03-PLAN.md'], ['12-01', '12-02', '12-03']);
+      assert.ok(out.includes(`${label}\n- [ ] 12-01-PLAN.md\n- [ ] 12-02-PLAN.md\n- [ ] 12-03-PLAN.md\n`), out);
+    });
+  }
+
+  for (const { name, detail } of [
+    { name: 'a sub-task', detail: ['  - [ ] 12-03 is blocked by this'] },
+    { name: 'a code sample indented by four spaces', detail: ['    ```', '    - [ ] 12-03-PLAN.md', '    ```'] },
+  ]) {
+    test(`a plan named under another row does not steer placement: ${name}`, () => {
+      const out = run(['Plans:', '- [ ] 12-01-PLAN.md', ...detail, '- [ ] 12-03-PLAN.md'], ['12-01', '12-02', '12-03']);
+      assert.ok(out.includes(['- [ ] 12-01-PLAN.md', ...detail, '- [ ] 12-02-PLAN.md', '- [ ] 12-03-PLAN.md', ''].join('\n')), out);
+    });
+  }
+
+  test('a row is read as the longest plan id it names', () => {
+    const out = run(['Plans:', '- [ ] 12-01-PLAN.md', '- [ ] 12-01-b-PLAN.md'], ['12-01', '12-01-a', '12-01-b']);
+    assert.deepEqual(rowIds(out), ['12-01', '12-01-a', '12-01-b'], out);
+  });
+
+  test('a blank line inside a fence does not make the list loose', () => {
+    const list = ['- [ ] 12-01-PLAN.md', '  ```text', '  a', '', '  b', '  ```', '- [ ] 12-03-PLAN.md'];
+    const out = run(['Plans:', ...list], ['12-01', '12-02', '12-03']);
+    assert.ok(out.includes([...list.slice(0, 6), '- [ ] 12-02-PLAN.md', '- [ ] 12-03-PLAN.md', ''].join('\n')), out);
+  });
+
+  test('a row and a stub with a blank line between them make a loose list', () => {
+    const out = run(['Plans:', '', '- [ ] 12-01-PLAN.md', '', STUB], ['12-01', '12-02', '12-03']);
+    assert.ok(out.includes('Plans:\n\n- [ ] 12-01-PLAN.md\n\n- [ ] 12-02-PLAN.md\n\n- [ ] 12-03-PLAN.md\n'), out);
+  });
+
+  test('a roadmap that ends at `Plans:` takes the rows', () => {
+    const out = run([], ['12-01', '12-02'], { roadmap: '# ROADMAP\n\n### Phase 12: Test phase\n\nPlans:' });
+    assert.ok(out.includes('Plans:\n- [ ] 12-01-PLAN.md\n- [ ] 12-02-PLAN.md'), out);
+  });
+
   // A superseded plan is no longer counted, but its row stays in the list, so it still steers placement.
   const supersede = (planIds) => {
     const phases = path.join(tmpDir, '.planning', 'phases');
