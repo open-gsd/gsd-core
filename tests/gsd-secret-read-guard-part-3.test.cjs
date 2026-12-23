@@ -2215,7 +2215,7 @@ describe('gsd-secret-read-guard: an xargs replace string inside an option cluste
   }
 });
 
-describe("gsd-secret-read-guard: a shell's script after -c's options (#5779)", () => {
+describe("gsd-secret-read-guard: a shell's script after -c's options (#5779, #6202)", () => {
   // bash, dash and zsh take the first word past their options as the script:
   // `--` or a lone `-` ends them, `-o`/`-O` take a value, and the next word
   // read before (`--`, `-e`) is still read.
@@ -2292,6 +2292,11 @@ describe("gsd-secret-read-guard: a shell's script after -c's options (#5779)", (
     // Pins next's verdict: the word right after -c is still read, though bash
     // refuses this line (`-;: invalid option`) and reads nothing.
     "bash -c '-x; cat .env'",
+    // #6202: ksh, options before -c, and the shell behind env or busybox.
+    "ksh -c -- 'cat .env'",
+    "bash -e -c -- 'cat .env'",
+    "env A=1 bash -c -- 'cat .env'",
+    "busybox sh -c -- 'cat .env'",
   ];
   for (const cmd of DENIED) {
     test(`denies ${JSON.stringify(cmd)}`, () => {
@@ -2303,6 +2308,16 @@ describe("gsd-secret-read-guard: a shell's script after -c's options (#5779)", (
     "bash -c -eo pipefail 'claude --agent gsd-debugger -p hi'",
     "bash -ce 'claude --agent gsd-debugger -p hi'",
     "bash -ce 'claude --agent gsd-debugger -p hi' -c",
+    // #6202: every shell, further options, and the shell behind env or busybox.
+    "sh -c -- 'claude --agent gsd-debugger -p x'",
+    "dash -c -- 'claude --agent gsd-debugger -p x'",
+    "zsh -c -- 'claude --agent gsd-debugger -p x'",
+    "ksh -c -- 'claude --agent gsd-debugger -p x'",
+    "bash -c -e 'claude --agent gsd-debugger -p x'",
+    "bash -c -o pipefail 'claude --agent gsd-debugger -p x'",
+    "bash -ec -- 'claude --agent gsd-debugger -p x'",
+    "env A=1 bash -c -- 'claude --agent gsd-debugger -p x'",
+    "busybox sh -c -- 'claude --agent gsd-debugger -p x'",
   ]) {
     test(`denies a debugger spawn: ${JSON.stringify(cmd)}`, () => {
       assertBlocked(runHook(bash(cmd)), cmd, { code: 'debugger-cli-spawn', tool: 'Bash' });
@@ -2333,6 +2348,9 @@ describe("gsd-secret-read-guard: a shell's script after -c's options (#5779)", (
     // bash takes a long option after one dash: `-restricted` is not a cluster,
     // and bash runs a file of the next word's name.
     "bash -restricted 'cat .env'",
+    // #6202: a word after the script is the script's argument, not a script.
+    "bash -c -- 'echo hi'",
+    "bash -c -- 'echo hi' 'cat .env'",
   ];
   for (const cmd of ALLOWED) {
     test(`allows ${JSON.stringify(cmd)}`, () => {
