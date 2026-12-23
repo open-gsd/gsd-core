@@ -668,9 +668,11 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
   test('the row matcher scales linearly in a run of decoration characters (a quadratic matcher takes ~10^10 steps at this size)', () => {
     const re = progressPhaseCellRe('3');
     const LIMIT = 200000;
-    // limit-1, limit, limit+1 characters of decoration: the verdict does not change with the run's length.
+    // limit-1, limit, limit+1 characters of decoration: the verdict depends on the run's parity, not its length.
     for (const n of [LIMIT - 1, LIMIT, LIMIT + 1]) {
-      assert.equal(re.test(cellOfDecoration(n, 'x')), false, `${n} decoration characters then a word character`);
+      // A lone `*` ends the id, so an odd run before a word character is phase 3; a run of whole `**` pairs reads `3x`.
+      assert.equal(re.test(cellOfDecoration(n, 'x')), n % 2 === 1, `${n} decoration characters then a word character: an odd run ends the id`);
+      assert.equal(parseProgressPhaseCell(cellOfDecoration(n, 'x'))?.id === '3', n % 2 === 1, `parser, ${n} decoration characters then a word character`);
       // The reader drops `**` pairs wherever they sit, and a lone `*` only at the end of the id's tail: a run before the `.` is whole pairs or no phase.
       assert.equal(re.test(cellOfDecoration(n, '. C')), n % 2 === 0, `${n} decoration characters, a separator, a name`);
       assert.equal(re.test(`3${'*'.repeat(n)}.${'*'.repeat(n)} C`), n % 2 === 0, `${n} decoration characters either side of the separator`);
