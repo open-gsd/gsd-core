@@ -1436,6 +1436,8 @@ let heredocPrefixEnds = false;
 let tokenizingSpanBody = false;
 // Substitution bodies the current scan has handed to the recursive scan (strings, by value).
 const spanBodies = new Set();
+// #6116: set for one further pass that reads `((…))` and `$[…]` as arithmetic, where `<<` is a shift.
+let arithmeticReading = false;
 let braceTagRead = false;
 let inHeredocPass = false;
 // #5515: heredocs opened inside a `$( )` / `<( )` that closed before any newline are still waiting for their bodies,
@@ -3444,8 +3446,10 @@ function tokenize(str, reading) {
   let nestedCloseSteps = NESTED_CLOSE_STEPS;
   let bashCloseNever = false;
   let firstBraceQueued = false;
+  let arithEnd = 0; // #6116: up to here a `<<` is a shift (arithmeticReading)
   let i = 0;
   while (i < str.length) {
+    if (arithmeticReading && i >= arithEnd) arithEnd = arithmeticEnd(str, i, further);
     // #5515: heredocs a span just closed on this line wait for the next newline, ahead of any opened later.
     if (orphanHeredocs.length) {
       orphanQueued = true;
@@ -3759,6 +3763,7 @@ function tokenize(str, reading) {
       else if (str.startsWith('>>', j)) { text = '>>'; j += 2; }
       else if (str.startsWith('>|', j)) { text = '>|'; j += 2; }
       else { text = ch; j += 1; }
+      if ((text === '<<' || text === '<<-') && i < arithEnd) { i = j; continue; }
       if ((text === '<<' || text === '<<-') && !closeByCount) {
         i = readGrammarHeredoc(str, i + 2, heredocs, seg, reading);
         continue;
@@ -3900,6 +3905,15 @@ function tokenize(str, reading) {
   wordEnd = str.length;
   flush();
   return { tokens, nested, unreadable };
+}
+
+// #6116: the index closing the `((` or `$[` opening at `i`, else 0. An unclosed one, or a `((` closed by `) )`,
+// is not arithmetic: `<<` there stays a heredoc. zshMathEnd matches the brackets of `$[` for every shell.
+function arithmeticEnd(str, i, dparen) {
+  if (str[i] === '$' && str[i + 1] === '[') return Math.max(zshMathEnd(str, i + 1, 'zsh'), 0);
+  if (str[i] !== '(' || str[i + 1] !== '(') return 0;
+  const close = dparenCloseFor(str, i + 2, dparen);
+  return str[close + 1] === ')' ? close : 0;
 }
 
 // Whether a word is a named fd to bash: `{name}`, or `{name[sub]}` with a
@@ -6974,6 +6988,9 @@ const DIAGNOSTIC = Object.freeze({ READING_FAILED: 'reading-failed' });
 // either way, so what it costs is the name of a read only a later pass sees.
 let heldNested = null;
 
+// A `((` that is not `$((`, whose span the scan already closes, or a `$[`.
+const ARITHMETIC_OPENER_RE = /(?<!\$)\(\(|\$\[/;
+
 // The readings of `command`, then the plain scan, as described above.
 function readEachWay(command, depth) {
   // A body nested past MAX_NESTING_DEPTH is not scanned, so it is denied, named, not allowed unread (#6136). It is held
@@ -6983,7 +7000,16 @@ function readEachWay(command, depth) {
     if (heldNested === null) heldNested = { code: 'nesting-too-deep', text: '' };
     return null;
   }
-  const hit = scanEachWay(command, depth);
+  let hit = scanEachWay(command, depth);
+  // #6116: that scan takes a shift for a heredoc. Scan once more reading it as a shift; either scan's hit denies.
+  if (depth === 0 && hit === null && command.includes('<<') && ARITHMETIC_OPENER_RE.test(command)) {
+    arithmeticReading = true;
+    try {
+      hit = scanEachWay(command, depth);
+    } finally {
+      arithmeticReading = false;
+    }
+  }
   if (depth === 0 || hit === null || hit.code === 'secret-read') return hit;
   if (heldNested === null) heldNested = hit;
   return null;
