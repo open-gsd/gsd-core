@@ -290,6 +290,7 @@ tests/quick-batch.process.test.cjs	#6389: joins the tier: it plants a real FIFO 
 tests/quick-batch.test.cjs	baseline (#6551)
 tests/quick-branching.test.cjs	baseline (#6551)
 tests/quick-commit-boundary.test.cjs	baseline (#6551)
+tests/quick-isolation-record-run-key-6596.test.cjs	#6596: joins the tier: lifts quick.md's force call through the process seam's bash and writes the isolation record through the real gsd-tools writer
 tests/quick-resume.test.cjs	#6530: joins the tier: its symlink-named-like-a-task case is real Windows signal for the resume lookup's real-directory filter (symlink creation needs privilege there and the case skips itself when it fails)
 tests/quick-review-scope-tip-bound.test.cjs	baseline (#6551)
 tests/read-guard.test.cjs	baseline (#6551)
