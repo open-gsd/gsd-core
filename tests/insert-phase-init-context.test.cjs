@@ -80,7 +80,8 @@ describe('#6964: the insert-phase handoff names the workstream', () => {
   const patchArgv = (args) => verbArgv('update_project_state', 'state.patch', args);
   const nextRun = (json) => JSON.parse(json)['Next recommended run'];
 
-  // The completion step's command line, expanded by bash with GSD_WS as the other fences derive it.
+  // The completion step's command line with GSD_WS filled in by bash. The model prints this line, no shell does, so
+  // these rows pin the text of the line only.
   function printedCommand(gsdWs) {
     const line = splitLines(stepFence('completion')).find((l) => l.startsWith('`/gsd:plan-phase '));
     assert.ok(line, 'the completion text prints a plan-phase command');
@@ -97,13 +98,13 @@ describe('#6964: the insert-phase handoff names the workstream', () => {
     }
   });
 
-  test('with --ws B the printed Next Up command carries --ws B', () => {
+  test('the text of the Next Up line, with GSD_WS filled in, carries --ws B (not what a model prints)', () => {
     assert.equal(printedCommand('--ws B'), '/gsd:plan-phase {decimal_phase} --ws B');
   });
 
-  test('without --ws both strings are unchanged', () => {
+  test('without --ws the recorded value is unchanged and the text of the Next Up line adds no name', () => {
     assert.deepEqual(patchArgv('--insert 5 x'), [PATCH_WITHOUT_WS]);
-    assert.equal(printedCommand(''), '/gsd:plan-phase {decimal_phase}');
+    assert.equal(printedCommand('').trimEnd(), '/gsd:plan-phase {decimal_phase}');
   });
 
   test('a name with dots, dashes and underscores keeps the patch valid JSON', () => {

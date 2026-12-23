@@ -189,7 +189,7 @@ Project state updated: .planning/STATE.md
 
 `/clear` then:
 
-`/gsd:plan-phase {decimal_phase}${GSD_WS:+ $GSD_WS}`
+`/gsd:plan-phase {decimal_phase} ${GSD_WS}`
 
 ---
 
