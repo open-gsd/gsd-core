@@ -95,10 +95,11 @@ mode removes those too, so the advisory never appears — if you see it, you are
 
 ## Verify it for yourself
 
-Before trusting the setup on a real review, confirm the generated branch is clean:
+Before trusting the setup on a real review, confirm the generated branch is clean. Run this from
+the project directory, the one that holds `.planning/`:
 
 ```bash
-git diff --name-only main..<your-branch>-pr | grep '^\.planning/'
+git -c core.quotePath=false diff --relative --name-only main..<your-branch>-pr | grep '^\.planning/'
 ```
 
 No output is the expected result. Any output means step 2 did not take effect, or the run reported

@@ -336,11 +336,20 @@ fi
 For each commit, check what it touches:
 
 ```bash
-# For each commit hash
-FILES=$(git diff-tree --no-commit-id --name-only -r $HASH)
-NON_PLANNING=$(echo "$FILES" | grep -c -v "^\.planning/" || true)
-STRUCTURAL=$(echo "$FILES" | grep -Ec "$STRUCTURAL_RE" || true)
-PLANNING_COUNT=$(echo "$FILES" | grep -c "^\.planning/" || true)
+# For each commit hash. Carry `$PROJECT_ROOT` from detect_state: as in verify, `.planning/`
+# paths are read relative to it (#7151), and a path outside the project is non-planning.
+if [ -z "${PROJECT_ROOT:-}" ] || [ ! -d "$PROJECT_ROOT" ]; then
+  echo "PROJECT_ROOT is not set: on the feature branch (${CURRENT_BRANCH:-the one being filtered}), not the PR branch, run the detect_state block that resolves it, then repeat from analyze_commits with that value." >&2
+  exit 1
+fi
+if ! ALL_FILES=$(git diff-tree --no-commit-id --name-only -r "$HASH") \
+  || ! FILES=$(git -C "$PROJECT_ROOT" -c core.quotePath=false diff-tree --relative --no-commit-id --name-only -r "$HASH"); then
+  echo "git could not read the commit '$HASH': see the error above." >&2
+  exit 1
+fi
+STRUCTURAL=$(printf '%s\n' "$FILES" | grep -Ec "$STRUCTURAL_RE" || true)
+PLANNING_COUNT=$(printf '%s\n' "$FILES" | grep -c "^\.planning/" || true)
+NON_PLANNING=$(($(printf '%s\n' "$ALL_FILES" | grep -c "") - PLANNING_COUNT))
 ```
 
 Classify, using `NON_PLANNING`, `STRUCTURAL`, and `PLANNING_COUNT` computed above — every arm's
@@ -495,10 +504,11 @@ UNMERGED_PATHS_EOF
   # improvise a resolution and do not continue, which would drop the rest of the queue.
   # Unwind first: this loop runs in the user's own checkout, so exiting mid-sequence
   # would strand them on a half-built branch with cherry-pick state still live.
-  # `--no-relative`: the whole repository, whatever `diff.relative` says.
-  if [ -n "$(git diff --no-relative --name-only --diff-filter=U)" ]; then
+  # `diff.relative=false`: the whole repository, whatever the user's config says. Git older
+  # than 2.28 ignores the setting, where it would reject the `--no-relative` option.
+  if [ -n "$(git -c diff.relative=false diff --name-only --diff-filter=U)" ]; then
     echo "Conflict outside the .planning/ filter while picking $HASH:" >&2
-    git diff --no-relative --name-only --diff-filter=U >&2
+    git -c diff.relative=false diff --name-only --diff-filter=U >&2
     # Order matters. `--quit` drops the sequencer state but leaves the unmerged index
     # in place, and an unmerged index makes `git checkout` refuse — so reset first.
     # $PR_BRANCH is disposable and every commit on it was cherry-picked, and the
@@ -520,7 +530,7 @@ UNMERGED_PATHS_EOF
 
   # Nothing left after filtering (possible when a pick's only surviving content was
   # planning state): clear the sequencer rather than failing on an empty commit.
-  if git diff --no-relative --cached --quiet; then
+  if git -c diff.relative=false diff --cached --quiet; then
     git cherry-pick --quit 2>/dev/null || true
     continue
   fi
@@ -548,11 +558,20 @@ Carry `$PROJECT_ROOT` from `detect_state`, `$FORBIDDEN_RE` from the mode project
 # The `.planning/` counts and `$OTHER` come from the project's own paths, relative to it
 # (#7151); the file total and the deletion gate cover the whole repository. A git command
 # that fails stops here: it must never read as a count of 0.
-if [ -z "${PROJECT_ROOT:-}" ] \
-  || ! PROJECT_PATHS=$(git -C "$PROJECT_ROOT" -c core.quotePath=false diff --relative --name-only "$TARGET".."$PR_BRANCH") \
-  || ! DIFF_PATHS=$(git diff --no-relative --name-only "$TARGET".."$PR_BRANCH") \
-  || ! DIFF_STATUS=$(git diff --no-relative --name-status --no-renames "$TARGET".."$PR_BRANCH"); then
+if [ -z "${PROJECT_ROOT:-}" ] || [ ! -d "$PROJECT_ROOT" ]; then
   echo "PROJECT_ROOT is not set or cannot be entered: run the detect_state block that resolves it on ${CURRENT_BRANCH:-the feature branch}, then repeat verify with that value." >&2
+  exit 1
+fi
+for REF in "$TARGET" "$PR_BRANCH"; do
+  if ! git rev-parse -q --verify "$REF^{commit}" >/dev/null; then
+    echo "git cannot read the ref '$REF': check TARGET and PR_BRANCH, then repeat verify." >&2
+    exit 1
+  fi
+done
+if ! PROJECT_PATHS=$(git -C "$PROJECT_ROOT" -c core.quotePath=false diff --relative --name-only "$TARGET".."$PR_BRANCH") \
+  || ! DIFF_PATHS=$(git -c diff.relative=false diff --name-only "$TARGET".."$PR_BRANCH") \
+  || ! DIFF_STATUS=$(git -c diff.relative=false diff --name-status --no-renames "$TARGET".."$PR_BRANCH"); then
+  echo "git could not diff $TARGET..$PR_BRANCH: see the error above." >&2
   exit 1
 fi
 FORBIDDEN=$(echo "$PROJECT_PATHS" | grep -Ec "$FORBIDDEN_RE" || true)
@@ -579,7 +598,7 @@ did not do what this mode promised; report it and do not tell the user to push.
 
 `$PLANNING_DELETIONS` is a second hard gate (#3679) — it must also be `0`. A non-zero
 value means the PR branch would DELETE planning files the target branch tracks
-(`git diff --name-status --no-renames "$TARGET".."$PR_BRANCH" | grep "^D" | grep "\.planning/"` lists
+(`git -c diff.relative=false diff --name-status --no-renames "$TARGET".."$PR_BRANCH" | grep "^D" | grep "\.planning/"` lists
 them). That is data loss, not filtering — report it, do not tell the user to push, and
 rebuild the branch.
 
