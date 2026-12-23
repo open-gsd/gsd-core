@@ -22,6 +22,8 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const fc = require('fast-check');
 const { cleanup } = require('./helpers.cjs');
 const { GIT_FIXTURE_TIMEOUT_MS, GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runBash } = require('./helpers/doc-bash-span.cjs');
+const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const {
   RELEASE_MAP_STATUSES,
   RELEASE_MAP_TAG_STATES,
@@ -427,5 +429,87 @@ describe('documentation and reference rule', () => {
     const init = JSON.parse(res.stdout);
     assert.equal(init.repo_tagging, 'per_repo');
     assert.deepEqual(init.sub_repos, []);
+  });
+});
+
+// ─── workstream forwarding (#7112) ──────────────────────────
+
+describe('the release map fences run in the requested workstream (#7112)', { skip: posixBashSkip() }, () => {
+  // Each fence is its own shell. The shim line is dropped so the test's gsd_run stays in force.
+  const fences = [...read(RELEASE_MAP_STEP).matchAll(/```bash\r?\n([\s\S]*?)```/g)]
+    .map((m) => m[1].split(/\r?\n/).filter((l) => !l.trim().startsWith('_GSD_SHIM_NAME=')))
+    .filter((lines) => lines.some((l) => l.includes('gsd_run ')))
+    .map((lines) => lines.map((l) => l.replaceAll('[X.Y]', '1.0')));
+
+  const runFence = (lines, gsdRun, env) => {
+    const base = { ...process.env, ...env };
+    delete base.GSD_WORKSTREAM;
+    delete base.GSD_PROJECT;
+    return runBash(lines, { stdout: '', rc: 0 }, {
+      setE: false,
+      preamble: [gsdRun],
+      env: base,
+      timeoutMs: GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS,
+    }).stdout;
+  };
+
+  const calls = (gsdArgs) =>
+    fences.flatMap((lines) =>
+      runFence(lines, `gsd_run() { printf '%s\\n' "$*"; }`, { GSD_ARGS: gsdArgs, RELEASE_MAP_DIR: '/d' })
+        .split('\n')
+        .filter(Boolean),
+    );
+
+  const todays = [
+    'query milestone release-tags --map /d/tags.json --dry-run',
+    'query milestone.complete v1.0 --dry-run --release-map /d/release-map.json',
+    'query milestone release-tags --map /d/tags.json',
+  ];
+
+  test('every tag and archive call carries --ws', () => {
+    const got = calls('--ws alpha');
+    assert.equal(got.length, todays.length, got.join('\n'));
+    for (const line of got) assert.match(line, / --ws=alpha( |$)/);
+    assert.deepEqual(got.map((l) => l.replace(' --ws=alpha', '')), todays);
+  });
+
+  test('without --ws the calls are unchanged', () => {
+    assert.deepEqual(calls(''), todays);
+    assert.deepEqual(calls('v1.0'), todays);
+  });
+
+  /** Root and workstream `alpha` configs with their own `sub_repos`; returns the validate fence's tag dry run. */
+  function tagDryRun(t, gsdArgs, { rootRepos, wsRepos }) {
+    const { root } = makeProject(t, [...rootRepos, ...wsRepos]);
+    const config = (repos) => JSON.stringify({ sub_repos: repos, git: { repo_tagging: 'per_repo' } });
+    fs.writeFileSync(path.join(root, '.planning', 'config.json'), config(rootRepos));
+    const wsDir = path.join(root, '.planning', 'workstreams', 'alpha');
+    fs.mkdirSync(wsDir, { recursive: true });
+    fs.writeFileSync(path.join(wsDir, 'config.json'), config(wsRepos));
+    writeJson(root, 'tags.json', wsRepos.map((repo) => ({ repo, tag: 'v1.0.0' })));
+    writeJson(root, 'release-map.json', []);
+    const validate = fences[0].filter((l) => !l.includes('milestone.complete'));
+    return runFence(
+      [`cd "$PROJECT"`, ...validate],
+      'gsd_run() { node "$TOOLS" "$@" 2>&1; }',
+      { GSD_ARGS: gsdArgs, RELEASE_MAP_DIR: root, PROJECT: root, TOOLS: TOOLS_PATH },
+    );
+  }
+
+  test('sub_repos set only in the workstream config are found with --ws', (t) => {
+    const result = JSON.parse(tagDryRun(t, '--ws alpha', { rootRepos: [], wsRepos: ['svc'] }));
+    assert.equal(result.ok, true);
+    assert.deepEqual(Object.keys(result.repos), ['svc']);
+  });
+
+  test('without --ws the same project reports no_sub_repos', (t) => {
+    assert.match(tagDryRun(t, '', { rootRepos: [], wsRepos: ['svc'] }), /no_sub_repos/);
+  });
+
+  // Nested paths: loadConfig rewrites a non-empty list to the top-level repos it finds on disk.
+  test("the workstream's sub_repos win over the root's", (t) => {
+    const result = JSON.parse(tagDryRun(t, '--ws alpha', { rootRepos: ['pkgs/api'], wsRepos: ['pkgs/svc'] }));
+    assert.equal(result.ok, true);
+    assert.deepEqual(Object.keys(result.repos), ['pkgs/svc']);
   });
 });
