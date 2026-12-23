@@ -1082,4 +1082,136 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       }
     });
   });
+
+  // ── L8: #7150 the fences run from a subdirectory ─────────────────────
+  describe('L8: #7150 create_pr_branch and verify from a subdirectory (real git)', () => {
+    const activeDirs = [];
+    function teardown() {
+      while (activeDirs.length) cleanup(activeDirs.pop());
+    }
+
+    const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs').split(path.sep).join('/');
+    const GSD_RUN = `gsd_run() { "${process.execPath.split(path.sep).join('/')}" "${GSD_TOOLS}" "$@"; }`;
+
+    function fence(marker) {
+      return extractBashBlockContaining(fs.readFileSync(WORKFLOW_PATH, 'utf-8'), marker);
+    }
+
+    // Each fence is its own shell, started in `cwd`; only the variables the
+    // workflow names are carried between them.
+    function sh(lines, cwd, vars = {}) {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-prbranch-7150-sh-'));
+      try {
+        const file = path.join(tmp, 'recipe.sh');
+        fs.writeFileSync(file, lines.join('\n'));
+        return execFileSync('sh', [file], {
+          cwd, encoding: 'utf8', timeout: CHERRY_PICK_RECIPE_TIMEOUT_MS, env: { ...process.env, ...vars },
+        });
+      } finally {
+        cleanup(tmp);
+      }
+    }
+
+    function projectRoot(cwd) {
+      let block = '';
+      try {
+        block = fence('PROJECT_ROOT=$(');
+      } catch {
+        // no resolution fence: the later fences run where they were started
+      }
+      return sh([GSD_RUN, block, 'printf \'%s\' "${PROJECT_ROOT:-}"'], cwd);
+    }
+
+    /**
+     * main:    src/a/keep.js, .planning/config.json
+     * feature: c1 edits only config.json (excluded); c2 adds src/a.js, a
+     *          phase plan, a milestone phase plan and edits config.json again,
+     *          so picking c2 leaves config.json unmerged.
+     */
+    function buildFixture() {
+      const base = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-prbranch-7150-'));
+      activeDirs.push(base);
+      const dir = path.join(base, 'repo with space');
+      initRepo(dir);
+      writeFile(dir, 'src/a/keep.js', 'keep\n');
+      writeFile(dir, '.planning/config.json', '{"v":1}\n');
+      commitAll(dir, 'chore: base');
+      git(['checkout', '-q', '-b', 'feature'], dir);
+      writeFile(dir, '.planning/config.json', '{"v":2}\n');
+      commitAll(dir, 'chore: c1 planning-only');
+      writeFile(dir, 'src/a.js', 'code\n');
+      writeFile(dir, '.planning/config.json', '{"v":3}\n');
+      writeFile(dir, '.planning/phases/01/PLAN.md', 'plan\n');
+      writeFile(dir, '.planning/milestones/v1.0-phases/02/PLAN.md', 'plan\n');
+      commitAll(dir, 'feat: c2');
+      return dir;
+    }
+
+    function runPrBranch(dir, sub, strict) {
+      const cwd = path.join(dir, sub);
+      const vars = {
+        CURRENT_BRANCH: 'feature',
+        TARGET: 'main',
+        PR_BRANCH: 'feature-pr',
+        PR_STRICT: String(strict),
+        PROJECT_ROOT: projectRoot(cwd),
+        INCLUDED_COMMITS: git(['rev-parse', 'feature'], dir).trim(),
+      };
+      const declarations = fence('MILESTONE_PHASES_RE=');
+      const derived = sh([
+        declarations, fence('MILESTONE_PHASE_DIRS='), 'printf \'%s\\0%s\' "$FILTER_PATHS" "$FORBIDDEN_RE"',
+      ], cwd, vars).split('\0');
+      [vars.FILTER_PATHS, vars.FORBIDDEN_RE] = derived;
+      sh([fence('git checkout -b "$PR_BRANCH" "$TARGET"')], cwd, vars);
+      sh([declarations, fence('for HASH in $(printf \'%s\' "$INCLUDED_COMMITS")')], cwd, vars);
+      const gates = sh([
+        declarations, fence('PLANNING_DELETIONS=$('), 'printf \'%s %s\' "$FORBIDDEN" "$PLANNING_DELETIONS"',
+      ], cwd, vars);
+      return {
+        gates,
+        tree: git(['rev-parse', 'feature-pr^{tree}'], dir).trim(),
+        diff: git(['diff', '--name-only', 'main..feature-pr'], dir).split('\n').filter(Boolean).sort(),
+        config: git(['show', 'feature-pr:.planning/config.json'], dir).trim(),
+      };
+    }
+
+    for (const strict of [false, true]) {
+      const mode = strict ? 'strict' : 'default';
+      // Default mode keeps the third-bucket config.json; strict filters it.
+      const expected = strict
+        ? { diff: ['src/a.js'], config: '{"v":1}' }
+        : { diff: ['.planning/config.json', 'src/a.js'], config: '{"v":3}' };
+      let rootTree;
+
+      for (const [depth, sub] of [[0, '.'], [1, 'src'], [2, 'src/a']]) {
+        test(`55: #7150 ${mode} mode, depth ${depth}: same PR branch as from the root`, () => {
+          try {
+            const result = runPrBranch(buildFixture(), sub, strict);
+            assert.deepStrictEqual(result.diff, expected.diff);
+            assert.strictEqual(result.config, expected.config);
+            assert.strictEqual(result.gates, '0 0');
+            rootTree = rootTree || result.tree;
+            assert.strictEqual(result.tree, rootTree);
+          } finally {
+            teardown();
+          }
+        });
+      }
+    }
+
+    test('56: #7150 a linked worktree without .planning/ never moves the run to the main checkout', () => {
+      try {
+        const dir = buildFixture();
+        git(['checkout', '-q', 'main'], dir);
+        const linked = path.join(path.dirname(dir), 'linked');
+        git(['worktree', 'add', '-q', '-b', 'bare', linked], dir);
+        git(['rm', '-r', '-q', '.planning'], linked);
+        git(['commit', '-q', '-m', 'chore: no planning here'], linked);
+        const root = projectRoot(path.join(linked, 'src'));
+        assert.strictEqual(fs.realpathSync.native(root), fs.realpathSync.native(linked));
+      } finally {
+        teardown();
+      }
+    });
+  });
 });
