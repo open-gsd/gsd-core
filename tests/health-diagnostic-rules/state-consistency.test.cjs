@@ -39,6 +39,7 @@ const { RULES } = stateConsistency;
 const { buildPlanningSnapshot } = require('../../gsd-core/bin/lib/planning-snapshot.cjs');
 const { SEVERITY, REMEDY_ACTION, REMEDY_RISK } = require('../../gsd-core/bin/lib/health-diagnostic.cjs');
 const { SCOPE } = require('../../gsd-core/bin/lib/planning-scope.cjs');
+const { W031_FACTS } = require('../helpers/w031-facts.cjs');
 const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
 
 function planningDirOf(cwd) {
@@ -679,19 +680,6 @@ describe('W026 — STATE milestone-complete/archived but ROADMAP lists a phase w
 // ─── W031 — STATE.md far over its documented line target (#5830) ──────────
 
 describe('W031 — STATE.md far over its documented line target (#5830)', () => {
-  // #6389: what the W031 remedy and docs/COMMANDS.md's W031 paragraph must both state (commands without backticks).
-  const W031_FACTS = [
-    'gsd-tools state prune to archive old Decisions and Recently Completed entries',
-    '--keep-recent-quick N',
-    'STATE-ARCHIVE.md',
-    'rows without a task directory included',
-    'gsd-tools milestone archive-quick <version>',
-    'every directory under .planning/quick/',
-    'The reset runs whenever at least one directory exists under .planning/quick/, whether or not a table row links to it',
-    'it deletes every row',
-    'gsd-tools state prune --keep-recent-quick 0',
-    'When .planning/quick/ holds no directory, archive-quick leaves the table alone',
-  ];
   const { STATE_MD_LINE_TARGET, STATE_MD_ENTRY_MAX_CHARS } = require('../../gsd-core/bin/lib/state-md-schema.cjs');
 
   /**
@@ -799,23 +787,11 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
     // runs (#5882 review). The behavior these sentences describe is pinned in
     // tests/milestone-archive.test.cjs (quickArchiveResetDependsOnDirectoriesNotRows)
     // and tests/state-prune.test.cjs (#6389).
-    // #6389: the facts that matter, as literals typed here. The docs parity test below holds docs/COMMANDS.md's
-    // W031 paragraph to the same list.
+    // #6389: the facts that matter, as literals. tests/health-diagnostic.test.cjs holds docs/COMMANDS.md's W031
+    // paragraph to the same list (it is registered in scripts/docs-guard-registry.cjs, which takes top-level files only).
     const remedyText = diagnostics[0].remedy.args.command.replace(/`/g, '');
     for (const fact of W031_FACTS) {
       assert.ok(remedyText.includes(fact), `W031 remedy must state: ${fact}\n--- remedy:\n${remedyText}`);
-    }
-  });
-
-  // #6389 review: the docs/COMMANDS.md W031 paragraph states the same facts as the remedy the rule emits.
-  test('W031 parity: docs/COMMANDS.md states every fact of the emitted remedy', () => {
-    const docs = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'COMMANDS.md'), 'utf8');
-    const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
-    const paragraphs = splitLines(docs).filter((line) => line.startsWith('**STATE.md far over its line target (`W031`).**'));
-    assert.equal(paragraphs.length, 1, 'docs/COMMANDS.md has exactly one W031 paragraph');
-    const docText = paragraphs[0].replace(/`/g, '');
-    for (const fact of W031_FACTS) {
-      assert.ok(docText.includes(fact), `docs/COMMANDS.md W031 paragraph lacks: ${fact}`);
     }
   });
 

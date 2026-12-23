@@ -40,6 +40,7 @@ const {
 
 const { auditOpenArtifacts } = require('../gsd-core/bin/lib/audit.cjs');
 const { appendQuickTaskRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
 const { runGsdTools, cleanup } = require('./helpers.cjs');
 
@@ -1665,6 +1666,30 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
     assert.equal(done.value.appended, true);
     assert.equal(hasQuickTaskRow(readState(dir), item.quick_id), true);
     assert.equal(loadBatch(resolveProjectContext(dir), created.value.batchId).value.items[1].status, 'complete');
+  });
+
+  test('a table split by a blank line: items complete below its last row, and a retry finds a row on either side of the gap', (t) => {
+    const dir = mkTmpProject();
+    t.after(() => cleanupDir(dir));
+    const old = (n) => `| ${n} | old | 2026-01-01 | c${n} | — | — |`;
+    writeState(dir, stateWithQuickTasksSection([old(1), '', old(2)]));
+    const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
+    const { batchId, manifest } = created.value;
+    const [a, b] = manifest.items;
+    const manifestPath = path.join(dir, '.planning', 'quick-batches', batchId, 'BATCH.json');
+    const pending = fs.readFileSync(manifestPath);
+    const complete = (item) => completeQuickItem(stubProjectContext(dir), batchId, item.quick_id, { description: item.description, date: 'd', commit: 'c' });
+    assert.equal(complete(a).value.appended, true);
+    assert.equal(complete(b).value.appended, true);
+    const ids = () => splitLines(readState(dir)).filter((l) => l.endsWith('— |')).map((l) => l.split('|')[1].trim());
+    assert.deepEqual(ids(), ['1', '2', a.quick_id, b.quick_id]);
+
+    fs.writeFileSync(manifestPath, pending); // the rows landed, the statuses did not
+    assert.equal(complete(a).value.appended, false);
+    const resumed = resumeBatch(stubProjectContext(dir), batchId);
+    assert.equal(resumed.ok, true, resumed.reason);
+    assert.deepEqual(resumed.value.manifest.items.map((it) => it.status), ['complete', 'complete']);
+    assert.deepEqual(ids(), ['1', '2', a.quick_id, b.quick_id], 'no second row');
   });
 
   test('a not-complete item whose row already exists is still completed without a second row (crash window)', (t) => {

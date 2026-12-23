@@ -642,6 +642,8 @@ describe('#6530 hasLegacyQuickTaskRow agrees with hasQuickTaskRow', () => {
         kind: fc.constant('table'),
         heading: headingArb,
         rows: fc.array(fc.tuple(idArb, fc.constantFrom('link', 'path', 'bare')), { maxLength: 4 }),
+        // #6389: rows below a blank line (a split table), which both must read.
+        below: fc.array(fc.tuple(idArb, fc.constantFrom('link', 'path', 'bare')), { maxLength: 2 }),
       }),
       // A Quick Tasks heading over a table of another schema.
       fc.record({ kind: fc.constant('foreign'), id: idArb }),
@@ -654,8 +656,9 @@ describe('#6530 hasLegacyQuickTaskRow agrees with hasQuickTaskRow', () => {
         const parts = ['# STATE', ''];
         for (const s of sections) {
           if (s.kind === 'table') {
-            for (const [id] of s.rows) ids.push(id);
+            for (const [id] of [...s.rows, ...s.below]) ids.push(id);
             parts.push(quickTasksTable(s.rows.map(([id, form]) => [id, directoryCell(form, dirOf(id))]), { heading: s.heading }));
+            parts.push(...s.below.map(([id, form]) => `| ${id} | Task ${id} | 2025-01-01 | abc1234 | ${directoryCell(form, dirOf(id))} |`), '');
           } else if (s.kind === 'foreign') {
             ids.push(s.id);
             parts.push('## Quick Tasks Completed', '', '| # | Task |', '|---|------|', `| ${s.id} | ${dirOf(s.id)} |`, '');
@@ -960,12 +963,17 @@ describe('#6530 quick-tasks-append writes no second row for an existing quick id
     assert.equal(fs.readFileSync(statePath(), 'utf8'), before);
   });
 
-  // #7006: the row goes where the check reads, so a retry sees it even when a blank line splits the table.
+  // #7006: the check reads every row the append writes below, so a retry sees the row even when a blank line splits the table.
   test('a table split by a blank line: a second append of the same task is skipped, and resume sees its row', () => {
     makeTask(tmpDir, '260103-ghi-new-task');
-    const old = (id) => `| ${id} | Old | 2026-01-01 | abc1234 | — |\n`;
+    makeTask(tmpDir, '260102-def-below-the-gap');
+    const old = (id, dir) => `| ${id} | Old | 2026-01-01 | abc1234 | ${dir} |\n`;
     writeState([]);
-    fs.appendFileSync(statePath(), `${old('260101-abc')}\n${old('260102-def')}`);
+    fs.appendFileSync(statePath(), `${old('260101-abc', '—')}\n${old('260102-def', directoryCell('link', '260102-def-below-the-gap'))}`);
+    const untouched = fs.readFileSync(statePath(), 'utf8');
+    assert.equal(okJson(append('--quick-id', '260102-def', '--slug', 'below-the-gap')).skipped, true, 'a row below the gap is a row');
+    assert.equal(fs.readFileSync(statePath(), 'utf8'), untouched);
+    assert.equal(okJson(initQuick(tmpDir, ['--resume', 'below-the-gap'])).resume.state_row, true);
     assert.notEqual(okJson(append('--quick-id', '260103-ghi', '--slug', 'new-task')).skipped, true);
     const afterFirst = fs.readFileSync(statePath(), 'utf8');
     assert.equal(okJson(append('--quick-id', '260103-ghi', '--slug', 'new-task')).skipped, true);
@@ -1008,6 +1016,45 @@ describe('#6530 quick-tasks-append writes no second row for an existing quick id
       assert.equal(JSON.parse(pruned.output).total_archived, 1);
       assert.ok(fs.existsSync(path.join(alphaDir, 'STATE-ARCHIVE.md')));
       assert.equal(okJson(initQuick(tmpDir, ['--resume', 'fix-login'], { GSD_WORKSTREAM: 'alpha' })).resume.state_row, true);
+    });
+
+    // Only a missing file means "no row". A finished task whose row cannot be looked up must not come back as
+    // unrecorded: the workflow would then record it a second time.
+    describe('a STATE.md or STATE-ARCHIVE.md that cannot be read', () => {
+      const planningFile = (name) => path.join(tmpDir, '.planning', name);
+      const posixOnly = process.platform === 'win32' ? 'POSIX only' : false;
+      const asDirectory = (p) => { fs.unlinkSync(p); fs.mkdirSync(p); };
+      for (const name of ['STATE.md', 'STATE-ARCHIVE.md']) {
+        for (const [label, skip, spoil, code] of [
+          ['no read permission', posixOnly || (process.getuid() === 0 ? 'root reads any mode' : false), (p) => fs.chmodSync(p, 0o000), 'EACCES'],
+          ['a directory in its place', false, asDirectory, 'EISDIR'],
+          ['a symlink to nothing in its place', posixOnly, (p) => { fs.unlinkSync(p); fs.symlinkSync(path.join(tmpDir, 'gone.md'), p); }, 'ENOENT'],
+          // Sparse, so no disk space is used; past the size Node reads into one buffer.
+          ['a file too large to read', posixOnly, (p) => fs.truncateSync(p, 3 * 2 ** 30), 'ERR_FS_FILE_TOO_LARGE'],
+        ]) {
+          test(`${name}: ${label} is reported, never "no row"`, { skip }, () => {
+            prune();
+            spoil(planningFile(name));
+            const err = failure(tmpDir, ['--resume', 'fix-login']);
+            assert.equal(err.reason, 'unknown');
+            assert.equal(err.code, code);
+            assert.equal(err.file, name);
+          });
+        }
+
+        test(`(control) a missing ${name} is no row`, () => {
+          prune();
+          fs.unlinkSync(planningFile(name));
+          assert.equal(okJson(initQuick(tmpDir, ['--resume', 'fix-login'])).resume.state_row, name === 'STATE.md');
+        });
+      }
+
+      test('an unreadable archive does not matter when STATE.md itself holds the row', () => {
+        prune();
+        makeTask(tmpDir, '260102-def-newer');
+        asDirectory(planningFile('STATE-ARCHIVE.md'));
+        assert.equal(okJson(initQuick(tmpDir, ['--resume', 'newer'])).resume.state_row, true);
+      });
     });
 
     // Documented limit: the append checks STATE.md only.

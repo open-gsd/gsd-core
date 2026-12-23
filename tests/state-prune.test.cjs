@@ -2012,6 +2012,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
       const retry = cli('--keep-recent', '10', '--keep-recent-quick', '2');
       assert.strictEqual(retry.exitCode, 0, retry.error);
       assert.strictEqual(JSON.parse(retry.output).cutoff_phase, 5, 'the interrupted run was completed');
+      assert.strictEqual(JSON.parse(retry.output).keep_recent, 3, 'and its K is reported');
       assert.deepStrictEqual(progress(), uninterrupted);
     });
   });
@@ -2037,6 +2038,32 @@ describe('#6389: state prune --keep-recent-quick', () => {
     const appended = runGsdTools(['quick-tasks-append', '--task', 'after the prune'], tmpDir);
     assert.strictEqual(appended.exitCode, 0, appended.error);
     assert.deepStrictEqual(tableIds(), [...ids(11, 30), '31']);
+  });
+
+  // A split table is refused by the prune but not by the append, so the append must keep the rows in append order: once
+  // the gap is removed, the newest row is still the last one.
+  test('a row appended to a split table is still the newest after the gap is removed', () => {
+    const split = (table) => stateDoc({ phase: null, table });
+    write(split([...rows(1, 10), '', ...rows(11, 20)]));
+    for (const task of ['NEWER', 'NEWEST']) {
+      const appended = runGsdTools(['quick-tasks-append', '--task', task], tmpDir);
+      assert.strictEqual(appended.exitCode, 0, appended.error);
+    }
+    const refused = cli('--keep-recent-quick', '5', '--json-errors');
+    assert.strictEqual(refused.exitCode, 1);
+    assert.strictEqual(JSON.parse(refused.error).reason, 'quick_table_unrecognized');
+
+    const state = fs.readFileSync(statePath, 'utf-8');
+    const gap = `${row(10)}\n\n${row(11)}`;
+    assert.ok(state.includes(gap), 'the gap is where it was');
+    write(state.replace(gap, `${row(10)}\n${row(11)}`));
+    assert.deepStrictEqual(tableIds(), ids(1, 22), 'the rows stand in append order');
+    const pruned = cli('--keep-recent-quick', '5');
+    assert.strictEqual(pruned.exitCode, 0, pruned.error);
+    assert.deepStrictEqual(tableIds(), ids(18, 22));
+    const kept = findTableBySchema(fs.readFileSync(statePath, 'utf-8'), 'QuickTasks').rows.map((r) => r.Description);
+    assert.deepStrictEqual(kept.slice(-2), ['NEWER', 'NEWEST']);
+    for (const r of rows(1, 17)) assert.strictEqual(archiveCount(r), 1, `${r} is archived once`);
   });
 
   // ── fault injection: the archive-first transaction carries the rows ────
@@ -2105,6 +2132,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
       assert.strictEqual(writes.length, 0, 'no second block');
       assert.strictEqual(archiveText(), archived);
       assert.strictEqual(out.keep_recent_quick, 20, 'the interrupted run\'s N is reported');
+      assert.strictEqual(out.keep_recent, null, 'neither run has a phase part');
       assert.deepStrictEqual(tableIds(), ids(11, 30));
     });
   }
@@ -2329,6 +2357,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
     assert.strictEqual(writes.length, 0);
     assert.strictEqual(archiveText(), archived);
     assert.strictEqual(out.cutoff_phase, 5);
+    assert.strictEqual(out.keep_recent, 3, 'the K the cutoff comes from, not the K of the retry');
     assert.strictEqual(out.keep_recent_quick, 20);
     assert.strictEqual(body(), stateDoc({ decisions: [D7], table: rows(11, 30) }));
   });
@@ -2337,9 +2366,12 @@ describe('#6389: state prune --keep-recent-quick', () => {
     write(stateDoc({ table: rows(1, 30) }));
     killedAfterArchive({ keepRecent: '3', keepRecentQuick: 20 });
     const writes = captureArchiveWrites();
+    const preview = run({ keepRecent: '5', keepRecentQuick: 20, dryRun: true });
     const out = run({ keepRecent: '5', keepRecentQuick: 20 });
     assert.strictEqual(writes.length, 0);
-    assert.strictEqual(out.cutoff_phase, 5);
+    for (const o of [preview, out]) {
+      assert.deepStrictEqual([o.cutoff_phase, o.keep_recent, o.keep_recent_quick], [5, 3, 20], 'the options of the interrupted run');
+    }
     assert.strictEqual(body(), stateDoc({ decisions: [D7], table: rows(11, 30) }));
   });
 
