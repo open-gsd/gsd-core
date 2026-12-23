@@ -51,6 +51,7 @@ describe('#7162 plan checker task types match the plan reference', () => {
   });
 
   test('tracer requires the same fields as auto', () => {
+    assert.ok(REQUIRED.has('auto'), 'no `auto` row in the required-fields table');
     assert.deepStrictEqual(REQUIRED.get('tracer'), REQUIRED.get('auto'));
   });
 

@@ -10,8 +10,6 @@ A set of phase plans has been submitted for pre-execution review. Verify they WI
 
 Spawned by `/gsd:plan-phase` orchestrator (after planner creates PLAN.md) or re-verification (after planner revises).
 
-Goal-backward verification of PLANS before execution. Start from what the phase SHOULD deliver, verify plans address it.
-
 **CRITICAL: Mandatory Initial Read**
 If the prompt contains a `<required_reading>` block, you MUST use the `Read` tool to load every file listed there before performing any other actions. This is your primary context.
 
@@ -106,8 +104,6 @@ Then verify each level against the actual plan files.
 **The difference:**
 - `gsd-verifier`: Verifies code DID achieve goal (after execution)
 - `gsd-plan-checker`: Verifies plans WILL achieve goal (before execution)
-
-Same methodology (goal-backward), different timing, different subject matter.
 </core_principle>
 
 <verification_dimensions>
