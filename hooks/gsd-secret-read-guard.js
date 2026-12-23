@@ -130,6 +130,8 @@
 // (`cat {<(true),.env}`), and a brace word that runs into a `(` (an extglob or
 // zsh glob, `cat {.env,x}?(y)`), are denied as `brace-word-unreadable`.
 //
+// Known gap (#6116): an arithmetic opener or `<<` put together from quoted parts of a
+// `bash -c` argument gets no second, shift-reading scan.
 // Documented gaps (none are statically resolvable by a hook, and Claude
 // Code's own 2.1.259 Bash-side enforcement does not resolve them either):
 //   `$VAR` indirection (`bash -c "$TEST_CMD"`, `cat "$F"`, and a `${VAR}`
@@ -3911,7 +3913,8 @@ function tokenize(str, reading) {
 // is not arithmetic: `<<` there stays a heredoc. zshMathEnd matches the brackets of `$[` for every shell.
 function arithmeticEnd(str, i, dparen) {
   const j = afterContinuations(str, i + 1); // bash joins `\<newline>` inside an opener or closer
-  if (str[i] === '$' && str[j] === '[') return Math.max(zshMathEnd(str, j, 'zsh'), 0);
+  const was = asBefore;
+  if (str[i] === '$' && str[j] === '[') try { asBefore = false; return Math.max(zshMathEnd(str, j, 'zsh'), 0); } finally { asBefore = was; }
   if (str[i] !== '(' || str[j] !== '(') return 0;
   const close = dparenCloseFor(str, j + 1, dparen);
   return str[afterContinuations(str, close + 1)] === ')' ? close : 0;
@@ -6998,9 +7001,8 @@ const ARITHMETIC_OPENER_RE = /(?<!\$)\(\(|\$\[/;
 function scanShiftToo(command, scan) {
   const hit = scan();
   if (hit !== null) return hit;
-  const joined = command.includes('\\\n') ? joinContinuations(command) : command;
-  const last = joined.lastIndexOf('<<');
-  if (last === -1 || !ARITHMETIC_OPENER_RE.test(joined.slice(0, last))) return null;
+  const may = (t) => { const l = t.lastIndexOf('<<'); return l !== -1 && ARITHMETIC_OPENER_RE.test(t.slice(0, l)); };
+  if (!may(command) && !(command.includes('\\\n') && may(joinContinuations(command)))) return null;
   arithmeticReading = true;
   try {
     return scan();

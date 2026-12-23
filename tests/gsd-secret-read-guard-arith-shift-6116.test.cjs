@@ -21,6 +21,10 @@ describe('gsd-secret-read-guard: a shift in arithmetic opens no heredoc (#6116)'
     // bash joins a line continuation inside the opener.
     '$\\\n[1<<2]\ncat .env',
     '(\\\n(x=1<<2))\ncat .env',
+    // A comment has no line continuation, so the `((` on the next line opens arithmetic.
+    '# cost $\\\n((x=1<<2))\ncat .env',
+    // `$[` is matched by the reading as it was before #5255 too.
+    "echo $[1<<2]\necho ${x:-$((echo a) # (\n)}\ncase a in a) : ;; esac; cat $'.env' #}",
     // The four controls, denied before and after.
     '((x=1<<2)); cat .env',
     'echo $((1<<2))\ncat .env',
@@ -43,7 +47,7 @@ describe('gsd-secret-read-guard: a shift in arithmetic opens no heredoc (#6116)'
 
   // The second reading applies to the debugger-spawn check too.
   const spawn = 'claude --agent gsd-debugger -p x';
-  for (const cmd of [`((x=1<<2))\n${spawn}`, `echo $[1<<2]\n${spawn}`, `$\\\n[1<<2]\n${spawn}`]) {
+  for (const cmd of [`((x=1<<2))\n${spawn}`, `echo $[1<<2]\n${spawn}`, `$\\\n[1<<2]\n${spawn}`, `# cost $\\\n((x=1<<2))\n${spawn}`]) {
     test(`blocks ${JSON.stringify(cmd)}`, () => assertBlocked(runHook(bash(cmd)), cmd, { code: 'debugger-cli-spawn' }));
   }
 
