@@ -532,18 +532,16 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
     return dir;
   }
 
-  function run(dir, { useWorktrees = 'true', isolation = 'harness-worktree', baseCheckBroken = false } = {}) {
-    const before = git(dir, 'rev-parse', 'HEAD');
+  const GSD_RUN = 'gsd_run() { "$NODE_BIN" "$GSD_TOOLS_BIN" "$@"; }';
+  const preDispatchFence = () => {
     const step = fenceWith('quick/steps/worktree-pre-dispatch-commit.md', 'QUICK_PLAN_PARENT=""');
-    const script = [
-      baseCheckBroken
-        ? 'gsd_run() { case "$*" in *worktree.base-check*) return 1;; esac; "$NODE_BIN" "$GSD_TOOLS_BIN" "$@"; }'
-        : 'gsd_run() { "$NODE_BIN" "$GSD_TOOLS_BIN" "$@"; }',
-      step.slice(step.indexOf('QUICK_PLAN_PARENT=""')),
-      fenceWith('quick.md', '_QUICK_SHOULD_DEGRADE='),
-      'printf "PARENT=%s\\nPLAN=%s\\nUSE=%s\\nISO=%s\\n" "$QUICK_PLAN_PARENT" "$QUICK_PLAN_COMMIT" "$USE_WORKTREES" "$ISOLATION"',
-    ].join('\n');
-    const r = runHook('-c', [script], {
+    return step.slice(step.indexOf('QUICK_PLAN_PARENT=""'));
+  };
+  const step6Fence = () => fenceWith('quick.md', '_QUICK_SHOULD_DEGRADE=');
+
+  /** One tool call: a fresh bash in `dir` with the gate's values as its variables. */
+  function shell(dir, body, { useWorktrees = 'true', isolation = 'harness-worktree' } = {}) {
+    const r = runHook('-c', [body.join('\n')], {
       interpreter: 'bash',
       cwd: dir,
       env: {
@@ -563,6 +561,19 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
       },
     });
     assert.equal(r.exitCode, 0, `script failed: ${r.stderr}`);
+    return r;
+  }
+
+  function run(dir, { baseCheckBroken = false, ...gate } = {}) {
+    const before = git(dir, 'rev-parse', 'HEAD');
+    const r = shell(dir, [
+      baseCheckBroken
+        ? 'gsd_run() { case "$*" in *worktree.base-check*) return 1;; esac; "$NODE_BIN" "$GSD_TOOLS_BIN" "$@"; }'
+        : GSD_RUN,
+      preDispatchFence(),
+      step6Fence(),
+      'printf "PARENT=%s\\nPLAN=%s\\nUSE=%s\\nISO=%s\\n" "$QUICK_PLAN_PARENT" "$QUICK_PLAN_COMMIT" "$USE_WORKTREES" "$ISOLATION"',
+    ], gate);
     const lines = r.stdout.split(/\r?\n/);
     const pick = (key) => (lines.find((l) => l.startsWith(`${key}=`)) || `${key}=<missing>`).slice(key.length + 1);
     return {
@@ -612,6 +623,56 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
       const reason = runHook(GSD_TOOLS, ['query', 'worktree.base-check', '--pick', 'reason'], { cwd: dir, env });
       assert.equal(reason.stdout.trim(), 'fork-from-head-observed', reason.stderr);
       assert.deepEqual(run(dir), SEQUENTIAL);
+      const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
+      const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
+      assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
+    });
+
+    const commitPlan = (dir) => {
+      git(dir, 'add', '.planning/quick/261021-abc-PLAN.md');
+      git(dir, 'commit', '-q', '-m', 'docs(261021-abc): create phase plan');
+    };
+    const baseReason = (dir) => {
+      const env = { ...process.env, ...TEST_ENV_BASE, ...homeSandboxEnv(dir), CLAUDE_CONFIG_DIR: path.join(dir, '.claude-user') };
+      const r = runHook(GSD_TOOLS, ['query', 'worktree.base-check', '--pick', 'reason'], { cwd: dir, env });
+      assert.equal(r.exitCode, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    /** The plan is in HEAD already: no new commit, and the worktree dispatch stays. */
+    const assertKeepsWorktree = (dir, reason) => {
+      assert.equal(baseReason(dir), reason);
+      const head = git(dir, 'rev-parse', 'HEAD');
+      assert.deepEqual(run(dir), {
+        commits: 0, parent: git(dir, 'rev-parse', 'HEAD^'), plan: head, useWorktrees: 'true', isolation: 'harness-worktree',
+      });
+    };
+
+    test('plan already committed at the fork base (head-matches-fork): the worktree dispatch stays', (t) => {
+      const dir = project(t);
+      commitPlan(dir);
+      git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+      assertKeepsWorktree(dir, 'head-matches-fork');
+    });
+
+    test('plan already committed with an observed fork from HEAD: the worktree dispatch stays', (t) => {
+      const dir = project(t, { ahead: true });
+      commitPlan(dir);
+      git(dir, 'worktree', 'add', '-q', '--detach', path.join(dir, '.claude', 'worktrees', 'agent-x'), 'HEAD');
+      assertKeepsWorktree(dir, 'fork-from-head-observed');
+    });
+
+    test('step 6 in its own shell, restoring the values the step warned about, stays sequential', (t) => {
+      const dir = project(t);
+      const first = shell(dir, [GSD_RUN, preDispatchFence()]);
+      const named = /USE_WORKTREES=(\w+) and ISOLATION=([\w-]+) replace/.exec(first.stderr);
+      assert.ok(named, `the warning names no replacement values: ${first.stderr}`);
+      assert.match(first.stderr, /worktree\.baseRef: "head"/);
+      const second = shell(
+        dir,
+        [GSD_RUN, step6Fence(), 'printf "ISO=%s\\n" "$ISOLATION"'],
+        { useWorktrees: named[1], isolation: named[2] },
+      );
+      assert.match(second.stdout, /^ISO=none$/m);
       const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
       const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
       assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
