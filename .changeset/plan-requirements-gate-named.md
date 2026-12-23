@@ -2,4 +2,4 @@
 type: Fixed
 pr: 0
 ---
-**The planner no longer says the plan schema check enforces `requirements`: it now names the plan checker and plan-phase step 13, which flag a roadmap requirement ID that no plan lists.** (#6985)
+**The planner prompt, plan template and reference pages now say the plan checker enforces `requirements`** — a plan without `requirements` was reported as valid although the planner prompt called the field required. (#6985)

@@ -404,7 +404,7 @@ Create `.planning/phases/XX-name/{padded_phase}-{plan}-SUMMARY.md` when done
 | `depends_on` | Yes | Plan IDs this plan requires |
 | `files_modified` | Yes | Files this plan touches |
 | `autonomous` | Yes | `true` if no checkpoints |
-| `requirements` | No (plan checker) | ROADMAP IDs; plan-phase step 13 also checks |
+| `requirements` | No (plan checker) | **MUST** list the ROADMAP IDs it addresses |
 | `user_setup` | No | Human-required setup items |
 | `estimate` | No | Projected cost `{tokens, tasks, confidence}`. See Estimate Emission. |
 | `must_haves` | Yes | Goal-backward verification criteria |

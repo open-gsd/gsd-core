@@ -73,6 +73,20 @@ describe('#6985 plan frontmatter gates', () => {
     });
   });
 
+  test('both verbs accept a plan with an empty requirements list', () => {
+    const content = planWithout(null).replace('---\n', '---\nrequirements: []\n');
+    assert.deepStrictEqual(missingByVerb(content), {
+      schemaValid: true, structureValid: true, schema: [], structure: [],
+    });
+  });
+
+  test('the plan-gap-closure schema accepts a plan without requirements', () => {
+    const file = path.join(tmpDir, 'PLAN.md');
+    fs.writeFileSync(file, planWithout(null).replace('---\n', '---\ngap_closure: true\n'));
+    const result = JSON.parse(runGsdTools(['frontmatter', 'validate', file, '--schema', 'plan-gap-closure'], tmpDir).output);
+    assert.deepStrictEqual([result.valid, result.missing], [true, []]);
+  });
+
   for (const key of Object.keys(FIELDS)) {
     test(`control: both verbs report ${key} as the missing field when it is removed`, () => {
       assert.deepStrictEqual(missingByVerb(planWithout(key)), {
@@ -90,10 +104,6 @@ describe('#6985 plan frontmatter gates', () => {
 
     const schemaChecked = [...gate].filter(([, cell]) => cell === 'Yes').map(([field]) => field);
     assert.deepStrictEqual(schemaChecked.toSorted(), [...PLAN_REQUIRED_FIELDS].toSorted());
-    for (const field of schemaChecked) {
-      const result = missingByVerb(planWithout(field));
-      assert.deepStrictEqual([result.schema, result.structure], [[field], [field]]);
-    }
     assert.strictEqual(gate.get('requirements'), 'No (plan checker)');
   });
 });
