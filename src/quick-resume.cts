@@ -18,6 +18,7 @@ import { collectSections } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { parseSplitTable, matchTableSchema } from './markdown-table.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { platformReadBytesSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
@@ -96,6 +97,8 @@ interface QuickResumeFailure {
   matches?: string[];
   /** The filesystem error code when `reason` is `unreadable`. */
   code?: string;
+  /** The planning file that could not be read when `reason` is `unreadable`; absent for the quick task directory. */
+  file?: string;
 }
 
 type QuickResumeResult = QuickResumeMatch | QuickResumeFailure;
@@ -169,12 +172,17 @@ function isPlanRunnable(taskDir: string, idPrefix: string): boolean {
   }
 }
 
+/**
+ * STATE.md or STATE-ARCHIVE.md, or `''` when there is no such file. Every other failure throws (#6389): a file that
+ * cannot be read (no permission, a directory, a FIFO or device, which is never waited on, a file too large, a link to
+ * nothing) may hold the task's row, and "no row" would make the workflow record a finished task a second time.
+ */
 function readPlanningFile(ctx: ProjectContext, name: string): string {
-  try {
-    return fs.readFileSync(path.join(planningDir(ctx), name), 'utf-8');
-  } catch {
-    return '';
-  }
+  const filePath = path.join(planningDir(ctx), name);
+  const bytes = platformReadBytesSync(filePath);
+  if (bytes !== null) return bytes.toString('utf-8');
+  if (fs.lstatSync(filePath, { throwIfNoEntry: false }) === undefined) return '';
+  throw Object.assign(new Error(`ENOENT: ${filePath} is a link to a file that does not exist`), { code: 'ENOENT' });
 }
 
 function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResult {
@@ -214,6 +222,23 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
   const quickId = legacy ? null : match.prefix;
   const planFile = resolveQuickTaskPlanFile(taskDir, match.name);
   const summaryFile = resolveQuickTaskSummaryFile(taskDir, match.name);
+  // The STATE.md row is keyed by the id prefix: the quick id, a legacy
+  // number, or a legacy directory's date prefix (gsd-core/workflows/quick.md
+  // Step 2), and it must also name this directory: same-day legacy tasks
+  // share a date, and two quick ids minted in one two-second block are equal.
+  // `state prune --keep-recent-quick` moves rows to STATE-ARCHIVE.md, under the same heading and table header; the
+  // task is recorded there too (#6389).
+  let stateRow = false;
+  for (const file of ['STATE.md', 'STATE-ARCHIVE.md']) {
+    let content: string;
+    try {
+      content = readPlanningFile(ctx, file);
+    } catch (err) {
+      return { ok: false, reason: RESUME_FAILURE.UNREADABLE, code: (err as NodeJS.ErrnoException).code || 'UNKNOWN', file };
+    }
+    stateRow = quickTaskRowExists(content, match.prefix, slug);
+    if (stateRow) break;
+  }
   return {
     ok: true,
     quick_id: quickId,
@@ -228,13 +253,7 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
       plan_file: planFile === null ? null : toPosixPath(planFile),
       summary_file: summaryFile === null ? null : toPosixPath(summaryFile),
       plan_runnable: isPlanRunnable(taskDir, match.prefix),
-      // The STATE.md row is keyed by the id prefix: the quick id, a legacy
-      // number, or a legacy directory's date prefix (gsd-core/workflows/quick.md
-      // Step 2), and it must also name this directory: same-day legacy tasks
-      // share a date, and two quick ids minted in one two-second block are equal.
-      // `state prune --keep-recent-quick` moves rows to STATE-ARCHIVE.md, under the same heading and table header; the
-      // task is recorded there too (#6389).
-      state_row: ['STATE.md', 'STATE-ARCHIVE.md'].some((f) => quickTaskRowExists(readPlanningFile(ctx, f), match.prefix, slug)),
+      state_row: stateRow,
     },
   };
 }
@@ -267,9 +286,10 @@ function resolveQuickResumeOrExit(ctx: ProjectContext, slug: string): QuickResum
     }
     default:
       return error(
-        `init.quick --resume: cannot read the quick task directory (${result.code ?? 'unknown error'})`,
+        `init.quick --resume: cannot read ${result.file ?? 'the quick task directory'} (${result.code ?? 'unknown error'})` +
+          (result.file === undefined ? '' : ', so whether the task is already recorded is unknown'),
         ERROR_REASON.UNKNOWN,
-        { code: result.code ?? null },
+        { code: result.code ?? null, ...(result.file === undefined ? {} : { file: result.file }) },
       );
   }
 }
