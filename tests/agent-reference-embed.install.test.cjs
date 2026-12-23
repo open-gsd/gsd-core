@@ -173,8 +173,8 @@ describe('#6921: what gets embedded, and when the install stops', () => {
     assert.notEqual(own, PATH_SENTINEL);
     assert.equal(/^Embedded path: (.*)$/m.exec(body)[1], own);
 
-    const lines = splitLines(body);
-    assert.match(lines[lines.indexOf('```text') + 1], /^@\S*verification-patterns\.md$/);
+    // The agent has ```text blocks of its own, so match the probe's whole block.
+    assert.match(body, /^```text\r?\n@\S*verification-patterns\.md\r?\n```$/m);
     assert.match(body, /^Mid line: @\S*verification-patterns\.md$/m);
     assert.match(body, /^@\S*verification-patterns\.md followed by prose$/m);
 
