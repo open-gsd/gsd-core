@@ -13,6 +13,8 @@
 //  - The annotated `execute:post` call sits after Step 6's merge-back and summary check and before Step 6.25, under
 //    no flag, and dispatches nothing after a failed executor or merge-back. A gate stop, or a failed annotated
 //    render, has its stop report (D2, D3).
+//  - `/gsd-quick status` and Step 4 of a resumed run say, when the task directory holds `<quick_id>-TASK.json`, that
+//    annotated hooks and gates are not evaluated again (D2: resume dispatches none).
 //  - Step 8 commits `<quick_id>-TASK.json` and `DESCRIPTION.md` with the other task artifacts (D3).
 //  - The `gaps_found` re-run is Step 6 again, and the reference states the quick contract (D2, D3).
 
@@ -20,6 +22,7 @@ const CALL_RE = /loop render-hooks\s+([a-z:]+)[^\n]*/g;
 const ANNOTATED_RE = /--context[ =]quick(?=\s|$)/;
 const TASK_JSON_RE = /gsd_run quick-tasks-task-json\b[^\n]*/g;
 
+const COMMAND = 'commands/gsd/quick.md';
 const QUICK = 'gsd-core/workflows/quick.md';
 const VERIFICATION = 'gsd-core/workflows/quick/steps/quick-verification.md';
 const CHECKER = 'gsd-core/workflows/quick/steps/plan-checker-loop.md';
@@ -170,6 +173,19 @@ module.exports = {
       }
       return true;
     }, 'a gate stop or a failed annotated render must report the gate or the render error, the task directory and commits, say the task was not recorded, offer no resume and skip Steps 6.25 to 8');
+
+    const NOT_AGAIN = 'does not evaluate its annotated hooks and gates again';
+    const NOTE_RULE = 'the status display and a resumed run must say that a resumed run does not evaluate annotated hooks and gates again';
+    ctx.doc(COMMAND).satisfies((text) => {
+      const status = text.slice(text.indexOf('## STATUS subcommand'), text.indexOf('## RESUME subcommand'));
+      const line = status.split('\n').find((l) => l.startsWith('{If `resume.has_task_file` is true: '));
+      return (line !== undefined && line.includes(NOT_AGAIN)) || 'the status display has no note';
+    }, NOTE_RULE);
+    ctx.doc(QUICK).satisfies((text) => {
+      const step4 = text.slice(text.indexOf(STEP_4), text.indexOf(DISCUSSION));
+      const line = step4.split('\n').find((l) => l.startsWith('if [ -n "$QUICK_RESUMED" ] && [ -f "${QUICK_DIR}/${quick_id}-TASK.json" ]; then echo '));
+      return (line !== undefined && line.includes(NOT_AGAIN) && step4.includes('show it to the user')) || 'Step 4 prints no note';
+    }, NOTE_RULE);
 
     ctx.doc(QUICK).satisfies((text) => {
       const at = text.indexOf(STEP_8);

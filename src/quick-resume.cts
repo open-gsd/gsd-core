@@ -29,14 +29,11 @@ import io = require('./io.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import planDocument = require('./plan-document.cjs');
 
-const { planningDir, quickDirFrom } = planningWorkspace;
+const { planningDir, quickDirFrom, QUICK_ID_RE } = planningWorkspace;
 const { resolveQuickTaskPlanFile, resolveQuickTaskSummaryFile } = auditMod;
 const { error, ERROR_REASON } = io;
 const { toPosixPath } = coreUtils;
 
-// The quick-id grammar `cmdInitQuick` (src/init.cts) allocates, replicated the
-// way src/quick-batch.cts replicates it: YYMMDD, a dash, three base-36 chars.
-const QUICK_ID_RE = /^\d{6}-[0-9a-z]{3}$/;
 // The legacy directory form `YYYYMMDD-<slug>` that commands/gsd/quick.md once
 // documented.
 const LEGACY_DATE_RE = /^\d{8}$/;
@@ -86,6 +83,11 @@ interface QuickResumeMatch {
      */
     plan_runnable: boolean;
     state_row: boolean;
+    /**
+     * The directory holds `<quick_id>-TASK.json` (#6533, ADR-6178 D3): the task scheduled annotated hooks, which a
+     * resumed run does not dispatch. The file is never read here.
+     */
+    has_task_file: boolean;
   };
 }
 
@@ -169,6 +171,14 @@ function isPlanRunnable(taskDir: string, idPrefix: string): boolean {
   }
 }
 
+function isRegularFile(file: string): boolean {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function readStateContent(ctx: ProjectContext): string {
   try {
     return fs.readFileSync(path.join(planningDir(ctx), 'STATE.md'), 'utf-8');
@@ -233,6 +243,7 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
       // Step 2), and it must also name this directory: same-day legacy tasks
       // share a date, and two quick ids minted in one two-second block are equal.
       state_row: quickTaskRowExists(readStateContent(ctx), match.prefix, slug),
+      has_task_file: !legacy && isRegularFile(path.join(taskDir, `${match.prefix}-TASK.json`)),
     },
   };
 }

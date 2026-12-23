@@ -107,6 +107,24 @@ function isRenderContextSweepLine(sign, body, addedBodies, removedBodies) {
   return false;
 }
 
+// #6533: the quick-id pattern has one owner, `QUICK_ID_RE` in src/planning-workspace.cts, so src/quick-batch.cts reads
+// it instead of holding its own copies. That is a shared constant, not quick-batch phase work. Carved out as the exact
+// lines on that one file; any OTHER line of it still counts as quick-batch work.
+const QUICK_ID_OWNER_REMOVED_6533 = new Set([
+  'const QUICK_ID_RE = /^\\d{6}-[0-9a-z]{3}$/;',
+  'const m = /^(\\d{6}-[0-9a-z]{3})(?:-|$)/.exec(name);',
+  'if (m) usedIds.add(m[1]);',
+]);
+const QUICK_ID_OWNER_ADDED_6533 = new Set([
+  'const { QUICK_ID_RE } = planningWorkspace;',
+  'const QUICK_ID_LENGTH = 10;',
+  'const id = name.slice(0, QUICK_ID_LENGTH);',
+  "if (QUICK_ID_RE.test(id) && (name.length === QUICK_ID_LENGTH || name[QUICK_ID_LENGTH] === '-')) usedIds.add(id);",
+]);
+function isQuickIdOwnerLine(file, sign, body) {
+  return file === 'src/quick-batch.cts' && (sign === '+' ? QUICK_ID_OWNER_ADDED_6533 : QUICK_ID_OWNER_REMOVED_6533).has(body);
+}
+
 // #5861: the scoped-planning-path sweep replaces every root `.planning/` literal in a shell
 // fence or prose line with the scope-resolved root (`PLANNING_ROOT` from `planning.inspect`,
 // `{planning_root}` in prose, `${STATE_PATH}`/`init` placeholders), so a project or workstream
@@ -262,6 +280,7 @@ function editsBeyondSharedDirective(base, file) {
     if (isRenewHeldSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (isRenderContextSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (isScopedPlanningSweepLine(line[0], body, addedBodies)) return false;
+    if (isQuickIdOwnerLine(file, line[0], body)) return false;
     if (isRunKeyedRecordSweepLine(file, line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isQuickTaskTitleSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isExecutorStateReadingSweepLine(line[0], body)) return false;
@@ -385,6 +404,18 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     // An annotated render (`--context quick`) is quick work, never the sweep.
     const annotated = before.replace(' --raw', ' --context quick --raw');
     assert.equal(isRenderContextSweepLine('+', annotated, new Set([annotated]), removed), false);
+  });
+
+  test('the #6533 quick-id carve-out accepts only its own lines, on their own side, in src/quick-batch.cts', () => {
+    const FILE = 'src/quick-batch.cts';
+    for (const [sign, other, lines] of [['+', '-', QUICK_ID_OWNER_ADDED_6533], ['-', '+', QUICK_ID_OWNER_REMOVED_6533]]) {
+      for (const body of lines) {
+        assert.equal(isQuickIdOwnerLine(FILE, sign, body), true, body);
+        assert.equal(isQuickIdOwnerLine(FILE, other, body), false, `other side: ${body}`);
+        assert.equal(isQuickIdOwnerLine(FILE, sign, `${body} // reworded`), false, `reworded: ${body}`);
+        assert.equal(isQuickIdOwnerLine('src/quick-batch-dispatch.cts', sign, body), false, `other file: ${body}`);
+      }
+    }
   });
 
   test('positive control: the #5830 TASK_TITLE carve-out exempts only its own lines', () => {

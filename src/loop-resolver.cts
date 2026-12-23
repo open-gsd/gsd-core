@@ -726,7 +726,7 @@ function partitionHooksByFingerprint(
 
 // ─── The quick invocation contract (#6533, ADR-6178 D3) ──────────────────────
 
-const QUICK_ID_RE = /^\d{6}-[0-9a-z]{3}$/;
+const { QUICK_ID_RE } = planningWorkspace;
 const QUICK_MODES_RE = /^(none|discuss(,research)?(,validate)?|research(,validate)?|validate)$/;
 /** The most UTF-8 bytes `description` holds in `<quick_id>-TASK.json`; the full text then goes to DESCRIPTION.md. */
 const TASK_DESCRIPTION_MAX_BYTES = 16 * 1024;
@@ -763,15 +763,30 @@ function validateQuickArgs(quickId: unknown, modes: unknown): void {
 
 const modesArray = (modes: string): string[] => (modes === 'none' ? [] : modes.split(','));
 
-/** The one task directory `<planning_root>/quick/<quick_id>-<slug>/`; throws when there is none or more than one. */
+/** `read()`, or `absent` when the path does not exist; any other failure is thrown with its code (#6533). */
+function readUnlessAbsent<T>(what: string, absent: T, read: () => T): T {
+  try {
+    return read();
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException).code ?? 'UNKNOWN';
+    if (code === 'ENOENT') return absent;
+    throw Object.assign(new Error(`cannot read ${toPosixPath(what)} (${code})`), { code });
+  }
+}
+
+/** Fail with `err`'s message under `verb`; a filesystem error's code is also the payload's `code` (--json-errors). */
+function quickError(verb: string, err: unknown): void {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  coreError(`${verb}: ${err instanceof Error ? err.message : String(err)}`, ioMod.ERROR_REASON.UNKNOWN, code === undefined ? undefined : { code });
+}
+
+/**
+ * The one task directory `<planning_root>/quick/<quick_id>-<slug>/`; throws when there is none or more than one, and
+ * when the quick directory exists but cannot be read.
+ */
 function findQuickTaskDir(ctx: ProjectContext, quickId: string): { dir: string; slug: string } {
   const quickRoot = path.join(planningWorkspace.planningDir(ctx), 'quick');
-  let entries: fs.Dirent[] = [];
-  try {
-    entries = fs.readdirSync(quickRoot, { withFileTypes: true });
-  } catch {
-    entries = [];
-  }
+  const entries = readUnlessAbsent<fs.Dirent[]>(quickRoot, [], () => fs.readdirSync(quickRoot, { withFileTypes: true }));
   const prefix = `${quickId}-`;
   const matches = entries.filter((e) => e.isDirectory() && e.name.startsWith(prefix) && e.name.length > prefix.length);
   if (matches.length !== 1) {
@@ -784,12 +799,7 @@ function findQuickTaskDir(ctx: ProjectContext, quickId: string): { dir: string; 
 function buildQuickContext(ctx: ProjectContext, quickId: string, modes: string): QuickContext {
   const { dir } = findQuickTaskDir(ctx, quickId);
   const taskFile = path.join(dir, `${quickId}-TASK.json`);
-  let hasTaskFile = false;
-  try {
-    hasTaskFile = fs.statSync(taskFile).isFile();
-  } catch {
-    hasTaskFile = false;
-  }
+  const hasTaskFile = readUnlessAbsent(taskFile, false, () => fs.statSync(taskFile).isFile());
   return {
     quick_id: quickId,
     task_dir: toPosixPath(dir),
@@ -859,7 +869,7 @@ function cmdQuickTasksTaskJson(
     }
     taskDir = findQuickTaskDir(ctx, quickId);
   } catch (err: unknown) {
-    coreError(`quick-tasks-task-json: ${err instanceof Error ? err.message : String(err)}`);
+    quickError('quick-tasks-task-json', err);
     return;
   }
   const taskFile = path.join(taskDir.dir, `${quickId}-TASK.json`);
@@ -998,7 +1008,7 @@ function cmdLoopRenderHooks(
     try {
       quickContext = buildQuickContext(ctx, quickId as string, quickModes as string);
     } catch (err: unknown) {
-      coreError(`loop render-hooks --context quick: ${err instanceof Error ? err.message : String(err)}`);
+      quickError('loop render-hooks --context quick', err);
       return;
     }
   }
@@ -1036,6 +1046,7 @@ export = {
   RENDER_CONTEXT_VALUES,
   partitionHooksByFingerprint,
   // Exported for tests
+  truncateUtf8,
   _getNestedConfigValue,
   _resolveActivationValue,
   // Re-exported for identity parity guard (FIX 2: resolveConfigValues in this module
