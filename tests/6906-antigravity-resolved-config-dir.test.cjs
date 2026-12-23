@@ -231,7 +231,8 @@ describe('antigravity converters: property over the resolved config dir (#6906)'
           localDirName: undefined,
         });
         const recovered = compiled._antigravityConfigDirOfPathPrefix(prefix);
-        assert.deepEqual(compiled._antigravityGlobalDirForms(recovered), compiled._antigravityGlobalDirForms(dir));
+        // The resolved dir, not the literal: resolving `/opt/x` adds a drive on Windows.
+        assert.deepEqual(compiled._antigravityGlobalDirForms(recovered), compiled._antigravityGlobalDirForms(path.resolve(dir)));
       }),
     );
   });
@@ -501,5 +502,36 @@ describe('global antigravity install with a trailing-separator ANTIGRAVITY_CONFI
     runInstaller(home, installEnv(), ['--uninstall']);
     const after = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
     assert.deepEqual(after.permissions.allow, ['command(git)']);
+  });
+});
+
+describe('global antigravity install into a dir with an apostrophe and a space (#6906)', () => {
+  let plainHome;
+  let quotedHome;
+  const plainDir = () => path.join(plainHome, '.gemini', 'antigravity-cli');
+  const quotedDir = () => path.join(quotedHome, "o'b dir", 'agy');
+  const parses = (file) => runNode(['--check', file]).exitCode === 0;
+
+  before(() => {
+    plainHome = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6906-plain-'));
+    quotedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6906-quote-'));
+    runInstaller(plainHome, { ANTIGRAVITY_CONFIG_DIR: plainDir() });
+    runInstaller(quotedHome, { ANTIGRAVITY_CONFIG_DIR: quotedDir() });
+  });
+  after(() => {
+    cleanup(plainHome);
+    cleanup(quotedHome);
+  });
+
+  // installer-migrations/011-opencode-mcp-no-prompts.cjs does not parse in the plain-dir
+  // install either, so this row compares against that install instead of requiring all to parse.
+  test('every installed .cjs that parses in a plain-dir install also parses here', () => {
+    const files = walkFiles(quotedDir()).filter((f) => f.endsWith('.cjs'));
+    assert.ok(files.length > 0, 'the install wrote .cjs files');
+    const broken = files
+      .filter((file) => !parses(file))
+      .map((file) => path.relative(quotedDir(), file))
+      .filter((rel) => parses(path.join(plainDir(), rel)));
+    assert.deepEqual(broken, []);
   });
 });

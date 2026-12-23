@@ -8499,7 +8499,9 @@ const RUNTIME_CONTENT_DISPATCH = {
     // `--config-dir` / ANTIGRAVITY_CONFIG_DIR install names its own dir in gsd-core/ too.
     md: (content, ctx) => convertClaudeToAntigravityContent(content, ctx.isGlobal, antigravityConfigDirOfPathPrefix(ctx.pathPrefix)),
     mdReattributeAfter: true,
-    js: (content, ctx) => convertClaudeToAntigravityContent(content, ctx.isGlobal, antigravityConfigDirOfPathPrefix(ctx.pathPrefix)),
+    // The config dir is not passed for .cjs/.js: the path would be spliced unescaped into
+    // source literals, and a quote in it makes the installed file unparseable.
+    js: (content, ctx) => convertClaudeToAntigravityContent(content, ctx.isGlobal),
   },
   cursor: {
     md: (content) => convertClaudeToCursorMarkdown(content),
@@ -10665,7 +10667,8 @@ function buildAntigravityLegacyAllowRules(configDir, { isGlobal = false } = {}) 
  * (installSurface: 'settings-json', writesSharedSettings: true) — unlike
  * Kilo/OpenCode, which write a separate native config file. This function
  * re-reads the file (already containing GSD's hooks by the time finishInstall
- * reaches this call) and only appends to permissions.allow.
+ * reaches this call), appends the current GSD rules to permissions.allow and
+ * prunes the legacy GSD rules from it (#6906).
  *
  * Non-destructive + idempotent: only `permissions.allow` is touched; an
  * existing user permissions block (including any deny/ask entries, or
@@ -10702,8 +10705,8 @@ function configureAntigravityPermissions(isGlobal = true, configDir = null) {
   }
 
   let modified = false;
-  // #6906: a re-install prunes the GSD-owned legacy rules (default-dir agents/skills
-  // pair, `//` strings) so an upgrade does not leave them beside the new ones.
+  // #6906: a re-install prunes the GSD-owned legacy rules (the agents/skills pair under
+  // the current config dir, `//` strings) so an upgrade does not leave them beside the new ones.
   const legacy = new Set(buildAntigravityLegacyAllowRules(antigravityConfigDir, { isGlobal }));
   const kept = config.permissions.allow.filter((e) => !legacy.has(e));
   if (kept.length !== config.permissions.allow.length) {
