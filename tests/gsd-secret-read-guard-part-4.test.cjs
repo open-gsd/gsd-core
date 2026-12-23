@@ -2618,9 +2618,9 @@ describe('gsd-secret-read-guard: a long line read once per xargs action or word 
 
   // Each fed line is read as a whole script, not put into one, and the fed
   // words are cut and charged once per segment and cut; next's reading also
-  // puts each fed word into the script, and the line is denied either way: as a
-  // read, as too complex, or for the words `ls` prints into the xargs actions,
-  // which the guard does not see (#6282).
+  // puts each fed word into the script. The line is denied for the words `ls`
+  // prints into the xargs actions, which the guard does not see (#6282), before
+  // the read at its end is reached.
   test('denies a read after 1,150 fed lines into a script that runs 50 xargs actions inside the kill bound', () => {
     const BS = '\\';
     const actions = Array.from({ length: 50 }, (_, m) => {
@@ -2628,10 +2628,7 @@ describe('gsd-secret-read-guard: a long line read once per xargs action or word 
       return `-exec xargs -I${r} sh -c "${r}${r}" ${BS}; `;
     }).join('');
     const cmd = `xargs -I{} sh -c 'ls {} ${`${BS}${BS} `.repeat(100)}| find . ${actions}' <<'EOF'\n${Array.from({ length: 1150 }, (_, i) => `a${i}`).join('\n')}\nEOF\ncat .env`;
-    const r = runHook(bash(cmd));
-    assert.equal(r.status, 2, `fed lines into a script: ${r.stderr}`);
-    const { code } = JSON.parse(r.stdout);
-    assert.ok(['secret-read', 'command-too-complex', 'xargs-input-unseen'].includes(code), `fed lines into a script: code ${code}`);
+    assertBlocked(runHook(bash(cmd)), 'fed lines into a script', { code: 'xargs-input-unseen', tool: 'Bash' });
   });
   test('blocks 8,000 fed lines into a script nested past the limit inside the kill bound', () => {
     const lines = Array.from({ length: 8000 }, (_, i) => `a${String(i).padStart(4, '0')}`).join('\n');
