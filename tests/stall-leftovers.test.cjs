@@ -14,7 +14,7 @@ const path = require('node:path');
 
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { leftoversOf, assertNoLeftoverStall, killRecordedStalls } = require('./helpers/stall-leftovers.cjs');
+const { leftoversOf, assertNoLeftoverStall, killRecordedStalls, settle } = require('./helpers/stall-leftovers.cjs');
 const { cleanup } = require('./helpers.cjs');
 
 const POSIX = process.platform !== 'win32';
@@ -23,17 +23,23 @@ const skip = !POSIX && 'ps is POSIX-only';
 /** A bound much shorter than the stall: the stall is the thing the bound must catch. */
 const SHORT_BOUND_MS = PROBE_TIMEOUT_MS / 10;
 
+/** Listings startStall takes before it gives up and leaves the caller's assertion to fail. */
+const START_ATTEMPTS = 20;
+
 /**
- * Start `marker` (`sleep N`) as a detached stall no test process waits on, and return its pid (#7248). spawn returns
- * only once the child has exec'd, so a listing taken right after already reads `sleep N`. A shell's backgrounded
- * job (`sleep N & echo $!`) prints the pid of a fork that may not have exec'd yet, and a listing taken then shows
- * the child under the shell's own command line (`bash -c sleep N …`).
+ * Start `marker` (`sleep N`) as a detached stall nothing waits on, and end it when `t` finishes (#7248). A shell's
+ * backgrounded job (`sleep N & echo $!`) prints the pid of a fork that may not have exec'd yet, and a listing taken
+ * then shows the child under the shell's own command line (`bash -c sleep N …`). spawn has no such fork to see, but it
+ * can return before the kernel has filled in the new command line, which reads as empty until then. So this returns
+ * only once the process table lists `marker`.
  */
-function startStall(marker) {
+function startStall(t, marker) {
   const [command, ...args] = marker.split(' ');
   const child = spawn(command, args, { detached: true, stdio: 'ignore' });
   child.unref();
-  return child.pid;
+  assert.ok(Number.isInteger(child.pid) && child.pid > 0, `spawn must report the pid of \`${marker}\``);
+  t.after(() => child.kill('SIGTERM')); // a no-op once the stall has exited
+  for (let i = 1; i < START_ATTEMPTS && leftoversOf(marker).length === 0; i += 1) settle(0.05);
 }
 
 describe('stall-leftovers (#6086)', () => {
@@ -43,21 +49,11 @@ describe('stall-leftovers (#6086)', () => {
     assertNoLeftoverStall(assert, 'sleep 31.0871', 'exec stall');
   });
 
-  test('a stall left running after its parent exits is reported by the helper', { skip }, (t) => {
+  test('a stall left running is reported by the helper', { skip }, (t) => {
     const marker = 'sleep 31.0872';
-    // a detached sleep nothing waits on, the stall the reparented orphan of #6086 leaves running; the test keeps
-    // its pid so it ends exactly the process it made
-    const orphan = startStall(marker);
-    assert.ok(Number.isInteger(orphan) && orphan > 0, 'spawn must report the sleep\'s pid');
-    t.after(() => {
-      try {
-        process.kill(orphan, 'SIGTERM');
-      } catch {
-        // already gone
-      }
-    });
+    startStall(t, marker);
     assert.deepEqual(leftoversOf(marker), [marker]);
-    assert.throws(() => assertNoLeftoverStall(assert, marker, 'orphaned stall'), /outlived the test/);
+    assert.throws(() => assertNoLeftoverStall(assert, marker, 'stall left running'), /outlived the test/);
   });
 
   test('killRecordedStalls ends a recorded sleep and leaves a recorded non-sleep pid alone', { skip }, (t) => {
@@ -80,10 +76,10 @@ describe('stall-leftovers (#6086)', () => {
     assert.equal(process.kill(process.pid, 0), true, 'a recorded non-sleep pid is never signalled');
   });
 
-  test('killRecordedStalls with a marker also ends a stall whose pid was never recorded (a hook that started after the file was read)', { skip }, () => {
+  test('killRecordedStalls with a marker also ends a stall whose pid was never recorded (a hook that started after the file was read)', { skip }, (t) => {
     const marker = 'sleep 31.0874';
-    // a stall no pid file knows about: the late hook of a loaded host, left running once its shell exits
-    startStall(marker);
+    // a stall no pid file knows about, as the late hook of a loaded host leaves
+    startStall(t, marker);
     assert.deepEqual(leftoversOf(marker), [marker], 'the unrecorded stall is alive');
     const missing = path.join(os.tmpdir(), 'gsd-6086-no-such-pid-file.txt');
     killRecordedStalls(missing, marker);
