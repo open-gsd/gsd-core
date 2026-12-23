@@ -1387,9 +1387,9 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   }
 
   // Verification gate (#2022): do NOT check the phase checkbox or stamp a
-  // completion date until the phase's verification status is 'passed', matching
-  // cmdPhaseComplete's gate (phase.cts:1436). Previously the checkbox fired the
-  // moment the last plan summary landed — before gsd-verifier had verified.
+  // completion date until the phase's verification completes it ('passed', or
+  // 'skipped' with the verifier off, #6943), matching cmdPhaseComplete's gate.
+  // Previously it fired when the last plan summary landed, before any gate ran.
   //
   // ADR-3180 §7.4 (issue #3186, disk-strict): routed through the canonical
   // owner (`isPhaseComplete`) instead of hand-rolling `summaryCount >=

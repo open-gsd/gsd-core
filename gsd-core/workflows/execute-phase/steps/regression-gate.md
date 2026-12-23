@@ -3,7 +3,7 @@ Apply response_language to all user-facing prose — narration between tool call
 <step name="regression_gate">
 Run prior phases' test suites to catch cross-phase regressions BEFORE verification.
 
-**Skip if:** This is the first phase (no prior phases), or no prior VERIFICATION.md files exist.
+**Skip if:** This is the first phase (no prior phases), or Step 1 finds no prior phase that has been through these gates.
 
 **Step 1: Discover prior phases' test files**
 ```bash
@@ -28,20 +28,23 @@ PROJECT_ROOT=$(gsd_run query planning.inspect --pick generated_from.cwd)
 PHASE_REL=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick directory)
 PHASE_DIR="${PROJECT_ROOT}/${PHASE_REL}"
 [ -n "$PHASE_REL" ] && [ -d "$PHASE_DIR" ] || { echo "ERROR: phase ${PHASE_NUMBER} does not resolve to exactly one phase directory; check the phase number with: gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* } }${PHASE_NUMBER}" >&2; exit 1; }
-# Find all VERIFICATION.md files from prior phases in current milestone. Entries are NUL-separated so a newline in a
+# Find every prior phase in the current milestone that has been through the gates: its VERIFICATION.md, or the
+# GATES.json a phase completed with workflow.verifier: false has instead (#6943). Entries are NUL-separated so a newline in a
 # directory name cannot split it; each directory is searched best-effort, and `|| :` keeps the last one's status from
 # deciding this block's exit status, which only the lookups above may fail.
-PRIOR_VERIFICATIONS=$(find -H "${PLANNING_ROOT}/phases" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | while IFS= read -rd '' _d; do [ "$_d" -ef "$PHASE_DIR" ] || find -H "$_d" -name "*-VERIFICATION.md" 2>/dev/null; done || :)
+PRIOR_VERIFICATIONS=$(find -H "${PLANNING_ROOT}/phases" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | while IFS= read -rd '' _d; do [ "$_d" -ef "$PHASE_DIR" ] || find -H "$_d" \( -name "*-VERIFICATION.md" -o -name VERIFICATION.md -o -name GATES.json \) 2>/dev/null; done || :)
 ```
 
 If this block exits non-zero, HALT: the regression set could not be determined, which is not "no prior phases". Do not proceed to verification.
 
-**Step 2: Extract test file lists from prior verifications**
+**Step 2: Extract test file lists from the prior phases**
 
 For each VERIFICATION.md found, look for test file references:
 - Lines containing `test`, `spec`, or `__tests__` paths
 - The "Test Suite" or "Automated Checks" section
 - File patterns from `key-files.created` in corresponding SUMMARY.md files that match `*.test.*` or `*.spec.*`
+
+For each GATES.json found with no VERIFICATION.md beside it (#6943: that phase has no report), read the SUMMARY.md files in its directory instead: every path in `key-files.created` or `key-files.modified` that contains `test`, `spec` or `__tests__`.
 
 Write all unique test file paths to the handoff file, one path per line (#4915). Each fenced
 `bash` block is dispatched as its own shell, so a shell variable assigned here would never reach

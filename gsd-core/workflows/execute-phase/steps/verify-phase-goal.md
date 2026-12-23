@@ -139,6 +139,8 @@ record them, then go straight to **Read the regenerated verdict**:
 
 ```bash
 gsd_run query verification.record-gates "$PHASE_DIR"
+# Committed here: verify-work runs this step too and has no later commit for the phase directory.
+if [ -f "$PHASE_DIR/GATES.json" ]; then gsd_run query commit "docs(phase-${PHASE_NUMBER}): record the gates run with the verifier off" --files "$PHASE_DIR/GATES.json"; fi
 ```
 
 It writes `GATES.json` (a digest of the phase's plans and summaries, not a report) only for an

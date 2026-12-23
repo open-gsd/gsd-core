@@ -1181,7 +1181,7 @@ step escalates the end-of-phase review to blocking: refuse to mark the phase com
 `close_parent_artifacts`, `verify_phase_goal`'s verifier or `phase.complete` past that block. Full
 contract: `gsd-core/references/execute-mvp-tdd.md` and the step's `code_review_gate`.
 
-Route on `$STATUS`: if `passed` or `skipped` (#6943: say so), proceed to update_roadmap. Otherwise keep the phase pending — present `$NEXT_ACTION` and, when `$NEXT_COMMAND` is non-empty, show it as the next command. The query covers every case, `missing` and `phase_dir_not_found` included; a status outside the closed set already halted the shared step, so no other arm is needed.
+Route on `$STATUS`: if `passed` or `skipped` (#6943: say so), proceed to update_roadmap. Otherwise keep the phase pending — present `$NEXT_ACTION` and, when `$NEXT_COMMAND` is non-empty, show it as the next command. A status outside the closed set already halted the shared step, so no other arm is needed.
 
 **If human_needed:**
 
@@ -1332,7 +1332,8 @@ These items are tracked and will appear in `/gsd:progress` and `/gsd:audit-uat`.
 ```
 
 ```bash
-gsd_run query commit "docs(phase-{X}): complete phase execution" --files "{roadmap_path}" "{state_path}" "{requirements_path}" {phase_dir}/*-VERIFICATION.md {phase_dir}/GATES.json
+shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
+gsd_run query commit "docs(phase-{X}): complete phase execution" --files "{roadmap_path}" "{state_path}" "{requirements_path}" "{phase_dir}"/*-VERIFICATION.md "{phase_dir}"/GATES*.json
 ```
 </step>
 

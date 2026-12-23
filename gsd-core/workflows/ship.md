@@ -272,6 +272,8 @@ For each SUMMARY.md in the phase directory:
 - {human verification items from VERIFICATION.md, if any}
 ```
 
+If `VERIFICATION_SKIPPED` is set, write one unticked line instead of those two: `- [ ] Automated verification: skipped (workflow.verifier: false)`.
+
 **6. Decisions section:**
 ```markdown
 ## Key Decisions
@@ -586,6 +588,8 @@ Next steps:
 
 ---
 ```
+
+If `VERIFICATION_SKIPPED` is set, the line reads `Verification: skipped (workflow.verifier: false)`, never `✓ Passed`.
 </step>
 
 </process>

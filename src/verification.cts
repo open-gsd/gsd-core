@@ -1588,21 +1588,39 @@ interface RouteResultContext {
   staleDetail?: StaleDetail;
   /**
    * #6943 (Minor 1 on #7070): the verifier is off, so this report cannot be regenerated —
-   * route from VERIFIER_OFF_REPORT_ROUTES instead of VERIFICATION_ROUTES.
+   * route from VERIFIER_OFF_REPORT_ROUTES instead of VERIFICATION_ROUTES, with this `remedy`.
    */
-  verifierOff?: boolean;
+  verifierOffRemedy?: ReportRemedy;
+}
+
+/**
+ * #6943: what unblocks a report nothing regenerates while `workflow.verifier` is false, as data
+ * (`next_action` says the same in prose): delete these files, or set this config key.
+ */
+interface ReportRemedy {
+  /** Names in the phase directory: the report, and the GATES.json beside it when there is one. */
+  delete_files: string[];
+  or_set: { 'workflow.verifier': true };
 }
 
 /**
  * #6943 (Minor 1 on #7070): with `workflow.verifier: false`, execute-phase never regenerates a
  * report, so routing a stale or status-less report back to it would stop on the same report again,
  * and an unparseable one gains a second remedy. These name the way out and route nowhere, so
- * `verification all-summarized` presents them instead of rerunning the gates. GATES.json is named
+ * `verification all-summarized` presents them instead of rerunning the gates. A `gaps_found` report
+ * keeps its route (the gaps are real until closed) and names the way out for afterwards: without a
+ * covered-input fingerprint it never reads stale, so it would send a closed phase back to gap
+ * planning forever. GATES.json is named
  * because a record from before the report still matches its plan set: once the report is gone nothing
  * on disk says the verifier ever ran, so only its removal makes the gates run again.
  */
 const VERIFIER_OFF_REMEDY = 'delete it and any GATES.json beside it (execute-phase then reruns the gates and reads skipped), or set workflow.verifier to true and re-run execute-phase.';
 const VERIFIER_OFF_REPORT_ROUTES: Readonly<Partial<Record<VerificationStatus, Readonly<VerificationRoute>>>> = Object.freeze({
+  gaps_found: Object.freeze<VerificationRoute>({
+    next_action: `Gaps found. Plan the fixes, then run them with execute-phase. workflow.verifier is false, so execute-phase never regenerates the *-VERIFICATION.md: once the gaps are closed, ${VERIFIER_OFF_REMEDY}`,
+    command: 'plan-phase',
+    tail: ' --gaps',
+  }),
   stale: Object.freeze<VerificationRoute>({
     next_action: `Verification is stale, and workflow.verifier is false, so execute-phase never regenerates the *-VERIFICATION.md: ${VERIFIER_OFF_REMEDY}`,
     command: '',
@@ -1649,7 +1667,7 @@ function staleNextAction(detail: StaleDetail): string {
  * same table entry, so they cannot disagree.
  */
 function routeResult(status: VerificationStatus, ctx: RouteResultContext): VerificationStatusResult {
-  const offEntry = ctx.verifierOff ? VERIFIER_OFF_REPORT_ROUTES[status] : undefined;
+  const offEntry = ctx.verifierOffRemedy ? VERIFIER_OFF_REPORT_ROUTES[status] : undefined;
   const entry = offEntry ?? VERIFICATION_ROUTES[status];
   const detail = status === VERIFICATION_STATUS.STALE && ctx.staleDetail
     && (ctx.staleDetail.uncovered.length > 0 || ctx.staleDetail.moved.length > 0)
@@ -1660,6 +1678,7 @@ function routeResult(status: VerificationStatus, ctx: RouteResultContext): Verif
     next_action: detail && !offEntry ? staleNextAction(detail) : entry.next_action,
     next_command: projectNextCommand(entry.command, ctx.runtime, `${ctx.phaseArg}${entry.tail}`),
     route: entry.command,
+    ...(offEntry ? { remedy: ctx.verifierOffRemedy } : {}),
     ...(ctx.message !== undefined ? { message: ctx.message } : {}),
     ...(detail && detail.uncovered.length > 0 ? { uncovered_artifacts: detail.uncovered } : {}),
     ...(detail && detail.moved.length > 0 ? { moved_files: detail.moved } : {}),
@@ -1720,9 +1739,10 @@ function isReportContained(phaseDir: string, filePath: string): boolean {
 /** What the frontmatter-only locator found for a phase directory. */
 type LocatedReport =
   | { kind: 'phase_dir_not_found' }
-  /** `noReport`: no report file at all, as opposed to one without a `status` (#6943). */
-  | { kind: 'missing'; noReport?: true }
-  | { kind: 'unparseable' }
+  /** No report file at all, as opposed to one without a readable `status` (#6943). */
+  | { kind: 'missing'; noReport: true }
+  | { kind: 'missing'; noReport?: undefined; filePath: string }
+  | { kind: 'unparseable'; filePath: string }
   | { kind: 'status'; status: VerifierStatus; filePath: string; fm: Record<string, unknown> };
 
 /**
@@ -1767,7 +1787,7 @@ function locatePhaseReport(phaseDir: string, fsImpl: FsLike, convention?: string
   // reach a message (the out-of-set error echoes the report's `status`). An
   // injected FsLike (planning-inspect's containment seam) enforces its own
   // containment by throwing, which the read below folds to `missing` too.
-  if (fsImpl === defaultFsImpl && !isReportContained(phaseDir, filePath)) return { kind: 'missing' };
+  if (fsImpl === defaultFsImpl && !isReportContained(phaseDir, filePath)) return { kind: 'missing', filePath };
   let fm: Record<string, unknown> = {};
   try {
     // #3707-CR: normalize line endings at this read boundary so a lone-CR
@@ -1777,7 +1797,7 @@ function locatePhaseReport(phaseDir: string, fsImpl: FsLike, convention?: string
     // #4806: an unparseable frontmatter block is NOT "missing" — the file
     // exists and verification ran; the caller is sent to fix the YAML.
     if ((fm as unknown as Record<symbol, unknown>)[FRONTMATTER_UNPARSEABLE] === true) {
-      return { kind: 'unparseable' };
+      return { kind: 'unparseable', filePath };
     }
   } catch {
     // An unreadable report reads as carrying no status (`missing`).
@@ -1787,7 +1807,7 @@ function locatePhaseReport(phaseDir: string, fsImpl: FsLike, convention?: string
   // #5118: judged OUTSIDE the parse `try`, so an out-of-set value can never be
   // swallowed into `missing`.
   const status = reportStatusOf(fm, filePath);
-  if (status === null) return { kind: 'missing' };
+  if (status === null) return { kind: 'missing', filePath };
   return { kind: 'status', status, filePath, fm };
 }
 
@@ -2263,6 +2283,18 @@ function verifierTurnedOff(phaseDir: string, ctx: ProjectContext): boolean {
  */
 const GATES_RECORD_FILE = 'GATES.json';
 
+/**
+ * #6943: this phase has been through the gates before the verifier, judged from its directory
+ * listing: it holds a report of its own, or the record those gates leave when the verifier is off.
+ * Fresh or not, both count, so the answer follows neither the plan set nor the toggle: `skipped`
+ * reads `missing` again once the verifier is back on, and the phase's tests still guard the phases
+ * after it. The regression gate's rule for a prior phase; the discovery block of
+ * `execute-phase/steps/regression-gate.md` looks for the same three names.
+ */
+function phaseRanGates(entries: readonly string[], phaseDirName: string): boolean {
+  return entries.includes(GATES_RECORD_FILE) || scopeToPhase([...entries], phaseDirName).some(isVerificationReportPath);
+}
+
 /** #6943 (Nit 1 on #7070): the most bytes a gates record may hold. The writer's record is under 100 bytes. */
 const GATES_RECORD_MAX_BYTES = 4096;
 
@@ -2349,6 +2381,11 @@ interface VerificationStatusResult {
    * never on a runtime-specific `/gsd-…` string, never on the status word.
    */
   route: RouteCommand;
+  /**
+   * #6943: present only on a report `workflow.verifier: false` leaves nothing to regenerate
+   * (`stale`, status-less `missing`, `unparseable`, `gaps_found`): how to unblock it.
+   */
+  remedy?: ReportRemedy;
   /** #5118: the usage-error message on `phase_dir_not_found` (names the path it looked at). */
   message?: string;
   /**
@@ -2518,9 +2555,13 @@ function readVerificationStatus(
   const route = (status: VerificationStatus, extra: Partial<RouteResultContext> = {}): VerificationStatusResult =>
     routeResult(status, { runtime, phaseArg, ...extra });
   // #6943 (Minor 1 on #7070): a report this phase has but execute-phase cannot regenerate under the
-  // toggle (stale, status-less, unparseable) names the remedy instead of routing back into the step.
-  const reportRoute = (status: VerificationStatus, extra: Partial<RouteResultContext> = {}): VerificationStatusResult =>
-    route(status, { ...extra, verifierOff: isPlanningPhaseDirectory(phaseDir, opts.ctx) && workflowVerifierOff(opts.ctx, phaseDir) });
+  // toggle (stale, status-less, unparseable, gaps_found) names the remedy.
+  const reportRoute = (status: VerificationStatus, filePath: string, extra: Partial<RouteResultContext> = {}): VerificationStatusResult => {
+    if (!isPlanningPhaseDirectory(phaseDir, opts.ctx) || !workflowVerifierOff(opts.ctx, phaseDir)) return route(status, extra);
+    const delete_files = [path.basename(filePath)];
+    if (fs.existsSync(path.join(phaseDir, GATES_RECORD_FILE))) delete_files.push(GATES_RECORD_FILE);
+    return route(status, { ...extra, verifierOffRemedy: { delete_files, or_set: { 'workflow.verifier': true } } });
+  };
 
   // Steps 0-2 (no phase dir → usage error; find the report; parse its
   // frontmatter and judge `status`) are the frontmatter-only locator shared
@@ -2536,11 +2577,11 @@ function readVerificationStatus(
     // #6943: any report file, even one without a `status`, wins over the toggle. Major 1 on #7070:
     // `skipped` also needs the gates recorded for the current plan set, or a halted gate, a new plan
     // or a re-executed summary would read complete without the gates having run for it.
-    if (located.noReport !== true) return reportRoute(VERIFICATION_STATUS.MISSING);
+    if (located.noReport !== true) return reportRoute(VERIFICATION_STATUS.MISSING, located.filePath);
     const skipped = verifierTurnedOff(phaseDir, opts.ctx) && gatesRecordedForPlanSet(phaseDir, opts.ctx);
     return route(skipped ? VERIFICATION_STATUS.SKIPPED : VERIFICATION_STATUS.MISSING);
   }
-  if (located.kind === 'unparseable') return reportRoute(VERIFICATION_STATUS.UNPARSEABLE);
+  if (located.kind === 'unparseable') return reportRoute(VERIFICATION_STATUS.UNPARSEABLE, located.filePath);
   const { status: reportStatus, fm } = located;
 
   // #4155: a report that declares a covered-input fingerprint is checked by
@@ -2575,7 +2616,7 @@ function readVerificationStatus(
     reportStatus === VERIFICATION_STATUS.GAPS_FOUND &&
     !(hasWellFormedFingerprint && typeof coveredDigestVal === 'string' && parseFingerprintVersion(coveredDigestVal) !== null)
   ) {
-    return route(VERIFICATION_STATUS.GAPS_FOUND);
+    return reportRoute(VERIFICATION_STATUS.GAPS_FOUND, located.filePath);
   }
 
   let staleCheckIndeterminate = false;
@@ -2652,10 +2693,11 @@ function readVerificationStatus(
   if (isStale) {
     // #4682 / #5118: the one stale route — execute-phase's verify_phase_goal
     // step re-runs the verifier, regenerating VERIFICATION.md and its digest.
-    return reportRoute(VERIFICATION_STATUS.STALE, staleDetail ? { staleDetail } : {});
+    return reportRoute(VERIFICATION_STATUS.STALE, located.filePath, staleDetail ? { staleDetail } : {});
   }
 
   // 3. Route the writer-set member through the one table.
+  if (reportStatus === VERIFICATION_STATUS.GAPS_FOUND) return reportRoute(reportStatus, located.filePath, { staleCheckIndeterminate });
   return route(reportStatus, { staleCheckIndeterminate });
 }
 
@@ -3624,6 +3666,7 @@ const verificationModule = {
   verificationCompletesPhase,
   workflowVerifierOff,
   GATES_RECORD_FILE,
+  phaseRanGates,
   planSetDigest,
   gatesRecordedForPlanSet,
   recordGatesForPhase,
