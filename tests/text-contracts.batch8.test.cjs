@@ -1358,17 +1358,17 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
 
       // close-phase-todos-stage-deletion: the commit line is found with up to 2000 characters between "commit" and "--files", up to 20 whitespace characters inside "gsd_run query commit", and a comment is stripped with up to 200 spaces of indent.
       gapCases('characters between commit and --files in close_phase_todos', 'gsd-core/workflows/execute-phase/steps/close-phase-todos.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => ((block) => {
-          const commit = block.indexOf('gsd_run query commit');
-          const files = block.indexOf('--files', commit);
+        (text, gap) => {
+          const commit = text.indexOf('gsd_run query commit');
+          const files = text.indexOf('--files', commit);
           const filler = gap - (files - (commit + 'gsd_run query commit'.length));
           assert.ok(filler >= 0, 'the real distance is under the bound');
-          return `${block.slice(0, commit + 'gsd_run query commit'.length)} ${'x'.repeat(filler - 1)}${block.slice(commit + 'gsd_run query commit'.length)}`;
-        })(text), 2000, /no gsd_run query commit \.\.\. --files invocation/);
+          return `${text.slice(0, commit + 'gsd_run query commit'.length)} ${'x'.repeat(filler - 1)}${text.slice(commit + 'gsd_run query commit'.length)}`;
+        }, 2000, /no gsd_run query commit \.\.\. --files invocation/);
       gapCases('whitespace between gsd_run and query in close_phase_todos', 'gsd-core/workflows/execute-phase/steps/close-phase-todos.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => ((block) => block.replace('gsd_run query commit', `gsd_run${' '.repeat(gap)}query commit`))(text), 20, /no gsd_run query commit \.\.\. --files invocation/);
+        (text, gap) => text.replace('gsd_run query commit', `gsd_run${' '.repeat(gap)}query commit`), 20, /no gsd_run query commit \.\.\. --files invocation/);
       gapCases('spaces of indent before a git mv comment in close_phase_todos', 'gsd-core/workflows/execute-phase/steps/close-phase-todos.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => ((block) => `${block}\n${' '.repeat(gap)}# git mv would fail\n`)(text), 200, /close_phase_todos must NOT use git mv as the move command/);
+        (text, gap) => `${text}\n${' '.repeat(gap)}# git mv would fail\n`, 200, /close_phase_todos must NOT use git mv as the move command/);
 
       // ─── batch 8, group 1: second round ───────────────────────────────────────────────────────────────────────────────────
       // A fixture tag names <dir>/<file>: each part of at most 100 plain characters is read as a fixture (missing here, so
