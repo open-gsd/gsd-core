@@ -25,9 +25,15 @@ pr_merged() {
       # A path list cut short by a failure or timeout proves nothing, so it is read to a file and its status checked first.
       _l=$(mktemp) || { LOOKUP_FAILED=1; return 1; }
       if _lk git -c diff.relative=false diff --name-only --no-renames -z "$_fork" "$_sha" >"$_l"; then
-        # One diff per path, in this shell: the status of xargs differs between GNU (123) and BSD (1).
-        _eq=1
-        while IFS= read -r -d '' _p; do LK_OK=1 _lk git -c diff.relative=false diff --quiet "$_sha" "$TARGET_SHA" -- ":(top,literal)$_p" || { _eq=; break; }; done <"$_l"
+        # Batches of 100 paths in this shell: the status of xargs differs between GNU (123) and BSD (1).
+        _eq=1; set --
+        while IFS= read -r -d '' _p; do
+          set -- "$@" ":(top,literal)$_p"
+          [ $# -ge 100 ] || continue
+          LK_OK=1 _lk git -c diff.relative=false diff --quiet "$_sha" "$TARGET_SHA" -- "$@" || { _eq=; break; }
+          set --
+        done <"$_l"
+        [ -z "$_eq" ] || [ $# -eq 0 ] || LK_OK=1 _lk git -c diff.relative=false diff --quiet "$_sha" "$TARGET_SHA" -- "$@" || _eq=
         [ -z "$_eq" ] || { rm -f "$_l"; return 0; }
       fi
       rm -f "$_l" # no trap: this runs in the session shell, whose own traps must survive

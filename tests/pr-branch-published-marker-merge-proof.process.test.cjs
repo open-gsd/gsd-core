@@ -51,6 +51,16 @@ describe('#5469 pr-branch published marker (real git): merge-proof', { skip: ski
     assert.deepEqual(refsOf(dir), before);
   });
 
+  test('the content proof compares the changed paths in one git diff', () => {
+    const dir = repo();
+    commitRound(dir, 1);
+    assert.equal(publish(dir).status, 0);
+    squashMerge(dir, { deletePr: true });
+    commitRound(dir, 2);
+    onlyRound2(publish(dir), dir);
+    assert.equal(boundsOf(dir, 'git', '-c', 'diff.relative=false', 'diff', '--quiet').length, 1);
+  });
+
   test('squash-merged -pr deleted afterwards: promoted by content, nothing replayed', () => {
     const dir = repo();
     commitRound(dir, 1);
