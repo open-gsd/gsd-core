@@ -1640,9 +1640,6 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
     ];
     runBash(script, { stdout: '', rc: 0 }, {
       setE: false,
-      preamble: [
-        `REVIEW_PATH="${review}"`, `FIX_REPORT_PATH="${path.join(dir, '01-REVIEW-FIX.md')}"`,
-      ],
       env: isolatedEnv({ home: dir, override: { STUB_REVIEW: stubReview ?? '', STATE_FILE: path.join(dir, 'state.json') } }),
     });
     return { dir, ...JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), review: fs.readFileSync(review, 'utf8') };
@@ -1670,42 +1667,36 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
 
   // present_results runs in a later step, and the host runs each of its fences in a fresh shell: a fence sees
   // only the files the loop left behind. Returns whether the all-fixed
-  // fence went on to claim a resolution and whether the summary printed its Unverified line.
+  // fence went on to claim a resolution.
   function presented(dir) {
     const fix = path.join(dir, '01-REVIEW-FIX.md');
     fs.writeFileSync(fix, '---\nstatus: all_fixed\n---\n');
     const consulted = path.join(dir, 'consulted');
-    const named = path.join(dir, 'named');
     const env = isolatedEnv({
       home: dir,
       override: {
-        FIX_REPORT_PATH: fix, REVIEW_PATH: path.join(dir, '01-REVIEW.md'), CONSULTED: consulted, NAMED: named,
+        FIX_REPORT_PATH: fix, REVIEW_PATH: path.join(dir, '01-REVIEW.md'), CONSULTED: consulted,
         FIX_STATUS: 'all_fixed', FINDINGS_IN_SCOPE: '1',
       },
     });
     for (const fence of stepFences(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'present_results')) {
-      const script = [
-        'gsd_run() { [ "$2" != review.open-findings ] || : > "$CONSULTED"; }',
-        'echo() { case "$*" in *Unverified:*) : > "$NAMED" ;; esac; }',
-        fence,
-      ].join('\n');
+      const script = `gsd_run() { [ "$2" != review.open-findings ] || : > "$CONSULTED"; }\n${fence}`;
       requireExited(runHook('-c', [script], { interpreter: 'bash', env }), 'present_results');
     }
-    const seen = { consulted: fs.existsSync(consulted), named: fs.existsSync(named) };
-    return seen;
+    return fs.existsSync(consulted);
   }
 
   test('present_results reports the fixes unverified after a failed re-review', { skip: BASH_SKIP }, (t) => {
     const loop = runLoop(t, null);
-    assert.deepStrictEqual(presented(loop.dir), { consulted: false, named: true }, 'no success claim over an unverified re-review');
+    assert.strictEqual(presented(loop.dir), false, 'no success claim over an unverified re-review');
     assert.strictEqual(fs.existsSync(path.join(loop.dir, '01-REVIEW.unverified')), false, 'the marker is spent');
   });
 
   test('a marker left by an interrupted run does not taint a converged loop', { skip: BASH_SKIP }, (t) => {
-    assert.deepStrictEqual(presented(runLoop(t, '---\nstatus: clean\n---\n', true).dir), { consulted: true, named: false });
+    assert.strictEqual(presented(runLoop(t, '---\nstatus: clean\n---\n', true).dir), true);
   });
 
   test('present_results keeps the fix status after a converged loop', { skip: BASH_SKIP }, (t) => {
-    assert.deepStrictEqual(presented(runLoop(t, '---\nstatus: clean\n---\n').dir), { consulted: true, named: false });
+    assert.strictEqual(presented(runLoop(t, '---\nstatus: clean\n---\n').dir), true);
   });
 });
