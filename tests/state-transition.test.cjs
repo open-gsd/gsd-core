@@ -5462,6 +5462,53 @@ describe('regressions (#6399): state begin-phase --plans needs somewhere to reco
   });
 });
 
+describe('regressions (#7116): a negative --plans count is refused', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const STATE_FIXTURE = [
+    '# Project State',
+    '',
+    '## Current Position',
+    '',
+    'Phase: 18 (x) — PLANNED',
+    'Total Plans in Phase: 2',
+    'Status: Ready',
+    '',
+  ].join('\n');
+  const VERBS = [
+    ['planned-phase', ['--phase', '19']],
+    ['begin-phase', ['--phase', '19', '--name', 'X']],
+  ];
+
+  function run(verb, verbArgs, plansArgs, t) {
+    const tmpDir = createTempProject('gsd-7116-');
+    t.after(() => cleanup(tmpDir));
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    fs.writeFileSync(statePath, STATE_FIXTURE, 'utf-8');
+    const result = runGsdTools(['--json-errors', 'state', verb, ...verbArgs, ...plansArgs], tmpDir);
+    return { result, content: fs.readFileSync(statePath, 'utf-8') };
+  }
+
+  for (const [verb, verbArgs] of VERBS) {
+    for (const plansArgs of [['--plans', '-1'], ['--plans', '-5'], ['--plans=-1'], ['--plans', 'abc']]) {
+      test(`state ${verb} ${plansArgs.join(' ')} is refused and writes nothing`, (t) => {
+        const { result, content } = run(verb, verbArgs, plansArgs, t);
+        assert.equal(result.success, false);
+        assert.match(JSON.parse(result.error).message, /--plans/);
+        assert.equal(content, STATE_FIXTURE, 'STATE.md must be byte-identical');
+      });
+    }
+
+    for (const [plansArgs, total] of [[['--plans', '0'], '0'], [['--plans', '3'], '3'], [[], '2']]) {
+      test(`state ${verb} ${plansArgs.join(' ') || 'without --plans'} leaves a total of ${total}`, (t) => {
+        const { result, content } = run(verb, verbArgs, plansArgs, t);
+        assert.equal(result.success, true, result.error);
+        assert.equal(stateExtractField(content, 'Total Plans in Phase'), total);
+      });
+    }
+  }
+});
+
 describe('#5676: isStatePastPhase under milestone-prefixed', () => {
   const fm = (cp) => ['---', `current_phase: ${cp}`, '---', '# State', ''].join('\n');
   const MP = 'milestone-prefixed';
