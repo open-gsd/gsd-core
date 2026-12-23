@@ -236,6 +236,8 @@ export default tseslint.config(
       'gsd-core/bin/lib/criterion-replay.cjs', // #4310: tsc-generated — lint the src/criterion-replay.cts source.
       // #5705: tsc-generated — lint the src/milestone-release-tags.cts source.
       'gsd-core/bin/lib/milestone-release-tags.cjs',
+      // #6724: tsc-generated — lint the src/milestone-next-step.cts source.
+      'gsd-core/bin/lib/milestone-next-step.cjs',
       // #4145: tsc-generated runtime artifact — lint the src/pristine-baseline.cts source.
       'gsd-core/bin/lib/pristine-baseline.cjs',
       'gsd-core/bin/lib/ui-consideration-probe.cjs',
@@ -422,6 +424,8 @@ export default tseslint.config(
       'gsd-core/bin/lib/quick-resume.cjs',
       // #4863: tsc-generated runtime artifact — lint the src/review-scope.cts source, not this.
       'gsd-core/bin/lib/review-scope.cjs',
+      // #6699: tsc-generated runtime artifact — lint the src/review-history.cts source, not this.
+      'gsd-core/bin/lib/review-history.cjs',
       'gsd-core/bin/lib/roadmap-parser.cjs',
       'gsd-core/bin/lib/roadmap-progress.cjs',
       'gsd-core/bin/lib/drift.cjs',
@@ -474,6 +478,8 @@ export default tseslint.config(
       'gsd-core/bin/lib/template.cjs',
       'gsd-core/bin/lib/uat.cjs',
       'gsd-core/bin/lib/coverage.cjs',
+      // #6693: tsc-generated runtime artifact — lint src/ingest-docs.cts, not this.
+      'gsd-core/bin/lib/ingest-docs.cjs',
       'gsd-core/bin/lib/uat-predicate.cjs',
       'gsd-core/bin/lib/workstream.cjs',
       'gsd-core/bin/lib/roadmap.cjs',
