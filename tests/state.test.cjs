@@ -19790,8 +19790,9 @@ describe('#6920: completed_phases floor on a milestone-grouped ROADMAP', () => {
     });
   }
 
-  test('phase complete derives both counters from the grouped table', (t) => {
+  test('phase complete derives both counters from rows already Complete in the grouped table', (t) => {
     // Rows 1-4 already read Complete; the recorded counters still say 3.
+    // Whether `phase complete` marks a grouped row outside the milestone's section is not covered.
     const cwd = project(t, {
       roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v4.0', range(1, 7), 4)),
       phases: range(1, 4),
@@ -19831,6 +19832,26 @@ describe('#6920: completed_phases floor on a milestone-grouped ROADMAP', () => {
     test(`phase complete counts the milestone's own table after ${label} with its own`, (t) => {
       // Rows 1-5 read Complete; the recorded counters still say 4.
       const cwd = project(t, { roadmapText: ownTables(), phases: range(1, 5), verified: [5], stored: 4 });
+      const statePath = path.join(cwd, '.planning', 'STATE.md');
+      fs.appendFileSync(statePath, ['', '**Current Phase:** 5', '**Total Phases:** 7', '**Completed Phases:** 4', ''].join('\n'));
+      const result = runGsdTools(['phase', 'complete', '5'], cwd);
+      assert.ok(result.success, `phase complete failed: ${result.error}`);
+      const content = fs.readFileSync(statePath, 'utf-8');
+      assert.match(content, /^\*\*Completed Phases:\*\* 5$/m);
+      assert.strictEqual(Number(frontmatterLib.extractFrontmatter(content).progress.completed_phases), 5);
+    });
+
+    // The shipped section's table comes first; the grouped one follows a planned section.
+    const groupedLast = () => ['# Roadmap', '', ...before, ...active(range(1, 7)), ...planned, tableOf(rowsFor('v4.0', range(1, 7), 5))].join('\n');
+
+    test(`the grouped table floors state json after ${label} with its own`, (t) => {
+      const cwd = project(t, { roadmapText: groupedLast() });
+      assert.strictEqual(Number(progressOf(cwd).completed_phases), 5);
+    });
+
+    test(`phase complete counts the grouped table after ${label} with its own`, (t) => {
+      // Rows 1-5 read Complete; the recorded counters still say 4.
+      const cwd = project(t, { roadmapText: groupedLast(), phases: range(1, 5), verified: [5], stored: 4 });
       const statePath = path.join(cwd, '.planning', 'STATE.md');
       fs.appendFileSync(statePath, ['', '**Current Phase:** 5', '**Total Phases:** 7', '**Completed Phases:** 4', ''].join('\n'));
       const result = runGsdTools(['phase', 'complete', '5'], cwd);

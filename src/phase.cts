@@ -8206,7 +8206,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           {
             clock: realClock,
             // #4901/#6920: the body counter reads the same text as its frontmatter
-            // twin below (postCompletionProgressSource), so the two cannot disagree.
+            // twin below (postCompletionProgressSource): both read the same text.
             roadmapProvider: () => postCompletionProgressSource,
             sourcePath: statePath,
           },
