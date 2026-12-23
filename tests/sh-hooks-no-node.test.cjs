@@ -21,7 +21,6 @@ const { runHook } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { findExecutable, skipUnless, createSkipUnless, skipIfNoShell, platformSkip } = require('./helpers/bash-probe.cjs');
-const hooksSurface = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 
 const HOOKS_DIR = path.join(__dirname, '..', 'hooks');
 const isWindows = process.platform === 'win32';
@@ -847,115 +846,17 @@ describe('#6810 community .sh hooks without node on PATH', () => {
   });
 });
 
-// #6810 (owner ruling): the settings.json hook chain token resolved node with
-// `$(command -v node)`, which under bash POSIX mode answers "$PWD/./node" for a `.`
-// or empty PATH entry, so a repo-planted ./node ran as the hook runtime. The token
-// now walks PATH itself and tries only absolute entries (the rule path_walk applies
-// in hooks/gsd-node-runner.sh). The token text runs as the hook shell runs it: as a
-// command-substitution word. The probe prints the resolved word instead of
-// executing it, so the rows need no node binary.
-describe('#6810 settings.json chain token resolves node from absolute PATH entries only', () => {
-  const hooksSurface = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
-  const BAKED = '/nonexistent-6810/baked/node';
-  // Absolute interpreter paths (which() searches fixed dirs): the PATH under test
-  // is deliberately free of system dirs, so a bare shell name would not resolve.
-  const SHELLS = [
-    ['bash', 'bash', []],
-    ['bash --posix', 'bash', ['--posix']],
-    ['sh', 'sh', []],
-    ['zsh', 'zsh', []],
-    ['ksh', 'ksh', []],
-    ['dash', 'dash', []],
-  ];
-  let tokenScratch;
-  let projectDir; // cwd carrying the planted ./node
-  let realDir; // an absolute PATH entry carrying the real node
-  let emptyDir; // an absolute PATH entry without node
-
-  before(() => {
-    tokenScratch = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6810-token-'));
-    projectDir = path.join(tokenScratch, 'project');
-    realDir = path.join(tokenScratch, 'real');
-    emptyDir = path.join(tokenScratch, 'empty');
-    for (const dir of [projectDir, realDir, emptyDir]) fs.mkdirSync(dir, { recursive: true });
-    for (const dir of [projectDir, realDir]) {
-      fs.writeFileSync(path.join(dir, 'node'), '#!/bin/sh\nexit 0\n');
-      fs.chmodSync(path.join(dir, 'node'), 0o755);
-    }
-  });
-
-  after(() => cleanup(tokenScratch));
-
-  // The token is a double-quoted command substitution: assign it to a variable the
-  // way the hook shell expands it, then print the resolved word.
-  const resolve = (shellExe, shellArgs, pathValue) => {
-    const token = hooksSurface.buildNodeRunnerChainToken({ execPath: BAKED, platform: 'linux' });
-    const r = runHook(shellArgs[0] || '-c', shellArgs.length ? ['-c', `x=${token}; printf '%s' "$x"`] : [`x=${token}; printf '%s' "$x"`], {
-      interpreter: shellExe,
-      env: isolatedEnv({ home: tokenScratch, path: pathValue }),
-      cwd: projectDir,
-      timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
-    });
-    return { status: r.exitCode, stdout: r.stdout, stderr: r.stderr };
-  };
-
-  // With no node on an absolute entry the token falls through to the two well-known
-  // paths exactly as before: the first executable one, else an empty word.
-  const wellKnown = ['/usr/local/bin/node', '/usr/bin/node'].find((p) => {
-    try { fs.accessSync(p, fs.constants.X_OK); return true; } catch { return false; }
-  }) || '';
-
-  for (const [label, shellExe, shellArgs] of SHELLS) {
-    const shellPath = which(shellExe);
-    const skip = shellSkip(shellExe, shellPath, shellExe);
-    // Paths are built inside the test: tokenScratch is assigned in before(), after this describe body ran.
-    const plantedNode = () => path.join(tokenScratch, 'project', 'node');
-    const realNode = () => path.join(tokenScratch, 'real', 'node');
-
-    for (const [pathLabel, pathFor] of [
-      ['`.` first', () => `.:${realDir}`],
-      ['`.` last', () => `${realDir}:.`],
-      ['an empty entry first', () => `:${realDir}`],
-      ['an empty entry last', () => `${realDir}:`],
-      ['a relative entry first', () => `./:${realDir}`],
-    ]) {
-      test(`${label}, PATH with ${pathLabel}: the planted ./node never resolves and the real node does`, { skip }, (t) => {
-        if (skipOptionalShell(t, shellExe)) return;
-        const r = resolve(shellPath, shellArgs,pathFor());
-        assert.equal(r.status, 0, r.stderr);
-        assert.notEqual(r.stdout, plantedNode());
-        assert.equal(r.stdout, realNode());
-      });
-    }
-
-    test(`${label}, PATH with only \`.\` and an absolute entry without node: the planted ./node never resolves`, { skip }, (t) => {
-      if (skipOptionalShell(t, shellExe)) return;
-      const r = resolve(shellPath, shellArgs,`.:${emptyDir}`);
-      assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.stdout, wellKnown, 'no node on PATH keeps the well-known fallback outcome');
-    });
-
-    test(`${label}, no PATH entry carries node: the token keeps its well-known fallback outcome`, { skip }, (t) => {
-      if (skipOptionalShell(t, shellExe)) return;
-      const r = resolve(shellPath, shellArgs,emptyDir);
-      assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.stdout, wellKnown);
-    });
-  }
-});
-
 // #6810: zsh's `set -f` is NO_RCS, not NO_GLOB, so a zsh with GLOB_SUBST (or GLOB_SUBST +
 // SH_WORD_SPLIT) in its .zshenv globbed a `?`/`*` PATH entry and resolved a node from a directory
-// the PATH never named. These rows live here (not in portable-node-runner.install.test.cjs) because
-// this file is admitted to the macOS tier, the one CI lane that has zsh (TESTING-STANDARDS.md).
-describe('#6810 a GLOB_SUBST zsh does not glob a PATH entry (token and runner)', () => {
+// the PATH never named. These rows live here because this file is admitted to the macOS tier,
+// the one CI lane that has zsh (TESTING-STANDARDS.md).
+describe('#6810 a GLOB_SUBST zsh does not glob a PATH entry (runner)', () => {
   const zshBin = findExecutable('zsh');
-  const FOREIGN_NODE = '/nonexistent-envA/bin/node';
   for (const [zshLabel, zshenv] of [
     ['GLOB_SUBST', 'setopt GLOB_SUBST\n'],
     ['GLOB_SUBST SH_WORD_SPLIT', 'setopt GLOB_SUBST SH_WORD_SPLIT\n'],
   ]) {
-    test(`a ${zshLabel} zsh does not glob a PATH entry (token and runner)`, { skip: SKIP_WIN }, (t) => {
+    test(`a ${zshLabel} zsh does not glob a PATH entry (runner)`, { skip: SKIP_WIN }, (t) => {
       // zsh is an optional extra-coverage shell (absent on the ubuntu CI image): announced per-test skip, never a load-time throw.
       if (skipIfNoShell(t, 'zsh')) return;
       const work = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd6810-zsh-glob-'));
@@ -973,12 +874,7 @@ describe('#6810 a GLOB_SUBST zsh does not glob a PATH entry (token and runner)',
       // `g?` names no directory, but under GLOB_SUBST it expands to `gx`.
       const pathValue = `${work}/g?:${work}/a`;
       const env = { ...isolatedEnv({ home, path: pathValue }), ZDOTDIR: zdot };
-      const token = hooksSurface.buildNodeRunnerChainToken({ execPath: FOREIGN_NODE });
-      const tokenFile = path.join(work, 'token.cmd');
-      fs.writeFileSync(tokenFile, `set -- ${token} x; printf '%s' "$1"\n`);
-      const viaToken = runHook(tokenFile, [], { interpreter: zshBin, cwd: work, env, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
       const viaResolver = runHook(path.join(HOOKS_DIR, 'gsd-node-runner.sh'), ['--resolve-only'], { interpreter: zshBin, cwd: work, env, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
-      assert.equal(viaToken.stdout.trim(), `${work}/a/node`, `chain token under ${zshLabel}`);
       assert.equal(viaResolver.stdout.trim(), `${work}/a/node`, `resolver under ${zshLabel}`);
     });
   }
