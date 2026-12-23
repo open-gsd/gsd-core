@@ -81,7 +81,7 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --raw 2>/d
 **If plans are marked but `cross_ai_command` is empty:** Error — tell user to set
 `workflow.cross_ai_command` via `gsd_run query config-set workflow.cross_ai_command "<command>"`.
 
-**For each cross-AI plan (sequentially):**
+**For each cross-AI plan (sequentially, in wave order):**
 
 1. **Construct the task prompt** from the plan file:
    - Extract `<objective>` and `<tasks>` sections from the PLAN.md
@@ -126,6 +126,11 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --raw 2>/d
        `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops in
        `gsd-core/workflows/execute-phase/steps/wave-refresh.md`, which prints its report (#5966)
 
-5. **After all cross-AI plans processed:** Remove successfully handled plans from the
+5. **When every selected plan of a wave has been handled here** (none left for the normal executor): run step 5.6
+   (post-merge build & test gate), then step 5.8, of `execute_waves` for that wave before the next cross-AI plan, the
+   wave-boundary refresh or `execute_waves` starts (#5966). No executor runs in such a wave, so nothing else would
+   notice a build it broke. A wave with a plan left for the normal executor is gated by its own `execute_waves` pass.
+
+6. **After all cross-AI plans processed:** Remove successfully handled plans from the
    incomplete plan list so execute_waves skips them. Any skipped-to-fallback plans remain
    in the list for normal executor processing.

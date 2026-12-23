@@ -1581,11 +1581,32 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
 
   test('#5966 row 16: a selection cross-AI handled whole reaches the refresh without a wave, and step 2 has nothing to read', () => {
     const text = flat(refresh());
-    assert.match(text, /When `cross_ai_delegation` sent you here instead, no wave ran and steps 5 to 8 did not/,
+    assert.match(text, /When `cross_ai_delegation` sent you here instead, no executor ran\./,
       'the reconcile step must not assume the post-wave steps ran for a delegated selection');
-    assert.match(text, /a failed delegation never reaches this step \(retry and skip resolve it first, and an abort goes straight to § When the run stops\), so step 2 has no checkpoint or failure to read and the refresh goes on at step 3/);
+    assert.match(text, /Steps 5, 5\.5, 5\.7, 5\.75 and 6 to 8 stay skipped/, 'row 29 pins the two steps that do run');
+    assert.match(text, /A failed delegation never reaches this step \(retry and skip resolve it first, and an abort goes straight to § When the run stops\), so step 2 has no checkpoint or failed plan to read and the refresh goes on at step 3/);
     assert.match(flat(stepBlock(workflow(), 'cross_ai_delegation')), /offer \*\*retry\*\* \/ \*\*skip\*\* \(falls back to the normal executor\) \/ \*\*abort\*\*/,
       'the host still resolves a failed delegation before the refresh');
+  });
+
+  test('#5966 row 29: a wave cross-AI handled whole passes the build and test gate before anything later starts', () => {
+    const text = flat(refresh());
+    const reconcile = text.substring(text.indexOf('1. **Reconcile first.**'), text.indexOf('2. **Stop instead of refreshing**'));
+    assert.match(reconcile, /every wave it handled whole must have been through the post-merge build and test gate, or a build broken in one wave goes unnoticed while later waves run on top of it\./);
+    assert.match(reconcile, /Before anything else here, run step 5\.6 and then step 5\.8 for each such wave that has not had them yet\./,
+      'inside step 1, so ahead of the stop conditions, the re-read and the next dispatch');
+    assert.match(reconcile, /`workflow\.post_merge_gate` still decides whether the gate runs its commands, and a failure gets step 5\.8's choices, as in any other wave\./);
+    assert.match(text, /When delegation handles all of them, run this fragment again from step 1, which puts that wave through the build and test gate before the next re-read\./,
+      'a refreshed wave is gated too, not only step 1\'s selection');
+    // When a later wave of step 1's selection is left for the normal executor, the refresh is not read before it runs, so the host says it as well.
+    assert.match(flat(stepBlock(workflow(), 'cross_ai_delegation')), /Delegate in wave order: a wave handled whole runs steps 5\.6 and 5\.8 before anything later starts \(#5966\)\./,
+      'the host is read whatever workflow.compact_content is; elaboration.md is not');
+    const detail = flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md')));
+    assert.match(detail, /\*\*For each cross-AI plan \(sequentially, in wave order\):\*\*/);
+    assert.match(detail, /\*\*When every selected plan of a wave has been handled here\*\* \(none left for the normal executor\): run step 5\.6 \(post-merge build & test gate\), then step 5\.8, of `execute_waves` for that wave before the next cross-AI plan, the wave-boundary refresh or `execute_waves` starts/);
+    const waves = flat(stepBlock(workflow(), 'execute_waves'));
+    assert.match(waves, /5\.6\. \*\*Post-merge build & test gate:\*\*.*?Read and execute `gsd-core\/workflows\/execute-phase\/steps\/post-merge-gate\.md`/, 'control: 5.6 is the gate');
+    assert.match(waves, /5\.8\. \*\*Handle test gate failures/, 'control: 5.8 handles its failures');
   });
 
   test('#5966 row 17: the run\'s scope and its four sets live in its context, and losing one stops the run', () => {
