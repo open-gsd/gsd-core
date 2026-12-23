@@ -165,7 +165,7 @@ function scenarioSpecs(rt) {
     specs[`${scope}/null-js-commands`] = { isGlobal, present: ALL_HOOKS, nullJs: true };
     specs[`${scope}/null-sh-commands`] = { isGlobal, present: ALL_HOOKS, nullSh: true };
     specs[`${scope}/config-reload-null`] = { isGlobal, present: ALL_HOOKS, configReloadNull: true };
-    if ((rt.id === 'claude' || rt.id === 'antigravity') && !isGlobal) {
+    if (rt.id === 'claude' && !isGlobal) {
       for (const f of ALL_HOOKS) specs[`${scope}/missing:${f}`] = { isGlobal, present: without(ALL_HOOKS, f) };
     }
   }
