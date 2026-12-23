@@ -165,9 +165,11 @@ describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not 
     R`perl -ne "print if /c\.env/" src/operator.ts`,
     R`perl -0pe 's/b\.env a/y/' src/operator.ts`,
     R`sed '/b\.env a/d' src/operator.ts`,
+    R`sed -n -e '/b\.env a/p' src/operator.ts`,
+    R`sed 's/c\.env as X/y/g' src/operator.ts`,
+    R`perl -ne 'print if m{c\.env} and 1' src/operator.ts`,
     // As before: a script that opens a file by a string is a documented gap.
     R`perl -e 'open F, ".env"; print <F>'`,
-    R`perl -ne 'print if m{c\.env} and 1' src/operator.ts`,
   ];
   for (const cmd of allows) {
     test(`allows ${JSON.stringify(cmd)}`, () => {
@@ -197,6 +199,32 @@ describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not 
     // A pattern that can run code or interpolate is not set aside.
     R`perl -e 's/$x .\.env /y/'`,
     R`perl -e 'print if /(?{ system q(type .\.env ) })/'`,
+    // perl joins every -e into one program, so a later word can continue a string an earlier one opened.
+    R`perl -e 'system q' -e '/cat \.env /'`,
+    R`perl -e 'print qx' -e '/cat \.env /'`,
+    R`sudo perl -e 'system q' -e '/cat \.env /'`,
+    R`env perl -we 'system q' -e '/cat \.env /'`,
+    R`perl -E 'system q' -E '/cat \.env /'`,
+    R`perl -e'system q' -e '/cat \.env /'`,
+    // -M puts code in front of the script.
+    R`perl -M'strict;system q' -e '/cat \.env /'`,
+    // sed can run or write what the pattern matched.
+    R`sed '/cat \.env a/e' notes.txt`,
+    R`sed 's/cat \.env a/&/e' notes.txt`,
+    R`sed 's/cat \.env a/&/ge' notes.txt`,
+    R`sed 's/cat \.env a/&/w x\.env' notes.txt`,
+    R`sed '/cat \.env a/w x\.env' notes.txt`,
+    // Several script words: a later one can act on what an earlier one matched.
+    R`sed -e '/cat \.env a/!d' -e 'e' notes.txt`,
+    R`sed -e '/cat \.env a/!d' --expression=e notes.txt`,
+    R`sed -f run.sed -e '/cat \.env a/d' notes.txt`,
+    // perl code after the pattern, or in the replacement, can run the match.
+    R`perl -ne '/cat \.env a/ and system $&' notes.txt`,
+    R`perl -pe 's/cat \.env a/$&/ee' notes.txt`,
+    R`perl -pe 's/cat \.env a/@{[ system $& ]}/' notes.txt`,
+    // A replacement that writes a command, or re-emits the match, stays judged as written.
+    R`sed 's/c\.env a/cat \.env/g' notes.txt | sh`,
+    R`sed 's/cat \.env a/&/g' notes.txt | sh`,
   ];
   for (const cmd of blocks) {
     test(`still blocks ${JSON.stringify(cmd)}`, () => {
@@ -204,14 +232,20 @@ describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not 
     });
   }
 
-  const STEM = fc.constantFrom('c', 'config', 'x_y');
-  const NAME = fc.constantFrom(R`\.env`, R`\.env.local`, R`\.secrets`);
+  const STEM = fc.constantFrom('c', 'config', 'x_y', 'process', 'cfg-1', 'a b');
+  const NAME = fc.constantFrom(R`\.env`, R`\.env.local`, R`\.env.production`, R`\.secrets`);
+  const SUFFIX = fc.constantFrom(' a', ' as X', R` as X\)`);
+  const REPLACEMENT = fc.constantFrom('', 'y', 'configured', 'a_b-2');
+  const FLAGS = fc.constantFrom('', 'g', 'gi', 'p', '2g', 'gIM');
   test('property: the same escape is a pattern to sed and a path to a nested Windows command', () => {
-    fc.assert(fc.property(STEM, NAME, (stem, name) => {
-      const script = `sed 's/${stem}${name} a/y/' f`;
-      const nested = `cmd /c "type ${stem}${name} a"`;
+    fc.assert(fc.property(STEM, NAME, SUFFIX, REPLACEMENT, FLAGS, (stem, name, suffix, replacement, flags) => {
+      const script = `sed 's/${stem}${name}${suffix}/${replacement}/${flags}' f`;
+      const nested = `cmd /c "type ${stem}${name}${suffix}"`;
+      // The twin: the same script with the flag that runs the result as a command.
+      const executing = `sed 's/${stem}${name}${suffix}/${replacement}/${flags}e' f`;
       assertAllowed(runHook(bash(script)), script);
       assertBlocked(runHook(bash(nested)), nested);
+      assertBlocked(runHook(bash(executing)), executing);
     }), PROPERTY_RUNS);
   });
 });

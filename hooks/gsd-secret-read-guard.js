@@ -772,12 +772,26 @@ function namesSecretOperand(tok) {
 }
 
 // A leading `/…/`, `s/…/` or `print if /…/` in a sed or `perl -e` script is a regex, not a path (#7173).
-// One holding a quote, `$ @ { ;` or a shell operator can run code, so it is judged as written.
+// Only when nothing after it can run or open the match, and no other option adds script text; else judged as written.
 const SCRIPT_PATTERN_RE = /^(s|print if )?\/(?:\\.|[^\\/\n'"`$@{};&|<>])*\//;
+const SUBSTITUTE_REST_RE = /^[\w-]*\/[gimpsxIM0-9]*$/; // a one-word replacement; flags without `e` or `w`
 function withoutScriptPattern(base, operands, k) {
   const { text } = operands[k];
-  const isScript = base === 'sed' || (base === 'perl' && k > 0 && /^-[A-Za-z0-9]*[eE]$/.test(operands[k - 1].text));
-  return isScript && /\s/.test(text) ? text.replace(SCRIPT_PATTERN_RE, '$1//') : text;
+  if (!/\s/.test(text)) return text;
+  const match = SCRIPT_PATTERN_RE.exec(text);
+  if (match === null) return text;
+  const [pattern, lead] = match;
+  const rest = text.slice(pattern.length);
+  const closed = lead === 's' ? SUBSTITUTE_REST_RE.test(rest) : rest === '' || (!lead && base === 'sed' && /^[dp]$/.test(rest));
+  let soleScript = false;
+  if (base === 'sed') {
+    const options = operands.filter((w) => /^-[^-]*[ef]|^--[ef]/.test(w.text));
+    soleScript = options.length === 0 || (options.length === 1 && /^-[nrEsz]*e$/.test(options[0].text));
+  } else if (base === 'perl' && k > 0 && /^-[A-Za-z0-9]*[eE]$/.test(operands[k - 1].text)) {
+    // perl joins every `-e` into one program; `-M`, `-F` and `-d` put code in front of it.
+    soleScript = operands.filter((w) => /^-[^-]*[eEmMFd]/.test(w.text)).length === 1;
+  }
+  return closed && soleScript ? `${lead || ''}//${rest}` : text;
 }
 
 // ---------------------------------------------------------------------------
