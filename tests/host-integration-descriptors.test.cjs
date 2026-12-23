@@ -494,8 +494,8 @@ describe('ADR-1239 Phase A: hostIntegration descriptors', () => {
 // after the final turn, and the process still exits 0, so a backgrounded plan agent can lose its
 // work while the run reports success. No documented signal tells a `-p` session from an
 // interactive one, so a host that declares `backgroundSurvivesHeadless: false` must flatten in
-// every session. A host that does not declare the axis keeps today's verdict: the axis records a
-// documented hazard, and its absence is not a claim either way.
+// every session. A descriptor that does not declare the axis keeps today's verdict: its absence is
+// not a claim either way.
 describe('#6119: dispatch.backgroundSurvivesHeadless gates the flatten verdict', () => {
   // The shape #6007 measures for claude: everything else would let it background.
   const CAN_BACKGROUND = Object.freeze({

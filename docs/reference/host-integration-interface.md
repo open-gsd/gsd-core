@@ -50,8 +50,9 @@ in turn takes precedence over the `1` fallback.
 
 `dispatch.backgroundSurvivesHeadless` (`true` \| `false` \| `undocumented`, added #6119) is
 optional and is not negotiated. `shouldFlattenDispatch` reads it from the declared descriptor:
-`false` or `undocumented` returns `true` (inline) in every session, because no host signal says
-whether the session is a one-shot run. An absent value leaves the verdict to the other fields.
+any present value other than `true` returns `true` (inline) in every session, because GSD reads no
+signal, for any host, that says whether the session is a one-shot run. An absent value leaves the
+verdict to the other fields.
 
 ## Classification + negotiation
 
