@@ -140,24 +140,32 @@ describe('#7117: adding and removing a phase stays in the named workstream', () 
   });
 
   test('the commit after removal takes the workstream directory, or .planning/ without --ws', () => {
-    for (const [args, expected] of [
+    for (const [args, expected, target = '3'] of [
       ['--ws foo 3', ['.planning/workstreams/foo/']],
       ['3', ['.planning/']],
+      // foo holds 02-b, 03-c, 03-d: after removing 2, two directories answer to phase 2.
+      ['--ws foo 2', ['.planning/workstreams/foo/'], '2'],
     ]) {
       const dir = createTempDir('gsd-7117-');
       try {
         const planning = path.join(dir, '.planning');
         for (const scope of [planning, path.join(planning, 'workstreams', 'foo'), path.join(planning, 'workstreams', 'bar')]) seed(scope);
+        if (target === '2') {
+          const phases = path.join(planning, 'workstreams', 'foo', 'phases');
+          cleanup(path.join(phases, '01-a'));
+          fs.mkdirSync(path.join(phases, '03-d'));
+          fs.writeFileSync(path.join(phases, '03-d', '.gitkeep'), '');
+        }
         const source = [
           'git init -q && git add -A && git commit -qm base || exit 9',
           'echo x > .planning/unrelated.md; echo x >> .planning/workstreams/bar/STATE.md',
           script('gsd_run() { node "$TOOLS" "$@"; }', stepFence('remove-phase.md', 'execute_removal'), args),
           script('gsd_run() { node "$TOOLS" "$@"; }', stepFence('remove-phase.md', 'commit'), args)
-            .replaceAll('{target}', '3').replace('{original-phase-name}', 'c'),
+            .replaceAll('{target}', target).replace('{original-phase-name}', 'c'),
           'git -c core.quotepath=false show --name-only --format= HEAD > committed.txt',
         ].join('\n');
         const res = sh(source, dir, {
-          TOOLS, target: '3', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
+          TOOLS, target,GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
           GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
         });
         assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
@@ -212,6 +220,19 @@ describe('#7117: adding and removing a phase stays in the named workstream', () 
       assert.match(after.foo['STATE.md'], /^- Phase 4 added: new thing$/m, args);
     }
     assert.deepEqual(addArgv('--ws foo say "hi"'), ['--ws=foo', 'say "hi"']);
+  });
+
+  test('a quote that belongs to the text is kept with --ws', () => {
+    for (const [args, desc] of [
+      ["--ws foo Support the users'", "Support the users'"],
+      ['--ws foo Widen to 12"', 'Widen to 12"'],
+      ["--ws foo 'twas broken", "'twas broken"],
+      ['"Support the users\'" --ws foo', "Support the users'"],
+    ]) {
+      assert.deepEqual(addArgv(args), ['--ws=foo', desc], args);
+      const note = runStub('add-phase.md', 'update_project_state', 'state.add-roadmap-evolution', args).argv;
+      assert.equal(note.at(-1), desc, args);
+    }
   });
 
   test('a typed --ws is never part of the description, before or after it', () => {

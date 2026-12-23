@@ -66,8 +66,8 @@ GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9.
 case " $GSD_ARGS " in *[[:space:]]--ws[[:space:]]*) [ -n "$GSD_WS" ] || { echo "ERROR: --ws needs a workstream name" >&2; exit 1; };; esac
 # The description is the typed text without --ws <name> and without one pair of enclosing quotes.
 GSD_DESC=$(printf '%s\n' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws[[:space:]]+["'\'']?[A-Za-z0-9][A-Za-z0-9._-]*["'\'']?([[:space:]]|$)/ /g' | tr -s '[:space:]' ' ' | sed -E -e 's/^ //' -e 's/ $//' -e 's/^"([^"]*)"$/\1/' -e "s/^'([^']*)'\$/\1/")
-# A --ws typed inside the quotes leaves one quote without its pair: drop it.
-[ -z "$GSD_WS" ] || GSD_DESC=$(printf '%s\n' "$GSD_DESC" | sed -E -e 's/^"([^"]*)$/\1/' -e 's/^([^"]*)"$/\1/' -e "s/^'([^']*)\$/\1/" -e "s/^([^']*)'\$/\1/")
+# A --ws typed inside enclosing quotes leaves one without its pair: drop it, but only when the typed text had both.
+[ -z "$GSD_WS" ] || case $GSD_ARGS in '"'*'"') GSD_DESC=$(printf '%s\n' "$GSD_DESC" | sed -E -e 's/^"([^"]*)$/\1/' -e 's/^([^"]*)"$/\1/') ;; "'"*"'") GSD_DESC=$(printf '%s\n' "$GSD_DESC" | sed -E -e "s/^'([^']*)\$/\1/" -e "s/^([^']*)'\$/\1/") ;; esac
 [ -n "$GSD_DESC" ] || { echo "ERROR: Phase description required" >&2; exit 1; }
 RESULT=$(gsd_run query phase.add ${GSD_WS:+--ws=${GSD_WS##* }} "$GSD_DESC") || { printf '%s\n' "$RESULT" >&2; exit 1; }
 printf '%s\n' "$RESULT"
@@ -98,7 +98,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_ARGS=$(printf '%s' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws=/\1--ws /g' | tr '\t' ' ')
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 GSD_DESC=$(printf '%s\n' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws[[:space:]]+["'\'']?[A-Za-z0-9][A-Za-z0-9._-]*["'\'']?([[:space:]]|$)/ /g' | tr -s '[:space:]' ' ' | sed -E -e 's/^ //' -e 's/ $//' -e 's/^"([^"]*)"$/\1/' -e "s/^'([^']*)'\$/\1/")
-[ -z "$GSD_WS" ] || GSD_DESC=$(printf '%s\n' "$GSD_DESC" | sed -E -e 's/^"([^"]*)$/\1/' -e 's/^([^"]*)"$/\1/' -e "s/^'([^']*)\$/\1/" -e "s/^([^']*)'\$/\1/")
+[ -z "$GSD_WS" ] || case $GSD_ARGS in '"'*'"') GSD_DESC=$(printf '%s\n' "$GSD_DESC" | sed -E -e 's/^"([^"]*)$/\1/' -e 's/^([^"]*)"$/\1/') ;; "'"*"'") GSD_DESC=$(printf '%s\n' "$GSD_DESC" | sed -E -e "s/^'([^']*)\$/\1/" -e "s/^([^']*)'\$/\1/") ;; esac
 gsd_run query state.add-roadmap-evolution ${GSD_WS:+--ws=${GSD_WS##* }} --phase "{phase_number}" --action added --note "$GSD_DESC"
 ```
 </step>

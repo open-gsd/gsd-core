@@ -2051,7 +2051,7 @@ describe('regressions: workflows forward the started workstream to agent-skills 
   }
 
   // #7117: the verbs that add, insert and remove phases are held to the same rule.
-  const PHASE_WRITE_RE = /\bgsd_run query phase\.(?:add|insert|remove)(?![A-Za-z0-9.-])/;
+  const PHASE_WRITE_RE = /\bgsd_run (?:query )?phase\.(?:add|insert|remove)(?![A-Za-z0-9.-])/;
 
   /** Every fenced call matching `callRe` that does not carry a defined workstream flag. */
   function unforwardedCalls(markdown, callRe = CALL_RE) {
