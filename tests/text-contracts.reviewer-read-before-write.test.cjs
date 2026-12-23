@@ -15,8 +15,7 @@ const textContracts = require('../scripts/static-checks/text-contracts.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const CONTRACT = 'reviewer-read-before-write';
-const WORKFLOW = 'gsd-core/workflows/code-review-fix.md';
-const { REVIEWER_COPIES: COPIES, REVIEWER_GUARDED: GUARDED } = require('../scripts/reviewer-copies-helpers.cjs');
+const { REVIEWER_COPIES: COPIES, REVIEWER_GUARDED: GUARDED, FIX_WORKFLOW: WORKFLOW, UNVERIFIED_LINE } = require('../scripts/reviewer-copies-helpers.cjs');
 
 function copyOfRepoFiles(t) {
   const root = createTempDir('gsd-reviewer-read-before-write-contract-');
@@ -41,7 +40,7 @@ describe('#6916 reviewer-read-before-write contract', () => {
     assert.deepEqual(findingsOf(copyOfRepoFiles(t)), []);
   });
 
-  const cases = [...COPIES.flatMap((rel) => GUARDED.map((phrase) => [rel, phrase])), [WORKFLOW, 'Unverified:']];
+  const cases = [...COPIES.flatMap((rel) => GUARDED.map((phrase) => [rel, phrase])), [WORKFLOW, UNVERIFIED_LINE]];
   for (const [rel, phrase] of cases) {
     test(`${rel} without "${phrase}" is a finding`, (t) => {
       const tree = copyOfRepoFiles(t);
