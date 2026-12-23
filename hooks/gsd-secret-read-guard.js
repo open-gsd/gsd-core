@@ -1811,6 +1811,9 @@ function zshAtCommandPosition(tokens) {
       j--;
     } else if (t.kind === 'word' && j > 0 && tokens[j - 1].kind === 'op' && !tokens[j - 1].dup) {
       j -= 2;
+    } else if (t.kind === 'word' && j > 0 && tokens[j - 1].quoted === 'none' && tokens[j - 1].text === 'repeat') {
+      // `repeat COUNT {cmd}` (#6138): the count is any one word. A lone `-` is not listed: `- {cmd}` is a parse error.
+      j -= 2;
     } else if (t.kind === 'sep' && t.text === '}') {
       const next = tokens[j + 1];
       return next !== undefined && next.text === 'always';
