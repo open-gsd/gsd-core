@@ -14,6 +14,7 @@ import { collectSection, collectSections, replaceSection, tokenizeHeadings, head
 import type { HeadingToken, Section } from './markdown-sectionizer.cjs';
 import type { Result } from './write-set.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
+import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 export type { Result } from './write-set.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -914,7 +915,7 @@ export function appendQuickTaskRow(
 /**
  * `stateContent` with an empty Quick Tasks Completed section, for a STATE.md
  * that has none (#6532): the section `workflows/quick.md` Step 7b creates, in
- * its no-Status form, after `### Blockers/Concerns` or, without that heading,
+ * its no-Status form, after `### Blockers/Concerns` or, without such a heading,
  * at the end. Only blank lines around it change. A file that has the section is returned
  * unchanged, whatever its table looks like.
  */
@@ -928,7 +929,13 @@ export function ensureQuickTasksSection(stateContent: string): string {
     `| ${columns.join(' | ')} |`,
     `|${columns.map((c) => '-'.repeat(c.length + 2)).join('|')}|`,
   ].join(eol);
-  const after = collectSection(stateContent, (h: HeadingToken) => /^blockers\/concerns$/i.test(h.text.trim()));
+  // A `#` line in the frontmatter is a YAML comment. Below a heading deeper than
+  // the new one, the sections that follow it would become part of the new one.
+  const bodyStart = locateFrontmatterFence(stateContent)?.closingFenceEnd ?? 0;
+  const after = collectSection(
+    stateContent,
+    (h: HeadingToken) => h.offset >= bodyStart && h.level <= 3 && /^blockers\/concerns$/i.test(h.text.trim()),
+  );
   const at = after ? after.bodyEnd : stateContent.length;
   const before = stateContent.slice(0, at).trimEnd();
   const rest = stateContent.slice(at);

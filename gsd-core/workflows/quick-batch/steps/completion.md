@@ -19,7 +19,7 @@ gsd_run quick-batch complete ${GSD_WS:+--ws=${GSD_WS##* }} \
   --raw
 ```
 
-The result's `warnings` is non-empty when the description was over 240 characters: the row is
+The result's `state_path` is the STATE.md that got the row; the final commit stages it. The result's `warnings` is non-empty when the description was over 240 characters: the row is
 still written in full (#5830). Show each warning under that item in the final report.
 
 Items NOT reaching this call — `human_needed`, `failed` (planner/checker/
@@ -30,6 +30,7 @@ applicable.
 
 **Final commit.** Stage every artifact produced this run (PLAN.md, SUMMARY.md,
 `--research` RESEARCH.md, `--validate` VERIFICATION.md, per item, plus
+every `state_path` the `complete` calls returned, or with no such call
 `{planning_root}/STATE.md` (`{planning_root}`: the active scope's root, from `planning.inspect`)) and commit:
 `$BATCH_ARTIFACT_FILES` is a bash ARRAY (not a plain string — a plain
 space-joined string re-splits unpredictably under `set -f`/globbing and

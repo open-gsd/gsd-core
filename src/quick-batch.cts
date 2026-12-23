@@ -44,7 +44,7 @@ import {
 import type { Result } from './write-set.cjs';
 import { collectSections } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
+import { posixNormalize, platformWriteSync, toPosixPath } from './shell-command-projection.cjs';
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1019,7 +1019,7 @@ function scopeLabel(ws: string | null): string {
  * started with `--ws foo` is in the root, or in the workstream that was active
  * then. Such a batch has no `options.modes`, which every create in the workflow
  * stores since. A run in a workstream therefore also finds a batch without
- * stored modes in another scope and keeps it, its lock and its STATE.md rows
+ * stored modes in the one other scope that has the id and keeps it, its lock and its STATE.md rows
  * there, as before. A batch with stored modes belongs to the scope it was
  * created in: a run in another one is refused, with the places that hold the id
  * as `batch_locations`.
@@ -1034,12 +1034,10 @@ function findBatchScope(ctx: ProjectContext, batchId: string): Result<string | n
   const others = [null, ...listAvailableWorkstreams(ctx).filter(isPlanningSegment).sort()]
     .filter((ws) => ws !== own && fs.existsSync(batchManifestPath(ctx, batchId, ws)));
   if (others.length === 0) return { ok: true, value: own }; // the load reports it as missing
-  if (own !== null) {
-    const older = others.filter((ws) => {
-      const loaded = loadBatchIn(ctx, batchId, ws);
-      return loaded.ok && readBatchModes(loaded.value) === null;
-    });
-    if (older.length === 1) return { ok: true, value: older[0] };
+  // More than one place is never guessed between, whatever the copies hold.
+  if (own !== null && others.length === 1) {
+    const loaded = loadBatchIn(ctx, batchId, others[0]);
+    if (loaded.ok && readBatchModes(loaded.value) === null) return { ok: true, value: others[0] };
   }
   return {
     ok: false,
@@ -1123,14 +1121,14 @@ function completeQuickItem(
   quickId: string,
   fields: CompleteQuickItemFields,
   options: { clock?: Clock } = {},
-): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[] }> | DetailedFailure {
+): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[]; state_path: string }> | DetailedFailure {
   requireProjectContext(ctx, 'completeQuickItem');
   const clock = options.clock ?? realClock;
   try {
     const scope = findBatchScope(ctx, batchId);
     if (!scope.ok) return scope;
     const ws = scope.value;
-    return withPlanningLock(ctx, (): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[] }> | DetailedFailure => {
+    return withPlanningLock(ctx, (): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[]; state_path: string }> | DetailedFailure => {
       const loaded = loadBatchIn(ctx, batchId, ws);
       if (!loaded.ok) return loaded;
       const manifest = loaded.value;
@@ -1176,7 +1174,7 @@ function completeQuickItem(
         platformWriteSync(batchManifestPath(ctx, batchId, ws), manifestText);
       }
 
-      return { ok: true, value: { appended, manifest, warnings } };
+      return { ok: true, value: { appended, manifest, warnings, state_path: toPosixPath(statePath) } };
     }, clock, ws);
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
