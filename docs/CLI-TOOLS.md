@@ -1958,10 +1958,10 @@ gsd-tools dispatch-capacity [--json]
 gsd-tools dispatch-should-flatten [--json]
 
 # Isolation to use for an executor dispatch; records the decision (see below)
-gsd-tools dispatch-isolation [--phase <n>] [--plan <id>] [--force-isolation <mode>] [--renew-held <ms>] [--cwd-target <path>] [--prompt <text>] [--json]
+gsd-tools dispatch-isolation [--phase <n>] [--plan <id>] [--force-isolation <mode>] [--renew-held <ms>] [--cwd-target <path>] [--prompt <text> | --prompt-file <path>] [--json]
 
 # The same resolution without recording it
-gsd-tools inspect-dispatch-isolation [--cwd-target <path>] [--prompt <text>] [--json]
+gsd-tools inspect-dispatch-isolation [--cwd-target <path>] [--prompt <text> | --prompt-file <path>] [--json]
 
 # Record an isolation decision directly
 gsd-tools record-dispatch-isolation --isolation <mode> [--harness-flag <flag>] [--phase <n>] [--plan <id>] [--executor-type <agent>] [--json]
@@ -1985,9 +1985,10 @@ The current runtime is resolved in this order: `GSD_RUNTIME`, `runtime` in the c
 | `--renew-held <ms>` | With `--force-isolation none`, marks the write as a dispatch following a held degrade and carries that decision's own `decidedAt`. |
 | `--cwd-target <path>` | The worktree path the orchestrator will run in. `exec` (the resolved `{ command, args, cwd }`) is returned only for `orchestrator-worktree`, and only when this is given. |
 | `--prompt <text>` | Prompt bound into `exec` when `--cwd-target` is given. |
+| `--prompt-file <path>` | The same prompt, read from a file; not with `--prompt`. A missing, unreadable or empty file is a usage error. For a host that reads the prompt from stdin (codex), `exec.args` ends in `-` and `exec.stdinFile` names the file to redirect in. Other hosts get the prompt in `exec.args`; over 131071 bytes, `exec` is `null` and stderr says why. |
 | `--json` | Print the object above instead of the bare mode. |
 
-**`inspect-dispatch-isolation`** resolves the same answer without writing the sentinel, for diagnostics such as `/gsd-health` and `/gsd-settings`. It accepts `--cwd-target`, `--prompt` and `--json`; `--force-isolation`, `--phase` and `--plan` are recording-only and are refused with a usage error.
+**`inspect-dispatch-isolation`** resolves the same answer without writing the sentinel, for diagnostics such as `/gsd-health` and `/gsd-settings`. It accepts `--cwd-target`, `--prompt`, `--prompt-file` and `--json`; `--force-isolation`, `--phase` and `--plan` are recording-only and are refused with a usage error.
 
 **`record-dispatch-isolation`** writes the same sentinel from the caller's own decision and prints `{ recorded, path }`; `path` is `.gsd/dispatch-isolation-sentinel.json`. `--isolation` is required and must be one of the three modes. `--harness-flag` takes the flag in `--harness-flag=<flag>` form when the flag itself starts with `--` (for example `--harness-flag=--worktree`). A GSD role other than the executor passed as `--executor-type` is refused with a warning and recorded as no executor type. The CLI surface registry also declares a boolean `--worktree`; the handler does not read it.
 
