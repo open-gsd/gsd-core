@@ -19,13 +19,13 @@ that first read that the `--gaps-only` filter (when set) keeps, whatever its `re
 value. A refresh never widens it. A plan id that was not in that first read is never dispatched by this
 run, even when it is ready.
 
-The run keeps two more sets beside it: the plans it has dispatched, and the plans it saw fail at step 6 or
-7 that the user continued past. Retrying and continuing are separate choices there, and a refresh never
-re-dispatches a plan, so a plan a retry completed never enters the second set. All three live in this
+The run keeps three more sets beside it: the plans it has dispatched, the plans it saw fail at step 6 or
+7 that the user continued past, and the plans the user chose to `mark-and-skip` at `safe_resume_gate`. Retrying and continuing are separate
+choices at step 6 or 7, and a refresh never re-dispatches a plan, so a plan a retry completed never enters the second set. All four live in this
 run's context, not on disk. A resumed run (`/gsd:pause-work`, then `/gsd:execute-phase` in a fresh session) is a new run: its step 1 records a new
-`RUN_SCOPE` from what is still incomplete, both sets start empty, and a plan that failed with a SUMMARY
+`RUN_SCOPE` from what is still incomplete, all three sets start empty, and a plan that failed with a SUMMARY
 reads as complete to it, so its own `verify_phase_goal` judges that plan. Within one run, if `RUN_SCOPE`
-or either set can no longer be stated, stop as below rather than refresh from an empty one: an empty
+or any of the sets can no longer be stated, stop as below rather than refresh from an empty one: an empty
 scope would read as "nothing incomplete" and continue into verification.
 
 ## One wave per entry
@@ -100,6 +100,15 @@ readiness skip and the `blocked_by` skip included, then:
 
 - keep only plans in `RUN_SCOPE`;
 - drop every plan this run already dispatched (a retry belongs to step 6 or 7, never to a refresh);
+- drop every plan the user chose to `mark-and-skip` at `safe_resume_gate`: it has no SUMMARY, so the index
+  still lists it as ready;
+- drop every plan that has an external job, which the index lists as ready too: a
+  `.planning/async-jobs/*.json` manifest, whatever its `status`, whose `plan_id` names the plan by its `id`,
+  or else by its phase and plan number, padded or not and joined by `-` or `.` (`03-01` or `3.1` for
+  `03-01-train`). Dispatching it would run the job twice. When a plan still in the selection is named by two
+  manifests, or by one that is not valid JSON or has a `version` or `status` that
+  `docs/reference/planning-artifacts.md` does not recognize, stop as below and report the manifests. A
+  plan that has its SUMMARY is not in the selection, so its old manifests stop nothing;
 - drop every plan that depends, directly or through another dropped plan, on a plan this run saw fail
   at step 6 or 7 and the user continued past. The index counts a written SUMMARY as complete even when
   its spot-check failed, so such a dependent reads `ready: true` with nothing unresolved: find it by its
@@ -147,7 +156,7 @@ for them. Then:
   `{blocked_by}`; waiting on incomplete predecessors `{unresolved_dependencies}` (2b's form, from
   `ready-wave-gate.md`), leaving out those this run has completed since that read; waiting on failed
   `{plan ids}`; its SUMMARY says `status: blocked`; failed; awaiting a checkpoint; waiting on its
-  external job (`external_job_waiting`); not started because the run stopped first; or, when none of these
+  external job (`external_job_waiting`), or, once that job has ended, its manifest's `status`; skipped by the user at `safe_resume_gate`; not started because the run stopped first; or, when none of these
   holds, what kept it from finishing. Name every incomplete plan whose id was not in step 1's read as added
   after this run started.
 - For each failed plan that wrote a `SUMMARY.md` (look for the file: a stop at step 2 comes before the re-read,
