@@ -12,7 +12,7 @@
  *
  * ADR-894 phase 3a-impl-2. Parses structured markers from workflow files,
  * cross-checks declared agent-roles against actual agent references in each
- * workflow, asserts that the union of all points equals the 12 canonical points,
+ * workflow, asserts that the union of all points equals the canonical points,
  * and emits a committed CommonJS module exporting the contract array.
  */
 
@@ -319,11 +319,11 @@ function crossCheckRoleFamilies(step, agentRoles, fileName) {
   return errors;
 }
 
-// ─── 12-points coverage assertion ────────────────────────────────────────────
+// ─── Point coverage assertion ────────────────────────────────────────────
 
 /**
  * Assert that the union of all points across all contract entries equals
- * exactly the 12 canonical points (no more, no fewer), AND that each step
+ * exactly the canonical points (no more, no fewer), AND that each step
  * declares exactly its own canonical points (FIX 1: per-step ownership).
  *
  * @param {{ step: string, points: string[] }[]} entries
@@ -367,7 +367,7 @@ function assertPointsCoverage(entries) {
   const canonical = new Set(CANONICAL_POINTS);
   for (const p of allPoints) {
     if (!canonical.has(p)) {
-      errors.push('declared point "' + p + '" is not in the canonical 13-point set');
+      errors.push('declared point "' + p + '" is not in the canonical point set');
     }
   }
   for (const p of canonical) {
@@ -483,7 +483,7 @@ function buildContract(workflowsDir) {
     throw new Error('Loop host contract generation failed:\n' + allErrors.map((e) => '  ' + e).join('\n'));
   }
 
-  // Assert 12-points coverage
+  // Assert point coverage
   const pointErrors = assertPointsCoverage(contract);
   if (pointErrors.length > 0) {
     throw new Error('Loop host contract points coverage failed:\n' + pointErrors.map((e) => '  ' + e).join('\n'));
