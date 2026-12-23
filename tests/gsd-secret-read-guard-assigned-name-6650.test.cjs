@@ -4,7 +4,8 @@
 
 const { describe, test } = require('node:test');
 const fc = require('fast-check');
-const { runHook, bash, assertAllowed, assertBlocked } = require('./helpers/secret-read-guard-harness.cjs');
+const assert = require('node:assert/strict');
+const { HOOK_PATH, runHook, bash, assertAllowed, assertBlocked } = require('./helpers/secret-read-guard-harness.cjs');
 
 const DENIED = [
   'x=.env; cat $x',
@@ -89,6 +90,24 @@ DENIED_ANY.push(...refs('y').map((r) => `n="1 foo"; y=.env; grep -A $n "${r}"`))
 DENIED_ANY.push(...refs('x').map((r) => `x=.env; GREP_OPTIONS=-eK; export GREP_OPTIONS; grep ${r} f`));
 ALLOWED.push('n=5; p=.env; grep -A $n "$p" f', 'p=".env|.secrets"; grep -E "$p" .gitignore');
 
+// A quoted reference that is the whole script of a shell, trap, watch, parallel or sem is judged as each value written
+// out there; a `-c` of another program takes it as any other word.
+const SCRIPTS = (r) => [`bash -c ${r}`, `su --command ${r}`, `docker exec c sh -c ${r}`, `trap ${r} EXIT`, `watch -n 5 ${r}`,
+  `parallel ${r} ::: a`, `sem ${r}`];
+ALLOWED.push(...refs('C').flatMap((r) => [
+  ...['test -f .env', 'echo .env'].flatMap((script) => SCRIPTS(`"${r}"`).map((cmd) => `C="${script}"; ${cmd}`)),
+  `C="test -f .env"; python -c "${r}"`,
+  `C="cat .env"; python -c "${r}"`,
+  `C="cat .env"; psql -c "${r}"`,
+]));
+DENIED_ANY.push(...refs('C').flatMap((r) => [
+  ...['cat .env', '.env'].flatMap((script) => SCRIPTS(`"${r}"`).map((cmd) => `C="${script}"; ${cmd}`)),
+  `C="test -f .env"; C="cat .env"; bash -c "${r}"`,
+  `C="test -f .env"; bash -c "x ${r}"`,
+  `C="test -f .env"; bash -c ${r}`,
+  `C="test -f .env"; watch cat "${r}"`,
+]));
+
 // One name assigned `count` distinct values: with the word as written that is `count + 1` candidates. A value with
 // `tail` `.environment` can spell `.env` without naming a secret.
 const assigns = (count, first, tail = '.environment') =>
@@ -131,6 +150,24 @@ describe('gsd-secret-read-guard: a literal the same command assigns (#6650)', ()
       else assertAllowed(benign, `benign, ${count} values`);
     });
   }
+
+  // Each value judged as a script is charged to the budget, so values times uses cannot outrun the hook's timeout.
+  test('many values judged as a script at many uses spend the budget', () => {
+    const cmd = `${assigns(200, undefined, '')}; ${'bash -c "$x"; '.repeat(200)}`;
+    assertBlocked(runHook(bash(cmd)), '200 values, 200 scripts', { code: 'command-too-complex' });
+  });
+
+  // What the option check knows of a value set is found once and charged once, not at each word that asks.
+  test('the option check charges a value set once, however many words name it', () => {
+    const { scanBashCommand, workSpent } = require(HOOK_PATH);
+    const work = (length, greps) => {
+      scanBashCommand(`x=${'a'.repeat(length)}; ${'grep $x f; '.repeat(greps)}`);
+      return workSpent().scan;
+    };
+    const perExtraGreps = (length) => work(length, 11) - work(length, 1);
+    assert.equal(perExtraGreps(10000), perExtraGreps(10));
+    assert.ok(work(10000, 1) - work(10000, 0) > 10000, 'the summary is charged');
+  });
 
   test('property: any variable name carries its literal to the read', () => {
     fc.assert(

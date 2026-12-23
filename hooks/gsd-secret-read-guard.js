@@ -4327,11 +4327,30 @@ const SCRIPT_OPERAND_BASES = new Set(['trap', 'watch', 'parallel', 'sem']);
 const ASSIGNED_PIECE_RE = /(\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*))/;
 const assignedSummaries = new WeakMap();
 
+// What valuesMayShift needs from a value set, found once: every word asks, so reading the values each time was
+// quadratic. A set is never added to after withAssignedLiterals returns it (that copies first), so it stays true.
+const shiftSummaries = new WeakMap();
+
 // Whether a value of a name in `w` could make it an option or, unquoted, more than one word: not a search pattern then.
 function valuesMayShift(w) {
-  const shifts = (v) => v.startsWith('-') || (w.dollarBare !== false && /\s/.test(v));
-  return [...w.text.matchAll(ASSIGNED_REF_RE)].some((m) => [...(assignedLiterals.get(m[1] || m[2]) || [])].some(shifts));
+  return [...w.text.matchAll(ASSIGNED_REF_RE)].some((m) => {
+    const values = assignedLiterals.get(m[1] || m[2]);
+    if (values === undefined) return false;
+    let summary = shiftSummaries.get(values);
+    if (summary === undefined) {
+      const all = [...values];
+      chargeScan(all.reduce((n, v) => n + v.length + 1, 0));
+      summary = { option: all.some((v) => v.startsWith('-')), blank: all.some((v) => /\s/.test(v)) };
+      shiftSummaries.set(values, summary);
+    }
+    return summary.option || (w.dollarBare !== false && summary.blank);
+  });
 }
+
+// A word that is one reference and nothing else.
+const ONE_REF_RE = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))$/;
+// Charged for each value judged as a script, beside its length, so many short ones still spend the budget.
+const SCRIPT_VALUE_COST = 256;
 
 // Whether `.env` or `.secrets` can be spelled from `text` and the values of its names (quotes and `\` left out, a `{`
 // counted as able to). A word that cannot is not enumerated, so the bounds fail closed only on one that can.
@@ -7649,11 +7668,28 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     // #6650: an assigned `$x` withdraws the carve-out above, but its value in the pattern slot is still a pattern.
     let patterns = SEARCH_TOOLS.has(base) && sepAfter.get(s) !== '(' ? searchOperandIndices(SEARCH_TOOLS.get(base), operands) : new Set();
     if (expansionMayShift(operands, patterns) || setsParsing) patterns = new Set();
-    // A script a shell runs is split as before: trap's, watch's or parallel's operand, and the argument of `-c`.
+    // A script a shell runs: trap's, watch's or parallel's operand, and the argument of a shell's `-c` (also a shell
+    // that another program launches). A quoted reference there is judged value by value as the written-out script is;
+    // anything else there is split.
+    const shellAt = operands.findIndex((w) => SHELL_INTERPRETERS.has(w.text.slice(w.text.lastIndexOf('/') + 1)));
     for (let k = 0; k < operands.length; k++) {
       if (nameOnly.has(k)) continue;
       const flag = operands[k - (operands[k - 1]?.text === '--' ? 2 : 1)]?.text;
-      const script = SCRIPT_OPERAND_BASES.has(base) || (!SEARCH_TOOLS.has(base) && (DASH_C_RE.test(flag) || flag === '--command'));
+      const runsShell = SHELL_INTERPRETERS.has(base) || (!SEARCH_TOOLS.has(base) && shellAt !== -1 && shellAt < k);
+      const dashC = runsShell && (DASH_C_RE.test(flag) || flag === '--command');
+      const script = SCRIPT_OPERAND_BASES.has(base) || dashC;
+      const ref = script && wordRefs(operands[k]) === 'whole' ? ONE_REF_RE.exec(operands[k].text) : null;
+      // For trap, watch, parallel and sem only the command string: past it, a word is an argument of a longer command.
+      const values = ref && (dashC || operands.slice(0, k).every((w) => /^(?:-|\d+(?:\.\d+)?$)/.test(w.text)))
+        ? assignedLiterals.get(ref[1] || ref[2]) : undefined;
+      if (values !== undefined) {
+        for (const value of values) {
+          chargeScan(SCRIPT_VALUE_COST + value.length);
+          const hit = operandNamesSecret(value) ? secretRead(value) : findSecretReadWithDefaults(value, depth + 1);
+          if (hit) return hit;
+        }
+        continue;
+      }
       assignedRefs = script ? 'split' : patterns.has(k) ? 'none' : wordRefs(operands[k]);
       const named = operandSecretMatch(operands[k].text);
       if (named !== null) return secretRead(named[0] !== '@' && curlOperandOpensSecret(base, operands, k) ? curlOpened : named);
