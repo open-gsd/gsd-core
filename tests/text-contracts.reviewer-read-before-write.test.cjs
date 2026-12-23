@@ -15,8 +15,7 @@ const textContracts = require('../scripts/static-checks/text-contracts.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const CONTRACT = 'reviewer-read-before-write';
-const { REVIEWER_COPIES: COPIES } = require('../scripts/reviewer-copies-helpers.cjs');
-const GUARDED = ['Read it first, then Write over it', 'return its error as your result'];
+const { REVIEWER_COPIES: COPIES, REVIEWER_GUARDED: GUARDED } = require('../scripts/reviewer-copies-helpers.cjs');
 
 function copyOfRepoFiles(t) {
   const root = createTempDir('gsd-reviewer-read-before-write-contract-');
@@ -51,7 +50,7 @@ describe('#6916 reviewer-read-before-write contract', () => {
         fs.writeFileSync(abs, text.split(phrase).join('removed'));
         const findings = findingsOf(tree);
         assert.equal(findings.length, 1);
-        assert.match(findings[0].message, new RegExp(`^${CONTRACT}:.*${rel.replace(/[.]/g, '\\.')}`));
+        assert.equal(findings[0].file, rel);
       });
     }
   }
