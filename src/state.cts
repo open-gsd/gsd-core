@@ -7337,7 +7337,7 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
                 'S006',
                 SEVERITY.WARNING,
                 `Status drift: STATE.md says "${status}" but ${vf} shows verification passed — phase may be complete`,
-                'Run state complete-phase (or otherwise advance STATE.md status past "executing")',
+                `Run state complete-phase (or otherwise advance STATE.md status past "${status}")`,
               ));
             }
           } catch { /* best-effort (#2245 audit): cmdStateValidate is a diagnostic
@@ -7347,7 +7347,7 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
              * N-1 files were consulted fine. */ }
         }
 
-        // Check if all plans have summaries but status still says executing
+        // Check if all plans have summaries but status still says executing or planned
         if (diskPlans > 0 && diskSummaries >= diskPlans && /executing|^planned$/i.test(status)) {
           // Only warn if no verification exists (if verification passed, the above warning covers it)
           if (verificationFiles.length === 0) {
@@ -7359,7 +7359,7 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
               'S007',
               SEVERITY.WARNING,
               `All ${diskPlans} plans have summaries but status is still "${status}" — phase may be ready for verification`,
-              'Run phase verification, then advance STATE.md status past "executing"',
+              `Run phase verification, then advance STATE.md status past "${status}"`,
             ));
           }
         }

@@ -2200,7 +2200,7 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
     assert.ok(updated.includes('**Current Plan:** 2'), 'Current Plan should be updated to 2');
-    assert.ok(updated.includes('**Status:** Ready to execute'), 'Status should be Ready to execute');
+    assert.ok(updated.includes('**Status:** In progress'), 'Status should be In progress');
     assert.ok(
       updated.includes(`**Last Activity:** ${PINNED_DATE}`),
       `Last Activity should be the pinned date ${PINNED_DATE}`,
@@ -2297,7 +2297,7 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
     assert.ok(updated.includes('Plan: 3 of 5 in current phase'),
       'should preserve compound format with updated plan number');
-    assert.ok(updated.includes('Status: Ready to execute'),
+    assert.ok(updated.includes('Status: In progress'),
       'Status should be updated');
   });
 

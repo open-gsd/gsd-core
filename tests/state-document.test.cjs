@@ -3386,4 +3386,62 @@ describe('#7130 a planned phase is not reported as executing', () => {
     const codes = JSON.parse(run('state.validate')).warnings.map((w) => w.code);
     assert.ok(codes.includes('S007'), codes.join(','));
   });
+
+  const summary = (plan) => write(`phases/02-beta/${plan}-SUMMARY.md`, '# Summary\n');
+
+  test('advance-plan after plan 1 of 3 stays executing, also after state sync', () => {
+    beginPhase('2', 'Beta', '3');
+    run('state.advance-plan');
+    assert.strictEqual(field('status'), 'executing');
+    run('state.sync');
+    assert.strictEqual(field('status'), 'executing');
+  });
+
+  test('phase complete into a phase with a finished plan says executing', () => {
+    beginPhase('1', 'Alpha', '1');
+    write('phases/01-alpha/01-01-PLAN.md', '---\nphase: 01-alpha\nplan: 01\nwave: 1\n---\n');
+    write('phases/01-alpha/01-01-SUMMARY.md', '# Summary\n');
+    write('phases/01-alpha/01-VERIFICATION.md', '---\nstatus: passed\n---\n');
+    summary('02-01');
+    run('phase.complete', '1');
+    assert.strictEqual(field('status'), 'executing');
+  });
+
+  test('re-planning a phase whose work has begun keeps it executing', () => {
+    const replanned = {
+      'begun, no plan done': () => beginPhase('2', 'Beta', '3'),
+      'one plan done': () => {
+        beginPhase('2', 'Beta', '3');
+        summary('02-01');
+        run('state.advance-plan');
+      },
+      'all plans done': () => {
+        beginPhase('2', 'Beta', '1');
+        run('state.advance-plan');
+      },
+      'written by the old advance-plan': () =>
+        write('STATE.md', stateDoc('planning', 'Ready to execute').replace('PLANNING', 'EXECUTING').replace('Not started', '2 of 3')),
+    };
+    for (const [name, arrange] of Object.entries(replanned)) {
+      write('STATE.md', stateDoc('planning', 'Ready to plan'));
+      arrange();
+      planBeta();
+      assert.strictEqual(field('status'), 'executing', name);
+    }
+  });
+
+  test('advance-plan after planning beside an executing phase stays executing (#6509)', () => {
+    beginPhase('1', 'Alpha', '3');
+    planBeta();
+    run('state.advance-plan');
+    assert.strictEqual(field('status'), 'executing');
+  });
+
+  test('smart-entry words a planned phase as planned, with the same recommended command', () => {
+    planBeta();
+    const entry = JSON.parse(run('smart-entry', '--json'));
+    assert.match(entry.summary, / · planned$/);
+    assert.strictEqual(entry.actions.find((a) => a.id === 'execute-phase').label, 'Execute phase 2');
+    assert.match(entry.actions.find((a) => a.recommended).command, /progress --next$/);
+  });
 });

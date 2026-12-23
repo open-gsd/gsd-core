@@ -1097,7 +1097,7 @@ export const STATUS_EXACT_TOKENS: Readonly<Record<string, string>> = Object.free
   stopped: 'paused',
   executing: 'executing',
   'in progress': 'executing',
-  // #7130: planned, no plan started yet. `begin-phase` is what records `executing`.
+  // #7130: planned, no plan started yet. A phase with work begun is written `Executing Phase N` or `In progress`.
   'ready to execute': 'planned',
   planned: 'planned',
   planning: 'planning',

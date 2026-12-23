@@ -722,7 +722,9 @@ export function actionsFor(situation: Situation, s: SmartEntrySignals, runtime =
   // #4859: commands are printed verbatim, so name them the way this runtime registers them.
   const cmd = (name: string): string => formatGsdSlash(name, runtime) as string;
   const phaseN = s.current_phase ?? '';
-  const execLabel = phaseN === '' ? 'Continue executing' : `Continue executing phase ${phaseN}`;
+  // #7130: a `planned` phase takes the execute route, but nothing in it is being continued.
+  const execVerb = statusKey(s.status) === 'planned' ? 'Execute' : 'Continue executing';
+  const execLabel = phaseN === '' ? execVerb : `${execVerb} phase ${phaseN}`;
   switch (situation) {
     case 'no-project':
       return [
@@ -851,7 +853,7 @@ function buildSummary(situation: Situation, s: SmartEntrySignals): string {
     case 'planning':
       return `${phaseSummary(s)} — needs a plan`;
     case 'executing':
-      return progressLine('executing', s);
+      return progressLine(statusKey(s.status) === 'planned' ? 'planned' : 'executing', s);
     case 'verify-pending':
       return progressLine('ready to verify', s);
     case 'idle-stranded':
