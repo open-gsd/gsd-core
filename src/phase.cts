@@ -7083,7 +7083,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     // the single Current Position slot. Warn via the established warnings[]
     // channel (rendered by execute-phase.md's "If has_warnings is true" step)
     // rather than blocking — the claim may simply be stale-but-live.
-    milestoneConflict = milestoneLockMod.checkMilestoneConflictForPhase(ctx, phaseNum);
+    milestoneConflict = milestoneLockMod.checkMilestoneConflictForPhase(ctx, phaseNum, undefined, directoryContext);
     if (milestoneConflict) {
       const holder = milestoneConflict.locked_session ?? 'an unknown (headless) session';
       const actor = milestoneConflict.session ?? 'an unknown (headless) session';
@@ -8082,6 +8082,21 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           && isStatePastPhase(originalStateContent, phaseNum, statePath, phaseConvention);
         let stateContent = originalStateContent;
 
+        // #6996: the claim can still name this phase while another begin-phase moved Current
+        // Position; warn before the transition below overwrites it. A stale executing marker reads as null.
+        const positionPhase = stateMod.readPositionPhase(ctx, originalStateContent, true);
+        if (!milestoneConflict && !stateAlreadyPast && positionPhase !== null
+          && comparePhaseNum(positionPhase, phaseNum, directoryContext) !== 0) {
+          milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase, undefined, directoryContext);
+          if (milestoneConflict) {
+            const message =
+              `phase complete ${phaseNum} overwrites the STATE.md position while phase ${positionPhase} still shows ` +
+              `as executing, so run begin-phase for phase ${positionPhase} again if it is still in progress`;
+            warnings.push(message);
+            process.stderr.write(`[gsd-tools] WARNING: ${message}.\n`);
+          }
+        }
+
         // ADR-1769 Phase 3: the STATE.md field-update policy (Current Phase
         // shape/name, Status, Current Plan, Last Activity + Description, and
         // the Completed/Total Phases + Progress percent block) now dispatches
@@ -8278,7 +8293,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     // milestone claim — regardless of which session completes it (an
     // orchestrator cleaning up after a dead session must not be blocked by the
     // dead session's own claim). No-ops when the claim names another phase.
-    milestoneLockMod.releaseMilestonePhase(ctx, phaseNum);
+    milestoneLockMod.releaseMilestonePhase(ctx, phaseNum, directoryContext);
     return null;
   });
 
