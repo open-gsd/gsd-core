@@ -1970,7 +1970,7 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
         assert.equal(fs.readFileSync(indexCopyOf(r), 'utf8'), `${direct}\n`, `${length}: ${label}: the file named on stderr holds the whole index, in case the output is cut`);
         // by identity: Windows can spell the temp directory in a short and a long form
         const [holds, cleared] = [path.dirname(indexCopyOf(r)), path.join(proj, 'gsd')].map((dir) => fs.statSync(dir, { bigint: true }));
-        assert.deepEqual([holds.dev, holds.ino], [cleared.dev, cleared.ino], `${length}: ${label}: gsd-tools clears its stale files from this directory, so the copies do not pile up`);
+        assert.deepEqual([holds.dev, holds.ino], [cleared.dev, cleared.ino], `${length}: ${label}: this is the directory gsd-tools clears of files over five minutes old, each time it writes an answer over 50,000 characters`);
       }
     }
   });
