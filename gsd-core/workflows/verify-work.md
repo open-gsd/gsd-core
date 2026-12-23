@@ -128,7 +128,9 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 (find "${PLANNING_ROOT}/phases" -name "*-UAT.md" -type f 2>/dev/null || true)
 ```
 
-**If active sessions exist AND no $ARGUMENTS provided:**
+A phase argument is what `$ARGUMENTS` holds apart from `--ws <name>`.
+
+**If active sessions exist AND no phase argument:**
 
 Read each file's frontmatter (status, phase) and Current Test section.
 
@@ -150,22 +152,18 @@ Wait for user response.
 - If user replies with number (1, 2) → Load that file, go to `resume_from_file`
 - If user replies with phase number → Treat as new session, go to `create_uat_file`
 
-**If active sessions exist AND $ARGUMENTS provided:**
+**If a phase argument is given:**
 
-Check if session exists for that phase. If yes, offer to resume or restart.
+Check if an active session exists for that phase. If yes, offer to resume or restart.
 If no, continue to `create_uat_file`.
 
-**If no active sessions AND no $ARGUMENTS:**
+**If no active sessions AND no phase argument:**
 
 ```
 No active UAT sessions.
 
 Provide a phase number to start testing (e.g., /gsd:verify-work 4)
 ```
-
-**If no active sessions AND $ARGUMENTS provided:**
-
-Continue to `create_uat_file`.
 </step>
 
 <!-- gsd:section id="automated-ui-verification" when="state:ui-phase-active" -->
@@ -623,7 +621,7 @@ Resolve whether the secure-phase step hook is enabled: an entry with `kind == "s
 If the secure-phase step hook is enabled AND `SECURITY_FILE` is empty, dispatch the registry-provided skill stem:
 
 ```
-Skill(skill="gsd-${ref.skill}", args="{phase}")
+Skill(skill="gsd-${ref.skill}", args="{phase}${GSD_WS:+ ${GSD_WS}}")
 ```
 
 After the skill returns, refresh `SECURITY_FILE`:
