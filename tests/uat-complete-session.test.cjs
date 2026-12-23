@@ -1442,7 +1442,8 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
         assert.equal(out, after(out, expected).replace(/\n/g, eol));
         assert.equal(r.json.changed, true);
         assert.equal(r.json.gap_id, id);
-        assert.equal(record(s.dir, [REL, ...SECOND]).json.changed, false, 'the same report again is a no-op');
+        const again = record(s.dir, [REL, ...SECOND]).json;
+        assert.deepEqual([again.changed, again.gap_id], [false, id], 'the same report again is a no-op that names the gap');
       });
     }
   }
@@ -1460,6 +1461,10 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
     ['updates the gap in place, with its id', [...RESOLVED, ...gap({ id: 'G-05-2-r4' }), ...OTHER], [...RESOLVED, ...updated({ id: 'G-05-2-r4' }), ...OTHER]],
     ['leaves one of several failed gaps', [...gap(), ...OTHER, ...gap({ id: 'G-05-2-b', reason: 'also' })], [...updated(), ...OTHER]],
     ['leaves the failed gap that already carries the report', [...gap(), ...updated({ id: 'G-05-2-b' })], updated({ id: 'G-05-2-b' })],
+    ...Object.entries(DIAGNOSED).map(([field, diagnosed]) => [`leaves a diagnosed gap (${field}) that already carries the report`,
+      diagnosed({ reason: 'second', severity: 'blocker' }), diagnosed({ reason: 'second', severity: 'blocker' })]),
+    ['removes an undiagnosed gap beside the diagnosed one that carries the report',
+      [...gap({ id: 'G-05-2-b' }), ...DIAGNOSED.root_cause({ reason: 'second', severity: 'blocker' })], DIAGNOSED.root_cause({ reason: 'second', severity: 'blocker' })],
   ]) {
     test(`--replace from issue to issue ${label}`, (t) => {
       const s = setup(t, before(FIRST_ROW, gaps));
@@ -1478,6 +1483,13 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
     const out = s.read();
     assert.equal(out, after(out, ['```yaml', '```', ...updated()]));
     assert.equal(r.json.gap_id, 'G-05-2');
+  });
+
+  test('--replace is refused when a diagnosed gap would be removed beside the one that carries the report', (t) => {
+    const start = before(FIRST_ROW, [...DIAGNOSED.root_cause(), ...updated({ id: 'G-05-2-b' })]);
+    const s = setup(t, start);
+    assert.equal(refusalOf(record(s.dir, [REL, ...SECOND, '--replace'])), R().GAP_NOT_REMOVABLE);
+    assert.equal(s.read(), start);
   });
 
   for (const [field, diagnosed] of Object.entries(DIAGNOSED)) {
