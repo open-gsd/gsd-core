@@ -54,6 +54,9 @@ const ALLOWED = [
   'C="test -f .env"; watch "$C"',
   'C="test -f .env"; parallel --joblog log "$C" ::: a',
   'C="cat .env"; bash -c "$C"',
+  // An unquoted value with a blank is several words: the template and the other file, never the joined name.
+  'F=".env.example README.md"; cat $F',
+  'F="README.md .env.example"; cat $F',
 ];
 
 // Denied, whatever the denial names.
@@ -62,6 +65,9 @@ const DENIED_ANY = [
   'export x=.env y; cat $x',
   'f() { local a x=.env; cat $x; }; f',
   'x="README.md .env"; cat $x',
+  'x=".env README.md"; cat $x',
+  // A quoted reference is one word: the whole value is judged.
+  'x="my dir/.env"; cat "$x"',
   'x=.env; grep foo "$x"',
   'x=.env; grep "$x" "$x"',
   'x=.env; grep -f "$x" README.md',

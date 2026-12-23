@@ -136,7 +136,7 @@
 //   read, in a file operand or input redirect, #6650). A script held in a variable
 //   is not read, also when the same command assigns it (`bash -c "$TEST_CMD"`,
 //   `C="cat .env"; bash -c "$C"`, `trap "$C" EXIT`, `watch "$C"`, `ssh h "$C"`).
-//   Nor is a reference inside the script of `ssh` or `trap` (`ssh h "cat $x"`).
+//   Nor is a reference inside the script of `ssh`, `trap` or `env -S` (`ssh h "cat $x"`, `env -S "cat $x"`).
 //   A custom `IFS` is not applied. A value that is a glob is not expanded. Also a gap: a `${VAR}`
 //   inside an `env -S` string that is set, `Z=claude env -S '${Z} …'`,
 //   `P=.env env -S 'cat ${P}'`: the string is read with each `${VAR}` kept as
@@ -4292,7 +4292,7 @@ function textOutsideParams(text) {
   }
 }
 
-// #6650: the literals the command being scanned assigns to each name. Order is ignored, so each stays a candidate.
+// #6650: the literals the command being scanned assigns to each name. Order is ignored, so each stays a candidate, also after a reassignment or `unset`.
 let assignedLiterals = new Map();
 const ASSIGNING_BUILTINS = new Set(['export', 'declare', 'local', 'readonly']);
 const ASSIGNED_REF_RE = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g;
@@ -4389,10 +4389,11 @@ function assignedMatch(text, check) {
     chargeScan(chars);
     variants = next;
   }
+  // An unquoted value holding a blank is several words, never the one word: only its fields are judged.
   const split = assignedRefs === 'split' && !/\s/.test(text);
   for (const variant of variants) {
     if (variant === text) continue;
-    const fields = split ? [variant, ...variant.split(/\s+/)] : [variant];
+    const fields = split ? variant.split(/\s+/) : [variant];
     const found = fields.find((field) => field !== '' && check(field, assignedRefs === 'whole'));
     if (found !== undefined) return found;
   }
