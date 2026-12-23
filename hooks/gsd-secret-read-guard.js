@@ -4296,21 +4296,28 @@ function textOutsideParams(text) {
 let assignedLiterals = new Map();
 const ASSIGNING_BUILTINS = new Set(['export', 'declare', 'local', 'readonly']);
 const ASSIGNED_REF_RE = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g;
+const BARE_NAME_RE = /^[A-Za-z_]\w*$/;
+const ASSIGNED_LITERAL_RE = /^([A-Za-z_]\w*)=([^$`]+)$/;
+const NO_PATTERNS = new Set();
 
 // `inherited` plus the literals of each segment made only of assignment words (so not `x=.env cat $x`).
-function withAssignedLiterals(inherited, bySeg) {
+// It reads the words segmentHeads found and copies none: a command can hold a segment every few characters.
+function withAssignedLiterals(inherited, heads) {
   let literals = inherited; // copied, and the copy charged to the scan budget, only when this text assigns
-  for (const segTokens of bySeg.values()) {
-    const words = commandWords(segTokens);
+  for (let s = 0; s < heads.length; s++) {
+    if (heads[s] === null) continue;
+    const { words } = heads[s];
     let k = 0;
     while (k < words.length && RESERVED_BEFORE_COMMAND.has(words[k].text)) k++;
     const declares = k < words.length && ASSIGNING_BUILTINS.has(words[k].text);
     if (declares) do k++; while (k < words.length && words[k].text.startsWith('-'));
     // `export y x=.env`: a bare name declares without assigning, and the other words still assign.
-    const assigns = words.slice(k).filter((w) => !(declares && /^[A-Za-z_]\w*$/.test(w.text)));
-    if (!assigns.every((w) => ASSIGNMENT_PREFIX_RE.test(w.text))) continue;
-    for (const w of assigns) {
-      const m = /^([A-Za-z_]\w*)=([^$`]+)$/.exec(w.text);
+    let j = k;
+    while (j < words.length && (ASSIGNMENT_PREFIX_RE.test(words[j].text) || (declares && BARE_NAME_RE.test(words[j].text)))) j++;
+    if (j < words.length) continue;
+    for (j = k; j < words.length; j++) {
+      const w = words[j];
+      const m = ASSIGNED_LITERAL_RE.exec(w.text);
       if (m === null || w.substituted) continue;
       if (literals === inherited) {
         chargeScan([...inherited.values()].reduce((n, values) => n + values.size, 0));
@@ -4336,6 +4343,7 @@ const shiftSummaries = new WeakMap();
 // Whether a value of a name in `w` could make it an option or, unquoted, more than one word (a blank, or a glob
 // character): not a search pattern then.
 function valuesMayShift(w) {
+  if (assignedLiterals.size === 0 || !w.text.includes('$')) return false;
   return [...w.text.matchAll(ASSIGNED_REF_RE)].some((m) => {
     const values = assignedLiterals.get(m[1] || m[2]);
     if (values === undefined) return false;
@@ -7471,8 +7479,8 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
   }
 
   heredocBodiesBySegMap.set(bySeg, heredocsBySeg);
-  assignedLiterals = withAssignedLiterals(assignedLiterals, bySeg);
   const heads = segmentHeads(bySeg, maxSeg);
+  assignedLiterals = withAssignedLiterals(assignedLiterals, heads);
   const rereads = rereadsText(heads);
   // A file that source or `.` runs is text the guard does not see, which may set a parsing variable with no `$` in
   // the command (`. ./x.sh; grep .env y`, #6408 Minor 1); so may one an eval's text sources, and the eval body's own
@@ -7665,8 +7673,12 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
 
     const nameOnly = nameOnlyOperandIndices(base, operands);
     // #6650: an assigned `$x` withdraws the carve-out above, but its value in the pattern slot is still a pattern.
-    let patterns = SEARCH_TOOLS.has(base) && sepAfter.get(s) !== '(' ? searchOperandIndices(SEARCH_TOOLS.get(base), operands) : new Set();
-    if (expansionMayShift(operands, patterns) || setsParsing) patterns = new Set();
+    // Asked only when the command assigns a name: nothing else reads it, and every segment would build a set.
+    let patterns = NO_PATTERNS;
+    if (assignedLiterals.size > 0 && !setsParsing && SEARCH_TOOLS.has(base) && sepAfter.get(s) !== '(') {
+      const found = searchOperandIndices(SEARCH_TOOLS.get(base), operands);
+      if (!expansionMayShift(operands, found)) patterns = found;
+    }
     for (let k = 0; k < operands.length; k++) {
       if (nameOnly.has(k)) continue;
       assignedRefs = patterns.has(k) ? 'none' : wordRefs(operands[k]);
