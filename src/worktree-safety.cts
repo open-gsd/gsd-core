@@ -1282,33 +1282,41 @@ function parseNameStatusZ(stdout: string): string[] | null {
  * Any read that fails (old git without merge-tree --write-tree, a failed
  * status, malformed output) returns null: the merge then runs as it did before
  * this check existed, so the refusal is only decided before git runs when every
- * read here succeeds. A branch already merged into HEAD returns null too: git
- * answers "Already up to date." and touches nothing, whatever the primary holds.
+ * read here succeeds. Two states change what git refuses, and each suppresses
+ * only the clauses it actually lifts: a branch already merged into HEAD makes git
+ * answer "Already up to date." over staged, unstaged and untracked state, and
+ * merge.autostash=true lets staged and unstaged dirt through; neither lifts the
+ * refusal over unmerged paths (a merge in progress), and autostash does not lift
+ * an untracked file at a path the branch adds.
  */
 function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: string): string | null {
   const ancestor = execGit(['merge-base', '--is-ancestor', branch, 'HEAD'], { cwd: repoRoot });
-  if (ancestor && !ancestor.timedOut && !ancestor.signal && ancestor.exitCode === 0) return null;
+  const alreadyMerged = !!ancestor && !ancestor.timedOut && !ancestor.signal && ancestor.exitCode === 0;
 
-  // merge.autostash=true: git stashes the primary's dirty state, merges, and
-  // reapplies it, so a staged change on another path does not stop the merge.
-  // The pre-check blocks only what git refuses, so it stands aside and the merge
-  // runs as it did before this check existed.
-  const autostash = execGit(['config', '--type=bool', '--get', 'merge.autostash'], { cwd: repoRoot });
-  if (autostash && autostash.exitCode === 0 && (autostash.stdout || '').trim() === 'true') return null;
+  // merge.autostash=true: git stashes the primary's staged and unstaged dirt,
+  // merges, and reapplies it, so those clauses do not apply. Unmerged paths and
+  // untracked collisions are still refused by git, so those clauses stay.
+  const autostashRead = execGit(['config', '--type=bool', '--get', 'merge.autostash'], { cwd: repoRoot });
+  const autostash = !!autostashRead && autostashRead.exitCode === 0 && (autostashRead.stdout || '').trim() === 'true';
 
   // The exact set of paths the merge writes: the diff between HEAD and the tree
   // merge-tree would produce. Exit 1 is a conflicted merge, which still prints
   // the tree id on line 1; exit 0 is clean. Any other exit is an unusable read.
-  const mergeTree = execGit(['merge-tree', '--write-tree', 'HEAD', branch], { cwd: repoRoot });
-  if (!mergeTree || mergeTree.timedOut || mergeTree.signal) return null;
-  if (mergeTree.exitCode !== 0 && mergeTree.exitCode !== 1) return null;
-  const tree = (mergeTree.stdout || '').split('\n')[0].trim();
-  if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(tree)) return null;
+  // An already-merged branch writes nothing, so the set is empty and unread.
+  let mergePaths: string[] = [];
+  if (!alreadyMerged) {
+    const mergeTree = execGit(['merge-tree', '--write-tree', 'HEAD', branch], { cwd: repoRoot });
+    if (!mergeTree || mergeTree.timedOut || mergeTree.signal) return null;
+    if (mergeTree.exitCode !== 0 && mergeTree.exitCode !== 1) return null;
+    const tree = (mergeTree.stdout || '').split('\n')[0].trim();
+    if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(tree)) return null;
 
-  const diff = execGit(['diff', '--no-renames', '--name-status', '-z', 'HEAD', tree], { cwd: repoRoot });
-  if (!gitResultOk(diff)) return null;
-  const mergePaths = parseNameStatusZ(diff.stdout || '');
-  if (mergePaths === null) return null;
+    const diff = execGit(['diff', '--no-renames', '--name-status', '-z', 'HEAD', tree], { cwd: repoRoot });
+    if (!gitResultOk(diff)) return null;
+    const parsed = parseNameStatusZ(diff.stdout || '');
+    if (parsed === null) return null;
+    mergePaths = parsed;
+  }
   const mergeSet = new Set(mergePaths);
 
   // core.ignorecase true (read as a bool, so yes/on/1 count; exit 0, stdout
@@ -1331,11 +1339,14 @@ function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: strin
   const unmerged: string[] = [];
   const unstaged: string[] = [];
   const untracked: string[] = [];
+  const dirtyApplies = !alreadyMerged && !autostash;
   for (const { xy, path: recordPath } of records) {
     if (xy === '??') {
-      if (collides(recordPath)) untracked.push(recordPath);
+      if (!alreadyMerged && collides(recordPath)) untracked.push(recordPath);
     } else if (UNMERGED_XY.has(xy)) {
       unmerged.push(recordPath);
+    } else if (!dirtyApplies) {
+      continue;
     } else if (xy[0] !== ' ' && xy[0] !== '!') {
       staged.push(recordPath);
     } else if (xy[1] !== ' ' && xy[1] !== '!' && xy[1] !== 'D' && mergeSet.has(recordPath)) {
@@ -1777,11 +1788,13 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       // ONLY when git was KILLED — at its budget, or by a signal from outside.
       // A merge git REFUSED (no MERGE_HEAD either) leaves the index exactly as
       // it found it when git's own rollback succeeds — and a refusal over the
-      // primary's own uncommitted state is decided BEFORE git runs when the
-      // pre-check's reads succeed (#6917, primaryMergeRefusal above), so git
-      // never starts the merge and never rolls anything back; when a read fails
-      // (AC4, e.g. git older than 2.38) the merge still runs and git's own
-      // rollback applies; "your local changes would be overwritten" is precisely
+      // primary's own uncommitted state of a shape the pre-check knows (staged,
+      // unmerged, unstaged on a branch path, untracked at a branch-added path) is
+      // decided BEFORE git runs when its reads succeed (#6917,
+      // primaryMergeRefusal above), so git never starts the merge and never rolls
+      // anything back; a shape it does not model (for example core.ignorecase=false
+      // on a case-insensitive filesystem) or a failed read (AC4, e.g. git older
+      // than 2.38) still reaches git, and git's own rollback applies; "your local changes would be overwritten" is precisely
       // the refusal a pre-existing dirty index earns, so on that path anything
       // staged is the operator's own work and must not be touched (caught in
       // review). A kill is the one shape that stages a tree git never finished

@@ -355,6 +355,88 @@ describe('#6917 states git accepts that a naive pre-check would block', () => {
   });
 });
 
+/** Leave the primary mid-merge: `u.txt` is unmerged and MERGE_HEAD exists. */
+function startConflictedMerge(repo) {
+  git(['checkout', '-b', 'side'], repo);
+  write(repo, 'u.txt', 'side u\n');
+  git(['commit', '-am', 'side change'], repo);
+  git(['checkout', '-'], repo);
+  write(repo, 'u.txt', 'primary u\n');
+  git(['commit', '-am', 'primary u change'], repo);
+  assert.equal(realExecGit(['merge', 'side'], { cwd: repo }).exitCode, 1, 'fixture sanity: the side merge conflicts');
+}
+
+const CLAUSE_UNMERGED = 'unmerged paths in the primary checkout';
+
+describe('#6917 autostash and an already-merged branch lift only some clauses', () => {
+  test('row 27: merge.autostash=true does not lift an untracked file at a path the branch adds', () => {
+    withFixture('pc6917-r27-', {
+      branchChange: (wt) => write(wt, 'n.txt', 'branch adds n\n'),
+      primaryDirt: (repo) => {
+        git(['config', 'merge.autostash', 'true'], repo);
+        write(repo, 'n.txt', 'untracked n\n');
+      },
+    }, (fx) => {
+      const before = snapshot(fx.repoDir, ['n.txt']);
+      const spy = makeSpy();
+      const result = runWave(fx, spy);
+      assertPrecheckBlock(result, `${CLAUSE_UNTRACKED}: n.txt`, ['n.txt']);
+      assertUntouched(spy, before, snapshot(fx.repoDir, ['n.txt']));
+    });
+  });
+
+  test('row 28: merge.autostash=true does not lift unmerged paths', () => {
+    withFixture('pc6917-r28-', {
+      branchChange: (wt) => write(wt, 'b.txt', 'branch edit\n'),
+      primaryDirt: (repo) => {
+        git(['config', 'merge.autostash', 'true'], repo);
+        startConflictedMerge(repo);
+      },
+    }, (fx) => {
+      const before = snapshot(fx.repoDir, ['u.txt', 'b.txt']);
+      const spy = makeSpy();
+      const result = runWave(fx, spy);
+      assertPrecheckBlock(result, `${CLAUSE_UNMERGED}: u.txt`, ['u.txt']);
+      assertUntouched(spy, before, snapshot(fx.repoDir, ['u.txt', 'b.txt']));
+    });
+  });
+
+  test('row 29: an already-merged branch over staged, unstaged and untracked state is not blocked', () => {
+    withFixture('pc6917-r29-', {
+      branchChange: (wt) => write(wt, 'b.txt', 'branch edit\n'),
+      alreadyMerged: true,
+      primaryDirt: (repo) => {
+        write(repo, 'u.txt', 'staged edit\n');
+        git(['add', 'u.txt'], repo);
+        write(repo, 'b.txt', 'unstaged edit\n');
+        write(repo, 'other.txt', 'untracked other\n');
+      },
+    }, (fx) => {
+      const spy = makeSpy();
+      const entry = runWave(fx, spy).entries[0];
+      assert.equal(entry.status, 'merged_removed', JSON.stringify(entry));
+      assert.equal(spy.mergeCalls().length, 1, 'git merge ran');
+      assert.equal(read(fx.repoDir, 'u.txt'), 'staged edit\n');
+      assert.equal(read(fx.repoDir, 'b.txt'), 'unstaged edit\n');
+      assert.equal(read(fx.repoDir, 'other.txt'), 'untracked other\n');
+    });
+  });
+
+  test('row 30: an already-merged branch does not lift unmerged paths', () => {
+    withFixture('pc6917-r30-', {
+      branchChange: (wt) => write(wt, 'k.txt', 'branch adds k\n'),
+      alreadyMerged: true,
+      primaryDirt: startConflictedMerge,
+    }, (fx) => {
+      const before = snapshot(fx.repoDir, ['u.txt', 'k.txt']);
+      const spy = makeSpy();
+      const result = runWave(fx, spy);
+      assertPrecheckBlock(result, `${CLAUSE_UNMERGED}: u.txt`, ['u.txt']);
+      assertUntouched(spy, before, snapshot(fx.repoDir, ['u.txt', 'k.txt']));
+    });
+  });
+});
+
 describe('#6917 status parse edge cases', () => {
   test('row 20: a first record " M" whose path starts with a space is unstaged and names the exact path', { skip: process.platform === 'win32' }, () => {
     withFixture('pc6917-r20-', {
