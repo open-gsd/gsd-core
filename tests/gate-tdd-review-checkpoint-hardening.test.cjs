@@ -161,9 +161,11 @@ const summaryOf = (hash) => `# done\n\n## Task Commits\n\n1. **Task 1: x** - \`$
  * `subjects` committed on `feature`, squashed with `message` onto a `merged` branch; `feature` is then deleted and
  * its objects pruned, as after the issue's repro.
  */
-function squashed(message, subjects = RG, { touchPhase = true, hash } = {}) {
+function squashed(message, subjects = RG, { touchPhase = true, hash, plans = {} } = {}) {
   const { dir, base } = tddProject(subjects);
   dirs.push(dir);
+  // Plans written here are committed with the SUMMARY, so the gate finds their history without file creation times.
+  for (const [id, typeLines] of Object.entries(plans)) w(dir, `${PHASE}/${id}-PLAN.md`, plan(typeLines));
   if (touchPhase) commit(dir, SUMMARY, 'docs: summary', hash ? summaryOf(hash(dir)) : '# summary\n');
   git(dir, 'checkout', '-q', '-b', 'merged', base);
   git(dir, 'merge', '--squash', 'feature');
@@ -424,9 +426,8 @@ describe('#5354 tdd review checkpoint after a squash', () => {
   });
 
   test('one dependent GREEN repeated in two RED-only rows supplies both (#4867)', () => {
-    const dir = squashed(audit([[RED, 'feat(01-03): fix'], ['test(01-02): red', 'feat(01-03): fix']]));
-    w(dir, `${PHASE}/01-02-PLAN.md`, plan('type: tdd'));
-    w(dir, `${PHASE}/01-03-PLAN.md`, plan('type: execute\ndepends_on: [01-01, 01-02]'));
+    const plans = { '01-02': 'type: tdd', '01-03': 'type: execute\ndepends_on: [01-01, 01-02]' };
+    const dir = squashed(audit([[RED, 'feat(01-03): fix'], ['test(01-02): red', 'feat(01-03): fix']]), RG, { plans });
     assert.deepEqual(run(dir).payload.rows.map((r) => r.status), [TDD_ROW_STATUS.PASS, TDD_ROW_STATUS.PASS]);
   });
 
