@@ -5,7 +5,10 @@ Read and follow this fragment from `execute-phase.md` step 9 of `execute_waves`,
 plain run does after each wave, so the host stays inside its byte budget.
 
 A plain run here is one without `--wave` or `--interactive`. `--wave N` keeps its meaning: one wave,
-then `partial-wave.md` decides what follows. `--interactive`, and a Copilot run that takes
+then `partial-wave.md` decides what follows. Such a run reads this fragment only when a failure in its wave
+is unresolved (step 2 below says when), and only to stop: go straight to § When the run stops, with the
+incomplete plans of wave {WAVE_FILTER} in step 1's read that the `--gaps-only` filter (when set) keeps as its
+`RUN_SCOPE`. `--interactive`, and a Copilot run that takes
 `check_interactive_mode`'s inline path (`COPILOT_SEQUENTIAL`), run plans inline instead of
 `execute_waves` and never read this fragment.
 
@@ -37,7 +40,7 @@ change at a refresh.
 ## After each wave
 
 1. **Reconcile first.** After an `execute_waves` wave, every plan in it has reached a terminal state and
-   steps 5 to 8 have run for it. When `cross_ai_delegation` sent you here instead, no wave ran and steps 5
+   steps 5 to 8 have run for it (step 8 is skipped when a failure is unresolved). When `cross_ai_delegation` sent you here instead, no wave ran and steps 5
    to 8 did not: each plan it handled wrote a validated SUMMARY and counts as dispatched, a failed
    delegation never reaches this fragment (its retry, skip and abort choices resolve it first), so step 2
    has no checkpoint or failure to read and the refresh goes on at step 3.
@@ -132,7 +135,8 @@ Otherwise continue to `aggregate_results` as before.
 
 ## When the run stops
 
-Every stop above ends here, the one for a failed plan the user continued past included. This is the partial-wave rule
+Every stop above ends here, the one for a failed plan the user continued past included, and so does a
+`--wave` run with a failure unresolved. This is the partial-wave rule
 (`partial-wave.md`) applied to a plain run, and it replaces
 `aggregate_results` for this run. Print the `aggregate_results` table for what did run, headed
 `## Phase {X}: {Name} Execution Stopped` instead of `Execution Complete`. Keep the words
@@ -155,7 +159,8 @@ for them. Then:
   reverts it (`execute-phase-requirement-revert.md`).
 - Present the footer below, then exit: skip the rest of `execute-phase.md`. Write `--gaps-only` in place of
   `{gaps_flag}` when this run had it, and nothing otherwise: without the flag, the next run would take in
-  plans this one left out.
+  plans this one left out. When this run had `--wave N`, add its command to the footer too:
+  `/gsd:execute-phase {phase} --wave {WAVE_FILTER} {gaps_flag} ${GSD_WS}  # Run only this wave's incomplete plans`.
 
 ```markdown
 ## Phase {X}: stopped with failed or incomplete plans

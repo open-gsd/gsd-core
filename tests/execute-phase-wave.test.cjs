@@ -1415,7 +1415,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const step = stepBlock(workflow(), 'execute_waves');
     const nine = step.substring(step.indexOf('9. **Proceed to next wave.**'));
     assert.ok(nine.startsWith('9. **Proceed to next wave.**'), 'step 9 should exist');
-    assert.match(nine, /Without `WAVE_FILTER`, read and follow `execute-phase\/steps\/wave-refresh\.md`/,
+    assert.match(nine, /Without `WAVE_FILTER`, or if a failure is unresolved, read and follow `execute-phase\/steps\/wave-refresh\.md`/,
       'a plain run must reach the refresh at step 9; --wave keeps partial-wave.md');
     assert.match(flat(refresh()), /A plain run here is one without `--wave` or `--interactive`/);
     assert.match(flat(refresh()), /`--interactive`, and a Copilot run that takes `check_interactive_mode`'s inline path \(`COPILOT_SEQUENTIAL`\), run plans inline instead of `execute_waves` and never read this fragment/,
@@ -1505,12 +1505,12 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'the stop must end the run, not fall back into the host flow');
     const content = workflow();
     const sectionEnd = content.indexOf('<!-- /gsd:section -->', content.indexOf('<!-- gsd:section id="partial-wave"'));
-    const guard = content.indexOf('A plain run that stopped at the wave-boundary refresh stops here');
+    const guard = content.indexOf('A run that stopped by `execute-phase/steps/wave-refresh.md` stops here too');
     assert.ok(sectionEnd >= 0 && guard > sectionEnd,
       'the host stop must sit outside the --wave-gated partial-wave section, or a plain run never reads it');
     assert.ok(guard < content.indexOf('<step name="verify_phase_goal">'),
       'the stop must come before verify_phase_goal');
-    assert.match(flat(content.substring(guard, guard + 400)), /report the failed or incomplete plans, present the footer from `execute-phase\/steps\/wave-refresh\.md`, never run `verify_phase_goal`/);
+    assert.match(flat(content.substring(guard, guard + 400)), /stops here too: never run `verify_phase_goal`/);
   });
 
   test('#5966 row 7: the partial-wave text and its footer agree with the refresh', () => {
@@ -1661,6 +1661,33 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.ok(flat(read(path.join(WORKFLOWS, 'manager.md'))).includes(`Display \`⚠\` in place of \`✓\` when an execute-phase result ${reports}`));
     assert.match(flat(refresh()), /Keep the words `Execution Stopped` in English whatever `response_language` is/,
       'execute-phase-response-language.md has the report templates translated, and the callers look for these words');
+  });
+
+  test('#5966 row 20: an unresolved failure in a --wave run ends it at step 9, before checkpoint plans, the completion report and verification', () => {
+    const content = workflow();
+    const waves = stepBlock(content, 'execute_waves');
+    assert.match(waves, /\n8\. \*\*Execute checkpoint plans between waves\*\* — see `<checkpoint_handling>`\. Skip if a failure is unresolved \(no successful retry, no Continue\)\.\n9\. \*\*Proceed to next wave\.\*\* Without `WAVE_FILTER`, or if a failure is unresolved, read and follow `execute-phase\/steps\/wave-refresh\.md`\.\n/,
+      'a Stop must not run the wave\'s checkpoint plans, and must reach the stop rule whatever the filter');
+    assert.ok(content.indexOf('<step name="execute_waves">') < content.indexOf('<step name="aggregate_results">')
+      && content.indexOf('<step name="aggregate_results">') < content.indexOf('<!-- gsd:section id="partial-wave"'),
+      'aggregate_results prints "Execution Complete" before partial-wave.md is read, so partial-wave.md is too late for the stop');
+    const rule = flat(refresh());
+    assert.match(rule, /Such a run reads this fragment only when a failure in its wave is unresolved \(step 2 below says when\), and only to stop: go straight to § When the run stops, with the incomplete plans of wave \{WAVE_FILTER\} in step 1's read that the `--gaps-only` filter \(when set\) keeps as its `RUN_SCOPE`/,
+      'a --wave run records no RUN_SCOPE, so the section needs one');
+    assert.match(refresh(), /\n## When the run stops\n/, 'the section the rule sends the run to');
+    assert.match(rule, /and so does a `--wave` run with a failure unresolved\./);
+    assert.match(rule, /When this run had `--wave N`, add its command to the footer too: `\/gsd:execute-phase \{phase\} --wave \{WAVE_FILTER\} \{gaps_flag\} \$\{GSD_WS\} +# Run only this wave's incomplete plans`/,
+      '`{N}` is the heartbeat\'s count of dispatched waves, not the wave the user named');
+    const text = flat(partial());
+    const stop = text.indexOf('**If a failure in the wave is unresolved** (a plan failed, no retry completed it, and the user did not choose to continue): the run ended at step 9 of `execute_waves`, whatever the index lists: it can count a failed plan that wrote a `SUMMARY.md` as complete, so neither case below applies.');
+    const incomplete = text.indexOf('**Otherwise, if incomplete plans still remain anywhere in the phase:**');
+    const none = text.indexOf('**Otherwise, if no incomplete plans remain after the selected wave finishes:**');
+    assert.ok(stop >= 0 && stop < incomplete && incomplete < none,
+      'the failure comes first: a failed plan with a SUMMARY.md leaves no incomplete plan, and the last case goes on to verification');
+    const ending = text.substring(stop, incomplete);
+    assert.match(ending, /- Do NOT run phase verification - Do NOT mark the phase complete in ROADMAP\/STATE - Name each failed plan, in the report and footer of § When the run stops in `gsd-core\/workflows\/execute-phase\/steps\/wave-refresh\.md`\. If step 9 did not print them, do it now\./);
+    assert.ok(!/finished successfully/.test(ending));
+    assert.match(flat(read(COMMANDS_DOC_PATH)), /A `--wave N` run in which you choose Stop after a plan fails ends the same way: it names the failed plan and skips phase verification\./);
   });
 });
 
