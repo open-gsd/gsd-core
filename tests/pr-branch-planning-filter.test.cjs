@@ -70,6 +70,8 @@ const {
   readWorkflow,
   extractPickLoop,
   extractBashBlockContaining,
+  extractDeclarationLines,
+  PRECONDITIONS_MARKER,
   forbiddenRegex,
   forbiddenPaths,
   structuralPaths,
@@ -1101,6 +1103,16 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       return extractBashBlockContaining(fs.readFileSync(WORKFLOW_PATH, 'utf-8'), marker);
     }
 
+    // Each later fence reads what the preconditions block declares: the target sha and the
+    // helpers. `_to` runs unbounded here; the published-marker tests cover the bound.
+    function preamble() {
+      return [
+        'TARGET_SHA=$TARGET',
+        ...extractDeclarationLines(fs.readFileSync(WORKFLOW_PATH, 'utf-8'), PRECONDITIONS_MARKER, ['shq() {', 'rel() {']),
+        '_to() { "$@"; }',
+      ].join('\n');
+    }
+
     // Each fence is its own shell, started in `cwd`; only the variables the
     // workflow names are carried between them.
     function sh(lines, cwd, vars = {}) {
@@ -1108,7 +1120,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       try {
         const file = path.join(tmp, 'recipe.sh');
         fs.writeFileSync(file, lines.join('\n'));
-        return execFileSync('sh', [file], {
+        return execFileSync('bash', [file], {
           // The hang backstop only: completion decides.
           cwd, encoding: 'utf8', timeout: SEAM_DEFAULT_TIMEOUT_MS, env: { ...process.env, ...vars },
         });
@@ -1175,10 +1187,10 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       ], cwd, vars).split('\0');
       [vars.FILTER_PATHS, vars.FORBIDDEN_RE, vars.PROJECT_ROOT] = derived;
       if (lose === 'loop') vars.PROJECT_ROOT = '';
-      sh([fence('git checkout -b "$PR_BRANCH" "$TARGET"')], cwd, vars);
-      sh([declarations, fence('for HASH in $(printf \'%s\' "$INCLUDED_COMMITS")')], cwd, vars);
+      sh([preamble(), fence('# Create PR branch from target')], cwd, vars);
+      sh([preamble(), declarations, extractPickLoop(fs.readFileSync(WORKFLOW_PATH, 'utf-8'))], cwd, vars);
       const gates = sh([
-        declarations, fence('PLANNING_DELETIONS=$('), 'printf \'%s %s\' "$FORBIDDEN" "$PLANNING_DELETIONS"',
+        preamble(), declarations, fence('PLANNING_DELETIONS=$('), 'printf \'%s %s\' "$FORBIDDEN" "$PLANNING_DELETIONS"',
       ], cwd, vars);
       return {
         gates,
@@ -1321,9 +1333,9 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
         try {
           const dir = buildNestedFixture();
           const vars = { CURRENT_BRANCH: 'feature', TARGET: 'main', PR_BRANCH: 'feature-pr' };
-          sh([fence('git checkout -b "$PR_BRANCH" "$TARGET"')], dir, vars);
+          sh([preamble(), fence('# Create PR branch from target')], dir, vars);
           assert.throws(
-            () => sh([fence('for HASH in $(printf \'%s\' "$INCLUDED_COMMITS")')], dir, {
+            () => sh([preamble(), extractPickLoop(fs.readFileSync(WORKFLOW_PATH, 'utf-8'))], dir, {
               ...vars, CURRENT_BRANCH: current, PROJECT_ROOT: path.join(dir, 'missing'), INCLUDED_COMMITS: git(['rev-parse', 'feature'], dir).trim(),
             }),
             (err) => err.status !== 0 && /PROJECT_ROOT/.test(err.stderr) && message.test(err.stderr),
