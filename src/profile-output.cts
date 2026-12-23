@@ -1312,24 +1312,37 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
   const globalAssemblyMode = (assemblyConfig['mode'] as string) || 'embed';
   const blockModes = (assemblyConfig['blocks'] as Record<string, string>) || {};
 
-  // #7037: an `@` import resolves against the directory of the file that holds it,
-  // as that directory is spelled, so link mode writes the path from there. The
-  // project root is found among that directory's ancestors by real path, so a
-  // symlinked spelling of the root still counts; an output path with no such
-  // ancestor is outside the project and keeps the project-root-relative path.
+  // #7037: Claude Code resolves an `@` import from the real directory of the file
+  // that holds it, so link mode writes the path from there, and a `.claude` that
+  // is a symbolic link takes the path from its target. The output lies inside the
+  // project when one of its directory's ancestors, as written, has the project's
+  // real path, so a symlinked spelling of the root still counts; an output with no
+  // such ancestor keeps the project-root-relative path.
   const realpathOrNull = (p: string): string | null => {
     try { return fs.realpathSync.native(p); } catch { return null; }
   };
   const outputDir = path.dirname(path.resolve(outputPath));
   const realRoot = realpathOrNull(cwd);
-  let rootAsSpelled: string | null = null;
-  for (let dir = outputDir; realRoot !== null && rootAsSpelled === null; dir = path.dirname(dir)) {
-    if (realpathOrNull(dir) === realRoot) rootAsSpelled = dir;
+  let insideProject = false;
+  for (let dir = outputDir; realRoot !== null && !insideProject; dir = path.dirname(dir)) {
+    if (realpathOrNull(dir) === realRoot) insideProject = true;
     else if (path.dirname(dir) === dir) break;
   }
+  // The content is built before platformEnsureDir creates missing directories,
+  // which are then plain directories inside the nearest existing ancestor.
+  function realDirOf(dir: string): string | null {
+    const missing: string[] = [];
+    for (let current = dir; ; current = path.dirname(current)) {
+      const real = realpathOrNull(current);
+      if (real !== null) return path.join(real, ...missing.reverse());
+      if (path.dirname(current) === current) return null;
+      missing.push(path.basename(current));
+    }
+  }
+  const realOutputDir = insideProject ? realDirOf(outputDir) : null;
   function linkImportPath(linkPath: string): string {
-    if (rootAsSpelled === null) return linkPath;
-    return path.relative(outputDir, path.join(rootAsSpelled, linkPath)).split(path.sep).join('/');
+    if (realRoot === null || realOutputDir === null) return linkPath;
+    return path.relative(realOutputDir, path.join(realRoot, linkPath)).split(path.sep).join('/');
   }
 
   // Return the assembled content for a section, respecting link vs embed mode.

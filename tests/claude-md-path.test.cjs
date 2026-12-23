@@ -239,9 +239,10 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
     return splitLines(fs.readFileSync(file, 'utf-8')).filter((line) => line.startsWith('@'));
   }
 
+  // Claude Code resolves an `@` import from the real directory of the file that holds it.
   function assertImportsResolve(file) {
     for (const line of importLines(file)) {
-      const target = path.resolve(path.dirname(file), line.slice(1));
+      const target = path.resolve(fs.realpathSync.native(path.dirname(file)), line.slice(1));
       assert.ok(fs.existsSync(target), `${line} in ${file} does not resolve to an existing file`);
     }
   }
@@ -343,13 +344,16 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
     }
   });
 
-  test('#7037: a symlinked .claude directory imports from the directory as spelled', () => {
+  test('#7037: a symlinked .claude directory imports from its real directory', () => {
     writeConfig({ claude_md_assembly: { mode: 'link' } });
     const target = path.join(fs.realpathSync(tmpDir), 'config', 'claude');
     fs.mkdirSync(target, { recursive: true });
     fs.symlinkSync(target, path.join(tmpDir, '.claude'), 'junction');
     const output = generate([]).claude_md_path;
-    assert.deepStrictEqual(importLines(output), ['@../.planning/PROJECT.md', '@../.planning/codebase/STACK.md']);
+    assert.deepStrictEqual(importLines(output), [
+      '@../../.planning/PROJECT.md',
+      '@../../.planning/codebase/STACK.md',
+    ]);
     assertImportsResolve(output);
   });
 
@@ -359,7 +363,13 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
     try {
       fs.symlinkSync(fs.realpathSync(outside), path.join(tmpDir, '.claude'), 'junction');
       const output = generate([]).claude_md_path;
-      assert.deepStrictEqual(importLines(output), ['@../.planning/PROJECT.md', '@../.planning/codebase/STACK.md']);
+      const fromTarget = (doc) =>
+        '@' +
+        path
+          .relative(fs.realpathSync.native(outside), path.join(fs.realpathSync.native(tmpDir), '.planning', doc))
+          .split(path.sep)
+          .join('/');
+      assert.deepStrictEqual(importLines(output), [fromTarget('PROJECT.md'), fromTarget(path.join('codebase', 'STACK.md'))]);
       assertImportsResolve(output);
     } finally {
       cleanup(outside);
