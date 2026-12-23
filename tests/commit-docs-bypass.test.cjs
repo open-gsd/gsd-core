@@ -159,8 +159,10 @@ describe('commit_docs bypass guard (#1783, repo-wide per #3585)', () => {
 
     test('B11: assignment prefixes: add guard and bash -c payload scan hold the same bounds', () => {
       const cases = [
+        ['name under the bound', `${'V'.repeat(64)}=1`, true],
         ['name at the bound', `${'V'.repeat(65)}=1`, true],
         ['name over the bound', `${'V'.repeat(66)}=1`, false],
+        ['subscript under the bound', `V[${'0'.repeat(199)}]=1`, true],
         ['subscript at the bound', `V[${'0'.repeat(200)}]=1`, true],
         ['subscript over the bound', `V[${'0'.repeat(201)}]=1`, false],
       ];
