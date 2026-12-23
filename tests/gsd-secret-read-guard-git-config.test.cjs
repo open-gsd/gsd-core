@@ -1977,7 +1977,8 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
   test('an fd-valued BASH_ENV on a shell already reading its stdin scans that stdin once', () => {
     const { scanWork } = require(HOOK_PATH);
     const script = 'echo hi; '.repeat(20000);
-    const plain = scanWork(`bash <<< "${script}"`);
+    // The baseline sets a harmless value of the same length, since judging a value costs work for every command it reaches.
+    const plain = scanWork(`BASH_ENV=./setup.sh bash <<< "${script}"`);
     assert.ok(scanWork(`BASH_ENV=/dev/stdin bash <<< "${script}"`) < plain * 1.2, 'fd BASH_ENV, stdin mode');
   });
 
