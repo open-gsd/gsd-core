@@ -239,7 +239,7 @@ GSD 워크플로우에 thinking 클래스 모델(o3, o4-mini, Gemini 2.5 Pro)을
 | 훅 | 이벤트 | 목적 |
 |------|-------|---------|
 | `gsd-statusline.js` | `statusLine` | 모델, 작업, 디렉터리, 컨텍스트 사용 바 표시 |
-| `gsd-context-monitor.js` | `PostToolUse` / `AfterTool` | 잔여 35%/25% 시점에 에이전트 대면 컨텍스트 경고 주입 |
+| `gsd-context-monitor.js` | `PostToolUse` | 잔여 35%/25% 시점에 에이전트 대면 컨텍스트 경고 주입 |
 | `gsd-check-update.js` | `SessionStart` | 백그라운드 업데이트 확인을 위한 포어그라운드 트리거 |
 | `gsd-check-update-worker.js` | (헬퍼) | `gsd-check-update.js`가 생성하는 백그라운드 워커; 직접 이벤트 등록 없음 |
 | `gsd-prompt-guard.js` | `PreToolUse` | `.planning/` 쓰기에서 프롬프트 인젝션 패턴 스캔 (자문적) |
@@ -618,7 +618,7 @@ UI-SPEC.md (단계별) ───────────────────
     │   읽기: stdin (세션 JSON)
     │   쓰기: stdout (형식화된 상태), /tmp/claude-ctx-{session}.json (브리지)
     │
-    ├── PostToolUse/AfterTool 이벤트 ──► gsd-context-monitor.js
+    ├── PostToolUse 이벤트 ──► gsd-context-monitor.js
     │   읽기: stdin (도구 이벤트 JSON), /tmp/claude-ctx-{session}.json (브리지)
     │   쓰기: stdout (additionalContext 경고가 있는 hookSpecificOutput)
     │

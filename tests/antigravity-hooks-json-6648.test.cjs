@@ -663,6 +663,26 @@ describe('#6648 antigravity adapter verdicts and Windows registration', () => {
     }
   });
 
+  test('an unread pipe (EPIPE on POSIX, EOF on Windows) is judged by the exit status', () => {
+    const { toHostOutput } = require('../hooks/gsd-antigravity-adapter.js');
+    for (const code of ['EPIPE', 'EOF']) {
+      const judged = (status) => toHostOutput('PreToolUse', true, {
+        status, signal: null, stdout: '', stderr: '', error: Object.assign(new Error(`write ${code}`), { code }),
+      });
+      assert.deepEqual(judged(0), {}, `${code} exit 0`);
+      assert.equal(judged(1).decision, 'deny', `${code} exit 1`);
+      assert.equal(judged(2).decision, 'deny', `${code} exit 2`);
+      assert.equal(judged(null).decision, 'deny', `${code} no exit status`);
+    }
+  });
+
+  test('write_file with Append and Overwrite both true stays a Write', () => {
+    const args = { Path: '/a', Content: 'c', Append: true, Overwrite: true };
+    const seen = JSON.parse(verdict('echo.js', 'write_file', args).reason);
+    assert.equal(seen.tool_name, 'Write');
+    assert.equal(seen.tool_input.content, 'c');
+  });
+
   test('write_file with Append true is an Edit; with Append false it stays a Write', () => {
     const seen = (Append) => JSON.parse(verdict('echo.js', 'write_file', { Path: '/a', Content: 'c', Append }).reason);
     assert.equal(seen(true).tool_name, 'Edit');
@@ -671,8 +691,15 @@ describe('#6648 antigravity adapter verdicts and Windows registration', () => {
     assert.equal(seen(false).tool_input.content, 'c');
   });
 
-  test('a bash that does not exist means the .sh hook did not run, which does not block', () => {
-    assert.deepEqual(verdict('deny.sh', 'run_command', { CommandLine: 'ls' }, [`--bash=${path.join(dir, 'no-such-bash')}`]), {});
+  test('a bash that does not exist denies on a blocking row and names it; a non-blocking row answers {}', () => {
+    const bash = `--bash=${path.join(dir, 'no-such-bash')}`;
+    const denied = verdict('deny.sh', 'run_command', { CommandLine: 'ls' }, [bash]);
+    assert.equal(denied.decision, 'deny');
+    assert.match(denied.reason, /no-such-bash/);
+    const input = JSON.stringify({ hookEventName: 'PreToolUse', cwd: dir, toolCall: { name: 'run_command', args: { CommandLine: 'ls' } } });
+    const open = runNode([path.join(dir, 'gsd-antigravity-adapter.js'), 'PreToolUse', 'deny.sh', bash], { input, cwd: dir });
+    assert.equal(open.exitCode, 0, open.stderr);
+    assert.deepEqual(JSON.parse(open.stdout), {});
   });
 
   test('advisory text reaches PreToolUse through reason without blocking', () => {
@@ -683,6 +710,16 @@ describe('#6648 antigravity adapter verdicts and Windows registration', () => {
     const call = (...types) => verdict('sub.js', 'invoke_subagent', { Subagents: types.map((TypeName) => ({ TypeName })) });
     assert.deepEqual(call('ok', 'ok'), {});
     assert.deepEqual(call('ok', 'bad'), { decision: 'deny', reason: 'bad one' });
+  });
+
+  test('100 subagents are all judged; 101 are denied before any script runs', () => {
+    const call = (count) => verdict('sub.js', 'invoke_subagent', {
+      Subagents: Array.from({ length: count }, (_, i) => ({ TypeName: i === count - 1 ? 'bad' : 'ok' })),
+    });
+    assert.deepEqual(call(100), { decision: 'deny', reason: 'bad one' });
+    const over = call(101);
+    assert.equal(over.decision, 'deny');
+    assert.match(over.reason, /101 subagents .* limit of 100/);
   });
 
   test('an exit 2 JSON verdict gives its reason field, from stderr or stdout', () => {

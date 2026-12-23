@@ -212,7 +212,7 @@ eager なスキルリストはターンごとの 2 つの主要コストの一�
 | フック | イベント | 目的 |
 |------|-------|---------|
 | `gsd-statusline.js` | `statusLine` | モデル、タスク、ディレクトリ、コンテキスト使用量バーを表示 |
-| `gsd-context-monitor.js` | `PostToolUse` / `AfterTool` | コンテキスト残量35%/25%でエージェント向け警告を注入 |
+| `gsd-context-monitor.js` | `PostToolUse` | コンテキスト残量35%/25%でエージェント向け警告を注入 |
 | `gsd-check-update.js` | `SessionStart` | GSDの新バージョンをバックグラウンドで確認 |
 | `gsd-prompt-guard.js` | `PreToolUse` | `.planning/` への書き込みにプロンプトインジェクションパターンがないかスキャン（アドバイザリー） |
 | `gsd-workflow-guard.js` | `PreToolUse` | GSDワークフローコンテキスト外でのファイル編集を検出（アドバイザリー、`hooks.workflow_guard` によるオプトイン） |
@@ -564,7 +564,7 @@ Runtime Engine (Claude Code / Antigravity CLI)
     │   Reads: stdin (session JSON)
     │   Writes: stdout (formatted status), /tmp/claude-ctx-{session}.json (bridge)
     │
-    ├── PostToolUse/AfterTool event ──► gsd-context-monitor.js
+    ├── PostToolUse event ──► gsd-context-monitor.js
     │   Reads: stdin (tool event JSON), /tmp/claude-ctx-{session}.json (bridge)
     │   Writes: stdout (hookSpecificOutput with additionalContext warning)
     │

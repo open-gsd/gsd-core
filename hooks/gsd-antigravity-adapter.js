@@ -25,6 +25,13 @@ const { spawnSync } = require('child_process');
 
 const EVENTS = new Set(['SessionStart', 'PreToolUse', 'PostToolUse']);
 
+// Each subagent is one script run in series. Past this many the runs could pass the host's timeout,
+// which allows the call, so a blocking row denies up front.
+const MAX_SUBAGENTS = 100;
+
+// What spawnSync reports when a script exits while its stdin is still being written.
+const UNREAD_PIPE_CODES = new Set(['EPIPE', 'EOF']);
+
 // Antigravity tool name -> the Claude Code name the shared scripts match on.
 const TOOL_NAME_TO_CLAUDE = Object.freeze({
   read_file: 'Read',
@@ -92,8 +99,9 @@ function toClaudePayload(event, host, subagent = 0) {
     const name = typeof call.name === 'string' ? call.name : '';
     payload.tool_name = Object.prototype.hasOwnProperty.call(TOOL_NAME_TO_CLAUDE, name) ? TOOL_NAME_TO_CLAUDE[name] : name;
     payload.tool_input = mapToolInput(name, call.args, subagent);
-    // An append keeps what the file holds: it is an edit, not a whole-file Write.
-    if (name === 'write_file' && isPlainObject(call.args) && call.args.Append === true) {
+    // An append keeps what the file holds: it is an edit, not a whole-file Write. With Overwrite also
+    // set the content may replace the file, so it stays a Write.
+    if (name === 'write_file' && isPlainObject(call.args) && call.args.Append === true && call.args.Overwrite !== true) {
       payload.tool_name = 'Edit';
       payload.tool_input.old_string = '';
       payload.tool_input.new_string = typeof payload.tool_input.content === 'string' ? payload.tool_input.content : '';
@@ -154,10 +162,10 @@ function toHostOutput(event, blocking, run) {
   const stdoutText = typeof run.stdout === 'string' ? run.stdout : '';
   const stderrText = typeof run.stderr === 'string' ? run.stderr.trim() : '';
   const killed = run.signal !== null && run.signal !== undefined;
-  // A script may exit without reading stdin: the EPIPE that leaves is not a failure, its exit status is.
-  const error = run.error && run.error.code === 'EPIPE' && typeof run.status === 'number' ? undefined : run.error;
-  // The runner itself does not exist, so the hook never ran; that does not block.
-  if (error && error.code === 'ENOENT') return {};
+  // A script may exit without reading stdin: the broken pipe that leaves (EPIPE on POSIX, EOF on
+  // Windows) is not a failure, its exit status is.
+  const unread = Boolean(run.error) && UNREAD_PIPE_CODES.has(run.error.code) && typeof run.status === 'number';
+  const error = unread ? undefined : run.error;
   const failed = Boolean(error) || killed || (run.status !== 0 && run.status !== 2);
 
   if (event === 'PreToolUse') {
@@ -250,6 +258,9 @@ function main(argv) {
   const call = host.toolCall;
   const subagents = isPlainObject(call) && call.name === 'invoke_subagent' && isPlainObject(call.args)
     && Array.isArray(call.args.Subagents) ? call.args.Subagents.length : 0;
+  if (event === 'PreToolUse' && blocking && subagents > MAX_SUBAGENTS) {
+    return failureOutput(event, blocking, `gsd-antigravity-adapter: ${subagents} subagents in one call exceed the limit of ${MAX_SUBAGENTS}`);
+  }
   let result = {};
   for (let index = 0; index < Math.max(subagents, 1); index += 1) {
     const out = toHostOutput(event, blocking, runScript(scriptPath, toClaudePayload(event, host, index), host.cwd, bash));

@@ -239,7 +239,7 @@ GSD Core 是一个**元提示框架**，位于用户与 AI 编码 Agent（Claude
 | Hook | 事件 | 用途 |
 |------|-------|---------|
 | `gsd-statusline.js` | `statusLine` | 显示模型、任务、目录及上下文使用量进度条 |
-| `gsd-context-monitor.js` | `PostToolUse` / `AfterTool` | 在剩余上下文为 35%/25% 时向 Agent 注入上下文警告 |
+| `gsd-context-monitor.js` | `PostToolUse` | 在剩余上下文为 35%/25% 时向 Agent 注入上下文警告 |
 | `gsd-check-update.js` | `SessionStart` | 触发后台更新检查的前台触发器 |
 | `gsd-check-update-worker.js` | （辅助程序） | 由 `gsd-check-update.js` 派生的后台工作进程；不直接注册事件 |
 | `gsd-prompt-guard.js` | `PreToolUse` | 扫描 `.planning/` 写入内容中的提示词注入模式（建议性） |
@@ -617,7 +617,7 @@ Runtime Engine (Claude Code / Antigravity CLI)
     │   Reads: stdin (session JSON)
     │   Writes: stdout (formatted status), /tmp/claude-ctx-{session}.json (bridge)
     │
-    ├── PostToolUse/AfterTool event ──► gsd-context-monitor.js
+    ├── PostToolUse event ──► gsd-context-monitor.js
     │   Reads: stdin (tool event JSON), /tmp/claude-ctx-{session}.json (bridge)
     │   Writes: stdout (hookSpecificOutput with additionalContext warning)
     │

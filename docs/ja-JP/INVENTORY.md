@@ -465,7 +465,7 @@
 | フック | イベント | 目的 |
 |--------|---------|------|
 | `gsd-statusline.js` | `statusLine` | モデル、タスク、ディレクトリ、コンテキスト使用率を表示 |
-| `gsd-context-monitor.js` | `PostToolUse` / `AfterTool` | 残量 35%/25% でエージェント向けコンテキスト警告を注入 |
+| `gsd-context-monitor.js` | `PostToolUse` | 残量 35%/25% でエージェント向けコンテキスト警告を注入 |
 | `gsd-check-update.js` | `SessionStart` | 新しい GSD バージョンのバックグラウンドチェック |
 | `gsd-check-update-worker.js` | (worker) | check-update のバックグラウンドワーカーヘルパー |
 | `gsd-update-banner.js` | `SessionStart` | GSD statusline を使用していない場合に更新の可用性を表示するオプトインバナー（PR #2795） |

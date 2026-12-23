@@ -465,7 +465,7 @@
 | 훅 | 이벤트 | 목적 |
 |------|-------|---------|
 | `gsd-statusline.js` | `statusLine` | 모델, 태스크, 디렉터리, 컨텍스트 사용량 표시 |
-| `gsd-context-monitor.js` | `PostToolUse` / `AfterTool` | 35%/25% 남은 시점에 에이전트 대면 컨텍스트 경고 주입 |
+| `gsd-context-monitor.js` | `PostToolUse` | 35%/25% 남은 시점에 에이전트 대면 컨텍스트 경고 주입 |
 | `gsd-check-update.js` | `SessionStart` | 새 GSD 버전 백그라운드 확인 |
 | `gsd-check-update-worker.js` | (worker) | check-update를 위한 백그라운드 워커 헬퍼 |
 | `gsd-update-banner.js` | `SessionStart` | GSD 상태라인을 사용하지 않을 때 업데이트 가용성을 표면화하는 옵트인 배너(PR #2795) |

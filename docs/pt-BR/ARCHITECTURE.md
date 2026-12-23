@@ -254,7 +254,7 @@ Hooks de runtime que se integram ao agente de IA anfitrião:
 | Hook | Evento | Propósito |
 |------|--------|-----------|
 | `gsd-statusline.js` | `statusLine` | Exibe modelo, tarefa, diretório e barra de uso do contexto |
-| `gsd-context-monitor.js` | `PostToolUse` / `AfterTool` | Injeta avisos de contexto voltados ao agente em 35%/25% restante |
+| `gsd-context-monitor.js` | `PostToolUse` | Injeta avisos de contexto voltados ao agente em 35%/25% restante |
 | `gsd-check-update.js` | `SessionStart` | Gatilho em primeiro plano para a verificação de atualização em segundo plano |
 | `gsd-check-update-worker.js` | (auxiliar) | Worker em segundo plano criado por `gsd-check-update.js`; sem registro de evento direto |
 | `gsd-prompt-guard.js` | `PreToolUse` | Escaneia escritas em `.planning/` em busca de padrões de injeção de prompt (consultivo) |
@@ -649,7 +649,7 @@ Motor de Runtime (Claude Code / Antigravity CLI)
     │   Lê: stdin (JSON de sessão)
     │   Escreve: stdout (status formatado), /tmp/claude-ctx-{session}.json (bridge)
     │
-    ├── evento PostToolUse/AfterTool ──► gsd-context-monitor.js
+    ├── evento PostToolUse ──► gsd-context-monitor.js
     │   Lê: stdin (JSON de evento de ferramenta), /tmp/claude-ctx-{session}.json (bridge)
     │   Escreve: stdout (hookSpecificOutput com aviso additionalContext)
     │
