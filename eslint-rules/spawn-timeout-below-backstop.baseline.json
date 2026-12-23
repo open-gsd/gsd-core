@@ -148,7 +148,7 @@
   "tests/shell-tool-guard-coverage.test.cjs": 1,
   "tests/ship-note-no-skip-token.test.cjs": 1,
   "tests/slug-derivation-drift-guard.test.cjs": 2,
-  "tests/stall-leftovers.test.cjs": 2,
+  "tests/stall-leftovers.test.cjs": 1,
   "tests/subject-first-line.platform.test.cjs": 2,
   "tests/tdd-review-checkpoint-cross-plan.test.cjs": 1,
   "tests/test-gate-watch-mode.test.cjs": 1,
