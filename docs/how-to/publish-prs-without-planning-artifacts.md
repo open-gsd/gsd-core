@@ -54,8 +54,9 @@ branch carries the full planning history.
 ```
 
 The command creates `<your-branch>-pr` from the target branch and rebuilds the history without any
-`.planning/` path. **Push the generated `-pr` branch, never your working branch** — the working
-branch is where the planning history lives, and it is the one thing that must not reach the remote.
+path under the project's own `.planning/`. **Push the generated `-pr` branch, never your working
+branch** — the working branch is where the planning history lives, and it is the one thing that must
+not reach the remote.
 
 ```bash
 git push origin <your-branch>-pr
