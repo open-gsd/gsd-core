@@ -8144,6 +8144,119 @@ describe('state sync command', () => {
   });
 });
 
+// #7205: Total Plans in Phase is the plan count of the phase STATE.md names as current.
+describe('#7205: state sync counts the current phase\'s plans', () => {
+  let tmpDir;
+
+  beforeEach(() => { tmpDir = createFixture(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  const statePath = () => path.join(tmpDir, '.planning', 'STATE.md');
+
+  // dirs: [name, plans, summaries = plans]
+  function writeProject({ fm = [], body, recorded = 99, dirs }) {
+    const phasesDir = path.join(tmpDir, '.planning', 'phases');
+    cleanup(phasesDir);
+    for (const [name, plans, summaries = plans] of dirs) {
+      const dir = path.join(phasesDir, name);
+      fs.mkdirSync(dir, { recursive: true });
+      for (let i = 1; i <= plans; i++) {
+        fs.writeFileSync(path.join(dir, `01-0${i}-PLAN.md`), '# Plan\n');
+        if (i <= summaries) fs.writeFileSync(path.join(dir, `01-0${i}-SUMMARY.md`), '# Summary\n');
+      }
+    }
+    fs.writeFileSync(statePath(), [
+      ...(fm.length ? ['---', ...fm, '---', ''] : []),
+      '# Project State', '', '## Current Position', '', ...body,
+      'Current Plan: 1', `Total Plans in Phase: ${recorded}`, '',
+    ].join('\n'));
+  }
+
+  function sync(args = ['state', 'sync']) {
+    const result = runGsdTools(args, tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    return JSON.parse(result.output);
+  }
+
+  function syncedTotal() {
+    sync();
+    return Number(/^Total Plans in Phase: (\d+)/m.exec(fs.readFileSync(statePath(), 'utf-8'))[1]);
+  }
+
+  const ALPHA_BETA = [['01-alpha', 1], ['02-beta', 3]];
+
+  test('all complete: --verify proposes no change to a correct current-phase count', () => {
+    writeProject({ fm: ["current_phase: '02'"], body: ['Phase: 02 (Beta)'], recorded: 3, dirs: ALPHA_BETA });
+    const output = sync(['state', 'sync', '--verify']);
+    assert.deepStrictEqual(output.changes.filter((c) => c.startsWith('Total Plans in Phase')), []);
+    assert.strictEqual(syncedTotal(), 3);
+  });
+
+  test('current phase complete and another incomplete: the current phase wins', () => {
+    writeProject({ body: ['Phase: 01 (Alpha)'], dirs: [['01-alpha', 1], ['02-beta', 3, 1]] });
+    assert.strictEqual(syncedTotal(), 1);
+  });
+
+  test('current phase incomplete: its own count', () => {
+    writeProject({ body: ['Phase: 02 (Beta)'], dirs: [['01-alpha', 1], ['02-beta', 3, 2]] });
+    assert.strictEqual(syncedTotal(), 3);
+  });
+
+  for (const [label, position, dirs] of [
+    ['decimal 7.2', { fm: ["current_phase: '7.2'"], body: [] }, [['07.1-a', 1], ['07.2-b', 3]]],
+    ['unpadded 2', { body: ['Phase: 2'] }, ALPHA_BETA],
+    ['decorated Current Phase field', { body: ['Current Phase: 2 of 5 (Beta)'] }, ALPHA_BETA],
+    ['project-code directory names', { body: ['Phase: 02'] }, [['CK-01-alpha', 1], ['CK-02-beta', 3]]],
+    // sync regenerates current_phase from the body, so the count must follow the body too
+    ['body over stale frontmatter', { fm: ["current_phase: '01'"], body: ['Phase: 02'] }, ALPHA_BETA],
+    ['frontmatter only', { fm: ["current_phase: '02'"], body: [] }, ALPHA_BETA],
+  ]) {
+    test(`resolves the current phase directory: ${label}`, () => {
+      writeProject({ ...position, dirs });
+      assert.strictEqual(syncedTotal(), 3);
+    });
+  }
+
+  test('resolves the current phase directory under the bracket convention', () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'bracket' }));
+    fs.writeFileSync(
+      path.join(tmpDir, '.planning', 'ROADMAP.md'),
+      '# Roadmap\n\n## [GSD.02] v2.0\n\n### [GSD.02] 01: Setup\n**Goal:** a\n\n### [GSD.02] 05: Real work\n**Goal:** b\n',
+    );
+    writeProject({ fm: ['milestone: v2.0'], body: ['Phase: 05'], dirs: [['GSD.02-01-setup', 1], ['GSD.02-05-real', 3]] });
+    assert.strictEqual(syncedTotal(), 3);
+  });
+
+  for (const [label, body] of [['no current phase named', []], ['no directory for the current phase', ['Phase: 09']]]) {
+    test(`${label}: the disk scan answers as before`, () => {
+      writeProject({ body, dirs: ALPHA_BETA });
+      assert.strictEqual(syncedTotal(), 1);
+    });
+  }
+
+  for (const [plans, expected] of [[0, 1], [1, 1], [2, 2]]) {
+    test(`current phase directory with ${plans} plan(s) gives ${expected}`, () => {
+      writeProject({ body: ['Phase: 02'], dirs: [['01-alpha', 1], ['02-beta', plans]] });
+      assert.strictEqual(syncedTotal(), expected);
+    });
+  }
+
+  test('property: padded, unpadded and suffixed ids of one phase give one count', () => {
+    fc.assert(fc.property(
+      fc.integer({ min: 1, max: 99 }),
+      fc.option(fc.integer({ min: 1, max: 9 }), { nil: null }),
+      fc.integer({ min: 1, max: 4 }),
+      fc.constantFrom((id) => id, (id) => `0${id}`, (id) => `${id} of 120`, (id) => `${id} (Current)`),
+      (major, sub, plans, spell) => {
+        const id = sub === null ? String(major) : `${major}.${sub}`;
+        const dir = `${String(major).padStart(2, '0')}${sub === null ? '' : `.${sub}`}-current`;
+        writeProject({ body: [`Phase: ${spell(id)}`], dirs: [[dir, plans], ['100-other', 5, 0]] });
+        assert.strictEqual(syncedTotal(), plans);
+      },
+    ), { numRuns: 12 });
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // ADR-3408 §8.3 Matrix C (#3469): cmdStateSync is a SANCTIONED EXCEPTION.
 // The most important section of this phase's matrix — a regression here
