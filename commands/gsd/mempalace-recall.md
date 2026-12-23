@@ -28,7 +28,7 @@ Then proceed to Step 1.
 
 ## Step 1 -- Config Gate
 
-Check whether the MemPalace capability is enabled by reading `{planning_root}/config.json` directly with the Read tool. (`{planning_root}`: the active scope's root, from `planning.inspect`)
+Check whether the MemPalace capability is enabled by reading `{planning_root}/config.json` directly with the Read tool. (`{planning_root}`: the active scope's root, from `planning.inspect`; `--ws <name>` in `<arguments>` is the workstream: pass `--ws=<name>` to it. It is never the phase slug; if it is the only argument, infer the phase as with empty arguments)
 
 **DO NOT use `gsd-tools config get-value`** -- it hard-exits on missing keys.
 
