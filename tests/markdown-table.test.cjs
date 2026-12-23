@@ -2027,9 +2027,8 @@ describe('#6643 hiddenLineStarts reads comments and code blocks in one pass', ()
         inComment = line !== '-->' && line !== '<!-- c -->';
       } else if (line === '<!--' || line === '<!-- c -->') {
         hidden[i] = true;
-        inComment = line === '<!--';
-        // Never closed: nothing below the opener is hidden.
-        if (inComment && !lines.slice(i + 1).some((l) => l === '-->' || l === '<!-- c -->')) break;
+        // A comment that is never closed covers its own line only.
+        inComment = line === '<!--' && lines.slice(i + 1).some((l) => l === '-->' || l === '<!-- c -->');
       } else if (line === '```' || line === '```sh' || line === '~~~') {
         const close = lines.indexOf(line === '~~~' ? '~~~' : '```', i + 1);
         if (close === -1) break;

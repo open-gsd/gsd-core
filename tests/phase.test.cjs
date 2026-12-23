@@ -20952,6 +20952,18 @@ describe('#6643 inline code and unclosed fences do not hide the Progress table',
     }
   }
 
+  for (const layout of Object.keys(LAYOUTS)) {
+    for (const command of ['phase complete 3', 'phase insert 3 Gate']) {
+      test(`${layout}: ${command} leaves a closed example table below a comment that is never closed alone`, () => {
+        const before = `<!-- never closed\n\n\`\`\`md\n${table(LAYOUTS[layout])}\`\`\`\n\n`;
+        project(layout, { before, tableHeading: '### Table' });
+        run(command);
+        const after = fs.readFileSync(planning('ROADMAP.md'), 'utf8');
+        assert.ok(after.includes(before), after);
+      });
+    }
+  }
+
   for (const [label, before] of [
     ['a line of inline code', INLINE],
     ['an unclosed fence', '```md\nexample\n\n'],
