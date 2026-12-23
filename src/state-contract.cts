@@ -149,6 +149,7 @@ interface Owners {
   probeGitIgnored: typeof import('./config-loader.cjs')['probeGitIgnored'];
   resolveCommitDocsTiers: typeof import('./config-loader.cjs')['resolveCommitDocsTiers'];
   execGit: typeof import('./shell-command-projection.cjs')['execGit'];
+  toPosixPath: typeof import('./shell-command-projection.cjs')['toPosixPath'];
   locateRoadmapProgress: typeof import('./roadmap-progress.cjs')['locateRoadmapProgress'];
   isSentinelPhaseId: typeof import('./phase-id.cjs')['isSentinelPhaseId'];
   parsePhaseFromProse: typeof import('./phase-id.cjs')['parsePhaseFromProse'];
@@ -205,6 +206,7 @@ function owners(): Owners {
     probeGitIgnored: configLoaderMod.probeGitIgnored,
     resolveCommitDocsTiers: configLoaderMod.resolveCommitDocsTiers,
     execGit: shellCommandProjectionMod.execGit,
+    toPosixPath: shellCommandProjectionMod.toPosixPath,
     locateRoadmapProgress: roadmapProgressMod.locateRoadmapProgress,
     isSentinelPhaseId: phaseIdMod.isSentinelPhaseId,
     parsePhaseFromProse: phaseIdMod.parsePhaseFromProse,
@@ -476,7 +478,7 @@ function untrackTrackedStateJson(ctx: ProjectContext): void {
 function ruleFileVsIndex(cwd: string, dir: string, git: (args: string[]) => ReturnType<Owners['execGit']>): 'none' | 'ours' | 'edited' {
   const rule = owners().inspectIgnoreRule(dir, 'state.json');
   if (rule.state !== 'absent' && rule.state !== 'present') return 'edited';
-  const rel = path.relative(cwd, path.join(dir, '.gitignore')).split(path.sep).join('/');
+  const rel = owners().toPosixPath(path.relative(cwd, path.join(dir, '.gitignore')));
   if (git(['show', `:./${rel}`]).exitCode === 0) return owners().ruleFileChange(cwd, rel, 'state.json', false);
   if (rule.existing === '') return 'none';
   return rule.existing === `${rule.line}\n` ? 'ours' : 'edited';

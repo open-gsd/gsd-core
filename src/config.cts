@@ -18,7 +18,7 @@ const { ExitError } = cliExitMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoader = require('./config-loader.cjs');
 const { CONFIG_DEFAULTS, resolvePlannerStallDetectionEnabled } = configLoader;
-import { platformWriteSync, platformEnsureDir } from './shell-command-projection.cjs';
+import { platformWriteSync, platformEnsureDir, toPosixPath } from './shell-command-projection.cjs';
 import { ignoreInTree } from './git-info-exclude.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
@@ -724,7 +724,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
     // sub-path comes from the layout owner, like the publish globs (STATE_JSON_SCOPES).
     const projectBase = planningDir(ctx, null);
     ignoreInTree(projectBase, 'state.json');
-    ignoreInTree(projectBase, 'state.json', `${path.relative(projectBase, planningDir(ctx, '*')).split(path.sep).join('/')}/`);
+    ignoreInTree(projectBase, 'state.json', `${toPosixPath(path.relative(projectBase, planningDir(ctx, '*')))}/`);
   }
   // The user defaults rewrite follows the config it was planned for: a
   // creation that fails before here leaves the defaults file as it was.
