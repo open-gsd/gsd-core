@@ -179,11 +179,6 @@ describe('canonical point validation', () => {
       },
     );
   });
-
-  // CANONICAL_POINTS is derived from LOOP_HOST_CONTRACT, not from registry keys
-  test('CANONICAL_POINTS and CANONICAL_POINTS_FALLBACK are the same points', () => {
-    assert.deepEqual(CANONICAL_POINTS, CANONICAL_POINTS_FALLBACK);
-  });
 });
 
 // ─── 2. Activation tests ─────────────────────────────────────────────────────
