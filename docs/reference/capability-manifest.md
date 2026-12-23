@@ -213,7 +213,7 @@ The vocabulary holds 79 keys: 79 are set by a shipped capability, 54 of them by 
 
 | Key | Capabilities declaring it |
 |---|---|
-| `contentRewriteProfile` | 14 |
+| `contentRewriteProfile` | 16 |
 | `reapplyCommand` | 9 |
 | `skipSharedHooksInstall` | 8 |
 | `frontmatterDialect` | 5 |
@@ -230,7 +230,7 @@ Install and hook code does not compare a runtime id to a literal; it reads one o
 
 | Key | Type | Declared by | What it controls |
 |---|---|---|---|
-| `contentRewriteProfile` | string | 15 runtimes | Which path-rewrite profile the content-rewrite engine applies: `slash-own-tilde`, `slash-bare-own-tilde`, `slash-lookahead-own-tilde`, `slash-lookahead-nested-own-devin`, `slash-lookahead-own-derived`, `slash-bare-own-derived`, `slash-bare-own-tilde-bare`, `attribution-only`, `slash-tilde-restore`, `slash-lookahead-tilde-restore`, `branded-lookahead-own-derived`, `slash-bare`. Omitted: no path rewrites. Hosts that share a body share a profile. |
+| `contentRewriteProfile` | string | Most runtimes | Which path-rewrite profile the content-rewrite engine applies: `slash-own-tilde`, `slash-bare-own-tilde`, `slash-lookahead-own-tilde`, `slash-lookahead-nested-own-devin`, `slash-lookahead-own-derived`, `slash-bare-own-derived`, `slash-bare-own-tilde-bare`, `attribution-only`, `slash-tilde-restore`, `slash-lookahead-tilde-restore`, `slash-lookahead-tilde-prose`, `branded-lookahead-own-derived`, `slash-bare`. Omitted: no path rewrites. Hosts that share a body share a profile. |
 | `skipRuntimeDefaultsStamp` | boolean | `claude` | Skip the non-Claude runtime-identity stamp. |
 | `omitBashRunnerOnWindows` | boolean | `claude` | Emit a shell hook as the bare script path on Windows. |
 | `powershellHooksOnWindows` | boolean | `claude` | On Windows, emit managed JS hooks as PowerShell commands with an explicit `shell: "powershell"`, whether or not Git Bash is installed. |
