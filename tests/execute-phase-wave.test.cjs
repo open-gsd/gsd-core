@@ -1626,7 +1626,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
   });
 
   test('#5966 row 18: every read of the index has a rule for an output that was cut', () => {
-    assert.match(flat(refresh()), /If any of the output was cut or shortened, read that file to its end before filtering \(with no path printed, run the block again with its output sent to a file\)/);
+    assert.match(flat(refresh()), /If any of the output was cut or shortened, read that file to its end before filtering \(with no path printed, or that file gone, run the block again with its output sent to a file\)/);
     const rule = /cut or shortened, run (?:the|that) block again with its output sent to a file and read the file to its end before filtering/;
     assert.match(flat(gate()), rule, 'step 1 reads its rules from ready-wave-gate.md');
     assert.match(flat(partial()), rule, 'the --wave re-read decides whether the phase goes on to verification');
@@ -1850,6 +1850,7 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
       assert.equal(pointer.stdout, `${direct}\n`, `${length}: the file's index is printed, not its path`);
       for (const [label, r] of [['the real CLI', real], ['an @file: answer', pointer]]) {
         assert.equal(fs.readFileSync(indexCopyOf(r), 'utf8'), `${direct}\n`, `${length}: ${label}: the file named on stderr holds the whole index, in case the output is cut`);
+        assert.equal(path.dirname(indexCopyOf(r)), path.join(proj, 'gsd'), `${length}: ${label}: gsd-tools clears its stale files from this directory, so the copies do not pile up`);
       }
     }
   });
