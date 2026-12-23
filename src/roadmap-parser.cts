@@ -1299,6 +1299,47 @@ function scanMilestonePhaseIdSets(
 // `1-2`, `01-02.1`. Defined beside its one reader (scanMilestonePhaseIdSets).
 const NUMERIC_PHASE_ID_RE = /^\d+(?:-\d+)*[A-Za-z]?(?:\.\d+)*$/;
 
+/** #5221: a `phase_naming: custom` id (`Phase AUTH:`). */
+const CUSTOM_PHASE_ID_SRC = '[A-Za-z][\\w-]{0,63}';
+
+/**
+ * #5221: source of a `- [ ] **Phase N:` checklist entry, the one shape `roadmap analyze` reads and
+ * phase add/insert anchor on. Token is the last group; `custom` also admits a custom id before `:`.
+ * Moved here from `roadmap.cts` (#6785) so `state`'s declared-phase count reads the same bullets.
+ */
+function checklistEntrySrc(convention: string | null | undefined, capturing = false, custom = false): string {
+  // phase-id-owner: uses [.-] (dot-or-dash) separator variant, not the canonical dot-only token; swapping to PHASE_NUMBER_TOKEN_SOURCE would drop hyphenated phase-id matches.
+  const numeric = '[A-Za-z]?\\d+[A-Z]?(?:[.-]\\d+)*';
+  // numeric must end at a word edge, else `P1-setup` matches as `P1` before the custom alternative is tried.
+  const token = custom ? `(?:${numeric}(?![\\w-])|${CUSTOM_PHASE_ID_SRC}(?=:))` : numeric;
+  return `${phaseEntryPrefixSrc({ bold: 'required' })}${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, capturing)}(${token})`;
+}
+
+// #612 composes the convention-qualified sentinel reading with upstream's
+// canonical legacy sentinel owner. A reserved bracket milestone OR a reserved
+// phase token excludes the occurrence. The one owner for `roadmap analyze` and
+// `state`'s declared-phase count (#6785).
+const isSentinelPhase = (num: string, bracketId?: string): boolean => {
+  if (bracketId && phaseIdModule.isSentinelPhaseId(`${bracketId}-${num}`, 'bracket')) return true;
+  return phaseIdModule.isSentinelPhaseId(num);
+};
+
+// #2761 M1: missing-detail identity is milestone-qualified under bracket.
+// Prefer the canonical qualified-key owner, which case-folds accepted ids, so
+// `[gsd.02] 01` and `[GSD.02] 01` are one occurrence. It is intentionally not
+// padding-tolerant: the milestone grammar has one canonical spelling (pad2
+// below 100, no leading zero above), so `[GSD.2]` is malformed rather than an
+// alternate spelling of `[GSD.02]`. Hyphenated tokens and other shapes the
+// qualified-key owner refuses retain a folded composite, keeping distinct
+// bracket/token pairs from collapsing onto one missing-detail verdict.
+const occurrenceKey = (num: string, bracketId?: string): string => {
+  if (!bracketId) return num;
+  const qualified = num.includes('-')
+    ? null
+    : phaseIdModule.bracketQualifiedKey(`${bracketId}-${num}`, 'bracket');
+  return qualified ?? `${phaseIdModule.foldBracketId(bracketId)}|${num}`;
+};
+
 /**
  * Public #3262 owner contract: the declared-id Set remains directly iterable.
  * #612's qualified bracket ids are an internal companion used only by the
@@ -1310,6 +1351,85 @@ function scanMilestonePhaseIds(
   convention?: string | null,
 ): Set<string> {
   return scanMilestonePhaseIdSets(window, convention).ids;
+}
+
+/**
+ * #6785: the declarations of a window that are NOT `### Phase N:` headings, with
+ * `roadmap analyze`'s own precedence (`cmdRoadmapAnalyze`, the #4899 checklist
+ * synthesis): a phase-listing table that names its phases declares them and the
+ * checklist is ignored; a phase-listing table header with no named rows declares
+ * nothing (a thin status table means "not yet detailed"); otherwise the
+ * checklist bullets declare them. The caller invokes this only when the window's
+ * heading scan declared nothing, so a heading layout never gains a sibling
+ * milestone's bullet or a Progress-table row. Fence-aware. The bullets are read
+ * with `checklistEntrySrc` (the grammar `roadmap analyze` reads, `customIds` for
+ * `phase_naming: custom`) and deduped by `occurrenceKey`; under bracket each
+ * declaration carries its bracket id. Sentinel exclusion is the caller's, through
+ * `isSentinelPhase`.
+ */
+function scanMilestoneNonHeadingPhaseDecls(
+  window: string,
+  convention?: string | null,
+  customIds = false,
+): Array<{ token: string; bracketId?: string }> {
+  const decls: Array<{ token: string; bracketId?: string }> = [];
+  const seen = new Set<string>();
+  const add = (token: string, bracketId?: string): void => {
+    const key = occurrenceKey(token, bracketId);
+    if (seen.has(key)) return;
+    seen.add(key);
+    decls.push(bracketId === undefined ? { token } : { token, bracketId });
+  };
+  // Named-table rows declare under every convention, as `roadmap analyze`'s
+  // `collectAnalyzePhases` reads them (a bracket roadmap's Progress table rows
+  // carry no bracket id, so they key by bare token).
+  for (const tr of collectTablePhaseRows(window)) add(tr.id);
+  if (decls.length > 0) return decls;
+  if (hasPhaseListingTableHeader(window)) return decls;
+  // The checklist rows are read with `roadmap analyze`'s entry grammar
+  // (`checklistEntrySrc`, with its custom-id reading) and deduped by its
+  // occurrence key. A sentinel named-table row is excluded on both sides (the
+  // callers' `isSentinelPhase`; `analyze` filters it in `collectAnalyzePhases`).
+  // Known differences from `roadmap analyze` (tracked in #7265):
+  // `analyze` also counts a fenced `- [ ] **Phase N**` example and a duplicate
+  // table row id, and a fenced `### Phase N` example suppresses its bullets;
+  // this scan is fence-aware and dedupes row ids.
+  const unfenced = stripFencedCode(window).text;
+  const G = convention === 'bracket' ? 1 : 0;
+  const scanner = new RegExp(checklistEntrySrc(convention, true, customIds && convention !== 'bracket'), 'gim');
+  let bm: RegExpExecArray | null;
+  while ((bm = scanner.exec(unfenced)) !== null) add(bm[1 + G], G ? bm[1] : undefined);
+  return decls;
+}
+
+/**
+ * #6785: which text a phase-declaration scan reads, the one owner of that decision
+ * for `roadmap analyze` and `state`'s declared-phase count. The scan runs on the
+ * milestone window first. When the window's scope is not COMPLETE (a closed
+ * milestone heading can cut the window short of its own detail sections, #3165),
+ * the scan found nothing, and phase directories exist (real evidence phases exist),
+ * it re-runs on the whole document with shipped milestones stripped; the fallback
+ * replaces the window only when it declares something. `scan` is each caller's own
+ * reading of a text and `declared` says whether that reading declared a phase, so
+ * the decision is shared and the readings stay theirs. Returns the first reading
+ * too, for a caller that merges diagnostics across both.
+ */
+function selectDeclarationScan<T>(args: {
+  rawContent: string;
+  window: string;
+  scope: Scope;
+  hasPhaseDirs: boolean;
+  scan: (text: string) => T;
+  declared: (reading: T) => boolean;
+}): { first: T; result: T; content: string; fellBack: boolean } {
+  const first = args.scan(args.window);
+  if (args.declared(first) || args.scope === SCOPE.COMPLETE || !args.hasPhaseDirs) {
+    return { first, result: first, content: args.window, fellBack: false };
+  }
+  const fallbackContent = stripShippedMilestones(args.rawContent);
+  const fallback = args.scan(fallbackContent);
+  if (!args.declared(fallback)) return { first, result: first, content: args.window, fellBack: false };
+  return { first, result: fallback, content: fallbackContent, fellBack: true };
 }
 
 /**
@@ -3444,6 +3564,12 @@ export = {
   // CLI probe) and the free-text predicate the phase add/add-batch/insert
   // guards and the edit-phase workflow's pre/post capture are built on.
   scanMilestonePhaseIds,
+  scanMilestoneNonHeadingPhaseDecls,
+  selectDeclarationScan,
+  checklistEntrySrc,
+  CUSTOM_PHASE_ID_SRC,
+  isSentinelPhase,
+  occurrenceKey,
   collectTablePhaseRows,
   hasPhaseListingTableHeader,
   findMilestoneScopeHeadingLines,
