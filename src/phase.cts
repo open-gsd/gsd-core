@@ -3718,9 +3718,12 @@ function updateRoadmapAfterPhaseRemoval(
     // Another milestone's row of the removed number is not deleted: the row match of `phase complete`.
     const removedMilestone = roadmapParserMod.progressRowMilestone(originalContent, ctx, padTolerant);
     const currentMilestone = roadmapParserMod.progressRowMilestone(originalContent, ctx, null);
+    // When the removed phase's row cannot be told apart, the table is neither cut nor renumbered.
+    let progressRowAmbiguous = false;
     content = editRoadmapProgress(content, (progressSection) => {
       const found = milestoneRowMatch(progressSection, isRemovedProgressRow, removedMilestone);
-      if (found.ambiguous) warnings.push(`Progress table has two rows for phase ${targetPhase} and the current milestone is unknown: neither was deleted, set \`milestone:\` in STATE.md`);
+      progressRowAmbiguous = found.ambiguous;
+      if (found.ambiguous) warnings.push(`Progress table was not changed: more than one row has phase number ${targetPhase} and it is not known which one belongs to the removed phase; remove that row and renumber the later ones by hand`);
       const deleteResult = deleteTableRow(progressSection, found.match);
       return deleteResult.ok ? deleteResult.value : progressSection;
     }, { headingless: 'skip' });
@@ -3816,6 +3819,7 @@ function updateRoadmapAfterPhaseRemoval(
       // digits actually change.
       // #5762: the slice is the Progress owner's; no `## Progress` heading means no renumber.
       content = editRoadmapProgress(content, (progressSection) => {
+        if (progressRowAmbiguous) return progressSection;
         let ordinalSection = progressSection;
 
         // #6643: the cell shape is the Progress owner's grammar (`N.`, `N:`, `N`, a decimal id such as `5.1`), so each such

@@ -20542,8 +20542,8 @@ describe('phase remove renumbers a Progress row together with its phase (#6643)'
     assert.deepEqual(seen().rows, ['2. P2 v4.0', '3. P4 v4.0', ...shown('v5.0', ['1', '2', '3', '4', '5'])]);
   });
 
-  // The other milestone's rows stay although its headings carry the numbers too. next deletes that milestone's row
-  // of the removed number as well, which loses a phase.
+  // The other milestone's rows stay although its headings carry the numbers too. next deletes only the other
+  // milestone's row of the removed number and leaves the current milestone's.
   test('phase remove 3 keeps the rows of a milestone with its own phase 3 when both milestones have headings', () => {
     const older = `## v3.0 Shipped\n\n- [x] **Phase 3: Old3**\n- [x] **Phase 4: Old4**\n\n${['3', '4'].map((i) => `### Phase ${i}: Old${i}\n**Goal**: g\n\n`).join('')}`;
     project(`${current}${older}`, ['2', '3', '4'], [...rowsBy('v3.0', ['3', '4']), ...ROWS.slice(0, 3)]);
@@ -20554,6 +20554,26 @@ describe('phase remove renumbers a Progress row together with its phase (#6643)'
       checklist: ['2 P2', '3 P4', '3 Old4'],
       directories: ['02-p2', '03-p4'],
     });
+  });
+
+  const UNCHANGED = /Progress table was not changed: more than one row has phase number/;
+
+  test('phase remove 5 leaves the Progress table alone when two other milestones have a row 5', () => {
+    const rows = [...rowsBy('v3.0', ['1', '2', '3', '4', '5', '6']), ...rowsBy('v4.0', ['2', '3', '4']), ...rowsBy('v5.0', ['5', '6'])];
+    project(`${current}${section('v5.0 Later', ['5', '6'])}`, ['2', '3', '4', '5', '6'], rows);
+    const result = run('phase remove 5 --force');
+    assert.deepEqual(seen().rows, rows.map((r) => r.join(' ')));
+    assert.ok(result.warnings.some((w) => UNCHANGED.test(w)), JSON.stringify(result.warnings));
+  });
+
+  test('phase remove 3 leaves the Progress table alone when no milestone is known and two rows have number 3', () => {
+    const ids = ['2', '3', '4'];
+    const rows = [...rowsBy('v3.0', ids), ...rowsBy('v4.0', ids)];
+    project(section('Phases', ids), ids, rows);
+    fs.writeFileSync(planning('STATE.md'), '---\nstatus: x\n---\n# State\n\n**Current Phase:** 02\n**Status:** Executing\n');
+    const result = run('phase remove 3 --force');
+    assert.deepEqual(seen().rows, rows.map((r) => r.join(' ')));
+    assert.ok(result.warnings.some((w) => UNCHANGED.test(w)), JSON.stringify(result.warnings));
   });
 
   test('update-plan-progress warns when the only row of the phase names another milestone', () => {
