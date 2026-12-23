@@ -27,7 +27,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
-const { runHook, runNode, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runHook, runNode, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
 const { toLegacyResult, gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { skipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
@@ -3398,14 +3398,15 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
       const stub = 'gsd_run() { case "$1 $2 $3" in "loop render-hooks code-review:post") ' +
         'if [ -f "$PHASE_DIR/01-REVIEW-DISPOSITION.md" ]; then printf y; else printf n; fi >> "$PHASE_DIR/render.log"; ' + render +
         ' ;; "query config-get commit_docs") echo false ;; esac; }';
-      return runHook('-c', ['set -euo pipefail\n' + fence.replace(/^_GSD_SHIM_NAME=.*$/m, () => stub) + '\n'], {
+      return requireExited(runHook('-c', ['set -euo pipefail\n' + fence.replace(/^_GSD_SHIM_NAME=.*$/m, () => stub) + '\n'], {
         interpreter: 'bash',
         env: isolatedEnv({ home: dir, override: { PHASE_DIR: dir, PHASE_NUMBER: '1' } }),
-      });
+      }), 'block 2');
     };
     // The envelope is the parse-able JSON after the marker the dispatch prose looks for; null when none is printed.
     const marker = 'CODE_REVIEW_POST_HOOKS_JSON=';
     const envelope = (res) => {
+      assert.strictEqual(res.exitCode, 0);
       const [, tail] = res.stdout.split(marker);
       return tail === undefined ? null : JSON.parse(tail);
     };
