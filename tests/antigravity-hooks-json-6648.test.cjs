@@ -571,16 +571,36 @@ describe('#6648 antigravity settings.json migration (row 7)', () => {
     assert.deepEqual(migrated.hooks.SessionStart, [userSession]);
   });
 
-  test('a symlinked settings.json with nothing to migrate is not refused', () => {
+  test('a symlinked settings.json with nothing to migrate is refused too, before any file is written', () => {
     const home = mkTmp('r7h');
     const targetDir = mkTmp('r7htarget');
     const target = path.join(targetDir, 'real-settings.json');
     seed(target, { theme: 'dark' });
+    const before = fs.readFileSync(target, 'utf8');
     fs.mkdirSync(agDir(home), { recursive: true });
     fs.symlinkSync(target, settingsPathOf(home));
     const r = runInstall(home, mkTmp('r7hcwd'), ['--antigravity', '--global']);
+    assert.equal(r.exitCode, 1, r.stderr);
+    assert.match(r.stderr, /GSD_ALLOW_SYMLINKED_DEST/);
+    assert.ok(!/^\s+at /m.test(r.stderr), r.stderr);
+    assert.ok(fs.lstatSync(settingsPathOf(home)).isSymbolicLink());
+    assert.equal(fs.readFileSync(target, 'utf8'), before);
+    assert.deepEqual(fs.readdirSync(agDir(home)), ['settings.json']);
+    assert.ok(!fs.existsSync(globalHooksJson(home)));
+  });
+
+  test('with the opt-in a symlinked settings.json with nothing to migrate installs and keeps the link', () => {
+    const home = mkTmp('r7i');
+    const targetDir = mkTmp('r7itarget');
+    const target = path.join(targetDir, 'real-settings.json');
+    seed(target, { theme: 'dark' });
+    fs.mkdirSync(agDir(home), { recursive: true });
+    fs.symlinkSync(target, settingsPathOf(home));
+    const r = runInstall(home, mkTmp('r7icwd'), ['--antigravity', '--global'], { GSD_ALLOW_SYMLINKED_DEST: '1' });
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.ok(!/GSD_ALLOW_SYMLINKED_DEST/.test(r.stderr + r.stdout));
+    assert.ok(fs.lstatSync(settingsPathOf(home)).isSymbolicLink(), 'the link survived');
+    assert.equal(readJson(target).theme, 'dark');
+    assert.ok(fs.existsSync(globalHooksJson(home)));
   });
 });
 

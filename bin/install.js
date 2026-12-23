@@ -1784,22 +1784,17 @@ function pruneManagedSettingsHooks(settings) {
 }
 
 /**
- * #6648: the refusal message when removing the retired GSD hooks from a SYMLINKED Antigravity settings.json would
- * change it and GSD_ALLOW_SYMLINKED_DEST is not set, else null. Same policy as hooks.json (#5978): the link is the
- * user's, so it is refused up front, before anything is written, and kept (the target is written) with the opt-in.
+ * #6648: refuse, before an Antigravity install writes anything, a symlinked settings.json that writeSettings would
+ * refuse at the end of it: same predicate, same GSD_ALLOW_SYMLINKED_DEST opt-in. `cleanRefusal` makes
+ * installAllRuntimes print the message alone, without a stack trace.
  */
-function antigravitySettingsHooksSymlinkRefusal(settingsPath) {
-  let stat;
-  try { stat = fs.lstatSync(settingsPath); } catch (_) { return null; }
-  if (!stat.isSymbolicLink() || isSymlinkedDestOptIn()) return null;
-  let parsed = null;
+function assertAntigravitySettingsWritable(settingsPath) {
   try {
-    const raw = fs.readFileSync(settingsPath, 'utf8');
-    try { parsed = JSON.parse(raw); } catch (_) { parsed = JSON.parse(stripJsonComments(raw)); }
-  } catch (_) { return null; }
-  if (!parsed || typeof parsed !== 'object' || !pruneManagedSettingsHooks(parsed)) return null;
-  return `Antigravity settings.json at "${settingsPath}" is a symlink, refusing to change it. ` +
-    'If this is an intentional user-owned symlink layout, re-run with GSD_ALLOW_SYMLINKED_DEST=1 (the link is kept).';
+    resolveSettingsWriteTarget(settingsPath);
+  } catch (err) {
+    if (Object.values(SETTINGS_SYMLINK_REFUSAL).includes(err.code)) err.cleanRefusal = true;
+    throw err;
+  }
 }
 
 // #2875 Part 2 (J8): model-override resolution (readGsdGlobalModelOverrides /
@@ -12154,8 +12149,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   }
   // #6648: the same refusals for Antigravity's native hooks.json, before this install writes anything.
   if (plan.hooksSurface === 'antigravity-hooks-json') {
-    const settingsRefusal = antigravitySettingsHooksSymlinkRefusal(path.join(targetDir, 'settings.json'));
-    if (settingsRefusal) throw new Error(settingsRefusal);
+    assertAntigravitySettingsWritable(path.join(targetDir, 'settings.json'));
     hooksSurface.antigravityHooksJsonInstallPreflight(antigravityHooksJsonDir(isGlobal, targetDir), targetDir, src, {
       platform: process.platform,
       contextWarnings: runtimeSupportsContextWarnings(runtime),
@@ -16017,7 +16011,10 @@ function installAllRuntimes(runtimes, isGlobal, isInteractive) {
     }
   } catch (error) {
     rollbackFinalizedInstallerMigrations(error);
-    throw error;
+    if (!error.cleanRefusal) throw error;
+    console.error(error.message);
+    process.exitCode = 1;
+    return;
   }
 
   const statuslineRuntimes = [DEFAULT_RUNTIME];
