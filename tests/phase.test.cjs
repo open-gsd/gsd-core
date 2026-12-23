@@ -20440,11 +20440,11 @@ describe('phase remove renumbers a Progress row together with its phase (#6643)'
       }],
     ['an older milestone\'s row numbered like a moved phase',
       `<details>\n<summary>v3.0 Shipped</summary>\n\nArchived.\n\n</details>\n\n${section('v4.0 Current (In Progress)', ['2', '3', '4'])}`,
-      ['2', '3', '4'], [['4: Old4', 'v3.0'], ...ROWS.slice(0, 3)], '3', {
-        rows: ['4: Old4 v3.0', '2. P2 v4.0', '3. P4 v4.0'],
+      ['2', '3', '4'], [['3: Old3', 'v3.0'], ['4: Old4', 'v3.0'], ...ROWS.slice(0, 3)], '3', {
+        rows: ['3: Old3 v3.0', '4: Old4 v3.0', '2. P2 v4.0', '3. P4 v4.0'],
         headings: ['2 P2', '3 P4'],
         directories: ['02-p2', '03-p4'],
-        statePhases: ['4', '2', '3'],
+        statePhases: ['3', '4', '2', '3'],
       }],
   ]) {
     test(`phase remove ${target}, ${label}: rows, headings, directories and state.json agree`, () => {
@@ -20501,8 +20501,8 @@ describe('phase remove renumbers a Progress row together with its phase (#6643)'
     });
   });
 
-  // The exception, which next does not have: v3.0's numbers started over and its headings are gone.
-  test('phase remove 3 keeps the numbers of an earlier milestone whose headings are gone', () => {
+  // The exception, which next does not have: a milestone with its own phase of the removed number keeps its rows.
+  test('phase remove 3 keeps the numbers of a milestone with its own phase 3', () => {
     const rows = ['v3.0', 'v4.0'].flatMap((m) => ['2', '3', '4'].map((i) => [`${i}. ${m === 'v3.0' ? 'Old' : 'P'}${i}`, m]));
     project(current, ['2', '3', '4'], rows);
     run('phase remove 3 --force');
@@ -20512,6 +20512,24 @@ describe('phase remove renumbers a Progress row together with its phase (#6643)'
       checklist: ['2 P2', '3 P4'],
       directories: ['02-p2', '03-p4'],
     });
+  });
+
+  const rowsBy = (m, ids) => ids.map((i) => [`${i}. ${m === 'v4.0' ? 'P' : 'Old'}${i}`, m]);
+  const shown = (m, ids) => rowsBy(m, ids).map((r) => r.join(' '));
+  const headingsOf = (ids) => ids.map((i) => `### Phase ${i}: P${i}\n**Goal**: g\n**Plans**: 1 plans\n\n`).join('');
+
+  test('phase remove 3 keeps every row of a milestone that has its own phase 3 and more phases than the current one', () => {
+    project(current, ['2', '3', '4'], [...rowsBy('v3.0', ['2', '3', '4', '5', '6']), ...rowsBy('v4.0', ['2', '3', '4'])]);
+    run('phase remove 3 --force');
+    assert.deepEqual(seen().rows, [...shown('v3.0', ['2', '3', '4', '5', '6']), '2. P2 v4.0', '3. P4 v4.0']);
+  });
+
+  test('phase remove 3 keeps a later milestone\'s rows when each number is carried once by headings and once by entries', () => {
+    const entries = ['1', '2', '3', '4', '5'].map((i) => `- [ ] **Phase ${i}: P${i}**`).join('\n');
+    project(`## v4.0 Current (In Progress)\n\n${headingsOf(['2', '3', '4'])}## v5.0 Later\n\n${entries}\n\n`,
+      ['2', '3', '4'], [...rowsBy('v4.0', ['2', '3', '4']), ...rowsBy('v5.0', ['1', '2', '3', '4', '5'])]);
+    run('phase remove 3 --force');
+    assert.deepEqual(seen().rows, ['2. P2 v4.0', '3. P4 v4.0', ...shown('v5.0', ['1', '2', '3', '4', '5'])]);
   });
 
   // Also holds on next: with two headings for 4, both rows 4 move with their headings.

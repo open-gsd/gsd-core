@@ -3833,26 +3833,20 @@ function updateRoadmapAfterPhaseRemoval(
         const processedOrdinalRows = new Set<number>();
         let matchedRowIndex: number | null = null;
 
-        // #6643: every moved row is renumbered, as the headings of every milestone are renumbered by number alone. The
-        // exception is an earlier milestone whose numbers started over and whose headings are gone: its row shares a
-        // current row's number, and fewer than two headings and two checklist entries carried that number.
+        // #6643: every moved row is renumbered, as headings are, by number alone. A milestone with its own phase of the removed
+        // number is numbered on its own, so its rows stay; when both milestones' headings carry the number, both are rewritten.
         const namesOther = (cell: string | undefined): boolean =>
           currentMilestone !== null && milestoneCellRelation(cell, currentMilestone) === 'other';
-        const claimed = new Set<string>();
+        const ownNumbering: string[] = [];
         updateTableCell(progressSection, (row) => {
-          const parsed = parseProgressPhaseCell(row['Phase'] ?? '', { convention: progressConvention });
-          if (parsed !== null && !namesOther(row['Milestone'])) claimed.add(phaseNumberKey(parsed.id));
+          if (namesOther(row['Milestone']) && isRemovedProgressRow(row)) ownNumbering.push(row['Milestone']);
           return false;
         }, 'Phase', (current) => current);
-        const carriedTwice = new Set<string>();
-        for (const source of [RENUMBERED_HEADING_SRC, RENUMBERED_ENTRY_SRC]) {
-          const seen = new Set<string>();
-          for (const match of originalContent.matchAll(new RegExp(source, 'gim'))) {
-            const key = phaseNumberKey(match[2]);
-            if (seen.has(key)) carriedTwice.add(key);
-            seen.add(key);
-          }
-        }
+        const removedKey = phaseNumberKey(targetPhase);
+        const carriedTwice = [RENUMBERED_HEADING_SRC, RENUMBERED_ENTRY_SRC].some((source) =>
+          [...originalContent.matchAll(new RegExp(source, 'gim'))].filter((m) => phaseNumberKey(m[2]) === removedKey).length > 1);
+        const keepsNumbers = (cell: string | undefined): boolean =>
+          !carriedTwice && namesOther(cell) && ownNumbering.some((own) => milestoneCellRelation(cell, own) === 'this');
 
         for (;;) {
           matchedRowIndex = null;
@@ -3862,8 +3856,7 @@ function updateRoadmapAfterPhaseRemoval(
               if (processedOrdinalRows.has(index)) return false;
               const parsed = parseProgressPhaseCell(row['Phase'] ?? '', { convention: progressConvention });
               if (parsed === null || !phaseCellIdRe.test(row['Phase'] ?? '') || stableIdentity(parsed.id)) return false;
-              const key = phaseNumberKey(parsed.id);
-              if (namesOther(row['Milestone']) && claimed.has(key) && !carriedTwice.has(key)) return false;
+              if (keepsNumbers(row['Milestone'])) return false;
               // #3185: the decrement applies the canonical sentinel predicate (SENTINEL_RANGES [0,999]).
               if (renumberToken(parsed.id) === parsed.id) return false;
               processedOrdinalRows.add(index);
