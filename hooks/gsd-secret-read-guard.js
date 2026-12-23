@@ -6428,13 +6428,29 @@ function findSecretReadUnderEachShellReading(command) {
   return null;
 }
 
+// zsh runs `{cmd}` with no blank (#6138): check again under the read scan's zsh grouping reading.
+// A bug in that reading is reported like any reading's (findSecretReadUnderEachShellReading).
+function findDebuggerCliSpawnGrouped(command) {
+  if (!needsZsh(command)) return null;
+  setZsh(true);
+  try {
+    return findDebuggerCliSpawn(command, 0);
+  } catch (e) {
+    if (unfinishedBy(e)) throw e;
+    if (readingBug === null) readingBug = e;
+    return null;
+  } finally {
+    setZsh(false);
+  }
+}
+
 // The debugger-spawn scan, under the earlier reading of a brace tag as well.
 // It reads spans as it did before #5515 (no heredoc queue): a queued orphan takes lines a real shell runs
 // (`echo $(cat <<EOF) x` then `claude --agent gsd-debugger` spawns it).
 function findDebuggerCliSpawnEitherWay(command) {
   orphanBodies = false;
   try {
-    const spawn = findDebuggerCliSpawn(command, 0);
+    const spawn = findDebuggerCliSpawn(command, 0) ?? findDebuggerCliSpawnGrouped(command);
     if (spawn !== null || !braceTagRead) return spawn;
     heredocBraceTags = false;
     try {
