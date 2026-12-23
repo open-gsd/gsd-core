@@ -20454,6 +20454,79 @@ describe('phase remove renumbers a Progress row together with its phase (#6643)'
     });
   }
 
+  const checklist = () => [...roadmap().matchAll(/^- \[.\] \*\*Phase ([\d.]+): ([^*]+)\*\*/gm)].map((m) => `${m[1]} ${m[2]}`);
+  const after3 = () => {
+    const { rows, headings, directories } = seen();
+    return { rows, headings, checklist: checklist(), directories };
+  };
+  const phasesOf = (ids) => section('x', ids).slice('## x\n\n'.length);
+  const current = section('v4.0 Current (In Progress)', ['2', '3', '4']);
+  const later = (above, below = '') => `${current}${above}\n\n${phasesOf(['5', '6'])}${below}`;
+  const rowsOf = (five, six = five) => [...ROWS.slice(0, 3), ['5. P5', five], ['6. P6', six]];
+  const numbered = ['2 P2', '3 P4', '4 P5', '5 P6'];
+  const expectedRows = (five, six = five) => ['2. P2 v4.0', '3. P4 v4.0', `4. P5 ${five}`, `5. P6 ${six}`];
+
+  // Every case here also holds on next: they keep the exception below from stopping a later milestone's rows.
+  for (const [label, body, five, six = five] of [
+    ['a suffixed version heading', later('## v4.1b Later'), 'v4.1b'],
+    ['a suffixed version in a summary', later('<details>\n<summary>v5.0-rc.1 Later</summary>', '</details>\n\n'), 'v5.0-rc.1'],
+    ['a single-number version at level 3', later('### v5 Later'), 'v5'],
+    ['an unversioned level 3 heading', later('### Backlog'), 'v5.0'],
+    ['a bold milestone label', later('**v5.0 Later**'), 'v5.0'],
+    ['a summary over several lines', later('<details>\n<summary>\nv5.0 Later\n</summary>', '</details>\n\n'), 'v5.0'],
+    ['a version range heading', later('## v5.0-v6.0 Later'), 'v5.0', 'v6.0'],
+    ['a Milestone cell that differs from its section', later('## v5.0 Later'), 'v5.0', 'v6.0'],
+  ]) {
+    test(`phase remove 3 moves a later milestone's rows under ${label}`, () => {
+      project(body, IDS, rowsOf(five, six));
+      run('phase remove 3 --force');
+      assert.deepEqual(after3(), {
+        rows: expectedRows(five, six),
+        headings: numbered,
+        checklist: numbered,
+        directories: AFTER_3.directories,
+      });
+    });
+  }
+
+  // Also holds on next.
+  test('phase remove 3 moves a later milestone\'s row that has no heading, entry or directory', () => {
+    project(`${current}${section('v5.0 Later', ['5'])}`, ['2', '3', '4', '5'], rowsOf('v5.0'));
+    run('phase remove 3 --force');
+    assert.deepEqual(after3(), {
+      rows: expectedRows('v5.0'),
+      headings: numbered.slice(0, 3),
+      checklist: numbered.slice(0, 3),
+      directories: AFTER_3.directories.slice(0, 3),
+    });
+  });
+
+  // The exception, which next does not have: v3.0's numbers started over and its headings are gone.
+  test('phase remove 3 keeps the numbers of an earlier milestone whose headings are gone', () => {
+    const rows = ['v3.0', 'v4.0'].flatMap((m) => ['2', '3', '4'].map((i) => [`${i}. ${m === 'v3.0' ? 'Old' : 'P'}${i}`, m]));
+    project(current, ['2', '3', '4'], rows);
+    run('phase remove 3 --force');
+    assert.deepEqual(after3(), {
+      rows: ['2. Old2 v3.0', '3. Old3 v3.0', '4. Old4 v3.0', '2. P2 v4.0', '3. P4 v4.0'],
+      headings: ['2 P2', '3 P4'],
+      checklist: ['2 P2', '3 P4'],
+      directories: ['02-p2', '03-p4'],
+    });
+  });
+
+  // Also holds on next: with two headings for 4, both rows 4 move with their headings.
+  test('phase remove 3 moves both rows of a number that two milestones have headings for', () => {
+    const older = '## v3.0 Shipped\n\n- [x] **Phase 4: Old4**\n\n### Phase 4: Old4\n**Goal**: g\n\n';
+    project(`${current}${older}`, ['2', '3', '4'], [['4. Old4', 'v3.0'], ...ROWS.slice(0, 3)]);
+    run('phase remove 3 --force');
+    assert.deepEqual(after3(), {
+      rows: ['3. Old4 v3.0', '2. P2 v4.0', '3. P4 v4.0'],
+      headings: ['2 P2', '3 P4', '3 Old4'],
+      checklist: ['2 P2', '3 P4', '3 Old4'],
+      directories: ['02-p2', '03-p4'],
+    });
+  });
+
   test('update-plan-progress warns when the only row of the phase names another milestone', () => {
     project(section('v4.0 Current (In Progress)', ['2', '3']), ['2', '3'], [['3. Old', 'v3.0']]);
     const result = run('roadmap update-plan-progress 3');

@@ -3619,33 +3619,6 @@ const phaseNumberKey = (id: string): string => id.replace(/^0+(?=\d)/, '');
 const RENUMBERED_HEADING_SRC = `(#{2,4}\\s*${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY)})(${PHASE_NUMBER_TOKEN_SOURCE})(${OPTIONAL_PHASE_TAG_SOURCE}\\s*:)`;
 const RENUMBERED_ENTRY_SRC = `(${phaseEntryPrefixSrc({ decorated: true })}Phase[ \\t]+)(\\d+(?:\\.\\d+)?)([ \\t]*:|[ \\t]+|(?=\\r?$))`;
 
-/**
- * #6643: for each phase number `moves` picks among the headings and checklist entries of `content`, the milestone version
- * of the section each one stands in (null outside a section that names one). A section is a milestone heading or a
- * `<details>` summary; a level 1 or 2 heading without a version ends it.
- */
-function renumberedPhaseSections(content: string, moves: (num: string) => boolean): Map<string, (string | null)[]> {
-  const phaseLines = [new RegExp(RENUMBERED_HEADING_SRC, 'i'), new RegExp(RENUMBERED_ENTRY_SRC, 'im')];
-  const found = new Map<string, (string | null)[]>();
-  let section: string | null = null;
-  for (const line of content.split(/\r?\n/)) {
-    const summary = /<summary>(.*?)<\/summary>/i.exec(line);
-    const level = /^ {0,3}(#{1,6})\s/.exec(line)?.[1].length;
-    const version = summary
-      ? /(?<![\w.])v\d+(?:\.\d+)+/i.exec(summary[1])?.[0]
-      : level === undefined ? undefined : listMilestoneHeadings(line)[0]?.version;
-    if (version) section = `v${version.replace(/^v/i, '')}`;
-    else if (/<\/details>/i.test(line) || (level !== undefined && level <= 2)) section = null;
-    for (const re of phaseLines) {
-      const num = re.exec(line)?.[2];
-      if (num === undefined || !moves(num)) continue;
-      const key = phaseNumberKey(num);
-      found.set(key, [...(found.get(key) ?? []), section]);
-    }
-  }
-  return found;
-}
-
 // #3685: mirror requirementsUpdated's diff-tracking contract — the caller
 // (cmdPhaseRemove) used to report `roadmap_updated: true` unconditionally,
 // hardcoded regardless of whether this transform actually changed
@@ -3661,7 +3634,6 @@ function updateRoadmapAfterPhaseRemoval(
   ctx: ProjectContext,
   customTarget: boolean,
   stableIds: ReadonlySet<string>,
-  renamedDirs: ReadonlyArray<{ from: string }>,
   warnings: string[],
 ): boolean {
   return withPlanningLock(ctx, () => {
@@ -3774,10 +3746,6 @@ function updateRoadmapAfterPhaseRemoval(
     // Progress-row passes above never matched a later `M-NN` id, and the decrement below would shift a later
     // `Depends on: Phase 4-01` and every `NN-MM` plan reference by the removed id's leading integer.
     if (milestoneTargetId === null && !customTarget && (!isDecimal || decimalTarget !== null)) {
-      // #6643: the phases this removal moves, read before any rewrite: the heading and checklist numbers it rewrites (with
-      // the milestone of the section each stands in) and the directories it renamed. A Progress row follows its own phase.
-      const movedSections = renumberedPhaseSections(originalContent, (num) => !stableIdentity(num) && renumberToken(num) !== num);
-      const movedDirs = new Set(renamedDirs.map(({ from }) => phaseNumberKey(/^\d+(?:\.\d+)?(?=-)/.exec(from)?.[0] ?? '')));
       // #1729: fold an optional pre-colon ( ) tag into the suffix capture so it
       // is re-emitted verbatim — a tagged later phase still gets renumbered.
       // #5007 (Phase 6 / ADR-4910 §8): composes phaseHeadingPrefixSrcFor
@@ -3865,9 +3833,9 @@ function updateRoadmapAfterPhaseRemoval(
         const processedOrdinalRows = new Set<number>();
         let matchedRowIndex: number | null = null;
 
-        // #6643: a row naming another milestone is renumbered when its own phase moved: a renumbered heading or entry
-        // stands in that milestone's section, or, with no section naming a milestone for this number, the number moved
-        // and no row of the current (or an unnamed) milestone claims it.
+        // #6643: every moved row is renumbered, as the headings of every milestone are renumbered by number alone. The
+        // exception is an earlier milestone whose numbers started over and whose headings are gone: its row shares a
+        // current row's number, and fewer than two headings and two checklist entries carried that number.
         const namesOther = (cell: string | undefined): boolean =>
           currentMilestone !== null && milestoneCellRelation(cell, currentMilestone) === 'other';
         const claimed = new Set<string>();
@@ -3876,13 +3844,15 @@ function updateRoadmapAfterPhaseRemoval(
           if (parsed !== null && !namesOther(row['Milestone'])) claimed.add(phaseNumberKey(parsed.id));
           return false;
         }, 'Phase', (current) => current);
-        const ownPhaseMoved = (id: string, cell: string): boolean => {
-          const key = phaseNumberKey(id);
-          const sections = movedSections.get(key) ?? [];
-          const named = sections.filter((s): s is string => s !== null);
-          if (named.length > 0) return named.some((s) => milestoneCellRelation(cell, s) === 'this');
-          return (sections.length > 0 || movedDirs.has(key)) && !claimed.has(key);
-        };
+        const carriedTwice = new Set<string>();
+        for (const source of [RENUMBERED_HEADING_SRC, RENUMBERED_ENTRY_SRC]) {
+          const seen = new Set<string>();
+          for (const match of originalContent.matchAll(new RegExp(source, 'gim'))) {
+            const key = phaseNumberKey(match[2]);
+            if (seen.has(key)) carriedTwice.add(key);
+            seen.add(key);
+          }
+        }
 
         for (;;) {
           matchedRowIndex = null;
@@ -3892,7 +3862,8 @@ function updateRoadmapAfterPhaseRemoval(
               if (processedOrdinalRows.has(index)) return false;
               const parsed = parseProgressPhaseCell(row['Phase'] ?? '', { convention: progressConvention });
               if (parsed === null || !phaseCellIdRe.test(row['Phase'] ?? '') || stableIdentity(parsed.id)) return false;
-              if (namesOther(row['Milestone']) && !ownPhaseMoved(parsed.id, row['Milestone'])) return false;
+              const key = phaseNumberKey(parsed.id);
+              if (namesOther(row['Milestone']) && claimed.has(key) && !carriedTwice.has(key)) return false;
               // #3185: the decrement applies the canonical sentinel predicate (SENTINEL_RANGES [0,999]).
               if (renumberToken(parsed.id) === parsed.id) return false;
               processedOrdinalRows.add(index);
@@ -6084,7 +6055,6 @@ function cmdPhaseRemove(
       ctx,
       customTarget,
       stableIds,
-      renamedDirs,
       progressWarnings,
     );
 
