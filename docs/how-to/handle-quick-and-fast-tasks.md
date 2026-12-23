@@ -135,7 +135,7 @@ There are two paths in, depending on when you archive:
 
 ### Forward path — archive at milestone close-out
 
-When you run `/gsd-complete-milestone` and `.planning/quick/` has at least one directory, you are asked:
+When you run `/gsd-complete-milestone` and the `quick/` folder of the active scope (`.planning/quick/`, or `.planning/workstreams/<name>/quick/` under a workstream) has at least one directory, you are asked:
 
 ```text
 Archive completed quick tasks into this milestone too?
@@ -173,7 +173,7 @@ Four cases look similar from the outside but mean different things:
 
 | What you see | Meaning |
 |---|---|
-| No archive prompt at all | `.planning/quick/` is absent or empty — nothing to archive, nothing reported |
+| No archive prompt at all | The `quick/` folder of the active scope is absent or holds no directory — nothing to archive, nothing reported |
 | Archive prompt appears, directories move, but `STATE.md` doesn't change | Your `STATE.md` has no `### Quick Tasks Completed` section yet — normal, since `/gsd-quick` creates that section lazily on first completion, not the project template. This is a silent no-op, not a failure |
 | Directories move, but you see a `warnings` entry naming `quick_tasks_table` | Your `### Quick Tasks Completed` table has a column set that matches neither registered variant. The reset is **refused** — every row is preserved untouched rather than risk destroying data under a schema GSD doesn't recognize |
 | Fewer directories moved than existed in `.planning/quick/` | A rename failed partway through. The result's `archived` count reflects exactly what succeeded — never a false full count — and the directories that didn't move are still in `.planning/quick/` for a retry |

@@ -37,11 +37,17 @@ function fence(marker) {
   return assert.fail(`archive_milestone has no fence containing "${marker}"`);
 }
 
+/** The fence as the workflow tells the model to edit it when the answer was Yes. */
+function answerYes(body) {
+  const line = /^ARCHIVE_QUICK_FLAG="" {2}# "--archive-quick" when the answer was Yes\n/;
+  assert.match(body, line, 'the fence must begin with the answer line');
+  return body.replace(line, 'ARCHIVE_QUICK_FLAG="--archive-quick"\n');
+}
+
 /** Run one fence in its own shell, with the typed arguments put where the runtime puts them. */
-function runFence(cwd, body, typed, prelude = '') {
+function runFence(cwd, body, typed) {
   const script = [
     'gsd_run() { node "$GSD_TOOLS" "$@"; }',
-    prelude,
     body
       .replace('\n$ARGUMENTS\nGSD_ARGS_END', () => `\n${typed}\nGSD_ARGS_END`)
       .replaceAll('v[X.Y]', 'v1.0'),
@@ -121,6 +127,21 @@ describe('#7111 complete-milestone quick tasks follow the active workstream', ()
     assert.equal(question('v1.0'), 'QUICK_QUESTION=due');
   });
 
+  test('without --ws the active-workstream file decides', () => {
+    fs.writeFileSync(path.join(rootDir(dir), 'active-workstream'), 'alpha\n');
+    addQuickTask(rootDir(dir), '260101-root-task');
+    assert.equal(question('v1.0'), 'QUICK_QUESTION=skip');
+    addQuickTask(wsDir(dir), '260101-ws-task');
+    assert.equal(question('v1.0'), 'QUICK_QUESTION=due');
+  });
+
+  test('quick tasks in both places make the question due with and without --ws', () => {
+    addQuickTask(rootDir(dir), '260101-root-task');
+    addQuickTask(wsDir(dir), '260101-ws-task');
+    assert.equal(question('v1.0 --ws alpha'), 'QUICK_QUESTION=due');
+    assert.equal(question('v1.0'), 'QUICK_QUESTION=due');
+  });
+
   test('a quick directory that is absent or holds only a file is not due', () => {
     assert.equal(question('v1.0'), 'QUICK_QUESTION=skip');
     fs.mkdirSync(path.join(rootDir(dir), 'quick'), { recursive: true });
@@ -132,7 +153,7 @@ describe('#7111 complete-milestone quick tasks follow the active workstream', ()
     addQuickTask(rootDir(dir), '260101-root-task');
     addQuickTask(wsDir(dir), '260101-ws-task');
     const before = snapshotRoot(dir);
-    runFence(dir, fence('milestone.complete'), 'v1.0 --ws alpha', 'ARCHIVE_QUICK_FLAG=--archive-quick');
+    runFence(dir, answerYes(fence('milestone.complete')), 'v1.0 --ws alpha');
     assert.ok(fs.existsSync(path.join(wsDir(dir), 'milestones', 'v1.0-quick', '260101-ws-task')));
     assert.ok(!fs.existsSync(path.join(wsDir(dir), 'quick', '260101-ws-task')));
     assert.deepEqual(snapshotRoot(dir), before);
@@ -146,9 +167,19 @@ describe('#7111 complete-milestone quick tasks follow the active workstream', ()
     assert.deepEqual(snapshotRoot(dir), before);
   });
 
+  test('Yes with kept phase directories moves the quick task and keeps the phases', () => {
+    addQuickTask(wsDir(dir), '260101-ws-task');
+    const before = snapshotRoot(dir);
+    runFence(dir, answerYes(fence('--no-archive-phases')), 'v1.0 --ws alpha');
+    assert.ok(fs.existsSync(path.join(wsDir(dir), 'milestones', 'v1.0-quick', '260101-ws-task')));
+    assert.ok(!fs.existsSync(path.join(wsDir(dir), 'quick', '260101-ws-task')));
+    assert.ok(fs.existsSync(path.join(wsDir(dir), 'phases', '01-a')));
+    assert.deepEqual(snapshotRoot(dir), before);
+  });
+
   test('without --ws the archive call runs on the root', () => {
     addQuickTask(rootDir(dir), '260101-root-task');
-    runFence(dir, fence('milestone.complete'), 'v1.0', 'ARCHIVE_QUICK_FLAG=--archive-quick');
+    runFence(dir, answerYes(fence('milestone.complete')), 'v1.0');
     assert.ok(fs.existsSync(path.join(rootDir(dir), 'milestones', 'v1.0-quick', '260101-root-task')));
   });
 

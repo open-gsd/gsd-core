@@ -285,13 +285,14 @@ If the line above printed `QUICK_QUESTION=due`, ask:
 
 AskUserQuestion: "Archive completed quick tasks into this milestone too?" with options: "Yes — archive quick tasks into v[X.Y]" | "Skip"
 
-If "Yes": set `ARCHIVE_QUICK_FLAG="--archive-quick"`. If "Skip" (or it printed `QUICK_QUESTION=skip`): set `ARCHIVE_QUICK_FLAG=""`.
+The answer goes into the archive command itself, because a variable set in an earlier shell is lost. Both archive fences below begin with an `ARCHIVE_QUICK_FLAG=""` line. If "Yes": write `ARCHIVE_QUICK_FLAG="--archive-quick"` on that line of the fence you run. If "Skip" (or it printed `QUICK_QUESTION=skip`): leave the line as it is.
 
 **Per-repository release mapping (opt-in, #3628).** Set `PER_REPO_TAGGING=true` only when `INIT_EARLY` has `repo_tagging` equal to `per_repo` AND a non-empty `sub_repos`; otherwise it is `false` and this paragraph changes nothing. Shell state does not persist between commands, so later steps recompute it from their own `init.complete-milestone` JSON (`INIT_REORG`). When `true`, read and execute `gsd-core/workflows/complete-milestone/steps/release-map.md` Part 1 now (collect, validate, one consolidated confirmation, create the tags, record the outcome in `release-map.json`), and append `--release-map "${TMPDIR:-/tmp}/gsd-release-map-v[X.Y]/release-map.json"` to EVERY `milestone complete` call below (including the `--no-archive-phases` form); when `false`, append nothing. A GSD milestone version may differ from every repository's release version.
 
 **Delegate archival to `gsd_run query milestone.complete`:**
 
 ```bash
+ARCHIVE_QUICK_FLAG=""  # "--archive-quick" when the answer was Yes
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
@@ -327,12 +328,13 @@ Verify after `--archive-quick` was passed: `✅ Quick tasks archived to <plannin
 If the user explicitly wants to keep phase directories in place as raw execution history, invoke `milestone complete` with `--no-archive-phases`:
 
 ```bash
+ARCHIVE_QUICK_FLAG=""  # "--archive-quick" when the answer was Yes
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
-gsd_run query milestone complete v[X.Y] --no-archive-phases --confirm ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query milestone complete v[X.Y] --no-archive-phases --confirm $ARCHIVE_QUICK_FLAG ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 (When `PER_REPO_TAGGING` is `true`, this form takes the same `--release-map` argument.)
