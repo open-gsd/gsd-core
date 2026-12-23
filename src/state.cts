@@ -239,6 +239,7 @@ import {
   stateCurrentPositionSlice,
   isSessionHeading,
   isSessionContinuityHeading,
+  parseProseLastActivityField,
 } from './state-document.cjs';
 import { tokenizeHeadings, collectSection, collectSections, replaceSection, stripFencedCode } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
@@ -2985,16 +2986,6 @@ function resolveCurrentPhaseId(fm: Record<string, unknown>, body: string, conven
   const prosePhase =
     positionSection !== null ? parseProsePhaseField(stateFieldValue(fm, positionSection, null, 'Phase').value, convention, directoryContext).phase : null;
   return stateFieldValue(fm, body, 'current_phase', 'Current Phase').value ?? prosePhase;
-}
-
-function parseProseLastActivityField(value: string | null): { date: string | null; description: string | null } {
-  if (!value) return { date: null, description: null };
-  const match = value.match(/^(\d{4}-\d{2}-\d{2})(?:\s+[—-]{1,2}\s+(.+))?$/);
-  if (!match) return { date: value, description: null };
-  return {
-    date: match[1],
-    description: match[2]?.trim() || null,
-  };
 }
 
 function cmdStateSnapshot(ctx: ProjectContext, raw: boolean): void {

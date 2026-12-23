@@ -16,7 +16,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
-import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice } from './state-document.cjs';
+import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate, parseProseLastActivityField } from './state-document.cjs';
 import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
@@ -3441,7 +3441,14 @@ function updateCore(
     // A field already holding the value matched; unchanged with no field is the miss (#4488).
     result = replaced !== body || sessionSourceExists(body, sessionWriteLabels) ? replaced : null;
   } else {
-    result = stateReplaceField(body, intent.field, intent.value);
+    let value = intent.value;
+    // #6922: this line holds the date and the description; a bare date keeps the description.
+    if (intent.field.toLowerCase() === 'last activity' && leadingCalendarDate(value) === value) {
+      const current = stateExtractField(body, intent.field);
+      const { date, description } = parseProseLastActivityField(current);
+      if (current && date && description) value += current.slice(date.length);
+    }
+    result = stateReplaceField(body, intent.field, value);
   }
   if (result === null) {
     // #3699 case D — the frontmatter fallback.

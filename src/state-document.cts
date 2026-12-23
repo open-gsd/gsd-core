@@ -275,6 +275,17 @@ export function isUnfilledFieldValue(value: string | null | undefined): boolean 
   return trimmed === '' || trimmed.startsWith('[');
 }
 
+/** Splits a `Last activity` value, `date` or `date — description`, into its halves. */
+export function parseProseLastActivityField(value: string | null): { date: string | null; description: string | null } {
+  if (!value) return { date: null, description: null };
+  const match = value.match(/^(\d{4}-\d{2}-\d{2})(?:\s+[—-]{1,2}\s+(.+))?$/);
+  if (!match) return { date: value, description: null };
+  return {
+    date: match[1],
+    description: match[2]?.trim() || null,
+  };
+}
+
 /**
  * The `YYYY-MM-DD` prefix of `value`, but only when it names a date that
  * actually exists. `null` for anything else — no leading date token at all, or
