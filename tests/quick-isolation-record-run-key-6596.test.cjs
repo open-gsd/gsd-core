@@ -1,0 +1,234 @@
+'use strict';
+
+/**
+ * #6596: /gsd:quick recorded its final isolation decision into the unkeyed slot (phase null) and
+ * dispatched its executor with no `[gsd:dispatch ...]` marker, so once an executor outlived the
+ * 10-minute trust window the next flag-less executor of the same run was denied. quick.md now keys
+ * the record and the prompt marker on one run key, `quick-<quick_id>`; the existing aged-degrade
+ * predicate (#5479) then keeps a recorded `none` governing that run only.
+ * The record is written through the real gsd-tools writer with the argv of quick.md's own force
+ * call, and the prompt marker is lifted from quick.md's executor template. Both guards are
+ * evaluated at injected clock ages; nothing sleeps.
+ */
+
+process.env.GSD_TEST_MODE = '1';
+
+const { describe, test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const fc = require('./helpers/fast-check-setup.cjs');
+const { runGsdTools, homeSandboxEnv, cleanup, readFileNormalized } = require('./helpers.cjs');
+const { runHook, requireExited } = require('./helpers/process-seam.cjs');
+const { createFixture } = require('./fixtures/index.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const {
+  SENTINEL_STALE_MS, AGED_NONE_MAX_MS, SENTINEL_RELATIVE_PATH, KEYED_SENTINEL_DIR, isSafeSentinelKey,
+} = require('../hooks/lib/isolation-sentinel.js');
+const { parseDispatchIdentity, renderDispatchIdentityMarker } = require('../hooks/lib/dispatch-identity.js');
+const guard = require('../hooks/gsd-agent-isolation-guard.js');
+const cursor = require('../hooks/gsd-cursor-subagent-start.js');
+
+const REPO = path.join(__dirname, '..');
+const QUICK_MD = 'gsd-core/workflows/quick.md';
+const WRITTEN_AT = 1_000_000;
+const MIN = 60 * 1000;
+const QUICK_ID = '260101-ab1';
+const OTHER_ID = '260101-zz9';
+const keyFor = (id) => `quick-${id}`;
+const clockAt = (ageMs) => ({ now: () => WRITTEN_AT + ageMs });
+
+const quickLines = splitLines(readFileNormalized(path.join(REPO, QUICK_MD)));
+
+// The `gsd_run query dispatch-isolation ... --force-isolation` call of Step 6, as the one line it is.
+const forceCallLines = quickLines.filter((l) => /^\s*gsd_run query dispatch-isolation .*--force-isolation/.test(l));
+
+// The executor prompt template: `prompt="` opens it, and `Execute quick task ${quick_id}.` is its
+// header line; whatever sits between them is the dispatch marker the guards read.
+const headerIdx = quickLines.findIndex((l) => l.trim() === 'Execute quick task ${quick_id}.');
+
+/** The argv quick.md's force call passes to `gsd_run`, expanded by bash for the given quick id. */
+function liftForceArgv(quickId) {
+  assert.equal(forceCallLines.length, 1, 'quick.md carries exactly one isolation force call');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6596-argv-'));
+  const out = path.join(dir, 'argv.txt');
+  try {
+    const script = [
+      'gsd_run() { printf \'%s\\n\' "$@" > "$ARGV_OUT"; }',
+      `ISOLATION=none; quick_id='${quickId}'`,
+      forceCallLines[0],
+    ].join('\n');
+    requireExited(
+      runHook('-c', [script], { interpreter: 'bash', env: { ...process.env, ARGV_OUT: out } }),
+      'lift quick.md force call',
+    );
+    const argv = splitLines(fs.readFileSync(out, 'utf8')).filter((x) => x !== '');
+    assert.equal(argv[0], 'query', 'the lifted call is a `gsd_run query ...` call');
+    return argv.slice(1);
+  } finally {
+    cleanup(dir);
+  }
+}
+
+/** The marker line quick.md puts at the top of the executor prompt, for the given quick id. */
+function liftMarker(quickId) {
+  assert.notEqual(headerIdx, -1, 'quick.md carries the executor prompt header line');
+  return quickLines[headerIdx - 1].split('${quick_id}').join(quickId);
+}
+
+const executorPrompt = (marker) => `${marker ? `${marker}\n` : ''}Execute quick task ${QUICK_ID}.\n`;
+
+/** Drop a `--flag value` pair from an argv. */
+function withoutFlag(argv, flag) {
+  const i = argv.indexOf(flag);
+  assert.notEqual(i, -1, `argv carries ${flag}`);
+  return [...argv.slice(0, i), ...argv.slice(i + 2)];
+}
+
+/** A claude-runtime project (the registry fallback resolves harness-worktree) with the record written at WRITTEN_AT. */
+function withRecord({ args }, fn) {
+  const project = createFixture({ prefix: 'gsd-6596-', planning: true, git: true, projectDoc: false });
+  try {
+    fs.writeFileSync(path.join(project, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude' }));
+    const env = { ...homeSandboxEnv(project), GSD_TEST_MODE: '1', GSD_NOW_MS: String(WRITTEN_AT) };
+    const r = runGsdTools(args, project, env);
+    assert.ok(r.success, r.error);
+    return fn(project);
+  } finally {
+    cleanup(project);
+  }
+}
+
+/** The verdicts of the PreToolUse guard and the Cursor hook for one executor dispatch at one record age. */
+function verdicts(project, prompt, ageMs) {
+  const clock = clockAt(ageMs);
+  const payload = { tool_name: 'Agent', cwd: project, tool_input: { subagent_type: 'gsd-executor', prompt } };
+  const decision = guard.evaluateDispatch(payload, { clock });
+  const root = cursor.evaluateRootIsolation(project, 'gsd-executor', { clock, dispatchIds: parseDispatchIdentity(prompt) });
+  return { guard: decision.action, cursor: root.action, reasonCode: decision.reasonCode };
+}
+
+const ALLOW = { guard: 'allow', cursor: 'allow' };
+const BLOCK = { guard: 'block', cursor: 'deny' };
+const verdictOf = (v) => ({ guard: v.guard, cursor: v.cursor });
+
+describe('quick run key: the record and the executor marker carry one key (#6596 rows 1-4)', () => {
+  const keyedArgs = liftForceArgv(QUICK_ID);
+  const prompt = executorPrompt(liftMarker(QUICK_ID));
+
+  test('the keyed record governs the same run inside the trust window (1 and 9 minutes)', () => {
+    withRecord({ args: keyedArgs }, (project) => {
+      assert.deepEqual(verdictOf(verdicts(project, prompt, 1 * MIN)), ALLOW);
+      assert.deepEqual(verdictOf(verdicts(project, prompt, 9 * MIN)), ALLOW);
+    });
+  });
+
+  test('it keeps governing at limit-1, limit and limit+1 of the trust window, and at 11 and 30 minutes', () => {
+    withRecord({ args: keyedArgs }, (project) => {
+      for (const age of [SENTINEL_STALE_MS - 1, SENTINEL_STALE_MS, SENTINEL_STALE_MS + 1, 11 * MIN, 30 * MIN]) {
+        assert.deepEqual(verdictOf(verdicts(project, prompt, age)), ALLOW, `age ${age}`);
+      }
+    });
+  });
+
+  test('the same run without the key is refused once the window passes (the #6596 defect)', () => {
+    withRecord({ args: withoutFlag(keyedArgs, '--phase') }, (project) => {
+      assert.deepEqual(verdictOf(verdicts(project, executorPrompt(null), 9 * MIN)), ALLOW, 'inside the window an unkeyed record still applies');
+      assert.deepEqual(verdictOf(verdicts(project, executorPrompt(null), 11 * MIN)), BLOCK);
+    });
+  });
+});
+
+describe('quick run key: nothing else is let through (#6596 rows 5-9)', () => {
+  const keyedArgs = liftForceArgv(QUICK_ID);
+
+  test('a dispatch carrying another quick id\'s key is refused', () => {
+    withRecord({ args: keyedArgs }, (project) => {
+      const other = executorPrompt(liftMarker(OTHER_ID));
+      assert.deepEqual(verdictOf(verdicts(project, other, 11 * MIN)), BLOCK);
+      assert.deepEqual(verdictOf(verdicts(project, other, 30 * MIN)), BLOCK);
+    });
+  });
+
+  test('a keyed record with no marker on the prompt is refused after the window', () => {
+    withRecord({ args: keyedArgs }, (project) => {
+      assert.deepEqual(verdictOf(verdicts(project, executorPrompt(null), 11 * MIN)), BLOCK);
+    });
+  });
+
+  test('a keyed prompt against an unkeyed (legacy) record is refused after the window', () => {
+    withRecord({ args: withoutFlag(keyedArgs, '--phase') }, (project) => {
+      assert.deepEqual(verdictOf(verdicts(project, executorPrompt(liftMarker(QUICK_ID)), 11 * MIN)), BLOCK);
+    });
+  });
+
+  test('the record stops governing past the upper bound: allowed at limit, refused at limit+1', () => {
+    withRecord({ args: keyedArgs }, (project) => {
+      const prompt = executorPrompt(liftMarker(QUICK_ID));
+      assert.deepEqual(verdictOf(verdicts(project, prompt, AGED_NONE_MAX_MS - 1)), ALLOW);
+      assert.deepEqual(verdictOf(verdicts(project, prompt, AGED_NONE_MAX_MS)), ALLOW);
+      assert.deepEqual(verdictOf(verdicts(project, prompt, AGED_NONE_MAX_MS + 1)), BLOCK);
+    });
+  });
+
+  test('an aged harness-worktree record is not loosened by the key: keyed and unkeyed answer alike', () => {
+    // The writer degrades a forced harness-worktree to none on a project that declares no harness flag, so
+    // the record is placed by hand, the way tests/isolation-aged-none-sentinel.test.cjs does.
+    const record = (phase) => JSON.stringify({
+      isolation: 'harness-worktree', harness_flag: 'isolation="worktree"', phase, plan: null, written_at: WRITTEN_AT,
+    });
+    const answer = (phase, prompt) => {
+      const project = createFixture({ prefix: 'gsd-6596-', planning: true, git: true, projectDoc: false });
+      try {
+        fs.writeFileSync(path.join(project, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude' }));
+        fs.mkdirSync(path.join(project, KEYED_SENTINEL_DIR), { recursive: true });
+        fs.writeFileSync(path.join(project, SENTINEL_RELATIVE_PATH), record(phase));
+        if (phase) fs.writeFileSync(path.join(project, KEYED_SENTINEL_DIR, `${phase}.json`), record(phase));
+        return verdicts(project, prompt, 11 * MIN);
+      } finally {
+        cleanup(project);
+      }
+    };
+    const keyed = answer(keyFor(QUICK_ID), executorPrompt(liftMarker(QUICK_ID)));
+    const unkeyed = answer(null, executorPrompt(null));
+    assert.deepEqual(verdictOf(keyed), BLOCK, 'a flag-less executor under a recorded harness-worktree is refused');
+    assert.deepEqual(keyed, unkeyed);
+  });
+});
+
+describe('quick.md contract: force call and prompt marker use one valid key (#6596 row 11)', () => {
+  test('the Step 6 force call passes --phase with the run key', () => {
+    const argv = liftForceArgv(QUICK_ID);
+    const i = argv.indexOf('--phase');
+    assert.notEqual(i, -1, 'the force call is keyed');
+    assert.equal(argv[i + 1], keyFor(QUICK_ID));
+    assert.equal(argv[argv.indexOf('--force-isolation') + 1], 'none');
+  });
+
+  test('the executor prompt opens with the matching canonical marker', () => {
+    assert.notEqual(headerIdx, -1, 'quick.md carries the executor prompt header line');
+    assert.equal(quickLines[headerIdx - 2].trim(), 'prompt="', 'the marker is the first line of the prompt');
+    const marker = liftMarker(QUICK_ID);
+    assert.equal(marker, renderDispatchIdentityMarker({ phase: keyFor(QUICK_ID) }), 'canonical rendering');
+    assert.deepEqual(parseDispatchIdentity(marker), { phase: keyFor(QUICK_ID), plan: null, source: 'marker' });
+  });
+
+  test('the key is valid as a sentinel key and as a marker value for every quick id shape', () => {
+    const idShapes = ['001', '260101-ab1', '20260101-1', '260101-001-xyz'];
+    for (const id of idShapes) {
+      assert.ok(isSafeSentinelKey(keyFor(id)), `sentinel key for ${id}`);
+      assert.equal(parseDispatchIdentity(liftMarker(id)).phase, keyFor(id), `marker for ${id}`);
+      const forceArgv = liftForceArgv(id);
+      assert.equal(forceArgv[forceArgv.indexOf('--phase') + 1], keyFor(id), `force call for ${id}`);
+    }
+    const idArb = fc.stringMatching(/^[0-9a-z]{1,12}(-[0-9a-z]{1,12}){0,3}$/);
+    fc.assert(fc.property(idArb, (id) => {
+      const marker = liftMarker(id);
+      return isSafeSentinelKey(keyFor(id))
+        && marker === renderDispatchIdentityMarker({ phase: keyFor(id) })
+        && parseDispatchIdentity(marker).phase === keyFor(id);
+    }));
+  });
+});
