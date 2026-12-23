@@ -263,7 +263,7 @@ export function isRegisteredRuntimeId(runtime: unknown): boolean {
  * Implements the four descriptor kinds:
  *   - dot-home:           env-override → path.join(home, name)
  *   - dot-home-nested:    env-override → probed subdir of path.join(home, parent)
- *   - xdg:                env[0] → env[1](dirname) → env[2](XDG subdir) → ~/.config/<name>
+ *   - xdg:                env[0] → [dirname(env[1]) if 3 entries] → last(XDG subdir) → ~/.config/<name>
  *   - generic-agents-root:env[0] → first probe where probeExists exists → probe[0]
  */
 export function resolveConfigHomeFromDescriptor(
@@ -323,14 +323,16 @@ export function resolveConfigHomeFromDescriptor(
       if (configHome.env[0] && hasNonBlankOverride(xdgEnv0Val)) {
         return expandTilde(xdgEnv0Val, home);
       }
-      // env[1]: FILE path → dirname
-      const xdgEnv1Val = env[configHome.env[1]];
-      if (configHome.env[1] && hasNonBlankOverride(xdgEnv1Val)) {
+      // Middle slot, only in a three-entry list: FILE path → dirname (#7019).
+      const fileVar = configHome.env.length > 2 ? configHome.env[1] : '';
+      const xdgEnv1Val = env[fileVar];
+      if (fileVar && hasNonBlankOverride(xdgEnv1Val)) {
         return path.dirname(expandTilde(xdgEnv1Val, home));
       }
-      // env[2]: XDG_CONFIG_HOME → subdir
-      const xdgEnv2Val = env[configHome.env[2]];
-      if (configHome.env[2] && hasNonBlankOverride(xdgEnv2Val)) {
+      // Last slot: XDG_CONFIG_HOME → subdir
+      const xdgVar = configHome.env[configHome.env.length - 1];
+      const xdgEnv2Val = env[xdgVar];
+      if (xdgVar && hasNonBlankOverride(xdgEnv2Val)) {
         return path.join(expandTilde(xdgEnv2Val, home), configHome.name);
       }
       return path.join(home, '.config', configHome.name);

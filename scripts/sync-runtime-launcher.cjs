@@ -478,7 +478,7 @@ function shellHomeExpr(configHome) {
       return [first, ...probes.slice(1).map((p) => dotHome(`${configHome.parent}/${p}`))];
     }
     case 'xdg': {
-      const xdgVar = configHome.env[2];
+      const xdgVar = configHome.env.length > 1 ? configHome.env[configHome.env.length - 1] : '';
       const base = xdgVar ? `\${${xdgVar}:-$HOME/.config}` : '$HOME/.config';
       return [withEnvs(configHome.env.slice(0, 1), `${base}/${configHome.name}`)];
     }

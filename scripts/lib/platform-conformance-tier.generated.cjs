@@ -201,6 +201,7 @@ module.exports = {
   "tests/library-root-contract.test.cjs",
   "tests/lint-phase-arg-assignment.test.cjs",
   "tests/lint-workflow-shellcheck-fetch.test.cjs",
+  "tests/live-config-guard.test.cjs",
   "tests/lockfile-cve-audit.test.cjs",
   "tests/locking-bugs-1909-1916-1925-1927.test.cjs",
   "tests/mcp-catalog.test.cjs",
