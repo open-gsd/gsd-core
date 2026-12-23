@@ -205,7 +205,8 @@ describe('#7147 an executor prompt above the argument limit', () => {
   test('a prompt that starts with - goes over stdin and stays refused in argv', () => {
     const file = promptFile('-rf');
     assert.equal(spawnExec(decide('codex', ['--prompt-file', file]).exec).toString(), '-rf');
-    assert.equal(decide('codex', ['--prompt=-rf']).exec, null);
+    // Options take `--name value`; only a `--` value is read as the next flag.
+    assert.equal(decide('codex', ['--prompt', '-rf']).exec, null);
     for (const host of ARGV_HOSTS) assert.equal(decide(host, ['--prompt-file', file]).exec, null, host);
   });
 
