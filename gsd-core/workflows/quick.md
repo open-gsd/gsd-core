@@ -396,8 +396,8 @@ If `section_manifest` is `null` or `"worktree-pre-dispatch-commit"` is in its `i
 
 Auto-degrade to sequential if HEAD has diverged from the worktree fork base (#1941, mirrors
 execute-phase's #683/#1369 guard). Claude Code's `isolation="worktree"` forks new worktrees from
-`origin/HEAD`, not the live local HEAD. If a prior quick task in this session (or Step 5.6
-after `fork-from-head-observed`) advanced local HEAD without an intervening `git push`,
+`origin/HEAD`, not the live local HEAD. If a prior quick task in this session
+advanced local HEAD without an intervening `git push`,
 `origin/HEAD` stays pinned to a stale ancestor and the executor's `worktree_branch_check` guard
 halts with a base-mismatch fatal — potentially many commits behind, not just one. Run this check
 immediately before capturing `EXPECTED_BASE` so it reflects the most current local state.

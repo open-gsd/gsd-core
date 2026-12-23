@@ -605,6 +605,18 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
       assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
     });
 
+    test('fork from HEAD observed on a prior agent worktree: the commit would void it, so none is made', (t) => {
+      const dir = project(t, { ahead: true });
+      git(dir, 'worktree', 'add', '-q', '--detach', path.join(dir, '.claude', 'worktrees', 'agent-x'), 'HEAD');
+      const env = { ...process.env, ...TEST_ENV_BASE, ...homeSandboxEnv(dir), CLAUDE_CONFIG_DIR: path.join(dir, '.claude-user') };
+      const reason = runHook(GSD_TOOLS, ['query', 'worktree.base-check', '--pick', 'reason'], { cwd: dir, env });
+      assert.equal(reason.stdout.trim(), 'fork-from-head-observed', reason.stderr);
+      assert.deepEqual(run(dir), SEQUENTIAL);
+      const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
+      const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
+      assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
+    });
+
     test('HEAD at the fork base with commit_docs=false: nothing moves HEAD, the run stays in its worktree', (t) => {
       const dir = project(t, { commitDocs: false });
       const head = git(dir, 'rev-parse', 'HEAD');
