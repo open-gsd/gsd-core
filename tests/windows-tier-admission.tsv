@@ -34,6 +34,7 @@ tests/check-env.test.cjs	baseline (#6551)
 tests/check-glossary-refs.test.cjs	baseline (#6551)
 tests/check-predicate.test.cjs	baseline (#6551)
 tests/check-router-gate-boundaries.test.cjs	baseline (#6551)
+tests/check-todos-commit-removal.test.cjs	#7182: joins the tier: runs the workflow's own commit fence through bash, git and the CLI, so the bash and path handling is real Windows signal
 tests/check-ui-safety-gate.test.cjs	baseline (#6551)
 tests/check-update-config-dir.test.cjs	baseline (#6551)
 tests/check-update-fail-open.test.cjs	baseline (#6551)
