@@ -29,6 +29,8 @@ const tmpDir = (t, prefix) => {
   return d;
 };
 
+// Hand-written because review.md still renders inline: nothing to generate from until it moves to
+// `--into` (#7281).
 describe('parity with the review.md inline renderer (#7143): runs the shipped line under real bash', { skip: skipUnless('bash', 'node') }, () => {
   test('same filter, order and escape up to the renamed tag and the contribution label', (t) => {
     const line = span('gsd-core/workflows/review.md', 'REVIEWER_RULES=$(', 'REVIEWER_RULES=$(').join('\n');
