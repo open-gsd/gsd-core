@@ -23,7 +23,7 @@ import { requireProjectContext, type ProjectContext } from './project-context.cj
 import { transitionCore } from './state-transition.cjs';
 import { writeSetComplete } from './write-set.cjs';
 import type { WriteSet } from './write-set.cjs';
-import { updateTraceabilityCell, leadingRequirementStatus, resetQuickTaskRows, traceabilityRowExists, QUICK_TASKS_SECTION_ABSENT } from './markdown-table.cjs';
+import { updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, resetQuickTaskRows, traceabilityRowExists, hasRequirementTable, requirementIdMatches, QUICK_TASKS_SECTION_ABSENT } from './markdown-table.cjs';
 import { requireSafePath, PathAcceptance, type ContainedPath } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- audit.cjs is an export= CommonJS module
 import auditMod = require('./audit.cjs');
@@ -146,20 +146,31 @@ function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], r
   const updated: string[] = [];
   const alreadyComplete: string[] = [];
   const notFound: string[] = [];
+  // #6651: IDs whose traceability row EXISTS but whose Status word mark-complete
+  // will not advance (e.g. `Blocked`, `Deferred`). Reported with the Status cell
+  // as written so a tracked-but-refused requirement is not mistaken for an absent
+  // one in `not_found`.
+  const statusRefused: Array<{ requirement: string; status: string; reason?: string }> = [];
   // #2140: IDs reconciled on the checkbox surface only — a traceability table
   // exists but has no row for the ID. Without this bucket the payload for a
   // partial reconcile is byte-identical to a full one, and audit-milestone (which
   // reads the table) still sees Pending while the CLI reported success.
   const tableUnmatched: string[] = [];
 
-  // A traceability table is present if the file has a requirement-ID column
-  // header: "Requirement", "Requirement ID", or "REQ-ID" (#2769/#2203) — kept
-  // in sync with the positional first-cell rowMatch/hasRow below so a
-  // REQ-ID-headed table (the real-world format) participates in the
-  // write-set and the #2140 drift check below, not just the "Requirement"
-  // case. A REQUIREMENTS.md with no such table is legitimate (mid-roadmap),
-  // so a missing row only counts as drift when a table actually exists.
-  const hasTable = /^\|\s*(?:Requirement(?:\s*ID)?|REQ[-\s]?ID)\s*\|/im.test(reqContent);
+  // A traceability table is present if `hasRequirementTable` binds one: the same
+  // heading scope and table binding the row write/probe use (#2769/#2203,
+  // #6651) — candidates are ranked: tables with a specific requirement-ID
+  // header ("Requirement", "Requirement ID", "REQ-ID", any position), then
+  // those with a generic "ID" / "Req" header, then (under `## Traceability`
+  // only) any Status table; without the heading a bare "ID" also needs a Status
+  // column. Each ID binds the FIRST ranked table, admitted by `rowAdmission`, whose ID column holds it, so a
+  // REQ-ID-headed table participates in the write-set and the #2140 drift check
+  // below, an "ID"/"Req"-headed decisions or risk table does not outrank the
+  // real table for an ID the real table holds, and a Status-less catalog above
+  // the table that holds the row does not block the write. A REQUIREMENTS.md
+  // with no such table is legitimate (mid-roadmap), so a missing row only
+  // counts as drift when a table actually exists.
+  const hasTable = hasRequirementTable(reqContent);
 
   // ADR-2143 §6 per-surface write-set, tracked PER requirement ID: a
   // multi-ID batch must not OR one ID's surface outcome into another's —
@@ -168,7 +179,9 @@ function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], r
   // different ID in the same invocation that fully reconciled). Reported
   // additively as `write_set` below — it does not change the existing
   // marked_complete/already_complete/not_found/table_unmatched/updated
-  // computation, which stays byte-for-behaviour identical (#2140's tactical
+  // computation, which stays identical except for #6651: an ID whose
+  // traceability row exists but whose Status word refuses the write is
+  // reported in status_refused instead of not_found (#2140's tactical
   // fix already surfaces the checkbox-only-partial-write case via
   // table_unmatched; this only adds the structured ADR-2143 shape on top).
   const writeSet: WriteSet = [];
@@ -191,13 +204,18 @@ function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], r
 
     // Surface 2 — the traceability row: | <REQ-ID> | Phase N | Pending | → ... Complete |
     // via the markdown-table seam (ADR-2143 §7) — supersedes the prior ordinal
-    // regex. Match the row by its FIRST cell's value (the requirement-ID column)
-    // regardless of that column's HEADER name — real tables head it `REQ-ID`,
-    // others `Requirement` (#2769/#2203); this mirrors the prior regex's first-cell
-    // `\|\s*<id>\s*\|` anchor. Object.values(row) is in header order so [0] is the
-    // first column. Case-insensitive (mirrors the prior regex's 'i' flag).
-    const rowMatch = (row: Record<string, string>): boolean =>
-      (Object.values(row)[0] ?? '').trim().toLowerCase() === reqId.toLowerCase();
+    // regex. Match the row by the value of the requirement-ID column
+    // (#2769/#2203, #6651). `updateTraceabilityCell` hands the matcher each row
+    // plus the candidate ID cell as its third argument (the column whose header names an ID, wherever it
+    // sits; when no header does, inside the Traceability section, the column
+    // whose cells score highest as requirement IDs, the first column on a tie), never by key position. A table whose
+    // only ID headers are a bare `Requirement` / `Req` is offered once per
+    // candidate cell: primary first, then each ID-shaped alternate (column 0 /
+    // a bare `Requirement` or `Req` column), and a row matches by any of them.
+    // Case-insensitive (mirrors the prior regex's 'i' flag); emphasis/code marks
+    // around the ID cell (`**REQ-02**`) are ignored, as in the ID-column pick.
+    const rowMatch = (_row: Record<string, string>, _index: number, idCell: string): boolean =>
+      requirementIdMatches(idCell, reqId);
     // Ragged-tolerant (#2245 Blocker 2): drive the write purely off
     // updateTableCell's own tolerant row scan — a DIFFERENT requirement's row
     // elsewhere in the same table having a mismatched cell count must never
@@ -219,6 +237,15 @@ function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], r
     });
     if (tableUpdate.ok) {
       reqContent = tableUpdate.value;
+    } else if (tableUpdate.reason === AMBIGUOUS_REQUIREMENT_ROW) {
+      // #6651: the ID matches more than one row of a table whose first column competes with its
+      // requirement-ID column, so no row is provably this requirement's: nothing is written, the
+      // checkbox is not flipped, and the requirement is reported refused with `reason` set.
+      reqContent = beforeCheckbox;
+      writeSet.push({ requirement: reqId, surface: 'checkbox', applied: false });
+      if (hasTable) writeSet.push({ requirement: reqId, surface: 'traceability', applied: false });
+      statusRefused.push({ requirement: reqId, status: '', reason: AMBIGUOUS_REQUIREMENT_ROW });
+      continue;
     }
 
     // #2788 defect 2: if a row EXISTS for this ID but its Status write was
@@ -244,9 +271,9 @@ function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], r
     }
 
     // Coverage of the traceability surface for this ID (computed after any flip).
-    // hasRow keys on the ID's FIRST cell (the requirement-ID column, by position —
-    // see rowMatch above) so a bare mention of the ID in a non-traceability table
-    // does not masquerade as a real row.
+    // hasRow keys on the ID's cell in the requirement-ID column (see rowMatch
+    // above) so a bare mention of the ID in a non-traceability table does not
+    // masquerade as a real row.
     // Ragged-tolerant (#2245 Blocker 2): same reasoning as the write above — a
     // sibling row's raggedness must not blind this classification to a row
     // that genuinely exists. Probe via a no-op updateTableCell write (its own
@@ -266,27 +293,44 @@ function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], r
     // no table at all) the checkbox flip is a legitimate partial reconcile / the
     // sole completion surface, so the #2140 OR semantics are preserved.
     const rowExists = hasTable && hasRow;
+    // A row present in a table with no Status column (#5844): the Status write is
+    // impossible there, so a checked checkbox is the whole reconciliation. #6651:
+    // `hasRow` binds the first ranked table WITH a Status column that holds the
+    // ID, and `traceabilityRowExists` reads the same ranking, so this is true
+    // only when no Status table holds the row (a refused `Blocked` row is
+    // `hasRow`, never `rowWithoutStatus`).
+    const rowWithoutStatus = hasTable && !hasRow && traceabilityRowExists(reqContent, reqId);
     const idUpdated = rowExists ? tableHit : (checkboxHit || tableHit);
     if (idUpdated) {
       updated.push(reqId);
-    } else if (doneTable || (doneCheckbox && !hasTable)) {
+    } else if (doneTable || (doneCheckbox && !hasTable && !hasRow) || (doneCheckbox && rowWithoutStatus)) {
       // Fully reconciled: the table row is Complete, OR the checkbox is done and
-      // there is no table to reconcile against. (A [x] checkbox with a Pending or
-      // absent row is NOT fully reconciled when a table exists — #2140.)
+      // there is no table (and no row) to reconcile against. (A [x] checkbox with
+      // a Pending or absent row is NOT fully reconciled when a table exists —
+      // #2140 — and a row's refused status wins whatever its table's header is
+      // named, #6651.)
       alreadyComplete.push(reqId);
+    } else if (hasRow) {
+      // #6651: gated on hasRow (the evidence that drove the checkbox rollback),
+      // not rowExists, so a table headed `ID`/`Req` is classified like a
+      // `Requirement`-headed one. The row exists, mark-complete did not advance it, and it is not
+      // Complete (handled above) — the Status word is what refused it. Name it,
+      // whatever the checkbox says (a `[x]` checkbox with a refused row is the
+      // partial-reconcile case and must not be silent either).
+      statusRefused.push({ requirement: reqId, status: currentStatusCell.trim() });
     } else if (!doneCheckbox && !doneTable) {
       notFound.push(reqId);
     }
-    // else: doneCheckbox && hasTable && !doneTable — partially reconciled. It is
-    // neither updated, already_complete, nor not_found; the table_unmatched bucket
-    // below carries the truthful partial-reconcile signal.
+    // else: doneCheckbox && !rowExists — checkbox reconciled with no table row;
+    // it is neither updated, already_complete, status_refused, nor not_found; the
+    // table_unmatched bucket below carries the truthful partial-reconcile signal.
 
     // Surface traceability drift: checkbox reconciled (this run or before) but the
     // table has no row for this ID. This is what makes a partial reconcile
     // distinguishable from a full one (#2140).
     // #5844: a row in a table with no Status column is still a row; only the
     // Status write is impossible there, so existence is read directly.
-    if (hasTable && doneCheckbox && !hasRow && !traceabilityRowExists(reqContent, reqId)) {
+    if (hasTable && doneCheckbox && !hasRow && !rowWithoutStatus) {
       tableUnmatched.push(reqId);
     }
   }
@@ -300,7 +344,8 @@ function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], r
   // not ORed across the batch. `write_set` and `write_set_complete` are
   // additive: they do not replace or gate `updated` / `marked_complete` /
   // `already_complete` / `not_found` / `table_unmatched`, which remain
-  // computed exactly as before (see #2140 note above — that fix already
+  // computed as before except for #6651's `status_refused` split out of
+  // `not_found` and its table-binding fix (see #2140 note above — that fix already
   // surfaces a checkbox-only partial write via `table_unmatched`;
   // `write_set_complete` is a structured, ADR-2143-shaped read of the SAME
   // per-surface, per-ID facts, `false` if ANY id's ANY required surface did
@@ -312,6 +357,7 @@ function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], r
       marked_complete: updated,
       already_complete: alreadyComplete,
       not_found: notFound,
+      status_refused: statusRefused,
       table_unmatched: tableUnmatched,
       total: reqIds.length,
       write_set: writeSet,
@@ -489,10 +535,12 @@ function cmdRequirementsRevertPhase(ctx: ProjectContext, reqIdsRaw: string[], ra
   let reqContent = fs.readFileSync(reqPath, 'utf-8');
   const reverted: string[] = [];
   const unchanged: string[] = [];
+  const refused: Array<{ requirement: string; reason: string }> = [];
 
   for (const reqId of reqIds) {
     const reqEscaped = escapeRegex(reqId);
     let idReverted = false;
+    const beforeCheckbox = reqContent;
 
     // Surface 1 — checkbox: - [x] **REQ-ID** -> - [ ] **REQ-ID**
     const checkboxPattern = new RegExp(`(-\\s*\\[)x(\\]\\s*\\*\\*${reqEscaped}\\*\\*)`, 'gi');
@@ -505,8 +553,8 @@ function cmdRequirementsRevertPhase(ctx: ProjectContext, reqIdsRaw: string[], ra
     // Surface 2 — traceability row: Status Complete -> Gaps Found. Only
     // flips a row currently reading Complete (mirrors mark-complete's own
     // "only flip Pending -> Complete" gate, in reverse).
-    const rowMatch = (row: Record<string, string>): boolean =>
-      (Object.values(row)[0] ?? '').trim().toLowerCase() === reqId.toLowerCase();
+    const rowMatch = (_row: Record<string, string>, _index: number, idCell: string): boolean =>
+      requirementIdMatches(idCell, reqId);
     let tableHit = false;
     const tableUpdate = updateTraceabilityCell(reqContent, rowMatch, 'Status', (current) => {
       if (leadingRequirementStatus(current, ['complete']) !== null) {
@@ -518,6 +566,13 @@ function cmdRequirementsRevertPhase(ctx: ProjectContext, reqIdsRaw: string[], ra
     if (tableUpdate.ok) {
       reqContent = tableUpdate.value;
       if (tableHit) idReverted = true;
+    } else if (tableUpdate.reason === AMBIGUOUS_REQUIREMENT_ROW) {
+      // #6651: the ID matches more than one row of a table whose first column competes with its
+      // requirement-ID column, so no row is provably this requirement's: the checkbox change is
+      // undone, nothing is written for this ID, and it is reported refused with `reason` set.
+      reqContent = beforeCheckbox;
+      refused.push({ requirement: reqId, reason: AMBIGUOUS_REQUIREMENT_ROW });
+      continue;
     }
 
     if (idReverted) reverted.push(reqId);
@@ -529,7 +584,7 @@ function cmdRequirementsRevertPhase(ctx: ProjectContext, reqIdsRaw: string[], ra
   }
 
   output(
-    { reverted, unchanged, total: reqIds.length },
+    { reverted, unchanged, refused, total: reqIds.length },
     raw,
     `${reverted.length}/${reqIds.length} requirement(s) reverted from Complete`,
   );

@@ -89,7 +89,9 @@ A site that reads them in a later call, including every re-record below, restore
 `ISOLATION` := the value this block resolved, `USE_WORKTREES` := its final value,
 `HARNESS_FLAG` := the flag "Resolve the harness flag" set, and `_RENEW_HELD` := the value the
 held warning printed (empty when no hold was followed). Without `_RENEW_HELD` the re-record is a
-fresh decision and restarts the ten minutes that `--renew-held` keeps.
+fresh decision and restarts the ten minutes that `--renew-held` keeps. A later step that switches
+to sequential (quick's pre-dispatch commit step, #6687) replaces the resolved `ISOLATION` and
+`USE_WORKTREES` with `none` and `false` from that point on; restore those instead.
 
 | `ISOLATION` | Meaning | What a dispatch site does |
 |---|---|---|

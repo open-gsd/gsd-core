@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 110 | 110 | 110 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 111 | 111 | 111 | 0 | 0 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 32 | 32 | 32 | 0 | 0 |
@@ -137,6 +137,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `frontmatter.set` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 2/2 | — |
 | `frontmatter.validate` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 1/1 | — |
 | `history-digest` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
+| `ingest-docs.cycle-check` | [CLI-TOOLS.md#ingest-docs-cycle-check---dir-classifications-dir](../CLI-TOOLS.md#ingest-docs-cycle-check---dir-classifications-dir) | Reference | 1/1 | — |
 | `inspect-dispatch-isolation` | [CLI-TOOLS.md#executor-routing-and-dispatch-identity](../CLI-TOOLS.md#executor-routing-and-dispatch-identity) | Reference | 6/6 | — |
 | `lane-evidence-clear` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | 1/1 | — |
 | `lane-evidence-persist` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | n/a | — |

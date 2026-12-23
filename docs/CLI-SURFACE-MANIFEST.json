@@ -381,6 +381,18 @@
       "workstreamScoped": false
     },
     {
+      "verb": "ingest-docs.cycle-check",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "dir": "value"
+      },
+      "required": [
+        "dir"
+      ],
+      "workstreamScoped": false
+    },
+    {
       "verb": "inspect-dispatch-isolation",
       "aliases": [],
       "positionals": 1,

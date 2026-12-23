@@ -1801,7 +1801,7 @@ const ZSH_GROUP_AFTER = new Set(['if', 'then', 'elif', 'else', 'while', 'until',
 // word. The walk stays linear over a command: a `{` straight after an operator stops at
 // once, and any other `{` either opens a group (a separator) or ends in an ordinary word,
 // and the next walk stops at either.
-function zshAtCommandPosition(tokens) {
+function zshAtCommandPosition(tokens, glued) {
   let j = tokens.length - 1;
   for (;;) {
     if (j < 0) return true;
@@ -1810,6 +1810,9 @@ function zshAtCommandPosition(tokens) {
       || (t.kind === 'word' && t.quoted === 'none' && ZSH_GROUP_AFTER.has(t.text))) {
       j--;
     } else if (t.kind === 'word' && j > 0 && tokens[j - 1].kind === 'op' && !tokens[j - 1].dup) {
+      j -= 2;
+    } else if (glued && t.kind === 'word' && j > 0 && tokens[j - 1].quoted === 'none' && tokens[j - 1].text === 'repeat') {
+      // `repeat COUNT {cmd}` (#6138): any one word counts. Glued only: to bash `repeat` may be a function and a spaced `{` its operand.
       j -= 2;
     } else if (t.kind === 'sep' && t.text === '}') {
       const next = tokens[j + 1];
@@ -1827,7 +1830,7 @@ function zshAtCommandPosition(tokens) {
 function zshBraceIsSeparator(str, i, tokens, hasWord) {
   const depth = tokens.zshBraceDepth || 0;
   if (str[i] === '{') {
-    if (hasWord || !zshAtCommandPosition(tokens)) return false;
+    if (hasWord || !zshAtCommandPosition(tokens, !/\s/.test(str.charAt(i + 1)))) return false;
     tokens.zshBraceDepth = depth + 1;
     return true;
   }
@@ -6428,13 +6431,29 @@ function findSecretReadUnderEachShellReading(command) {
   return null;
 }
 
+// zsh runs `{cmd}` with no blank (#6138): check again under the read scan's zsh grouping reading.
+// A bug in that reading is reported like any reading's (findSecretReadUnderEachShellReading).
+function findDebuggerCliSpawnGrouped(command) {
+  if (!needsZsh(command)) return null;
+  setZsh(true);
+  try {
+    return findDebuggerCliSpawn(command, 0);
+  } catch (e) {
+    if (unfinishedBy(e)) throw e;
+    if (readingBug === null) readingBug = e;
+    return null;
+  } finally {
+    setZsh(false);
+  }
+}
+
 // The debugger-spawn scan, under the earlier reading of a brace tag as well.
 // It reads spans as it did before #5515 (no heredoc queue): a queued orphan takes lines a real shell runs
 // (`echo $(cat <<EOF) x` then `claude --agent gsd-debugger` spawns it).
 function findDebuggerCliSpawnEitherWay(command) {
   orphanBodies = false;
   try {
-    const spawn = findDebuggerCliSpawn(command, 0);
+    const spawn = findDebuggerCliSpawn(command, 0) ?? findDebuggerCliSpawnGrouped(command);
     if (spawn !== null || !braceTagRead) return spawn;
     heredocBraceTags = false;
     try {

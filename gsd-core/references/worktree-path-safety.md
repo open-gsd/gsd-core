@@ -32,7 +32,9 @@ substitution produces a valid guard.
 step):** copy the guard below into the dispatched prompt inside a
 `<project_root_pin>` block, substituting `{PINNED_ROOT}` with the literal value
 of `$ORCHESTRATOR_WT` captured at execute_waves entry, shell-single-quoted:
-wrap the path in `'…'` and escape any embedded `'` as `'\''`. A path that
+wrap the path in `'…'` and escape any embedded `'` as `'\''`. The template has
+no quotes of its own, so the substituted value must carry them (`/tmp/my repo`
+goes in as `'/tmp/my repo'`); never insert the raw path. A path that
 cannot be quoted this way must halt the phase (surface a blocker) rather than
 ship a pin that could mis-parse. The comparison is git-vs-git on BOTH sides —
 `git -C` resolves the pinned path to its repo's canonical toplevel in git's
@@ -53,7 +55,7 @@ instead of surfacing as a bare `Actual root: <none>`.
 
 ```bash
 # gsd:guard=supplied-root-pin (#4254) — run before the first Edit/Write and before every commit.
-PINNED_ROOT='{PINNED_ROOT}'  # orchestrator build-time substitution — the only valid source of this value
+PINNED_ROOT={PINNED_ROOT}  # orchestrator build-time substitution — the only valid source of this value
 PIN_STAGE=''
 PIN_DIAG=''
 gsd_pin_fail() {
@@ -81,8 +83,9 @@ if [ -z "$BS" ]; then
   PIN_DIAG='backslash comparator generation failed (printf octal escape returned empty)'
   gsd_pin_fail
 fi
+# The unbound sentinel is split into quoted pieces so a replace-all of the placeholder cannot rewrite it.
 case "$PINNED_ROOT" in
-  ''|'{PINNED_ROOT}') PIN_STAGE=pin-unbound; gsd_pin_fail ;;  # empty or unexpanded pin — fail closed, never warn-and-proceed
+  ''|'{'PINNED_ROOT'}') PIN_STAGE=pin-unbound; gsd_pin_fail ;;  # empty or unexpanded pin — fail closed, never warn-and-proceed
   /*) ;;                                                     # absolute POSIX form
   [A-Za-z]:/*|[A-Za-z]:"$BS"*) ;;                            # Windows drive form, forward- or backslash-separated
   *) PIN_STAGE=form-gate; gsd_pin_fail ;;                    # relative pin — never trustworthy across cwds

@@ -43,14 +43,14 @@
       "reductionPct": 5.64
     },
     "agents/gsd-doc-classifier.md": {
-      "offTokens": 2901,
-      "onTokens": 2340,
-      "reductionPct": 19.34
+      "offTokens": 3053,
+      "onTokens": 2468,
+      "reductionPct": 19.16
     },
     "agents/gsd-doc-synthesizer.md": {
-      "offTokens": 3191,
-      "onTokens": 2768,
-      "reductionPct": 13.26
+      "offTokens": 4464,
+      "onTokens": 3992,
+      "reductionPct": 10.57
     },
     "agents/gsd-doc-verifier.md": {
       "offTokens": 3015,
@@ -169,8 +169,8 @@
     }
   },
   "aggregate": {
-    "offTokens": 126060,
-    "onTokens": 98795,
-    "reductionPct": 21.63
+    "offTokens": 127485,
+    "onTokens": 100147,
+    "reductionPct": 21.44
   }
 }

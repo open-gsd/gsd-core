@@ -378,6 +378,8 @@ build/
 /gsd-core/bin/lib/milestone-next-step.cjs
 # #5706: new module (milestone release map) — emitted artifact, never edited.
 /gsd-core/bin/lib/milestone-release-map.cjs
+# #6693: new module (ingest-docs dependency-cycle check) — emitted artifact, never edited.
+/gsd-core/bin/lib/ingest-docs.cjs
 /gsd-core/bin/lib/phase.cjs
 /gsd-core/bin/lib/verify.cjs
 /gsd-core/bin/lib/init.cjs
