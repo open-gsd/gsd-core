@@ -2,4 +2,4 @@
 type: Fixed
 pr: 6948
 ---
-**A plan with no record stays FAIL (`advisory`)** — a new `notes` field names unread record input. (#5354)
+**`tdd.review-checkpoint` names unread TDD Audit input in a `notes` field** — a plan with no record stays FAIL (`advisory`). (#5354)

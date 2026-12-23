@@ -2126,7 +2126,7 @@ gsd-tools commit-docs-guard disable
 gsd-tools check tdd-review-checkpoint <phase>
 ```
 
-Reviews the RED/GREEN/REFACTOR commits of each `type: tdd` plan in the phase and prints the review table as JSON. After a squash merge, the `## TDD Audit` table that the ship step records can pass a plan. With no surviving commits and no record, the row is FAIL.
+Reviews the RED/GREEN/REFACTOR commits of each `type: tdd` plan in the phase and prints the review table as JSON. After a squash merge, the `## TDD Audit` table that the ship step records can pass a plan. With no surviving commits and no record, the row is FAIL. A `notes` field names each record input that the command could not read.
 
 ### Workstreams
 
