@@ -23,7 +23,7 @@
  *   - checks 1/4/5 (completeness, protected content, boundary moves) are PR-diff-scoped:
  *     they compare the merged base that `tests/helpers/emitted-runtime.cjs`'s
  *     `resolveAttributionBase` returns, the same base the emitted-attribution gate uses (#6951),
- *     against HEAD.When no base ref resolves (a fresh clone, a shallow/detached CI context), they
+ *     against HEAD. When no base ref resolves (a fresh clone, a shallow/detached CI context), they
  *     skip cleanly — this is the ambient-run guard the dispatch brief calls out, and it is
  *     deliberately asymmetric with `readBoundaryMoveTrailers`'s own contract: THAT function
  *     throws on an uncomputable range because it is answering "did THIS PR declare its
