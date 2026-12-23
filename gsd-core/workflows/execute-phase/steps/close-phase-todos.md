@@ -9,6 +9,7 @@ shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 PENDING_DIR=".planning/todos/pending"
 COMPLETED_DIR=".planning/todos/completed"
 mkdir -p "$COMPLETED_DIR"
+PHASE_NUMBER="{phase_number}"
 PHASE_NUM="${PHASE_NUMBER}"
 #2576
 normalize_phase_num() {
@@ -34,6 +35,5 @@ fi
 
 No matching todo: skip silently. The block never blocks the phase, which `update_roadmap` has already
 marked complete. Its first line is the runtime launcher, which exits 1 when no gsd-tools resolves: then no
-todo moves and every one stays pending, where the inline block this replaced moved them and lost only the
-commit. Every earlier block of the run needs gsd-tools too, so that happens only if it went missing
-mid-run; re-run the step once it resolves.
+todo moves and every one stays pending. Every earlier block of the run needs gsd-tools too, so that happens
+only if it went missing mid-run; re-run the step once it resolves.
