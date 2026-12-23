@@ -20,7 +20,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs');
 const { setEnvForTest } = require('./helpers/isolated-env.cjs');
-const { git, gitWithEnv, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY } = require('./helpers/gate-tdd-git.cjs');
+const { git, commitDated, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY } = require('./helpers/gate-tdd-git.cjs');
 
 const fc = require('fast-check');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
@@ -187,7 +187,7 @@ function untrackedHistory(source, committed) {
   else {
     const date = typeof committed === 'function' ? committed(dir) : committed;
     // The commit date is the only input of the bound, so the fixture sets it: a past record needs no sleep.
-    gitWithEnv(dir, { GIT_COMMITTER_DATE: date }, 'commit', '-q', '--cleanup=verbatim', '-m', message);
+    commitDated(dir, date, message);
   }
   return dir;
 }
@@ -400,7 +400,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     if (born <= 0) return t.skip('no file creation time on this file system');
     // `app` is read first and holds the later commit.
     for (const [name, offset, row] of [['app', 20, [null, GREEN]], ['lib', 10, [RED, null]]]) {
-      gitWithEnv(path.join(root, name), { GIT_COMMITTER_DATE: `@${born + offset} +0000` }, 'commit', '-q', '--allow-empty', '--cleanup=verbatim', '-m', audit([row]));
+      commitDated(path.join(root, name), `@${born + offset} +0000`, audit([row]), '--allow-empty');
     }
     assert.equal(run(root).payload.rows[0].status, TDD_ROW_STATUS.PASS);
   });

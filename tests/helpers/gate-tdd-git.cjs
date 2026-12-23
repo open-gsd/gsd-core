@@ -22,6 +22,9 @@ function gitWithEnv(dir, override, ...args) {
 
 const git = (dir, ...args) => gitWithEnv(dir, {}, ...args);
 
+// A commit at a set committer date, with the message stored verbatim.
+const commitDated = (dir, date, message, ...flags) => gitWithEnv(dir, { GIT_COMMITTER_DATE: date }, 'commit', '-q', ...flags, '--cleanup=verbatim', '-m', message);
+
 function w(dir, rel, content) {
   fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
   fs.writeFileSync(path.join(dir, rel), content);
@@ -56,4 +59,4 @@ function tddProject(subjects) {
   return { dir, base };
 }
 
-module.exports = { git, gitWithEnv, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY };
+module.exports = { git, commitDated, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY };
