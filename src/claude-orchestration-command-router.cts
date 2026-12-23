@@ -73,12 +73,13 @@ interface RouterOpts {
   error: (msg: string, reason?: string) => void;
 }
 
-function usage(error: (msg: string, reason?: string) => void): void {
+function usage(error: (msg: string, reason?: string) => void, reason: string = io.ERROR_REASON.USAGE): void {
   error(
     'Usage: gsd-tools claude-orchestration <detect-backend|emit-workflow|resolve-wave-dispatch> [...]\n' +
     '  detect-backend [--runtime <id>] [--no-nested-dispatch]\n' +
     '  emit-workflow --waves <path> --run-id <id> [--phase-dir <dir>] [--budget <n>] [--executor-model <id>]\n' +
     '  resolve-wave-dispatch --waves <path> --run-id <id> [--runtime <id>] [--no-nested-dispatch] [--phase-dir <dir>] [--budget <n>] [--executor-model <id>]',
+    reason,
   );
 }
 
@@ -301,8 +302,10 @@ function routeClaudeOrchestrationCommand(opts: RouterOpts): void {
     cmdEmitWorkflow(args, ctx, raw, error);
   } else if (subcommand === 'resolve-wave-dispatch') {
     cmdResolveWaveDispatch(args, ctx, raw, error);
-  } else {
+  } else if (subcommand === undefined) {
     usage(error);
+  } else {
+    usage(error, io.ERROR_REASON.SDK_UNKNOWN_COMMAND);
   }
 }
 

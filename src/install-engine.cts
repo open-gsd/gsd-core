@@ -283,7 +283,7 @@ function rewriteProvisionedCorpusForRuntime(runtime: string, configDir: string, 
  *
  * Paths are relative to the gsd-core/ directory.
  */
-const USER_OWNED_ARTIFACTS: string[] = ['USER-PROFILE.md'];
+const USER_OWNED_ARTIFACTS: string[] = ['USER-PROFILE.md', 'USER-PROFILE.backup.md'];
 
 // ---------------------------------------------------------------------------
 // Conversion helpers

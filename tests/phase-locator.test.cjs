@@ -255,17 +255,20 @@ describe('findPhaseInternal: archived milestone phase lookup', () => {
     assert.ok(result.directory.startsWith('.planning/phases/'));
   });
 
-  test('searches most recent milestone first (reverse sort)', () => {
+  test('a number two archives hold is refused, never the most recent (ADR-7241 rule 2)', () => {
     tmpDir = createTempProject('gsd-pl-test-');
     // v1.2.0 archive has phase 03, v1.1.0 archive also has phase 03
     const v110 = path.join(tmpDir, '.planning', 'milestones', 'v1.1.0-phases');
     const v120 = path.join(tmpDir, '.planning', 'milestones', 'v1.2.0-phases');
     fs.mkdirSync(path.join(v110, '03-old'), { recursive: true });
     fs.mkdirSync(path.join(v120, '03-new'), { recursive: true });
-    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '3');
-    assert.ok(result !== null);
-    // v1.2.0 is more recent; reverse-sort means it's checked first
-    assert.strictEqual(result.archived, 'v1.2.0');
+    assert.strictEqual(phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '3'), null);
+    const record = phaseLocator.resolvePhase(stubProjectContext(tmpDir), '3');
+    assert.strictEqual(record.status, 'ambiguous');
+    assert.deepStrictEqual([...record.candidates].sort(), [
+      '.planning/milestones/v1.1.0-phases/03-old',
+      '.planning/milestones/v1.2.0-phases/03-new',
+    ]);
   });
 
   test('returns null when phase exists in neither active nor archive', () => {
@@ -483,15 +486,16 @@ describe('#2237: ambiguous phase-directory collision', () => {
     assert.ok(result.ambiguous_matches.includes('04-beta-feature'));
   });
 
-  test('findPhaseInternal propagates ambiguous result', () => {
+  test('findPhaseInternal refuses an ambiguous phase; the resolution record carries the candidates (ADR-7241 rule 2)', () => {
     tmpDir = createTempProject('gsd-pl-collision-');
     const phasesDir = path.join(tmpDir, '.planning', 'phases');
     fs.mkdirSync(path.join(phasesDir, '05-gamma'), { recursive: true });
     fs.mkdirSync(path.join(phasesDir, '05-delta'), { recursive: true });
-    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '5');
-    assert.ok(result, 'should return a result');
-    assert.strictEqual(result.found, false);
-    assert.ok(result.ambiguous_matches?.length >= 2);
+    assert.strictEqual(phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '5'), null,
+      'an ambiguous phase names no directory');
+    const record = phaseLocator.resolvePhase(stubProjectContext(tmpDir), '5');
+    assert.strictEqual(record.status, 'ambiguous');
+    assert.deepStrictEqual([...record.candidates].sort(), ['05-delta', '05-gamma']);
   });
 
   test('single match still resolves normally (no false positive)', () => {

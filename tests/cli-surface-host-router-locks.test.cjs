@@ -348,8 +348,8 @@ const CASES_B2 = [
   {"id":"rl invoke noslug","argv":["review-lane","invoke"],"expect":{"exit":1,"reason":"usage","shape":"empty","message":"missing required flag --slug"}},
   {"id":"rl invoke unknown slug","argv":["review-lane","invoke","--slug","nope"],"expect":{"exit":0,"reason":null,"shape":"keys:detail,ok,reason,slug"}},
   {"id":"rl invoke explicit","argv":["review-lane","invoke","--slug","nope","--explicit","--as","x","--model","m","--agent","a","--prompt-file","p.md"],"expect":{"exit":0,"reason":null,"shape":"keys:detail,ok,reason,slug"}},
-  {"id":"rl bogus","argv":["review-lane","bogus"],"expect":{"exit":1,"reason":"unknown","shape":"empty"}},
-  {"id":"rl none","argv":["review-lane"],"expect":{"exit":1,"reason":"unknown","shape":"empty"}},
+  {"id":"rl bogus","argv":["review-lane","bogus"],"expect":{"exit":1,"reason":"sdk_unknown_command","shape":"empty"}},
+  {"id":"rl none","argv":["review-lane"],"expect":{"exit":1,"reason":"usage","shape":"empty"}},
   {"id":"as bare","argv":["agent-skills","gsd-executor"],"expect":{"exit":0,"reason":null,"shape":"empty"}},
   {"id":"as json after","argv":["agent-skills","gsd-executor","--json"],"expect":{"exit":0,"reason":null,"shape":"keys:agent_payload_variant,agent_type,block,configured,degraded,reason,skills_count,source,value,warnings"}},
   {"id":"as json before","argv":["agent-skills","--json","gsd-executor"],"expect":{"exit":0,"reason":null,"shape":"keys:agent_payload_variant,agent_type,block,configured,degraded,reason,skills_count,source,value,warnings"}},
@@ -492,6 +492,13 @@ const CASES_B2 = [
   {"id":"pb budget instructions reports roadmap next","argv":["prompt-budget","--budget","10","--instructions-file","instr.md"],"files":{"instr.md":"instructions\n"},"expect":{"exit":1,"reason":"usage","shape":"empty","message":"missing required flag --roadmap-file"}},
   {"id":"pb budget instructions roadmap reports plan next","argv":["prompt-budget","--budget","10","--instructions-file","instr.md","--roadmap-file","road.md"],"files":{"instr.md":"instructions\n","road.md":"# Roadmap\n"},"expect":{"exit":1,"reason":"usage","shape":"empty","message":"missing required flag --plan-file"}},
   {"id":"re dup effort first wins high then low","argv":["resolve-execution","gsd-executor","--effort","high","--effort","low"],"expect":{"exit":0,"reason":null,"shape":"keys:effort,effort_clamp_reason,effort_clamped,effort_effective,effort_effective_source,effort_param,effort_propagation,effort_rendered,effort_requested,fast_mode,fast_mode_supported,model,profile","json":{"effort":"high"}}},
+  {"id":"eval.score bare is a typed usage refusal that keeps exit 1","argv":["eval.score"],"expect":{"exit":1,"reason":"usage","shape":"empty","message":"Usage: gsd-tools query eval.score"}},
+  {"id":"eval.score covered above total is a typed usage refusal","argv":["eval.score","--covered","3","--total","2","--infra","ok,ok,ok,ok,ok"],"expect":{"exit":1,"reason":"usage","shape":"empty","message":"Invalid eval.score domain"}},
+  {"id":"eval.score bad infra token is a typed usage refusal","argv":["eval.score","--covered","1","--total","2","--infra","ok,ok,ok,ok,bad"],"expect":{"exit":1,"reason":"usage","shape":"empty","message":"Invalid eval.score infra token: bad"}},
+  {"id":"worktree cleanup-wave without a manifest is a typed usage refusal that keeps exit 2","argv":["worktree","cleanup-wave"],"expect":{"exit":2,"reason":"usage","shape":"empty","message":"Usage: worktree cleanup-wave --manifest"}},
+  {"id":"claude-orchestration bare is a typed usage refusal","argv":["claude-orchestration"],"expect":{"exit":1,"reason":"usage","shape":"empty","message":"Usage: gsd-tools claude-orchestration"}},
+  {"id":"claude-orchestration unknown subcommand is sdk_unknown_command","argv":["claude-orchestration","zz-not-a-subcommand"],"expect":{"exit":1,"reason":"sdk_unknown_command","shape":"empty","message":"Usage: gsd-tools claude-orchestration"}},
+  {"id":"review-scope bare is a typed usage refusal","argv":["review-scope"],"expect":{"exit":1,"reason":"usage","shape":"empty","message":"Usage: review-scope"}},
 ];
 
 function runCommand(argv, cwd) {

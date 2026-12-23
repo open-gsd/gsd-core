@@ -100,6 +100,18 @@ separate registry to maintain — a pair is registered by existing on disk.
    See `CONTRIBUTING.md`'s "Editing shipped content" section for the trailer mechanism's
    general shape.
 
+   The merge-queue squash context reads the same declarations from the test commit's
+   message body (#7287): the queue's test commit for a squash-merge repo is a single
+   commit whose parent is the base tip, with the PR title plus the PR's concatenated
+   commit bodies as its message — the declaring commit is not its ancestor, and the
+   declaration text survives only column-0 mid-message. When `merge-base..HEAD` is
+   exactly that one commit, the reader also collects strict-format
+   `Boundary-Move-Declared:` lines from its message body and feeds them through the
+   same parser; a multi-commit range (an ordinary PR context) is not scanned, so an
+   already-merged squash commit in a wider range can never lend its declaration.
+   Fail-closed is preserved: an uncomputable range still throws, and a message with
+   no declaration lines still fails.
+
 Checks 1 and 4–5 read `merge-base..HEAD`, never `base..HEAD` (two-dot) — the same correction
 ADR-3942 made for its own trailer range, for the same reason: a two-dot range would let the
 set of commits being checked and the set of files being diffed disagree about what "this PR"

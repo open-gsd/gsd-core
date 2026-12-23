@@ -1694,7 +1694,7 @@ function cmdWorktreeCleanupWave(ctx: ProjectContext, args: string[] = []): void 
   const manifestFlagIndex = args.indexOf('--manifest');
   const manifestPath = manifestFlagIndex >= 0 ? args[manifestFlagIndex + 1] : '';
   if (!manifestPath) {
-    process.stderr.write('Usage: worktree cleanup-wave --manifest <path>\n');
+    ioMod.writeUsageRefusal((s) => process.stderr.write(s), 'Usage: worktree cleanup-wave --manifest <path>\n');
     process.exitCode = 2;
     return;
   }
@@ -1995,7 +1995,7 @@ function cmdWorktreeRecordAgent(ctx: ProjectContext, args: string[] = [], deps: 
 
   const manifestPath = flag('--manifest');
   if (!manifestPath) {
-    writeErr('Usage: worktree record-agent --manifest <path> --agent-id <id> --path <worktree> --branch <branch> --base <sha> [--files "<space-separated paths>"] [--deletions "<space-separated paths>"]\n');
+    ioMod.writeUsageRefusal(writeErr, 'Usage: worktree record-agent --manifest <path> --agent-id <id> --path <worktree> --branch <branch> --base <sha> [--files "<space-separated paths>"] [--deletions "<space-separated paths>"]\n');
     process.exitCode = 2;
     return { ok: false, reason: 'usage', entry: null };
   }
@@ -2292,7 +2292,7 @@ function cmdWorktreeCreate(ctx: ProjectContext, args: string[] = [], deps: Recor
 
   const manifestPath = flag('--manifest');
   if (!manifestPath) {
-    writeErr('Usage: worktree create --manifest <path> --agent-id <id> --path <worktree> --branch <branch> --base <sha> --root <dir> [--files "<space-separated paths>"] [--deletions "<space-separated paths>"]\n');
+    ioMod.writeUsageRefusal(writeErr, 'Usage: worktree create --manifest <path> --agent-id <id> --path <worktree> --branch <branch> --base <sha> --root <dir> [--files "<space-separated paths>"] [--deletions "<space-separated paths>"]\n');
     process.exitCode = 2;
     return { ok: false, reason: 'usage' };
   }
@@ -3431,7 +3431,7 @@ function cmdWorktreeWorkerRecord(ctx: ProjectContext, args: string[] = [], deps:
   const logFile = flag('--log-file');
   const executorRuntime = flag('--executor-runtime');
   if (!worktreePath || !pidText || !plan || !summaryPath) {
-    writeErr('Usage: worktree worker-record --path <worktree> --pid <pid> --plan <plan_number> --summary-path <path> [--log-file <path>] [--executor-runtime <runtime>]\n');
+    ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-record --path <worktree> --pid <pid> --plan <plan_number> --summary-path <path> [--log-file <path>] [--executor-runtime <runtime>]\n');
     process.exitCode = 2;
     return;
   }
@@ -3548,7 +3548,7 @@ function cmdWorktreeWorkerStatus(ctx: ProjectContext, args: string[] = [], deps:
   const worktreePath = flag('--path');
   const root = flag('--root');
   if (!worktreePath === !root) { // exactly one of the two
-    writeErr('Usage: worktree worker-status (--path <worktree> | --root <worktrees-dir>)\n');
+    ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-status (--path <worktree> | --root <worktrees-dir>)\n');
     process.exitCode = 2;
     return;
   }
@@ -3604,7 +3604,7 @@ function cmdWorktreeWorkerComplete(ctx: ProjectContext, args: string[] = [], dep
   const exitText = flag('--exit-code');
   const note = flag('--note');
   if (!worktreePath || !exitText) {
-    writeErr('Usage: worktree worker-complete --path <worktree> --exit-code <n> [--note <recovery info>]\n');
+    ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-complete --path <worktree> --exit-code <n> [--note <recovery info>]\n');
     process.exitCode = 2;
     return;
   }

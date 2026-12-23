@@ -41,6 +41,8 @@ On a non-`converged` exit, everything above that line is for the person: the fin
 
 **A missing `CONVERGENCE_STATUS` line is not success.** If the run died earlier (for example a bad `--on-escalation` value, which is refused before cycle 1 with `'ask' or 'exit'`), treat the absence as "could not look", not "nothing to report".
 
+**A research stop also ends the run with no status line.** If plan-phase prints `PLANNING STOPPED: research questions need a user ruling`, when the loop first plans or when it replans, a research question needs a user ruling that no review cycle can supply: the run displays that line and a replan line, then exits without converging. The plans stay on disk, and a re-run skips initial planning while they exist, so it can converge without the plan checker raising the question again. Rule the question, then run `/gsd-plan-phase 3` and choose Replan from scratch before you run `/gsd-plan-review-convergence` again.
+
 ---
 
 ## Assembling the cycle yourself

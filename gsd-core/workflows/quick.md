@@ -427,8 +427,17 @@ fi
 # (`none` also clears the stored harnessFlag, since none applies to sequential
 # dispatch). Best-effort: a write failure here must never fail the task — the
 # guards' own sentinel-absent fallback is safe, just less precise.
-gsd_run query dispatch-isolation --raw --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} >/dev/null 2>&1 || true
+# `--phase "quick-${quick_id}"` keys the record to this quick run (#6596); the executor
+# prompt below opens with the matching `[gsd:dispatch phase="quick-${quick_id}"]` marker,
+# so a recorded `none` still governs the run's later executors after the trust window.
+gsd_run query dispatch-isolation --raw ${quick_id:+--phase} ${quick_id:+"quick-${quick_id}"} --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} >/dev/null 2>&1 || true
 ```
+
+**Sequential-dispatch check (#6594):** when `ISOLATION=none` (including the auto-degrade above),
+read and execute the "Sequential-dispatch check" section of
+`gsd-core/workflows/execute-phase/steps/sequential-root-pin.md` before the `Agent()` call below.
+On `PROTECTED_SEQUENTIAL_DISPATCH`, ask its one question (plain-text list under `TEXT_MODE`) and
+do not dispatch until the check passes.
 
 Capture current HEAD before spawning (used for worktree branch check):
 ```bash
@@ -447,6 +456,7 @@ Spawn gsd-executor with plan reference:
 ```
 Agent(
   prompt="
+[gsd:dispatch phase="quick-${quick_id}"]
 Execute quick task ${quick_id}.
 <workstream>GSD_WS="{GSD_WS}"</workstream>
 ${RESUME_STAGE === 'execute' ? 'This run resumes the task: a plan task that a commit on this branch already implements (its message names ' + quick_id + ' and that task; another task can share the id) is done; check it, do not redo it.' : ''}

@@ -395,7 +395,7 @@ describe('#3164 — find-phase: milestone-archive layout', () => {
     assert.strictEqual(JSON.parse(result.output).found, true);
   });
 
-  test('find-phase searches milestone archives in deterministic sorted order', () => {
+  test('find-phase refuses a number two milestone archives hold and names both (ADR-7241 rule 2)', () => {
     // eslint-disable-next-line local/no-raw-rmsync-in-tests -- mid-test setup: removing phases subdirectory to establish milestone-archive layout
     fs.rmSync(path.join(tmpDir, '.planning', 'phases'), { recursive: true, force: true });
 
@@ -410,8 +410,14 @@ describe('#3164 — find-phase: milestone-archive layout', () => {
     const result = runGsdTools('find-phase 64', tmpDir);
     assert.ok(result.success);
     const out = JSON.parse(result.output);
-    assert.strictEqual(out.found, true);
-    assert.strictEqual(out.directory, '.planning/milestones/v1.2-phases/64-from-12');
+    assert.strictEqual(out.found, false);
+    assert.strictEqual(out.directory, null);
+    assert.deepStrictEqual([...out.ambiguous_matches].sort(), [
+      '.planning/milestones/v1.10-phases/64-from-110',
+      '.planning/milestones/v1.2-phases/64-from-12',
+    ]);
+    // Version order, not string order: 1.2 before 1.10.
+    assert.deepStrictEqual(out.searched_directories, ['.planning/milestones/v1.2-phases', '.planning/milestones/v1.10-phases']);
   });
 
   test('find-phase not-found payload includes searched_directories', () => {

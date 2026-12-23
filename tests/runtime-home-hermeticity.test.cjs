@@ -22,8 +22,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { runNode, formatSeamResult, OUTCOME } = require('./helpers/process-seam.cjs');
-const { INSTALL_TIMEOUT_MS, QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runNode, runSeamAsync, formatSeamResult, OUTCOME } = require('./helpers/process-seam.cjs');
+const { QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, cleanup, TEST_HOME_SANDBOX_MARKER, CONFIG_LOCATION_ENV_KEYS } = require('./helpers.cjs');
 const { isolatedEnv, homePair } = require('./helpers/isolated-env.cjs');
 
@@ -112,11 +112,15 @@ function tapSummaryCount(stdout, label) {
   return m ? Number(m[1]) : null;
 }
 
-function runTarget({ file, namePattern }, env) {
+// #7259: run each target `node --test` child asynchronously without a fixed
+// wall-clock kill bound (INSTALL_TIMEOUT_MS was sized for a single installer
+// run, not a multi-test child on a loaded host). runSeamAsync closes stdin and
+// keeps the seam's offline / non-interactive env defaults.
+async function runTarget({ file, namePattern }, env) {
   const args = ['--test', '--test-reporter=tap'];
   if (namePattern) args.push(`--test-name-pattern=${namePattern}`);
   args.push(path.join(__dirname, file));
-  const result = runNode(args, { cwd: ROOT, env, timeoutMs: INSTALL_TIMEOUT_MS });
+  const result = await runSeamAsync(process.execPath, args, { cwd: ROOT, env });
   return {
     result,
     pass: tapSummaryCount(result.stdout, 'pass'),
@@ -144,17 +148,19 @@ describe('#6034 migrated runtime-home tests are hermetic against a hostile host'
   });
 
   for (const target of TARGETS) {
-    test(`${target.file} passes under the hostile env, with the same pass count as a clean host`, () => {
-      const clean = runTarget(target, cleanEnv());
+    test(`${target.file} passes under the hostile env, with the same pass count as a clean host`, async () => {
+      const clean = await runTarget(target, cleanEnv());
       const cleanTail = clean.result.stdout.slice(-3000);
-      assert.equal(clean.fail, 0, `${formatSeamResult(clean.result)}\n${cleanTail}`);
+      assert.equal(clean.result.outcome, OUTCOME.EXITED, `${clean.result.summary}\n${cleanTail}`);
+      assert.equal(clean.result.exitCode, 0, `${clean.result.summary}\n${cleanTail}`);
+      assert.equal(clean.fail, 0, `${clean.result.summary}\n${cleanTail}`);
       assert.ok(clean.pass > 0, `${target.file}: no tests executed on the clean host`);
 
-      const hostile = runTarget(target, hostileEnv().env);
+      const hostile = await runTarget(target, hostileEnv().env);
       const tail = hostile.result.stdout.slice(-3000);
-      assert.equal(hostile.result.outcome, OUTCOME.EXITED, `${formatSeamResult(hostile.result)}\n${tail}`);
-      assert.equal(hostile.result.exitCode, 0, `${formatSeamResult(hostile.result)}\n${tail}`);
-      assert.equal(hostile.fail, 0, `${formatSeamResult(hostile.result)}\n${tail}`);
+      assert.equal(hostile.result.outcome, OUTCOME.EXITED, `${hostile.result.summary}\n${tail}`);
+      assert.equal(hostile.result.exitCode, 0, `${hostile.result.summary}\n${tail}`);
+      assert.equal(hostile.fail, 0, `${hostile.result.summary}\n${tail}`);
       assert.equal(hostile.pass, clean.pass, `${target.file}: pass count differs between clean and hostile host`);
     });
   }
