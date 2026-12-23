@@ -58,7 +58,7 @@ When `gsd_run` cannot run, the executor checks the root and the branch with sing
 
 ### 4. One git command per Bash call
 
-The executor runs each git command it composes on its own, and the planner writes `<automated>` verify steps as single commands: one `git diff --quiet -- <paths…>` in place of a loop of `git diff --quiet -- <path>`.
+The executor runs each git command it composes on its own, and the planner writes `<automated>` verify steps as single commands: one `git diff --quiet HEAD -- <paths…>` in place of a loop of `git diff --quiet -- <path>`. With `HEAD` it sees a staged change as well as an unstaged one; it does not see a change an earlier task already committed. This also stands in for the issue's `git diff --name-only <base>` wording.
 
 ## Alternatives considered
 
