@@ -646,8 +646,8 @@ function negotiateHostCapabilities(
  * #6119: a host that passes all three may still have to flatten. `backgroundSurvivesHeadless`
  * records whether background-dispatched work outlives a one-shot (headless) run. Claude Code
  * documents that under `claude -p` it stops background work at a ceiling after the final turn
- * (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`) while the process still exits 0, and it documents no
- * signal that tells a `-p` session from an interactive one. So any present value other than
+ * (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`) while the process still exits 0. GSD reads no signal,
+ * for any host, that tells a one-shot run from an interactive one. So any present value other than
  * `true` (`false`, `'undocumented'`, or a malformed one) flattens in every session. The axis is
  * optional: a descriptor that does not declare it keeps the verdict the other axes give (cursor
  * stays background-eligible). See docs/research/2026-11-19-claude-code-survivability-signal.md.

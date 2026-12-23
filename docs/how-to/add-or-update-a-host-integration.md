@@ -62,7 +62,7 @@ axis. It validates, but `negotiateHostCapabilities` **fail-closes** on it (degra
 restrictive known value) — so it is always safe and never a silent capability claim. A dispatch
 boolean, `maxDepth`, `isolation`, or `maxConcurrency` may also be `"undocumented"`.
 
-**`backgroundSurvivesHeadless` is the one dispatch field where leaving it out differs from
+**`backgroundSurvivesHeadless` is the one optional dispatch field where leaving it out differs from
 `undocumented`:** `undocumented` flattens, and an omitted field leaves the verdict to the other
 fields. Always write it in a new descriptor. Omit it only in a descriptor that predates the field
 (#6119). If that host can background (`cursor` today), record what you searched in its matrix
