@@ -1,7 +1,7 @@
 # Executor Extended Examples
 
-> Reference file for gsd-executor agent. Loaded on-demand via `@` reference.
-> For sub-200K context windows, this content is stripped from the agent prompt and available here for on-demand loading.
+> Reference file for gsd-executor agent. Referenced by an `@` line.
+> Where the install does not copy this text into the agent, it can be read from here when needed.
 
 ## Deviation Rule Examples
 
