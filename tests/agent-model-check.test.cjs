@@ -880,6 +880,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
       return load.call(this, request, ...rest);
     });
     succeeded(initQuick('sess-noload'));
+    assert.equal(carryStore().peekInitWorkstream(ctxAt(project), 'sess-noload', PIN), null, 'the guard module never loaded, so no carry');
   });
 
   test('init --ws naming a symlinked workstream directory carries it', (t) => {
