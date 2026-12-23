@@ -128,7 +128,9 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 (find "${PLANNING_ROOT}/phases" -name "*-UAT.md" -type f 2>/dev/null || true)
 ```
 
-**If active sessions exist AND no $ARGUMENTS provided:**
+A phase argument is what `$ARGUMENTS` holds apart from `--ws <name>`.
+
+**If active sessions exist AND no phase argument:**
 
 Read each file's frontmatter (status, phase) and Current Test section.
 
@@ -150,12 +152,12 @@ Wait for user response.
 - If user replies with number (1, 2) → Load that file, go to `resume_from_file`
 - If user replies with phase number → Treat as new session, go to `create_uat_file`
 
-**If active sessions exist AND $ARGUMENTS provided:**
+**If active sessions exist AND a phase argument:**
 
 Check if session exists for that phase. If yes, offer to resume or restart.
 If no, continue to `create_uat_file`.
 
-**If no active sessions AND no $ARGUMENTS:**
+**If no active sessions AND no phase argument:**
 
 ```
 No active UAT sessions.
@@ -163,7 +165,7 @@ No active UAT sessions.
 Provide a phase number to start testing (e.g., /gsd:verify-work 4)
 ```
 
-**If no active sessions AND $ARGUMENTS provided:**
+**If no active sessions AND a phase argument:**
 
 Continue to `create_uat_file`.
 </step>
