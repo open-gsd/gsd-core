@@ -3268,6 +3268,17 @@ function milestoneCompleteCore(
     : { content: reassemble(body), updated };
 }
 
+/**
+ * #6922: the `Last Activity` line holds the date and the description, so a bare
+ * date written to it keeps the description. Shared by `patch` and `update`.
+ */
+function keepActivityDescription(body: string, field: string, value: string): string {
+  if (field.toLowerCase() !== 'last activity' || leadingCalendarDate(value) !== value) return value;
+  const current = stateExtractField(body, field);
+  const { date, description } = parseProseLastActivityField(current);
+  return current && date && description ? value + current.slice(date.length) : value;
+}
+
 // ----------------------------------------------------------------------------
 // patch — intent implementation (Phase 6)
 // ----------------------------------------------------------------------------
@@ -3360,7 +3371,7 @@ function patchCore(
       // the value matched (#4488), as stateReplaceField reports it.
       replaced = inSession !== body || sessionSourceExists(body, sessionWriteLabels) ? inSession : null;
     } else {
-      replaced = stateReplaceField(body, field, value);
+      replaced = stateReplaceField(body, field, keepActivityDescription(body, field, value));
     }
     if (replaced !== null) {
       body = replaced;
@@ -3441,14 +3452,7 @@ function updateCore(
     // A field already holding the value matched; unchanged with no field is the miss (#4488).
     result = replaced !== body || sessionSourceExists(body, sessionWriteLabels) ? replaced : null;
   } else {
-    let value = intent.value;
-    // #6922: this line holds the date and the description; a bare date keeps the description.
-    if (intent.field.toLowerCase() === 'last activity' && leadingCalendarDate(value) === value) {
-      const current = stateExtractField(body, intent.field);
-      const { date, description } = parseProseLastActivityField(current);
-      if (current && date && description) value += current.slice(date.length);
-    }
-    result = stateReplaceField(body, intent.field, value);
+    result = stateReplaceField(body, intent.field, keepActivityDescription(body, intent.field, intent.value));
   }
   if (result === null) {
     // #3699 case D — the frontmatter fallback.

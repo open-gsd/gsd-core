@@ -24382,8 +24382,8 @@ describe('#7010: CLI state add-decision treats frontmatter current_phase null/~ 
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// #6922 — `state update "Last Activity" <date>` keeps the description that
-// shares the body line, and the frontmatter key derived from it.
+// #6922 — a date-only `Last Activity` write (`state update`, `state patch`) keeps
+// the description that shares the body line, and the key derived from it.
 // ─────────────────────────────────────────────────────────────────────────────
 describe('#6922: a date-only Last Activity update keeps the description', () => {
   const OLD = '2026-01-10';
@@ -24449,6 +24449,19 @@ describe('#6922: a date-only Last Activity update keeps the description', () => 
     assertLine(plain(NEW, 'new text'));
     assert.strictEqual(readFm().last_activity_desc, 'new text');
   });
+
+  for (const [label, value, date, desc] of [
+    ['a new date', NEW, NEW, DESC],
+    ['the same date', OLD, OLD, DESC],
+    ['a value with its own description', `${NEW} — new text`, NEW, 'new text'],
+  ]) {
+    test(`state patch with ${label} writes the expected description`, () => {
+      seed(plain(OLD, DESC));
+      run(['state', 'patch', '--Last Activity', value]);
+      assertLine(plain(date, desc));
+      assert.strictEqual(readFm().last_activity_desc, desc);
+    });
+  }
 
   test('no description is invented when there is none', () => {
     seed(`Last activity: ${OLD}`, null);
