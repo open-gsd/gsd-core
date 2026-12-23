@@ -5214,8 +5214,8 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
   });
 
   // The same store seeds projects of every runtime. Where executors cannot be
-  // isolated, the dispatch gate stops on any use_worktrees but `false`, so only
-  // `false` is copied there. Each command that creates config.json is a row.
+  // isolated, the dispatch gate stops on `true`, so only `false` is copied there.
+  // Each command that creates config.json is a row.
   const CREATORS = [
     ['config-new-project', ['config-new-project', '{}']],
     ['config-ensure-section', ['config-ensure-section']],
@@ -5242,6 +5242,34 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
         assert.strictEqual(Object.hasOwn(workflow, 'use_worktrees'), copied);
         if (copied) assert.strictEqual(workflow.use_worktrees, stored);
         assert.deepStrictEqual(home.read(), contents, 'the shared store is unchanged');
+      });
+    }
+  }
+
+  // The dispatch gate reads a workstream's runtime from the root config when the
+  // workstream sets none, so its new config follows that runtime, not the
+  // install's (claude here, the default), and a `runtime` choice outranks both.
+  for (const { root, choice, copied } of [
+    { root: 'cline', copied: false },
+    { root: 'codex', copied: true },
+    { root: 'codex', choice: 'cline', copied: false },
+    { root: 'cline', choice: 'codex', copied: true },
+  ]) {
+    for (const [command, args] of choice ? [[CREATORS[0][0], ['config-new-project', JSON.stringify({ runtime: choice })]]] : CREATORS) {
+      const title = `${command} for a workstream under a ${root} root config${choice ? ` with runtime ${choice} chosen` : ''}`;
+      test(`${title} ${copied ? 'copies' : 'leaves out'} a stored use_worktrees: true`, (t) => {
+        const home = defaultsHome(t, { workflow: { use_worktrees: true } });
+        const projectDir = tempProject(t);
+        fs.mkdirSync(path.join(projectDir, '.planning', 'workstreams', 'lane'), { recursive: true });
+        fs.writeFileSync(path.join(projectDir, '.planning', 'config.json'), JSON.stringify({ runtime: root }));
+        const env = { ...home.env, GSD_RUNTIME: '' };
+        const created = runGsdTools([...args, '--ws', 'lane'], projectDir, env);
+        assert.ok(created.success, created.error);
+        const config = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'workstreams', 'lane', 'config.json'), 'utf-8'));
+        assert.strictEqual(valueAt(config, 'workflow.use_worktrees'), copied ? true : undefined);
+        const isolation = runGsdTools(['query', 'inspect-dispatch-isolation', '--raw', '--ws', 'lane'], projectDir, env);
+        assert.ok(isolation.success, isolation.error);
+        assert.strictEqual(isolation.output !== 'none', copied, 'the gate reads the same runtime');
       });
     }
   }
@@ -5716,7 +5744,7 @@ describe('#5681: config-save-defaults reports lock failures through error()', ()
 
   // A lock held by another live process is refused with its holder's pid: those
   // rows hold the lock with a process they spawn, so they live in
-  // config.platform.test.cjs.
+  // config.process.test.cjs.
 
   // A lock file whose contents name no owner (a crash between creating it and
   // writing its payload) is never reclaimed, so the refusal names the file.

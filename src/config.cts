@@ -45,7 +45,7 @@ import { isSecretKey, maskIfSecret, maskSecret } from './secrets.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- model-resolver exports through `export =` (#5329)
 import modelResolver = require('./model-resolver.cjs');
 const { hasNativeModelAliases } = modelResolver;
-import { resolveActiveRuntime } from './runtime-slash.cjs';
+import { resolveActiveRuntime, resolveRuntime } from './runtime-slash.cjs';
 import { normalizeConfiguredDefaultReviewers, INSTANCE_NAME_PATTERN, KNOWN_REVIEWER_SLUGS } from './review-reviewer-selection.cjs';
 import { migrateOnDisk, granularityForDepth } from './configuration.cjs';
 import { COMMIT_TIMEOUT_MAX_MS, isValidCommitTimeoutMs } from './git-commit-timeout.cjs';
@@ -381,8 +381,10 @@ function runtimeIsolation(runtime: string): string {
  * Uses the canonical `git` namespace for branching keys (consistent with VALID_CONFIG_KEYS
  * and the settings workflow). loadConfig() handles both flat and nested formats, so this
  * is backward-compatible with existing projects that have flat keys.
+ *
+ * `projectRoot` is where a config that already sets `runtime` is read from.
  */
-function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectConfigPlan {
+function planNewProjectConfig(userChoices: Record<string, unknown>, projectRoot: string): NewProjectConfigPlan {
   const choices = userChoices || {};
   let defaultsRewrite: NewProjectConfigPlan['defaultsRewrite'] = null;
   // #4976: the GSD-owned store resolves exactly as the config loader resolves
@@ -508,12 +510,14 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
   // #5681: the store is shared by every runtime on the machine, and a
   // `use_worktrees` saved from one that can isolate executors must not reach a
   // project created on one that cannot: there the dispatch isolation gate stops
-  // on anything but `false`. Left out, the key takes that runtime's default, and
-  // an explicit choice below still sets it.
+  // on `true`. Left out, the workflows' own default applies, and an explicit choice
+  // below still sets it. The runtime is the one the gate will read: a workstream's
+  // config takes the root config's `runtime` unless it is given one.
   const defaultsWorkflow: Record<string, unknown> = { ...(ud['workflow'] || {}) };
   const storedWorktrees = defaultsWorkflow['use_worktrees'];
-  if (storedWorktrees !== undefined && storedWorktrees !== false && runtimeIsolation(activeRuntime) === 'none') {
-    delete defaultsWorkflow['use_worktrees'];
+  if (storedWorktrees !== undefined && storedWorktrees !== false) {
+    const dispatchRuntime = choices['runtime'] === undefined ? resolveRuntime(projectRoot) : activeRuntime;
+    if (runtimeIsolation(dispatchRuntime) === 'none') delete defaultsWorkflow['use_worktrees'];
   }
 
   // Three-level deep merge: hardcoded <- userDefaults <- choices
@@ -624,8 +628,8 @@ function persistDefaultsRewrite(plan: NewProjectConfigPlan): void {
  * carries. For callers that write the config unconditionally; one that may not
  * (a `--dry-run`) plans with `planNewProjectConfig` and persists only on write.
  */
-function buildNewProjectConfig(userChoices: Record<string, unknown>): Record<string, unknown> {
-  const plan = planNewProjectConfig(userChoices);
+function buildNewProjectConfig(userChoices: Record<string, unknown>, projectRoot: string): Record<string, unknown> {
+  const plan = planNewProjectConfig(userChoices, projectRoot);
   persistDefaultsRewrite(plan);
   return plan.config;
 }
@@ -818,7 +822,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
     return;
   }
 
-  const plan = planNewProjectConfig(checkedChoices);
+  const plan = planNewProjectConfig(checkedChoices, ctx.projectRoot);
   const config = plan.config;
 
   if (dryRun) {
@@ -1243,7 +1247,7 @@ function ensureConfigFile(ctx: ProjectContext): { created: boolean; reason?: str
     return { created: false, reason: 'already_exists' };
   }
 
-  const config = buildNewProjectConfig({});
+  const config = buildNewProjectConfig({}, ctx.projectRoot);
 
   try {
     platformWriteSync(configPath, JSON.stringify(config, null, 2));
