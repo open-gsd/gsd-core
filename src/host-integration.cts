@@ -647,10 +647,10 @@ function negotiateHostCapabilities(
  * records whether background-dispatched work outlives a one-shot (headless) run. Claude Code
  * documents that under `claude -p` it stops background work at a ceiling after the final turn
  * (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`) while the process still exits 0, and it documents no
- * signal that tells a `-p` session from an interactive one. So `false` (or `'undocumented'`)
- * flattens in every session. The axis is optional: it records a documented hazard, so a
- * descriptor that does not declare it keeps the verdict the other axes give (cursor stays
- * background-eligible). See docs/research/2026-11-19-claude-code-survivability-signal.md.
+ * signal that tells a `-p` session from an interactive one. So any present value other than
+ * `true` (`false`, `'undocumented'`, or a malformed one) flattens in every session. The axis is
+ * optional: a descriptor that does not declare it keeps the verdict the other axes give (cursor
+ * stays background-eligible). See docs/research/2026-11-19-claude-code-survivability-signal.md.
  *
  * The depth-budget test mirrors the convention already used elsewhere in the codebase:
  * `degradationFor` (same file) treats `nested && depth >= 2` as full-depth, `maxDepth === 1`
@@ -689,10 +689,10 @@ function shouldFlattenDispatch(dispatch: UnvalidatedDispatch): boolean {
   const depth = typeof dispatch.maxDepth === 'number' && Number.isFinite(dispatch.maxDepth) ? dispatch.maxDepth : 0;
   const depthSufficient = depth < 0 || depth > 1;
   if (!depthSufficient) return true;
-  // #6119: background work that a one-shot run can stop must not be backgrounded, since no
-  // documented signal says which kind of session this is. Absent: no hazard on record.
+  // #6119: background work that a one-shot run can stop must not be backgrounded, since GSD
+  // reads no signal that says which kind of session this is. Absent: the other axes decide.
   const survival = dispatch.backgroundSurvivesHeadless;
-  return survival === false || survival === 'undocumented';
+  return survival !== undefined && survival !== true;
 }
 
 // ---------------------------------------------------------------------------
