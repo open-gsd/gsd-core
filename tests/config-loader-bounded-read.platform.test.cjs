@@ -2748,9 +2748,24 @@ describe('#7129 generate-claude-md / generate-claude-profile with a special --ou
     });
 
     test(`${name} --output /dev/null (a user-chosen device) exits 0`, () => {
-      assertExitedByItself(run([...argv, '--output', '/dev/null']));
+      const r = run([...argv, '--output', '/dev/null']);
+
+      assertExitedByItself(r);
+      assert.strictEqual(JSON.parse(r.stdout).action, 'created');
     });
   }
+
+  test('a configured claude_md_path of /dev/null is refused and named', () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ claude_md_path: '/dev/null' }));
+
+    for (const [, argv] of COMMANDS) {
+      const r = run(argv);
+
+      assertExited(r);
+      assert.strictEqual(r.exitCode, 1, r.summary);
+      assert.match(r.stderr, /ENXIO: \/dev\/null is not a regular file/);
+    }
+  });
 
   test('a config-derived target that is a FIFO is refused without blocking', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ claude_md_path: 'derived.md' }));

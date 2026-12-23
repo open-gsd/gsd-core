@@ -2018,13 +2018,35 @@ function isInPlaceTarget(st: fs.Stats, resolvedTarget: string): boolean {
   return st.isCharacterDevice() || st.isFIFO() || descriptorAliasFd(resolvedTarget) !== null;
 }
 
-/** True when `filePath` names a non-file or stdio alias: it has no prior content to read (#7129). */
+/**
+ * The physical parent directory of a raw (un-normalised) path, with a /proc/<own pid> prefix
+ * folded to /proc/self so the alias patterns see one spelling. `fs.realpathSync` (JS) would
+ * collapse `..` lexically first; the native form hands the whole string to realpath(3).
+ * `unresolved` supplies the answer when realpath fails (or throws).
+ */
+function foldedParentDir<T extends string | null>(
+  rawPath: string,
+  unresolved: (err: NodeJS.ErrnoException) => T,
+): string | T {
+  let real: string;
+  try {
+    real = fs.realpathSync.native(path.dirname(rawPath));
+  } catch (err) {
+    const fallback = unresolved(err as NodeJS.ErrnoException);
+    if (typeof fallback !== 'string') return fallback;
+    real = fallback;
+  }
+  return real.replace(/^\/proc\/(\d+)\/(?=fd$|task\/)/, (m, pid) => (Number(pid) === process.pid ? '/proc/self/' : m));
+}
+
+/**
+ * True when `filePath` names a device, FIFO, socket or stdio alias: it has no prior content to
+ * read (#7129). False for a directory and for a path that cannot be stat'ed.
+ */
 export function isSpecialWriteTarget(filePath: string): boolean {
   let st: fs.Stats;
   try { st = fs.statSync(filePath); } catch { return false; }
-  let dir = path.dirname(filePath);
-  try { dir = fs.realpathSync.native(dir); } catch { /* the write refuses it */ }
-  dir = dir.replace(`/proc/${process.pid}/`, '/proc/self/');
+  const dir = foldedParentDir(filePath, () => path.dirname(filePath)); // unresolvable: the write refuses it
   return st.isBlockDevice() || st.isSocket() || isInPlaceTarget(st, path.join(dir, path.basename(filePath)));
 }
 
@@ -2128,21 +2150,10 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
       { code: 'ENXIO' },
     );
   };
-  // The parent directory of a raw (un-normalised) path, resolved physically by the OS, or null
-  // when a component is absent (ENOENT/ENOTDIR); any other failure refuses with ENXIO.
-  // `fs.realpathSync` (JS) would collapse `..` lexically first;
-  // the native form hands the whole string to realpath(3). A /proc/<own pid> prefix is folded to
-  // /proc/self so the alias patterns see one spelling.
-  const physicalDir = (rawPath: string): string | null => {
-    let real: string;
-    try {
-      real = fs.realpathSync.native(path.dirname(rawPath));
-    } catch (err) {
-      if (isMissing(err)) return null;
-      return refuseUnresolved((err as NodeJS.ErrnoException).code);
-    }
-    return real.replace(/^\/proc\/(\d+)\/(?=fd$|task\/)/, (m, pid) => (Number(pid) === process.pid ? '/proc/self/' : m));
-  };
+  // The physical parent directory (see foldedParentDir), or null when a component is absent
+  // (ENOENT/ENOTDIR); any other failure refuses with ENXIO.
+  const physicalDir = (rawPath: string): string | null =>
+    foldedParentDir(rawPath, (err) => (isMissing(err) ? null : refuseUnresolved(err.code)));
   // A path may reach an alias through a DIRECTORY symlink (/tmp/d -> /dev/fd, then /tmp/d/7), or
   // through `..` after one (/tmp/b -> /dev/fd, then /tmp/b/../fd/7): classify a path by its
   // physical parent directory.
