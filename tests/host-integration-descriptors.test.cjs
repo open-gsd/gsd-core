@@ -488,8 +488,6 @@ describe('ADR-1239 Phase A: hostIntegration descriptors', () => {
   });
 });
 
-// allow-test-rule: source-text-is-the-product #2598 — the descriptor JSON and the
-// host-integration matrix ARE the negotiated contract; asserting their values is behavioral.
 // #6119: whether background-dispatched work outlives a one-shot (headless) run is a fact of
 // its own, separate from whether a background agent can nest (backgroundDispatch). Claude Code
 // documents that under `claude -p` background work is stopped at CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS
@@ -504,6 +502,7 @@ describe('#6119: dispatch.backgroundSurvivesHeadless gates the flatten verdict',
     namedDispatch: true, nested: true, maxDepth: 3, background: true,
     subagentToolkit: 'full', backgroundDispatch: true,
   });
+  const MALFORMED_SURVIVAL_VALUES = Object.freeze(['false', 'interactive-only', 0, null]);
 
   test('a host that can background and nest still flattens when background work does not survive a headless run', () => {
     assert.strictEqual(shouldFlattenDispatch({ ...CAN_BACKGROUND, backgroundSurvivesHeadless: false }), true);
@@ -511,6 +510,17 @@ describe('#6119: dispatch.backgroundSurvivesHeadless gates the flatten verdict',
 
   test('"undocumented" fails closed to flatten, like every other dispatch axis', () => {
     assert.strictEqual(shouldFlattenDispatch({ ...CAN_BACKGROUND, backgroundSurvivesHeadless: 'undocumented' }), true);
+  });
+
+  // The same values the validator test below rejects. The function is a public SDK export and takes
+  // descriptors no validator has seen, so a malformed value must not read as "may background".
+  test('a present value outside the vocabulary fails closed to flatten', () => {
+    for (const bad of MALFORMED_SURVIVAL_VALUES) {
+      assert.strictEqual(
+        shouldFlattenDispatch({ ...CAN_BACKGROUND, backgroundSurvivesHeadless: bad }), true,
+        'must flatten on ' + JSON.stringify(bad),
+      );
+    }
   });
 
   test('a host that documents its background work surviving a headless run may background', () => {
@@ -551,12 +561,14 @@ describe('#6119: dispatch.backgroundSurvivesHeadless gates the flatten verdict',
     for (const ok of [undefined, true, false, 'undocumented']) {
       assert.deepEqual(errorsFor(ok), [], 'must accept ' + JSON.stringify(ok));
     }
-    for (const bad of ['false', 'interactive-only', 0, null]) {
+    for (const bad of MALFORMED_SURVIVAL_VALUES) {
       assert.strictEqual(errorsFor(bad).length, 1, 'must reject ' + JSON.stringify(bad));
     }
   });
 });
 
+// allow-test-rule: source-text-is-the-product #2598 — the descriptor JSON and the
+// host-integration matrix ARE the negotiated contract; asserting their values is behavioral.
 describe('#2598: OpenCode does not declare background/concurrent subagent dispatch', () => {
   test('descriptor declares background: false', () => {
     assert.equal(
