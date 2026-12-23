@@ -145,11 +145,15 @@ for them. Then:
 
 - Report every failed or incomplete plan in `RUN_SCOPE` by name with its reason: blocked by halted
   `{blocked_by}`; waiting on incomplete predecessors `{unresolved_dependencies}` (2b's form, from
-  `ready-wave-gate.md`); waiting on failed `{plan ids}`; failed; or awaiting a checkpoint. Name every
-  incomplete plan whose id was not in step 1's read as added after this run started.
-- For each failed plan the index lists with `has_summary: true`, say in the report that the next run
-  skips it and, unless its SUMMARY says `status: halted`, dispatches the dependents this stop held back
-  (a `status: blocked` SUMMARY reads as none, so that plan runs again). To execute the plan again first, the
+  `ready-wave-gate.md`), leaving out those this run has completed since that read; waiting on failed
+  `{plan ids}`; its SUMMARY says `status: blocked`; failed; awaiting a checkpoint; waiting on its
+  external job (`external_job_waiting`); not started because the run stopped first; or, when none of these
+  holds, what kept it from finishing. Name every incomplete plan whose id was not in step 1's read as added
+  after this run started.
+- For each failed plan that wrote a `SUMMARY.md` (look for the file: a stop at step 2 comes before the re-read,
+  so the index in hand can be older), say in the report that the next run skips it and, unless its SUMMARY
+  says `status: halted`, dispatches the dependents this stop held back, or with `--wave` only those in the
+  wave it names (a `status: blocked` SUMMARY reads as none, so that plan runs again). To execute the plan again first, the
   user deletes its `SUMMARY.md` (and commits the deletion when `.planning/` is tracked) before re-running;
   if the plan has commits, `safe_resume_gate` then offers `re-execute from scratch`.
 - Do NOT run `verify_phase_goal`, and do NOT mark the phase complete in ROADMAP or STATE.
