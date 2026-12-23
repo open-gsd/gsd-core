@@ -12,7 +12,7 @@ Parse `$ARGUMENTS`:
 - `--fast` passes `--fast` to `init onboard`. Fast mode accepts the fast map for lightweight onboarding only; `next_action` still decides whether complete map work is required before project setup.
 - `--text` forces text-mode choices for runtimes without `AskUserQuestion`.
 
-Run the standard `gsd_run` resolver from the reference above, then run the projection from the runtime root:
+Run the projection from the runtime root, prefixed with the `source` line above:
 
 ```bash
 # If --fast was parsed from $ARGUMENTS:

@@ -8780,7 +8780,9 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
 
     if (entry.isDirectory()) {
       copyWithPathReplacement(srcPath, destPath, pathPrefix, runtime, isCommand, isGlobal, confinementRoot);
-    } else if (entry.name.endsWith('.md')) {
+    } else if (entry.name.endsWith('.md') || entry.name === '_runtime-launcher.snippet.sh') {
+      // #6905: the launcher snippet is the sourceable twin of the block in gsd-run-resolver.md, so
+      // it takes the same rewrite; copied as-is it could not find most non-Claude installs.
       const dispatch = RUNTIME_CONTENT_DISPATCH[runtime] || {};
       const ctx = { isCommand, isGlobal, dirName, pathPrefix, entryName: entry.name, runtime };
 
@@ -11324,9 +11326,9 @@ function resolveManifestKeyDiskPath(rootDir, relPath, outOfRootRoots) {
 }
 
 /**
- * The two content rewrites install() runs on manifest-listed files AFTER the first writeManifest
- * (#5954): the Codex `@~/.claude/gsd-core/` include rewrite (#4667) and the Copilot / Antigravity /
- * Kimi include retarget (#5123, global installs only). Applied to `relPaths` under `rootDir` (the
+ * The content rewrites install() runs on manifest-listed files AFTER the first writeManifest (#5954):
+ * the Codex `@~/.claude/gsd-core/` include rewrite (#4667), the Copilot / Antigravity / Kimi include
+ * retarget (#5123, global only), the launcher anchor (#6905, local only). `relPaths` is under `rootDir` (the
  * install dir, or the staging dir populatePristineDir builds baselines in, so a regenerated baseline
  * has the bytes the manifest records). `installRoot` is the real install dir the retarget prefix is
  * computed for. Returns true when any file changed.
@@ -11370,6 +11372,31 @@ function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, instal
           rewrittenAny = true;
         } catch (_rewriteWriteErr) {
           continue; // never fail the install over the rewrite; the scan still warns
+        }
+      }
+    }
+  }
+  if (!isGlobal) {
+    // #6905: Copilot, Antigravity and --relative-includes emit a project-relative path, which a shell
+    // resolves against its cwd. Anchor the launcher `source` at the root the launcher itself probes.
+    for (const relPath of textTargets) {
+      const anchorPath = path.join(rootDir, relPath);
+      let anchorContent;
+      try {
+        anchorContent = fs.readFileSync(anchorPath, 'utf8');
+      } catch (_anchorReadErr) {
+        continue; // inaccessible or missing — never fail the install over this pass
+      }
+      const anchored = anchorContent.replace(
+        /\bsource "(?:\.\/)?(\.[\w-]+\/gsd-core\/workflows\/_runtime-launcher\.snippet\.sh)"/g,
+        'source "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/$1"',
+      );
+      if (anchored !== anchorContent) {
+        try {
+          fs.writeFileSync(anchorPath, anchored);
+          rewrittenAny = true;
+        } catch (_anchorWriteErr) {
+          continue;
         }
       }
     }
@@ -13809,8 +13836,10 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     // Never fail an install over a reporting concern — see comment above.
   }
 
-  // Verify no leaked .claude paths in non-Claude runtimes (manifest-scoped)
-  if (!hostBehaviorsFor(runtime).ownsClaudePaths) {
+  // Verify no leaked .claude paths in non-Claude runtimes (manifest-scoped). A local Claude install
+  // enters only for rewriteInstalledIncludes' launcher anchor (#6905); its .claude paths are its own.
+  const ownsClaudePaths = hostBehaviorsFor(runtime).ownsClaudePaths;
+  if (!ownsClaudePaths || !isGlobal) {
     const leakedPaths = [];
     // Only scan files that were written by this install (manifest-tracked).
     // Scanning the entire targetDir can match user-authored content that
@@ -13851,7 +13880,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       if (_includesRewritten) {
         writeManifest(targetDir, runtime, { mode: _effectiveInstallMode, scope: _installScopeId });
       }
-      leakedPaths.push(...collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime }));
+      if (!ownsClaudePaths) leakedPaths.push(...collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime }));
     }
     if (leakedPaths.length > 0) {
       const totalLeaks = leakedPaths.reduce((sum, l) => sum + l.count, 0);

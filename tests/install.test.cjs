@@ -8512,6 +8512,11 @@ describe('#4377: --relative-includes emits project-relative @ includes for a loc
           .split(`${absRoot}/.claude/`).join('.claude/')
           .split(`${absRoot}/.claude`).join('.claude');
       }
+      // (3) the launcher `source` (#6905): a shell resolves a relative path against its cwd, so the
+      //     relative install anchors that one command at the repository root.
+      normalized = normalized
+        .split('source ".claude/gsd-core/workflows/_runtime-launcher.snippet.sh"')
+        .join('source "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"');
       // #5637: each install stamps its own random heredoc terminator; fold it back to the canonical token.
       const foldNonce = (text) => text.replace(/\b(GSD_(?:QUICK_BATCH_)?ARGS_END)_[0-9a-f]{32}\b/g, '$1');
       if (foldNonce(normalized) !== foldNonce(rel.get(name))) mismatched.push({ name, normalized, actual: rel.get(name) });

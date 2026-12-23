@@ -283,7 +283,8 @@ const PROVENANCE_RULES = [
   {
     id: 'gsd-core-verbatim',
     // Markdown payloads pass through copyWithPathReplacement's audience
-    // filter for non-Copilot runtimes. Non-Markdown payloads remain byte-for-
+    // filter for non-Copilot runtimes. The launcher snippet takes the installer's
+    // path rewrite (#6905). Other non-Markdown payloads remain byte-for-
     // byte copies, but one rule has one kind; the match-specific transform
     // list below keeps the causal attribution precise.
     kind: 'derived',
@@ -293,11 +294,12 @@ const PROVENANCE_RULES = [
     // exclusive with the two synthesized gsd-core top-level files below.
     pattern: /^(workflows|references|templates|contexts|bin)\/.+$/,
     sources: (m) => [`gsd-core/${m[0]}`],
-    transforms: (m, ctx) => (
-      m[0].endsWith('.md') && RUNTIME_NOTE_FILTERED_FAMILIES.has(ctx.runtime)
+    transforms: (m, ctx) => {
+      if (m[0] === 'workflows/_runtime-launcher.snippet.sh') return [INSTALLER_SRC];
+      return m[0].endsWith('.md') && RUNTIME_NOTE_FILTERED_FAMILIES.has(ctx.runtime)
         ? RUNTIME_NOTE_FILTER_TRANSFORM_SRCS
-        : []
-    ),
+        : [];
+    },
   },
   {
     id: 'gsd-core-commands-corpus',

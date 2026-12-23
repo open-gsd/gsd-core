@@ -40,6 +40,8 @@ Valid GSD subagent types (use exact names — do not fall back to 'general-purpo
 <process>
 
 <step name="init_context" priority="first">
+Load execution context (paths only to minimize orchestrator context):
+
 @~/.claude/gsd-core/references/gsd-run-resolver.md
 Prefix each Bash call that runs `gsd_run` with `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.
 
@@ -56,7 +58,7 @@ MILESTONE_VERSION=$(echo "$INIT" | jq -r '.milestone_version // empty')
 
 Extract from init JSON: `executor_model`, `commit_docs`, `sub_repos`, `phase_dir`, `phase_number`, `plans`, `summaries`, `incomplete_plans`, `milestone_version`, `state_path`, `roadmap_path`, `requirements_path`, `config_path`, `response_language`.
 
-**If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English.
+**If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English — only user-facing output is translated.
 
 If `.planning/` missing: error.
 
