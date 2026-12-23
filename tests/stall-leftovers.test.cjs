@@ -48,24 +48,43 @@ describe('stall-leftovers (#6086)', () => {
     assert.throws(() => assertNoLeftoverStall(assert, marker, 'orphaned stall'), /outlived the test/);
   });
 
-  test('killRecordedStalls ends a recorded sleep and leaves a recorded non-sleep pid alone', { skip }, (t) => {
+  /** An orphaned `sleep 31.0873` whose pid its hook recorded; `delay` is hook text run before the recording. */
+  async function orphanedHookStall(t, delay = '') {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6086-'));
     t.after(() => cleanup(dir));
     const pidFile = path.join(dir, 'pids.txt');
     // the hook shape the git-hook test uses: a script that records its own pid, then execs the stall, so the
     // recorded pid IS the sleep's
     const hook = path.join(dir, 'hook.sh');
-    fs.writeFileSync(hook, `#!/bin/sh\necho $$ >> '${pidFile}'\nexec sleep 31.0873\n`, { mode: 0o755 });
+    fs.writeFileSync(hook, `#!/bin/sh\n${delay}echo $$ >> '${pidFile}'\nexec sleep 31.0873\n`, { mode: 0o755 });
     // the outer bash is what the bound kills (as git is in the real test); the hook's sleep is orphaned
     const bg = runHook('-c', [`'${hook}' & wait`], { interpreter: 'bash', timeoutMs: SHORT_BOUND_MS });
     assert.equal(bg.outcome, OUTCOME.TIMED_OUT);
     assert.ok(fs.existsSync(pidFile), 'the hook ran far enough to record its pid');
+    return pidFile;
+  }
+
+  async function recordedStallIsEnded(t, delay) {
+    const pidFile = await orphanedHookStall(t, delay);
     assert.deepEqual(leftoversOf('sleep 31.0873'), ['sleep 31.0873'], 'the recorded stall is orphaned and alive');
     // this node process is recorded too: it is not a `sleep`, so it must survive the kill
     fs.appendFileSync(pidFile, `${process.pid}\n`);
     killRecordedStalls(pidFile);
     assertNoLeftoverStall(assert, 'sleep 31.0873', 'recorded stall');
     assert.equal(process.kill(process.pid, 0), true, 'a recorded non-sleep pid is never signalled');
+  }
+
+  test('killRecordedStalls ends a recorded sleep and leaves a recorded non-sleep pid alone', { skip }, (t) =>
+    recordedStallIsEnded(t));
+
+  test('a hook that is slow to record its pid is still waited for', { skip }, (t) => recordedStallIsEnded(t, 'sleep 2\n'));
+
+  test('a test body that throws after the fixture leaves no stall', { skip }, async () => {
+    const afters = [];
+    await orphanedHookStall({ after: (fn) => afters.push(fn) });
+    // the body throws here, so only what the fixture registered runs
+    for (const fn of afters) fn();
+    assertNoLeftoverStall(assert, 'sleep 31.0873', 'thrown body');
   });
 
   test('killRecordedStalls with a marker also ends a stall whose pid was never recorded (a hook that started after the file was read)', { skip }, () => {
