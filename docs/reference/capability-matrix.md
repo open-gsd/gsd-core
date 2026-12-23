@@ -153,7 +153,7 @@ fields described below, with `source` = `third-party`.
 | **role** | `feature`, `runtime`, or `reviewer`, as declared. |
 | **tier** | `core`, `standard`, or `full`, as declared. |
 | **engines.gsd** | Range from `capability.json`; verified at install and at each load. |
-| **extension points** | The loop points the capability registers into, validated against the known 12 identifiers. |
+| **extension points** | The loop points the capability registers into, validated against the known identifiers. |
 | **hook kinds** | `step`, `contribution`, and/or `gate` as declared. Disclosed in the consent summary at install. |
 | **source** | `third-party` |
 
