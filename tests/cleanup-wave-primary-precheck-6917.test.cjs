@@ -6,8 +6,7 @@
  *
  * Seam: executeWorktreeWaveCleanupPlan (src/worktree-safety.cts), driven against
  * real temp git repos: the primary (repoRoot) plus one executor worktree on a
- * branch. Row numbers refer to .gsd/bug/fix-6917-cleanup-wave-primary-precheck/
- * 50-test-matrix.md.
+ * branch.
  *
  * "Byte-identical" means: file bytes, `git ls-files -s`, `git stash list` and
  * `git rev-parse HEAD`, compared before and after the wave runs.
@@ -74,8 +73,9 @@ function read(dir, rel) {
  *   branchChange(wtDir)    — edits inside the executor worktree; committed on BRANCH
  *   primaryCommit(repoDir) — optional commit on the primary AFTER the fork
  *   primaryDirt(repoDir)   — uncommitted state left in the primary
+ *   baseSetup(repoDir)     — optional extra content for the initial commit
  */
-function buildFixture(prefix, { branchChange, primaryCommit, primaryDirt, baseFiles, alreadyMerged }) {
+function buildFixture(prefix, { branchChange, primaryCommit, primaryDirt, baseFiles, baseSetup, alreadyMerged }) {
   const tmpBase = createTempDir(prefix);
   const repoDir = path.join(tmpBase, 'repo');
   const wtDir = path.join(tmpBase, 'wt');
@@ -85,6 +85,7 @@ function buildFixture(prefix, { branchChange, primaryCommit, primaryDirt, baseFi
   git(['config', 'user.name', 'Test'], repoDir);
   git(['config', 'commit.gpgsign', 'false'], repoDir);
   for (const [rel, content] of Object.entries({ ...BASE_FILES, ...(baseFiles || {}) })) write(repoDir, rel, content);
+  if (baseSetup) baseSetup(repoDir);
   git(['add', '-A'], repoDir);
   git(['commit', '-m', 'initial commit'], repoDir);
   git(['worktree', 'add', wtDir, '-b', BRANCH], repoDir);
@@ -124,15 +125,17 @@ const FAILED_READ = { exitCode: 128, stdout: '', stderr: 'fatal: injected read f
  */
 function makeSpy({ failWhen, beforeMerge } = {}) {
   const calls = [];
+  const invocations = [];
   const execGit = (args, opts) => {
     calls.push(args);
+    invocations.push({ args, opts });
     if (failWhen && failWhen(args)) return FAILED_READ;
     if (beforeMerge && args[0] === 'merge') beforeMerge();
     return realExecGit(args, opts);
   };
   const mergeCalls = () => calls.filter((a) => a[0] === 'merge' && a[1] === BRANCH);
   const writeCalls = () => calls.filter((a) => ['merge', 'stash', 'reset', 'read-tree', 'checkout', 'add', 'update-index'].includes(a[0]));
-  return { execGit, calls, mergeCalls, writeCalls };
+  return { execGit, calls, invocations, mergeCalls, writeCalls };
 }
 
 function runWave(fx, spy) {
@@ -603,7 +606,9 @@ describe('#6917 AC5: no consumer sees a new outcome code', () => {
     ];
     for (const shape of shapes) {
       withFixture(shape.prefix, shape, (fx) => {
-        const entry = runWave(fx, makeSpy()).entries[0];
+        const spy = makeSpy();
+        const entry = runWave(fx, spy).entries[0];
+        assert.equal(spy.mergeCalls().length, 0, 'git merge did not run');
         assert.equal(entry.reason, 'merge_failed');
         const routing = routeMergeOutcome({ kind: entry.reason, detail: entry.stderr });
         assert.equal(routing.action, 'fail');
@@ -611,6 +616,91 @@ describe('#6917 AC5: no consumer sees a new outcome code', () => {
         assert.ok(fs.existsSync(fx.wtDir), 'the executor worktree is preserved');
       });
     }
+  });
+});
+
+describe('#6917 shapes git merges are not blocked', () => {
+  const BUMPED = '1'.repeat(40);
+  const addSubmodule = (repo) => {
+    const sub = path.join(repo, 'sub');
+    fs.mkdirSync(sub);
+    git(['init'], sub);
+    git(['config', 'user.email', 'test@test.com'], sub);
+    git(['config', 'user.name', 'Test'], sub);
+    git(['config', 'commit.gpgsign', 'false'], sub);
+    write(sub, 's.txt', 'sub base\n');
+    git(['add', '-A'], sub);
+    git(['commit', '-m', 'sub initial'], sub);
+  };
+  const shapes = [
+    { name: 'dirty content', dirt: (sub) => write(sub, 's.txt', 'sub dirty\n') },
+    { name: 'untracked content', dirt: (sub) => write(sub, 'extra.txt', 'untracked\n') },
+    { name: 'new commits', dirt: (sub) => { write(sub, 's.txt', 'sub next\n'); git(['commit', '-am', 'sub next'], sub); } },
+  ];
+  for (const { name, dirt } of shapes) {
+    test(`row 31: a submodule with ${name} on a pointer the branch bumps does not block; git merges`, () => {
+      withFixture('pc6917-r31-', {
+        baseSetup: addSubmodule,
+        branchChange: (wt) => git(['update-index', '--cacheinfo', `160000,${BUMPED},sub`], wt),
+        primaryDirt: (repo) => dirt(path.join(repo, 'sub')),
+      }, (fx) => {
+        const spy = makeSpy();
+        const entry = runWave(fx, spy).entries[0];
+        assert.ok(!String(entry.stderr || '').includes('before git ran'), JSON.stringify(entry));
+        assert.equal(spy.mergeCalls().length, 1, 'git merge ran');
+        assert.ok(git(['ls-tree', 'HEAD', 'sub'], fx.repoDir).includes(BUMPED), 'git performed the merge');
+      });
+    });
+  }
+
+  test('row 32: branch.<current>.mergeOptions --autostash with a staged change does not block; git merges', () => {
+    withFixture('pc6917-r32-', {
+      branchChange: (wt) => write(wt, 'b.txt', 'branch edit\n'),
+      primaryDirt: (repo) => {
+        write(repo, 'u.txt', 'staged edit\n');
+        git(['add', 'u.txt'], repo);
+        const current = git(['symbolic-ref', '--short', 'HEAD'], repo).trim();
+        git(['config', `branch.${current}.mergeOptions`, '--autostash'], repo);
+      },
+    }, (fx) => {
+      const spy = makeSpy();
+      const entry = runWave(fx, spy).entries[0];
+      assert.ok(!String(entry.stderr || '').includes('before git ran'), JSON.stringify(entry));
+      assert.equal(spy.mergeCalls().length, 1, 'git merge ran');
+      assert.equal(read(fx.repoDir, 'b.txt'), 'branch edit\n', 'git performed the merge');
+    });
+  });
+});
+
+describe('#6917 reads that must not silently skip the pre-check', () => {
+  test('row 33: a stash header under status.showStash=true does not disable the pre-check', () => {
+    withFixture('pc6917-r33-', {
+      branchChange: (wt) => write(wt, 'b.txt', 'branch edit\n'),
+      primaryDirt: (repo) => {
+        write(repo, 'u.txt', 'stashed\n');
+        git(['stash', 'push'], repo);
+        git(['config', 'status.showStash', 'true'], repo);
+        write(repo, 'b.txt', 'local edit\n');
+      },
+    }, (fx) => {
+      const before = snapshot(fx.repoDir, ['b.txt']);
+      const spy = makeSpy();
+      const result = runWave(fx, spy);
+      assertPrecheckBlock(result, `${CLAUSE_UNSTAGED}: b.txt`, ['b.txt']);
+      assertUntouched(spy, before, snapshot(fx.repoDir, ['b.txt']));
+    });
+  });
+
+  test('row 34: the primary status read carries a buffer large enough for big untracked trees', () => {
+    withFixture('pc6917-r34-', {
+      branchChange: (wt) => write(wt, 'b.txt', 'branch edit\n'),
+    }, (fx) => {
+      const spy = makeSpy();
+      runWave(fx, spy);
+      const status = spy.invocations.find((c) => c.args[0] === 'status' && c.args.includes('--porcelain=v2'));
+      assert.ok(status, 'the pre-check read the primary status');
+      assert.ok(status.opts.maxBuffer >= 16 * 1024 * 1024, `maxBuffer: ${status.opts.maxBuffer}`);
+    });
   });
 });
 

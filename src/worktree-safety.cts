@@ -78,7 +78,7 @@ type ExecGitFn = typeof execGitSeam;
  * passthrough. Tests inject mocks via deps.execGit using the same
  * (args, opts) shape — see worktree-safety-policy.test.cjs.
  */
-function execGitDefault(args: string[], opts: { cwd?: string; env?: Record<string, string>; timeout?: number } = {}): GitResult {
+function execGitDefault(args: string[], opts: { cwd?: string; env?: Record<string, string>; timeout?: number; maxBuffer?: number } = {}): GitResult {
   return execGitSeam(args, { ...opts, timeout: opts.timeout ?? DEFAULT_GIT_TIMEOUT_MS });
 }
 
@@ -1200,7 +1200,14 @@ function createCollisionCheck(mergePaths: readonly string[], foldCase: boolean):
 interface PrimaryStatusRecord {
   xy: string;
   path: string;
+  /** Porcelain v2 `sub` field; set only for a submodule (`S<c><m><u>`). */
+  sub?: string;
 }
+
+// The pre-check reads one record per dirty, untracked or merge-written path, which
+// overflows spawnSync's default buffer (ENOBUFS) on a large tree. Same cap as
+// pristine-baseline's GIT_MAX_BUFFER_BYTES.
+const PRECHECK_GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 /**
  * Parse `git status --porcelain=v2 -z` output into v1-style records (`xy` with a
@@ -1233,6 +1240,8 @@ function parsePrimaryStatusZ(stdout: string): PrimaryStatusRecord[] | null {
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i];
     const kind = token[0];
+    // Headers such as `# stash 1` (status.showStash=true) are not path records.
+    if (kind === '#') continue;
     if (token.length < 3 || token[1] !== ' ') return null;
     if (kind === '?') {
       records.push({ xy: '??', path: token.slice(2) });
@@ -1243,7 +1252,8 @@ function parsePrimaryStatusZ(stdout: string): PrimaryStatusRecord[] | null {
       const fields = kind === '1' ? 8 : kind === '2' ? 9 : 10;
       const recordPath = afterFields(token, fields);
       if (xy.length !== 2 || token[4] !== ' ' || recordPath === null || recordPath === '') return null;
-      records.push({ xy: toV1(xy), path: recordPath });
+      const sub = token.slice(5, 9);
+      records.push(sub.startsWith('S') ? { xy: toV1(xy), path: recordPath, sub } : { xy: toV1(xy), path: recordPath });
       // A rename/copy record is followed by its origin path as a bare token.
       if (kind === '2') i += 1;
     } else {
@@ -1279,18 +1289,29 @@ function parseNameStatusZ(stdout: string): string[] | null {
  *
  * Any failed read (old git, failed status, malformed output) returns null, so
  * the merge runs as before. An already merged branch lifts the staged, unstaged
- * and untracked clauses; `merge.autostash=true` lifts staged and unstaged only;
- * neither lifts unmerged paths.
+ * and untracked clauses; autostash lifts staged and unstaged only; neither lifts
+ * unmerged paths. A submodule's working-tree state is never "unstaged" here: git
+ * merges over it.
  */
 function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: string): string | null {
-  const ancestor = execGit(['merge-base', '--is-ancestor', branch, 'HEAD'], { cwd: repoRoot });
+  const read = (args: string[]): GitResult =>
+    execGit(args, { cwd: repoRoot, maxBuffer: PRECHECK_GIT_MAX_BUFFER_BYTES });
+  const ancestor = read(['merge-base', '--is-ancestor', branch, 'HEAD']);
   const alreadyMerged = !!ancestor && !ancestor.timedOut && !ancestor.signal && ancestor.exitCode === 0;
 
-  // merge.autostash=true: git stashes the primary's staged and unstaged dirt,
-  // merges, and reapplies it, so those clauses do not apply. Unmerged paths and
-  // untracked collisions are still refused by git, so those clauses stay.
-  const autostashRead = execGit(['config', '--type=bool', '--get', 'merge.autostash'], { cwd: repoRoot });
-  const autostash = !!autostashRead && autostashRead.exitCode === 0 && (autostashRead.stdout || '').trim() === 'true';
+  // Autostash (merge.autostash=true, or `--autostash` in the current branch's
+  // mergeOptions): git stashes the primary's staged and unstaged dirt, merges,
+  // and reapplies it, so those clauses do not apply. Unmerged paths and untracked
+  // collisions are still refused by git, so those clauses stay.
+  const autostashRead = read(['config', '--type=bool', '--get', 'merge.autostash']);
+  let autostash = !!autostashRead && autostashRead.exitCode === 0 && (autostashRead.stdout || '').trim() === 'true';
+  if (!autostash) {
+    const head = read(['symbolic-ref', '--quiet', '--short', 'HEAD']);
+    if (gitResultOk(head)) {
+      const options = read(['config', '--get', `branch.${(head.stdout || '').trim()}.mergeoptions`]);
+      autostash = gitResultOk(options) && (options.stdout || '').split(/\s+/).includes('--autostash');
+    }
+  }
 
   // The exact set of paths the merge writes: the diff between HEAD and the tree
   // merge-tree would produce. Exit 1 is a conflicted merge, which still prints
@@ -1298,13 +1319,13 @@ function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: strin
   // An already-merged branch writes nothing, so the set is empty and unread.
   let mergePaths: string[] = [];
   if (!alreadyMerged) {
-    const mergeTree = execGit(['merge-tree', '--write-tree', 'HEAD', branch], { cwd: repoRoot });
+    const mergeTree = read(['merge-tree', '--write-tree', 'HEAD', branch]);
     if (!mergeTree || mergeTree.timedOut || mergeTree.signal) return null;
     if (mergeTree.exitCode !== 0 && mergeTree.exitCode !== 1) return null;
     const tree = (mergeTree.stdout || '').split('\n')[0].trim();
     if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(tree)) return null;
 
-    const diff = execGit(['diff', '--no-renames', '--name-status', '-z', 'HEAD', tree], { cwd: repoRoot });
+    const diff = read(['diff', '--no-renames', '--name-status', '-z', 'HEAD', tree]);
     if (!gitResultOk(diff)) return null;
     const parsed = parseNameStatusZ(diff.stdout || '');
     if (parsed === null) return null;
@@ -1315,14 +1336,11 @@ function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: strin
   // core.ignorecase true (read as a bool, so yes/on/1 count; exit 0, stdout
   // "true") marks a case-insensitive filesystem, where untracked `N.txt` and a
   // branch-added `n.txt` are one file.
-  const ignoreCase = execGit(['config', '--type=bool', '--get', 'core.ignorecase'], { cwd: repoRoot });
+  const ignoreCase = read(['config', '--type=bool', '--get', 'core.ignorecase']);
   const foldCase = !!ignoreCase && ignoreCase.exitCode === 0 && (ignoreCase.stdout || '').trim() === 'true';
   const collides = createCollisionCheck(mergePaths, foldCase);
 
-  const status = execGit(
-    ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--no-renames'],
-    { cwd: repoRoot },
-  );
+  const status = read(['status', '--porcelain=v2', '-z', '--untracked-files=all', '--no-renames']);
   if (!gitResultOk(status)) return null;
   const records = parsePrimaryStatusZ(status.stdout || '');
   if (records === null) return null;
@@ -1333,7 +1351,7 @@ function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: strin
   const unstaged: string[] = [];
   const untracked: string[] = [];
   const dirtyApplies = !alreadyMerged && !autostash;
-  for (const { xy, path: recordPath } of records) {
+  for (const { xy, path: recordPath, sub } of records) {
     if (xy === '??') {
       if (!alreadyMerged && collides(recordPath)) untracked.push(recordPath);
     } else if (UNMERGED_XY.has(xy)) {
@@ -1342,7 +1360,7 @@ function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: strin
       continue;
     } else if (xy[0] !== ' ' && xy[0] !== '!') {
       staged.push(recordPath);
-    } else if (xy[1] !== ' ' && xy[1] !== '!' && xy[1] !== 'D' && mergeSet.has(recordPath)) {
+    } else if (!sub && xy[1] !== ' ' && xy[1] !== '!' && xy[1] !== 'D' && mergeSet.has(recordPath)) {
       // A worktree deletion (` D`) of a path the branch modifies is not refused:
       // git merges it.
       unstaged.push(recordPath);
@@ -1785,12 +1803,16 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       // unmerged, unstaged on a branch path, untracked at a branch-added path) is
       // decided BEFORE git runs when its reads succeed (#6917,
       // primaryMergeRefusal above), so git never starts the merge and never rolls
-      // anything back; a shape it does not model (for example core.ignorecase=false
+      // anything back. A shape it does not model (for example core.ignorecase=false
       // on a case-insensitive filesystem) or a failed read (AC4, e.g. git older
-      // than 2.38) still reaches git, and git's own rollback applies; "your local changes would be overwritten" is precisely
-      // the refusal a pre-existing dirty index earns, so on that path anything
-      // staged is the operator's own work and must not be touched (caught in
-      // review). A kill is the one shape that stages a tree git never finished
+      // than 2.38) still reaches git, and git's own rollback applies.
+      // Unseen, merging as before: tracked file replaced by an empty directory, assume-unchanged
+      // or skip-worktree edits, untracked nested repository. Also: a custom merge driver runs once
+      // more in the pre-check. Rare false refusals: a branch add over a file outside the sparse
+      // cone; a staged submodule change with `ignore=all`.
+      // "Your local changes would be overwritten" is precisely the refusal a
+      // pre-existing dirty index earns, so on that path anything staged is the
+      // operator's own work and must not be touched (caught in review). A kill is the one shape that stages a tree git never finished
       // with, and an external SIGTERM produces the same state as the timeout
       // without `timedOut` (caught in review too). The seam normalizes a
       // signal death to exitCode 1 and carries the signal alongside, so the
