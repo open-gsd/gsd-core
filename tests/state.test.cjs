@@ -24437,9 +24437,12 @@ describe('#6922: a date-only Last Activity update keeps the description', () => 
   for (const [label, date] of [['a new date', NEW], ['the same date', OLD]]) {
     test(`${label} keeps the description in the body and the frontmatter`, () => {
       seed(plain(OLD, DESC));
-      assert.strictEqual(update(date).updated, true);
-      assertLine(plain(date, DESC));
-      assert.strictEqual(readFm().last_activity_desc, DESC);
+      // Once on the seed, once on a repeat run that changes no body byte.
+      for (const attempt of ['first', 'repeat']) {
+        assert.strictEqual(update(date).updated, true, `${attempt} run`);
+        assertLine(plain(date, DESC));
+        assert.strictEqual(readFm().last_activity_desc, DESC);
+      }
     });
   }
 
@@ -24457,9 +24460,13 @@ describe('#6922: a date-only Last Activity update keeps the description', () => 
   ]) {
     test(`state patch with ${label} writes the expected description`, () => {
       seed(plain(OLD, DESC));
-      run(['state', 'patch', '--Last Activity', value]);
-      assertLine(plain(date, desc));
-      assert.strictEqual(readFm().last_activity_desc, desc);
+      for (const attempt of ['first', 'repeat']) {
+        const { updated, failed } = run(['state', 'patch', '--Last Activity', value]);
+        assert.ok(updated.includes('Last Activity'), `${attempt} run: ${JSON.stringify(updated)}`);
+        assert.deepStrictEqual(failed, [], `${attempt} run`);
+        assertLine(plain(date, desc));
+        assert.strictEqual(readFm().last_activity_desc, desc);
+      }
     });
   }
 
@@ -24470,14 +24477,42 @@ describe('#6922: a date-only Last Activity update keeps the description', () => 
     assert.strictEqual(readFm().last_activity_desc, undefined);
   });
 
-  test('every name reported as preserved exists on disk', () => {
-    seed(plain(OLD, DESC));
-    const { preserved } = update(NEW);
-    const fm = readFm();
-    for (const name of preserved) {
-      const key = name === 'Last Activity Description' ? 'last_activity_desc' : name;
-      assert.ok(Object.prototype.hasOwnProperty.call(fm, key), `${name} is reported preserved but absent`);
-    }
+  for (const value of [NEW, `${NEW} 10:30`, 'today', '']) {
+    test(`every name reported as preserved after writing "${value}" exists on disk`, () => {
+      seed(plain(OLD, DESC));
+      const { preserved } = update(value);
+      const fm = readFm();
+      for (const name of preserved) {
+        const key = name === 'Last Activity Description' ? 'last_activity_desc' : name;
+        assert.ok(Object.prototype.hasOwnProperty.call(fm, key), `${name} is reported preserved but absent`);
+      }
+    });
+  }
+
+  for (const [label, before] of [
+    ['a time', `${OLD} 09:00 — ${DESC}`],
+    ['an en dash', `${OLD} \u2013 ${DESC}`],
+  ]) {
+    test(`a line with ${label} keeps the description on a date-only update`, () => {
+      seed(`Last activity: ${before}`);
+      assert.strictEqual(update(NEW).updated, true);
+      assertLine(plain(NEW, DESC));
+      assert.strictEqual(readFm().last_activity_desc, DESC);
+    });
+  }
+
+  test('the description comes from the line that is replaced, not from a later one', () => {
+    const archived = 'Last activity: 2025-01-01 — ARCHIVED';
+    seed(`**Last Activity**: ${OLD} — REAL\n\n## Archive\n\n${archived}`, 'REAL');
+    assert.strictEqual(update(NEW).updated, true);
+    assertLine(`**Last Activity**: ${NEW} — REAL`);
+    assertLine(archived);
+  });
+
+  test('a lone **Last Activity**: line keeps its description', () => {
+    seed(`**Last Activity**: ${OLD} — ${DESC}`);
+    assert.strictEqual(update(NEW).updated, true);
+    assertLine(`**Last Activity**: ${NEW} — ${DESC}`);
   });
 
   test('a description holding a second dash, hyphens and a colon is kept byte for byte', () => {
@@ -24520,6 +24555,11 @@ describe('#6922: a date-only Last Activity update keeps the description', () => 
     test(`${args[0]} ${args[1]} writes its own description`, () => {
       seed(plain(OLD, DESC));
       fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n## Milestone v1.0\n\n### Phase 2: Build\n');
+      // `milestone complete` refuses a ROADMAP phase that was never started.
+      const phaseDir = path.join(tmpDir, '.planning', 'phases', '02-build');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      fs.writeFileSync(path.join(phaseDir, '02-01-PLAN.md'), '# Plan\n');
+      fs.writeFileSync(path.join(phaseDir, '02-01-SUMMARY.md'), '# Summary\n');
       run(args);
       assert.strictEqual(readFm().last_activity_desc, desc);
     });
