@@ -10,7 +10,7 @@ is unresolved (step 2 below says when), and only to stop: go straight to § When
 incomplete plans of wave {WAVE_FILTER} in step 1's read that the `--gaps-only` filter (when set) keeps as its
 `RUN_SCOPE`. `--interactive`, and a Copilot run that takes
 `check_interactive_mode`'s inline path (`COPILOT_SEQUENTIAL`), run plans inline instead of
-`execute_waves` and never read this fragment.
+`execute_waves` and never read this fragment, so they record no `RUN_SCOPE`.
 
 ## The run's original scope
 
