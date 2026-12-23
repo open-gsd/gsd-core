@@ -7332,7 +7332,7 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
         for (const vf of verificationFiles) {
           try {
             const vContent = fs.readFileSync(path.join(phaseDirPath, vf), 'utf-8');
-            if (/status:\s*passed/i.test(vContent) && /executing/i.test(status)) {
+            if (/status:\s*passed/i.test(vContent) && /executing|^planned$/i.test(status)) {
               warnings.push(stateDiagnostic(
                 'S006',
                 SEVERITY.WARNING,
@@ -7348,7 +7348,7 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
         }
 
         // Check if all plans have summaries but status still says executing
-        if (diskPlans > 0 && diskSummaries >= diskPlans && /executing/i.test(status)) {
+        if (diskPlans > 0 && diskSummaries >= diskPlans && /executing|^planned$/i.test(status)) {
           // Only warn if no verification exists (if verification passed, the above warning covers it)
           if (verificationFiles.length === 0) {
             // S007 stays WARNING (not INFO): closely related to S006 (both

@@ -689,6 +689,8 @@ export function classify(s: SmartEntrySignals): Situation {
   if (s.verify_failed) return 'verify-failed';
   if (s.total_phases === null || s.total_phases <= 0 || !s.has_roadmap) return 'needs-first-phase';
   if (isComplete(s)) return 'complete';
+  // #7130: the `planned` token is a phase that has its plans, so its next step is to execute them.
+  if (statusKey(s.status) === 'planned') return 'executing';
   if (/\bplanning|planned\b/i.test(s.status)) return 'planning';
   if (/\bexecut(e|ing)|active|in.progress|building\b/i.test(s.status)) return 'executing';
   // #3864: `verif` (not `verify`) — the same stem state-document's
