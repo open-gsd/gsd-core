@@ -1143,23 +1143,46 @@ const BRACKET_PHASE_HEADING_LINE_RE = new RegExp(
 );
 
 // #6956: the writer reads every phase boundary by the `Phase` label, so live bracket phase lines carry one while it edits.
-// Another milestone's or project's number gets a `~`: still a boundary, never the phase asked for. `restore` undoes it.
-function labelBracketPhases(text: string, ownId: string | null): { text: string; restore: (edited: string) => string } {
+// Another milestone's or project's number gets a `~`: still a boundary, never the phase asked for. So does a bare
+// `Phase N` line once the current milestone has a bracket line for N. `restore` undoes it, or returns null.
+function labelBracketPhases(
+  text: string,
+  ownId: string | null,
+  phasePattern: string,
+): { text: string; restore: (edited: string) => string | null } {
   const swapped: Array<{ written: string; label: string }> = [];
-  const live = blankFencesAndComments(text).split('\n');
-  const labelled = text.split('\n').map((line, i) => {
-    const probe = live[i].replace(/\r$/, '');
+  const lines = blankFencesAndComments(text).split('\n').map((live) => {
+    const probe = live.replace(/\r$/, '');
     const id = BRACKET_PHASE_HEADING_LINE_RE.exec(probe)?.[1] ?? parsePhaseChecklistLine(probe, 'bracket')?.bracketId;
-    if (!id) return line;
-    const written = new RegExp(`\\[${escapeRegex(id)}\\][ \\t]*(?:Phase[ \\t]+)?`, 'i').exec(line)![0];
-    const label = foldBracketId(id) === ownId ? 'Phase ' : 'Phase ~';
-    const mark = `\u0000${swapped.push({ written, label }) - 1}\u0000`;
+    const writtenRe = id ? new RegExp(`\\[${escapeRegex(id)}\\][ \\t]*(?:Phase[ \\t]+)?`, 'i') : null;
+    return { probe, writtenRe, own: !!id && foldBracketId(id) === ownId };
+  });
+  const askedNumber = new RegExp(`^(?:${phasePattern})${OPTIONAL_PHASE_TAG_SOURCE}[ \\t]*:`, 'i');
+  const ownHasPhase = lines.some(({ probe, writtenRe, own }) => {
+    const m = own ? writtenRe!.exec(probe) : null;
+    return !!m && askedNumber.test(probe.slice(m.index + m[0].length));
+  });
+  const bareHeading = new RegExp(`^ {0,3}#{1,6}[ \\t]*Phase[ \\t]+(?:${phasePattern})${OPTIONAL_PHASE_TAG_SOURCE}(?=[:\\s]|$)`, 'i');
+  const bareBullet = phaseChecklistBulletFor(phasePattern, true);
+  const labelled = text.split('\n').map((line, i) => {
+    const { probe, writtenRe, own } = lines[i];
+    if (!writtenRe && !(ownHasPhase && (bareHeading.test(probe) || bareBullet.test(probe)))) return line;
+    const written = (writtenRe ?? /Phase[ \t]+/i).exec(line)![0];
+    const label = own ? 'Phase ' : 'Phase ~';
+    const mark = `\u0000gsd-bracket:${swapped.push({ written, label }) - 1}\u0000`;
     return line.replace(written, () => label).replace(/\r?$/, (cr) => mark + cr);
   }).join('\n');
-  const restore = (edited: string): string => edited.replace(/^(.*?)\u0000(\d+)\u0000/gm, (_m, head: string, n: string) => {
-    const { written, label } = swapped[Number(n)];
-    return head.replace(label, () => written);
-  });
+  const restore = (edited: string): string | null => {
+    const seen = swapped.map(() => 0);
+    // `[^\n]`, not `.`: a title may hold U+2028, U+2029 or a lone CR.
+    const out = edited.replace(/^([^\n]*?)\u0000gsd-bracket:(\d+)\u0000/gm, (match, head: string, n: string) => {
+      const entry = swapped[Number(n)];
+      if (!entry || !head.includes(entry.label)) return match;
+      seen[Number(n)]++;
+      return head.replace(entry.label, () => entry.written);
+    });
+    return seen.every((count) => count === 1) ? out : null;
+  };
   return { text: labelled, restore };
 }
 
@@ -1209,7 +1232,8 @@ const DROPPED_ROW_SENTINEL = '\u0000gsd-dropped-plan-row\u0000';
 
 /** The numeric prefix of a phase directory name (`01` from `01-alpha`, `02.1` from `02.1-fix`), or null. */
 function phasePlanPrefix(directory: string): string | null {
-  const m = new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})(?=-|$)`, 'i').exec(path.basename(directory));
+  const name = path.basename(directory).replace(/^[A-Z][A-Z0-9_]*\.\d+-/, ''); // bracket `CK.01-01-alpha` (#6956)
+  const m = new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})(?=-|$)`, 'i').exec(name);
   return m ? m[1].toLowerCase() : null;
 }
 
@@ -1482,6 +1506,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   let missingPhaseDetails = false;
   let archiveRestoreFailed = false;
   let archiveAmbiguous = false;
+  let phaseLabelLost = false;
   const warnings: string[] = [];
   withPlanningLock(ctx, () => {
     // #3957 (B9.4): captured BEFORE any transform runs, so the write/report
@@ -1515,8 +1540,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
       const milestone = milestoneToken(getMilestoneInfo(ctx).value?.version);
       if (project && milestone) ownBracketId = foldBracketId(`${project}.${milestone}`);
     }
-    const labelPhases = (text: string): { text: string; restore: (edited: string) => string } =>
-      convention === 'bracket' ? labelBracketPhases(text, ownBracketId) : { text, restore: (edited) => edited };
+    const labelPhases = (text: string): { text: string; restore: (edited: string) => string | null } =>
+      convention === 'bracket' ? labelBracketPhases(text, ownBracketId, phasePattern) : { text, restore: (edited) => edited };
     const probeContent = labelPhases(originalContent).text;
     // #4247: target detection runs against the ORIGINAL content's active
     // (archive-masked) text — the same milestone scoping every writer
@@ -2047,9 +2072,12 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // `missing_phase_details` decline instead of a false green.
     const phaseRepresentationFound = tableRowFound || headingTargetFound || checklistTargetFound;
     // Unpaired <details> tags make the archive extents a guess: refuse rather than edit inconsistently.
-    const finalContent = archived.ambiguous ? null : archived.restore(labelled.restore(roadmapContent));
+    const unlabelled = labelled.restore(roadmapContent);
+    const finalContent = archived.ambiguous || unlabelled === null ? null : archived.restore(unlabelled);
     if (archived.ambiguous) {
       archiveAmbiguous = true;
+    } else if (unlabelled === null) {
+      phaseLabelLost = true;
     } else if (finalContent === null) {
       archiveRestoreFailed = true;
     } else if (phaseRepresentationFound && finalContent !== rawContent) {
@@ -2077,6 +2105,14 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
       'updated',
       'archive_structure_ambiguous',
       'roadmap update-plan-progress skipped — ROADMAP.md has an unpaired <details> tag that hides where an archived block ends. ROADMAP.md was left unchanged.',
+      computed,
+    );
+  } else if (phaseLabelLost) {
+    declineNoOp(
+      raw,
+      'updated',
+      'phase_label_lost',
+      'roadmap update-plan-progress skipped — a bracket phase line could not be restored exactly. ROADMAP.md was left unchanged.',
       computed,
     );
   } else if (archiveRestoreFailed) {
