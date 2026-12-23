@@ -248,7 +248,8 @@ describe('git location env scrub (#5548)', () => {
       const to = md.indexOf(tail, from);
       assert.ok(from >= 0 && to > from, 'sub-repo directory check not found');
       const check = md.slice(from, to + tail.length);
-      const found = runHook('-c', [`REPO_REL=sub\n${check}\nnode -e 'console.log(JSON.stringify({ dir: process.argv[1] }))' "$SUB_REPO_DIR"`], { interpreter: 'bash', cwd: nested });
+      // Leave the project root after the ROOT line, so only $ROOT can resolve the name.
+      const found = runHook('-c', [`${head.join('\n')}\ncd ..\nREPO_REL=sub\n${check}\nnode -e 'console.log(JSON.stringify({ dir: process.argv[1] }))' "$SUB_REPO_DIR"`], { interpreter: 'bash', cwd: nested });
       assert.equal(found.exitCode, 0, found.stderr);
       assert.equal(fs.realpathSync.native(JSON.parse(found.stdout).dir), fs.realpathSync.native(path.join(nested, 'sub')));
     });
