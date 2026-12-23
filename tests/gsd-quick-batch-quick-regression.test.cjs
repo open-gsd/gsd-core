@@ -13,17 +13,15 @@
  * `commands/gsd/quick.md` / `gsd-core/workflows/quick.md` are never touched
  * by this phase (design doc row 38/48) — quick-batch adds new call sites
  * onto shared primitives, never edits the ordinary quick command/workflow.
- * Asserted via the same base-ref resolution helper `tests/
- * emitted-attribution.test.cjs` already uses (`resolveBase`/`resolveChangedPaths`,
- * `tests/helpers/emitted-runtime.cjs`) — a three-dot diff against the merge
- * base, never a hand-rolled git call.
+ * Asserted from the same merged base as `tests/emitted-attribution.test.cjs`
+ * (`resolveAttributionBase`, #6951) with `resolveChangedPaths`, both from
+ * `tests/helpers/emitted-runtime.cjs`.
  */
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
   git,
-  resolveBase,
   resolveChangedPaths,
   baseRefCandidates,
   resolveAttributionBase,
@@ -276,16 +274,16 @@ function editsBeyondSharedDirective(base, file, cwd) {
  * carry the `sha` it measured from and the `changed` paths once a base resolves.
  */
 function evaluateRow48({ env = process.env, cwd = REPO_ROOT } = {}) {
-    const resolved = resolveBase(env, { cwd });
-    if (!resolved) {
+    const base = resolveAttributionBase(env, { cwd });
+    if (!base) {
       return {
         skip: 'no base ref resolvable — tried ' + baseRefCandidates(env).join(', ') +
           '. Set GSD_EMITTED_BASE=<ref|sha> to run this regression check elsewhere.',
       };
     }
-    const sha = git(['merge-base', resolved.sha, 'HEAD'], { cwd }).trim();
+    const { sha } = base;
 
-    const changed = resolveChangedPaths(resolved.ref, { cwd });
+    const changed = resolveChangedPaths(sha, { cwd });
     // #3730 review: row 48 is the #3676 PHASE's invariant — quick-batch adds new
     // call sites onto shared primitives without editing ordinary quick. Judging
     // every FUTURE branch by it would freeze quick.md forever (observed: the
@@ -303,7 +301,7 @@ function evaluateRow48({ env = process.env, cwd = REPO_ROOT } = {}) {
     // this row away from, arriving by the other door: not a branch that misses
     // the surface, but one that touches all of it. So a path counts only when
     // its diff says something other than the coverage contract.
-    const isPhaseWork = (p) => editsBeyondSharedDirective(resolved.ref, p, cwd);
+    const isPhaseWork = (p) => editsBeyondSharedDirective(sha, p, cwd);
     const touchesQuickBatch = changed.some((p) =>
       /quick-batch/.test(p) && !p.startsWith('tests/') && isPhaseWork(p));
     if (!touchesQuickBatch) {

@@ -21,8 +21,8 @@
  *   - checks 2/3 (disjointness, registration) run unconditionally against the real repo —
  *     they need no PR diff, just the files on disk.
  *   - checks 1/4/5 (completeness, protected content, boundary moves) are PR-diff-scoped:
- *     they compare the resolved base ref (origin/next, mirroring the base-ref-resolution
- *     idiom `tests/helpers/emitted-runtime.cjs`'s `resolveBase` already implements) against
+ *     they compare the merged base that `tests/helpers/emitted-runtime.cjs`'s
+ *     `resolveAttributionBase` returns (the emitted-attribution gate's, #6951) against
  *     HEAD. When no base ref resolves (a fresh clone, a shallow/detached CI context), they
  *     skip cleanly — this is the ambient-run guard the dispatch brief calls out, and it is
  *     deliberately asymmetric with `readBoundaryMoveTrailers`'s own contract: THAT function
@@ -47,7 +47,7 @@ const { cleanup } = require('./helpers.cjs');
 const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
 const { runGit, OUTCOME } = require('./helpers/process-seam.cjs');
 const {
-  REPO_ROOT, EMITTED_RUNTIME_GIT_TIMEOUT_MS, safeDirArgs, resolveBase, resolveAttributionBase,
+  REPO_ROOT, EMITTED_RUNTIME_GIT_TIMEOUT_MS, safeDirArgs, resolveAttributionBase,
 } = require('./helpers/emitted-runtime.cjs');
 const { makeStalePinRepo } = require('./helpers/stale-pin-repo.cjs');
 const { ACK_TRAILER_DELIM } = require('./helpers/emitted-diff.cjs');
@@ -70,18 +70,6 @@ const {
  *  PARTITION-RULES.md and `checkRegistration` both use. */
 function toRepoRelative(absPath, cwd) {
   return path.relative(cwd, absPath).split(path.sep).join('/');
-}
-
-/** `git merge-base <baseRef> HEAD`, or `null` on any failure (ambient guard: this is a
- *  "nothing to compare" signal, never a hard error, for the reasons in the file header). */
-function computeMergeBaseSha(baseRef, cwd) {
-  const result = runGit([...safeDirArgs(cwd), 'merge-base', baseRef, 'HEAD'], {
-    cwd,
-    timeoutMs: EMITTED_RUNTIME_GIT_TIMEOUT_MS,
-  });
-  if (result.outcome !== OUTCOME.EXITED || result.exitCode !== 0) return null;
-  const sha = result.stdout.trim();
-  return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
 }
 
 /** `git diff --name-status <mergeBaseSha>...HEAD -- gsd-core/workflows`, parsed into
@@ -252,11 +240,15 @@ function checkBoundaryMovesForSplit({
  * otherwise `{skipped: false, sha, completeness, protectedContent, boundaryMoves}`.
  */
 function runPrDiffScopedChecks({ env = process.env, cwd = REPO_ROOT } = {}) {
-  const base = resolveBase(env, { cwd });
+  // Ambient guard: an uncomputable merge-base is "nothing to compare", not a failure.
+  let base;
+  try {
+    base = resolveAttributionBase(env, { cwd });
+  } catch (err) {
+    return { skipped: true, reason: err.message };
+  }
   if (!base) return { skipped: true, reason: 'no resolvable base ref (origin/next unavailable)' };
-
-  const mergeBaseSha = computeMergeBaseSha(base.ref, cwd);
-  if (!mergeBaseSha) return { skipped: true, reason: `merge-base unresolvable for "${base.ref}..HEAD"` };
+  const mergeBaseSha = base.sha;
 
   const diff = diffNameStatusForWorkflows(mergeBaseSha, cwd);
   if (diff === null) return { skipped: true, reason: 'git diff --name-status failed' };
@@ -333,7 +325,7 @@ function runPrDiffScopedChecks({ env = process.env, cwd = REPO_ROOT } = {}) {
         oldDetailContentByPath,
         newDetailContentByPath: detailPathToContent,
         excludeLines,
-        baseRef: base.ref,
+        baseRef: mergeBaseSha,
         cwd,
       }),
     );
