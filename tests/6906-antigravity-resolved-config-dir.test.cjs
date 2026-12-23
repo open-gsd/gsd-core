@@ -20,6 +20,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
+const Module = require('node:module');
 
 process.env.GSD_TEST_MODE = '1';
 const bin = require('../bin/install.js');
@@ -133,6 +135,18 @@ for (const { label, mod } of IMPLS) {
       }
     });
 
+    test('agents-path references divert to the global-discovery dir; a local install keeps .agents', () => {
+      const body = 'a ~/.claude/agents/x b $HOME/.claude/agents c ~/.claude/agents d $HOME/.claude/agents/y';
+      assert.equal(
+        mod.convertClaudeToAntigravityContent(body, true, CLI_DIR),
+        'a ~/.gemini/config/agents/x b $HOME/.gemini/config/agents c ~/.gemini/config/agents d $HOME/.gemini/config/agents/y',
+      );
+      assert.equal(
+        mod.convertClaudeToAntigravityContent(body, false, CLI_DIR),
+        'a .agents/agents/x b .agents/agents c .agents/agents d .agents/agents/y',
+      );
+    });
+
     test('local scope ignores the config dir and keeps the .agents rewrite', () => {
       for (const dir of [undefined, CLI_DIR, OUTSIDE_DIR]) {
         const skill = skillWith(mod, false, dir);
@@ -158,6 +172,8 @@ describe('antigravity converters: property over the resolved config dir (#6906)'
     { src: '$HOME/.claude', kind: 'homeBare' },
     { src: '~/.claude/skills/s', kind: 'skills' },
     { src: '$HOME/.claude/skills', kind: 'homeSkills' },
+    { src: '~/.claude/agents/a.md', kind: 'agents' },
+    { src: '$HOME/.claude/agents', kind: 'homeAgents' },
   ];
 
   // Independent oracle for the expected spelling of the resolved dir.
@@ -177,6 +193,8 @@ describe('antigravity converters: property over the resolved config dir (#6906)'
       case 'homeBare': return home;
       case 'skills': return '~/.gemini/config/skills/s';
       case 'homeSkills': return '$HOME/.gemini/config/skills';
+      case 'agents': return '~/.gemini/config/agents/a.md';
+      case 'homeAgents': return '$HOME/.gemini/config/agents';
       default: throw new Error(kind);
     }
   };
@@ -505,33 +523,134 @@ describe('global antigravity install with a trailing-separator ANTIGRAVITY_CONFI
   });
 });
 
-describe('global antigravity install into a dir with an apostrophe and a space (#6906)', () => {
-  let plainHome;
-  let quotedHome;
-  const plainDir = () => path.join(plainHome, '.gemini', 'antigravity-cli');
-  const quotedDir = () => path.join(quotedHome, "o'b dir", 'agy');
-  const parses = (file) => runNode(['--check', file]).exitCode === 0;
+// Parsed in this process, wrapped as Node wraps a CommonJS module; nothing is executed.
+function parseError(file) {
+  const source = fs.readFileSync(file, 'utf8').replace(/^#!.*/, '');
+  try {
+    new vm.Script(Module.wrap(source), { filename: file });
+    return null;
+  } catch (error) {
+    return error.message;
+  }
+}
+
+function assertInstalledJavaScriptParses(root) {
+  const files = walkFiles(root).filter((f) => /\.c?js$/.test(f));
+  assert.ok(files.length > 0, 'the install wrote .js and .cjs files');
+  const broken = files
+    .map((file) => [path.relative(root, file), parseError(file)])
+    .filter(([, error]) => error !== null);
+  assert.deepEqual(broken, []);
+}
+
+describe('global antigravity install into a dir with an apostrophe, a space and `$&` (#6906)', () => {
+  let home;
+  const segments = ["o'b $& dir", 'agy'];
+  const configDir = () => path.join(home, ...segments);
 
   before(() => {
-    plainHome = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6906-plain-'));
-    quotedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6906-quote-'));
-    runInstaller(plainHome, { ANTIGRAVITY_CONFIG_DIR: plainDir() });
-    runInstaller(quotedHome, { ANTIGRAVITY_CONFIG_DIR: quotedDir() });
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6906-quote-'));
+    runInstaller(home, { ANTIGRAVITY_CONFIG_DIR: configDir() });
   });
-  after(() => {
-    cleanup(plainHome);
-    cleanup(quotedHome);
-  });
+  after(() => cleanup(home));
 
-  // installer-migrations/011-opencode-mcp-no-prompts.cjs does not parse in the plain-dir
-  // install either, so this row compares against that install instead of requiring all to parse.
-  test('every installed .cjs that parses in a plain-dir install also parses here', () => {
-    const files = walkFiles(quotedDir()).filter((f) => f.endsWith('.cjs'));
-    assert.ok(files.length > 0, 'the install wrote .cjs files');
-    const broken = files
-      .filter((file) => !parses(file))
-      .map((file) => path.relative(quotedDir(), file))
-      .filter((rel) => parses(path.join(plainDir(), rel)));
-    assert.deepEqual(broken, []);
+  test('every installed .js and .cjs file parses', () => {
+    assertInstalledJavaScriptParses(configDir());
   });
+});
+
+describe('global antigravity install with --config-dir (#6906)', () => {
+  let home;
+  const configDir = () => path.join(home, 'custom');
+
+  before(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6906-flag-'));
+    runInstaller(home, {}, ['--config-dir', configDir()]);
+  });
+  after(() => cleanup(home));
+
+  test('the installed update hook looks for the install under that dir', () => {
+    // Run the installed hook with its worker spawn replaced by a recorder.
+    const preload = path.join(home, 'record-spawn.cjs');
+    const record = path.join(home, 'spawned.json');
+    fs.writeFileSync(preload, [
+      "require('child_process').spawn = (cmd, args, options) => {",
+      `  require('fs').writeFileSync(${JSON.stringify(record)}, JSON.stringify(options.env.GSD_GLOBAL_VERSION_FILE));`,
+      '  return { on() {}, unref() {} };',
+      '};',
+      '',
+    ].join('\n'));
+    const env = installerEnv(isolatedEnv({ home }));
+    const res = runNode(['-r', preload, path.join(configDir(), 'hooks', 'gsd-check-update.js')], {
+      env,
+      cwd: home,
+      timeoutMs: INSTALL_TIMEOUT_MS,
+    });
+    assert.strictEqual(res.exitCode, 0, `hook failed: ${res.stderr}`);
+    assert.equal(JSON.parse(fs.readFileSync(record, 'utf8')), path.join(configDir(), 'gsd-core', 'VERSION'));
+  });
+});
+
+describe('antigravity installed tree: agent files are where the installed text says (#6906)', () => {
+  const AGENT_REF = /((?:~|\$HOME)\/[\w./-]+?|\.agents)\/agents\/(gsd-[a-z-]+\.md)/g;
+
+  for (const scope of ['--global', '--local']) {
+    test(`${scope}: every referenced agents/gsd-*.md exists`, (t) => {
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6906-agents-'));
+      t.after(() => cleanup(home));
+      const env = installerEnv(isolatedEnv({ home, override: { ANTIGRAVITY_CONFIG_DIR: path.join(home, '.gemini', 'antigravity-cli') } }));
+      const res = runNode([INSTALL_SCRIPT, '--antigravity', scope], { env, cwd: home, timeoutMs: INSTALL_TIMEOUT_MS });
+      assert.strictEqual(res.exitCode, 0, `installer failed: ${res.stderr}`);
+
+      const missing = [];
+      let seen = 0;
+      for (const file of markdownIn(home)) {
+        for (const [ref, dir, name] of fs.readFileSync(file, 'utf8').matchAll(AGENT_REF)) {
+          seen += 1;
+          const base = dir === '.agents' ? path.join(home, '.agents') : path.join(home, dir.replace(/^(~|\$HOME)\//, ''));
+          if (!fs.existsSync(path.join(base, 'agents', name))) missing.push(`${path.relative(home, file)}: ${ref}`);
+        }
+      }
+      assert.ok(seen > 0, 'the installed text references agent files');
+      assert.deepEqual(missing, []);
+    });
+  }
+});
+
+// The same `gsd:` rule serves every runtime below; each copies installer-migrations/*.cjs.
+describe('installed JavaScript parses for every runtime that hyphenates `gsd:` (#6906)', () => {
+  for (const runtime of ['antigravity', 'augment', 'copilot', 'cursor', 'windsurf']) {
+    test(`${runtime}: every installed .js and .cjs file parses`, (t) => {
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), `gsd-6906-parse-${runtime}-`));
+      t.after(() => cleanup(home));
+      const env = installerEnv(isolatedEnv({ home }));
+      const res = runNode([INSTALL_SCRIPT, `--${runtime}`, '--global'], { env, timeoutMs: INSTALL_TIMEOUT_MS });
+      assert.strictEqual(res.exitCode, 0, `installer failed: ${res.stderr}`);
+      assertInstalledJavaScriptParses(home);
+    });
+  }
+});
+
+describe('`gsd:<name>` is hyphenated, `gsd: ` is left alone (#6906)', () => {
+  const CONVERTERS = [
+    'convertClaudeToAntigravityContent',
+    'convertClaudeToCopilotContent',
+    'convertClaudeToCursorMarkdown',
+    'convertClaudeToWindsurfMarkdown',
+    'convertClaudeToAugmentMarkdown',
+  ];
+  const IN = 'a /gsd:help b gsd:x c { ...servers, gsd: updated } d gsd:\n e';
+  const OUT = 'a /gsd-help b gsd-x c { ...servers, gsd: updated } d gsd:\n e';
+
+  for (const name of CONVERTERS) {
+    test(`${name}`, () => {
+      assert.equal(compiled[name](IN), OUT);
+    });
+  }
+
+  for (const name of ['convertClaudeToAntigravityContent', 'convertClaudeToCopilotContent']) {
+    test(`bin/install.js ${name}`, () => {
+      assert.equal(bin[name](IN), OUT);
+    });
+  }
 });

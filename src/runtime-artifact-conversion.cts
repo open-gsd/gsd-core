@@ -401,7 +401,7 @@ function convertClaudeToCopilotContent(content, isGlobal = false) {
   c = c.replace(/\.\/\.claude\//g, './.github/');
   c = c.replace(/\.claude\//g, '.github/');
   // CONV-07: Command name conversion (all gsd: references → gsd-)
-  c = c.replace(/gsd:/g, 'gsd-');
+  c = c.replace(/gsd:(?!\s)/g, 'gsd-');
   // Runtime-neutral agent name replacement (#766)
   c = neutralizeAgentReferences(c, 'copilot-instructions.md');
   return c;
@@ -1417,7 +1417,7 @@ function antigravityConfigDirOfPathPrefix(pathPrefix) {
 /**
  * Apply Antigravity-specific content conversion — path replacement + command name conversion.
  * Path mappings depend on install mode:
- *   Global: ~/.claude/skills/ → ~/.gemini/config/skills/ (#3738),
+ *   Global: ~/.claude/{skills,agents}/ → ~/.gemini/config/{skills,agents}/ (#3738, #6906),
  *          ~/.claude/ → the resolved config dir (default ~/.gemini/antigravity/), ./.claude/ → ./.agents/
  *   Local:  ~/.claude/ → .agents/, ./.claude/ → ./.agents/
  * Applied to ALL Antigravity content (skills, agents, engine files).
@@ -1441,18 +1441,12 @@ function convertAntigravityPaths(content, isGlobal, configDir) {
   let c = content;
   let emitted = null;
   if (isGlobal) {
-    // #3738: global skills install under ~/.gemini/config/skills (the dir AGY
-    // scans for global discovery), so skills-path references must divert there
+    // #3738/#6906: global skills and agents install under ~/.gemini/config (the dir
+    // AGY scans for global discovery), so their references must divert there
     // — BEFORE the configHome rewrite below, which is correct for gsd-core
-    // runtime-file references (settings, workflows, VERSION) but wrong for the
-    // skills dir itself.
-    c = c.replace(/\$HOME\/\.claude\/skills\//g, '$HOME/.gemini/config/skills/');
-    c = c.replace(/~\/\.claude\/skills\//g, '~/.gemini/config/skills/');
-    // Bare skills form (no trailing slash) — must also precede the generic
-    // slash rule, which would otherwise divert it to the retired configHome
-    // path ($HOME/.gemini/antigravity/skills).
-    c = c.replace(/\$HOME\/\.claude\/skills\b/g, '$HOME/.gemini/config/skills');
-    c = c.replace(/~\/\.claude\/skills\b/g, '~/.gemini/config/skills');
+    // runtime-file references (settings, workflows, VERSION) but wrong for these
+    // two dirs. `\b` covers the slash and the bare form.
+    c = c.replace(/(\$HOME|~)\/\.claude\/(skills|agents)\b/g, '$1/.gemini/config/$2');
     // #6906: the payload lives under the RESOLVED config dir, not always the default.
     const dirForms = antigravityGlobalDirForms(configDir);
     emitted = dirForms.home;
@@ -1473,8 +1467,9 @@ function convertAntigravityPaths(content, isGlobal, configDir) {
   const rest = (body: string): string => {
     body = body.replace(/\.\/\.claude\//g, './.agents/');
     body = body.replace(/\.claude\//g, '.agents/');
-    // Command name conversion (all gsd: references → gsd-)
-    body = body.replace(/gsd:/g, 'gsd-');
+    // Command name conversion (gsd:<name> → gsd-<name>). A command has no space after
+    // the colon; `{ gsd: value }` in installed .cjs does, and must stay (#6906).
+    body = body.replace(/gsd:(?!\s)/g, 'gsd-');
     // Runtime-neutral agent name replacement (#766)
     return neutralizeAgentReferences(body, 'GEMINI.md');
   };
@@ -1545,7 +1540,7 @@ function extractFrontmatterField(frontmatter, fieldName) {
 function convertSlashCommandsToCursorSkillMentions(content) {
   // Keep leading "/" for slash commands; only normalize gsd: -> gsd-.
   // This preserves rendered "next step" commands like "/gsd-execute-phase 17".
-  return content.replace(/gsd:/gi, 'gsd-');
+  return content.replace(/gsd:(?!\s)/gi, 'gsd-');
 }
 
 function convertClaudeToCursorMarkdown(content) {
@@ -1651,7 +1646,7 @@ function applyClaudeCodeBrandSwap(content, brandName) {
 
 function convertSlashCommandsToWindsurfSkillMentions(content) {
   // Keep leading "/" for slash commands; only normalize gsd: -> gsd-.
-  return content.replace(/gsd:/gi, 'gsd-');
+  return content.replace(/gsd:(?!\s)/gi, 'gsd-');
 }
 
 function convertClaudeToWindsurfMarkdown(content) {
@@ -1823,7 +1818,7 @@ function convertClaudeCommandToWindsurfWorkflow(content, commandName) {
 // Config lives in .augment/ (local) and ~/.augment/ (global).
 
 function convertSlashCommandsToAugmentSkillMentions(content) {
-  return content.replace(/gsd:/gi, 'gsd-');
+  return content.replace(/gsd:(?!\s)/gi, 'gsd-');
 }
 
 function convertClaudeToAugmentMarkdown(content) {

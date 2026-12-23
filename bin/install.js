@@ -1329,11 +1329,13 @@ function getConfigDirFromHome(runtime, isGlobal) {
   // would wrongly route windsurf's global dir through
   // resolveAntigravityGlobalDir), `globalDirResolver` is only set by antigravity.
   if (hostBehaviorsFor(runtime).globalDirResolver === 'antigravity') {
-    const antigravityDir = resolveAntigravityGlobalDir();
+    // #6906: the dir the install writes to, so `--config-dir` reaches the hooks too.
+    const antigravityDir = getGlobalConfigDir(runtime, explicitConfigDir);
     const rel = path.relative(os.homedir(), antigravityDir);
     const segments = rel.split(path.sep).filter(Boolean);
     if (segments.length > 0 && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-      return segments.map((seg) => `'${seg}'`).join(', ');
+      // #6906: the segments are user-chosen path text spliced into hook source.
+      return segments.map((seg) => JSON.stringify(seg)).join(', ');
     }
     // If resolution points outside HOME (e.g. via env override), keep the
     // stable legacy template so generated path.join() calls remain valid.
@@ -2146,7 +2148,7 @@ function convertClaudeToCopilotContent(content, isGlobal = false) {
   c = c.replace(/\.\/\.claude\//g, './.github/');
   c = c.replace(/\.claude\//g, '.github/');
   // CONV-07: Command name conversion (all gsd: references → gsd-)
-  c = c.replace(/gsd:/g, 'gsd-');
+  c = c.replace(/gsd:(?!\s)/g, 'gsd-');
   // Runtime-neutral agent name replacement (#766)
   c = neutralizeAgentReferences(c, 'copilot-instructions.md');
   return c;
@@ -2741,7 +2743,7 @@ const claudeToCursorTools = {
 function convertSlashCommandsToCursorSkillMentions(content) {
   // Keep leading "/" for slash commands; only normalize gsd: -> gsd-.
   // This preserves rendered "next step" commands like "/gsd-execute-phase 17".
-  return content.replace(/gsd:/gi, 'gsd-');
+  return content.replace(/gsd:(?!\s)/gi, 'gsd-');
 }
 
 function convertClaudeToCursorMarkdown(content) {
@@ -8506,7 +8508,7 @@ const RUNTIME_CONTENT_DISPATCH = {
   cursor: {
     md: (content) => convertClaudeToCursorMarkdown(content),
     js: (content) => {
-      content = content.replace(/gsd:/gi, 'gsd-');
+      content = content.replace(/gsd:(?!\s)/gi, 'gsd-');
       content = content.replace(/\.claude\/skills\//g, '.cursor/skills/');
       content = content.replace(/CLAUDE\.md/g, '.cursor/rules/');
       content = content.replace(/\bClaude Code\b/g, 'Cursor');
@@ -8517,7 +8519,7 @@ const RUNTIME_CONTENT_DISPATCH = {
     md: (content) => convertClaudeToWindsurfMarkdown(content),
     js: (content) => {
       // Workspace skills install to .devin/ (Devin Desktop preferred dir, #1085).
-      content = content.replace(/gsd:/gi, 'gsd-');
+      content = content.replace(/gsd:(?!\s)/gi, 'gsd-');
       content = content.replace(/\.claude\/skills\//g, '.devin/skills/');
       content = content.replace(/CLAUDE\.md/g, '.devin/rules');
       content = content.replace(/\bClaude Code\b/g, 'Windsurf');
@@ -13426,7 +13428,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
           const destFile = path.join(hooksDest, entry);
           if (entry.endsWith('.js') || entry.endsWith('.cjs')) {
             let content = fs.readFileSync(srcFile, 'utf8');
-            content = content.replace(/'\.claude'/g, configDirReplacement);
+            // A function replacement: `$&` in a config-dir name is not a replacement pattern.
+            content = content.replace(/'\.claude'/g, () => configDirReplacement);
             content = content.replace(/\/\.claude\//g, `/${getDirName(runtime)}/`);
             content = content.replace(/\.claude\//g, `${getDirName(runtime)}/`);
             // Descriptor-driven (ADR-1239 / #2092): folded from separate
@@ -13441,7 +13444,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
             }
             // #376: rewrite gsd: → gsd- for hyphen-namespace runtimes
             if (shouldNormalizeHyphenNamespaceInAgentBody(runtime)) {
-              content = content.replace(/gsd:/gi, 'gsd-');
+              content = content.replace(/gsd:(?!\s)/gi, 'gsd-');
             }
             content = content.replace(/\{\{GSD_VERSION\}\}/g, pkg.version);
             fs.writeFileSync(destFile, content);
@@ -14101,7 +14104,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
         const destFile = path.join(codexHooksDest, entry);
         if (entry.endsWith('.js')) {
           let content = fs.readFileSync(srcFile, 'utf8');
-          content = content.replace(/'\.claude'/g, configDirReplacement);
+          content = content.replace(/'\.claude'/g, () => configDirReplacement);
           content = content.replace(/\/\.claude\//g, `/${getDirName(runtime)}/`);
           content = content.replace(/\.claude\//g, `${getDirName(runtime)}/`);
           content = content.replace(/\{\{GSD_VERSION\}\}/g, pkg.version);
@@ -14155,7 +14158,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
           // rewritten identically instead of shipping a Claude-shaped path.
           // No-ops on today's helpers, which carry neither.
           transform: (content) => content
-            .replace(/'\.claude'/g, configDirReplacement)
+            .replace(/'\.claude'/g, () => configDirReplacement)
             .replace(/\/\.claude\//g, `/${getDirName(runtime)}/`)
             .replace(/\.claude\//g, `${getDirName(runtime)}/`)
             .replace(/\{\{GSD_VERSION\}\}/g, pkg.version),
