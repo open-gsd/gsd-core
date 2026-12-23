@@ -25,6 +25,7 @@ const {
   diagnoseUnresolvedActiveWorkstream,
   setActiveWorkstream,
   clearActiveWorkstream,
+  rootAccess,
   parseCliWorkstream,
   resolveActiveWorkstream,
   applyResolvedWorkstreamEnv,
@@ -65,6 +66,7 @@ describe('every exported function that takes the project root rejects a value th
     diagnoseUnresolvedActiveWorkstream: (root) => diagnoseUnresolvedActiveWorkstream(root),
     setActiveWorkstream: (root) => setActiveWorkstream(root, 'alpha'),
     clearActiveWorkstream: (root) => clearActiveWorkstream(root),
+    rootAccess: (root) => rootAccess(root),
     resolveActiveWorkstream: (root) => resolveActiveWorkstream(root, [], {}),
   };
   const namesTheFunction = (name) => (err) =>
@@ -1564,5 +1566,80 @@ describe('regressions: resolveActiveWorkstream rejects the reserved name none (#
   test('a non-reserved name and an unset workstream are unaffected', () => {
     assert.equal(resolveActiveWorkstream(resolveProjectContext(base), ['--ws', 'alpha'], {}).ws, 'alpha');
     assert.equal(resolveActiveWorkstream(resolveProjectContext(base), [], {}).ws, null);
+  });
+});
+
+describe('rootAccess: what a later run without --ws must clear to reach the root (#6532)', () => {
+  const CLEAR = ['workstream', 'set', '--clear'];
+  const SESSION = 'gsd-6532-root-access-unit';
+  let base;
+  let saved;
+  let marker;
+  beforeEach(() => {
+    base = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6532-root-'));
+    makePlanningDir(base, 'alpha', 'beta');
+    marker = path.join(base, '.planning', 'active-workstream');
+    saved = saveSessionEnv();
+    clearSessionEnv();
+  });
+  afterEach(() => {
+    clearSessionEnv();
+    process.env.GSD_SESSION_KEY = SESSION;
+    createSessionScopedPointerAdapter(stubProjectContext(base)).clear();
+    restoreSessionEnv(saved);
+    cleanup(base);
+  });
+
+  /** Point the session's own pointer (`own`) and the shared marker (`shared`) somewhere, then ask from that session. */
+  function fromSession({ own, shared }) {
+    process.env.GSD_SESSION_KEY = SESSION;
+    if (own !== undefined) createSessionScopedPointerAdapter(stubProjectContext(base)).write(own);
+    if (shared !== undefined) fs.writeFileSync(marker, shared);
+    return rootAccess(stubProjectContext(base));
+  }
+  /** The same with no session identity: the shared marker is the only pointer. */
+  function withoutSession(shared) {
+    const isTTY = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+    Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true, writable: true });
+    _resetControllingTtyCacheForTests();
+    try {
+      if (shared !== undefined) fs.writeFileSync(marker, shared);
+      return rootAccess(stubProjectContext(base));
+    } finally {
+      if (isTTY) Object.defineProperty(process.stdin, 'isTTY', isTTY);
+      else delete process.stdin.isTTY;
+      _resetControllingTtyCacheForTests();
+    }
+  }
+  const markerFile = () => marker.split(path.sep).join('/');
+
+  test('no pointer anywhere: only the environment variable is named', () => {
+    assert.deepEqual(withoutSession(), { unset_env: ['GSD_WORKSTREAM'] });
+    assert.deepEqual(fromSession({}), { unset_env: ['GSD_WORKSTREAM'] });
+  });
+
+  test('without a session the shared marker is the run\'s own, so the command clears it', () => {
+    assert.deepEqual(withoutSession('alpha'), { unset_env: ['GSD_WORKSTREAM'], clear_argv: CLEAR });
+  });
+
+  test('a session clears its own pointer, and is told to delete the marker only when it would inherit it', () => {
+    assert.deepEqual(fromSession({ own: 'alpha' }), { unset_env: ['GSD_WORKSTREAM'], clear_argv: CLEAR });
+    assert.deepEqual(fromSession({ shared: 'beta' }), { unset_env: ['GSD_WORKSTREAM'], clear_argv: CLEAR, remove_file: markerFile() });
+  });
+
+  test('a session with no pointer of its own is told only to delete the marker', () => {
+    assert.deepEqual(fromSession({ shared: 'beta' }), { unset_env: ['GSD_WORKSTREAM'], remove_file: markerFile() });
+  });
+
+  test('a pointer that selects nothing is not in the way', () => {
+    assert.deepEqual(withoutSession('gone'), { unset_env: ['GSD_WORKSTREAM'] });
+    assert.deepEqual(fromSession({ own: 'gone', shared: 'gone' }), { unset_env: ['GSD_WORKSTREAM'] });
+  });
+
+  test('a marker that cannot be read is in the way, and nothing is changed by asking', () => {
+    fs.mkdirSync(marker);
+    assert.deepEqual(withoutSession(), { unset_env: ['GSD_WORKSTREAM'], clear_argv: CLEAR });
+    assert.deepEqual(fromSession({}), { unset_env: ['GSD_WORKSTREAM'], remove_file: markerFile() });
+    assert.ok(fs.statSync(marker).isDirectory());
   });
 });
