@@ -1735,12 +1735,12 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
     });
 
     // The readings pair the braces of nested `${…}` words on the command's reader budget, MAX_SCAN_CHARACTERS
-    // steps: 682 levels fit in it and 683 do not, so the rows sit at limit-1, limit and limit+1. The guard
+    // steps: 557 levels fit in it and 558 do not, so the rows sit at limit-1, limit and limit+1. The guard
     // allowed these commands before #6115.
     test('deeply nested `${…}` words spend the reader budget and are denied as command-too-complex', () => {
       const { workSpent, MAX_SCAN_CHARACTERS } = hookApi;
       const deep = (levels) => `echo ${'${x:-'.repeat(levels)}a${'}'.repeat(levels)}`;
-      const LIMIT = 683;
+      const LIMIT = 558;
       assert.equal(checkBashCommand(deep(LIMIT - 1)), null, `${LIMIT - 1} levels`);
       assert.equal(workSpent().exhausted, false, `${LIMIT - 1} levels fit in the budgets`);
       for (const levels of [LIMIT, LIMIT + 1]) {
