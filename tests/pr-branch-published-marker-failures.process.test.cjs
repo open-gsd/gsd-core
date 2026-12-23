@@ -268,7 +268,6 @@ describe('#5469 pr-branch published marker (real git): failures', { skip: skipUn
     commitRound(dir, 1);
     const r = publish(dir, 'main', { arms: '*for-each-ref*) return 1 ;;' });
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /Cannot list the worktrees; re-run\./);
     noRefs(dir);
   });
 

@@ -95,7 +95,7 @@ describe('#5469 pr-branch published marker (real git): refusals', { skip: skipUn
     const r = publish(dir);
     assert.notEqual(r.status, 0);
     assert.deepEqual(refsOf(dir), before, 'a refused run changes no ref');
-    assert.ok(!r.stderr.includes('published (re-anchor)'), 'the menu offers no re-anchor');
+    assert.throws(() => printedCmd(r.stderr, 'published (re-anchor)'), 'the menu offers no re-anchor');
     assert.equal(runSh(printedCmd(r.stderr, 'discard'), dir).status, 0);
     onlyRound2(publish(dir), dir);
     assert.equal(markerOf(dir), tip1);
