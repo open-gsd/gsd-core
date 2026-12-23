@@ -66,6 +66,8 @@ GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9.
 case " $GSD_ARGS " in *[[:space:]]--ws[[:space:]]*) [ -n "$GSD_WS" ] || { echo "ERROR: --ws needs a workstream name" >&2; exit 1; };; esac
 # The description is the typed text without --ws <name> and without one pair of enclosing quotes.
 GSD_DESC=$(printf '%s\n' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws[[:space:]]+["'\'']?[A-Za-z0-9][A-Za-z0-9._-]*["'\'']?([[:space:]]|$)/ /g' | tr -s '[:space:]' ' ' | sed -E -e 's/^ //' -e 's/ $//' -e 's/^"([^"]*)"$/\1/' -e "s/^'([^']*)'\$/\1/")
+# A --ws typed inside the quotes leaves one quote without its pair: drop it.
+[ -z "$GSD_WS" ] || GSD_DESC=$(printf '%s\n' "$GSD_DESC" | sed -E -e 's/^"([^"]*)$/\1/' -e 's/^([^"]*)"$/\1/' -e "s/^'([^']*)\$/\1/" -e "s/^([^']*)'\$/\1/")
 [ -n "$GSD_DESC" ] || { echo "ERROR: Phase description required" >&2; exit 1; }
 RESULT=$(gsd_run query phase.add ${GSD_WS:+--ws=${GSD_WS##* }} "$GSD_DESC") || { printf '%s\n' "$RESULT" >&2; exit 1; }
 printf '%s\n' "$RESULT"
@@ -80,7 +82,7 @@ The CLI handles:
 
 The `**Depends on**` line is machine-read: write either `Nothing` with no phase references, or a plain list such as `Phase 4, Phase 5` — rationale belongs in `**Goal:**` or the Overview, not on that line.
 
-Extract from result: `phase_number`, `padded`, `name`, `slug`, `directory`.
+If the step exits non-zero, print its error and stop; run no later step. Otherwise extract from result: `phase_number`, `padded`, `name`, `slug`, `directory`.
 
 **If result includes a `warning` field:** the description read as goal-shaped (long and/or multi-sentence) rather than title-shaped, and was written verbatim as the `### Phase N:` header. The phase was still created — surface the warning to the user and suggest a short title with the detail moved to `**Goal:**` in ROADMAP.md.
 </step>
@@ -96,6 +98,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_ARGS=$(printf '%s' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws=/\1--ws /g' | tr '\t' ' ')
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 GSD_DESC=$(printf '%s\n' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws[[:space:]]+["'\'']?[A-Za-z0-9][A-Za-z0-9._-]*["'\'']?([[:space:]]|$)/ /g' | tr -s '[:space:]' ' ' | sed -E -e 's/^ //' -e 's/ $//' -e 's/^"([^"]*)"$/\1/' -e "s/^'([^']*)'\$/\1/")
+[ -z "$GSD_WS" ] || GSD_DESC=$(printf '%s\n' "$GSD_DESC" | sed -E -e 's/^"([^"]*)$/\1/' -e 's/^([^"]*)"$/\1/' -e "s/^'([^']*)\$/\1/" -e "s/^([^']*)'\$/\1/")
 gsd_run query state.add-roadmap-evolution ${GSD_WS:+--ws=${GSD_WS##* }} --phase "{phase_number}" --action added --note "$GSD_DESC"
 ```
 </step>
@@ -106,10 +109,10 @@ Present completion summary:
 ```
 Phase {N} added to current milestone:
 - Description: {description}
-- Directory: .planning/phases/{phase-num}-{slug}/
+- Directory: {directory}/
 - Status: Not planned yet
 
-Roadmap updated: .planning/ROADMAP.md
+Roadmap updated: {roadmap_path}
 
 ---
 

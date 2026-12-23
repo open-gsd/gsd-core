@@ -9,6 +9,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
 const { runHook } = require('./helpers/process-seam.cjs');
+const { createSkipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
+const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
@@ -33,8 +35,13 @@ function script(gsdRun, fence, args) {
   return [gsdRun, fence.replace('$ARGUMENTS', () => args).replaceAll('{phase_number}', '4')].join('\n');
 }
 
-const sh = (source, cwd, env) => runHook('-c', [source], {
-  interpreter: 'bash', cwd, env: isolatedEnv({ home: cwd, override: env }),
+// Only the macOS lane provides zsh.
+const ZSH_SKIP = posixBashSkip() || (process.platform !== 'darwin'
+  ? platformSkip('zsh behavior tests run on the macOS lane')
+  : createSkipUnless()('zsh'));
+
+const sh = (source, cwd, env, interpreter = 'bash') => runHook('-c', [source], {
+  interpreter, cwd, env: isolatedEnv({ home: cwd, override: env }),
 });
 
 const ROADMAP = ['# Roadmap', '', '## Milestone v1.0: m', '',
@@ -62,7 +69,7 @@ function snapshot(dir, skip, rel = '', out = {}) {
 }
 
 /** Run one fence with the built CLI against identical root and `foo` phases; returns what each scope holds before and after. */
-function runReal(workflow, step, args, { nth = 0, env = {} } = {}) {
+function runReal(workflow, step, args, { nth = 0, env = {}, exitCode = 0 } = {}) {
   const dir = createTempDir('gsd-7117-');
   try {
     const planning = path.join(dir, '.planning');
@@ -72,7 +79,7 @@ function runReal(workflow, step, args, { nth = 0, env = {} } = {}) {
     const read = () => ({ root: snapshot(planning, 'workstreams'), foo: snapshot(foo) });
     const before = read();
     const res = sh(script('gsd_run() { node "$TOOLS" "$@"; }', stepFence(workflow, step, nth), args), dir, { TOOLS, ...env });
-    assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+    assert.equal(res.exitCode, exitCode, `${res.stdout}\n${res.stderr}`);
     return { before, after: read() };
   } finally {
     cleanup(dir);
@@ -132,11 +139,79 @@ describe('#7117: adding and removing a phase stays in the named workstream', () 
     assert.match(after.foo['STATE.md'], /^- Phase 4 added: new thing$/m);
   });
 
-  test('the commit after removal runs in the workstream scope and covers .planning/', () => {
-    const argv = runStub('remove-phase.md', 'commit', 'commit', '--ws foo 3').argv;
-    assert.equal(argv[0], '--ws=foo');
-    assert.deepEqual(argv.slice(-2), ['--files', '.planning/']);
-    assert.equal(runStub('remove-phase.md', 'commit', 'commit', '3').argv[0].startsWith('--ws'), false);
+  test('the commit after removal takes the workstream directory, or .planning/ without --ws', () => {
+    for (const [args, expected] of [
+      ['--ws foo 3', ['.planning/workstreams/foo/']],
+      ['3', ['.planning/']],
+    ]) {
+      const dir = createTempDir('gsd-7117-');
+      try {
+        const planning = path.join(dir, '.planning');
+        for (const scope of [planning, path.join(planning, 'workstreams', 'foo'), path.join(planning, 'workstreams', 'bar')]) seed(scope);
+        const source = [
+          'git init -q && git add -A && git commit -qm base || exit 9',
+          'echo x > .planning/unrelated.md; echo x >> .planning/workstreams/bar/STATE.md',
+          script('gsd_run() { node "$TOOLS" "$@"; }', stepFence('remove-phase.md', 'execute_removal'), args),
+          script('gsd_run() { node "$TOOLS" "$@"; }', stepFence('remove-phase.md', 'commit'), args)
+            .replaceAll('{target}', '3').replace('{original-phase-name}', 'c'),
+          'git -c core.quotepath=false show --name-only --format= HEAD > committed.txt',
+        ].join('\n');
+        const res = sh(source, dir, {
+          TOOLS, target: '3', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
+          GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
+        });
+        assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+        const committed = splitLines(fs.readFileSync(path.join(dir, 'committed.txt'), 'utf-8')).filter(Boolean);
+        assert.ok(committed.length > 0, res.stdout);
+        assert.ok(committed.every((f) => expected.some((prefix) => f.startsWith(prefix))), committed.join(' '));
+        if (args === '3') assert.ok(committed.includes('.planning/unrelated.md'), committed.join(' '));
+      } finally {
+        cleanup(dir);
+      }
+    }
+  });
+
+  for (const [interpreter, skip] of [['bash', posixBashSkip()], ['zsh', ZSH_SKIP]]) {
+    test(`the removed phase's name reaches the commit message as text (${interpreter})`, { skip }, () => {
+      const name = 'say $(touch pwned) `touch pwned` $x "q" it\'s';
+      const dir = createTempDir('gsd-7117-');
+      try {
+        const log = path.join(dir, 'argv.log');
+        const stub = 'gsd_run() { shift 2; printf \'%s\\0\' "$@" > "$ARGV"; }';
+        const fence = stepFence('remove-phase.md', 'commit').replaceAll('{target}', '3')
+          .replace('{original-phase-name}', () => name);
+        const res = sh(script(stub, fence, '3'), dir, { ARGV: log }, interpreter);
+        assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+        assert.equal(fs.readFileSync(log, 'utf-8').split('\0')[0], `chore: remove phase 3 (${name})`);
+        assert.deepEqual(fs.readdirSync(dir), ['argv.log']);
+      } finally {
+        cleanup(dir);
+      }
+    });
+  }
+
+  test('the STATE.md step without --ws writes the note to the root only', () => {
+    const { before, after } = runReal('add-phase.md', 'update_project_state', '"new thing"');
+    assert.deepEqual(after.foo, before.foo);
+    assert.match(after.root['STATE.md'], /^- Phase 4 added: new thing$/m);
+  });
+
+  test('a --ws without a name is refused before removal writes anything', () => {
+    for (const args of ['3 --ws=', '3 --ws']) {
+      for (const nth of [0, 1]) {
+        const { before, after } = runReal('remove-phase.md', 'execute_removal', args, { nth, env: { target: '3' }, exitCode: 1 });
+        assert.deepEqual(after, before, `${args} fence ${nth}`);
+      }
+    }
+  });
+
+  test('a --ws typed inside the quotes leaves no stray quote', () => {
+    for (const args of ['"new thing --ws foo"', "'new thing --ws foo'"]) {
+      assert.deepEqual(addArgv(args), ['--ws=foo', 'new thing'], args);
+      const { after } = runReal('add-phase.md', 'update_project_state', args);
+      assert.match(after.foo['STATE.md'], /^- Phase 4 added: new thing$/m, args);
+    }
+    assert.deepEqual(addArgv('--ws foo say "hi"'), ['--ws=foo', 'say "hi"']);
   });
 
   test('a typed --ws is never part of the description, before or after it', () => {

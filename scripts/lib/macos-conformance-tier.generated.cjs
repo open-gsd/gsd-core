@@ -11,6 +11,7 @@ module.exports = {
   "tests/6503-api-coverage-probe-install-lookup.test.cjs",
   "tests/6811-moved-phase-verification.test.cjs",
   "tests/active-workstream-store.unit.test.cjs",
+  "tests/add-remove-phase-workstream.test.cjs",
   "tests/adr-612-bracket-phase-remove.test.cjs",
   "tests/adr-612-bracket-write-path.test.cjs",
   "tests/adr-index-gate.test.cjs",

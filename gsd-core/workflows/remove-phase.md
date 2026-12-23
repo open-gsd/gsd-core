@@ -77,7 +77,7 @@ Present removal summary and confirm:
 Removing Phase {target}: {Name}
 
 This will:
-- Delete: .planning/phases/{target}-{slug}/
+- Delete: {phase_dir}/
 - Renumber all subsequent phases
 - Update: ROADMAP.md, STATE.md
 
@@ -129,16 +129,26 @@ Extract from result: `removed`, `directory_deleted`, `renamed_directories`, `ren
 </step>
 
 <step name="commit">
-Stage and commit the removal:
+Stage and commit the removal. The phase name is data: put `{original-phase-name}` only on its own line inside the quoted heredoc.
 
 ```bash
+IFS= read -rd '' PHASE_NAME <<'GSD_NAME_END' || true
+{original-phase-name}
+GSD_NAME_END
+PHASE_NAME=${PHASE_NAME%$'\n'}
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_ARGS=$(printf '%s' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws=/\1--ws /g' | tr '\t' ' ')
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
-gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "chore: remove phase {target} ({original-phase-name})" --files .planning/
+COMMIT_PATH=.planning/
+if [ -n "$GSD_WS" ]; then
+  # With --ws, commit only the workstream's directory: the one holding the roadmap init names.
+  ROADMAP=$(gsd_run query init.phase-op "--ws=${GSD_WS##* }" "{target}" --pick roadmap_path)
+  case "$ROADMAP" in */ROADMAP.md) COMMIT_PATH=${ROADMAP%/*}/ ;; *) echo "ERROR: no roadmap for the workstream; nothing committed" >&2; exit 1 ;; esac
+fi
+gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "chore: remove phase {target} (${PHASE_NAME})" --files "$COMMIT_PATH"
 ```
 
 The commit message preserves the historical record of what was removed.
@@ -151,7 +161,7 @@ Present completion summary:
 Phase {target} ({original-name}) removed.
 
 Changes:
-- Deleted: .planning/phases/{target}-{slug}/
+- Deleted: {phase_dir}/
 - Renumbered: {N} directories and {M} files
 - Updated: ROADMAP.md, STATE.md
 - Committed: chore: remove phase {target} ({original-name})
