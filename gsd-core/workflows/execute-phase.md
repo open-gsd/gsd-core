@@ -1333,7 +1333,7 @@ These items are tracked and will appear in `/gsd:progress` and `/gsd:audit-uat`.
 
 ```bash
 shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
-gsd_run query commit "docs(phase-{X}): complete phase execution" --files "{roadmap_path}" "{state_path}" "{requirements_path}" "{phase_dir}"/*-VERIFICATION.md "{phase_dir}"/GATES*.json
+gsd_run query commit "docs(phase-{X}): complete phase execution" --files "{roadmap_path}" "{state_path}" "{requirements_path}" "{phase_dir}"/*-VERIFICATION.md "{phase_dir}"/GATES.jso[n]
 ```
 </step>
 
