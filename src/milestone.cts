@@ -137,7 +137,8 @@ type AccomplishmentsLoad = { ok: true; accomplishments: string[] } | { ok: false
  * Read and validate a caller-supplied `--accomplishments-file` (#6175): a
  * regular file of at most 64 KiB holding a non-empty JSON array of at most 32
  * single-line, non-blank strings. Every problem is reported in one pass, like
- * `loadReleaseMapFile`. Entries are trimmed.
+ * `loadReleaseMapFile` (over the entry limit, the first 32 are still checked).
+ * Leading and trailing spaces of an entry are dropped.
  */
 function loadAccomplishmentsFile(filePath: string): AccomplishmentsLoad {
   const read = readBoundedJsonFile(filePath, MAX_ACCOMPLISHMENTS_FILE_BYTES, 'accomplishments');
@@ -145,23 +146,23 @@ function loadAccomplishmentsFile(filePath: string): AccomplishmentsLoad {
   const list: unknown = read.value;
   if (!Array.isArray(list)) return { ok: false, errors: ['accomplishments file must be a JSON array of strings'] };
   if (list.length === 0) return { ok: false, errors: ['accomplishments file must contain at least one entry'] };
-  if (list.length > MAX_ACCOMPLISHMENTS_ENTRIES) {
-    return { ok: false, errors: [`accomplishments file has ${list.length} entries; the maximum is ${MAX_ACCOMPLISHMENTS_ENTRIES}`] };
-  }
   const errors: string[] = [];
+  if (list.length > MAX_ACCOMPLISHMENTS_ENTRIES) {
+    errors.push(`accomplishments file has ${list.length} entries; the maximum is ${MAX_ACCOMPLISHMENTS_ENTRIES}`);
+  }
   const accomplishments: string[] = [];
-  list.forEach((entry: unknown, i: number) => {
+  list.slice(0, MAX_ACCOMPLISHMENTS_ENTRIES).forEach((entry: unknown, i: number) => {
     if (typeof entry !== 'string') {
       errors.push(`entries[${i}] must be a string`);
       return;
     }
     const line = entry.trim();
     if (line.length === 0) errors.push(`entries[${i}] is blank`);
-    else if (line.length > MAX_ACCOMPLISHMENT_LENGTH) errors.push(`entries[${i}] is ${line.length} characters; the maximum is ${MAX_ACCOMPLISHMENT_LENGTH}`);
+    if (line.length > MAX_ACCOMPLISHMENT_LENGTH) errors.push(`entries[${i}] is ${line.length} characters; the maximum is ${MAX_ACCOMPLISHMENT_LENGTH}`);
     // a bullet is one line: refuse CR, LF, every other control byte, NEL (U+0085)
-    // and the Unicode line and paragraph separators (U+2028, U+2029)
-    else if (/[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(line)) errors.push(`entries[${i}] must be a single line without control characters or line separators`);
-    else accomplishments.push(line);
+    // and the Unicode line and paragraph separators (U+2028, U+2029), at the ends too
+    if (/[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(entry)) errors.push(`entries[${i}] must be a single line without control characters or line separators`);
+    accomplishments.push(line);
   });
   return errors.length > 0 ? { ok: false, errors } : { ok: true, accomplishments };
 }

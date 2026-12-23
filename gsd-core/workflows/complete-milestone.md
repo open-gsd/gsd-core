@@ -218,12 +218,21 @@ Extract one-liners from SUMMARY.md files using summary-extract:
 shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 
 # For each phase in milestone, extract one-liner
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 for summary in "${PLANNING_ROOT}"/phases/*-*/*-SUMMARY.md; do
   [ -e "$summary" ] || continue
   gsd_run query summary-extract "$summary" --fields one_liner --pick one_liner
 done
+ACCOMPLISHMENTS_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gsd-accomplishments-XXXXXX") || exit 1
+# Git Bash: the Write tool and Node need the Windows spelling of the path
+if command -v cygpath >/dev/null 2>&1; then ACCOMPLISHMENTS_DIR=$(cygpath -m "$ACCOMPLISHMENTS_DIR") || exit 1; fi
+printf '\nACCOMPLISHMENTS_FILE=%s\n' "$ACCOMPLISHMENTS_DIR/accomplishments.json"
 ```
 
 Extract 4-6 key accomplishments. Present:
@@ -237,7 +246,7 @@ Key accomplishments for this milestone:
 5. [Achievement from phase 5]
 ```
 
-After the user accepts the list (or edits it), write it as a JSON array of strings, one single-line string per accomplishment (at most 32 entries, 500 characters each), to `"${TMPDIR:-/tmp}/gsd-accomplishments-v[X.Y].json"` with the Write tool; never build it with `echo`, a heredoc or any shell interpolation of the text. `archive_milestone` passes this file to `milestone complete` as `--accomplishments-file` (#6175), so MILESTONES.md carries exactly this curated list instead of every SUMMARY one-liner.
+Then write the list as a JSON array of strings, one single-line string per accomplishment (at most 32 entries, 500 characters each), to the `ACCOMPLISHMENTS_FILE` path the block above printed, with the Write tool; write it again if the user edits the list. Replace `[ACCOMPLISHMENTS_FILE]` below with that path. Never build the file with `echo`, a heredoc or any shell interpolation of the text. `archive_milestone` passes this file to `milestone complete` as `--accomplishments-file` (#6175), so MILESTONES.md carries exactly this curated list instead of every SUMMARY one-liner.
 
 </step>
 
@@ -300,10 +309,10 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
-ARCHIVE=$(gsd_run query milestone.complete "v[X.Y]" --name "[Milestone Name]" --confirm $ARCHIVE_QUICK_FLAG ${GSD_WS:+--ws=${GSD_WS##* }} --accomplishments-file "${TMPDIR:-/tmp}/gsd-accomplishments-v[X.Y].json")
+ARCHIVE=$(gsd_run query milestone.complete "v[X.Y]" --name "[Milestone Name]" --confirm $ARCHIVE_QUICK_FLAG ${GSD_WS:+--ws=${GSD_WS##* }} --accomplishments-file "[ACCOMPLISHMENTS_FILE]")
 ```
 
-**Curated accomplishments (#6175).** `--accomplishments-file` is the file `extract_accomplishments` wrote, and it goes on EVERY `milestone complete` call in this step, including the `--no-archive-phases` form below. The command validates it before changing anything (a missing, oversized or malformed file refuses and writes nothing) and writes exactly those lines under "Key accomplishments". If the file is missing (a resumed session, or a different `TMPDIR`), the command refuses: re-run `extract_accomplishments` to write it again, then repeat the call. The `accomplishments` field of the result stays the raw SUMMARY one-liner list.
+**Curated accomplishments (#6175).** `--accomplishments-file` is the file `extract_accomplishments` wrote, and it goes on EVERY `milestone complete` call in this step, including the `--no-archive-phases` form below. The command validates it before changing anything (a missing, oversized or malformed file refuses and writes nothing) and writes exactly those lines under "Key accomplishments". If the path is not known or the file is missing (a resumed session), re-run `extract_accomplishments` to write it again, then make the call. The `accomplishments` field of the result stays the raw SUMMARY one-liner list.
 
 `--confirm` is required (#3726): the archive is irreversible (ROADMAP/REQUIREMENTS archived, phase
 directories MOVED, STATE.md rewritten), so `milestone complete` refuses to mutate without it. This
@@ -338,7 +347,7 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
-gsd_run query milestone complete v[X.Y] --no-archive-phases --confirm $ARCHIVE_QUICK_FLAG ${GSD_WS:+--ws=${GSD_WS##* }} --accomplishments-file "${TMPDIR:-/tmp}/gsd-accomplishments-v[X.Y].json"
+gsd_run query milestone complete v[X.Y] --no-archive-phases --confirm $ARCHIVE_QUICK_FLAG ${GSD_WS:+--ws=${GSD_WS##* }} --accomplishments-file "[ACCOMPLISHMENTS_FILE]"
 ```
 
 (When `PER_REPO_TAGGING` is `true`, this form takes the same `--release-map` argument.)
@@ -585,7 +594,7 @@ Confirm: "Committed: chore: remove REQUIREMENTS.md for v[X.Y] milestone"
 
 When `PER_REPO_TAGGING` was `true`, remove the scratch directory: `rm -rf "${TMPDIR:-/tmp}/gsd-release-map-v[X.Y]"` (the archived copy lives in `.planning/milestones/`).
 
-Remove the accomplishments scratch file: `rm -f "${TMPDIR:-/tmp}/gsd-accomplishments-v[X.Y].json"` (the curated list lives in MILESTONES.md).
+Remove the accomplishments scratch file: `rm -f "[ACCOMPLISHMENTS_FILE]" && rmdir "$(dirname "[ACCOMPLISHMENTS_FILE]")"` (the curated list lives in MILESTONES.md).
 
 </step>
 

@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const { runGsdTools, createTempProject, cleanup, parseFrontmatter, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
 const { runNode, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
@@ -5459,6 +5460,7 @@ describe('#6175: milestone complete accomplishments', () => {
     'entry with NEL (U+0085)': () => writeFile('a.json', ['two\u0085lines']),
     'entry with LINE SEPARATOR (U+2028)': () => writeFile('a.json', ['two\u2028lines']),
     'entry with PARAGRAPH SEPARATOR (U+2029)': () => writeFile('a.json', ['two\u2029lines']),
+    'entry with a leading line break': () => writeFile('a.json', ['\nline']),
     'over-long entry': () => writeFile('a.json', ['x'.repeat(milestoneMod.MAX_ACCOMPLISHMENT_LENGTH + 1)]),
     'oversized file': () => writeFile('a.json', JSON.stringify(['x']) + ' '.repeat(milestoneMod.MAX_ACCOMPLISHMENTS_FILE_BYTES)),
   };
@@ -5470,6 +5472,31 @@ describe('#6175: milestone complete accomplishments', () => {
       assert.deepEqual(snapshot(), before, 'no file may be created, moved or edited');
     });
   }
+
+  test('a FIFO is refused without blocking', { skip: process.platform === 'win32' }, () => {
+    const fifo = path.join(tmpDir, 'fifo');
+    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo' }), 'mkfifo');
+    assertRefused(refusal([...COMPLETE, '--accomplishments-file', fifo]));
+  });
+
+  test('every problem is listed: too many entries, a blank one, and one both over-long and multi-line', () => {
+    const list = Array.from({ length: milestoneMod.MAX_ACCOMPLISHMENTS_ENTRIES + 1 }, (_, i) => `Entry ${i}`);
+    list[0] = ' ';
+    list[1] = `${'x'.repeat(milestoneMod.MAX_ACCOMPLISHMENT_LENGTH)}\ny`;
+    const { errors } = refusal([...COMPLETE, '--accomplishments-file', writeFile('a.json', list)]);
+    assert.equal(errors.length, 4, JSON.stringify(errors));
+  });
+
+  test('together with --release-map: both reach the entry, and a bad list writes neither', () => {
+    const map = writeFile('map.json', [{ repo: 'api', release: 'v2.0.0', reference: 'abc1234', environment: 'production', status: 'released', tag: 'created' }]);
+    const before = snapshot();
+    assertRefused(refusal([...COMPLETE, '--release-map', map, '--accomplishments-file', writeFile('bad.json', [])]));
+    assert.deepEqual(snapshot(), before);
+    const r = complete('--release-map', map, '--accomplishments-file', writeFile('good.json', ['Curated one']));
+    assert.ok(r.success, r.error);
+    assert.deepEqual(bulletsOf(milestonesText()), ['- Curated one']);
+    assert.equal(JSON.parse(r.output).release_map.entries, 1);
+  });
 
   test('an empty path fails before any file is changed', () => {
     const before = snapshot();
@@ -5570,6 +5597,31 @@ describe('#6175: the complete-milestone workflow passes the curated list on ever
     const noArchiveForm = splitLines(wf).filter((l) => /^gsd_run query milestone complete /.test(l) && l.includes('--no-archive-phases'));
     assert.ok(noArchiveForm.length > 0, 'the --no-archive-phases form must exist in the workflow');
     for (const l of noArchiveForm) assert.match(l, /--accomplishments-file/);
+  });
+
+  test('the extract block reads the --ws workstream and prints a new scratch path on every run', (t) => {
+    const skipReason = skipUnless('bash'); if (skipReason) return t.skip(skipReason);
+    const tmpDir = createTempProject('gsd-6175-extract-');
+    try {
+      mkPhaseDir(tmpDir, '01-root', { plan: true, oneLiner: 'Root work' });
+      const wsPhase = path.join(tmpDir, '.planning', 'workstreams', 'alpha', 'phases', '01-ws');
+      fs.mkdirSync(wsPhase, { recursive: true });
+      fs.writeFileSync(path.join(wsPhase, '01-01-SUMMARY.md'), '---\none-liner: Workstream work\n---\n# Summary\n');
+      const block = extractFencedBash(wf, '<step name="extract_accomplishments">').replace('$ARGUMENTS', () => 'v1.3 --ws alpha');
+      const run = () => {
+        const r = runHook('-c', [`gsd_run() { node "${TOOLS_PATH}" "$@"; }\n${block}`], {
+          interpreter: 'bash', cwd: tmpDir, env: { ...process.env, ...TEST_ENV_BASE, TMPDIR: tmpDir },
+        });
+        assertShellExit(r, r.stderr);
+        return splitLines(r.stdout).filter(Boolean);
+      };
+      const first = run();
+      const second = run();
+      assert.deepEqual(first.slice(0, -1).map((l) => l.replace(/"/g, '')), ['Workstream work']);
+      const scratch = (lines) => lines.at(-1).replace(/^ACCOMPLISHMENTS_FILE=/, '');
+      assert.notEqual(scratch(first), scratch(second), 'two closings never share a scratch file');
+      assert.ok(fs.statSync(path.dirname(scratch(first))).isDirectory(), 'the directory exists for the Write tool');
+    } finally { cleanup(tmpDir); }
   });
 
   test('every mutating `milestone complete` invocation in the workflow carries --accomplishments-file', () => {
