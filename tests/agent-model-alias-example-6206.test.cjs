@@ -69,12 +69,12 @@ test('#6206: no runtime-loaded .md cites a full Claude model ID as an Agent mode
   );
 });
 
-test('#6206: execute-phase.md still tells the orchestrator to omit model= on inherit', () => {
+test('#6206: execute-phase.md still tells the orchestrator to omit model= on inherit or empty', () => {
   // allow-test-rule: source-text-is-the-product (#6206)
   const lines = readLines(EXECUTE_PHASE);
   assert.ok(
-    lines.some((l) => l.includes('"inherit"') && l.includes('omit the `model=`')),
-    'execute-phase.md lost the omit-on-inherit rule',
+    lines.some((l) => l.includes('**Model resolution:**') && l.includes('`"inherit"` or empty, omit the `model=`')),
+    'execute-phase.md lost the omit-on-inherit-or-empty rule on the Model resolution line',
   );
 });
 
