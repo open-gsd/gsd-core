@@ -318,7 +318,7 @@ GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9.
 PHASE_STATE=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM})
 ```
 
-Check `has_context`. If false → go to handle_blocker: "Discuss for phase ${PHASE_NUM} did not produce CONTEXT.md." If discuss printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), go to handle_blocker with that line instead of executing its plans.
+Check `has_context`. If false → go to handle_blocker: "Discuss for phase ${PHASE_NUM} did not produce CONTEXT.md." If discuss printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), go to handle_blocker with that line instead of executing its plans. If that chain ran execute-phase and it stopped before verification (3c names the reports), go to handle_blocker with its report.
 
 **3a.5. UI Design Contract (Frontend Phases)**
 
@@ -378,7 +378,7 @@ If `PLAN_STRATEGY=local`, run the regular planner:
 Skill(skill="gsd-plan-phase", args="${PHASE_NUM}")
 ```
 
-Verify plan produced output — re-run `init phase-op` and check `has_plans`. If false → go to handle_blocker: "Plan phase ${PHASE_NUM} did not produce any plans." If plan-phase or its convergence run printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans.
+Verify plan produced output — re-run `init phase-op` and check `has_plans`. If false → go to handle_blocker: "Plan phase ${PHASE_NUM} did not produce any plans." If plan-phase or its convergence run printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans. If plan-phase went on to run execute-phase (`workflow.auto_advance`) and it stopped before verification (3c names the reports), go to handle_blocker with its report instead of executing the phase again; a background plan agent's result is read the same way.
 
 **3c. Execute**
 
@@ -412,7 +412,7 @@ Skill(skill="gsd-execute-phase", args="${PHASE_NUM} --no-transition")
 Skill(skill="gsd-execute-phase", args="${PHASE_NUM} --no-transition")
 ```
 
-If execute-phase's report is headed `Execution Stopped`, go to handle_blocker with that report instead of running 3c.5 and 3d: plans failed or are incomplete, and nothing was verified.
+If execute-phase stopped before verification, go to handle_blocker with its report instead of running 3c.5 and 3d. Such a report is headed `Execution Stopped`, or says the phase is stuck on a halted plan or waiting on incomplete predecessors.
 
 **3c.5. Code Review and Fix**
 

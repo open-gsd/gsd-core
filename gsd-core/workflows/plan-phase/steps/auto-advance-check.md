@@ -58,7 +58,7 @@ The `--no-transition` flag tells execute-phase to return status after verificati
 
   Next: /gsd:discuss-phase ${NEXT_PHASE} --auto ${GSD_WS}
   ```
-- **EXECUTION STOPPED** (the report is headed `Execution Stopped`: plans failed or are incomplete, and the phase was not verified) → Stop chain. Display the report, then the footer it ends with:
+- **EXECUTION STOPPED** (the report is headed `Execution Stopped`, or says the phase is stuck on a halted plan or waiting on incomplete predecessors: the phase was not verified) → Stop chain. Display the report, then the footer if it ends with one:
   ```
   Auto-advance stopped: execution stopped with failed or incomplete plans.
 

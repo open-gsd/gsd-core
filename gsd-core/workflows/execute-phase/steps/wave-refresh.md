@@ -134,7 +134,9 @@ Otherwise continue to `aggregate_results` as before.
 Every stop above ends here, the one for a failed plan the user continued past included. This is the partial-wave rule
 (`partial-wave.md`) applied to a plain run, and it replaces
 `aggregate_results` for this run. Print the `aggregate_results` table for what did run, headed
-`## Phase {X}: {Name} Execution Stopped` instead of `Execution Complete`, then:
+`## Phase {X}: {Name} Execution Stopped` instead of `Execution Complete`. Keep the words
+`Execution Stopped` in English whatever `response_language` is: the workflows that launch this one look
+for them. Then:
 
 - Report every failed or incomplete plan in `RUN_SCOPE` by name with its reason: blocked by halted
   `{blocked_by}`; waiting on incomplete predecessors `{unresolved_dependencies}` (2b's form, from
