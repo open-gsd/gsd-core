@@ -200,6 +200,10 @@ ALLOWLIST=(
   # #6208 — hostile advisorModel fixtures prove the value is rejected and never
   # echoed into a notice or host_modifiers. Same class as the entries above.
   'tests/session-advisor.test.cjs'
+  # #6724 — hostile tech_debt fixtures prove the system-role marker and role-tag
+  # forms are defused by the shared sanitizer before they reach next_action.
+  # Test data, never performed. Same class as the entries above.
+  'tests/6724-milestone-end-routing.test.cjs'
 )
 
 is_allowlisted() {

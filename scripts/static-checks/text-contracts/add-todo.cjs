@@ -2,7 +2,7 @@
 
 // add-todo.md captures a severity (#2337): a confirm-based `infer_severity` step positioned BEFORE the todo is
 // written (create_file), confirmed through AskUserQuestion with the TEXT_MODE fallback, covering the
-// blocker/major/minor/cosmetic taxonomy of verify-work.md, and a `severity` field in the create_file frontmatter
+// blocker/major/minor/cosmetic taxonomy of verify-work/detail/elaboration.md § 5, and a `severity` field in the create_file frontmatter
 // template. Was tests/add-todo.test.cjs.
 
 module.exports = {
@@ -18,7 +18,7 @@ module.exports = {
       .has(/AskUserQuestion/, 'severity must be confirmed via AskUserQuestion (with the TEXT_MODE fallback), not auto-assigned')
       .has(/TEXT_MODE/, 'the step must provide the non-Claude-runtime numbered-list fallback');
     for (const level of ['blocker', 'major', 'minor', 'cosmetic']) {
-      step.has(level, `the severity taxonomy must include "${level}" to stay aligned with verify-work.md's severity_inference`);
+      step.has(level, `the severity taxonomy must include "${level}" to stay aligned with severity_inference in gsd-core/workflows/verify-work/detail/elaboration.md § 5`);
     }
   },
 };
