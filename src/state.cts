@@ -128,7 +128,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
-const { phaseDirectoryOptions, listAllPhaseDirs, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
+const { phaseDirectoryOptions, listAllPhaseDirs, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, lookupPhaseInDir, lookupPhaseInMilestone } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateTransitionMod = require('./state-transition.cjs');
 // #3873 (ADR-3473 §8.8): FRONTMATTER_KEY_TO_BODY_LABEL below is now a
@@ -1222,30 +1222,15 @@ function unsummarizedPlansForPositionPhase(
   positionPhase: string,
 ): { dir: string; outstanding: string[]; planCount: number; summaryCount: number } | null {
   const phasesDir = planningPaths(ctx).phases;
-  // #3185 (ADR-3180 Decision 1): "which phase directories exist" is owned by
-  // listMilestonePhaseDirs — no hand-rolled readdirSync here. The owner
-  // handles an absent phasesDir as a real empty and refuses sentinels.
-  //
-  // Two passes, narrowest first: the CURRENT-MILESTONE window (so an archived
-  // milestone's stale `01-*` directory cannot shadow the live one), then —
-  // only when the window cannot answer (no bounded ROADMAP, or the position
-  // phase is simply not in it) — an unscoped read, which the owner documents
-  // as a real answer. This is a lookup of ONE phase token STATE.md names, not
-  // a milestone enumeration, so the unscoped retry is in-contract.
+  // The current-milestone window comes first so an archived milestone's stale
+  // `01-*` directory cannot shadow the live one (#3185).
   const convention = resolvePhaseIdConvention(ctx);
   const lookup = resolvePhaseDirectoryLookup(ctx, positionPhase);
-  const windowed = listMilestonePhaseDirs(phasesDir, { ctx, phaseIdConvention: convention });
-  const candidateDirs = windowed.scope === SCOPE.COMPLETE ? windowed.value : [];
-  // Canonical phase-token → directory matching (phase-id owner, #2562): both
-  // sides of the comparison derived by the same function, never a local regex.
-  const directoryContext = phaseDirectoryOptions(ctx);
-  const { matches } = matchPhaseDirsForLookup(candidateDirs, lookup, undefined, directoryContext);
-  if (matches.length > 0) return scanOutstanding(phasesDir, matches[0]);
-  const unscoped = listMilestonePhaseDirs(phasesDir);
-  if (unscoped.scope !== SCOPE.COMPLETE) return null;
-  const retry = matchPhaseDirsForLookup(unscoped.value, lookup, undefined, directoryContext);
-  if (retry.matches.length === 0) return null;
-  return scanOutstanding(phasesDir, retry.matches[0]);
+  const dir = lookupPhaseInMilestone(ctx, phasesDir, lookup, {
+    directoryContext: phaseDirectoryOptions(ctx),
+    phaseIdConvention: convention,
+  });
+  return dir === null ? null : scanOutstanding(phasesDir, dir);
 }
 
 function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
@@ -7194,8 +7179,9 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
   const validateConvention = resolvePhaseIdConvention(ctx);
   let phaseDirPath: string;
   try {
-    const entries = fs.readdirSync(phasesDir, { withFileTypes: true });
-    const phaseDir = entries.find(entry => entry.isDirectory() && phaseKeyFromDir(entry.name, validateConvention, directoryContext) === selectedPhaseKey);
+    const { matches, readError } = lookupPhaseInDir(phasesDir, { key: selectedPhaseKey, convention: validateConvention }, { directoryContext });
+    if (readError) throw readError;
+    const phaseDir = matches[0];
     if (!phaseDir) {
       warnings.push(stateDiagnostic(
         'S004',
@@ -7206,7 +7192,7 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
       emit({ valid: false, warnings, scope });
       return;
     }
-    phaseDirPath = path.join(phasesDir, phaseDir.name);
+    phaseDirPath = path.join(phasesDir, phaseDir);
   } catch {
     warnings.push(stateDiagnostic(
       'S004',

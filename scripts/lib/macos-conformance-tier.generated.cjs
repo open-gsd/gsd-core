@@ -231,6 +231,8 @@ module.exports = {
   "tests/perf-317-context-monitor-fs.test.cjs",
   "tests/phase-id-drift-guard.test.cjs",
   "tests/phase-id.test.cjs",
+  "tests/phase-locator.resolution.test.cjs",
+  "tests/phase-resolution-parity.test.cjs",
   "tests/phase-status.test.cjs",
   "tests/phase.platform.test.cjs",
   "tests/phase.process.test.cjs",
