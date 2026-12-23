@@ -786,15 +786,14 @@ ${CONTEXT_WINDOW >= 500000 ? `
 ` : ''}
 </required_reading>
 ${prior_verify_commands.length > 0 ? `
-<proven_verify_commands>
-**Verify commands the previous phase actually ran (#2401) — reuse before re-deriving.** These
-are the `<automated>` commands from the nearest prior phase that had any. They resolved from
-the executor's cwd in a real run, so a path here is grounded evidence, not a guess. When this
-phase's build/test story is the same, **copy the command verbatim**; do not re-derive a
-directory.
+<prior_verify_commands>
+**Verify commands from the nearest prior phase that had any (#2401).** `[ran]`: its plan has a
+completion SUMMARY, so it is proven; reuse it when the build/test story is the same.
+`[not run]`: no run on record, an unverified example to check and adapt. Either way, re-root
+an absolute path; never copy it.
 
-{For each entry in \`prior_verify_commands\`: \`- Phase {phase} · {task}: \\\`{command}\\\`\`}
-</proven_verify_commands>
+{For each entry in \`prior_verify_commands\`: \`- [ran|not run] Phase {phase} · {task}: \\\`{command}\\\`\`}
+</prior_verify_commands>
 ` : ''}
 ${API_SURFACE_PATH ? `
 <intel_surface_hint>
