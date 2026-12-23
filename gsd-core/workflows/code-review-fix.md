@@ -385,7 +385,7 @@ ${AGENT_SKILLS_REVIEWER}")
     if [ -z "$NEW_STATUS" ] || [ "$NEW_STATUS" = "unknown" ] \
       || [ "$(cksum < "${REVIEW_PATH}" 2>/dev/null)" = "$PRE_REVIEW_SUM" ]; then
       REREVIEW_FAILED=true; : > "${REVIEW_PATH%.md}.unverified"
-      echo "Warning: Iteration ${ITERATION} re-review did not replace ${REVIEW_PATH};"
+      echo "Warning: Iteration ${ITERATION} re-review wrote no valid new ${REVIEW_PATH};"
       echo "Fixes unverified."
       break
     fi
@@ -704,8 +704,6 @@ FINDINGS_IN_SCOPE=$(echo "$FIX_FRONTMATTER" | grep "^findings_in_scope:" | cut -
 FIXED_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^fixed:" | cut -d: -f2 | xargs)
 SKIPPED_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^skipped:" | cut -d: -f2 | xargs)
 ITERATION_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^iteration:" | cut -d: -f2 | xargs)
-UNVERIFIED=false
-if [ -f "${REVIEW_PATH%.md}.unverified" ]; then UNVERIFIED=true; rm -f "${REVIEW_PATH%.md}.unverified"; fi
 ```
 
 Display formatted inline summary:
@@ -726,7 +724,7 @@ if [ "$AUTO_MODE" = "true" ]; then
   echo "  Iterations:      ${ITERATION_COUNT}"
 fi
 echo "  Status:          ${FIX_STATUS}"
-[ "$UNVERIFIED" = true ] && echo "  Unverified:      REVIEW.md not replaced; /gsd:code-review ${PHASE_NUMBER}"
+[ -f "${REVIEW_PATH%.md}.unverified" ] && echo "  Unverified:      no valid new REVIEW.md; /gsd:code-review ${PHASE_NUMBER}"
 echo ""
 echo "───────────────────────────────────────────────────────────────"
 echo ""
@@ -743,7 +741,7 @@ if [ "${FINDINGS_IN_SCOPE:-}" = "0" ]; then
     echo "  /gsd:code-review ${PHASE_NUMBER} --fix --all  — Include them in the fix scope"
     echo ""
   fi
-elif [ "$FIX_STATUS" = "all_fixed" ] && [ "$UNVERIFIED" != true ]; then
+elif [ "$FIX_STATUS" = "all_fixed" ] && [ ! -f "${REVIEW_PATH%.md}.unverified" ]; then
   EARLIER=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format summary) || EARLIER="the review history could not be read"
   if [ -z "$EARLIER" ]; then echo "✓ All issues resolved."; else echo "⚠ ${EARLIER}."; fi
   echo ""
@@ -772,6 +770,7 @@ fi
 
 ```bash
 echo "═══════════════════════════════════════════════════════════════"
+rm -f "${REVIEW_PATH%.md}.unverified"
 ```
 </step>
 

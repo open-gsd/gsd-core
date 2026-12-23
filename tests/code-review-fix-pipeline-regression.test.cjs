@@ -1666,30 +1666,37 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
     assert.deepStrictEqual([r.newStatus, r.failed], ['clean', false]);
   });
 
-  // present_results runs in a later step and a fresh shell: it sees only the files the loop left behind.
+  // present_results runs in a later step, and the host runs each of its fences in a fresh shell: a fence sees
+  // only the files the loop left behind. Returns whether the all-fixed fence went on to claim a resolution.
   function presented(dir) {
-    const fences = stepFences(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'present_results').join('\n');
     const fix = path.join(dir, '01-REVIEW-FIX.md');
     fs.writeFileSync(fix, '---\nstatus: all_fixed\n---\n');
-    const state = path.join(dir, 'present.txt');
-    runHook('-c', [`${fences}\nprintf '%s' "$UNVERIFIED" > "$STATE_FILE"`], {
-      interpreter: 'bash',
-      env: isolatedEnv({ home: dir, override: { FIX_REPORT_PATH: fix, REVIEW_PATH: path.join(dir, '01-REVIEW.md'), STATE_FILE: state } }),
+    const consulted = path.join(dir, 'consulted');
+    const env = isolatedEnv({
+      home: dir,
+      override: {
+        FIX_REPORT_PATH: fix, REVIEW_PATH: path.join(dir, '01-REVIEW.md'), CONSULTED: consulted,
+        FIX_STATUS: 'all_fixed', FINDINGS_IN_SCOPE: '1',
+      },
     });
-    return fs.readFileSync(state, 'utf8');
+    for (const fence of stepFences(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'present_results')) {
+      const script = `gsd_run() { [ "$2" != review.open-findings ] || : > "$CONSULTED"; }\n${fence}`;
+      requireExited(runHook('-c', [script], { interpreter: 'bash', env }), 'present_results');
+    }
+    return fs.existsSync(consulted);
   }
 
   test('present_results reports the fixes unverified after a failed re-review', { skip: BASH_SKIP }, (t) => {
     const loop = runLoop(t, null);
-    assert.strictEqual(presented(loop.dir), 'true');
+    assert.strictEqual(presented(loop.dir), false, 'no success claim over an unverified re-review');
     assert.strictEqual(fs.existsSync(path.join(loop.dir, '01-REVIEW.unverified')), false, 'the marker is spent');
   });
 
   test('a marker left by an interrupted run does not taint a converged loop', { skip: BASH_SKIP }, (t) => {
-    assert.strictEqual(presented(runLoop(t, '---\nstatus: clean\n---\n', true).dir), 'false');
+    assert.strictEqual(presented(runLoop(t, '---\nstatus: clean\n---\n', true).dir), true);
   });
 
   test('present_results keeps the fix status after a converged loop', { skip: BASH_SKIP }, (t) => {
-    assert.strictEqual(presented(runLoop(t, '---\nstatus: clean\n---\n').dir), 'false');
+    assert.strictEqual(presented(runLoop(t, '---\nstatus: clean\n---\n').dir), true);
   });
 });
