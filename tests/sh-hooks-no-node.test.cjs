@@ -397,9 +397,8 @@ describe('#6810 community .sh hooks without node on PATH', () => {
     // POSIX sh that is not bash (dash on ubuntu-latest) exits 2 at `set -o pipefail`, on base too.
     // The /bin/sh hook rows run only where sh is bash (macOS: bash 3.2 in POSIX mode);
     // 20j runs the runner alone, which is sh-portable, so it keeps shBin.
-    const shIsBash = Boolean(shBin) && require('child_process')
-      .spawnSync(shBin, ['-c', 'printf %s "${BASH_VERSION-}"'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: HOOK_FANOUT_TIMEOUT_MS })
-      .stdout.length > 0;
+    const shIsBash = Boolean(shBin)
+      && runHook('-c', ['printf %s "${BASH_VERSION-}"'], { interpreter: shBin, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).stdout.length > 0;
     const shHookBin = shIsBash ? shBin : null;
     // /bin/sh not being bash is a host fact (hostSkip); an absent bash or sh is a required-tool miss (needTool).
     const noHookShell = (label, shPath) => {
