@@ -165,6 +165,7 @@ describe('#5681: the defaults store is read bounded and replaced through an excl
     test(`${label} (real process: the umask is process-wide)`, (t) => {
       const { gsdHome, defaultsPath } = seedStore(t, JSON.stringify({ runtime: 'codex' }));
       fs.chmodSync(defaultsPath, mode);
+      const modeBefore = fs.statSync(defaultsPath).mode;
 
       const r = runNode(['-e', MODE_SCRIPT, CONFIG_LIB_PATH, gsdHome, kind, PATCH], {
         cwd: gsdHome,
@@ -173,9 +174,7 @@ describe('#5681: the defaults store is read bounded and replaced through an excl
 
       assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
       assert.strictEqual(r.exitCode, 0, r.summary);
-      if (process.platform !== 'win32') {
-        assert.strictEqual(fs.statSync(defaultsPath).mode & 0o777, mode);
-      }
+      assert.strictEqual(fs.statSync(defaultsPath).mode, modeBefore);
       assert.deepStrictEqual(JSON.parse(fs.readFileSync(defaultsPath, 'utf-8')), { runtime: 'codex', model_profile: 'balanced' });
     });
   }
