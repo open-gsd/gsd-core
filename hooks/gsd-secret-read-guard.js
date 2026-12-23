@@ -3910,10 +3910,11 @@ function tokenize(str, reading) {
 // #6116: the index closing the `((` or `$[` opening at `i`, else 0. An unclosed one, or a `((` closed by `) )`,
 // is not arithmetic: `<<` there stays a heredoc. zshMathEnd matches the brackets of `$[` for every shell.
 function arithmeticEnd(str, i, dparen) {
-  if (str[i] === '$' && str[i + 1] === '[') return Math.max(zshMathEnd(str, i + 1, 'zsh'), 0);
-  if (str[i] !== '(' || str[i + 1] !== '(') return 0;
-  const close = dparenCloseFor(str, i + 2, dparen);
-  return str[close + 1] === ')' ? close : 0;
+  const j = afterContinuations(str, i + 1); // bash joins `\<newline>` inside an opener or closer
+  if (str[i] === '$' && str[j] === '[') return Math.max(zshMathEnd(str, j, 'zsh'), 0);
+  if (str[i] !== '(' || str[j] !== '(') return 0;
+  const close = dparenCloseFor(str, j + 1, dparen);
+  return str[afterContinuations(str, close + 1)] === ')' ? close : 0;
 }
 
 // Whether a word is a named fd to bash: `{name}`, or `{name[sub]}` with a
@@ -6447,12 +6448,13 @@ function findSecretReadUnderEachShellReading(command) {
 // (`echo $(cat <<EOF) x` then `claude --agent gsd-debugger` spawns it).
 function findDebuggerCliSpawnEitherWay(command) {
   orphanBodies = false;
+  const read = () => scanShiftToo(command, () => findDebuggerCliSpawn(command, 0));
   try {
-    const spawn = findDebuggerCliSpawn(command, 0);
+    const spawn = read();
     if (spawn !== null || !braceTagRead) return spawn;
     heredocBraceTags = false;
     try {
-      return findDebuggerCliSpawn(command, 0);
+      return read();
     } finally {
       heredocBraceTags = true;
     }
@@ -6991,6 +6993,22 @@ let heldNested = null;
 // A `((` that is not `$((`, whose span the scan already closes, or a `$[`.
 const ARITHMETIC_OPENER_RE = /(?<!\$)\(\(|\$\[/;
 
+// #6116: a scan takes a shift for a heredoc. When arithmetic opens before the last `<<`, and so can hold it,
+// `scan` runs once more reading it as a shift; either run's hit counts.
+function scanShiftToo(command, scan) {
+  const hit = scan();
+  if (hit !== null) return hit;
+  const joined = command.includes('\\\n') ? joinContinuations(command) : command;
+  const last = joined.lastIndexOf('<<');
+  if (last === -1 || !ARITHMETIC_OPENER_RE.test(joined.slice(0, last))) return null;
+  arithmeticReading = true;
+  try {
+    return scan();
+  } finally {
+    arithmeticReading = false;
+  }
+}
+
 // The readings of `command`, then the plain scan, as described above.
 function readEachWay(command, depth) {
   // A body nested past MAX_NESTING_DEPTH is not scanned, so it is denied, named, not allowed unread (#6136). It is held
@@ -7000,16 +7018,7 @@ function readEachWay(command, depth) {
     if (heldNested === null) heldNested = { code: 'nesting-too-deep', text: '' };
     return null;
   }
-  let hit = scanEachWay(command, depth);
-  // #6116: that scan takes a shift for a heredoc. Scan once more reading it as a shift; either scan's hit denies.
-  if (depth === 0 && hit === null && command.includes('<<') && ARITHMETIC_OPENER_RE.test(command)) {
-    arithmeticReading = true;
-    try {
-      hit = scanEachWay(command, depth);
-    } finally {
-      arithmeticReading = false;
-    }
-  }
+  const hit = depth === 0 ? scanShiftToo(command, () => scanEachWay(command, depth)) : scanEachWay(command, depth);
   if (depth === 0 || hit === null || hit.code === 'secret-read') return hit;
   if (heldNested === null) heldNested = hit;
   return null;
