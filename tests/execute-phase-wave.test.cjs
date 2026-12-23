@@ -1498,7 +1498,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'the stop footer re-runs the plain command, never a --wave form, and keeps --gaps-only');
     assert.match(text, /Write `--gaps-only` in place of `\{gaps_flag\}` when this run had it, and nothing otherwise/,
       'a gap-closure run must not be widened by its own footer');
-    assert.match(text, /For each failed plan the index lists with `has_summary: true`, say in the report that the next run skips it and, unless its SUMMARY says `status: halted`, dispatches the dependents this stop held back \(a `status: blocked` SUMMARY reads as none, so that plan runs again\)/,
+    assert.match(text, /For each failed plan that wrote a `SUMMARY\.md` \(look for the file: a stop at step 2 comes before the re-read, so the index in hand can be older\), say in the report that the next run skips it and, unless its SUMMARY says `status: halted`, dispatches the dependents this stop held back, or with `--wave` only those in the wave it names \(a `status: blocked` SUMMARY reads as none, so that plan runs again\)/,
       'the re-run the footer names builds on the failed plan, so the report must say so');
     assert.match(text, /To execute the plan again first, the user deletes its `SUMMARY\.md` \(and commits the deletion when `\.planning\/` is tracked\) before re-running/);
     assert.match(text, /Present the footer below, then exit: skip the rest of `execute-phase\.md`/,
@@ -1688,6 +1688,12 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.match(ending, /- Do NOT run phase verification - Do NOT mark the phase complete in ROADMAP\/STATE - Name each failed plan, in the report and footer of § When the run stops in `gsd-core\/workflows\/execute-phase\/steps\/wave-refresh\.md`\. If step 9 did not print them, do it now\./);
     assert.ok(!/finished successfully/.test(ending));
     assert.match(flat(read(COMMANDS_DOC_PATH)), /A `--wave N` run in which you choose Stop after a plan fails ends the same way: it names the failed plan and skips phase verification\./);
+  });
+
+  test('#5966 row 21: the stop report has a reason for every plan a stop can leave failed or incomplete', () => {
+    const text = flat(refresh());
+    assert.match(text, /with its reason: blocked by halted `\{blocked_by\}`; waiting on incomplete predecessors `\{unresolved_dependencies\}` \(2b's form, from `ready-wave-gate\.md`\), leaving out those this run has completed since that read; waiting on failed `\{plan ids\}`; its SUMMARY says `status: blocked`; failed; awaiting a checkpoint; waiting on its external job \(`external_job_waiting`\); not started because the run stopped first; or, when none of these holds, what kept it from finishing\./,
+      'the index reads a blocked SUMMARY as none, and a stop at step 2 leaves plans that are ready or were never dispatched');
   });
 });
 
