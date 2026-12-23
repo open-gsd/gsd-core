@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { createTempProject, createTempDir, cleanup, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
+const fc = require('./helpers/fast-check-setup.cjs');
 const { quickHookCallLines, recordInvocations, evalAssignments } = require('./helpers/quick-render-calls.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { resolveAtFileOutput, captureStdoutMaybeSync } = require('../gsd-core/bin/lib/io.cjs');
@@ -258,6 +259,63 @@ describe('#6533 loop render-hooks --context (ADR-6178 D1, D3)', () => {
   });
 });
 
+describe('#6533 a quick task directory that cannot be read is an error with its code, never a missing task (ADR-6178 D3)', () => {
+  const RENDER = ['loop', 'render-hooks', 'plan:pre', '--context', 'quick', '--quick', QUICK_ID, '--quick-modes', 'none', '--raw', '--json-errors'];
+  const VERB = ['quick-tasks-task-json', '--quick-id', QUICK_ID, '--quick-modes', 'none', '--raw', '--json-errors'];
+  const quickRoot = () => path.dirname(taskDir);
+  /** The typed error payload of a failed call. */
+  const refusal = (argv) => {
+    const r = cli(argv, { stdin: 'demo task' });
+    assert.notEqual(r.exitCode, 0, argv.join(' '));
+    assert.equal(r.stdout, '', argv.join(' '));
+    return JSON.parse(r.stderr.trim().split('\n').pop());
+  };
+  /** Make `method` fail with `code` for the one path `target()`. */
+  const failOn = (t, method, target, code) => {
+    const real = fs[method];
+    const same = path.resolve(target);
+    t.mock.method(fs, method, function (p, ...rest) {
+      if (path.resolve(String(p)) === same) throw Object.assign(new Error(`${code}: ${method}`), { code });
+      return real.call(fs, p, ...rest);
+    });
+  };
+
+  for (const [name, argv] of [['the render', RENDER], ['quick-tasks-task-json', VERB]]) {
+    for (const code of ['EACCES', 'EIO', 'ENOTDIR']) {
+      test(`${name}: ${code} on the quick directory is reported with that code, and nothing is written`, (t) => {
+        failOn(t, 'readdirSync', quickRoot(), code);
+        assert.equal(refusal(argv).code, code);
+        t.mock.restoreAll();
+        assert.deepEqual(listing(taskDir), []);
+      });
+    }
+
+    test(`${name}: control: a quick directory that does not exist is a missing task, with no error code`, (t) => {
+      failOn(t, 'readdirSync', quickRoot(), 'ENOENT');
+      assert.equal('code' in refusal(argv), false);
+    });
+  }
+
+  test('the render: a TASK.json that cannot be examined is reported with its code, not as a task with no file', (t) => {
+    const real = fs.realpathSync(taskDir);
+    failOn(t, 'statSync', path.join(real, `${QUICK_ID}-TASK.json`), 'EACCES');
+    assert.equal(refusal(RENDER).code, 'EACCES');
+  });
+
+  test('a quick directory without read permission is reported with EACCES', {
+    skip: process.platform === 'win32' ? 'Windows has no POSIX directory permissions'
+      : process.getuid() === 0 ? 'root reads every directory' : false,
+  }, () => {
+    const mode = fs.statSync(quickRoot()).mode;
+    fs.chmodSync(quickRoot(), 0o000);
+    try {
+      for (const argv of [RENDER, VERB]) assert.equal(refusal(argv).code, 'EACCES', argv[0]);
+    } finally {
+      fs.chmodSync(quickRoot(), mode);
+    }
+  });
+});
+
 describe('#6533 a gate\'s check in a quick task (ADR-6178 D3)', () => {
   const QUICK_FLAGS = ['--quick', QUICK_ID, '--quick-modes', 'none'];
   const check = (query, ...rest) => cli(['check', query, ...rest, '--raw'], { home: homeUnannotated });
@@ -402,6 +460,60 @@ describe('#6533 quick-tasks-task-json (ADR-6178 D3)', () => {
     assert.equal(task.description, 'é'.repeat(8191));
     assert.ok(Buffer.byteLength(task.description, 'utf8') <= 16 * 1024);
     assert.equal(fs.readFileSync(path.join(taskDir, `${QUICK_ID}-DESCRIPTION.md`), 'utf8'), full);
+  });
+
+  test('the 16 KiB limit: a description at or under it is kept whole, one byte over is cut to it', () => {
+    const LIMIT = 16 * 1024;
+    const rows = [
+      ['one byte under', 'x'.repeat(LIMIT - 1), LIMIT - 1, false],
+      ['at the limit', 'x'.repeat(LIMIT), LIMIT, false],
+      ['one byte over', 'x'.repeat(LIMIT + 1), LIMIT, true],
+      ['at the limit, ending in a 2-byte character', 'é'.repeat(LIMIT / 2), LIMIT, false],
+      ['one byte over, ending in a 2-byte character', `x${'é'.repeat(LIMIT / 2)}`, LIMIT - 1, true],
+      ['a 4-byte character that ends at the limit, then one more byte', `${'x'.repeat(LIMIT - 4)}😀x`, LIMIT, true],
+      ['a 4-byte character that ends one byte past the limit', `${'x'.repeat(LIMIT - 3)}😀`, LIMIT - 3, true],
+    ];
+    for (const [name, text, keptBytes, truncated] of rows) {
+      clear();
+      json(cli(taskJson(), { stdin: text }), name);
+      const task = JSON.parse(fs.readFileSync(path.join(taskDir, `${QUICK_ID}-TASK.json`), 'utf8'));
+      assert.equal(Buffer.byteLength(task.description, 'utf8'), keptBytes, name);
+      assert.ok(text.startsWith(task.description), name);
+      assert.equal(task.description_truncated, truncated, name);
+      assert.equal(taskFiles().includes(`${QUICK_ID}-DESCRIPTION.md`), truncated, name);
+    }
+    clear();
+  });
+
+  test('property: truncateUtf8 keeps the longest whole-character prefix that fits', () => {
+    fc.assert(fc.property(fc.string({ unit: 'binary', maxLength: 40 }), fc.integer({ min: 0, max: 60 }), (text, max) => {
+      const kept = loopResolver.truncateUtf8(text, max);
+      const bytes = Buffer.byteLength(kept, 'utf8');
+      assert.ok(text.startsWith(kept));
+      assert.ok(bytes <= max);
+      const [next] = text.slice(kept.length);
+      if (next !== undefined) assert.ok(bytes + Buffer.byteLength(next, 'utf8') > max, 'the next character would have fit');
+      // Cut at a character boundary: the two parts hold the same characters as the whole.
+      assert.deepEqual([...kept, ...text.slice(kept.length)], [...text]);
+    }));
+  });
+
+  test('--ws selects the task of the named workstream, for the verb and for the render that hands its file on', () => {
+    clear();
+    const wsTask = path.join(project, '.planning', 'workstreams', 'alpha', 'quick', `${QUICK_ID}-ws-task`);
+    fs.mkdirSync(wsTask, { recursive: true });
+    try {
+      const file = path.join(wsTask, `${QUICK_ID}-TASK.json`);
+      const written = json(cli([...taskJson(), '--ws=alpha'], { stdin: 'demo task' }), 'workstream task');
+      assert.equal(written.task_file, posix(path.join(fs.realpathSync(wsTask), path.basename(file))));
+      assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).slug, 'ws-task');
+      assert.deepEqual(taskFiles(), [], 'the root task that shares the id is not touched');
+      const render = ['loop', 'render-hooks', 'plan:pre', '--context', 'quick', '--quick', QUICK_ID, '--quick-modes', 'none', '--raw'];
+      assert.equal(json(cli([...render, '--ws=alpha']), 'workstream render').quickContext.task_file, written.task_file);
+      assert.equal(json(cli(render), 'control: the root render').quickContext.task_file, null);
+    } finally {
+      cleanup(path.join(project, '.planning', 'workstreams'));
+    }
   });
 
   test('refuses a malformed id or mode set, a missing flag and a missing task directory, writing nothing', () => {
@@ -549,6 +661,105 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
     } finally {
       validator.collectQuickCellWarnings = original;
     }
+  });
+
+  const CHECKS = {
+    query: { query: 'demo-gate' },
+    predicate: { predicate: { kind: 'command-exit-zero', command: 'true' } },
+    agentVerdict: { agentVerdict: { ref: { agent: 'demo' }, prompt: 'judge it' } },
+  };
+  const gateCap = (form, contexts, more = {}) => manifest('gate-demo', {
+    engines: { gsd: '>=1.26.0' },
+    gates: [{ ...gate('execute:post', 'x', contexts, more), check: CHECKS[form] }],
+  });
+
+  test('check form query: an annotated query gate is valid, and is a warning, since no core check can answer it in a quick task', () => {
+    for (const more of [{ blocking: true, onError: 'halt' }, { blocking: true, onError: 'skip' }, { blocking: false, onError: 'halt' }, { blocking: false, onError: 'skip' }]) {
+      for (const contexts of [BOTH, ['quick']]) {
+        const cap = gateCap('query', contexts, more);
+        assert.deepEqual(errorsOf(cap), [], JSON.stringify(more));
+        assert.equal(validator.collectQuickCellWarnings(cap).length, 1, `${contexts} ${JSON.stringify(more)}`);
+      }
+    }
+    // Two such gates are two warnings; a gate the quick host never runs is none.
+    const two = { ...gateCap('query', BOTH), gates: [gate('plan:pre', 'a', BOTH), gate('execute:post', 'b', ['quick'])] };
+    assert.equal(validator.collectQuickCellWarnings(two).length, 2);
+    for (const contexts of [undefined, ['phase']]) assert.deepEqual(validator.collectQuickCellWarnings(gateCap('query', contexts)), []);
+    // A range the validator refuses does not hide the warning.
+    assert.equal(validator.collectQuickCellWarnings({ ...gateCap('query', BOTH), engines: undefined }).length, 1);
+  });
+
+  test('check form predicate: no warning, since the gate runs and may block', () => {
+    const cap = gateCap('predicate', BOTH, { blocking: true, onError: 'halt' });
+    assert.deepEqual(errorsOf(cap), []);
+    assert.deepEqual(validator.collectQuickCellWarnings(cap), []);
+  });
+
+  test('check form agentVerdict: no warning, since the gate gets the quick context', () => {
+    const cap = gateCap('agentVerdict', BOTH);
+    assert.deepEqual(errorsOf(cap), []);
+    assert.deepEqual(validator.collectQuickCellWarnings(cap), []);
+  });
+
+  test('the loader and the registry build surface the query-gate warning, and accept the capability', (t) => {
+    for (const [form, count] of [['query', 1], ['predicate', 0], ['agentVerdict', 0]]) {
+      const cap = gateCap(form, BOTH);
+      const home = installHome('gsd-6533-gate-', [cap]);
+      t.after(() => cleanup(home));
+      const reg = loader.loadRegistry({ includeInstalled: true, gsdHome: home, cwd: home, hostVersion: HOST_VERSION });
+      assert.ok(reg.capabilities[cap.id], `${form}: the overlay is accepted`);
+      assert.equal(reg._overlay.diagnostics.filter((d) => d.includes(cap.id)).length, count, form);
+      const { warnings } = registryGenerator.loadAndValidate(new Set(), path.join(home, '.gsd', 'capabilities'), []);
+      assert.equal(warnings.filter((w) => w.startsWith(`${cap.id}/capability.json: `)).length, count, form);
+    }
+  });
+
+  test('a quick step may consume only what the quick host has written whenever the step runs', () => {
+    const consumer = (point, contexts, artifact) => manifest('host-consumer', {
+      engines: { gsd: '>=1.26.0' },
+      steps: [step(point, 'consume', contexts, { consumes: [artifact] })],
+    });
+    const errors = (cap, ...others) => validator.validateConsumesGlobal(new Map([cap, ...others].map((c) => [c.id, c])));
+    // [point, artifact, in a quick task, in the phase loop]: the quick host writes CONTEXT.md only under --discuss and
+    // RESEARCH.md only under --research, always writes the plan and the summary, and never writes UAT.md.
+    const rows = [
+      ['plan:pre', 'CONTEXT.md', false, true],
+      ['plan:pre', 'RESEARCH.md', false, false],
+      ['plan:pre', 'PLAN.md', false, false],
+      ['plan:pre', 'SUMMARY.md', false, false],
+      ['execute:post', 'CONTEXT.md', false, true],
+      ['execute:post', 'RESEARCH.md', false, false],
+      ['execute:post', 'PLAN.md', true, true],
+      ['execute:post', 'SUMMARY.md', true, true],
+      ['execute:post', 'UAT.md', false, false],
+    ];
+    for (const [point, artifact, quick, phase] of rows) {
+      assert.equal(errors(consumer(point, ['quick'], artifact)).length === 0, quick, `quick ${point} ${artifact}`);
+      assert.equal(errors(consumer(point, ['phase'], artifact)).length === 0, phase, `phase ${point} ${artifact}`);
+      assert.equal(errors(consumer(point, BOTH, artifact)).length === 0, quick && phase, `both ${point} ${artifact}`);
+    }
+    // An annotated capability that always writes it satisfies the consumer.
+    const producer = manifest('host-producer', {
+      engines: { gsd: '>=1.26.0' },
+      steps: [step('plan:pre', 'produce', ['quick'], { produces: ['CONTEXT.md'] })],
+    });
+    assert.deepEqual(errors(consumer('execute:post', ['quick'], 'CONTEXT.md'), producer), []);
+  });
+
+  test('a host artifact one mode writes satisfies a consumer gated on that mode only (cells passed in)', () => {
+    const cells = [['discuss:post', 'discuss'], ['verify:pre', 'validate']]
+      .map(([point, mode]) => ({ host: 'quick', point, kind: 'step', into: null, mode, since: '1.26.0' }));
+    const errors = (point) => {
+      const cap = manifest('mode-consumer', { steps: [step(point, 'consume', ['quick'], { consumes: ['CONTEXT.md'] })] });
+      return validator.validateConsumesGlobal(new Map([[cap.id, cap]]), cells);
+    };
+    assert.deepEqual(errors('discuss:post'), []);
+    assert.equal(errors('verify:pre').length, 1);
+  });
+
+  test('parity: every host of the generated quick contract declares the artifacts it writes', () => {
+    const hosts = require('../gsd-core/bin/lib/loop-host-contract.cjs').QUICK_HOST_CONTRACT.map((h) => h.host);
+    assert.deepEqual(Object.keys(validator.QUICK_HOST_ARTIFACTS).sort(), hosts.sort());
   });
 
   test('a ["quick"] producer never satisfies a phase consumer; an unannotated one does', () => {

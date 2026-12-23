@@ -22,6 +22,7 @@ const ROOT = path.join(__dirname, '..');
 const WORKFLOWS = path.join('gsd-core', 'workflows');
 const COPIED = ['quick.md', 'quick', 'quick-batch.md', 'quick-batch'];
 const REFERENCE = path.join('gsd-core', 'references', 'loop-hook-dispatch.md');
+const COMMAND = path.join('commands', 'gsd', 'quick.md');
 
 /** A tree holding `contract` and the quick workflows, with `edits` ({ file: (text) => text }) applied. */
 function makeTree(t, contract, edits) {
@@ -33,7 +34,7 @@ function makeTree(t, contract, edits) {
   for (const entry of COPIED) {
     fs.cpSync(path.join(ROOT, WORKFLOWS, entry), path.join(root, WORKFLOWS, entry), { recursive: true });
   }
-  fs.cpSync(path.join(ROOT, REFERENCE), path.join(root, REFERENCE));
+  for (const file of [REFERENCE, COMMAND]) fs.cpSync(path.join(ROOT, file), path.join(root, file));
   for (const [rel, edit] of Object.entries(edits)) {
     const abs = path.join(root, ...rel.split('/'));
     const before = fs.readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
@@ -239,6 +240,12 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
   ['theStopReportOffersResume', {
     [QUICK]: replaceOnce('does not offer `/gsd:quick resume', 'offers `/gsd:quick resume'),
   }, /offer no resume and skip Steps 6\.25 to 8 \(missing: does not offer/],
+  ['theStatusLineWithoutTheHookNote', {
+    'commands/gsd/quick.md': withLine(/^\{If `resume\.has_task_file` is true: [^\n]*$/m, () => ''),
+  }, /must say that a resumed run does not evaluate annotated hooks and gates again \(the status display has no note\)/],
+  ['theResumedRunSaysNothing', {
+    [QUICK]: withLine(/^if \[ -n "\$QUICK_RESUMED" \] && \[ -f [^\n]*$/m, () => ''),
+  }, /must say that a resumed run does not evaluate annotated hooks and gates again \(Step 4 prints no note\)/],
   ['theGapsRerunUndefined', {
     [VERIFICATION]: replaceOnce('run Step 6 again under the same isolation', 'run the executor again'),
   }, /the gaps_found re-run must be Step 6 again/],
