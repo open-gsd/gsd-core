@@ -470,7 +470,9 @@ FILTER_PATHS_EOF
   # #4606 failure this block exists to prevent. Same word-split class as #4109.
   # Snapshot-then-iterate (rather than piping) both keeps the list stable while
   # the body restages paths and keeps the body in THIS shell, not a subshell.
-  UNMERGED_PATHS=$(git diff --name-only --diff-filter=U)
+  # #7151: the list is relative to this directory, the project's, so its `.planning/`
+  # paths read the same below the git root as at it.
+  UNMERGED_PATHS=$(git -c core.quotePath=false diff --relative --name-only --diff-filter=U)
   while IFS= read -r P; do
     [ -n "$P" ] || continue
     case "$P" in
@@ -479,7 +481,8 @@ FILTER_PATHS_EOF
     esac
     if echo "$P" | grep -Eq "$FORBIDDEN_RE"; then continue; fi
     if echo "$P" | grep -Eq "$STRUCTURAL_RE"; then continue; fi
-    if git cat-file -e "$HASH:$P" 2>/dev/null; then
+    # `./`: without it `<rev>:<path>` is read from the top of the repository.
+    if git cat-file -e "$HASH:./$P" 2>/dev/null; then
       git checkout --theirs -- "$P" && git add -- "$P" # gsd-scan-ignore: #4606 -- see block comment above
     else
       git rm -f -q -- "$P" 2>/dev/null || true
@@ -492,9 +495,10 @@ UNMERGED_PATHS_EOF
   # improvise a resolution and do not continue, which would drop the rest of the queue.
   # Unwind first: this loop runs in the user's own checkout, so exiting mid-sequence
   # would strand them on a half-built branch with cherry-pick state still live.
-  if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+  # `--no-relative`: the whole repository, whatever `diff.relative` says.
+  if [ -n "$(git diff --no-relative --name-only --diff-filter=U)" ]; then
     echo "Conflict outside the .planning/ filter while picking $HASH:" >&2
-    git diff --name-only --diff-filter=U >&2
+    git diff --no-relative --name-only --diff-filter=U >&2
     # Order matters. `--quit` drops the sequencer state but leaves the unmerged index
     # in place, and an unmerged index makes `git checkout` refuse — so reset first.
     # $PR_BRANCH is disposable and every commit on it was cherry-picked, and the
@@ -516,7 +520,7 @@ UNMERGED_PATHS_EOF
 
   # Nothing left after filtering (possible when a pick's only surviving content was
   # planning state): clear the sequencer rather than failing on an empty commit.
-  if git diff --cached --quiet; then
+  if git diff --no-relative --cached --quiet; then
     git cherry-pick --quit 2>/dev/null || true
     continue
   fi
@@ -537,10 +541,22 @@ Assert against the **active mode's** contract — `$FORBIDDEN_RE`, the same decl
 contradict default mode, which is specified to preserve structural files: a correct run
 would report itself as failed on every phase that touched STATE.md, which is every phase.
 
+Carry `$PROJECT_ROOT` from `detect_state`, `$FORBIDDEN_RE` from the mode projections and
+`$STRUCTURAL_RE` from the canonical declarations into this block.
+
 ```bash
-DIFF_PATHS=$(git diff --name-only "$TARGET".."$PR_BRANCH")
-FORBIDDEN=$(echo "$DIFF_PATHS" | grep -Ec "$FORBIDDEN_RE" || true)
-PLANNING_TOTAL=$(echo "$DIFF_PATHS" | grep -c "^\.planning/" || true)
+# The `.planning/` counts and `$OTHER` come from the project's own paths, relative to it
+# (#7151); the file total and the deletion gate cover the whole repository. A git command
+# that fails stops here: it must never read as a count of 0.
+if [ -z "${PROJECT_ROOT:-}" ] \
+  || ! PROJECT_PATHS=$(git -C "$PROJECT_ROOT" -c core.quotePath=false diff --relative --name-only "$TARGET".."$PR_BRANCH") \
+  || ! DIFF_PATHS=$(git diff --no-relative --name-only "$TARGET".."$PR_BRANCH") \
+  || ! DIFF_STATUS=$(git diff --no-relative --name-status --no-renames "$TARGET".."$PR_BRANCH"); then
+  echo "PROJECT_ROOT is not set or cannot be entered: run the detect_state block that resolves it on ${CURRENT_BRANCH:-the feature branch}, then repeat verify with that value." >&2
+  exit 1
+fi
+FORBIDDEN=$(echo "$PROJECT_PATHS" | grep -Ec "$FORBIDDEN_RE" || true)
+PLANNING_TOTAL=$(echo "$PROJECT_PATHS" | grep -c "^\.planning/" || true)
 ALLOWED=$((PLANNING_TOTAL - FORBIDDEN))
 TOTAL_FILES=$(echo "$DIFF_PATHS" | grep -c . || true)
 PR_COMMITS=$(git rev-list --count "$TARGET".."$PR_BRANCH")
@@ -550,12 +566,12 @@ PR_COMMITS=$(git rev-list --count "$TARGET".."$PR_BRANCH")
 # planning files must survive byte-identical. Name-only counting cannot see
 # status (a deleted structural/allowed path verifies clean there), so gate on
 # deletions explicitly, across every planning category.
-PLANNING_DELETIONS=$(git diff --name-status --no-renames "$TARGET".."$PR_BRANCH" | grep "^D" | grep -c "\.planning/" || true)
+PLANNING_DELETIONS=$(printf '%s\n' "$DIFF_STATUS" | grep "^D" | grep -c "\.planning/" || true)
 
 # Default mode preserves anything under .planning/ that is neither transient nor
 # structural — config.json, intel/, workstreams/. That is deliberate and unchanged, but it
 # must not be silent: report it so the user can choose strict mode knowingly.
-OTHER=$(echo "$DIFF_PATHS" | grep "^\.planning/" | grep -Ev "$FORBIDDEN_RE" | grep -Ev "$STRUCTURAL_RE" || true)
+OTHER=$(echo "$PROJECT_PATHS" | grep "^\.planning/" | grep -Ev "$FORBIDDEN_RE" | grep -Ev "$STRUCTURAL_RE" || true)
 ```
 
 `$FORBIDDEN` is the pass/fail number — it must be `0`. A non-zero value means the filter
@@ -584,7 +600,8 @@ Next steps:
 Or use /gsd:ship to create the PR automatically.
 ```
 
-When `$OTHER` is non-empty (default mode only — strict forbids all of it), append:
+When `$OTHER` is non-empty (default mode only — strict forbids all of it), append the following
+(its paths are relative to `$PROJECT_ROOT`):
 ```
 ℹ️  These .planning/ paths are neither transient nor structural, so default mode keeps them:
 {OTHER}
