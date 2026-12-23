@@ -534,9 +534,119 @@ const PIPED_GATE_FILTERS: ReadonlySet<string> = new Set(['tail', 'head', 'grep']
 const TEXT_FILTER_PRODUCERS: ReadonlySet<string> = new Set(['grep', 'sed', 'awk', 'cat', 'tac']);
 // bash's per-stage status array.
 const PIPESTATUS_READ_RE = /\$\{?PIPESTATUS\b/;
-// A `git …|` text this warning leaves to R4's `git` message.
-// allow-adhoc-markdown: shell pipeline stage boundary, not a table cell (#4024)
-const GIT_PIPELINE_RE = /\bgit\s+[a-z][^\n|]*\|(?!\|)/;
+// ─── #7113: whether a pipeline stage runs `git` ──────────────────────────────
+
+// Substitutions nested deeper than this are not copied out, which bounds the work.
+const MAX_SUBSTITUTION_DEPTH = 32;
+
+// A `case` opens arms whose `)` closes no substitution, until its `esac`.
+const CASE_WORD_RE = /(?<!\w)(?:case\s+[^\s;]+\s+in|esac)(?!\w)/y;
+
+/**
+ * The shell text that runs on its own: all of it, and each `$( … )`, `<( … )`, `>( … )` and
+ * backtick body.
+ */
+function shellTexts(text: string): string[] {
+  const texts = [text];
+  const open: { start: number; quote: string | null; cases: number }[] = [];
+  let quote: string | null = null;
+  let tick = -1;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+    } else if (ch === '\\') {
+      i++;
+    } else if (ch === '`') {
+      if (tick >= 0) texts.push(text.slice(tick, i));
+      tick = tick < 0 ? i + 1 : -1;
+    } else if (ch === '(' && (text[i - 1] === '$' || (quote === null && /[<>]/.test(text[i - 1] ?? '')))) {
+      open.push({ start: open.length < MAX_SUBSTITUTION_DEPTH ? i + 1 : -1, quote, cases: 0 });
+      quote = null;
+    } else if (quote === '"') {
+      if (ch === '"') quote = null;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === '(') {
+      open.push({ start: -1, quote: null, cases: 0 });
+    } else if (ch === 'c' || ch === 'e') {
+      CASE_WORD_RE.lastIndex = i;
+      const frame = open[open.length - 1];
+      if (frame && CASE_WORD_RE.test(text)) frame.cases += ch === 'c' ? 1 : -1;
+    } else if (ch === ')' && !((open[open.length - 1]?.cases ?? 0) > 0)) {
+      const frame = open.pop();
+      if (frame) {
+        if (frame.start >= 0) texts.push(text.slice(frame.start, i));
+        quote = frame.quote;
+      }
+    }
+  }
+  // `splitShellSegments` can cut a substitution at its `&&`, leaving it unclosed.
+  for (const frame of open) if (frame.start >= 0) texts.push(text.slice(frame.start));
+  return texts;
+}
+
+// An escaped character or a quoted literal.
+const SHELL_LITERAL_RE = /\\(.)|'([^']*)'|"((?:\\.|[^"\\])*)"/g;
+
+/**
+ * Replace what is data with `q%`: an escaped blank or operator, and a quoted literal that is more
+ * than one plain word. `%` keeps the placeholder from reading as a program name.
+ */
+function maskShellLiterals(text: string): string {
+  return text.replace(SHELL_LITERAL_RE, (match: string, escaped?: string, single?: string, double?: string) => {
+    if (escaped !== undefined) return /[\s;&|]/.test(escaped) ? 'q%' : match;
+    const word = single ?? double ?? '';
+    return /^[\w./-]*$/.test(word) ? word : 'q%';
+  });
+}
+
+const GIT_WORD_RE = /\bgit\s+[-a-z]/;
+// Programs and keywords that can run a `git` named later in their own command.
+const MAY_RUN_GIT: ReadonlySet<string> = new Set([
+  'git', 'env', 'sudo', 'doas', 'nice', 'ionice', 'nohup', 'timeout', 'time', 'xargs', 'stdbuf', 'setsid',
+  'command', 'builtin', 'exec', 'eval',
+  'if', 'then', 'elif', 'else', 'fi', 'while', 'until', 'for', 'do', 'done', 'case', 'esac', 'in',
+  'function', 'select', 'coproc',
+]);
+
+/**
+ * Whether a command certainly runs no `git`: past any `NAME=value` words it starts with a plain
+ * program name outside MAY_RUN_GIT. A redirection, `pattern)`, `name() {`, `{`, `(` or `!` there is
+ * not a plain name.
+ */
+function certainlyNotGit(command: string): boolean {
+  const word = command.trim().replace(/^(?:[A-Za-z_]\w*\+?=[^\s()<>\u0060]*\s+)+/, '').split(/\s/)[0];
+  return /^(?=.*[A-Za-z])[\w./][\w./+-]*$/.test(word) && !MAY_RUN_GIT.has(word.slice(word.lastIndexOf('/') + 1));
+}
+
+/**
+ * Whether a pipeline stage other than the last may run `git`. A `git <word>` outside quoted
+ * literals counts unless the command holding it certainly runs none. Prose outside backticks has
+ * no command word to read, so there the `git <word>` alone counts.
+ */
+function gitFeedsPipe(text: string, prose: boolean): boolean {
+  if (!text.includes('git')) return false;
+  if (!prose) {
+    return shellTexts(text).some((body) => splitShellSegments(body).some((segment) =>
+      splitTopLevel(segment, '|', { depth: 0, backtick: false, group: 0 }).slice(0, -1).some((stage) =>
+        maskShellLiterals(stage.text)
+          .split(/;|(?<![<>])&(?!>)/)
+          .some((command) => GIT_WORD_RE.test(command) && !certainlyNotGit(command)))));
+  }
+  const spans: string[] = [];
+  const outside = text
+    .replace(/\u0060([^\u0060]*)\u0060/g, (_, code: string) => {
+      spans.push(code);
+      return ' q ';
+    })
+    // An apostrophe after a letter or digit opens no quote.
+    .replace(/(?<!\w)'[^'\n]*'|(\w)'/g, (match: string, before?: string) => (before ? `${before} ` : match));
+  return spans.some((code) => gitFeedsPipe(code, false)) ||
+    shellTexts(outside).some((body) => splitShellSegments(body).some((segment) =>
+      maskShellLiterals(segment).split('||').some((list) =>
+        list.split('|').slice(0, -1).some((part) => GIT_WORD_RE.test(part)))));
+}
 
 /**
  * Whether an `<automated>` body pipes a gating command into `tail`, `head` or
@@ -596,7 +706,8 @@ function hasPipedGate(automated: string): boolean {
     const stages = pieces.map((piece) => piece.text);
     const last = pieces[pieces.length - 1];
     const filter = pipelineStageCommand(stages[stages.length - 1]);
-    if (stages.length >= 2 && PIPED_GATE_FILTERS.has(filter) && !GIT_PIPELINE_RE.test(text)) {
+    // A pipeline R4's `git` message already warns about is left to it.
+    if (stages.length >= 2 && PIPED_GATE_FILTERS.has(filter) && !gitFeedsPipe(text, false)) {
       const feeding = stages.slice(0, -1);
       feeding[0] = feeding[0].replace(/^([\s({]*)!\s+/, '$1');
       const textOnly = filter === 'grep' &&
@@ -621,66 +732,6 @@ function hasPipedGate(automated: string): boolean {
     }
   }
   return false;
-}
-
-// ─── #7113: whether a pipeline stage runs `git` ──────────────────────────────
-
-/**
- * The shell text of a criterion that runs on its own: all of it, each `$( … )`, `<( … )`, `>( … )`
- * and backtick body, and in prose each inline-code span (an apostrophe there opens no quote).
- */
-function shellTexts(text: string, prose: boolean): string[] {
-  const texts = [text, ...(prose ? Array.from(text.matchAll(/`([^`]*)`/g), (m) => m[1]) : [])];
-  const open: { start: number; quote: string | null }[] = [];
-  let quote: string | null = null;
-  let tick = -1;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (quote === "'") {
-      if (ch === "'") quote = null;
-    } else if (ch === '\\') {
-      i++;
-    } else if (ch === '`') {
-      if (tick >= 0) texts.push(text.slice(tick, i));
-      tick = tick < 0 ? i + 1 : -1;
-    } else if (ch === '(' && (text[i - 1] === '$' || (quote === null && /[<>]/.test(text[i - 1] ?? '')))) {
-      open.push({ start: i + 1, quote });
-      quote = null;
-    } else if (quote === '"') {
-      if (ch === '"') quote = null;
-    } else if (ch === "'" || ch === '"') {
-      quote = ch;
-    } else if (ch === '(') {
-      open.push({ start: -1, quote: null });
-    } else if (ch === ')') {
-      const frame = open.pop();
-      if (frame && frame.start >= 0) {
-        texts.push(text.slice(frame.start, i));
-        quote = frame.quote;
-      }
-    }
-  }
-  // `splitShellSegments` can cut a substitution at its `&&`, leaving it unclosed.
-  for (const frame of open) if (frame.start >= 0) texts.push(text.slice(frame.start));
-  return texts;
-}
-
-// A quoted literal; unless it is one plain word it is data, so nothing in it reads as a command.
-const QUOTED_LITERAL_RE = /'([^']*)'|"((?:\\.|[^"\\])*)"/g;
-// What can stand ahead of the program in a command and is not it (a prose list bullet included).
-const BEFORE_PROGRAM_RE = /^(?:\s*(?:[({!]|(?:[-*]|if|then|elif|else|while|until|do|time|exec|sudo|nice|nohup|xargs|timeout\s+\S+)(?=\s)))+\s*/;
-
-/** Whether a pipeline stage other than the last runs `git`; a stage may hold several commands. */
-function gitFeedsPipe(text: string, prose: boolean): boolean {
-  return shellTexts(text, prose).some((body) => splitShellSegments(body).some((segment) =>
-    splitTopLevel(segment, '|', { depth: 0, backtick: false, group: 0 }).slice(0, -1).some((stage) =>
-      stage.text
-        .replace(QUOTED_LITERAL_RE, (_, single?: string, double?: string) => {
-          const word = single ?? double ?? '';
-          return /^[\w./-]*$/.test(word) ? word : 'q';
-        })
-        .split(/;|(?<![<>])&(?!>)/)
-        .some((command) => pipelineStageCommand(command.replace(BEFORE_PROGRAM_RE, '')) === 'git'))));
 }
 
 /**
@@ -1283,19 +1334,6 @@ function scanQuantitativeCriteria(content: string): { errors: string[]; warnings
         );
       }
 
-      // R4 — `git` run by a non-final pipeline stage: the pipeline reports the LAST
-      // stage's status, so git's failure is swallowed. Warn-only: without a status
-      // assertion the shape is ambiguous. A quoted or argument `git` is quiet (#7113).
-      if (gitFeedsPipe(seg, zone.prose)) {
-        record(
-          warnings,
-          'R4',
-          '[plan-criteria R4] A fallible `git` in a non-final pipeline stage is swallowed — the pipeline reports ' +
-            'the last stage\'s status, so a broken command reads as clean. Capture the status first.',
-          seenWarn,
-        );
-      }
-
       // R5 — `wc` output compared by string equality: BSD `wc` pads its output
       // (seven spaces then the number), so `grep -x 0` can never match.
       if (/\bwc\b/.test(seg) && /\bgrep\s+(?:-{1,2}[A-Za-z]*x[A-Za-z]*|--line-regexp)\s+['"]?\d+['"]?/.test(seg)) {
@@ -1341,6 +1379,24 @@ function scanQuantitativeCriteria(content: string): { errors: string[]; warnings
           }
         }
       }
+    }
+
+    // R4 — `git` run by a non-final pipeline stage: the pipeline reports the LAST
+    // stage's status, so git's failure is swallowed. Warn-only: without a status
+    // assertion the shape is ambiguous. A quoted `git` is quiet (#7113). Only an
+    // `<automated>` body is all shell; the `<automated>` blocks inside a `<verify>`
+    // are judged as their own zone, not again as its prose.
+    const gitText = zone.automated || zone.prose
+      ? text
+      : text.split(/<\/?automated>/).filter((_, i) => i % 2 === 0).join('\n');
+    if (gitText.split('\n').some((line) => gitFeedsPipe(line, !zone.automated))) {
+      record(
+        warnings,
+        'R4',
+        '[plan-criteria R4] A fallible `git` in a non-final pipeline stage is swallowed — the pipeline reports ' +
+          'the last stage\'s status, so a broken command reads as clean. Capture the status first.',
+        seenWarn,
+      );
     }
 
     // R4 (#6602) — a gating command piped into `tail`, `head` or `grep`: the

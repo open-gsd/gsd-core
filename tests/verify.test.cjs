@@ -6149,6 +6149,82 @@ describe('#4024: scanQuantitativeCriteria — pure unit tests', () => {
     }
   });
 
+  // Each row is [R4 warnings of either kind, criterion].
+  const assertR4Counts = (tag, rows) => {
+    for (const [count, line] of rows) {
+      const result = scanQuantitativeCriteria(`<task type="auto">\n<name>t</name>\n<${tag}>\n${line}\n</${tag}>\n</task>\n`);
+      const r4 = result.warnings.filter(w => w.includes('[plan-criteria R4]'));
+      assert.strictEqual(r4.length, count, `<${tag}> ${line}: ${JSON.stringify(r4)}`);
+    }
+  };
+
+  test('#7113 R4: warns once unless it is certain that no stage runs git', () => {
+    assertR4Counts('automated', [
+      // wrappers and their options
+      [1, 'env -u X git log | head'],
+      [1, 'sudo -u bob git log | tail -5'],
+      [1, 'nice -n 5 git log | head'],
+      [1, 'timeout -k 1 5 git log | head'],
+      [1, 'time -p git log | head'],
+      [1, 'stdbuf -oL git log | head'],
+      [1, 'cat f | xargs -I{} git show {} | head'],
+      // what stands ahead of the program
+      [1, '2>/dev/null git log | head'],
+      [1, 'case $x in a) git log | head;; esac'],
+      [1, 'case $x in a) echo;; b) git log | head;; esac'],
+      [1, 'x="$(case a in a) echo;; esac; git log | wc -l)"'],
+      [1, 'x=$(case a in a) git log | head;; esac)'],
+      [1, 'f() { git log | head; }'],
+      [1, 'coproc git log | head'],
+      [1, '$SUDO git log | head'],
+      [1, 'A=a\\ b git log | head'],
+      // git's own options
+      [1, 'git -C d log | head'],
+      [1, 'git --no-pager log | head'],
+      // quiet: a quoted literal
+      [0, "bash -c 'git log | head'"],
+      [0, 'sh -c "git log | head"'],
+      [0, "rg 'a;git log' f | wc -l"],
+      [0, 'echo "a \\"git log | b" | wc -l'],
+      // quiet: a plain program that is no wrapper holds the `git`
+      [0, 'grep git log f | wc -l'],
+      [0, '/usr/bin/grep git log f | wc -l'],
+      [0, 'FOO=1 grep git log f | wc -l'],
+      [0, 'rg a\\;git log f | wc -l'],
+      [0, 'echo x # git log | wc'],
+      // the piped-gate warning stays when the `git` one does not
+      [1, "npm test -- 'git log' | tail -5"],
+      [1, 'grep git log f | head'],
+    ]);
+  });
+
+  test('#7113 R4: prose outside backticks warns on the words alone', () => {
+    for (const tag of ['acceptance_criteria', 'verify']) {
+      assertR4Counts(tag, [
+        [1, 'Run git log | head and read it'],
+        [1, '1. git log | head prints'],
+        [1, "- The repo's git log | head isn't 'x'"],
+        [1, '- isn\'t `test "$(git log | wc -l)" -ge 1` ok'],
+        [1, '- "$(git log | wc -l)" is 3'],
+        [1, '- one ` tick `git log | head`'],
+        [1, '- ``git log | head`` is ok'],
+        [0, "- isn't `rg 'git log' f | head` ok"],
+        [0, '- the pipeline "git log | head" fails'],
+        [0, '- `git log` output | table'],
+      ]);
+    }
+    assertR4Counts('verify', [
+      [0, '<automated>grep git log f | wc -l</automated>'],
+      [2, '<automated>grep git log f | head</automated>\nRun git log | head'],
+    ]);
+  });
+
+  test('#7113 R4: substitutions are searched down to the depth cap of 32', () => {
+    for (const [count, depth] of [[1, 31], [1, 32], [0, 33], [0, 16000]]) {
+      assertR4Counts('automated', [[count, `${'$('.repeat(depth)}git log | wc -l${')'.repeat(depth)}`]]);
+    }
+  });
+
   test('#7113 R4 property: no stage runs git, so quoted arguments never warn', () => {
     const fc = require('./helpers/fast-check-setup.cjs');
     const words = fc.array(fc.constantFrom('git', 'am', 'log', '|', '||', '&&', ';', '(', ')', ' '), { maxLength: 8 })
