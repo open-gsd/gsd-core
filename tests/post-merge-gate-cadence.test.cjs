@@ -273,6 +273,13 @@ describe('#7190: a skipped test gate is reported as skipped, never as passed', (
     assert.ok(r.test.includes(PASS), r.test);
   });
 
+  test('a stale TEST_SKIP_REASON in the environment does not skip a configured command (control)', () => {
+    writeWorkflowConfig(tmpDir, { test_command: 'exit 0' });
+    const r = runGate(tmpDir, { TEST_SKIP_REASON: 'stale' });
+    assert.ok(r.test.includes(PASS), r.test);
+    assert.ok(!r.test.includes('gate skipped'), r.test);
+  });
+
   test('a failed dependency install keeps its own skip line (control)', () => {
     writeWorkflowConfig(tmpDir, {});
     changeLockfileAcrossWave(tmpDir);
