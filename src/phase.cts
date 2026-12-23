@@ -3612,13 +3612,6 @@ function milestoneRemovalTargetId(targetPhase: string, isDecimal: boolean, custo
   return canonicalMilestoneId(parseProgressPhaseCell(targetPhase, { convention })?.id ?? '');
 }
 
-/** A phase number with its leading zeros dropped, so `04`, `4` and a directory's `04-` agree. */
-const phaseNumberKey = (id: string): string => id.replace(/^0+(?=\d)/, '');
-
-/** The heading and checklist-entry numbers `phase remove` rewrites: prefix, number, suffix. */
-const RENUMBERED_HEADING_SRC = `(#{2,4}\\s*${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY)})(${PHASE_NUMBER_TOKEN_SOURCE})(${OPTIONAL_PHASE_TAG_SOURCE}\\s*:)`;
-const RENUMBERED_ENTRY_SRC = `(${phaseEntryPrefixSrc({ decorated: true })}Phase[ \\t]+)(\\d+(?:\\.\\d+)?)([ \\t]*:|[ \\t]+|(?=\\r?$))`;
-
 // #3685: mirror requirementsUpdated's diff-tracking contract — the caller
 // (cmdPhaseRemove) used to report `roadmap_updated: true` unconditionally,
 // hardcoded regardless of whether this transform actually changed
@@ -3772,7 +3765,7 @@ function updateRoadmapAfterPhaseRemoval(
       // "Phase 12A:") is written back byte-for-byte unchanged, identical to
       // the pre-migration outcome of the whole regex simply not matching it.
       content = content.replace(
-        new RegExp(RENUMBERED_HEADING_SRC, 'gi'),
+        new RegExp(`(#{2,4}\\s*${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY)})(${PHASE_NUMBER_TOKEN_SOURCE})(${OPTIONAL_PHASE_TAG_SOURCE}\\s*:)`, 'gi'),
         (_match, prefix: string, num: string, suffix: string) =>
           `${prefix}${stableIdentity(num) ? num : renumberToken(num)}${suffix}`,
       );
@@ -3780,7 +3773,7 @@ function updateRoadmapAfterPhaseRemoval(
         // `decorated`, as the delete above: a struck-through or emoji entry is renumbered too,
         // or two entries would share one number after the remove. The id is whole (`5.1` is one id), so a
         // decimal entry follows its heading.
-        new RegExp(RENUMBERED_ENTRY_SRC, 'gim'),
+        new RegExp(`(${phaseEntryPrefixSrc({ decorated: true })}Phase[ \\t]+)(\\d+(?:\\.\\d+)?)([ \\t]*:|[ \\t]+|(?=\\r?$))`, 'gim'),
         (_match, prefix: string, num: string, suffix: string) =>
           `${prefix}${stableIdentity(num) ? num : renumberToken(num)}${suffix}`,
       );
@@ -3833,8 +3826,8 @@ function updateRoadmapAfterPhaseRemoval(
         const processedOrdinalRows = new Set<number>();
         let matchedRowIndex: number | null = null;
 
-        // #6643: every moved row is renumbered, as headings are, by number alone. A milestone with its own phase of the removed
-        // number is numbered on its own, so its rows stay; when both milestones' headings carry the number, both are rewritten.
+        // #6643: a milestone with its own phase of the removed number is numbered on its own, so its rows stay whole;
+        // every other row follows its renumbered phase.
         const namesOther = (cell: string | undefined): boolean =>
           currentMilestone !== null && milestoneCellRelation(cell, currentMilestone) === 'other';
         const ownNumbering: string[] = [];
@@ -3842,11 +3835,8 @@ function updateRoadmapAfterPhaseRemoval(
           if (namesOther(row['Milestone']) && isRemovedProgressRow(row)) ownNumbering.push(row['Milestone']);
           return false;
         }, 'Phase', (current) => current);
-        const removedKey = phaseNumberKey(targetPhase);
-        const carriedTwice = [RENUMBERED_HEADING_SRC, RENUMBERED_ENTRY_SRC].some((source) =>
-          [...originalContent.matchAll(new RegExp(source, 'gim'))].filter((m) => phaseNumberKey(m[2]) === removedKey).length > 1);
         const keepsNumbers = (cell: string | undefined): boolean =>
-          !carriedTwice && namesOther(cell) && ownNumbering.some((own) => milestoneCellRelation(cell, own) === 'this');
+          namesOther(cell) && ownNumbering.some((own) => milestoneCellRelation(cell, own) === 'this');
 
         for (;;) {
           matchedRowIndex = null;

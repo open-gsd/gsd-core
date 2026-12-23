@@ -20446,11 +20446,21 @@ describe('phase remove renumbers a Progress row together with its phase (#6643)'
         directories: ['02-p2', '03-p4'],
         statePhases: ['3', '4', '2', '3'],
       }],
+    ['the same phase listed twice',
+      `${section('v4.0 Current (In Progress)', ['2', '3', '4'])}## Overview\n\n${['2', '3', '4'].map((i) => `- [ ] **Phase ${i}: P${i}**`).join('\n')}\n\n`,
+      ['2', '3', '4'], [...['2', '3', '4'].map((i) => [`${i}. Old${i}`, 'v3.0']), ...ROWS.slice(0, 3)], '3', {
+        rows: ['2. Old2 v3.0', '3. Old3 v3.0', '4. Old4 v3.0', '2. P2 v4.0', '3. P4 v4.0'],
+        headings: ['2 P2', '3 P4'],
+        directories: ['02-p2', '03-p4'],
+        statePhases: ['2', '3', '4', '2', '3'],
+      }],
   ]) {
     test(`phase remove ${target}, ${label}: rows, headings, directories and state.json agree`, () => {
       project(body, ids, rows);
       run(`phase remove ${target} --force`);
       assert.deepEqual(seen(), expected);
+      const numbered = seen().rows.map((r) => r.replace(/^(\d+(?:\.\d+)?)\D.*\s(\S+)$/, '$2 $1'));
+      assert.equal(new Set(numbered).size, numbered.length, `two rows of one number in one milestone: ${numbered.join(', ')}`);
     });
   }
 
@@ -20532,14 +20542,15 @@ describe('phase remove renumbers a Progress row together with its phase (#6643)'
     assert.deepEqual(seen().rows, ['2. P2 v4.0', '3. P4 v4.0', ...shown('v5.0', ['1', '2', '3', '4', '5'])]);
   });
 
-  // Also holds on next: with two headings for 4, both rows 4 move with their headings.
-  test('phase remove 3 moves both rows of a number that two milestones have headings for', () => {
-    const older = '## v3.0 Shipped\n\n- [x] **Phase 4: Old4**\n\n### Phase 4: Old4\n**Goal**: g\n\n';
-    project(`${current}${older}`, ['2', '3', '4'], [['4. Old4', 'v3.0'], ...ROWS.slice(0, 3)]);
+  // The other milestone's rows stay although its headings carry the numbers too. next deletes that milestone's row
+  // of the removed number as well, which loses a phase.
+  test('phase remove 3 keeps the rows of a milestone with its own phase 3 when both milestones have headings', () => {
+    const older = `## v3.0 Shipped\n\n- [x] **Phase 3: Old3**\n- [x] **Phase 4: Old4**\n\n${['3', '4'].map((i) => `### Phase ${i}: Old${i}\n**Goal**: g\n\n`).join('')}`;
+    project(`${current}${older}`, ['2', '3', '4'], [...rowsBy('v3.0', ['3', '4']), ...ROWS.slice(0, 3)]);
     run('phase remove 3 --force');
     assert.deepEqual(after3(), {
-      rows: ['3. Old4 v3.0', '2. P2 v4.0', '3. P4 v4.0'],
-      headings: ['2 P2', '3 P4', '3 Old4'],
+      rows: ['3. Old3 v3.0', '4. Old4 v3.0', '2. P2 v4.0', '3. P4 v4.0'],
+      headings: ['2 P2', '3 P4', '3 Old3', '3 Old4'],
       checklist: ['2 P2', '3 P4', '3 Old4'],
       directories: ['02-p2', '03-p4'],
     });
