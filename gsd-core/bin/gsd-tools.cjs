@@ -92,6 +92,9 @@
  *                                    milestones/vX.Y-RELEASE-MAP.json and record it in MILESTONES.md
  *                                    (#5706; validated before any write, absent = unchanged)
  *
+ *   milestone next-step <version>      Route the milestone-end step from the audit file: {route: audit|gap-closure|close,
+ *                                      next_command, ...}; missing/stale/unknown audit -> audit (#6724)
+ *
  *   milestone release-tags --map <file.json> [--dry-run]
  *                                      Preflight, then create annotated tags per sub-repo from a JSON array of
  *                                      {repo, tag, ref?, message?, skip?}; never pushes, never overwrites (#5705)
@@ -140,6 +143,15 @@
  *   audit-uat                           Scan all phases for unresolved UAT/verification items
  *   uat render-checkpoint --file <path> Render the current UAT checkpoint block
  *   uat classify-coverage --summary <path> Classify a SUMMARY coverage block into auto-passed vs human-UAT (#1602)
+ *
+ * Code Review History:
+ *   query review.id-seed --phase <N>    Highest finding number per prefix over every review artifact (#6699)
+ *   query review.check-ids --phase <N>  Warn when REVIEW.md reuses finding ids of earlier passes
+ *   query review.open-findings --phase <N> [--scope critical_warning|all] [--format json|ids|summary|carried] [--fix-report <path>] [--carried-out <path>]
+ *                                       Open in-scope findings absent from the current REVIEW.md, with text
+ *   query review.archive-pass --phase <N>
+ *                                       Copy REVIEW.md to REVIEW.pass-<k>.md before a pass overwrites it
+ *   (each also takes --phase-dir <dir>, a phase directory inside .planning)
  *
  * Open Artifact Audit:
  *   audit-open [--json]                 Scan all .planning/ artifact types for unresolved items
@@ -413,6 +425,7 @@ const estimateCli = lazyModule('./lib/estimate-cli.cjs');
 const template = lazyModule('./lib/template.cjs');
 const milestone = lazyModule('./lib/milestone.cjs');
 const milestoneReleaseTags = lazyModule('./lib/milestone-release-tags.cjs');
+const milestoneNextStep = lazyModule('./lib/milestone-next-step.cjs');
 const commands = lazyModule('./lib/commands.cjs');
 const runtimeIdentity = lazyModule('./lib/runtime-identity.cjs');
 const laneEvidence = lazyModule('./lib/lane-evidence.cjs');
@@ -1710,6 +1723,24 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             for (const w of mutation.warnings) process.stderr.write(`⚠ quick-tasks-append: ${w}\n`);
           }
           output({ ok: true, row: mutation.row, variant: mutation.variant, warnings: mutation.warnings }, raw, mutation.row);
+  }
+
+  /**
+   * #6699 — `review id-seed|check-ids|open-findings|archive-pass`: the review pass history a re-review and `--fix` read.
+   * Each takes `--phase <N>` (or `--phase-dir <dir>`); only `archive-pass` writes, and only a new `.pass-<k>.md` copy.
+   */
+  function routeReview({ args, raw, error, ctx }) {
+    const sub = args[1];
+    if (sub !== 'id-seed' && sub !== 'check-ids' && sub !== 'open-findings' && sub !== 'archive-pass') {
+      error('Usage: review <id-seed|check-ids|open-findings|archive-pass> --phase <N>', sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
+      return;
+    }
+    const options = parseNamedArgsOrExit(args, specFor(`review.${sub}`), error);
+    const lib = require('./lib/review-history.cjs');
+    if (sub === 'id-seed') lib.cmdReviewIdSeed(ctx, options, raw);
+    else if (sub === 'check-ids') lib.cmdReviewCheckIds(ctx, options, raw);
+    else if (sub === 'open-findings') lib.cmdReviewOpenFindings(ctx, options, raw);
+    else lib.cmdReviewArchivePass(ctx, options, raw);
   }
 
   /**
@@ -4123,11 +4154,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             // unlike `milestone complete --archive-quick`.
             const parsed = parseNamedArgsOrExit(args, specFor('milestone.archive-quick'), error);
             milestone.cmdQuickArchive(ctx, args[2], { dryRun: parsed['dry-run'] }, raw);
+          } else if (subcommand === 'next-step') {
+            // #6724: the one milestone-end routing rule (audit | gap-closure | close).
+            parseNamedArgsOrExit(args, specFor('milestone.next-step'), error);
+            milestoneNextStep.cmdMilestoneNextStep(ctx, args[2], raw);
           } else if (subcommand === 'release-tags') {
             // #5705 (epic #3628 Phase 1): repository-scoped annotated release tags.
             milestoneReleaseTags.cmdMilestoneReleaseTags(ctx, args, raw);
           } else {
-            error('Unknown milestone subcommand. Available: complete, archive-quick, release-tags', ERROR_REASON.SDK_UNKNOWN_COMMAND);
+            error('Unknown milestone subcommand. Available: complete, archive-quick, next-step, release-tags', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
   }
 
@@ -5604,6 +5639,7 @@ const HOST_COMMAND_ROUTERS = {
     'prompt-budget': routePromptBudget,
     'context-predicates': routeContextPredicates,
     'review-lane': routeReviewLane,
+    'review': routeReview,
     'review-scope': routeReviewScope,
     'update-context': routeUpdateContext,
     'classify-confidence': routeClassifyConfidence,
@@ -5952,7 +5988,7 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   'capability, classify-confidence, git, learnings, list-seeds, list-todos, loop, milestone, package-legitimacy, phase, phase-plan-index, phases, planning, profile-questionnaire, ' +
   'profile-sample, progress, project-instruction-file, prompt-budget, quick-batch, quick-tasks-append, quick-tasks-migrate, requirements, research-plan, research-store, resolve-granularity, resolve-model, restore-custom-files, roadmap, runtime-identity, scaffold, smart-entry, state, ' +
   'config-set-model-profile, dispatch-capacity, dispatch-isolation, dispatch-should-flatten, inspect-dispatch-isolation, record-dispatch-isolation, estimate-calibrate, estimate-calibration, estimate-check, resolve-agent, resolve-dispatch-type, ' +
-  'resolve-execution, review-lane, review-scope, select-revert-commits, skill-manifest, skills-root, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, uat, update-context, verification, websearch, windows, ' +
+  'resolve-execution, review, review-lane, review-scope, select-revert-commits, skill-manifest, skills-root, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, uat, update-context, verification, websearch, windows, ' +
   'task, template, user-story, validate, verify, verify-path-exists, verify-summary, eval, workstream, worktree\n\n' +
   'Global flags:\n' +
   '  --raw              Emit raw output without post-processing\n' +
