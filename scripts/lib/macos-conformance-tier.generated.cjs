@@ -134,7 +134,6 @@ module.exports = {
   "tests/gsd-resume-hook.test.cjs",
   "tests/gsd-secret-read-guard-brace-expansion.test.cjs",
   "tests/gsd-secret-read-guard-comment-continuation-5945.test.cjs",
-  "tests/gsd-secret-read-guard-dash-c-6202.test.cjs",
   "tests/gsd-secret-read-guard-exempt-readings-6560.test.cjs",
   "tests/gsd-secret-read-guard-part-2.test.cjs",
   "tests/gsd-secret-read-guard-part-3.test.cjs",
