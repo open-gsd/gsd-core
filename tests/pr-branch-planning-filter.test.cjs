@@ -1665,7 +1665,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
     for (const [name, root] of [['unset', ''], ['missing', 'no-such-directory']]) {
       test(`82: #7151 classify stops when PROJECT_ROOT is ${name}`, () => {
         try {
-          const dir = buildDirtyFixture({});
+          const dir = buildDirtyFixture({ added: { 'src/b.js': 'code\n' } });
           assert.throws(
             () => classify(dir, '.', ['src/a.js'], { PROJECT_ROOT: root }),
             (err) => err.status !== 0 && /PROJECT_ROOT is not set or cannot be entered[\s\S]*detect_state/.test(err.stderr),
