@@ -320,7 +320,7 @@ Files: `tests/fixtures/index.cjs`, `tests/helpers.cjs`.
 
 - AC1: a git fixture is a prebuilt repository directory copied with `fs.cpSync`. Building it costs zero spawns per test.
 - AC2: the template is built once per run by one spawn sequence, and its content is asserted by one test.
-- AC3: fixture builders run in `before()` or at module scope. A new ESLint rule, `local/no-fixture-build-in-test-body`, fails a temp-project builder called inside a test body or `beforeEach` when the file has more than one test; today's sites are fixed in the PR that adds it.
+- AC3: fixture builders run in `before()` or at module scope. A new ESLint rule, `local/no-fixture-build-in-test-body`, fails a temp-project builder called inside a test body or `beforeEach` when the file has more than one test; today's sites are fixed in the PR that adds it. Cleanup follows the build: a per-test directory is cleaned in `afterEach` or `t.after()`, and a fixture built in `before()` or at module scope is cleaned in `after()`.
 
 #### Phase C — static checks leave the test lane
 
