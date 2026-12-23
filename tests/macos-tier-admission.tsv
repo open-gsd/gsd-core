@@ -156,6 +156,7 @@ tests/hinted-executor-isolation.test.cjs	baseline (#6551)
 tests/hooks-crash-policy.test.cjs	baseline (#6551)
 tests/hooks-opt-in.test.cjs	baseline (#6551)
 tests/in-process-cli.test.cjs	baseline (#6551)
+tests/ingest-docs-dependency-cycles-6693.test.cjs	#6693: joins the tier: its symlinked classification file is refused on a real filesystem
 tests/init-manager.test.cjs	baseline (#6551)
 tests/init.test.cjs	baseline (#6551)
 tests/install-fs-adapter-seam.test.cjs	baseline (#6551)
