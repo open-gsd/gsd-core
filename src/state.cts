@@ -8063,7 +8063,10 @@ function phaseOnlyView(block: ParsedArchiveBlock | null): ParsedArchiveBlock | n
   return block !== null && block.keepRecentQuick !== null ? null : block;
 }
 
-/** #6389: the retention a quick-enabled run applies; `keepRecent` is the K it was given (null without --keep-recent). */
+/**
+ * #6389: the retention a quick-enabled run applies: the options it was given, or an interrupted run's when it
+ * completes that one. `keepRecent` is null without --keep-recent.
+ */
 interface QuickPruneParams {
   cutoff: number | null;
   keepRecent: number | null;
@@ -8122,7 +8125,7 @@ function chooseQuickRun(
     const wider = runPrune(at);
     const { pending, remainder } = subtractPendingBlock(block.sections, wider.archivedSections);
     if (pending && remainder.length === 0) {
-      return { run: wider, params: { ...params, cutoff: at.cutoff, keepRecentQuick: at.keepRecentQuick }, publication: { kind: 'none' } };
+      return { run: wider, params: { cutoff: at.cutoff, keepRecent: block.keepRecent, keepRecentQuick: at.keepRecentQuick }, publication: { kind: 'none' } };
     }
   }
 
@@ -8663,8 +8666,9 @@ function currentPhaseForPrune(ctx: ProjectContext, statePath: string, stateBytes
  * as the phase-only prune parses it) is positive, and is skipped otherwise (never run at 0). Refuses while a
  * quick-task batch has an item whose row it must leave. The archive-first transaction, rollback and lock are the phase prune's.
  *
- * Result: the phase prune's keys plus `keep_recent_quick` (the N applied: an interrupted block's when the run
- * completed it); `cutoff_phase` is null when no phase part ran, `keep_recent` null without --keep-recent.
+ * Result: the phase prune's keys plus `keep_recent_quick`; `cutoff_phase`, `keep_recent` and `keep_recent_quick` are
+ * the options applied: an interrupted block's when the run completed it. `cutoff_phase` is null when no phase part ran,
+ * `keep_recent` null without --keep-recent.
  */
 function cmdStatePruneQuick(
   ctx: ProjectContext,
