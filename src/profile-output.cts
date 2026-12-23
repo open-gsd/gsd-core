@@ -1321,7 +1321,9 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
   const realpathOrNull = (p: string): string | null => {
     try { return fs.realpathSync.native(p); } catch { return null; }
   };
-  const outputDir = path.dirname(path.resolve(outputPath));
+  // outputPath is absolute here and is written as given, so a `..` after a link
+  // climbs from the link's target; path.resolve would climb from the link itself.
+  const outputDir = path.dirname(outputPath);
   const realRoot = realpathOrNull(cwd);
   let insideProject = false;
   for (let dir = outputDir; realRoot !== null && !insideProject; dir = path.dirname(dir)) {

@@ -376,6 +376,19 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
     }
   });
 
+  test('#7037: an absolute output with .. after a symlinked directory imports from where the file lands', () => {
+    writeConfig({ claude_md_assembly: { mode: 'link' } });
+    const real = fs.realpathSync.native(tmpDir);
+    fs.mkdirSync(path.join(tmpDir, 'other', 'a', 'leaf'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'deep'));
+    fs.symlinkSync(path.join(real, 'other', 'a', 'leaf'), path.join(tmpDir, 'deep', 'link'), 'junction');
+    const spelled = [real, 'deep', 'link', '..', 'CLAUDE.md'].join(path.sep);
+    const output = generate(['--output', spelled]).claude_md_path;
+    assert.strictEqual(fs.realpathSync.native(output), path.join(real, 'other', 'a', 'CLAUDE.md'));
+    assert.deepStrictEqual(importLines(output), ['@../../.planning/PROJECT.md', '@../../.planning/codebase/STACK.md']);
+    assertImportsResolve(output);
+  });
+
   test('#7037: an import that climbs through a directory with a space escapes the space', () => {
     const parent = createTempProject();
     try {
