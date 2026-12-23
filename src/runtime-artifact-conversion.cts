@@ -733,7 +733,9 @@ function convertClaudeCommandToKimiCodeSkill(content, skillName, _runtime = null
   const name = normalizeKimiSkillName(skillName);
   if (name === 'gsd-surface') return retargetSurfaceSkillToKimiCode(skill);
   // Autopause is Claude Code only: never run a hook found under either install root.
-  if (name === 'gsd-autopause') return skill.replace(/^if \[ -z "\$AP_HOOK" \]; then .*$/m, 'echo "autopause=unavailable"');
+  if (name === 'gsd-autopause') {
+    return skill.replace(/^AP_ROOT=[\s\S]*?^if \[ -z "\$AP_HOOK" \]; then .*$/m, 'echo "autopause=unavailable"');
+  }
   return skill;
 }
 
@@ -4095,6 +4097,56 @@ function restoreClaudeGlobalAtRefTilde(content, pathPrefix, options: { anchorBar
   return content.replace(atRefRe, () => `@${tildeEquivalent}`);
 }
 
+// A fence whose body a shell or JavaScript evaluates, and a command that names a `$HOME` path.
+const SHELL_OR_JS_FENCE_RE = /^(?:(bash|sh|shell|zsh)|js|javascript|cjs|mjs)\b/i;
+const HOME_COMMAND_RE = /^\s*(?:\$ )?(?:(?:node|bash|sh|source|cat|ls|cp|mv|rm|mkdir|test)\s+(?:-\S+\s+)*["']?\$HOME\/|[A-Z_][A-Z0-9_]*=)/;
+
+/**
+ * #6979: Kimi Code's file tools expand `~` and never `$HOME`. A `$HOME/<root>` path stays
+ * only where a shell or JavaScript evaluates it: a non-comment line of a shell or
+ * JavaScript fence, a `${VAR:-…}` default, or a command (`node "$HOME/…"`, `VAR=…`)
+ * written as a line or an inline code span. Every other one is text an agent reads and
+ * takes the `~/` form. A root outside the home directory is absolute and stays.
+ */
+function tildeHomePathsInProse(content: string, pathPrefix: string): string {
+  if (!pathPrefix.startsWith('$HOME/')) return content;
+  const root = pathPrefix.replace(/\/$/, '');
+  const tilde = '~' + root.slice('$HOME'.length);
+  const rootRe = new RegExp(escapeRegExp(root) + CLAUDE_HOME_BARE_BOUNDARY, 'g');
+  const lines = content.split('\n');
+  // Line index -> the comment marker of the shell or JavaScript fence that holds it.
+  const codeLines = new Map<number, string>();
+  // Trimmed: a fence indented under a list item or an XML step is still a fence.
+  for (const { openLineIdx, closeLineIdx, infoString } of scanFencedBlocks(lines.map((line) => line.trimStart()))) {
+    const lang = SHELL_OR_JS_FENCE_RE.exec(infoString);
+    if (!lang) continue;
+    const end = closeLineIdx === -1 ? lines.length : closeLineIdx;
+    for (let i = openLineIdx + 1; i < end; i += 1) codeLines.set(i, lang[1] ? '#' : '//');
+  }
+  return lines
+    .map((line, i) => {
+      const comment = codeLines.get(i);
+      if (comment !== undefined) {
+        return line.trimStart().startsWith(comment) ? line.replace(rootRe, () => tilde) : line;
+      }
+      if (HOME_COMMAND_RE.test(line)) return line;
+      const commandSpans = [...line.matchAll(/`([^`]*)`/g)].filter((span) => HOME_COMMAND_RE.test(span[1]));
+      return line.replace(rootRe, (match: string, offset: number) => {
+        if (line.slice(0, offset).endsWith(':-')) return match;
+        if (commandSpans.some((span) => offset > span.index && offset < span.index + span[0].length)) return match;
+        return tilde;
+      });
+    })
+    .join('\n');
+}
+
+/** {@link tildeHomePathsInProse} for the runtimes whose rewrite profile asks for it. */
+function tildeProsePathsForRuntime(content: string, runtime: string, pathPrefix: string): string {
+  return hostBehaviorsFor(runtime).contentRewriteProfile === 'slash-lookahead-tilde-prose'
+    ? tildeHomePathsInProse(content, pathPrefix)
+    : content;
+}
+
 /**
  * Apply the per-runtime rewrite table to a single content string.
  * Relocated from bin/install.js `_applyRuntimeRewrites`.
@@ -4491,7 +4543,10 @@ function _applyRuntimeRewritesInner(content, runtime, pathPrefix, isGlobal = fal
     // skills carry bare `~/.claude` / `${CLAUDE_CONFIG_DIR:-$HOME/.claude}` forms
     // (the gsd-surface skill) that need the negative-lookahead bare rewrites the
     // claude profile deliberately does not have (it would change claude's bytes).
+    // kimi-code (#6979) takes `slash-lookahead-tilde-prose`: the same forms, and every
+    // path an agent reads (not only the `@` includes) comes out in tilde form.
     case 'slash-lookahead-tilde-restore':
+    case 'slash-lookahead-tilde-prose':
       content = rewriteSourceFormsOnce(content, [
         ...b.slash('.claude'),
         ...b.localSlash('.claude'),
@@ -4499,6 +4554,7 @@ function _applyRuntimeRewritesInner(content, runtime, pathPrefix, isGlobal = fal
         ...b.localBare('.claude', CLAUDE_HOME_BARE_BOUNDARY),
       ]);
       content = restoreClaudeGlobalAtRefTilde(content, pathPrefix);
+      content = tildeProsePathsForRuntime(content, runtime, pathPrefix);
       content = processAttribution(content, attribution);
       break;
 
@@ -4860,7 +4916,7 @@ function applyAgentPathRewritesInner(content: string, runtime: string, pathPrefi
   if (hostBehaviorsFor(runtime).restoreAtRefTildeInAgents) {
     content = restoreClaudeGlobalAtRefTilde(content, normalizedPathPrefix);
   }
-  return content;
+  return tildeProsePathsForRuntime(content, runtime, pathPrefix);
 }
 
 // ── End rewrite engine ────────────────────────────────────────────────────────
@@ -5155,6 +5211,7 @@ export = {
   _projectRelativePrefixFromProjectRoot: projectRelativePrefixFromProjectRoot,
   _localIncludeDirName: localIncludeDirName,
   _restoreClaudeGlobalAtRefTilde: restoreClaudeGlobalAtRefTilde,
+  _tildeProsePathsForRuntime: tildeProsePathsForRuntime,
   _applyRuntimeRewrites,
   _rewriteSpecTreeConfigDirForms: rewriteSpecTreeConfigDirForms,
   _rewriteOpencodeFamilyConfigDirForms: rewriteOpencodeFamilyConfigDirForms,
