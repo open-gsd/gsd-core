@@ -534,7 +534,7 @@ const PIPED_GATE_FILTERS: ReadonlySet<string> = new Set(['tail', 'head', 'grep']
 const TEXT_FILTER_PRODUCERS: ReadonlySet<string> = new Set(['grep', 'sed', 'awk', 'cat', 'tac']);
 // bash's per-stage status array.
 const PIPESTATUS_READ_RE = /\$\{?PIPESTATUS\b/;
-// The existing R4 `git` shape, which keeps its own message.
+// A `git …|` text this warning leaves to R4's `git` message.
 // allow-adhoc-markdown: shell pipeline stage boundary, not a table cell (#4024)
 const GIT_PIPELINE_RE = /\bgit\s+[a-z][^\n|]*\|(?!\|)/;
 
@@ -621,6 +621,66 @@ function hasPipedGate(automated: string): boolean {
     }
   }
   return false;
+}
+
+// ─── #7113: whether a pipeline stage runs `git` ──────────────────────────────
+
+/**
+ * The shell text of a criterion that runs on its own: all of it, each `$( … )`, `<( … )`, `>( … )`
+ * and backtick body, and in prose each inline-code span (an apostrophe there opens no quote).
+ */
+function shellTexts(text: string, prose: boolean): string[] {
+  const texts = [text, ...(prose ? Array.from(text.matchAll(/`([^`]*)`/g), (m) => m[1]) : [])];
+  const open: { start: number; quote: string | null }[] = [];
+  let quote: string | null = null;
+  let tick = -1;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+    } else if (ch === '\\') {
+      i++;
+    } else if (ch === '`') {
+      if (tick >= 0) texts.push(text.slice(tick, i));
+      tick = tick < 0 ? i + 1 : -1;
+    } else if (ch === '(' && (text[i - 1] === '$' || (quote === null && /[<>]/.test(text[i - 1] ?? '')))) {
+      open.push({ start: i + 1, quote });
+      quote = null;
+    } else if (quote === '"') {
+      if (ch === '"') quote = null;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === '(') {
+      open.push({ start: -1, quote: null });
+    } else if (ch === ')') {
+      const frame = open.pop();
+      if (frame && frame.start >= 0) {
+        texts.push(text.slice(frame.start, i));
+        quote = frame.quote;
+      }
+    }
+  }
+  // `splitShellSegments` can cut a substitution at its `&&`, leaving it unclosed.
+  for (const frame of open) if (frame.start >= 0) texts.push(text.slice(frame.start));
+  return texts;
+}
+
+// A quoted literal; unless it is one plain word it is data, so nothing in it reads as a command.
+const QUOTED_LITERAL_RE = /'([^']*)'|"((?:\\.|[^"\\])*)"/g;
+// What can stand ahead of the program in a command and is not it (a prose list bullet included).
+const BEFORE_PROGRAM_RE = /^(?:\s*(?:[({!]|(?:[-*]|if|then|elif|else|while|until|do|time|exec|sudo|nice|nohup|xargs|timeout\s+\S+)(?=\s)))+\s*/;
+
+/** Whether a pipeline stage other than the last runs `git`; a stage may hold several commands. */
+function gitFeedsPipe(text: string, prose: boolean): boolean {
+  return shellTexts(text, prose).some((body) => splitShellSegments(body).some((segment) =>
+    splitTopLevel(segment, '|', { depth: 0, backtick: false, group: 0 }).slice(0, -1).some((stage) =>
+      stage.text
+        .replace(QUOTED_LITERAL_RE, (_, single?: string, double?: string) => {
+          const word = single ?? double ?? '';
+          return /^[\w./-]*$/.test(word) ? word : 'q';
+        })
+        .split(/;|(?<![<>])&(?!>)/)
+        .some((command) => pipelineStageCommand(command.replace(BEFORE_PROGRAM_RE, '')) === 'git'))));
 }
 
 /**
@@ -1223,21 +1283,10 @@ function scanQuantitativeCriteria(content: string): { errors: string[]; warnings
         );
       }
 
-      // R4 — a fallible `git …` in a non-final pipeline stage: the pipeline
-      // reports the LAST stage's status, so git's failure is swallowed.
-      // Warn-only: without a status assertion the shape is ambiguous.
-      // Not a markdown table: the negated-pipe class matches a SHELL pipeline
-      // stage boundary (git before the next `|`), the same shape the
-      // #429/#968 scanners use; there is no table row to parse.
-      // #4774: the lookahead keeps `||` — a logical OR, the construct that
-      // HANDLES the failure (e.g. the `git cat-file -e <sha> || echo missing`
-      // ghost-control idiom, reachable here when prose apostrophes leave the
-      // segment's quote state unclosed) — quiet, while `|` and `|&` (a real
-      // pipeline stage, stderr-merged or not) still warn. Accepted trade-off:
-      // a QUOTED `||` literal ahead of a real pipe (``git grep 'a||b' f | wc -l``)
-      // also goes quiet — the lookahead cannot reach past the doubled pipe.
-      // allow-adhoc-markdown: shell pipeline stage boundary, not a table cell (#4024)
-      if (/\bgit\s+[a-z][^\n|]*\|(?!\|)/.test(seg)) {
+      // R4 — `git` run by a non-final pipeline stage: the pipeline reports the LAST
+      // stage's status, so git's failure is swallowed. Warn-only: without a status
+      // assertion the shape is ambiguous. A quoted or argument `git` is quiet (#7113).
+      if (gitFeedsPipe(seg, zone.prose)) {
         record(
           warnings,
           'R4',
