@@ -27,7 +27,8 @@ Verify Command Path Resolvability — BLOCKER
 
 The planner is handed `prior_verify_commands` — the `<automated>` commands from the nearest
 prior phase that had any — at **every** context window. Each entry carries `ran`: `true` means its
-plan has a completion SUMMARY. Reuse such a command when the phase lints or builds the same tree.
+plan completed (a readable, non-empty SUMMARY that is not `blocked`, `halted` or failed), not that
+the command passed. Reuse such a command when the phase lints or builds the same tree.
 Treat a `ran: false` entry as an unverified example. Re-root absolute paths in either case.
 
 ```bash

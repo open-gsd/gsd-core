@@ -40,7 +40,7 @@ import coreUtilsMod = require('./core-utils.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7131: plan-dependency-graph.cjs is an export= CommonJS module
 import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
 const { countMatchedSummaries } = coreUtilsMod;
-const { isSummaryFileBlocked, isSummaryFileHalted } = planDependencyGraphMod;
+const { isSummaryFileCompleted } = planDependencyGraphMod;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -116,7 +116,7 @@ interface HarvestedCommand {
   plan: string;
   task: string;
   command: string;
-  /** #7131: the plan has a completion SUMMARY (neither `blocked` nor `halted`). */
+  /** #7131: the plan completed (`isSummaryFileCompleted`); not that the command passed. */
   ran: boolean;
 }
 
@@ -1068,10 +1068,9 @@ function harvestPriorVerifyCommands(options: HarvestOptions): HarvestResult {
       continue;
     }
 
-    const runSummaries = scanPhasePlans(phaseDirPath).summaryFiles.filter((f) => {
-      const summaryPath = path.join(phaseDirPath, f);
-      return !isSummaryFileBlocked(summaryPath) && !isSummaryFileHalted(summaryPath);
-    });
+    const runSummaries = scanPhasePlans(phaseDirPath).summaryFiles.filter((f) =>
+      isSummaryFileCompleted(path.join(phaseDirPath, f)),
+    );
     const seen = new Map<string, number>();
     const found: HarvestedCommand[] = [];
     for (const file of planFiles) {

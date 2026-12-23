@@ -235,8 +235,9 @@ describe('the planner is not told an unrun command ran (#7131)', () => {
     assert.ok(block.length > 0, 'the planner prompt carries a <prior_verify_commands> block');
     assert.ok(!md.includes('proven_verify_commands'));
     assert.doesNotMatch(block, /actually ran|real run|copy the command verbatim/);
-    assert.ok(block.includes('`[ran]`') && block.includes('proven'));
-    assert.ok(block.includes('`[not run]`') && block.includes('unverified'));
+    assert.ok(block.includes('`[ran]` (`ran: true`)') && block.includes('plan completed'));
+    assert.doesNotMatch(block, /proven/);
+    assert.ok(block.includes('`[not run]` (`ran: false`)') && block.includes('unverified'));
     assert.ok(block.includes('re-root'));
   });
 
@@ -251,6 +252,13 @@ describe('the planner is not told an unrun command ran (#7131)', () => {
       assert.ok(read(rel).includes('`ran: true`'), `${rel} ties the claim to a run on record`);
     }
     assert.ok(read('gsd-core/workflows/plan-phase/detail/elaboration.md').includes('`ran`'));
+  });
+
+  test('P3 — no text calls the whole list proven, and the checker can read it', () => {
+    const probe = read('gsd-core/references/verify-command-path-resolvability.md');
+    assert.ok(probe.includes('prior_verify_commands'));
+    assert.doesNotMatch(probe, /proven/);
+    assert.ok(read(REFERENCE).includes('gsd_run query init.plan-phase <phase_number> --pick prior_verify_commands'));
   });
 });
 

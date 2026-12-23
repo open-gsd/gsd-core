@@ -1047,6 +1047,91 @@ describe('harvestPriorVerifyCommands', () => {
     }
   });
 
+  test('#7131 — a run plan listed first keeps the entry over a later duplicate', () => {
+    for (const laterRan of [false, true]) {
+      const { planningDir } = planningWithPhases(`7131-first-${laterRan}`, {
+        '01-alpha': {
+          '01-01-PLAN.md': planWith(['npm run lint', 'npm test']),
+          '01-01-SUMMARY.md': summary('complete'),
+          '01-02-PLAN.md': planWith(['npm test']),
+          ...(laterRan ? { '01-02-SUMMARY.md': summary('complete') } : {}),
+        },
+      });
+      const { commands } = harvestPriorVerifyCommands({ planningDir, beforePhase: 2 });
+      const shared = commands.filter((c) => c.command === 'npm test');
+      assert.equal(shared.length, 1);
+      assert.equal(path.basename(shared[0].plan), '01-01-PLAN.md');
+      assert.equal(shared[0].task, 'task-1');
+      assert.equal(shared[0].ran, true);
+    }
+  });
+
+  test('#7131 — an empty or directory summary is not a run', () => {
+    assert.deepEqual(
+      ranByCommand('7131-empty', { '01-01-PLAN.md': planWith(['npm test']), '01-01-SUMMARY.md': '' }),
+      [['npm test', false]],
+    );
+    const { planningDir } = planningWithPhases('7131-dir', {
+      '01-alpha': { '01-01-PLAN.md': planWith(['npm test']) },
+    });
+    fs.mkdirSync(path.join(planningDir, '01-alpha', '01-01-SUMMARY.md'));
+    const { commands } = harvestPriorVerifyCommands({ planningDir, beforePhase: 2 });
+    assert.deepEqual(commands.map((c) => c.ran), [false]);
+  });
+
+  const cannotDenyRead = process.platform === 'win32' || (process.getuid && process.getuid() === 0);
+
+  test('#7131 — an unreadable summary is not a run', { skip: cannotDenyRead }, () => {
+    const { planningDir } = planningWithPhases('7131-unreadable', {
+      '01-alpha': {
+        '01-01-PLAN.md': planWith(['npm test']),
+        '01-01-SUMMARY.md': summary('complete'),
+      },
+    });
+    const summaryPath = path.join(planningDir, '01-alpha', '01-01-SUMMARY.md');
+    fs.chmodSync(summaryPath, 0o000);
+    try {
+      const { commands } = harvestPriorVerifyCommands({ planningDir, beforePhase: 2 });
+      assert.deepEqual(commands.map((c) => c.ran), [false]);
+    } finally {
+      fs.chmodSync(summaryPath, 0o600);
+    }
+  });
+
+  test('#7131 — a summary that records failure is not a run', () => {
+    const complete = summary('complete');
+    const rows = [
+      ['status-failed', summary('failed'), false],
+      ['status-commented', summary('Failed # tests red'), false],
+      ['self-check-failed', `${complete}\n## Self-Check: FAILED\n\n- missing: a.js\n`, false],
+      ['self-check-crlf', `${complete}\n## Self-Check: FAILED\n`.replace(/\n/g, '\r\n'), false],
+      ['self-check-passed', `${complete}\n## Self-Check: PASSED\n`, true],
+      ['marker-in-prose', `${complete}\nNo "## Self-Check: FAILED" heading was needed.\n`, true],
+    ];
+    for (const [name, body, ran] of rows) {
+      assert.deepEqual(
+        ranByCommand(`7131-${name}`, { '01-01-PLAN.md': planWith(['npm test']), '01-01-SUMMARY.md': body }),
+        [['npm test', ran]],
+        name,
+      );
+    }
+  });
+
+  test('#7131 — a summary that fills the read cap is not a run (cap - 1 / cap / cap + 1)', () => {
+    const cap = 64 * 1024;
+    const head = summary('complete');
+    for (const [size, ran] of [[cap - 1, true], [cap, false], [cap + 1, false]]) {
+      assert.deepEqual(
+        ranByCommand(`7131-size-${size}`, {
+          '01-01-PLAN.md': planWith(['npm test']),
+          '01-01-SUMMARY.md': head + 'x'.repeat(size - head.length),
+        }),
+        [['npm test', ran]],
+        `${size} bytes`,
+      );
+    }
+  });
+
   test('#7131 — init.plan-phase carries the marker', () => {
     const root = fixtureRoot('7131-init');
     const phase = path.join('phases', '01-alpha');
