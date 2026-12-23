@@ -1696,6 +1696,17 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.match(text, /with its reason: blocked by halted `\{blocked_by\}`; waiting on incomplete predecessors `\{unresolved_dependencies\}` \(2b's form, from `ready-wave-gate\.md`\), leaving out those this run has completed since that read; waiting on failed `\{plan ids\}`; its SUMMARY says `status: blocked`; failed; awaiting a checkpoint; waiting on its external job \(`external_job_waiting`\); not started because the run stopped first; or, when none of these holds, what kept it from finishing\./,
       'the index reads a blocked SUMMARY as none, and a stop at step 2 leaves plans that are ready or were never dispatched');
   });
+
+  test('#5966 row 22: both discuss chains show the report of a stopped execution', () => {
+    const WORKFLOWS = path.join(__dirname, '..', 'gsd-core', 'workflows');
+    const chain = flat(read(path.join(WORKFLOWS, 'discuss-phase', 'modes', 'chain.md')));
+    const returns = chain.substring(chain.indexOf('**Handle plan-phase return:**'));
+    const stopped = returns.indexOf('- **EXECUTION STOPPED** (the report is headed `Execution Stopped`, or says the phase is stuck on a halted plan or waiting on incomplete predecessors: the phase was not verified) → Stop chain. Display the report, then the footer if it ends with one: ``` Auto-advance stopped: execution stopped with failed or incomplete plans. {the footer execute-phase printed: the plan ids with their reasons, and the command that continues} ```');
+    assert.ok(stopped >= 0, 'the case names the reports and shows the plans with their reasons');
+    assert.ok(stopped < returns.indexOf('- **PLANNING COMPLETE**'), 'before the case that says only that execution did not finish');
+    assert.match(read(path.join(WORKFLOWS, 'discuss-phase-assumptions', 'steps', 'auto-advance-dispatch.md')), /^Handle return: .*\/ EXECUTION STOPPED$/m,
+      'the assumptions chain uses the same handling');
+  });
 });
 
 // ─── #5966 — the wave-boundary re-read fence, run ───────────────────────────────────────────────────────────
