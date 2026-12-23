@@ -271,6 +271,19 @@ describe('ensureQuickTasksSection (#6532)', () => {
     }));
   });
 
+  for (const [label, input] of [
+    ['frontmatter comments are not headings', '---\n# x\n### Blockers/Concerns\nkey: 1\n### Metadata\nother: 2\n---\n\n# Project State\n\nText.\n'],
+    ['a deeper Blockers/Concerns does not make its neighbor part of the section', '## Notes\n\n#### Blockers/Concerns\n\n- one\n\n#### Decisions\n\n| A | B |\n|---|---|\n| 1 | 2 |\n'],
+  ]) {
+    test(`the file so far stays as it is, and the row goes to the new table: ${label}`, () => {
+      const { ok, value } = appendQuickTaskRow(ensureQuickTasksSection(input), FIELDS);
+      assert.equal(ok, true);
+      assert.ok(value.content.startsWith(input));
+      const [, added] = value.content.split('### Quick Tasks Completed\n');
+      assert.equal(parseMarkdownTable(added).value.rows.length, 1);
+    });
+  }
+
   test('a file that has the section is returned as it is, a table it cannot read included', () => {
     for (const body of ['', '| Odd | Table |\n|---|---|\n', '| # | Description | Date | Commit | Status | Directory |\n|---|---|---|---|---|---|\n']) {
       const input = `# S\n\n### Quick Tasks Completed (v1.1+)\n\n${body}\n## End\n`;

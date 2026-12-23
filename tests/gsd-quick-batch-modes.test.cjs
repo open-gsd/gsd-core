@@ -480,7 +480,10 @@ describe('#6532: a batch started with --ws before the steps forwarded it', () =>
       const resumed = okIn(dir, 'foo', ['quick-batch', 'resume', '--batch', batchId, '--current-base-revision', HEAD_A]);
       const [first] = resumed.eligible;
       okIn(dir, 'foo', ['quick-batch', 'update', '--batch', batchId, '--head-revision', HEAD_B]);
-      okIn(dir, 'foo', completeArgs(batchId, first));
+      const completed = okIn(dir, 'foo', completeArgs(batchId, first));
+      assert.equal(
+        fs.realpathSync(completed.state_path), fs.realpathSync(path.join(scopeRoot(dir, home), 'STATE.md')), 'the final commit stages the file with the row',
+      );
 
       const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
       assert.equal(stored.head_revision, HEAD_B);
@@ -497,20 +500,26 @@ describe('#6532: a batch started with --ws before the steps forwarded it', () =>
     return createIn(dir, null);
   }
 
-  test('two such batches with one id are refused, naming both places', (t) => {
-    const dir = workstreamProject(t, 'foo', 'bar', 'baz');
-    const batchId = createIn(dir, 'bar');
-    const copy = batchFile(dir, 'baz', batchId);
-    fs.mkdirSync(path.dirname(copy), { recursive: true });
-    fs.copyFileSync(batchFile(dir, 'bar', batchId), copy);
-    const before = planningSnapshot(dir);
-    for (const args of [['query', 'init.quick-batch', '--resume', batchId], ['quick-batch', 'resume', '--batch', batchId]]) {
-      const payload = errorPayload(inScope(dir, 'foo', args));
-      assert.equal(payload.reason, 'usage');
-      assert.deepEqual(payload.batch_locations, ['bar', 'baz']);
-    }
-    assert.deepEqual(planningSnapshot(dir), before);
-  });
+  for (const [label, second] of [
+    ['a second one without modes', (text) => text],
+    ['one with stored modes', (text) => JSON.stringify({ ...JSON.parse(text), options: { modes: ['validate'] } })],
+    ['one that does not load', () => '{'],
+  ]) {
+    test(`two batches with its id are refused, naming both places: ${label}`, (t) => {
+      const dir = workstreamProject(t, 'foo', 'bar', 'baz');
+      const batchId = createIn(dir, 'bar');
+      const copy = batchFile(dir, 'baz', batchId);
+      fs.mkdirSync(path.dirname(copy), { recursive: true });
+      fs.writeFileSync(copy, second(fs.readFileSync(batchFile(dir, 'bar', batchId), 'utf8')));
+      const before = planningSnapshot(dir);
+      for (const args of [['query', 'init.quick-batch', '--resume', batchId], ['quick-batch', 'resume', '--batch', batchId]]) {
+        const payload = errorPayload(inScope(dir, 'foo', args));
+        assert.equal(payload.reason, 'usage');
+        assert.deepEqual(payload.batch_locations, ['bar', 'baz']);
+      }
+      assert.deepEqual(planningSnapshot(dir), before);
+    });
+  }
 });
 
 describe('#6532: a batch with stored modes belongs to the scope it was created in', () => {
