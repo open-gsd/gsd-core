@@ -52,9 +52,12 @@ describe('#6390 uat.record-result in a process of its own', () => {
       const env = { TZ: zone, GSD_TEST_MODE: '1', GSD_NOW_MS: String(Date.parse(instant)) };
       const r = record(s.dir, ['--result', 'skipped', '--deferred', '--reason', 'later'], env);
       assert.equal(r.exitCode, 0, r.error);
-      const lines = splitLines(s.read());
-      assert.ok(lines.includes(`  deferred_at: ${local}`));
-      assert.ok(lines.includes(`updated: ${instant}`));
+      assert.equal(s.read(), [
+        ...splitLines(UAT.replace('updated: 2026-11-01T10:00:00Z', `updated: ${instant}`)
+          .replace('result: [pending]', 'result: skipped\nreason: "Deferred follow-up: later"')),
+        '## Deferred Follow-Ups', '', '- test: 1', '  idea: "later"', `  deferred_at: ${local}`, '',
+        '## Summary', '', 'total: 1', 'passed: 0', 'issues: 0', 'pending: 0', 'skipped: 1', 'blocked: 0', '',
+      ].join('\n'));
     });
   }
 });

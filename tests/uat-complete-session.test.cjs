@@ -17,6 +17,7 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const yaml = require('js-yaml');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runGsdTools, createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
 const { runGit, requireExited } = require('./helpers/process-seam.cjs');
@@ -1409,6 +1410,7 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
     artifacts: (over) => gap(over).flatMap((l) => (l === '  artifacts: []' ? ['  artifacts:', '    - path: "src/x.ts"'] : [l])),
     missing: (over) => gap(over).flatMap((l) => (l === '  missing: []' ? ['  missing:', '    - "add the handler"'] : [l])),
   };
+  const fenced = (lines) => ['```yaml', ...lines, '```'];
   const before = (row2, gaps) => (row2 === PENDING
     ? doc({ gaps: ['## Gaps', '', ...gaps] })
     : doc({ rows: { 2: row2 }, sum: [3, 1, 1, 1, 0], gaps: ['## Gaps', '', ...gaps] }));
@@ -1432,6 +1434,18 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
     ['the one gap of several that already carries the report', [...gap(), ...updated({ id: 'G-05-2-b' })], [...gap(), ...updated({ id: 'G-05-2-b' })], 'G-05-2-b'],
     ['a diagnosed gap that already carries the report', DIAGNOSED.root_cause({ reason: 'second', severity: 'blocker' }),
       DIAGNOSED.root_cause({ reason: 'second', severity: 'blocker' }), 'G-05-2'],
+    ['a gap whose severity is empty', gap({ severity: '' }).map((l) => l.trimEnd()), updated(), 'G-05-2'],
+    ['a gap whose reason is empty', gap().map((l) => (l.startsWith('  reason:') ? '  reason:' : l)), updated(), 'G-05-2'],
+    ['a gap whose severity has a note', gap({ severity: 'major  # by "Ann"' }), updated({ severity: 'blocker  # by "Ann"' }), 'G-05-2'],
+    ['a gap whose reason has a note', gap().map((l) => (l.startsWith('  reason:') ? `${l}  # by "Ann"` : l)),
+      updated().map((l) => (l.startsWith('  reason:') ? `${l}  # by "Ann"` : l)), 'G-05-2'],
+    ['a gap whose old reason has a # inside its quotes', gap({ reason: 'first # 1' }), updated(), 'G-05-2'],
+    ['the readable gap, not the one in a code fence that already holds it', [...fenced(updated({ id: 'G-05-2-b' })), ...gap()], [...fenced(updated({ id: 'G-05-2-b' })), ...updated()], 'G-05-2'],
+    ['the readable gap beside one in a code fence with an older report', [...fenced(gap({ id: 'G-05-2-b' })), ...gap()], [...fenced(gap({ id: 'G-05-2-b' })), ...updated()], 'G-05-2'],
+    ['the readable gap beside a diagnosed one in a code fence', [...fenced(DIAGNOSED.root_cause({ id: 'G-05-2-b' })), ...gap()],
+      [...fenced(DIAGNOSED.root_cause({ id: 'G-05-2-b' })), ...updated()], 'G-05-2'],
+    ['the gap phase uat-passed reads, not an indented one that already holds it', [...updated({ id: 'G-05-2-b' }).map((l) => `  ${l}`), ...gap()],
+      [...updated({ id: 'G-05-2-b' }).map((l) => `  ${l}`), ...updated()], 'G-05-2'],
   ]) {
     for (const [eolName, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
       test(`a row reset to [pending]: the new report goes to ${label} (${eolName})`, (t) => {
@@ -1457,6 +1471,24 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
     assert.deepEqual([r.json.changed, r.json.gap_id], [true, 'G-05-2']);
   });
 
+  for (const [label, held, id] of [
+    ['a note after its quoted reason', (l) => (l.startsWith('  reason:') ? `${l}  # seen twice` : l), 'G-05-2'],
+    ['a note with quotes after its quoted reason', (l) => (l.startsWith('  reason:') ? `${l} # by "Ann"` : l), 'G-05-2'],
+    ['a note with quotes after its quoted severity', (l) => (l.startsWith('  severity:') ? '  severity: "blocker" # by "Ann"' : l), 'G-05-2'],
+    ['a note with quotes after its quoted gap_id', (l) => (l.startsWith('- gap_id:') ? '- gap_id: "G-05-2-r7" # by "Ann"' : l), 'G-05-2-r7'],
+  ]) {
+    for (const [kind, entry] of [['undiagnosed', updated()], ['diagnosed', DIAGNOSED.root_cause({ reason: 'second', severity: 'blocker' })]]) {
+      test(`the same issue again is a no-op when its ${kind} gap has ${label}`, (t) => {
+        const start = before(SECOND_ROW, entry.map(held));
+        const s = setup(t, start);
+        const r = record(s.dir, [REL, ...SECOND]);
+        assert.ok(r.success, r.error);
+        assert.deepEqual([r.json.changed, r.json.gap_id], [false, id]);
+        assert.equal(s.read(), start);
+      });
+    }
+  }
+
   for (const [label, gaps, expected] of [
     ['updates the gap in place, with its id', [...RESOLVED, ...gap({ id: 'G-05-2-r4' }), ...OTHER], [...RESOLVED, ...updated({ id: 'G-05-2-r4' }), ...OTHER]],
     ['leaves one of several failed gaps', [...gap(), ...OTHER, ...gap({ id: 'G-05-2-b', reason: 'also' })], [...updated(), ...OTHER]],
@@ -1465,35 +1497,43 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
       diagnosed({ reason: 'second', severity: 'blocker' }), diagnosed({ reason: 'second', severity: 'blocker' })]),
     ['removes an undiagnosed gap beside the diagnosed one that carries the report',
       [...gap({ id: 'G-05-2-b' }), ...DIAGNOSED.root_cause({ reason: 'second', severity: 'blocker' })], DIAGNOSED.root_cause({ reason: 'second', severity: 'blocker' })],
+    ['moves a gap out of a code fence, where phase uat-passed does not read it', fenced(gap()), ['```yaml', '```', ...updated()]],
+    ['writes the gap anew when phase uat-passed cannot read an indented one', gap().map((l) => `  ${l}`), updated()],
+    ['removes a gap in a code fence that carries the report, beside a readable one', [...fenced(updated({ id: 'G-05-2-b' })), ...gap()], ['```yaml', '```', ...updated()]],
   ]) {
-    test(`--replace from issue to issue ${label}`, (t) => {
-      const s = setup(t, before(FIRST_ROW, gaps));
-      const r = record(s.dir, [REL, ...SECOND, '--replace']);
-      assert.ok(r.success, r.error);
-      const out = s.read();
-      assert.equal(out, after(out, expected));
-      assert.equal(r.json.gap_id, expected.filter((l) => l.startsWith('- gap_id: G-05-2')).pop().slice('- gap_id: '.length));
-    });
+    for (const [from, row2] of [['another report', FIRST_ROW], ['the same report', SECOND_ROW]]) {
+      test(`--replace from issue to issue, on a row with ${from}, ${label}`, (t) => {
+        const start = before(row2, gaps);
+        const s = setup(t, start);
+        const r = record(s.dir, [REL, ...SECOND, '--replace']);
+        assert.ok(r.success, r.error);
+        const out = s.read();
+        const changed = row2 !== SECOND_ROW || gaps.join('\n') !== expected.join('\n');
+        assert.equal(out, changed ? after(out, expected) : start);
+        assert.deepEqual([r.json.changed, r.json.gap_id], [changed, expected.filter((l) => l.startsWith('- gap_id: G-05-2')).pop().slice('- gap_id: '.length)]);
+        const again = record(s.dir, [REL, ...SECOND, '--replace']).json;
+        assert.deepEqual([again.changed, s.read()], [false, out]);
+      });
+    }
   }
 
-  test('--replace from issue to issue moves a gap out of a code fence, where phase uat-passed does not read it', (t) => {
-    const s = setup(t, before(FIRST_ROW, ['```yaml', ...gap(), '```']));
-    const r = record(s.dir, [REL, ...SECOND, '--replace']);
-    assert.ok(r.success, r.error);
-    const out = s.read();
-    assert.equal(out, after(out, ['```yaml', '```', ...updated()]));
-    assert.equal(r.json.gap_id, 'G-05-2');
-  });
-
-  test('--replace is refused when a diagnosed gap would be removed beside the one that carries the report', (t) => {
-    const start = before(FIRST_ROW, [...DIAGNOSED.root_cause(), ...updated({ id: 'G-05-2-b' })]);
-    const s = setup(t, start);
-    assert.equal(refusalOf(record(s.dir, [REL, ...SECOND, '--replace'])), R().GAP_NOT_REMOVABLE);
-    assert.equal(s.read(), start);
-  });
+  for (const [from, row2] of [['another report', FIRST_ROW], ['the same report', SECOND_ROW]]) {
+    for (const [label, gaps] of [
+      ['a diagnosed gap would be removed beside the one that carries the report', [...DIAGNOSED.root_cause(), ...updated({ id: 'G-05-2-b' })]],
+      ['the gap a code fence hides is diagnosed', fenced(DIAGNOSED.root_cause({ reason: 'second', severity: 'blocker' }))],
+    ]) {
+      test(`--replace on a row with ${from} is refused when ${label}`, (t) => {
+        const start = before(row2, gaps);
+        const s = setup(t, start);
+        assert.equal(refusalOf(record(s.dir, [REL, ...SECOND, '--replace'])), R().GAP_NOT_REMOVABLE);
+        assert.equal(s.read(), start);
+      });
+    }
+  }
 
   for (const [field, diagnosed] of Object.entries(DIAGNOSED)) {
-    for (const [label, row2, extra] of [['a row reset to [pending]', PENDING, []], ['the same row again', SECOND_ROW, []], ['--replace', FIRST_ROW, ['--replace']]]) {
+    for (const [label, row2, extra] of [['a row reset to [pending]', PENDING, []], ['the same row again', SECOND_ROW, []],
+      ['--replace', FIRST_ROW, ['--replace']], ['--replace on the same row', SECOND_ROW, ['--replace']]]) {
       test(`a new report on a diagnosed gap (${field}) is refused: ${label}`, (t) => {
         const start = before(row2, diagnosed());
         const s = setup(t, start);
@@ -1515,35 +1555,98 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
     ['a comment on the gap\'s reason line', gap().map((l) => (l.startsWith('  reason:') ? `${l} <!-- by phone -->` : l)), 'COMMENT'],
     ['indented text below the gap\'s reason', gap().flatMap((l) => (l.startsWith('  reason:') ? [l, '    Tester note'] : [l])), 'INDENTED_TEXT'],
     ['indented text after the gap and a blank line', [...gap(), '', '    Tester note'], 'INDENTED_TEXT'],
+    ['a list below the gap\'s empty reason', gap().flatMap((l) => (l.startsWith('  reason:') ? ['  reason:', '  - first'] : [l])), 'INDENTED_TEXT'],
+    ['its only gap in a code fence', fenced(gap()), 'UNREADABLE_GAP'],
+    ['its only gap, which holds the report, in a code fence', fenced(updated()), 'UNREADABLE_GAP'],
+    ['its only gap, a diagnosed one, in a code fence', fenced(DIAGNOSED.root_cause()), 'UNREADABLE_GAP'],
+    ['its only gap indented, so that phase uat-passed does not read it', gap().map((l) => `  ${l}`), 'UNREADABLE_GAP'],
   ]) {
-    test(`a new report is refused with ${label}`, (t) => {
-      const start = before(PENDING, gaps);
-      const s = setup(t, start);
-      const r = record(s.dir, [REL, ...SECOND]);
-      assert.equal(refusalOf(r), R().MALFORMED_SECTION);
-      assertCause(r, cause);
-      assert.equal(s.read(), start);
-    });
+    for (const [from, row2] of [['a row reset to [pending]', PENDING], ['the same row again', SECOND_ROW]]) {
+      test(`an issue is refused with ${label}: ${from}`, (t) => {
+        const start = before(row2, gaps);
+        const s = setup(t, start);
+        const r = record(s.dir, [REL, ...SECOND]);
+        assert.equal(refusalOf(r), R().MALFORMED_SECTION);
+        assertCause(r, cause);
+        assert.equal(s.read(), start);
+      });
+    }
   }
+
+  // Each field of a gap entry is a list of lines and, for `reason` and `severity`, the note after its
+  // value. The expected entry is built from the same parts, so any other changed byte fails.
+  test('the rewritten gap is valid YAML, keeps every other line and note, and repeating the call is a no-op', () => {
+    const { recordUatResult } = lib();
+    const clock = makeFakeClock(Date.parse('2026-05-05T00:00:00Z'));
+    const note = fc.constantFrom('', '  # by Ann', ' # said "no"', "\t# it's #2");
+    const single = (key, values) => fc.record({ value: fc.constantFrom(...values), note })
+      .map((f) => ({ ...f, lines: [`${key}: ${f.value}${f.note}`] }));
+    const empty = (key) => fc.record({ pad: fc.constantFrom('', ' ', '  '), note })
+      .map((f) => ({ value: '', note: f.note && ` ${f.note.trimStart()}`, lines: [`${key}:${f.pad}${f.note}`] }));
+    const absent = fc.constant(null);
+    const reasonField = fc.oneof(absent, empty('reason'),
+      single('reason', ['"User reported: first"', '"User reported: a # b"', '"say \\"x\\" # y"', "'it''s # 1'", 'broken since Monday', 'C# fails', '"User reported: it is # 2"']),
+      fc.constantFrom(['reason: |', '    User reported:', '    a # b'], ['reason: "User reported: # no note', '    first"'], ["reason: 'User # no note", "    first'"])
+        .map((lines) => ({ value: null, note: '', lines })));
+    const severityField = fc.oneof(absent, empty('severity'), single('severity', ['major', 'blocker', '"minor"', '"blocker"', "'major'"]));
+    const others = {
+      gap_id: ['gap_id: G-05-2'], truth: ['truth: "old # no note"'], status: ['status: failed'], test: ['test: 2'],
+      artifacts: ['artifacts: []'], missing: ['missing: []  # none yet'], own: ['own: keep me  # mine', '# a line of its own'],
+    };
+    const fieldNames = [...Object.keys(others), 'reason', 'severity'];
+    fc.assert(fc.property(
+      reasonField, severityField, fc.shuffledSubarray(fieldNames, { minLength: fieldNames.length }),
+      fc.constantFrom('second', 'it is # 2', 'say "x" # y'), fc.constantFrom('blocker', 'major', 'cosmetic'), fc.constantFrom('\n', '\r\n'),
+      (reason, severity, order, text, newSeverity, eol) => {
+        const fields = { ...others, reason: reason?.lines, severity: severity?.lines };
+        const entry = (of) => order.flatMap((name) => of[name] ?? []).map((line, i) => (i === 0 ? '- ' : line.startsWith('    ') ? '' : '  ') + line);
+        const report = `"User reported: ${text.replace(/"/g, '\\"')}"`;
+        const old = entry(fields);
+        const expected = entry({
+          ...fields,
+          reason: reason && [`reason: ${report}${reason.note}`],
+          severity: severity && ([newSeverity, `"${newSeverity}"`].includes(severity.value) ? severity.lines : [`severity: ${newSeverity}${severity.note}`]),
+        });
+        if (!reason) expected.push(`  reason: ${report}`);
+        if (!severity) expected.push(`  severity: ${newSeverity}`);
+        const input = { test: 2, result: 'issue', reason: text, severity: newSeverity, phaseNum: '05' };
+        const recorded = (gaps, sum, updated) => doc({
+          updated, rows: { 2: ['result: issue', `reported: ${quoted(text)}`, `severity: ${newSeverity}`] }, sum, gaps: ['## Gaps', '', ...gaps],
+        }).replace(/\n/g, eol);
+        const out = recordUatResult(before(PENDING, old).replace(/\n/g, eol), input, { clock });
+        assert.equal(out.content, recorded(expected, [3, 1, 1, 1, 0, 0], '2026-05-05T00:00:00.000Z'));
+        assert.equal(out.gapId, 'G-05-2');
+        assert.deepEqual(yaml.load(expected.join('\n')), [{ ...yaml.load(old.join('\n'))[0], reason: `User reported: ${text}`, severity: newSeverity }]);
+        const again = recordUatResult(out.content, input, { clock });
+        assert.deepEqual([again.changed, again.content, again.gapId], [false, out.content, 'G-05-2']);
+      },
+    ));
+  });
 
   test('the write check refuses a candidate whose gap keeps the old report or lost anything else', () => {
     const { checkRecordCandidate, recordUatResult } = lib();
     const input = { test: 2, result: 'issue', reason: 'second', severity: 'blocker', phaseNum: '05' };
     const refusal = (start, candidate) => { try { checkRecordCandidate(start, candidate, input); return null; } catch (err) { return err.refusal; } };
-    const start = before(PENDING, [...OTHER, ...gap(), '  note: keep me']);
+    const start = before(PENDING, [...OTHER, ...gap({ severity: 'major  # by Ann' }), '  note: keep me']);
     const written = recordUatResult(start, input).content;
     assert.equal(refusal(start, written), null);
-    const entry = updated().join('\n');
+    const entry = updated({ severity: 'blocker  # by Ann' }).join('\n');
     assert.ok(written.includes(entry));
     for (const [label, candidate] of [
       ['the old reason', entry.replace('User reported: second', 'User reported: first')],
       ['the old severity', entry.replace('severity: blocker', 'severity: major')],
       ['another id', entry.replace('G-05-2', 'G-05-2-r2')],
       ['another truth', entry.replace(EXPECTED[2], 'changed')],
+      ['a lost note', entry.replace('  # by Ann', '')],
       ['a second entry beside the old one', `${gap().join('\n')}\n${entry}`],
     ]) {
       assert.equal(refusal(start, written.replace(entry, candidate)), R().WRITE_CHECK_FAILED, label);
     }
+    // The report in a fenced entry does not count, whatever the readable one holds.
+    const both = before(PENDING, [...fenced(updated({ id: 'G-05-2-b' })), ...gap()]);
+    const fixed = recordUatResult(both, input).content;
+    assert.equal(refusal(both, fixed), null);
+    assert.equal(refusal(both, fixed.replace(updated().join('\n'), gap().join('\n'))), R().WRITE_CHECK_FAILED, 'the report only in a code fence');
     assert.equal(refusal(start, written.replace('\n  note: keep me', '')), R().WRITE_CHECK_FAILED, 'a lost line of the gap');
   });
 });
@@ -2080,7 +2183,11 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
     const r = record(s.dir, deferral);
     assert.ok(r.success, r.error);
     assert.equal(r.json.changed, true);
-    assert.ok(s.read().includes([...other, ...followUp(2, 'later').slice(0, 2)].join('\n')));
+    const twice = s.read();
+    assert.equal(twice, doc({
+      updated: stampedUpdated(twice), rows: { 2: DEFER2 }, sum: [3, 1, 0, 1, 1, 0],
+      tail: deferredSection(...other, ...followUp(2, 'later').slice(0, 2), `  deferred_at: ${twice.trimEnd().slice(-10)}`),
+    }));
     assert.equal(record(s.dir, deferral).json.changed, false);
     const undone = record(s.dir, [REL, '2', '--result', 'pass', '--replace']);
     assert.ok(undone.success, undone.error);
@@ -2104,11 +2211,24 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
     }
   });
 
+  test('a deferral is a no-op when its follow-up has a note after the idea; --replace keeps that note by refusing', (t) => {
+    const start = doc({ rows: { 2: DEFER2 }, sum: [3, 1, 0, 1, 1, 0], tail: deferredSection(...followUp(2, 'later').map((l) => (l.startsWith('  idea:') ? `${l}  # ask "Ann"` : l))) });
+    const s = setup(t, start);
+    const r = record(s.dir, [REL, '2', '--result', 'skipped', '--deferred', '--reason', 'later']);
+    assert.ok(r.success, r.error);
+    assert.equal(r.json.changed, false);
+    const undone = record(s.dir, [REL, '2', '--result', 'pass', '--replace']);
+    assert.equal(refusalOf(undone), R().MALFORMED_SECTION);
+    assertCause(undone, 'NO_MATCHING_ENTRY');
+    assert.equal(s.read(), start);
+  });
+
   test('--replace never takes a follow-up whose idea only resembles the deferral\'s, and its two remedies work', () => {
     const { recordUatResult } = lib();
     const pass = (content) => recordUatResult(content, { test: 2, result: 'pass', phaseNum: '05', replace: true }, FIXED).content;
     const deferredWith = (reason, tail) => doc({ rows: { 2: ['result: skipped', `reason: ${reason}`] }, sum: [3, 1, 0, 1, 1, 0], tail });
     const passed = (...lines) => pass(deferredWith('"Deferred follow-up: zz"', deferredSection('- test: 2', '  idea: "zz"', ...lines)));
+    const emptied = doc({ updated: '2026-05-05T00:00:00.000Z', rows: { 2: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0], tail: ['', '## Deferred Follow-Ups', ''] });
     for (const [reason, idea, other] of [
       ['"Deferred follow-up: fix login"', 'fix login', '"fix login # also the SSO redirect"'],
       ['"Deferred follow-up: dark mode"', 'dark mode', '"\'dark mode\'"'],
@@ -2120,7 +2240,7 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
       const own = ['- test: 2', `  idea: "${idea}"`];
       assert.throws(() => pass(deferredWith(reason, deferredSection(...kept))), (e) => e.refusal === R().MALFORMED_SECTION, reason);
       // Remedy 1: the entry is the deferral's, so it gets the idea. Remedy 2: it is not, so the deferral gets an entry.
-      assert.ok(!pass(deferredWith(reason, deferredSection(...own, '  deferred_at: 2026-11-01'))).includes('idea:'), reason);
+      assert.equal(pass(deferredWith(reason, deferredSection(...own, '  deferred_at: 2026-11-01'))), emptied, reason);
       assert.equal(pass(deferredWith(reason, deferredSection(...kept, ...own))), passed(...kept), reason);
       assert.equal(pass(deferredWith(reason, deferredSection(...own, ...kept))), passed(...kept), reason);
     }
@@ -2248,7 +2368,10 @@ describe('#6390 the verb records what the readers can read', () => {
   test('comment delimiters in the next test\'s expected text reach Current Test escaped', (t) => {
     const s = setup(t, BASE.replace(`expected: ${EXPECTED[2]}`, 'expected: Shows `<!-- draft -->` marker'));
     assert.ok(record(s.dir, [REL, '1', '--result', 'pass']).success);
-    assert.ok(s.read().includes('expected: |\n  Shows `&lt;!-- draft --&gt;` marker\nawaiting:'));
+    const out = s.read();
+    assert.equal(out, doc({ updated: stampedUpdated(out), current: 2, rows: { 1: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0] })
+      .replace(`  ${EXPECTED[2]}\nawaiting:`, '  Shows `&lt;!-- draft --&gt;` marker\nawaiting:')
+      .replace(`expected: ${EXPECTED[2]}`, 'expected: Shows `<!-- draft -->` marker'));
   });
 
   const FENCE = ['```text', '- total: 99', 'Passed: 98', '```', ''];
@@ -2281,7 +2404,11 @@ describe('#6390 the verb records what the readers can read', () => {
     const s = setup(t, doc({ gaps: ['## Gaps', '', ...EXAMPLE] }));
     const r = record(s.dir, [REL, '1', '--result', 'issue', '--reason', 'Nope']);
     assert.ok(r.success, r.error);
-    assert.ok(s.read().includes(['## Gaps', '', ...EXAMPLE, ...gapEntry({ id: 'G-05-1', test: 1, reason: 'Nope' })].join('\n')));
+    const out = s.read();
+    assert.equal(out, doc({
+      updated: stampedUpdated(out), current: 2, rows: { 1: ['result: issue', 'reported: "Nope"', 'severity: major'] },
+      sum: [3, 1, 1, 1, 0, 0], gaps: ['## Gaps', '', ...EXAMPLE, ...gapEntry({ id: 'G-05-1', test: 1, reason: 'Nope' })],
+    }));
   });
 
   test('the write check refuses a candidate that changed other text of `## Summary`', () => {
@@ -2493,8 +2620,10 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
       const out = s.read();
       assertReadersAgree(BASE.replace(/\n/g, eol), out, 1, 'skipped');
       assert.deepEqual(readers(out, (n) => n === 1).gate[0].slice(3), ['"Deferred follow-up: later &lt;!-- maybe --&gt;"', true]);
-      assert.match(out, /\nreason: "Deferred follow-up: later &lt;!-- maybe --&gt;"\r?\n/);
-      assert.match(out, /\n {2}idea: "later &lt;!-- maybe --&gt;"\r?\n/);
+      assert.equal(out, doc({
+        updated: stampedUpdated(out), current: 2, rows: { 1: ['result: skipped', 'reason: "Deferred follow-up: later &lt;!-- maybe --&gt;"'] },
+        sum: [3, 1, 0, 1, 1, 0], tail: deferredTail(1, 'later &lt;!-- maybe --&gt;', out.trimEnd().slice(-10)),
+      }).replace(/\n/g, eol));
       assert.equal(uatPassedCheck(s.phaseDir, 1).deferred, true);
     });
   }
@@ -2655,8 +2784,18 @@ describe('#6390 --reason-file carries the reply as data', () => {
     const s = setup(t, BASE);
     const r = record(s.dir, [REL, '1', '--result', 'skipped', '--deferred', '--reason-file', replyFile(s, 'next version\n')]);
     assert.ok(r.success, r.error);
-    assert.match(s.read(), /\nreason: "Deferred follow-up: next version"\n/);
+    const out = s.read();
+    assert.equal(out, doc({
+      updated: stampedUpdated(out), current: 2, rows: { 1: ['result: skipped', 'reason: "Deferred follow-up: next version"'] },
+      sum: [3, 1, 0, 1, 1, 0], tail: deferredTail(1, 'next version', stampedDeferredAt(out)),
+    }));
     assert.equal(uatPassedCheck(s.phaseDir, 1).deferred, true);
+  });
+
+  /** BASE with test 1 recorded as an issue whose reply is `text`. */
+  const issueDoc = (out, text) => doc({
+    updated: stampedUpdated(out), current: 2, rows: { 1: ['result: issue', `reported: "${text}"`, 'severity: major'] },
+    sum: [3, 1, 1, 1, 0, 0], gaps: ['## Gaps', '', ...gapEntry({ id: 'G-05-1', test: 1, reason: text })],
   });
 
   for (const [label, bytes, reason] of [
@@ -2667,7 +2806,8 @@ describe('#6390 --reason-file carries the reply as data', () => {
       const s = setup(t, BASE);
       const r = record(s.dir, [REL, '1', '--result', 'issue', '--reason-file', replyFile(s, bytes)]);
       assert.ok(r.success, r.error);
-      assert.match(s.read(), new RegExp(`\\nreported: "${reason}"\\n`));
+      const out = s.read();
+      assert.equal(out, issueDoc(out, reason));
     });
   }
 
@@ -2677,7 +2817,8 @@ describe('#6390 --reason-file carries the reply as data', () => {
       const text = 'x'.repeat(bytes);
       const r = record(s.dir, [REL, '1', '--result', 'issue', '--reason-file', replyFile(s, text)]);
       assert.ok(r.success, r.error);
-      assert.ok(s.read().includes(`\nreported: "${text}"\n`));
+      const out = s.read();
+      assert.equal(out, issueDoc(out, text));
     });
   }
 
@@ -2722,8 +2863,10 @@ describe('#6390 the = form carries text that starts with --', () => {
     const r = record(s.dir, [REL, '1', '--result', 'skipped', '--deferred', '--reason=--later: a=b']);
     assert.ok(r.success, r.error);
     const out = s.read();
-    assert.match(out, /\nreason: "Deferred follow-up: --later: a=b"\n/);
-    assert.match(out, /\n {2}idea: "--later: a=b"\n/);
+    assert.equal(out, doc({
+      updated: stampedUpdated(out), current: 2, rows: { 1: ['result: skipped', 'reason: "Deferred follow-up: --later: a=b"'] },
+      sum: [3, 1, 0, 1, 1, 0], tail: deferredTail(1, '--later: a=b', stampedDeferredAt(out)),
+    }));
     assert.equal(uatPassedCheck(s.phaseDir, 1).deferred, true, 'phase uat-passed reads it as a deferral');
   });
 
@@ -2732,7 +2875,8 @@ describe('#6390 the = form carries text that starts with --', () => {
     const r = record(s.dir, [REL, '1', '--result', 'blocked', '--blocked-by=server', '--reason=--commit']);
     assert.ok(r.success, r.error);
     assert.equal('committed' in r.json, false);
-    assert.match(s.read(), /\nresult: blocked\nblocked_by: server\nreason: "--commit"\n/);
+    const out = s.read();
+    assert.equal(out, doc({ updated: stampedUpdated(out), current: 2, rows: { 1: ['result: blocked', 'blocked_by: server', 'reason: "--commit"'] }, sum: [3, 1, 0, 1, 0, 1] }));
   });
 });
 
@@ -2850,11 +2994,32 @@ describe('#6390 --commit', () => {
     assert.equal(git(s.dir, ['rev-parse', 'HEAD']), headBefore);
   });
 
-  test('a no-op with --commit commits nothing and says why', (t) => {
+  for (const [label, config, reason] of [
+    ['a committed file has nothing to commit', undefined, 'nothing_to_commit'],
+    ['commit_docs:false skips it', { commit_docs: false }, 'skipped_commit_docs_false'],
+  ]) {
+    test(`a repeated result with --commit attempts the commit and reports its reason: ${label}`, (t) => {
+      const s = seed(t, config);
+      const headBefore = git(s.dir, ['rev-parse', 'HEAD']);
+      const r = record(s.dir, [REL, '3', '--result', 'pass', '--commit']);
+      assert.ok(r.success, r.error);
+      assert.deepEqual([r.json.changed, r.json.committed, r.json.reason], [false, false, reason]);
+      assert.equal(git(s.dir, ['rev-parse', 'HEAD']), headBefore);
+      assert.equal(s.read(), BASE);
+    });
+  }
+
+  test('a repeated result with --commit commits what an earlier run wrote and left uncommitted', (t) => {
     const s = seed(t);
-    const r = record(s.dir, [REL, '3', '--result', 'pass', '--commit']);
+    assert.ok(record(s.dir, [REL, '1', '--result', 'pass']).success);
+    const written = s.read();
+    const r = record(s.dir, [REL, '1', '--result', 'pass', '--commit']);
     assert.ok(r.success, r.error);
-    assert.deepEqual([r.json.changed, r.json.committed, r.json.reason], [false, false, 'unchanged']);
+    assert.deepEqual([r.json.changed, r.json.committed, 'reason' in r.json], [false, true, false]);
+    assert.equal(s.read(), written);
+    assert.equal(git(s.dir, ['log', '-1', '--format=%s']), 'test(05): record UAT test 1');
+    assert.equal(git(s.dir, ['show', '--name-only', '--format=', 'HEAD']), REL);
+    assert.equal(git(s.dir, ['status', '--porcelain']), '');
   });
 
   test('a --reason with no value before --commit is refused: nothing written, nothing committed', (t) => {
