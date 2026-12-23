@@ -1468,12 +1468,14 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.match(text, /a checkpoint is still awaiting the user's response/, 'checkpoint stop');
     assert.match(text, /a failure is unresolved: a plan of the finished wave failed, and neither a retry completed it nor the user chose to continue at step 6 or 7/,
       'unresolved-failure stop, with its retry and Continue exceptions');
-    assert.match(text, /every plan of the finished wave failed and no retry completed one: `failure_handling`'s systemic stop\. Steps 6 and 7\.3 offer no Continue for such a wave/,
+    assert.match(text, /every plan of the finished wave failed and no retry completed one: `failure_handling`'s systemic stop\. Steps 6 and 7\.3 offer no Continue for such a wave\. Once a retry completes one of its plans, ask Continue\/Stop for each plan still failed before applying the condition above/,
       'the systemic all-failed stop agrees with failure_handling, and a retry that succeeded is not stopped');
     assert.ok(!/whatever was chosen/.test(text), 'the stop must not override a choice the user was offered');
     const host = flat(workflow());
-    assert.match(host, /ask "Retry plan\?" or "Continue with remaining waves\?" \(no Continue if the whole wave failed\)/,
-      'step 6 must not offer a Continue the refresh cannot honour');
+    assert.match(host, /ask "Retry plan\?", "Continue with remaining waves\?" \(not if the whole wave failed\) or "Stop"/,
+      'step 6 must not offer a Continue the refresh cannot honour, and a user who wants no retry needs a choice');
+    assert.match(host, /\*\*All agents in wave fail, retries too:\*\* Systemic issue → stop/,
+      'failure_handling must not stop a wave whose retry succeeded');
     assert.match(host, /ask Continue\/Stop \(no Continue if the whole wave failed\)/, 'nor step 7.3');
     assert.match(text, /Stop on no progress:\*\* the refreshed selection is empty while an incomplete plan in `RUN_SCOPE` remains/,
       'no-progress stop');

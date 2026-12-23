@@ -46,7 +46,8 @@ change at a refresh.
    - a failure is unresolved: a plan of the finished wave failed, and neither a retry completed it nor
      the user chose to continue at step 6 or 7;
    - every plan of the finished wave failed and no retry completed one: `failure_handling`'s systemic
-     stop. Steps 6 and 7.3 offer no Continue for such a wave.
+     stop. Steps 6 and 7.3 offer no Continue for such a wave. Once a retry completes one of its plans, ask
+     Continue/Stop for each plan still failed before applying the condition above.
 3. **Re-read the index** from the orchestrator's worktree with the block below. Fenced blocks are separate
    shells, so it sets the phase number again, parses the run's `--ws` from its arguments as
    `initialize` and `steps/verify-phase-goal.md` do, and re-pins the root the way the `execute_waves`

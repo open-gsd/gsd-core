@@ -354,7 +354,7 @@ Parse JSON for: `phase`, `plans[]`, `waves`, `incomplete`, `runnable`, `ready_pl
 
 **Filtering:** Skip plans where `has_summary: true`. Additionally skip any plan whose `blocked_by` array is non-empty (#2830) — it depends, directly or transitively, on a plan that halted at a designed stop rather than completing — and report it by name: "Skipping {plan.id}: blocked by halted {blocked_by.join(', ')}". Never silently drop a blocked plan from the report; it must appear by name with its reason, not merely vanish from the executable list. This rule is additive to the `has_summary` skip, not a replacement for it. Additionally skip any incomplete plan with `ready: false` (#4628 — see `execute-phase/steps/ready-wave-gate.md`; never dispatch a not-ready plan). If `--gaps-only`: also skip plans whose `gap_closure` is not `true` — but first confirm every plan object carries a `gap_closure` key. If any lacks it, the index cannot answer the filter (an older gsd-tools): STOP and report "--gaps-only cannot read gap_closure from phase-plan-index — refusing to report an empty selection" rather than filtering. A key the index never emitted must not surface as "No matching incomplete plans" (#4924). If `WAVE_FILTER` is set: also skip plans whose `wave` does not equal `WAVE_FILTER`.
 
-**Run scope (#5966):** without `WAVE_FILTER`, record `RUN_SCOPE` from this read as `execute-phase/steps/wave-refresh.md` defines it.
+**Run scope:** without `WAVE_FILTER`, record `RUN_SCOPE` from this read as `execute-phase/steps/wave-refresh.md` defines it.
 
 **Wave safety check:** If `WAVE_FILTER` is set and there are still incomplete plans in any lower wave that match the current execution mode, STOP and tell the user to finish earlier waves first. Do not let Wave 2+ execute while prerequisite earlier-wave plans remain incomplete.
 
@@ -1057,7 +1057,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
    - Check `gsd_run check evaluation-scope --plan "{phase}-{plan}" --commits-only --raw` returns `commits` with ≥1 entry (commits on THIS branch only — #5164; a commit that lives only on another branch does not satisfy the check; exit `69` means the scope could not be resolved, which fails the spot-check, never "no commits yet")
    - Check for `## Self-Check: FAILED` marker
 
-   If ANY spot-check fails: report which plan failed, route to failure handler — ask "Retry plan?" or "Continue with remaining waves?" (no Continue if the whole wave failed)
+   If ANY spot-check fails: report which plan failed, route to failure handler — ask "Retry plan?", "Continue with remaining waves?" (not if the whole wave failed) or "Stop"
 
    If pass:
    ```
@@ -1094,7 +1094,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
 @~/.claude/gsd-core/references/execute-phase-between-wave-reset.md
 
 8. **Execute checkpoint plans between waves** — see `<checkpoint_handling>`.
-9. **Proceed to next wave.** Without `WAVE_FILTER`, read and follow `execute-phase/steps/wave-refresh.md` (#5966).
+9. **Proceed to next wave.** Without `WAVE_FILTER`, read and follow `execute-phase/steps/wave-refresh.md`.
 </step>
 <step name="checkpoint_handling">
 Plans with `autonomous: false` require user interaction.
@@ -1405,7 +1405,7 @@ For 1M+ context models, consider:
 - **classifyHandoffIfNeeded false failure:** Agent reports "failed" but error is `classifyHandoffIfNeeded is not defined` → Claude Code bug, not GSD. Spot-check (SUMMARY exists, commits present) → if pass, treat as success
 - **Agent fails mid-plan:** Missing SUMMARY.md → report, ask user how to proceed
 - **Dependency chain breaks:** Wave 1 fails → its dependents are never dispatched in this run (#4628); unless a retry completes it, a plain run's refresh stops on them
-- **All agents in wave fail:** Systemic issue → stop, report for investigation
+- **All agents in wave fail, retries too:** Systemic issue → stop, report for investigation
 - **Checkpoint unresolvable:** "Skip this plan?" or "Abort phase execution?" → record partial progress in STATE.md
 </failure_handling>
 
