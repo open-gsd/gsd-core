@@ -248,6 +248,82 @@ describe('write-profile command', () => {
     assert.ok(!result.success, 'should fail without --input');
     assert.ok(result.error.includes('--input'), 'should mention --input');
   });
+
+  // #6747: the profile workflow hands write-profile the install root's USER-PROFILE.md as
+  // `--profile-path`, so a custom config dir is honoured. It is a path only: unlike a
+  // user-typed `--output` it never opts into writing a character device or FIFO in place.
+  describe('--profile-path (#6747)', () => {
+    const analysis = {
+      profile_version: '1.0',
+      dimensions: { communication_style: { rating: 'terse-direct', confidence: 'HIGH' } },
+    };
+
+    function writeProfile(flag, target) {
+      const analysisPath = path.join(tmpDir, 'analysis.json');
+      fs.writeFileSync(analysisPath, JSON.stringify(analysis));
+      return runGsdTools(['write-profile', '--input', analysisPath, flag, target, '--raw'], tmpDir, isolatedEnv({ home: tmpDir }));
+    }
+
+    test('writes the profile at an absolute path and at a project-relative path', () => {
+      const absolute = path.join(tmpDir, 'cfg', 'gsd-core', 'USER-PROFILE.md');
+      const first = writeProfile('--profile-path', absolute);
+      assert.ok(first.success, `Failed: ${first.error}`);
+      assert.strictEqual(JSON.parse(first.output).profile_path, absolute);
+      assert.ok(fs.readFileSync(absolute, 'utf8').includes('terse-direct'));
+
+      const second = writeProfile('--profile-path', path.join('rel', 'USER-PROFILE.md'));
+      assert.ok(second.success, `Failed: ${second.error}`);
+      assert.ok(fs.existsSync(path.join(tmpDir, 'rel', 'USER-PROFILE.md')));
+    });
+
+    test('--output wins when both are given', () => {
+      const analysisPath = path.join(tmpDir, 'analysis.json');
+      fs.writeFileSync(analysisPath, JSON.stringify(analysis));
+      const typed = path.join(tmpDir, 'typed.md');
+      const result = runGsdTools(
+        ['write-profile', '--input', analysisPath, '--profile-path', path.join(tmpDir, 'workflow.md'), '--output', typed, '--raw'],
+        tmpDir,
+        isolatedEnv({ home: tmpDir }),
+      );
+      assert.ok(result.success, `Failed: ${result.error}`);
+      assert.ok(fs.existsSync(typed));
+      assert.ok(!fs.existsSync(path.join(tmpDir, 'workflow.md')));
+    });
+
+    test('a missing --profile-path value, or the next flag in its place, is a usage error and writes nothing', () => {
+      const analysisPath = path.join(tmpDir, 'analysis.json');
+      fs.writeFileSync(analysisPath, JSON.stringify(analysis));
+      for (const argv of [
+        ['write-profile', '--input', analysisPath, '--profile-path'],
+        ['write-profile', '--profile-path', '--input', analysisPath],
+        ['write-profile', '--input', analysisPath, '--profile-path', '--json'],
+      ]) {
+        const before = fs.readdirSync(tmpDir).sort();
+        const result = runGsdTools(argv, tmpDir, isolatedEnv({ home: tmpDir }));
+        assert.ok(!result.success, `${argv.join(' ')} must fail`);
+        assert.ok(result.error.includes('--profile-path'), `error names the flag: ${result.error}`);
+        assert.deepStrictEqual(fs.readdirSync(tmpDir).sort(), before, `${argv.join(' ')} wrote a file`);
+      }
+    });
+
+    test('a FIFO planted at the workflow path is replaced via temp+rename, never written through; a typed --output is written in place', { skip: process.platform === 'win32' }, () => {
+      const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
+      for (const [flag, expectFifo] of [['--profile-path', false], ['--output', true]]) {
+        const fifo = path.join(tmpDir, `profile${flag}.fifo`);
+        assertSeamExit(assert, runHook(fifo, [], { interpreter: 'mkfifo' }), 0, 'mkfifo');
+        // A held read/write descriptor keeps a write-through from blocking the test on open.
+        const held = fs.openSync(fifo, 'r+');
+        try {
+          const result = writeProfile(flag, fifo);
+          assert.ok(result.success, `${flag}: ${result.error}`);
+          assert.strictEqual(fs.lstatSync(fifo).isFIFO(), expectFifo, `${flag}: FIFO kept in place = ${expectFifo}`);
+          if (!expectFifo) assert.ok(fs.readFileSync(fifo, 'utf8').includes('terse-direct'), `${flag}: the profile replaced the FIFO`);
+        } finally {
+          fs.closeSync(held);
+        }
+      }
+    });
+  });
 });
 
 // ─── generate-claude-md command ───────────────────────────────────────────────

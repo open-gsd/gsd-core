@@ -89,6 +89,9 @@ interface SectionResult {
 interface CmdWriteProfileOptions {
   input?: string;
   output?: string;
+  // #6747: the profile path the workflow passes (--profile-path). A path only: unlike a
+  // user-typed `output` it does not allow writing a character device or FIFO in place.
+  profilePath?: string | null;
 }
 
 interface CmdGenerateDevPreferencesOptions {
@@ -846,7 +849,7 @@ function cmdWriteProfile(ctx: ProjectContext, options: CmdWriteProfileOptions, r
     template = template.replace(new RegExp(`\\{\\{${dimKey}\\.evidence\\}\\}`, 'g'), evidenceBlock);
   }
 
-  let outputPath = options.output;
+  let outputPath = options.output || options.profilePath || undefined;
   if (!outputPath) {
     // #1114: resolve the ACTIVE runtime's config home so the profile is written
     // where the runtime's own workflows look for it. Previously this hardcoded the

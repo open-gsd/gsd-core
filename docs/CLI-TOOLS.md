@@ -1738,6 +1738,9 @@ node gsd-tools.cjs milestone complete <version> (--confirm | --dry-run) [--name 
 # Archive .planning/quick/* into milestones/<version>-quick/ WITHOUT the milestone complete close-out (#2142)
 node gsd-tools.cjs milestone archive-quick <version> [--dry-run]
 
+# Route the milestone-end step from the audit file: audit | gap-closure | close (#6724)
+node gsd-tools.cjs milestone next-step <version>
+
 # Preflight, then create annotated release tags per sub-repo (#5705)
 node gsd-tools.cjs milestone release-tags --map <file.json> [--dry-run]
 
@@ -1778,6 +1781,19 @@ A narrower sibling of `milestone complete --archive-quick`, for callers that nee
 It moves every directory under `.planning/quick/` into `.planning/milestones/<version>-quick/`, (re)writes that archive directory's `README.md` index, and clears STATE.md's `### Quick Tasks Completed` table rows — the same move/index/reset logic `milestone complete --archive-quick` uses. Unlike `milestone complete`, it never archives `ROADMAP.md`/`REQUIREMENTS.md`, never writes a `MILESTONES.md` entry, and runs neither the unstarted-phase guard nor the milestone-window refusal — so, unlike `milestone complete --archive-quick`, it can be safely re-run against an already-completed milestone. JSON result: `{ version, archived, entries, archive_dir, state_updated, warnings }`.
 
 `milestone archive-quick` is a second subcommand of `milestone` (alongside `complete`) — it is not a separate top-level command.
+
+**`milestone next-step` (#6724)**
+
+The one rule for what follows when every phase of a milestone is complete; `transition`, `next`, `progress` and `execute-plan` all read it instead of naming `complete-milestone` themselves. It reads `v<version>-MILESTONE-AUDIT.md` under the active planning root (`--ws` scopes it to a workstream) and answers `{ ok, version, route, next_command, next_action, audit_status, audit_reason?, stale_artifact?, tech_debt_items?, tech_debt_omitted? }`:
+
+| Audit state | `route` | `next_command` |
+|-------------|---------|----------------|
+| no audit file, no parseable `status:`, an unknown status, or a stale audit | `audit` | `audit-milestone <version>` |
+| `status: gaps_found` | `gap-closure` | `phase --insert` (insert closure phases, then the standard chain) |
+| `status: passed` | `close` | `complete-milestone <version>` |
+| `status: tech_debt` | `close` | `complete-milestone <version>`; `next_action` and `tech_debt_items` name the items to acknowledge |
+
+An audit is stale when it has no parseable `audited:` timestamp, an `audited:` later than now (`audit_reason: future_audited`), or any `*-VERIFICATION.md` or `*-SUMMARY.md` under a phase directory has a modification time after `audited:` (equal is fresh). `audited:` is read as UTC: a zoned ISO-8601 datetime is that instant, a datetime with no zone is UTC, and a date-only value is the start of that UTC day, so any phase artifact from that day makes it stale (`/gsd-audit-milestone` writes a full timestamp). A date or time that does not exist (`2026-02-30`, `24:00`) is no `audited:` and routes to the audit; it is never rolled over to another instant. `tech_debt` items are neutralized before they reach `next_action` and `tech_debt_items`: each becomes one line (control characters become spaces), invisible, bidi and Unicode tag-block characters are removed (every default-ignorable code point except the variation selectors U+FE00-FE0F and U+E0100-E01EF, plus U+2028, U+2029, U+202F, plus a variation selector that follows an ASCII character other than 0-9, `#` or `*`; a variation selector after a non-ASCII character or after 0-9, `#` or `*` is kept, as are the England, Scotland and Wales flags), role tags and bracketed system-role markers are defused by the shared prompt sanitizer, and `<` and `>` become entities. An item is capped at 200 UTF-16 code units before entity-encoding (a longer one ends in `…` at exactly 200 units, or at 199 when the cut would split a surrogate pair such as an emoji) and at most 25 items are listed; `tech_debt_omitted` counts the rest and `next_action` ends `; +N more (see the tech_debt list in <audit file>)`. The query fails toward the audit and never throws: an IO failure answers `ok: false`, `error` and `route: audit`. It does not change what `complete-milestone` checks or the autonomous flow. Use `--pick route` or `--pick next_command` to read one field.
 
 **`milestone release-tags` (#5705)**
 
