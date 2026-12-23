@@ -1,5 +1,5 @@
 ---
 type: Fixed
-pr: 0
+pr: 7326
 ---
 **`/gsd-code-review --fix` no longer reports "All issues resolved." while findings from earlier review passes are still open** — a re-review narrowed to the files changed since the last one rewrote the phase's single REVIEW.md, so the earlier findings left the report, the fixer was handed only the newest pass, and a later pass numbered its findings from `CR-01`/`WR-01` again, which made the disposition ledger drop the earlier decisions under the reused ids. Each `/gsd-code-review` pass now keeps the report it overwrites as `NN-REVIEW.pass-<k>.md` (committed with REVIEW.md; the re-reviews of an `--auto` fix loop write `NN-REVIEW.iter<N>.md` instead) and continues finding numbers from the highest id used in any pass or the ledger, the fixer also receives every still-open in-scope finding (an open ledger row, or with no ledger yet any earlier-pass finding the latest report lacks, even when the latest pass came back clean) with its full text as `NN-REVIEW-CARRIED.md` (a ledger row no earlier pass holds is listed by its id (and its title when the ledger row has one) as `text unavailable`), and the fix step prints `N earlier finding(s) from previous review passes remain open: <ids>` instead of "All issues resolved." until none are left. (#6699)
