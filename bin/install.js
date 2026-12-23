@@ -9305,6 +9305,22 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     }
   }
 
+  // #5953: Codex's hooks.json strip runs after skills, agent .toml files and config.toml are removed,
+  // so a hooks.json it cannot read, parse or rewrite used to throw over a half-removed install.
+  // Refuse here, before anything is removed, over the same events the strip below removes.
+  if (hostBehaviorsFor(runtime).tomlConfigInstall) {
+    const codexHooksRefusal = hooksSurface.codexHooksJsonRemovalRefusal(
+      targetDir,
+      ['SessionStart', ...CODEX_EXTENDED_HOOK_EVENTS],
+    );
+    if (codexHooksRefusal) {
+      console.error(`  ${yellow}⚠${reset} ${codexHooksRefusal}`);
+      console.error('  Nothing was uninstalled.\n');
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   let removedCount = 0;
 
   // #5716: the config.toml strip further down refuses a symlinked config.toml it would
