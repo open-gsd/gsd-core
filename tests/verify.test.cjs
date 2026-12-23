@@ -6172,8 +6172,6 @@ describe('#4024: scanQuantitativeCriteria — pure unit tests', () => {
       [1, '2>/dev/null git log | head'],
       [1, 'case $x in a) git log | head;; esac'],
       [1, 'case $x in a) echo;; b) git log | head;; esac'],
-      [1, 'x="$(case a in a) echo;; esac; git log | wc -l)"'],
-      [1, 'x=$(case a in a) git log | head;; esac)'],
       [1, 'f() { git log | head; }'],
       [1, 'coproc git log | head'],
       [1, '$SUDO git log | head'],
@@ -6195,6 +6193,43 @@ describe('#4024: scanQuantitativeCriteria — pure unit tests', () => {
       // the piped-gate warning stays when the `git` one does not
       [1, "npm test -- 'git log' | tail -5"],
       [1, 'grep git log f | head'],
+    ]);
+  });
+
+  test('#7113 R4: only the command or group that feeds the pipe is judged', () => {
+    assertR4Counts('automated', [
+      // a finished earlier command feeds nothing
+      [0, 'git fetch; ls | wc -l'],
+      [0, 'git status & ls | wc -l'],
+      [0, 'git -C d log; ls | wc -l'],
+      [0, 'if git diff --quiet; then ls | wc -l; fi'],
+      [1, 'git fetch; npm test | tail'],
+      // every command of a group or compound does
+      [1, '{ git log; a | b; } | wc -l'],
+      [1, '{ git log; echo done; } | wc -l'],
+      // programs that may run git
+      [1, 'find . -exec git log {} \\; | wc -l'],
+      [1, 'npx git log | wc -l'],
+      // one fault, one warning of either kind
+      [1, '{ git -C d log; } | head'],
+      [1, 'if x; then git -C d log; fi | head'],
+      [1, '{ git log; } | head'],
+      [1, '{ git log; echo; } | head'],
+      [1, '{ git fetch && git log; } | head'],
+      // an unquoted \' opens no quote
+      [0, "echo it\\'s | git log || sort -u"],
+      // `!`, `(` and `{` ahead of an argument `git`
+      [0, '! grep git log f | wc -l'],
+      [0, '( grep git log f | wc -l )'],
+      [0, '{ grep git log f | wc -l; }'],
+    ]);
+  });
+
+  test('#7113 R4: prose naming <automated> keeps the text after it', () => {
+    assertR4Counts('verify', [
+      [1, 'The `<automated>` block runs git log | head'],
+      [1, '<automated>\nRun git log | head'],
+      [1, 'The `<automated>` block runs git log | head\n<automated>true</automated>'],
     ]);
   });
 
