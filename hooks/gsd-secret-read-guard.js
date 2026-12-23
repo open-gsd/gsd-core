@@ -1801,7 +1801,7 @@ const ZSH_GROUP_AFTER = new Set(['if', 'then', 'elif', 'else', 'while', 'until',
 // word. The walk stays linear over a command: a `{` straight after an operator stops at
 // once, and any other `{` either opens a group (a separator) or ends in an ordinary word,
 // and the next walk stops at either.
-function zshAtCommandPosition(tokens) {
+function zshAtCommandPosition(tokens, glued) {
   let j = tokens.length - 1;
   for (;;) {
     if (j < 0) return true;
@@ -1811,8 +1811,8 @@ function zshAtCommandPosition(tokens) {
       j--;
     } else if (t.kind === 'word' && j > 0 && tokens[j - 1].kind === 'op' && !tokens[j - 1].dup) {
       j -= 2;
-    } else if (t.kind === 'word' && j > 0 && tokens[j - 1].quoted === 'none' && tokens[j - 1].text === 'repeat') {
-      // `repeat COUNT {cmd}` (#6138): the count is any one word. A lone `-` is not listed: `- {cmd}` is a parse error.
+    } else if (glued && t.kind === 'word' && j > 0 && tokens[j - 1].quoted === 'none' && tokens[j - 1].text === 'repeat') {
+      // `repeat COUNT {cmd}` (#6138): any one word counts. Glued only: to bash `repeat` may be a function and a spaced `{` its operand.
       j -= 2;
     } else if (t.kind === 'sep' && t.text === '}') {
       const next = tokens[j + 1];
@@ -1830,7 +1830,7 @@ function zshAtCommandPosition(tokens) {
 function zshBraceIsSeparator(str, i, tokens, hasWord) {
   const depth = tokens.zshBraceDepth || 0;
   if (str[i] === '{') {
-    if (hasWord || !zshAtCommandPosition(tokens)) return false;
+    if (hasWord || !zshAtCommandPosition(tokens, !/\s/.test(str.charAt(i + 1)))) return false;
     tokens.zshBraceDepth = depth + 1;
     return true;
   }

@@ -1438,6 +1438,12 @@ describe('gsd-secret-read-guard: the debugger check behind a glued brace (#6138)
       assertBashAllowed(cmd);
     });
   }
+  // bash has no `repeat` word, so these functions get `{ .env` as operands and read it.
+  for (const cmd of ['repeat() { cat "$3"; }; repeat 1 { .env', 'repeat() { shift 2; cat "$@"; }; repeat 1 { .env']) {
+    test(`denies the read in ${JSON.stringify(cmd)}`, () => {
+      assertBashBlocked(cmd, '.env');
+    });
+  }
 
   // Prefix stacks that `zsh -fc` runs: at most one of `!` and `coproc`, the precommand modifiers after every reserved
   // word, `nocorrect` first among them. A modifier takes no `{…}` body, so the braced form goes without one.
