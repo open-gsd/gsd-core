@@ -147,17 +147,6 @@ describe('commit_docs bypass guard (#1783, repo-wide per #3585)', () => {
       assert.strictEqual(hasReachingGitAdd('# git add -A'), false);
     });
 
-    test('B11: assignment prefixes: add guard and bash -c payload scan agree at the name bound', () => {
-      for (const length of [65, 66]) {
-        const prefix = `${'V'.repeat(length)}=1`;
-        assert.strictEqual(
-          hasReachingGitAdd(`${prefix} git add -A`),
-          shellDashCPayloads(`${prefix} bash -c "x"`).length === 1,
-          `name length ${length}`,
-        );
-      }
-    });
-
     test('B10: git prefixes: add guard and commit scanner agree', () => {
       for (const pre of [...GIT_PREFIX_SPELLINGS, ...GIT_PREFIX_ORACLE]) {
         assert.equal(hasReachingGitAdd(`${pre} add -A`), true);
@@ -166,6 +155,19 @@ describe('commit_docs bypass guard (#1783, repo-wide per #3585)', () => {
       assert.equal(unscopedGitCommits('V=$(git commit -m x)').length, 1);
       assert.equal(unscopedGitCommits('cd x\nbash -c "git commit -m x"').length, 1);
       assert.equal(unscopedGitCommits("bash -c 'git commit -m x'").length, 1);
+    });
+
+    test('B11: assignment prefixes: add guard and bash -c payload scan hold the same bounds', () => {
+      const cases = [
+        ['name at the bound', `${'V'.repeat(65)}=1`, true],
+        ['name over the bound', `${'V'.repeat(66)}=1`, false],
+        ['subscript at the bound', `V[${'0'.repeat(200)}]=1`, true],
+        ['subscript over the bound', `V[${'0'.repeat(201)}]=1`, false],
+      ];
+      for (const [label, prefix, skipped] of cases) {
+        assert.strictEqual(hasReachingGitAdd(`${prefix} git add -A`), skipped, label);
+        assert.strictEqual(shellDashCPayloads(`${prefix} bash -c "x"`).length === 1, skipped, label);
+      }
     });
   });
 
