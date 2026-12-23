@@ -15,6 +15,8 @@ const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { leftoversOf, assertNoLeftoverStall, killRecordedStalls } = require('./helpers/stall-leftovers.cjs');
 const { cleanup } = require('./helpers.cjs');
+const { once } = require('node:events');
+const { spawn: spawnShell } = require('node:child_process');
 
 const POSIX = process.platform !== 'win32';
 const skip = !POSIX && 'ps is POSIX-only';
@@ -48,9 +50,32 @@ describe('stall-leftovers (#6086)', () => {
     assert.throws(() => assertNoLeftoverStall(assert, marker, 'orphaned stall'), /outlived the test/);
   });
 
+  /** The state letter of `pid` (`Z` is a zombie), '' when gone: /proc where it exists (the bench has no `ps`). */
+  function stateOf(pid) {
+    if (fs.existsSync('/proc/self/stat')) {
+      try {
+        const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+        return stat.charAt(stat.lastIndexOf(')') + 2);
+      } catch {
+        return '';
+      }
+    }
+    const r = runHook('-o', ['stat=', '-p', String(pid)], { interpreter: 'ps' });
+    return r.outcome === OUTCOME.EXITED && r.exitCode === 0 ? r.stdout.trim().charAt(0) : '';
+  }
+
   /** An orphaned `sleep 31.0873` whose pid its hook recorded; `delay` is hook text run before the recording. */
   async function orphanedHookStall(t, delay = '') {
-    const { once } = require('node:events');
+    let bg;
+    // registered before the directory cleanup: the after hooks stop at the first one that throws
+    t.after(() => {
+      if (bg === undefined) return;
+      try {
+        process.kill(-bg.pid, 'SIGKILL');
+      } catch {
+        // the whole group is already gone
+      }
+    });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6086-'));
     t.after(() => cleanup(dir));
     const pidFile = path.join(dir, 'pids.txt');
@@ -59,14 +84,7 @@ describe('stall-leftovers (#6086)', () => {
     const hook = path.join(dir, 'hook.sh');
     fs.writeFileSync(hook, `#!/bin/sh\n${delay}echo $$ >> '${pidFile}'\necho recorded\nexec sleep 31.0873\n`, { mode: 0o755 });
     // the outer bash is what gets killed (as git is in the real test); its own group, so no path leaves the hook
-    const bg = require('node:child_process').spawn('bash', ['-c', `'${hook}' & wait`], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
-    t.after(() => {
-      try {
-        process.kill(-bg.pid, 'SIGKILL');
-      } catch {
-        // the whole group is already gone
-      }
-    });
+    bg = spawnShell('bash', ['-c', `'${hook}' & wait`], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
     // the hook's line, or the pipe's end when the hook died first: no clock decides
     await new Promise((resolve, reject) => {
       bg.once('error', reject);
@@ -76,9 +94,13 @@ describe('stall-leftovers (#6086)', () => {
     bg.stdout.destroy();
     bg.kill('SIGKILL');
     await once(bg, 'exit');
-    // the line precedes the exec: list until the stall shows; signal 0 throws if the hook died instead
+    // the line precedes the exec: list until the stall shows, or until the hook is a zombie or gone
     const hookPid = Number.parseInt(fs.readFileSync(pidFile, 'utf8'), 10);
-    while (leftoversOf('sleep 31.0873').length === 0) process.kill(hookPid, 0);
+    while (leftoversOf('sleep 31.0873').length === 0) {
+      if (['', 'Z', 'X'].includes(stateOf(hookPid))) {
+        throw new Error('the hook died after it recorded its pid, before its stall showed');
+      }
+    }
     return pidFile;
   }
 
@@ -99,9 +121,15 @@ describe('stall-leftovers (#6086)', () => {
 
   test('a test body that throws after the fixture leaves no stall', { skip }, async () => {
     const afters = [];
-    await orphanedHookStall({ after: (fn) => afters.push(fn) });
-    // the body throws here, so only what the fixture registered runs
-    for (const fn of afters) fn();
+    // only what the fixture registered runs after the throw, also when the fixture itself rejects
+    await assert.rejects(async () => {
+      try {
+        await orphanedHookStall({ after: (fn) => afters.push(fn) });
+        throw new Error('the body threw');
+      } finally {
+        for (const fn of afters) fn();
+      }
+    }, /the body threw/);
     assertNoLeftoverStall(assert, 'sleep 31.0873', 'thrown body');
   });
 
