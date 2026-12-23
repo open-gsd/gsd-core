@@ -178,7 +178,8 @@ node gsd-tools.cjs state sessions [--session ID] [--role TEXT] [--role-id SLUG]
 # Phase start — update STATE.md Status/Last activity for a new phase. When some of the phase's plans
 # already have summaries (a gap-closure re-entry), Current Plan and `Plan: N of M` start at the first
 # plan still to run instead of 1, and a **Current focus:** value that wraps onto further lines is
-# replaced whole.
+# replaced whole. --plans, here and on planned-phase, takes one whole number (0 or more) once;
+# anything else is a usage error that writes nothing.
 node gsd-tools.cjs state begin-phase --phase N --name SLUG --plans COUNT
 
 # Agent-discoverable blocker signalling (used by discuss-phase / UI flows)
