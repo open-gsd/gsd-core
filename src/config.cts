@@ -47,7 +47,7 @@ import modelResolver = require('./model-resolver.cjs');
 const { hasNativeModelAliases } = modelResolver;
 import { resolveActiveRuntime } from './runtime-slash.cjs';
 import { normalizeConfiguredDefaultReviewers, INSTANCE_NAME_PATTERN, KNOWN_REVIEWER_SLUGS } from './review-reviewer-selection.cjs';
-import { migrateOnDisk } from './configuration.cjs';
+import { migrateOnDisk, granularityForDepth } from './configuration.cjs';
 import { COMMIT_TIMEOUT_MAX_MS, isValidCommitTimeoutMs } from './git-commit-timeout.cjs';
 // #3760: the ADR-1411 out-of-band diagnostic. It lives here rather than inside
 // `migrateOnDisk` because `configuration.cjs` must stay loadable from an install
@@ -328,21 +328,13 @@ const DETECTED_SEARCH_INTEGRATIONS: readonly { key: string; envVar: string; keyF
   { key: 'keenable_search', envVar: 'KEENABLE_API_KEY', keyFile: 'keenable_api_key' },
 ];
 
-/** Legacy `depth` values and the `granularity` each one became. */
-const DEPTH_TO_GRANULARITY: Readonly<Record<string, string>> = Object.freeze({ quick: 'coarse', standard: 'standard', comprehensive: 'fine' });
-
 /**
  * `store` with a legacy `depth` migrated to `granularity`, or null when there is
- * nothing to migrate (no `depth`, or a `granularity` beside it). An unknown depth,
- * one named like an Object.prototype member included, is kept as given.
+ * nothing to migrate (no `depth`, or a `granularity` beside it).
  */
 function migrateDepthToGranularity(store: Record<string, unknown>): Record<string, unknown> | null {
   if (!Object.prototype.hasOwnProperty.call(store, 'depth') || Object.prototype.hasOwnProperty.call(store, 'granularity')) return null;
-  const depth = store['depth'] as string;
-  const migrated: Record<string, unknown> = {
-    ...store,
-    granularity: (Object.prototype.hasOwnProperty.call(DEPTH_TO_GRANULARITY, depth) && DEPTH_TO_GRANULARITY[depth]) || depth,
-  };
+  const migrated: Record<string, unknown> = { ...store, granularity: granularityForDepth(store['depth']) };
   delete migrated['depth'];
   return migrated;
 }

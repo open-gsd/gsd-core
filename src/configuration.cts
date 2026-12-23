@@ -83,6 +83,16 @@ const DEPTH_TO_GRANULARITY: Record<string, string> = {
   comprehensive: 'fine',
 };
 
+/**
+ * The `granularity` a legacy `depth` became. An unknown depth, one named like an
+ * Object.prototype member included, is kept as given.
+ */
+function granularityForDepth(depth: unknown): unknown {
+  return typeof depth === 'string' && Object.prototype.hasOwnProperty.call(DEPTH_TO_GRANULARITY, depth)
+    ? DEPTH_TO_GRANULARITY[depth]
+    : depth;
+}
+
 // ─── Internal helpers ─────────────────────────────────────────────────────────
 function detectSubRepos(ctx: ProjectContext): string[] {
   const cwd = ctx.projectRoot;
@@ -300,8 +310,7 @@ function normalizeLegacyKeys(parsed: Record<string, unknown>): NormalizeLegacyKe
   }
   // 4. top-level depth → granularity
   if (Object.prototype.hasOwnProperty.call(result, 'depth') && !Object.prototype.hasOwnProperty.call(result, 'granularity')) {
-    const rawDepth = result['depth'] as string;
-    const mapped = DEPTH_TO_GRANULARITY[rawDepth] ?? rawDepth;
+    const mapped = granularityForDepth(result['depth']);
     result['granularity'] = mapped;
     delete result['depth'];
     normalizations.push({ from: 'depth', to: 'granularity', value: mapped });
@@ -427,6 +436,7 @@ function migrateOnDisk(ctx: ProjectContext, configPath: string): MigrateOnDiskRe
 
 export {
   normalizeLegacyKeys,
+  granularityForDepth,
   mergeDefaults,
   migrateOnDisk,
   isConfigSection,
