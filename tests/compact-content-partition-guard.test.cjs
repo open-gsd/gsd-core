@@ -743,6 +743,216 @@ describe('failing-first fixture: check 5 (boundary moves declared)', () => {
     assert.deepStrictEqual(violations, []);
   });
 
+  // The merge queue's test commit for a squash-merge repo is a single commit whose
+  // parent is the base tip, with the PR title plus the PR's concatenated commit
+  // bodies as its message. The declaring commit is not an ancestor of that test
+  // commit, so its trailer sits outside the merge-base..HEAD range, and the
+  // declaration text survives only column-0 mid-message in the squash message —
+  // where git's trailer parser never looks (#7287: PR #5466 was ejected on exactly
+  // this shape). These fixtures pin the squash-context read and its fail-closed
+  // siblings.
+
+  test('SQUASH — a squash-shaped head declares in its message body, not in trailer position', (t) => {
+    const dir = makeTempRepo('gsd-partition-boundary-squash-');
+    t.after(() => cleanup(dir));
+
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nOrdinary line that will move.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n');
+    commitMessage(dir, 'init\n\nbaseline, no move yet\n');
+    const baseSha = headSha(dir);
+
+    const oldSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const oldDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n\nOrdinary line that will move.\n');
+    commitMessage(
+      dir,
+      'fix(#5466): move a line and declare it in the body (#5466)\n'
+      + '\n'
+      + '* fix(#5466): move a line and declare it in the body\n'
+      + '\n'
+      + 'The move is forced by the workflow size cap.\n'
+      + '\n'
+      + `Boundary-Move-Declared: ${SPINE_KEY} — merging next without this move puts the spine over the cap\n`
+      + '\n'
+      + '* fix(#5466): drop the unpaired fence\n'
+      + '\n'
+      + 'Another inner body, so the declaration is mid-message and never the footer.\n',
+    );
+
+    const newSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const newDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    const violations = checkBoundaryMovesForSplit({
+      splitName: 'spine',
+      spineRelPath: SPINE_KEY,
+      oldSpineContent,
+      newSpineContent,
+      oldDetailContentByPath: new Map([['detail.md', oldDetailContent]]),
+      newDetailContentByPath: new Map([['detail.md', newDetailContent]]),
+      excludeLines: new Set(),
+      baseRef: baseSha,
+      cwd: dir,
+    });
+
+    assert.deepStrictEqual(violations, [], 'the declaration in the squash message body must excuse the move');
+  });
+
+  test('SQUASH — a squash-shaped head with no declaration anywhere still fails (fail-closed)', (t) => {
+    const dir = makeTempRepo('gsd-partition-boundary-squash-nodecl-');
+    t.after(() => cleanup(dir));
+
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nOrdinary line that will move.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n');
+    commitMessage(dir, 'init\n\nbaseline, no move yet\n');
+    const baseSha = headSha(dir);
+
+    const oldSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const oldDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n\nOrdinary line that will move.\n');
+    commitMessage(
+      dir,
+      'fix(#5466): move a line (#5466)\n'
+      + '\n'
+      + '* fix(#5466): move a line\n'
+      + '\n'
+      + 'The move is forced by the workflow size cap.\n'
+      + '\n'
+      + '* fix(#5466): drop the unpaired fence\n'
+      + '\n'
+      + 'Another inner body.\n',
+    );
+
+    const newSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const newDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    const violations = checkBoundaryMovesForSplit({
+      splitName: 'spine',
+      spineRelPath: SPINE_KEY,
+      oldSpineContent,
+      newSpineContent,
+      oldDetailContentByPath: new Map([['detail.md', oldDetailContent]]),
+      newDetailContentByPath: new Map([['detail.md', newDetailContent]]),
+      excludeLines: new Set(),
+      baseRef: baseSha,
+      cwd: dir,
+    });
+
+    assert.ok(violations.length > 0, 'a squash-shaped head with no declaration anywhere must still fail');
+    assert.strictEqual(violations[0].kind, 'undeclared_boundary_move');
+  });
+
+  test('SQUASH — a prose mention and a delimiter-less key line are not declarations', (t) => {
+    const dir = makeTempRepo('gsd-partition-boundary-squash-prose-');
+    t.after(() => cleanup(dir));
+
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nOrdinary line that will move.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n');
+    commitMessage(dir, 'init\n\nbaseline, no move yet\n');
+    const baseSha = headSha(dir);
+
+    const oldSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const oldDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n\nOrdinary line that will move.\n');
+    commitMessage(
+      dir,
+      'fix(#5466): move a line (#5466)\n'
+      + '\n'
+      + '* fix(#5466): move a line\n'
+      + '\n'
+      + 'the Boundary-Move-Declared trailer names the spine, per PARTITION-RULES.md.\n'
+      + '\n'
+      + 'Boundary-Move-Declared: see the docs\n'
+      + '\n'
+      + `  Boundary-Move-Declared: ${SPINE_KEY} — indented, so the column-0 anchor must reject it\n`
+      + '\n'
+      + `Boundary-Move-Declared:${SPINE_KEY} — no space after the colon\n`
+      + '\n'
+      + 'Another inner body.\n',
+    );
+
+    const newSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const newDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    const violations = checkBoundaryMovesForSplit({
+      splitName: 'spine',
+      spineRelPath: SPINE_KEY,
+      oldSpineContent,
+      newSpineContent,
+      oldDetailContentByPath: new Map([['detail.md', oldDetailContent]]),
+      newDetailContentByPath: new Map([['detail.md', newDetailContent]]),
+      excludeLines: new Set(),
+      baseRef: baseSha,
+      cwd: dir,
+    });
+
+    assert.ok(violations.length > 0, 'a prose mention, a delimiter-less key line, an indented declaration and a no-space declaration are not declarations');
+    assert.strictEqual(violations[0].kind, 'undeclared_boundary_move');
+  });
+
+  test('SQUASH — a body declaration does not lend across a multi-commit range (shape-gate negative side)', (t) => {
+    const dir = makeTempRepo('gsd-partition-boundary-squash-merge-');
+    t.after(() => cleanup(dir));
+
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nOrdinary line that will move.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n');
+    commitMessage(dir, 'init\n\nbaseline, no move yet\n');
+    const baseSha = headSha(dir);
+
+    const oldSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const oldDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    // The side branch carries the move and HEAD is a merge commit whose FIRST
+    // parent is the merge-base, so the parent-equality gate passes and only the
+    // single-commit length gate can decline the body scan — deleting that gate
+    // lets the merge message's declaration lend and this fixture fails.
+    gitOrThrow(['checkout', '-q', '-b', 'side'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n\nOrdinary line that will move.\n');
+    commitMessage(dir, 'move the line to detail\n\nthe move itself\n');
+
+    gitOrThrow(['checkout', '-q', 'main'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+    const mergeMsgFile = path.join(os.tmpdir(), `gsd-partition-guard-merge-msg-${crypto.randomBytes(6).toString('hex')}.txt`);
+    fs.writeFileSync(mergeMsgFile,
+      'Merge branch \'side\' (#7287 fixture)\n'
+      + '\n'
+      + '* move the line to detail\n'
+      + '\n'
+      + 'The move is forced by the workflow size cap.\n'
+      + '\n'
+      + `Boundary-Move-Declared: ${SPINE_KEY} — merging the side branch without this move puts the spine over the cap\n`
+      + '\n'
+      + 'The merge itself carries no other change.\n');
+    try {
+      gitOrThrow(['merge', '--no-ff', '-q', '-F', mergeMsgFile, 'side'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+    } finally {
+      cleanup(mergeMsgFile);
+    }
+
+    const newSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const newDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    const violations = checkBoundaryMovesForSplit({
+      splitName: 'spine',
+      spineRelPath: SPINE_KEY,
+      oldSpineContent,
+      newSpineContent,
+      oldDetailContentByPath: new Map([['detail.md', oldDetailContent]]),
+      newDetailContentByPath: new Map([['detail.md', newDetailContent]]),
+      excludeLines: new Set(),
+      baseRef: baseSha,
+      cwd: dir,
+    });
+
+    assert.ok(violations.length > 0, 'a declaration in the merge commit\'s body must not lend across the multi-commit range');
+    assert.strictEqual(violations[0].kind, 'undeclared_boundary_move');
+  });
+
   test('uncomputable range still throws through checkBoundaryMovesForSplit (never silently passes)', (t) => {
     const origin = makeTempRepo('gsd-partition-boundary-origin-');
     t.after(() => cleanup(origin));
