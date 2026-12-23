@@ -1704,6 +1704,8 @@ Analyze existing codebase with parallel mapper agents. Use `--fast` for a quick 
 
 **Produces:** `.planning/codebase/` analysis documents (full mode); targeted document(s) in `.planning/codebase/` (`--fast`); intel query results (`--query`)
 
+**Instruction file (full mode):** after the map is committed, if the project instruction file still holds placeholder text in its Stack, Conventions or Architecture section and the matching map document now exists, the command asks whether to fill it. On yes it runs `generate-claude-md --auto`, which keeps sections you edited by hand, and commits the file. It does not create a file or touch one without GSD markers.
+
 ```bash
 /gsd-map-codebase                   # Full codebase analysis (4 parallel agents)
 /gsd-map-codebase auth              # Focus on auth area

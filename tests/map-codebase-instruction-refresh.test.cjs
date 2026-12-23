@@ -1,5 +1,5 @@
-// allow-test-rule: source-text-is-the-product
-// The workflow's shell fences are what the runtime runs, so these tests run them.
+// allow-test-rule: source-text-is-the-product #7107
+// The workflow's shell fences are what the runtime runs, so these tests run them; goes if the step leaves markdown.
 
 /**
  * #7107: after map-codebase, the instruction file's fallback sections are filled from the map.

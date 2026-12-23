@@ -444,6 +444,38 @@ Commit the codebase map:
 gsd_run query commit "docs: map existing codebase" --files .planning/codebase/*.md
 ```
 
+Continue to refresh_instruction_file.
+</step>
+
+<step name="refresh_instruction_file">
+Check whether the project instruction file still holds fallback text for a section whose map document now exists. Set `RUNTIME` from the `execution_context` path as `new-project` does (`/.codex/` → codex, `/.gemini/antigravity*/` → antigravity, `/.config/opencode/` or `/.opencode/` → opencode, `/.trae/` → trae, otherwise claude):
+
+```bash
+RUNTIME="<runtime>"
+INSTRUCTION_FILE=$(gsd_run query project-instruction-file --runtime "$RUNTIME")
+stale() { [ -f ".planning/codebase/$1.md" ] && grep -qF "$2" "$INSTRUCTION_FILE"; }
+STALE=""
+if grep -q '<!-- GSD:[a-z]*-start' "$INSTRUCTION_FILE" 2>/dev/null; then
+  if stale STACK 'Technology stack not yet documented.'; then STALE="$STALE stack"; fi
+  if stale CONVENTIONS 'Conventions not yet established.'; then STALE="$STALE conventions"; fi
+  if stale ARCHITECTURE 'Architecture not yet mapped.'; then STALE="$STALE architecture"; fi
+fi
+echo "INSTRUCTION_FILE=$INSTRUCTION_FILE"
+echo "STALE_SECTIONS=${STALE# }"
+```
+
+If `STALE_SECTIONS` is empty, continue to offer_next without asking.
+
+Otherwise ask: "[INSTRUCTION_FILE] still has placeholder text for: [STALE_SECTIONS]. Fill these sections from the codebase map and commit the file? Sections you edited by hand are kept." Wait for the answer. If no, continue to offer_next.
+
+If yes:
+
+```bash
+INSTRUCTION_FILE="<instruction file>"
+gsd_run query generate-claude-md --auto --output "$INSTRUCTION_FILE"
+gsd_run query commit "docs: refresh project instruction file" --files "$INSTRUCTION_FILE"
+```
+
 Continue to offer_next.
 </step>
 
