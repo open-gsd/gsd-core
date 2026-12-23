@@ -50,7 +50,7 @@ GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9.
 case " $GSD_ARGS " in *[[:space:]]--ws[[:space:]]*) [ -n "$GSD_WS" ] || { echo "ERROR: --ws needs a workstream name" >&2; exit 1; };; esac
 # #5961: one split of the typed arguments (after-phase, then description); leading flags and a quoted after-phase are dropped.
 GSD_REST=$(printf '%s\n' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws[[:space:]]+["'\'']?[A-Za-z0-9][A-Za-z0-9._-]*["'\'']?([[:space:]]|$)/ /g' | tr -s '[:space:]' ' ')
-IFS=' ' read -r -a GSD_TOK <<< "$GSD_REST"; set -- "${GSD_TOK[@]}"
+set --; while IFS= read -r GSD_W; do [ -z "$GSD_W" ] || set -- "$@" "$GSD_W"; done <<< "$(printf '%s' "$GSD_REST" | tr ' ' '\n')"
 while [ $# -gt 0 ]; do case "$1" in -*) shift;; *) break;; esac; done
 GSD_AFTER=$(printf '%s' "${1-}" | tr -d "\"'"); [ $# -gt 0 ] && shift
 GSD_DESC="$*"
@@ -80,7 +80,7 @@ case " $GSD_ARGS " in *[[:space:]]--ws[[:space:]]*) [ -n "$GSD_WS" ] || { echo "
 GSD_SIB=; case " $GSD_ARGS " in *[[:space:]]--sibling[[:space:]]*) GSD_SIB=--sibling; GSD_ARGS=$(printf '%s\n' "$GSD_ARGS" | sed -E -e ':a' -e 's/(^|[[:space:]])--sibling([[:space:]]|$)/ /' -e 'ta');; esac
 # #5961: one split of the typed arguments (after-phase, then description); leading flags and a quoted after-phase are dropped.
 GSD_REST=$(printf '%s\n' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws[[:space:]]+["'\'']?[A-Za-z0-9][A-Za-z0-9._-]*["'\'']?([[:space:]]|$)/ /g' | tr -s '[:space:]' ' ')
-IFS=' ' read -r -a GSD_TOK <<< "$GSD_REST"; set -- "${GSD_TOK[@]}"
+set --; while IFS= read -r GSD_W; do [ -z "$GSD_W" ] || set -- "$@" "$GSD_W"; done <<< "$(printf '%s' "$GSD_REST" | tr ' ' '\n')"
 while [ $# -gt 0 ]; do case "$1" in -*) shift;; *) break;; esac; done
 GSD_AFTER=$(printf '%s' "${1-}" | tr -d "\"'"); [ $# -gt 0 ] && shift
 GSD_DESC="$*"
@@ -136,7 +136,7 @@ GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9.
 GSD_ARGS=$(printf '%s\n' "$GSD_ARGS" | sed -E -e ':a' -e 's/(^|[[:space:]])--sibling([[:space:]]|$)/ /' -e 'ta')
 # #6195: the typed description reaches --note as a variable, never as model-filled text inside double quotes.
 GSD_REST=$(printf '%s\n' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws[[:space:]]+["'\'']?[A-Za-z0-9][A-Za-z0-9._-]*["'\'']?([[:space:]]|$)/ /g' | tr -s '[:space:]' ' ')
-IFS=' ' read -r -a GSD_TOK <<< "$GSD_REST"; set -- "${GSD_TOK[@]}"
+set --; while IFS= read -r GSD_W; do [ -z "$GSD_W" ] || set -- "$@" "$GSD_W"; done <<< "$(printf '%s' "$GSD_REST" | tr ' ' '\n')"
 while [ $# -gt 0 ]; do case "$1" in -*) shift;; *) break;; esac; done
 GSD_AFTER=$(printf '%s' "${1-}" | tr -d "\"'"); [ $# -gt 0 ] && shift
 GSD_DESC="$*"
