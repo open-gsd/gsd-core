@@ -362,6 +362,7 @@ Do not ask for confirmation — the whole point of `/gsd:progress --next` is zer
 - Route 7 returns `gap-closure` (the audit found gaps: show its `next_action` and stop; the user chooses where closure phases go)
 - An error or paused state is detected (a recorded pause, Gate 0, ends the chain at `/gsd:resume-work`)
 - A command in the chain printed `PLANNING STOPPED` (a research question needs a user ruling; `gsd-core/references/revision-loop.md`, Resolve): its plans stay on disk and are not executed, so do not re-invoke
+- An execute-phase run in the chain stopped before verification (its report is headed `Execution Stopped`, or says the phase is stuck on a halted plan or waiting on incomplete predecessors): display the report, and do not re-invoke
 
 When stopping due to a blocker, display:
 ```
