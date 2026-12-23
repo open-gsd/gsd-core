@@ -1,7 +1,8 @@
 # Step: post_merge_gate
 
 Post-merge build & test gate. Runs after all worktrees in a wave are merged
-(parallel mode), or after the last plan completes (serial mode). Catches
+(parallel mode), or after the last plan completes (serial mode, or a wave
+cross-AI delegation handled whole, #5966). Catches
 cross-plan integration failures that individual worktree self-checks cannot
 detect.
 

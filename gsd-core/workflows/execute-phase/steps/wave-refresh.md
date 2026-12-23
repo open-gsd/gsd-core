@@ -42,10 +42,16 @@ change at a refresh.
 ## After each wave
 
 1. **Reconcile first.** After an `execute_waves` wave, every plan in it has reached a terminal state and
-   steps 5 to 8 have run for it (step 8 is skipped when a failure is unresolved). When `cross_ai_delegation` sent you here instead, no wave ran and steps 5
-   to 8 did not: each plan it handled wrote a validated SUMMARY and counts as dispatched, a failed
-   delegation never reaches this step (retry and skip resolve it first, and an abort goes straight to
-   § When the run stops), so step 2 has no checkpoint or failure to read and the refresh goes on at step 3.
+   steps 5 to 8 have run for it (step 8 is skipped when a failure is unresolved). When `cross_ai_delegation` sent you here instead, no
+   executor ran. Each plan it handled wrote a validated SUMMARY and counts as dispatched, but a SUMMARY does not
+   say the project still builds: every wave it handled whole must have been through the post-merge build and test
+   gate, or a build broken in one wave goes unnoticed while later waves run on top of it. Before anything else here,
+   run step 5.6 and then step 5.8 for each such wave that has not had them yet. `workflow.post_merge_gate` still
+   decides whether the gate runs its commands, and a failure gets step 5.8's choices, as in any other wave. Steps 5,
+   5.5, 5.7, 5.75 and 6 to 8 stay skipped for such a wave; delegation validated the SUMMARY and updated STATE and
+   ROADMAP itself. A failed delegation never reaches this step (retry and skip
+   resolve it first, and an abort goes straight to § When the run stops), so step 2 has no checkpoint or failed plan
+   to read and the refresh goes on at step 3.
 2. **Stop instead of refreshing** when any of these holds:
    - a checkpoint is still awaiting the user's response;
    - a failure is unresolved: a plan of the finished wave failed, and neither a retry completed it nor
@@ -130,7 +136,7 @@ predecessor finished is dispatched here, never earlier. From here on, a plan's J
    `cross_ai_delegation` over that wave's plans only, leaving out each plan the user already chose to `skip`
    there (it goes to the normal executor), then `execute_waves` from its entry, the cwd-drift
    guard first, for the plans delegation did not handle. When delegation handles all of them, run this
-   fragment again from step 1. If the user aborts a delegation, in this wave or the first, the run ends:
+   fragment again from step 1, which puts that wave through the build and test gate before the next re-read. If the user aborts a delegation, in this wave or the first, the run ends:
    go straight to § When the run stops, and report the aborted plan as failed.
 
 **When the refreshed selection is empty and no incomplete plan in `RUN_SCOPE` remains**, the wave loop is
