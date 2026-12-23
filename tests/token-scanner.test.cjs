@@ -176,8 +176,12 @@ describe('firstUnprovenMarker', () => {
       'find "@" -maxdepth 0 -type d', 'find -L "@" -maxdepth 0', 'touch "@/ok"', 'exec python3 -I check.py "@"', 'exec python3 -I -B check.py "@"',
       'node checks/pre-ship.js "@"', 'python3 check.py "@"', 'sh check.sh "@"', 'node checks/pre-ship.js "@/x" "@"',
       // `;`, `&&`, `||`, `&`, a newline and a redirection hand a word to no command.
-      'echo "@" > out', 'echo "@" 2>&1', 'echo "@"; echo x', 'echo x && echo "@"', 'echo "@" || true', 'echo "@"\necho x >&2', 'echo "@" &> out', 'echo "@" & echo x',
+      'echo "@" > out', 'echo "@" 2>&1', 'echo "@"; echo x', 'echo x && echo "@"', 'echo "@" || true', 'echo "@"\necho x >&2', 'echo "@" & echo x',
     ]) assert.equal(first(ok), undefined, ok);
+  });
+  // `dash` (`sh` on Debian) reads `&>` as `&` and then `>`, so the text after it is a command of its own.
+  test('a placeholder in a text with &> is refused', () => {
+    assert.equal(first('echo a &>o eval "@"'), 'GSD_MARK');
   });
   // Bash evaluates the value of these names (`PS4="${GSD_GATE_PHASE_DIR}"; set -x` runs it as code), so an assignment takes the placeholder only for a lowercase name.
   test('an assignment of a placeholder to a name that bash or a child reads is refused', () => {

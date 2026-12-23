@@ -106,18 +106,18 @@ const CUT = '\u0001';
  * The quantifier bounds of the literals below are ADR-3212 §5 bounds: a text of 4096 characters after the cuts, a path run of 200 bytes, 200 placeholders in one quoted word and a name of 128 characters.
  */
 const ALLOWED_TEXT = /^[\u0001\w \t\n./:=,+@%~![\]&;|<>-]{0,4096}$/;
-/** A pipe of its own (`|` that is no part of `||`), and `<<`: both hand a word to another command or open a here-document. */
-const REFUSED_OPERATOR = /<<|(?<!\|)\|(?!\|)/;
+/** A pipe of its own (`|` that is no part of `||`), `<<` and `&>`: they hand a word to another command or open a here-document (`dash` splits at `&>`). */
+const REFUSED_OPERATOR = /<<|&>|(?<!\|)\|(?!\|)/;
 /** A double-quoted word of path bytes and `$NAME` or `${NAME}` references (`"$X/checks/a.js"`); the bytes beside a placeholder are those of a path. */
 const QUOTED_PLACEHOLDERS = /"(?:[\w./:=,+@%~-]{0,200}\$(?:\{\w{1,128}\}|\w{1,128}(?!\w))){1,200}[\w./:=,+@%~-]{0,200}"/g;
-/** Where a command ends: `;`, a newline, `&&`, `||` and a lone `&` (the `&` of `2>&1`, `>&2` and `&>` is part of a redirection). */
-const COMMAND_END = /[;\n]|&&|\|\||(?<![<>])&(?!>)/;
+/** Where a command ends: `;`, a newline, `&&`, `||` and a lone `&` (the `&` of `2>&1` and `>&2` is part of a redirection). */
+const COMMAND_END = /[;\n]|&&|\|\||(?<![<>])&/;
 
 /**
  * The name of the first placeholder (`$NAME` or `${NAME`, `NAME` one of `names`) in `raw` that the check cannot prove `sh` expands as one word,
  * or `undefined` when every placeholder is provably safe. A conservative refusal, not a shell parser (ADR-3212 §4): it interprets no quote and no escape.
  * 1. Each `"${NAME}"` (with path bytes beside it inside the quotes) is cut out of the text.
- * 2. What remains must hold only the bytes of `ALLOWED_TEXT`, no `<<` and no pipe of its own. So a backslash, a quote, a backtick, `$`,
+ * 2. What remains must hold only the bytes of `ALLOWED_TEXT`, no `<<`, no `&>` and no pipe of its own. So a backslash, a quote, a backtick, `$`,
  *    a parenthesis, a brace and any other byte refuse the text: no form can hand a word to another command or hide one from this check.
  * 3. Each cut placeholder must sit in an allowed position (`allowedPosition`, the one allow rule below).
  * A text without a placeholder is never refused.
@@ -152,8 +152,8 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
   return undefined;
 }
 
-/** A redirection word (`2>&1`, `>out`, `&>`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
-const REDIRECTION_WORD = /^(?:\d{0,9}|&)[<>]/;
+/** A redirection word (`2>&1`, `>out`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
+const REDIRECTION_WORD = /^\d{0,9}[<>]/;
 /** True when a redirection word ends in its operator (`>`, `2>`): the next word is its target. A `>|` holds a lone pipe, which the byte check refuses first. */
 const takesTarget = (word: string): boolean => REDIRECTION_WORD.test(word) && /[<>]$/.test(word);
 const redirectionSkip = (word: string): number => 1 + Number(takesTarget(word));
