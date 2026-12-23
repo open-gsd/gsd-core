@@ -1498,7 +1498,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'the stop footer re-runs the plain command, never a --wave form, and keeps --gaps-only');
     assert.match(text, /Write `--gaps-only` in place of `\{gaps_flag\}` when this run had it, and nothing otherwise/,
       'a gap-closure run must not be widened by its own footer');
-    assert.match(text, /For each failed plan that has a SUMMARY, say in the report that the next run counts it complete: it skips that plan and dispatches the dependents this stop held back/,
+    assert.match(text, /For each failed plan the index lists with `has_summary: true`, say in the report that the next run skips it and, unless its SUMMARY says `status: halted`, dispatches the dependents this stop held back \(a `status: blocked` SUMMARY reads as none, so that plan runs again\)/,
       'the re-run the footer names builds on the failed plan, so the report must say so');
     assert.match(text, /To execute the plan again first, the user deletes its `SUMMARY\.md` \(and commits the deletion when `\.planning\/` is tracked\) before re-running/);
     assert.match(text, /Present the footer below, then exit: skip the rest of `execute-phase\.md`/,
@@ -1623,7 +1623,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const doc = flat(read(COMMANDS_DOC_PATH));
     assert.match(doc, /\*\*Waves \(#5966\):\*\* without `--wave` or `--interactive`, the run re-reads the plan index after each wave/);
     assert.match(doc, /On Copilot, which runs plans inline, a run does not re-read to dispatch further waves/);
-    assert.match(doc, /A failed plan that wrote a `SUMMARY\.md` counts as complete to that next run, which skips it and dispatches the plans that depend on it; to execute it again, delete its `SUMMARY\.md` before re-running/,
+    assert.match(doc, /If a failed plan wrote a `SUMMARY\.md`, that next run skips the plan and dispatches the plans that depend on it, except that `status: halted` in the file holds those dependents back and `status: blocked` makes the plan run again\. To execute a skipped plan again, delete its `SUMMARY\.md` before re-running/,
       '"re-running continues" alone hides that it builds on the failed plan');
   });
 
@@ -1737,6 +1737,20 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
       assert.equal(after.ready, true, `${label}: the failed self-check does not hold the dependent back`);
       assert.equal(after.unresolved_dependencies, undefined, `${label}: and nothing is listed as unresolved`);
       assert.deepEqual(after.depends_on, [printed], `${label}: depends_on is what still names the failed plan`);
+    }
+  });
+
+  test('the status in a failed plan\'s SUMMARY decides what the next run does with it and its dependents', (t) => {
+    const proj = refreshFixture(t);
+    const phaseDir = path.join(proj, '.planning', 'phases', '01-alpha');
+    fs.writeFileSync(path.join(phaseDir, '01-02-PLAN.md'), '---\nphase: 01\nplan: 02\nwave: 2\ndepends_on: ["01-01"]\n---\n# Plan 02\n');
+    for (const [status, skipped, dependentRuns] of [['complete', true, true], ['halted', true, false], ['blocked', false, false]]) {
+      fs.writeFileSync(path.join(phaseDir, '01-01-SUMMARY.md'), `---\nstatus: ${status}\n---\n# Summary\n`);
+      const r = runRefresh(proj);
+      assert.equal(r.exitCode, 0, `${status}: ${r.stderr}`);
+      const [failed, dependent] = JSON.parse(r.stdout).plans;
+      assert.equal(failed.has_summary, skipped, `${status}: whether the plan is skipped`);
+      assert.equal(dependent.ready && dependent.blocked_by.length === 0, dependentRuns, `${status}: whether its dependent is dispatched`);
     }
   });
 
