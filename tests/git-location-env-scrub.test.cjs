@@ -208,10 +208,11 @@ describe('git location env scrub (#5548)', () => {
     });
 
     test('workflows/pr-branch.md sub-repo dirty scan', () => {
-      // Run the workflow's real lines (the unset and ROOT, then the dirty scan through DIRTY_REPOS=…), not a copy.
+      // Run the workflow's real lines (the unset, then the dirty scan through DIRTY_REPOS=…), not a copy.
       const md = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'pr-branch.md'), 'utf8').split('\r').join('');
       const endMark = 'DIRTY_REPOS=$(cat "$DIRTY_FILE")';
-      const head = [/^unset GIT_ALTERNATE_OBJECT_DIRECTORIES.*$/m, /^ROOT=\$\(gsd_run query project-context --raw\).*$/m].map((re) => (md.match(re) || [])[0]);
+      // A ROOT line, if the workflow has one, runs with them.
+      const head = [/^unset GIT_ALTERNATE_OBJECT_DIRECTORIES.*$/m, /^ROOT=.*$/m].map((re) => (md.match(re) || [])[0]).filter((l, i) => i === 0 || l);
       const start = md.indexOf('DIRTY_FILE=$(mktemp)');
       const end = md.indexOf(endMark, start);
       assert.ok(!head.includes(undefined) && start >= 0 && end > start, 'sub-repo dirty-scan block not found');
@@ -226,12 +227,19 @@ describe('git location env scrub (#5548)', () => {
       gitOrThrow(['add', '-A'], { cwd: sub });
       gitOrThrow(['commit', '-m', 'init'], { cwd: sub });
       const b = otherRepo();
-      const r = runHook('-c', [`${gsdRunPrelude()}SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '%s\\n%s' "$DIRTY_REPOS" "$(cd "$ROOT" && { pwd -W 2>/dev/null || pwd; })"`], {
+      const r = runHook('-c', [`${gsdRunPrelude()}SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '%s' "$DIRTY_REPOS"`], {
         interpreter: 'bash', cwd: a, env: { ...process.env, ...leak(b), GIT_WORK_TREE: b }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
       });
-      const [dirty, root] = r.stdout.split('\n').slice(-2);
-      assert.equal(dirty, '', 'sub is clean; a leaked GIT_DIR must not make it look dirty');
-      assert.equal(fs.realpathSync.native(root), fs.realpathSync.native(a), 'ROOT must be the cwd repo, not the leaked GIT_DIR repo');
+      assert.equal(r.stdout, '', 'sub is clean; a leaked GIT_DIR must not make it look dirty');
+      // #5469: the run sits in the project root, which can lie below the checkout top.
+      fs.writeFileSync(path.join(sub, 'g.txt'), '2\n');
+      const nested = path.join(a, 'pkg');
+      fs.mkdirSync(nested);
+      fs.renameSync(sub, path.join(nested, 'sub'));
+      const below = runHook('-c', [`${gsdRunPrelude()}SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '%s' "$DIRTY_REPOS"`], {
+        interpreter: 'bash', cwd: nested, env: { ...process.env, ...leak(b), GIT_WORK_TREE: b }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+      });
+      assert.equal(below.stdout, 'sub', below.stderr);
     });
 
     test('pr-branch.md unset line clears every location var', () => {

@@ -249,6 +249,29 @@ describe('#5469 pr-branch published marker (real git): failures', { skip: skipUn
     });
   }
 
+  test('a root commit of an unrelated history is picked', () => {
+    const dir = repo();
+    git(dir, 'checkout', '-q', '--orphan', 'unrelated');
+    git(dir, 'branch', '-q', '-D', 'feature');
+    git(dir, 'branch', '-q', '-m', 'feature');
+    write(dir, 'root.txt', 'r\n');
+    commitAll(dir, 'feat: root');
+    write(dir, 'later.txt', 'l\n');
+    commitAll(dir, 'feat: later');
+    const r = publish(dir, 'main', { mode: 'false' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(changed(dir), ['later.txt', 'root.txt']);
+  });
+
+  test('a failed worktree lookup stops the run', () => {
+    const dir = repo();
+    commitRound(dir, 1);
+    const r = publish(dir, 'main', { arms: '*for-each-ref*) return 1 ;;' });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /Cannot list the worktrees; re-run\./);
+    noRefs(dir);
+  });
+
   // git quotes a non-ASCII path, and one with a double quote, in a plain name list; the pick rule must still see it under .planning/.
   for (const name of ['notes-é.md', 'a"b.md']) {
     test(`default mode: a commit that touches only the "other" planning path ${name} is not picked`, { skip: name.includes('"') && process.platform === 'win32' }, () => {
@@ -425,24 +448,24 @@ describe('#5469 pr-branch published marker (real git): failures', { skip: skipUn
     // The cut-short list holds a path the target matches (one the loop proves equal) or one it lacks (one it proves different): either way the timeout is the verdict.
     for (const cut of ['a.txt', 'b.txt']) {
       const stub = `gsd_run() { shift 3; case "$*" in *--name-only*-z*) printf '${cut}\\0'; return 124 ;; esac; "$@"; }`;
-      assert.equal(probePrMerged(dir, `${stub}\ngh() { return 1; }`), 'UNMERGED FAILED', cut);
+      assert.deepEqual(probePrMerged(dir, `${stub}\ngh() { return 1; }`), { merged: false, failed: true }, cut);
     }
   });
 
   // The one lookup helper of the pending-build path: every non-answer status sets LOOKUP_FAILED, whichever git read ran.
   describe('_lk / _lkv lookup helper', () => {
     const helpers = () => lookupHelperLines().join('\n');
-    const probe = (rc, call) => runSh(`${helpers()}\ngsd_run() { shift 3; return ${rc}; }\nLOOKUP_FAILED=\n${call}\necho "rc=$? \${LOOKUP_FAILED:+FAILED}"`, process.cwd()).stdout.trim();
+    const probe = (rc, call) => JSON.parse(runSh(`${helpers()}\ngsd_run() { shift 3; return ${rc}; }\nLOOKUP_FAILED=\n${call}\nrc=$?\nprintf '{"rc":%s,"failed":%s}' "$rc" "$([ -n "$LOOKUP_FAILED" ] && echo true || echo false)"`, process.cwd()).stdout);
     for (const [kind, rc] of [['a timeout', 124], ['a git error', 128], ['a missing tool', 127]]) {
       test(`${kind} (status ${rc}) sets LOOKUP_FAILED, even where 1 is an answer`, () => {
-        assert.equal(probe(rc, 'LK_OK=1 _lk git x'), `rc=${rc} FAILED`);
-        assert.equal(probe(rc, 'LK_OK=1 _lkv V git x'), `rc=${rc} FAILED`);
+        assert.deepEqual(probe(rc, 'LK_OK=1 _lk git x'), { rc, failed: true });
+        assert.deepEqual(probe(rc, 'LK_OK=1 _lkv V git x'), { rc, failed: true });
       });
     }
     test('status 0 and the answers of LK_OK leave LOOKUP_FAILED unset', () => {
-      assert.equal(probe(0, '_lk git x'), 'rc=0');
-      assert.equal(probe(1, 'LK_OK=1 _lk git x'), 'rc=1');
-      assert.equal(probe(1, '_lk git x'), 'rc=1 FAILED');
+      assert.deepEqual(probe(0, '_lk git x'), { rc: 0, failed: false });
+      assert.deepEqual(probe(1, 'LK_OK=1 _lk git x'), { rc: 1, failed: false });
+      assert.deepEqual(probe(1, '_lk git x'), { rc: 1, failed: true });
     });
   });
 

@@ -206,7 +206,7 @@ describe('pr-branch pick rule (property, real bash)', { skip: skipUnless('bash')
   });
 
   test('in a package subdirectory picked and the shipped counts read project-relative paths', () => {
-    assert.deepEqual(verdicts([['pkg/.planning/phases/p.md'], ['.planning/STATE.md'], []], true, 'pkg/'), ['0 0 0 1', '0 0 1 1', '0 0 0 0', '1']);
+    assert.deepEqual(verdicts([['pkg/.planning/phases/p.md'], ['.planning/STATE.md'], []], true, 'pkg/'), ['0 0 0 1', '1 1 0 0', '0 0 0 0', '1']); // a .planning/ outside the project is not its planning
   });
 
   for (const strict of [true, false]) {

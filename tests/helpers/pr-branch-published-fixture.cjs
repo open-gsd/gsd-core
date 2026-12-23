@@ -136,11 +136,11 @@ const prMergedFns = () => {
   return [...fns, extractFunction(readPublishedStateText(), 'pr_merged() {', 'pr_merged')].join('\n');
 };
 
-// Runs the shipped pr_merged on feature-pr in `cwd`: MERGED or UNMERGED. `pre` stubs gh and gsd_run (the default runs
-// the command unbounded: without a gsd_run every `_to` call fails and any probe reads UNMERGED).
+// Runs the shipped pr_merged on feature-pr in `cwd` and returns its verdict. `pre` stubs gh and gsd_run (the default runs
+// the command unbounded: without a gsd_run every `_to` call fails and any probe reads not merged).
 const probePrMerged = (cwd, pre = 'gsd_run() { shift 3; "$@"; }\ngh() { return 1; }') => {
-  const r = runSh(`TARGET=main TARGET_SHA=main PR_BRANCH=feature-pr PR_BASE=main\n${pre}\n${prMergedFns()}\npr_merged feature-pr && echo MERGED || echo UNMERGED\necho "\${LOOKUP_FAILED:+FAILED}"`, cwd);
-  return r.stdout.trim().replace('\n', ' ');
+  const r = runSh(`TARGET=main TARGET_SHA=main PR_BRANCH=feature-pr PR_BASE=main\n${pre}\n${prMergedFns()}\npr_merged feature-pr && m=true || m=false\nprintf '{"merged":%s,"failed":%s}' "$m" "$([ -n "$LOOKUP_FAILED" ] && echo true || echo false)"`, cwd);
+  return JSON.parse(r.stdout);
 };
 
 // The command a message prints after `<label>: `, up to `until` when given, so tests run what a user would paste.

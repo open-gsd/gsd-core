@@ -38,10 +38,8 @@ Check preconditions. Run the bash blocks of this step and of the later steps in 
 - Working tree must be clean
 
 ```bash
-# #5548: drop inherited repo-location vars (set inside git hooks) so cwd, not GIT_DIR, picks ROOT.
+# #5548: drop inherited repo-location vars (set inside git hooks) so cwd, not GIT_DIR, picks the repository.
 unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
-# $ROOT scopes the sub-repo scan.
-ROOT=$(gsd_run query project-context --raw)
 # Resolve the filter mode from config. A non-zero exit or an unset key means the default
 # mode; only the literal string `true` selects strict.
 PR_STRICT=$(gsd_run query config-get planning.pr_strict --raw 2>/dev/null)
@@ -165,13 +163,14 @@ PR_BRANCH_TIP=$(git rev-parse -q --verify "refs/heads/$PR_BRANCH")
 # shq STR — STR shell-quoted for printed commands.
 shq() { case "$1" in ''|*[!A-Za-z0-9._/@%+=:,-]*) printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")" ;; *) printf %s "$1" ;; esac; }
 
-# _to CMD... — CMD capped at ${TO:-10}s by gsd_run run-with-timeout; walks and checkout use TO=60.
-# Lookups get 10s; walks and checkout get 60s, over 10x the worst durations in docs/research/data/2026-12-15-pr-branch-timeout-evidence.tsv.
+# _to CMD... — CMD capped at ${TO:-10}s by gsd_run run-with-timeout; walks use TO=60.
+# Lookups get 10s; walks get 60s, over 10x the worst durations in docs/research/data/2026-12-15-pr-branch-timeout-evidence.tsv.
 _to() { gsd_run run-with-timeout "${TO:-10}" -- "$@"; }
-# rel — strips the project's subdirectory prefix (the cwd is the project root, or the checkout top for a root outside it) from repo-top paths, so they match ^\.planning/ like the filter paths.
-rel() { P=$(git rev-parse --show-prefix 2>/dev/null) awk 'index($0,ENVIRON["P"])==1{$0=substr($0,length(ENVIRON["P"])+1)}1'; }
+# rel — repo-top paths made relative to the project (the cwd is the project root, or the checkout top for a root outside it):
+# inside paths lose the prefix, so they match ^\.planning/ like the filter paths; outside paths get ../ and never match it.
+rel() { P=$(git rev-parse --show-prefix 2>/dev/null) awk 'BEGIN{p=ENVIRON["P"]} p!=""{$0=index($0,p)==1?substr($0,length(p)+1):"../" $0}1'; }
 # picked SHA — rc 0 when the pick step would pick SHA, or its lookup fails.
-picked() { local F; F=$(set -o pipefail; _to git diff-tree -z --no-commit-id --name-only -r "$1" | LC_ALL=C tr '\0' '\n' | rel) || return 0; [ -n "$F" ] && { grep -qv '^\.planning/' <<<"$F" || { [ "$PR_STRICT" != true ] && grep -Eq "$STRUCTURAL_RE" <<<"$F"; }; }; }
+picked() { local F; F=$(set -o pipefail; _to git diff-tree --root -z --no-commit-id --name-only -r "$1" | LC_ALL=C tr '\0' '\n' | rel) || return 0; [ -n "$F" ] && { grep -qv '^\.planning/' <<<"$F" || { [ "$PR_STRICT" != true ] && grep -Eq "$STRUCTURAL_RE" <<<"$F"; }; }; }
 
 # BASE bounds every commit range below: the last published tip when still an ancestor, else $TARGET.
 BASE="$TARGET_SHA"
@@ -265,7 +264,7 @@ node -e "
   const path = require('path');
   const fs = require('fs');
   const root = process.argv[2];
-  // realpath parity with the pr-subrepo seam's validatePath: resolve $ROOT through
+  // realpath parity with the pr-subrepo seam's validatePath: resolve root through
   // symlinks once so the containment check below compares real paths, not text.
   let realRoot;
   try { realRoot = fs.realpathSync(root); } catch (_) { realRoot = path.resolve(root); }
@@ -290,7 +289,7 @@ node -e "
     } catch (_) {}
   }
   fs.writeFileSync(process.argv[3], out.join('\n'));
-" "$SUB_REPOS_JSON" "$ROOT" "$DIRTY_FILE"
+" "$SUB_REPOS_JSON" "$PWD" "$DIRTY_FILE"
 
 DIRTY_REPOS=$(cat "$DIRTY_FILE")
 ```
@@ -363,7 +362,7 @@ if [ -n "$REMOTE_SLUG" ]; then
       if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) process.exit(1);
       process.stdout.write(resolved);
     } catch (_) { process.exit(1); }
-  " "$ROOT" "$REPO_REL" 2>/dev/null)
+  " "$PWD" "$REPO_REL" 2>/dev/null)
 
   if [ -z "$SUB_REPO_DIR" ]; then
     echo "Refusing unsafe sub-repo path: $REPO_REL" >&2
@@ -410,7 +409,7 @@ For each commit, check what it touches:
 
 ```bash
 # For each commit hash
-FILES=$(git diff-tree -z --no-commit-id --name-only -r $HASH | LC_ALL=C tr '\0' '\n' | rel)
+FILES=$(git diff-tree --root -z --no-commit-id --name-only -r $HASH | LC_ALL=C tr '\0' '\n' | rel)
 NON_PLANNING=$(grep -Ecv '^(\.planning/|$)' <<<"$FILES" || true)
 STRUCTURAL=$(grep -Ec "$STRUCTURAL_RE" <<<"$FILES" || true)
 PLANNING_COUNT=$(grep -c "^\.planning/" <<<"$FILES" || true)
@@ -450,7 +449,8 @@ Mixed planning commits: {N} ({included — structural + transient/other, plannin
 <step name="create_pr_branch">
 ```bash
 # Create PR branch from target; -B resets a merged leftover (the preconditions refused any other).
-TO=60 _to git checkout -q --no-track -B "$PR_BRANCH" "$TARGET_SHA" || { printf '%s\n' "could not create $_P from $_T" >&2; exit 1; }
+# No time limit: a killed checkout leaves the working tree half switched.
+GIT_TERMINAL_PROMPT=0 git checkout -q --no-track -B "$PR_BRANCH" "$TARGET_SHA" </dev/null || { printf '%s\n' "could not create $_P from $_T" >&2; exit 1; }
 ```
 
 Cherry-pick the included commits, in order, filtering `$FILTER_PATHS` out of each one.
@@ -488,10 +488,11 @@ fi
 # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
 # `$VAR` word-splits under bash but not zsh, collapsing every element onto
 # one iteration there.
+PICK_FAILED=
 for HASH in $(printf '%s' "$INCLUDED_COMMITS"); do
   # A modify/delete conflict on a filtered path is EXPECTED and resolved below. A pick that
   # fails with no unmerged path is a failure and halts below.
-  git cherry-pick --no-commit "$HASH" || [ -n "$(git diff --name-only --diff-filter=U)" ] || PICK_FAILED=1
+  git cherry-pick --no-commit "$HASH" || [ -n "$(git -c diff.relative=false diff --name-only --diff-filter=U)" ] || PICK_FAILED=1
 
   # One path per LINE, not per space (#4605) — a discovered `<milestone>-phases/`
   # directory can contain a space, so `for P in $(printf ...)` would word-split it
@@ -541,7 +542,7 @@ FILTER_PATHS_EOF
   # #4606 failure this block exists to prevent. Same word-split class as #4109.
   # Snapshot-then-iterate (rather than piping) both keeps the list stable while
   # the body restages paths and keeps the body in THIS shell, not a subshell.
-  UNMERGED_PATHS=$(git diff --name-only --diff-filter=U | rel)
+  UNMERGED_PATHS=$(git -c diff.relative=false diff -z --name-only --diff-filter=U | LC_ALL=C tr '\0' '\n' | rel)
   while IFS= read -r P; do
     [ -n "$P" ] || continue
     case "$P" in
@@ -562,9 +563,9 @@ UNMERGED_PATHS_EOF
   # A conflict, failed pick or failed commit: unwind and halt, or the checkout is stranded
   # mid-pick. Nothing staged (a planning-only pick) skips the commit. A failure that did not halt would let the
   # marker pass a commit that was never picked, and it would drop out of every later PR.
-  if [ -n "${PICK_FAILED:-}" ] || [ -n "$(git diff --name-only --diff-filter=U)" ] || { ! git diff --cached --quiet && ! git commit -q -C "$HASH"; }; then
+  if [ -n "${PICK_FAILED:-}" ] || [ -n "$(git -c diff.relative=false diff --name-only --diff-filter=U)" ] || { ! git -c diff.relative=false diff --cached --quiet && ! git commit -q -C "$HASH"; }; then
     echo "Conflict outside the .planning/ filter, or a failed pick or commit, while picking $HASH:" >&2
-    git diff --name-only --diff-filter=U >&2
+    git -c diff.relative=false diff --name-only --diff-filter=U >&2
     # Order matters. `--quit` drops the sequencer state but leaves the unmerged index
     # in place, and an unmerged index makes `git checkout` refuse — so reset first.
     # $PR_BRANCH is disposable and every commit on it was cherry-picked, and the
@@ -602,8 +603,8 @@ would report itself as failed on every phase that touched STATE.md, which is eve
 
 ```bash
 # Fail closed: empty lists pass both gates.
-{ DIFF_PATHS=$(set -o pipefail; TO=60 _to git diff -z --name-only "$TARGET_SHA"..refs/heads/"$PR_BRANCH" | LC_ALL=C tr '\0' '\n' | rel) &&
-  DELETED=$(set -o pipefail; TO=60 _to git diff -z --name-only --no-renames --diff-filter=D "$TARGET_SHA"..refs/heads/"$PR_BRANCH" | LC_ALL=C tr '\0' '\n' | rel); } ||
+{ DIFF_PATHS=$(set -o pipefail; TO=60 _to git -c diff.relative=false diff -z --name-only "$TARGET_SHA"..refs/heads/"$PR_BRANCH" | LC_ALL=C tr '\0' '\n' | rel) &&
+  DELETED=$(set -o pipefail; TO=60 _to git -c diff.relative=false diff -z --name-only --no-renames --diff-filter=D "$TARGET_SHA"..refs/heads/"$PR_BRANCH" | LC_ALL=C tr '\0' '\n' | rel); } ||
   { git branch -qD "$PR_BRANCH" && D=deleted || D="not deleted; run git branch -D $(shq "$PR_BRANCH") first"; printf '%s\n' "Cannot read $_P ($D); re-run." >&2; exit 1; }
 FORBIDDEN=$(grep -Ec "$FORBIDDEN_RE" <<<"$DIFF_PATHS" || true)
 PLANNING_TOTAL=$(grep -c "^\.planning/" <<<"$DIFF_PATHS" || true)

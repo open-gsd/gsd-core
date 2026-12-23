@@ -159,7 +159,7 @@ describe('#5469 pr-branch published marker (real git): keyed', { skip: skipUnles
     commitRound(dir, 1);
     assert.equal(publish(dir).status, 0);
     mergePr(dir);
-    assert.equal(probePrMerged(dir), 'MERGED');
+    assert.deepEqual(probePrMerged(dir), { merged: true, failed: false });
   });
 
   // The -pr tip has the tree of its fork point and the target moved on: no changed path, so nothing is proven.
@@ -172,7 +172,7 @@ describe('#5469 pr-branch published marker (real git): keyed', { skip: skipUnles
     write(dir, 'other.txt', 'x\n');
     commitAll(dir, 'chore: main moves on');
     git(dir, 'checkout', '-q', 'feature');
-    assert.equal(probePrMerged(dir), 'UNMERGED');
+    assert.deepEqual(probePrMerged(dir), { merged: false, failed: false });
   });
 
   // A path git reads as magic pathspec syntax must be compared as a file name.
@@ -186,22 +186,22 @@ describe('#5469 pr-branch published marker (real git): keyed', { skip: skipUnles
     write(dir, magic, 'B\n');
     commitAll(dir, 'chore: main adds the same name with other content');
     git(dir, 'checkout', '-q', 'feature');
-    assert.equal(probePrMerged(dir), 'UNMERGED');
+    assert.deepEqual(probePrMerged(dir), { merged: false, failed: false });
   });
 
   test('pr_merged: a -pr tip that does not resolve is not merged, even when gh reports an empty head', () => {
     const dir = repo();
     commitRound(dir, 1);
     const pre = `gsd_run() { shift 3; "$@"; }\n${ghPrelude(repo, '')}`;
-    assert.equal(probePrMerged(dir, pre), 'UNMERGED');
+    assert.deepEqual(probePrMerged(dir, pre), { merged: false, failed: false });
   });
 
   test('pr_merged judges an unmerged -pr unmerged from a repo subdirectory too (paths are root-relative)', () => {
     const dir = repo();
     commitRound(dir, 1);
     assert.equal(publish(dir).status, 0);
-    assert.equal(probePrMerged(dir), 'UNMERGED');
-    assert.equal(probePrMerged(path.join(dir, '.planning', 'phases')), 'UNMERGED');
+    assert.deepEqual(probePrMerged(dir), { merged: false, failed: false });
+    assert.deepEqual(probePrMerged(path.join(dir, '.planning', 'phases')), { merged: false, failed: false });
   });
 
   test('-pr extended with a commit after the build, then squash-merged: the -pr still holds the built tip, so the build counts as published', () => {

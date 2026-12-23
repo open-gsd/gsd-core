@@ -1148,19 +1148,19 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
      *          phase plan, a milestone phase plan and edits config.json again,
      *          so picking c2 leaves config.json unmerged.
      */
-    function buildFixture() {
+    function buildFixture(third = '.planning/config.json') {
       const base = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-prbranch-7150-'));
       activeDirs.push(base);
       const dir = path.join(base, 'repo with space');
       initRepo(dir);
       writeFile(dir, 'src/a/keep.js', 'keep\n');
-      writeFile(dir, '.planning/config.json', '{"v":1}\n');
+      writeFile(dir, third, '{"v":1}\n');
       commitAll(dir, 'chore: base');
       git(['checkout', '-q', '-b', 'feature'], dir);
-      writeFile(dir, '.planning/config.json', '{"v":2}\n');
+      writeFile(dir, third, '{"v":2}\n');
       commitAll(dir, 'chore: c1 planning-only');
       writeFile(dir, 'src/a.js', 'code\n');
-      writeFile(dir, '.planning/config.json', '{"v":3}\n');
+      writeFile(dir, third, '{"v":3}\n');
       writeFile(dir, '.planning/phases/01/PLAN.md', 'plan\n');
       writeFile(dir, '.planning/milestones/v1.0-phases/02/PLAN.md', 'plan\n');
       commitAll(dir, 'feat: c2');
@@ -1168,9 +1168,10 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
     }
 
     // `lose` names the fence whose shell starts without PROJECT_ROOT.
-    function runPrBranch(dir, sub, strict, { branch = 'feature', included, lose } = {}) {
+    function runPrBranch(dir, sub, strict, { branch = 'feature', included, lose, env = {} } = {}) {
       const cwd = path.join(dir, sub);
       const vars = {
+        ...env,
         CURRENT_BRANCH: branch,
         TARGET: 'main',
         // The create fence names the PR branch itself; the later fences get that name.
@@ -1268,6 +1269,54 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
         assert.deepStrictEqual(result.diff, ['src/b.js']);
         assert.strictEqual(result.gates, '0 0');
         assert.strictEqual(git(['rev-parse', '--abbrev-ref', 'HEAD'], dir).trim(), 'main');
+      } finally {
+        teardown();
+      }
+    });
+
+    test('66: #5469 diff.relative=true and a leftover PICK_FAILED: commits outside the project are committed and verified', () => {
+      try {
+        const dir = buildNestedFixture({ milestone: false });
+        git(['checkout', '-q', 'main'], dir);
+        writeFile(dir, '.planning/top.md', 'top\n');
+        commitAll(dir, 'chore: top-level planning');
+        git(['checkout', '-q', 'feature'], dir);
+        git(['rebase', '-q', 'main'], dir);
+        const first = git(['rev-parse', 'HEAD'], dir).trim();
+        git(['rm', '-q', '.planning/top.md'], dir);
+        writeFile(dir, 'other.txt', 'x\n');
+        commitAll(dir, 'feat: outside the project');
+        git(['config', 'diff.relative', 'true'], dir);
+        const included = `${first}\n${git(['rev-parse', 'HEAD'], dir).trim()}`;
+        const result = runPrBranch(dir, 'pkg', false, { included, env: { PICK_FAILED: '1' } });
+        assert.deepStrictEqual(result.diff, ['.planning/top.md', 'other.txt', 'pkg/src/a.js']);
+        assert.strictEqual(result.gates, '0 1');
+        assert.strictEqual(git(['status', '--porcelain'], dir).trim(), '');
+      } finally {
+        teardown();
+      }
+    });
+
+    test('67: #5469 a top-level .planning/ path is not planning of a project below the git root', () => {
+      try {
+        const dir = buildNestedFixture({ milestone: false });
+        writeFile(dir, '.planning/phases/09/PLAN.md', 'top\n');
+        writeFile(dir, 'pkg/src/b.js', 'code\n');
+        commitAll(dir, 'feat: mixed');
+        const included = git(['rev-list', '--reverse', 'main..feature'], dir).trim();
+        const result = runPrBranch(dir, 'pkg', false, { included });
+        assert.deepStrictEqual(result.diff, ['.planning/phases/09/PLAN.md', 'pkg/src/a.js', 'pkg/src/b.js']);
+        assert.strictEqual(result.gates, '0 0');
+      } finally {
+        teardown();
+      }
+    });
+
+    test('68: #5469 a conflict on a planning path that git quotes is resolved', () => {
+      try {
+        const dir = buildFixture('.planning/notes-é.md');
+        assert.strictEqual(runPrBranch(dir, '.', false).diff.length, 2);
+        assert.strictEqual(git(['show', 'feature-pr:.planning/notes-é.md'], dir).trim(), '{"v":3}');
       } finally {
         teardown();
       }

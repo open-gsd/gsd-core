@@ -24,9 +24,11 @@ describe('#5469 pr-branch published marker (real git): matcher', { skip: skipUnl
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(changed(dir), ['r2.txt', 'two.txt']);
     assert.deepEqual(boundsOf(dir, 'git', '-c', 'color.ui=never', '-c', 'diff.relative=false', 'log', '-p'), [60], 'the patch walk ran bounded (60 s), with its output config pinned');
-    // Every walk and the checkout take the 60 s bound, not the 10 s default.
+    // A killed checkout would leave the user's tree half switched, so it runs unbounded.
+    assert.deepEqual(boundsOf(dir, 'git', 'checkout'), []);
+    // Every walk takes the 60 s bound, not the 10 s default.
     for (const call of ['git patch-id --stable', 'git rev-list --no-merges --left-only', 'git rev-list --no-merges --topo-order --right-only',
-      'git log --oneline', 'git rev-list --reverse', 'git checkout -q --no-track -B', 'git diff -z --name-only', 'git rev-list --count']) {
+      'git log --oneline', 'git rev-list --reverse', 'git -c diff.relative=false diff -z --name-only', 'git rev-list --count']) {
       assert.ok(boundsOf(dir, ...call.split(' ')).includes(60), `${call} ran with TO=60`);
     }
   });
@@ -242,7 +244,7 @@ describe('#5469 pr-branch published marker (real git): matcher', { skip: skipUnl
     commitAll(dir, 'feat: squashed outside lib');
     git(dir, 'checkout', '-q', 'feature');
     git(dir, 'config', 'diff.relative', 'true');
-    assert.equal(probePrMerged(path.join(dir, 'lib')), 'MERGED');
+    assert.deepEqual(probePrMerged(path.join(dir, 'lib')), { merged: true, failed: false });
   });
 
   test('pr_merged ignores diff.relative: an unmerged -pr stays unmerged when judged from the subdirectory it changed', () => {
@@ -251,7 +253,7 @@ describe('#5469 pr-branch published marker (real git): matcher', { skip: skipUnl
     commitAll(dir, 'feat: lib');
     git(dir, 'branch', 'feature-pr', 'feature');
     git(dir, 'config', 'diff.relative', 'true');
-    assert.equal(probePrMerged(path.join(dir, 'lib')), 'UNMERGED');
+    assert.deepEqual(probePrMerged(path.join(dir, 'lib')), { merged: false, failed: false });
   });
 
   test('rebased working branch whose published code commit was conflict-resolved (changed patch): the target is the base', () => {
