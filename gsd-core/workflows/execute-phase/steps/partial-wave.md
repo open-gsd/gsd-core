@@ -14,6 +14,8 @@ GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9.
 POST_PLAN_INDEX=$(gsd_run query phase-plan-index ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}") && if [[ "$POST_PLAN_INDEX" == @file:* ]]; then cat "${POST_PLAN_INDEX#@file:}"; else printf '%s\n' "$POST_PLAN_INDEX"; fi
 ```
 
+If any of that output was cut or shortened, run the block again with its output sent to a file and read the file to its end before filtering: a plan the cut hides would read as one that does not exist.
+
 Apply the same "incomplete" filtering rules as earlier:
 - ignore plans with `has_summary: true`
 - if `--gaps-only`, only consider `gap_closure: true` plans (a plan object with no `gap_closure` key is the same STOP as in `discover_and_group_plans`, never an empty selection)

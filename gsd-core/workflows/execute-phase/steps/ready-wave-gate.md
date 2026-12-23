@@ -10,6 +10,10 @@ keeps its #2830 meaning ("not halted-blocked") and says nothing about
 completion evidence: a runnable plan whose dependencies lack a SUMMARY is not
 DAG-ready.
 
+**Read the whole index.** If any of the step 1 read's output was cut or shortened,
+run that block again with its output sent to a file and read the file to its end
+before filtering: a plan the cut hides would read as one that does not exist.
+
 **Named skip (#4628):** additionally skip any incomplete plan whose `ready` is
 `false` — it has direct dependencies without completion evidence, and
 dispatching it would violate the declared DAG — and report it by name with the

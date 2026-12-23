@@ -69,7 +69,6 @@ PHASE_NUMBER="{phase_number}"
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 PLAN_INDEX=$(cd "$ORCHESTRATOR_WT" && gsd_run query phase-plan-index ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}") || { echo "FATAL: the phase-plan-index re-read failed; stop, never dispatch from an empty index." >&2; exit 1; }
 # `@file:<path>` stands for the JSON in that file (an index over 50,000 characters).
-INDEX_FILE=""
 if [[ "$PLAN_INDEX" == @file:* ]]; then
   INDEX_FILE="${PLAN_INDEX#@file:}"
   PLAN_INDEX=$(cat "$INDEX_FILE") || { echo "FATAL: the phase-plan-index re-read answered with $INDEX_FILE, which cannot be read; stop, never dispatch from it." >&2; exit 1; }
@@ -81,11 +80,15 @@ case "$INDEX_KIND" in
   no-plans) printf '%s\n' "$PLAN_INDEX" >&2; echo "FATAL: the phase-plan-index re-read found no plans; stop, never dispatch from an empty index." >&2; exit 1 ;;
   *) echo "FATAL: the phase-plan-index re-read is not a plan index; stop, never dispatch from it." >&2; exit 1 ;;
 esac
-[ -z "$INDEX_FILE" ] || echo "The plan index is also in $INDEX_FILE: read it there if this output is cut." >&2
+# The index can be long enough for the output to be cut before it is read, so a file holds it too.
+INDEX_COPY=$(mktemp "${TMPDIR:-/tmp}/gsd-plan-index-XXXXXX") && printf '%s\n' "$PLAN_INDEX" > "$INDEX_COPY" && echo "The whole plan index is also in $INDEX_COPY: read it there if this output is cut." >&2
 printf '%s\n' "$PLAN_INDEX"
 ```
 
-The block prints the index; read the plans from that output. Apply § Filtering from step 1 again, the #4628
+The block prints the index, and on stderr the path of a file that holds it too. If any of the output was
+cut or shortened, read that file to its end before filtering (with no path printed, run the block again
+with its output sent to a file): a plan the cut hides would read as one that does not exist, and the run
+could go on to verification without it. Apply § Filtering from step 1 again, the #4628
 readiness skip and the `blocked_by` skip included, then:
 
 - keep only plans in `RUN_SCOPE`;

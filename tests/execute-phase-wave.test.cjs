@@ -1605,6 +1605,13 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.match(doc, /\*\*Waves \(#5966\):\*\* without `--wave` or `--interactive`, the run re-reads the plan index after each wave/);
     assert.match(doc, /On Copilot, which runs plans inline, a run does not re-read to dispatch further waves/);
   });
+
+  test('#5966 row 18: every read of the index has a rule for an output that was cut', () => {
+    assert.match(flat(refresh()), /If any of the output was cut or shortened, read that file to its end before filtering \(with no path printed, run the block again with its output sent to a file\)/);
+    const rule = /cut or shortened, run (?:the|that) block again with its output sent to a file and read the file to its end before filtering/;
+    assert.match(flat(gate()), rule, 'step 1 reads its rules from ready-wave-gate.md');
+    assert.match(flat(partial()), rule, 'the --wave re-read decides whether the phase goes on to verification');
+  });
 });
 
 // ─── #5966 — the wave-boundary re-read fence, run ───────────────────────────────────────────────────────────
@@ -1656,7 +1663,8 @@ function fillFence(fence, { phase, args }) {
 /** The re-read fence, with a `gsd_run` in place of the launcher's. */
 function runRefresh(proj, { phase = '1', args = phase, gsdRun = REAL_GSD_RUN, env = {} } = {}) {
   const script = [gsdRun, fillFence(refreshFence(), { phase, args })].join('\n');
-  return refreshExited(runRefreshShell('-c', [script], { interpreter: 'bash', cwd: proj, env: { ...REFRESH_ENV, ...env } }), 'wave-refresh fence');
+  // TMPDIR is the project, so the copy of the index the block leaves behind goes with it
+  return refreshExited(runRefreshShell('-c', [script], { interpreter: 'bash', cwd: proj, env: { ...REFRESH_ENV, TMPDIR: proj, ...env } }), 'wave-refresh fence');
 }
 
 describe('#5966: the wave-boundary re-read fence, run under bash', () => {
@@ -1737,6 +1745,13 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
   /** A `gsd_run` that answers `phase-plan-index` with `answer` (a shell command) and passes other commands to the real CLI. */
   const answering = (answer) => `gsd_run() { case "$2" in phase-plan-index) ${answer} ;; *) node '${REFRESH_TOOLS}' "$@" ;; esac; }`;
 
+  /** The file the block says holds the index it printed. */
+  function indexCopyOf(r) {
+    const named = /The whole plan index is also in (.+): read it there if this output is cut\./.exec(r.stderr);
+    assert.ok(named, `the block names the file that holds the index: ${r.stderr}`);
+    return named[1];
+  }
+
   /** The index of a one-plan phase whose JSON is `length` characters, padded through the plan's objective. */
   function indexOfLength(length) {
     const doc = (objective) => JSON.stringify({ phase: '01', plans: [{ id: '01-01', objective }] }, null, 2);
@@ -1770,8 +1785,18 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
       const pointer = runRefresh(proj, { gsdRun: answering(`printf '%s' '@file:${file}'`) });
       assert.equal(pointer.exitCode, 0, `${length}: ${pointer.stderr}`);
       assert.equal(pointer.stdout, `${direct}\n`, `${length}: the file's index is printed, not its path`);
-      assert.match(pointer.stderr, /The plan index is also in .*answer\.json/, 'the file is named, in case the output is cut');
+      for (const [label, r] of [['the real CLI', real], ['an @file: answer', pointer]]) {
+        assert.equal(fs.readFileSync(indexCopyOf(r), 'utf8'), `${direct}\n`, `${length}: ${label}: the file named on stderr holds the whole index, in case the output is cut`);
+      }
     }
+  });
+
+  test('an index whose copy cannot be written is still printed, and no file is offered', (t) => {
+    const proj = refreshFixture(t);
+    const r = runRefresh(proj, { gsdRun: `${REAL_GSD_RUN}\nmktemp() { return 1; }` });
+    assert.equal(r.exitCode, 0, `the copy is a convenience, never a condition of the read: ${r.stderr}`);
+    assert.deepEqual(JSON.parse(r.stdout).plans.map((plan) => plan.id), ['01-01']);
+    assert.ok(!r.stderr.includes('The whole plan index is also in'), 'no path is printed for a file that holds nothing');
   });
 
   test('a file path the block cannot read stops it', (t) => {
@@ -1790,7 +1815,7 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     assert.equal(r.exitCode, 1);
     assert.equal(r.stdout, '');
     assert.match(r.stderr, /FATAL: the phase-plan-index re-read found no plans/);
-    assert.ok(!r.stderr.includes('The plan index is also in'), 'a refused answer is not offered as the index');
+    assert.ok(!r.stderr.includes('The whole plan index is also in'), 'a refused answer is not offered as the index');
   });
 
   test('an answer is read as JSON, not by how its lines look', (t) => {
