@@ -32,6 +32,9 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
   const guardModule = require('../hooks/gsd-agent-isolation-guard.js');
   const { ESCALATION_WINDOW_MS, ESCALATION_SKEW_MS, escalationFile, sessionRoot, writeEscalation } = require('../gsd-core/bin/lib/model-escalation.cjs');
   const WIN32 = process.platform === 'win32';
+  // For tests that mock a module in this process to observe or steer the CLI.
+  const spawnsTheCli = process.env.GSD_TEST_CLI_MODE === 'process'
+    && 'GSD_TEST_CLI_MODE=process runs the CLI in a child, which an in-process mock cannot reach';
   // A runGsdTools result that must have succeeded, its error text in the failure.
   const succeeded = (r) => {
     assert.ok(r.success, r.error);
@@ -302,7 +305,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.ok(r.success, r.error);
     return parsedObject(r.output);
   };
-  test('resolve-execution prints no guard warning where the guard does not apply, and one where it applies but the root differs', (t) => {
+  test('resolve-execution prints no guard warning where the guard does not apply, and one where it applies but the root differs', { skip: spawnsTheCli }, (t) => {
     const escalating = { ...ISSUE_CONFIG, dynamic_routing: { ...ISSUE_CONFIG.dynamic_routing, provider_escalation: ['gpt-5'] } };
     const elsewhere = createTempDir('gsd-aig-elsewhere-');
     t.after(() => cleanup(elsewhere));
@@ -339,7 +342,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(quiet.stderr, '', 'positive control: the same run from the project writes no such line');
   });
 
-  test('a guard probe that throws is the guard off: no write failure is reported', (t) => {
+  test('a guard probe that throws is the guard off: no write failure is reported', { skip: spawnsTheCli }, (t) => {
     setup(t);
     const probe = t.mock.method(esc, 'guardApplies', () => { throw new Error('config unreadable'); });
     const warning = t.mock.method(esc, 'formatNotWritten');
@@ -352,7 +355,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(recorded(), true, 'positive control: the probe answers, a record');
   });
 
-  test('the not-written warning prints a hostile resolved model on one line, filtered and capped like the hook reason', (t) => {
+  test('the not-written warning prints a hostile resolved model on one line, filtered and capped like the hook reason', { skip: spawnsTheCli }, (t) => {
     const hostile = `gpt-5\n\u001b[2K FORGED ${'z'.repeat(200)}`;
     const elsewhere = createTempDir('gsd-aig-hostile-');
     t.after(() => cleanup(elsewhere));
@@ -366,7 +369,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.ok(!line.includes('z'.repeat(REASON_INTERPOLATION_MAX_LEN)), 'the model is capped');
   });
 
-  test('the not-written warning prints a hostile session directory name on one line', { skip: WIN32 }, (t) => {
+  test('the not-written warning prints a hostile session directory name on one line', { skip: WIN32 || spawnsTheCli }, (t) => {
     const escalating = { ...ISSUE_CONFIG, dynamic_routing: { ...ISSUE_CONFIG.dynamic_routing, provider_escalation: ['gpt-5'] } };
     const parent = createTempDir('gsd-aig-hostile-dir-');
     t.after(() => cleanup(parent));
@@ -379,7 +382,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.doesNotMatch(warning.mock.calls[0].result, /\p{Cc}/u, 'the directory name is filtered: no line break or escape byte');
   });
 
-  test('a --cwd naming the session project through a symlink still records and prints no warning', { skip: WIN32 }, (t) => {
+  test('a --cwd naming the session project through a symlink still records and prints no warning', { skip: WIN32 || spawnsTheCli }, (t) => {
     const escalating = { ...ISSUE_CONFIG, dynamic_routing: { ...ISSUE_CONFIG.dynamic_routing, provider_escalation: ['gpt-5'] } };
     const parent = createTempDir('gsd-aig-link-');
     t.after(() => cleanup(parent));
@@ -871,9 +874,6 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(evaluate(inSession('haiku', 'sess-upper')).action, 'allow');
   });
 
-  const spawnsTheCli = process.env.GSD_TEST_CLI_MODE === 'process'
-    && 'GSD_TEST_CLI_MODE=process runs the CLI in a child, which the in-process Module._load mock cannot reach';
-
   test('init --ws still runs when the guard module cannot load', { skip: spawnsTheCli }, (t) => {
     setupCarry(t, ISSUE_CONFIG, 'sess-noload');
     const Module = require('node:module');
@@ -1016,7 +1016,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(recorded(), true, 'positive control: a claude runtime');
   });
 
-  test('init --ws without a session id records nothing and leaves the init output unchanged', (t) => {
+  test('init --ws without a session id records nothing and leaves the init output unchanged', { skip: spawnsTheCli }, (t) => {
     const warning = t.mock.method(esc, 'formatNotRecorded');
     // The init output and the workstream names it warned about.
     const run = (session) => {
