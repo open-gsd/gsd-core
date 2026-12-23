@@ -20011,13 +20011,15 @@ ${HEADER}
     assert.equal(read(), after, 'a second complete changes nothing');
   });
 
+  const unrecorded = () => write(read().replaceAll('| 1/1 | Complete | 2026-01-01 |', '| 0/1 | In Progress | - |'));
   for (const [label, withColumn, rows] of [
     ['a `-` Milestone cell', true, [['3. C', '-']]],
-    ['two rows of the phase', true, [['3. C', '-'], ['3. C', 'v4.0']]],
+    ['two rows naming the current milestone', true, [['3. C', 'v4'], ['3. C', 'v4.0']]],
     ['no Milestone column', false, [['3. C']]],
   ]) {
     test(`[grouped] complete with ${label} outside the milestone sections leaves the table and warns`, () => {
       groupedRoadmap(withColumn, rows);
+      unrecorded();
       const before = tableRows();
       const { result } = complete('3');
       assert.deepEqual(tableRows(), before);
@@ -20033,7 +20035,78 @@ ${HEADER}
     fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v4.0\n---\n# State\n\n**Current Phase:** 03\n**Status:** Executing\n');
   };
 
-  for (const cell of ['Core', 'M4', '-', '', 'v4', '4.0', 'v4.0 Core', '[v4.0](#v40)', '**v4.0**', '`v4.0`']) {
+  for (const [label, withColumn, rows] of [
+    ['a `-` Milestone cell', true, [['3. C', '-']]],
+    ['two rows naming no milestone', true, [['3. C', '-'], ['3. C', 'Core']]],
+    ['no Milestone column', false, [['3. C']]],
+  ]) {
+    test(`[grouped] complete with ${label} already recording the completion reports nothing`, () => {
+      groupedRoadmap(withColumn, rows);
+      const before = tableRows();
+      const { result } = complete('3');
+      assert.deepEqual(tableRows(), before);
+      assert.ok(!('progress_table' in result), JSON.stringify(result));
+      assert.ok(!(result.warnings ?? []).some((w) => /Progress table/.test(w)), JSON.stringify(result.warnings));
+    });
+  }
+
+  for (const [label, cell] of [['the plan count', '| 0/1 | Complete | 2026-01-01 |'], ['the status', '| 1/1 | In Progress | 2026-01-01 |'], ['the date', '| 1/1 | Complete | - |']]) {
+    test(`[grouped] a row that differs only in ${label} is still reported`, () => {
+      groupedRoadmap(true, [['3. C', '-']]);
+      write(read().replace('| 1/1 | Complete | 2026-01-01 |', cell));
+      assert.equal(complete('3').result.progress_table, 'not updated');
+    });
+  }
+
+  // A row naming the current milestone is the phase's row, ahead of one that names none.
+  for (const unnamed of ['-', 'Core']) {
+    test(`[grouped] outside the sections, the row naming the current milestone is updated beside a "${unnamed}" row`, () => {
+      groupedRoadmap(true, [['3. C', unnamed], ['3. C', 'v4.0']]);
+      unrecorded();
+      const other = tableRows()[0];
+      assert.ok(!('progress_table' in complete('3').result));
+      assert.equal(tableRows()[0], other);
+      assert.deepEqual(cells(tableRows()[1]), ['3. C', 'v4.0', '1/1', 'Complete', TODAY]);
+    });
+
+    test(`[grouped] inside the window, the row naming the current milestone is updated beside a "${unnamed}" row`, () => {
+      inWindow(unnamed);
+      write(`${read().trimEnd()}\n| 3. C | v4.0 | 0/1 | In Progress | - |\n`);
+      const other = tableRows()[0];
+      assert.ok(!('progress_table' in complete('3').result));
+      assert.equal(tableRows()[0], other);
+      assert.deepEqual(cells(tableRows()[1]), ['3. C', 'v4.0', '1/1', 'Complete', TODAY]);
+    });
+  }
+
+  // Sibling milestones that differ only by a suffix, with the table outside the sections and inside the current one.
+  const siblings = (inside) => {
+    write('# Roadmap\n\n## v8.0-A Old (Shipped)\n\n- [x] **Phase 3: Old**\n\n## v8.0-B Current (In Progress)\n\n'
+      + `${BASE_LIST.join('\n')}\n\n### Phase 3: C\n**Goal**: c\n**Plans**: 1 plans\n\n`
+      + (inside ? '' : '## v5.0 Later (Planned)\n\n- [ ] **Phase 9: Nine**\n\n')
+      + '## Progress\n\n| Phase | Milestone | Plans Complete | Status | Completed |\n|---|---|---|---|---|\n| 3. Old | v8.0-A | 5/5 | Complete | 2025-01-01 |\n');
+    fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v8.0-B\n---\n# State\n\n**Current Phase:** 03\n**Status:** Executing\n');
+  };
+  for (const inside of [false, true]) {
+    const where = inside ? 'inside the current section' : 'outside the sections';
+
+    test(`[grouped] ${where}, a sibling milestone's row is left and the current milestone gets its own`, () => {
+      siblings(inside);
+      const older = tableRows()[0];
+      assert.equal(complete('3').result.progress_table, 'updated');
+      assert.ok(tableRows().includes(older));
+      assert.deepEqual(cells(tableRows().find((l) => l !== older)), ['3. C', 'v8.0-B', '1/1', 'Complete', TODAY]);
+    });
+
+    test(`[grouped] ${where}, phase insert labels the new row with the current milestone, not its sibling`, () => {
+      siblings(inside);
+      assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
+      assert.equal(cells(tableRows().find((l) => l.includes('3.1. Gate')))[1], 'v8.0-B');
+    });
+  }
+
+  for (const cell of ['Core', 'M4', '-', '', 'v4', '4.0', 'v4.0 Core', '[v4.0](#v40)', '**v4.0**', '`v4.0`',
+    '4.5 weeks', '12.5%', 'Q1 2026.1', '3.0 Core', '<a href="v3.0">Core</a>', 'v4.0-beta', 'v4.0rc1']) {
     test(`[grouped] a row with Milestone cell "${cell}" is the phase's row, updated in place`, () => {
       inWindow(cell);
       assert.ok(!('progress_table' in complete('3').result));
@@ -20041,7 +20114,46 @@ ${HEADER}
     });
   }
 
-  for (const cell of ['v3.0', '3.0', 'v3', '**v3.0**', '[v3.0](#v30)', 'v3.0 Legacy']) {
+  // Whole tokens: the number and its suffix are compared together, and `v4` equals `v4.0` only without a suffix.
+  for (const [current, expected, cellsUnderTest] of [
+    ['v4.0', 'this', ['v4', 'V4.0', 'v4.0.0', '4.0', '4', '**4.0**', '[v4.0](ms/v3.0.md)', 'v3.0 / v4.0']],
+    ['v4.0', 'unnamed', ['v4.0-beta', 'v4.0rc1', 'v4.0-A', 'v4.x', '3', '2026', '4.5 weeks', '12.5%', 'Q1 2026.1', '3.0 Core', '<a href="v3.0">Core</a>']],
+    ['v4.0', 'other', ['v4.0.1', 'v4.1b', 'v3.0x', 'v10.0', '3.0', '__v3.0__', 'v3.0.', 'Core v3.0']],
+    ['v1.0', 'other', ['v10.0']],
+    ['v1.1', 'other', ['v1.10']],
+    ['v8.0-B', 'this', ['v8.0-B', 'V8.0-b']],
+    ['v8.0-B', 'other', ['v8.0-A']],
+    ['v8.0-B', 'unnamed', ['v8.0', '8.0']],
+    ['v8.0', 'unnamed', ['v8.0-B']],
+    ['Core', 'this', ['Core', '**Core**']],
+    ['Core', 'unnamed', ['v3.0', '-', '']],
+  ]) {
+    test(`[grouped] seen from "${current}", these Milestone cells are "${expected}"`, () => {
+      const { milestoneCellRelation } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
+      for (const cell of cellsUnderTest) assert.equal(milestoneCellRelation(cell, current), expected, cell);
+    });
+  }
+
+  test('[property] a whole version token equals itself in every decoration and a different one is never `this`', () => {
+    const { milestoneCellRelation } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
+    const token = fc.record({
+      numbers: fc.array(fc.integer({ min: 0, max: 20 }), { minLength: 1, maxLength: 3 }),
+      suffix: fc.constantFrom('', '-A', '-B', '-beta', '-beta.1', 'rc1', 'b'),
+    });
+    const spell = ({ numbers, suffix }) => `v${numbers.join('.')}${suffix}`;
+    // `v4` and `v4.0` are one token when neither has a suffix.
+    const identity = ({ numbers, suffix }) => (suffix === '' ? numbers.join('.').replace(/(\.0)+$/, '') : `${numbers.join('.')}${suffix.toLowerCase()}`);
+    const decoration = fc.constantFrom(
+      (t) => t, (t) => `**${t}**`, (t) => `__${t}__`, (t) => `\`${t}\``, (t) => `[${t}](ms/v99.md)`,
+      (t) => `<b>${t}</b>`, (t) => `${t} (current)`, (t) => `Core ${t}`, (t) => `${t}.`,
+    );
+    fc.assert(fc.property(token, token, decoration, (a, b, decorate) => {
+      assert.equal(milestoneCellRelation(decorate(spell(a)), spell(a)), 'this');
+      if (identity(a) !== identity(b)) assert.notEqual(milestoneCellRelation(decorate(spell(a)), spell(b)), 'this');
+    }));
+  });
+
+  for (const cell of ['v3.0', '3.0', 'v3', '**v3.0**', '[v3.0](#v30)', 'v3.0 Legacy', 'v4.0.1', 'v10.0']) {
     test(`[grouped] a row with Milestone cell "${cell}" is another milestone's and stays byte-identical`, () => {
       inWindow(cell);
       const other = tableRows()[0];

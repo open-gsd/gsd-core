@@ -294,22 +294,36 @@ node gsd-tools.cjs phase remove <phase> [--force]
 # (#6643) A phase with no Progress table row (an insert from before #6506, a hand-edited ROADMAP.md) gets one,
 # in phase order and in the table's own id spelling, named from the phase's checklist entry (else its `### Phase N:`
 # heading, with tags such as `(INSERTED)` stripped, else its directory slug), with its plan count (under `Plans
-# Complete`, or a bare `Plans` column when the header has no `Plans Complete`), `Complete` and today's date, padded to the cell widths of a column-aligned table (a name wider than its column widens the column: the header, the delimiter row and every row are re-padded to match); `progress_table` is "updated" then. A milestone-grouped table (a `Milestone` column), also under a `## Progress` section outside every milestone section,
-# takes the row with the current milestone in that column, ordered among that milestone's rows.
-# A row with the phase's id belongs to another milestone, and is neither matched nor rewritten, only when its `Milestone` cell
-# holds a different version (`v3.0`, `3.0`, `v3`, also linked, bold, backticked or followed by a name; `v4` equals `v4.0`);
-# every other cell (empty, `-`, `Core`, `M4`) is the phase's row.
-# A phase belongs to the current milestone only through its own checklist entry or `### Phase N:` heading there, never a prose mention.
-# An existing row in a section outside every milestone section is updated only when the table has a `Milestone` column and
-# exactly one row is the phase's row, with a cell naming the current milestone; otherwise it is left as written,
-# `progress_table` is "not updated" and `warnings[]` names the phase.
+# Complete`, or a bare `Plans` column when the header has no `Plans Complete`), `Complete` and today's date, padded to
+# the cell widths of a column-aligned table (a name wider than its column widens the column: the header, the delimiter
+# row and every row are re-padded to match); `progress_table` is "updated" then. A milestone-grouped table (a
+# `Milestone` column), also under a `## Progress` section outside every milestone section, takes the row with the
+# current milestone in that column, ordered among that milestone's rows.
+# A row with the phase's id belongs to another milestone, and is neither matched nor rewritten, only when its
+# `Milestone` cell clearly holds a different version. A version is a whole token: `v`, digits and dots, and any suffix
+# (`v3.0`, `v4.1b`, `v8.0-A`), also linked, bold, backticked or beside a name; a number without `v` counts only when it
+# is the whole cell (`3.0`); text inside an HTML tag and a link's url are not read. `v4` equals `v4.0` only when neither
+# has a suffix, and `v8.0-A` is another milestone's when the current one is `v8.0-B`.
+# Every other cell is the phase's row: empty, `-`, `Core`, `M4`, `4.5 weeks`, `12.5%`, `3.0 Core`, or the current
+# number with a suffix on one side only (`v8.0` when the current milestone is `v8.0-B`). When one row of the phase names
+# the current milestone and another names none, the one that names it is the phase's row.
+# A phase belongs to the current milestone only through its own checklist entry or `### Phase N:` heading there, never a
+# prose mention.
+# An existing row in a section outside every milestone section is updated only when the table has a `Milestone` column
+# and exactly one row is the phase's row, with a cell naming the current milestone; otherwise it is left as written.
+# Unless it already reads the plan count, `Complete` and a date, `progress_table` is then "not updated" and
+# `warnings[]` names the phase.
 # When the table cannot take a row (milestone-grouped where ROADMAP.md has no section for the current milestone, the
-# phase is not in it, or `Phase` is not the first column;
-# or malformed) `progress_table` is "not updated" and `warnings[]` names the phase. `progress_table` is absent when the
-# phase's row already existed (and the writers found it) or the ROADMAP.md has no Progress table. A row counts as the phase's row in any of the
-# spellings the readers count: `N`, `N.`, `N:`, `Phase N`, `Phase N.`, `Phase N:`, each optionally followed by a name
-# (`roadmap update-plan-progress` finds the row by the same spellings). The readers also count a `N-NN` cell under a convention without `-NN` ids as phase `N` (`3-01. C` is phase 3 under the default convention, `leadingInteger`); the writers cannot find such a cell, so `phase complete 3` appends no second row, leaves the row as written, reports `progress_table` "not updated" and `warnings[]` names the row. The row is ordered by phase id under the
-# project's convention: `3-02` between `3-01` and `4-01` under milestone-prefixed, `3` before `3A`, `2` before `2FA`.
+# phase is not in it, or `Phase` is not the first column; or malformed) `progress_table` is "not updated" and
+# `warnings[]` names the phase. `progress_table` is absent when nothing is to be reported: the phase's row was updated
+# in place or already recorded the completion, or ROADMAP.md has no Progress table.
+# A row counts as the phase's row in any of the spellings the readers count: `N`, `N.`, `N:`, `Phase N`, `Phase N.`,
+# `Phase N:`, each optionally followed by a name (`roadmap update-plan-progress` finds the row by the same spellings).
+# The readers also count a `N-NN` cell under a convention without `-NN` ids as phase `N` (`3-01. C` is phase 3 under the
+# default convention, `leadingInteger`); the writers cannot find such a cell, so `phase complete 3` appends no second
+# row, leaves the row as written, reports `progress_table` "not updated" and `warnings[]` names the row.
+# The row is ordered by phase id under the project's convention: `3-02` between `3-01` and `4-01` under
+# milestone-prefixed, `3` before `3A`, `2` before `2FA`.
 node gsd-tools.cjs phase complete <phase>
 
 # Evaluate HUMAN-UAT results for a phase (markdown-aware; ignores false-positive contexts)

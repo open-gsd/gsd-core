@@ -130,24 +130,60 @@ export function normalizeMilestoneToken(value: unknown): string {
   return first.replace(/^[*_`]+|[*_`:,;]+$/g, '').replace(/^v/i, '').toLowerCase();
 }
 
-/** The versions a `Milestone` value holds (`v3`, `v3.0`, `3.0`; a link's url is not read), with `v4` equal to `v4.0`. */
-function milestoneVersionsIn(value: string): string[] {
-  const text = value.replace(/\]\([^)]*\)/g, ']');
-  return (text.match(/(?<![A-Za-z0-9.])(?:v\d+(?:\.\d+)*|\d+(?:\.\d+)+)(?![A-Za-z0-9])/gi) ?? [])
-    .map((v) => v.replace(/^v/i, '').split('.').map(Number).join('.').replace(/(\.0)+$/, ''));
+/** One whole version token: `base` is its number with trailing `.0`s dropped, `id` the text two equal tokens share. */
+interface MilestoneVersion {
+  id: string;
+  base: string;
+  suffix: string;
+}
+
+/** `v`, digits and dots, then the suffix (`-A`, `-beta`, `rc1`, `b`); no part of a token matches on its own. */
+const V_VERSION_RE = /(?<![A-Za-z0-9.])v(\d+(?:\.\d+)*)((?:[A-Za-z0-9]|[-+._](?=[A-Za-z0-9]))*)/gi;
+
+function milestoneVersion(digits: string, suffix: string): MilestoneVersion {
+  const numbers = digits.split('.').map(Number).join('.');
+  const base = numbers.replace(/(\.0)+$/, '');
+  // `v4` equals `v4.0` only when neither has a suffix.
+  const tail = suffix.toLowerCase();
+  return { id: tail === '' ? base : `${numbers}${tail}`, base, suffix: tail };
+}
+
+/** A value with HTML tags and link urls taken out, and what is left of it once bold, backticks and brackets go too. */
+function readableMilestoneValue(value: string): { text: string; whole: string } {
+  const text = value.replace(/<[^<>]*>/g, ' ').replace(/\]\([^)]*\)/g, ']');
+  return { text, whole: text.replace(/[*_`~[\]]/g, '').trim() };
+}
+
+/** The versions a `Milestone` value holds: every `v` token, else the whole value when it is a dotted number (`3.0`). */
+function milestoneVersionsIn(value: string): MilestoneVersion[] {
+  const { text, whole } = readableMilestoneValue(value);
+  // Emphasis underscores are not part of a token, and would hide the `v` behind them (`__v3.0__`).
+  const named = [...text.replace(/(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])/g, ' ').matchAll(V_VERSION_RE)].map((m) => milestoneVersion(m[1], m[2]));
+  if (named.length > 0) return named;
+  return /^\d+(?:\.\d+)+$/.test(whole) ? [milestoneVersion(whole, '')] : [];
 }
 
 /**
  * #6643: which milestone a Progress row's `Milestone` cell names, seen from `current`: `this` one, an `other` one (only a
- * cell holding a different version), or none it can be told apart by (`unnamed`: empty, `-`, `Core`, `M4`).
+ * cell that clearly holds a different version), or none it can be told apart by (`unnamed`: empty, `-`, `Core`, `M4`,
+ * `4.5 weeks`, or the current number with a suffix on one side only, `v8.0` from `v8.0-B`).
  */
 export function milestoneCellRelation(cell: string | undefined, current: string): 'this' | 'other' | 'unnamed' {
-  const token = normalizeMilestoneToken(cell);
-  if (token !== '' && token === normalizeMilestoneToken(current)) return 'this';
-  const named = milestoneVersionsIn(cell ?? '');
-  if (named.length === 0) return 'unnamed';
   const [want] = milestoneVersionsIn(current);
-  return want !== undefined && named.includes(want) ? 'this' : 'other';
+  if (want === undefined) {
+    const token = normalizeMilestoneToken(cell);
+    return token !== '' && token === normalizeMilestoneToken(current) ? 'this' : 'unnamed';
+  }
+  const named = milestoneVersionsIn(cell ?? '');
+  if (named.some((v) => v.id === want.id)) return 'this';
+  if (named.length === 0) {
+    // A lone integer (`4`) is read only as the current milestone's own number, never as another's.
+    const { whole } = readableMilestoneValue(cell ?? '');
+    return want.suffix === '' && /^\d+$/.test(whole) && milestoneVersion(whole, '').id === want.id ? 'this' : 'unnamed';
+  }
+  return named.some((v) => v.base === want.base && (v.suffix === '' || want.suffix === '' || v.suffix === want.suffix))
+    ? 'unnamed'
+    : 'other';
 }
 
 /**

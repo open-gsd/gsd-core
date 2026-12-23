@@ -144,7 +144,7 @@ const {
 import phaseLifecycleMod = require('./phase-lifecycle.cjs');
 const { deriveProgressFromRoadmap: deriveProgressFromRoadmapForIntent, clampPercent: clampPercentForIntent } = phaseLifecycleMod;
 // #5761: the Progress table locator and milestone-identity helpers live in their one owner.
-import { locateRoadmapProgress, editRoadmapProgress, findProgressSection, isProgressHeadingTitle, milestoneVersionOf, normalizeMilestoneToken, milestoneCellRelation, parseProgressPhaseCell,PHASE_CELL_LEAD_SRC, progressPhaseCellRe, progressRowPhaseId, milestoneProgressSource } from './roadmap-progress.cjs';
+import { locateRoadmapProgress, editRoadmapProgress, findProgressSection, isProgressHeadingTitle, milestoneVersionOf, normalizeMilestoneToken, milestoneCellRelation, parseProgressPhaseCell, PHASE_CELL_LEAD_SRC, progressPhaseCellRe, progressRowPhaseId, milestoneProgressSource } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-workspace.cjs is an export= CommonJS module
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module
@@ -7519,10 +7519,22 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           || phaseDisplayNameFromRoadmap(originalMilestoneScope, phaseNum) !== null
           ? currentMilestoneName(originalRoadmapContent, ctx)
           : null;
-        const ownMilestone = (cell: string | undefined): boolean =>
-          rowMilestone === null || milestoneCellRelation(cell, rowMilestone) !== 'other';
-        const rowMatch = (row: Record<string, string>): boolean =>
-          phaseCellRe.test((row['Phase'] ?? '').trim()) && ownMilestone(row['Milestone']);
+        const relationOf = (cell: string | undefined): 'this' | 'other' | 'unnamed' =>
+          rowMilestone === null ? 'unnamed' : milestoneCellRelation(cell, rowMilestone);
+        const ownMilestone = (cell: string | undefined): boolean => relationOf(cell) !== 'other';
+        const isPhaseRow = (row: Record<string, string>): boolean => phaseCellRe.test((row['Phase'] ?? '').trim());
+        const rowMatch = (row: Record<string, string>): boolean => isPhaseRow(row) && ownMilestone(row['Milestone']);
+        // The writers' row finder over `text`: when a row of the phase names the current milestone, that row alone is the
+        // phase's row, and a row that names none (`Core`, `-`) is not rewritten beside it.
+        const phaseRowIn = (text: string): ((row: Record<string, string>) => boolean) => {
+          const namesCurrent = (row: Record<string, string>): boolean => isPhaseRow(row) && relationOf(row['Milestone']) === 'this';
+          let named = false;
+          updateTableCell(text, (row) => {
+            named ||= namesCurrent(row);
+            return false;
+          }, 'Phase', (current) => current);
+          return named ? namesCurrent : rowMatch;
+        };
         const dateShape = /^\d{4}-\d{2}-\d{2}$/;
 
         // #5165: a ROADMAP whose checklist box was never ticked (or has none) but
@@ -7716,11 +7728,12 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // The Plans Complete/Status/Completed cell updates of the phase's row, inside a milestone window or outside every one.
         const updateProgressRow = (scoped: string): string => {
           let text = scoped;
-          const plansResult = updateTableCell(text, rowMatch, 'Plans Complete', ` ${summaryCount}/${planCount} `);
+          const phaseRow = phaseRowIn(scoped);
+          const plansResult = updateTableCell(text, phaseRow, 'Plans Complete', ` ${summaryCount}/${planCount} `);
           if (plansResult.ok) text = plansResult.value;
 
           // #5165, #6170: the Status cell keeps its prose (rule in `rewriteRoadmapStatusCell`); token-less prose becomes `Complete - <prose>`.
-          const statusResult = updateTableCell(text, rowMatch, 'Status', (current) => {
+          const statusResult = updateTableCell(text, phaseRow, 'Status', (current) => {
             const complete = toRoadmapStatusCell(PHASE_STATUS.COMPLETE);
             return rewriteRoadmapStatusCell(current, complete) ?? ` ${escapeCell(`${complete} - ${current}`)} `;
           });
@@ -7733,25 +7746,32 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           // findTableWithColumns (which requires the WHOLE table to parse —
           // a ragged SIBLING row elsewhere used to silently no-op this
           // row's date stamp too).
-          const completedResult = updateTableCell(text, rowMatch, 'Completed', (current) =>
+          const completedResult = updateTableCell(text, phaseRow, 'Completed', (current) =>
             dateShape.test(current.trim()) ? current : ` ${today} `);
           if (completedResult.ok) text = completedResult.value;
 
           return text;
         };
+        // A row that already reads as this completion would leave it: the plan count, `Complete` and a date.
+        const isRecorded = (row: Record<string, string>): boolean =>
+          (row['Plans Complete'] ?? row['Plans'] ?? '').replace(/\s+/g, '') === `${summaryCount}/${planCount}`
+          && parseRoadmapStatusCell(row['Status']) === WIRE_STATUS.COMPLETE
+          && dateShape.test((row['Completed'] ?? '').trim());
         // #6643: a table outside every milestone section (where `phase add`/`insert` write) takes the missing row, or has
-        // the phase's one row updated when that row names the current milestone; any other existing row is reported.
+        // the phase's one row updated when that row names the current milestone; any other existing row is reported
+        // unless it already records the completion.
         const writeOutsideRow = (scoped: string, windowText: string): string => {
           const appended = appendMissingRow(scoped, windowText);
           if (appended !== scoped) return appended;
-          const found: (string | undefined)[] = [];
+          const phaseRow = phaseRowIn(scoped);
+          const found: Record<string, string>[] = [];
           updateTableCell(scoped, (row) => {
-            if (rowMatch(row)) found.push(row['Milestone']);
+            if (phaseRow(row)) found.push({ ...row });
             return false;
           }, 'Phase', (current) => current);
           if (found.length === 0) return scoped;
-          if (found.length === 1 && rowMilestone !== null && milestoneCellRelation(found[0], rowMilestone) === 'this') return updateProgressRow(scoped);
-          progressRowLeft = true;
+          if (found.length === 1 && relationOf(found[0]['Milestone']) === 'this') return updateProgressRow(scoped);
+          if (!found.every(isRecorded)) progressRowLeft = true;
           return scoped;
         };
         // #6643: whether a milestone window holds the Progress section; when none does, the append runs on the whole ROADMAP.
@@ -8764,8 +8784,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     is_last_phase: isLastPhase,
     date: today,
     roadmap_updated: roadmapUpdated,
-    // #6643: ADDITIVE — `progress_table` is present only when the phase had no Progress row: `updated` when one was appended
-    // (the #6506 vocabulary), `not updated` when the table could not take it; absent when the phase already had its row.
+    // #6643: ADDITIVE — `progress_table` is `updated` when a missing row was appended (the #6506 vocabulary), `not updated`
+    // when the table could not take one or an existing row was left without the completion (see `warnings[]`), else absent.
     ...(progressRowAdded ? { progress_table: 'updated' } : progressRowSkipped || progressRowUnwritableCell !== null || progressRowLeft ? { progress_table: 'not updated' } : {}),
     state_updated: stateUpdated,
     requirements_updated: requirementsUpdated,
