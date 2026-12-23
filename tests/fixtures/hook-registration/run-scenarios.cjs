@@ -144,8 +144,12 @@ function runOne(rt, spec, apply = applySettingsJsonHooks) {
       stdout += sep + res.stdout;
       stderr += sep + res.stderr;
     }
-    const norm = (s) => s.split(targetDir).join('<TARGET>');
-    return { settings: JSON.parse(norm(JSON.stringify(settings))), stdout: norm(stdout), stderr: norm(stderr) };
+    // A Windows path shows up as is, with forward slashes (the installer's commands),
+    // and, in JSON text, with its backslashes escaped.
+    const slashed = targetDir.split('\\').join('/');
+    const norm = (s, native = targetDir) => s.split(native).join('<TARGET>').split(slashed).join('<TARGET>');
+    const inJson = JSON.stringify(targetDir).slice(1, -1);
+    return { settings: JSON.parse(norm(JSON.stringify(settings), inJson)), stdout: norm(stdout), stderr: norm(stderr) };
   } finally {
     fs.rmSync(targetDir, { recursive: true, force: true });
   }
