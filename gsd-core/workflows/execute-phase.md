@@ -1057,7 +1057,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
    - Check `gsd_run check evaluation-scope --plan "{phase}-{plan}" --commits-only --raw` returns `commits` with ≥1 entry (commits on THIS branch only — #5164; a commit that lives only on another branch does not satisfy the check; exit `69` means the scope could not be resolved, which fails the spot-check, never "no commits yet")
    - Check for `## Self-Check: FAILED` marker
 
-   If ANY spot-check fails: report which plan failed, route to failure handler — ask "Retry plan?" or "Continue with remaining waves?"
+   If ANY spot-check fails: report which plan failed, route to failure handler — ask "Retry plan?" or "Continue with remaining waves?" (no Continue if the whole wave failed)
 
    If pass:
    ```
@@ -1087,14 +1087,14 @@ increases monotonically across waves. `{status}` is `complete` (success),
    **Step 7.2 — `class == "classify-handoff-bug"`:**
    If error contains `classifyHandoffIfNeeded is not defined`, treat as Claude runtime bug. Run the same step-5 spot-checks; PASS => treat as success, FAIL => fall through.
    **Step 7.3 — `class == "unknown-failure"`:**
-   Report failed plan and ask Continue/Stop; continuing never dispatches its dependents in this run (#4628; `wave-refresh.md`).
+   Report failed plan and ask Continue/Stop (no Continue if the whole wave failed); continuing never dispatches its dependents in this run (#4628).
 
 @~/.claude/gsd-core/references/execute-phase-quota-recovery.md
 
 @~/.claude/gsd-core/references/execute-phase-between-wave-reset.md
 
 8. **Execute checkpoint plans between waves** — see `<checkpoint_handling>`.
-9. **Proceed to next wave.** Without `WAVE_FILTER`, read and follow `execute-phase/steps/wave-refresh.md` (#5966): it re-reads the index and decides what follows each wave.
+9. **Proceed to next wave.** Without `WAVE_FILTER`, read and follow `execute-phase/steps/wave-refresh.md` (#5966).
 </step>
 <step name="checkpoint_handling">
 Plans with `autonomous: false` require user interaction.

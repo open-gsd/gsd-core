@@ -1465,8 +1465,13 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.match(text, /a checkpoint is still awaiting the user's response/, 'checkpoint stop');
     assert.match(text, /a failure is unresolved: a plan of the finished wave failed, and neither a retry completed it nor the user chose to continue at step 6 or 7/,
       'unresolved-failure stop, with its retry and Continue exceptions');
-    assert.match(text, /every plan of the finished wave failed: `failure_handling`'s systemic stop/,
-      'the systemic all-failed stop agrees with failure_handling');
+    assert.match(text, /every plan of the finished wave failed and no retry completed one: `failure_handling`'s systemic stop\. Steps 6 and 7\.3 offer no Continue for such a wave/,
+      'the systemic all-failed stop agrees with failure_handling, and a retry that succeeded is not stopped');
+    assert.ok(!/whatever was chosen/.test(text), 'the stop must not override a choice the user was offered');
+    const host = flat(workflow());
+    assert.match(host, /ask "Retry plan\?" or "Continue with remaining waves\?" \(no Continue if the whole wave failed\)/,
+      'step 6 must not offer a Continue the refresh cannot honour');
+    assert.match(host, /ask Continue\/Stop \(no Continue if the whole wave failed\)/, 'nor step 7.3');
     assert.match(text, /Stop on no progress:\*\* the refreshed selection is empty while an incomplete plan in `RUN_SCOPE` remains/,
       'no-progress stop');
     assert.match(text, /it can never select the same plans again/,
@@ -1597,7 +1602,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'a successful retry must not stop the run on dependents that became ready');
     assert.ok(!/continuing may cascade into dependent plan failures/.test(content),
       'step 7.3 must not imply continuing dispatches dependents of a failed plan');
-    assert.match(flat(content), /continuing never dispatches its dependents in this run \(#4628; `wave-refresh\.md`\)/);
+    assert.match(flat(content), /continuing never dispatches its dependents in this run \(#4628\)/);
   });
 
   test('#5966 row 12: COMMANDS.md states the plain-run behaviour and its exclusions', () => {
