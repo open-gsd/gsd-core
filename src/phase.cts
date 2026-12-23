@@ -8148,6 +8148,20 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           && isStatePastPhase(originalStateContent, phaseNum, statePath, phaseConvention);
         let stateContent = originalStateContent;
 
+        // #6996: the claim can still name this phase while another begin-phase moved Current
+        // Position; warn before the transition below overwrites it.
+        const positionPhase = stateMod.readPositionPhase(ctx, originalStateContent);
+        if (!milestoneConflict && !stateAlreadyPast && positionPhase !== null && comparePhaseNum(positionPhase, phaseNum) !== 0) {
+          milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase);
+          if (milestoneConflict) {
+            const message =
+              `milestone lock conflict (#3311): STATE.md's Current Position names phase ${positionPhase} while phase ` +
+              `${phaseNum} is being completed, and a live milestone claim exists — verify Current Position before trusting it`;
+            warnings.push(message);
+            process.stderr.write(`[gsd-tools] WARNING: ${message}.\n`);
+          }
+        }
+
         // ADR-1769 Phase 3: the STATE.md field-update policy (Current Phase
         // shape/name, Status, Current Plan, Last Activity + Description, and
         // the Completed/Total Phases + Progress percent block) now dispatches

@@ -34,8 +34,9 @@
  *   equal to the caller's never conflicts (one orchestrating session may
  *   re-target its own claim). A null session key never counts as "same" as
  *   anything, so headless parallel phases are still detected. The one
- *   exception is advance-plan (checkMilestonePosition), which reports ANY
- *   live claim/position phase mismatch regardless of session — a session's
+ *   exception is checkMilestonePosition (advance-plan, and phase.complete
+ *   when the position names another phase), which reports ANY live
+ *   claim/position phase mismatch regardless of session — a session's
  *   own legitimate re-targeting goes through begin-phase, which keeps the
  *   claim in sync, so a same-session mismatch is just as anomalous.
  * - On conflict the existing claim is LEFT INTACT (not stolen): as long as two
@@ -211,8 +212,8 @@ export function claimMilestonePhase(ctx: ProjectContext, phase: string, nowMs?: 
 }
 
 /**
- * advance-plan entry point: `positionPhase` is the phase STATE.md's Current
- * Position currently names.
+ * advance-plan and phase.complete entry point: `positionPhase` is the phase
+ * STATE.md's Current Position currently names.
  *
  * A live claim naming a DIFFERENT phase means the position was moved away from
  * the claimed phase without a matching begin-phase — the #3311 flip — and is

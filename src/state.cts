@@ -1247,6 +1247,13 @@ function unsummarizedPlansForPositionPhase(
   return scanOutstanding(phasesDir, retry.matches[0]);
 }
 
+/** The phase id `## Current Position` names; the milestone-lock checks compare the claim against it. */
+function readPositionPhase(ctx: ProjectContext, content: string): string | null {
+  const body = stripFrontmatter(content);
+  const scope = matchCurrentPositionSection(body) ?? body;
+  return parseProsePhaseField(stateExtractField(scope, 'Phase'), resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx)).phase;
+}
+
 function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStateAdvancePlan');
   const statePath = planningPaths(ctx).state;
@@ -1289,9 +1296,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     // claim: a mismatch means another session moved the single-slot position
     // away from the claimed phase (the #3311 flip) and must be surfaced, not
     // silently absorbed.
-    const body = stripFrontmatter(content);
-    const positionScope = matchCurrentPositionSection(body) ?? body;
-    const positionPhase = parseProsePhaseField(stateExtractField(positionScope, 'Phase'), resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx)).phase;
+    const positionPhase = readPositionPhase(ctx, content);
     // #4093: a Current Position section with ZERO labeled fields has no
     // `Phase:` line either; frontmatter `current_phase` is the documented
     // survivor of body drift (the reporter's document still carried it, and
@@ -8680,6 +8685,7 @@ export = {
   // FIELD_CLASSIFICATION, exposed so a parity test can pin that every
   // `preserve-when-unchanged` row has a label here.
   _FRONTMATTER_KEY_TO_BODY_LABEL: FRONTMATTER_KEY_TO_BODY_LABEL,
+  readPositionPhase,
   // Test seam (ADR-3473 §8.7, #3872): the transaction diff and its pure
   // building blocks, exposed so the ~15 boundary/hostile/property rows in
   // the test matrix (dotted-path resolution, prototype-pollution safety,
