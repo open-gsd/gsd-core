@@ -579,7 +579,7 @@ UI-SPEC.md (단계별) ───────────────────
   - Kilo: Kilo 설정 경로로 OpenCode 변환 파이프라인 재사용
   - Codex: commands에서 TOML config + skills 생성
   - Copilot: 도구 이름 매핑 (Read→read, Bash→execute 등)
-  - Antigravity: Google 모델 등가물을 사용한 skills-first; 훅 이벤트 이름 조정 (`PostToolUse` 대신 `AfterTool`)
+  - Antigravity: Google 모델 등가물을 사용한 skills-first; 자체 `hooks.json`에 훅 등록 (`PreToolUse`/`PostToolUse`)
   - Cursor: Cursor 규칙 참조를 사용한 skills-first
   - Windsurf: Windsurf 규칙 참조를 사용한 skills-first
   - Trae: `settings.json` 또는 훅 통합 없이 `~/.trae` / `./.trae`에 skills-first 설치
@@ -729,7 +729,7 @@ GSD는 통합된 명령어/워크플로우 아키텍처를 통해 여러 AI 코�
 ### 추상화 포인트
 
 1. **도구 이름 매핑** — 각 런타임은 고유한 도구 이름을 가진다 (예: Claude의 `Bash` → Copilot의 `execute`)
-2. **훅 이벤트 이름** — Claude는 `PostToolUse`를 사용하고 Antigravity는 `AfterTool`을 사용한다
+2. **훅 이벤트 이름** — Claude와 Antigravity는 `PreToolUse`/`PostToolUse`를 사용한다; Antigravity는 자체 `hooks.json`에서 읽는다
 3. **에이전트 전문** — 각 런타임은 고유한 에이전트 정의 형식을 가진다
 4. **경로 컨벤션** — 각 런타임은 서로 다른 디렉터리에 설정을 저장한다
 5. **모델 참조** — `inherit` 프로필은 GSD가 런타임의 모델 선택에 위임하도록 한다

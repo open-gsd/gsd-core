@@ -37,7 +37,7 @@ Hook da Barra de Status (gsd-statusline.js)
 /tmp/claude-ctx-{session_id}.json
     ^ lê
     |
-Monitor de Contexto (gsd-context-monitor.js, PostToolUse/AfterTool)
+Monitor de Contexto (gsd-context-monitor.js, PostToolUse)
     | injeta
     v
 additionalContext -> Agente recebe o aviso

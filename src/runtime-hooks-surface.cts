@@ -2944,6 +2944,7 @@ interface AntigravityHooksJsonOpts {
   /** #4840: false drops the context monitor row (no statusline metrics writer). */
   contextWarnings?: boolean;
   portableHooks?: boolean;
+  env?: NodeJS.ProcessEnv;
 }
 
 /** The registrations GSD would write, from SETTINGS_JSON_HOOK_ROWS. `exists(file)` says whether a script is (or will be) staged. */
@@ -2959,13 +2960,31 @@ function planAntigravityHookSpecs(
     plan.skipped.push({ file: GSD_ANTIGRAVITY_ADAPTER_SCRIPT, reason: 'adapter not staged' });
     return plan;
   }
-  const base = buildHookCommand(targetDir, GSD_ANTIGRAVITY_ADAPTER_SCRIPT, {
-    runtime: 'antigravity',
-    platform: opts.platform || process.platform,
-    portableHooks: opts.portableHooks === true,
-    configPath: hooksJsonPath,
-    configuredEntrypoints,
-  });
+  const platform = opts.platform || process.platform;
+  const win32 = platform === 'win32';
+  let base: string | null;
+  if (win32) {
+    // Windows hooks run through cmd.exe: no POSIX runner substitution, and no `$HOME`, so the path is absolute
+    // even for a portable install. Bare `node` first, so cmd.exe does not strip an outer quote pair.
+    base = `node "${shellCmdProjection.posixNormalize(targetDir)}/hooks/${GSD_ANTIGRAVITY_ADAPTER_SCRIPT}"`;
+    configuredEntrypoints.push({
+      runtime: 'antigravity',
+      configPath: hooksJsonPath,
+      scriptPath: path.join(targetDir, 'hooks', GSD_ANTIGRAVITY_ADAPTER_SCRIPT),
+      platform,
+      interpreterCandidates: ['node'],
+      command: base,
+    });
+  } else {
+    base = buildHookCommand(targetDir, GSD_ANTIGRAVITY_ADAPTER_SCRIPT, {
+      runtime: 'antigravity',
+      platform,
+      portableHooks: opts.portableHooks === true,
+      configPath: hooksJsonPath,
+      configuredEntrypoints,
+    });
+  }
+  const bash = resolveBashExecutable({ platform, env: opts.env });
   if (base === null) {
     plan.skipped.push({ file: GSD_ANTIGRAVITY_ADAPTER_SCRIPT, reason: 'node executable path unavailable' });
     return plan;
@@ -2988,6 +3007,11 @@ function planAntigravityHookSpecs(
       }
       matcher = mapped;
     }
+    const isShell = row.file.endsWith('.sh');
+    if (isShell && bash === null) {
+      plan.skipped.push({ file: row.file, reason: BASH_UNAVAILABLE_MESSAGE });
+      continue;
+    }
     const blocking = event === 'PreToolUse' && row.timeout === 'blocking';
     const timeout = resolveRowTimeout(row.timeout);
     plan.specs.push({
@@ -2996,7 +3020,8 @@ function planAntigravityHookSpecs(
       event,
       ...(matcher === undefined ? {} : { matcher }),
       ...(timeout === undefined ? {} : { timeout }),
-      command: `${base} ${event} ${row.file}${blocking ? ' --blocking' : ''}`,
+      // win32: the adapter is told which bash to start, or PATH could give it the System32 WSL launcher.
+      command: `${base} ${event} ${row.file}${blocking ? ' --blocking' : ''}${isShell && win32 ? ` "--bash=${bash}"` : ''}`,
     });
   }
   return plan;
@@ -3063,8 +3088,9 @@ function planAntigravityHooksJson(
       let parsed: unknown;
       try {
         parsed = JSON.parse(currentContent);
-      } catch (err) {
-        throw new Error(`Antigravity hooks.json parse failed: ${err && (err as Error).message ? (err as Error).message : String(err)}`);
+      } catch {
+        // The parser's own message quotes the file, which is not ours to print.
+        throw new Error(`Antigravity hooks.json at "${hooksJsonPath}" is not valid JSON, refusing to change it.`);
       }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error(`Antigravity hooks.json at "${hooksJsonPath}" is not a JSON object, refusing to change it.`);
@@ -3072,10 +3098,14 @@ function planAntigravityHooksJson(
       current = parsed as Record<string, unknown>;
     }
   }
-  const next: Record<string, unknown> = {};
+  // Null prototype: a `__proto__` key in the user's file stays an ordinary own key.
+  const next = Object.create(null) as Record<string, unknown>;
+  // A user's `enabled` on a GSD hook outlives the rewrite.
+  const enabled = new Map<string, unknown>();
   for (const [key, value] of Object.entries(current)) {
     const replaceable = specs === null ? isManagedAntigravityHook(key, value, hooksDir) : isManagedAntigravityHook(key, value);
     if (!replaceable) next[key] = value;
+    else if (Object.prototype.hasOwnProperty.call(value, 'enabled')) enabled.set(key, (value as Record<string, unknown>)['enabled']);
   }
   const foreign: string[] = [];
   for (const spec of specs || []) {
@@ -3083,7 +3113,8 @@ function planAntigravityHooksJson(
       foreign.push(spec.key);
       continue;
     }
-    next[spec.key] = buildAntigravityHookValue(spec);
+    const value = buildAntigravityHookValue(spec);
+    next[spec.key] = enabled.has(spec.key) ? { enabled: enabled.get(spec.key), ...value } : value;
   }
   const nextContent = `${JSON.stringify(next, null, 2)}\n`;
   const changed = currentContent !== nextContent;
@@ -3111,8 +3142,21 @@ function antigravityHooksJsonInstallPreflight(
   const inSource = (file: string): boolean =>
     fs.existsSync(path.join(src, 'hooks', 'dist', file)) || fs.existsSync(path.join(src, 'hooks', file));
   const plan = planAntigravityHookSpecs(targetDir, hooksJsonPath, inSource, o);
-  if (planAntigravityHooksJson(hooksJsonPath, plan.specs, path.join(targetDir, 'hooks')).shouldWrite) {
+  try {
+    if (!planAntigravityHooksJson(hooksJsonPath, plan.specs, path.join(targetDir, 'hooks')).shouldWrite) return;
     resolveHooksJsonDestination(hooksJsonPath, 'Antigravity');
+    if (fs.existsSync(hooksJsonPath)) return;
+    // Nothing there yet: the nearest directory that exists has to take the new entries.
+    let dir = hooksJsonDir;
+    while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+    fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
+  } catch (err) {
+    const message = (err as Error).message;
+    // `cleanRefusal`: the installer prints the message alone, without a stack trace.
+    throw Object.assign(
+      new Error(message.includes(hooksJsonPath) ? message : `Antigravity hooks.json at "${hooksJsonPath}" cannot be written: ${message}`),
+      { cleanRefusal: true },
+    );
   }
 }
 

@@ -37,7 +37,7 @@ Statusline Hook (gsd-statusline.js)
 /tmp/claude-ctx-{session_id}.json
     ^ 읽기
     |
-Context Monitor (gsd-context-monitor.js, PostToolUse/AfterTool)
+Context Monitor (gsd-context-monitor.js, PostToolUse)
     | 주입
     v
 additionalContext -> 에이전트가 경고를 받음

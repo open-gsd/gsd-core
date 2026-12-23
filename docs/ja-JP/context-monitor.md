@@ -37,7 +37,7 @@ Statusline Hook (gsd-statusline.js)
 /tmp/claude-ctx-{session_id}.json
     ^ reads
     |
-Context Monitor (gsd-context-monitor.js, PostToolUse/AfterTool)
+Context Monitor (gsd-context-monitor.js, PostToolUse)
     | injects
     v
 additionalContext -> Agent sees warning

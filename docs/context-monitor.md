@@ -95,7 +95,7 @@ Statusline Hook (gsd-statusline.js)
 /tmp/claude-ctx-{session_id}.json
     ^ reads
     |
-Context Monitor (gsd-context-monitor.js, PostToolUse/AfterTool)
+Context Monitor (gsd-context-monitor.js, PostToolUse)
     | injects
     v
 additionalContext -> Agent sees warning
@@ -147,7 +147,7 @@ As a brief reference: the statusline hook registers as `statusLine` in `settings
 The monitor only works on a host that also installs the statusline hook, because
 the statusline is the sole writer of the bridge file. GSD wires that writer for
 Claude Code alone, so Claude Code is the only host that registers the monitor
-on the tool-completion event (`PostToolUse` / `AfterTool`), the registration
+on the tool-completion event (`PostToolUse`), the registration
 that emits warnings. The extended lifecycle events some hosts declare
 (`SubagentStop`, `Stop`, `PreCompact`, `SubagentStart`) keep their existing
 wiring. Every other host declares `context-warnings` unsupported in its capability

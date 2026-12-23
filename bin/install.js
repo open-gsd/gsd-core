@@ -11869,6 +11869,33 @@ function antigravityHooksJsonDir(isGlobal, targetDir) {
   return isGlobal ? path.join(os.homedir(), '.gemini', 'config') : targetDir;
 }
 
+/**
+ * #6648: refuse, before anything is written, an Antigravity install whose settings.json or hooks.json cannot be
+ * written. A no-op for every other runtime. install() runs it for direct callers; installAllRuntimes runs it for every
+ * selected runtime before the first one installs. `targetDir` defaults to the one install() would resolve.
+ */
+function antigravityInstallPreflight(isGlobal, runtime, targetDir) {
+  const plan = resolveInstallPlan(runtime);
+  if (plan.hooksSurface !== 'antigravity-hooks-json') return;
+  const dir = targetDir || (isGlobal
+    ? getGlobalConfigDir(runtime, explicitConfigDir)
+    : path.join(process.cwd(), getDirName(runtime)));
+  assertAntigravitySettingsWritable(path.join(dir, 'settings.json'));
+  hooksSurface.antigravityHooksJsonInstallPreflight(antigravityHooksJsonDir(isGlobal, dir), dir, path.join(__dirname, '..'), {
+    platform: process.platform,
+    contextWarnings: runtimeSupportsContextWarnings(runtime),
+    portableHooks: hasPortableHooks,
+  });
+}
+
+/** The text of a clean refusal: its message, then any rollback that failed (an uncaught throw would have shown them). */
+function refusalMessage(error) {
+  return [
+    error.message,
+    ...(error.installerMigrationRollbackFailures || []).map((f) => `  Rollback failed for ${f.runtime}: ${f.error}`),
+  ].join('\n');
+}
+
 function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // #2093: isKilo dropped — Kilo's agent/model-override handling below reads
   // hostBehaviorsFor(runtime).frontmatterDialect === 'kilo' instead of this flag.
@@ -12148,14 +12175,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     hooksSurface.windsurfHooksJsonInstallPreflight(targetDir, src, { platform: process.platform });
   }
   // #6648: the same refusals for Antigravity's native hooks.json, before this install writes anything.
-  if (plan.hooksSurface === 'antigravity-hooks-json') {
-    assertAntigravitySettingsWritable(path.join(targetDir, 'settings.json'));
-    hooksSurface.antigravityHooksJsonInstallPreflight(antigravityHooksJsonDir(isGlobal, targetDir), targetDir, src, {
-      platform: process.platform,
-      contextWarnings: runtimeSupportsContextWarnings(runtime),
-      portableHooks: hasPortableHooks,
-    });
-  }
+  antigravityInstallPreflight(isGlobal, runtime, targetDir);
   // #5950: the same refusals for Cursor's hooks.json (a symlink without the opt-in, a dangling link).
   if (plan.installSurface === 'cursor-hooks-json') {
     hooksSurface.cursorHooksJsonInstallPreflight(targetDir, src, {
@@ -16005,6 +16025,8 @@ function installAllRuntimes(runtimes, isGlobal, isInteractive) {
   };
 
   try {
+    // #6648: a refusal for one runtime must come before any of them writes.
+    for (const runtime of runtimes) antigravityInstallPreflight(isGlobal, runtime);
     for (const runtime of runtimes) {
       const result = install(isGlobal, runtime, { installerMigrations });
       results.push(result);
@@ -16012,7 +16034,7 @@ function installAllRuntimes(runtimes, isGlobal, isInteractive) {
   } catch (error) {
     rollbackFinalizedInstallerMigrations(error);
     if (!error.cleanRefusal) throw error;
-    console.error(error.message);
+    console.error(refusalMessage(error));
     process.exitCode = 1;
     return;
   }
@@ -16196,6 +16218,7 @@ module.exports = {
     // #2096 Phase B Upgrades 1+2 — Antigravity permission-writer + MCP companion
     toTildePosixPath,
     buildAntigravityAllowRules,
+    refusalMessage,
     configureAntigravityPermissions,
     configureAntigravityMcpConfig,
     // #2097 UPGRADE 3 — Augment MCP companion (settings.json-hosted)

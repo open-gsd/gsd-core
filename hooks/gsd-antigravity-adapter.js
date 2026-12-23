@@ -9,7 +9,7 @@
 // JSON FAILS OPEN. The shared GSD hook scripts speak the Claude Code protocol. This adapter is the
 // one seam between the two:
 //
-//   node gsd-antigravity-adapter.js <SessionStart|PreToolUse|PostToolUse> <hook-script> [--blocking]
+//   node gsd-antigravity-adapter.js <SessionStart|PreToolUse|PostToolUse> <hook-script> [--blocking] [--bash=<path>]
 //
 // It maps the payload to the Claude shape, runs the sibling hook script with it on stdin (stdin is
 // written then closed; no timeout of its own, the host's hooks.json timeout bounds it), and
@@ -54,13 +54,14 @@ const EDIT_ARG_TO_CLAUDE = Object.freeze({
 });
 
 // invoke_subagent {Subagents:[{Prompt, Role, TypeName, Workspace}]} -> the Claude Agent shape
-// {prompt, subagent_type} gsd-agent-isolation-guard reads, taken from the first subagent.
+// {prompt, subagent_type} gsd-agent-isolation-guard reads, one run per subagent. The docs define no value of
+// `Workspace`, so it is not mapped to `isolation`.
 const SUBAGENT_ARG_TO_CLAUDE = Object.freeze({
   Prompt: 'prompt',
   TypeName: 'subagent_type',
 });
 
-function mapToolInput(toolName, args) {
+function mapToolInput(toolName, args, subagent) {
   // A null-prototype object keeps a host-supplied `__proto__` key an ordinary own key.
   const out = Object.create(null);
   if (!isPlainObject(args)) return out;
@@ -70,17 +71,17 @@ function mapToolInput(toolName, args) {
     else if (toolName === 'edit_file' && Object.prototype.hasOwnProperty.call(EDIT_ARG_TO_CLAUDE, key)) mapped = EDIT_ARG_TO_CLAUDE[key];
     out[mapped] = args[key];
   }
-  if (toolName === 'invoke_subagent' && Array.isArray(args.Subagents) && isPlainObject(args.Subagents[0])) {
-    const first = args.Subagents[0];
+  if (toolName === 'invoke_subagent' && Array.isArray(args.Subagents) && isPlainObject(args.Subagents[subagent])) {
+    const spec = args.Subagents[subagent];
     for (const key of Object.keys(SUBAGENT_ARG_TO_CLAUDE)) {
-      if (typeof first[key] === 'string') out[SUBAGENT_ARG_TO_CLAUDE[key]] = first[key];
+      if (typeof spec[key] === 'string') out[SUBAGENT_ARG_TO_CLAUDE[key]] = spec[key];
     }
   }
   return out;
 }
 
-/** Host payload -> the Claude-shaped payload the shared scripts read. Pure. */
-function toClaudePayload(event, host) {
+/** Host payload -> the Claude-shaped payload the shared scripts read. Pure. `subagent` picks one of invoke_subagent's. */
+function toClaudePayload(event, host, subagent = 0) {
   const payload = { hook_event_name: event };
   if (typeof host.cwd === 'string') payload.cwd = host.cwd;
   if (typeof host.conversationId === 'string') payload.session_id = host.conversationId;
@@ -90,7 +91,14 @@ function toClaudePayload(event, host) {
   if (isPlainObject(call)) {
     const name = typeof call.name === 'string' ? call.name : '';
     payload.tool_name = Object.prototype.hasOwnProperty.call(TOOL_NAME_TO_CLAUDE, name) ? TOOL_NAME_TO_CLAUDE[name] : name;
-    payload.tool_input = mapToolInput(name, call.args);
+    payload.tool_input = mapToolInput(name, call.args, subagent);
+    // An append keeps what the file holds: it is an edit, not a whole-file Write.
+    if (name === 'write_file' && isPlainObject(call.args) && call.args.Append === true) {
+      payload.tool_name = 'Edit';
+      payload.tool_input.old_string = '';
+      payload.tool_input.new_string = typeof payload.tool_input.content === 'string' ? payload.tool_input.content : '';
+      delete payload.tool_input.content;
+    }
     if (typeof call.id === 'string') payload.tool_use_id = call.id;
   }
   if (event === 'PostToolUse') {
@@ -121,6 +129,23 @@ function sessionContext(stdoutText, parsed) {
   return String(stdoutText || '').trim();
 }
 
+/** The deny reason of an exit-2 script: a JSON verdict's reason field, else the plain text it printed. */
+function exitTwoReason(stderrText, stdoutText) {
+  let plain = '';
+  for (const text of [stderrText, stdoutText]) {
+    const parsed = parseJsonObject(text);
+    if (!parsed) {
+      plain = plain || text;
+      continue;
+    }
+    const hso = isPlainObject(parsed.hookSpecificOutput) ? parsed.hookSpecificOutput : {};
+    const reason = [parsed.reason, parsed.permissionDecisionReason, hso.permissionDecisionReason]
+      .find((value) => typeof value === 'string' && value);
+    if (reason) return reason;
+  }
+  return plain || 'Blocked by a GSD hook';
+}
+
 /**
  * Script result -> the host's stdout object. Pure: `run` is `{status, signal, stdout, stderr, error}`.
  * A deny is only ever expressed here, as a JSON object (the host ignores exit codes).
@@ -129,15 +154,19 @@ function toHostOutput(event, blocking, run) {
   const stdoutText = typeof run.stdout === 'string' ? run.stdout : '';
   const stderrText = typeof run.stderr === 'string' ? run.stderr.trim() : '';
   const killed = run.signal !== null && run.signal !== undefined;
-  const failed = Boolean(run.error) || killed || (run.status !== 0 && run.status !== 2);
+  // A script may exit without reading stdin: the EPIPE that leaves is not a failure, its exit status is.
+  const error = run.error && run.error.code === 'EPIPE' && typeof run.status === 'number' ? undefined : run.error;
+  // The runner itself does not exist, so the hook never ran; that does not block.
+  if (error && error.code === 'ENOENT') return {};
+  const failed = Boolean(error) || killed || (run.status !== 0 && run.status !== 2);
 
   if (event === 'PreToolUse') {
     if (run.status === 2) {
-      return { decision: 'deny', reason: stderrText || stdoutText.trim() || 'Blocked by a GSD hook' };
+      return { decision: 'deny', reason: exitTwoReason(stderrText, stdoutText.trim()) };
     }
     if (failed) {
       return blocking
-        ? { decision: 'deny', reason: `GSD hook failed (${run.error ? String(run.error.message || run.error) : `exit ${run.status}`}); blocked because this guard fails closed` }
+        ? { decision: 'deny', reason: `GSD hook failed (${error ? String(error.message || error) : `exit ${run.status}`}); blocked because this guard fails closed` }
         : {};
     }
     const parsed = parseJsonObject(stdoutText);
@@ -151,6 +180,10 @@ function toHostOutput(event, blocking, run) {
         return { decision: 'deny', reason: text };
       }
       if (decision === 'ask' || parsed.decision === 'ask') return { decision: 'ask', reason: text };
+      // `reason` is the one PreToolUse field that carries a message without blocking.
+      const notes = [hso.additionalContext, parsed.additionalContext, hso.systemMessage, parsed.systemMessage]
+        .filter((note) => typeof note === 'string' && note);
+      if (notes.length > 0) return { decision: 'allow', reason: [...new Set(notes)].join('\n') };
     }
     return {};
   }
@@ -176,7 +209,7 @@ function readStdin() {
   }
 }
 
-function runScript(scriptPath, payload, cwd) {
+function runScript(scriptPath, payload, cwd, bash) {
   const isShell = scriptPath.endsWith('.sh');
   const options = {
     input: JSON.stringify(payload),
@@ -189,7 +222,7 @@ function runScript(scriptPath, payload, cwd) {
       if (fs.statSync(cwd).isDirectory()) options.cwd = cwd;
     } catch { /* an unusable cwd leaves the adapter's own */ }
   }
-  return spawnSync(isShell ? 'bash' : process.execPath, [scriptPath], options);
+  return spawnSync(isShell ? bash : process.execPath, [scriptPath], options);
 }
 
 function main(argv) {
@@ -211,8 +244,19 @@ function main(argv) {
   if (!fs.existsSync(scriptPath)) {
     return failureOutput(event, blocking, `gsd-antigravity-adapter: hook script ${path.basename(scriptName)} is not installed`);
   }
-  const run = runScript(scriptPath, toClaudePayload(event, host), host.cwd);
-  return toHostOutput(event, blocking, run);
+  // The installer passes the bash it resolved (win32: never the System32 WSL launcher).
+  const bash = argv.slice(2).find((arg) => arg.startsWith('--bash='))?.slice('--bash='.length) || 'bash';
+  // invoke_subagent dispatches several subagents at once: every one is judged, any deny denies the call.
+  const call = host.toolCall;
+  const subagents = isPlainObject(call) && call.name === 'invoke_subagent' && isPlainObject(call.args)
+    && Array.isArray(call.args.Subagents) ? call.args.Subagents.length : 0;
+  let result = {};
+  for (let index = 0; index < Math.max(subagents, 1); index += 1) {
+    const out = toHostOutput(event, blocking, runScript(scriptPath, toClaudePayload(event, host, index), host.cwd, bash));
+    if (out.decision === 'deny') return out;
+    if (result.decision === undefined || (out.decision === 'ask' && result.decision !== 'ask')) result = out;
+  }
+  return result;
 }
 
 if (require.main === module) {

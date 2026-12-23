@@ -528,7 +528,7 @@ UI-SPEC.md (per phase) ───────────────────
    - Kilo: OpenCode 変換パイプラインを Kilo の設定パスで再利用
    - Codex: コマンドから TOML 設定 + スキルを生成
    - Copilot: ツール名をマッピング（Read→read、Bash→execute など）
-   - Antigravity: Google モデル同等品によるスキルファースト；フックイベント名を調整（`PostToolUse` の代わりに `AfterTool`）
+   - Antigravity: Google モデル同等品によるスキルファースト；ネイティブの `hooks.json` にフックを登録（`PreToolUse`/`PostToolUse`）
    - Cursor: ルール参照付きスキルファースト
    - Windsurf: ルール参照付きスキルファースト
    - Trae: `~/.trae` / `./.trae` へのスキルファーストインストール、`settings.json` またはフック統合なし
@@ -649,7 +649,7 @@ GSD Core は統一されたコマンド/ワークフローアーキテクチャ�
 ### 抽象化ポイント
 
 1. **ツール名マッピング** — 各ランタイムは独自のツール名を持つ（例：Claude の `Bash` → Copilot の `execute`）
-2. **フックイベント名** — Claude Code は `PostToolUse`、Antigravity は `AfterTool` を使用
+2. **フックイベント名** — Claude と Antigravity は `PreToolUse`/`PostToolUse` を使用。Antigravity は独自の `hooks.json` から読み込む
 3. **エージェントフロントマター** — 各ランタイムは独自のエージェント定義形式を持つ
 4. **パス規約** — 各ランタイムは異なるディレクトリに設定を保存
 5. **モデル参照** — `inherit` プロファイルにより、GSD はランタイムのモデル選択に委譲

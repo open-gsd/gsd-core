@@ -377,7 +377,7 @@ describe('#6648 antigravity descriptor and matcher map', () => {
     // The edit_file and invoke_subagent keys (row 25) are tool-scoped; keep the generated extras clear of them.
     const reserved = new Set([
       ...Object.keys(mapped), ...Object.values(mapped), '__proto__', 'constructor', 'prototype',
-      'Target', 'Replacement', 'Subagents', 'old_string', 'new_string', 'prompt', 'subagent_type',
+      'Target', 'Replacement', 'Subagents', 'Append','old_string', 'new_string', 'prompt', 'subagent_type',
     ]);
     const extraKey = fc.stringMatching(/^[a-zA-Z_]{1,8}$/).filter((k) => !reserved.has(k));
     fc.assert(fc.property(
@@ -628,5 +628,167 @@ describe('#6648 hook registration parity for the other runtimes (row 21)', () =>
     const out = scenarios.runOne(rt, spec);
     assert.deepEqual(out.settings, { keep: 1 });
     assert.equal(out.stdout, '');
+  });
+});
+
+describe('#6648 antigravity adapter verdicts and Windows registration', () => {
+  let dir;
+  before(() => {
+    dir = mkTmp('verdicts');
+    fs.copyFileSync(ADAPTER_SRC, path.join(dir, 'gsd-antigravity-adapter.js'));
+    const script = (name, body) => fs.writeFileSync(path.join(dir, name), `${body}\n`);
+    const read = 'let d="";process.stdin.on("data",c=>d+=c);process.stdin.on("end",()=>';
+    script('unread0.js', 'process.exit(0);');
+    script('unread2.js', 'process.exit(2);');
+    script('echo.js', `${read}process.stdout.write(JSON.stringify({decision:"block",reason:d})));`);
+    script('notes.js', 'process.stdout.write(JSON.stringify({systemMessage:"sys",hookSpecificOutput:{additionalContext:"ctx"}}));');
+    script('json2err.js', 'process.stderr.write(JSON.stringify({decision:"block",reason:"why"}));process.exit(2);');
+    script('json2out.js', 'process.stdout.write(JSON.stringify({hookSpecificOutput:{permissionDecisionReason:"because"}}));process.exit(2);');
+    script('sub.js', `${read}{if(JSON.parse(d).tool_input.subagent_type==="bad")process.stdout.write(JSON.stringify({decision:"block",reason:"bad one"}));});`);
+    script('deny.sh', 'exit 2');
+  });
+
+  function verdict(script, name, args, extra = []) {
+    const input = JSON.stringify({ hookEventName: 'PreToolUse', cwd: dir, toolCall: { name, args } });
+    const r = runNode([path.join(dir, 'gsd-antigravity-adapter.js'), 'PreToolUse', script, '--blocking', ...extra], { input, cwd: dir });
+    assert.equal(r.exitCode, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  }
+
+  test('a script that never reads stdin is judged by its exit status, at 60,000 and 200,000 characters', () => {
+    for (const size of [60000, 200000]) {
+      const args = { Path: '/a', Content: 'x'.repeat(size) };
+      assert.deepEqual(verdict('unread0.js', 'write_file', args), {}, `exit 0 at ${size}`);
+      assert.equal(verdict('unread2.js', 'write_file', args).decision, 'deny', `exit 2 at ${size}`);
+    }
+  });
+
+  test('write_file with Append true is an Edit; with Append false it stays a Write', () => {
+    const seen = (Append) => JSON.parse(verdict('echo.js', 'write_file', { Path: '/a', Content: 'c', Append }).reason);
+    assert.equal(seen(true).tool_name, 'Edit');
+    assert.deepEqual(seen(true).tool_input, { file_path: '/a', old_string: '', new_string: 'c', Append: true });
+    assert.equal(seen(false).tool_name, 'Write');
+    assert.equal(seen(false).tool_input.content, 'c');
+  });
+
+  test('a bash that does not exist means the .sh hook did not run, which does not block', () => {
+    assert.deepEqual(verdict('deny.sh', 'run_command', { CommandLine: 'ls' }, [`--bash=${path.join(dir, 'no-such-bash')}`]), {});
+  });
+
+  test('advisory text reaches PreToolUse through reason without blocking', () => {
+    assert.deepEqual(verdict('notes.js', 'read_file', { Path: '/a' }), { decision: 'allow', reason: 'ctx\nsys' });
+  });
+
+  test('every subagent of one invoke_subagent call is judged', () => {
+    const call = (...types) => verdict('sub.js', 'invoke_subagent', { Subagents: types.map((TypeName) => ({ TypeName })) });
+    assert.deepEqual(call('ok', 'ok'), {});
+    assert.deepEqual(call('ok', 'bad'), { decision: 'deny', reason: 'bad one' });
+  });
+
+  test('an exit 2 JSON verdict gives its reason field, from stderr or stdout', () => {
+    assert.deepEqual(verdict('json2err.js', 'read_file', {}), { decision: 'deny', reason: 'why' });
+    assert.deepEqual(verdict('json2out.js', 'read_file', {}), { decision: 'deny', reason: 'because' });
+  });
+
+  describe('win32 registration', () => {
+    let target; let bash;
+    before(() => {
+      const home = mkTmp('win');
+      assert.equal(runInstall(home, mkTmp('wincwd'), ['--antigravity', '--global']).exitCode, 0);
+      target = agDir(home);
+      bash = path.join(mkTmp('winbash'), 'bash.exe');
+      fs.writeFileSync(bash, '');
+    });
+    const write = (jsonDir, opts) => hooksSurface.writeAntigravityHooksJson(jsonDir, target, ROOT, { platform: 'win32', ...opts });
+    const commandOf = (hooks, key) => {
+      const hook = hooks[key];
+      return (hook.SessionStart ? hook.SessionStart[0] : toolGroups(hook)[0].hooks[0]).command;
+    };
+
+    test('commands start with bare node, name the absolute adapter, pass the resolved bash, and are recognized again', () => {
+      for (const portableHooks of [false, true]) {
+        const jsonDir = mkTmp('winjson');
+        const opts = { portableHooks, env: { GSD_BASH_PATH: bash } };
+        const result = write(jsonDir, opts);
+        const hooks = readJson(result.hooksJsonPath);
+        const adapterPath = `${target.replace(/\\/g, '/')}/hooks/gsd-antigravity-adapter.js`;
+        assert.equal(commandOf(hooks, 'gsd-secret-read-guard'), `node "${adapterPath}" PreToolUse gsd-secret-read-guard.js --blocking`);
+        assert.equal(commandOf(hooks, 'gsd-validate-commit'), `node "${adapterPath}" PreToolUse gsd-validate-commit.sh --blocking "--bash=${bash.replace(/\\/g, '/')}"`);
+        assert.deepEqual(result.configuredEntrypoints.map((e) => e.interpreterCandidates), [['node']]);
+        assert.deepEqual(hooksSurface.validateConfiguredEntrypoints(result.configuredEntrypoints, { resolveExecutableBinary: (c) => c }), { ok: true });
+        assert.equal(write(jsonDir, opts).changed, false, 'reinstall');
+        assert.equal(hooksSurface.removeAntigravityHooksJson(jsonDir, target).changed, true);
+        assert.ok(!fs.existsSync(result.hooksJsonPath), 'uninstall removed every GSD hook');
+      }
+    });
+
+    test('without Git Bash the .sh rows are skipped and reported', () => {
+      const result = write(mkTmp('winnobash'), { env: {} });
+      assert.deepEqual(result.registered.filter((key) => ['gsd-validate-commit', 'gsd-phase-boundary', 'gsd-session-state', 'gsd-graphify-update'].includes(key)), []);
+      assert.ok(result.skipped.some((s) => s.file === 'gsd-validate-commit.sh' && /Bash/.test(s.reason)));
+      assert.ok(result.registered.includes('gsd-secret-read-guard'));
+    });
+  });
+});
+
+describe('#6648 antigravity refusals and reinstall', () => {
+  const refuses = (label, seed) => {
+    const home = mkTmp('refuse');
+    const hooksJson = globalHooksJson(home);
+    fs.mkdirSync(path.dirname(hooksJson), { recursive: true });
+    seed(hooksJson, home);
+    try {
+      const r = runInstall(home, mkTmp('refusecwd'), ['--antigravity', '--global']);
+      assert.equal(r.exitCode, 1, `${label}: ${r.stderr}`);
+      assert.ok(r.stderr.includes(hooksJson), `${label}: ${r.stderr}`);
+      assert.equal(r.stderr.trim().split('\n').length, 1, `${label}: ${r.stderr}`);
+      assert.ok(!r.stderr.includes('SECRETVALUE'), label);
+      assert.ok(!fs.existsSync(path.join(agDir(home), 'hooks')), `${label}: nothing was written`);
+    } finally {
+      fs.chmodSync(path.dirname(hooksJson), 0o755);
+    }
+  };
+
+  test('a symlinked, dangling, malformed or non-object hooks.json is one message naming the file', () => {
+    refuses('symlinked', (p, home) => { fs.writeFileSync(path.join(home, 't.json'), '{}\n'); fs.symlinkSync(path.join(home, 't.json'), p); });
+    refuses('dangling', (p, home) => fs.symlinkSync(path.join(home, 'none.json'), p));
+    refuses('malformed', (p) => fs.writeFileSync(p, 'SECRETVALUE{'));
+    refuses('non-object', (p) => fs.writeFileSync(p, '[1]'));
+  });
+
+  test('an unwritable hooks.json directory is refused the same way', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => {
+    refuses('unwritable', (p) => fs.chmodSync(path.dirname(p), 0o555));
+  });
+
+  test('a clean refusal still shows the rollbacks that failed', () => {
+    const { refusalMessage } = require('../bin/install.js');
+    const error = Object.assign(new Error('refused'), { installerMigrationRollbackFailures: [{ runtime: 'claude', error: 'EACCES' }] });
+    assert.deepEqual(refusalMessage(error).split('\n'), ['refused', '  Rollback failed for claude: EACCES']);
+    assert.equal(refusalMessage(new Error('refused')), 'refused');
+  });
+
+  test('a refused Antigravity settings.json stops a multi-runtime install before any runtime writes', () => {
+    const home = mkTmp('multi');
+    const settings = path.join(agDir(home), 'settings.json');
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    fs.writeFileSync(path.join(home, 't.json'), '{}\n');
+    fs.symlinkSync(path.join(home, 't.json'), settings);
+    const before = fs.readdirSync(home, { recursive: true }).sort();
+    const r = runInstall(home, mkTmp('multicwd'), ['--claude', '--antigravity', '--qwen', '--global']);
+    assert.equal(r.exitCode, 1, r.stderr);
+    assert.deepEqual(fs.readdirSync(home, { recursive: true }).sort(), before);
+  });
+
+  test('a reinstall keeps enabled on a GSD hook and an own __proto__ key', () => {
+    const home = mkTmp('keep');
+    const cwd = mkTmp('keepcwd');
+    assert.equal(runInstall(home, cwd, ['--antigravity', '--global']).exitCode, 0);
+    const seeded = readJson(globalHooksJson(home));
+    seeded['gsd-prompt-guard'].enabled = false;
+    fs.writeFileSync(globalHooksJson(home), JSON.stringify(seeded).replace('{', '{"__proto__":{"SessionStart":[]},'));
+    assert.equal(runInstall(home, cwd, ['--antigravity', '--global']).exitCode, 0);
+    const kept = readJson(globalHooksJson(home));
+    assert.equal(kept['gsd-prompt-guard'].enabled, false);
+    assert.ok(Object.keys(kept).includes('__proto__'));
   });
 });
