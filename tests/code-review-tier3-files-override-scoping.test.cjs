@@ -38,11 +38,20 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
-const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runSeamAsync, runGitAsync, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
+const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
+
+// #7259: fixture git work and the bash tier scripts run through runSeamAsync: no wall-clock kill
+// bound (the test's own raw `spawnSync('bash', …)` call, whose kill bound overran on a loaded
+// Windows host), stdin closed, the seam's non-interactive env defaults kept, and a failing child
+// still reports its exit code and stderr through the fixture's own throwIfFailed.
+async function gitOrThrow(args, { cwd }) {
+  const r = await runGitAsync(args, { cwd });
+  throwIfFailed(r, `git ${args.join(' ')}`);
+  return r.stdout;
+}
 
 const WORKFLOW_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'code-review.md');
 const TOOLS_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -66,35 +75,35 @@ function extractFirstBashBlockAfter(content, startAnchor, stopAnchor) {
   return region.slice(fenceStart + '```bash'.length, fenceEnd);
 }
 
-function seedFixtureRepo(dir) {
-  gitOrThrow(['init', '-q'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-  gitOrThrow(['config', 'user.email', 't@example.com'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-  gitOrThrow(['config', 'user.name', 'T'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-  gitOrThrow(['config', 'commit.gpgsign', 'false'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+async function seedFixtureRepo(dir) {
+  await gitOrThrow(['init', '-q'], { cwd: dir });
+  await gitOrThrow(['config', 'user.email', 't@example.com'], { cwd: dir });
+  await gitOrThrow(['config', 'user.name', 'T'], { cwd: dir });
+  await gitOrThrow(['config', 'commit.gpgsign', 'false'], { cwd: dir });
 }
 
-function writeAndCommit(dir, relPath, content, message) {
+async function writeAndCommit(dir, relPath, content, message) {
   const abs = path.join(dir, relPath);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   fs.writeFileSync(abs, content);
-  gitOrThrow(['add', '-A'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-  gitOrThrow(['commit', '-q', '-m', message], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+  await gitOrThrow(['add', '-A'], { cwd: dir });
+  await gitOrThrow(['commit', '-q', '-m', message], { cwd: dir });
 }
 
 // Matches the issue's own fixture exactly: a phase dir with one SUMMARY
 // listing only src/alpha.js, and 5 commits adding src/{alpha,beta,gamma,
 // delta,epsilon}.js.
-function buildFixture(tmpDir) {
-  seedFixtureRepo(tmpDir);
-  writeAndCommit(tmpDir, 'README.md', '# init\n', 'chore: init');
-  writeAndCommit(
+async function buildFixture(tmpDir) {
+  await seedFixtureRepo(tmpDir);
+  await writeAndCommit(tmpDir, 'README.md', '# init\n', 'chore: init');
+  await writeAndCommit(
     tmpDir,
     '.planning/phases/03-demo/03-01-SUMMARY.md',
     '---\nkey_files:\n  created:\n    - src/alpha.js\n---\n# Summary\n',
     'feat(03-01): phase 3 plan 1',
   );
   for (const name of ['alpha', 'beta', 'gamma', 'delta', 'epsilon']) {
-    writeAndCommit(tmpDir, `src/${name}.js`, `${name}\n`, `feat(03-01): add ${name}`);
+    await writeAndCommit(tmpDir, `src/${name}.js`, `${name}\n`, `feat(03-01): add ${name}`);
   }
 }
 
@@ -104,7 +113,7 @@ function buildFixture(tmpDir) {
  * produced — see the module docblock for why neither earlier tier's own
  * fence is sourced here.
  */
-function runTier3(tmpDir, { filesOverride, seedReviewFiles }) {
+async function runTier3(tmpDir, { filesOverride, seedReviewFiles }) {
   const content = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
   const tier3 = extractFirstBashBlockAfter(content, TIER3_ANCHOR, '**Post-processing');
 
@@ -136,17 +145,14 @@ function runTier3(tmpDir, { filesOverride, seedReviewFiles }) {
   const scriptPath = path.join(tmpDir, '.tier-script.sh');
   fs.writeFileSync(scriptPath, script);
 
-  const result = spawnSync('bash', [scriptPath], {
-    cwd: tmpDir,
-    encoding: 'utf8',
-    timeout: GIT_FIXTURE_TIMEOUT_MS,
-  });
-  if (result.error) {
-    throw new Error(`bash spawn failed: ${result.error.message}\ndiagnostics:\n${result.stderr || '(none)'}`);
+  const result = await runSeamAsync('bash', [scriptPath], { cwd: tmpDir });
+  if (result.outcome === OUTCOME.SPAWN_FAILED) {
+    throw new Error(`bash spawn failed: ${result.summary}\ndiagnostics:\n${result.stderr || '(none)'}`);
   }
-  if (result.status !== 0) {
+  requireExited(result, 'tier-3 bash script');
+  if (result.exitCode !== 0) {
     throw new Error(
-      `bash exited ${result.status} (signal ${result.signal})\ndiagnostics:\n${result.stderr || '(none)'}`,
+      `bash exited ${result.exitCode} (signal ${result.signal})\ndiagnostics:\n${result.stderr || '(none)'}`,
     );
   }
   // Returned as a plain object, not a decorated array: assert.deepEqual on an
@@ -173,7 +179,7 @@ describe('#4460: code-review.md Tier 3 does not widen an explicit --files overri
     );
   });
 
-  test('real execution: --files=src/alpha.js stays scoped to exactly that file (issue #4460 repro)', () => {
+  test('real execution: --files=src/alpha.js stays scoped to exactly that file (issue #4460 repro)', async () => {
     // REVIEW_FILES is seeded to ['src/alpha.js'] directly here -- the value a
     // WORKING Tier 1 would have produced for `--files src/alpha.js` -- rather
     // than sourcing Tier 1's actual fence. See the module docblock: Tier 1's
@@ -183,8 +189,8 @@ describe('#4460: code-review.md Tier 3 does not widen an explicit --files overri
     // actual subject of #4460 -- from that unrelated, pre-existing defect.
     const tmpDir = fs.realpathSync.native(createTempDir('gsd-4460-'));
     try {
-      buildFixture(tmpDir);
-      const { files, diagnostics } = runTier3(tmpDir, { filesOverride: 'src/alpha.js', seedReviewFiles: ['src/alpha.js'] });
+      await buildFixture(tmpDir);
+      const { files, diagnostics } = await runTier3(tmpDir, { filesOverride: 'src/alpha.js', seedReviewFiles: ['src/alpha.js'] });
       assert.deepEqual(
         files,
         ['src/alpha.js'],
@@ -195,16 +201,16 @@ describe('#4460: code-review.md Tier 3 does not widen an explicit --files overri
     }
   });
 
-  test('without --files, the #2666 cross-check still widens a partial (Tier-2-equivalent) scope (no regression to the cross-check itself)', () => {
+  test('without --files, the #2666 cross-check still widens a partial (Tier-2-equivalent) scope (no regression to the cross-check itself)', async () => {
     const tmpDir = fs.realpathSync.native(createTempDir('gsd-4460-'));
     try {
-      buildFixture(tmpDir);
+      await buildFixture(tmpDir);
       // seedReviewFiles stands in for Tier 2's real output (["src/alpha.js"],
       // the file the fixture's SUMMARY lists) — see the module docblock for
       // why Tier 2's own fence isn't sourced here. Same seed value as the
       // --files case above; only FILES_OVERRIDE differs, which is exactly
       // the variable #4460's fix gates on.
-      const { files, diagnostics } = runTier3(tmpDir, { filesOverride: '', seedReviewFiles: ['src/alpha.js'] });
+      const { files, diagnostics } = await runTier3(tmpDir, { filesOverride: '', seedReviewFiles: ['src/alpha.js'] });
       assert.deepEqual(
         files,
         ['src/alpha.js', 'src/beta.js', 'src/delta.js', 'src/epsilon.js', 'src/gamma.js'],
@@ -226,28 +232,28 @@ describe('#3926 / #5164: Tier 3 scopes to the phase\'s own commits, not a range'
     assert.ok(!tier3Fence.includes('--diff-filter=A'), 'Tier 3 must not hand-roll the phase-start anchor');
   });
 
-  test('real execution: the scope is the union of the task commits; an interleaved commit is named, not scoped', () => {
+  test('real execution: the scope is the union of the task commits; an interleaved commit is named, not scoped', async () => {
     const tmpDir = fs.realpathSync.native(createTempDir('gsd-3926-'));
     try {
-      seedFixtureRepo(tmpDir);
-      writeAndCommit(tmpDir, 'README.md', '# init\n', 'chore: init');
-      writeAndCommit(tmpDir, '.planning/phases/03-demo/03-CONTEXT.md', 'context\n', 'docs(03): context');
-      const sha = (rel, message) => {
-        writeAndCommit(tmpDir, rel, `${rel}\n`, message);
-        return gitOrThrow(['rev-parse', 'HEAD'], { cwd: tmpDir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS }).trim();
+      await seedFixtureRepo(tmpDir);
+      await writeAndCommit(tmpDir, 'README.md', '# init\n', 'chore: init');
+      await writeAndCommit(tmpDir, '.planning/phases/03-demo/03-CONTEXT.md', 'context\n', 'docs(03): context');
+      const sha = async (rel, message) => {
+        await writeAndCommit(tmpDir, rel, `${rel}\n`, message);
+        return (await gitOrThrow(['rev-parse', 'HEAD'], { cwd: tmpDir })).trim();
       };
-      const alpha = sha('src/alpha.js', 'feat(03-01): add alpha');
-      sha('src/quick-task.js', 'fix(quick): an unrelated quick task interleaved in the phase window');
-      const beta = sha('src/beta.js', 'feat(03-01): add beta');
-      writeAndCommit(
+      const alpha = await sha('src/alpha.js', 'feat(03-01): add alpha');
+      await sha('src/quick-task.js', 'fix(quick): an unrelated quick task interleaved in the phase window');
+      const beta = await sha('src/beta.js', 'feat(03-01): add beta');
+      await writeAndCommit(
         tmpDir,
         '.planning/phases/03-demo/03-01-SUMMARY.md',
         `# Summary\n\n## Task Commits\n\n1. **Task 1: alpha** - \`${alpha}\`\n2. **Task 2: beta** - \`${beta}\`\n\n## Next\n`,
         'docs(03-01): summary',
       );
-      writeAndCommit(tmpDir, 'src/later-phase.js', 'later\n', 'feat(04-01): a later phase');
+      await writeAndCommit(tmpDir, 'src/later-phase.js', 'later\n', 'feat(04-01): a later phase');
 
-      const { files, diagnostics } = runTier3(tmpDir, { filesOverride: '', seedReviewFiles: [] });
+      const { files, diagnostics } = await runTier3(tmpDir, { filesOverride: '', seedReviewFiles: [] });
       assert.deepEqual(files, ['src/alpha.js', 'src/beta.js'], `got: ${JSON.stringify(files)}\ndiagnostics:\n${diagnostics}`);
       assert.match(diagnostics, /NOT this phase's task commits/);
       assert.match(diagnostics, /src\/quick-task\.js/);
@@ -280,7 +286,7 @@ cygpath() {
 }
 `;
 
-  function runTier1(cwd, files, prelude = '') {
+  async function runTier1(cwd, files, prelude = '') {
     const script = [
       '#!/usr/bin/env bash',
       'set -uo pipefail',
@@ -292,12 +298,13 @@ cygpath() {
     ].join('\n');
     const scriptPath = path.join(cwd, '.tier1-script.sh');
     fs.writeFileSync(scriptPath, script);
-    const r = spawnSync('bash', [scriptPath], { cwd, encoding: 'utf8', timeout: GIT_FIXTURE_TIMEOUT_MS });
-    if (r.error) throw new Error(`bash spawn failed: ${r.error.message}`);
+    const r = await runSeamAsync('bash', [scriptPath], { cwd });
+    if (r.outcome === OUTCOME.SPAWN_FAILED) throw new Error(`bash spawn failed: ${r.summary}`);
+    requireExited(r, 'tier-1 bash script');
     // #6152: a list that resolves to no reviewable file exits non-zero (fail closed), so the status is reported, not asserted.
     const lines = r.stdout.split('\n').map((l) => l.replace(/\r$/, ''));
     return {
-      status: r.status,
+      status: r.exitCode,
       outside: lines.filter((l) => l.startsWith(OUTSIDE)).map((l) => l.slice(OUTSIDE.length)),
       // printf with an empty array still emits one bare `SCOPE:` line, which is not a file.
       kept: lines.filter((l) => l.startsWith('SCOPE:') && l !== 'SCOPE:').map((l) => l.slice('SCOPE:'.length)),
@@ -306,70 +313,70 @@ cygpath() {
   }
 
   let tmp;
-  const withTmp = (fn) => () => {
+  const withTmp = (fn) => async () => {
     tmp = createTempDir('gsd-5519-');
-    try { fn(tmp); } finally { cleanup(tmp); }
+    try { await fn(tmp); } finally { cleanup(tmp); }
   };
 
-  test('a relative path and an absolute path in either form are accepted when git and realpath report different forms', withTmp((dir) => {
+  test('a relative path and an absolute path in either form are accepted when git and realpath report different forms', withTmp(async (dir) => {
     const files = ['src/a.js', '/c/R/src/a.js', 'C:/R/src/a.js'];
-    const r = runTier1(dir, files, GIT_BASH_FORMS);
+    const r = await runTier1(dir, files, GIT_BASH_FORMS);
     assert.deepEqual(r.outside, [], `no in-repository entry may be reported outside the repository:\n${r.stdout}`);
     for (const f of files) {
       assert.ok(r.stdout.includes(`Warning: File not found, skipping: ${f}`), `${f} passed containment (it only fails the existence check on this fake root)`);
     }
   }));
 
-  test('paths outside the repository are still rejected in the same forms, including a sibling sharing the repo-name prefix', withTmp((dir) => {
+  test('paths outside the repository are still rejected in the same forms, including a sibling sharing the repo-name prefix', withTmp(async (dir) => {
     const files = ['../../etc/passwd', '/etc/passwd', '../R-other/x', 'C:/R-other/x', '/c/R-other/x'];
-    const r = runTier1(dir, files, GIT_BASH_FORMS);
+    const r = await runTier1(dir, files, GIT_BASH_FORMS);
     assert.deepEqual(r.outside, files, `every entry must be rejected:\n${r.stdout}`);
     assert.deepEqual(r.kept, []);
   }));
 
-  test('real bash: in-repository files are kept; ../ escapes and a sibling sharing the repo-name prefix are rejected', () => {
-    withTmp((rawParent) => {
+  test('real bash: in-repository files are kept; ../ escapes and a sibling sharing the repo-name prefix are rejected', async () => {
+    await withTmp(async (rawParent) => {
     // Windows hands out 8.3 short temp paths (C:\Users\RUNNER~1\...) that git reports in long form; an
     // 8.3-vs-long mismatch is a separate path-form concern from the one under test, so build the fixture
     // under the native long name.
     const parent = fs.realpathSync.native(rawParent);
     const repo = path.join(parent, 'repo');
     fs.mkdirSync(repo);
-    seedFixtureRepo(repo);
-    writeAndCommit(repo, 'src/a.js', 'a\n', 'chore: init');
+    await seedFixtureRepo(repo);
+    await writeAndCommit(repo, 'src/a.js', 'a\n', 'chore: init');
     fs.mkdirSync(path.join(parent, 'repo-other'));
     fs.writeFileSync(path.join(parent, 'repo-other', 'f.js'), 'x\n');
     fs.writeFileSync(path.join(parent, 'outside.js'), 'x\n');
-    const r = runTier1(repo, ['src/a.js', '../repo-other/f.js', '../outside.js', '../../etc/passwd']);
+    const r = await runTier1(repo, ['src/a.js', '../repo-other/f.js', '../outside.js', '../../etc/passwd']);
     assert.deepEqual(r.kept, ['src/a.js'], `only the in-repository file is reviewed:\n${r.stdout}`);
     assert.deepEqual(r.outside, ['../repo-other/f.js', '../outside.js', '../../etc/passwd']);
     })();
   });
 
-  test('without a GNU realpath the guard still verifies containment (the macOS shape, #6152)', withTmp((parent) => {
+  test('without a GNU realpath the guard still verifies containment (the macOS shape, #6152)', withTmp(async (parent) => {
     const repo = path.join(parent, 'repo');
     fs.mkdirSync(repo);
-    seedFixtureRepo(repo);
-    writeAndCommit(repo, 'src/a.js', 'a\n', 'chore: init');
+    await seedFixtureRepo(repo);
+    await writeAndCommit(repo, 'src/a.js', 'a\n', 'chore: init');
     // The resolver is node, so no realpath is needed: an in-repository file is kept, an escape is still rejected.
-    const r = runTier1(repo, ['src/a.js', '../../etc/hosts'], 'realpath() { return 127; }');
+    const r = await runTier1(repo, ['src/a.js', '../../etc/hosts'], 'realpath() { return 127; }');
     assert.deepEqual(r.kept, ['src/a.js']);
     assert.deepEqual(r.outside, ['../../etc/hosts']);
   }));
 
-  test('an absolute path that holds .. segments is resolved and rejected, not trusted', withTmp((parent) => {
+  test('an absolute path that holds .. segments is resolved and rejected, not trusted', withTmp(async (parent) => {
     const repo = path.join(parent, 'repo');
     fs.mkdirSync(repo);
-    seedFixtureRepo(repo);
-    writeAndCommit(repo, 'src/a.js', 'a\n', 'chore: init');
+    await seedFixtureRepo(repo);
+    await writeAndCommit(repo, 'src/a.js', 'a\n', 'chore: init');
     const escape = `${repo.replace(/\\/g, '/')}/../../etc/hosts`;
-    const r = runTier1(repo, [escape], 'realpath() { return 127; }');
+    const r = await runTier1(repo, [escape], 'realpath() { return 127; }');
     assert.deepEqual(r.kept, []);
     assert.deepEqual(r.outside, [escape], 'a ".." path that leaves the repository is not inside it');
   }));
 
-  test('an empty repository root (the root query failed) accepts nothing', withTmp((dir) => {
-    const r = runTier1(dir, ['/etc/hosts', 'src/a.js'], 'gsd_run() { return 128; }');
+  test('an empty repository root (the root query failed) accepts nothing', withTmp(async (dir) => {
+    const r = await runTier1(dir, ['/etc/hosts', 'src/a.js'], 'gsd_run() { return 128; }');
     assert.deepEqual(r.kept, []);
     assert.deepEqual(r.outside, ['/etc/hosts', 'src/a.js']);
     assert.notEqual(r.status, 0, 'nothing resolved, so the override fails closed');
@@ -387,12 +394,12 @@ cygpath() {
 // an explicit --files list, so the external reviewer lanes (`--base-sha "$DIFF_BASE"`) were handed a base
 // whose base..HEAD range touched none of the listed files and reported clean on an empty diff.
 describe('#6474: an explicit --files list is not anchored at the last review commit', () => {
-  function revParse(dir, ref) {
-    return gitOrThrow(['rev-parse', ref], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS }).trim();
+  async function revParse(dir, ref) {
+    return (await gitOrThrow(['rev-parse', ref], { cwd: dir })).trim();
   }
 
   /** Run Tier 3 verbatim with LAST_REVIEW_COMMIT seeded and report the DIFF_BASE it settles on. */
-  function diffBaseOf(tmpDir, { filesOverride, lastReview }) {
+  async function diffBaseOf(tmpDir, { filesOverride, lastReview }) {
     const content = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
     const tier3 = extractFirstBashBlockAfter(content, TIER3_ANCHOR, '**Post-processing');
     const script = [
@@ -411,55 +418,55 @@ describe('#6474: an explicit --files list is not anchored at the last review com
     ].join('\n');
     const scriptPath = path.join(tmpDir, '.tier-base.sh');
     fs.writeFileSync(scriptPath, script);
-    const result = spawnSync('bash', [scriptPath], { cwd: tmpDir, encoding: 'utf8', timeout: GIT_FIXTURE_TIMEOUT_MS });
-    if (result.error || result.status !== 0) {
-      throw new Error(`bash failed (${result.status}): ${result.error ? result.error.message : ''}\n${result.stderr || '(none)'}`);
+    const result = await runSeamAsync('bash', [scriptPath], { cwd: tmpDir });
+    if (result.outcome !== OUTCOME.EXITED || result.exitCode !== 0) {
+      throw new Error(`bash failed (${result.exitCode}): ${result.summary}\n${result.stderr || '(none)'}`);
     }
     return result.stdout.trim();
   }
 
-  function fixtureWithReview(tmpDir) {
-    buildFixture(tmpDir);
-    writeAndCommit(tmpDir, '.planning/phases/03-demo/03-REVIEW.md', '# review\n', 'docs(03): review');
-    const review = revParse(tmpDir, 'HEAD');
-    writeAndCommit(tmpDir, '.planning/config.json', '{}\n', 'chore: config only');
-    const phaseStart = revParse(
+  async function fixtureWithReview(tmpDir) {
+    await buildFixture(tmpDir);
+    await writeAndCommit(tmpDir, '.planning/phases/03-demo/03-REVIEW.md', '# review\n', 'docs(03): review');
+    const review = await revParse(tmpDir, 'HEAD');
+    await writeAndCommit(tmpDir, '.planning/config.json', '{}\n', 'chore: config only');
+    const phaseStart = await revParse(
       tmpDir,
-      `${gitOrThrow(['log', '--format=%H', '--grep=phase 3 plan 1'], { cwd: tmpDir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS }).trim()}^`,
+      `${(await gitOrThrow(['log', '--format=%H', '--grep=phase 3 plan 1'], { cwd: tmpDir })).trim()}^`,
     );
     return { review, phaseStart };
   }
 
-  test('with --files, the base is the phase start, so the listed files are in base..HEAD', () => {
+  test('with --files, the base is the phase start, so the listed files are in base..HEAD', async () => {
     const tmpDir = fs.realpathSync.native(createTempDir('gsd-6474-'));
     try {
-      const { review, phaseStart } = fixtureWithReview(tmpDir);
-      const base = diffBaseOf(tmpDir, { filesOverride: 'src/alpha.js', lastReview: review });
+      const { review, phaseStart } = await fixtureWithReview(tmpDir);
+      const base = await diffBaseOf(tmpDir, { filesOverride: 'src/alpha.js', lastReview: review });
       assert.notEqual(base, review, 'the last review commit must not anchor an explicit --files run');
       assert.equal(base, phaseStart);
-      const changed = gitOrThrow(['diff', '--name-only', `${base}..HEAD`, '--', 'src/alpha.js'], { cwd: tmpDir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS }).trim();
+      const changed = (await gitOrThrow(['diff', '--name-only', `${base}..HEAD`, '--', 'src/alpha.js'], { cwd: tmpDir })).trim();
       assert.equal(changed, 'src/alpha.js', 'the listed file is part of the range the lanes review');
     } finally {
       cleanup(tmpDir);
     }
   });
 
-  test('without --files, a prior review still anchors the incremental base (wave-scoped review unchanged)', () => {
+  test('without --files, a prior review still anchors the incremental base (wave-scoped review unchanged)', async () => {
     const tmpDir = fs.realpathSync.native(createTempDir('gsd-6474-'));
     try {
-      const { review } = fixtureWithReview(tmpDir);
-      assert.equal(diffBaseOf(tmpDir, { filesOverride: '', lastReview: review }), review);
+      const { review } = await fixtureWithReview(tmpDir);
+      assert.equal(await diffBaseOf(tmpDir, { filesOverride: '', lastReview: review }), review);
     } finally {
       cleanup(tmpDir);
     }
   });
 
-  test('a first review of a phase (no prior review) is unchanged with and without --files', () => {
+  test('a first review of a phase (no prior review) is unchanged with and without --files', async () => {
     const tmpDir = fs.realpathSync.native(createTempDir('gsd-6474-'));
     try {
-      const { phaseStart } = fixtureWithReview(tmpDir);
-      assert.equal(diffBaseOf(tmpDir, { filesOverride: '', lastReview: '' }), phaseStart);
-      assert.equal(diffBaseOf(tmpDir, { filesOverride: 'src/alpha.js', lastReview: '' }), phaseStart);
+      const { phaseStart } = await fixtureWithReview(tmpDir);
+      assert.equal(await diffBaseOf(tmpDir, { filesOverride: '', lastReview: '' }), phaseStart);
+      assert.equal(await diffBaseOf(tmpDir, { filesOverride: 'src/alpha.js', lastReview: '' }), phaseStart);
     } finally {
       cleanup(tmpDir);
     }

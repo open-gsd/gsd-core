@@ -310,6 +310,25 @@
       ]
     },
     {
+      "verb": "find-phase",
+      "aliases": [],
+      "positionals": "rest",
+      "flags": {
+        "milestone": "value"
+      },
+      "required": [],
+      "workstreamScoped": true,
+      "eq": [
+        "milestone"
+      ],
+      "nonEmpty": [
+        "milestone"
+      ],
+      "single": [
+        "milestone"
+      ]
+    },
+    {
       "verb": "frontmatter.get",
       "aliases": [],
       "positionals": 3,
@@ -359,6 +378,18 @@
       "positionals": 1,
       "flags": {},
       "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "ingest-docs.cycle-check",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "dir": "value"
+      },
+      "required": [
+        "dir"
+      ],
       "workstreamScoped": false
     },
     {
@@ -538,6 +569,14 @@
       },
       "required": [],
       "workstreamScoped": false
+    },
+    {
+      "verb": "milestone.next-step",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": true
     },
     {
       "verb": "normalize-test-command",
@@ -996,6 +1035,54 @@
       "passthroughAfter": "--"
     },
     {
+      "verb": "review.archive-pass",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "value",
+        "phase-dir": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "review.check-ids",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "value",
+        "phase-dir": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "review.id-seed",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "value",
+        "phase-dir": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "review.open-findings",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "carried-out": "value",
+        "fix-report": "value",
+        "format": "value",
+        "phase": "value",
+        "phase-dir": "value",
+        "scope": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
       "verb": "runtime-identity",
       "aliases": [],
       "positionals": 1,
@@ -1357,7 +1444,6 @@
     "eval",
     "eval.score",
     "extract-messages",
-    "find-phase",
     "from-gsd2",
     "gap-analysis",
     "generate-claude-md",

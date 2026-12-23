@@ -397,7 +397,7 @@ const assert = require('node:assert/strict');
 
 There are two approved cleanup patterns. Choose the one that fits the situation.
 
-**Pattern 1 — Shared fixtures (`beforeEach`/`afterEach`):** Use when all tests in a `describe` block share identical setup and teardown. This is the most common case.
+**Pattern 1 — Shared fixtures (`beforeEach`/`afterEach`):** Use when all tests in a `describe` block share identical setup and teardown. This is the most common case. A fixture built once in `before()` or at module scope is instead cleaned in `after()`.
 
 ```javascript
 // GOOD — shared setup/teardown with hooks
@@ -459,7 +459,7 @@ const { createTempProject, createTempGitProject, createTempDir, cleanup, runGsdT
 | `createTempProject(prefix?)` | tmpDir with `.planning/phases/` | Testing GSD tools that need planning structure |
 | `createTempGitProject(prefix?)` | Same + git init + initial commit | Testing git-dependent features |
 | `createTempDir(prefix?)` | Bare temp directory | Testing features that don't need `.planning/` |
-| `cleanup(tmpDir)` | Removes directory recursively | Always use in `afterEach` |
+| `cleanup(tmpDir)` | Removes directory recursively | A per-test directory: in `afterEach` or `t.after()`. A fixture built in `before()` or at module scope: in `after()` |
 | `runGsdTools(args, cwd, env?)` | Runs a gsd-tools command in the test process (no child process) | Testing CLI commands |
 | `await runGsdToolsAsync(args, cwd, env?)` | The same, for any command including the asynchronous ones | Testing `capability`, `review-lane`, `websearch` and the other commands `runGsdTools` refuses |
 | `runGsdToolsProcess(args, cwd, env?)` | Runs the same command in a spawned `node gsd-tools.cjs` | Testing the process boundary itself, from a `*.process.test.cjs` file |
@@ -511,8 +511,13 @@ assert.equal(r.exitCode, 0);
 | `runNode(argv, opts)` | `process.execPath` |
 | `runGit(argv, opts)` | `git` |
 | `runHook(scriptPath, argv, opts)` | `opts.interpreter` (default `process.execPath`; pass `'bash'` for a shell script) |
+| `runSeamAsync(command, argv, opts)` | `command`, asynchronously; returns a Promise of the same union; no kill bound (#7259) |
+| `runGitAsync(argv, opts)` | `git`, asynchronously, as `runGit` without a kill bound (#7259) |
 
-`opts`: `{ cwd, env, input, timeoutMs, killSignal, interpreter }`.
+`opts` for the sync primitives: `{ cwd, env, input, timeoutMs, killSignal, interpreter }`. The async
+primitives take `{ cwd, env, input }` and apply the sync per-stream output cap (1 MiB of raw
+bytes, so a child past it is `BUFFER_OVERFLOW`); passing them `timeoutMs` or `holdStdin` throws a
+`TypeError` rather than being ignored.
 
 Every call returns the same discriminated union — `{ outcome, exitCode, stdout, stderr, timedOut,
 signal, killed, code }` — and **never throws** for a child's exit code, a timeout, a buffer
@@ -525,8 +530,13 @@ assert.equal(r.timedOut, true);
 
 Two rules the seam enforces for you:
 
-- **Every call is timeout-bounded.** `timeoutMs` defaults to 60s; there is no unbounded path. An
-  unbounded subprocess is an indefinite hang, and it is how macOS CI silently stops reporting.
+- **The sync primitives are timeout-bounded; the async ones prevent hangs instead.** `runNode`,
+  `runGit` and `runHook` carry the `timeoutMs` backstop (default 60s). `runSeamAsync` and
+  `runGitAsync` carry no kill bound, for work that legitimately outlasts it on a loaded host.
+  They close stdin (or write `input` once and end it), apply the seam's non-interactive
+  environment, and write an in-flight marker for the child and a stall record when it is slow.
+  A subprocess that can wait on stdin, a prompt or the network with none of that is an indefinite
+  hang, and it is how macOS CI silently stops reporting.
 - **`outcome` distinguishes cases that look identical.** A timeout and a `maxBuffer` overflow both
   report `exitCode: null` and `signal: 'SIGTERM'`, differing only in `code` (`ETIMEDOUT` vs
   `ENOBUFS`). Branch on `outcome`, never on `signal`.

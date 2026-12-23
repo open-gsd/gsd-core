@@ -10,6 +10,7 @@ const os = require('os');
 const { runGsdTools, createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
+const { referenceRows, LANGUAGES } = require('./helpers/planner-comment-filter-rows.cjs');
 
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -6082,22 +6083,239 @@ describe('#4024: scanQuantitativeCriteria — pure unit tests', () => {
     );
   });
 
-  test('#4774 R4: a quoted || ahead of a real pipe goes quiet — pinned accepted trade-off', () => {
-    // Adversarial review Finding 3: the lookahead cannot reach past a doubled
-    // pipe, so a QUOTED '||' literal inside a grep pattern ahead of a real
-    // pipeline boundary is no longer flagged. This is a deliberate, disclosed
-    // trade-off (warn-only, narrow class, and the quoted form is exactly the
-    // case where "||" is most likely to be DATA, not control). Pinned here so
-    // a future grammar change makes the trade-off decision consciously.
+  test('#4774 R4: a quoted || ahead of a real pipe still warns (#7113)', () => {
+    // #4774 pinned this as quiet because its lookahead could not reach past the
+    // doubled pipe. #7113 reads stages quote-aware, so the real pipe is seen.
     const content = makeCriteriaPlan(
       "  - `git grep 'a||b' f | wc -l` is 0.",
       '',
     );
     const result = scanQuantitativeCriteria(content);
     assert.ok(
-      !result.warnings.some(w => w.includes('[plan-criteria R4]')),
-      `pinned trade-off: quoted || ahead of a real pipe is quiet; got: ${JSON.stringify(result.warnings)}`,
+      result.warnings.some(w => w.includes('[plan-criteria R4]')),
+      `a quoted || does not hide a real pipe; got: ${JSON.stringify(result.warnings)}`,
     );
+  });
+
+  // #7113 — R4 reads each pipeline stage's command word, not the word `git` anywhere.
+  const gitR4 = (result) => result.warnings.filter(w => w.includes('A fallible `git`'));
+  const scanAutomated = (command) => scanQuantitativeCriteria(makeCriteriaPlan('', command));
+
+  test('#7113 R4: a quoted or argument `git` is not a piped git command', () => {
+    for (const command of [
+      "test \"$(rg -v '^\\s*//' f | rg -o -F 'is in the middle of git am' | wc -l)\" -ge 1",
+      "grep -c 'git' f | wc -l",
+      'echo "git status | tail" | wc -l',
+      "rg 'git log' f | head",
+      "rg -F '$(git log | head)' f | wc -l",
+      'echo x | git log',
+    ]) {
+      assert.deepStrictEqual(gitR4(scanAutomated(command)), [], command);
+    }
+  });
+
+  test('#7113 R4: a git command in a non-final stage still warns', () => {
+    for (const command of [
+      'git rev-parse HEAD | cut -c1-10',
+      'test "$(git diff --name-only | wc -l)" -ge 1',
+      'FOO=1 git log | head -1',
+      'GIT_DIR="a b" git log | head -1',
+      'env git log | head',
+      '/usr/bin/git log | head -1',
+      'git log |& head',
+      '( git log ) | head',
+      '{ git log; echo; } | head',
+      'test "`git log | wc -l`" -ge 1',
+      'echo "$(git fetch && git log | wc -l)"',
+      'diff <(git log | head) f',
+      'cd x; git log | head',
+      'sleep 1 & git log | head',
+      '! git log | head',
+      'if git log | head; then :; fi',
+      'if true; then git log | head; fi',
+      'for f in a; do git log "$f" | head; done',
+      'sudo git log | head',
+    ]) {
+      assert.strictEqual(gitR4(scanAutomated(command)).length, 1, command);
+    }
+  });
+
+  test('#7113 R4: a backticked command in acceptance prose still warns', () => {
+    for (const line of [
+      '  - `git log | head -1` prints a sha.',
+      "  - The repo's `git log | head -1` isn't empty.",
+    ]) {
+      assert.strictEqual(gitR4(scanQuantitativeCriteria(makeCriteriaPlan(line, ''))).length, 1, line);
+    }
+  });
+
+  // Each row is [R4 warnings of either kind, criterion].
+  const assertR4Counts = (tag, rows) => {
+    for (const [count, line] of rows) {
+      const result = scanQuantitativeCriteria(`<task type="auto">\n<name>t</name>\n<${tag}>\n${line}\n</${tag}>\n</task>\n`);
+      const r4 = result.warnings.filter(w => w.includes('[plan-criteria R4]'));
+      assert.strictEqual(r4.length, count, `<${tag}> ${line}: ${JSON.stringify(r4)}`);
+    }
+  };
+
+  test('#7113 R4: warns once unless it is certain that no stage runs git', () => {
+    assertR4Counts('automated', [
+      // wrappers and their options
+      [1, 'env -u X git log | head'],
+      [1, 'sudo -u bob git log | tail -5'],
+      [1, 'nice -n 5 git log | head'],
+      [1, 'timeout -k 1 5 git log | head'],
+      [1, 'time -p git log | head'],
+      [1, 'stdbuf -oL git log | head'],
+      [1, 'cat f | xargs -I{} git show {} | head'],
+      // what stands ahead of the program
+      [1, '2>/dev/null git log | head'],
+      [1, 'case $x in a) git log | head;; esac'],
+      [1, 'case $x in a) echo;; b) git log | head;; esac'],
+      [1, 'f() { git log | head; }'],
+      [1, 'coproc git log | head'],
+      [1, '$SUDO git log | head'],
+      [1, 'A=a\\ b git log | head'],
+      // git's own options
+      [1, 'git -C d log | head'],
+      [1, 'git --no-pager log | head'],
+      // quiet: a quoted literal
+      [0, "bash -c 'git log | head'"],
+      [0, 'sh -c "git log | head"'],
+      [0, "rg 'a;git log' f | wc -l"],
+      [0, 'echo "a \\"git log | b" | wc -l'],
+      // quiet: a plain program that is no wrapper holds the `git`
+      [0, 'grep git log f | wc -l'],
+      [0, '/usr/bin/grep git log f | wc -l'],
+      [0, 'FOO=1 grep git log f | wc -l'],
+      [0, 'rg a\\;git log f | wc -l'],
+      [0, 'echo x # git log | wc'],
+      // the piped-gate warning stays when the `git` one does not
+      [1, "npm test -- 'git log' | tail -5"],
+      [1, 'grep git log f | head'],
+    ]);
+  });
+
+  test('#7113 R4: only the command or group that feeds the pipe is judged', () => {
+    assertR4Counts('automated', [
+      // a finished earlier command feeds nothing
+      [0, 'git fetch; ls | wc -l'],
+      [0, 'git status & ls | wc -l'],
+      [0, 'git -C d log; ls | wc -l'],
+      [0, 'if git diff --quiet; then ls | wc -l; fi'],
+      [1, 'git fetch; npm test | tail'],
+      // every command of a group or compound does
+      [1, '{ git log; a | b; } | wc -l'],
+      [1, '{ git log; echo done; } | wc -l'],
+      // programs that may run git
+      [1, 'find . -exec git log {} \\; | wc -l'],
+      [1, 'npx git log | wc -l'],
+      [1, 'uv run git log | wc -l'],
+      [1, 'podman run x git log | wc -l'],
+      [1, 'kubectl exec p -- git log | wc -l'],
+      [1, 'mise exec git log | wc -l'],
+      [1, 'caffeinate git log | wc -l'],
+      [1, 'runuser git log | wc -l'],
+      // a `;` or `&` inside backticks cuts no command
+      [1, 'git log `x; y` | wc -l'],
+      [1, 'git log `x & y` | wc -l'],
+      // a one-line group gets both warnings, `git` and piped gate
+      [2, '{ git -C d log; } | head'],
+      [2, 'if x; then git -C d log; fi | head'],
+      [2, '{ git log; } | head'],
+      [2, '{ git log; echo; } | head'],
+      [2, '{ git fetch && git log; } | head'],
+      // the piped-gate warning of a group over several lines stands
+      [1, 'for f in a b\ndo\n  git show HEAD:$f\ndone | tail -3'],
+      [1, 'for f in a b; do\n  git show HEAD:$f\ndone | tail -3'],
+      [1, '{\n  git fetch\n  pytest -x\n} | tail -20'],
+      [1, '{ git log\n  echo\n} | tail -5'],
+      [1, '(\n  git log\n  pytest -x\n) | tail'],
+      [1, 'while read f; do\n  git show $f\n  pytest -x\ndone | grep ok'],
+      [1, 'if x; then\n  git log\nfi | grep -q y'],
+      // an unquoted \' opens no quote
+      [0, "echo it\\'s | git log || sort -u"],
+      // `!`, `(` and `{` ahead of an argument `git`
+      [0, '! grep git log f | wc -l'],
+      [0, '( grep git log f | wc -l )'],
+      [0, '{ grep git log f | wc -l; }'],
+    ]);
+  });
+
+  test('#7113 R4: prose naming <automated> keeps the text after it', () => {
+    assertR4Counts('verify', [
+      [1, 'The `<automated>` block runs git log | head'],
+      [1, '<automated>\nRun git log | head'],
+      [1, 'The `<automated>` block runs git log | head\n<automated>true</automated>'],
+    ]);
+  });
+
+  test('#7113 R4: prose outside backticks warns on the words alone', () => {
+    for (const tag of ['acceptance_criteria', 'verify']) {
+      assertR4Counts(tag, [
+        [1, 'Run git log | head and read it'],
+        [1, '1. git log | head prints'],
+        [1, "- The repo's git log | head isn't 'x'"],
+        [1, '- isn\'t `test "$(git log | wc -l)" -ge 1` ok'],
+        [1, '- "$(git log | wc -l)" is 3'],
+        [1, '- one ` tick `git log | head`'],
+        [1, '- ``git log | head`` is ok'],
+        [0, "- isn't `rg 'git log' f | head` ok"],
+        [0, '- the pipeline "git log | head" fails'],
+        [0, '- `git log` output | table'],
+      ]);
+    }
+    assertR4Counts('verify', [
+      [0, '<automated>grep git log f | wc -l</automated>'],
+      [2, '<automated>grep git log f | head</automated>\nRun git log | head'],
+    ]);
+  });
+
+  test('#7113 R4: a quote is carried across the lines of a command block', () => {
+    const rows = [];
+    for (const quote of ["'", '"']) {
+      for (const separator of ['&&', ';']) {
+        rows.push([1, `node -e ${quote}\nconsole.log(1)\n${quote} ${separator} git log --oneline | head -1`]);
+      }
+    }
+    assertR4Counts('automated', [
+      ...rows,
+      [1, 'x="$(\n# don\'t\ngit log | wc -l\n)"'],
+      // a quote that never closes silences nothing: the lines after it are read one by one
+      [1, "echo 'oops\ngit log | wc -l"],
+      [1, 'echo "oops\ngit log | wc -l'],
+      // an apostrophe in a comment opens no quote
+      [1, "# don't\ngit log | wc -l\necho 'x'"],
+    ]);
+  });
+
+  test('#7113 R4: an escaped parenthesis, a substituted git and more runners', () => {
+    assertR4Counts('automated', [
+      [1, '{ git log; grep foo\\( f; } | wc -l'],
+      // `git` inside a substitution that is only an argument feeds no pipe
+      [0, 'echo "$(git log)" | wc -l'],
+      [0, 'diff <(git log) f | wc -l'],
+      ...['pnpm', 'npm', 'yarn', 'bunx', 'poetry', 'nix', 'cross-env', 'xvfb-run', 'gosu', 'noglob', 'genv']
+        .map((program) => [1, `${program} git log | wc -l`]),
+    ]);
+  });
+
+  test('#7113 R4: substitutions are searched down to the depth cap of 32', () => {
+    for (const [count, depth] of [[1, 31], [1, 32], [0, 33], [0, 16000]]) {
+      assertR4Counts('automated', [[count, `${'$('.repeat(depth)}git log | wc -l${')'.repeat(depth)}`]]);
+    }
+  });
+
+  test('#7113 R4 property: no stage runs git, so quoted arguments never warn', () => {
+    const fc = require('./helpers/fast-check-setup.cjs');
+    const words = fc.array(fc.constantFrom('git', 'am', 'log', '|', '||', '&&', ';', '(', ')', ' '), { maxLength: 8 })
+      .map(parts => parts.join(' '));
+    const stage = fc.tuple(fc.constantFrom('rg', 'echo', 'sed -n', 'grep -F'), words, fc.constantFrom("'", '"'))
+      .map(([command, text, quote]) => `${command} ${quote}git ${text}${quote}`);
+    fc.assert(fc.property(fc.array(stage, { minLength: 1, maxLength: 4 }), (stages) => {
+      const command = `${stages.join(' | ')} | wc -l`;
+      assert.deepStrictEqual(gitR4(scanAutomated(command)), [], command);
+    }));
   });
 
   // Row 10 — phase 443 row 24: BSD wc pads, grep -x 0 never matches
@@ -6614,12 +6832,28 @@ describe('#6602: the planner documents and the rule agree', () => {
     assert.deepStrictEqual(r4Warnings('set -o pipefail; npm test | head -5'), []);
   });
 
-  test("the planner's own grep-count recipe draws no R4 warning (control)", () => {
-    const recipe = "grep -v '^#' | grep -c token";
-    const content = fs.readFileSync(PLANNER_MD, 'utf8');
-    assert.ok(content.includes(`Use \`${recipe}\`.`),
-      'the Grep gate hygiene paragraph must still prescribe the recipe this row scans');
-    assert.deepStrictEqual(r4Warnings(recipe), []);
+  // #6884: the planner no longer prescribes the column-0 `grep -v '^#'` recipe; it points at the
+  // per-language filters in planner-antipatterns.md. The old recipe stays a control (plans already
+  // written carry it) and each per-language filter shape draws no R4 warning either.
+  // The per-language recipes are built from the reference rows, so the control scans exactly what
+  // planner-antipatterns.md documents and cannot diverge from it.
+  for (const recipe of [
+    "grep -v '^#' | grep -c token",
+    ...referenceRows().map((row) => `grep -vE '${row.pattern}' f | grep -c token`),
+    ...referenceRows().map((row) => `LC_ALL=C grep -vE '${row.pattern}' f | grep -c token`),
+  ]) {
+    test(`a grep-count comment-filter recipe draws no R4 warning (control): ${recipe}`, () => {
+      assert.deepStrictEqual(r4Warnings(recipe), []);
+    });
+  }
+
+  test("the planner's Grep gate hygiene paragraph points at the per-language filters the controls scan", () => {
+    const paragraph = /^\*\*Grep gate hygiene:\*\*.*$/m.exec(fs.readFileSync(PLANNER_MD, 'utf8'));
+    assert.ok(paragraph, 'gsd-planner.md must carry the Grep gate hygiene paragraph');
+    assert.ok(paragraph[0].includes('Comment filter by language'),
+      'the Grep gate hygiene paragraph must point at the Comment filter by language section');
+    assert.deepEqual(referenceRows().map((r) => r.languages), LANGUAGES,
+      'planner-antipatterns.md must give exactly one filter row per documented language list');
   });
 
   for (const gate of [

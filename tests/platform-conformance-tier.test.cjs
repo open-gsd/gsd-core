@@ -158,6 +158,8 @@ describe('classifyContent — happy-path signals', () => {
       "runHook(HOOK_PATH, [], { interpreter: 'bash' })",
       "runHookSeam(HOOK_PATH, [], { interpreter: 'zsh' })",
       "runHook(HOOK_PATH, [], { interpreter: 'cmd' })",
+      "await runSeamAsync('bash', [scriptPath], { cwd })",
+      "runSeamAsync(\n  'sh', [scriptPath])",
     ]) {
       const { needsRealOs, signals } = classifyContent(fixture);
       assert.equal(needsRealOs, true, fixture);
