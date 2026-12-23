@@ -977,7 +977,7 @@ proposals.
 
 The approval of increment 1 ([#6533](https://github.com/open-gsd/gsd-core/issues/6533)) has two
 conditions on this ADR: the contract names are settled here, and Departures 1, 8, 9 and 10 are
-accepted here. This section does both and records two points that the implementation of increment 1
+accepted here. This section does both and records four points that the implementation of increment 1
 (PR #7237) raised. Issue: [#7355](https://github.com/open-gsd/gsd-core/issues/7355). Nothing above is
 rewritten.
 
@@ -1012,4 +1012,19 @@ The id and the mode set are validated in both cases.
 `--quick-modes` arguments, but no core `check` verb gives a gate verdict for a quick task. A verb
 that does not know the flags must refuse them rather than read one as its phase, so such a gate errors
 and follows its `onError`; under `halt` it stops every quick task. The validator accepts the shape,
-because the contract allows it and a later core check can answer it.
+because the contract allows it and a later core check can answer it, and it warns about it.
+
+**5. A `predicate` gate gets no task context.** D3 says gates receive the quick context object. A
+`predicate` gate gets neither that object nor the `--quick` and `--quick-modes` arguments. Its check
+is a declarative condition or a shell command, and D3 passes nothing through the environment, so
+there is no channel for them. It runs and may block, but it can check only the whole checkout, not
+the task. An `agentVerdict` gate gets the object as D3 says.
+
+**6. A quick host's own artifacts count by the mode that writes them.** D5 checks `produces` and
+`consumes` against the points a host schedules and the modes that gate them. That covers the
+artifacts the host writes itself: `/gsd-quick` writes `CONTEXT.md` only with `--discuss` and
+`RESEARCH.md` only with `--research`, always writes `PLAN.md` and `SUMMARY.md`, and never writes
+`UAT.md`. An artifact, from the host or from a capability, satisfies a consumer only when its mode
+is `always` or the consumer's own. So a step at an `always` cell that consumes `CONTEXT.md` is a
+validation error in quick. D5's rule that a consumer must degrade gracefully applies to a producer
+whose own `when` is false, not to one gated on another mode.
