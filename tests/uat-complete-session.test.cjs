@@ -1424,6 +1424,7 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
     ['a gap whose reason runs over several lines', gap().flatMap((l) => (l.startsWith('  reason:') ? ['  reason: |', '    User reported:', '    first'] : [l])), updated(), 'G-05-2'],
     ['a gap whose fields are in another order, reason first', ['- reason: "User reported: first"', '  test: 2', '  severity: major', '  status: failed', '  gap_id: "G-05-2"'],
       ['- reason: "User reported: second"', '  test: 2', '  severity: blocker', '  status: failed', '  gap_id: "G-05-2"'], 'G-05-2'],
+    ['a gap whose severity stays, with a note on that line', gap({ severity: 'blocker  # by Ann' }), updated({ severity: 'blocker  # by Ann' }), 'G-05-2'],
     ['a gap without a reason or severity', ['- gap_id: G-05-2', '  status: failed', '  test: 2'],
       ['- gap_id: G-05-2', '  status: failed', '  test: 2', '  reason: "User reported: second"', '  severity: blocker'], 'G-05-2'],
     ['a gap without an id', ['- truth: "x"', '  status: failed', '  reason: "User reported: first"', '  severity: major', '  test: 2'],
@@ -1469,6 +1470,15 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
       assert.equal(r.json.gap_id, expected.filter((l) => l.startsWith('- gap_id: G-05-2')).pop().slice('- gap_id: '.length));
     });
   }
+
+  test('--replace from issue to issue moves a gap out of a code fence, where phase uat-passed does not read it', (t) => {
+    const s = setup(t, before(FIRST_ROW, ['```yaml', ...gap(), '```']));
+    const r = record(s.dir, [REL, ...SECOND, '--replace']);
+    assert.ok(r.success, r.error);
+    const out = s.read();
+    assert.equal(out, after(out, ['```yaml', '```', ...updated()]));
+    assert.equal(r.json.gap_id, 'G-05-2');
+  });
 
   for (const [field, diagnosed] of Object.entries(DIAGNOSED)) {
     for (const [label, row2, extra] of [['a row reset to [pending]', PENDING, []], ['the same row again', SECOND_ROW, []], ['--replace', FIRST_ROW, ['--replace']]]) {
