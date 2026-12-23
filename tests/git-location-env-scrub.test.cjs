@@ -243,8 +243,11 @@ describe('git location env scrub (#5548)', () => {
       assert.equal(below.exitCode, 0, below.stderr);
       assert.deepEqual(JSON.parse(below.stdout), { dirty: 'sub' });
       // The directory check before the companion PR resolves the same name from the same root.
-      const check = (md.match(/SUB_REPO_DIR=\$\(node -e "[\s\S]*?2>\/dev\/null\)/) || [])[0];
-      assert.ok(check, 'sub-repo directory check not found');
+      const from = md.indexOf('SUB_REPO_DIR=$(node -e "');
+      const tail = '2>/dev/null)';
+      const to = md.indexOf(tail, from);
+      assert.ok(from >= 0 && to > from, 'sub-repo directory check not found');
+      const check = md.slice(from, to + tail.length);
       const found = runHook('-c', [`REPO_REL=sub\n${check}\nnode -e 'console.log(JSON.stringify({ dir: process.argv[1] }))' "$SUB_REPO_DIR"`], { interpreter: 'bash', cwd: nested });
       assert.equal(found.exitCode, 0, found.stderr);
       assert.equal(fs.realpathSync.native(JSON.parse(found.stdout).dir), fs.realpathSync.native(path.join(nested, 'sub')));

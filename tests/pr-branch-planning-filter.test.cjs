@@ -63,7 +63,6 @@ const {
   cleanup, createTempProject, runGsdTools, readFileNormalized,
 } = require('./helpers.cjs');
 const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
-const { SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const {
   WORKFLOW_PATH,
   parseWorkflow,
