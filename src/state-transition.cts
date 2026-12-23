@@ -3288,14 +3288,16 @@ export function stateReplacedFieldValue(content: string, field: string): string 
 /**
  * #6922: the `Last Activity` line holds the date and the description, so a bare
  * date written to it keeps the description. Shared by `patch` and `update`.
- * A time belongs to the old date and is dropped; an en dash is written as the
- * em dash the description readers split on.
+ * A time belongs to the old date and is dropped. The separator is written as the
+ * spaced form the description readers split on, an en dash as an em dash; a
+ * plain hyphen separates only when spaced.
  */
 function keepActivityDescription(body: string, field: string, value: string): string {
-  if (field.toLowerCase() !== 'last activity' || leadingCalendarDate(value) !== value) return value;
-  const kept = /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?(\s+)([—–-]{1,2})(\s+.+)$/
+  const date = value.trim();
+  if (field.toLowerCase() !== 'last activity' || leadingCalendarDate(date) !== date) return value;
+  const kept = /^\d{4}-\d{2}-\d{2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?(?:Z| UTC)?)?(?:\s*([—–]{1,2})\s*|\s+(-{1,2})\s+)(\S.*)$/
     .exec(stateReplacedFieldValue(body, field) ?? '');
-  return kept ? `${value}${kept[1]}${kept[2].replace('–', '—')}${kept[3]}` : value;
+  return kept ? `${date} ${(kept[1] ?? kept[2]).replace('–', '—')} ${kept[3]}` : value;
 }
 
 // ----------------------------------------------------------------------------

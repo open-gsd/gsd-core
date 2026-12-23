@@ -239,9 +239,8 @@ import {
   stateCurrentPositionSlice,
   isSessionHeading,
   isSessionContinuityHeading,
-  parseProseLastActivityField,
 } from './state-document.cjs';
-import { tokenizeHeadings, collectSection, collectSections, replaceSection, stripFencedCode } from './markdown-sectionizer.cjs';
+import { tokenizeHeadings, collectSection, collectSections, replaceSection, stripFencedCode, maskFences } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { parseMarkdownTable, updateTableCell, deleteTableRow, insertTableRow, splitTableRow, isDelimiterRow } from './markdown-table.cjs';
 import { textEncodingError } from './validate.cjs';
@@ -919,7 +918,8 @@ function persistedHoldsWritten(statePath: string, field: string, written: string
   const persisted = platformReadSync(statePath) || '';
   const fm = extractFrontmatter(persisted, statePath) as Record<string, unknown>;
   const body = stripFrontmatter(persisted);
-  const onDisk = (stateTransitionMod.isSessionScopedBodyField(field) ? null : stateTransitionMod.stateReplacedFieldValue(persisted, field))
+  // The write runs with fenced blocks hidden, so the probe does too.
+  const onDisk = (stateTransitionMod.isSessionScopedBodyField(field) ? null : stateTransitionMod.stateReplacedFieldValue(maskFences(body).masked, field))
     ?? readStateTarget(fm, body, field, NO_SECTION_TARGETS, true);
   return onDisk?.trim() === written.trim();
 }
@@ -3012,6 +3012,16 @@ function resolveCurrentPhaseId(fm: Record<string, unknown>, body: string, conven
   const prosePhase =
     positionSection !== null ? parseProsePhaseField(stateFieldValue(fm, positionSection, null, 'Phase').value, convention, directoryContext).phase : null;
   return stateFieldValue(fm, body, 'current_phase', 'Current Phase').value ?? prosePhase;
+}
+
+function parseProseLastActivityField(value: string | null): { date: string | null; description: string | null } {
+  if (!value) return { date: null, description: null };
+  const match = value.match(/^(\d{4}-\d{2}-\d{2})(?:\s+[—-]{1,2}\s+(.+))?$/);
+  if (!match) return { date: value, description: null };
+  return {
+    date: match[1],
+    description: match[2]?.trim() || null,
+  };
 }
 
 function cmdStateSnapshot(ctx: ProjectContext, raw: boolean): void {

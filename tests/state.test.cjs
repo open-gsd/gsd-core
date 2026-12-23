@@ -24492,6 +24492,11 @@ describe('#6922: a date-only Last Activity update keeps the description', () => 
   for (const [label, before] of [
     ['a time', `${OLD} 09:00 — ${DESC}`],
     ['an en dash', `${OLD} \u2013 ${DESC}`],
+    ['a zoned time', `${OLD}T09:00:00Z — ${DESC}`],
+    ['a UTC time', `${OLD} 09:00 UTC — ${DESC}`],
+    ['a one-digit hour', `${OLD} 9:00 — ${DESC}`],
+    ['an unspaced em dash', `${OLD}—${DESC}`],
+    ['an unspaced en dash', `${OLD}\u2013${DESC}`],
   ]) {
     test(`a line with ${label} keeps the description on a date-only update`, () => {
       seed(`Last activity: ${before}`);
@@ -24509,10 +24514,41 @@ describe('#6922: a date-only Last Activity update keeps the description', () => 
     assertLine(archived);
   });
 
+  // The body line only: the frontmatter readers do not see this spelling.
   test('a lone **Last Activity**: line keeps its description', () => {
     seed(`**Last Activity**: ${OLD} — ${DESC}`);
     assert.strictEqual(update(NEW).updated, true);
     assertLine(`**Last Activity**: ${NEW} — ${DESC}`);
+  });
+
+  for (const [command, write] of [
+    ['state update', () => assert.strictEqual(update(NEW).updated, true)],
+    ['state patch', () => assert.deepStrictEqual(run(['state', 'patch', '--Last Activity', NEW]).failed, [])],
+  ]) {
+    test(`${command} reports the write when a fenced example line comes first`, () => {
+      const example = 'Last activity: 2025-01-01 — EXAMPLE';
+      seed(`\`\`\`\n${example}\n\`\`\`\n${plain(OLD, DESC)}`);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        write();
+        assertLine(plain(NEW, DESC));
+        assertLine(example);
+      }
+    });
+  }
+
+  test('a padded date counts as a bare date', () => {
+    seed(plain(OLD, DESC));
+    assert.strictEqual(update(` ${NEW} `).updated, true);
+    assertLine(plain(NEW, DESC));
+    assert.strictEqual(readFm().last_activity_desc, DESC);
+  });
+
+  test('a CRLF file keeps the description on a date-only update', () => {
+    seed(plain(OLD, DESC));
+    fs.writeFileSync(statePath(), readState().replace(/\n/g, '\r\n'));
+    assert.strictEqual(update(NEW).updated, true);
+    assertLine(plain(NEW, DESC));
+    assert.strictEqual(readFm().last_activity_desc, DESC);
   });
 
   test('a description holding a second dash, hyphens and a colon is kept byte for byte', () => {
