@@ -63,7 +63,7 @@ A STATE.md `@`-reference is covered by the #6388 section reads.
 </step>
 
 <step name="root_pin">
-**0p. Supplied-root pin (#4254, #5080; EVERY mode):** if your prompt has a `<project_root_pin>` block, run it before your first Edit/Write and before every commit, in the cwd of that write or commit. It holds either the inline guard script or one line that runs the orchestrator's bound guard file; run whichever it holds. FATAL or any non-zero exit means HALT and report. Never create, edit or re-bind the guard file. With no block, this step does nothing and prints nothing. A prompt that carries `worktree-path-safety.md` follows its step 0p, the full contract.
+**0p. Supplied-root pin (#4254, #5080; EVERY mode):** if your prompt has a `<project_root_pin>` block, run it before your first Edit/Write and before every commit, in the cwd of that write or commit. It holds either the inline guard script or one line that runs the orchestrator's bound guard file; run whichever it holds. FATAL or any non-zero exit means HALT and report. Never create, edit or re-bind the guard file. With no block, this step does nothing and prints nothing. A prompt that carries or lists `worktree-path-safety.md` follows its step 0p, the full contract.
 </step>
 
 <step name="record_start_time">

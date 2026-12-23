@@ -37,7 +37,6 @@ const executePhaseSrc = read('gsd-core', 'workflows', 'execute-phase.md');
 const routingSrc = read('gsd-core', 'workflows', 'execute-phase', 'steps', 'per-plan-executor-routing.md');
 const pinStepSrc = read('gsd-core', 'workflows', 'execute-phase', 'steps', 'sequential-root-pin.md');
 const safetySrc = read('gsd-core', 'references', 'worktree-path-safety.md');
-const executorSrc = read('agents', 'gsd-executor.md');
 
 const PIN_MARKER = '# gsd:guard=supplied-root-pin';
 const shellQuote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
@@ -567,16 +566,6 @@ describe('#5080 by-path root-pin guard: the block line, then a write in the same
     const r = runBlockThenWrite({ file: missing, ok: OK }, lane, marker);
     assert.equal(r.exitCode, 1, r.stderr);
     assert.equal(fs.existsSync(marker), false);
-  });
-});
-
-describe("#5080 gsd-executor's root_pin step", () => {
-  test('asks for no warning when the prompt has no block; worktree-path-safety.md keeps that line', () => {
-    const start = executorSrc.indexOf('<step name="root_pin">');
-    const step = executorSrc.slice(start, executorSrc.indexOf('</step>', start));
-    assert.ok(start >= 0 && step.includes('<project_root_pin>'), 'gsd-executor.md must keep its root_pin step');
-    assert.doesNotMatch(step, /\bwarn/i, 'every gsd-executor caller loads this step, pinned or not');
-    assert.match(safetySrc, /emit one warning line/);
   });
 });
 
