@@ -106,6 +106,7 @@
         "context-warnings"
       ],
       "reapplyCommand": "/skill:gsd-update --reapply",
+      "contentRewriteProfile": "slash-lookahead-tilde-prose",
       "localInstallDeferred": true,
       "verificationStyle": "kimi-code",
       "agentManifestStyle": "none",
