@@ -50,17 +50,35 @@ describe('stall-leftovers (#6086)', () => {
 
   /** An orphaned `sleep 31.0873` whose pid its hook recorded; `delay` is hook text run before the recording. */
   async function orphanedHookStall(t, delay = '') {
+    const { once } = require('node:events');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6086-'));
     t.after(() => cleanup(dir));
     const pidFile = path.join(dir, 'pids.txt');
     // the hook shape the git-hook test uses: a script that records its own pid, then execs the stall, so the
     // recorded pid IS the sleep's
     const hook = path.join(dir, 'hook.sh');
-    fs.writeFileSync(hook, `#!/bin/sh\n${delay}echo $$ >> '${pidFile}'\nexec sleep 31.0873\n`, { mode: 0o755 });
-    // the outer bash is what the bound kills (as git is in the real test); the hook's sleep is orphaned
-    const bg = runHook('-c', [`'${hook}' & wait`], { interpreter: 'bash', timeoutMs: SHORT_BOUND_MS });
-    assert.equal(bg.outcome, OUTCOME.TIMED_OUT);
-    assert.ok(fs.existsSync(pidFile), 'the hook ran far enough to record its pid');
+    fs.writeFileSync(hook, `#!/bin/sh\n${delay}echo $$ >> '${pidFile}'\necho recorded\nexec sleep 31.0873\n`, { mode: 0o755 });
+    // the outer bash is what gets killed (as git is in the real test); its own group, so no path leaves the hook
+    const bg = require('node:child_process').spawn('bash', ['-c', `'${hook}' & wait`], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    t.after(() => {
+      try {
+        process.kill(-bg.pid, 'SIGKILL');
+      } catch {
+        // the whole group is already gone
+      }
+    });
+    // the hook's line, or the pipe's end when the hook died first: no clock decides
+    await new Promise((resolve, reject) => {
+      bg.once('error', reject);
+      bg.stdout.once('data', resolve);
+      bg.stdout.once('end', () => reject(new Error('the hook exited before it recorded its pid')));
+    });
+    bg.stdout.destroy();
+    bg.kill('SIGKILL');
+    await once(bg, 'exit');
+    // the line precedes the exec: list until the stall shows; signal 0 throws if the hook died instead
+    const hookPid = Number.parseInt(fs.readFileSync(pidFile, 'utf8'), 10);
+    while (leftoversOf('sleep 31.0873').length === 0) process.kill(hookPid, 0);
     return pidFile;
   }
 
