@@ -1418,7 +1418,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.match(nine, /Without `WAVE_FILTER`, or if a failure is unresolved, read and follow `execute-phase\/steps\/wave-refresh\.md`/,
       'a plain run must reach the refresh at step 9; --wave keeps partial-wave.md');
     assert.match(flat(refresh()), /A plain run here is one without `--wave` or `--interactive`/);
-    assert.match(flat(refresh()), /`--interactive`, and a Copilot run that takes `check_interactive_mode`'s inline path \(`COPILOT_SEQUENTIAL`\), run plans inline instead of `execute_waves` and never read this fragment/,
+    assert.match(flat(refresh()), /`--interactive`, and a Copilot run that takes `check_interactive_mode`'s inline path \(`COPILOT_SEQUENTIAL`\), run plans inline instead of `execute_waves` and never read this fragment, so they record no `RUN_SCOPE`/,
       '--interactive and the Copilot inline path keep their meaning');
     assert.match(flat(stepBlock(workflow(), 'check_interactive_mode')), /plans run sequentially \*\*inline\*\* \(no subagent spawning, ignoring wave grouping\)/,
       'the host still sends --interactive inline, away from execute_waves');
@@ -1426,8 +1426,8 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
 
   test('#5966 row 3: step 1 fixes the run scope, not-ready and blocked plans included', () => {
     const step = stepBlock(workflow(), 'discover_and_group_plans');
-    assert.match(step, /record `RUN_SCOPE` from this read/,
-      'the original plan set must be recorded where the first read happens');
+    assert.match(step, /\*\*Run scope:\*\* a run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` records `RUN_SCOPE` here \(`execute-phase\/steps\/wave-refresh\.md`\)\./,
+      'the original plan set must be recorded where the first read happens, and only by a run that can refresh');
     const text = flat(refresh());
     assert.match(text, /every incomplete plan in that first read that the `--gaps-only` filter \(when set\) keeps/,
       'a --gaps-only run keeps its gap-closure scope at every refresh');
@@ -1505,7 +1505,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'the stop must end the run, not fall back into the host flow');
     const content = workflow();
     const sectionEnd = content.indexOf('<!-- /gsd:section -->', content.indexOf('<!-- gsd:section id="partial-wave"'));
-    const guard = content.indexOf('A run that stopped by `execute-phase/steps/wave-refresh.md` stops here too');
+    const guard = content.indexOf('A run that stopped by `wave-refresh.md` stops here too');
     assert.ok(sectionEnd >= 0 && guard > sectionEnd,
       'the host stop must sit outside the --wave-gated partial-wave section, or a plain run never reads it');
     assert.ok(guard < content.indexOf('<step name="verify_phase_goal">'),
