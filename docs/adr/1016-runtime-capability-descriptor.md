@@ -126,7 +126,7 @@ hookEvents?: 'claude'   // SessionStart/PreToolUse/PostToolUse
            | 'opencode-subset'  // settings-json surface but SessionStart/PostToolUse skipped
 ```
 
-`settings-json` covers claude, gemini, antigravity, augment, qwen, hermes, codebuddy; the event-name and registration-subset differences ride on `hookEvents` rather than splitting the surface enum. `none` = windsurf, trae, kimi, kilo, opencode — these five runtimes register **zero** managed lifecycle hooks today; `opencode-subset` is reserved ADR vocabulary with no current consumer (opencode and kilo write a `settings.json` for config/permissions, which is the `configFormat` axis, not the hook-registration axis).
+`settings-json` covers claude, gemini, antigravity, augment, qwen, hermes, codebuddy; the event-name and registration-subset differences ride on `hookEvents` rather than splitting the surface enum. (Amended 2026-12-22, #6648: Antigravity never loads `settings.json` `hooks`, so it is no longer covered by `settings-json`; its `hooksSurface` is `antigravity-hooks-json`, written to `~/.gemini/config/hooks.json` or `.agents/hooks.json` with `PreToolUse`/`PostToolUse`/`SessionStart` events.) `none` = windsurf, trae, kimi, kilo, opencode — these five runtimes register **zero** managed lifecycle hooks today; `opencode-subset` is reserved ADR vocabulary with no current consumer (opencode and kilo write a `settings.json` for config/permissions, which is the `configFormat` axis, not the hook-registration axis).
 
 ### 6. `sandboxTier` — the agent-sandbox primitive (closed enum)
 

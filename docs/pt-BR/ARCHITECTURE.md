@@ -605,7 +605,7 @@ O instalador (`bin/install.js`, ~10.700 linhas) trata de:
   - Kilo: Reutiliza o pipeline de conversão do OpenCode com os caminhos de configuração do Kilo
   - Codex: Gera config TOML + skills a partir de comandos
   - Copilot: Mapeia nomes de ferramentas (Read→read, Bash→execute, etc.)
-  - Antigravity: Skills em primeiro lugar com equivalentes de modelo do Google; ajusta nomes de eventos de hook (`AfterTool` em vez de `PostToolUse`)
+  - Antigravity: Skills em primeiro lugar com equivalentes de modelo do Google; registra os hooks no seu `hooks.json` nativo (`PreToolUse`/`PostToolUse`)
   - Cursor: Skills em primeiro lugar com referências de regras do Cursor
   - Windsurf: Skills em primeiro lugar com referências de regras do Windsurf
   - Trae: Instalação skills-first em `~/.trae` / `./.trae` sem `settings.json` ou integração de hooks
@@ -737,7 +737,7 @@ A propriedade específica de migração e os snapshots de fonte vivem em
 | Kilo | `~/.config/kilo` | `./.kilo` | `command/gsd-*.md` | `agents/gsd-*.md` | `kilo.json` ou `kilo.jsonc`; sem hooks do GSD |
 | Codex | `~/.codex` | `./.codex` | `skills/gsd-*/SKILL.md` | markdown de origem de agentes mais TOML por agente | `config.toml` `[agents.gsd-*]`, `[features].hooks` (canônico; alias legado `codex_hooks` é reconhecido e migrado no reinstall, #3566) e tabelas de hooks |
 | GitHub Copilot | `~/.copilot` | `./.github` | `skills/gsd-*/SKILL.md` e `copilot-instructions.md` | arquivos `.agent.md` | Sem hooks ou statusline do GSD |
-| Antigravity | detectado automaticamente: `~/.gemini/antigravity`, `~/.gemini/antigravity-ide`, ou `~/.gemini/antigravity-cli` | `./.agent` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | Entradas de hook `settings.json` no estilo Gemini quando instalado pelo GSD |
+| Antigravity | detectado automaticamente: `~/.gemini/antigravity`, `~/.gemini/antigravity-ide`, ou `~/.gemini/antigravity-cli` | `./.agent` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | Hooks nomeados `gsd-*` em `~/.gemini/config/hooks.json` (global) ou `.agents/hooks.json` (local) |
 | Cursor | `~/.cursor` | `./.cursor` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | Referências de regras em `rules/`; sem hooks do GSD |
 | Windsurf | `~/.codeium/windsurf` | `./.windsurf` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | Referências de regras em `rules/`; sem hooks do GSD |
 | Augment Code | `~/.augment` | `./.augment` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | Sem hooks ou statusline do GSD |
@@ -762,7 +762,7 @@ disponível. O snapshot de fonte atual é 2026-05-11:
 ### Pontos de Abstração
 
 1. **Mapeamento de nomes de ferramentas** — Cada runtime tem seus próprios nomes de ferramentas (ex.: `Bash` do Claude → `execute` do Copilot)
-2. **Nomes de eventos de hook** — Claude usa `PostToolUse`, Antigravity usa `AfterTool`
+2. **Nomes de eventos de hook** — Claude e Antigravity usam `PreToolUse`/`PostToolUse`; o Antigravity os lê do seu próprio `hooks.json`
 3. **Frontmatter de agente** — Cada runtime tem seu próprio formato de definição de agente
 4. **Convenções de caminho** — Cada runtime armazena a configuração em diretórios diferentes
 5. **Referências de modelo** — O perfil `inherit` permite que o GSD adie para a seleção de modelo do runtime
