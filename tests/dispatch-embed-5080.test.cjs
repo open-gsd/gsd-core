@@ -28,6 +28,7 @@ const path = require('path');
 const { runGsdTools, createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
 const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { skipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -39,6 +40,13 @@ const safetySrc = read('gsd-core', 'references', 'worktree-path-safety.md');
 const PIN_MARKER = '# gsd:guard=supplied-root-pin';
 const shellQuote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
 const bashPath = (p) => p.split(path.sep).join('/');
+
+const BASH_SKIP = skipUnless('bash');
+const ON_WINDOWS = process.platform === 'win32';
+const FILE_LIMIT_SKIP = ON_WINDOWS ? platformSkip('ulimit -f is POSIX-only') : false;
+const NEWLINE_PATH_SKIP = ON_WINDOWS ? platformSkip('a path cannot hold a newline on Windows') : false;
+const APPEND_LIMIT_SKIP = process.platform === 'darwin'
+  ? platformSkip('macOS: the ulimit -f premise probe fails on macos-latest') : FILE_LIMIT_SKIP;
 
 /** The <execution_context> block of the executor dispatch prompt, opening tag line first. */
 function executionContextBlock() {
@@ -189,7 +197,7 @@ describe('#5080 <execution_context> note', () => {
   });
 });
 
-describe('#5080 by-path root-pin guard: the write step', () => {
+describe('#5080 by-path root-pin guard: the write step', { skip: BASH_SKIP }, () => {
   test('writes the bound guard into the git dir, self-checks it and prints its path', (t) => {
     const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-write-');
     const { res, file, ok, halt } = writeGuardFile(lane, bindGuard(lane), lane);
@@ -361,7 +369,7 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     assert.deepEqual(left, [], 'no temp file may be left beside it');
   });
 
-  test('halts at write, leaving no temp file, when the file cannot be written', { skip: process.platform === 'win32' ? 'ulimit -f is POSIX-only' : false }, (t) => {
+  test('halts at write, leaving no temp file, when the file cannot be written', { skip: FILE_LIMIT_SKIP }, (t) => {
     const { lane } = makeOrchestratorLane(t, 'gsd-5080-writefail-');
     assertHalted(lane, writeGuardFile(lane, bindGuard(lane), lane, 'ulimit -f 0\n'), 'write');
   });
@@ -371,7 +379,7 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     assertHalted(lane, writeGuardFile(lane, bindGuard(lane), lane, 'mktemp() { return 1; }\n'), 'write');
   });
 
-  test('halts at git-dir, writing nothing, when the git dir path holds a newline', { skip: process.platform === 'win32' ? 'a path cannot hold a newline on Windows' : false }, (t) => {
+  test('halts at git-dir, writing nothing, when the git dir path holds a newline', { skip: NEWLINE_PATH_SKIP }, (t) => {
     // A checkout whose own path holds a newline (a linked worktree's git dir name is sanitised by git).
     const base = createTempProject('gsd-5080-newline-');
     const lane = `${base}\nsecond-line`;
@@ -389,9 +397,8 @@ describe('#5080 by-path root-pin guard: the write step', () => {
     assert.equal(file, null);
     assert.deepEqual(fs.readdirSync(gitDir).filter((n) => n.startsWith('gsd-root-pin')), []);
   });
-  const appendLimitSkip = process.platform === 'win32' ? 'ulimit -f is POSIX-only'
-    : process.platform === 'darwin' ? 'macOS: the ulimit -f premise probe fails on macos-latest' : false;
-  test('halts, leaving no temp file, when the guard text fits but its ok line cannot be appended', { skip: appendLimitSkip }, (t) => {
+
+  test('halts, leaving no temp file, when the guard text fits but its ok line cannot be appended', { skip: APPEND_LIMIT_SKIP }, (t) => {
     const { lane } = makeOrchestratorLane(t, 'gsd-5080-append-');
     // bash's `ulimit -f` counts 1024-byte blocks: the heredoc's output (guard text plus a newline) ends 10 bytes short
     // of the 4-block limit, so the guard text is written and the ok line that follows it is not.
@@ -406,7 +413,7 @@ describe('#5080 by-path root-pin guard: the write step', () => {
   });
 });
 
-describe('#5080 by-path root-pin guard: the block line, then a write in the same shell', () => {
+describe('#5080 by-path root-pin guard: the block line, then a write in the same shell', { skip: BASH_SKIP }, () => {
   test('pinned checkout: passes and the write runs', (t) => {
     const { lane } = makeOrchestratorLane(t, 'gsd-5080-ok-');
     const pin = writeGuardFile(lane, bindGuard(lane), lane);
@@ -544,7 +551,7 @@ describe('#5080 by-path block line: the executor reference and the orchestrator 
   });
 
   for (const [name, src] of [['worktree-path-safety.md', safetySrc], ['sequential-root-pin.md', pinStepSrc]]) {
-    test(`${name}'s line passes on the bound guard file and exits 1 on a missing or tampered one`, (t) => {
+    test(`${name}'s line passes on the bound guard file and exits 1 on a missing or tampered one`, { skip: BASH_SKIP }, (t) => {
       const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-doc-');
       const pin = writeGuardFile(lane, bindGuard(lane), lane);
       assert.equal(pin.res.exitCode, 0, pin.res.stderr);
