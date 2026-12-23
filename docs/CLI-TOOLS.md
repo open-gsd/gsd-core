@@ -316,8 +316,8 @@ node gsd-tools.cjs phase remove <phase> [--force]
 # A new row copies a neighbour's milestone spelling only when the progress percent reads it as the current milestone.
 #
 # Reporting. `progress_table` is "not updated", with a warning, when a row was left unwritten and does not already record
-# the completion, when a current-milestone row is too short for every cell, when every Progress table belongs to another
-# milestone (the current one needs its own), or when the table cannot take a row
+# the completion, when a current-milestone row is too short for every cell, when no Progress table names the current
+# milestone or can be taken for the shared one, or when the table cannot take a row
 # (no plans column, milestone-grouped without a usable current milestone, `Phase` not first, or malformed).
 # `progress_table` is absent when there is nothing to report.
 #

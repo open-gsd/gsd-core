@@ -10,7 +10,7 @@
  * {ok,data|kind}; the two never mix (different modules).
  */
 
-import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice } from './markdown-sectionizer.cjs';
+import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken, Section } from './markdown-sectionizer.cjs';
 import type { Result } from './write-set.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
@@ -1168,26 +1168,17 @@ const REQUIREMENT_ID_HEADER_RE = /^(?:requirement(?:[-\t ]*id)?|req[-\t ]?id|req
 const WEAK_ID_HEADER_RE = /^(?:#|key)$/i;
 
 /**
- * Per-line "inside fenced code" flags (``` or ~~~ fences; the closer uses the
- * same character and is at least as long as the opener). A table inside a fence
- * is example text, never a document table.
+ * Per-line "inside fenced code" flags, over the sectionizer's one fence grammar
+ * (`scanFencedBlocks`, the one `tokenizeHeadings` applies): a line of inline code
+ * such as ` ```npm test``` ` opens nothing. A table inside a fence is example
+ * text, never a document table. An unclosed fence runs to the end of the text;
+ * `closedOnly` counts closed fences only (#6643). Exported for the parity test.
  */
-function fencedLineFlags(lines: LineOffset[]): boolean[] {
-  const flags: boolean[] = [];
-  let open: { ch: string; len: number } | null = null;
-  for (const { line } of lines) {
-    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (open === null) {
-      if (m !== null) {
-        open = { ch: m[1][0], len: m[1].length };
-        flags.push(true);
-      } else {
-        flags.push(false);
-      }
-    } else {
-      flags.push(true);
-      if (m !== null && m[1][0] === open.ch && m[1].length >= open.len && /^ {0,3}[`~]+[ \t]*$/.test(line)) open = null;
-    }
+export function fencedLineFlags(lines: LineOffset[], closedOnly = false): boolean[] {
+  const flags = lines.map(() => false);
+  for (const { openLineIdx, closeLineIdx } of scanFencedBlocks(lines.map((l) => l.line))) {
+    if (closeLineIdx === -1 && closedOnly) continue;
+    flags.fill(true, openLineIdx, closeLineIdx === -1 ? lines.length : closeLineIdx + 1);
   }
   return flags;
 }
@@ -1224,10 +1215,13 @@ function htmlCommentLineFlags(lines: LineOffset[], fenced: boolean[]): boolean[]
   return flags;
 }
 
-/** #6643: the start offset of every line of `text` that is inside an HTML comment or a code fence: example or removed text. */
+/**
+ * #6643: the start offset of every line of `text` that is inside an HTML comment or a CLOSED code fence: example or
+ * removed text. An unclosed fence hides nothing here, so a real table below a stray fence line stays writable.
+ */
 export function hiddenLineStarts(text: string): Set<number> {
   const lines = splitLinesWithOffsets(text);
-  const fenced = fencedLineFlags(lines);
+  const fenced = fencedLineFlags(lines, true);
   const commented = htmlCommentLineFlags(lines, fenced);
   return new Set(lines.filter((_, i) => fenced[i] || commented[i]).map((l) => l.start));
 }

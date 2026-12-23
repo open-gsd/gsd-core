@@ -1692,7 +1692,7 @@ function currentMilestoneName(raw: string, ctx: ProjectContext): string | null {
   return getMilestoneInfo(ctx).value?.version ?? null;
 }
 
-/** #6643: with no Progress section a writer takes the first phase table of `text`; one inside an HTML comment or a code fence is never written. */
+/** #6643: with no Progress section a writer takes the first phase table of `text`; one inside an HTML comment or a closed code fence is never written. */
 function writesHiddenTable(text: string): boolean {
   return findProgressSection(text) === null && hiddenLineStarts(text).has(findPhaseTableHeader(text));
 }
@@ -7151,7 +7151,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   let progressRowLeft = false;
   // #6643: the same, when no such row clearly names the current milestone (its `Milestone` column names none, or another).
   let progressRowUnclear = false;
-  // #6643: every Progress table is another milestone's own, so the phase's row was written nowhere: reported.
+  // #6643: no Progress table names the current milestone or can be taken for the shared one, so the phase's row was
+  // written nowhere: reported.
   let progressRowForeign = false;
   // #6643: the phase's row has fewer cells than the header, so not every cell could be written: reported.
   let progressRowShort = false;
@@ -7844,7 +7845,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           const archived = roadmapParserMod.maskArchivedDetails(roadmapContent, ctx);
           const target = roadmapParserMod.progressWriteRange(roadmapContent, archived, ctx, currentMilestoneName(roadmapContent, ctx));
           if (target === null) {
-            // Every Progress section is another milestone's own: none is written.
+            // No Progress table names the current milestone or can be taken for the shared one: none is written.
             progressRowForeign = true;
           } else if (findProgressSection(archived.visible, { active: archived.activeRange }) !== null) {
             const windowText = extractCurrentMilestone(roadmapContent, ctx);

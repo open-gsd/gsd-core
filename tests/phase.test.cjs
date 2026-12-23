@@ -20851,3 +20851,85 @@ describe('phase remove renumbers a Progress row together with its phase (#6643)'
     assert.ok(result.warnings.some((w) => /was not updated: its Milestone cell names another milestone/.test(w)), JSON.stringify(result.warnings));
   });
 });
+
+// #6643: a line of inline code such as ```npm test``` is not a code fence, and an unclosed fence does not stop a write
+// to a table that has no Progress heading.
+describe('#6643 inline code and unclosed fences do not hide the Progress table', () => {
+  const INLINE = '```npm test``` runs the suite.\n\n';
+  const COMMENT = '<!-- edited by hand -->\n\n';
+  const DETAILS = '- [x] **Phase 1: A**\n- [ ] **Phase 3: C**\n\n### Phase 3: C\n**Goal**: c\n**Plans**: 1 plans\n\n';
+  const LAYOUTS = {
+    flat: { heading: '## Phases', milestone: '' },
+    milestone: { heading: '## v4.0 Current (In Progress)', milestone: 'v4.0' },
+  };
+
+  let dir;
+  const planning = (...p) => path.join(dir, '.planning', ...p);
+
+  const table = ({ milestone }) => {
+    const cell = milestone ? ` ${milestone} |` : '';
+    return `| Phase |${milestone ? ' Milestone |' : ''} Plans Complete | Status | Completed |\n|---|${milestone ? '---|' : ''}---|---|---|\n`
+      + `| 1. A |${cell} 1/1 | Complete | 2026-01-01 |\n| 3. C |${cell} 0/1 | Planned | - |\n`;
+  };
+
+  function project(layout, { before = '', tableHeading = '## Progress' } = {}) {
+    const { heading, milestone } = LAYOUTS[layout];
+    fs.writeFileSync(planning('ROADMAP.md'), `# Roadmap\n\n${heading}\n\n${DETAILS}${before}${tableHeading}\n\n${table(LAYOUTS[layout])}`);
+    fs.writeFileSync(planning('STATE.md'), `---\n${milestone ? `milestone: ${milestone}\n` : ''}status: executing\n---\n# State\n\n**Current Phase:** 03\n**Status:** Executing\n`);
+  }
+
+  const run = (args) => {
+    const r = runGsdTools(args, dir);
+    assert.ok(r.success, r.error);
+    return JSON.parse(r.output);
+  };
+  const rows = () => splitLines(fs.readFileSync(planning('ROADMAP.md'), 'utf8')).filter((l) => /^\| \d/.test(l))
+    .map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
+  const phaseCells = () => rows().map((r) => r[0]);
+  const statusOfPhase3 = () => rows().find((r) => r[0] === '3. C').at(-2);
+
+  beforeEach(() => {
+    dir = createTempProject('gsd-6643-fence-');
+    fs.mkdirSync(planning('phases', '03-c'), { recursive: true });
+    for (const [name, text] of [['03-01-PLAN.md', '# P\n'], ['03-01-SUMMARY.md', '# S\n'], ['03-VERIFICATION.md', '---\nstatus: passed\n---\n# V\n']]) {
+      fs.writeFileSync(planning('phases', '03-c', name), text);
+    }
+  });
+  afterEach(() => cleanup(dir));
+
+  for (const layout of Object.keys(LAYOUTS)) {
+    const before = COMMENT + INLINE;
+
+    test(`${layout}: inline code above ## Progress: complete marks the row Complete`, () => {
+      project(layout, { before });
+      run('phase complete 3');
+      assert.equal(statusOfPhase3(), 'Complete');
+    });
+
+    test(`${layout}: inline code above ## Progress: insert adds the row and says updated`, () => {
+      project(layout, { before });
+      assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
+      assert.deepEqual(phaseCells(), ['1. A', '3. C', '3.1. Gate']);
+    });
+
+    test(`${layout}: inline code above ## Progress: remove deletes the row`, () => {
+      project(layout, { before });
+      run('phase remove 3 --force');
+      assert.deepEqual(phaseCells(), ['1. A']);
+    });
+  }
+
+  for (const [label, before] of [['a line of inline code', INLINE], ['an unclosed fence', '```md\nexample\n\n']]) {
+    test(`${label} above a table without a Progress heading: complete writes it`, () => {
+      project('flat', { before, tableHeading: '### Table' });
+      run('phase complete 3');
+      assert.equal(statusOfPhase3(), 'Complete');
+    });
+
+    test(`${label} above a table without a Progress heading: insert writes it`, () => {
+      project('flat', { before, tableHeading: '### Table' });
+      assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
+      assert.deepEqual(phaseCells(), ['1. A', '3. C', '3.1. Gate']);
+    });
+  }
+});
