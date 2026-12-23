@@ -1822,6 +1822,11 @@ function customIdentityIndex(options: PhaseDirectoryContext): CustomIdentityInde
   return index;
 }
 
+/** Whether a phase key names a declared (roadmap-listed or recorded) custom-naming id, legacy-shaped ones included. */
+function isDeclaredPhaseKey(key: string, context?: PhaseDirectoryContext): boolean {
+  return context?.phaseNaming === 'custom' && customIdentityIndex(context).orderByFold.has(recordedPhaseKey(key));
+}
+
 /** Preflight every custom writer, including all IDs in a batch, before writes. */
 function validateCustomPhaseIds(ids: string[], context: PhaseDirectoryContext): void {
   const index = customIdentityIndex(context);
@@ -2497,6 +2502,7 @@ const phaseIdExports = {
   validateCustomPhaseIds,
   PhaseDirectoryNameError,
   customPhaseQuery,
+  isDeclaredPhaseKey,
   customPhaseDirectoryParts,
   customDirectoryOwner,
   customDirectoryCandidates,
