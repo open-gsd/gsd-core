@@ -1001,6 +1001,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }
   }
 
+  // Flags loadConfig returns; jina stays input-only because it works without a key.
+  const RESEARCH_PROVIDER_CONFIG_KEYS = ['exa_search', 'brave_search', 'firecrawl', 'tinyfish_search'];
+
   function routeResearchPlan({ args, cwd, raw, ctx }) {
     const { input: inputPath } = parseNamedArgsOrExit(args, specFor('research-plan'), error);
     const researchProvider = require('./lib/research-provider.cjs');
@@ -1018,8 +1021,16 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error('research-plan: --input must be an object with a questions array', ERROR_REASON.USAGE);
     }
     const { ecosystem = '', config: planConfig = {}, questions } = planInput;
+    // #7195: project config supplies provider flags; the --input file's config overrides them.
+    let projectConfig = {};
+    try { projectConfig = (require('./lib/config-loader.cjs').loadConfigResolved(ctx, { persist: false }) || {}).config || {}; } catch { projectConfig = {}; }
+    const projectFlags = {};
+    for (const key of RESEARCH_PROVIDER_CONFIG_KEYS) {
+      if (projectConfig[key] !== undefined && projectConfig[key] !== null) projectFlags[key] = projectConfig[key];
+    }
+    const mergedConfig = { ...projectFlags, ...(planConfig && typeof planConfig === 'object' ? planConfig : {}) };
     const homeDir = process.env.HOME || require('os').homedir();
-    const plan = researchProvider.planResearch({ questions, ecosystem, config: planConfig, ctx, homeDir });
+    const plan = researchProvider.planResearch({ questions, ecosystem, config: mergedConfig, ctx, homeDir });
     output(plan, raw);
   }
 

@@ -556,3 +556,44 @@ describe('FINDING-4: research-store put rejects flag-as-value', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// (#7195) research-plan: provider flags come from .planning/config.json
+// ---------------------------------------------------------------------------
+
+describe('research-plan: provider flags from the project config', () => {
+  async function planWebProvider(projectConfig, inputConfig) {
+    const tmpDir = makeTempDir();
+    try {
+      fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify(projectConfig));
+      const input = { ecosystem: 'npm', questions: [{ text: 'tinyfish config handoff zxcv', kind: 'web' }] };
+      if (inputConfig !== undefined) input.config = inputConfig;
+      const inputFile = path.join(tmpDir, 'research-plan-input.json');
+      fs.writeFileSync(inputFile, JSON.stringify(input));
+      const result = await runGsdToolsAsync(
+        ['research-plan', '--input', inputFile],
+        tmpDir,
+        isolatedEnv({ home: tmpDir }),
+      );
+      assert.ok(result.success, `research-plan failed: ${result.error}`);
+      const before = fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8');
+      assert.equal(before, JSON.stringify(projectConfig), 'research-plan must not rewrite config.json');
+      return JSON.parse(result.output).items[0].fetch.provider;
+    } finally {
+      cleanup(tmpDir);
+    }
+  }
+
+  test('tinyfish_search: true in config.json routes web questions to tinyfish with no input config', async () => {
+    assert.equal(await planWebProvider({ tinyfish_search: true }), 'tinyfish');
+  });
+
+  test('a flag in the --input config overrides the project config', async () => {
+    assert.equal(await planWebProvider({ tinyfish_search: true }, { tinyfish_search: false }), 'websearch');
+  });
+
+  test('no flag anywhere keeps web questions on websearch', async () => {
+    assert.equal(await planWebProvider({}), 'websearch');
+  });
+});

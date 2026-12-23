@@ -371,6 +371,7 @@ These toggle external search integrations. Auto-detected at project creation whe
 | `brave_search` | boolean | `false` | `true`, `false` | Enable Brave web search for research agent (requires `BRAVE_API_KEY`) |
 | `firecrawl` | boolean | `false` | `true`, `false` | Enable Firecrawl page scraping (requires `FIRECRAWL_API_KEY`) |
 | `exa_search` | boolean | `false` | `true`, `false` | Enable Exa semantic search (requires `EXA_API_KEY`) |
+| `tinyfish_search` | boolean | `false` | `true`, `false` | Enable TinyFish web search through the TinyFish MCP server registered as `tinyfish`. Never auto-detected: set it to `true` yourself ([how-to](../../docs/how-to/enable-tinyfish-web-research.md)) |
 
 ### Features Fields
 

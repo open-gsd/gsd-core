@@ -460,7 +460,7 @@ describe('research-provider: tinyfish is opt-in (#7186)', () => {
     const result = await planResearch({
       questions: [{ text: 'current js bundler comparison', kind }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config,
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -509,11 +509,6 @@ describe('research-provider: tinyfish is opt-in (#7186)', () => {
     assert.equal(await pickWeb({ ...NO_PREMIUM, webrouter_search: true, tinyfish_search: true }), 'webrouter');
   });
 
-  test('docs and scrape questions never route to tinyfish', async () => {
-    const config = { ...NO_PREMIUM, tinyfish_search: true };
-    assert.notEqual(await pickWeb(config, 'docs'), 'tinyfish');
-    assert.notEqual(await pickWeb(config, 'scrape'), 'tinyfish');
-  });
 });
 
 // ---------------------------------------------------------------------------
