@@ -99,28 +99,18 @@ Phase ${TARGET_PHASE} not found in the active planning scope. Nothing to revert.
 Exit cleanly — do NOT fall back to an unbounded search.
 
 **Refuse an ARCHIVED resolution — it selects the wrong milestone, not merely too few
-commits.** `find-phase` searches the live `phases/` directory first, then every
-`milestones/v<X.Y>-phases/` directory in ascending version order, and its ambiguity check
-is scoped to a *single* directory — it does not span them (`cmdFindPhase`, `src/phase.cts`:
-the `matches.length > 1` test sits inside the per-`searchDir` loop). A phase number that is
-not live therefore resolves **silently to the oldest archived milestone that has one**,
-with no warning. Anchoring there is wrong in both directions at once: the oldest commit
-adding that path is the archival **move**, so the phase's real work predates the window and
-falls outside it, while the window runs forward from that archival through every later
-milestone — where the subject grep matches *their* same-numbered phase. Driven on a
-two-archived-milestone fixture, `--phase 03` selected v2.0's `feat(03-01): add search index`
-and excluded v1.0's own `feat(03-01): implement auth endpoint`. Feeding that to
-`git revert` is the cross-milestone contamination this workflow exists to close, so it
-fails closed.
-
-**Two archive layouts exist, and `find-phase` searches only one of them.** The phase locator
-(`listArchiveVersionDirs`, `src/phase-locator.cts`) enumerates both the flat
-`milestones/v<X.Y>-phases/<phase>/` archive and the workstream archive
-`milestones/ws-<name>-<date>/phases/<phase>/` that `workstream complete` writes. `cmdFindPhase`
-builds its own search list and admits only the first (`/^v\d+.*-phases$/`), so a phase that lives
-*only* in a `ws-*` archive resolves to nothing today and the not-found rule above fails closed.
-The refusal below still names both layouts, so it keeps holding if `find-phase` is ever taught the
-second one:
+commits.** `find-phase` answers a phase number that is not live from the milestone archives when
+exactly one archived directory holds it: `milestones/v<X.Y>-phases/<phase>/`, or
+`milestones/ws-<name>-<date>/phases/<phase>/`, which `workstream complete` writes. Anchoring there
+is wrong in both directions at once: the oldest commit adding that path is the archival **move**,
+so the phase's real work predates the window and falls outside it, while the window runs forward
+from that archival through every later milestone — where the subject grep matches *their*
+same-numbered phase. Driven on a fixture where v1.0's phase 03 is archived and v2.0's was removed,
+`--phase 03` selected v2.0's `feat(03-01): add search index` and excluded v1.0's own
+`feat(03-01): implement auth endpoint`. Feeding that to `git revert` is the cross-milestone
+contamination this workflow exists to close, so it fails closed. (A number that several archived
+directories hold names none of them, ADR-7241, so `PHASE_DIR` is empty and the not-found rule above
+applies.)
 
 ```bash
 # Match the ARCHIVE LAYOUTS, never the bare token `milestones`. A bare `*/milestones/*`
