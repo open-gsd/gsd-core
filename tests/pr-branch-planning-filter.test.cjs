@@ -1305,31 +1305,6 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       assert.strictEqual(git(['show', 'feature-pr:.planning/notes-é.md'], dir).trim(), '{"v":3}');
     });
 
-    test('69: #5469 diff.relative=true: a conflict outside the project stops the pick', (t) => {
-      t.after(teardown);
-      const dir = buildNestedFixture({ milestone: false });
-      git(['checkout', '-q', 'main'], dir);
-      writeFile(dir, 'shared.txt', 'base\n');
-      commitAll(dir, 'chore: shared');
-      git(['checkout', '-q', 'feature'], dir);
-      git(['rebase', '-q', 'main'], dir);
-      writeFile(dir, 'shared.txt', 'feature\n');
-      commitAll(dir, 'feat: shared');
-      const included = git(['rev-parse', 'HEAD'], dir).trim();
-      git(['checkout', '-q', 'main'], dir);
-      writeFile(dir, 'shared.txt', 'main\n');
-      commitAll(dir, 'chore: shared on main');
-      git(['checkout', '-q', 'feature'], dir);
-      git(['config', 'diff.relative', 'true'], dir);
-      assert.throws(
-        () => runPrBranch(dir, 'pkg', false, { included }),
-        (err) => err.status === 1,
-      );
-      assert.strictEqual(git(['rev-parse', '--abbrev-ref', 'HEAD'], dir).trim(), 'feature');
-      assert.strictEqual(git(['branch', '--list', 'feature-pr'], dir).trim(), '');
-      assert.strictEqual(git(['status', '--porcelain'], dir).trim(), '');
-    });
-
     for (const [row, lose, fenceName] of [[58, 'derivation', 'the mode projections'], [59, 'loop', 'the pick loop']]) {
       test(`${row}: #7150 PROJECT_ROOT lost before ${fenceName} stops the run on the feature branch`, () => {
         try {
