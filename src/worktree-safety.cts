@@ -94,7 +94,7 @@ type ExecGitFn = typeof execGitSeam;
  * passthrough. Tests inject mocks via deps.execGit using the same
  * (args, opts) shape — see worktree-safety-policy.test.cjs.
  */
-function execGitDefault(args: string[], opts: { cwd?: string; env?: Record<string, string>; timeout?: number } = {}): GitResult {
+function execGitDefault(args: string[], opts: { cwd?: string; env?: Record<string, string>; timeout?: number; maxBuffer?: number } = {}): GitResult {
   return execGitSeam(args, { ...opts, timeout: opts.timeout ?? DEFAULT_GIT_TIMEOUT_MS });
 }
 
@@ -561,7 +561,7 @@ function normalizeCleanupManifestEntry(entry: unknown): CleanupManifestEntry | n
 interface NormalizedManifestResult {
   ok: boolean;
   reason: string;
-  orchestratorRoot?: string | null;
+  rejectedEntries?: number[];
   entries: CleanupManifestEntry[];
 }
 
@@ -575,55 +575,50 @@ function normalizeCleanupManifest(manifest: unknown, { allowEmpty = false }: { a
     }
   }
 
-  let orchestratorRoot: string | null = null;
-  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-    const orch = (parsed as Record<string, unknown>).orchestrator_root;
-    if (typeof orch === 'string' && orch.trim()) {
-      orchestratorRoot = orch.trim();
-    }
-  }
-
   const p = parsed as Record<string, unknown> | unknown[] | null;
   const rawEntries = Array.isArray(p)
     ? p
     : (Array.isArray((p as Record<string, unknown>)?.worktrees) ? (p as Record<string, unknown>).worktrees as unknown[] : null);
 
   if (rawEntries === null) {
-    return { ok: false, reason: 'empty_manifest', orchestratorRoot, entries: [] };
+    return { ok: false, reason: 'empty_manifest', entries: [] };
   }
 
   const seen = new Set<string>();
   const entries: CleanupManifestEntry[] = [];
-  for (const raw of rawEntries) {
+  const rejectedEntries: number[] = [];
+  for (const [index, raw] of rawEntries.entries()) {
     const entry = normalizeCleanupManifestEntry(raw);
-    if (!entry) continue;
+    if (!entry) { rejectedEntries.push(index); continue; }
     const key = `${entry.worktree_path}\0${entry.branch}`;
     if (seen.has(key)) continue;
     seen.add(key);
     entries.push(entry);
   }
 
+  if (rejectedEntries.length) return { ok: false, reason: 'invalid_manifest_entry', rejectedEntries, entries: [] };
+
   // An empty manifest fails closed: callers such as quick.md treat it as "recording failed" (#4853).
   // Reconciling one, after a wave interrupted before any agent was recorded, is an explicit opt-in.
   if (rawEntries.length === 0 && allowEmpty) {
-    return { ok: true, reason: 'empty_manifest', orchestratorRoot, entries: [] };
+    return { ok: true, reason: 'empty_manifest', entries: [] };
   }
 
   // When rawEntries had items but all of them were rejected, fail closed.
   if (entries.length === 0) {
-    return { ok: false, reason: 'empty_manifest', orchestratorRoot, entries: [] };
+    return { ok: false, reason: 'empty_manifest', entries: [] };
   }
 
-  return { ok: true, reason: 'ok', orchestratorRoot, entries };
+  return { ok: true, reason: 'ok', entries };
 }
 
 interface WaveCleanupPlan {
   ok: boolean;
   repoRoot: string;
-  orchestratorRoot?: string | null;
   action: string;
   discovery: string;
   reason: string;
+  rejectedEntries?: number[];
   entries: CleanupManifestEntry[];
 }
 
@@ -633,10 +628,10 @@ function planWorktreeWaveCleanup(repoRoot: string, manifest: unknown, { allowEmp
     return {
       ok: false,
       repoRoot,
-      orchestratorRoot: normalized.orchestratorRoot,
       action: 'skip',
       discovery: 'manifest',
       reason: normalized.reason,
+      rejectedEntries: normalized.rejectedEntries,
       entries: [],
     };
   }
@@ -644,7 +639,6 @@ function planWorktreeWaveCleanup(repoRoot: string, manifest: unknown, { allowEmp
   return {
     ok: true,
     repoRoot,
-    orchestratorRoot: normalized.orchestratorRoot,
     action: 'cleanup_wave',
     discovery: 'manifest',
     reason: normalized.entries.length === 0 ? 'empty_manifest' : 'manifest_entries_present',
@@ -1222,6 +1216,251 @@ function samePath(a: string, b: string): boolean {
   return fold(a) === fold(b);
 }
 
+/**
+ * Build a linear-time collision predicate over the paths a merge writes: one
+ * Set holds those paths plus every ancestor directory of them, another holds the
+ * paths alone. An untracked path collides when it is a written path or an
+ * ancestor directory of one (first Set), or when it sits inside a written path
+ * (an ancestor of the untracked path is in the second Set). `foldCase` compares
+ * case-folded, for a case-insensitive filesystem (`core.ignorecase`), where
+ * untracked `N.txt` and a branch-added `n.txt` are one file to git. Two paths
+ * collide when they are equal or one is an ancestor directory of the other
+ * (untracked `d/x` against an added `d/y` does NOT collide; untracked `a`
+ * against an added `a/b`, or `a/b` against an added `a`, does). Paths are
+ * `/`-separated as git prints them.
+ */
+function createCollisionCheck(mergePaths: readonly string[], foldCase: boolean): (untracked: string) => boolean {
+  // toLowerCase maps a word-final capital sigma to ς, which differs from σ
+  // elsewhere in the same word; fold both to σ so `ΑΣ` meets `ασ`.
+  const fold = (p: string): string => (foldCase ? p.toLowerCase().replace(/ς/g, 'σ') : p);
+  const written = new Set<string>();
+  const writtenOrDir = new Set<string>();
+  for (const merged of mergePaths) {
+    const key = fold(merged);
+    written.add(key);
+    writtenOrDir.add(key);
+    for (let slash = key.lastIndexOf('/'); slash > 0; slash = key.lastIndexOf('/', slash - 1)) {
+      writtenOrDir.add(key.slice(0, slash));
+    }
+  }
+  return (untracked: string): boolean => {
+    const key = fold(untracked);
+    if (writtenOrDir.has(key)) return true;
+    for (let slash = key.lastIndexOf('/'); slash > 0; slash = key.lastIndexOf('/', slash - 1)) {
+      if (written.has(key.slice(0, slash))) return true;
+    }
+    return false;
+  };
+}
+
+interface PrimaryStatusRecord {
+  xy: string;
+  path: string;
+  /** Set when the index mode (`mI`) is 160000: the index holds a submodule here. */
+  gitlink?: true;
+}
+
+// The pre-check reads one record per dirty, untracked or merge-written path, which
+// overflows spawnSync's default buffer (ENOBUFS) on a large tree. Same cap as
+// pristine-baseline's GIT_MAX_BUFFER_BYTES.
+const PRECHECK_GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Parse `git status --porcelain=v2 -z` output into v1-style records (`xy` with a
+ * space for "unmodified", `??` for untracked, `UU`-style for unmerged). Returns
+ * null when it is not well-formed, which the caller treats as an unreadable
+ * state.
+ *
+ * v2 is read because every v2 record starts with a type character (`1`, `2`,
+ * `u`, `?`, `!`), never a space, so the seam's trim of stdout cannot eat part of
+ * the first record the way it eats the leading space of a v1 ` M path`.
+ *   `1 XY sub mH mI mW hH hI path`            (8 fields before the path)
+ *   `2 XY sub mH mI mW hH hI Xscore path` NUL origPath   (9 fields)
+ *   `u XY sub m1 m2 m3 mW h1 h2 h3 path`      (10 fields)
+ *   `? path` / `! path`
+ */
+function parsePrimaryStatusZ(stdout: string): PrimaryStatusRecord[] | null {
+  const tokens = stdout.split('\0');
+  if (tokens.length > 0 && tokens[tokens.length - 1] === '') tokens.pop();
+  const afterFields = (token: string, fields: number): string | null => {
+    let at = 0;
+    for (let n = 0; n < fields; n += 1) {
+      const space = token.indexOf(' ', at);
+      if (space < 0) return null;
+      at = space + 1;
+    }
+    return token.slice(at);
+  };
+  const toV1 = (xy: string): string => xy.replace(/\./g, ' ');
+  const records: PrimaryStatusRecord[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    const kind = token[0];
+    // Headers such as `# stash 1` (status.showStash=true) are not path records.
+    if (kind === '#') continue;
+    if (token.length < 3 || token[1] !== ' ') return null;
+    if (kind === '?') {
+      records.push({ xy: '??', path: token.slice(2) });
+    } else if (kind === '!') {
+      // ignored entries are not asked for; skip defensively
+    } else if (kind === '1' || kind === '2' || kind === 'u') {
+      const xy = token.slice(2, 4);
+      const fields = kind === '1' ? 8 : kind === '2' ? 9 : 10;
+      const recordPath = afterFields(token, fields);
+      if (xy.length !== 2 || token[4] !== ' ' || recordPath === null || recordPath === '') return null;
+      const gitlink = token.split(' ', 5)[4] === '160000';
+      records.push(gitlink ? { xy: toV1(xy), path: recordPath, gitlink } : { xy: toV1(xy), path: recordPath });
+      // A rename/copy record is followed by its origin path as a bare token.
+      if (kind === '2') i += 1;
+    } else {
+      return null;
+    }
+  }
+  return records;
+}
+
+/**
+ * Parse `git diff --name-status -z` output (status letter, then path, per
+ * change). The first token is a status letter, so the seam's trim cannot eat a
+ * leading space of a path. Returns null when it is not well-formed.
+ */
+function parseNameStatusZ(stdout: string): string[] | null {
+  const tokens = stdout.split('\0');
+  if (tokens.length > 0 && tokens[tokens.length - 1] === '') tokens.pop();
+  if (tokens.length % 2 !== 0) return null;
+  const paths: string[] = [];
+  for (let i = 0; i < tokens.length; i += 2) {
+    if (!/^[A-Z]$/.test(tokens[i]) || tokens[i + 1] === '') return null;
+    paths.push(tokens[i + 1]);
+  }
+  return paths;
+}
+
+/**
+ * Read `branch.<current>.mergeoptions` as far as it bears on the pre-check.
+ * `autostash` is what the last `--autostash` / `--no-autostash` says, or null
+ * when neither is there. Returns null when the pre-check must step aside: a
+ * failed read, or an option it does not model (quoting, a strategy or strategy
+ * option, an abbreviated autostash flag). Other options are ignored.
+ */
+function readMergeOptions(read: (args: string[]) => GitResult): { autostash: boolean | null } | null {
+  // git exits 1 for "detached HEAD" and for "key not set"; anything else is a failed read.
+  const unset = (result: GitResult): boolean => result.exitCode === 1 && !result.timedOut && !result.signal;
+  // Not `--short`: with a tag of the same name it prints `heads/<name>`.
+  const head = read(['symbolic-ref', '--quiet', 'HEAD']);
+  if (!gitResultOk(head) && !unset(head)) return null;
+  // git itself reads `branch.HEAD.mergeoptions` on a detached HEAD.
+  const current = gitResultOk(head) ? (head.stdout || '').trim().replace(/^refs\/heads\//, '') : 'HEAD';
+  const options = read(['config', '--get', `branch.${current}.mergeoptions`]);
+  if (unset(options)) return { autostash: null };
+  if (!gitResultOk(options)) return null;
+
+  const value = options.stdout || '';
+  if (/["'\\]/.test(value)) return null;
+  let autostash: boolean | null = null;
+  for (const option of value.split(/\s+/)) {
+    if (option === '--autostash') autostash = true;
+    else if (option === '--no-autostash') autostash = false;
+    // git accepts any unambiguous prefix, from `--au` / `--no-au` on.
+    else if (/^-[sX]|^--strategy/.test(option)) return null;
+    else if (['--autostash', '--no-autostash'].some((full) => full.startsWith(option) && option.length >= full.indexOf('au') + 2)) return null;
+  }
+  return { autostash };
+}
+
+/**
+ * #6917: decide, from read-only git calls, whether git will refuse to merge
+ * `branch` into the primary checkout over the primary's uncommitted state.
+ * Returns the refusal text naming each clause and its paths, or null when the
+ * merge may proceed. NEVER writes the index, the working tree or the stash
+ * (`merge-tree --write-tree` only adds objects to the object database).
+ *
+ * Any failed read (old git, failed status, malformed output) or unmodelled
+ * merge option returns null, so the merge runs as before. An already merged
+ * branch lifts the staged, unstaged and untracked clauses; autostash lifts
+ * staged and unstaged only; neither lifts unmerged paths. The working-tree state of a submodule (index mode 160000) is
+ * never "unstaged" here: git merges over it.
+ */
+function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: string): string | null {
+  const read = (args: string[]): GitResult =>
+    execGit(args, { cwd: repoRoot, maxBuffer: PRECHECK_GIT_MAX_BUFFER_BYTES });
+  const ancestor = read(['merge-base', '--is-ancestor', branch, 'HEAD']);
+  const alreadyMerged = !!ancestor && !ancestor.timedOut && !ancestor.signal && ancestor.exitCode === 0;
+
+  // Autostash (merge.autostash=true, overridden by `--autostash` /
+  // `--no-autostash` in the current branch's mergeOptions): git stashes the
+  // primary's staged and unstaged dirt, merges, and reapplies it, so those
+  // clauses do not apply. Unmerged paths and untracked collisions are still
+  // refused by git, so those clauses stay.
+  const mergeOptions = readMergeOptions(read);
+  if (mergeOptions === null) return null;
+  const autostashRead = read(['config', '--type=bool', '--get', 'merge.autostash']);
+  const configured = !!autostashRead && autostashRead.exitCode === 0 && (autostashRead.stdout || '').trim() === 'true';
+  const autostash = mergeOptions.autostash ?? configured;
+
+  // The exact set of paths the merge writes: the diff between HEAD and the tree
+  // merge-tree would produce. Exit 1 is a conflicted merge, which still prints
+  // the tree id on line 1; exit 0 is clean. Any other exit is an unusable read.
+  // An already-merged branch writes nothing, so the set is empty and unread.
+  let mergePaths: string[] = [];
+  if (!alreadyMerged) {
+    const mergeTree = read(['merge-tree', '--write-tree', 'HEAD', branch]);
+    if (!mergeTree || mergeTree.timedOut || mergeTree.signal) return null;
+    if (mergeTree.exitCode !== 0 && mergeTree.exitCode !== 1) return null;
+    const tree = (mergeTree.stdout || '').split('\n')[0].trim();
+    if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(tree)) return null;
+
+    const diff = read(['diff', '--no-renames', '--name-status', '-z', 'HEAD', tree]);
+    if (!gitResultOk(diff)) return null;
+    const parsed = parseNameStatusZ(diff.stdout || '');
+    if (parsed === null) return null;
+    mergePaths = parsed;
+  }
+  const mergeSet = new Set(mergePaths);
+
+  // core.ignorecase true (read as a bool, so yes/on/1 count; exit 0, stdout
+  // "true") marks a case-insensitive filesystem, where untracked `N.txt` and a
+  // branch-added `n.txt` are one file.
+  const ignoreCase = read(['config', '--type=bool', '--get', 'core.ignorecase']);
+  const foldCase = !!ignoreCase && ignoreCase.exitCode === 0 && (ignoreCase.stdout || '').trim() === 'true';
+  const collides = createCollisionCheck(mergePaths, foldCase);
+
+  const status = read(['status', '--porcelain=v2', '-z', '--untracked-files=all', '--no-renames']);
+  if (!gitResultOk(status)) return null;
+  const records = parsePrimaryStatusZ(status.stdout || '');
+  if (records === null) return null;
+
+  const UNMERGED_XY = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
+  const staged: string[] = [];
+  const unmerged: string[] = [];
+  const unstaged: string[] = [];
+  const untracked: string[] = [];
+  const dirtyApplies = !alreadyMerged && !autostash;
+  for (const { xy, path: recordPath, gitlink } of records) {
+    if (xy === '??') {
+      if (!alreadyMerged && collides(recordPath)) untracked.push(recordPath);
+    } else if (UNMERGED_XY.has(xy)) {
+      unmerged.push(recordPath);
+    } else if (!dirtyApplies) {
+      continue;
+    } else if (xy[0] !== ' ' && xy[0] !== '!') {
+      staged.push(recordPath);
+    } else if (!gitlink && xy[1] !== ' ' && xy[1] !== '!' && xy[1] !== 'D' && mergeSet.has(recordPath)) {
+      // A worktree deletion (` D`) of a path the branch modifies is not refused:
+      // git merges it.
+      unstaged.push(recordPath);
+    }
+  }
+
+  const clauses: string[] = [];
+  if (staged.length > 0) clauses.push(`staged changes in the primary checkout: ${staged.join(', ')}`);
+  if (unmerged.length > 0) clauses.push(`unmerged paths in the primary checkout: ${unmerged.join(', ')}`);
+  if (unstaged.length > 0) clauses.push(`unstaged changes on paths the branch changes: ${unstaged.join(', ')}`);
+  if (untracked.length > 0) clauses.push(`untracked files at paths the branch adds: ${untracked.join(', ')}`);
+  if (clauses.length === 0) return null;
+  return `merge not attempted: git would refuse it over the primary checkout's uncommitted state (checked before git ran; the primary was not touched) — ${clauses.join('; ')}`;
+}
+
 function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: WorktreeDeps = {}): WaveCleanupResult {
   const execGit = deps.execGit || execGitDefault;
   const entries = Array.isArray(plan?.entries) ? plan.entries : [];
@@ -1295,11 +1534,8 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
   // worktree of a wave and block the rest as `branch_mismatch` — worse than the bug
   // this PR fixes, since a wave of parallel executors is the normal case.
   //
-  // Captured LAZILY, on the first entry that actually needs identity, and reused for
-  // the rest of the wave. Laziness is what keeps the read off the happy path — a wave
-  // whose worktrees are all present never spends the subprocess — and it is still
-  // early enough to be a true pre-prune snapshot, because every teardown that prunes
-  // consults this predicate first.
+  // Reuse the initial worktree list, refreshing only if the initial read failed.
+  // The snapshot precedes any teardown that prunes.
   let worktreeListSnapshot: WorktreeListResult | null = listResult.ok ? listResult : null;
   const snapshotWorktreeList = (): WorktreeListResult => {
     if (!worktreeListSnapshot) {
@@ -1629,6 +1865,17 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       }
     }
 
+    // #6917: read the PRIMARY's own uncommitted state before git is asked to
+    // merge into it. A merge git refuses over that state may already have
+    // started touching the tree, and its rollback is not atomic. Refuse here, in
+    // our own code, with no git write. A failed read falls through to the merge
+    // as before.
+    const primaryRefusal = primaryMergeRefusal(execGit, plan.repoRoot, entry.branch);
+    if (primaryRefusal !== null) {
+      blockEntry(result, 'merge_failed', primaryRefusal);
+      continue; // #2852: isolate — nothing in repoRoot was touched
+    }
+
     // #4721: the merge runs user hooks, so it carries its own budget — see
     // DEFAULT_MERGE_TIMEOUT_MS. Every other call in this gauntlet keeps the
     // module default.
@@ -1684,10 +1931,22 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       //
       // ONLY when git was KILLED — at its budget, or by a signal from outside.
       // A merge git REFUSED (no MERGE_HEAD either) leaves the index exactly as
-      // it found it — and "your local changes would be overwritten" is precisely
-      // the refusal a pre-existing dirty index earns, so on that path anything
-      // staged is the operator's own work and must not be touched (caught in
-      // review). A kill is the one shape that stages a tree git never finished
+      // it found it when git's own rollback succeeds — and a refusal over the
+      // primary's own uncommitted state of a shape the pre-check knows (staged,
+      // unmerged, unstaged on a branch path, untracked at a branch-added path) is
+      // decided BEFORE git runs when its reads succeed (#6917,
+      // primaryMergeRefusal above), so git never starts the merge and never rolls
+      // anything back. A shape it does not model (for example core.ignorecase=false
+      // on a case-insensitive filesystem) or a failed read (AC4, e.g. git older
+      // than 2.38) still reaches git, and git's own rollback applies.
+      // Unseen, merging as before: tracked file replaced by an empty directory, assume-unchanged
+      // or skip-worktree edits, untracked nested repository, a staged submodule bump as the only
+      // change under autostash. Also: a custom merge driver runs once
+      // more in the pre-check. Rare false refusals: a branch add over a file outside the sparse
+      // cone; a staged submodule change with `ignore=all`.
+      // "Your local changes would be overwritten" is precisely the refusal a
+      // pre-existing dirty index earns, so on that path anything staged is the
+      // operator's own work and must not be touched (caught in review). A kill is the one shape that stages a tree git never finished
       // with, and an external SIGTERM produces the same state as the timeout
       // without `timedOut` (caught in review too). The seam normalizes a
       // signal death to exitCode 1 and carries the signal alongside, so the
@@ -1823,7 +2082,33 @@ function cmdWorktreeCleanupWave(ctx: ProjectContext, args: string[] = [], deps: 
   // containment is corroborated by path relative to repo top level.
   // Canonicalize the parent without following the manifest leaf, which must remain rejectable as a symlink.
   const manifestParent = realpathOrSelf(path.dirname(resolvedManifestPath)).path;
-  const manifestTarget = path.join(manifestParent, path.basename(resolvedManifestPath));
+  // Resolve the actual on-disk spelling (not a symlink target). On a
+  // case-insensitive filesystem the caller may spell a tracked file differently.
+  const requestedLeaf = path.basename(resolvedManifestPath);
+  let manifestLeaf = requestedLeaf;
+  try {
+    const names = fs.readdirSync(manifestParent);
+    if (!names.includes(requestedLeaf)) {
+      const requested = fs.lstatSync(resolvedManifestPath);
+      const matching = names.filter(name => name.toLowerCase() === requestedLeaf.toLowerCase());
+      for (const name of matching) {
+        const candidate = fs.lstatSync(path.join(manifestParent, name));
+        if (candidate.dev === requested.dev && candidate.ino === requested.ino) {
+          manifestLeaf = name;
+          break;
+        }
+      }
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      const error = (err as Error).message;
+      writeErr(`[gsd] worktree.cleanup-wave: manifest_check_failed — ${error}\n`);
+      write(`${JSON.stringify({ ok: false, reason: 'manifest_check_failed', error }, null, 2)}\n`);
+      process.exitCode = 1;
+      return;
+    }
+  }
+  const manifestTarget = path.join(manifestParent, manifestLeaf);
   const manifestCheckout = ctx.isLinkedWorktree
     && tryWithinRoot(manifestParent, ctx.repoRoot, PathAcceptance.AbsoluteInsideRoot)
     && !tryWithinRoot(manifestParent, ctx.worktreeRoot, PathAcceptance.AbsoluteInsideRoot)
@@ -1839,7 +2124,7 @@ function cmdWorktreeCleanupWave(ctx: ProjectContext, args: string[] = [], deps: 
     env: { LC_ALL: 'C', GIT_LITERAL_PATHSPECS: '1' },
   });
   if (gitResultOk(trackedCheck)) {
-    writeErr(`[gsd] worktree.cleanup-wave: refusing to process git-tracked manifest at "${resolvedManifestPath}". Wave manifests must be ephemeral and untracked.\n`);
+    writeErr(`[gsd] worktree.cleanup-wave: refusing to process git-tracked manifest at "${resolvedManifestPath}". Wave manifests must be ephemeral and untracked. Untrack with git rm --cached and commit that index deletion before retrying.\n`);
     write(`${JSON.stringify({
       ok: false,
       reason: 'manifest_tracked_in_git',
@@ -1928,17 +2213,21 @@ function cmdWorktreeCleanupWave(ctx: ProjectContext, args: string[] = [], deps: 
 
   // The wave merges each agent branch into the checkout the orchestrator is in: git runs in worktreeRoot.
   const plan = planWorktreeWaveCleanup(ctx.worktreeRoot, manifest, { allowEmpty });
-  const result = executeWorktreeWaveCleanupPlan(plan);
+  let result = executeWorktreeWaveCleanupPlan(plan);
   let manifestUnlinked = false;
   if (result.ok) {
     try {
       const preUnlinkStat = fs.lstatSync(resolvedManifestPath);
-      if (!preUnlinkStat.isSymbolicLink() && preUnlinkStat.isFile()) {
+      if (!preUnlinkStat.isSymbolicLink() && preUnlinkStat.isFile() &&
+          preUnlinkStat.dev === stat.dev && preUnlinkStat.ino === stat.ino) {
         fs.unlinkSync(resolvedManifestPath);
         manifestUnlinked = true;
       }
     } catch {
-      // Best-effort cleanup; file may already be unlinked
+      // Preserve any file that could not be identified or unlinked.
+    }
+    if (!manifestUnlinked) {
+      result = { ...result, ok: false, reason: 'manifest_retirement_failed' };
     }
   }
   const response = {
@@ -1948,6 +2237,7 @@ function cmdWorktreeCleanupWave(ctx: ProjectContext, args: string[] = [], deps: 
       discovery: plan.discovery,
       reason: plan.reason,
       entries: plan.entries.length,
+      ...(plan.rejectedEntries ? { rejected_entries: plan.rejectedEntries } : {}),
     },
     result,
     manifest_unlinked: manifestUnlinked,
@@ -2145,13 +2435,12 @@ function planWorktreeRecordAgent(manifestRaw: string, fields: RecordAgentFields)
     };
   }
 
-  // 4. Reject a duplicate (worktree_path, branch). The reader dedups on this
-  //    exact key, but only over entries that NORMALIZE successfully — so an
-  //    existing malformed same-key entry (which the reader would drop) must NOT
-  //    block recording a valid one. Run each existing entry through the reader's
-  //    own normalizer and compare only the entries the reader would keep; this
-  //    matches its dedup behavior exactly. A real duplicate signals an upstream
-  //    double-spawn — surface it loudly instead of silently dropping it.
+  // Keep writer and reader aligned: an invalid existing entry must be
+  // reconciled by the operator rather than silently dropped or extended.
+  if (worktrees.some(existing => normalizeCleanupManifestEntry(existing) === null)) {
+    return { ok: false, reason: 'invalid_manifest_entry', hint: 'Preserve the manifest and reconcile invalid entries before recording more workers.', entry: null, manifest: null };
+  }
+  // Reject a duplicate (worktree_path, branch).
   const dupKey = `${entry.worktree_path}\0${entry.branch}`;
   const isDuplicate = worktrees.some((existing) => {
     const normalized = normalizeCleanupManifestEntry(existing);
@@ -2684,6 +2973,13 @@ function cmdWorktreeCreate(ctx: ProjectContext, args: string[] = [], deps: Recor
   // leaves the entry shape untouched.
   if (Array.isArray(plan.entry.declared_deletions) && plan.entry.declared_deletions.length > 0) {
     recorded.declared_deletions = plan.entry.declared_deletions;
+  }
+  if (worktrees.some(existing => normalizeCleanupManifestEntry(existing) === null)) {
+    const hint = 'Preserve the manifest and reconcile invalid entries before creating more workers.';
+    writeErr(`[gsd] worktree.create: invalid_manifest_entry — ${hint}\n`);
+    write(`${JSON.stringify({ ok: false, reason: 'invalid_manifest_entry', hint }, null, 2)}\n`);
+    process.exitCode = 1;
+    return { ok: false, reason: 'invalid_manifest_entry', hint };
   }
   const dedupeKey = `${recorded.worktree_path}\0${recorded.branch}`;
   const alreadyPresent = worktrees.some((existing) => {
@@ -3953,7 +4249,9 @@ function findPhaseWaveManifests(
  * #4853: CLI verb: derive or locate durable wave worktree manifest(s).
  * Usage: worktree manifest-path (--phase-dir <dir> | --phase <phase-id>) [--wave <n>] [--raw]
  */
-function cmdWorktreeManifestPath(cwd: string, args: string[] = [], deps: Record<string, unknown> = {}): void {
+function cmdWorktreeManifestPath(ctx: ProjectContext, args: string[] = [], deps: Record<string, unknown> = {}): void {
+  requireProjectContext(ctx, 'cmdWorktreeManifestPath');
+  const cwd = ctx.projectRoot;
   const flag = (name: string): string => {
     const i = args.indexOf(name);
     if (i < 0 || i + 1 >= args.length) return '';
@@ -3981,10 +4279,11 @@ function cmdWorktreeManifestPath(cwd: string, args: string[] = [], deps: Record<
     const val = waveIdx + 1 < args.length ? args[waveIdx + 1] : '';
     try {
       waveNum = parseValidWaveNumber(val);
-    } catch {
-      writeErr(`[gsd] worktree.manifest-path: invalid_wave — wave must be a positive integer, got "${val}"\n`);
+    } catch (err) {
+      const error = (err as Error).message;
+      writeErr(`[gsd] worktree.manifest-path: invalid_wave — ${error}\n`);
       if (!isRaw) {
-        write(`${JSON.stringify({ ok: false, reason: 'invalid_wave', error: `wave must be a positive integer, got "${val}"` }, null, 2)}\n`);
+        write(`${JSON.stringify({ ok: false, reason: 'invalid_wave', error }, null, 2)}\n`);
       }
       process.exitCode = 1;
       return;
@@ -3994,10 +4293,8 @@ function cmdWorktreeManifestPath(cwd: string, args: string[] = [], deps: Record<
   if (!phaseDir && phaseArg) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4853 lazy load until the phase-locator cycle is removed
-      const { resolveProjectContext } = require('./project-context.cjs') as typeof import('./project-context.cjs');
-      // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4853 lazy load until the phase-locator cycle is removed
       const phaseLocator = require('./phase-locator.cjs') as { findPhaseInternal: (ctx: ProjectContext, phase: unknown) => { directory?: string } | null };
-      const phaseInfo = phaseLocator.findPhaseInternal(resolveProjectContext(cwd), phaseArg);
+      const phaseInfo = phaseLocator.findPhaseInternal(ctx, phaseArg);
       if (phaseInfo && phaseInfo.directory) {
         phaseDir = path.resolve(cwd, phaseInfo.directory);
       } else {
@@ -4023,10 +4320,8 @@ function cmdWorktreeManifestPath(cwd: string, args: string[] = [], deps: Record<
 
   const resolvedPhaseDir = posixNormalize(phaseDir);
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4853 lazy load until startup can load planning-workspace safely
-  const { resolveProjectContext } = require('./project-context.cjs') as typeof import('./project-context.cjs');
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4853 lazy load until startup can load planning-workspace safely
   const { planningRoot } = require('./planning-workspace.cjs') as typeof import('./planning-workspace.cjs');
-  const planningTreeRoot = realpathOrSelf(planningRoot(resolveProjectContext(cwd))).path;
+  const planningTreeRoot = realpathOrSelf(planningRoot(ctx)).path;
   // Windows' native realpath expands short names so both sides use the same spelling.
   const contained = tryWithinRoot(realpathOrSelf(phaseDir).path, planningTreeRoot, PathAcceptance.AbsoluteInsideRoot);
   const isStrictDescendant = Boolean(contained && !samePath(contained, planningTreeRoot));
@@ -4122,6 +4417,9 @@ export = {
   normalizeCleanupManifest,
   planWorktreeWaveCleanup,
   executeWorktreeWaveCleanupPlan,
+  createCollisionCheck,
+  parsePrimaryStatusZ,
+  parseNameStatusZ,
   WAVE_CLEANUP_WARNING,
   DEFAULT_MERGE_TIMEOUT_MS,
   planWaveScopeConformance,

@@ -40,7 +40,7 @@ gsd_run query worktree.manifest-path --phase <phase-id> --raw
 
 ## Step 3 — Reconcile and clean up the interrupted wave
 
-Run `cleanup-wave` against the reported manifest path:
+First confirm that no worker or other orchestrator is still running this wave. On the orchestrator-worktree backend, inspect `worktree.worker-status`; wait for live workers and reconcile completed workers from their persisted evidence. If the current session only lost its shell variable, restore the owned manifest using `worktree.manifest-path --phase-dir <dir> --wave N --raw` instead of cleaning it up. Only for a confirmed stopped wave, run `cleanup-wave` against the reported manifest path:
 
 ```bash
 gsd_run query worktree.cleanup-wave --manifest "<manifest-path>"
@@ -52,7 +52,7 @@ gsd_run query worktree.cleanup-wave --manifest "<manifest-path>"
 
 **If `cleanup-wave` blocks:** When worktree branches conflict, contain uncommitted modifications, or residual worktrees fail to remove, `cleanup-wave` exits non-zero and retains the manifest on disk for investigation. Once the underlying blocking condition is addressed, rerun `cleanup-wave`. It skips entries whose directories, Git registrations, and branch refs are already gone, then removes the manifest once all entries are reconciled.
 
-**Agents the manifest does not list:** An executor that was still running when the wave was interrupted was never recorded. `cleanup-wave` does not touch its worktree or branch. Check for leftovers before and after cleanup:
+**Agents the manifest does not list:** A harness executor that had not returned its metadata may not be recorded; orchestrator-managed workers are recorded before launch. `cleanup-wave` does not touch its worktree or branch. Check for leftovers before and after cleanup:
 
 ```bash
 git branch --list 'worktree-agent-*'
@@ -75,6 +75,9 @@ Once `cleanup-wave` reports success and unlinks the manifest, re-run `/gsd-execu
   Wave manifests must be ephemeral and untracked. Untrack the manifest:
   ```bash
   git rm --cached "<path-to-manifest>"
+  # Verify only the intended deletion is staged before committing.
+  git diff --cached --stat
+  git commit -m "Untrack ephemeral wave manifest"
   ```
 - **`FATAL: cannot resolve wave number before worktree dispatch`:**
   Occurs when neither `CURRENT_WAVE` nor incomplete plans with a defined wave could be resolved from `.planning/phases/`, or the resolved wave is outside `1..999`. Set `CURRENT_WAVE=<N>` explicitly or ensure phase plans carry valid `wave: <N>` frontmatter.
@@ -84,6 +87,7 @@ Once `cleanup-wave` reports success and unlinks the manifest, re-run `/gsd-execu
   gsd_run query worktree.cleanup-wave --manifest "<manifest-path>" --allow-empty
   ```
 - **`invalid_manifest_json`:** An interruption during creation can leave a zero-byte or partial file. Save a copy, inspect and reconcile the wave worktrees and branches, then move the invalid manifest out of the phase directory before retrying dispatch.
+- **`base_mismatch`:** If the branch is already merged, verify `git merge-base --is-ancestor <branch> HEAD` for each recorded branch and confirm workers are stopped; use the manifest-scoped cleanup tail for already-merged clean worktrees. Otherwise preserve the manifest and inspect the base mismatch.
 - **`branch_mismatch`:** Inspect the registered worktree and branch identity. If the directory and registration are gone but the branch remains, reconcile that branch by hand before retrying.
 - **`manifest_symlink_refused`:**
   Wave manifests must be regular files, not symbolic links. Remove or replace the symlink with a regular file.

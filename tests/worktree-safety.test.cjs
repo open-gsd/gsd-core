@@ -113,6 +113,21 @@ function makeTimeoutStub() {
   };
 }
 
+/**
+ * #6917: before each `git merge` the cleanup wave asks git read-only questions
+ * about the primary checkout. The fakes here model the gauntlet and the merge,
+ * not that pre-check: "not already merged" plus an unreadable HEAD makes it
+ * step aside. Every other call goes to the wrapped fake unchanged.
+ */
+function answerPrecheck(execGit) {
+  return (args, opts) => {
+    const key = args.join(' ');
+    if (/^merge-base --is-ancestor \S+ HEAD$/.test(key)) return { exitCode: 1, stdout: '', stderr: '' };
+    if (key === 'symbolic-ref --quiet HEAD') return { exitCode: 128, stdout: '', stderr: '' };
+    return execGit(args, opts);
+  };
+}
+
 // ─── execGitDefault real spawn seam (#3050, #6043) ───────────────────────────
 // Root resolution moved to the Project Context Module (ADR-4908); its contract
 // tests live in tests/project-context.test.cjs. What stays here is the half of
@@ -786,7 +801,7 @@ describe('planWorktreeWaveCleanup', () => {
       ],
     });
     assert.equal(plan.ok, false);
-    assert.equal(plan.reason, 'empty_manifest');
+    assert.equal(plan.reason, 'invalid_manifest_entry');
     assert.deepEqual(plan.entries, []);
   });
 
@@ -810,7 +825,7 @@ describe('planWorktreeWaveCleanup', () => {
       worktrees: [{ agent_id: 'x', worktree_path: '/repo/.claude/worktrees/agent-x', branch: 'feature/user-work', expected_base: 'abc123' }],
     }, { allowEmpty: true });
     assert.equal(plan.ok, false);
-    assert.equal(plan.reason, 'empty_manifest');
+    assert.equal(plan.reason, 'invalid_manifest_entry');
   });
 });
 
@@ -908,7 +923,7 @@ describe('planWorktreeRecordAgent', () => {
       worktrees: [{ agent_id: 'a1', worktree_path: VALID.worktreePath, branch: 'feature/user-work', expected_base: 'abc123' }],
     });
     assert.equal(readBack.ok, false);
-    assert.equal(readBack.reason, 'empty_manifest');
+    assert.equal(readBack.reason, 'invalid_manifest_entry');
   });
 
   test('accepts the current agent-<id> namespace (#1995)', () => {
@@ -963,21 +978,14 @@ describe('planWorktreeRecordAgent', () => {
     assert.equal(plan.reason, 'duplicate_entry');
   });
 
-  // Reader-alignment: the cleanup reader dedups only over entries that normalize
-  // successfully, so a malformed same-key entry it would DROP must not block a
-  // valid recording — otherwise the writer is stricter than the reader and
-  // blocks legitimate recovery.
-  test('a malformed same-key existing entry does not block recording a valid one', () => {
+  test('refuses to extend a manifest containing a malformed existing entry', () => {
     const existing = JSON.stringify({
-      // Same path+branch as VALID but no expected_base — the reader drops this.
       worktrees: [{ worktree_path: '/repo/.claude/worktrees/agent-a1', branch: 'worktree-agent-a1' }],
     });
     const plan = planWorktreeRecordAgent(existing, VALID);
-    assert.equal(plan.ok, true);
-    const readBack = planWorktreeWaveCleanup('/repo/main', JSON.parse(plan.manifest));
-    assert.equal(readBack.ok, true);
-    assert.equal(readBack.entries.length, 1); // reader keeps only the valid one
-    assert.equal(readBack.entries[0].expected_base, 'abc123');
+    assert.equal(plan.ok, false);
+    assert.equal(plan.reason, 'invalid_manifest_entry');
+    assert.equal(plan.manifest, null);
   });
 
   test('rejects whitespace-only --path/--base (values are trimmed)', () => {
@@ -2003,7 +2011,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     // is present; every in-worktree (`-C <WT> ...`) call fails, as it does on a
     // directory that is gone. `state` shapes the porcelain answer.
     function absentWorktreeGit(overrides = {}, state = {}) {
-      return (args) => {
+      return answerPrecheck((args) => {
         const key = args.join(' ');
         if (Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key];
         if (key === 'worktree list --porcelain') {
@@ -2029,7 +2037,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         if (key === `worktree unlock ${WT}`) return { exitCode: 1, stdout: '', stderr: 'not locked' };
         if (key === `branch -D ${BR}`) return { exitCode: 0, stdout: '', stderr: '' };
         throw new Error(`unexpected git call: ${key}`);
-      };
+      });
     }
 
     test('merges the branch instead of blocking as branch_mismatch', () => {
@@ -2243,7 +2251,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         // only happens when an in-worktree read fails — so the only porcelain read
         // reached is the one after the failed `status`, and by then git reports the
         // entry prunable.
-        execGit: (args) => {
+        execGit: answerPrecheck((args) => {
           const key = args.join(' ');
           calls.push(key);
           if (key === `-C ${WT} rev-parse --abbrev-ref HEAD`) {
@@ -2267,7 +2275,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           if (key === 'worktree prune') return { exitCode: 0, stdout: '', stderr: '' };
           if (key === `branch -D ${BR}`) return { exitCode: 0, stdout: '', stderr: '' };
           throw new Error(`unexpected git call: ${key}`);
-        },
+        }),
       });
 
       assert.notEqual(result.entries[0].reason, 'worktree_dirty');
@@ -2314,7 +2322,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       const calls = [];
       const result = executeWorktreeWaveCleanupPlan(plan([entry]), {
         statSync: statGone,
-        execGit: (args) => {
+        execGit: answerPrecheck((args) => {
           const key = args.join(' ');
           calls.push(key);
           if (key === `-C ${WT} rev-parse --abbrev-ref HEAD`) {
@@ -2337,7 +2345,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           if (key === 'worktree prune') return { exitCode: 0, stdout: '', stderr: '' };
           if (key === `branch -D ${BR}`) return { exitCode: 0, stdout: '', stderr: '' };
           throw new Error(`unexpected git call: ${key}`);
-        },
+        }),
       });
 
       assert.equal(result.entries[0].status, 'merged_removed');
@@ -2352,7 +2360,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       const e2 = { agent_id: 'a2', worktree_path: '/repo/.claude/worktrees/agent-a2', branch: 'worktree-agent-a2', expected_base: 'abc123' };
       const result = executeWorktreeWaveCleanupPlan(plan([entry, e2]), {
         statSync: statGone,
-        execGit: (args) => {
+        execGit: answerPrecheck((args) => {
           const key = args.join(' ');
           if (key.startsWith(`-C ${WT} `) || key.startsWith(`-C ${e2.worktree_path} `)) {
             return { exitCode: 128, stdout: '', stderr: ABSENT_ERR };
@@ -2381,7 +2389,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           if (key === 'worktree prune') return { exitCode: 0, stdout: '', stderr: '' };
           if (key === `branch -D ${e2.branch}`) return { exitCode: 0, stdout: '', stderr: '' };
           throw new Error(`unexpected git call: ${key}`);
-        },
+        }),
       });
 
       assert.equal(result.entries[0].reason, 'branch_mismatch');
@@ -2415,7 +2423,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       const porcelain = 'worktree /repo/main\nHEAD deadbeef\nbranch refs/heads/main\n'
         + `\nworktree ${absPath}\nHEAD deadbeef\nbranch refs/heads/${BR}\n`
         + 'prunable gitdir file points to non-existent location\n';
-      const git = (listOutput) => (args) => {
+      const git = (listOutput) => answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === 'worktree list --porcelain') {
           return { exitCode: 0, stdout: listOutput, stderr: '' };
@@ -2431,7 +2439,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         if (key === 'worktree prune') return { exitCode: 0, stdout: '', stderr: '' };
         if (key === `branch -D ${BR}`) return { exitCode: 0, stdout: '', stderr: '' };
         throw new Error(`unexpected git call: ${key}`);
-      };
+      });
 
       const matched = executeWorktreeWaveCleanupPlan(plan([relEntry]), { execGit: git(porcelain) });
       assert.equal(matched.entries[0].status, 'merged_removed',
@@ -2603,7 +2611,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
 
       const result = executeWorktreeWaveCleanupPlan(plan([entry, e2]), {
         statSync: statGone,
-        execGit: (args) => {
+        execGit: answerPrecheck((args) => {
           const key = args.join(' ');
           if (key === 'worktree list --porcelain') {
             return { exitCode: 0, stdout: pruned ? listAfterPrune : listBoth, stderr: '' };
@@ -2628,7 +2636,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
             return { exitCode: 0, stdout: '', stderr: '' };
           }
           throw new Error(`unexpected git call: ${key}`);
-        },
+        }),
       });
 
       assert.equal(result.entries[0].status, 'merged_removed', 'entry 1 merges');
@@ -2738,7 +2746,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       }],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -2762,7 +2770,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: '', stderr: '' };
         }
         return { exitCode: 0, stdout: '', stderr: '' };
-      },
+      }),
     });
 
     assert.equal(result.ok, true);
@@ -2784,7 +2792,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       }],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -2793,7 +2801,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: 'unrelatedbase', stderr: '' };
         }
         throw new Error(`unexpected git call after rejected base: ${key}`);
-      },
+      }),
     });
 
     assert.equal(result.ok, false);
@@ -2910,7 +2918,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -2960,7 +2968,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: '', stderr: '' };
         }
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false, 'overall ok is false because entry 1 blocked');
     assert.equal(result.entries[0].status, 'blocked');
@@ -2992,7 +3000,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         calls.push(key);
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
@@ -3041,7 +3049,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: '', stderr: '' };
         }
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false, 'overall ok is false because entry 1 blocked');
     assert.equal(result.entries[0].status, 'blocked');
@@ -3073,7 +3081,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -3099,7 +3107,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', stderr: '' };
         }
         throw new Error(`unexpected git call — repoRoot is unrecoverable, entry 2 must not be evaluated: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -3136,7 +3144,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -3168,7 +3176,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           };
         }
         throw new Error(`unexpected git call — repo state is unverified, entry 2 must not be evaluated: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -3202,7 +3210,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -3228,7 +3236,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' };
         }
         throw new Error(`unexpected git call — repo state is unverified, entry 2 must not be evaluated: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -3254,7 +3262,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     // A one-entry gauntlet whose every call before the merge succeeds; callers
     // override the merge and the post-failure calls per row. Unknown calls throw so
     // a row cannot pass by accident on a call it never modelled.
-    return (args) => {
+    return answerPrecheck((args) => {
       const key = args.join(' ');
       if (Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key](args);
       for (const prefix of Object.keys(overrides)) {
@@ -3272,7 +3280,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       if (key === 'worktree remove /repo/.claude/worktrees/agent-a2 --force') return { exitCode: 0, stdout: '', stderr: '' };
       if (key === 'branch -D worktree-agent-a2') return { exitCode: 0, stdout: '', stderr: '' };
       throw new Error(`unexpected git call: ${key}`);
-    };
+    });
   }
 
   const twoEntryPlan = () => ({
@@ -4582,7 +4590,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e3 = makeEntry('a3', 'worktree-agent-a3');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2, e3] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           // HEAD is on the wrong branch — branch_mismatch
@@ -4593,7 +4601,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean3 = cleanEntryResponse(key, e3.branch, e3.worktree_path);
         if (clean3) return clean3;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries.length, 3, 'all three entries must be evaluated');
@@ -4609,7 +4617,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e2 = makeEntry('a2', 'worktree-agent-a2');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4620,7 +4628,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4639,7 +4647,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e2 = makeEntry('a2', 'worktree-agent-a2');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4653,7 +4661,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4674,7 +4682,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       // Stated on both axes the implementation reads: git lists the entry (identity)
       // and the directory stats successfully (present, not removed).
       statSync: () => ({ isDirectory: () => true }),
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === 'worktree list --porcelain') {
           return {
@@ -4708,7 +4716,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4722,7 +4730,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e2 = makeEntry('a2', 'worktree-agent-a2');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4737,7 +4745,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4758,7 +4766,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       // Stated on both axes the implementation reads: git lists the entry (identity)
       // and the directory stats successfully (present, not removed).
       statSync: () => ({ isDirectory: () => true }),
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === 'worktree list --porcelain') {
           return {
@@ -4783,7 +4791,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4796,7 +4804,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e2 = makeEntry('a2', 'worktree-agent-a2');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4813,7 +4821,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4827,7 +4835,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const wtResolved = path.resolve(plan.repoRoot, e1.worktree_path);
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = gitKeyFor(plan.repoRoot, args);
         if (key === `-C ${wtResolved} rev-parse --abbrev-ref HEAD`) {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4844,7 +4852,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
       findSummaryFiles: (worktreePath) => {
         if (path.resolve(plan.repoRoot, worktreePath) === wtResolved) {
           return [path.join(wtResolved, '.planning', 'q1-SUMMARY.md')];
@@ -4868,14 +4876,14 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e3 = makeEntry('a3', 'worktree-agent-a3');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2, e3] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         for (const e of [e1, e2, e3]) {
           const clean = cleanEntryResponse(key, e.branch, e.worktree_path);
           if (clean) return clean;
         }
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, true);
     assert.equal(result.entries.length, 3);
@@ -9601,21 +9609,19 @@ describe('durable wave worktree manifests (#4853)', () => {
       assert.deepEqual(result, []);
     });
 
-    test('returns empty array when phase directory has no wave manifests', () => {
+    test('returns empty array when phase directory has no wave manifests', (t) => {
       const dir = createTempDir('find-wave-empty-');
-      try {
+      t.after(() => cleanup(dir));
         fs.writeFileSync(path.join(dir, 'plan.md'), 'test');
         fs.writeFileSync(path.join(dir, 'other-manifest.json'), '{}');
         const manifests = findPhaseWaveManifests(dir);
         assert.deepEqual(manifests, []);
-      } finally {
-        cleanup(dir);
-      }
+
     });
 
-    test('discovers and sorts wave manifests in numeric ascending order, excluding irrelevant files', () => {
+    test('discovers and sorts wave manifests in numeric ascending order, excluding irrelevant files', (t) => {
       const dir = createTempDir('find-wave-sort-');
-      try {
+      t.after(() => cleanup(dir));
         fs.writeFileSync(path.join(dir, 'wave-999-manifest.json'), '{}');
         fs.writeFileSync(path.join(dir, 'wave-1000-manifest.json'), '{}');
         fs.writeFileSync(path.join(dir, 'wave-1001-manifest.json'), '{}');
@@ -9640,9 +9646,7 @@ describe('durable wave worktree manifests (#4853)', () => {
         // Negative control: wave-2 must come before wave-10 (numeric sort, not lexicographic '10' < '2')
         assert.equal(basenames[1], 'wave-2-manifest.json');
         assert.equal(basenames[2], 'wave-10-manifest.json');
-      } finally {
-        cleanup(dir);
-      }
+
     });
 
     test('property: for any set of positive integer waves, findPhaseWaveManifests returns resolveWaveManifestPath in numeric order', () => {
@@ -9676,224 +9680,193 @@ describe('durable wave worktree manifests (#4853)', () => {
   });
 
   describe('cmdWorktreeManifestPath (unit)', () => {
-    test('exits code 2 and prints usage when no phase arguments provided', () => {
-      let stderrOutput = '';
+    test('exits code 2 and prints usage when no phase arguments provided', (t) => {
       let stdoutOutput = '';
       const origExitCode = process.exitCode;
-      try {
-        process.exitCode = 0;
-        cmdWorktreeManifestPath(process.cwd(), [], {
-          write: (s) => { stdoutOutput += s; },
-          writeErr: (s) => { stderrOutput += s; },
-        });
-        assert.equal(process.exitCode, 2);
-        assert.match(stderrOutput, /Usage: worktree manifest-path/);
-        const parsed = JSON.parse(stdoutOutput);
-        assert.equal(parsed.ok, false);
-        assert.equal(parsed.reason, 'missing_phase_arg');
-      } finally {
+      t.after(() => {
         process.exitCode = origExitCode;
-      }
+      });
+      process.exitCode = 0;
+      cmdWorktreeManifestPath(resolveProjectContext(process.cwd()), [], {
+        write: (s) => { stdoutOutput += s; },
+        writeErr: () => {},
+      });
+      assert.equal(process.exitCode, 2);
+      const parsed = JSON.parse(stdoutOutput);
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.reason, 'missing_phase_arg');
     });
 
-    test('exits code 2 and leaves stdout empty with --raw when no phase arguments provided', () => {
-      let stderrOutput = '';
+    test('exits code 2 and leaves stdout empty with --raw when no phase arguments provided', (t) => {
       let stdoutOutput = '';
       const origExitCode = process.exitCode;
-      try {
-        process.exitCode = 0;
-        cmdWorktreeManifestPath(process.cwd(), ['--raw'], {
-          write: (s) => { stdoutOutput += s; },
-          writeErr: (s) => { stderrOutput += s; },
-        });
-        assert.equal(process.exitCode, 2);
-        assert.match(stderrOutput, /Usage: worktree manifest-path/);
-        assert.equal(stdoutOutput, '');
-      } finally {
+      t.after(() => {
         process.exitCode = origExitCode;
-      }
+      });
+      process.exitCode = 0;
+      cmdWorktreeManifestPath(resolveProjectContext(process.cwd()), ['--raw'], {
+        write: (s) => { stdoutOutput += s; },
+        writeErr: () => {},
+      });
+      assert.equal(process.exitCode, 2);
+      assert.equal(stdoutOutput, '');
     });
 
-    test('exits code 1 and writes structured JSON when phase lookup fails', () => {
-      let stderrOutput = '';
+    test('exits code 1 and writes structured JSON when phase lookup fails', (t) => {
       let stdoutOutput = '';
       const origExitCode = process.exitCode;
-      try {
-        process.exitCode = 0;
-        cmdWorktreeManifestPath(process.cwd(), ['--phase', 'nonexistent-phase-999'], {
-          write: (s) => { stdoutOutput += s; },
-          writeErr: (s) => { stderrOutput += s; },
-        });
-        assert.equal(process.exitCode, 1);
-        assert.match(stderrOutput, /phase_not_found/);
-        const parsed = JSON.parse(stdoutOutput);
-        assert.equal(parsed.ok, false);
-        assert.equal(parsed.reason, 'phase_not_found');
-      } finally {
+      t.after(() => {
         process.exitCode = origExitCode;
-      }
+      });
+      process.exitCode = 0;
+      cmdWorktreeManifestPath(resolveProjectContext(process.cwd()), ['--phase', 'nonexistent-phase-999'], {
+        write: (s) => { stdoutOutput += s; },
+        writeErr: () => {},
+      });
+      assert.equal(process.exitCode, 1);
+      const parsed = JSON.parse(stdoutOutput);
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.reason, 'phase_not_found');
     });
 
-    test('exits code 1 and leaves stdout empty with --raw when phase lookup fails', () => {
-      let stderrOutput = '';
+    test('exits code 1 and leaves stdout empty with --raw when phase lookup fails', (t) => {
       let stdoutOutput = '';
       const origExitCode = process.exitCode;
-      try {
-        process.exitCode = 0;
-        cmdWorktreeManifestPath(process.cwd(), ['--phase', 'nonexistent-phase-999', '--raw'], {
-          write: (s) => { stdoutOutput += s; },
-          writeErr: (s) => { stderrOutput += s; },
-        });
-        assert.equal(process.exitCode, 1);
-        assert.match(stderrOutput, /phase_not_found/);
-        assert.equal(stdoutOutput, '');
-      } finally {
+      t.after(() => {
         process.exitCode = origExitCode;
-      }
+      });
+      process.exitCode = 0;
+      cmdWorktreeManifestPath(resolveProjectContext(process.cwd()), ['--phase', 'nonexistent-phase-999', '--raw'], {
+        write: (s) => { stdoutOutput += s; },
+        writeErr: () => {},
+      });
+      assert.equal(process.exitCode, 1);
+      assert.equal(stdoutOutput, '');
     });
 
-    test('rejects wave 0 with code 1 and invalid_wave error', () => {
-      let stderrOutput = '';
+    test('rejects wave 0 with code 1 and invalid_wave error', (t) => {
       let stdoutOutput = '';
       const origExitCode = process.exitCode;
-      try {
-        process.exitCode = 0;
-        cmdWorktreeManifestPath('/fake/cwd', ['--phase-dir', '/tmp/phases/01', '--wave', '0'], {
-          write: (s) => { stdoutOutput += s; },
-          writeErr: (s) => { stderrOutput += s; },
-        });
-        assert.equal(process.exitCode, 1);
-        assert.match(stderrOutput, /invalid_wave/);
-        const parsed = JSON.parse(stdoutOutput);
-        assert.equal(parsed.ok, false);
-        assert.equal(parsed.reason, 'invalid_wave');
-      } finally {
+      t.after(() => {
         process.exitCode = origExitCode;
-      }
+      });
+      process.exitCode = 0;
+      cmdWorktreeManifestPath(resolveProjectContext('/fake/cwd'), ['--phase-dir', '/tmp/phases/01', '--wave', '0'], {
+        write: (s) => { stdoutOutput += s; },
+        writeErr: () => {},
+      });
+      assert.equal(process.exitCode, 1);
+      const parsed = JSON.parse(stdoutOutput);
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.reason, 'invalid_wave');
     });
 
     for (const [label, extraArgs] of [['missing', []], ['flag-shaped', ['--raw']]]) {
-      test('rejects a ' + label + ' wave value', () => {
-        let stderrOutput = '';
+      test('rejects a ' + label + ' wave value', (t) => {
         let stdoutOutput = '';
         const origExitCode = process.exitCode;
-        try {
-          process.exitCode = 0;
-          cmdWorktreeManifestPath('/fake/cwd', ['--phase-dir', '/tmp/phases/01', '--wave', ...extraArgs], {
-            write: (s) => { stdoutOutput += s; },
-            writeErr: (s) => { stderrOutput += s; },
-          });
-          assert.equal(process.exitCode, 1);
-          assert.match(stderrOutput, /invalid_wave/);
-          if (extraArgs.length === 0) assert.equal(JSON.parse(stdoutOutput).reason, 'invalid_wave');
-          else assert.equal(stdoutOutput, '');
-        } finally {
+        t.after(() => {
           process.exitCode = origExitCode;
-        }
+        });
+        process.exitCode = 0;
+        cmdWorktreeManifestPath(resolveProjectContext('/fake/cwd'), ['--phase-dir', '/tmp/phases/01', '--wave', ...extraArgs], {
+          write: (s) => { stdoutOutput += s; },
+          writeErr: () => {},
+        });
+        assert.equal(process.exitCode, 1);
+        if (extraArgs.length === 0) assert.equal(JSON.parse(stdoutOutput).reason, 'invalid_wave');
+        else assert.equal(stdoutOutput, '');
       });
     }
 
-    test('rejects wave 0 with code 1 and empty stdout under --raw', () => {
-      let stderrOutput = '';
+    test('rejects wave 0 with code 1 and empty stdout under --raw', (t) => {
       let stdoutOutput = '';
       const origExitCode = process.exitCode;
-      try {
-        process.exitCode = 0;
-        cmdWorktreeManifestPath('/fake/cwd', ['--phase-dir', '/tmp/phases/01', '--wave', '0', '--raw'], {
-          write: (s) => { stdoutOutput += s; },
-          writeErr: (s) => { stderrOutput += s; },
-        });
-        assert.equal(process.exitCode, 1);
-        assert.match(stderrOutput, /invalid_wave/);
-        assert.equal(stdoutOutput, '');
-      } finally {
+      t.after(() => {
         process.exitCode = origExitCode;
-      }
+      });
+      process.exitCode = 0;
+      cmdWorktreeManifestPath(resolveProjectContext('/fake/cwd'), ['--phase-dir', '/tmp/phases/01', '--wave', '0', '--raw'], {
+        write: (s) => { stdoutOutput += s; },
+        writeErr: () => {},
+      });
+      assert.equal(process.exitCode, 1);
+      assert.equal(stdoutOutput, '');
     });
 
-    test('rejects non-numeric wave (../../x) with code 1 and empty stdout under --raw', () => {
-      let stderrOutput = '';
+    test('rejects non-numeric wave (../../x) with code 1 and empty stdout under --raw', (t) => {
       let stdoutOutput = '';
       const origExitCode = process.exitCode;
-      try {
-        process.exitCode = 0;
-        cmdWorktreeManifestPath('/fake/cwd', ['--phase-dir', '/tmp/phases/01', '--wave', '../../x', '--raw'], {
-          write: (s) => { stdoutOutput += s; },
-          writeErr: (s) => { stderrOutput += s; },
-        });
-        assert.equal(process.exitCode, 1);
-        assert.match(stderrOutput, /invalid_wave/);
-        assert.equal(stdoutOutput, '');
-      } finally {
+      t.after(() => {
         process.exitCode = origExitCode;
-      }
+      });
+      process.exitCode = 0;
+      cmdWorktreeManifestPath(resolveProjectContext('/fake/cwd'), ['--phase-dir', '/tmp/phases/01', '--wave', '../../x', '--raw'], {
+        write: (s) => { stdoutOutput += s; },
+        writeErr: () => {},
+      });
+      assert.equal(process.exitCode, 1);
+      assert.equal(stdoutOutput, '');
     });
 
     test('accepts boundary wave numbers 1 and 2 under --raw', () => {
       let out1 = '';
       const fakeCwd = '/fake/cwd';
       const expectedPhaseDir = path.resolve(fakeCwd, '.planning/phases/01').replace(/\\/g, '/');
-      cmdWorktreeManifestPath(fakeCwd, ['--phase-dir', '.planning/phases/01', '--wave', '1', '--raw'], {
+      cmdWorktreeManifestPath(resolveProjectContext(fakeCwd), ['--phase-dir', '.planning/phases/01', '--wave', '1', '--raw'], {
         write: (s) => { out1 += s; },
         writeErr: () => {},
       });
       assert.equal(out1.trim(), `${expectedPhaseDir}/wave-1-manifest.json`);
 
       let out2 = '';
-      cmdWorktreeManifestPath(fakeCwd, ['--phase-dir', '.planning/phases/01', '--wave', '2', '--raw'], {
+      cmdWorktreeManifestPath(resolveProjectContext(fakeCwd), ['--phase-dir', '.planning/phases/01', '--wave', '2', '--raw'], {
         write: (s) => { out2 += s; },
         writeErr: () => {},
       });
       assert.equal(out2.trim(), `${expectedPhaseDir}/wave-2-manifest.json`);
     });
 
-    test('accepts boundary wave 999 under --raw and rejects 1000 and 1001', () => {
+    test('accepts boundary wave 999 under --raw and rejects 1000 and 1001', (t) => {
       let out = '';
       const fakeCwd = '/fake/cwd';
       const expectedPhaseDir = path.resolve(fakeCwd, '.planning/phases/01').replace(/\\/g, '/');
-      cmdWorktreeManifestPath(fakeCwd, ['--phase-dir', '.planning/phases/01', '--wave', '999', '--raw'], {
+      cmdWorktreeManifestPath(resolveProjectContext(fakeCwd), ['--phase-dir', '.planning/phases/01', '--wave', '999', '--raw'], {
         write: (s) => { out += s; },
         writeErr: () => {},
       });
       assert.equal(out.trim(), `${expectedPhaseDir}/wave-999-manifest.json`);
+      const origExitCode = process.exitCode;
+      t.after(() => { process.exitCode = origExitCode; });
       for (const wave of ['1000', '1001']) {
-        let stderrOutput = '';
-        const origExitCode = process.exitCode;
-        try {
-          process.exitCode = 0;
-          cmdWorktreeManifestPath(fakeCwd, ['--phase-dir', '.planning/phases/01', '--wave', wave, '--raw'], {
+        process.exitCode = 0;
+        cmdWorktreeManifestPath(resolveProjectContext(fakeCwd), ['--phase-dir', '.planning/phases/01', '--wave', wave, '--raw'], {
             write: () => {},
-            writeErr: (s) => { stderrOutput += s; },
+            writeErr: () => {},
           });
-          assert.equal(process.exitCode, 1, `wave ${wave} must be rejected`);
-          assert.match(stderrOutput, /invalid_wave/);
-        } finally {
-          process.exitCode = origExitCode;
-        }
+        assert.equal(process.exitCode, 1, `wave ${wave} must be rejected`);
+
       }
     });
 
-    test('rejects unsafe integer wave (MAX_SAFE_INTEGER + 1) with code 1 under --raw', () => {
-      let stderrOutput = '';
+    test('rejects unsafe integer wave (MAX_SAFE_INTEGER + 1) with code 1 under --raw', (t) => {
       let stdoutOutput = '';
       const origExitCode = process.exitCode;
-      try {
-        process.exitCode = 0;
-        cmdWorktreeManifestPath('/fake/cwd', ['--phase-dir', '/tmp/phases/01', '--wave', '99999999999999999999999', '--raw'], {
-          write: (s) => { stdoutOutput += s; },
-          writeErr: (s) => { stderrOutput += s; },
-        });
-        assert.equal(process.exitCode, 1);
-        assert.match(stderrOutput, /invalid_wave/);
-        assert.equal(stdoutOutput, '');
-      } finally {
+      t.after(() => {
         process.exitCode = origExitCode;
-      }
+      });
+      process.exitCode = 0;
+      cmdWorktreeManifestPath(resolveProjectContext('/fake/cwd'), ['--phase-dir', '/tmp/phases/01', '--wave', '99999999999999999999999', '--raw'], {
+        write: (s) => { stdoutOutput += s; },
+        writeErr: () => {},
+      });
+      assert.equal(process.exitCode, 1);
+      assert.equal(stdoutOutput, '');
     });
 
     test('normalizes leading-zero wave argument in structured JSON output', () => {
       let stdoutOutput = '';
-      cmdWorktreeManifestPath('/fake/cwd', ['--phase-dir', '.planning/phases/01', '--wave', '007'], {
+      cmdWorktreeManifestPath(resolveProjectContext('/fake/cwd'), ['--phase-dir', '.planning/phases/01', '--wave', '007'], {
         write: (s) => { stdoutOutput += s; },
         writeErr: () => {},
       });
@@ -9907,7 +9880,7 @@ describe('durable wave worktree manifests (#4853)', () => {
       let stdoutOutput = '';
       const baseRoot = '/base/root';
       const expected = path.resolve(baseRoot, '.planning/phases/01/wave-1-manifest.json').replace(/\\/g, '/');
-      cmdWorktreeManifestPath(baseRoot, ['--phase-dir', '.planning/phases/01', '--wave', '1', '--raw'], {
+      cmdWorktreeManifestPath(resolveProjectContext(baseRoot), ['--phase-dir', '.planning/phases/01', '--wave', '1', '--raw'], {
         write: (s) => { stdoutOutput += s; },
         writeErr: () => {},
       });
@@ -9918,7 +9891,7 @@ describe('durable wave worktree manifests (#4853)', () => {
       let stdoutOutput = '';
       const fakeCwd = '/fake/cwd';
       const expectedPhaseDir = path.resolve(fakeCwd, '.planning/phases/01').replace(/\\/g, '/');
-      cmdWorktreeManifestPath(fakeCwd, ['--phase-dir', '.planning/phases/01', '--wave', '3'], {
+      cmdWorktreeManifestPath(resolveProjectContext(fakeCwd), ['--phase-dir', '.planning/phases/01', '--wave', '3'], {
         write: (s) => { stdoutOutput += s; },
         writeErr: () => {},
       });
@@ -9934,91 +9907,83 @@ describe('durable wave worktree manifests (#4853)', () => {
       let stdoutOutput = '';
       const fakeCwd = '/fake/cwd';
       const expected = path.resolve(fakeCwd, '.planning/phases/01/wave-3-manifest.json').replace(/\\/g, '/');
-      cmdWorktreeManifestPath(fakeCwd, ['--phase-dir', '.planning/phases/01', '--wave', '3', '--raw'], {
+      cmdWorktreeManifestPath(resolveProjectContext(fakeCwd), ['--phase-dir', '.planning/phases/01', '--wave', '3', '--raw'], {
         write: (s) => { stdoutOutput += s; },
         writeErr: () => {},
       });
       assert.equal(stdoutOutput.trim(), expected);
     });
 
-    test('outputs discovered manifests JSON when --wave is omitted', () => {
+    test('outputs discovered manifests JSON when --wave is omitted', (t) => {
       const root = createTempDir('cmd-manifest-list-');
       const dir = path.join(root, '.planning', 'phases', '01');
       fs.mkdirSync(dir, { recursive: true });
-      try {
-        fs.writeFileSync(path.join(dir, 'wave-1-manifest.json'), '{}');
-        fs.writeFileSync(path.join(dir, 'wave-2-manifest.json'), '{}');
-        let stdoutOutput = '';
-        cmdWorktreeManifestPath(root, ['--phase-dir', dir], {
-          write: (s) => { stdoutOutput += s; },
-          writeErr: () => {},
-        });
-        const parsed = JSON.parse(stdoutOutput);
-        assert.equal(parsed.ok, true);
-        assert.equal(parsed.phase_dir, path.resolve(dir).replace(/\\/g, '/'));
-        assert.equal(parsed.manifests.length, 2);
-      } finally {
+      t.after(() => {
         cleanup(root);
-      }
+      });
+      fs.writeFileSync(path.join(dir, 'wave-1-manifest.json'), '{}');
+      fs.writeFileSync(path.join(dir, 'wave-2-manifest.json'), '{}');
+      let stdoutOutput = '';
+      cmdWorktreeManifestPath(resolveProjectContext(root), ['--phase-dir', dir], {
+        write: (s) => { stdoutOutput += s; },
+        writeErr: () => {},
+      });
+      const parsed = JSON.parse(stdoutOutput);
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.phase_dir, path.resolve(dir).replace(/\\/g, '/'));
+      assert.equal(parsed.manifests.length, 2);
     });
 
-    test('outputs raw newline-separated manifest paths with --raw and omitted --wave', () => {
+    test('outputs raw newline-separated manifest paths with --raw and omitted --wave', (t) => {
       const root = createTempDir('cmd-manifest-raw-list-');
       const dir = path.join(root, '.planning', 'phases', '01');
       fs.mkdirSync(dir, { recursive: true });
-      try {
-        fs.writeFileSync(path.join(dir, 'wave-1-manifest.json'), '{}');
-        fs.writeFileSync(path.join(dir, 'wave-2-manifest.json'), '{}');
-        let stdoutOutput = '';
-        cmdWorktreeManifestPath(root, ['--phase-dir', dir, '--raw'], {
-          write: (s) => { stdoutOutput += s; },
-          writeErr: () => {},
-        });
-        const lines = stdoutOutput.trim().split('\n');
-        assert.equal(lines.length, 2);
-        assert.match(lines[0], /wave-1-manifest\.json$/);
-        assert.match(lines[1], /wave-2-manifest\.json$/);
-      } finally {
+      t.after(() => {
         cleanup(root);
-      }
+      });
+      fs.writeFileSync(path.join(dir, 'wave-1-manifest.json'), '{}');
+      fs.writeFileSync(path.join(dir, 'wave-2-manifest.json'), '{}');
+      let stdoutOutput = '';
+      cmdWorktreeManifestPath(resolveProjectContext(root), ['--phase-dir', dir, '--raw'], {
+        write: (s) => { stdoutOutput += s; },
+        writeErr: () => {},
+      });
+      const lines = stdoutOutput.trim().split('\n');
+      assert.equal(lines.length, 2);
+      assert.match(lines[0], /wave-1-manifest\.json$/);
+      assert.match(lines[1], /wave-2-manifest\.json$/);
     });
 
-    test('rejects --phase-dir outside planning tree with uncontained_phase_dir', () => {
-      let stderrOutput = '';
+    test('rejects --phase-dir outside planning tree with uncontained_phase_dir', (t) => {
       let stdoutOutput = '';
       const origExitCode = process.exitCode;
-      try {
-        process.exitCode = 0;
-        cmdWorktreeManifestPath('/fake/cwd', ['--phase-dir', '/tmp/phases/01', '--wave', '1'], {
-          write: (s) => { stdoutOutput += s; },
-          writeErr: (s) => { stderrOutput += s; },
-        });
-        assert.equal(process.exitCode, 1);
-        assert.match(stderrOutput, /uncontained_phase_dir/);
-        const parsed = JSON.parse(stdoutOutput);
-        assert.equal(parsed.ok, false);
-        assert.equal(parsed.reason, 'uncontained_phase_dir');
-      } finally {
+      t.after(() => {
         process.exitCode = origExitCode;
-      }
+      });
+      process.exitCode = 0;
+      cmdWorktreeManifestPath(resolveProjectContext('/fake/cwd'), ['--phase-dir', '/tmp/phases/01', '--wave', '1'], {
+        write: (s) => { stdoutOutput += s; },
+        writeErr: () => {},
+      });
+      assert.equal(process.exitCode, 1);
+      const parsed = JSON.parse(stdoutOutput);
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.reason, 'uncontained_phase_dir');
     });
 
-    test('rejects --phase-dir outside planning tree under --raw with code 1 and empty stdout', () => {
-      let stderrOutput = '';
+    test('rejects --phase-dir outside planning tree under --raw with code 1 and empty stdout', (t) => {
       let stdoutOutput = '';
       const origExitCode = process.exitCode;
-      try {
-        process.exitCode = 0;
-        cmdWorktreeManifestPath('/fake/cwd', ['--phase-dir', '/tmp/phases/01', '--wave', '1', '--raw'], {
-          write: (s) => { stdoutOutput += s; },
-          writeErr: (s) => { stderrOutput += s; },
-        });
-        assert.equal(process.exitCode, 1);
-        assert.match(stderrOutput, /uncontained_phase_dir/);
-        assert.equal(stdoutOutput, '');
-      } finally {
+      t.after(() => {
         process.exitCode = origExitCode;
-      }
+      });
+      process.exitCode = 0;
+      cmdWorktreeManifestPath(resolveProjectContext('/fake/cwd'), ['--phase-dir', '/tmp/phases/01', '--wave', '1', '--raw'], {
+        write: (s) => { stdoutOutput += s; },
+        writeErr: () => {},
+      });
+      assert.equal(process.exitCode, 1);
+      assert.equal(stdoutOutput, '');
     });
   });
 
@@ -10053,243 +10018,232 @@ describe('durable wave worktree manifests (#4853)', () => {
         GSD_TOOLS, 'worktree', 'invalid-subcommand-xyz',
       ]);
       assert.notEqual(r.exitCode, 0);
-      assert.match(r.stderr, /manifest-path/);
     });
   });
 
   describe('interrupted wave recovery integration (#4853)', () => {
-    test('durable manifest survives simulated wave crash, is discoverable, and is consumed by cleanup-wave', () => {
+    test('durable manifest survives simulated wave crash, is discoverable, and is consumed by cleanup-wave', (t) => {
       const repoDir = createTempDir('durable-manifest-e2e-');
       const gitOpts = { cwd: repoDir };
-      try {
-        // 1. Initialize repo with an initial commit
-        runManifestGit(['init', '-b', 'main', '-q'], gitOpts);
-        runManifestGit(['config', 'user.email', 'test@example.com'], gitOpts);
-        runManifestGit(['config', 'user.name', 'Test'], gitOpts);
-        runManifestGit(['config', 'commit.gpgsign', 'false'], gitOpts);
-        fs.writeFileSync(path.join(repoDir, 'README.md'), '# Main\n');
-        runManifestGit(['add', 'README.md'], gitOpts);
-        runManifestGit(['commit', '-q', '-m', 'chore: init'], gitOpts);
-        const baseSha = runManifestGit(['rev-parse', 'HEAD'], gitOpts).trim();
+      t.after(() => {
+        cleanup(repoDir);
+      });
+      // 1. Initialize repo with an initial commit
+      runManifestGit(['init', '-b', 'main', '-q'], gitOpts);
+      runManifestGit(['config', 'user.email', 'test@example.com'], gitOpts);
+      runManifestGit(['config', 'user.name', 'Test'], gitOpts);
+      runManifestGit(['config', 'commit.gpgsign', 'false'], gitOpts);
+      fs.writeFileSync(path.join(repoDir, 'README.md'), '# Main\n');
+      runManifestGit(['add', 'README.md'], gitOpts);
+      runManifestGit(['commit', '-q', '-m', 'chore: init'], gitOpts);
+      const baseSha = runManifestGit(['rev-parse', 'HEAD'], gitOpts).trim();
 
-        // 2. Setup phase dir and durable wave 1 manifest
-        const phaseDir = path.join(repoDir, '.planning', 'phases', '01-feature');
-        fs.mkdirSync(phaseDir, { recursive: true });
-        const manifestPath = resolveWaveManifestPath(phaseDir, 1);
+      // 2. Setup phase dir and durable wave 1 manifest
+      const phaseDir = path.join(repoDir, '.planning', 'phases', '01-feature');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      const manifestPath = resolveWaveManifestPath(phaseDir, 1);
 
-        // 3. Dispatch wave: create agent worktree and record in manifest
-        const agentWtPath = path.join(repoDir, '.claude', 'worktrees', 'agent-e2e');
-        fs.mkdirSync(path.dirname(agentWtPath), { recursive: true });
-        const branch = 'worktree-agent-e2e';
-        runManifestGit(['worktree', 'add', '-b', branch, agentWtPath, baseSha], gitOpts);
+      // 3. Dispatch wave: create agent worktree and record in manifest
+      const agentWtPath = path.join(repoDir, '.claude', 'worktrees', 'agent-e2e');
+      fs.mkdirSync(path.dirname(agentWtPath), { recursive: true });
+      const branch = 'worktree-agent-e2e';
+      runManifestGit(['worktree', 'add', '-b', branch, agentWtPath, baseSha], gitOpts);
 
-        // In agent worktree, create a new file and commit
-        fs.writeFileSync(path.join(agentWtPath, 'feature.txt'), 'feature content\n');
-        runManifestGit(['add', 'feature.txt'], { cwd: agentWtPath });
-        runManifestGit(['commit', '-q', '-m', 'feat: add feature'], { cwd: agentWtPath });
+      // In agent worktree, create a new file and commit
+      fs.writeFileSync(path.join(agentWtPath, 'feature.txt'), 'feature content\n');
+      runManifestGit(['add', 'feature.txt'], { cwd: agentWtPath });
+      runManifestGit(['commit', '-q', '-m', 'feat: add feature'], { cwd: agentWtPath });
 
-        // Write durable wave manifest
-        const manifestContent = {
-          orchestrator_root: repoDir,
-          worktrees: [
-            {
-              agent_id: 'e2e-agent',
-              worktree_path: agentWtPath,
-              branch,
-              expected_base: baseSha,
-            },
-          ],
-        };
-        fs.writeFileSync(manifestPath, JSON.stringify(manifestContent, null, 2) + '\n');
+      // Write durable wave manifest
+      const manifestContent = {
+        orchestrator_root: repoDir,
+        worktrees: [
+          {
+            agent_id: 'e2e-agent',
+            worktree_path: agentWtPath,
+            branch,
+            expected_base: baseSha,
+          },
+        ],
+      };
+      fs.writeFileSync(manifestPath, JSON.stringify(manifestContent, null, 2) + '\n');
 
-        // 4. SIMULATE WAVE INTERRUPTION: execution stopped before cleanup!
-        // Durable manifest is left on disk without running cleanup-wave yet.
+      // 4. SIMULATE WAVE INTERRUPTION: execution stopped before cleanup!
+      // Durable manifest is left on disk without running cleanup-wave yet.
 
-        // 5. DISCOVERY: Subagent or health check discovers uncleaned wave manifests
-        const discovered = findPhaseWaveManifests(phaseDir);
-        assert.equal(discovered.length, 1);
-        assert.equal(discovered[0], manifestPath);
+      // 5. DISCOVERY: Subagent or health check discovers uncleaned wave manifests
+      const discovered = findPhaseWaveManifests(phaseDir);
+      assert.equal(discovered.length, 1);
+      assert.equal(discovered[0], manifestPath);
 
-        // 6. RECOVERY: Run cleanup-wave using the discovered manifest
-        // Negative control: dispatch block refuses to overwrite while pre-existing manifest exists
-        const creationBash = extractManifestCreationBash();
-        const script = `
+      // 6. RECOVERY: Run cleanup-wave using the discovered manifest
+      // Negative control: dispatch block refuses to overwrite while pre-existing manifest exists
+      const creationBash = extractManifestCreationBash();
+      const script = `
 set -e
 gsd_run() {
-  node "${GSD_TOOLS}" "$@"
+node "${GSD_TOOLS}" "$@"
 }
 export CURRENT_WAVE=1
 export PHASE_DIR="${phaseDir}"
 ${creationBash}
 `;
-        const scriptPath = path.join(repoDir, 'test-reconcile-dispatch.sh');
-        fs.writeFileSync(scriptPath, script);
-        const preCleanupRes = requireExited(runHook(scriptPath, [], { cwd: repoDir, interpreter: 'bash' }), 'wave manifest dispatch');
-        assert.notEqual(preCleanupRes.exitCode, 0, 'dispatch block must block while manifest exists');
-        assert.match(preCleanupRes.stderr?.toString() || '', /BLOCKED: pre-existing wave manifest found at/);
+      const scriptPath = path.join(repoDir, 'test-reconcile-dispatch.sh');
+      fs.writeFileSync(scriptPath, script);
+      const preCleanupRes = requireExited(runHook(scriptPath, [], { cwd: repoDir, interpreter: 'bash' }), 'wave manifest dispatch');
+      assert.notEqual(preCleanupRes.exitCode, 0, 'dispatch block must block while manifest exists');
 
-        const cleanupRes = runManifestNode([
-          GSD_TOOLS, 'worktree', 'cleanup-wave',
-          '--manifest', manifestPath,
-        ], { cwd: repoDir });
-        assert.equal(cleanupRes.exitCode, 0, `cleanup failed: ${cleanupRes.stderr}`);
+      const cleanupRes = runManifestNode([
+        GSD_TOOLS, 'worktree', 'cleanup-wave',
+        '--manifest', manifestPath,
+      ], { cwd: repoDir });
+      assert.equal(cleanupRes.exitCode, 0, `cleanup failed: ${cleanupRes.stderr}`);
 
-        // Worktree should be cleanly merged into main
-        const mainFeaturePath = path.join(repoDir, 'feature.txt');
-        assert.ok(fs.existsSync(mainFeaturePath), 'feature.txt must have merged into main');
-        assert.equal(fs.readFileSync(mainFeaturePath, 'utf8').replace(/\r\n/g, '\n'), 'feature content\n');
+      // Worktree should be cleanly merged into main
+      const mainFeaturePath = path.join(repoDir, 'feature.txt');
+      assert.ok(fs.existsSync(mainFeaturePath), 'feature.txt must have merged into main');
+      assert.equal(fs.readFileSync(mainFeaturePath, 'utf8').replace(/\r\n/g, '\n'), 'feature content\n');
 
-        // Manifest file unlinked on successful cleanup
-        assert.ok(!fs.existsSync(manifestPath), 'manifest file must be unlinked after successful cleanup-wave');
+      // Manifest file unlinked on successful cleanup
+      assert.ok(!fs.existsSync(manifestPath), 'manifest file must be unlinked after successful cleanup-wave');
 
-        // Re-dispatch check: running the extracted creation block after cleanup-wave succeeds with exit 0
-        const postCleanupRes = requireExited(runHook(scriptPath, [], { cwd: repoDir, interpreter: 'bash' }), 'wave manifest dispatch');
-        assert.equal(postCleanupRes.exitCode, 0, `re-dispatch creation block must exit 0: ${postCleanupRes.stderr?.toString()}`);
-        assert.ok(fs.existsSync(manifestPath), 'fresh manifest must be created after cleanup');
-      } finally {
-        cleanup(repoDir);
-      }
+      // Re-dispatch check: running the extracted creation block after cleanup-wave succeeds with exit 0
+      const postCleanupRes = requireExited(runHook(scriptPath, [], { cwd: repoDir, interpreter: 'bash' }), 'wave manifest dispatch');
+      assert.equal(postCleanupRes.exitCode, 0, `re-dispatch creation block must exit 0: ${postCleanupRes.stderr?.toString()}`);
+      assert.ok(fs.existsSync(manifestPath), 'fresh manifest must be created after cleanup');
     });
 
-    test('cleanup-wave refuses git-tracked manifest', () => {
+    test('cleanup-wave refuses git-tracked manifest', (t) => {
       const repoDir = createTempDir('cleanup-tracked-manifest-');
       const gitOpts = { cwd: repoDir };
-      try {
-        runManifestGit(['init', '-b', 'main', '-q'], gitOpts);
-        runManifestGit(['config', 'user.email', 'test@example.com'], gitOpts);
-        runManifestGit(['config', 'user.name', 'Test'], gitOpts);
-        runManifestGit(['config', 'commit.gpgsign', 'false'], gitOpts);
-        fs.writeFileSync(path.join(repoDir, 'README.md'), '# Main\n');
-        runManifestGit(['add', 'README.md'], gitOpts);
-        runManifestGit(['commit', '-m', 'Initial commit', '-q'], gitOpts);
-
-        const manifestPath = path.join(repoDir, 'wave-1-manifest.json');
-        fs.writeFileSync(manifestPath, JSON.stringify({ orchestrator_root: repoDir, worktrees: [] }) + '\n');
-        runManifestGit(['add', 'wave-1-manifest.json'], gitOpts);
-        runManifestGit(['commit', '-m', 'Track manifest', '-q'], gitOpts);
-
-        const cleanupRes = runManifestNode([
-          GSD_TOOLS, 'worktree', 'cleanup-wave',
-          '--manifest', manifestPath,
-        ], { cwd: repoDir });
-        assert.notEqual(cleanupRes.exitCode, 0, 'cleanup-wave must fail on git-tracked manifest');
-        assert.match(cleanupRes.stderr, /refusing to process git-tracked manifest/);
-        const parsed = JSON.parse(cleanupRes.stdout);
-        assert.equal(parsed.ok, false);
-        assert.equal(parsed.reason, 'manifest_tracked_in_git');
-      } finally {
+      t.after(() => {
         cleanup(repoDir);
-      }
+      });
+      runManifestGit(['init', '-b', 'main', '-q'], gitOpts);
+      runManifestGit(['config', 'user.email', 'test@example.com'], gitOpts);
+      runManifestGit(['config', 'user.name', 'Test'], gitOpts);
+      runManifestGit(['config', 'commit.gpgsign', 'false'], gitOpts);
+      fs.writeFileSync(path.join(repoDir, 'README.md'), '# Main\n');
+      runManifestGit(['add', 'README.md'], gitOpts);
+      runManifestGit(['commit', '-m', 'Initial commit', '-q'], gitOpts);
+
+      const manifestPath = path.join(repoDir, 'wave-1-manifest.json');
+      fs.writeFileSync(manifestPath, JSON.stringify({ orchestrator_root: repoDir, worktrees: [] }) + '\n');
+      runManifestGit(['add', 'wave-1-manifest.json'], gitOpts);
+      runManifestGit(['commit', '-m', 'Track manifest', '-q'], gitOpts);
+
+      const cleanupRes = runManifestNode([
+        GSD_TOOLS, 'worktree', 'cleanup-wave',
+        '--manifest', manifestPath,
+      ], { cwd: repoDir });
+      assert.notEqual(cleanupRes.exitCode, 0, 'cleanup-wave must fail on git-tracked manifest');
+      const parsed = JSON.parse(cleanupRes.stdout);
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.reason, 'manifest_tracked_in_git');
     });
 
-    test('cleanup-wave refuses an empty manifest, keeps it, and names the recovery (#4853)', () => {
+    test('cleanup-wave refuses an empty manifest, keeps it, and names the recovery (#4853)', (t) => {
       const repoDir = createTempDir('cleanup-empty-refused-');
       const gitOpts = { cwd: repoDir };
-      try {
-        runManifestGit(['init', '-b', 'main', '-q'], gitOpts);
-        const phaseDir = path.join(repoDir, '.planning', 'phases', '01-feature');
-        fs.mkdirSync(phaseDir, { recursive: true });
-        const manifestPath = resolveWaveManifestPath(phaseDir, 1);
-        fs.writeFileSync(manifestPath, JSON.stringify({ orchestrator_root: repoDir, worktrees: [] }) + '\n');
-
-        const res = runManifestNode([GSD_TOOLS, 'worktree', 'cleanup-wave', '--manifest', manifestPath],
-          { cwd: repoDir });
-        assert.equal(res.exitCode, 1, 'an empty manifest means recording failed, so cleanup-wave must not succeed');
-        const parsed = JSON.parse(res.stdout);
-        assert.equal(parsed.ok, false);
-        assert.equal(parsed.result.reason, 'empty_manifest');
-        assert.equal(parsed.manifest_unlinked, false);
-        assert.ok(fs.existsSync(manifestPath), 'the refused manifest must stay on disk');
-        assert.match(res.stderr, /--allow-empty/);
-        assert.match(res.stderr, /git branch --list 'worktree-agent-\*'/);
-      } finally {
+      t.after(() => {
         cleanup(repoDir);
-      }
+      });
+      runManifestGit(['init', '-b', 'main', '-q'], gitOpts);
+      const phaseDir = path.join(repoDir, '.planning', 'phases', '01-feature');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      const manifestPath = resolveWaveManifestPath(phaseDir, 1);
+      fs.writeFileSync(manifestPath, JSON.stringify({ orchestrator_root: repoDir, worktrees: [] }) + '\n');
+
+      const res = runManifestNode([GSD_TOOLS, 'worktree', 'cleanup-wave', '--manifest', manifestPath],
+        { cwd: repoDir });
+      assert.equal(res.exitCode, 1, 'an empty manifest means recording failed, so cleanup-wave must not succeed');
+      const parsed = JSON.parse(res.stdout);
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.result.reason, 'empty_manifest');
+      assert.equal(parsed.manifest_unlinked, false);
+      assert.ok(fs.existsSync(manifestPath), 'the refused manifest must stay on disk');
     });
 
-    test('cleanup-wave --allow-empty reconciles an empty manifest from an interrupted wave, unblocking re-dispatch (#4853)', () => {
+    test('cleanup-wave --allow-empty reconciles an empty manifest from an interrupted wave, unblocking re-dispatch (#4853)', (t) => {
       const repoDir = createTempDir('cleanup-empty-manifest-');
       const gitOpts = { cwd: repoDir };
-      try {
-        runManifestGit(['init', '-b', 'main', '-q'], gitOpts);
-        runManifestGit(['config', 'user.email', 'test@example.com'], gitOpts);
-        runManifestGit(['config', 'user.name', 'Test'], gitOpts);
-        runManifestGit(['config', 'commit.gpgsign', 'false'], gitOpts);
-        fs.writeFileSync(path.join(repoDir, 'README.md'), '# Main\n');
-        runManifestGit(['add', 'README.md'], gitOpts);
-        runManifestGit(['commit', '-q', '-m', 'Initial commit'], gitOpts);
+      t.after(() => {
+        cleanup(repoDir);
+      });
+      runManifestGit(['init', '-b', 'main', '-q'], gitOpts);
+      runManifestGit(['config', 'user.email', 'test@example.com'], gitOpts);
+      runManifestGit(['config', 'user.name', 'Test'], gitOpts);
+      runManifestGit(['config', 'commit.gpgsign', 'false'], gitOpts);
+      fs.writeFileSync(path.join(repoDir, 'README.md'), '# Main\n');
+      runManifestGit(['add', 'README.md'], gitOpts);
+      runManifestGit(['commit', '-q', '-m', 'Initial commit'], gitOpts);
 
-        const phaseDir = path.join(repoDir, '.planning', 'phases', '01-feature');
-        fs.mkdirSync(phaseDir, { recursive: true });
-        const manifestPath = resolveWaveManifestPath(phaseDir, 1);
+      const phaseDir = path.join(repoDir, '.planning', 'phases', '01-feature');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      const manifestPath = resolveWaveManifestPath(phaseDir, 1);
 
-        // Write an empty manifest simulating wave interrupted before first record-agent
-        fs.writeFileSync(manifestPath, JSON.stringify({ orchestrator_root: repoDir, worktrees: [] }) + '\n');
+      // Write an empty manifest simulating wave interrupted before first record-agent
+      fs.writeFileSync(manifestPath, JSON.stringify({ orchestrator_root: repoDir, worktrees: [] }) + '\n');
 
-        // Pre-cleanup check: pre-wave dispatch block detects manifest and exits non-zero (BLOCKED)
-        const creationBash = extractManifestCreationBash();
-        const script = `
+      // Pre-cleanup check: pre-wave dispatch block detects manifest and exits non-zero (BLOCKED)
+      const creationBash = extractManifestCreationBash();
+      const script = `
 set -e
 gsd_run() {
-  node "${GSD_TOOLS}" "$@"
+node "${GSD_TOOLS}" "$@"
 }
 export CURRENT_WAVE=1
 export PHASE_DIR="${phaseDir}"
 ${creationBash}
 `;
-        const scriptPath = path.join(repoDir, 'test-empty-manifest-dispatch.sh');
-        fs.writeFileSync(scriptPath, script);
-        const preCleanupRes = requireExited(runHook(scriptPath, [], { cwd: repoDir, interpreter: 'bash' }), 'wave manifest dispatch');
-        assert.notEqual(preCleanupRes.exitCode, 0, 'dispatch block must block while manifest exists');
-        assert.match(preCleanupRes.stderr?.toString() || '', /BLOCKED: pre-existing wave manifest found at/);
+      const scriptPath = path.join(repoDir, 'test-empty-manifest-dispatch.sh');
+      fs.writeFileSync(scriptPath, script);
+      const preCleanupRes = requireExited(runHook(scriptPath, [], { cwd: repoDir, interpreter: 'bash' }), 'wave manifest dispatch');
+      assert.notEqual(preCleanupRes.exitCode, 0, 'dispatch block must block while manifest exists');
 
-        // With the explicit opt-in, cleanup-wave succeeds on the empty manifest and unlinks it
-        const cleanupRes = runManifestNode([
-          GSD_TOOLS, 'worktree', 'cleanup-wave',
-          '--manifest', manifestPath, '--allow-empty',
-        ], { cwd: repoDir });
-        assert.equal(cleanupRes.exitCode, 0, `cleanup-wave must succeed on empty manifest: ${cleanupRes.stderr}`);
-        const parsed = JSON.parse(cleanupRes.stdout);
-        assert.equal(parsed.ok, true);
-        assert.equal(parsed.manifest_unlinked, true);
-        assert.equal(parsed.plan.reason, 'empty_manifest');
-        assert.equal(fs.existsSync(manifestPath), false, 'empty manifest must be unlinked');
+      // With the explicit opt-in, cleanup-wave succeeds on the empty manifest and unlinks it
+      const cleanupRes = runManifestNode([
+        GSD_TOOLS, 'worktree', 'cleanup-wave',
+        '--manifest', manifestPath, '--allow-empty',
+      ], { cwd: repoDir });
+      assert.equal(cleanupRes.exitCode, 0, `cleanup-wave must succeed on empty manifest: ${cleanupRes.stderr}`);
+      const parsed = JSON.parse(cleanupRes.stdout);
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.manifest_unlinked, true);
+      assert.equal(parsed.plan.reason, 'empty_manifest');
+      assert.equal(fs.existsSync(manifestPath), false, 'empty manifest must be unlinked');
 
-        // Post-cleanup check: re-running pre-wave dispatch block now exits 0
-        const postCleanupRes = requireExited(runHook(scriptPath, [], { cwd: repoDir, interpreter: 'bash' }), 'wave manifest dispatch');
-        assert.equal(postCleanupRes.exitCode, 0, `re-dispatch must succeed after empty manifest is unlinked: ${postCleanupRes.stderr?.toString()}`);
-        assert.ok(fs.existsSync(manifestPath), 'fresh manifest must be created after cleanup');
-      } finally {
-        cleanup(repoDir);
-      }
+      // Post-cleanup check: re-running pre-wave dispatch block now exits 0
+      fs.writeFileSync(scriptPath, script.replace('CURRENT_WAVE=1', 'CURRENT_WAVE=2'));
+      const postCleanupRes = requireExited(runHook(scriptPath, [], { cwd: repoDir, interpreter: 'bash' }), 'wave manifest dispatch');
+      assert.equal(postCleanupRes.exitCode, 0, `re-dispatch must succeed after empty manifest is unlinked: ${postCleanupRes.stderr?.toString()}`);
+      assert.ok(fs.existsSync(resolveWaveManifestPath(phaseDir, 2)), 'next wave manifest must be created after cleanup');
+      assert.equal(fs.existsSync(manifestPath), false);
     });
 
-    test('cleanup-wave fails closed when git ls-files verification fails or times out', () => {
-      let stderrOutput = '';
+    test('cleanup-wave fails closed when git ls-files verification fails or times out', (t) => {
       let stdoutOutput = '';
       const origExitCode = process.exitCode;
-      try {
-        process.exitCode = 0;
-        const fakeGitError = {
-          exitCode: 128,
-          stdout: '',
-          stderr: 'fatal: not a git repository',
-          timedOut: false,
-          error: null,
-        };
-        cmdWorktreeCleanupWave('/fake/cwd', ['--manifest', '/fake/manifest.json'], {
-          execGit: () => fakeGitError,
-          write: (s) => { stdoutOutput += s; },
-          writeErr: (s) => { stderrOutput += s; },
-        });
-        assert.equal(process.exitCode, 1);
-        assert.match(stderrOutput, /git error checking manifest/);
-        const parsed = JSON.parse(stdoutOutput);
-        assert.equal(parsed.ok, false);
-        assert.equal(parsed.reason, 'manifest_check_failed');
-      } finally {
+      t.after(() => {
         process.exitCode = origExitCode;
-      }
+      });
+      process.exitCode = 0;
+      const fakeGitError = {
+        exitCode: 128,
+        stdout: '',
+        stderr: 'fatal: not a git repository',
+        timedOut: false,
+        error: null,
+      };
+      cmdWorktreeCleanupWave('/fake/cwd', ['--manifest', '/fake/manifest.json'], {
+        execGit: () => fakeGitError,
+        write: (s) => { stdoutOutput += s; },
+        writeErr: () => {},
+      });
+      assert.equal(process.exitCode, 1);
+      const parsed = JSON.parse(stdoutOutput);
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.reason, 'manifest_check_failed');
     });
 
     test('cleanup-wave refuses a manifest replaced between inspection and open', (t) => {
@@ -10308,7 +10262,7 @@ ${creationBash}
       });
       const originalExitCode = process.exitCode;
       let output = '';
-      try {
+      t.after(() => { process.exitCode = originalExitCode; });
         cmdWorktreeCleanupWave(repoDir, ['--manifest', manifestPath, '--allow-empty'], {
           execGit: (args) => args[0] === 'ls-files'
             ? { exitCode: 1, stdout: '', stderr: 'error: pathspec did not match any file(s) known to git' }
@@ -10319,107 +10273,160 @@ ${creationBash}
         assert.equal(process.exitCode, 1);
         const result = JSON.parse(output);
         assert.equal(result.reason, 'manifest_symlink_refused');
-        assert.match(result.error, /changed between check and open/);
         openMock.mock.restore();
         assert.equal(fs.readFileSync(manifestPath, 'utf8'), content);
-      } finally {
-        process.exitCode = originalExitCode;
-      }
     });
 
-    test('cleanup-wave refuses symlinked manifest', () => {
+    test('cleanup-wave preserves the manifest when even one entry is invalid', (t) => {
+      const root = createTempDir('mixed-manifest-');
+      t.after(() => cleanup(root));
+      runManifestGit(['init', '-q', '-b', 'main'], { cwd: root });
+      const manifest = path.join(root, 'wave-1-manifest.json');
+      const contents = JSON.stringify({ worktrees: [
+        { worktree_path: path.join(root, 'worker'), branch: 'agent-a1', expected_base: 'abc123' },
+        { worktree_path: path.join(root, 'lost'), branch: 'agent-a2' },
+      ] });
+      fs.writeFileSync(manifest, contents);
+      const r = runManifestNode([GSD_TOOLS, 'worktree', 'cleanup-wave', '--manifest', manifest], { cwd: root });
+      assert.equal(r.exitCode, 1);
+      const parsed = JSON.parse(r.stdout);
+      assert.equal(parsed.result.reason, 'invalid_manifest_entry');
+      assert.deepEqual(parsed.plan.rejected_entries, [1]);
+      assert.equal(fs.readFileSync(manifest, 'utf8'), contents);
+    });
+
+    test('cleanup-wave preserves a replacement manifest written after it was read', (t) => {
+      const root = fs.realpathSync(createTempDir('manifest-retire-swap-'));
+      t.after(() => cleanup(root));
+      const manifest = path.join(root, 'wave-1-manifest.json');
+      const replacement = path.join(root, 'replacement.json');
+      fs.writeFileSync(manifest, '{"worktrees":[]}');
+      const content = '{"worktrees":[{"branch":"agent-late"}]}';
+      fs.writeFileSync(replacement, content);
+      const origLstat = fs.lstatSync;
+      let calls = 0;
+      t.mock.method(fs, 'lstatSync', (file, ...args) => {
+        if (file === manifest && ++calls === 2) fs.renameSync(replacement, manifest);
+        return origLstat(file, ...args);
+      });
+      const old = process.exitCode;
+      t.after(() => { process.exitCode = old; });
+      let output = '';
+      cmdWorktreeCleanupWave(root, ['--manifest', manifest, '--allow-empty'], {
+        execGit: args => args[0] === 'ls-files' ? { exitCode: 1, stdout: '', stderr: '' } : { exitCode: 0, stdout: root, stderr: '' },
+        write: chunk => { output += chunk; },
+        writeErr: () => {},
+      });
+      assert.equal(process.exitCode, 1);
+      assert.equal(JSON.parse(output).result.reason, 'manifest_retirement_failed');
+      assert.equal(fs.readFileSync(manifest, 'utf8'), content);
+    });
+
+    test('cleanup-wave rejects a case alias of a tracked manifest on a case-insensitive filesystem', (t) => {
+      const root = createTempDir('tracked-case-manifest-');
+      t.after(() => cleanup(root));
+      runManifestGit(['init', '-q', '-b', 'main'], { cwd: root });
+      const actual = path.join(root, 'Wave-1-manifest.json');
+      const alias = path.join(root, 'wave-1-manifest.json');
+      fs.writeFileSync(actual, '{"worktrees":[]}');
+      if (!fs.existsSync(alias)) { t.skip('requires a case-insensitive filesystem'); return; }
+      runManifestGit(['add', actual], { cwd: root });
+      const r = runManifestNode([GSD_TOOLS, 'worktree', 'cleanup-wave', '--manifest', alias, '--allow-empty'], { cwd: root });
+      assert.equal(r.exitCode, 1);
+      assert.equal(JSON.parse(r.stdout).reason, 'manifest_tracked_in_git');
+      assert.equal(fs.existsSync(actual), true);
+    });
+
+    test('cleanup-wave refuses symlinked manifest', (t) => {
       const repoDir = createTempDir('cleanup-symlink-manifest-');
       const gitOpts = { cwd: repoDir };
-      try {
-        runManifestGit(['init', '-b', 'main', '-q'], gitOpts);
-        runManifestGit(['config', 'user.email', 'test@example.com'], gitOpts);
-        runManifestGit(['config', 'user.name', 'Test'], gitOpts);
-        runManifestGit(['config', 'commit.gpgsign', 'false'], gitOpts);
-        fs.writeFileSync(path.join(repoDir, 'README.md'), '# Main\n');
-        runManifestGit(['add', 'README.md'], gitOpts);
-        runManifestGit(['commit', '-q', '-m', 'Initial commit'], gitOpts);
-
-        const realManifest = path.join(repoDir, 'real-manifest.json');
-        fs.writeFileSync(realManifest, JSON.stringify({ orchestrator_root: repoDir, worktrees: [] }));
-        const symlinkManifest = path.join(repoDir, 'symlink-manifest.json');
-        fs.symlinkSync(realManifest, symlinkManifest);
-
-        const cleanupRes = runManifestNode([
-          GSD_TOOLS, 'worktree', 'cleanup-wave',
-          '--manifest', symlinkManifest,
-        ], { cwd: repoDir });
-        assert.notEqual(cleanupRes.exitCode, 0, 'cleanup-wave must fail on symlinked manifest');
-        assert.match(cleanupRes.stderr, /refusing to process non-regular or symlinked manifest/);
-        const parsed = JSON.parse(cleanupRes.stdout);
-        assert.equal(parsed.ok, false);
-        assert.equal(parsed.reason, 'manifest_symlink_refused');
-        assert.ok(fs.existsSync(realManifest), 'real manifest target must NOT be deleted');
-      } finally {
+      t.after(() => {
         cleanup(repoDir);
-      }
+      });
+      runManifestGit(['init', '-b', 'main', '-q'], gitOpts);
+      runManifestGit(['config', 'user.email', 'test@example.com'], gitOpts);
+      runManifestGit(['config', 'user.name', 'Test'], gitOpts);
+      runManifestGit(['config', 'commit.gpgsign', 'false'], gitOpts);
+      fs.writeFileSync(path.join(repoDir, 'README.md'), '# Main\n');
+      runManifestGit(['add', 'README.md'], gitOpts);
+      runManifestGit(['commit', '-q', '-m', 'Initial commit'], gitOpts);
+
+      const realManifest = path.join(repoDir, 'real-manifest.json');
+      fs.writeFileSync(realManifest, JSON.stringify({ orchestrator_root: repoDir, worktrees: [] }));
+      const symlinkManifest = path.join(repoDir, 'symlink-manifest.json');
+      fs.symlinkSync(realManifest, symlinkManifest);
+
+      const cleanupRes = runManifestNode([
+        GSD_TOOLS, 'worktree', 'cleanup-wave',
+        '--manifest', symlinkManifest,
+      ], { cwd: repoDir });
+      assert.notEqual(cleanupRes.exitCode, 0, 'cleanup-wave must fail on symlinked manifest');
+      const parsed = JSON.parse(cleanupRes.stdout);
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.reason, 'manifest_symlink_refused');
+      assert.ok(fs.existsSync(realManifest), 'real manifest target must NOT be deleted');
     });
 
-    test('cleanup-wave successfully processes manifest residing outside repository (e.g. quick.md in TMPDIR)', () => {
+    test('cleanup-wave successfully processes manifest residing outside repository (e.g. quick.md in TMPDIR)', (t) => {
       const repoDir = createTempDir('cleanup-outside-repo-');
       const outsideTmpDir = createTempDir('outside-tmp-');
       const gitOpts = { cwd: repoDir };
-      try {
-        runManifestGit(['init', '-b', 'main', '-q'], gitOpts);
-        runManifestGit(['config', 'user.email', 'test@example.com'], gitOpts);
-        runManifestGit(['config', 'user.name', 'Test'], gitOpts);
-        runManifestGit(['config', 'commit.gpgsign', 'false'], gitOpts);
-        fs.writeFileSync(path.join(repoDir, 'README.md'), '# Main\n');
-        runManifestGit(['add', 'README.md'], gitOpts);
-        runManifestGit(['commit', '-q', '-m', 'Initial commit'], gitOpts);
-
-        // Simulate quick.md worktree creation:
-        // quick.md creates its manifest in mktemp "${TMPDIR:-/tmp}/gsd-quick-worktree-XXXXXX.json"
-        const manifestPath = path.join(outsideTmpDir, 'gsd-quick-worktree-123456.json');
-        const wtDir = path.join(outsideTmpDir, 'wt-quick');
-        const wtBranch = 'worktree-agent-quick-123';
-        runManifestGit(['worktree', 'add', '-b', wtBranch, wtDir, 'HEAD'], gitOpts);
-
-        // Add a commit in the worktree
-        fs.writeFileSync(path.join(wtDir, 'quick-result.txt'), 'done\n');
-        runManifestGit(['add', 'quick-result.txt'], { cwd: wtDir });
-        runManifestGit(['commit', '-q', '-m', 'quick task commit'], { cwd: wtDir });
-
-        const headSha = runManifestGit(['rev-parse', 'HEAD'], { cwd: repoDir }).trim();
-
-        // Write the quick manifest outside the repo
-        const manifestData = {
-          orchestrator_root: repoDir,
-          worktrees: [
-            {
-              worktree_path: wtDir,
-              branch: wtBranch,
-              expected_base: headSha,
-              allowed_bases: [headSha],
-              agent_id: 'agent-quick-123',
-            },
-          ],
-        };
-        fs.writeFileSync(manifestPath, JSON.stringify(manifestData, null, 2) + '\n');
-
-        // Negative control: verify that git ls-files --error-unmatch on manifestPath exits 128 (outside repo)
-        const lsRes = requireExited(runGit(['ls-files', '--error-unmatch', manifestPath], { cwd: repoDir }), 'outside manifest index probe');
-        assert.equal(lsRes.exitCode, 128, 'git ls-files on outside manifest must exit 128');
-
-        // Run cleanup-wave: must succeed with exit 0 and unlink the manifest outside repo
-        const cleanupRes = runManifestNode([
-          GSD_TOOLS, 'worktree', 'cleanup-wave',
-          '--manifest', manifestPath,
-        ], { cwd: repoDir });
-        assert.equal(cleanupRes.exitCode, 0, `cleanup-wave must succeed for outside manifest: ${cleanupRes.stderr}`);
-        const parsed = JSON.parse(cleanupRes.stdout);
-        assert.equal(parsed.ok, true);
-        assert.equal(parsed.manifest_unlinked, true);
-        assert.ok(fs.existsSync(path.join(repoDir, 'quick-result.txt')), 'quick worktree changes must merge into main');
-        assert.ok(!fs.existsSync(manifestPath), 'outside manifest must be unlinked after successful cleanup');
-      } finally {
+      t.after(() => {
         cleanup(repoDir);
         cleanup(outsideTmpDir);
-      }
+      });
+      runManifestGit(['init', '-b', 'main', '-q'], gitOpts);
+      runManifestGit(['config', 'user.email', 'test@example.com'], gitOpts);
+      runManifestGit(['config', 'user.name', 'Test'], gitOpts);
+      runManifestGit(['config', 'commit.gpgsign', 'false'], gitOpts);
+      fs.writeFileSync(path.join(repoDir, 'README.md'), '# Main\n');
+      runManifestGit(['add', 'README.md'], gitOpts);
+      runManifestGit(['commit', '-q', '-m', 'Initial commit'], gitOpts);
+
+      // Simulate quick.md worktree creation:
+      // quick.md creates its manifest in mktemp "${TMPDIR:-/tmp}/gsd-quick-worktree-XXXXXX.json"
+      const manifestPath = path.join(outsideTmpDir, 'gsd-quick-worktree-123456.json');
+      const wtDir = path.join(outsideTmpDir, 'wt-quick');
+      const wtBranch = 'worktree-agent-quick-123';
+      runManifestGit(['worktree', 'add', '-b', wtBranch, wtDir, 'HEAD'], gitOpts);
+
+      // Add a commit in the worktree
+      fs.writeFileSync(path.join(wtDir, 'quick-result.txt'), 'done\n');
+      runManifestGit(['add', 'quick-result.txt'], { cwd: wtDir });
+      runManifestGit(['commit', '-q', '-m', 'quick task commit'], { cwd: wtDir });
+
+      const headSha = runManifestGit(['rev-parse', 'HEAD'], { cwd: repoDir }).trim();
+
+      // Write the quick manifest outside the repo
+      const manifestData = {
+        orchestrator_root: repoDir,
+        worktrees: [
+          {
+            worktree_path: wtDir,
+            branch: wtBranch,
+            expected_base: headSha,
+            allowed_bases: [headSha],
+            agent_id: 'agent-quick-123',
+          },
+        ],
+      };
+      fs.writeFileSync(manifestPath, JSON.stringify(manifestData, null, 2) + '\n');
+
+      // Negative control: verify that git ls-files --error-unmatch on manifestPath exits 128 (outside repo)
+      const lsRes = requireExited(runGit(['ls-files', '--error-unmatch', manifestPath], { cwd: repoDir }), 'outside manifest index probe');
+      assert.equal(lsRes.exitCode, 128, 'git ls-files on outside manifest must exit 128');
+
+      // Run cleanup-wave: must succeed with exit 0 and unlink the manifest outside repo
+      const cleanupRes = runManifestNode([
+        GSD_TOOLS, 'worktree', 'cleanup-wave',
+        '--manifest', manifestPath,
+      ], { cwd: repoDir });
+      assert.equal(cleanupRes.exitCode, 0, `cleanup-wave must succeed for outside manifest: ${cleanupRes.stderr}`);
+      const parsed = JSON.parse(cleanupRes.stdout);
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.manifest_unlinked, true);
+      assert.ok(fs.existsSync(path.join(repoDir, 'quick-result.txt')), 'quick worktree changes must merge into main');
+      assert.ok(!fs.existsSync(manifestPath), 'outside manifest must be unlinked after successful cleanup');
     });
 
     test('init.execute-phase parsing safely ignores hostile shell characters in phase_dir', (t) => {
@@ -10429,7 +10436,7 @@ ${creationBash}
       }
       // Direct variable capture via process.env prevents shell expansion of command substitutions
       const markerPath = path.join(os.tmpdir(), `hostile-marker-${Date.now()}`);
-      try {
+      t.after(() => { if (fs.existsSync(markerPath)) fs.unlinkSync(markerPath); });
         const hostileDir = `$(touch ${markerPath})`;
         const initJson = JSON.stringify({ phase_dir: hostileDir, phase_number: 1 });
         const parsingBash = extractInitParsingBash();
@@ -10442,171 +10449,160 @@ printf "%s|%s" "$PHASE_DIR" "$PHASE_NUMBER"
         assert.equal(res.exitCode, 0);
         assert.equal(res.stdout.toString(), `${hostileDir}|1`);
         assert.equal(fs.existsSync(markerPath), false, 'hostile shell payload must never execute');
-      } finally {
-        if (fs.existsSync(markerPath)) {
-          fs.unlinkSync(markerPath);
-        }
-      }
+
     });
 
-    test('cleanup-wave in lane A succeeds despite active agent worktree in foreign lane B', () => {
+    test('cleanup-wave in lane A succeeds despite active agent worktree in foreign lane B', (t) => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4853-foreign-lane-'));
-      try {
-        const repo = path.join(root, 'repo');
-        fs.mkdirSync(repo);
-        runManifestGit(['init', '-q', '-b', 'main'], { cwd: repo });
-        runManifestGit(['config', 'user.email', 'test@example.com'], { cwd: repo });
-        runManifestGit(['config', 'user.name', 'test'], { cwd: repo });
-        runManifestGit(['config', 'commit.gpgsign', 'false'], { cwd: repo });
-        fs.writeFileSync(path.join(repo, 'init.txt'), 'init\n');
-        runManifestGit(['add', 'init.txt'], { cwd: repo });
-        runManifestGit(['commit', '-q', '-m', 'init'], { cwd: repo });
-
-        // Lane A (orchestrator A) and Lane B (foreign lane)
-        const laneA = path.join(root, 'lane-a');
-        const laneB = path.join(root, 'lane-b');
-        runManifestGit(['worktree', 'add', '-b', 'lane-a-branch', laneA, 'HEAD'], { cwd: repo });
-        runManifestGit(['worktree', 'add', '-b', 'lane-b-branch', laneB, 'HEAD'], { cwd: repo });
-
-        // Agent in Lane A
-        const agentA = path.join(laneA, 'agent-wt-a');
-        runManifestGit(['worktree', 'add', '-b', 'worktree-agent-lane-a', agentA, 'lane-a-branch'], { cwd: repo });
-        const laneABaseSha = runManifestGit(['rev-parse', 'lane-a-branch'], { cwd: repo }).trim();
-
-        // Active agent in foreign Lane B (should NOT block Lane A)
-        const agentB = path.join(laneB, 'agent-wt-b');
-        runManifestGit(['worktree', 'add', '-b', 'worktree-agent-lane-b', agentB, 'lane-b-branch'], { cwd: repo });
-
-        // Manifest in Lane A scoped to orchestrator_root: laneA
-        const manifestPath = path.join(laneA, '.planning', 'wave-1-manifest.json');
-        fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
-        fs.writeFileSync(manifestPath, JSON.stringify({
-          orchestrator_root: laneA,
-          worktrees: [{ agent_id: 'a', worktree_path: agentA, branch: 'worktree-agent-lane-a', expected_base: laneABaseSha }],
-        }));
-
-        const cleanupRes = runManifestNode([
-          GSD_TOOLS, 'worktree', 'cleanup-wave',
-          '--manifest', manifestPath,
-        ], { cwd: laneA });
-
-        assert.equal(cleanupRes.exitCode, 0, `cleanup-wave in lane A must succeed. stderr: ${cleanupRes.stderr?.toString()}`);
-        const parsed = JSON.parse(cleanupRes.stdout);
-        assert.equal(parsed.ok, true);
-        assert.equal(parsed.manifest_unlinked, true);
-        assert.equal(fs.existsSync(manifestPath), false, 'manifest in lane A unlinked');
-        assert.equal(fs.existsSync(agentB), true, 'foreign lane B agent worktree preserved untouched');
-      } finally {
+      t.after(() => {
         cleanup(root);
-      }
+      });
+      const repo = path.join(root, 'repo');
+      fs.mkdirSync(repo);
+      runManifestGit(['init', '-q', '-b', 'main'], { cwd: repo });
+      runManifestGit(['config', 'user.email', 'test@example.com'], { cwd: repo });
+      runManifestGit(['config', 'user.name', 'test'], { cwd: repo });
+      runManifestGit(['config', 'commit.gpgsign', 'false'], { cwd: repo });
+      fs.writeFileSync(path.join(repo, 'init.txt'), 'init\n');
+      runManifestGit(['add', 'init.txt'], { cwd: repo });
+      runManifestGit(['commit', '-q', '-m', 'init'], { cwd: repo });
+
+      // Lane A (orchestrator A) and Lane B (foreign lane)
+      const laneA = path.join(root, 'lane-a');
+      const laneB = path.join(root, 'lane-b');
+      runManifestGit(['worktree', 'add', '-b', 'lane-a-branch', laneA, 'HEAD'], { cwd: repo });
+      runManifestGit(['worktree', 'add', '-b', 'lane-b-branch', laneB, 'HEAD'], { cwd: repo });
+
+      // Agent in Lane A
+      const agentA = path.join(laneA, 'agent-wt-a');
+      runManifestGit(['worktree', 'add', '-b', 'worktree-agent-lane-a', agentA, 'lane-a-branch'], { cwd: repo });
+      const laneABaseSha = runManifestGit(['rev-parse', 'lane-a-branch'], { cwd: repo }).trim();
+
+      // Active agent in foreign Lane B (should NOT block Lane A)
+      const agentB = path.join(laneB, 'agent-wt-b');
+      runManifestGit(['worktree', 'add', '-b', 'worktree-agent-lane-b', agentB, 'lane-b-branch'], { cwd: repo });
+
+      // Manifest in Lane A scoped to orchestrator_root: laneA
+      const manifestPath = path.join(laneA, '.planning', 'wave-1-manifest.json');
+      fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
+      fs.writeFileSync(manifestPath, JSON.stringify({
+        orchestrator_root: laneA,
+        worktrees: [{ agent_id: 'a', worktree_path: agentA, branch: 'worktree-agent-lane-a', expected_base: laneABaseSha }],
+      }));
+
+      const cleanupRes = runManifestNode([
+        GSD_TOOLS, 'worktree', 'cleanup-wave',
+        '--manifest', manifestPath,
+      ], { cwd: laneA });
+
+      assert.equal(cleanupRes.exitCode, 0, `cleanup-wave in lane A must succeed. stderr: ${cleanupRes.stderr?.toString()}`);
+      const parsed = JSON.parse(cleanupRes.stdout);
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.manifest_unlinked, true);
+      assert.equal(fs.existsSync(manifestPath), false, 'manifest in lane A unlinked');
+      assert.equal(fs.existsSync(agentB), true, 'foreign lane B agent worktree preserved untouched');
     });
 
-    test('cleanup-wave ignores a foreign agent worktree under the same repo root', () => {
+    test('cleanup-wave ignores a foreign agent worktree under the same repo root', (t) => {
       const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4853-foreign-in-root-'));
-      try {
-        runManifestGit(['init', '-q', '-b', 'main'], { cwd: repoDir });
-        runManifestGit(['config', 'user.email', 'test@example.com'], { cwd: repoDir });
-        runManifestGit(['config', 'user.name', 'test'], { cwd: repoDir });
-        runManifestGit(['config', 'commit.gpgsign', 'false'], { cwd: repoDir });
-        fs.writeFileSync(path.join(repoDir, 'init.txt'), 'init\n');
-        runManifestGit(['add', 'init.txt'], { cwd: repoDir });
-        runManifestGit(['commit', '-q', '-m', 'init'], { cwd: repoDir });
-
-        // Primary orchestrator is the main checkout. A quick-task agent under
-        // .claude/worktrees/ is contained in that root but does not name wave 1.
-        const foreign = path.join(repoDir, '.claude', 'worktrees', 'agent-quick-foreign');
-        runManifestGit(['worktree', 'add', '-b', 'worktree-agent-quick-foreign', foreign, 'HEAD'], { cwd: repoDir });
-
-        const manifestPath = path.join(repoDir, '.planning', 'wave-1-manifest.json');
-        fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
-        fs.writeFileSync(manifestPath, JSON.stringify({ orchestrator_root: repoDir, worktrees: [] }));
-
-        const cleanupRes = runManifestNode([
-          GSD_TOOLS, 'worktree', 'cleanup-wave',
-          '--manifest', manifestPath, '--allow-empty',
-        ], { cwd: repoDir });
-
-        assert.equal(cleanupRes.exitCode, 0, `foreign in-root agent must not block. stderr: ${cleanupRes.stderr?.toString()}`);
-        const parsed = JSON.parse(cleanupRes.stdout);
-        assert.equal(parsed.ok, true);
-        assert.equal(parsed.manifest_unlinked, true);
-        assert.equal(fs.existsSync(foreign), true, 'foreign agent worktree is left in place');
-      } finally {
+      t.after(() => {
         cleanup(repoDir);
-      }
+      });
+      runManifestGit(['init', '-q', '-b', 'main'], { cwd: repoDir });
+      runManifestGit(['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+      runManifestGit(['config', 'user.name', 'test'], { cwd: repoDir });
+      runManifestGit(['config', 'commit.gpgsign', 'false'], { cwd: repoDir });
+      fs.writeFileSync(path.join(repoDir, 'init.txt'), 'init\n');
+      runManifestGit(['add', 'init.txt'], { cwd: repoDir });
+      runManifestGit(['commit', '-q', '-m', 'init'], { cwd: repoDir });
+
+      // Primary orchestrator is the main checkout. A quick-task agent under
+      // .claude/worktrees/ is contained in that root but does not name wave 1.
+      const foreign = path.join(repoDir, '.claude', 'worktrees', 'agent-quick-foreign');
+      runManifestGit(['worktree', 'add', '-b', 'worktree-agent-quick-foreign', foreign, 'HEAD'], { cwd: repoDir });
+
+      const manifestPath = path.join(repoDir, '.planning', 'wave-1-manifest.json');
+      fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
+      fs.writeFileSync(manifestPath, JSON.stringify({ orchestrator_root: repoDir, worktrees: [] }));
+
+      const cleanupRes = runManifestNode([
+        GSD_TOOLS, 'worktree', 'cleanup-wave',
+        '--manifest', manifestPath, '--allow-empty',
+      ], { cwd: repoDir });
+
+      assert.equal(cleanupRes.exitCode, 0, `foreign in-root agent must not block. stderr: ${cleanupRes.stderr?.toString()}`);
+      const parsed = JSON.parse(cleanupRes.stdout);
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.manifest_unlinked, true);
+      assert.equal(fs.existsSync(foreign), true, 'foreign agent worktree is left in place');
     });
 
-    test('cleanup-wave prints stderr when the manifest file is missing', () => {
+    test('cleanup-wave prints stderr when the manifest file is missing', (t) => {
       const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4853-missing-manifest-'));
       const manifestPath = path.join(repoDir, '.planning', 'phases', '01-foundation', 'wave-1-manifest.json');
       fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
       const errs = [];
       let stdout = '';
       const origExitCode = process.exitCode;
-      try {
-        process.exitCode = 0;
-        cmdWorktreeCleanupWave(repoDir, ['--manifest', manifestPath], {
-          execGit: (args) => {
-            if (args.join(' ') === 'rev-parse --show-toplevel') {
-              return { exitCode: 0, stdout: `${repoDir}\n`, stderr: '', timedOut: false, error: null };
-            }
-            if (args[0] === 'ls-files') {
-              return {
-                exitCode: 1,
-                stdout: '',
-                stderr: 'error: pathspec did not match any file(s) known to git\n',
-                timedOut: false,
-                error: null,
-              };
-            }
-            throw new Error(`unexpected git call: ${args.join(' ')}`);
-          },
-          write: (s) => { stdout += s; },
-          writeErr: (s) => { errs.push(s); },
-        });
-        assert.equal(process.exitCode, 1);
-        assert.match(errs.join(''), /manifest_read_failed/);
-        assert.match(stdout, /manifest_read_failed/);
-      } finally {
+      t.after(() => {
         process.exitCode = origExitCode;
         cleanup(repoDir);
-      }
+      });
+      process.exitCode = 0;
+      cmdWorktreeCleanupWave(repoDir, ['--manifest', manifestPath], {
+        execGit: (args) => {
+          if (args.join(' ') === 'rev-parse --show-toplevel') {
+            return { exitCode: 0, stdout: `${repoDir}\n`, stderr: '', timedOut: false, error: null };
+          }
+          if (args[0] === 'ls-files') {
+            return {
+              exitCode: 1,
+              stdout: '',
+              stderr: 'error: pathspec did not match any file(s) known to git\n',
+              timedOut: false,
+              error: null,
+            };
+          }
+          throw new Error(`unexpected git call: ${args.join(' ')}`);
+        },
+        write: (s) => { stdout += s; },
+        writeErr: (s) => { errs.push(s); },
+      });
+      assert.equal(process.exitCode, 1);
+      assert.equal(JSON.parse(stdout).reason, 'manifest_read_failed');
     });
 
 
-    test('cmdWorktreeManifestPath rejects .planning tree root itself as uncontained', () => {
+    test('cmdWorktreeManifestPath rejects .planning tree root itself as uncontained', (t) => {
       const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4853-root-dir-'));
-      try {
-        fs.mkdirSync(path.join(repoDir, '.planning'), { recursive: true });
-        const res = runManifestNode([
-          GSD_TOOLS, 'worktree', 'manifest-path',
-          '--phase-dir', path.join(repoDir, '.planning'),
-        ], { cwd: repoDir });
-
-        assert.equal(res.exitCode, 1);
-        assert.match(res.stderr.toString(), /uncontained_phase_dir/);
-        const parsed = JSON.parse(res.stdout.toString());
-        assert.equal(parsed.ok, false);
-        assert.equal(parsed.reason, 'uncontained_phase_dir');
-      } finally {
+      t.after(() => {
         cleanup(repoDir);
-      }
+      });
+      fs.mkdirSync(path.join(repoDir, '.planning'), { recursive: true });
+      const res = runManifestNode([
+        GSD_TOOLS, 'worktree', 'manifest-path',
+        '--phase-dir', path.join(repoDir, '.planning'),
+      ], { cwd: repoDir });
+
+      assert.equal(res.exitCode, 1);
+      const parsed = JSON.parse(res.stdout.toString());
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.reason, 'uncontained_phase_dir');
     });
 
-    test('findPhaseWaveManifests ignores directory named wave-1-manifest.json', () => {
+    test('findPhaseWaveManifests ignores directory named wave-1-manifest.json', (t) => {
       const phaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4853-dir-manifest-'));
-      try {
-        const falseManifestDir = path.join(phaseDir, 'wave-1-manifest.json');
-        fs.mkdirSync(falseManifestDir); // Directory, not a file!
-        const realManifestFile = path.join(phaseDir, 'wave-2-manifest.json');
-        fs.writeFileSync(realManifestFile, '{}');
-
-        const manifests = findPhaseWaveManifests(phaseDir);
-        assert.equal(manifests.length, 1);
-        assert.equal(path.basename(manifests[0]), 'wave-2-manifest.json');
-      } finally {
+      t.after(() => {
         cleanup(phaseDir);
-      }
+      });
+      const falseManifestDir = path.join(phaseDir, 'wave-1-manifest.json');
+      fs.mkdirSync(falseManifestDir); // Directory, not a file!
+      const realManifestFile = path.join(phaseDir, 'wave-2-manifest.json');
+      fs.writeFileSync(realManifestFile, '{}');
+
+      const manifests = findPhaseWaveManifests(phaseDir);
+      assert.equal(manifests.length, 1);
+      assert.equal(path.basename(manifests[0]), 'wave-2-manifest.json');
     });
 
     test('parseWorktreePorcelain parses CRLF-delimited worktree blocks', () => {

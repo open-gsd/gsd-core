@@ -7,6 +7,7 @@
 const { describe, test, before } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, readFileNormalized, createTempDir } = require('./helpers.cjs');
@@ -21,13 +22,11 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
   let content;
   // The prefix the step declares in its own text, so a rename there cannot leave these tests proving nothing.
   let PREFIX;
-  let STEM;
   before(() => {
     content = readFileNormalized(DISPATCH_STEP_PATH);
     const declared = /^_PROMPT_PREFIX='([^']+)'/m.exec(content);
     assert.ok(declared, 'the step declares _PROMPT_PREFIX');
     PREFIX = declared[1];
-    STEM = `${PREFIX}-${WAVE}-${PHASE}-${PLAN}`;
   });
 
   const PHASE = '7';
@@ -41,6 +40,10 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
   // The two markers the read-and-check guards need, so a payload after them reaches the last guard.
   const GUARDED = '<required_reading>\nskipped_gitignored\n';
 
+  function manifest(root) { return path.join(path.dirname(root), `${WAVE}.json`); }
+  function waveKey(p) { return createHash('sha256').update(p).digest('hex'); }
+  function stem(root, manifestPath = manifest(root)) { return `${PREFIX}-${waveKey(manifestPath)}-${PHASE}-${PLAN}`; }
+
   /** A temp dir removed when the test `t` ends. */
   function tempDir(t) {
     const dir = createTempDir('gsd-5531-');
@@ -49,7 +52,7 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
   }
 
   /** `text` as its own bash command with this plan's identifiers substituted, as the orchestrator does. */
-  function runBlock(root, text, tail = '') {
+  function runBlock(root, text, tail = '', manifestPath = manifest(root)) {
     const script = `${root}.sh`;
     const code = text.replaceAll('{phase_number}', PHASE).replaceAll('{plan_number}', PLAN);
     fs.mkdirSync(path.dirname(root), { recursive: true });
@@ -59,7 +62,7 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     // failglob makes an unquoted glob that matches nothing fatal, as zsh does: the blocks must not rely on one.
     fs.writeFileSync(script, `set -euo pipefail\nshopt -s failglob\n${code}\n${tail}`);
     // Each block fans out to find, cat, rm and a printf|grep pipeline per guard: the fan-out bound of timeouts.cjs.
-    return runHook(script, [], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS, env: isolatedEnv({ home: path.dirname(root), override: { ORCH_ROOT: root, WAVE_WORKTREE_MANIFEST: path.join(path.dirname(root), `${WAVE}.json`) } }) });
+    return runHook(script, [], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS, env: isolatedEnv({ home: path.dirname(root), override: { ORCH_ROOT: root, WAVE_WORKTREE_MANIFEST: manifestPath } }) });
   }
 
   /** Block 1 (its TDD lookup stubbed to a successful "false"); returns the prompt file path it printed. */
@@ -67,7 +70,7 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     const r = runBlock(root, `gsd_run() { echo false; }\n${createBlock(content)}`);
     assert.equal(r.outcome, OUTCOME.EXITED, r.stderr);
     assert.equal(r.exitCode, 0, r.stderr);
-    const made = fs.readdirSync(path.join(root, '.claude')).filter((n) => n.startsWith(`${STEM}-`));
+    const made = fs.readdirSync(path.join(root, '.claude')).filter((n) => n.startsWith(`${stem(root)}-`));
     assert.equal(made.length, 1, 'block 1 leaves exactly one prompt file');
     return path.join(root, '.claude', made[0]);
   }
@@ -97,6 +100,28 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     assert.equal(r.stdout, prompt, 'the prompt must reach the executor unchanged');
     assert.ok(!fs.existsSync(marker), 'the $(...) and backtick text must not run a command');
     assert.ok(!fs.existsSync(file), 'the prompt file is removed once read');
+  });
+
+  test('#4853: two workstreams with equal wave basenames keep separate prompts in one checkout', (t) => {
+    const root = path.join(tempDir(t), 'orch');
+    const a = path.join(root, 'ws-a', 'wave-1-manifest.json');
+    const b = path.join(root, 'ws-b', 'wave-1-manifest.json');
+    const compose = `gsd_run() { echo false; }\n${createBlock(content)}`;
+    assert.equal(runBlock(root, compose, '', a).exitCode, 0);
+    const fileA = fs.readdirSync(path.join(root, '.claude')).find(n => n.startsWith(stem(root, a)));
+    assert.ok(fileA);
+    fs.writeFileSync(path.join(root, '.claude', fileA), `${GUARDED}A`);
+    assert.equal(runBlock(root, compose, '', b).exitCode, 0);
+    const fileB = fs.readdirSync(path.join(root, '.claude')).find(n => n.startsWith(stem(root, b)));
+    assert.ok(fileB);
+    fs.writeFileSync(path.join(root, '.claude', fileB), `${GUARDED}B`);
+    const aRead = runBlock(root, readBlock(content), 'printf "%s" "$EXECUTOR_PROMPT"', a);
+    assert.equal(aRead.exitCode, 0);
+    assert.equal(aRead.stdout, `${GUARDED}A`);
+    assert.ok(fs.existsSync(path.join(root, '.claude', fileB)));
+    const bRead = runBlock(root, readBlock(content), 'printf "%s" "$EXECUTOR_PROMPT"', b);
+    assert.equal(bRead.exitCode, 0);
+    assert.equal(bRead.stdout, `${GUARDED}B`);
   });
 
   test('#5531: a CRLF, a BOM and trailing newlines reach the executor as written', (t) => {
@@ -203,10 +228,10 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
 
   test('#5531: the read-and-check block removes the matched file and halts for no match, two matches and a NUL byte (exit 69) and, with the shared exit 1, an empty file, a truncated or unmarked file and each unfinished-template marker', (t) => {
     const dir = tempDir(t);
-    const put = (text) => (root) => [place(root, `${STEM}-aaaaaa`, text)];
+    const put = (text) => (root) => [place(root, `${stem(root)}-aaaaaa`, text)];
     const cases = {
       none: [() => [], EXIT.none],
-      two: [(root) => [place(root, `${STEM}-aaaaaa`, GUARDED), place(root, `${STEM}-bbbbbb`, GUARDED)], EXIT.two],
+      two: [(root) => [place(root, `${stem(root)}-aaaaaa`, GUARDED), place(root, `${stem(root)}-bbbbbb`, GUARDED)], EXIT.two],
       empty: [put(''), EXIT.guard],
       nul: [put(`${GUARDED}a\0b`), EXIT.nul],
       truncated: [put('objective only'), EXIT.guard],
@@ -235,7 +260,7 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
 
   test('#5531: the read-and-check block counts a matching directory as no prompt file, halts and removes it', (t) => {
     const root = path.join(tempDir(t), 'orch');
-    const dir = path.join(root, '.claude', `${STEM}-aaaaaa`);
+    const dir = path.join(root, '.claude', `${stem(root)}-aaaaaa`);
     fs.mkdirSync(dir, { recursive: true });
     const mark = path.join(tempDir(t), 'cat-ran');
     const r = runBlock(root, `cat() { : > "${mark}"; return 1; }\n${readBlock(content)}`, 'printf "%s" "$EXECUTOR_PROMPT"');
@@ -251,7 +276,7 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     const root = path.join(dir, 'orch');
     const target = path.join(dir, 'elsewhere.txt');
     fs.writeFileSync(target, `${GUARDED}text that must not reach the executor\n`);
-    const link = path.join(root, '.claude', `${STEM}-aaaaaa`);
+    const link = path.join(root, '.claude', `${stem(root)}-aaaaaa`);
     fs.mkdirSync(path.dirname(link), { recursive: true });
     fs.symlinkSync(target, link);
     const mark = path.join(dir, 'cat-ran');
@@ -269,7 +294,7 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     const root = path.join(dir, 'orch');
     const target = path.join(dir, 'elsewhere.txt');
     fs.writeFileSync(target, 'kept');
-    const link = path.join(root, '.claude', `${STEM}-aaaaaa`);
+    const link = path.join(root, '.claude', `${stem(root)}-aaaaaa`);
     fs.mkdirSync(path.dirname(link), { recursive: true });
     fs.symlinkSync(target, link);
     const r = runBlock(root, `gsd_run() { echo false; }\n${createBlock(content)}`);
@@ -280,7 +305,7 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
 
   test('#5531: the read-and-check block removes a regular prompt file whose read fails and halts with the unreadable code', (t) => {
     const root = path.join(tempDir(t), 'orch');
-    const file = place(root, `${STEM}-aaaaaa`, GUARDED);
+    const file = place(root, `${stem(root)}-aaaaaa`, GUARDED);
     // A failing `cat` stands in for a mode-000 file without mode bits, so the case also runs as root.
     const mark = path.join(path.dirname(root), 'cat-ran');
     const r = runBlock(root, `cat() { : > "${mark}"; return 1; }\n${readBlock(content)}`, 'printf "%s" "$EXECUTOR_PROMPT"');
@@ -303,7 +328,7 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     };
     for (const [name, [stub, removed]] of Object.entries(cases)) {
       const root = path.join(dir, name);
-      const file = place(root, `${STEM}-aaaaaa`, GUARDED);
+      const file = place(root, `${stem(root)}-aaaaaa`, GUARDED);
       const r = runBlock(root, `${stub}\n${readBlock(content)}`, 'printf "%s" "$EXECUTOR_PROMPT"');
       assert.equal(r.outcome, OUTCOME.EXITED, `${name}: ${r.stderr}`);
       assert.equal(r.exitCode, EXIT.count, `${name}: ${r.stderr}`);
@@ -315,11 +340,11 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
 
   test('#5531: the name pattern keeps plan 3 apart from plan 30, plan 9 and the plan 3 of another wave for the lookup and for the leftover removal', (t) => {
     const root = path.join(tempDir(t), 'orch');
-    const others = [place(root, `${PREFIX}-${WAVE}-${PHASE}-30-abcdef`, GUARDED), place(root, `${PREFIX}-${WAVE}-${PHASE}-9-abcdef`, GUARDED), place(root, `${PREFIX}-gsd-worktree-wave-zZ9876-${PHASE}-${PLAN}-abcdef`, GUARDED)];
+    const others = [place(root, `${PREFIX}-${waveKey(manifest(root))}-${PHASE}-30-abcdef`, GUARDED), place(root, `${PREFIX}-${waveKey(manifest(root))}-${PHASE}-9-abcdef`, GUARDED), place(root, `${PREFIX}-gsd-worktree-wave-zZ9876-${PHASE}-${PLAN}-abcdef`, GUARDED)];
     const r = readAndCheck(root);
     assert.equal(r.exitCode, EXIT.none, 'plan 3 finds no file when only other plans have one');
     for (const f of others) assert.ok(fs.existsSync(f), 'the halt removes only this plan\'s matches');
-    const leftover = place(root, `${STEM}-abcdef`, 'old');
+    const leftover = place(root, `${stem(root)}-abcdef`, 'old');
     const file = create(root);
     assert.ok(!fs.existsSync(leftover), 'block 1 removes this plan\'s leftover file');
     assert.ok(fs.existsSync(file) && others.every((f) => fs.existsSync(f)), 'block 1 creates its file and keeps the other plans\'');
@@ -366,7 +391,7 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     fs.mkdirSync(root, { recursive: true });
     fs.symlinkSync(target, path.join(root, '.claude'));
     const two = ['aaaaaa', 'bbbbbb'].map((n) => {
-      const file = path.join(target, `${STEM}-${n}`);
+      const file = path.join(target, `${stem(root)}-${n}`);
       fs.writeFileSync(file, GUARDED);
       return file;
     });
@@ -383,7 +408,7 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     fs.mkdirSync(root, { recursive: true });
     fs.symlinkSync(target, path.join(root, '.claude'));
     // A leftover of this wave and plan, and a crashed wave's two-day-old file, both sit in the target.
-    const leftover = path.join(target, `${STEM}-abcdef`);
+    const leftover = path.join(target, `${stem(root)}-abcdef`);
     fs.writeFileSync(leftover, 'old');
     const crashed = path.join(target, `${PREFIX}-gsd-worktree-wave-oLd111-${PHASE}-${PLAN}-abcdef`);
     fs.writeFileSync(crashed, 'old');

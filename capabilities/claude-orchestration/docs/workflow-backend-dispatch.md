@@ -190,7 +190,12 @@ unchanged:
 
 1. **Create the manifest BEFORE invoking the tool** (this is step 3's creation block,
    which this path skips). When ANY plan in the wave has `use_worktree` not `false`,
-   read and execute the bash block under `## Durable wave manifest` in
+   set the wave-level decision before the shared creation block:
+   ```bash
+   USE_WORKTREES_FOR_PLAN=true
+   ```
+   This is not the final plan’s decision; the tool uses stored per-plan values.
+   Read and execute the bash block under `## Durable wave manifest` in
    `gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md`. That
    block is the only copy of the creation script (wave `N` in `1..999`, exclusive
    `wx` create, tracked and pre-existing manifests refused, `orchestrator_root`

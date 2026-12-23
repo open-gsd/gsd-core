@@ -203,7 +203,7 @@ module.exports = {
       }, "the fragment's substitution list must name at least the 7 known placeholders");
 
     ctx.doc(DISPATCH)
-      .has(/_PROMPT_STEM=.*basename "\$WAVE_WORKTREE_MANIFEST" \.json/, 'the executor prompt must use the basename of the durable wave manifest');
+      .satisfies(text => (text.match(/_PROMPT_WAVE=.*createHash\("sha256"\).*"\$WAVE_WORKTREE_MANIFEST"/g) || []).length === 2, 'the executor prompt must use the full durable manifest path digest');
 
     const bullet = ctx.doc(QUICK_STEP).slice('**`isolation == "orchestrator-worktree"`:**', '**`isolation == "none"`:**');
     bullet

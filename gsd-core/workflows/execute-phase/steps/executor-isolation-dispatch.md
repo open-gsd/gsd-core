@@ -149,7 +149,7 @@ in `execute-phase.md` step 3 (on Claude Code it is literally `isolation="worktre
 
 The host has no harness-native isolation primitive, so **GSD** creates each worktree and process-spawns the executor into it. Fan-out is OS-level (N processes), not the host's subagent tool. Per the Codex `workspace-write` sandbox constraint, **the orchestrator performs every git operation** — create, merge, cleanup; the spawned executor only edits files and commits inside its own worktree.
 
-**Resume-first guard (#4624).** The launching turn may end while external workers are still live — that is expected here, not an error. So before dispatching ANY plan in this section, sweep for workers a previous session left behind:
+**Resume-first guard (#4624).** The launching turn may end while external workers are still live — that is expected here, not an error. So before the durable manifest creation block or dispatching ANY plan in this section, sweep for workers a previous session left behind:
 
 ```bash
 gsd_run query worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees" 2>/dev/null || true
@@ -158,6 +158,8 @@ gsd_run query worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees" 2>/
 (An older installed shim without these verbs reports nothing here — its waves stay owned by the #3707 orphan sweep, as before.)
 
 Every entry with `needsReconciliation: true` (recorded running, process gone) is reconciled from its persisted record — SUMMARY + plan-scoped commits + branch state per `execute-phase/steps/completion-reconciliation.md`, merge if artifact-complete, preserve with recovery information otherwise — then marked with `worker-complete`. An entry that is still `running` with `pidAlive: true` is a live worker — wait on it or leave it running; its terminal state surfaces on the next sweep. One caution: pid reuse on a long-lived host can keep a dead worker reading as alive — when a running entry's `startedAt` is older than the executor timeout budget, inspect its log and worktree before trusting liveness. **Never re-dispatch a recorded plan, and never reconcile on narration alone.**
+
+If the sweep finds the current live wave, re-export its existing manifest after confirming ownership; do not treat a missing shell variable as an abandoned wave.
 
 Run the loop below once per runnable plan in the wave, **one plan at a time** (`git worktree add` races on `.git/config.lock`).
 
@@ -218,7 +220,7 @@ TDD_APPLICABLE="$_TDD_APPLICABLE_RAW"
 # The prompt file lives under ORCH_ROOT/.claude, inside every host's writable
 # root (the worktrees live there too). Its name is keyed by plan so the
 # read-and-check block finds it by name pattern; leftover files of this plan are removed first.
-# The name carries this wave's manifest name, so two orchestrators in one checkout never touch
+# The name carries a digest of this wave's full manifest path, so two orchestrators in one checkout never touch
 # each other's file for the same phase and plan numbers. A prompt file a crashed wave left
 # behind is swept once it is a day old.
 # The halts that #5531 adds exit with codes of the exit-code registry (docs/reference/exit-codes.md),
@@ -227,7 +229,9 @@ TDD_APPLICABLE="$_TDD_APPLICABLE_RAW"
 # block finds no prompt file or more than one, or the file holds a NUL byte or cannot be read.
 # The guards that were already here keep exit 1.
 _PROMPT_PREFIX='gsd-executor-prompt'
-_PROMPT_STEM="${_PROMPT_PREFIX}-$(basename "$WAVE_WORKTREE_MANIFEST" .json)-{phase_number}-{plan_number}"
+_PROMPT_WAVE=$(node -e 'process.stdout.write(require("crypto").createHash("sha256").update(process.argv[1]).digest("hex"))' "$WAVE_WORKTREE_MANIFEST") || exit 69
+[ -n "$_PROMPT_WAVE" ] || exit 69
+_PROMPT_STEM="${_PROMPT_PREFIX}-${_PROMPT_WAVE}-{phase_number}-{plan_number}"
 mkdir -p "${ORCH_ROOT}/.claude" || { echo "FATAL: could not create ${ORCH_ROOT}/.claude for the executor prompt file of plan {plan_number}. Halting." >&2; exit 69; }
 find -H "${ORCH_ROOT}/.claude" -maxdepth 1 -name "${_PROMPT_PREFIX}-*" -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || :
 find -H "${ORCH_ROOT}/.claude" -maxdepth 1 -type f -name "${_PROMPT_STEM}-??????" -exec rm -rf -- {} + || { echo "FATAL: could not remove a leftover executor prompt file of plan {plan_number} under ${ORCH_ROOT}/.claude. Halting." >&2; exit 69; }
@@ -317,7 +321,9 @@ Then read it back and check it:
 # glob error under bash or zsh. No match, or more than one, halts. The exit codes of
 # these halts are listed in block 1.
 _PROMPT_PREFIX='gsd-executor-prompt'
-_PROMPT_NAME="${_PROMPT_PREFIX}-$(basename "$WAVE_WORKTREE_MANIFEST" .json)-{phase_number}-{plan_number}-??????"
+_PROMPT_WAVE=$(node -e 'process.stdout.write(require("crypto").createHash("sha256").update(process.argv[1]).digest("hex"))' "$WAVE_WORKTREE_MANIFEST") || exit 69
+[ -n "$_PROMPT_WAVE" ] || exit 69
+_PROMPT_NAME="${_PROMPT_PREFIX}-${_PROMPT_WAVE}-{phase_number}-{plan_number}-??????"
 # Count the matches, not the lines of the output, so a newline in a path cannot read as two files.
 _PROMPT_HITS=$(find -H "${ORCH_ROOT}/.claude" -maxdepth 1 -type f -name "$_PROMPT_NAME" -exec printf x \; 2>/dev/null || :)
 if [ "${#_PROMPT_HITS}" -ne 1 ]; then
@@ -487,15 +493,19 @@ first bash fence, and readers treat it as the `gsd_run` definition.
 
 Run this block from `execute-phase.md` step 3 (inline dispatch) and from
 `capabilities/claude-orchestration/docs/workflow-backend-dispatch.md` (Workflow-tool
-path) **before** any executor is spawned, when worktrees are in use and
-`WAVE_WORKTREE_MANIFEST` is unset. It is the only copy of the creation script:
+path) **before** any executor is spawned, once per wave, when worktrees are in use and
+`WAVE_WORKTREE_MANIFEST` is unset. The inline caller runs the resume-first guard
+before this block on the orchestrator-worktree path. If the variable was lost,
+re-export the known owned wave path using `worktree.manifest-path --phase-dir <dir> --wave N --raw`;
+do not recreate a live wave. It is the only copy of the creation script:
 both callers point here so the host file stays under the byte ceiling and the
 two paths cannot drift.
 
 The manifest is `{phase_dir}/wave-{N}-manifest.json` for wave `N` in `1..999`.
 Creation is exclusive (`wx`). A tracked manifest is fatal. A pre-existing
 manifest, including a directory or symlink at that path, blocks until
-`worktree.cleanup-wave` reconciles it. The cleanup tail keeps the manifest
+ownership and worker liveness are established. Never clean up a live wave;
+only reconcile a confirmed stopped wave with `worktree.cleanup-wave`. The cleanup tail keeps the manifest
 when a listed worktree remains (a detached one is never removed). An empty
 manifest needs `cleanup-wave --allow-empty`. `orchestrator_root`
 is the dispatch-time `gsd_run query project-context --raw` root, so later cleanup pins to
@@ -514,7 +524,7 @@ else{const inc=pl.find(p=>!p.has_summary);if(inc?.wave!=null)pw=String(inc.wave)
 if(!wave)wave=pw;else if(pw&&wave!==pw){console.error("FATAL: CURRENT_WAVE ("+wave+") disagrees with phase plan wave ("+pw+")");process.exit(1);}
 if(!wave||!/^[1-9][0-9]{0,2}$/.test(wave)){console.error("FATAL: cannot resolve wave number before worktree dispatch");process.exit(1);}
 process.stdout.write(wave);
-') || exit 1
+') || { printf '%s\n' '{"ok":false,"reason":"unresolved_wave"}'; exit 1; }
   _MP_FLAG="--phase"; _MP_VAL="${PHASE_NUMBER:-}"; [ -n "${PHASE_DIR:-}" ] && { _MP_FLAG="--phase-dir"; _MP_VAL="$PHASE_DIR"; }
   [ -z "$_MP_VAL" ] && { echo "FATAL: neither PHASE_DIR nor PHASE_NUMBER is set before worktree dispatch" >&2; exit 1; }
   WAVE_WORKTREE_MANIFEST=$(gsd_run query worktree.manifest-path "$_MP_FLAG" "$_MP_VAL" --wave "$WAVE_NUM" --raw) || exit 1
@@ -531,11 +541,12 @@ process.stdout.write(wave);
         exit 1
       fi
       if [ -n "$_TRACKED" ]; then
-        echo "FATAL: wave manifest at $m is tracked by git. Untrack: git rm --cached \"$m\"" >&2
+        printf '%s\n' '{"ok":false,"reason":"manifest_tracked_in_git"}'
+        echo "FATAL: wave manifest at $m is tracked by git. Untrack: git rm --cached \"$m\"; commit the index deletion before retrying" >&2
         exit 1
       fi
       if [ -f "$m" ]; then
-        echo "BLOCKED: pre-existing wave manifest found at $m from an earlier/interrupted run. Reconcile with: gsd_run query worktree.cleanup-wave --manifest \"$m\". $_RECOVERY_HINT" >&2
+        echo "BLOCKED: pre-existing wave manifest found at $m from an earlier/interrupted run. Confirm no worker or other session owns this wave before reconciling with: gsd_run query worktree.cleanup-wave --manifest \"$m\". $_RECOVERY_HINT" >&2
         exit 1
       fi
     done <<< "$EXISTING_MANIFESTS"
@@ -543,7 +554,7 @@ process.stdout.write(wave);
   # A directory or symlink is not a manifest the finder lists (`lstat` isFile is
   # false), so the loop above does not see it. Refuse before the exclusive create.
   if [ -e "$WAVE_WORKTREE_MANIFEST" ] || [ -L "$WAVE_WORKTREE_MANIFEST" ]; then
-    echo "BLOCKED: pre-existing wave manifest found at $WAVE_WORKTREE_MANIFEST from an earlier/interrupted run. Reconcile with: gsd_run query worktree.cleanup-wave --manifest \"$WAVE_WORKTREE_MANIFEST\". $_RECOVERY_HINT" >&2
+    echo "BLOCKED: pre-existing wave manifest found at $WAVE_WORKTREE_MANIFEST from an earlier/interrupted run. Confirm no worker or other session owns this wave before reconciling with: gsd_run query worktree.cleanup-wave --manifest \"$WAVE_WORKTREE_MANIFEST\". $_RECOVERY_HINT" >&2
     exit 1
   fi
   # Persist dispatch-time orchestrator root to manifest so wave-cleanup pins to orchestrator's OWN worktree (#630).
@@ -553,5 +564,28 @@ process.stdout.write(wave);
   }
   ORCH_ROOT="$ORCH_ROOT" MANIFEST="$WAVE_WORKTREE_MANIFEST" node -e 'const fs=require("fs");fs.writeFileSync(process.env.MANIFEST,JSON.stringify({orchestrator_root:process.env.ORCH_ROOT,worktrees:[]})+"\n",{flag:"wx"})' || exit 1
   export WAVE_WORKTREE_MANIFEST
+fi
+```
+
+## Empty wave retirement (#4853)
+
+Invoke only at execute-phase step 5.5, when this wave has no recorded worktrees.
+First inspect worker status, `git worktree list`, and all agent branch refs.
+Confirm no worker or other session owns the wave and no unrecorded work
+needs reconciliation. If any ownership is uncertain, stop; never clean by
+discovery. This block removes only the current, positively empty manifest.
+
+```bash
+if [ -n "${WAVE_WORKTREE_MANIFEST:-}" ]; then
+  if ! git worktree list --porcelain >/dev/null; then exit 1; fi
+  _WAVE_BRANCHES=$(git branch --list 'worktree-agent-*' 'agent-*' 'worktree-wf_*') || exit 1
+  if [ -n "$_WAVE_BRANCHES" ]; then
+    echo "BLOCKED: unresolved agent refs; inspect the wave before retiring its manifest" >&2
+    exit 1
+  fi
+  node -e 'const fs=require("fs");const p=process.argv[1];const j=JSON.parse(fs.readFileSync(p,"utf8"));if(!Array.isArray(j.worktrees)||j.worktrees.length!==0)process.exit(1)' "$WAVE_WORKTREE_MANIFEST" || exit 1
+  gsd_run query worktree.cleanup-wave --manifest "$WAVE_WORKTREE_MANIFEST" --allow-empty || exit 1
+  [ ! -e "$WAVE_WORKTREE_MANIFEST" ] && [ ! -L "$WAVE_WORKTREE_MANIFEST" ] || exit 1
+  unset WAVE_WORKTREE_MANIFEST
 fi
 ```

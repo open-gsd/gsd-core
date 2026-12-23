@@ -108,7 +108,7 @@ Parse JSON for: `executor_model`, `verifier_model`, `commit_docs`, `parallelizat
 
 `section_manifest` (#2932) gates the three `steps/*.md` reads below: read a step file only when its `id` is in `section_manifest.included` (equivalently, its path is in `section_manifest.read`); skip it — without reading — when its `id` is in `section_manifest.excluded`. When `section_manifest` is `null` (degraded: manifest artifact missing/unreadable), read all three unconditionally — the safe superset.
 
-**Model resolution:** If `executor_model` is `"inherit"`, omit the `model=` parameter from all `Agent()` calls — do NOT pass `model="inherit"` to Agent. Omitting the `model=` parameter causes Claude Code to inherit the orchestrator model automatically. Only set `model=` when `executor_model` is an explicit model name (e.g. `"claude-sonnet-5"`).
+**Model resolution:** If `executor_model` is `"inherit"` or empty, omit the `model=` parameter from all `Agent()` calls so they inherit the orchestrator model; do NOT pass `model="inherit"`. Otherwise pass `executor_model` as `model=` exactly as resolved, normally an alias such as `"sonnet"`; never rewrite it into a full model ID.
 
 @~/.claude/gsd-core/references/execute-phase-response-language.md
 
@@ -658,6 +658,8 @@ increases monotonically across waves. `{status}` is `complete` (success),
    EXPECTED_BRANCH=$(git rev-parse --abbrev-ref HEAD)
    ```
 
+   **Resume first (#4624):** On `ISOLATION=orchestrator-worktree`, run the worker-status sweep in `executor-isolation-dispatch.md` before the manifest creation block, using the project context root as `ORCH_ROOT`. Wait on live workers; reconcile completed workers from persisted evidence, never re-dispatch recorded plans. Re-export the owned manifest path on resume.
+
    **Durable wave manifest (#4853).** When worktrees are in use and `WAVE_WORKTREE_MANIFEST` is unset, read and execute the bash block under `## Durable wave manifest` in `execute-phase/steps/executor-isolation-dispatch.md`.
 
    **Isolation model.** The block below is the **`harness-worktree`** path. For `orchestrator-worktree` use the dispatch below it; for `none` use sequential mode. Both are detailed in `execute-phase/steps/executor-isolation-dispatch.md`.
@@ -899,7 +901,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
 
    **If at least one plan used worktrees but others did not:** still run this cleanup — it iterates over actual `git worktree list` output and only merges back the worktrees that were created, leaving sequential plans' commits on the main tree untouched.
 
-   **If no worktrees found at runtime:** Skip silently — agents may have been spawned without worktree isolation, or the orchestrator already cleaned them up.
+   **If no worktrees found at runtime:** If this wave created a manifest, verify that no worker or session owns the wave, inspect `git worktree list` and `git branch --list 'worktree-agent-*'` for unrecorded work, and only when the manifest is confirmed empty and no unresolved wave work remains run the bash block under `## Empty wave retirement` in `execute-phase/steps/executor-isolation-dispatch.md`. Require success and manifest unlink before starting the next wave; otherwise stop and preserve the record.
 
    If the user declines to merge a worktree or a worktree over-reached scope, apply the worktree recovery policy (`execute-phase/steps/worktree-recovery-policy.md`) — never default to editing `main`.
 

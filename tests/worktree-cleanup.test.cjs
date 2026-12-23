@@ -1824,6 +1824,13 @@ describe('durable wave worktree manifest contract (#4853)', () => {
     return runBashFile(scriptPath, { cwd: repo, env: { ...process.env, WAVE_WORKTREE_MANIFEST: manifestPath } });
   }
 
+  test('cleanup-tail agent branch pattern stays identical to worktree-safety source', () => {
+    const source = readFileNormalized(path.join(__dirname, '..', 'src', 'worktree-safety.cts'));
+    const pattern = /^const WORKTREE_AGENT_BRANCH_RE = \/(.+)\/;$/m.exec(source)[1];
+    const shell = extractCleanupTailBash();
+    assert.equal(/RECORDED_BRANCH" =~ (.+) \]\]/.exec(shell)[1], pattern);
+  });
+
   test('cleanup-tail bash removes residual worktrees and cleans up manifest on success', (t) => {
     const cleanupTailBash = extractCleanupTailBash();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4853-cleanup-succ-'));
@@ -1883,18 +1890,22 @@ describe('durable wave worktree manifest contract (#4853)', () => {
     gitOrThrow(['add', 'init.txt'], { cwd: repo });
     gitOrThrow(['commit', '-q', '-m', 'init'], { cwd: repo });
 
+    const wt = path.join(root, "agent-wt");
+    gitOrThrow(['worktree', 'add', '-q', '-b', 'worktree-agent-unregistered', wt], { cwd: repo });
     const manifestPath = path.join(repo, 'wave-1-manifest.json');
     fs.writeFileSync(
       manifestPath,
       JSON.stringify({
         orchestrator_root: unregisteredDir,
-        worktrees: [],
+        worktrees: [{ worktree_path: wt, branch: "worktree-agent-unregistered" }],
       }) + '\n',
     );
 
     const res = runCleanupTail(root, repo, manifestPath, cleanupTailBash);
 
     assert.notEqual(res.status, 0, 'cleanup-tail must fail closed when orchestrator_root is unregistered');
+    assert.equal(JSON.parse(res.stdout).reason, 'unregistered_orchestrator_root');
+    assert.equal(fs.existsSync(wt), true);
     assert.equal(fs.existsSync(manifestPath), true, 'manifest must be preserved when orchestrator_root check fails');
   });
 
@@ -2153,6 +2164,109 @@ describe('durable wave worktree manifest contract (#4853)', () => {
     assert.equal(fs.existsSync(manifestPath), false, 'nothing left to reconcile, so the manifest is removed');
   });
 
+  test('mixed Workflow wave creates a manifest despite the last plan opting out', (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4853-mixed-'));
+    t.after(() => cleanup(root));
+    gitOrThrow(['init', '-q', '-b', 'main'], { cwd: root });
+    const phase = path.join(root, '.planning', 'phases', '01-sample');
+    fs.mkdirSync(phase, { recursive: true });
+    const workflow = readFileNormalized(path.join(__dirname, '..', 'capabilities', 'claude-orchestration', 'docs', 'workflow-backend-dispatch.md'));
+    // Execute the actual caller's wave-level assignment followed by the shared block.
+    const prep = /USE_WORKTREES_FOR_PLAN=true/.exec(workflow);
+    assert.ok(prep);
+    const scriptPath = path.join(root, 'mixed.sh');
+    fs.writeFileSync(scriptPath, `set -e
+gsd_run() { node "${GSD_TOOLS}" "$@"; }
+export PHASE_DIR="${phase}"
+export CURRENT_WAVE=1
+USE_WORKTREES_FOR_PLAN=false
+${prep[0]}
+${extractManifestCreationBash()}
+`);
+    const r = runBashFile(scriptPath, { cwd: root });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(phase, 'wave-1-manifest.json'), 'utf8')).worktrees, []);
+  });
+
+  test('empty wave retirement removes its manifest and permits the next wave; unresolved refs veto retirement', (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4853-next-wave-'));
+    t.after(() => cleanup(root));
+    gitOrThrow(['init', '-q', '-b', 'main'], { cwd: root });
+    gitOrThrow(['-c', 'user.name=test', '-c', 'user.email=test@example.test', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: root });
+    const phase = path.join(root, '.planning', 'phases', '01-sample');
+    fs.mkdirSync(phase, { recursive: true });
+    const content = readFileNormalized(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'executor-isolation-dispatch.md'));
+    const lines = splitLines(content.slice(content.indexOf('## Empty wave retirement')));
+    const fence = scanFencedBlocks(lines).find(b => b.closeLineIdx !== -1 && b.infoString === 'bash');
+    assert.ok(fence);
+    const retirement = lines.slice(fence.openLineIdx + 1, fence.closeLineIdx).join('\n');
+    const manifest = path.join(phase, 'wave-1-manifest.json');
+    fs.writeFileSync(manifest, JSON.stringify({ orchestrator_root: root, worktrees: [] }));
+    const script = path.join(root, 'retire.sh');
+    fs.writeFileSync(script, `set -e
+gsd_run() { node "${GSD_TOOLS}" "$@"; }
+export WAVE_WORKTREE_MANIFEST="${manifest}"
+${retirement}
+export PHASE_DIR="${phase}"
+export CURRENT_WAVE=2
+${extractManifestCreationBash()}
+`);
+    gitOrThrow(['branch', 'worktree-agent-unresolved'], { cwd: root });
+    const refusal = runBashFile(script, { cwd: root });
+    assert.notEqual(refusal.status, 0);
+    assert.ok(fs.existsSync(manifest));
+    assert.equal(fs.existsSync(path.join(phase, 'wave-2-manifest.json')), false);
+    gitOrThrow(['branch', '-d', 'worktree-agent-unresolved'], { cwd: root });
+    const result = runBashFile(script, { cwd: root });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.existsSync(manifest), false);
+    assert.ok(fs.existsSync(path.join(phase, 'wave-2-manifest.json')));
+  });
+
+  test('resume-first sweep sees a live worker and preserves its checkout and manifest', (t) => {
+    const workflow = readFileNormalized(EXECUTE_PHASE_PATH);
+    const resume = workflow.indexOf('**Resume first (#4624):**');
+    const create = workflow.indexOf('**Durable wave manifest (#4853).**');
+    assert.ok(resume >= 0 && create > resume);
+    const guard = workflow.slice(resume, create);
+    assert.ok(guard.includes('Wait on live workers'));
+    assert.ok(guard.includes('Re-export the owned manifest path'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4853-resume-live-'));
+    t.after(() => cleanup(root));
+    gitOrThrow(['init', '-q', '-b', 'main'], { cwd: root });
+    gitOrThrow(['-c', 'user.name=test', '-c', 'user.email=test@example.test', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: root });
+    const wt = path.join(root, '.claude', 'worktrees', 'agent-p1-1700000000');
+    fs.mkdirSync(path.dirname(wt), { recursive: true });
+    gitOrThrow(['worktree', 'add', '-q', '-b', 'worktree-agent-live', wt], { cwd: root });
+    const phase = path.join(root, '.planning', 'phases', '01-sample');
+    fs.mkdirSync(phase, { recursive: true });
+    const manifest = path.join(phase, 'wave-1-manifest.json');
+    const contents = JSON.stringify({ orchestrator_root: root, worktrees: [{
+      worktree_path: wt, branch: 'worktree-agent-live', expected_base: gitOrThrow(['rev-parse', 'HEAD'], { cwd: root }).trim(),
+    }] });
+    fs.writeFileSync(manifest, contents);
+    const fragment = readFileNormalized(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'executor-isolation-dispatch.md'));
+    const lines = splitLines(fragment.slice(fragment.indexOf('**Resume-first guard (#4624).**')));
+    const fence = scanFencedBlocks(lines).find(b => b.closeLineIdx !== -1 && b.infoString === 'bash');
+    assert.ok(fence);
+    const sweep = lines.slice(fence.openLineIdx + 1, fence.closeLineIdx).join('\n');
+    const script = path.join(root, 'resume.sh');
+    fs.writeFileSync(script, `set -e
+gsd_run() { node "${GSD_TOOLS}" "$@"; }
+export ORCH_ROOT="${root}"
+gsd_run query worktree.worker-record --path "${wt}" --pid ${process.pid} --plan 1 --summary-path "${phase}/01-01-SUMMARY.md" >/dev/null
+${sweep}
+`);
+    const r = runBashFile(script, { cwd: root });
+    assert.equal(r.status, 0, r.stderr);
+    const worker = JSON.parse(r.stdout).workers.find(w => w.pid === process.pid);
+    assert.equal(worker.pidAlive, true);
+    assert.equal(worker.needsReconciliation, false);
+    assert.equal(fs.readFileSync(manifest, 'utf8'), contents);
+    assert.ok(fs.existsSync(wt));
+    assert.ok(gitOrThrow(['branch', '--list', 'worktree-agent-live'], { cwd: root }).trim());
+  });
+
   test('execute-phase dispatch block creates manifest and blocks overwrite on pre-existing manifest', (t) => {
     const creationBash = extractManifestCreationBash();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4853-create-'));
@@ -2309,6 +2423,8 @@ ${creationBash}
     gitOrThrow(['add', 'init.txt'], { cwd: root });
     gitOrThrow(['commit', '-q', '-m', 'init'], { cwd: root });
 
+    const phaseDir = path.join(root, ".planning", "phases", "01-sample");
+    fs.mkdirSync(phaseDir, { recursive: true });
     const script = `
 set -e
 gsd_run() {
@@ -2316,13 +2432,14 @@ gsd_run() {
 }
 unset CURRENT_WAVE
 unset WAVE_WORKTREE_PLANS
-export PHASE_DIR="${root}"
+export PHASE_DIR="${phaseDir}"
 ${creationBash}
 `;
     const scriptPath = path.join(root, 'test-no-wave.sh');
     fs.writeFileSync(scriptPath, script);
     const res = runBashFile(scriptPath, { cwd: root });
     assert.notEqual(res.status, 0, 'must exit non-zero when wave number cannot be resolved');
+    assert.equal(JSON.parse(res.stdout).reason, 'unresolved_wave');
     assert.equal(fs.existsSync(path.join(root, '.planning', 'phases', '01-sample', 'wave-1-manifest.json')), false);
   });
 
@@ -2454,6 +2571,7 @@ ${creationBash}
     fs.writeFileSync(scriptPath, script);
     const res = runBashFile(scriptPath, { cwd: root });
     assert.notEqual(res.status, 0, 'must exit non-zero when manifest is tracked in git');
+    assert.equal(JSON.parse(res.stdout).reason, 'manifest_tracked_in_git');
     assert.equal(fs.readFileSync(manifestPath, 'utf8'), JSON.stringify({ orchestrator_root: root, worktrees: [] }));
   });
 
