@@ -10,7 +10,7 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
-const fc = require('fast-check');
+const fc = require('./helpers/fast-check-setup.cjs');
 
 const REGISTRY = require('../gsd-core/bin/lib/capability-registry.cjs');
 const { renderRoleRules } = require('../gsd-core/bin/lib/loop-resolver.cjs');
