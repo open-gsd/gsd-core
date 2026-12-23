@@ -950,12 +950,12 @@ increases monotonically across waves. `{status}` is `complete` (success),
 
    When **any** executor in this wave ran with `isolation="worktree"`, it skipped STATE.md and ROADMAP.md updates (last-merge-wins). The orchestrator is the single writer: after the merge, update shared artifacts once for every completed plan in the wave (worktree plans **and** sequential plans that deferred tracking writes).
 
-   **Only update tracking when tests passed (TEST_EXIT=0).**
+   **Only update tracking when tests passed or were skipped (TEST_EXIT=0).**
    If tests failed or timed out, skip the tracking update — plans should
    not be marked as complete when integration tests are failing or inconclusive.
 
    ```bash
-   # Guard: only update tracking if post-merge tests passed
+   # Guard: update tracking if tests passed or were skipped
    # Timeout (124) is treated as inconclusive — do NOT mark plans complete
    if [ "${TEST_EXIT}" -eq 0 ]; then
      # Update ROADMAP plan progress for each completed plan in this wave
