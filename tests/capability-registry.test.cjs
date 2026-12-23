@@ -1109,16 +1109,20 @@ describe('#5745 code-review:post', () => {
       steps: [step('code-review:post'), step('ship:pre')], contributions: [], gates: [],
     };
   };
-  const load = (engine) => loadAndValidate(new Set(), makeTempCapDir({ demo: demo(engine) }));
+  const load = (t, engine) => {
+    const dir = makeTempCapDir({ demo: demo(engine) });
+    t.after(() => cleanup(dir));
+    return loadAndValidate(new Set(), dir);
+  };
 
-  test('a step at the point loads once the engine floor admits it; ship:pre may consume the ledger', () => {
-    const { capMap, errors } = load('>=1.26.0');
+  test('a step at the point loads once the engine floor admits it; ship:pre may consume the ledger', (t) => {
+    const { capMap, errors } = load(t, '>=1.26.0');
     assert.deepEqual(errors, []);
     assert.strictEqual(buildRegistry(capMap).byLoopPoint['code-review:post'].steps.length, 1);
   });
 
-  test('an engine range that admits cores without the point is rejected', () => {
-    const { errors } = load('>=1.25.0');
+  test('an engine range that admits cores without the point is rejected', (t) => {
+    const { errors } = load(t, '>=1.25.0');
     assert.ok(errors.some((e) => /engines\.gsd/.test(e) && e.includes('code-review:post')), JSON.stringify(errors));
   });
 
@@ -5749,7 +5753,7 @@ describe('#1196 — discuss loop wiring + wired-point guard', () => {
 
   describe('Property: scanWiredPoints is a correct extractor', () => {
     test('fc: scanWiredPoints(text) returns exactly the set of points whose call sites appear in text', () => {
-      // The canonical 12 points from CANONICAL_POINTS
+      // The canonical points from CANONICAL_POINTS
       const allPoints = [...CANONICAL_POINTS];
 
       fc.assert(

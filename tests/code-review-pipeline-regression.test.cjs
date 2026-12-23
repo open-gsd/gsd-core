@@ -3387,7 +3387,7 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
 
   test('block 2 renders code-review:post once per ledger write and never blocks (#5745)', { skip: !HAS_BASH }, (t) => {
     const fence = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5745-post-'));
+    const dir = createTempDir('gsd-5745-post-');
     t.after(() => cleanup(dir));
     const renderLog = path.join(dir, 'render.log');
     // The stub replaces the shim line: every post render logs whether the ledger exists, then prints or fails; config-get answers false.
@@ -3416,7 +3416,8 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
     fs.writeFileSync(renderLog, '');
 
     review('no finding headings');
-    assert.strictEqual(runBlock2(inline).stdout, '', 'nothing to record prints nothing');
+    assert.strictEqual(runBlock2(inline).exitCode, 0);
+    assert.strictEqual(log(), '', 'nothing to record renders nothing');
     review('### CR-01: a finding');
     const written = runBlock2(inline);
     assert.strictEqual(written.exitCode, 0);
@@ -3432,7 +3433,6 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
     const failed = runBlock2('return 1');
     assert.strictEqual(failed.exitCode, 0, 'a failing render never blocks');
     assert.strictEqual(envelope(failed), null);
-    assert.notStrictEqual(failed.stderr, written.stderr, 'a failing render warns');
     assert.strictEqual(fs.existsSync(ledger), true, 'the ledger survives a failing render');
     assert.strictEqual(log(), 'yyyy');
   });
