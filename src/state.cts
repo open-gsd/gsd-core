@@ -1250,14 +1250,21 @@ function unsummarizedPlansForPositionPhase(
 /**
  * The phase id `## Current Position` names; the milestone-lock checks compare the claim against it.
  * `executingOnly` (#6996): null unless the `Phase:` line carries the `— EXECUTING` marker, which
- * begin-phase writes, advance-plan keeps and phase completion does not write.
+ * begin-phase writes and advance-plan keeps. Phase completion rewrites the line without it, except when
+ * a `**Current Phase:**` field takes that write: the line then keeps the marker of a finished phase, so the
+ * marker alone does not say the phase is still executing. Under custom naming the id is returned as the
+ * line spells it (`pay-01`), not the digits the prose parser would pick out of an unlisted spelling.
  */
 function readPositionPhase(ctx: ProjectContext, content: string, executingOnly = false): string | null {
   const body = stripFrontmatter(content);
   const scope = matchCurrentPositionSection(body) ?? body;
   const line = stateExtractField(scope, 'Phase');
-  if (executingOnly && !/—\s*EXECUTING\b/i.test(line ?? '')) return null;
-  return parseProsePhaseField(line, resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx)).phase;
+  if (executingOnly && !stateTransitionMod.hasExecutingMarker(line ?? '')) return null;
+  const directoryContext = phaseDirectoryOptions(ctx);
+  const { phase } = parseProsePhaseField(line, resolvePhaseIdConvention(ctx), directoryContext);
+  if (!executingOnly || phase === null) return phase;
+  const token = String(line).trim().replace(/^Phase[ \t]+/i, '').split(/[ \t:]/, 1)[0];
+  return phaseIdMod.customPhaseQuery(token, directoryContext) ? token : phase;
 }
 
 function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
@@ -1315,7 +1322,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     }
     positionPhaseRef.value = positionPhase ?? fmPhase;
     if (positionPhase !== null) {
-      milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase);
+      milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase, undefined, phaseDirectoryOptions(ctx));
       if (milestoneConflict) {
         milestoneLockMod.warnMilestoneConflict(milestoneConflict, 'state.advance-plan');
       }

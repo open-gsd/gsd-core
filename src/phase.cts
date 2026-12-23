@@ -7218,6 +7218,9 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
       // started from (read before any mutation below): its checklist box was
       // checked, or its Progress-table row read Complete.
       let phaseWasAlreadyComplete = false;
+      // The same question asked of any phase, over the same starting text (#6996 asks it of the
+      // phase Current Position names). With no ROADMAP nothing reads complete.
+      let roadmapSaysComplete = (_id: string): boolean => false;
 
       if (fs.existsSync(roadmapPath)) {
         const originalRoadmapContent = fs.readFileSync(roadmapPath, 'utf-8');
@@ -7258,15 +7261,11 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // is a real (and correct) behavioural difference on pathological input.
         // The phase-entry grammar's split regexp (#5764): group 1 is everything through the
         // opening `[` (indent included, so a flip keeps the entry's indent), group 2 the rest.
-        const entryTailSrc = `Phase[ \\t]+${phaseEscaped}${OPTIONAL_PHASE_TAG_SOURCE}[:\\s][^\\r\\n]*`;
+        const entryTailFor = (escaped: string): string => `Phase[ \\t]+${escaped}${OPTIONAL_PHASE_TAG_SOURCE}[:\\s][^\\r\\n]*`;
+        const entryTailSrc = entryTailFor(phaseEscaped);
         const checkboxPattern = phaseEntrySplitRegExp(entryTailSrc, 'i', { state: 'unchecked' });
 
-        // #5165: pre-mutation read of the same checklist line, checked this time.
-        const checkedBoxPattern = phaseEntrySplitRegExp(entryTailSrc, '', { state: 'checked' });
         const originalMilestoneScope = extractCurrentMilestone(originalRoadmapContent, ctx);
-        phaseWasAlreadyComplete = originalMilestoneScope
-          .split('\n')
-          .some((line) => checkedBoxPattern.test(line));
 
         // Progress table row: update Plans Complete/Status/Completed columns BY
         // COLUMN NAME (handles 4- or 5-column RoadmapProgress tables) via the
@@ -7281,8 +7280,11 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // bare "." satisfy the whole lookahead, so completing phase "2"
         // over-matched a decimal sub-phase row like "2.5 Extra". Matches "2",
         // "2.", "2 Alpha"; rejects "2.5 Extra".
-        const phaseCellRe = new RegExp(`^${phaseEscaped}\\.?(?:\\s|$)`, 'i');
-        const rowMatch = (row: Record<string, string>): boolean => phaseCellRe.test((row['Phase'] ?? '').trim());
+        const rowMatchFor = (escaped: string): ((row: Record<string, string>) => boolean) => {
+          const phaseCellRe = new RegExp(`^${escaped}\\.?(?:\\s|$)`, 'i');
+          return (row) => phaseCellRe.test((row['Phase'] ?? '').trim());
+        };
+        const rowMatch = rowMatchFor(phaseEscaped);
         const dateShape = /^\d{4}-\d{2}-\d{2}$/;
 
         // #5165: a ROADMAP whose checklist box was never ticked (or has none) but
@@ -7290,18 +7292,23 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // milestone-grouped table (a `Milestone` column) is read only for the
         // milestone ROADMAP binds, so a shipped milestone's same-numbered phase
         // cannot count.
-        if (!phaseWasAlreadyComplete) {
+        roadmapSaysComplete = (id: string): boolean => {
+          const escaped = phaseMarkdownRegexSource(id, directoryContext);
+          // #5165: the checklist line, checked this time.
+          const checkedBoxPattern = phaseEntrySplitRegExp(entryTailFor(escaped), '', { state: 'checked' });
+          if (originalMilestoneScope.split('\n').some((line) => checkedBoxPattern.test(line))) return true;
           const progressTable = locateRoadmapProgress(originalMilestoneScope).table;
-          if (progressTable !== null) {
-            const wantMilestone = progressTable.columns.includes('Milestone')
-              ? normalizeMilestoneToken(roadmapParserMod.getMilestoneInfo(ctx).value?.version)
-              : null;
-            phaseWasAlreadyComplete = progressTable.rows.some((row) =>
-              rowMatch(row)
-              && parseRoadmapStatusCell(row['Status']) === WIRE_STATUS.COMPLETE
-              && (wantMilestone === null || (wantMilestone !== '' && normalizeMilestoneToken(row['Milestone']) === wantMilestone)));
-          }
-        }
+          if (progressTable === null) return false;
+          const wantMilestone = progressTable.columns.includes('Milestone')
+            ? normalizeMilestoneToken(roadmapParserMod.getMilestoneInfo(ctx).value?.version)
+            : null;
+          const matchesId = rowMatchFor(escaped);
+          return progressTable.rows.some((row) =>
+            matchesId(row)
+            && parseRoadmapStatusCell(row['Status']) === WIRE_STATUS.COMPLETE
+            && (wantMilestone === null || (wantMilestone !== '' && normalizeMilestoneToken(row['Milestone']) === wantMilestone)));
+        };
+        phaseWasAlreadyComplete = roadmapSaysComplete(phaseNum);
 
         // ADR-2143 §4: the plan-count write is now routed through
         // withPhaseSection (see mutateMilestonePhase below), which hands this
@@ -8149,15 +8156,17 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         let stateContent = originalStateContent;
 
         // #6996: the claim can still name this phase while another begin-phase moved Current
-        // Position; warn before the transition below overwrites it. A position that a completion
-        // moved carries no executing marker and is not warned about.
+        // Position; warn before the transition below overwrites it. The executing marker can outlive
+        // its phase (a `**Current Phase:**` field takes the completion's write and leaves the line), so
+        // a phase the ROADMAP reads as complete is not warned about.
         const positionPhase = stateMod.readPositionPhase(ctx, originalStateContent, true);
-        if (!milestoneConflict && !stateAlreadyPast && positionPhase !== null && comparePhaseNum(positionPhase, phaseNum, directoryContext) !== 0) {
-          milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase);
+        if (!milestoneConflict && !stateAlreadyPast && positionPhase !== null
+          && comparePhaseNum(positionPhase, phaseNum, directoryContext) !== 0 && !roadmapSaysComplete(positionPhase)) {
+          milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase, undefined, directoryContext);
           if (milestoneConflict) {
             const message =
-              `phase complete ${phaseNum} moves the STATE.md position off phase ${positionPhase}, which still shows ` +
-              `as executing, so run begin-phase for phase ${positionPhase} again or restore the position`;
+              `phase complete ${phaseNum} overwrites the STATE.md position while phase ${positionPhase} still shows ` +
+              `as executing, so run begin-phase for phase ${positionPhase} again if it is still in progress`;
             warnings.push(message);
             process.stderr.write(`[gsd-tools] WARNING: ${message}.\n`);
           }

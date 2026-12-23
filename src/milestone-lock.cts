@@ -54,6 +54,9 @@ import { requireProjectContext, type ProjectContext } from './project-context.cj
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- active-workstream-store.cjs is an export= CommonJS module
 import activeWorkstreamStore = require('./active-workstream-store.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6996: phase-id.cjs is an export= CommonJS module
+import phaseIdMod = require('./phase-id.cjs');
+const { comparePhaseNum } = phaseIdMod;
 
 export const MILESTONE_LOCK_FILENAME = 'milestone.lock';
 
@@ -220,18 +223,22 @@ export function claimMilestonePhase(ctx: ProjectContext, phase: string, nowMs?: 
  * returned as a conflict REGARDLESS of session: this session's own legitimate
  * re-targeting goes through begin-phase, which keeps the claim in sync, so a
  * same-session mismatch is exactly as anomalous as a cross-session one. A live
- * claim matching the position phase is heartbeat-refreshed (this session is
- * actively working that phase, so the claim stays live). No claim is ever
- * created here: advance-plan has no phase argument of its own, so it can only
- * corroborate or contradict an existing claim, not originate one.
+ * claim matching the position phase is heartbeat-refreshed. No claim is ever
+ * created here: it can only corroborate or contradict one. The two sides are
+ * compared as phase identities (`CK-02` and `02` are one), not as text.
  */
-export function checkMilestonePosition(ctx: ProjectContext, positionPhase: string, nowMs?: number): MilestoneConflict | null {
+export function checkMilestonePosition(
+  ctx: ProjectContext,
+  positionPhase: string,
+  nowMs?: number,
+  directoryContext?: Parameters<typeof comparePhaseNum>[2],
+): MilestoneConflict | null {
   requireProjectContext(ctx, 'checkMilestonePosition');
   const now = nowMs ?? realClock.now();
   const existing = readClaim(ctx);
   if (existing === null || !isClaimLive(existing, now)) return null;
   const session = currentSessionKey();
-  if (normalizePhaseToken(existing.phase) === normalizePhaseToken(positionPhase)) {
+  if (comparePhaseNum(existing.phase, positionPhase, directoryContext) === 0) {
     // Heartbeat — keep the claim's liveness anchored to actual activity.
     writeClaim(ctx, { phase: existing.phase, session: existing.session, pid: process.pid, updated_at: now });
     return null;

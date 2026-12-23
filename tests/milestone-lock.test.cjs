@@ -613,7 +613,8 @@ describe('#6996 milestone lock: phase.complete position check', () => {
     editState(/^Phase: .*$/m, `Phase: ${phase} of 3 (x)${marker}`);
   }
 
-  // A `**Current Phase:**` field takes the completion's write, leaving the position line unmoved.
+  // Without a `**Current Phase:**` field the completion rewrites the `Phase:` line itself; with it, the
+  // field takes the write and the line keeps `— EXECUTING`. The warning fires on both shapes.
   const dropCurrentPhaseField = () => editState(/^\*\*Current Phase(?: Name)?:\*\* .*\n/gm, '');
 
   function addPhase3() {
@@ -656,14 +657,14 @@ describe('#6996 milestone lock: phase.complete position check', () => {
     const result = runToolsWithStderr(['phase', 'complete', phase], tmpDir, env);
     assert.strictEqual(result.exitCode, 0, `phase complete failed: ${result.stderr}`);
     const out = JSON.parse(result.stdout);
-    const warnings = (out.warnings || []).filter((w) => /milestone|moves the STATE\.md position/i.test(w));
+    const warnings = (out.warnings || []).filter((w) => /milestone|overwrites the STATE\.md position/i.test(w));
     return { out, warnings, stderr: result.stderr || '' };
   }
 
   function assertQuiet({ out, warnings, stderr }) {
     assert.strictEqual(out.milestone_conflict, null);
     assert.deepStrictEqual(warnings, []);
-    assert.doesNotMatch(stderr, /milestone lock|moves the STATE\.md position/);
+    assert.doesNotMatch(stderr, /milestone lock|overwrites the STATE\.md position/);
   }
 
   function assertMovedOff(r, position, completed, locked = completed) {
@@ -671,22 +672,28 @@ describe('#6996 milestone lock: phase.complete position check', () => {
     assert.strictEqual(r.out.milestone_conflict.phase, position);
     assert.strictEqual(r.out.milestone_conflict.locked_phase, locked);
     assert.deepStrictEqual(r.warnings, [
-      `phase complete ${completed} moves the STATE.md position off phase ${position}, which still shows ` +
-        `as executing, so run begin-phase for phase ${position} again or restore the position`,
+      `phase complete ${completed} overwrites the STATE.md position while phase ${position} still shows ` +
+        `as executing, so run begin-phase for phase ${position} again if it is still in progress`,
     ]);
     assert.ok(r.stderr.includes(`WARNING: ${r.warnings[0]}.`), r.stderr);
   }
 
-  test('row 1: a second session moved Current Position — the first session completing its phase warns', () => {
-    dropCurrentPhaseField();
-    begin('1', at(SESSION_A, 0));
-    begin('3', at(SESSION_B, 1000));
-    assert.match(readState(), /^Phase: 3 \(x\) — EXECUTING$/m);
+  // Both STATE.md shapes: without the field, and with the fixture's `**Current Phase:**` field.
+  const SHAPES = [
+    ['without a Current Phase field', dropCurrentPhaseField],
+    ['with a Current Phase field', () => assert.match(readState(), /^\*\*Current Phase:\*\* /m)],
+  ];
 
-    assertMovedOff(complete('1', at(SESSION_A, 2000)), '3', '1');
-    assert.match(readState(), /^Phase: 0?2\b/m);
-    assert.doesNotMatch(readState(), /^Phase: .*EXECUTING/m);
-  });
+  for (const [shape, applyShape] of SHAPES) {
+    test(`row 1: a second session moved Current Position — the first session completing its phase warns (${shape})`, () => {
+      applyShape();
+      begin('1', at(SESSION_A, 0));
+      begin('3', at(SESSION_B, 1000));
+      assert.match(readState(), /^Phase: 3 \(x\) — EXECUTING$/m);
+
+      assertMovedOff(complete('1', at(SESSION_A, 2000)), '3', '1');
+    });
+  }
 
   test('row 2: one session beginning and completing a phase gets no warning', () => {
     begin('1', at(SESSION_A, 0));
@@ -739,24 +746,68 @@ describe('#6996 milestone lock: phase.complete position check', () => {
     assertQuiet(complete('2', at(SESSION_A, 2000)));
   });
 
-  test('row 9: the warning survives an advance-plan step of the second session', () => {
-    dropCurrentPhaseField();
-    begin('1', at(SESSION_A, 0));
-    begin('3', at(SESSION_B, 1000), '2');
-    const advance = runGsdTools(['state', 'advance-plan'], tmpDir, at(SESSION_B, 2000));
-    assert.ok(advance.success, `advance-plan failed: ${advance.error}`);
-    assert.strictEqual(JSON.parse(advance.output).advanced, true);
+  for (const [shape, applyShape] of SHAPES) {
+    test(`row 9: the warning survives an advance-plan step of the second session (${shape})`, () => {
+      applyShape();
+      begin('1', at(SESSION_A, 0));
+      begin('3', at(SESSION_B, 1000), '2');
+      const advance = runGsdTools(['state', 'advance-plan'], tmpDir, at(SESSION_B, 2000));
+      assert.ok(advance.success, `advance-plan failed: ${advance.error}`);
+      assert.strictEqual(JSON.parse(advance.output).advanced, true);
 
-    assertMovedOff(complete('1', at(SESSION_A, 3000)), '3', '1');
+      assertMovedOff(complete('1', at(SESSION_A, 3000)), '3', '1');
+    });
+  }
+
+  for (const [shape, drop] of [['without a Current Phase field', true], ['with a Current Phase field', false]]) {
+    test(`row 10: custom ids that differ only by prefix are different phases (${shape})`, () => {
+      writeCustomPhaseProject();
+      if (drop) dropCurrentPhaseField();
+      begin('AUTH-01', at(SESSION_A, 0));
+      begin('PAY-01', at(SESSION_B, 1000));
+
+      assertMovedOff(complete('AUTH-01', at(SESSION_A, 2000)), 'PAY-01', 'AUTH-01');
+    });
+  }
+
+  for (const [shape, applyShape] of SHAPES) {
+    test(`row 11: a phase the second session already completed is not warned about (${shape})`, () => {
+      addPhase3();
+      applyShape();
+      begin('1', at(SESSION_A, 0));
+      begin('3', at(SESSION_B, 1000));
+      complete('3', at(SESSION_B, 2000));
+
+      assertQuiet(complete('1', at(SESSION_A, 3000)));
+    });
+  }
+
+  test('row 11: a phase only its Progress row reads Complete is not warned about', () => {
+    const roadmapPath = path.join(tmpDir, '.planning', 'ROADMAP.md');
+    fs.writeFileSync(roadmapPath, fs.readFileSync(roadmapPath, 'utf-8')
+      .replace('| 02. API | 0/1 | Not started | - |', '| 02. API | 1/1 | Complete | 2026-08-10 |'));
+    writeClaim('1', T0);
+    writePosition('2');
+
+    assertQuiet(complete('1', at(SESSION_A, 1000)));
   });
 
-  test('row 10: custom ids that differ only by prefix are different phases', () => {
+  test('row 12: a project-code claim and the bare position are one phase', () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ project_code: 'CK' }));
+    begin('CK-02', at(SESSION_A, 0), '2');
+    const advance = runGsdTools(['state', 'advance-plan'], tmpDir, at(SESSION_A, 1000));
+    assert.ok(advance.success, `advance-plan failed: ${advance.error}`);
+    assert.doesNotMatch(advance.output, /"locked_phase"/);
+
+    assertQuiet(complete('1', at(SESSION_A, 2000)));
+  });
+
+  test('row 13: a custom id begun in another case is not read as a numbered phase', () => {
     writeCustomPhaseProject();
     dropCurrentPhaseField();
-    begin('AUTH-01', at(SESSION_A, 0));
-    begin('PAY-01', at(SESSION_B, 1000));
+    begin('pay-01', at(SESSION_A, 0));
 
-    assertMovedOff(complete('AUTH-01', at(SESSION_A, 2000)), 'PAY-01', 'AUTH-01');
+    assertQuiet(complete('AUTH-01', at(SESSION_A, 1000)));
   });
 });
 

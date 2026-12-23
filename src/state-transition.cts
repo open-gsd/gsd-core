@@ -1596,6 +1596,11 @@ function samePhaseToken(a: string | number, b: string | number): boolean {
   return norm(a) === norm(b);
 }
 
+/** Whether a `Phase:` line value carries the `— EXECUTING` marker `begin-phase` writes. */
+export function hasExecutingMarker(line: string): boolean {
+  return /—\s*EXECUTING\b/i.test(line);
+}
+
 /**
  * #6509: the phase the Current Position `Phase:` line says is EXECUTING, when it is a different phase from
  * `planned`; null when nothing is executing, the line is missing or unparseable, or it names the planned phase.
@@ -1607,7 +1612,7 @@ function executingPhaseOtherThan(body: string, planned: string | number): string
   if (line === undefined) return null;
   // Only the `— EXECUTING` marker `begin-phase` writes: a position line without one is the planning position even when
   // the frontmatter status says `executing` (#3818's tests pin `planned-phase` advancing it there).
-  if (!/—\s*EXECUTING\b/i.test(line)) return null;
+  if (!hasExecutingMarker(line)) return null;
   // Both sides go through the same prose parser, so a prefixed id (`M-02`) and its bare spelling are one phase.
   const id = phaseIdMod.parsePhaseFromProse(line).phase;
   const plannedId = phaseIdMod.parsePhaseFromProse(String(planned)).phase ?? String(planned);
