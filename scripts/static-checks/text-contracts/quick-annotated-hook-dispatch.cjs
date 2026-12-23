@@ -13,8 +13,6 @@
 //  - The annotated `execute:post` call sits after Step 6's merge-back and summary check and before Step 6.25, under
 //    no flag, and dispatches nothing after a failed executor or merge-back. A gate stop, or a failed annotated
 //    render, has its stop report (D2, D3).
-//  - `/gsd-quick status` and Step 4 of a resumed run say, when the task directory holds `<quick_id>-TASK.json`, that
-//    annotated hooks and gates are not evaluated again (D2: resume dispatches none).
 //  - Step 8 commits `<quick_id>-TASK.json` and `DESCRIPTION.md` with the other task artifacts (D3).
 //  - The `gaps_found` re-run is Step 6 again, and the reference states the quick contract (D2, D3).
 
@@ -174,6 +172,7 @@ module.exports = {
       return true;
     }, 'a gate stop or a failed annotated render must report the gate or the render error, the task directory and commits, say the task was not recorded, offer no resume and skip Steps 6.25 to 8');
 
+    // D2: resume dispatches no annotated hook, so `status` and Step 4 of a resumed run say so when `<quick_id>-TASK.json` exists.
     const NOT_AGAIN = 'does not evaluate its annotated hooks and gates again';
     const NOTE_RULE = 'the status display and a resumed run must say that a resumed run does not evaluate annotated hooks and gates again';
     ctx.doc(COMMAND).satisfies((text) => {
