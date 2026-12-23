@@ -152,9 +152,10 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
    - `{phase_number}`, `{phase_name}` and `{plan_id}` are not applicable. The
      prompt header line reads `Execute quick item ${quick_id}.` in place of
      `Execute plan {plan_number} of phase {phase_number}-{phase_name}.` Omit the `[gsd:dispatch phase="…" plan="…"]`
-     marker line: its phase token is numeric (`hooks/lib/dispatch-identity.js`) and a quick item has none, and
-     the guard that reads it gates harness-worktree Agent dispatches, not this
-     process spawn.
+     marker line: the guard that reads it gates harness-worktree Agent dispatches, not this
+     process spawn, so a worker spawn has no use for it. (The marker's `phase` value is any string without `"`,
+     `]` or a line break; only the prose fallback frame `execute plan … of phase …` takes a numeric token.
+     `/gsd:quick` keys its own executor marker `quick-<quick_id>`.)
 
    **`isolation == "none"`:** no worktree. Dispatch the executor inline on the
    primary checkout (same prompt, minus the worktree-only framing), one item

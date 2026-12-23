@@ -583,6 +583,27 @@ export function checkReviewsFilePath(file: string, phaseDir: string, projectRoot
   return { ok: true, path: path.join(phase, name) };
 }
 
+/**
+ * Whether `phaseDir` is a real (not linked) directory directly inside a phases directory of the project's `.planning` directory,
+ * by the same containment and layout rules as `checkReviewsFilePath`, and the resolved path to use (#6699). A phase directory that
+ * is itself a symbolic link is refused: a link inside `.planning` could still point at another phase's files.
+ */
+export function checkPhaseDirPath(phaseDir: string, projectRoot: string): CheckReviewsFilePathResult {
+  let root: string;
+  let phase: string;
+  try {
+    if (fs.lstatSync(phaseDir).isSymbolicLink()) return { ok: false, detail: `the phase directory ${formatDiagnosticToken(phaseDir)} is a symbolic link` };
+    root = fs.realpathSync(path.join(projectRoot, '.planning'));
+    phase = fs.realpathSync(phaseDir);
+  } catch {
+    return { ok: false, detail: `the phase directory ${formatDiagnosticToken(phaseDir)} is not an existing directory under this project's .planning directory` };
+  }
+  if (tryWithinRoot(phase, root, PathAcceptance.AbsoluteInsideRoot) === null || !isPhaseDirLayout(path.relative(root, phase).split(path.sep))) {
+    return { ok: false, detail: `the phase directory ${formatDiagnosticToken(phaseDir)} is not inside a phases directory of this project's .planning directory` };
+  }
+  return { ok: true, path: phase };
+}
+
 // ── prior-review carry ──────────────────────────────────────────────────────
 
 interface Located {
