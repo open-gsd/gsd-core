@@ -601,15 +601,49 @@ describe('#6996 milestone lock: phase.complete position check', () => {
     cleanup(tmpDir);
   });
 
-  function begin(phase, env) {
-    const result = runGsdTools(['state', 'begin-phase', '--phase', phase, '--name', 'x', '--plans', '1'], tmpDir, env);
+  function begin(phase, env, plans = '1') {
+    const result = runGsdTools(['state', 'begin-phase', '--phase', phase, '--name', 'x', '--plans', plans], tmpDir, env);
     assert.ok(result.success, `begin-phase ${phase} failed: ${result.error}`);
   }
 
-  function writePosition(phase) {
-    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
-    const state = fs.readFileSync(statePath, 'utf-8').replace(/^Phase: .*$/m, `Phase: ${phase} of 3 (x)`);
-    fs.writeFileSync(statePath, state);
+  const readState = () => fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
+  const editState = (from, to) => fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), readState().replace(from, to));
+
+  function writePosition(phase, marker = ' — EXECUTING') {
+    editState(/^Phase: .*$/m, `Phase: ${phase} of 3 (x)${marker}`);
+  }
+
+  // A `**Current Phase:**` field takes the completion's write, leaving the position line unmoved.
+  const dropCurrentPhaseField = () => editState(/^\*\*Current Phase(?: Name)?:\*\* .*\n/gm, '');
+
+  function addPhase3() {
+    const planningDir = path.join(tmpDir, '.planning');
+    const roadmapPath = path.join(planningDir, 'ROADMAP.md');
+    fs.writeFileSync(roadmapPath, fs.readFileSync(roadmapPath, 'utf-8')
+      .replace('- [ ] Phase 2: API\n', '- [ ] Phase 2: API\n- [ ] Phase 3: UI\n')
+      .replace('## Progress', '### Phase 3: UI\n**Goal:** Build UI\n**Plans:** 1 plans\n\n## Progress')
+      .replace('| 02. API | 0/1 | Not started | - |\n', '| 02. API | 0/1 | Not started | - |\n| 03. UI | 0/1 | Not started | - |\n'));
+    const dir = path.join(planningDir, 'phases', '03-ui');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '03-01-PLAN.md'), '# Plan\n');
+    fs.writeFileSync(path.join(dir, '03-01-SUMMARY.md'), '# Summary\n');
+    fs.writeFileSync(path.join(dir, '03-VERIFICATION.md'), '---\nstatus: passed\n---\n');
+  }
+
+  function writeCustomPhaseProject() {
+    const planningDir = path.join(tmpDir, '.planning');
+    const ids = ['AUTH-01', 'PAY-01'];
+    cleanup(path.join(planningDir, 'phases'));
+    fs.writeFileSync(path.join(planningDir, 'config.json'), JSON.stringify({ phase_naming: 'custom' }));
+    fs.writeFileSync(path.join(planningDir, 'ROADMAP.md'),
+      `# Roadmap\n\n${ids.map((id) => `- [ ] Phase ${id}: P\n`).join('')}\n${ids.map((id) => `### Phase ${id}: P\n**Goal:** g\n**Plans:** 1 plans\n\n`).join('')}`);
+    for (const id of ids) {
+      const dir = path.join(planningDir, 'phases', `${id}-p`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${id}-01-PLAN.md`), '# Plan\n');
+      fs.writeFileSync(path.join(dir, `${id}-01-SUMMARY.md`), '# Summary\n');
+      fs.writeFileSync(path.join(dir, `${id}-VERIFICATION.md`), '---\nstatus: passed\n---\n');
+    }
   }
 
   function writeClaim(phase, updatedAt) {
@@ -622,27 +656,36 @@ describe('#6996 milestone lock: phase.complete position check', () => {
     const result = runToolsWithStderr(['phase', 'complete', phase], tmpDir, env);
     assert.strictEqual(result.exitCode, 0, `phase complete failed: ${result.stderr}`);
     const out = JSON.parse(result.stdout);
-    const warnings = (out.warnings || []).filter((w) => /milestone/i.test(w));
+    const warnings = (out.warnings || []).filter((w) => /milestone|moves the STATE\.md position/i.test(w));
     return { out, warnings, stderr: result.stderr || '' };
   }
 
   function assertQuiet({ out, warnings, stderr }) {
     assert.strictEqual(out.milestone_conflict, null);
     assert.deepStrictEqual(warnings, []);
-    assert.doesNotMatch(stderr, /milestone lock/);
+    assert.doesNotMatch(stderr, /milestone lock|moves the STATE\.md position/);
+  }
+
+  function assertMovedOff(r, position, completed, locked = completed) {
+    assert.ok(r.out.milestone_conflict, 'milestone_conflict must be non-null');
+    assert.strictEqual(r.out.milestone_conflict.phase, position);
+    assert.strictEqual(r.out.milestone_conflict.locked_phase, locked);
+    assert.deepStrictEqual(r.warnings, [
+      `phase complete ${completed} moves the STATE.md position off phase ${position}, which still shows ` +
+        `as executing, so run begin-phase for phase ${position} again or restore the position`,
+    ]);
+    assert.ok(r.stderr.includes(`WARNING: ${r.warnings[0]}.`), r.stderr);
   }
 
   test('row 1: a second session moved Current Position — the first session completing its phase warns', () => {
+    dropCurrentPhaseField();
     begin('1', at(SESSION_A, 0));
     begin('3', at(SESSION_B, 1000));
+    assert.match(readState(), /^Phase: 3 \(x\) — EXECUTING$/m);
 
-    const r = complete('1', at(SESSION_A, 2000));
-    assert.ok(r.out.milestone_conflict, 'milestone_conflict must be non-null');
-    assert.strictEqual(r.out.milestone_conflict.phase, '3');
-    assert.strictEqual(r.out.milestone_conflict.locked_phase, '1');
-    assert.strictEqual(r.warnings.length, 1);
-    assert.match(r.warnings[0], /names phase 3 while phase 1 is being completed/);
-    assert.match(r.stderr, /WARNING: milestone lock/);
+    assertMovedOff(complete('1', at(SESSION_A, 2000)), '3', '1');
+    assert.match(readState(), /^Phase: 0?2\b/m);
+    assert.doesNotMatch(readState(), /^Phase: .*EXECUTING/m);
   });
 
   test('row 2: one session beginning and completing a phase gets no warning', () => {
@@ -661,13 +704,10 @@ describe('#6996 milestone lock: phase.complete position check', () => {
     assertQuiet(complete('1', at(SESSION_A, 0)));
   });
 
-  test('row 5: a single session with the position elsewhere is never told another session exists', () => {
+  test('row 5: a position elsewhere that does not show as executing gets no warning', () => {
     writeClaim('1', T0);
-    writePosition('2');
-    const r = complete('1', at(SESSION_A, 1000));
-    for (const text of [...r.warnings, r.stderr]) {
-      assert.doesNotMatch(text, /another session|holds the milestone claim|is running/);
-    }
+    writePosition('2', '');
+    assertQuiet(complete('1', at(SESSION_A, 1000)));
   });
 
   test('row 6: a zero-padded position is the same phase as the unpadded argument', () => {
@@ -678,6 +718,7 @@ describe('#6996 milestone lock: phase.complete position check', () => {
 
   test('row 6: a zero-padded argument is the same phase as the unpadded position', () => {
     writeClaim('1', T0);
+    writePosition('1');
     assertQuiet(complete('01', at(SESSION_A, 1000)));
   });
 
@@ -687,6 +728,35 @@ describe('#6996 milestone lock: phase.complete position check', () => {
     assert.strictEqual(r.out.milestone_conflict.locked_phase, '3');
     assert.strictEqual(r.warnings.length, 1);
     assert.match(r.warnings[0], /holds the milestone claim for phase 3/);
+  });
+
+  test('row 8: one session completing phases out of order gets no warning', () => {
+    addPhase3();
+    dropCurrentPhaseField();
+    begin('2', at(SESSION_A, 0));
+    complete('3', at(SESSION_A, 1000));
+    assert.match(readState(), /^Phase: 0?1\b/m);
+    assertQuiet(complete('2', at(SESSION_A, 2000)));
+  });
+
+  test('row 9: the warning survives an advance-plan step of the second session', () => {
+    dropCurrentPhaseField();
+    begin('1', at(SESSION_A, 0));
+    begin('3', at(SESSION_B, 1000), '2');
+    const advance = runGsdTools(['state', 'advance-plan'], tmpDir, at(SESSION_B, 2000));
+    assert.ok(advance.success, `advance-plan failed: ${advance.error}`);
+    assert.strictEqual(JSON.parse(advance.output).advanced, true);
+
+    assertMovedOff(complete('1', at(SESSION_A, 3000)), '3', '1');
+  });
+
+  test('row 10: custom ids that differ only by prefix are different phases', () => {
+    writeCustomPhaseProject();
+    dropCurrentPhaseField();
+    begin('AUTH-01', at(SESSION_A, 0));
+    begin('PAY-01', at(SESSION_B, 1000));
+
+    assertMovedOff(complete('AUTH-01', at(SESSION_A, 2000)), 'PAY-01', 'AUTH-01');
   });
 });
 

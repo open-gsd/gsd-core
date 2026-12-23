@@ -8149,14 +8149,15 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         let stateContent = originalStateContent;
 
         // #6996: the claim can still name this phase while another begin-phase moved Current
-        // Position; warn before the transition below overwrites it.
-        const positionPhase = stateMod.readPositionPhase(ctx, originalStateContent);
-        if (!milestoneConflict && !stateAlreadyPast && positionPhase !== null && comparePhaseNum(positionPhase, phaseNum) !== 0) {
+        // Position; warn before the transition below overwrites it. A position that a completion
+        // moved carries no executing marker and is not warned about.
+        const positionPhase = stateMod.readPositionPhase(ctx, originalStateContent, true);
+        if (!milestoneConflict && !stateAlreadyPast && positionPhase !== null && comparePhaseNum(positionPhase, phaseNum, directoryContext) !== 0) {
           milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase);
           if (milestoneConflict) {
             const message =
-              `milestone lock conflict (#3311): STATE.md's Current Position names phase ${positionPhase} while phase ` +
-              `${phaseNum} is being completed, and a live milestone claim exists — verify Current Position before trusting it`;
+              `phase complete ${phaseNum} moves the STATE.md position off phase ${positionPhase}, which still shows ` +
+              `as executing, so run begin-phase for phase ${positionPhase} again or restore the position`;
             warnings.push(message);
             process.stderr.write(`[gsd-tools] WARNING: ${message}.\n`);
           }

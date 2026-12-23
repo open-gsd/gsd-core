@@ -35,7 +35,7 @@
  *   re-target its own claim). A null session key never counts as "same" as
  *   anything, so headless parallel phases are still detected. The one
  *   exception is checkMilestonePosition (advance-plan, and phase.complete
- *   when the position names another phase), which reports ANY live
+ *   when another phase still shows as executing), which reports ANY live
  *   claim/position phase mismatch regardless of session — a session's
  *   own legitimate re-targeting goes through begin-phase, which keeps the
  *   claim in sync, so a same-session mismatch is just as anomalous.
@@ -240,9 +240,10 @@ export function checkMilestonePosition(ctx: ProjectContext, positionPhase: strin
 }
 
 /**
- * phase.complete entry point (read-only check): a live claim for a DIFFERENT
- * phase held by a DIFFERENT session is a conflict. phase.complete never claims
- * — it ends work on a phase rather than starting it.
+ * phase.complete entry point: a live claim for a DIFFERENT phase held by a
+ * DIFFERENT session is a conflict. This check writes nothing; phase.complete's
+ * later checkMilestonePosition call refreshes a claim that matches the position.
+ * phase.complete never claims — it ends work on a phase rather than starting it.
  */
 export function checkMilestoneConflictForPhase(ctx: ProjectContext, phase: string, nowMs?: number): MilestoneConflict | null {
   requireProjectContext(ctx, 'checkMilestoneConflictForPhase');

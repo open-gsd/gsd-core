@@ -1247,11 +1247,17 @@ function unsummarizedPlansForPositionPhase(
   return scanOutstanding(phasesDir, retry.matches[0]);
 }
 
-/** The phase id `## Current Position` names; the milestone-lock checks compare the claim against it. */
-function readPositionPhase(ctx: ProjectContext, content: string): string | null {
+/**
+ * The phase id `## Current Position` names; the milestone-lock checks compare the claim against it.
+ * `executingOnly` (#6996): null unless the `Phase:` line carries the `— EXECUTING` marker, which
+ * begin-phase writes, advance-plan keeps and phase completion does not write.
+ */
+function readPositionPhase(ctx: ProjectContext, content: string, executingOnly = false): string | null {
   const body = stripFrontmatter(content);
   const scope = matchCurrentPositionSection(body) ?? body;
-  return parseProsePhaseField(stateExtractField(scope, 'Phase'), resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx)).phase;
+  const line = stateExtractField(scope, 'Phase');
+  if (executingOnly && !/—\s*EXECUTING\b/i.test(line ?? '')) return null;
+  return parseProsePhaseField(line, resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx)).phase;
 }
 
 function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
