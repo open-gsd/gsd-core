@@ -3033,6 +3033,24 @@ function quickCells() {
   return out;
 }
 
+/**
+ * The artifacts each quick host writes itself (ADR-6178 D5): the point from which each is there, and the mode it needs.
+ * LOOP_HOST_CONTRACT's core artifacts describe the phase loop: a quick task has a CONTEXT.md only under `--discuss`
+ * and never a UAT.md. An increment that adds a host, or a host's later cells, adds its artifacts here.
+ */
+const QUICK_HOST_ARTIFACTS = Object.freeze({
+  quick: Object.freeze([
+    Object.freeze({ artifact: 'CONTEXT.md', point: 'discuss:post', mode: 'discuss' }),
+    Object.freeze({ artifact: 'RESEARCH.md', point: 'plan:pre', mode: 'research' }),
+    Object.freeze({ artifact: 'PLAN.md', point: 'plan:post', mode: 'always' }),
+    Object.freeze({ artifact: 'SUMMARY.md', point: 'execute:post', mode: 'always' }),
+  ]),
+});
+
+/** The phase loop's core artifacts in the same form: each there from its step's last point, whatever the mode. */
+const PHASE_HOST_ARTIFACTS = Object.entries(HOST_ARTIFACT_EARLIEST_POINT_IDX)
+  .map(([artifact, idx]) => ({ artifact, point: POINT_ORDER[idx], mode: 'always' }));
+
 /** The cells (any host) that serve one hook's shape: its point, kind and, for a contribution, its target. */
 function cellsForShape(cells, hook, kind) {
   return cells.filter((c) => c.point === hook.point && c.kind === kind && (kind !== 'contribution' || c.into === hook.into));
@@ -3078,9 +3096,13 @@ function validateQuickShapes(cap, prefix, cells = quickCells()) {
 }
 
 /**
- * ADR-6178 D1: warnings for a capability whose `engines.gsd` admits a core on which one host's cell for an annotated
- * shape does not exist yet, though another host supports the shape there. That host skips the cell by design. A range
- * that admits a core older than every host's cell for the shape is validateQuickShapes's error, not a warning here.
+ * ADR-6178 D1, D3: warnings for a capability's annotated hooks of a valid shape.
+ *
+ * - A `query` gate: no core `check` verb answers for a quick task (src/check-command-router.cts refuses the quick
+ *   flags), so the gate always errors and follows its `onError`. The shape stays valid: a later check can answer it.
+ * - An `engines.gsd` that admits a core on which one host's cell for the shape does not exist yet, though another host
+ *   supports the shape there. That host skips the cell by design. A range that admits a core older than every host's
+ *   cell for the shape is validateQuickShapes's error, not a warning here.
  *
  * @param {object} cap
  * @param {ReadonlyArray<object>} [cells]  The quick cells (defaults to the generated contract joined with the table).
@@ -3091,12 +3113,19 @@ function collectQuickCellWarnings(cap, cells) {
     if (!cap || typeof cap !== 'object' || cap.role !== 'feature') return [];
     const all = cells || quickCells();
     const range = cap.engines && cap.engines.gsd;
-    if (typeof range !== 'string' || range.trim() === '') return [];
+    const hasRange = typeof range === 'string' && range.trim() !== '';
     const { semverSatisfies, compareSemverCore } = require('./semver-compare.cjs');
     const warnings = [];
     for (const { hook, kind, label } of annotatedHooks(cap)) {
       const serving = cellsForShape(all, hook, kind);
       if (serving.length === 0) continue;
+      if (kind === 'gate' && hook.check && typeof hook.check === 'object' && Object.prototype.hasOwnProperty.call(hook.check, 'query')) {
+        warnings.push('capability "' + cap.id + '" ' + label + ': no core check answers a query gate for a quick task yet, so check.query ' +
+          JSON.stringify(hook.check.query) + ' always errors there and ' +
+          (hook.onError === 'halt' ? 'onError "halt" stops every quick task' : 'onError "skip" lets every quick task pass') +
+          '; use a predicate gate, or remove "quick" from executionContexts');
+      }
+      if (!hasRange) continue;
       const earliest = serving.map((c) => c.since).sort(compareSemverCore)[0];
       if (olderCoreProbes(earliest).some((v) => semverSatisfies(v, range))) continue;
       for (const cell of serving.filter((c) => compareSemverCore(c.since, earliest) > 0)) {
@@ -3462,7 +3491,8 @@ function validateConsumesGlobal(capMap, quickCellList) {
   // #6533 (ADR-6178 D5): produces/consumes is checked per pool. The phase pool takes only steps that run in the phase
   // loop (field absent or listing "phase"), so a ["quick"] producer never satisfies a phase consumer. Each quick host
   // gets its own pool: the annotated steps at that host's cells, a producer counting for a consumer only when its cell
-  // runs whenever the consumer's does (gated on `always` or on the consumer's own mode).
+  // runs whenever the consumer's does (gated on `always` or on the consumer's own mode). The artifacts the host itself
+  // writes (QUICK_HOST_ARTIFACTS) count by the same rule.
   const phaseEntries = [];
   for (const [capId, cap] of capMap) {
     if (cap.role !== 'feature') continue;
@@ -3470,7 +3500,7 @@ function validateConsumesGlobal(capMap, quickCellList) {
       if (step && VALID_LOOP_POINTS.has(step.point) && runsInPhase(step)) phaseEntries.push({ capId, stepIdx, step, mode: 'always' });
     });
   }
-  const errors = checkConsumesPool(phaseEntries, '');
+  const errors = checkConsumesPool(phaseEntries, '', PHASE_HOST_ARTIFACTS);
   let cells = quickCellList;
   if (!Array.isArray(cells)) {
     try {
@@ -3489,7 +3519,7 @@ function validateConsumesGlobal(capMap, quickCellList) {
         if (cell) entries.push({ capId, stepIdx, step, mode: cell.mode });
       });
     }
-    errors.push(...checkConsumesPool(entries, ' in the ' + host + ' host'));
+    errors.push(...checkConsumesPool(entries, ' in the ' + host + ' host', QUICK_HOST_ARTIFACTS[host] || []));
   }
   return errors;
 }
@@ -3499,24 +3529,15 @@ function validateConsumesGlobal(capMap, quickCellList) {
  *
  * @param {Array<object>} entries
  * @param {string} where  Appended to the location in each message ('' for the phase pool).
+ * @param {ReadonlyArray<{artifact: string, point: string, mode: string}>} hostArtifacts  What the host itself writes.
  * @returns {string[]}
  */
-function checkConsumesPool(entries, where) {
+function checkConsumesPool(entries, where, hostArtifacts) {
   const errors = [];
-
-  // Build producedAtPoint: artifact → earliest POINT_ORDER index at which it is produced.
-  // Seed with host artifacts (C1: available from their step's :post point).
-  // Host-artifact entries are tagged {pointIdx, isHost:true} so they are never excluded by
-  // the self-consume check.
-  const producedAtPoint = Object.create(null);
-  for (const [artifact, postIdx] of Object.entries(HOST_ARTIFACT_EARLIEST_POINT_IDX)) {
-    if (artifact === '__proto__' || artifact === 'constructor' || artifact === 'prototype') continue;
-    producedAtPoint[artifact] = postIdx;
-  }
 
   // Build a richer per-artifact producer list for the self-consume check.
   // Each entry: { pointIdx, capId, stepIdx, mode } — identifies which cap+step produced the artifact.
-  // Host artifacts are seeded separately (no capId) and always satisfy the consume check.
+  // Host artifacts are looked up separately (no capId), so the self-consume check never excludes them.
   const capHookProducers = Object.create(null);
 
   // Add hook-produced artifacts from the pool.
@@ -3525,9 +3546,6 @@ function checkConsumesPool(entries, where) {
     for (const artifact of (step.produces || [])) {
       if (typeof artifact !== 'string') continue;
       if (artifact === '__proto__' || artifact === 'constructor' || artifact === 'prototype') continue;
-      if (producedAtPoint[artifact] === undefined || pointIdx < producedAtPoint[artifact]) {
-        producedAtPoint[artifact] = pointIdx;
-      }
       if (!capHookProducers[artifact]) capHookProducers[artifact] = [];
       capHookProducers[artifact].push({ pointIdx, capId, stepIdx: si, mode });
     }
@@ -3569,7 +3587,7 @@ function checkConsumesPool(entries, where) {
   // Now check every hook step's consumes.
   // Self-consume rule: a step H cannot satisfy its own consumes[A] from its own produces[A].
   // A is satisfiable for H iff:
-  //   (a) A is a host artifact with pointIdx <= stepPointIdx, OR
+  //   (a) A is a host artifact with pointIdx <= stepPointIdx whose mode runs whenever H's does, OR
   //   (b) A is produced by a DIFFERENT cap/step at pointIdx <= stepPointIdx whose mode runs whenever H's does.
   // "Different" means capId != H.capId OR stepIdx != H.stepIdx.
   for (const { capId, stepIdx: si, step, mode } of entries) {
@@ -3579,17 +3597,19 @@ function checkConsumesPool(entries, where) {
       if (typeof artifact !== 'string') continue;
 
       // Check host-artifact satisfaction first (never excluded by self-consume).
-      const hostIdx = HOST_ARTIFACT_EARLIEST_POINT_IDX[artifact];
-      const hostSatisfied = hostIdx !== undefined && hostIdx <= stepPointIdx;
+      const written = hostArtifacts.filter((a) => a.artifact === artifact && POINT_ORDER.indexOf(a.point) <= stepPointIdx);
+      const hostSatisfied = written.some((a) => a.mode === 'always' || a.mode === mode);
       if (hostSatisfied) continue;  // fast-path: host artifact is available
 
       // Check cap-hook producers, excluding this step itself and producers gated on another mode.
       const producers = (capHookProducers[artifact] || []).filter((p) => p.mode === 'always' || p.mode === mode);
       if (producers.length === 0) {
-        // Not a host artifact and never produced by any hook.
+        // No hook produces it, and the host does not, or only in a mode the step does not depend on.
         errors.push(
           prefix + ' step at point "' + step.point + '"' + where + ' consumes "' + artifact +
-          '" which is never produced by any host artifact or capability hook',
+          (written.length > 0
+            ? '" which the host writes only in ' + written[0].mode + ' mode, while this step runs without it too'
+            : '" which is never produced by any host artifact or capability hook'),
         );
         continue;
       }
@@ -4277,6 +4297,7 @@ module.exports = {
   collectReviewerWarnings,
   // #6533 (ADR-6178): executionContexts.
   collectQuickCellWarnings,
+  QUICK_HOST_ARTIFACTS,
   validateQuickShapes,
   validateExecutionContexts,
   collectReviewerWarningRecords,
