@@ -1536,7 +1536,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const text = flat(refresh());
     assert.match(text, /First run the pre-wave dependency check \(step 7b, `gsd-core\/references\/execute-phase-between-wave-reset\.md`\) on that wave's plans: in a plain run this is the only place it runs/,
       'the key-links check must see the plans the refresh actually dispatches');
-    assert.match(flat(read(path.join(__dirname, '..', 'gsd-core', 'references', 'execute-phase-between-wave-reset.md'))), /^7b\. \*\*Pre-wave dependency check \(waves 2\+ only\):\*\* A plain run \(no `WAVE_FILTER`\) skips this here: `wave-refresh\.md` step 5 runs it once, on the plans the refresh picked/,
+    assert.match(flat(read(path.join(__dirname, '..', 'gsd-core', 'references', 'execute-phase-between-wave-reset.md'))), /^7b\. \*\*Pre-wave dependency check \(waves 2\+ only\):\*\* A run without `WAVE_FILTER` skips this here: `wave-refresh\.md` step 5 runs it once, on the plans the refresh picked/,
       'step 7b itself must not run the check a second time in a plain run');
     assert.match(text, /\*\*Dispatch\*\* the earliest wave of the refreshed selection/, 'the earliest wave, never a later one');
     assert.match(text, /`cross_ai_delegation` over that wave's plans only/,
