@@ -374,6 +374,16 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
     assert.deepEqual(parseProgressPhaseCell(`[3. Build](#p3)${'['.repeat(4097)}`)?.id, '3');
   });
 
+  test('a run of emphasis marks names no phase at limit-1, limit and limit+1 (the mark pair is matched from the cell start only)', () => {
+    for (const limit of [64, 20000]) {
+      for (const n of [limit - 1, limit, limit + 1]) {
+        for (const unit of ['_', '*', '_2', '*2']) {
+          assert.equal(parseProgressPhaseCell(unit.repeat(n)), null, `${unit} x${n}`);
+        }
+      }
+    }
+  });
+
   test('a whole link is read through once; a nested opener, an unclosed url or a stray bracket is no link', () => {
     for (const [cell, id] of [
       ['[3](x)', '3'], ['[3. C](#p3)', '3'], ['[ 3](x)', '3'], ['3[ C](x)', '3'],
@@ -508,10 +518,13 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
         // Digit-led like `2_FA`; the workstream key is the directory context's upper-cased form of the id.
         ['3[Name](url)', 1, ['3Name'], ['3NAME'], ['3Name']],
         // The declared id decides the workstream key, whichever reading of the cell finds it; `2FA` and `2_FA` are both declared.
-        // The other readers take the cell grammar's reading: it keeps a closing `_` in the id and does not name a
-        // `Phase-1` or `PHASE-2FA` cell, which only the checklist grammar behind `roadmap_record` reads.
-        ['_2FA_ N', 1, ['2FA_'], ['2FA'], ['2FA_']],
-        ['_7B_ N', 1, ['7B_'], ['07B'], ['7B_']],
+        // The other readers take the cell grammar's reading: a mark pair around the id that opens the cell is emphasis
+        // and is dropped whole, and it does not name a `Phase-1` or `PHASE-2FA` cell, which only the checklist grammar
+        // behind `roadmap_record` reads.
+        ['_2FA_ N', 1, ['2FA'], ['2FA'], ['2FA']],
+        ['_7B_ N', 1, ['7B'], ['07B'], ['7B']],
+        ['_2_FA_ N', 1, ['2_FA'], ['2_FA'], ['2_FA']],
+        ['*3_X* N', 1, ['3_X'], ['3_X'], ['3_X']],
         ['Phase-1. N', null, [], ['PHASE-1'], ['Phase-1']],
         ['PHASE-2FA. N', null, [], ['PHASE-2FA'], ['PHASE-2FA']],
         ['2_FA. N', 1, ['2_FA'], ['2_FA'], ['2_FA']],

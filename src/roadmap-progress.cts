@@ -199,6 +199,8 @@ function stripPhaseCellDecoration(cell: string): string {
     // `*` cannot be part of an id, so a single one between a number (`3`, `3.1`, `3-01`) and the letter that follows is decoration or a
     // separator: `3*X` reads as phase 3 named `X`. `_` can be part of a custom id, so it stays: `3_X` is its own id, not phase 3.
     .replace(/^((?:Phase[ \t]+)?\d+(?:[.-]\d+)*)\*(?=[A-Za-z])/i, '$1 ')
+    // A mark pair around an id that opens the cell (`_2FA_ N`, `_2FA._ N`) goes as a pair, so the closing one is not left on the id.
+    .replace(/^([*_])(\d(?:[\w.-]*[A-Za-z0-9])?)([.:]?)\1(?=[.:]?(?:\s|$))/, '$2$3')
     .replace(/^[*_]+/, '')
     .replace(/(?<=[\d.:])[*_]+(?=\s|$)/g, '')
     .trim();
