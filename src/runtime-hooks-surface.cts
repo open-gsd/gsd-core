@@ -906,23 +906,9 @@ interface RewriteOpts {
 // works in every environment sharing the config root.
 const CHAIN_RUNNER_COMMAND = /^"\$\(for n in [\s\S]*?printf '%s' "\$n" && break; done\)"\s+\S/;
 const RESOLVER_RUNNER_COMMAND = /^(?:"[^"]*bash(\.exe)?"|bash)\s+"[^"]*gsd-node-runner\.sh"\s+"[^"]*"\s+\S/;
-// #6810 — the pre-fix chain's PATH slot was `"$(command -v node)"`, which under
-// bash POSIX mode answers "$PWD/./node" for a `.`/empty PATH entry. A chain
-// still carrying it is legacy: the rewriter re-projects it onto the current
-// runner token (hook commands and the GSD-managed statusLine alike).
-const LEGACY_CHAIN_PATH_SLOT = '"$(command -v node)"';
-const CHAIN_WITH_SCRIPT = /^("\$\(for n in [\s\S]*?printf '%s' "\$n" && break; done\)")\s+(?:("([^"]+)")|('([^']+)')|(\S+))\s*$/;
-
-function matchLegacyCommandVChain(command: string): { scriptToken: string; scriptPath: string } | null {
-  const m = command.trim().match(CHAIN_WITH_SCRIPT);
-  if (!m || !m[1].includes(LEGACY_CHAIN_PATH_SLOT)) return null;
-  const scriptToken = m[2] || m[4] || m[6] || '';
-  const scriptPath = m[3] || m[5] || m[6] || '';
-  return scriptPath ? { scriptToken, scriptPath } : null;
-}
 
 function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: string, opts?: RewriteOpts): boolean {
-  if (!settings || !runnerToken) return false;
+  if (!settings || !settings.hooks || !runnerToken) return false;
   if (!opts) opts = {};
   const platform = opts.platform || process.platform;
   const usePowerShell = usesPowerShellHookShell({ platform, runtime: opts.runtime });
@@ -932,7 +918,7 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
   // chain when a PowerShell statusLine reaches a POSIX host (shared config root).
   const statusLine = (settings as { statusLine?: HookEntry }).statusLine;
   const statusLineGroups: HookGroup[] = statusLine && typeof statusLine.command === 'string'
-    && (usePowerShell || POWERSHELL_STATUSLINE_COMMAND.test(statusLine.command) || matchLegacyCommandVChain(statusLine.command) !== null)
+    && (usePowerShell || POWERSHELL_STATUSLINE_COMMAND.test(statusLine.command))
     ? [{ hooks: [statusLine] }]
     : [];
   const toPowerShell = (h: HookEntry, scriptPath: string): string | null => (
@@ -949,9 +935,7 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
     if (h.shell === 'powershell' && !usePowerShell) delete h.shell;
     changed = true;
   };
-  // A settings.json with only a statusLine (no `hooks` key) still converges it.
-  const hookGroups = settings.hooks && typeof settings.hooks === 'object' ? Object.values(settings.hooks) : [];
-  for (const entries of [...hookGroups, statusLineGroups]) {
+  for (const entries of [...Object.values(settings.hooks), statusLineGroups]) {
     if (!Array.isArray(entries)) continue;
     for (const entry of entries) {
       if (!entry || !Array.isArray(entry.hooks)) continue;
@@ -999,20 +983,6 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
             const resolverScript = resolver[1] || resolver[2] || '';
             if (!isManagedHookBasename(resolverScript, { surface: 'settings-json' })) continue;
             assign(h, toPowerShell(h, resolverScript));
-            continue;
-          }
-        }
-        if (!usePowerShell) {
-          const legacyChain = matchLegacyCommandVChain(trimmed);
-          if (legacyChain) {
-            if (!isManagedHookBasename(legacyChain.scriptPath, { surface: 'settings-json' })) continue;
-            assign(h, projectLegacySettingsHookCommand({
-              runnerToken,
-              scriptPath: legacyChain.scriptPath,
-              scriptToken: legacyChain.scriptToken,
-              runtime: opts.runtime || 'generic',
-              platform,
-            }));
             continue;
           }
         }

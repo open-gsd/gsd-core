@@ -357,64 +357,8 @@ describe('#3662 runtime-resolving managed hook runners', () => {
       );
     });
 
-    // #6810: the chain as installed before the PATH slot became an absolute-entry
-    // walk. It still resolves node, but `command -v node` answers "$PWD/./node"
-    // under bash POSIX mode, so it is legacy and must be re-projected.
-    const legacyChain = (script) => `"$(for n in "${FOREIGN_NODE}" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "\${n#/}" != "$n" ] || [ "\${n#?:}" != "$n" ]; } && printf '%s' "$n" && break; done)" "${script}"`;
-    const rewriteDarwin = (settings) => hooksSurface.rewriteLegacyManagedNodeHookCommands(
-      settings,
-      hooksSurface.buildNodeRunnerChainToken(),
-      { platform: 'darwin', runtime: 'claude' },
-    );
-
-    test('a legacy command -v chain hook is re-projected onto the current runner token', () => {
-      const settings = settingsWith([legacyChain('/home/u/.claude/hooks/gsd-prompt-guard.js')]);
-      assert.equal(rewriteDarwin(settings), true, 'legacy chain survived the update');
-      const command = settings.hooks.PreToolUse[0].hooks[0].command;
-      assert.ok(!command.includes('command -v node'), `command -v survived: ${command}`);
-      assert.equal(command, `${hooksSurface.buildNodeRunnerChainToken()} "/home/u/.claude/hooks/gsd-prompt-guard.js"`);
-      assert.equal(rewriteDarwin(settings), false, 'the re-projected chain churned on the second run');
-    });
-
-    test('a legacy command -v chain GSD statusLine is re-projected; hooks alongside it too', () => {
-      const settings = settingsWith([legacyChain('/home/u/.claude/hooks/gsd-read-guard.js')]);
-      settings.statusLine = { type: 'command', command: legacyChain('/home/u/.claude/hooks/gsd-statusline.js') };
-      assert.equal(rewriteDarwin(settings), true);
-      assert.equal(
-        settings.statusLine.command,
-        `${hooksSurface.buildNodeRunnerChainToken()} "/home/u/.claude/hooks/gsd-statusline.js"`,
-      );
-      assert.ok(!settings.hooks.PreToolUse[0].hooks[0].command.includes('command -v node'));
-      assert.equal(settings.statusLine.type, 'command');
-    });
-
-    test('a legacy command -v chain GSD statusLine is re-projected when settings.json has no hooks key', () => {
-      const settings = { statusLine: { type: 'command', command: legacyChain('/home/u/.claude/hooks/gsd-statusline.js') } };
-      assert.equal(rewriteDarwin(settings), true, 'a statusLine-only settings.json was skipped');
-      assert.equal(
-        settings.statusLine.command,
-        `${hooksSurface.buildNodeRunnerChainToken()} "/home/u/.claude/hooks/gsd-statusline.js"`,
-      );
-      assert.equal('hooks' in settings, false, 'the rewriter invented a hooks key');
-      assert.equal(rewriteDarwin(settings), false, 'the re-projected statusLine churned on the second run');
-      const userOwned = { statusLine: { type: 'command', command: legacyChain('/home/u/my-status.js') } };
-      assert.equal(rewriteDarwin(userOwned), false, 'a user statusLine without hooks was touched');
-    });
-
-    test('a user-authored statusLine is left alone, chain-shaped or not', () => {
-      for (const command of [
-        'node /home/u/my-status.js',
-        legacyChain('/home/u/my-status.js'),
-        `"/usr/bin/node" "/home/u/my-status.js"`,
-      ]) {
-        const settings = { statusLine: { type: 'command', command }, hooks: {} };
-        assert.equal(rewriteDarwin(settings), false, command);
-        assert.equal(settings.statusLine.command, command);
-      }
-    });
-
     test('rewriter is idempotent and leaves resolving shapes alone', () => {
-      const chainCommand = `${hooksSurface.buildNodeRunnerChainToken()} "/home/u/.claude/hooks/gsd-statusline.js"`;
+      const chainCommand = `"$(for n in "${FOREIGN_NODE}" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "\${n#/}" != "$n" ] || [ "\${n#?:}" != "$n" ]; } && printf '%s' "$n" && break; done)" "/home/u/.claude/hooks/gsd-statusline.js"`;
       const resolverCommand = `bash "/home/u/.claude/hooks/${RESOLVER_HOOK}" "${FOREIGN_NODE}" "/home/u/.claude/hooks/gsd-statusline.js"`;
       const settings = settingsWith([chainCommand, resolverCommand]);
       const changed = hooksSurface.rewriteLegacyManagedNodeHookCommands(
