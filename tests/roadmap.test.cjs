@@ -3022,6 +3022,62 @@ describe('#6169: plan-row insertion and count rewrite use the detection scope', 
     assert.ok(out.includes('- [ ] 12-03-PLAN.md'), out);
   });
 
+  test('a `Plans:` line inside a fence is not the list: rows go under the **Plans:** summary', () => {
+    const fence = ['```md', '# x', 'Plans:', '```'];
+    const out = run(['# ROADMAP', '', '### Phase 12: Test phase', '', '**Plans:** 3 plans', '- [ ] 12-01-PLAN.md', '', '#### Example', '', ...fence, ''].join('\n'));
+    assert.ok(out.includes(`\n${fence.join('\n')}\n`), `the fence must be unchanged\n${out}`);
+    assert.ok(indexOfLine(out, '- [ ] 12-02-PLAN.md') < indexOfLine(out, '#### Example'), out);
+    assert.ok(indexOfLine(out, '- [ ] 12-03-PLAN.md') < indexOfLine(out, '#### Example'), out);
+  });
+
+  test('a plain `Plans:` count inside a fence is left alone, and the real one keeps its comment', () => {
+    const out = run(['# ROADMAP', '', '### Phase 12: Test phase', '', '```md', 'Plans: 9 plans', '```', '', 'Plans: 3 plans <!-- keep -->', ''].join('\n'));
+    assert.ok(lines(out).includes('Plans: 9 plans'), out);
+    assert.ok(lines(out).includes('Plans: 0/3 plans executed <!-- keep -->'), out);
+  });
+
+  test('a ragged table under a sub-heading does not block the count rewrite', () => {
+    const out = run(phase12(['**Plans:** 3 plans', ''], ['#### Notes', '', '| a | b |', '|---|---|', '| 1 |', ''].join('\n')));
+    assert.ok(lines(out).includes('**Plans:** 0/3 plans executed'), out);
+  });
+
+  for (const heading of ['#### Phase 12 Success Criteria', '#### Phase goals']) {
+    test(`the phase's own sub-heading \`${heading}\` does not end its scope`, () => {
+      const out = run(phase12(['**Plans:** 3 plans', '', heading, '', '- it works', '']));
+      assert.equal(lines(out).filter((l) => l.includes('12-01-PLAN.md')).length, 1, `12-01 must not be inserted twice\n${out}`);
+      assert.ok(indexOfLine(out, '12-03-PLAN.md') > indexOfLine(out, heading), out);
+    });
+  }
+
+  test('(control) a deeper heading of another phase still ends the scope', () => {
+    for (const heading of ['#### Phase 13: Next', '#### Phase AUTH: Login']) {
+      const out = run(`# ROADMAP\n\n### Phase 12: Test phase\n\n**Plans:** 3 plans\n\n${heading}\n\nPlans:\n`);
+      assert.ok(indexOfLine(out, '12-03-PLAN.md') < indexOfLine(out, heading), out);
+    }
+  });
+
+  // Ticks and drops read the scope detection and insertion read, so a list past a fenced `# Phase` line gets all four.
+  test('past a fenced `# Phase N` line, completed rows are ticked and the row of a deleted plan is dropped', () => {
+    plans('12-test-phase', '12-01-SUMMARY.md', '12-03-SUMMARY.md');
+    const roadmap = phase12(['**Plans:** 3 plans', '', '```bash', '# Phase 3 check', '```', '']).replace('- [ ] 12-02-PLAN.md', '- [ ] 12-02-PLAN.md\n- [ ] 12-09-PLAN.md');
+    const out = run(roadmap);
+    const rows = lines(out).filter((l) => l.startsWith('- ['));
+    assert.deepEqual([...rows].sort(), ['- [ ] 12-02-PLAN.md', '- [x] 12-01-PLAN.md', '- [x] 12-03-PLAN.md'], out);
+  });
+
+  test('a CRLF roadmap gets the row in the `Plans:` list and one line-ending style', () => {
+    const out = run(phase12(['**Plans:** 3 plans', '', '#### Success Criteria', '', '- it works', '']).replace(/\n/g, '\r\n'));
+    assert.equal(new Set(out.match(/\r?\n/g)).size, 1, JSON.stringify(out));
+    assert.ok(indexOfLine(out, '12-03-PLAN.md') > indexOfLine(out, 'Success Criteria'), out);
+    assert.ok(out.includes('**Plans:** 0/3 plans executed'), out);
+  });
+
+  test('`###Phase 12` with no space is not a Markdown heading: declines, file unchanged', () => {
+    const roadmap = '# ROADMAP\n\n###Phase 12: Test phase\n\n**Plans:** 3 plans\n';
+    assert.equal(run(roadmap), roadmap);
+    assert.equal(lastOutput.updated, false);
+  });
+
   test('(control) a phase absent from ROADMAP.md is a no-op: declines, file unchanged', () => {
     const roadmap = ['# ROADMAP', '', '### Phase 13: Other phase', '', '**Plans:** 1 plans', '', 'Plans:', '', '- [ ] 13-01-PLAN.md', ''].join('\n');
     const out = run(roadmap);

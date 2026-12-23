@@ -2456,8 +2456,7 @@ function maskArchivedDetails(content: string, ctx: ProjectContext): { visible: s
  *
  * `levelBounded: true` instead keeps the phase's own non-phase `####` sub-sections
  * (a plan list under a sub-heading) in the body, still ending at the next heading
- * that opens another phase, of any level. Serves the presence check and the
- * plan-row tick writer.
+ * that opens another phase, of any level.
  */
 function withPhaseSection(
   content: string,
@@ -2478,8 +2477,9 @@ function withPhaseSection(
 /**
  * #6169: the one phase scope `roadmap update-plan-progress` detects, inserts,
  * counts, ticks and drops plan rows in. It is `withPhaseSection(..., true)` with
- * two differences: the cut at a deeper phase heading reads `tokenizeHeadings`, so
- * a fenced `# Phase 3 check` line does not end the scope, and the heading is
+ * two differences: the cut at a deeper phase heading reads `tokenizeHeadings` and
+ * needs another phase's id, so neither a fenced `# Phase 3 check` line nor the
+ * phase's own `#### Phase 12 Success Criteria` ends the scope, and the heading is
  * matched by `phaseSource`, the phase-id source the caller built with its
  * directory context, so a custom id such as `SETUP-2` stays literal (#5186).
  * Only that verb calls it; `withPhaseSection` keeps its semantics for the rest.
@@ -2491,7 +2491,8 @@ function withPlanProgressScope(
 ): string {
   const headingRe = new RegExp(`^\\s*(?:\\[[^\\]]{1,200}\\]\\s*)?Phase\\s+${phaseSource}(?=[\\s:(]|$)`, 'i');
   const ownBody = (body: string): string => {
-    const deeper = tokenizeHeadings(body).find((h) => /^(?:\[[^\]\n]{1,200}\][ \t]*)?Phase\s+\S/.test(h.text));
+    // Another phase's heading: an id with a digit, or a custom id before its colon (`Phase AUTH:`), never `Phase goals`.
+    const deeper = tokenizeHeadings(body).find((h) => /^(?:\[[^\]\n]{1,200}\][ \t]*)?Phase\s+(?:\S*\d|[\w-]+:)/.test(h.text) && !headingRe.test(h.text));
     return deeper === undefined ? edit(body) : edit(body.slice(0, deeper.offset)) + body.slice(deeper.offset);
   };
   return withSection(content, (h: HeadingToken) => headingRe.test(h.text), ownBody, { levelBounded: true });

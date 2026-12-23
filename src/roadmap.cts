@@ -32,7 +32,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
-const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPlanProgressScope, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey } = roadmapParserModule;
+const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPlanProgressScope, blankFencesAndComments, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey } = roadmapParserModule;
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
@@ -1438,7 +1438,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   // "a writable roadmap representation of THIS phase was found", never to "any
   // byte moved". On a checklist-form ROADMAP (`- [ ] **Phase N: …**`, the
   // roadmapper's own summary-checklist form) every phase-targeted grammar
-  // below requires an ATX `#{2,4} Phase N` heading and therefore finds
+  // below requires an ATX `Phase N` heading and therefore finds
   // nothing; the Progress-table row is the only other writable target, and
   // when its Phase cell does not match `phaseCellRe` (e.g. a word-prefixed
   // `Phase 68` cell — deliberately unrecognized on the read side too,
@@ -1622,8 +1622,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // regex that replaced to end of line onto the PlanningDoc `boldField`
     // write seam. `withPlanProgressScope` scopes the match to phase N's OWN
     // detail section and hands the callback its body only (the lines after the
-    // heading, up to the next phase heading; the heading line is not part of
-    // it). The callback below runs parse -> classify -> (maybe) mutate ->
+    // heading, up to the next phase heading or the next heading of the same or a
+    // higher level; the heading line is not part of it). The callback below runs parse -> classify -> (maybe) mutate ->
     // serialize entirely within that body, mirroring phase.cts's `writePlansField`.
     const planCountText = isComplete
       ? `${summaryCount}/${planCount} plans complete`
@@ -1699,7 +1699,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // #6169: the level-bounded, fence-aware phase scope, so a `####` sub-heading or a
     // fenced `#` line inside the phase no longer ends it early; `phasePattern` keeps a
     // custom id (`SETUP-2`) literal (#5186).
-    roadmapContent = withPlanProgressScope(roadmapContent, phasePattern, (sectionText: string): string => {
+    const rewritePlanCount = (sectionText: string): string => {
       // The body starts on the line after the heading, so a `---` rule there would sit
       // at byte 0 and parse as a frontmatter fence. A leading newline keeps the parse
       // reading it as body text; it is stripped from the serialized result below.
@@ -1721,7 +1721,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
         // `isTemplatePlaceholder` above already keeps caller-side rather
         // than seam grammar, so the fallback lives here, not in
         // planning-document.cts.
-        const plainMatch = sectionText.match(/^([ \t]*)Plans:([ \t]*)([^\r\n]*)$/m);
+        const plainAt = blankFencesAndComments(sectionText).search(/^[ \t]*Plans:/m);
+        const plainMatch = plainAt < 0 ? null : sectionText.slice(plainAt).match(/^([ \t]*)Plans:([ \t]*)([^\r\n]*)$/m);
         if (!plainMatch) {
           // No `**Plans:**`/`**Plans**:`/plain `Plans:` line in this phase's
           // own section — nothing to write; not a failure (mirrors the old
@@ -1739,8 +1740,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
         }
         const plainSuffix = plainCountPrefixLen >= 0 ? reconcilePendingClause(plainValue.slice(plainCountPrefixLen)) : '';
         const newPlainLine = `${indent}Plans:${spacing}${planCountText}${plainSuffix}`;
-        const start = plainMatch.index ?? sectionText.indexOf(whole);
-        return sectionText.slice(0, start) + newPlainLine + sectionText.slice(start + whole.length);
+        return sectionText.slice(0, plainAt) + newPlainLine + sectionText.slice(plainAt + whole.length);
       }
       const current = readNode(parsed.value, fieldId);
       if (!current.ok) {
@@ -1779,6 +1779,19 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
         return sectionText;
       }
       return out.value.slice(1);
+    };
+    roadmapContent = withPlanProgressScope(roadmapContent, phasePattern, (body: string): string => {
+      // `serialize` refuses a text that holds any unreadable node, so only the part (between
+      // two headings) that holds the field is parsed for the write: a ragged table under
+      // another sub-heading does not block the count.
+      const starts = [0, ...tokenizeHeadings(body).map((h) => h.offset)];
+      for (let i = 0; i < starts.length; i++) {
+        const end = starts[i + 1] ?? body.length;
+        const part = body.slice(starts[i], end);
+        const doc = parsePlanningDoc(`\n${part}`, 'ROADMAP.md');
+        if (doc.ok && findField(doc.value, 'Plans')) return body.slice(0, starts[i]) + rewritePlanCount(part) + body.slice(end);
+      }
+      return rewritePlanCount(body);
     });
 
     // If complete: check checkbox
@@ -1848,7 +1861,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     };
     const fallbackTicked = new Set<string>();
     const tickPlanRow = (text: string, planId: string): string => {
-      // levelBounded: a row under the phase's own `#### Plans` sub-heading ticks too.
+      // A row under the phase's own `#### Plans` sub-heading ticks too.
       const out = editPhaseScopes(text, (scope) => coreUtils.tickAnchoredPlanRow(scope, planId));
       if (out !== text) return out;
       // A located scope without the row: a row no sibling phase owns (under a non-phase heading) is still this phase's.
@@ -1935,14 +1948,18 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
 
       const sortedMissing = [...missingPlans].sort();
       const newRows = sortedMissing.map(p => `- [ ] ${p}`).join('\n');
-      const inserter = (match: string) => `${match}\n${newRows}`;
 
       // Archived `<details>` blocks are already hidden (maskArchivedDetails), so
       // archived duplicate phase headings cannot receive rows. #6169: rows go into the
       // phase's heading scope only (a phase found only by its checklist bullet gets none).
       const withRows = withPlanProgressScope(roadmapContent, phasePattern, (scope: string): string => {
-        const regionA = scope.replace(insertRowsPatternA, inserter);
-        return regionA !== scope ? regionA : scope.replace(insertRowsPatternB, inserter);
+        // The anchor is found on a same-length copy with fences and comments blanked: a
+        // `Plans:` line in an example is not the list.
+        const visible = blankFencesAndComments(scope);
+        const anchor = insertRowsPatternA.exec(visible) ?? insertRowsPatternB.exec(visible);
+        if (!anchor) return scope;
+        const end = anchor.index + anchor[0].length;
+        return `${scope.slice(0, end)}\n${newRows}${scope.slice(end)}`;
       });
       if (withRows !== roadmapContent) {
         roadmapContent = withRows;
