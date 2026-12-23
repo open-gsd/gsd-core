@@ -1191,6 +1191,7 @@ describe('#6943: the phase evidence is committed whichever file the phase has', 
         const { root, planning, phaseDir } = repository(t, config, files);
         const tracking = ['ROADMAP.md', 'STATE.md', 'REQUIREMENTS.md'];
         for (const name of tracking) fs.writeFileSync(path.join(planning, name), '# after\n');
+        fs.writeFileSync(path.join(phaseDir, 'GATES-notes.json'), '{}\n');
         const fence = shippedFence(['execute-phase.md'], 'complete phase execution')
           .replaceAll('{X}', '1').replaceAll('{phase_dir}', posix(phaseDir))
           .replaceAll('{roadmap_path}', posix(path.join(planning, 'ROADMAP.md')))
@@ -1204,7 +1205,7 @@ describe('#6943: the phase evidence is committed whichever file the phase has', 
         assert.deepEqual(committed(root), [
           ...tracking.map((name) => `.planning/${name}`), ...evidence.map((name) => `.planning/phases/01-alpha/${name}`),
         ].sort());
-        assert.deepEqual(dirty(root), []);
+        assert.deepEqual(dirty(root), ['?? .planning/phases/01-alpha/GATES-notes.json'], 'a file that only resembles the record stays out');
       });
     }
 
