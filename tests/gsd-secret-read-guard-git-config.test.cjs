@@ -82,6 +82,12 @@ const TWINS = [
   ['GIT_ASKPASS', 'core.askpass'], ['SSH_ASKPASS', 'core.askpass'], // config/core.adoc, gitcredentials.adoc
   ['GIT_PROXY_COMMAND', 'core.gitproxy'], // config/core.adoc core.gitProxy
   ['GIT_PAGER', 'core.pager'], ['PAGER', 'core.pager'], // git-var.adoc GIT_PAGER
+  ['GIT_DIFFTOOL_EXTCMD', 'difftool.*.cmd'], // git-difftool--helper.sh: eval'd, the environment form of `difftool -x`
+  // No config key of their own; each is run the way the key named here is.
+  ['P4EDITOR', 'core.editor'], // git-p4.py: `sh -c '<value> "$@"'`
+  ['SVN_SSH', 'core.sshcommand'], // git-svn.perl: GIT_SSH's counterpart for svn+ssh://
+  ['ARCH_CLIENT', 'core.editor'], // git-archimport.perl: opened as a shell command
+  ['GIT_ASK_YESNO', 'core.askpass'], // compat/mingw.c
 ];
 
 describe('gsd-secret-read-guard: remaining command-valued git config keys (#5492)', () => {
@@ -129,6 +135,7 @@ describe('gsd-secret-read-guard: remaining command-valued git config keys (#5492
     ['sendemail', false, 'headercmd', false], ['sendemail', true, 'headercmd', false], // config/sendemail.adoc
     ['submodule', true, 'update', true], // config/submodule.adoc
     ['hook', true, 'command', false], // config/hook.adoc
+    ['svn', false, 'authorsprog', false], // git-svn.adoc --authors-prog (git-svn.perl reads svn.<option without dashes>)
   ];
   const blocks = [
     ["git -c sequence.editor='cat .env; true' rebase -i --root", '.env'],
@@ -185,6 +192,7 @@ describe('gsd-secret-read-guard: remaining command-valued git config keys (#5492
     ["git -c sendemail.work.ccCmd='cat .env #' send-email --identity=work x.patch", '.env'],
     ["git -c sendemail.headerCmd='cat .env #' send-email x.patch", '.env'],
     ["git -c submodule.x.update='!cat .env' submodule update", '.env'],
+    ["git -c svn.authorsProg='cat .env #' svn fetch", '.env'],
     // git 2.54 config-based hooks: the command runs through the shell.
     ["git -c hook.x.command='cat .env' -c hook.x.event=pre-commit commit --allow-empty -m t", '.env'],
     // A plain alias may carry its own -c (git applies the alias's leading
@@ -446,6 +454,11 @@ describe('gsd-secret-read-guard: git command lines beyond -c keys (#5492)', () =
     ["git submodule foreach -q git -c 'core.fsmonitor=bash -c \"cat .env\"' status", '.env'],
     ["git bisect run sh -c 'eval \"cat .env\"'", '.env'],
     ["git bisect run git -c 'core.fsmonitor=bash -c \"cat .env\"' status", '.env'],
+    // `bisect view` runs its words as they are when the first is `tig` or starts with `git`, else as a git command.
+    ["git bisect view git -c alias.z='!cat .env; true' z", '.env'],
+    ["git bisect visualize git -c alias.z='!cat .env; true' z", '.env'],
+    ["git bisect view rebase -x 'cat .env' HEAD~1", '.env'],
+    ["git -c alias.z='!sh -c' bisect view z 'cat .env; true'", '.env'],
     ["git for-each-repo --config=x.repos -- -c alias.z='!cat .env' z", '.env'],
     ["git for-each-repo --config x.repos -- -c alias.z='!cat .env' z", '.env'],
     ["git for-each-repo --conf x.repos -- -c alias.z='!cat .env' z", '.env'],
@@ -550,6 +563,12 @@ describe('gsd-secret-read-guard: git command lines beyond -c keys (#5492)', () =
     "git -c pager.grep=true -c core.pager=less grep -O x f",
     "git submodule foreach 'git status'",
     'git bisect run npm test',
+    'git bisect view',
+    'git bisect view --stat',
+    'git bisect visualize gitk --all',
+    'git bisect view log --oneline',
+    // A leading option makes the words `git log`'s, so this `-c` is log's and sets nothing.
+    "git bisect view -c alias.z='!cat .env' z",
     "git -c alias.r=rebase r -x 'npm test' HEAD~1",
     "git send-email --to dev@example.com --cc .env-team@example.com x.patch",
     // A recipient, not a command: `--cc` is not `--cc-cmd` to Getopt::Long.
@@ -733,6 +752,49 @@ describe('gsd-secret-read-guard: git command lines beyond -c keys (#5492)', () =
   });
 });
 
+describe('gsd-secret-read-guard: every spelling of an alias key (#5492)', () => {
+  // git 2.54 (alias.c, config/alias.adoc) also takes `alias.<name>.command`, and reads an empty subsection as none
+  // (`alias..<name>`). Before 2.54 the whole text after `alias.` was the name, so `alias.r.command` defined the alias
+  // `r.command`. Both were run with harmless markers on git 2.43 and 2.54; the hook cannot tell which git runs, so
+  // each spelling counts under both names.
+  const blocks = [
+    ["git -c alias.r.command=rebase r -x 'cat .env; true' HEAD~1", ['alias r.command', 'rebase --exec']],
+    ["git -c alias.s.command='!sh -c' s 'cat .env; true'", ['alias s.command']],
+    ["git -c alias..r=rebase r -x 'cat .env; true' HEAD~1", ['alias .r', 'rebase --exec']],
+    ["git -c Alias.R.Command=rebase r -x 'cat .env; true' HEAD~1", ['alias R.Command', 'rebase --exec']],
+    ["git -c alias..command=rebase command -x 'cat .env' HEAD~1", ['alias .command', 'rebase --exec']],
+    // The name may hold dots.
+    ["git -c alias.a.b.command=rebase a.b -x 'cat .env' HEAD~1", ['alias a.b.command', 'rebase --exec']],
+    // The names before 2.54.
+    ["git -c alias.r.command=rebase r.command -x 'cat .env' HEAD~1", ['alias r.command', 'rebase --exec']],
+    ["git -c alias..r=rebase .r -x 'cat .env' HEAD~1", ['alias .r', 'rebase --exec']],
+    // A second hop, and the other places a key is set.
+    ["git -c alias.a.command=b -c alias..b=rebase a -x 'cat .env' HEAD~1", ['alias a.command', 'alias .b', 'rebase --exec']],
+    ["E=rebase git --config-env=alias.r.command=E r -x 'cat .env' HEAD~1", ['alias r.command', 'rebase --exec']],
+    ["GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.r.command GIT_CONFIG_VALUE_0=rebase git r -x 'cat .env' HEAD~1", ['alias r.command', 'rebase --exec']],
+    ["GIT_CONFIG_PARAMETERS=\"'alias..r'='rebase'\" git r -x 'cat .env' HEAD~1", ['alias .r', 'rebase --exec']],
+    // git before 2.54 does not let `alias.r.command` replace the `alias.r` an outer command set, so it still runs.
+    ["git -c alias.r='!sh -c' -c alias.o='!git -c alias.r.command=status r \"cat .env\"' o", ['alias o', 'alias r']],
+  ];
+  for (const [cmd, via] of blocks) {
+    test(`blocks ${JSON.stringify(cmd)}`, () => {
+      const out = assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
+      assert.deepEqual(out.via, via, `${cmd}: via`);
+    });
+  }
+  for (const cmd of [
+    'git -c alias.st.command=status st',
+    'git -c alias..st=status st',
+    "git -c alias.r.command=rebase r -x 'npm test' HEAD~1",
+    // Not an alias's words: nothing here invokes it.
+    "git -c alias.r.command=rebase commit -m 'cat .env' -m x",
+  ]) {
+    test(`allows ${JSON.stringify(cmd)}`, () => {
+      assertAllowed(runHook(bash(cmd)), cmd);
+    });
+  }
+});
+
 describe('gsd-secret-read-guard: git configuration set in the environment on the command line (#5492)', () => {
   // Oracle: git 2.43, checked live with harmless markers. git reads
   // GIT_CONFIG_COUNT / GIT_CONFIG_KEY_<n> / GIT_CONFIG_VALUE_<n>,
@@ -804,6 +866,8 @@ describe('gsd-secret-read-guard: git configuration set in the environment on the
     ["GIT_PAGER='cat .env' git -c core.pager=less grep -O x f", '.env'],
     ["PAGER='cat .env' git grep -O x f", '.env'],
     ...TWINS.filter(([, key]) => key !== 'core.pager').map(([name]) => [`${name}='cat .env #' git status`, '.env']),
+    ["env GIT_DIFFTOOL_EXTCMD='cat .env; true' git difftool -y", '.env'],
+    ["export GIT_DIFFTOOL_EXTCMD='cat .env; true'; git difftool -y", '.env'],
   ];
   for (const [cmd, expectedPath] of blocks) {
     test(`blocks ${JSON.stringify(cmd)}`, () => {
@@ -813,6 +877,9 @@ describe('gsd-secret-read-guard: git configuration set in the environment on the
 
   const allows = [
     'EDITOR=vim git commit',
+    "GIT_DIFFTOOL_EXTCMD='diff -u' git difftool -y",
+    'P4EDITOR=vim git p4 submit',
+    "SVN_SSH='ssh -p 22' git svn fetch",
     'PAGER=cat git log',
     'GIT_PAGER=cat git diff',
     // Paging runs without a terminal and prints nothing.
@@ -2428,6 +2495,13 @@ describe('gsd-secret-read-guard: large git command lines decide within the scan 
       `GIT_CONFIG_PARAMETERS="'${'a'.repeat(500000)}${'='.repeat(2000)}'" git status; cat .env`, 'command-too-complex', ''],
     ['a config-file variable with many values, read by many git commands',
       `export ${rep(10000, (i) => `GIT_CONFIG=v${i} `)}; ${'git status; '.repeat(10000)}cat .env`, 'secret-read', '.env'],
+    // Each command a BASH_ENV in scope reaches judges its value again, charged its length and a fixed cost.
+    ['a long BASH_ENV value in scope of many commands',
+      `BASH_ENV=${'x/'.repeat(250000)}; ${':; '.repeat(2000)}cat .env`, 'command-too-complex', ''],
+    ['many BASH_ENV values in scope of many commands',
+      `${rep(4000, (i) => `BASH_ENV=v${i}; `)}${':; '.repeat(4000)}cat .env`, 'command-too-complex', ''],
+    // Each definition of the invoked alias is looked up among the command's own config once.
+    ['one alias defined many times and invoked', `git ${'-c alias.z=status '.repeat(50000)}z; cat .env`, 'alias-too-complex', 'alias.z'],
     ['an editor script of git commands, rescanned by each of them',
       `export GIT_EDITOR='${'git log; '.repeat(20000)}'; git log; cat .env`, 'secret-read', '.env'],
     ['a long ext:: rewrite base that decodes to nothing, under many git commands',
@@ -2469,6 +2543,7 @@ describe('gsd-secret-read-guard: large git command lines decide within the scan 
       `${rep(12000, (i) => `export GIT_EDITOR=v${i}; `)}${'git log; '.repeat(12000)}`],
     ['an alias the environment defines and many git commands do not invoke',
       `export GIT_CONFIG_PARAMETERS="'alias.q=status'"; ${'git log; '.repeat(50000)}`],
+    ['an ordinary BASH_ENV value in scope of many commands', `export BASH_ENV=/home/dev/project/scripts/setup.sh; ${'make x; '.repeat(5000)}`],
     // Each `time X=1` has two readings (#5492); the words both launch are started once, not once per reading.
     ['an unknown command repeated behind time and an assignment', 'time X=1 y '.repeat(300)],
     // A wrapper a launched command resolves through is not started again on its own.
