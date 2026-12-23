@@ -41,15 +41,21 @@ fi
 if [ "${USE_WORKTREES}" != "false" ] && [ "$COMMIT_DOCS" != "false" ] && [ "${ISOLATION:-}" = "harness-worktree" ]; then
   _QUICK_PRE_DEGRADE=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick shouldDegrade 2>/dev/null || true)
   _QUICK_PRE_REASON=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick reason 2>/dev/null || true)
-  # --ignored: an ignored artifact is listed too. The array always holds PLAN.md; the `+` form
-  # keeps bash 3.2 with `set -u` from failing on an empty one.
-  _QUICK_PRE_PENDING=$(git status --porcelain --ignored -- ${QUICK_PREDISPATCH_PATHS[@]+"${QUICK_PREDISPATCH_PATHS[@]}"} 2>/dev/null || true)
+  # List untracked and ignored artifacts whatever git status is configured to show.
+  _QUICK_PRE_PENDING=$(git status --porcelain --untracked-files=normal --ignored -- "${QUICK_PREDISPATCH_PATHS[@]}" 2>/dev/null || true)
   if [ "$_QUICK_PRE_DEGRADE" = "true" ] || { [ -n "$_QUICK_PRE_PENDING" ] && { [ "$_QUICK_PRE_REASON" = "head-matches-fork" ] || [ "$_QUICK_PRE_REASON" = "fork-from-head-observed" ]; }; }; then
     _QUICK_PRE_MSG=""
     if [ "$_QUICK_PRE_DEGRADE" = "true" ]; then
       _QUICK_PRE_MSG=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick message 2>/dev/null || true)
     fi
-    printf '%s\n' "${_QUICK_PRE_MSG:-⚠ [#6687] The pre-dispatch plan commit would move HEAD past the worktree fork base; running sequentially without it. Set worktree.baseRef: \"head\" to keep worktree dispatch.}" >&2
+    if [ -z "$_QUICK_PRE_MSG" ]; then
+      _QUICK_PRE_MSG="⚠ [#6687] The pre-dispatch plan commit would move HEAD past the worktree fork base; running sequentially without it."
+      # Orchestrator mode reports `baseref-head` exactly when worktree.baseRef is already "head".
+      if [ "$(gsd_run query worktree.base-check --mode orchestrator-worktree --pick reason 2>/dev/null || true)" != "baseref-head" ]; then
+        _QUICK_PRE_MSG="$_QUICK_PRE_MSG Set worktree.baseRef: \"head\" to keep worktree dispatch."
+      fi
+    fi
+    printf '%s\n' "$_QUICK_PRE_MSG" >&2
     echo "⚠ [#6687] USE_WORKTREES=false and ISOLATION=none replace the gate's values from Step 6 on." >&2
     USE_WORKTREES=false
     ISOLATION=none

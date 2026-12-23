@@ -661,6 +661,23 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
       assertKeepsWorktree(dir, 'fork-from-head-observed');
     });
 
+    test('status.showUntrackedFiles=no does not hide the untracked plan: no commit, sequential', (t) => {
+      const dir = project(t);
+      git(dir, 'config', 'status.showUntrackedFiles', 'no');
+      assert.deepEqual(run(dir), SEQUENTIAL);
+    });
+
+    test('worktree.baseRef already "head" under a WorktreeCreate hook: the warning does not advise setting it', (t) => {
+      const dir = project(t, { baseRefHead: true });
+      fs.writeFileSync(path.join(dir, '.claude', 'settings.local.json'), JSON.stringify({
+        worktree: { baseRef: 'head' },
+        hooks: { WorktreeCreate: [{ hooks: [{ type: 'command', command: 'true' }] }] },
+      }));
+      const r = shell(dir, [GSD_RUN, preDispatchFence()]);
+      assert.match(r.stderr, /would move HEAD past the worktree fork base/);
+      assert.doesNotMatch(r.stderr, /worktree\.baseRef/);
+    });
+
     test('step 6 in its own shell, restoring the values the step warned about, stays sequential', (t) => {
       const dir = project(t);
       const first = shell(dir, [GSD_RUN, preDispatchFence()]);
