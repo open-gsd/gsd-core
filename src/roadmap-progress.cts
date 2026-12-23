@@ -137,12 +137,19 @@ interface MilestoneVersion {
   suffix: string;
 }
 
-/** `v`, digits and dots, then the suffix (`-A`, `-beta`, `rc1`, `b`); no part of a token matches on its own. */
-const V_VERSION_RE = /(?<![A-Za-z0-9.])v(\d+(?:\.\d+)*)((?:[A-Za-z0-9]|[-+._](?=[A-Za-z0-9]))*)/gi;
+/**
+ * `v`, digits and dots, then the suffix (`-A`, `-beta`, `rc1`, `b`); no part of a token matches on its own. A suffix ends
+ * before another version (`v3.0-v4.0`, `v3.0_v4.0`, `v3.0-4.0` hold two).
+ */
+const V_VERSION_RE = /(?<![A-Za-z0-9.])v(\d+(?:\.\d+)*)((?:[A-Za-z0-9]|[-+._](?!v\d|\d+\.\d)(?=[A-Za-z0-9]))*)/gi;
+/** The other end of a range that drops the `v` (`-4.0` in `v3.0-4.0`), read where the version before it ends. */
+const RANGE_END_RE = /[-_–—](\d+(?:\.\d+)+)/y;
 
 function milestoneVersion(digits: string, suffix: string): MilestoneVersion {
-  const numbers = digits.split('.').map(Number).join('.');
-  const base = numbers.replace(/(\.0)+$/, '');
+  const parts = digits.split('.').map(Number);
+  const numbers = parts.join('.');
+  while (parts.length > 1 && parts.at(-1) === 0) parts.pop();
+  const base = parts.join('.');
   // `v4` equals `v4.0` only when neither has a suffix.
   const tail = suffix.toLowerCase();
   return { id: tail === '' ? base : `${numbers}${tail}`, base, suffix: tail };
@@ -150,7 +157,8 @@ function milestoneVersion(digits: string, suffix: string): MilestoneVersion {
 
 /** A value with HTML tags and link urls taken out, and what is left of it once bold, backticks and brackets go too. */
 function readableMilestoneValue(value: string): { text: string; whole: string } {
-  const text = value.replace(/<[^<>]*>/g, ' ').replace(/\]\([^)]*\)/g, ']');
+  // An unclosed `](` is matched once, to the end, and kept: a run of them is not rescanned from each.
+  const text = value.replace(/<[^<>]*>/g, ' ').replace(/\]\([^)]*(\))?/g, (link, close?: string) => (close === undefined ? link : ']'));
   return { text, whole: text.replace(/[*_`~[\]]/g, '').trim() };
 }
 
@@ -158,7 +166,13 @@ function readableMilestoneValue(value: string): { text: string; whole: string } 
 function milestoneVersionsIn(value: string): MilestoneVersion[] {
   const { text, whole } = readableMilestoneValue(value);
   // Emphasis underscores are not part of a token, and would hide the `v` behind them (`__v3.0__`).
-  const named = [...text.replace(/(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])/g, ' ').matchAll(V_VERSION_RE)].map((m) => milestoneVersion(m[1], m[2]));
+  const bare = text.replace(/(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])/g, ' ');
+  const named: MilestoneVersion[] = [];
+  for (const m of bare.matchAll(V_VERSION_RE)) {
+    named.push(milestoneVersion(m[1], m[2]));
+    RANGE_END_RE.lastIndex = m.index + m[0].length;
+    for (let end = RANGE_END_RE.exec(bare); end !== null; end = RANGE_END_RE.exec(bare)) named.push(milestoneVersion(end[1], ''));
+  }
   if (named.length > 0) return named;
   return /^\d+(?:\.\d+)+$/.test(whole) ? [milestoneVersion(whole, '')] : [];
 }
@@ -203,7 +217,7 @@ export function milestoneVersionOf(value: unknown): string | null {
 // token grammar for the project's convention and is matched whole, so `3` is not `30`, not `3.1` and not `3A`.
 // Readers (state.json phases, the progress percent, `roadmap analyze`, the workstream inventory) and writers (`phase complete`, `roadmap update-plan-progress`, the order scan
 // of `phase add`/`insert`/`complete`) all go through the helpers below, so the writer that accepts a spelling
-// can never be one the readers do not count.
+// can never be one the readers do not count. The one difference: the writers refuse a word-prefixed cell (`Phase 3`).
 
 /** The optional `Phase ` word a hand-written cell puts before the id. */
 const PHASE_CELL_WORD_SRC = 'Phase[ \\t]+';
@@ -211,10 +225,9 @@ const PHASE_CELL_WORD_SRC = 'Phase[ \\t]+';
 const PHASE_CELL_SEPARATOR_SRC = '[.:]?(?=\\s|$)';
 // The id is the phase-id owner's token grammar for the project's convention (`phaseNumberTokenSource`: `3`, `3A`, `3.1`,
 // and under `milestone-prefixed` one `-NN` segment, `3-01`), so a cell the id owner calls a phase id is one here.
-// The writers' row finder (`progressPhaseCellRe`) builds its regex from the same head, so parser and matcher cannot drift.
-const phaseCellIdHeadSrc = (idSource: string): string => `^(?:${PHASE_CELL_WORD_SRC})?(${idSource})${PHASE_CELL_SEPARATOR_SRC}`;
+// The writers' row finder (`progressPhaseCellRe`) uses the same decoration strip and separator.
 const phaseCellParseRe = (convention: string | null | undefined): RegExp =>
-  new RegExp(`${phaseCellIdHeadSrc(phaseIdMod.phaseNumberTokenSource(convention))}\\s*(.*)$`, 'i');
+  new RegExp(`^(?:${PHASE_CELL_WORD_SRC})?(${phaseIdMod.phaseNumberTokenSource(convention)})${PHASE_CELL_SEPARATOR_SRC}\\s*(.*)$`, 'i');
 const PHASE_CELL_PARSE_RE = phaseCellParseRe(null);
 const PHASE_CELL_MILESTONE_PARSE_RE = phaseCellParseRe(MILESTONE_PREFIXED_CONVENTION);
 // A `phase_naming: custom` id that starts with a digit and carries a letter (`2FA`, `7B-2`; valid per docs/reference/custom-phase-ids.md)
@@ -295,12 +308,10 @@ export function parseProgressPhaseCell(cell: string, options: ParseProgressPhase
 // What precedes the id in a cell the parser names a phase, as one regex over the RAW cell. The renumberer (`phase remove`) shares it to
 // find where the id starts. The parser's pipeline (`stripPhaseCellDecoration`), and what the regex mirrors:
 //   - a whole link `[text](url)` (text without brackets, url without parentheses) is its text, and nothing else with a `[` or `]` is read;
-//   - `**`, `__`, `~~` pairs are dropped wherever they sit, so they wrap the word (`**Phase** 3`) or the id (`Phase **3**`); a lone `~` is never dropped;
-//   - a run of `*`/`_` at the very start is dropped (`*3`, `*Phase** 3`);
-//   - a single `*`/`_` after the `Phase` word is not dropped (`Phase *3`, `*Phase* 3` name no phase).
+//   - `**`, `__`, `~~` pairs are dropped wherever they sit; a lone `~` is never dropped;
+//   - a run of `*`/`_` at the very start is dropped (`*3`).
 // Every loop below starts on a character no sibling alternative starts with (`~~`, `[*_]`, `\\*\\*`, `__`, `[`), so a run of
 // decoration has one way to match and a failing cell backtracks once per character, not once per split of the run.
-const PHASE_CELL_PAIR_MARK_SRC = '(?:\\*\\*|__|~~)';
 /**
  * What the reader drops before the id when a link is involved: a `[` that opens a whole link (`[text](url)`: the text holds no
  * bracket, and the url closes it), an empty link `[](url)`, and the space between decoration and such an opener (`* [3](x)`).
@@ -308,34 +319,26 @@ const PHASE_CELL_PAIR_MARK_SRC = '(?:\\*\\*|__|~~)';
  */
 const PHASE_CELL_LINK_OPEN_SRC = '(?:\\[\\s*\\]\\([^()]*\\)|\\[(?=[^\\][]*\\]\\([^()]*\\)))';
 const PHASE_CELL_LINK_GAP_SRC = '[ \\t]+(?=\\[)';
-/**
- * The regex source of what precedes the id in a cell the reader names a phase: leading decoration, link openers, then an
- * optional `Phase ` word with the decoration the reader drops around it.
- */
-export const PHASE_CELL_LEAD_SRC = ((): string => {
-  const opener = `|${PHASE_CELL_LINK_OPEN_SRC}`;
-  const word = `Phase${PHASE_CELL_PAIR_MARK_SRC}*[ \\t]+(?:(?:${PHASE_CELL_PAIR_MARK_SRC}${opener})[ \\t]*)*`;
-  return `(?:~~|[*_]${opener}|${PHASE_CELL_LINK_GAP_SRC})*[ \\t]*(?:${word})?`;
-})();
+/** The regex source of what precedes the id in a cell the writers find: leading decoration and link openers, never the `Phase` word. */
+export const PHASE_CELL_LEAD_SRC = `(?:~~|[*_]|${PHASE_CELL_LINK_OPEN_SRC}|${PHASE_CELL_LINK_GAP_SRC})*[ \\t]*`;
 
 /** What `progressPhaseCellRe` returns: the one question the writers ask of a cell. */
 export interface ProgressPhaseCellMatcher {
   /**
-   * True when the parser names the matcher's id in `cell`: exactly so for an id in the convention's token grammar or a digit-led
-   * custom id. A letter-led custom id (`AUTH`) or `3-1` under the default convention is matched by its own source, which the
-   * parser need not name (CONTEXT.md, Progress `Phase` cell grammar).
+   * True when the parser names the matcher's id in `cell` and the cell carries no `Phase` word: exactly so for an id in the
+   * convention's token grammar or a digit-led custom id. A letter-led custom id (`AUTH`) or `3-1` under the default convention
+   * is matched by its own source, which the parser need not name (CONTEXT.md, Progress `Phase` cell grammar).
    */
   test(cell: string): boolean;
 }
 
 /**
- * A matcher for the cell of the phase whose id has regex source `idSource` (the writers' row finder; case-insensitive). It is the
- * parser run with that id in place of the token grammar: the same decoration strip and the same word/id/separator head, so for an
- * id in the convention's token grammar or a digit-led custom id it accepts a cell exactly when `parseProgressPhaseCell` names that
- * id; a letter-led custom id or `3-1` under the default convention is matched by its own source and the parser need not name it.
+ * A matcher for the cell of the phase whose id has regex source `idSource` (the writers' row finder; case-insensitive): the
+ * parser's decoration strip and separator, with that id in place of the token grammar. A word-prefixed cell (`Phase 3`) is
+ * deliberately not writable (#4247, #4947): readers count it, writers leave it as written.
  */
 export function progressPhaseCellRe(idSource: string): ProgressPhaseCellMatcher {
-  const re = new RegExp(phaseCellIdHeadSrc(idSource), 'i');
+  const re = new RegExp(`^(${idSource})${PHASE_CELL_SEPARATOR_SRC}`, 'i');
   return { test: (cell: string): boolean => re.test(stripPhaseCellDecoration(cell)) };
 }
 

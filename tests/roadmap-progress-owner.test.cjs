@@ -335,6 +335,8 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
   // The token a `- [ ] **Phase N:` checklist entry carries (`3`, `P3`, `3A`, `3-01`, `3.1`), restated here independently of the source.
   const CHECKLIST_TOKEN_RE = /^(?:Phase[ \t]+)?([A-Za-z]?\d+[A-Z]?(?:[.-]\d+)*)(?![\w-])(?=[.:]?(?:\s|$))/i;
   const escapeRe = (id) => `0*${idRe(id.replace(/^0+(?=\d)/, ''))}`;
+  // Readers count a `Phase N` cell; the writers deliberately refuse it (#4247/#4947), decorated or not.
+  const wordLed = (cell) => /^[^\p{L}\p{N}]*phase(?![a-z])/iu.test(cell.replace(/\[([^[\]]*)\]\([^()]*\)/g, '$1'));
 
   test('parseProgressPhaseCell names the id of every accepted spelling and rejects the rest', () => {
     for (const [cell, id] of SPELLINGS) {
@@ -447,11 +449,11 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
     assert.equal(progressRowPhaseId('| 3-01. X | 1/1 | Complete | - |', { convention: 'milestone-prefixed' }), '3-01');
   });
 
-  test('the writer matcher accepts a cell exactly when the parser names that id (3 is not 30, not 3.1, not 3A)', () => {
+  test('the writer matcher accepts a cell exactly when the parser names that id and no `Phase` word leads it (3 is not 30, not 3.1, not 3A)', () => {
     for (const [cell, id] of SPELLINGS) {
       for (const want of ['3', '30', '3.1', '31', '3A']) {
         const writerMatches = progressPhaseCellRe(escapeRe(want)).test(cell.trim());
-        const parserNames = id !== null && id.replace(/^0+(?=\d)/, '') === want;
+        const parserNames = id !== null && !wordLed(cell) && id.replace(/^0+(?=\d)/, '') === want;
         assert.equal(writerMatches, parserNames, `${JSON.stringify(cell)} as phase ${want}`);
       }
     }
@@ -616,7 +618,7 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
     fc.tuple(fc.integer({ min: 1, max: 99 }), fc.integer({ min: 1, max: 9 })).map(([a, b]) => `${a}.${b}`),
     fc.tuple(fc.integer({ min: 1, max: 99 }), fc.constantFrom('A', 'B', 'Z')).map(([a, l]) => `${a}${l}`),
   );
-  test('property: for any word prefix, separator and name, parser, reader and writer matcher agree on the id', () => {
+  test('property: for any word prefix, separator and name, parser and reader agree on the id, and the writer matcher takes only the bare spelling', () => {
     fc.assert(fc.property(
       fc.constantFrom('', 'Phase ', 'phase ', 'PHASE '),
       idArb,
@@ -626,7 +628,7 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
         const cell = `${word}${id}${separator}${name}`;
         assert.equal(parseProgressPhaseCell(cell)?.id, id, cell);
         assert.equal(progressRowPhaseId(`| ${cell} | 1/1 | Complete | - |`), id, cell);
-        assert.equal(progressPhaseCellRe(idRe(id)).test(cell), true, cell);
+        assert.equal(progressPhaseCellRe(idRe(id)).test(cell), word === '', cell);
         // A neighbouring id is never this cell: the id is matched whole.
         const neighbours = [`${id}0`, id.includes('.') ? id.split('.')[0] : `${id}.1`, ...(/[A-Z]$/.test(id) ? [id.slice(0, -1)] : [])];
         for (const other of neighbours) assert.equal(progressPhaseCellRe(idRe(other)).test(cell), false, `${cell} as ${other}`);
@@ -648,7 +650,7 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
       fc.array(piece, { maxLength: 12 }),
       (lead, rest) => {
         const cell = `${lead}3${rest.join('')}`.trim();
-        assert.equal(progressPhaseCellRe('3').test(cell), parseProgressPhaseCell(cell)?.id === '3', JSON.stringify(cell));
+        assert.equal(progressPhaseCellRe('3').test(cell), !wordLed(cell) && parseProgressPhaseCell(cell)?.id === '3', JSON.stringify(cell));
       },
     ), { numRuns: 500 });
   });
@@ -660,7 +662,7 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
       const cell = pieces.join('');
       for (const [source, id, convention] of IDS) {
         const parsed = parseProgressPhaseCell(cell, convention === undefined ? {} : { convention });
-        assert.equal(progressPhaseCellRe(source).test(cell), parsed !== null && parsed.id.toLowerCase() === id.toLowerCase(), `${JSON.stringify(cell)} as ${id}`);
+        assert.equal(progressPhaseCellRe(source).test(cell), !wordLed(cell) && parsed !== null && parsed.id.toLowerCase() === id.toLowerCase(), `${JSON.stringify(cell)} as ${id}`);
       }
     }), { numRuns: 500 });
   });

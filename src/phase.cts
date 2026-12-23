@@ -1711,10 +1711,11 @@ function insertProgressRowInOrder(scoped: string, id: string, cell: Record<strin
   // The row readers find a row's id in its first cell, so a grouped table that leads with another column is left alone.
   if (grouped && (milestoneAt === -1 || want === '' || columns[0] !== 'Phase')) return null;
   const sameMilestone = (line: string): boolean => !grouped || milestoneCellRelation(splitTableRow(line.trim())[milestoneAt], String(milestone)) === 'this';
-  // Spelled the way the milestone's existing rows spell it, else as ROADMAP.md names it.
+  // Spelled the way an existing row of the milestone spells it, when the percent reader matches that spelling to the
+  // current milestone; else as the reader reads the current milestone.
   const spelledMilestone = grouped
-    ? scoped.slice(header).split('\n').slice(2).filter((l) => l.trim().startsWith('|') && sameMilestone(l))
-      .map((l) => splitTableRow(l.trim())[milestoneAt].trim())[0] ?? String(milestone)
+    ? scoped.slice(header).split('\n').slice(2).filter((l) => l.trim().startsWith('|'))
+      .map((l) => splitTableRow(l.trim())[milestoneAt]?.trim() ?? '').find((s) => normalizeMilestoneToken(s) === want) ?? String(milestone)
     : '';
   const r = insertTableRow(scoped, (col) => (col === 'Milestone' && grouped ? spelledMilestone : cell[col]));
   if (!r.ok) return null;
@@ -3758,13 +3759,13 @@ function updateRoadmapAfterPhaseRemoval(
     // heading, no row delete" (a row delete must not guess a table by column names alone).
     const matchRemovedProgressRow = (row: Record<string, string>): boolean => {
       const firstCellRaw = (Object.values(row)[0] ?? '').trim();
-      // #6643: the cell grammar is the Progress owner's (`N`, `N.`, `N:`, `Phase N`, `Phase N.`, `Phase N:`, each with an
-      // optional name), so a hand-written `Phase 4: D` row is the removed phase's row, as the readers count it.
+      // #6643: the Progress owner's row finder (`N`, `N.`, `N:`, each with an optional name); a word-prefixed cell
+      // (`Phase 4: D`) is deliberately not writable, so it is left as written.
       if (customTarget) return progressPhaseCellRe(escaped).test(firstCellRaw);
       if (isDecimal) return progressPhaseCellRe(padTolerant).test(firstCellRaw);
       const parsedCell = parseProgressPhaseCell(firstCellRaw, { convention: progressConvention });
       // A whole-number id only: a decimal (`3.1`) or letter-suffixed (`3A`) cell is another phase, not the removed integer.
-      if (parsedCell === null) return false;
+      if (parsedCell === null || !progressPhaseCellRe(escapeRegex(parsedCell.id)).test(firstCellRaw)) return false;
       // The removed `M-NN` id is the row's whole id, so `3-02` deletes only its own row.
       if (milestoneTargetId !== null) return canonicalMilestoneId(parsedCell.id) === milestoneTargetId;
       if (!/^\d+$/.test(parsedCell.id)) return false;
@@ -3849,7 +3850,7 @@ function updateRoadmapAfterPhaseRemoval(
       // without this guard, would keep re-firing on each pass).
       //
       // The shape of the cell is `parseProgressPhaseCell`'s (below), not the old
-      // digit+dot-space regex, so a `Phase N:` row and a decimal id follow the
+      // digit+dot-space regex, so a `N:` row and a decimal id follow the
       // phase's own heading, which this remove renumbers the same way.
       //
       // updateTableCell hands the callback the TRIMMED, UNESCAPED cell value
@@ -3871,9 +3872,9 @@ function updateRoadmapAfterPhaseRemoval(
       content = editRoadmapProgress(content, (progressSection) => {
         let ordinalSection = progressSection;
 
-        // #6643: the cell shape is the Progress owner's grammar (`N.`, `N:`, `N`, `Phase N:`, `Phase N.`, `Phase N`, a decimal
-        // id such as `5.1`), so every spelling the readers count as phase N is renumbered, each in its own spelling. A cell
-        // whose id the decrement leaves unchanged (at or below the removed phase, a sentinel id, a multi-segment id) is skipped.
+        // #6643: the cell shape is the Progress owner's grammar (`N.`, `N:`, `N`, a decimal id such as `5.1`), so each such
+        // spelling is renumbered in its own spelling. A word-prefixed cell (`Phase 4`) is not writable and is skipped, as is a
+        // cell whose id the decrement leaves unchanged (at or below the removed phase, a sentinel id, a multi-segment id).
         // A decorated cell (`**3.** C`, `~~3. C~~`, `[3. C](#p3)`) keeps its decoration around the renumbered id.
         const phaseCellIdRe = new RegExp(`^(${PHASE_CELL_LEAD_SRC})(\\d+(?:\\.\\d+)*)`, 'i');
         const processedOrdinalRows = new Set<number>();
@@ -3886,7 +3887,7 @@ function updateRoadmapAfterPhaseRemoval(
             (row, index) => {
               if (processedOrdinalRows.has(index)) return false;
               const parsed = parseProgressPhaseCell(row['Phase'] ?? '', { convention: progressConvention });
-              if (parsed === null || stableIdentity(parsed.id)) return false;
+              if (parsed === null || !phaseCellIdRe.test(row['Phase'] ?? '') || stableIdentity(parsed.id)) return false;
               // #3185: the decrement applies the canonical sentinel predicate (SENTINEL_RANGES [0,999]).
               if (renumberToken(parsed.id) === parsed.id) return false;
               processedOrdinalRows.add(index);
@@ -7162,8 +7163,14 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   // #6643: the readers count a row as this phase but the writers' row finder cannot find its Phase cell (`3-01. C` under the
   // default convention): the row text is kept for the warning, nothing is appended and nothing is rewritten.
   let progressRowUnwritableCell = null as string | null;
-  // #6643: a row outside every milestone section that exists but cannot be told apart as this milestone's: reported.
+  // Whether that row's `Milestone` cell does not clearly name the current milestone.
+  let progressRowUnwritableUnclear = false;
+  // #6643: a row outside every milestone section that exists and was left without the completion: reported.
   let progressRowLeft = false;
+  // #6643: the same, when no such row clearly names the current milestone (its `Milestone` column names none, or another).
+  let progressRowUnclear = false;
+  // #6643: the phase's row has fewer cells than the header, so not every cell could be written: reported.
+  let progressRowShort = false;
   let stateUpdated = false;
 
   const warnings: string[] = [];
@@ -7682,14 +7689,15 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
             return lines.slice(first, end + 1);
           })();
           const milestoneAt = splitTableRow((tableLines[0] ?? '').trim()).map((c) => c.trim()).indexOf('Milestone');
-          const readerRowCell = rowProbe.ok ? undefined : tableLines.map((line) => {
-            if (!line.trimStart().startsWith('|')) return null;
-            if (milestoneAt !== -1 && !ownMilestone(splitTableRow(line.trim())[milestoneAt])) return null;
+          const readerRow = rowProbe.ok ? undefined : tableLines.find((line) => {
+            if (!line.trimStart().startsWith('|')) return false;
+            if (milestoneAt !== -1 && !ownMilestone(splitTableRow(line.trim())[milestoneAt])) return false;
             const id = progressRowPhaseId(line, { convention: resolvePhaseIdConvention(ctx), leadingInteger: true });
-            return id !== null && foldPhaseId(id) === foldPhaseId(phaseNum) ? (line.trim().slice(1).split(/(?<!\\)\|/)[0] ?? '').trim() : null;
-          }).find((c) => c !== null);
-          if (readerRowCell !== undefined && readerRowCell !== null) {
-            progressRowUnwritableCell = readerRowCell;
+            return id !== null && foldPhaseId(id) === foldPhaseId(phaseNum);
+          });
+          if (readerRow !== undefined) {
+            progressRowUnwritableCell = (readerRow.trim().slice(1).split(/(?<!\\)\|/)[0] ?? '').trim();
+            progressRowUnwritableUnclear = milestoneAt !== -1 && relationOf(splitTableRow(readerRow.trim())[milestoneAt]) !== 'this';
             return text;
           }
           if (rowProbe.ok || rowProbe.reason !== 'no matching row') return text;
@@ -7750,13 +7758,23 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
             dateShape.test(current.trim()) ? current : ` ${today} `);
           if (completedResult.ok) text = completedResult.value;
 
+          // A row with fewer cells than the header has no cell for some column, and the write above found none.
+          if ([plansResult, statusResult, completedResult].some((r) => !r.ok && r.reason === 'no matching row')
+            && updateTableCell(scoped, phaseRow, 'Phase', (current) => current).ok) progressRowShort = true;
+
           return text;
         };
-        // A row that already reads as this completion would leave it: the plan count, `Complete` and a date.
-        const isRecorded = (row: Record<string, string>): boolean =>
+        // Whether the table `updateTableCell` addresses has `column` (it reports an absent one as `unknown column`).
+        const hasColumn = (text: string, column: string): boolean => {
+          const probe = updateTableCell(text, () => false, column, (current) => current);
+          return !probe.ok && probe.reason === 'no matching row';
+        };
+        // A row that already reads as this completion would leave it: the plan count, `Complete` and, when the table has a
+        // `Completed` column, a date.
+        const isRecorded = (row: Record<string, string>, dated: boolean): boolean =>
           (row['Plans Complete'] ?? row['Plans'] ?? '').replace(/\s+/g, '') === `${summaryCount}/${planCount}`
           && parseRoadmapStatusCell(row['Status']) === WIRE_STATUS.COMPLETE
-          && dateShape.test((row['Completed'] ?? '').trim());
+          && (!dated || dateShape.test((row['Completed'] ?? '').trim()));
         // #6643: a table outside every milestone section (where `phase add`/`insert` write) takes the missing row, or has
         // the phase's one row updated when that row names the current milestone; any other existing row is reported
         // unless it already records the completion.
@@ -7771,7 +7789,11 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           }, 'Phase', (current) => current);
           if (found.length === 0) return scoped;
           if (found.length === 1 && relationOf(found[0]['Milestone']) === 'this') return updateProgressRow(scoped);
-          if (!found.every(isRecorded)) progressRowLeft = true;
+          const dated = hasColumn(scoped, 'Completed');
+          if (found.every((row) => isRecorded(row, dated))) return scoped;
+          // Rows that may be another milestone's are never to be written over, so the advice differs.
+          if (hasColumn(scoped, 'Milestone') && !found.some((row) => relationOf(row['Milestone']) === 'this')) progressRowUnclear = true;
+          else progressRowLeft = true;
           return scoped;
         };
         // #6643: whether a milestone window holds the Progress section; when none does, the append runs on the whole ROADMAP.
@@ -7843,8 +7865,15 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
             }
           }
         }
+        const addCurrentRow = `add or label a row for the current milestone and set its Plans Complete, Status and Completed cells; do not overwrite the row found, which does not clearly belong to the current milestone`;
         if (progressRowUnwritableCell !== null) {
-          warnings.push(`Progress table row \`${progressRowUnwritableCell}\` reads as phase ${phaseNum} but its Phase cell is not one \`phase complete\` can update: the row was not updated and no second row was appended, set its Plans Complete, Status and Completed cells by hand (or spell the cell \`${phaseNum}. <name>\`)`);
+          warnings.push(`Progress table row \`${progressRowUnwritableCell}\` reads as phase ${phaseNum} but its Phase cell is not one \`phase complete\` can update: the row was not updated and no second row was appended, ${progressRowUnwritableUnclear ? addCurrentRow : `set its Plans Complete, Status and Completed cells by hand (or spell the cell \`${phaseNum}. <name>\`)`}`);
+        }
+        if (progressRowUnclear) {
+          warnings.push(`Progress table row for phase ${phaseNum} was not updated: ${addCurrentRow}`);
+        }
+        if (progressRowShort) {
+          warnings.push(`Progress table row for phase ${phaseNum} has fewer cells than the header: not all of its Plans Complete, Status and Completed cells were written, complete the row and set them by hand`);
         }
         if (progressRowLeft) {
           warnings.push(`Progress table row for phase ${phaseNum} was not updated: outside the milestone sections only the phase's one row whose Milestone cell names the current milestone is updated, set its Plans Complete, Status and Completed cells by hand`);
@@ -8786,7 +8815,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     roadmap_updated: roadmapUpdated,
     // #6643: ADDITIVE — `progress_table` is `updated` when a missing row was appended (the #6506 vocabulary), `not updated`
     // when the table could not take one or an existing row was left without the completion (see `warnings[]`), else absent.
-    ...(progressRowAdded ? { progress_table: 'updated' } : progressRowSkipped || progressRowUnwritableCell !== null || progressRowLeft ? { progress_table: 'not updated' } : {}),
+    ...(progressRowAdded ? { progress_table: 'updated' } : progressRowSkipped || progressRowUnwritableCell !== null || progressRowLeft || progressRowUnclear || progressRowShort ? { progress_table: 'not updated' } : {}),
     state_updated: stateUpdated,
     requirements_updated: requirementsUpdated,
     auto_pruned: autoPruned,

@@ -281,9 +281,9 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # `03-x` -> `02-x`); a destination already taken, or two directories renumbering onto one name, refuses with the
 # phase directory and ROADMAP.md untouched. Under milestone-prefixed ids, removing `3-01` renumbers no directory, `NN-MM`
 # plan reference or later `Depends on`: the later `M-NN` ids keep the ids their headings and Progress rows keep.
-# Every later Progress row is renumbered with its heading, in its own spelling: `N.`, `N:`, `Phase N:`, a decimal id, and a
+# Every later Progress row is renumbered with its heading, in its own spelling: `N.`, `N:`, a decimal id, and a
 # cell holding only the number (`| 4 |`, `|4|`), which becomes `| 3 |` when phase 3 is removed, and a cell with emphasis around
-# the `Phase` word or the id (`Phase **4**`, `**Phase** 4`). Zero padding is dropped, as in headings; a column-aligned table keeps
+# the id (`**4.** D`). A word-prefixed cell (`Phase 4: D`, `Phase **4**`) is neither deleted nor renumbered. Zero padding is dropped, as in headings; a column-aligned table keeps
 # each cell's width (`| 04    |` becomes `| 3     |`) and any other table keeps the cell's own trailing pad (`| 04 |` becomes
 # `| 3 |`, `| 10 |` becomes `| 9 |`, `|10|` becomes `|9|`). A letter-suffixed (`4A`) or multi-segment (`4.1.2`) id is left as it is.
 node gsd-tools.cjs phase remove <phase> [--force]
@@ -301,7 +301,7 @@ node gsd-tools.cjs phase remove <phase> [--force]
 # current milestone in that column, ordered among that milestone's rows.
 # A row with the phase's id belongs to another milestone, and is neither matched nor rewritten, only when its
 # `Milestone` cell clearly holds a different version. A version is a whole token: `v`, digits and dots, and any suffix
-# (`v3.0`, `v4.1b`, `v8.0-A`), also linked, bold, backticked or beside a name; a number without `v` counts only when it
+# (`v3.0`, `v4.1b`, `v8.0-A`; a suffix ends before another version, so the ranges `v3.0-v4.0` and `v3.0-4.0` hold two), also linked, bold, backticked or beside a name; a number without `v` counts only when it
 # is the whole cell (`3.0`); text inside an HTML tag and a link's url are not read. `v4` equals `v4.0` only when neither
 # has a suffix, and `v8.0-A` is another milestone's when the current one is `v8.0-B`.
 # Every other cell is the phase's row: empty, `-`, `Core`, `M4`, `4.5 weeks`, `12.5%`, `3.0 Core`, or the current
@@ -311,14 +311,20 @@ node gsd-tools.cjs phase remove <phase> [--force]
 # prose mention.
 # An existing row in a section outside every milestone section is updated only when the table has a `Milestone` column
 # and exactly one row is the phase's row, with a cell naming the current milestone; otherwise it is left as written.
-# Unless it already reads the plan count, `Complete` and a date, `progress_table` is then "not updated" and
-# `warnings[]` names the phase.
+# Unless it already reads the plan count, `Complete` and, where the table has a `Completed` column, a date,
+# `progress_table` is then "not updated" and `warnings[]` names the phase. When the row found does not clearly belong to
+# the current milestone, the warning says to add or label a row for that milestone and not to overwrite the one found.
+# A new row copies a neighbouring row's milestone spelling only when the progress percent reads it as the current
+# milestone; otherwise it takes the current milestone as STATE.md spells it. A current-milestone row too short to
+# take every cell is reported the same way.
 # When the table cannot take a row (milestone-grouped where ROADMAP.md has no section for the current milestone, the
 # phase is not in it, or `Phase` is not the first column; or malformed) `progress_table` is "not updated" and
 # `warnings[]` names the phase. `progress_table` is absent when nothing is to be reported: the phase's row was updated
 # in place or already recorded the completion, or ROADMAP.md has no Progress table.
-# A row counts as the phase's row in any of the spellings the readers count: `N`, `N.`, `N:`, `Phase N`, `Phase N.`,
-# `Phase N:`, each optionally followed by a name (`roadmap update-plan-progress` finds the row by the same spellings).
+# The writers (`phase complete`, `roadmap update-plan-progress`, `phase remove`) find the row spelled `N`, `N.` or `N:`,
+# each optionally followed by a name. The readers also count `Phase N`, `Phase N.` and `Phase N:`, which the writers
+# deliberately do not write (#4247/#4947): `phase complete` appends no second row beside such a row and reports
+# `progress_table` "not updated" with a warning naming it.
 # The readers also count a `N-NN` cell under a convention without `-NN` ids as phase `N` (`3-01. C` is phase 3 under the
 # default convention, `leadingInteger`); the writers cannot find such a cell, so `phase complete 3` appends no second
 # row, leaves the row as written, reports `progress_table` "not updated" and `warnings[]` names the row.

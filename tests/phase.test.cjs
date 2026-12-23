@@ -3859,8 +3859,8 @@ Plans:
     }
   });
 
-  // #6643: every Progress `Phase` cell spelling the readers count as phase N is the row `phase remove` deletes and
-  // renumbers, each later row keeping its own spelling.
+  // #6643: every writable Progress `Phase` cell spelling of phase N is the row `phase remove` deletes and renumbers,
+  // each later row keeping its own spelling. A word-prefixed cell (`Phase 4: D`) is left as written.
   function removeFromProgressTable(rows, headings, removed) {
     const lines = ['# Roadmap', '', '## Progress', '', '| Phase | Plans | Status | Notes |', '|---|---:|---|---|', ...rows, ''];
     for (const h of headings) lines.push(`### Phase ${h}: Name ${h}`, '**Goal:** g', '');
@@ -3872,9 +3872,6 @@ Plans:
   }
 
   const REMOVE_SPELLINGS = [
-    ['Phase N:', (id, name) => `Phase ${id}: ${name}`],
-    ['Phase N.', (id, name) => `Phase ${id}. ${name}`],
-    ['Phase N', (id, name) => `Phase ${id} ${name}`],
     ['N.', (id, name) => `${id}. ${name}`],
     ['N:', (id, name) => `${id}: ${name}`],
     ['N', (id) => `${id}`],
@@ -3892,19 +3889,30 @@ Plans:
   test('#6643: phase remove renumbers a mixed-spelling Progress table and a decimal row in each row\'s own spelling', () => {
     const rows = [
       '| 1. A | 1/1 | Complete | - |',
-      '| Phase 2: B | 1/1 | Complete | - |',
-      '| Phase 3 | 0/1 | Planned | - |',
+      '| 2: B | 1/1 | Complete | - |',
+      '| 3 | 0/1 | Planned | - |',
       '| 4. D | 0/1 | Planned | - |',
-      '| Phase 5: E | 0/1 | Planned | - |',
-      '| Phase 5.1 | 0/1 | Planned | - |',
+      '| 5: E | 0/1 | Planned | - |',
+      '| 5.1 | 0/1 | Planned | - |',
       '| 5.2. F | 0/1 | Planned | - |',
-      '| Phase 6.1: H | 0/1 | Planned | - |',
+      '| 6.1: H | 0/1 | Planned | - |',
     ];
     const { table } = removeFromProgressTable(rows, [1, 2, 3, 4, 5, '5.1', '5.2', '6.1'], 3);
     assert.deepEqual(table.map((l) => l.split('|')[1].trim()), [
-      '1. A', 'Phase 2: B', '3. D', 'Phase 4: E', 'Phase 4.1', '4.2. F', 'Phase 5.1: H',
+      '1. A', '2: B', '3. D', '4: E', '4.1', '4.2. F', '5.1: H',
     ]);
   });
+
+  for (const [label, spell] of [
+    ['Phase N:', (id) => `Phase ${id}: N`], ['Phase N.', (id) => `Phase ${id}. N`], ['Phase N', (id) => `Phase ${id}`],
+    ['**Phase** N', (id) => `**Phase** ${id}`], ['Phase **N**', (id) => `Phase **${id}**`],
+  ]) {
+    test(`#6643: phase remove neither deletes nor renumbers a word-prefixed ${label} Progress row`, () => {
+      const rows = [1, 2, 10].map((n) => `| ${spell(n)} | 0/1 | Planned | - |`);
+      const { table } = removeFromProgressTable(rows, [1, 2, 10], 2);
+      assert.deepEqual(table, rows);
+    });
+  }
 
   // #6643: a Progress cell holding only the phase number is renumbered like `4 N4`, so it matches the renumbered heading.
   for (const [label, rows, expected] of [
@@ -3934,11 +3942,11 @@ Plans:
     });
   }
 
-  // #6643 r22: the cell grammar reads emphasis around the `Phase` word and around the id, so phase remove renumbers those cells too.
-  test('#6643: phase remove 2 renumbers `Phase **10**` and `**Phase** 11` Progress cells, keeping the emphasis around the renumbered id', () => {
-    const rows = ['| 1. A | 0/1 | Planned | - |', '| 2. B | 0/1 | Planned | - |', '| Phase **10** | 0/1 | Planned | - |', '| **Phase** 11 | 0/1 | Planned | - |'];
+  // #6643 r22: the cell grammar reads emphasis around the id, so phase remove renumbers those cells too.
+  test('#6643: phase remove 2 renumbers `**10.**` and `~~11~~` Progress cells, keeping the decoration around the renumbered id', () => {
+    const rows = ['| 1. A | 0/1 | Planned | - |', '| 2. B | 0/1 | Planned | - |', '| **10.** J | 0/1 | Planned | - |', '| ~~11~~ | 0/1 | Planned | - |'];
     const { table } = removeFromProgressTable(rows, [1, 2, 10, 11], 2);
-    assert.deepEqual(table, ['| 1. A | 0/1 | Planned | - |', '| Phase **9** | 0/1 | Planned | - |', '| **Phase** 10 | 0/1 | Planned | - |']);
+    assert.deepEqual(table, ['| 1. A | 0/1 | Planned | - |', '| **9.** J | 0/1 | Planned | - |', '| ~~10~~ | 0/1 | Planned | - |']);
   });
 
   // #6643 r21: a renumbered id is never wider (`10` -> `9`), so the cell keeps its raw width in a column-aligned table.
@@ -3966,11 +3974,11 @@ Plans:
     const { deriveProgressFromRoadmap } = require('../gsd-core/bin/lib/phase-lifecycle.cjs');
     const rows = [
       '| 1. A | 1/1 | Complete | - |',
-      '| Phase 2: B | 1/1 | Complete | - |',
-      '| Phase 3. C | 0/1 | Planned | - |',
-      '| Phase 4 | 0/1 | Planned | - |',
+      '| 2: B | 1/1 | Complete | - |',
+      '| 3. C | 0/1 | Planned | - |',
+      '| 4 | 0/1 | Planned | - |',
       '| 5. E | 0/1 | Planned | - |',
-      '| Phase 6: F | 0/1 | Planned | - |',
+      '| 6: F | 0/1 | Planned | - |',
     ];
     const { roadmap, table } = removeFromProgressTable(rows, [1, 2, 3, 4, 5, 6], 4);
     const tableIds = table.map((l) => parseProgressPhaseCell(l.split('|')[1]).id);
@@ -19769,17 +19777,13 @@ ${HEADER}
   const allRows = (text = read()) => text.split('\n').filter((l) => /^\|\s*(?:Phase\s+)?\d/i.test(l));
   const stateJsonPhases = () => JSON.parse(fs.readFileSync(planning('state.json'), 'utf8')).phases.map((p) => [p.number, p.status]);
 
-  test('[row 12] a hand-written `Phase 3: C` row is updated in place, and state.json and the progress percent count it', () => {
+  test('[row 12] a word-prefixed `Phase 3: C` row is left as written and reported, and no second row is appended', () => {
     write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| Phase 3: C | 0/1 | In Progress | - |', '| 4. D | 0/0 | Not started | - |'] }));
     const { result } = complete('3');
-    assert.ok(!('progress_table' in result));
-    assert.deepEqual(allRows().map((l) => cells(l)[0]), ['1. A', 'Phase 3: C', '4. D']);
-    const [, plans, status, completed] = cells(allRows()[1]);
-    assert.deepEqual([plans, status, completed], ['1/1', 'Complete', TODAY]);
-    assert.deepEqual(stateJsonPhases(), [['1', 'complete'], ['3', 'complete'], ['4', 'pending']], 'the readers list the phase (it was dropped while the writer and readers disagreed on the spelling)');
-    const progress = runGsdTools('state update-progress', dir);
-    assert.ok(progress.success, progress.error);
-    assert.equal(JSON.parse(progress.output).percent, 100, 'three completed phases of three (67 when the row was not counted)');
+    assert.equal(result.progress_table, 'not updated');
+    assert.deepEqual(allRows().map((l) => cells(l)), [['1. A', '1/1', 'Complete', '2026-01-01'], ['Phase 3: C', '0/1', 'In Progress', '-'], ['4. D', '0/0', 'Not started', '-']]);
+    assert.ok(result.warnings.some((w) => w.includes('Phase 3: C') && /not updated/.test(w)), JSON.stringify(result.warnings));
+    assert.deepEqual(stateJsonPhases().map(([n]) => n), ['1', '3', '4'], 'the readers list phase 3 once');
   });
 
   test('[row 13] the row name is what the checklist entry bolds: the template shape `**Phase N: Name** - description` does not leak the description', () => {
@@ -19805,11 +19809,11 @@ ${HEADER}
     assert.deepEqual(allRows().map((l) => cells(l)[0]), ['1. A', '3. C', 'Phase 31: Y']);
   });
 
-  test('[row 15] #5165 side effect: a `Phase 3: C` row already Complete counts as the completed phase, so STATE keeps its later position', () => {
-    // Before #6643 the `Phase 3:` spelling was not the phase's row, so the phase was not "already complete" and
+  test('[row 15] #5165 side effect: a `3: C` row already Complete counts as the completed phase, so STATE keeps its later position', () => {
+    // Before #6643 the `3:` spelling was not the phase's row, so the phase was not "already complete" and
     // `phase complete 3` rewound STATE.md to phase 3. The row is recognized now, like `3. C`, and STATE stays on phase 4.
     const later = '# State\n\n**Current Phase:** 04\n**Current Phase Name:** D\n**Status:** Ready to plan\nProgress: [######----] 60%\n';
-    for (const cell of ['Phase 3: C', '3. C']) {
+    for (const cell of ['3: C', '3. C']) {
       fs.mkdirSync(planning('phases', '04-d'), { recursive: true });
       fs.writeFileSync(planning('STATE.md'), later);
       write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 2. B | 1/1 | Complete | 2026-01-02 |', `| ${cell} | 1/1 | Complete | 2026-01-03 |`, '| 4. D | 0/0 | Not started | - |'] }));
@@ -19825,7 +19829,7 @@ ${HEADER}
   const statePhases = () => JSON.parse(fs.readFileSync(planning('state.json'), 'utf8')).phases.map((p) => `${p.number}:${p.status}`);
 
   test('[row 16] a hand-decorated row is the phase\'s row: updated in place and decoration kept, never a duplicate `3. C` row', () => {
-    for (const cell of ['**3.** C', '**Phase 3:** C', '~~3. C~~', '[3. C](#p3)', '*3.* C']) {
+    for (const cell of ['**3.** C', '~~3. C~~', '[3. C](#p3)', '*3.* C']) {
       resetState();
       write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', `| ${cell} | 0/1 | In Progress | - |`] }));
       assert.ok(!('progress_table' in complete('3').result), cell);
@@ -19894,8 +19898,8 @@ ${HEADER}
     assert.ok(statePhases().includes('3A:complete'), `state.json lists 3A: ${JSON.stringify(statePhases())}`);
   });
 
-  // One grammar, three consumers: the writers find a row by the spelling the readers count (roadmap-progress.cts
-  // owns the cell grammar; roadmap-progress-owner.test.cjs pins the parser, this pins the CLI writers and readers).
+  // One grammar, three consumers: the writers find a row by the spelling the readers count, except a word-prefixed one
+  // (roadmap-progress.cts owns the cell grammar; roadmap-progress-owner.test.cjs pins the parser, this the CLI).
   const ACCEPTED_CELLS = ['3', '3.', '3:', 'Phase 3', 'Phase 3.', 'Phase 3:', '3. C', '3: C', 'Phase 3. C', 'Phase 3: C', 'phase 3: C'];
   const OTHER_PHASE_CELLS = [['30. Z', '30'], ['3.1. X', '3.1'], ['Phase 30: Z', '30'], ['Phase 3.1: X', '3.1']];
 
@@ -19909,11 +19913,14 @@ ${HEADER}
       write(text);
       const plan = runGsdTools('roadmap update-plan-progress 3', dir);
       assert.ok(plan.success, `${cell}: ${plan.error}`);
-      assert.equal(cells(rowOf())[1] === '1/1', otherId === null, `update-plan-progress finds the row for ${JSON.stringify(cell)}`);
+      const writable = otherId === null && !/^phase /i.test(cell);
+      assert.equal(cells(rowOf())[1] === '1/1', writable, `update-plan-progress writes the row for ${JSON.stringify(cell)}`);
 
       write(text);
       const { result } = complete('3');
-      assert.equal('progress_table' in result, otherId !== null, `phase complete ${otherId === null ? 'updates' : 'appends beside'} the row for ${JSON.stringify(cell)}`);
+      const expected = writable ? undefined : otherId === null ? 'not updated' : 'updated';
+      assert.equal(result.progress_table, expected, `phase complete on the row for ${JSON.stringify(cell)}`);
+      assert.equal(tableRows().length, otherId === null ? 2 : 3, `a second row is appended only beside another phase's (${JSON.stringify(cell)})`);
       assert.deepEqual(stateJsonPhases().map(([n]) => n), otherId === null ? ['1', '3'] : ['1', '3', otherId], `state.json lists ${JSON.stringify(cell)}`);
     }
   });
@@ -20012,10 +20019,13 @@ ${HEADER}
   });
 
   const unrecorded = () => write(read().replaceAll('| 1/1 | Complete | 2026-01-01 |', '| 0/1 | In Progress | - |'));
-  for (const [label, withColumn, rows] of [
-    ['a `-` Milestone cell', true, [['3. C', '-']]],
-    ['two rows naming the current milestone', true, [['3. C', 'v4'], ['3. C', 'v4.0']]],
-    ['no Milestone column', false, [['3. C']]],
+  const BY_HAND = /set its Plans Complete, Status and Completed cells by hand/;
+  const ADD_ROW = /add or label a row for the current milestone.*do not overwrite the row found/;
+  for (const [label, withColumn, rows, advice] of [
+    ['a `-` Milestone cell', true, [['3. C', '-']], ADD_ROW],
+    ['a shipped-or-current suffix', true, [['3. C', 'v4.0-beta']], ADD_ROW],
+    ['two rows naming the current milestone', true, [['3. C', 'v4'], ['3. C', 'v4.0']], BY_HAND],
+    ['no Milestone column', false, [['3. C']], BY_HAND],
   ]) {
     test(`[grouped] complete with ${label} outside the milestone sections leaves the table and warns`, () => {
       groupedRoadmap(withColumn, rows);
@@ -20024,9 +20034,46 @@ ${HEADER}
       const { result } = complete('3');
       assert.deepEqual(tableRows(), before);
       assert.equal(result.progress_table, 'not updated');
-      assert.ok(result.warnings.some((w) => /row for phase 3\b/.test(w) && /not updated/.test(w)), JSON.stringify(result.warnings));
+      assert.ok(result.warnings.some((w) => /row for phase 3\b/.test(w) && /not updated/.test(w) && advice.test(w)), JSON.stringify(result.warnings));
     });
   }
+
+  test('[grouped] a recorded row in a table without a `Completed` column reports nothing', () => {
+    groupedRoadmap(true, [['3. C', '-']]);
+    write(read().replace('| Status | Completed |', '| Status |').replace('|---|---|---|---|---|', '|---|---|---|---|').replace(' 2026-01-01 |\n', '\n'));
+    const before = tableRows();
+    const { result } = complete('3');
+    assert.deepEqual(tableRows(), before);
+    assert.ok(!('progress_table' in result), JSON.stringify(result));
+    assert.ok(!(result.warnings ?? []).some((w) => /Progress table/.test(w)), JSON.stringify(result.warnings));
+  });
+
+  for (const [neighbor, spelled] of [['v4', 'v4.0'], ['4', 'v4.0'], ['**v4.0**', '**v4.0**'], ['V4.0', 'V4.0']]) {
+    test(`[grouped] beside a "${neighbor}" row the new row's Milestone cell is "${spelled}", which the percent reader matches`, () => {
+      groupedRoadmap(true, [['1. A', neighbor]]);
+      assert.equal(complete('3').result.progress_table, 'updated');
+      assert.equal(cells(tableRows().find((l) => l.includes('3. C')))[1], spelled);
+    });
+  }
+
+  test('[grouped] a current-milestone row too short to take every cell, beside a `-` row, is reported', () => {
+    inWindow('-');
+    write(`${read().trimEnd()}\n| 3. C | v4.0 |\n`);
+    const before = tableRows();
+    const { result } = complete('3');
+    assert.deepEqual(tableRows(), before);
+    assert.equal(result.progress_table, 'not updated');
+    assert.ok(result.warnings.some((w) => /row for phase 3 has fewer cells than the header/.test(w)), JSON.stringify(result.warnings));
+  });
+
+  test('[grouped] a word-prefixed row that names no milestone asks for a current-milestone row, not an overwrite', () => {
+    groupedRoadmap(true, [['Phase 3: C', '-']]);
+    const before = tableRows();
+    const { result } = complete('3');
+    assert.deepEqual(tableRows(), before);
+    assert.equal(result.progress_table, 'not updated');
+    assert.ok(result.warnings.some((w) => w.includes('Phase 3: C') && ADD_ROW.test(w)), JSON.stringify(result.warnings));
+  });
 
   // A `# v4.0` window that holds the Progress table itself.
   const inWindow = (cell, extra = '') => {
@@ -20105,7 +20152,7 @@ ${HEADER}
     });
   }
 
-  for (const cell of ['Core', 'M4', '-', '', 'v4', '4.0', 'v4.0 Core', '[v4.0](#v40)', '**v4.0**', '`v4.0`',
+  for (const cell of ['Core', 'M4', '-', '', 'v4', '4.0', 'v4.0 Core', '[v4.0](#v40)', '**v4.0**', '`v4.0`', 'v3.0-v4.0', 'v3.0-4.0',
     '4.5 weeks', '12.5%', 'Q1 2026.1', '3.0 Core', '<a href="v3.0">Core</a>', 'v4.0-beta', 'v4.0rc1']) {
     test(`[grouped] a row with Milestone cell "${cell}" is the phase's row, updated in place`, () => {
       inWindow(cell);
@@ -20117,6 +20164,10 @@ ${HEADER}
   // Whole tokens: the number and its suffix are compared together, and `v4` equals `v4.0` only without a suffix.
   for (const [current, expected, cellsUnderTest] of [
     ['v4.0', 'this', ['v4', 'V4.0', 'v4.0.0', '4.0', '4', '**4.0**', '[v4.0](ms/v3.0.md)', 'v3.0 / v4.0']],
+    // A range holds two versions: a suffix ends before another one.
+    ['v4.0', 'this', ['v3.0-v4.0', 'v3-v4', 'v3.0-4.0', 'v3.0_v4.0', 'v3.0–v4.0', 'v4.0-v5.0', '**v3.0-4.0**', 'v2.0-3.0-4.0']],
+    ['v3.0', 'this', ['v3.0-4.0', 'v3.0-v4.0']],
+    ['v5.0', 'other', ['v3.0-v4.0', 'v3.0-4.0']],
     ['v4.0', 'unnamed', ['v4.0-beta', 'v4.0rc1', 'v4.0-A', 'v4.x', '3', '2026', '4.5 weeks', '12.5%', 'Q1 2026.1', '3.0 Core', '<a href="v3.0">Core</a>']],
     ['v4.0', 'other', ['v4.0.1', 'v4.1b', 'v3.0x', 'v10.0', '3.0', '__v3.0__', 'v3.0.', 'Core v3.0']],
     ['v1.0', 'other', ['v10.0']],
@@ -20133,6 +20184,15 @@ ${HEADER}
       for (const cell of cellsUnderTest) assert.equal(milestoneCellRelation(cell, current), expected, cell);
     });
   }
+
+  // A quadratic pattern takes billions of steps at this size.
+  test('[grouped] an 80000-character Milestone cell is read in linear time', () => {
+    const { milestoneCellRelation } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
+    const n = 80000;
+    for (const [cell, expected] of [[']('.repeat(n / 2), 'unnamed'], [`v1${'.0'.repeat(n / 2)}.1`, 'other'], [`v4${'.0'.repeat(n / 2)}`, 'this']]) {
+      assert.equal(milestoneCellRelation(cell, 'v4.0'), expected, `${cell.slice(0, 8)}...`);
+    }
+  });
 
   test('[property] a whole version token equals itself in every decoration and a different one is never `this`', () => {
     const { milestoneCellRelation } = require('../gsd-core/bin/lib/roadmap-progress.cjs');

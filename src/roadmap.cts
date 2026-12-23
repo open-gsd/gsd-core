@@ -37,7 +37,7 @@ const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestone
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
 import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet } from './markdown-sectionizer.cjs';
-import { parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
+import { findTableWithColumns, parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
 import { clampPercent } from './phase-lifecycle.cjs';
 import { normalizeMilestoneToken, editRoadmapProgress, parseProgressPhaseCell, progressPhaseCellRe } from './roadmap-progress.cjs';
 import { platformWriteSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
@@ -1477,8 +1477,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   // roadmapper's own summary-checklist form) every phase-targeted grammar
   // below requires an ATX `#{2,4} Phase N` heading and therefore finds
   // nothing; the Progress-table row is the only other writable target, and
-  // when its Phase cell does not match `phaseCellRe` (e.g. a cell that names
-  // no phase number the Progress owner's cell grammar recognizes) the command used
+  // when its Phase cell does not match `phaseCellRe` (e.g. a word-prefixed
+  // `Phase 68` cell, which the writers deliberately refuse) the command used
   // to fall through to unrelated byte deltas (an UN-scoped plan-checkbox mark
   // anywhere in the document) and report `updated: true` while the phase's
   // own row stayed untouched — with the file-global write then letting the
@@ -1563,8 +1563,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // rejects "2.5 Extra" (replicates OLD's `\.?\s` intent on the now-TRIMMED
     // cell value, where end-of-string is the trimmed equivalent of "no more
     // characters after the optional dot").
-    // #6643: the Progress owner's cell grammar (`N`, `N.`, `N:`, `Phase N`, `Phase N.`, `Phase N:`), the one the
-    // readers count and `phase complete` writes.
+    // #6643: the Progress owner's row finder (`N`, `N.`, `N:`), the one `phase complete` writes; it refuses a
+    // word-prefixed cell.
     const phaseCellRe = progressPhaseCellRe(phasePattern);
     const rowMatch = (row: Record<string, string>): boolean => phaseCellRe.test((row['Phase'] ?? '').trim());
     const dateShape = /^\d{4}-\d{2}-\d{2}$/;
@@ -1618,8 +1618,16 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
       return text;
     }, archived.activeRange);
 
-    // #4947 warned here that a word-prefixed Phase cell (`Phase 68`) was not a writable target, because the readers
-    // ignored it. #6643: the readers count it now and `phaseCellRe` matches it, so the row is written like `68`.
+    // #4947: a word-prefixed Phase cell (`Phase 68`) is deliberately not a
+    // writable table target (#4247 — the read side ignores it too), but when the
+    // phase's heading section is still written the command reports
+    // `updated: true` and the unwritten Status cell looked like a silent bug.
+    // The row stays byte-identical; the output now says so.
+    const wordPrefixedCellRe = new RegExp(`^Phase\\s+${phasePattern}\\.?(?:\\s|$)`, 'i');
+    const progressTable = tableRowFound ? null : findTableWithColumns(originalContent, ['Phase', 'Status']);
+    if (progressTable && progressTable.rows.some((row) => wordPrefixedCellRe.test((row['Phase'] ?? '').trim()))) {
+      warnings.push(`Progress table row for phase ${formatDiagnosticToken(String(phaseNum))} was not updated: its Phase cell is word-prefixed ("Phase N"), and only a bare phase number (N or N.) is recognized. Edit that row by hand or rewrite the cell as the bare number.`);
+    }
 
     // Update plan count in phase detail section.
     // Three recognised forms (all tolerated; canonical template uses the first):
