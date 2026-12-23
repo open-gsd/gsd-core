@@ -695,6 +695,14 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
       assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
     });
 
+    test('the step records isolation none itself when it falls back to sequential', (t) => {
+      const dir = project(t);
+      shell(dir, [GSD_RUN, preDispatchFence()]);
+      const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
+      const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
+      assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
+    });
+
     test('HEAD at the fork base with commit_docs=false: nothing moves HEAD, the run stays in its worktree', (t) => {
       const dir = project(t, { commitDocs: false });
       const head = git(dir, 'rev-parse', 'HEAD');

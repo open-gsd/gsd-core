@@ -59,6 +59,8 @@ if [ "${USE_WORKTREES}" != "false" ] && [ "$COMMIT_DOCS" != "false" ] && [ "${IS
     echo "⚠ [#6687] USE_WORKTREES=false and ISOLATION=none replace the gate's values from Step 6 on." >&2
     USE_WORKTREES=false
     ISOLATION=none
+    # Record the fallback where it is decided (#3045); Step 6 records it again.
+    gsd_run query dispatch-isolation --raw ${quick_id:+--phase} ${quick_id:+"quick-${quick_id}"} --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} >/dev/null 2>&1 || true
   fi
 fi
 if [ "${USE_WORKTREES}" != "false" ]; then
