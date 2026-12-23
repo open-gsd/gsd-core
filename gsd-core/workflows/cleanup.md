@@ -6,10 +6,10 @@ Archive accumulated phase directories from completed milestones into `.planning/
 
 <required_reading>
 
-1. `.planning/MILESTONES.md`
-2. `.planning/milestones/` directory listing
+1. `{planning_root}/MILESTONES.md`
+2. `{planning_root}/milestones/` directory listing
 3. `{planning_root}/phases/` directory listing (`{planning_root}`: the active scope's root, from `planning.inspect`)
-4. `.planning/quick/` directory listing
+4. `{planning_root}/quick/` directory listing
 
 </required_reading>
 
@@ -24,7 +24,7 @@ RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "
 
 <step name="identify_completed_milestones">
 
-Read `.planning/MILESTONES.md` to identify completed milestones and their versions.
+Read `{planning_root}/MILESTONES.md` to identify completed milestones and their versions.
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -115,7 +115,7 @@ ls -d "${PLANNING_ROOT}"/quick/*/ 2>/dev/null || true
 
 **If no directories are found:** `.planning/quick/` is empty (or absent) — say nothing about quick-task archival and do not offer the step. Skip straight to `show_dry_run` with no quick-task summary or prompt.
 
-**If at least one directory is found:** determine the target milestone. Unlike phase directories — whose milestone membership is derivable from the archived ROADMAP snapshot each completed milestone already has — quick tasks carry **no on-disk provenance** at all; there is no way to tell which milestone any given quick task directory belongs to. The target is therefore the single most recent completed milestone (from `.planning/MILESTONES.md`, already read in `identify_completed_milestones`, listed newest-first) that does not yet have a `-quick` archive directory:
+**If at least one directory is found:** determine the target milestone. Unlike phase directories — whose milestone membership is derivable from the archived ROADMAP snapshot each completed milestone already has — quick tasks carry **no on-disk provenance** at all; there is no way to tell which milestone any given quick task directory belongs to. The target is therefore the single most recent completed milestone (from `{planning_root}/MILESTONES.md`, already read in `identify_completed_milestones`, listed newest-first) that does not yet have a `-quick` archive directory:
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -128,7 +128,7 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 ls -d "${PLANNING_ROOT}"/milestones/v*-quick 2>/dev/null || true
 ```
 
-Walk `.planning/MILESTONES.md`'s entries newest-first and pick the first version with no matching `v{version}-quick` directory above. If every completed milestone already has a `-quick` archive, or `.planning/MILESTONES.md` has no entries, there is no valid target — say so and skip the quick-task step entirely (do not prompt).
+Walk `{planning_root}/MILESTONES.md`'s entries newest-first and pick the first version with no matching `v{version}-quick` directory above. If every completed milestone already has a `-quick` archive, or `{planning_root}/MILESTONES.md` has no entries, there is no valid target — say so and skip the quick-task step entirely (do not prompt).
 
 </step>
 

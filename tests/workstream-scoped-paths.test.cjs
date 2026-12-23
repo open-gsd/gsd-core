@@ -746,11 +746,11 @@ describe('workflows forward the workstream to the skills they call (#7110)', () 
     assert.equal(r.stdout, '--ws alpha');
   });
 
-  // Skills that take no workstream, with the reason.
+  // Skills with no workflow file that binds GSD_WS, with the reason.
   const NOT_WORKSTREAM_SCOPED = {
     'update-config': 'changes settings, not planning state',
-    'gsd-mempalace-capture': 'no workflow file: the command takes an artifact name and reads no --ws',
-    'gsd-mempalace-recall': 'no workflow file: the command takes a phase slug and reads no --ws',
+    'gsd-mempalace-capture': 'no workflow file: the command prose reads --ws and passes it to planning.inspect',
+    'gsd-mempalace-recall': 'no workflow file: the command prose reads --ws and passes it to planning.inspect',
   };
 
   // The other workflows that call a skill, in the same form as WITHOUT_WS.
@@ -829,7 +829,9 @@ describe('workflows forward the workstream to the skills they call (#7110)', () 
 
   test('cleanup: every scoped fence names the --ws workstream, not the active one', () => {
     const tools = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
-    const fences = extractBashBlocks(read(`${WORKFLOWS}/cleanup.md`)).filter((f) => f.includes('GSD_WS'));
+    // Selected by what the fence does, not by GSD_WS, so a new fence that drops the workstream fails.
+    const fences = extractBashBlocks(read(`${WORKFLOWS}/cleanup.md`))
+      .filter((f) => f.includes('planning.inspect') || f.includes('milestone.archive-quick'));
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cleanup-ws-'));
     try {
       for (const ws of ['alpha', 'beta']) {
