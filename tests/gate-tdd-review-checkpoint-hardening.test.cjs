@@ -19,9 +19,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs');
-const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
-const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
-const { git, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY } = require('./helpers/gate-tdd-git.cjs');
+const { setEnvForTest } = require('./helpers/isolated-env.cjs');
+const { git, gitWithEnv, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY } = require('./helpers/gate-tdd-git.cjs');
 
 const fc = require('fast-check');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
@@ -188,9 +187,7 @@ function untrackedHistory(source, committed) {
   else {
     const date = typeof committed === 'function' ? committed(dir) : committed;
     // The commit date is the only input of the bound, so the fixture sets it: a past record needs no sleep.
-    gitOrThrow(['-c', 'user.name=gate-test', '-c', 'user.email=gate-test@example.invalid', 'commit', '-q', '--cleanup=verbatim', '-m', message], {
-      cwd: dir, env: isolatedEnv({ home: dir, override: { GIT_COMMITTER_DATE: date } }), timeoutMs: GIT_FIXTURE_TIMEOUT_MS,
-    });
+    gitWithEnv(dir, { GIT_COMMITTER_DATE: date }, 'commit', '-q', '--cleanup=verbatim', '-m', message);
   }
   return dir;
 }
@@ -403,9 +400,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     if (born <= 0) return t.skip('no file creation time on this file system');
     // `app` is read first and holds the later commit.
     for (const [name, offset, row] of [['app', 20, [null, GREEN]], ['lib', 10, [RED, null]]]) {
-      gitOrThrow(['-c', 'user.name=gate-test', '-c', 'user.email=gate-test@example.invalid', 'commit', '-q', '--allow-empty', '--cleanup=verbatim', '-m', audit([row])], {
-        cwd: path.join(root, name), env: isolatedEnv({ home: root, override: { GIT_COMMITTER_DATE: `@${born + offset} +0000` } }), timeoutMs: GIT_FIXTURE_TIMEOUT_MS,
-      });
+      gitWithEnv(path.join(root, name), { GIT_COMMITTER_DATE: `@${born + offset} +0000` }, 'commit', '-q', '--allow-empty', '--cleanup=verbatim', '-m', audit([row]));
     }
     assert.equal(run(root).payload.rows[0].status, TDD_ROW_STATUS.PASS);
   });
@@ -426,6 +421,13 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     const [row] = run(dir).payload.rows;
     assert.equal(row.status, TDD_ROW_STATUS.PASS);
     assert.deepEqual(row.greenFrom, ['01-02']);
+  });
+
+  test('one dependent GREEN repeated in two RED-only rows supplies both (#4867)', () => {
+    const dir = squashed(audit([[RED, 'feat(01-03): fix'], ['test(01-02): red', 'feat(01-03): fix']]));
+    w(dir, `${PHASE}/01-02-PLAN.md`, plan('type: tdd'));
+    w(dir, `${PHASE}/01-03-PLAN.md`, plan('type: execute\ndepends_on: [01-01, 01-02]'));
+    assert.deepEqual(run(dir).payload.rows.map((r) => r.status), [TDD_ROW_STATUS.PASS, TDD_ROW_STATUS.PASS]);
   });
 
   test('the row vocabulary is closed', () => {

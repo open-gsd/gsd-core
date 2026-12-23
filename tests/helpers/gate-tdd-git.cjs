@@ -13,12 +13,14 @@ const { createTempGitProject } = require('../helpers.cjs');
 const PHASE = '.planning/phases/01-x';
 const SUMMARY = `${PHASE}/01-01-SUMMARY.md`;
 
-function git(dir, ...args) {
+function gitWithEnv(dir, override, ...args) {
   return gitOrThrow(
     ['-c', 'user.name=gate-test', '-c', 'user.email=gate-test@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args],
-    { cwd: dir, env: isolatedEnv({ home: dir }), timeoutMs: GIT_FIXTURE_TIMEOUT_MS },
+    { cwd: dir, env: isolatedEnv({ home: dir, override }), timeoutMs: GIT_FIXTURE_TIMEOUT_MS },
   ).trim();
 }
+
+const git = (dir, ...args) => gitWithEnv(dir, {}, ...args);
 
 function w(dir, rel, content) {
   fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
@@ -54,4 +56,4 @@ function tddProject(subjects) {
   return { dir, base };
 }
 
-module.exports = { git, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY };
+module.exports = { git, gitWithEnv, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY };

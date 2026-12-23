@@ -345,7 +345,7 @@ Pair commits by their conventional-commit type (the `type:` prefix of the subjec
 
 - A `test:` commit is the RED row. Its **Impl commit** (the GREEN step) is a following **implementation** commit — a `feat:` or `fix:` — skipping over any intervening `refactor:`, `docs:`, or `chore:` commits.
 - Pair `test(<plan>):` with the next implementation commit of that plan. Finish all same-plan pairs first. A test still without one takes the next commit of a dependent: one that lists it in `depends_on`, directly or through a chain. A `test:` with no scope takes only an unscoped commit.
-- Each implementation commit fills one row. Keep rows in the commit order of their first commit: `tdd.review-checkpoint` counts a GREEN only in the RED's row or a later one.
+- A dependent's commit fills the Impl cell of every row that still waits for it, also when it already fills its own row. Every other implementation commit fills one row. Keep rows in the commit order of their first commit: `tdd.review-checkpoint` counts a GREEN only in the RED's row or a later one.
 - A `refactor:`, `docs:`, or `chore:` commit that is not consumed as an Impl pairing is a standalone row with Impl commit `—`.
 - A `feat:`/`fix:` commit that no `test:` row took is a standalone row.
 
