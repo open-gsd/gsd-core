@@ -92,6 +92,9 @@
  *                                    milestones/vX.Y-RELEASE-MAP.json and record it in MILESTONES.md
  *                                    (#5706; validated before any write, absent = unchanged)
  *
+ *   milestone next-step <version>      Route the milestone-end step from the audit file: {route: audit|gap-closure|close,
+ *                                      next_command, ...}; missing/stale/unknown audit -> audit (#6724)
+ *
  *   milestone release-tags --map <file.json> [--dry-run]
  *                                      Preflight, then create annotated tags per sub-repo from a JSON array of
  *                                      {repo, tag, ref?, message?, skip?}; never pushes, never overwrites (#5705)
@@ -413,6 +416,7 @@ const estimateCli = lazyModule('./lib/estimate-cli.cjs');
 const template = lazyModule('./lib/template.cjs');
 const milestone = lazyModule('./lib/milestone.cjs');
 const milestoneReleaseTags = lazyModule('./lib/milestone-release-tags.cjs');
+const milestoneNextStep = lazyModule('./lib/milestone-next-step.cjs');
 const commands = lazyModule('./lib/commands.cjs');
 const runtimeIdentity = lazyModule('./lib/runtime-identity.cjs');
 const laneEvidence = lazyModule('./lib/lane-evidence.cjs');
@@ -4123,11 +4127,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             // unlike `milestone complete --archive-quick`.
             const parsed = parseNamedArgsOrExit(args, specFor('milestone.archive-quick'), error);
             milestone.cmdQuickArchive(ctx, args[2], { dryRun: parsed['dry-run'] }, raw);
+          } else if (subcommand === 'next-step') {
+            // #6724: the one milestone-end routing rule (audit | gap-closure | close).
+            parseNamedArgsOrExit(args, specFor('milestone.next-step'), error);
+            milestoneNextStep.cmdMilestoneNextStep(ctx, args[2], raw);
           } else if (subcommand === 'release-tags') {
             // #5705 (epic #3628 Phase 1): repository-scoped annotated release tags.
             milestoneReleaseTags.cmdMilestoneReleaseTags(ctx, args, raw);
           } else {
-            error('Unknown milestone subcommand. Available: complete, archive-quick, release-tags', ERROR_REASON.SDK_UNKNOWN_COMMAND);
+            error('Unknown milestone subcommand. Available: complete, archive-quick, next-step, release-tags', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
   }
 

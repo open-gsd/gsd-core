@@ -571,6 +571,14 @@
       "workstreamScoped": false
     },
     {
+      "verb": "milestone.next-step",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": true
+    },
+    {
       "verb": "normalize-test-command",
       "aliases": [],
       "positionals": 2,
