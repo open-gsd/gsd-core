@@ -2591,6 +2591,7 @@ const capabilities = {
           "context-warnings"
         ],
         "reapplyCommand": "/skill:gsd-update --reapply",
+        "contentRewriteProfile": "slash-lookahead-tilde-prose",
         "localInstallDeferred": true,
         "verificationStyle": "kimi-code",
         "agentManifestStyle": "none",
@@ -7693,6 +7694,7 @@ const runtimes = {
           "context-warnings"
         ],
         "reapplyCommand": "/skill:gsd-update --reapply",
+        "contentRewriteProfile": "slash-lookahead-tilde-prose",
         "localInstallDeferred": true,
         "verificationStyle": "kimi-code",
         "agentManifestStyle": "none",
