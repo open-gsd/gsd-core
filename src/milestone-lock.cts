@@ -56,7 +56,7 @@ import planningWorkspace = require('./planning-workspace.cjs');
 import activeWorkstreamStore = require('./active-workstream-store.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6996: phase-id.cjs is an export= CommonJS module
 import phaseIdMod = require('./phase-id.cjs');
-const { comparePhaseNum } = phaseIdMod;
+const { comparePhaseNum, isCustomPhaseId, stripConfiguredProjectCodePrefix } = phaseIdMod;
 
 export const MILESTONE_LOCK_FILENAME = 'milestone.lock';
 
@@ -93,9 +93,15 @@ function milestoneLockPath(ctx: ProjectContext): string {
 
 type DirectoryContext = Parameters<typeof comparePhaseNum>[2];
 
-/** Every claim comparison: phase identities, not text (`CK-01`, `01` and `1` are one phase). */
+/**
+ * Every claim comparison. Numbered phases compare as numbers, and only the configured project_code is a
+ * display prefix (`CK-01`, `01` and `1` are one phase). Any other id is a name, compared whole and in any
+ * case: comparePhaseNum drops every `LETTERS-` prefix, which would make `AUTH-01` and `PAY-01` one phase.
+ */
 function samePhase(a: string, b: string, directoryContext: DirectoryContext): boolean {
-  return comparePhaseNum(a, b, directoryContext) === 0;
+  const [x, y] = [a, b].map((id) => stripConfiguredProjectCodePrefix(id.trim(), directoryContext?.projectCode));
+  if (isCustomPhaseId(x) || isCustomPhaseId(y)) return x.toLowerCase() === y.toLowerCase();
+  return comparePhaseNum(x, y, directoryContext) === 0;
 }
 
 function sameSession(a: string | null, b: string | null): boolean {

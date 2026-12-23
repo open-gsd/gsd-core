@@ -707,6 +707,7 @@ describe('#6996 milestone lock: phase.complete position check', () => {
   });
 
   test('row 4: no claim at all does not warn', () => {
+    dropCurrentPhaseField();
     writePosition('3');
     assertQuiet(complete('1', at(SESSION_A, 0)));
   });
@@ -828,6 +829,61 @@ describe('#6996 milestone lock: phase.complete position check', () => {
     const next = runGsdTools(['state', 'begin-phase', '--phase', '2', '--name', 'x', '--plans', '1'], tmpDir, headless(2000));
     assert.ok(next.success, `begin-phase 2 failed: ${next.error}`);
     assert.strictEqual(JSON.parse(next.output).milestone_conflict, null);
+  });
+
+  test('row 16: ids no ROADMAP heading lists keep their prefix — a second one conflicts', () => {
+    begin('AUTH-01', at(SESSION_A, 0));
+    const second = runGsdTools(['state', 'begin-phase', '--phase', 'PAY-01', '--name', 'x', '--plans', '1'], tmpDir, at(SESSION_B, 1000));
+    assert.ok(second.success, `begin-phase PAY-01 failed: ${second.error}`);
+
+    assert.strictEqual(JSON.parse(second.output).milestone_conflict.locked_phase, 'AUTH-01');
+    assert.strictEqual(readClaim(tmpDir).phase, 'AUTH-01');
+  });
+
+  test('row 16: completing a numbered phase leaves the claim on an unlisted id', () => {
+    writeClaim('AUTH-01', T0);
+    complete('1', at(SESSION_A, 1000));
+
+    assert.strictEqual(readClaim(tmpDir).phase, 'AUTH-01');
+  });
+
+  test('row 17: surrounding spaces do not make a second phase', () => {
+    begin('1', at(SESSION_A, 0));
+    const second = runGsdTools(['state', 'begin-phase', '--phase', ' 1', '--name', 'x', '--plans', '1'], tmpDir, at(SESSION_B, 1000));
+    assert.ok(second.success, `begin-phase " 1" failed: ${second.error}`);
+
+    assert.strictEqual(JSON.parse(second.output).milestone_conflict, null);
+  });
+
+  test('row 18: which two spellings are one phase', () => {
+    const lock = require('../gsd-core/bin/lib/milestone-lock.cjs');
+    const context = (projectCode, phaseNaming) => ({ projectCode, phaseNaming, roadmap: '', knownIds: [] });
+    const plain = context(null);
+    const coded = context('CK');
+    const custom = context(null, 'custom');
+    const rows = [
+      ['CK-01', '01', coded, true],
+      ['CK-01', '1', coded, true],
+      ['2.5', '02.5', plain, true],
+      ['12a', '12A', plain, true],
+      ['2-01', '2-1', plain, true],
+      [' 1', '1 ', plain, true],
+      ['pay-01', 'PAY-01', custom, true],
+      ['AUTH-01', 'PAY-01', plain, false],
+      ['AUTH-01', 'PAY-01', custom, false],
+      ['AUTH-01', '1', plain, false],
+      ['AUTH-01', '1', coded, false],
+      ['2.1', '2.10', plain, false],
+      ['2A', '2', plain, false],
+    ];
+    for (const [claimed, completed, directoryContext, same] of rows) {
+      writeClaim(claimed, T0);
+      assert.strictEqual(
+        lock.releaseMilestonePhase(stubProjectContext(tmpDir), completed, directoryContext),
+        same,
+        `claim ${JSON.stringify(claimed)}, completing ${JSON.stringify(completed)}`,
+      );
+    }
   });
 });
 
