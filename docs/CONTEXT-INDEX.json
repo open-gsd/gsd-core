@@ -1249,12 +1249,12 @@
     {
       "id": "SEAM.bracket-roadmap-normalization.enforced-by",
       "klass": "SEAM",
-      "value": "test:tests/adr-612-bracket-write-path.test.cjs"
+      "value": "test:tests/shell-command-projection-md-normalize.test.cjs"
     },
     {
       "id": "SEAM.bracket-roadmap-normalization.owns",
       "klass": "SEAM",
-      "value": "phase add/add-batch/insert/remove opt into platformWriteSync fenced-structure preservation only after phase_id_convention resolves to bracket; normalizeContent's default retains upstream/next bytes for null, sequential, milestone-prefixed, and every other caller (#4304)"
+      "value": "every Markdown write through normalizeContent/platformWriteSync publishes the inner lines of a CommonMark fenced block (scanFencedBlocks) as given, for every phase_id_convention; there is no opt-in option (#4304, #7119)"
     },
     {
       "id": "SEAM.capability-activation-precedence-owner.enforced-by",

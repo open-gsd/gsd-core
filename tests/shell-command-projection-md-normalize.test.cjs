@@ -999,7 +999,7 @@ describe('#7119: Markdown writes keep the lines of a fenced block', () => {
   });
 
   test('a fence behind frontmatter and a byte-order mark is still found', () => {
-    const fm = doc('---', 'title: x', '---', '```sh', 'a', '# c', '```');
+    const fm = doc('---', 'title: x', '---', '', '```sh', 'a', '# c', '```');
     assert.strictEqual(write(fm), fm);
     const bom = '\uFEFF' + doc('```sh', 'a', '# c', '```');
     assert.strictEqual(write(bom), bom);
