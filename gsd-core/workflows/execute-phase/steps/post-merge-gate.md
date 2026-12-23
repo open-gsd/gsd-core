@@ -137,7 +137,7 @@ fi # #5822 post_merge_gate
 
 **If the dependency install failed (`✗ Post-merge dependency install failed`):** the block above recorded it in the wave-failure handoff file and skipped the build and test gates. Present the install output as its own failure — a lockfile or registry problem, not a code failure — and offer "Fix now" or "Continue" (same as step 5.8); do not present build or test output.
 
-**If `BUILD_EXIT` is 0 and the block printed no `○` skip line (pass):** `✓ Build gate passed` → proceed to Test gate. (When the dependency install failed, the block printed `⚠ Post-merge build gate skipped` instead and no build ran: that is not a pass — the install failure above is the result.)
+**If `BUILD_EXIT` is 0 and the block printed no `○` skip line (pass):** `✓ Build gate passed` → proceed to Test gate. (When the dependency install failed, the block printed `⚠ Post-merge build gate skipped` instead and no build ran: that is not a pass — the install failure above is the result. Nor is it a pass when the block printed `skipping build gate` or `skipping the Xcode build gate`.)
 
 **If `BUILD_EXIT` is 124 (timeout):** Log warning, treat as non-blocking, continue to Test gate.
 
@@ -155,6 +155,7 @@ if [ "$POST_MERGE_GATE_JSON" = '"on_merge"' ] && [ "$GATE_USE_WORKTREES" = "fals
 else
 # Resolve test command: project config > Xcode > Makefile > language sniff
 TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw 2>/dev/null || true)
+TEST_SKIP_REASON=""  # #7190: set by an arm with nothing to run; a skip is never reported as a pass
 if [ -z "$TEST_CMD" ]; then
   XCODEPROJ=$(find . -maxdepth 2 -name "*.xcodeproj" -not -path "*/node_modules/*" 2>/dev/null | head -1)
   if [ -n "$XCODEPROJ" ]; then
@@ -170,6 +171,7 @@ if [ -z "$TEST_CMD" ]; then
     if [ -z "$XCODE_SIM" ]; then
       echo "⚠ No available iOS Simulator found — skipping the Xcode test gate. Set workflow.test_command to run it anyway."
       TEST_CMD=""
+      TEST_SKIP_REASON="no available iOS Simulator"
       XCODEPROJ=""
     else
       XCODE_DEST="id=$XCODE_SIM"
@@ -196,7 +198,7 @@ if [ -z "$TEST_CMD" ]; then
   elif [ -f "pyproject.toml" ] || [ -f "requirements.txt" ]; then
     TEST_CMD="python -m pytest -x -q --tb=short 2>&1 || uv run python -m pytest -x -q --tb=short"
   else
-    TEST_CMD="true"
+    TEST_SKIP_REASON="no test runner detected"
     echo "⚠ No test runner detected — skipping post-merge test gate"
   fi
 fi
@@ -211,6 +213,8 @@ TEST_EXIT=0
 if [ -f "$_GSD_HANDOFF/install-failed" ]; then
   # The dependency install failed (already tallied): running the tests would only describe the environment (#6511).
   echo "⚠ Post-merge test gate skipped — the dependency install failed (see above)"
+elif [ -n "${TEST_SKIP_REASON:-}" ]; then
+  echo "○ Post-merge test gate skipped (${TEST_SKIP_REASON})"
 else
   gsd_run run-with-timeout "$TEST_GATE_TIMEOUT" -- bash -c "$TEST_CMD" 2>&1
   TEST_EXIT=$?
@@ -232,7 +236,7 @@ fi # #5822 post_merge_gate
 
 **If the block printed the `○` skip line:** report the test gate as skipped, not passed. `TEST_EXIT` is 0, no tests ran, and nothing was recorded in the wave-failure handoff file → continue to orchestrator tracking update.
 
-**If `TEST_EXIT` is 0 and the block printed no `○` skip line (pass):** `✓ Post-merge test gate: {N} tests passed — no cross-plan conflicts` → continue to orchestrator tracking update.
+**If `TEST_EXIT` is 0 and the block printed no `○` skip line (pass):** `✓ Post-merge test gate: {N} tests passed — no cross-plan conflicts` → continue to orchestrator tracking update. (The dependency-install skip line is not a pass either.)
 
 **If `TEST_EXIT` is 124 (timeout):** The runner did not exit within the budget — surface the printed message clearly (watch/dev mode is the likely cause; #1857). Treated as non-blocking (a genuinely long suite may just need a larger `workflow.test_gate_timeout`), but it is NEVER silently ignored — the watch-mode cause is named so the user can fix it (one-shot command / `workflow.test_command` / larger timeout).
 
