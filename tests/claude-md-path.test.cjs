@@ -384,8 +384,11 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
     fs.symlinkSync(path.join(real, 'other', 'a', 'leaf'), path.join(tmpDir, 'deep', 'link'), 'junction');
     const spelled = [real, 'deep', 'link', '..', 'CLAUDE.md'].join(path.sep);
     const output = generate(['--output', spelled]).claude_md_path;
-    assert.strictEqual(fs.realpathSync.native(output), path.join(real, 'other', 'a', 'CLAUDE.md'));
-    assert.deepStrictEqual(importLines(output), ['@../../.planning/PROJECT.md', '@../../.planning/codebase/STACK.md']);
+    // Windows resolves `..` in a path before it follows the link, so there the file lands beside the link.
+    const windows = process.platform === 'win32';
+    const up = windows ? '../' : '../../';
+    assert.strictEqual(fs.realpathSync.native(output), path.join(real, ...(windows ? ['deep'] : ['other', 'a']), 'CLAUDE.md'));
+    assert.deepStrictEqual(importLines(output), [`@${up}.planning/PROJECT.md`, `@${up}.planning/codebase/STACK.md`]);
     assertImportsResolve(output);
   });
 
