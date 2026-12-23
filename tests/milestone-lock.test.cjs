@@ -585,6 +585,112 @@ describe('#3311 guard: phase.complete does not lose a concurrent STATE.md write'
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// #6996 — phase.complete warns when Current Position names another phase
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('#6996 milestone lock: phase.complete position check', () => {
+  let tmpDir;
+  const at = (session, offsetMs) => ({ ...session, GSD_TEST_MODE: '1', GSD_NOW_MS: String(T0 + offsetMs) });
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+    writePhaseCompleteFixture(tmpDir);
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  function begin(phase, env) {
+    const result = runGsdTools(['state', 'begin-phase', '--phase', phase, '--name', 'x', '--plans', '1'], tmpDir, env);
+    assert.ok(result.success, `begin-phase ${phase} failed: ${result.error}`);
+  }
+
+  function writePosition(phase) {
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    const state = fs.readFileSync(statePath, 'utf-8').replace(/^Phase: .*$/m, `Phase: ${phase} of 3 (x)`);
+    fs.writeFileSync(statePath, state);
+  }
+
+  function writeClaim(phase, updatedAt) {
+    fs.writeFileSync(milestoneLockPath(tmpDir), JSON.stringify({
+      phase, session: 'gsd-session-key-session-a', pid: 4242, updated_at: updatedAt,
+    }));
+  }
+
+  function complete(phase, env) {
+    const result = runToolsWithStderr(['phase', 'complete', phase], tmpDir, env);
+    assert.strictEqual(result.exitCode, 0, `phase complete failed: ${result.stderr}`);
+    const out = JSON.parse(result.stdout);
+    const warnings = (out.warnings || []).filter((w) => /milestone/i.test(w));
+    return { out, warnings, stderr: result.stderr || '' };
+  }
+
+  function assertQuiet({ out, warnings, stderr }) {
+    assert.strictEqual(out.milestone_conflict, null);
+    assert.deepStrictEqual(warnings, []);
+    assert.doesNotMatch(stderr, /milestone lock/);
+  }
+
+  test('row 1: a second session moved Current Position — the first session completing its phase warns', () => {
+    begin('1', at(SESSION_A, 0));
+    begin('3', at(SESSION_B, 1000));
+
+    const r = complete('1', at(SESSION_A, 2000));
+    assert.ok(r.out.milestone_conflict, 'milestone_conflict must be non-null');
+    assert.strictEqual(r.out.milestone_conflict.phase, '3');
+    assert.strictEqual(r.out.milestone_conflict.locked_phase, '1');
+    assert.strictEqual(r.warnings.length, 1);
+    assert.match(r.warnings[0], /names phase 3 while phase 1 is being completed/);
+    assert.match(r.stderr, /WARNING: milestone lock/);
+  });
+
+  test('row 2: one session beginning and completing a phase gets no warning', () => {
+    begin('1', at(SESSION_A, 0));
+    assertQuiet(complete('1', at(SESSION_A, 1000)));
+  });
+
+  test('row 3: a stale claim does not warn', () => {
+    begin('1', at(SESSION_A, 0));
+    begin('3', at(SESSION_B, 1000));
+    assertQuiet(complete('1', at(SESSION_A, WEEK_LATER - T0)));
+  });
+
+  test('row 4: no claim at all does not warn', () => {
+    writePosition('3');
+    assertQuiet(complete('1', at(SESSION_A, 0)));
+  });
+
+  test('row 5: a single session with the position elsewhere is never told another session exists', () => {
+    writeClaim('1', T0);
+    writePosition('2');
+    const r = complete('1', at(SESSION_A, 1000));
+    for (const text of [...r.warnings, r.stderr]) {
+      assert.doesNotMatch(text, /another session|holds the milestone claim|is running/);
+    }
+  });
+
+  test('row 6: a zero-padded position is the same phase as the unpadded argument', () => {
+    writeClaim('1', T0);
+    writePosition('01');
+    assertQuiet(complete('1', at(SESSION_A, 1000)));
+  });
+
+  test('row 6: a zero-padded argument is the same phase as the unpadded position', () => {
+    writeClaim('1', T0);
+    assertQuiet(complete('01', at(SESSION_A, 1000)));
+  });
+
+  test('row 7: completing a phase another session does not claim warns once, naming the holder', () => {
+    begin('3', at(SESSION_A, 0));
+    const r = complete('1', at(SESSION_B, 1000));
+    assert.strictEqual(r.out.milestone_conflict.locked_phase, '3');
+    assert.strictEqual(r.warnings.length, 1);
+    assert.match(r.warnings[0], /holds the milestone claim for phase 3/);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // G2 — targeted-field-replace guard (triage brief regression test 3)
 // ─────────────────────────────────────────────────────────────────────────────
 
