@@ -1,12 +1,13 @@
 /**
  * Executor guards and the plan commit ledger as single commands (#6216, ADR-6216):
- * `query executor.guard` and `query executor.ledger record|read`.
+ * `query executor.guard` and `query executor.ledger record|read|clear`.
  *
  * `executor.guard` is VERIFY-ONLY and fails closed (#48): it reads HEAD, the branch and the
  * worktree the command runs in, never moves a ref or writes, prints a `FATAL:` line per failed
  * check and exits 42, the `worktree_branch_check` contract's code. `executor.ledger` records the
- * plan's base once, in that worktree's `.gsd/executor-ledger/` (never under `.git/`), and reads it
- * back at SUMMARY time (#3968). Git and filesystem I/O is injectable via `deps`.
+ * plan's base once, in that worktree's `.gsd/executor-ledger/` (never under `.git/`), reads it back
+ * at SUMMARY time (#3968) and removes it once the SUMMARY is committed. Git and filesystem I/O is
+ * injectable via `deps`.
  */
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6216 CJS interop import, as in the sibling modules
@@ -606,8 +607,8 @@ function ledgerDir(root: string, create: boolean): string {
   const gsd = path.join(root, '.gsd');
   const dir = path.join(gsd, LEDGER_DIR);
   if (!create) {
-    // A read polices each directory level that exists, as a record does; a missing level means no
-    // record. A read does not create the ledger, so it does not check the ignore file.
+    // A read or a clear polices each directory level that exists, as a record does; a missing level
+    // means no record. Neither creates the ledger, so neither checks the ignore file.
     for (const level of [gsd, dir]) {
       try {
         fs.lstatSync(level);
@@ -787,5 +788,36 @@ export function cmdExecutorLedgerRead(
   const commits = Number.parseInt(count.stdout, 10);
   const result = { plan_head_before: base, plan_head_after: head.stdout, commits, path: file };
   output(result, raw, String(commits));
+  return result;
+}
+
+/**
+ * Remove the plan's record once its SUMMARY is committed, so a later run of the same phase and plan
+ * id records its own base. Removes only a record of this plan: `readRecord` refuses anything else at
+ * that name. No record is not a failure, so a second call is safe.
+ */
+export function cmdExecutorLedgerClear(
+  ctx: ExecutorGuardContext,
+  invokedFrom: string,
+  phaseArg: string | null | undefined,
+  planArg: string | null | undefined,
+  raw: boolean,
+  deps?: ExecutorGuardDeps,
+): { cleared: boolean; path: string } {
+  const phase = requireToken('phase', phaseArg);
+  const plan = requireToken('plan', planArg);
+  const root = worktreeRootOrFail(deps, invokedFrom);
+  const file = path.join(ledgerDir(root, false), ledgerFileName(phase, plan));
+  let cleared = readRecord(file, phase, plan) !== null;
+  if (cleared) {
+    try {
+      fs.unlinkSync(file);
+    } catch (err) {
+      if (errCode(err) !== 'ENOENT') fail(`cannot remove ${file}: ${(err as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
+      cleared = false;
+    }
+  }
+  const result = { cleared, path: file };
+  output(result, raw, String(cleared));
   return result;
 }

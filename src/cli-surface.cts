@@ -193,7 +193,7 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
     bareEmptyFlags: ['expected-base-alternate'],
     booleanFlags: ['sequential'],
   },
-  // The action (`record` | `read`) is the third verb token.
+  // The action (`record` | `read` | `clear`) is the third verb token.
   'executor.ledger': {
     positionals: 3,
     valueFlags: ['phase', 'plan'],

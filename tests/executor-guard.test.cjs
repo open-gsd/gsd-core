@@ -25,8 +25,8 @@ const io = require('../gsd-core/bin/lib/io.cjs');
 const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
 const guardModule = require('../gsd-core/bin/lib/executor-guard.cjs');
 const {
-  evaluateGuard, cmdExecutorGuard, cmdExecutorLedgerRecord, cmdExecutorLedgerRead, resolveLanding, ledgerFileName,
-  isLedgerToken, GUARD_EXIT_CODE, LEDGER_TOKEN_MAX, RECORD_MAX_BYTES,
+  evaluateGuard, cmdExecutorGuard, cmdExecutorLedgerRecord, cmdExecutorLedgerRead, cmdExecutorLedgerClear,
+  resolveLanding, ledgerFileName, isLedgerToken, GUARD_EXIT_CODE, LEDGER_TOKEN_MAX, RECORD_MAX_BYTES,
 } = guardModule;
 
 const GIT_CFG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6216-gitcfg-'));
@@ -287,6 +287,45 @@ describe('executor.ledger (#6216): the plan base, recorded once in the worktree'
     assert.equal(picked.output.trim(), '2');
   });
 
+  test('in the main checkout a repeated phase and plan id counts its own commits once the first run is cleared (#6216)', (t) => {
+    const { tmp, main } = mkFixture(t);
+    const ledger = (action) => run(['executor.ledger', action, '--phase', '01', '--plan', '01'], main, tmp);
+    const first = json(ledger('record'));
+    for (const name of ['one.txt', 'two.txt', 'three.txt']) commitFile(main, name);
+    // Inside one run, a repeated record keeps the first base.
+    assert.deepEqual(json(ledger('record')), { ...first, recorded: false });
+    assert.equal(json(ledger('read')).commits, 3);
+    assert.deepEqual(json(ledger('clear')), { cleared: true, path: first.path });
+    assert.ok(!fs.existsSync(first.path));
+
+    // A later milestone's plan of the same id.
+    const base = git(['rev-parse', 'HEAD'], main);
+    const again = json(ledger('record'));
+    assert.equal(again.recorded, true);
+    assert.equal(again.plan_head_before, base);
+    commitFile(main, 'four.txt');
+    assert.equal(json(ledger('read')).commits, 1);
+  });
+
+  test('clear with no record succeeds and creates nothing; it refuses and keeps a file that is not the plan\'s record', (t) => {
+    const { tmp, wt } = mkFixture(t);
+    const args = (action) => ['executor.ledger', action, '--phase', '01', '--plan', '01'];
+    const none = run(args('clear'), wt, tmp);
+    assert.equal(none.exitCode, 0, none.error);
+    assert.equal(json(none).cleared, false);
+    assert.ok(!fs.existsSync(path.join(wt, '.gsd')));
+
+    const { path: file } = json(run(args('record'), wt, tmp));
+    const other = JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), plan: '02' });
+    for (const content of [other, 'not json']) {
+      fs.writeFileSync(file, content);
+      const res = refusal(args('clear'), wt, tmp);
+      assert.equal(res.exitCode, 1, content);
+      assert.equal(res.reason, 'ledger_record_invalid', content);
+      assert.equal(fs.readFileSync(file, 'utf8'), content);
+    }
+  });
+
   test('a repeated record writes nothing, so it answers where the ledger cannot be written', (t) => {
     const { wt } = mkFixture(t);
     const record = () => cmdExecutorLedgerRecord({ projectRoot: wt }, wt, '01', '01', false);
@@ -300,6 +339,23 @@ describe('executor.ledger (#6216): the plan base, recorded once in the worktree'
     const again = record();
     assert.equal(again.recorded, false);
     assert.equal(again.plan_head_before, first.plan_head_before);
+  });
+
+  test('clear reports a record it cannot remove, and one removed meanwhile is no failure', (t) => {
+    const { wt } = mkFixture(t);
+    const at = (cmd) => cmd({ projectRoot: wt }, wt, '01', '01', false);
+    const { path: file } = at(cmdExecutorLedgerRecord);
+    const unlink = fs.unlinkSync;
+    t.after(() => { fs.unlinkSync = unlink; });
+    const stopWith = (code) => { fs.unlinkSync = () => { throw Object.assign(new Error('stopped'), { code }); }; };
+
+    stopWith('EACCES');
+    const res = ledgerRefusal(() => at(cmdExecutorLedgerClear));
+    assert.equal(res.payload.reason, 'ledger_io_failed');
+    assert.ok(fs.existsSync(file));
+
+    stopWith('ENOENT');
+    assert.equal(at(cmdExecutorLedgerClear).cleared, false);
   });
 
   test('plans are recorded apart', (t) => {
@@ -814,7 +870,7 @@ describe('#6216: layouts, path resolution and ledger confinement', () => {
     assert.notEqual(json(first).plan_head_before, json(second).plan_head_before);
   });
 
-  test('a left-behind temporary file stays out of git status and both verbs, and neither verb removes a record', (t) => {
+  test('a left-behind temporary file stays out of git status and every action, and record and read remove no record', (t) => {
     const { tmp, wt } = mkFixture(t);
     const dir = path.join(wt, '.gsd', 'executor-ledger');
     const verb = (action, plan) => run(['executor.ledger', action, '--phase', '01', '--plan', plan], wt, tmp);
@@ -829,6 +885,8 @@ describe('#6216: layouts, path resolution and ledger confinement', () => {
     assert.equal(json(verb('record', '01')).recorded, false);
     assert.equal(fs.readFileSync(left, 'utf8'), 'not a record');
     assert.deepEqual(fs.readdirSync(dir).sort(), ['.gitignore', '.tmp-99999-000000000000', '01+01.json', '01+02.json']);
+    assert.equal(json(verb('clear', '01')).cleared, true);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['.gitignore', '.tmp-99999-000000000000', '01+02.json'], 'clear removes that plan\'s record and nothing else');
     assert.equal(git(['status', '--porcelain', '--untracked-files=all'], wt), '');
   });
 

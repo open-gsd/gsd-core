@@ -556,6 +556,14 @@ else
   gsd_run query commit "docs({phase}-{plan}): complete [plan-name] plan" --files "{phase_dir}/{phase}-{plan}-SUMMARY.md" "{state_path}" "{roadmap_path}" "{requirements_path}"
 fi
 ```
+
+Single-repo: remove the plan's ledger record (ADR-6216; surface any `Error:`) only once this
+run's SUMMARY is committed (not after a failure, nor when `skipped_files` lists it) or its commit
+returned `skipped: true`:
+
+```bash
+gsd_run query executor.ledger clear --phase {phase} --plan {plan}
+```
 </step>
 
 <step name="update_codebase_map">

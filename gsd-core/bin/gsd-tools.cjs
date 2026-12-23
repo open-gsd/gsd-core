@@ -886,14 +886,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // Flags first, so a usage error names the flag; then the action.
       const parsed = parseNamedArgsOrExit(args, specFor('executor.ledger'), error);
       const action = args[2];
-      if (action !== 'record' && action !== 'read') {
+      if (action !== 'record' && action !== 'read' && action !== 'clear') {
         error(
-          `Unknown executor.ledger action: ${action || '(none)'}. Available: record, read`,
+          `Unknown executor.ledger action: ${action || '(none)'}. Available: record, read, clear`,
           ERROR_REASON.USAGE,
         );
         return;
       }
       if (action === 'record') executorGuard.cmdExecutorLedgerRecord(guardCtx, invokedFrom, parsed.phase, parsed.plan, raw);
+      else if (action === 'clear') executorGuard.cmdExecutorLedgerClear(guardCtx, invokedFrom, parsed.phase, parsed.plan, raw);
       else executorGuard.cmdExecutorLedgerRead(guardCtx, invokedFrom, parsed.phase, parsed.plan, raw);
       return;
     }

@@ -126,6 +126,28 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     assert.match(adr, /The root it compares against is the plan's first `git rev-parse --show-toplevel` output, from step 0 or step 0b, whichever runs first, kept as a literal\. For step 0b it uses a relative path, and an absolute one only when it begins with that root followed by a path separator and has no `\.` or `\.\.` segment; otherwise it halts\./);
   });
 
+  test('the plan ledger record is cleared only after a SUMMARY commit made or not needed, in the executor and in execute-plan.md (#6216)', () => {
+    const flat = (s) => s.replace(/\s+/g, ' ');
+    // `query commit` exits 0 when the commit failed, and prints `committed: true` with the SUMMARY in
+    // `skipped_files` when the file is missing, so the text must say which outcome clears.
+    const cleared = /Single-repo: remove the (?:plan's )?ledger record \((?:ADR-6216; )?surface any `Error:`\) only once this run's SUMMARY is committed \(not after a failure, nor when `skipped_files` lists it\) or its commit returned `skipped: true`:/;
+    const apart = (text) => !text.split('```').some((b, i) => i % 2 === 1 && b.includes('gsd_run query commit') && b.includes(clear));
+    const executor = read('agents/gsd-executor.md');
+    const clear = 'gsd_run query executor.ledger clear --phase {phase} --plan {plan}';
+    const finalCommit = executor.slice(executor.indexOf('<final_commit>'), executor.indexOf('</final_commit>'));
+    assert.ok(finalCommit.indexOf(clear) > finalCommit.indexOf('gsd_run query commit "docs('), 'clear follows the SUMMARY commit');
+    assert.equal(executor.split(clear).length, 2, 'clear runs nowhere else');
+    assert.match(flat(finalCommit), cleared);
+    assert.ok(apart(finalCommit), 'the commit and clear are separate blocks, so a failed commit is seen first');
+    // Where the main context writes the SUMMARY.
+    const plan = read('gsd-core/workflows/execute-plan.md');
+    const metadata = plan.slice(plan.indexOf('<step name="git_commit_metadata">'));
+    const step = metadata.slice(0, metadata.indexOf('</step>'));
+    assert.ok(step.indexOf(clear) > step.lastIndexOf('gsd_run query commit "docs('), 'execute-plan.md clears after its SUMMARY commit');
+    assert.match(flat(step), cleared);
+    assert.ok(apart(step), 'the commit and clear are separate blocks in execute-plan.md too');
+  });
+
   test('both gsd_run-unavailable fallbacks state the protected names and the namespace the guard enforces (#6216)', () => {
     // The rules are read from the guard's own patterns, so a change to either pattern fails here
     // until both fallback texts state it.

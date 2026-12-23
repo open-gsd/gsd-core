@@ -764,7 +764,12 @@ gsd_run query commit "docs({phase}-{plan}): complete [plan-name] plan" --files \
   "${PLANNING_ROOT}/phases/XX-name/{phase}-{plan}-SUMMARY.md" "${PLANNING_ROOT}/STATE.md" "${PLANNING_ROOT}/ROADMAP.md" "${PLANNING_ROOT}/REQUIREMENTS.md"
 ```
 
-Separate from per-task commits — captures execution results only.
+Separate from per-task commits — captures execution results only. Single-repo: remove
+the ledger record (surface any `Error:`) only once this run's SUMMARY is committed
+(not after a failure, nor when `skipped_files` lists it) or its commit returned `skipped: true`:
+```bash
+gsd_run query executor.ledger clear --phase {phase} --plan {plan}
+```
 
 **Handling the SDK return envelope (#3678):** `gsd-tools query commit` returns
 one of these shapes:
