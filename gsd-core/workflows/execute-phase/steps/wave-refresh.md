@@ -97,10 +97,11 @@ readiness skip and the `blocked_by` skip included, then:
 - drop every plan that depends, directly or through another dropped plan, on a plan this run saw fail
   at step 6 or 7 and the user continued past. The index counts a written SUMMARY as complete even when
   its spot-check failed, so such a dependent reads `ready: true` with nothing unresolved: find it by its
-  `depends_on`. The index prints that field as the plan's author wrote it. Ignoring case, an entry names
-  the plan with that `id`; else the one whose `id` starts with that phase and plan number (`24-01` names
-  `24-01-auth-hardening`); else the one with that bare plan number (`01`). Continuing lets the run go on,
-  never the failed plan's dependents.
+  `depends_on`. An entry there can be a short form instead of an `id`. Ignoring case, it names the plan
+  with that `id`; else the one whose phase and plan number it is (`24-01` names `24-01-auth-hardening`,
+  and `PROJ-24-01-auth` under a project code); else the one with that bare plan number (`01`). An entry
+  that fits more than one plan names each of them here. Continuing lets the run go on, never the failed
+  plan's dependents.
 
 This re-read is the only thing that widens the selection: a plan that became ready because its
 predecessor finished is dispatched here, never earlier. From here on, a plan's JSON (`id`,
