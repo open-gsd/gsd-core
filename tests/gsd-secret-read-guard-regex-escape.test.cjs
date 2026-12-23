@@ -260,6 +260,29 @@ describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not 
     R`(sed 's/x \.env a/y/' notes.txt) | python3`,
     R`echo "$(sed 's/x \.env a/y/' notes.txt)" | sh`,
     R`sed 's/x \.env a/y/' notes.txt > >(sh)`,
+    // The output can be run or name a file without a pipe: a substitution, a script handed to a shell, a redirect,
+    // a function, or a PERL5 variable.
+    R`eval "$(sed -n '/cat \.env a/p' notes.txt)"`,
+    R`$(sed -n '/cat \.env a/p' notes.txt)`,
+    R`sh -c "$(sed -n '/cat \.env a/p' notes.txt)"`,
+    R`sh <<< "$(sed -n '/cat \.env a/p' notes.txt)"`,
+    R`x=$(sed -n '/cat \.env a/p' notes.txt); $x`,
+    R`cat $(sed -n '/cat \.env a/p' notes.txt)`,
+    R`sed -n '/cat \.env a/p' notes.txt > x.sh; sh x.sh`,
+    R`sed -n '/cat \.env a/p' notes.txt | cat > x.sh; sh x.sh`,
+    R`(sed -n '/cat \.env a/p' notes.txt) > x.sh; sh x.sh`,
+    R`cat() { sh; }; sed -n '/cat \.env a/p' notes.txt | cat`,
+    R`source <(sed -n '/cat \.env a/p' notes.txt)`,
+    R`export PERL5{OPT,X}=a; perl -e '/echo \.env /'`,
+    // A sink that writes a file or runs a program.
+    R`sed -n '/cat \.env a/p' notes.txt | uniq - x.sh; sh x.sh`,
+    R`sed -n '/cat \.env a/p' notes.txt | less -ox.sh; sh x.sh`,
+    R`export LESSOPEN='||-sh %s'; sed -n '/cat \.env a/p' notes.txt | less`,
+    // In place, printing leaves a file of what matched.
+    R`sed -i -n '/cat \.env a/p' x.sh; sh x.sh`,
+    // perl's two-argument open runs or reads through these file operands.
+    R`perl -ne 'print if /c\.env a/' "cat .env|"`,
+    R`perl -ne 'print if /c\.env a/' "<.env"`,
   ];
   for (const cmd of blocks) {
     test(`still blocks ${JSON.stringify(cmd)}`, () => {

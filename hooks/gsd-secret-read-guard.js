@@ -771,8 +771,12 @@ function namesSecretOperand(tok) {
   return named(tok) || tok.split(/\s+/).some((w) => w.includes('\\') && named(w));
 }
 
-// A leading `/…/`, `s/…/` or `print if /…/` in a sed or `perl -e` script is a regex, not a path (#7173).
-// Only when nothing after it can run or open the match and every switch is on a list; else judged as written.
+// #7173: a leading `/…/`, `s/…/` or `print if /…/` in a sed or `perl -e` script is a regex, not a path, and is set aside
+// ONLY when nothing in the command can run or name a file from its output; everything else is judged as written. So it
+// stays as written in a nested command or script (depth > 0); beside a `>( )`, an output redirect other than to
+// /dev/null or a descriptor, a function, alias or coproc, or a PERL5 or LESS variable; before a pipe into anything but
+// a plain filter (isPlainSink); printing matches in place; with a switch or script shape not listed here; and before a
+// perl file operand that `open` would run.
 const SCRIPT_PATTERN_RE = /^(s|print if )?\/(?:\\.|[^\\/\n'"`$@{};&|<>])*\//;
 const SUBSTITUTE_REST_RE = /^[\w-]*\/[gimpsxIM0-9]*$/; // a one-word replacement; flags without `e` or `w`
 function withoutScriptPattern(base, operands, k) {
@@ -783,8 +787,12 @@ function withoutScriptPattern(base, operands, k) {
   const [pattern, lead] = match;
   const rest = text.slice(pattern.length);
   const closed = lead === 's' ? SUBSTITUTE_REST_RE.test(rest) : rest === '' || (!lead && base === 'sed' && /^[dp]$/.test(rest));
+  // In place, `p` and `print if` leave a file of what matched.
+  if ((rest === 'p' || lead === 'print if ') && operands.some((w) => IN_PLACE_RE.test(w.text))) return text;
   return closed && soleKnownScript(base, operands, k) ? `${lead || ''}//${rest}` : text;
 }
+const IN_PLACE_RE = /^-[nplw0asrEzu]*i/;
+const PERL_OPEN_RE = /^\s*[<>|]|\|\s*$/; // a file operand perl's two-argument `open` runs or reads through
 
 // The switches that neither add script text nor run code; the second of each pair takes the script after it.
 const SED_SWITCHES = [/^-(?:[nrEszu]+|i[A-Za-z0-9._]*)$/, /^-[nrEszu]*e$/];
@@ -799,6 +807,7 @@ function soleKnownScript(base, operands, k) {
     // A substitution leaves the word without the text it adds: `-n$(echo f)` reads here as `-n`.
     if ((i <= k || text.startsWith('-')) && (operands[i].substituted || operands[i].braced || operands[i].procsub !== undefined)) return false;
     if (i === k) continue;
+    if (base === 'perl' && i > k && PERL_OPEN_RE.test(text)) return false;
     if (base === 'sed' && text === '' && i < k && i > 0 && operands[i - 1].text === '-i') continue; // BSD `-i ''`
     if (!text.startsWith('-')) {
       if (i < k) return false;
@@ -7160,14 +7169,11 @@ function scanCommand(command, depth, reading) {
   const inherited = noSearchCarveOut;
   const inheritedStdin = xargsStdinFrom;
   const inheritedHome = homeMaySet;
-  const inheritedAsWritten = patternAsWritten;
   // Tested with `\<newline>` removed, as the shell reads a body: `"$\<newline>@"` is `"$@"`.
   const joined = command.includes('\\\n') ? command.replace(/\\\n/g, '') : command;
   const plain = joined.replace(/["'\\]/g, '');
   // A brace group can build the name as well (`export HO{M,}ME=-e`, #6408 Major 3).
   homeMaySet = inheritedHome || plain.includes('HOME') || globMaySetParsingVar(plain, ['HOME']) || bracesMaySpell(plain, ['HOME']);
-  // PERL5OPT, PERL5LIB and PERL5DB add code to any perl the command starts.
-  patternAsWritten = inheritedAsWritten || /PERL5(?:OPT|LIB|DB)/.test(plain);
   const unseenAt = inherited ? 0 : unseenWordsAt(command, joined);
   // The bodies it holds are scanned under the whole text's verdict; its segments by unseenAt (scanSegments).
   noSearchCarveOut = unseenAt >= 0;
@@ -7177,7 +7183,6 @@ function scanCommand(command, depth, reading) {
     noSearchCarveOut = inherited;
     xargsStdinFrom = inheritedStdin;
     homeMaySet = inheritedHome;
-    patternAsWritten = inheritedAsWritten;
   }
 }
 
@@ -7185,18 +7190,37 @@ function scanCommand(command, depth, reading) {
 // makes `~/…` a word the guard does not see (expansionMayShift).
 let homeMaySet = false;
 
-// #7173: set while every sed and perl word is judged as written: a PERL5 variable, or output handed to a program
-// that may run it (a pipe into anything but PLAIN_SINKS, or a `>( )`). A body scanned under it inherits it.
-let patternAsWritten = false;
-const PLAIN_SINKS = new Set(['head', 'tail', 'wc', 'sort', 'uniq', 'less', 'cat', 'grep']);
-// The last segment with a pipe into a program not in PLAIN_SINKS, or -1.
-function lastRunningPipe(tokens) {
-  let next = '';
+// Variables that make a perl (PERL5…) or a less (LESS…) the command starts run or write more than its words say.
+const RUNNING_VARS = ['PERL5OPT', 'PERL5LIB', 'PERL5DB', 'LESS', 'LESSOPEN'];
+function setsRunningVariable(plain) {
+  return plain.includes('PERL5') || plain.includes('LESS') || globMaySetParsingVar(plain, RUNNING_VARS) || bracesMaySpell(plain, RUNNING_VARS);
+}
+
+// Whether the tokens write output to a file, or define or start something that may take it.
+const OUTPUT_TAKING_WORDS = new Set(['function', 'alias', 'coproc']);
+function mayKeepOutput(tokens) {
+  return definesFunction(tokens) || tokens.some((t, k) => {
+    if (t.kind === 'word') return OUTPUT_TAKING_WORDS.has(t.text);
+    if (t.kind !== 'op' || t.dup || !t.text.includes('>')) return false;
+    const target = tokens[k + 1];
+    return !(target && target.kind === 'word' && target.text === '/dev/null' && !target.substituted);
+  });
+}
+
+// The filters a set-aside pattern's output may be piped into. ARGUMENT_SINKS write a file or open the names they read
+// unless every argument is a short switch without `-o` or `-O`.
+const PLAIN_SINKS = new Set(['head', 'tail', 'wc', 'uniq', 'less', 'cat', 'grep']);
+const ARGUMENT_SINKS = new Set(['wc', 'uniq', 'less']);
+const HARMLESS_SWITCH_RE = /^-[A-NP-Za-np-z0-9]+$/;
+function isPlainSink([command, ...args]) {
+  if (command === undefined || !PLAIN_SINKS.has(command.text)) return false;
+  return !ARGUMENT_SINKS.has(command.text) || args.every((w) => !w.substituted && HARMLESS_SWITCH_RE.test(w.text));
+}
+// The last segment with a pipe into anything else, or -1.
+function lastRunningPipe(tokens, bySeg) {
   let last = -1;
-  for (let k = tokens.length - 1; k >= 0; k--) {
-    const t = tokens[k];
-    if (t.kind === 'word' && (k === 0 || tokens[k - 1].kind !== 'op')) next = t.text;
-    else if (t.kind === 'sep' && (t.text === '|' || t.text === '|&') && !PLAIN_SINKS.has(next)) last = Math.max(last, t.seg);
+  for (const t of tokens) {
+    if (t.kind === 'sep' && (t.text === '|' || t.text === '|&') && !isPlainSink(commandWords(bySeg.get(t.seg + 1) || []))) last = t.seg;
   }
   return last;
 }
@@ -7407,9 +7431,8 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     }
   }
 
-  const asWritten = patternAsWritten;
-  const runningPipe = writtenInto.size > 0 ? maxSeg : lastRunningPipe(tokens);
-  patternAsWritten = asWritten || runningPipe >= 0;
+  const asWritten = depth > 0 || writtenInto.size > 0 || mayKeepOutput(tokens) || setsRunningVariable(joined.replace(/["'\\]/g, ''));
+  const runningPipe = lastRunningPipe(tokens, bySeg);
   heredocBodiesBySegMap.set(bySeg, heredocsBySeg);
   const heads = segmentHeads(bySeg, maxSeg);
   const rereads = rereadsText(heads);
