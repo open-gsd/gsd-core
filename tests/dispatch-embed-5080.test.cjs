@@ -68,8 +68,8 @@ function runRoutingStep(project) {
     `unset CLAUDE_ENV_FILE\nRUNTIME_DIR=${shellQuote(bashPath(ROOT))}\nPHASE_NUMBER=01\nplan_id=01-01\n. ${shellQuote(bashPath(file))}`,
     project,
   );
-  const embed = splitLines(res.stdout).filter((l) => l.startsWith('DISPATCH_EMBED='));
-  return { res, embed, warned: splitLines(res.stderr).some((l) => l.includes('workflow.dispatch_embed')) };
+  const lines = (key) => splitLines(res.stdout).filter((l) => l.startsWith(`${key}=`));
+  return { res, embed: lines('DISPATCH_EMBED'), source: lines('DISPATCH_EMBED_SOURCE') };
 }
 
 /** The shipped step-0p guard: the ```bash block that starts with the marker. */
@@ -201,22 +201,24 @@ describe('#5080 <execution_context> note', () => {
 
 describe('#5080 routing step: the printed embed mode', { skip: BASH_SKIP }, () => {
   const configFile = (project) => path.join(project, '.planning', 'config.json');
-  for (const [label, config, mode, warns] of [
-    ['the key unset', '{}', 'inline', false],
-    ['inline set', '{"workflow":{"dispatch_embed":"inline"}}', 'inline', false],
-    ['path set', '{"workflow":{"dispatch_embed":"path"}}', 'path', false],
-    ['a config.json that does not parse', '{"workflow":{"dispatch_embed":"path"}', 'inline', true],
-    ['a hand-edited value outside the enum', '{"workflow":{"dispatch_embed":"paths"}}', 'inline', true],
-    ['a hand-edited empty value', '{"workflow":{"dispatch_embed":""}}', 'inline', true],
+  for (const [label, config, mode, source] of [
+    ['the key unset', '{}', 'inline', 'config'],
+    ['inline set', '{"workflow":{"dispatch_embed":"inline"}}', 'inline', 'config'],
+    ['path set', '{"workflow":{"dispatch_embed":"path"}}', 'path', 'config'],
+    ['a config.json that does not parse', '{"workflow":{"dispatch_embed":"path"}', 'inline', 'fallback'],
+    ['a hand-edited value outside the enum', '{"workflow":{"dispatch_embed":"paths"}}', 'inline', 'fallback'],
+    ['a hand-edited empty value', '{"workflow":{"dispatch_embed":""}}', 'inline', 'fallback'],
+    ['a hand-edited list holding path', '{"workflow":{"dispatch_embed":["path"]}}', 'inline', 'fallback'],
+    ['a hand-edited path with a trailing newline', '{"workflow":{"dispatch_embed":"path\\n"}}', 'inline', 'fallback'],
   ]) {
-    test(`${label}: prints ${mode}${warns ? ' and reports it' : ' with no report'}`, (t) => {
+    test(`${label}: prints ${mode}, source ${source}`, (t) => {
       const project = createTempProject('gsd-5080-mode-');
       t.after(() => cleanup(project));
       fs.writeFileSync(configFile(project), config);
-      const { res, embed, warned } = runRoutingStep(project);
+      const { res, embed, source: printedSource } = runRoutingStep(project);
       assert.equal(res.exitCode, 0, res.stderr);
       assert.deepEqual(embed, [`DISPATCH_EMBED=${mode}`]);
-      assert.equal(warned, warns, res.stderr);
+      assert.deepEqual(printedSource, [`DISPATCH_EMBED_SOURCE=${source}`]);
     });
   }
 });
