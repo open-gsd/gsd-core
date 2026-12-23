@@ -19,7 +19,10 @@ import ioMod = require('./io.cjs');
 const { output, error, formatDiagnosticToken, declineNoOp } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
-const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase } = phaseIdMod;
+const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase, bracketQualifiedKey, foldBracketId, parsePhaseChecklistLine } = phaseIdMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- CJS `export =` module (#6956)
+import phaseIdDisplayMod = require('./phase-id-display.cjs');
+const { milestoneToken } = phaseIdDisplayMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
 const {
@@ -32,7 +35,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
-const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey } = roadmapParserModule;
+const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey, blankFencesAndComments, getMilestoneInfo } = roadmapParserModule;
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
@@ -1134,6 +1137,32 @@ function cmdRoadmapMilestoneScope(ctx: ProjectContext, raw: boolean): void {
 
 // ─── cmdRoadmapUpdatePlanProgress ─────────────────────────────────────────────
 
+const BRACKET_PHASE_HEADING_LINE_RE = new RegExp(
+  `^ {0,3}#{1,6}[ \\t]+${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, 'bracket', true)}(?=${PHASE_NUMBER_TOKEN_SOURCE}${OPTIONAL_PHASE_TAG_SOURCE}[ \\t]*:)`,
+  'i',
+);
+
+// #6956: the writer reads every phase boundary by the `Phase` label, so live bracket phase lines carry one while it edits.
+// Another milestone's or project's number gets a `~`: still a boundary, never the phase asked for. `restore` undoes it.
+function labelBracketPhases(text: string, ownId: string | null): { text: string; restore: (edited: string) => string } {
+  const swapped: Array<{ written: string; label: string }> = [];
+  const live = blankFencesAndComments(text).split('\n');
+  const labelled = text.split('\n').map((line, i) => {
+    const probe = live[i].replace(/\r$/, '');
+    const id = BRACKET_PHASE_HEADING_LINE_RE.exec(probe)?.[1] ?? parsePhaseChecklistLine(probe, 'bracket')?.bracketId;
+    if (!id) return line;
+    const written = new RegExp(`\\[${escapeRegex(id)}\\][ \\t]*(?:Phase[ \\t]+)?`, 'i').exec(line)![0];
+    const label = foldBracketId(id) === ownId ? 'Phase ' : 'Phase ~';
+    const mark = `\u0000${swapped.push({ written, label }) - 1}\u0000`;
+    return line.replace(written, () => label).replace(/\r?$/, (cr) => mark + cr);
+  }).join('\n');
+  const restore = (edited: string): string => edited.replace(/^(.*?)\u0000(\d+)\u0000/gm, (_m, head: string, n: string) => {
+    const { written, label } = swapped[Number(n)];
+    return head.replace(label, () => written);
+  });
+  return { text: labelled, restore };
+}
+
 /** #5221: phase-id fold (leading zeros stripped per segment) keying roadmap_record; ship.md's jq `def n` folds identically (pinned by a test). */
 function foldPhaseId(token: string): string {
   return token.split('.').map((s) => s.replace(/^0+(?=\d)/, '')).join('.');
@@ -1476,20 +1505,26 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // #4906 Phase 5 (#4984): NOT migrated onto the heading-baseline selector —
     // this write-path anchor was never one of the five ADR-4910 §8 call sites
     // this phase owns (init.cts/milestone.cts's buildPhaseHeadingScanRegex
-    // sites); a direct any-bracket selector call here would have added a
-    // fourth uncounted ANY_BRACKET consumer to roadmap.cts's pinned
-    // tests/adr-612-bracket-heading-selection.test.cjs census. Left
-    // bracket-blind deliberately, matching this call's pre-#4984 behavior;
-    // folding it into the census is Phase 6 work.
+    // sites); bracket headings reach it through `labelBracketPhases` (#6956).
     // phase-id-owner: deliberately unmigrated (#4984 revert) — see comment above.
     const phaseHeadingAnchor = `#{2,4}\\s*Phase\\s+${phasePattern}${OPTIONAL_PHASE_TAG_SOURCE}(?=[:\\s])`;
+    let ownBracketId: string | null = null;
+    if (convention === 'bracket') {
+      const code = loadConfigForScope(ctx)['project_code'];
+      const project = typeof code === 'string' ? code.trim() : '';
+      const milestone = milestoneToken(getMilestoneInfo(ctx).value?.version);
+      if (project && milestone) ownBracketId = foldBracketId(`${project}.${milestone}`);
+    }
+    const labelPhases = (text: string): { text: string; restore: (edited: string) => string } =>
+      convention === 'bracket' ? labelBracketPhases(text, ownBracketId) : { text, restore: (edited) => edited };
+    const probeContent = labelPhases(originalContent).text;
     // #4247: target detection runs against the ORIGINAL content's active
     // (archive-masked) text — the same milestone scoping every writer
     // below applies — so the gate asks "does the file carry a writable phase
     // representation" rather than "did some regex fire mid-transform".
     // Heading target: the exact grammar `planSectionPattern` /
     // `insertRowsPatternA|B` anchor on (an ATX phase heading for this phase).
-    const headingTargetFound = new RegExp(phaseHeadingAnchor, 'i').test(originalContent);
+    const headingTargetFound = new RegExp(phaseHeadingAnchor, 'i').test(probeContent);
     // #5545: the phase-checklist bullet grammar, defined ONCE for the writer
     // (an unchecked bullet to tick) and the gate probe (`anyState`).
     // Line-anchored, with only an optional `**` before the label and horizontal
@@ -1511,7 +1546,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // one notch to `[ x]` so an ALREADY-checked bullet still counts as a
     // found target: an idempotent re-run then takes the honest
     // "no changes were needed" decline instead of this refusal.
-    const checklistTargetFound = isComplete && phaseChecklistBullet(true).test(originalContent);
+    const checklistTargetFound = isComplete && phaseChecklistBullet(true).test(probeContent);
     // Table-row target: set by the row-scoped cell updates below.
     let tableRowFound = false;
 
@@ -1579,6 +1614,9 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
 
       return text;
     }, archived.activeRange);
+    // After the table edit: `activeRange` is in unlabelled offsets.
+    const labelled = labelPhases(roadmapContent);
+    roadmapContent = labelled.text;
 
     // #4947: a word-prefixed Phase cell (`Phase 68`) is deliberately not a
     // writable table target (#4247 — the read side ignores it too), but when the
@@ -2009,7 +2047,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // `missing_phase_details` decline instead of a false green.
     const phaseRepresentationFound = tableRowFound || headingTargetFound || checklistTargetFound;
     // Unpaired <details> tags make the archive extents a guess: refuse rather than edit inconsistently.
-    const finalContent = archived.ambiguous ? null : archived.restore(roadmapContent);
+    const finalContent = archived.ambiguous ? null : archived.restore(labelled.restore(roadmapContent));
     if (archived.ambiguous) {
       archiveAmbiguous = true;
     } else if (finalContent === null) {

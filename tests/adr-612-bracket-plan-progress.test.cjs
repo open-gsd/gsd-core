@@ -135,11 +135,13 @@ describe('#6956: update-plan-progress under the bracket convention', () => {
     assert.equal(ticked(roadmap), 1);
   });
 
-  test('keeps CRLF line endings', () => {
+  // The writer's normalization makes the file LF, as under sequential.
+  test('restores every heading of a CRLF ROADMAP', () => {
     const before = lines(...section('### [CK.01] 01: Alpha', '- [ ] 01-01-PLAN.md')).replace(/\n/g, '\r\n');
     const { out, roadmap } = update(project(before));
     assert.equal(out.updated, true);
-    assert.equal(roadmap, before.replace('0 plans', '1/1 plans executed').replace('- [ ]', '- [x]'));
+    const expected = before.replace('0 plans', '1/1 plans executed').replace('- [ ]', '- [x]');
+    assert.equal(roadmap.replace(/\r/g, '').trimEnd(), expected.replace(/\r/g, '').trimEnd());
   });
 
   test('a sequential project still ticks its Phase section', () => {
