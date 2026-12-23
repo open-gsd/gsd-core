@@ -188,7 +188,9 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   test('G19f a refused close with a capability that failed to load prints exactly one --json-errors line', () => {
     writeGateCap(home, { id: 'broken-cap', engines: UNLOADABLE_ENGINES, command: 'exit 0' });
     writeGateCap(home, { command: 'exit 3' });
-    refusal(complete());
+    const r = complete();
+    refusal(r);
+    assert.deepEqual(parseJson(r.error.trim(), r.error).gate_warnings?.map((w) => [w.kind, w.cap_id]), [['capability_load_failed', 'broken-cap']], r.error);
   });
 
   test('G22 a double-quoted placeholder in a plain gate command reaches the shell as data: the hostile phase dir name runs no command', () => {
