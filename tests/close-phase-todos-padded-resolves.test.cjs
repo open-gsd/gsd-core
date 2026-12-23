@@ -151,7 +151,7 @@ describe('#2576: close_phase_todos normalizes padded vs unpadded resolves_phase 
       for (const phase of ['5', '7']) fs.writeFileSync(path.join(todos, 'pending', `phase-${phase}.md`), `---\nresolves_phase: ${phase}\n---\n`);
       const script = path.join(proj, 'close.sh');
       fs.writeFileSync(script, `gsd_run() { printf '%s\\n' "$3" > commit.txt; }\n${block}\n`);
-      const result = runHook(script, [], { interpreter: 'bash', cwd: proj, env, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+      const result = runHook(script, [], { interpreter: 'bash', cwd: proj, env });
       throwIfFailed(result, `close-phase-todos block, PHASE_NUMBER ${label}`);
       assert.deepEqual(fs.readdirSync(path.join(todos, 'completed')), ['phase-5.md'], `${label}: phase 05's todo is closed`);
       assert.deepEqual(fs.readdirSync(path.join(todos, 'pending')), ['phase-7.md'], `${label}: another phase's todo stays pending`);
