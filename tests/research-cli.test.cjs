@@ -562,12 +562,12 @@ describe('FINDING-4: research-store put rejects flag-as-value', () => {
 // ---------------------------------------------------------------------------
 
 describe('research-plan: provider flags from the project config', () => {
-  async function planWebProvider(projectConfig, inputConfig) {
+  async function planWebProvider(projectConfig, inputConfig, kind = 'web') {
     const tmpDir = makeTempDir();
     try {
       fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
       fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify(projectConfig));
-      const input = { ecosystem: 'npm', questions: [{ text: 'tinyfish config handoff zxcv', kind: 'web' }] };
+      const input = { ecosystem: 'npm', questions: [{ text: 'tinyfish config handoff zxcv', kind }] };
       if (inputConfig !== undefined) input.config = inputConfig;
       const inputFile = path.join(tmpDir, 'research-plan-input.json');
       fs.writeFileSync(inputFile, JSON.stringify(input));
@@ -596,6 +596,15 @@ describe('research-plan: provider flags from the project config', () => {
 
   test('a null flag in the --input config does not override the project config', async () => {
     assert.equal(await planWebProvider({ tinyfish_search: true }, { tinyfish_search: null }), 'tinyfish');
+  });
+
+  test('every other provider flag is read from the project config too', async () => {
+    assert.equal(await planWebProvider({ serply_search: true }), 'serply');
+    assert.equal(await planWebProvider({ keenable_search: true, webrouter_search: true }), 'keenable');
+    assert.equal(await planWebProvider({ tavily_search: true, perplexity: true }), 'tavily');
+    assert.equal(await planWebProvider({ firecrawl: true }, undefined, 'scrape'), 'firecrawl');
+    assert.equal(await planWebProvider({ jina: false }, undefined, 'scrape'), 'websearch');
+    assert.equal(await planWebProvider({}, undefined, 'scrape'), 'jina');
   });
 
   test('no flag anywhere keeps web questions on websearch', async () => {

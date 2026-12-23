@@ -371,6 +371,13 @@ These toggle external search integrations. Auto-detected at project creation whe
 | `brave_search` | boolean | `false` | `true`, `false` | Enable Brave web search for research agent (requires `BRAVE_API_KEY`) |
 | `firecrawl` | boolean | `false` | `true`, `false` | Enable Firecrawl page scraping (requires `FIRECRAWL_API_KEY`) |
 | `exa_search` | boolean | `false` | `true`, `false` | Enable Exa semantic search (requires `EXA_API_KEY`) |
+| `tavily_search` | boolean | `false` | `true`, `false` | Enable Tavily web search (requires `TAVILY_API_KEY`) |
+| `ref_search` | boolean | `false` | `true`, `false` | Enable Ref docs search (requires `REF_API_KEY`) |
+| `perplexity` | boolean | `false` | `true`, `false` | Enable Perplexity web search (requires `PERPLEXITY_API_KEY`) |
+| `jina` | boolean | `false` | `true`, `false` | Jina docs and scrape fallback. Available unless set to `false`; new projects get `true` only when `JINA_API_KEY` is detected |
+| `serply_search` | boolean | `false` | `true`, `false` | Enable Serply web search (requires `SERPLY_API_KEY`) |
+| `keenable_search` | boolean | `false` | `true`, `false` | Enable Keenable web search through the Keenable MCP server (auto-set when `KEENABLE_API_KEY` is detected) |
+| `webrouter_search` | boolean | `false` | `true`, `false` | Enable WebRouter web search through the WebRouter MCP server. Never auto-detected |
 | `tinyfish_search` | boolean | `false` | `true`, `false` | Enable TinyFish web search through the TinyFish MCP server registered as `tinyfish`. Never auto-detected: set it to `true` yourself ([how-to](../../docs/how-to/enable-tinyfish-web-research.md)) |
 
 ### Features Fields

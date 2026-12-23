@@ -1001,8 +1001,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }
   }
 
-  // Only flags loadConfig returns; other provider flags stay input-only.
-  const RESEARCH_PROVIDER_CONFIG_KEYS = ['exa_search', 'brave_search', 'firecrawl', 'tinyfish_search'];
+  // Every flag providerAvailability reads; loadConfig must return each one.
+  const RESEARCH_PROVIDER_CONFIG_KEYS = [
+    'exa_search', 'tavily_search', 'brave_search', 'firecrawl', 'ref_search', 'perplexity',
+    'jina', 'serply_search', 'keenable_search', 'webrouter_search', 'tinyfish_search',
+  ];
 
   function routeResearchPlan({ args, cwd, raw, ctx }) {
     const { input: inputPath } = parseNamedArgsOrExit(args, specFor('research-plan'), error);
