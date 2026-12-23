@@ -3537,8 +3537,49 @@ describe('#6710: decision-shaped lines the grammars cannot read are reported by 
     '#### D-03 flag it',
     '- D-03 (draft): x',
     '**D-03 [security]:** x',
-    '- D-03, D-04: x',
+    '- D-03 - use X',
+    '- D-03 -- use X',
+    '- [ ] **D-03:** x',
+    '- [x] D-03: x',
   ];
+
+  test('a `D-03, D-04:` list names every unread id, and only the unread ones', () => {
+    for (const [line, ids] of [
+      ['- D-03, D-04: x', ['D-03', 'D-04']],
+      ['- D-01, D-04: x', ['D-04']],
+    ]) {
+      const r = after(line);
+      assert.strictEqual(r.outcome, 'could-not-parse', line);
+      assert.deepStrictEqual(r.unreadableIds, ids, line);
+    }
+  });
+
+  const read = extractDecisions(block(two)).decisions;
+  for (const lines of [
+    ['- D-01 — superseded by D-02.'],
+    ['- D-01: covered above'],
+    ['- D-01, D-02: carried forward'],
+    ['**D-01, D-02:** both apply'],
+    ['- `D-01`: the storage decision'],
+    ['1. **D-01** first, then D-02'],
+    ['1. D-01: build the table'],
+    ['* **D-02** see above'],
+    ['#### D-01 rationale'],
+    ['### D-01 and D-02: storage'],
+    ["### Claude's Discretion", '- D-01: x'],
+  ]) {
+    test(`an already read id is a reference: ${JSON.stringify(lines)}`, () => {
+      const r = after(...lines);
+      assert.strictEqual(r.outcome, 'parsed');
+      assert.deepStrictEqual(r.decisions, read);
+    });
+  }
+
+  test('an already read id is a reference when the line comes before the declaration', () => {
+    const r = extractDecisions(block(['- D-02: see below', ...two]));
+    assert.strictEqual(r.outcome, 'parsed');
+    assert.deepStrictEqual(r.decisions, read);
+  });
 
   for (const line of unread) {
     for (const eol of ['\n', '\r\n']) {
@@ -3580,6 +3621,9 @@ describe('#6710: decision-shaped lines the grammars cannot read are reported by 
     '  * **D-02** see above',
     '  D-02: a wrapped mention',
     '- D-02 (see D-01) is about caching.',
+    '* **D-Bus** transport',
+    '* **D-pad** navigation',
+    '| D-03 | use X |',
   ]) {
     test(`prose ${JSON.stringify(line)} stays clean`, () => {
       const r = after(line);
@@ -3614,15 +3658,25 @@ describe('#6710: decision-shaped lines the grammars cannot read are reported by 
     });
   }
 
+  const emphasis = [['', ''], ['**', '**'], ['__', '__'], ['⚑ ', ''], ['**⚑ ', '**'], ['~~', '~~'], ['(', ')'], ['`', '`']];
+  const shapesOf = (...ids) => fc.record({
+    marker: fc.constantFrom('- ', '* ', '+ ', '1. ', '7) ', '- [ ] ', '- [x] ', '### ', '#### ', ''),
+    pair: fc.constantFrom(...emphasis),
+    id: fc.constantFrom(...ids),
+    term: fc.constantFrom(':', ' —', ' –', ' -', ' --'),
+  }).filter(({ marker, pair, term }) => marker !== '' || (/^(\*\*|__)/.test(pair[0]) && term === ':'));
+
+  test('property: the same shapes with an already read id stay parsed', () => {
+    fc.assert(fc.property(shapesOf('D-01'), ({ marker, pair: [open, close], id, term }) => {
+      const line = `${marker}${open}${id}${close}${term} text`;
+      // `- **D…` was reported before #6710 and still is, read id or not.
+      const expected = marker === '- ' && open === '**' ? 'could-not-parse' : 'parsed';
+      assert.strictEqual(after(line).outcome, expected, line);
+    }));
+  });
+
   test('property: marker x lead-in x id x terminator is parsed or reported by id', () => {
-    const emphasis = [['', ''], ['**', '**'], ['__', '__'], ['⚑ ', ''], ['**⚑ ', '**'], ['~~', '~~'], ['(', ')'], ['`', '`']];
-    const shapes = fc.record({
-      marker: fc.constantFrom('- ', '* ', '+ ', '1. ', '7) ', '### ', '#### ', ''),
-      pair: fc.constantFrom(...emphasis),
-      id: fc.constantFrom('D-03', 'D4-03', 'D-INFRA-03'),
-      term: fc.constantFrom(':', ' —', ' –'),
-    }).filter(({ marker, pair, term }) => marker !== '' || (/^(\*\*|__)/.test(pair[0]) && term === ':'));
-    fc.assert(fc.property(shapes, ({ marker, pair: [open, close], id, term }) => {
+    fc.assert(fc.property(shapesOf('D-03', 'D4-03', 'D-INFRA-03'), ({ marker, pair: [open, close], id, term }) => {
       const line = `${marker}${open}${id}${close}${term} text`;
       const r = after(line);
       const seen = [...r.decisions.map((d) => d.id), ...(r.unreadableIds || [])];
@@ -3643,6 +3697,8 @@ describe('#6710: decision-shaped lines the grammars cannot read are reported by 
     ['open paren run', '- D-03' + '('.repeat(40000)],
     ['paren tag run', '- D-03' + ' (a)'.repeat(10000)],
     ['id list run', '- D-03' + ', D-04'.repeat(6667)],
+    ['checkbox space run', '- ' + ' '.repeat(40000) + '[x'],
+    ['hyphen run', '- D-03 ' + '-'.repeat(40000)],
   ]) {
     test(`hostile 40k line (${name}) is prose`, () => {
       const r = after(line);
@@ -3650,4 +3706,11 @@ describe('#6710: decision-shaped lines the grammars cannot read are reported by 
       assert.strictEqual(r.decisions.length, 2);
     });
   }
+
+  test('a block of 5,000 candidate lines names each unread id once', () => {
+    const r = after(...Array.from({ length: 5000 }, (_, i) => `- D-${i + 1}: x`));
+    assert.strictEqual(r.outcome, 'could-not-parse');
+    // `D-1` is not `D-01`: all 5,000 ids are unread.
+    assert.strictEqual(r.unreadableIds.length, 5000);
+  });
 });

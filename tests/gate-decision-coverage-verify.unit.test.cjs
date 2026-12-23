@@ -117,7 +117,7 @@ const CASES = [
         total: 1,
         honored: 0,
         not_honored: [],
-        message: 'Decision coverage verify (warning): decisions could not be fully parsed — one or more decision lines are not in a form the gate reads (a `- **D-NN ...**` bullet missing its `:` or ` — ` separator or with a phase prefix that is not a digit run, or a decision written as a heading, a plain or starred bullet, or a bare bold line). Rewrite them as `- **D-NN:** text` in the CONTEXT.md decisions block.',
+        message: 'Decision coverage verify (warning): decisions could not be fully parsed — one or more decision lines are not in a form the gate reads (a `- **D-NN ...**` bullet missing its `:` or ` — ` separator or with a phase prefix that is not a digit run, or a decision written as a heading, a plain, starred or numbered bullet, a bare bold line, or with a glyph before its id). Rewrite them as `- **D-NN:** text` in the CONTEXT.md decisions block.',
       };
     },
   },

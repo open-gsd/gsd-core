@@ -187,26 +187,33 @@ const bulletTitledColonRe = new RegExp(
 );
 
 /**
- * #4130, #6710: the parse-miss guard's probe — a line that ATTEMPTS a decision.
- * A marker (list or ATX heading), or none before a bold opener; then emphasis,
- * brackets and glyphs; then an id that starts as `ID_ATTEMPT_SOURCE` does.
+ * #4130: the parse-miss guard's original probe, `- **D…` no grammar read. It
+ * reports at once, numbered id or not, even for an id already read.
+ */
+const parseMissGuardRe = new RegExp(`^\\s*-\\s+\\*\\*${ID_ATTEMPT_SOURCE}`);
+
+/**
+ * #6710: the wider probe. A marker (list, with any checkbox, or ATX heading), or
+ * none before a bold opener; then emphasis, brackets and glyphs; then an id.
  * Linear: one `\s` after the marker (the lead-in takes the rest), atomic id.
  */
 const decisionShapedRe = new RegExp(
-  '^\\s*(?:((?:[-*+]|\\d{1,9}[.)])\\s)|(#{1,6}\\s)|(?=\\*\\*|__))' +
+  '^\\s*(?:((?:[-*+]|\\d{1,9}[.)])\\s(?:\\s*\\[[ xX]\\]\\s)?)|(#{1,6}\\s)|(?=\\*\\*|__))' +
     '([\\s*_~\\[(`\\p{S}\\p{M}\\p{Cf}]*)' +
     `(?=(${ID_ATTEMPT_SOURCE}[A-Za-z0-9_-]*))\\4`,
   'u',
 );
-/** Without bold, only a numbered id (`D-03`, `D4-01`, `D-INFRA-01`) counts. */
+/** The wider probe counts only a numbered id (`D-03`, `D4-01`, `D-INFRA-01`), not `D-Bus`. */
 const numberedIdRe = /^D[0-9]*-(?:[A-Za-z][A-Za-z0-9_]*-)*[0-9]/;
-/** What makes an unbolded id a declaration: `:` or a spaced dash, after any `[tag]`, `(tag)`, `, <id>` and emphasis. */
-const idTerminatorRe = /^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|,\s*D[0-9]*-[A-Za-z0-9_-]+(?![A-Za-z0-9_-])))*[*_~`)\]]*(?::|\s+[—–]\s)/;
-/** A bare bold paragraph declares only with a `:` after the id, the same tags or ids, and closing emphasis. */
-const boldLineColonRe = /^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|,\s*D[0-9]*-[A-Za-z0-9_-]+(?![A-Za-z0-9_-])))*[*_~`)\]]*:/;
+/** What may follow the id: `[tag]`, `(tag)` and `, <id>`. */
+const idListRe = /^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|,\s*D[0-9]*-[A-Za-z0-9_-]+(?![A-Za-z0-9_-])))*/;
+/** What makes an unbolded id a declaration: after the list and emphasis, `:` or a spaced dash or hyphen. */
+const idTerminatorRe = /^[*_~`)\]]*(?::|\s+(?:[—–]|--?)\s)/;
+/** A bare bold paragraph declares only with a `:` after the list and closing emphasis. */
+const boldLineColonRe = /^[*_~`)\]]*:/;
 
 /**
- * The id a decision-shaped line attempts, else nothing. Asked only of lines the
+ * The ids a decision-shaped line attempts, else none. Asked only of lines the
  * grammars did not read. Bold after a marker is an attempt on its own; an
  * unbolded mention (`- D-02 is related to caching.`) stays prose.
  */
@@ -215,13 +222,17 @@ function decisionShapedLineIds(line: string): string[] {
   if (m === null) return [];
   const [head, listMarker, heading, leadIn, id] = m;
   const rest = line.slice(head.length);
+  const list = idListRe.exec(rest)?.[0] ?? '';
+  const tail = rest.slice(list.length);
   const bold = leadIn.includes('**') || leadIn.includes('__');
-  const attempted =
+  const declares =
     listMarker === undefined && heading === undefined
-      ? boldLineColonRe.test(rest)
-      : bold || (numberedIdRe.test(id) && (heading !== undefined || idTerminatorRe.test(rest)));
-  // Closing `_` emphasis is not part of the id; the lookbehind keeps the trim linear.
-  return attempted ? [id.replace(/(?<!_)_+$/, '')] : [];
+      ? boldLineColonRe.test(tail)
+      : bold || heading !== undefined || idTerminatorRe.test(tail);
+  if (!parseMissGuardRe.test(line) && !(declares && numberedIdRe.test(id))) return [];
+  const more = list.replace(/\[[^\]]*\]|\([^)]*\)/g, '').match(/D[0-9]*-[A-Za-z0-9_-]+/g) ?? [];
+  // Closing `_` emphasis is not part of an id; the lookbehind keeps the trim linear.
+  return [id, ...more.filter((x) => numberedIdRe.test(x))].map((x) => x.replace(/(?<!_)_+$/, ''));
 }
 
 /**
@@ -519,7 +530,8 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
   let current: Decision | null = null;
   let openIndent: number | null = null;
   let parseMisses = 0;
-  const unreadableIds: string[] = [];
+  const unreadableIds = new Set<string>();
+  const candidates: { ids: string[]; shown: string }[] = [];
 
   const flush = (): void => {
     if (current) {
@@ -535,8 +547,17 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
   // #4794: the ids let a caller capturing stdout (a JSON gate) name what to fix.
   const recordMiss = (ids: string[], shown: string): void => {
     parseMisses += 1;
-    for (const id of ids) if (!unreadableIds.includes(id)) unreadableIds.push(id);
+    for (const id of ids) unreadableIds.add(id);
     console.warn(`parseDecisions: ignored unparseable decision bullet: ${shown}`);
+  };
+
+  // What `next` already reported is a miss at once; a wider shape waits for the ids read.
+  const reportShaped = (line: string, shown: string): boolean => {
+    const ids = decisionShapedLineIds(line);
+    if (ids.length === 0) return false;
+    if (parseMissGuardRe.test(line)) recordMiss(ids, shown);
+    else candidates.push({ ids, shown });
+    return true;
   };
 
   for (const line of lines) {
@@ -556,8 +577,7 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
         .replace(/[‘’‚‛“”„‟''"`]/g, '')
         .trim();
       inDiscretion = DISCRETION_HEADINGS.has(normalized);
-      const missed = decisionShapedLineIds(line);
-      if (missed.length > 0) recordMiss(missed, trimmed);
+      reportShaped(line, trimmed);
       continue;
     }
 
@@ -632,11 +652,9 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
     }
 
     // Parse-miss guard (FIX B + #1343, #4130, #6710): a decision-shaped line no
-    // grammar read — flush, warn, and record the miss.
-    const missed = decisionShapedLineIds(line);
-    if (missed.length > 0) {
+    // grammar read — end the open decision and report it.
+    if (reportShaped(line, trimmed)) {
       flush();
-      recordMiss(missed, trimmed);
       continue;
     }
 
@@ -653,7 +671,13 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
     }
   }
   flush();
-  return { decisions: out, parseMisses, unreadableIds };
+  // #6710: decided last, so a reference may come before the declaration.
+  const read = new Set(out.map((d) => d.id));
+  for (const { ids, shown } of candidates) {
+    const unread = ids.filter((id) => !read.has(id));
+    if (unread.length > 0) recordMiss(unread, shown);
+  }
+  return { decisions: out, parseMisses, unreadableIds: [...unreadableIds] };
 }
 
 // ─── Primary entry point: extractDecisions ────────────────────────────────────

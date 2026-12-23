@@ -146,7 +146,7 @@ export function evaluateDecisionCoveragePlan(input: { ctx: ProjectContext; args:
         ? 'Decision coverage gate: decisions could not be fully parsed — one or more decision lines ' +
           'are not in a form the gate reads (a `- **D-NN ...**` bullet missing its `:` or ` — ` ' +
           'separator or with a phase prefix that is not a digit run, e.g. `D4x-01`, or a decision ' +
-          'written as a heading, a plain or starred bullet, or a bare bold line). ' +
+          'written as a heading, a plain, starred or numbered bullet, a bare bold line, or with a glyph before its id). ' +
           'Rewrite them as `- **D-NN:** text` so all decisions can be read before re-running the gate.'
         : 'Decision coverage gate: could not parse decisions — possible format mismatch. ' +
           'The CONTEXT.md appears to be decision-shaped (has a <decisions> block, a decisions heading, ' +
