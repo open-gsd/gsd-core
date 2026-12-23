@@ -4258,7 +4258,9 @@ non-zero-exit `InvalidArgs` failure instead of a token quietly falling on
 the floor. A duplicate flag, a negative-number value (`--plans -1`), and a
 documented free-text tail (`init quick <description>`) are deliberately
 left alone — none of them are the defect this closes, and forbidding them
-would just break working call sites for no gain.
+would just break working call sites for no gain. (The shared parser leaves
+`--plans -1` alone; `state planned-phase` and `state begin-phase` refuse it
+themselves, #7116.)
 
 **Half two — `--pick` on an absent field answered `''` at exit 0, exactly
 like a present-but-empty one (#3365).** `--pick <field>` extracted one field

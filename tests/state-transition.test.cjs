@@ -5486,16 +5486,18 @@ describe('regressions (#7116): a negative --plans count is refused', () => {
     const statePath = path.join(tmpDir, '.planning', 'STATE.md');
     fs.writeFileSync(statePath, STATE_FIXTURE, 'utf-8');
     const result = runGsdTools(['--json-errors', 'state', verb, ...verbArgs, ...plansArgs], tmpDir);
-    return { result, content: fs.readFileSync(statePath, 'utf-8') };
+    return { result, content: fs.readFileSync(statePath, 'utf-8'), planningDir: path.join(tmpDir, '.planning') };
   }
 
   for (const [verb, verbArgs] of VERBS) {
-    for (const plansArgs of [['--plans', '-1'], ['--plans', '-5'], ['--plans=-1'], ['--plans', 'abc']]) {
+    for (const plansArgs of [['--plans', '-1'], ['--plans', '-5'], ['--plans', '-0.5'], ['--plans', 'abc']]) {
       test(`state ${verb} ${plansArgs.join(' ')} is refused and writes nothing`, (t) => {
-        const { result, content } = run(verb, verbArgs, plansArgs, t);
+        const { result, content, planningDir } = run(verb, verbArgs, plansArgs, t);
         assert.equal(result.success, false);
         assert.match(JSON.parse(result.error).message, /--plans/);
         assert.equal(content, STATE_FIXTURE, 'STATE.md must be byte-identical');
+        assert.equal(fs.existsSync(path.join(planningDir, 'milestone.lock')), false, 'no milestone claim');
+        assert.equal(fs.existsSync(path.join(planningDir, 'state.json')), false, 'no published state contract');
       });
     }
 
