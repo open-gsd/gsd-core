@@ -2762,6 +2762,95 @@ describe('cmdStateRecordMetric (state record-metric)', () => {
     assert.ok(updated.includes('| Phase 1 P1 | 2min | 1 tasks | 2 files |'), 'new row should be present');
   });
 
+  // #7321: the table holds one row per phase and plan. A repeat call used to
+  // append a second row for the same plan.
+  const manyPlansFixture = (eol) => [
+    '# Project State',
+    '',
+    '## Performance Metrics',
+    '',
+    '| Phase | Plans | Total | Avg/Plan |',
+    '|-------|-------|-------|----------|',
+    '| Phase 1 P2 | 1 | 9min | 9min |',
+    '',
+    '| Plan | Duration | Tasks | Files |',
+    '|------|----------|-------|-------|',
+    '| Phase 1 P1 | 3min | 2 tasks | 3 files |',
+    '| Phase 1 P2 | 9min | 1 tasks | 1 files |',
+    '| Phase 1 P2 | stray | pipe | in | row |',
+    '| Phase 1 P12 | 7min | 1 tasks | 1 files |',
+    '| Phase 11 P2 | 8min | 1 tasks | 1 files |',
+    '',
+    '**Recent Trend:** steady',
+    '| Phase 1 P2 | not the table |',
+    '',
+    '## Session Continuity',
+    '',
+  ].join(eol);
+
+  // The frontmatter is rebuilt on every write; the body is what must not move.
+  const bodyOf = (content) => content.slice(content.indexOf('# Project State'));
+  const statePath = () => path.join(tmpDir, '.planning', 'STATE.md');
+  const record = (...args) => {
+    const result = runGsdTools(['state', 'record-metric', ...args], tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    assert.strictEqual(JSON.parse(result.output).recorded, true);
+    return fs.readFileSync(statePath(), 'utf-8');
+  };
+
+  test('#7321: recording a plan again updates its row and leaves the rest of the body as it was', () => {
+    fs.writeFileSync(statePath(), metricsFixture);
+    const first = record('--phase', '2', '--plan', '1', '--duration', '5min', '--tasks', '3', '--files', '4');
+    const second = record('--phase', '2', '--plan', '1', '--duration', '8min', '--tasks', '6', '--files', '7');
+
+    assert.strictEqual(
+      bodyOf(second),
+      bodyOf(first).replace('| Phase 2 P1 | 5min | 3 tasks | 4 files |', '| Phase 2 P1 | 8min | 6 tasks | 7 files |'),
+    );
+    assert.strictEqual(second.split('| Phase 2 P1 |').length - 1, 1, 'one row for the plan');
+  });
+
+  for (const [name, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+    test(`#7321: only the plan's own row in the metrics table changes (${name})`, () => {
+      const before = manyPlansFixture(eol).replace(`| Phase 1 P2 | stray | pipe | in | row |${eol}`, '');
+      fs.writeFileSync(statePath(), before);
+      const after = record('--phase', '1', '--plan', '2', '--duration', '4min', '--tasks', '5', '--files', '6');
+
+      const lf = (text) => text.replace(/\r\n/g, '\n');
+      assert.strictEqual(
+        lf(bodyOf(after)),
+        lf(bodyOf(before)).replace('| Phase 1 P2 | 9min | 1 tasks | 1 files |', '| Phase 1 P2 | 4min | 5 tasks | 6 files |'),
+      );
+    });
+  }
+
+  test('#7321: 01 and 1 name the same phase and plan', () => {
+    fs.writeFileSync(statePath(), metricsFixture);
+    const after = record('--phase', '01', '--plan', '01', '--duration', '6min');
+    assert.ok(after.includes('| Phase 01 P01 | 6min | - tasks | - files |'));
+    assert.ok(!after.includes('| Phase 1 P1 |'), 'the earlier spelling of the plan is replaced');
+  });
+
+  test('#7321: with rows already duplicated, the latest one is updated and none is removed', () => {
+    fs.writeFileSync(statePath(), manyPlansFixture('\n'));
+    const after = record('--phase', '1', '--plan', '2', '--duration', '4min');
+    assert.ok(after.includes('| Phase 1 P2 | 9min | 1 tasks | 1 files |'), 'the earlier duplicate stays');
+    assert.ok(!after.includes('| Phase 1 P2 | stray | pipe | in | row |'), 'the latest row is replaced');
+    assert.ok(after.includes('| Phase 1 P2 | 4min | - tasks | - files |'));
+  });
+
+  test('#7321: other plans keep one row each, in the order they were first recorded', () => {
+    fs.writeFileSync(statePath(), metricsFixture);
+    record('--phase', '2', '--plan', '1', '--duration', '5min');
+    record('--phase', '2', '--plan', '10', '--duration', '6min');
+    record('--phase', '2.1', '--plan', '1', '--duration', '7min');
+    const after = record('--phase', '2', '--plan', '1', '--duration', '$& 8min');
+    assert.deepStrictEqual(
+      after.split('\n').filter((line) => line.startsWith('| Phase ')).map((line) => line.split('|').slice(1, 3).map((cell) => cell.trim())),
+      [['Phase 1 P1', '3min'], ['Phase 2 P1', '$& 8min'], ['Phase 2 P10', '6min'], ['Phase 2.1 P1', '7min']],
+    );
+  });
+
   test('returns error when required fields missing', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), metricsFixture);
 
@@ -13421,6 +13510,19 @@ describe('#3286 Bug C: record-metric / add-decision honor --ws routing', () => {
       wsContent.includes(summary),
       `Workstream foo STATE.md must have the decision. Got: ${wsContent}`,
     );
+  });
+
+  test('#7321: record-metric --ws foo twice leaves one row for the plan', () => {
+    for (const duration of ['10min', '12min']) {
+      const result = runGsdTools(
+        ['state', 'record-metric', '--phase', '1', '--plan', '1', '--duration', duration, '--ws', 'foo'],
+        tmpDir,
+      );
+      assert.ok(result.success, `record-metric --ws foo must succeed, got: ${result.error}`);
+    }
+    const content = fs.readFileSync(path.join(tmpDir, '.planning', 'workstreams', 'foo', 'STATE.md'), 'utf-8');
+    assert.ok(content.includes('| Phase 1 P1 | 12min | - tasks | - files |'), 'the row holds the values of the last call');
+    assert.strictEqual(content.split('| Phase 1 P1 |').length - 1, 1, 'one row for the plan');
   });
 
   test('record-metric --ws foo auto-creates section in workstream STATE.md when missing', () => {

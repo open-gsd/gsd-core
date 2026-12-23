@@ -138,7 +138,8 @@ node gsd-tools.cjs state advance-plan
 # the disk-derived counts and the exact labeled lines to re-insert; STATE.md is
 # left byte-identical.
 
-# Record execution metrics
+# Record execution metrics: one row per phase and plan in ## Performance Metrics.
+# A repeat call for the same phase and plan updates that row.
 node gsd-tools.cjs state record-metric --phase N --plan M --duration Xmin [--tasks N] [--files N]
 
 # Recalculate progress bar
