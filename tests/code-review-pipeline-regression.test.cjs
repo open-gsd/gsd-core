@@ -3390,28 +3390,51 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5745-post-'));
     t.after(() => cleanup(dir));
     const renderLog = path.join(dir, 'render.log');
-    const renders = () => fs.statSync(renderLog).size;
-    // The stub replaces the shim line: every post render appends one byte to the call log, then prints or fails; config-get answers false.
+    // The stub replaces the shim line: every post render logs whether the ledger exists, then prints or fails; config-get answers false.
     const runBlock2 = (render) => {
-      const stub = 'gsd_run() { case "$1 $2 $3" in "loop render-hooks code-review:post") printf x >> "$PHASE_DIR/render.log"; ' + render +
+      const stub = 'gsd_run() { case "$1 $2 $3" in "loop render-hooks code-review:post") ' +
+        'if [ -f "$PHASE_DIR/01-REVIEW-DISPOSITION.md" ]; then printf y; else printf n; fi >> "$PHASE_DIR/render.log"; ' + render +
         ' ;; "query config-get commit_docs") echo false ;; esac; }';
       return runHook('-c', ['set -euo pipefail\n' + fence.replace(/^_GSD_SHIM_NAME=.*$/m, () => stub) + '\n'], {
         interpreter: 'bash',
         env: isolatedEnv({ home: dir, override: { PHASE_DIR: dir, PHASE_NUMBER: '1' } }),
       });
     };
+    // The envelope is the parse-able JSON after the marker the dispatch prose looks for; null when none is printed.
+    const marker = 'CODE_REVIEW_POST_HOOKS_JSON=';
+    const envelope = (res) => {
+      const at = res.stdout.indexOf(marker);
+      return at === -1 ? null : JSON.parse(res.stdout.slice(at + marker.length));
+    };
+    const hooks = [{ kind: 'step', ref: { skill: 'x' } }];
+    const json = JSON.stringify({ point: 'code-review:post', activeHooks: hooks }, null, 2);
+    fs.writeFileSync(path.join(dir, 'envelope.json'), json);
+    const inline = 'cat "$PHASE_DIR/envelope.json"';
     const ledger = path.join(dir, '01-REVIEW-DISPOSITION.md');
+    const review = (body) => fs.writeFileSync(path.join(dir, '01-REVIEW.md'), ['---', 'phase: 01', 'status: issues_found', '---', body].join('\n'));
+    const log = () => fs.readFileSync(renderLog, 'utf8');
     fs.writeFileSync(renderLog, '');
-    fs.writeFileSync(path.join(dir, '01-REVIEW.md'), ['---', 'phase: 01', 'status: issues_found', '---', '### CR-01: a finding'].join('\n'));
-    const written = runBlock2('echo POST-ENVELOPE');
+
+    review('no finding headings');
+    assert.strictEqual(runBlock2(inline).stdout, '', 'nothing to record prints nothing');
+    review('### CR-01: a finding');
+    const written = runBlock2(inline);
     assert.strictEqual(written.exitCode, 0);
-    assert.strictEqual(renders(), 1, 'a ledger write renders code-review:post once');
-    assert.strictEqual(runBlock2('echo POST-ENVELOPE').exitCode, 0);
-    assert.strictEqual(renders(), 1, 'an unchanged ledger renders nothing');
+    assert.deepEqual(envelope(written).activeHooks, hooks);
+    assert.strictEqual(log(), 'y', 'a ledger write renders once, after the ledger exists');
+    assert.strictEqual(envelope(runBlock2(inline)), null);
+    assert.strictEqual(log(), 'y', 'an unchanged ledger renders nothing');
+    fs.unlinkSync(ledger);
+    assert.deepEqual(envelope(runBlock2('echo "@file:$PHASE_DIR/envelope.json"')).activeHooks, hooks, 'an @file: overflow is unwrapped');
+    fs.unlinkSync(ledger);
+    assert.strictEqual(envelope(runBlock2('echo \'{"point":"code-review:post","activeHooks":[]}\'')), null, 'no active hook prints no envelope');
     fs.unlinkSync(ledger);
     const failed = runBlock2('return 1');
     assert.strictEqual(failed.exitCode, 0, 'a failing render never blocks');
-    assert.strictEqual(renders(), 2, 'the failing render ran');
+    assert.strictEqual(envelope(failed), null);
+    assert.notStrictEqual(failed.stderr, written.stderr, 'a failing render warns');
+    assert.strictEqual(fs.existsSync(ledger), true, 'the ledger survives a failing render');
+    assert.strictEqual(log(), 'yyyy');
   });
 });
 

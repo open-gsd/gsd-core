@@ -1059,11 +1059,15 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   console.log('Code review disposition recorded: ' + open + ' of ' + rows.length + ' finding(s) open' + staleNote + unparsedNote + reusedNote + orphanNote + prefNote + dupNote + resetNote + badNote + ' — ' + process.env.DISPOSITION_FILE);
   })();
 " || echo "Code review disposition record skipped (non-blocking).")
-printf '%s\n' "$_CRD_OUT"
+[ -z "$_CRD_OUT" ] || printf '%s\n' "$_CRD_OUT"
 # code-review:post (#5745): rendered only when this run wrote the ledger, so two callers never dispatch one ledger state twice.
 if printf '%s\n' "$_CRD_OUT" | LC_ALL=C grep -q '^Code review disposition recorded:'; then
-  CODE_REVIEW_POST_HOOKS_JSON=$(gsd_run loop render-hooks code-review:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || CODE_REVIEW_POST_HOOKS_JSON=""
-  [ -z "$CODE_REVIEW_POST_HOOKS_JSON" ] || printf 'CODE_REVIEW_POST_HOOKS_JSON=%s\n' "$CODE_REVIEW_POST_HOOKS_JSON"
+  CODE_REVIEW_POST_HOOKS_JSON=$(gsd_run loop render-hooks code-review:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || { CODE_REVIEW_POST_HOOKS_JSON=""; echo "Warning: code-review:post hooks could not be rendered (non-blocking)." >&2; }
+  if [[ "$CODE_REVIEW_POST_HOOKS_JSON" == @file:* ]]; then CODE_REVIEW_POST_HOOKS_JSON=$(cat "${CODE_REVIEW_POST_HOOKS_JSON#@file:}" 2>/dev/null || true); fi
+  # An envelope with no active hook dispatches nothing, so it is not printed.
+  if [ -n "$CODE_REVIEW_POST_HOOKS_JSON" ] && ! printf '%s' "$CODE_REVIEW_POST_HOOKS_JSON" | tr -d '[:space:]' | LC_ALL=C grep -qF '"activeHooks":[]'; then
+    printf 'CODE_REVIEW_POST_HOOKS_JSON=%s\n' "$CODE_REVIEW_POST_HOOKS_JSON"
+  fi
 fi
 
 COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw 2>/dev/null || echo "true")
@@ -1074,4 +1078,4 @@ if [ "$COMMIT_DOCS" = "true" ] && [ -f "${DISPOSITION_FILE}" ] && [ ! -L "${DISP
 fi
 ```
 
-**`code-review:post` (#5745).** When the block above printed a `CODE_REVIEW_POST_HOOKS_JSON=` line, read its `activeHooks` in-context and dispatch each `kind == "step"` hook per @gsd-core/references/loop-hook-dispatch.md, passing `PHASE_NUMBER`. With no such line, dispatch nothing: the ledger did not change or the render failed. A failing hook records a warning and this step continues, whatever its `onError`.
+**`code-review:post` (#5745).** When the block above printed a `CODE_REVIEW_POST_HOOKS_JSON=` line, read its `activeHooks` in-context and dispatch each `kind == "step"` hook per @gsd-core/references/loop-hook-dispatch.md, passing `PHASE_DIR` and `PHASE_NUMBER`. With no such line, dispatch nothing: the ledger did not change, no hook is active, or the render failed. A failing hook records a warning and this step continues, whatever its `onError`.
