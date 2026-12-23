@@ -3522,8 +3522,8 @@ function progressRowMilestone(content: string, ctx: ProjectContext, phasePattern
  * #6643: the Progress section a writer may edit, as an `active` range in `archived.visible`. Undefined (the caller's default) when
  * no milestone window resolves or at most one section is visible. Of several: the one in the current window, else the first with a
  * `Milestone` row of `milestone`, else the last unless it is another milestone's own, else the first if it precedes every milestone
- * heading, else null. Another's own: a different milestone's heading precedes it, and either every row naming a milestone names
- * that one, or no row names one and a later milestone heading follows.
+ * heading, else null. Another's own: the NEAREST milestone heading before it is a different milestone's, and either every row
+ * naming a milestone names that one, or no row names one and a later milestone heading follows.
  */
 function progressWriteRange(
   raw: string,

@@ -20103,14 +20103,14 @@ ${HEADER}
   }
 
   // Two Progress tables, each another milestone's own: the shipped one, and a planned milestone's closing one.
-  const FOREIGN = 'Progress table row for phase 3 was not written: every Progress table in ROADMAP.md belongs to another milestone, and the current milestone needs its own `## Progress` table';
+  const FOREIGN = 'Progress table row for phase 3 was not written: no Progress table in ROADMAP.md names the current milestone or can be taken for the shared one, so add the row by hand to the table of the current milestone, or give it its own `## Progress` table';
   const foreignTables = () => {
     groupedRoadmap(true, [['9. Nine', 'v5.0']]);
     write(read().replace('## v4.0 Current', `${SHIPPED}## v4.0 Current`));
   };
   const progressWarnings = (result) => (result.warnings ?? []).filter((w) => /Progress table/.test(w));
 
-  test('[grouped] with every table another milestone\'s own, complete writes no row and says the milestone needs its own', () => {
+  test('[grouped] with every table another milestone\'s own, complete writes no row and says which table to add it to', () => {
     foreignTables();
     const before = tableRows();
     const { result } = complete('3');
@@ -20212,8 +20212,6 @@ ${HEADER}
     ['an archived table and one visible shared table, grouped', ARCHIVED(true) + V3 + progress(true, [['1. A', 'v3.0'], ['20. T', 'v5.0']]) + V4 + V5,
       ['0.5. Zero', '1. A', '20. T', '3. C']],
     ['an archived table and one visible shared table, plain', ARCHIVED(false) + V3 + progress(false, [['1. A']]) + V4, ['0.5. Zero', '1. A', '3. C']],
-    ['a table of mixed rows is shared although a later milestone follows', V3 + progress(true, [['1. A', 'v3.0'], ['20. T', 'v5.0']]) + V4 + V5 + progress(true, [['21. U', 'v5.0']]),
-      ['1. A', '20. T', '3. C', '21. U']],
   ]) {
     test(`[shared table] ${label}: the row is written and nothing is warned`, () => {
       current(body);
@@ -20223,6 +20221,15 @@ ${HEADER}
       assert.deepEqual(rowLines().map((l) => cells(l)[0]), written);
     });
   }
+
+  test('[two tables] a table of mixed rows ahead of a later milestone is not taken for the shared one: complete writes no row and warns once', () => {
+    current(V3 + progress(true, [['1. A', 'v3.0'], ['20. T', 'v5.0']]) + V4 + V5 + progress(true, [['21. U', 'v5.0']]));
+    const before = rowLines();
+    const { result } = complete('3');
+    assert.equal(result.progress_table, 'not updated');
+    assert.deepEqual(rowLines(), before);
+    assert.deepEqual(progressWarnings(result), [FOREIGN]);
+  });
 
   // #6643: only the table with a row of the current milestone, else the closing one, is written.
   for (const [label, shipped, closing] of [
@@ -20252,29 +20259,38 @@ ${HEADER}
     assert.deepEqual(stateJsonPhases().map(([n]) => n), ['1', '3.1']);
   });
 
-  for (const [command, act, row] of [
-    ['phase complete', () => complete('3'), /^\| 3\. C \| v4\.0 \| 1\/1 \| Complete /m],
-    ['phase insert', () => run('phase insert 3 Gate'), /^\| 3\.1\. Gate \|/m],
-    ['phase add', () => run('phase add Extra'), /^\| \d+\. Extra \|/m],
-  ]) {
-    test(`[commented table] ${command} writes the real table and leaves the commented one`, () => {
-      const comment = `<!--\n${progress(true, [['99. Example', 'v9.0']])}-->\n`;
-      current(progress(true, [['1. A', 'v4.0']]) + V4 + comment);
-      act();
-      const [before, after] = read().split('<!--\n');
-      assert.match(before.split('## v4.0 Current')[0], row);
-      assert.equal(`<!--\n${after}`, comment);
-    });
-  }
+  // #6643: an example table, commented out or inside a code fence, is never written.
+  for (const [kind, open, close] of [['commented', '<!--\n', '-->\n'], ['fenced', '```md\n', '```\n']]) {
+    for (const [command, act, row] of [
+      ['phase complete', () => complete('3').result, /^\| 3\. C \| v4\.0 \| 1\/1 \| Complete /],
+      ['phase insert', () => run('phase insert 3 Gate'), /^\| 3\.1\. Gate \|/],
+      ['phase add', () => run('phase add Extra'), /^\| \d+\. Extra \|/],
+    ]) {
+      test(`[${kind} table] ${command} writes one row, in the real table, and leaves the example`, () => {
+        const example = `${open}${progress(true, [['99. Example', 'v9.0']])}${close}`;
+        current(progress(true, [['1. A', 'v4.0']]) + V4 + example);
+        assert.equal(act().progress_table, 'updated');
+        const at = read().indexOf(open);
+        assert.equal(read().slice(at, at + example.length), example);
+        const written = read().split('\n').filter((l) => row.test(l));
+        assert.equal(written.length, 1, read());
+        assert.ok(read().indexOf(written[0]) < read().indexOf('## v4.0 Current'), read());
+      });
 
-  for (const withColumn of [true, false]) {
-    test(`[commented table] a commented-out Progress section, ${withColumn ? 'with' : 'without'} a Milestone column, takes no row from insert or add`, () => {
-      const comment = `<!--\n${progress(withColumn, [['99. Example', 'v9.0']])}-->\n`;
-      current(V4 + comment);
-      assert.equal(run('phase insert 3 Gate').progress_table, 'not updated');
-      assert.equal(run('phase add Extra').progress_table, 'not updated');
-      assert.equal(`<!--\n${read().split('<!--\n')[1]}`, comment);
-    });
+      for (const withColumn of [true, false]) {
+        test(`[${kind} table] ${command} writes no row when the only table is an example ${withColumn ? 'with' : 'without'} a Milestone column`, () => {
+          const example = `${open}${progress(withColumn, [['99. Example', 'v9.0']])}${close}`;
+          current(V4 + example);
+          const tableText = () => read().split('\n').filter((l) => l.startsWith('|'));
+          const before = tableText();
+          // `phase complete` omits `progress_table` when no table takes or refuses a row.
+          assert.equal(act().progress_table, command === 'phase complete' ? undefined : 'not updated');
+          assert.deepEqual(tableText(), before);
+          const at = read().indexOf(open);
+          assert.equal(read().slice(at, at + example.length), example);
+        });
+      }
+    }
   }
 
   test('[property] progressWriteRange takes the current milestone\'s table, never one whose rows all name its own other milestone', () => {

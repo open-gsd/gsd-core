@@ -37,7 +37,7 @@
  * owner deliberately does not share.
  */
 
-import { commentedLineStarts, findTableWithColumns, splitTableRow, updateTableCell } from './markdown-table.cjs';
+import { hiddenLineStarts, findTableWithColumns, splitTableRow, updateTableCell } from './markdown-table.cjs';
 import type { MarkdownTable } from './markdown-table.cjs';
 import { tokenizeHeadings, headingSliceRange, editHeadingSlice } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
@@ -423,9 +423,9 @@ export function progressRowPhaseId(line: string, options: ParseProgressPhaseCell
 export function findProgressSection(content: string, options: FindProgressSectionOptions = {}): ProgressSectionRange | null {
   const headings = tokenizeHeadings(content);
   const { active, exclude, levels = [2] } = options;
-  const commented = content.includes('<!--') ? commentedLineStarts(content) : null;
+  const hidden = content.includes('<!--') ? hiddenLineStarts(content) : null;
   const isProgress = (h: HeadingToken): boolean =>
-    levels.includes(h.level) && isProgressHeadingTitle(h.text) && !commented?.has(h.offset) && !(exclude && exclude(h.offset));
+    levels.includes(h.level) && isProgressHeadingTitle(h.text) && !hidden?.has(h.offset) && !(exclude && exclude(h.offset));
   // #5553: with an active-milestone range, the first Progress heading INSIDE it wins over an
   // earlier one (a shipped plain section's own table); with none in range, the first overall.
   const inActive = active ? headings.findIndex((h) => isProgress(h) && h.offset >= active.start && h.offset < active.end) : -1;

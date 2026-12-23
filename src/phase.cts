@@ -154,7 +154,7 @@ import { parsePlanningDoc, findField, readNode, setFieldValue, serialize } from 
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
 import { transitionCore, isStatePastPhase } from './state-transition.cjs';
-import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, commentedLineStarts } from './markdown-table.cjs';
+import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts } from './markdown-table.cjs';
 import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, type HeadingToken } from './markdown-sectionizer.cjs';
 import { PathAcceptance, tryWithinRoot } from './security.cjs';
 // #5060: the Phase Status Module owns the ROADMAP Status-cell token vocabulary.
@@ -1692,9 +1692,9 @@ function currentMilestoneName(raw: string, ctx: ProjectContext): string | null {
   return getMilestoneInfo(ctx).value?.version ?? null;
 }
 
-/** #6643: with no Progress section a writer takes the first phase table of `text`; one inside an HTML comment is never written. */
-function writesCommentedTable(text: string): boolean {
-  return findProgressSection(text) === null && commentedLineStarts(text).has(findPhaseTableHeader(text));
+/** #6643: with no Progress section a writer takes the first phase table of `text`; one inside an HTML comment or a code fence is never written. */
+function writesHiddenTable(text: string): boolean {
+  return findProgressSection(text) === null && hiddenLineStarts(text).has(findPhaseTableHeader(text));
 }
 
 function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, description: string): { content: string; progress: ProgressWrite; order: ProgressWrite } {
@@ -1705,7 +1705,7 @@ function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, 
   const target = roadmapParserMod.progressWriteRange(raw, archived, ctx, currentMilestoneName(raw, ctx));
   if (target === null) return untouched;
   const active = target ?? archived.activeRange;
-  if (writesCommentedTable(archived.visible)) return untouched;
+  if (writesHiddenTable(archived.visible)) return untouched;
   const inserted = foldPhaseId(id);
   let wrote = false;
   // The new id is spelled the way the table that is written already spells its phases (`1` or `01`); without a header, as folded.
@@ -7805,7 +7805,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           // #5762: `s` is already one milestone window; the Progress slice is the owner's
           // (`editProgressTableSlice` -> `editRoadmapProgress`), the same one `roadmap update-plan-progress` uses.
           windowHasProgress ||= findProgressSection(slice) !== null;
-          if (!writesCommentedTable(s)) {
+          if (!writesHiddenTable(s)) {
             s = editProgressTableSlice(s, (scoped) => {
               const appended = appendMissingRow(scoped, slice);
               // The appended row already carries the count, status and date; rewriting it would collapse a column-aligned
@@ -7877,7 +7877,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           warnings.push(`Progress table has two rows for phase ${phaseNum} and the current milestone is unknown: neither was updated, set \`milestone:\` in STATE.md`);
         }
         if (progressRowForeign) {
-          warnings.push(`Progress table row for phase ${phaseNum} was not written: every Progress table in ROADMAP.md belongs to another milestone, and the current milestone needs its own \`## Progress\` table`);
+          warnings.push(`Progress table row for phase ${phaseNum} was not written: no Progress table in ROADMAP.md names the current milestone or can be taken for the shared one, so add the row by hand to the table of the current milestone, or give it its own \`## Progress\` table`);
         }
         if (progressRowSkipped && !progressRowAdded) {
           const why = progressRowNoPlans ? 'has no `Plans Complete` (or `Plans`) column, so it cannot take one' : 'layout (milestone-grouped or malformed) cannot take one';
