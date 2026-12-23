@@ -204,7 +204,7 @@ describe('bug #3321: gsd-verifier runs probes instead of trusting SUMMARY claims
     assert.deepEqual(contract.statusRows, [{
       probe: 'scripts/.../probe-name.sh',
       command: 'bash "$probe"',
-      statuses: 'PASS / FAILED / MISSING_PROBE',
+      statuses: 'PASS / FAILED / MISSING_PROBE / ? SKIP (not run)',
     }]);
     assert.equal(contract.summaryClaimsRejected, true);
   });
