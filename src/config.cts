@@ -510,9 +510,9 @@ function planNewProjectConfig(userChoices: Record<string, unknown>, projectRoot:
   // #5681: the store is shared by every runtime on the machine, and a
   // `use_worktrees` saved from one that can isolate executors must not reach a
   // project created on one that cannot: there the dispatch isolation gate stops
-  // on `true`. Left out, the workflows' own default applies, and an explicit choice
-  // below still sets it. The runtime is the one the gate will read: a workstream's
-  // config takes the root config's `runtime` unless it is given one.
+  // on `true`. Left out, the key resolves as one that was never set, and an explicit
+  // choice below still sets it. The runtime is the one the gate will read: a
+  // workstream's config takes the root config's `runtime` unless it is given one.
   const defaultsWorkflow: Record<string, unknown> = { ...(ud['workflow'] || {}) };
   const storedWorktrees = defaultsWorkflow['use_worktrees'];
   if (storedWorktrees !== undefined && storedWorktrees !== false) {
