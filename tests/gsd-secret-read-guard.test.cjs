@@ -1392,3 +1392,34 @@ describe("gsd-secret-read-guard: the edges of the changeset's Not covered list (
     assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
   });
 });
+
+describe('gsd-secret-read-guard: the debugger check behind a glued brace (#6138)', () => {
+  // zsh runs `{cmd}` with no blanks, so the launch is judged as `{ cmd; }`.
+  const G = 'claude --agent gsd-debugger -p x';
+  for (const cmd of [`{${G}}`, `true && {${G}}`, `x; {${G}}`, `sh -c '{${G}}'`, `if true; then {${G}}; fi`, `coproc {${G}}`]) {
+    test(`denies the debugger launch in ${JSON.stringify(cmd)}`, () => {
+      assertBlocked(runHook(bash(cmd)), cmd, { code: 'debugger-cli-spawn', tool: 'Bash' });
+    });
+  }
+  // The issue's other rows, which next already denies.
+  for (const cmd of [
+    "if true; then git -c alias.x='!cat .env' x; fi", "! git -c alias.x='!cat .env' x",
+    "while git -c alias.x='!cat .env' x; do :; done", "if true; then sh -c 'cat .env'; fi", "coproc sh -c 'cat .env'",
+    "repeat 1 sh -c 'cat .env'", "noglob sh -c 'cat .env'", "nocorrect sh -c 'cat .env'", "- sh -c 'cat .env'",
+    '{cat .env}', "{sh -c 'cat .env'}",
+  ]) {
+    test(`denies the read in ${JSON.stringify(cmd)}`, () => {
+      assertBashBlocked(cmd, '.env');
+    });
+  }
+  for (const cmd of [`if true; then ${G}; fi`, `! ${G}`, `while ${G}; do :; done`, `coproc ${G}`, `repeat 1 ${G}`, `- ${G}`]) {
+    test(`denies the debugger launch in ${JSON.stringify(cmd)}`, () => {
+      assertBlocked(runHook(bash(cmd)), cmd, { code: 'debugger-cli-spawn', tool: 'Bash' });
+    });
+  }
+  for (const cmd of ['{claude --agent other -p x}', `echo {${G}}`, 'echo {a,b}', '{ echo ok; }']) {
+    test(`allows ${JSON.stringify(cmd)}`, () => {
+      assertBashAllowed(cmd);
+    });
+  }
+});
