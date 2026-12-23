@@ -1559,6 +1559,7 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
     ['its only gap in a code fence', fenced(gap()), 'UNREADABLE_GAP'],
     ['its only gap, which holds the report, in a code fence', fenced(updated()), 'UNREADABLE_GAP'],
     ['its only gap, a diagnosed one, in a code fence', fenced(DIAGNOSED.root_cause()), 'UNREADABLE_GAP'],
+    ['its only gap, whose status has a note that phase uat-passed reads as part of it', gap().map((l) => (l === '  status: failed' ? `${l}  # by Ann` : l)), 'UNREADABLE_GAP'],
     ['its only gap indented, so that phase uat-passed does not read it', gap().map((l) => `  ${l}`), 'UNREADABLE_GAP'],
   ]) {
     for (const [from, row2] of [['a row reset to [pending]', PENDING], ['the same row again', SECOND_ROW]]) {
@@ -1634,9 +1635,9 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
         if (!severity) expected.push(`  severity: ${newSeverity}`);
         const input = { test: 2, result: 'issue', reason: text, severity: newSeverity, phaseNum: '05' };
         const recorded = (gaps, sum, updated) => doc({
-          updated, rows: { 2: ['result: issue', `reported: ${quoted(text)}`, `severity: ${newSeverity}`] }, sum, gaps: ['## Gaps', '', ...gaps],
+          updated, rows: { 2: ['result: issue', `reported: ${quoted(text)}`, `severity: ${newSeverity}`] }, sum, gaps: ['## Gaps', '', ...gaps, ...OTHER],
         }).replace(/\n/g, eol);
-        const out = recordUatResult(before(PENDING, old).replace(/\n/g, eol), input, { clock });
+        const out = recordUatResult(before(PENDING, [...old, ...OTHER]).replace(/\n/g, eol), input, { clock });
         assert.equal(out.content, recorded(expected, [3, 1, 1, 1, 0, 0], '2026-05-05T00:00:00.000Z'));
         assert.equal(out.gapId, 'G-05-2');
         assert.deepEqual(yaml.load(expected.join('\n')), [{ ...yaml.load(old.join('\n'))[0], reason: `User reported: ${text}`, severity: newSeverity }]);
