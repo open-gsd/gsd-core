@@ -61,6 +61,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   tokenize, shellDashCPayloads, isDeclared, isUntrackedDeclaration, isGit, gitSubcommandIdx,
+  isAssignmentPrefix,
 } = require('./shipped-command-scan.cjs');
 
 // A fenced code block opens/closes on a line whose TRIMMED form starts with
@@ -78,15 +79,9 @@ const FENCE_RE = /^(`{3,}|~{3,})/;
 // spec's literal list.
 const NON_COMMAND_PREFIX = new Set(['then', 'else', 'do', 'time', 'exec', 'nohup', 'env', 'command', '$', '-', '*']);
 
-// AN ASSIGNMENT IS A SKIPPABLE PREFIX ONLY WHEN IT IS NOT A SUBSTITUTION —
-// deliberately the same rule as shellDashCPayloads's `skippable` in
-// shipped-command-scan.cjs (see its comment for the `V=$(git add -A)` vs
-// `FOO=1 git add -A` distinction). This divergence is precisely what the
-// shared-helper extraction (#3585) was meant to prevent; kept duplicated
-// here only because this file's domain (git-add reach) is narrower than
-// that file's invoker search, per the NON_COMMAND_PREFIX comment above.
+// The assignment rule is owned by shipped-command-scan.cjs; only the word list differs here.
 const isSkippable = (t) => t.redir
-  || (/^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?=/.test(t.value) && !t.value.includes('$('))
+  || isAssignmentPrefix(t.value)
   || NON_COMMAND_PREFIX.has(t.value);
 
 // One line, split into shell segments (top-level `;`/`&`/`&&`/`||`

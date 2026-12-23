@@ -338,8 +338,9 @@ const NON_COMMAND_PREFIX = new Set([
 // which is not one — so the payload is never reached. Found by sweeping
 // the substitution-glues-to-the-binary class across every command-name
 // test rather than only the one the finding named.
+const isAssignmentPrefix = (value) => /^[A-Za-z_][A-Za-z0-9_]{0,64}(\[[^\]]{0,200}\])?=/.test(value) && !value.includes('$(');
 const skippable = (t) => t.redir
-  || (/^[A-Za-z_][A-Za-z0-9_]{0,64}(\[[^\]]{0,200}\])?=/.test(t.value) && !t.value.includes('$('))
+  || isAssignmentPrefix(t.value)
   || NON_COMMAND_PREFIX.has(t.value);
 const shellDashCPayloads = (str) => {
   const payloads = [];
@@ -490,6 +491,7 @@ module.exports = {
   bareCommandName,
   tokenize,
   shellDashCPayloads,
+  isAssignmentPrefix,
   SHELL_INVOKER_RE,
   commentPortion,
   ISSUE_REF_RE,

@@ -29,7 +29,7 @@ const fc = require('fast-check');
 const {
   hasReachingGitAdd, scanText, scanRepo, SCAN_ROOTS,
 } = require('./helpers/planning-add-guard.cjs');
-const { unscopedGitCommits, GIT_PREFIX_SPELLINGS, GIT_PREFIX_ORACLE } = require('./helpers/shipped-command-scan.cjs');
+const { unscopedGitCommits, shellDashCPayloads, GIT_PREFIX_SPELLINGS, GIT_PREFIX_ORACLE } = require('./helpers/shipped-command-scan.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
@@ -145,6 +145,17 @@ describe('commit_docs bypass guard (#1783, repo-wide per #3585)', () => {
 
     test('B8: # git add -A (a shell comment) is NOT an invocation', () => {
       assert.strictEqual(hasReachingGitAdd('# git add -A'), false);
+    });
+
+    test('B11: assignment prefixes: add guard and bash -c payload scan agree at the name bound', () => {
+      for (const length of [65, 66]) {
+        const prefix = `${'V'.repeat(length)}=1`;
+        assert.strictEqual(
+          hasReachingGitAdd(`${prefix} git add -A`),
+          shellDashCPayloads(`${prefix} bash -c "x"`).length === 1,
+          `name length ${length}`,
+        );
+      }
     });
 
     test('B10: git prefixes: add guard and commit scanner agree', () => {
