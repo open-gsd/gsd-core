@@ -1456,8 +1456,10 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'a failed spot-check leaves a SUMMARY, which the index reads as complete; its dependents must still not run');
     assert.match(t, /such a dependent reads `ready: true` with nothing unresolved: find it by its `depends_on`/,
       'depends_on is the only link left once the failed plan has a SUMMARY');
-    assert.match(t, /Ignoring case, an entry names the plan with that `id`; else the one whose `id` starts with that phase and plan number \(`24-01` names `24-01-auth-hardening`\); else the one with that bare plan number \(`01`\)/,
-      'the index prints depends_on as written, so an id comparison alone misses the short forms');
+    assert.match(t, /Ignoring case, it names the plan with that `id`; else the one whose phase and plan number it is \(`24-01` names `24-01-auth-hardening`, and `PROJ-24-01-auth` under a project code\); else the one with that bare plan number \(`01`\)/,
+      'the index prints a short form as written, so an id comparison alone misses it, and an id can open with a project code');
+    assert.match(t, /An entry that fits more than one plan names each of them here/,
+      'the index resolves such an entry to one plan and does not say which, so the refresh drops the dependent of either');
     assert.match(t, /From here on, a plan's JSON \(`id`, `files_modified` and the rest\) comes from this read, not step 1's/);
   });
 
@@ -1706,6 +1708,34 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     assert.equal(r.exitCode, 0, `the re-read must succeed: ${r.stderr}`);
     const index = JSON.parse(r.stdout);
     assert.deepEqual(index.plans.map((plan) => plan.id), ['01-01'], 'the index is printed, not only assigned');
+  });
+
+  test('the index reports the dependent of a plan with a SUMMARY as ready, and prints the short form its author wrote', (t) => {
+    for (const [first, token, printed] of [
+      ['01-01-auth', '01-01', '01-01'],
+      ['PROJ-01-01-auth', '01-01', '01-01'],
+      ['01-01-auth', '01', '01'],
+      ['01-01-auth', '01-01-AUTH', '01-01-auth'],
+    ]) {
+      const label = `${first} named as ${token}`;
+      const proj = refreshFixture(t, []);
+      const phaseDir = path.join(proj, '.planning', 'phases', '01-alpha');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      fs.writeFileSync(path.join(phaseDir, `${first}-PLAN.md`), '---\nphase: 01\nplan: 01\nwave: 1\n---\n# Plan 01\n');
+      const dependent = path.join(phaseDir, '01-02-next-PLAN.md');
+      fs.writeFileSync(dependent, `---\nphase: 01\nplan: 02\nwave: 2\ndepends_on: ["${token}"]\n---\n# Plan 02\n`);
+      const read = () => {
+        const r = runRefresh(proj);
+        assert.equal(r.exitCode, 0, `${label}: ${r.stderr}`);
+        return JSON.parse(r.stdout).plans.find((plan) => plan.id === '01-02-next');
+      };
+      assert.deepEqual(read().unresolved_dependencies, [first], `${label}: control: the index links the entry to the plan`);
+      fs.writeFileSync(path.join(phaseDir, `${first}-SUMMARY.md`), '# Summary\n\n## Self-Check: FAILED\n');
+      const after = read();
+      assert.equal(after.ready, true, `${label}: the failed self-check does not hold the dependent back`);
+      assert.equal(after.unresolved_dependencies, undefined, `${label}: and nothing is listed as unresolved`);
+      assert.deepEqual(after.depends_on, [printed], `${label}: depends_on is what still names the failed plan`);
+    }
   });
 
   test('the block sets its own PHASE_NUMBER, since no earlier block\'s shell variable reaches it', (t) => {
