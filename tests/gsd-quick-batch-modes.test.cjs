@@ -415,22 +415,210 @@ describe('#6532: init.quick-batch --resume negative inputs', () => {
   });
 });
 
-describe('#6532: a batch started with --ws can follow its own repair command', () => {
-  test('the command a diverged resume prints records the head of the workstream batch', (t) => {
-    const dir = createTempProject('gsd-6532-ws-repair-');
-    t.after(() => cleanup(dir));
-    fs.mkdirSync(path.join(dir, '.planning', 'workstreams', 'foo'), { recursive: true });
-    const created = runGsdTools(['--ws=foo', 'quick-batch', 'create', '--file', writeTasks(dir), '--base-revision', 'a'.repeat(40), '--raw'], dir);
-    assert.ok(created.success, created.error);
-    const { batchId } = JSON.parse(created.output);
-    const resume = () => runGsdTools(['--ws=foo', 'quick-batch', 'resume', '--batch', batchId, '--current-base-revision', 'b'.repeat(40), '--raw'], dir);
+// ─── Batches of other scopes, and a workstream's STATE.md ───────────────────
 
-    const refused = resume();
-    assert.equal(refused.success, false);
-    const printed = /`(quick-batch update [^`]*)`/.exec(refused.error);
-    assert.ok(printed, 'the refusal prints a command to run');
-    const repaired = runGsdTools(printed[1].split(' '), dir);
-    assert.ok(repaired.success, repaired.error);
-    assert.ok(resume().success, 'the resume goes on after the printed command ran');
+const HEAD_A = 'a'.repeat(40);
+const HEAD_B = 'b'.repeat(40);
+
+/** A gsd-tools call in workstream `ws` (null: none), with typed errors. */
+function inScope(dir, ws, args) {
+  return runGsdTools([...(ws === null ? [] : [`--ws=${ws}`]), '--json-errors', ...args, '--raw'], dir);
+}
+
+function okIn(dir, ws, args) {
+  const r = inScope(dir, ws, args);
+  assert.ok(r.success, `${args.join(' ')} failed: ${r.error}`);
+  return JSON.parse(r.output);
+}
+
+function scopeRoot(dir, ws) {
+  return ws === null ? path.join(dir, '.planning') : path.join(dir, '.planning', 'workstreams', ws);
+}
+
+function batchFile(dir, ws, batchId) {
+  return path.join(scopeRoot(dir, ws), 'quick-batches', batchId, 'BATCH.json');
+}
+
+/** A project with the given workstreams, each made by the real `workstream create`. */
+function workstreamProject(t, ...names) {
+  const dir = createTempProject('gsd-6532-scope-');
+  t.after(() => cleanup(dir));
+  for (const name of names) okIn(dir, null, ['workstream', 'create', name, '--no-migrate']);
+  return dir;
+}
+
+/** `quick-batch create` in `ws`. Without `options` the batch has no stored modes, like one created before #6532. */
+function createIn(dir, ws, options) {
+  return okIn(dir, ws, [
+    'quick-batch', 'create', '--file', writeTasks(dir), '--base-revision', HEAD_A,
+    ...(options === undefined ? [] : ['--options', JSON.stringify(options)]),
+  ]).batchId;
+}
+
+function completeArgs(batchId, quickId) {
+  return ['quick-batch', 'complete', '--batch', batchId, '--quick-id', quickId, '--description', 'first task', '--date', '2026-12-22', '--commit', 'abc1234'];
+}
+
+/** Rows of the Quick Tasks table that name `quickId`. */
+function rowsFor(file, quickId) {
+  return fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.startsWith(`| ${quickId} |`));
+}
+
+describe('#6532: a batch started with --ws before the steps forwarded it', () => {
+  for (const [label, home] of [['the root .planning/', null], ['the workstream that was active then', 'bar']]) {
+    test(`every verb with --ws finds it in ${label} and keeps it there`, (t) => {
+      const dir = workstreamProject(t, 'foo', 'bar');
+      const ws = home ?? undefined;
+      // The root has no STATE.md in this fixture; the batch's own scope must have one for a row.
+      if (home === null) fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), '# Project State\n');
+      const batchId = ws === undefined ? createRootBatch(dir) : createIn(dir, ws);
+      const file = batchFile(dir, home, batchId);
+      const fooState = fs.readFileSync(path.join(scopeRoot(dir, 'foo'), 'STATE.md'));
+
+      assert.deepEqual(okIn(dir, 'foo', ['query', 'init.quick-batch', '--resume', batchId, '--validate']).modes, ['validate']);
+      const resumed = okIn(dir, 'foo', ['quick-batch', 'resume', '--batch', batchId, '--current-base-revision', HEAD_A]);
+      const [first] = resumed.eligible;
+      okIn(dir, 'foo', ['quick-batch', 'update', '--batch', batchId, '--head-revision', HEAD_B]);
+      okIn(dir, 'foo', completeArgs(batchId, first));
+
+      const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+      assert.equal(stored.head_revision, HEAD_B);
+      assert.equal(stored.items.find((it) => it.quick_id === first).status, 'complete');
+      assert.equal(rowsFor(path.join(scopeRoot(dir, home), 'STATE.md'), first).length, 1);
+      assert.equal(fs.existsSync(path.join(scopeRoot(dir, 'foo'), 'quick-batches')), false, 'no second copy in foo');
+      assert.deepEqual(fs.readFileSync(path.join(scopeRoot(dir, 'foo'), 'STATE.md')), fooState, 'foo has no row');
+    });
+  }
+
+  /** `workstream create` made a workstream active, so a root batch is made by naming none explicitly. */
+  function createRootBatch(dir) {
+    okIn(dir, null, ['workstream', 'set', '--clear']);
+    return createIn(dir, null);
+  }
+
+  test('two such batches with one id are refused, naming both places', (t) => {
+    const dir = workstreamProject(t, 'foo', 'bar', 'baz');
+    const batchId = createIn(dir, 'bar');
+    const copy = batchFile(dir, 'baz', batchId);
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.copyFileSync(batchFile(dir, 'bar', batchId), copy);
+    const before = planningSnapshot(dir);
+    for (const args of [['query', 'init.quick-batch', '--resume', batchId], ['quick-batch', 'resume', '--batch', batchId]]) {
+      const payload = errorPayload(inScope(dir, 'foo', args));
+      assert.equal(payload.reason, 'usage');
+      assert.deepEqual(payload.batch_locations, ['bar', 'baz']);
+    }
+    assert.deepEqual(planningSnapshot(dir), before);
   });
+});
+
+describe('#6532: a batch with stored modes belongs to the scope it was created in', () => {
+  for (const [label, home, from, locations] of [
+    ['a root batch opened with --ws', null, 'foo', [null]],
+    ['a batch of another workstream', 'bar', 'foo', ['bar']],
+    ['a workstream batch opened without --ws', 'bar', null, ['bar']],
+  ]) {
+    test(`refuses ${label} and says where it is`, (t) => {
+      const dir = workstreamProject(t, 'foo', 'bar');
+      okIn(dir, null, ['workstream', 'set', '--clear']);
+      const batchId = createIn(dir, home, { modes: ['validate'] });
+      const { items } = JSON.parse(fs.readFileSync(batchFile(dir, home, batchId), 'utf8'));
+      const before = planningSnapshot(dir);
+      for (const args of [
+        ['query', 'init.quick-batch', '--resume', batchId],
+        ['quick-batch', 'resume', '--batch', batchId],
+        ['quick-batch', 'update', '--batch', batchId, '--head-revision', HEAD_B],
+        completeArgs(batchId, items[0].quick_id),
+      ]) {
+        const payload = errorPayload(inScope(dir, from, args));
+        assert.equal(payload.reason, 'usage');
+        assert.deepEqual(payload.batch_locations, locations);
+      }
+      assert.deepEqual(planningSnapshot(dir), before);
+    });
+  }
+
+  test('an id that is nowhere names no place', (t) => {
+    const dir = workstreamProject(t, 'foo');
+    const payload = errorPayload(inScope(dir, 'foo', ['quick-batch', 'resume', '--batch', '260101-zzz']));
+    assert.equal(payload.reason, 'usage');
+    assert.equal('batch_locations' in payload, false);
+  });
+});
+
+describe('#6532: quick-batch complete in a STATE.md without a Quick Tasks Completed section', () => {
+  function completeFirst(dir, ws) {
+    const batchId = createIn(dir, ws, { modes: [] });
+    const { items } = JSON.parse(fs.readFileSync(batchFile(dir, ws, batchId), 'utf8'));
+    const [first] = items;
+    assert.equal(okIn(dir, ws, completeArgs(batchId, first.quick_id)).appended, true);
+    const after = JSON.parse(fs.readFileSync(batchFile(dir, ws, batchId), 'utf8'));
+    assert.equal(after.items[0].status, 'complete');
+    return { batchId, items };
+  }
+
+  test('the STATE.md that workstream create writes gets the section and the row', (t) => {
+    const dir = workstreamProject(t, 'foo');
+    const state = path.join(scopeRoot(dir, 'foo'), 'STATE.md');
+    const before = fs.readFileSync(state, 'utf8');
+    const { batchId, items } = completeFirst(dir, 'foo');
+    assert.equal(rowsFor(state, items[0].quick_id).length, 1);
+    assert.ok(fs.readFileSync(state, 'utf8').startsWith(before.trimEnd()), 'the rest of STATE.md is unchanged');
+
+    // The next item, and a repeat of the first, use the section that is there now.
+    okIn(dir, 'foo', completeArgs(batchId, items[1].quick_id));
+    assert.equal(okIn(dir, 'foo', completeArgs(batchId, items[0].quick_id)).appended, false);
+    const text = fs.readFileSync(state, 'utf8');
+    assert.equal(text.split('\n').filter((l) => l === '### Quick Tasks Completed').length, 1);
+    assert.equal(rowsFor(state, items[0].quick_id).length, 1);
+    assert.equal(rowsFor(state, items[1].quick_id).length, 1);
+  });
+
+  for (const [label, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+    test(`the section goes after Blockers/Concerns, and the other ${label} lines keep their bytes`, (t) => {
+      const dir = workstreamProject(t, 'foo');
+      const state = path.join(scopeRoot(dir, 'foo'), 'STATE.md');
+      const head = ['# Project State', '', '### Blockers/Concerns', '', '- one'].join(eol);
+      const tail = ['## Session Continuity', '', 'Stopped at: x', ''].join(eol);
+      fs.writeFileSync(state, head + eol + eol + tail);
+      const { items } = completeFirst(dir, 'foo');
+      const text = fs.readFileSync(state, 'utf8');
+      assert.ok(text.startsWith(head + eol));
+      assert.ok(text.endsWith(eol + tail));
+      const added = text.slice(head.length, text.length - tail.length);
+      assert.deepEqual(added.split(eol).map((l) => l.split(' | ')[0]), [
+        '', '', '### Quick Tasks Completed', '', '| #', '|---|-------------|------|--------|-----------|', `| ${items[0].quick_id}`, '', '',
+      ]);
+      assert.equal(added.replaceAll(eol, '').includes('\n'), false, 'one line-ending style');
+    });
+  }
+
+  test('a scope with no STATE.md is still refused, and the item stays open', (t) => {
+    const dir = workstreamProject(t, 'foo');
+    fs.rmSync(path.join(scopeRoot(dir, 'foo'), 'STATE.md'));
+    const batchId = createIn(dir, 'foo', { modes: [] });
+    const before = planningSnapshot(dir);
+    const { items } = JSON.parse(fs.readFileSync(batchFile(dir, 'foo', batchId), 'utf8'));
+    assert.equal(errorPayload(inScope(dir, 'foo', completeArgs(batchId, items[0].quick_id))).reason, 'usage');
+    assert.deepEqual(planningSnapshot(dir), before);
+  });
+});
+
+describe('#6532: a diverged resume names the command that repairs its batch', () => {
+  for (const [label, home, from] of [
+    ['a workstream batch', 'foo', 'foo'],
+    ['an older batch that --ws found in another workstream', 'bar', 'foo'],
+  ]) {
+    test(`the command works from a shell with no active workstream: ${label}`, (t) => {
+      const dir = workstreamProject(t, 'foo', 'bar');
+      okIn(dir, null, ['workstream', 'set', '--clear']);
+      const batchId = createIn(dir, home);
+      const resume = ['quick-batch', 'resume', '--batch', batchId, '--current-base-revision', HEAD_B];
+      const { repair_argv: argv } = errorPayload(inScope(dir, from, resume));
+      assert.ok(Array.isArray(argv), 'the refusal carries the command as data');
+      const repaired = runGsdTools(argv, dir);
+      assert.ok(repaired.success, repaired.error);
+      okIn(dir, from, resume);
+    });
+  }
 });

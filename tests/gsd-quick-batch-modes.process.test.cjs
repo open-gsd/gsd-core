@@ -78,7 +78,7 @@ function runBlocks(t, cwd, blocks, vars, print) {
     const m = /^VAR:([A-Z_]+)=(.*)$/.exec(line);
     if (m) values[m[1]] = m[2];
   }
-  return { exitCode: r.exitCode, stderr: r.stderr, values };
+  return { exitCode: r.exitCode, stdout: r.stdout || '', stderr: r.stderr, values };
 }
 
 /** The launcher block that defines `gsd_run` (Step 1 of quick-batch.md). */
@@ -271,6 +271,22 @@ describe('#6532, real bash (the shipped create, init and resume blocks run by a 
     assertValidateInWorkstream(runInitModes(t, dir, { resumeId: batchId, ws: 'foo' }));
   });
 
+  test('a resume with --ws of a batch that an older GSD put in the root opens it there', (t) => {
+    const dir = createTempGitProject('gsd-6532-ws-old-');
+    t.after(() => cleanup(dir));
+    fs.mkdirSync(path.join(dir, '.planning', 'workstreams', 'foo'), { recursive: true });
+    const batchId = createOk(dir, undefined);
+    assertValidateInWorkstream(runInitModes(t, dir, { resumeId: batchId, ws: 'foo', validate: true }));
+    const res = runBlocks(
+      t,
+      dir,
+      [extractBashFence(RESUME_MODE_PATH, ['quick-batch resume', 'gsd_run()'])],
+      { RESUME_BATCH_ID: batchId, GSD_WS: '--ws foo' },
+      ['QB_RESUME_RC'],
+    );
+    assert.equal(res.values.QB_RESUME_RC, '0', res.stderr);
+  });
+
   test('the resume step opens the same batch', (t) => {
     const { dir, wsDir, batchId } = workstreamBatch(t);
     const res = runBlocks(
@@ -287,6 +303,53 @@ describe('#6532, real bash (the shipped create, init and resume blocks run by a 
     const { items } = JSON.parse(fs.readFileSync(path.join(wsDir, 'quick-batches', batchId, 'BATCH.json'), 'utf8'));
     assert.deepEqual(res.values.ELIGIBLE.split(','), items.map((item) => item.quick_id));
   });
+});
+
+// ─── What the coordinator sees ──────────────────────────────────────────────
+
+describe('#6532, real bash (the output of the shipped init block run by a shell): the coordinator is shown the modes', () => {
+  for (const stored of [[], ['validate'], ['research', 'validate']]) {
+    test(`a flagless resume of a ${JSON.stringify(stored)} batch prints both values`, (t) => {
+      const dir = createTempProject('gsd-6532-shown-');
+      t.after(() => cleanup(dir));
+      const batchId = createOk(dir, JSON.stringify({ modes: stored }));
+      const { stdout } = runInitModes(t, dir, { resumeId: batchId });
+      const shown = stdout.split('\n').filter((l) => /^(VALIDATE|RESEARCH)_MODE=/.test(l)).sort();
+      assert.deepEqual(shown, [`RESEARCH_MODE=${stored.includes('research')}`, `VALIDATE_MODE=${stored.includes('validate')}`]);
+    });
+  }
+});
+
+// ─── A failed create reports its status ─────────────────────────────────────
+
+describe('#6532, real bash (the shipped batch-init.md create blocks run by a shell): QB_CREATE_RC is the status of create', () => {
+  for (const [label, fence, listVars] of [
+    ['a task file', TASK_FILE_CREATE, (dir, text) => {
+      const file = path.join(dir, '.planning', 'tasks.md');
+      fs.writeFileSync(file, text);
+      return { TASK_FILE: file };
+    }],
+    ['an inline list', ['quick-batch create', '"$INLINE_TASK_LIST"'], (dir, text) => ({
+      INLINE_TASK_LIST: text, quick_dir: path.join(dir, '.planning', 'quick'),
+    })],
+  ]) {
+    for (const [what, text, ok] of [['a refused list', '- only one task', false], ['a valid list', '- first task\n- second task', true]]) {
+      test(`${label}: ${what}`, (t) => {
+        const dir = createTempGitProject('gsd-6532-create-rc-');
+        t.after(() => cleanup(dir));
+        const res = runBlocks(
+          t,
+          dir,
+          [launcherBlock(), extractBashFence(BATCH_INIT_PATH, fence)],
+          { ...listVars(dir, text), QB_OPTIONS_JSON: '{"modes":[]}', GSD_WS: '' },
+          ['QB_CREATE_RC'],
+        );
+        assert.match(res.values.QB_CREATE_RC, /^\d+$/, `no status reported: ${res.stderr}`);
+        assert.equal(res.values.QB_CREATE_RC === '0', ok);
+        assert.equal(fs.existsSync(path.join(dir, '.planning', '.quick-batch-task-list.tmp')), false, 'the scratch file is gone');
+      });
+    }
+  }
 });
 
 // ─── Item 4: the block stops on a refused resume ────────────────────────────
