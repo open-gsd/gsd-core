@@ -6785,6 +6785,70 @@ describe('#6171: missing plan rows are merged into the Plans: list in plan order
     });
   }
 
+  // A superseded plan is no longer counted, but its row stays in the list, so it still steers placement.
+  const supersede = (planIds) => {
+    const phases = path.join(tmpDir, '.planning', 'phases');
+    const [dir] = fs.readdirSync(phases);
+    for (const id of planIds) fs.writeFileSync(path.join(phases, dir, `${id}-PLAN.md`), '---\nstatus: superseded\n---\n# Plan\n');
+  };
+
+  for (const { name, superseded, missing } of [
+    { name: 'the last row is a superseded plan: a later plan goes after it', superseded: ['12-03'], missing: '12-04' },
+    { name: 'every listed row is a superseded plan: the new plan goes after them', superseded: ['12-01', '12-02', '12-03'], missing: '12-04' },
+  ]) {
+    test(name, () => {
+      const listed = ['12-01', '12-02', '12-03'];
+      const roadmap = roadmapWith(['Plans:', ...listed.map((id) => `- [ ] ${id}-PLAN.md`)]);
+      run([], [...listed, missing], { roadmap }); // creates the phase directory
+      supersede(superseded);
+      fs.writeFileSync(roadmapPath, roadmap);
+      const result = runGsdTools(['roadmap', 'update-plan-progress', '12'], tmpDir);
+      assert.ok(result.success, result.error);
+      const out = fs.readFileSync(roadmapPath, 'utf-8');
+      assert.deepEqual(rowIds(out), [...listed, missing], out);
+    });
+  }
+
+  // The last row's block is its fenced and indented detail lines, blank lines between them included.
+  for (const { name, detail } of [
+    { name: 'a fence that holds a blank line', detail: ['  ```text', '  a', '', '  b', '  ```'] },
+    { name: 'a fence after a blank line', detail: ['', '  ```text', '  a', '  ```'] },
+    { name: 'a detail paragraph after a blank line', detail: ['  first paragraph', '', '  second paragraph'] },
+  ]) {
+    test(`a row after the last row goes below its whole detail block: ${name}`, () => {
+      const out = run(['Plans:', '- [ ] 12-01-PLAN.md', ...detail, '', '**Success Criteria**: it works'], ['12-01', '12-02']);
+      assert.ok(out.includes(['- [ ] 12-01-PLAN.md', ...detail, '- [ ] 12-02-PLAN.md', '', '**Success Criteria**'].join('\n')), out);
+    });
+  }
+
+  test('a fence that is never closed does not take the new row: it goes above the fence', () => {
+    const out = run(['Plans:', '- [ ] 12-01-PLAN.md', '  ```text', '  a', '', '### Phase 13: Next'], ['12-01', '12-02']);
+    assert.ok(out.includes('- [ ] 12-01-PLAN.md\n- [ ] 12-02-PLAN.md\n  ```text\n'), out);
+  });
+
+  // Parity: `annotate-dependencies` writes the wave headers this verb reads, so the headers here come from that writer.
+  test('a plan missing from wave 2 lands in wave 2 of a list `annotate-dependencies` grouped', () => {
+    const roadmap = roadmapWith(['Plans:', '- [ ] 12-01-PLAN.md', '- [ ] 12-02-PLAN.md', '- [ ] 12-04-PLAN.md']);
+    run([], ['12-01', '12-02', '12-04'], { roadmap });
+    const phases = path.join(tmpDir, '.planning', 'phases');
+    const [dir] = fs.readdirSync(phases);
+    const writePlan = (id, wave) => fs.writeFileSync(path.join(phases, dir, `${id}-PLAN.md`), `---\nwave: ${wave}\n---\n# Plan\n`);
+    writePlan('12-01', 1);
+    writePlan('12-02', 2);
+    writePlan('12-04', 2);
+    const annotated = runGsdTools(['roadmap', 'annotate-dependencies', '12'], tmpDir);
+    assert.ok(annotated.success, annotated.error);
+    const before = splitLines(fs.readFileSync(roadmapPath, 'utf-8'));
+    const at = before.indexOf('- [ ] 12-02-PLAN.md');
+    assert.notEqual(before[at - 1], '- [ ] 12-01-PLAN.md', `annotate-dependencies wrote no header between the waves\n${before.join('\n')}`);
+    writePlan('12-03', 2);
+    const result = runGsdTools(['roadmap', 'update-plan-progress', '12'], tmpDir);
+    assert.ok(result.success, result.error);
+    before.splice(at + 1, 0, '- [ ] 12-03-PLAN.md');
+    const list = (lines) => lines.slice(lines.indexOf('Plans:'));
+    assert.deepEqual(list(splitLines(fs.readFileSync(roadmapPath, 'utf-8'))), list(before));
+  });
+
   // A custom id with no numeric prefix is matched by `planRowPattern` and ordered by `comparePlanIds`.
   test('a custom-id list (SETUP-2-01, SETUP-2-03) takes the missing SETUP-2-02 row between them', () => {
     const out = run([], ['SETUP-2-01', 'SETUP-2-02', 'SETUP-2-03'], {

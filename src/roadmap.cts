@@ -1419,13 +1419,13 @@ const THEMATIC_BREAK_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t\r]*$/;
  * #6171: merge plan rows into the plan list that follows a `Plans:` anchor, and drop the `TBD ... to break down` stub
  * once the list holds a real row. `tail` is the text after the anchor line's last character (`tail[0]` is the anchor's
  * newline); `missingPlanFiles` may be empty (then only the stub is dropped); `listedPlans` are the ids of the
- * phase's PLAN files with the regex `planRowPattern` builds for each, so a row is "real" by the same test that
- * decided which plans were missing: a `-` checkbox row naming one of this phase's plans, never a fenced line, a
- * `*` bullet, or an unrelated checkbox (`- [ ] 2026-11-21 release`). Each missing row goes before the first existing
- * row whose id sorts after it, else after the last row (and that row's indented detail lines); a loose list
- * (blank lines between rows of one wave) keeps its blank-line separators, and rows are written in the list's own line ending
- * (`cr`). The list ends at a heading, a thematic break or a prose line (one that only starts with "Wave N"
- * included), not at a Wave label line or an indented detail line.
+ * phase's PLAN files, superseded ones included, with the regex `planRowPattern` builds for each, so a row is "real" by
+ * the same test that decided which plans were missing: a `-` checkbox row naming one of this phase's plans, never a
+ * fenced line, a `*` bullet, or an unrelated checkbox (`- [ ] 2026-11-21 release`). Each missing row goes before the
+ * first existing row whose id sorts after it, else after the last row (and that row's fenced or indented detail
+ * lines); a loose list (blank lines between rows of one wave) keeps its blank-line separators, and rows are written in
+ * the list's own line ending (`cr`). The list ends at a heading, a thematic break, a fence that never closes or a prose
+ * line (one that only starts with "Wave N" included), not at a Wave label line or an indented detail line.
  * A list with no real row (only the stub, or unrelated checkboxes) takes the rows at the stub's position, else
  * directly under the anchor, in plan-id order.
  */
@@ -1437,11 +1437,14 @@ function mergePlanRows(
 ): string {
   const lines = tail.split('\n'); // lines[0] is the (empty) remainder of the anchor line
   const fenced = new Set<number>();
+  let scanEnd = lines.length;
   for (const block of scanFencedBlocks(lines)) {
-    for (let i = block.openLineIdx; i <= (block.closeLineIdx === -1 ? lines.length - 1 : block.closeLineIdx); i++) fenced.add(i);
+    // A fence with no closing line runs to the end of the file, so the list ends where it opens.
+    if (block.closeLineIdx === -1) { scanEnd = block.openLineIdx; break; }
+    for (let i = block.openLineIdx; i <= block.closeLineIdx; i++) fenced.add(i);
   }
   let regionEnd = 1;
-  for (let i = 1; i < lines.length; i++) {
+  for (let i = 1; i < scanEnd; i++) {
     const l = lines[i];
     if (l.trim() === '') continue;
     if (!fenced.has(i) && (/^#{1,6}\s/.test(l) || THEMATIC_BREAK_RE.test(l))) break;
@@ -1471,9 +1474,12 @@ function mergePlanRows(
   if (real.length === 0) {
     before.set(stubs.size > 0 ? Math.min(...stubs) : 1, incoming.map((r) => rowLine(r.file)));
   } else {
-    // The last row's block includes its indented detail lines.
+    // The last row's block includes its fenced and indented detail lines, also after a blank line.
     afterIndex = real[real.length - 1].index;
-    while (afterIndex + 1 < regionEnd && /^[ \t]+\S/.test(lines[afterIndex + 1])) afterIndex++;
+    for (let i = afterIndex + 1; i < regionEnd; i++) {
+      if (fenced.has(i) || /^[ \t]+\S/.test(lines[i])) afterIndex = i;
+      else if (lines[i].trim() !== '') break;
+    }
     for (const r of incoming) {
       const next = real.find((e) => comparePlanIds(e.id, r.id) > 0);
       if (next) before.set(next.index, [...(before.get(next.index) ?? []), rowLine(r.file)]);
@@ -2146,7 +2152,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // above the list) and the `TBD` stub goes once the list holds a real row. This runs even with no missing row, so
     // a stub left beside hand-written rows is dropped too. A row is "real" by the presence test above:
     // `planRowPattern` for one of the phase's PLAN files.
-    const listedPlans = phaseInfo!.plans.map((planFile) => {
+    // `allPlanFiles`, not `phaseInfo.plans`: a superseded plan keeps its row (#6270), so that row steers placement too.
+    const listedPlans = coverageScan.allPlanFiles.map((planFile) => {
       const id = planFile.replace(/-PLAN\.md$/i, '');
       return { id, row: coreUtils.planRowPattern(id, { anchored: true, anyState: true }) };
     });
