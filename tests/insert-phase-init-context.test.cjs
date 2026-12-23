@@ -75,6 +75,42 @@ describe('#5583: the update_project_state fences read --ws the same way as the o
   });
 });
 
+describe('#6964: the insert-phase handoff names the workstream', () => {
+  const PATCH_WITHOUT_WS = '{"Current Phase":"{decimal_phase}","Next recommended run":"/gsd:plan-phase {decimal_phase}"}';
+  const patchArgv = (args) => verbArgv('update_project_state', 'state.patch', args);
+  const nextRun = (json) => JSON.parse(json)['Next recommended run'];
+
+  // The completion step's command line, expanded by bash with GSD_WS as the other fences derive it.
+  function printedCommand(gsdWs) {
+    const line = splitLines(stepFence('completion')).find((l) => l.startsWith('`/gsd:plan-phase '));
+    assert.ok(line, 'the completion text prints a plan-phase command');
+    const res = runHook('-c', [`printf '%s' "${line.slice(1, -1)}"`], { interpreter: 'bash', env: { ...process.env, GSD_WS: gsdWs } });
+    assert.equal(res.exitCode, 0, res.stderr);
+    return res.stdout;
+  }
+
+  test('with --ws B the recorded next run carries --ws B and the state call still gets --ws=B', () => {
+    for (const ws of ['--ws B', '--ws=B', '--ws "B"']) {
+      const [flag, json] = patchArgv(`--insert 5 ${ws} x`);
+      assert.equal(flag, '--ws=B', ws);
+      assert.equal(nextRun(json), '/gsd:plan-phase {decimal_phase} --ws B', ws);
+    }
+  });
+
+  test('with --ws B the printed Next Up command carries --ws B', () => {
+    assert.equal(printedCommand('--ws B'), '/gsd:plan-phase {decimal_phase} --ws B');
+  });
+
+  test('without --ws both strings are unchanged', () => {
+    assert.deepEqual(patchArgv('--insert 5 x'), [PATCH_WITHOUT_WS]);
+    assert.equal(printedCommand(''), '/gsd:plan-phase {decimal_phase}');
+  });
+
+  test('a name with dots, dashes and underscores keeps the patch valid JSON', () => {
+    assert.equal(nextRun(patchArgv('--insert 5 --ws a.b-c_1 x')[1]), '/gsd:plan-phase {decimal_phase} --ws a.b-c_1');
+  });
+});
+
 describe('#5961: insert-phase init_context passes the typed after-phase to init.phase-op', () => {
   test('an integer after-phase reaches init.phase-op, not an empty string', () => {
     assert.deepEqual(phaseOpArgv('--insert 72 Fix critical auth bug'), ['72']);
