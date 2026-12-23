@@ -131,6 +131,15 @@
       "issue": "180",
       "justification": "ADR-6315 item 16 (#6334): the state_head cases read the commit a STATE.md was written against from a real git repository, so they are the process-contract part of the state suite and must be a separate .process.test.cjs file (the tier is chosen by filename; state.test.cjs is held in-process by ESLint)."
     },
+    "uat": {
+      "files": [
+        "uat-complete-session.process.test.cjs",
+        "uat-complete-session.test.cjs",
+        "uat.test.cjs"
+      ],
+      "issue": "6390",
+      "justification": "The uat.record-result cases that need a real process (a --reason-file naming a FIFO, which would hang the test's own process, and the host time zone, fixed when a process starts) go in a .process.test.cjs sibling (TESTING-STANDARDS.md, tests rule 2; the tier is chosen by filename)."
+    },
     "verify": {
       "files": [
         "verify-archive-dirs-live-path.test.cjs",
