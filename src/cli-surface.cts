@@ -217,6 +217,8 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   // `--json` is passed by the shipped plan-pre probe (capabilities/assumption-delta/fragments/plan-pre.md); the output is JSON either way.
   'assumption-delta.scan': { positionals: 2, freePositionals: true, valueFlags: ['terms'], booleanFlags: JSON_FLAG },
   'milestone.archive-quick': { positionals: 3, booleanFlags: DRY_RUN },
+  // #6724: `milestone next-step <version>` routes the milestone-end step (audit | gap-closure | close); `--ws` is a global flag.
+  'milestone.next-step': { positionals: 3, workstreamScoped: true },
   'milestone.complete': {
     positionals: 3,
     // `--archive-phases` is the documented default spelled out; nothing reads it, callers pass it (milestone tests).
@@ -227,6 +229,8 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
     multiwordFlags: ['name'],
   },
   'progress.bar': { positionals: 2 },
+  // #6693: the classifications directory is read as given (--dir); the project root for root-relative entries is resolveCycleRoot's, taken from --dir with the dispatcher's resolved root as the fallback.
+  'ingest-docs.cycle-check': { positionals: 2, valueFlags: ['dir'], requiredFlags: ['dir'] },
   'stats.json': { positionals: 2 },
   'uat.classify-coverage': { positionals: 2, valueFlags: ['file', 'summary'] },
   'uat.complete-session': { positionals: 3, valueFlags: ['message'] },
@@ -253,6 +257,16 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   },
   // `--json` is accepted and ignored: the index is JSON either way and callers pass it.
   'phase-plan-index': { positionals: 2, booleanFlags: JSON_FLAG },
+  // #6978: `--milestone` (or `--milestone=`) scopes the lookup to one milestone; a second one is refused. Tokens past
+  // the phase were always ignored, so `rest` keeps that (Hyrum's Law); only `--milestone` is read from them.
+  'find-phase': {
+    positionals: 'rest',
+    valueFlags: ['milestone'],
+    eqFlags: ['milestone'],
+    nonEmptyFlags: ['milestone'],
+    singleFlags: ['milestone'],
+    workstreamScoped: true,
+  },
   'state-snapshot': { positionals: 1 },
   'summary-extract': { positionals: 2, valueFlags: ['fields'] },
   websearch: { positionals: 2, valueFlags: ['freshness', 'limit'] },
@@ -404,6 +418,13 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   'review-scope.carry': { positionals: 2, valueFlags: ['reviews-file', 'phase-dir'], requiredFlags: ['reviews-file', 'phase-dir'], nonEmptyFlags: ['reviews-file', 'phase-dir'] },
   'review-scope.append': { positionals: 2, valueFlags: ['reviews-file', 'block-file', 'phase-dir'], requiredFlags: ['reviews-file', 'block-file', 'phase-dir'], nonEmptyFlags: ['reviews-file', 'block-file', 'phase-dir'] },
 
+  // ─── review pass history (#6699) ───────────────────────────────────────────
+  // `--phase <N>` resolves the phase like every phase verb; `--phase-dir <dir>` names the directory outright.
+  'review.id-seed': { positionals: 2, valueFlags: ['phase', 'phase-dir'] },
+  'review.check-ids': { positionals: 2, valueFlags: ['phase', 'phase-dir'] },
+  'review.open-findings': { positionals: 2, valueFlags: ['phase', 'phase-dir', 'scope', 'format', 'fix-report', 'carried-out'] },
+  'review.archive-pass': { positionals: 2, valueFlags: ['phase', 'phase-dir'] },
+
   // ─── per-session pause (#6796, ADR-4962) ───────────────────────────
   // The session id comes from --session or a runtime key, never a terminal token; with neither, both verbs write and delete nothing.
   'state.session-resume': {
@@ -438,7 +459,6 @@ export const UNDECLARED_VERBS: readonly string[] = deepFreeze([
   'eval',
   'eval.score',
   'extract-messages',
-  'find-phase',
   'from-gsd2',
   'gap-analysis',
   'generate-claude-md',

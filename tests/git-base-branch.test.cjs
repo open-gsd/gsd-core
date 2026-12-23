@@ -2808,6 +2808,8 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       'TIP=HEAD',
       'PR_STRICT=false',
       'PR_MODE=default',
+      // #7150: the derivation block takes detect_state's root.
+      'PROJECT_ROOT=$PWD',
       // The shipped declarations: the regexes, the mode's projections and the ref names.
       extractBashBlockContaining(workflowText, TRANSIENT_DIRS_MARKER),
       extractBashBlockContaining(workflowText, FILTER_PATHS_MARKER),
@@ -3036,6 +3038,8 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       'TARGET_SHA=main',
       '_to() { "$@"; }', // stands in for the bounded runner the preconditions block defines
       'PR_BRANCH=feature-pr',
+      // #7150: the workflow has the agent carry detect_state's root into the loop.
+      'PROJECT_ROOT=$PWD',
       `INCLUDED_COMMITS="${hash}"`,
       // Newline-joined (#4605) — the shipped consumption loop is
       // `while IFS= read -r P; do ... done <<FILTER_PATHS_EOF`, which reads
@@ -3089,6 +3093,7 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       'TARGET_SHA=main',
       '_to() { "$@"; }', // stands in for the bounded runner the preconditions block defines
       'PR_BRANCH=feature-pr',
+      'PROJECT_ROOT=$PWD',
       `INCLUDED_COMMITS="${hash}"`,
       // See the sibling #3720 test above: newline-joined, matching the shipped
       // `while IFS= read -r P ... <<FILTER_PATHS_EOF` consumption loop (#4605).

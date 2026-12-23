@@ -2106,17 +2106,21 @@ Test suite that scans all agent, workflow, and command files for embedded inject
 
 **Part of:** `/gsd-plan-phase`
 
-**Purpose:** Block planning when RESEARCH.md has unresolved open questions, preventing plans built on incomplete information.
+**Purpose:** Fail plan verification while RESEARCH.md has unresolved open questions, so plans built on incomplete information are not accepted. The check runs after the planner has written the plans.
+
+**Resolved means user-decided:** an open question counts as resolved only when every `D-NN` it cites sits under the phase's CONTEXT.md `<decisions>`, outside Claude's Discretion, and one answers it. Only discuss-phase, or the orchestrator recording the user's answer, writes such a `D-NN`; a mark the researcher wrote itself, a `(RESOLVED)` heading suffix included, resolves nothing. A cited source other than RESEARCH.md, a plan or agent output settles a factual gap, so that is not an open question, but no source settles a choice that needs a user ruling. In an area CONTEXT.md leaves to Claude's Discretion, a sourced recommendation is enough.
+
+**Enforcement point:** plan-checker Dimension 11, in plan-phase's verify loop after the planner runs (#5438). No plan-phase step gates at entry. `--skip-verify`, `workflow.plan_check: false` and `--research-phase` (research only) skip the plan checker, and with it this gate. verify-work's gap-closure check runs this dimension too; there verify-work asks the user and records each answer the same way.
 
 **Requirements:**
-- REQ-RESGATE-01: System MUST scan RESEARCH.md for unresolved open questions before planning begins
-- REQ-RESGATE-02: System MUST block plan-phase entry when open questions exist
+- REQ-RESGATE-01: System MUST check RESEARCH.md for unresolved open questions when it verifies the plans
+- REQ-RESGATE-02: System MUST raise a blocker for each unresolved open question, so the plans are not accepted
 - REQ-RESGATE-03: System MUST surface the specific unresolved questions to the user
 
 **Process:**
-1. **Scan** — Check RESEARCH.md for open questions section with unresolved items
-2. **Gate** — Block planning if unresolved questions are found
-3. **Surface** — Display the specific open questions requiring resolution
+1. **Scan** — Dimension 11 collects every question RESEARCH.md leaves open, under any heading
+2. **Gate** — Each one with no qualifying `D-NN` is a blocker; the planner can cite a decision already on record, but cannot add one
+3. **Surface** — With no such decision, the planner returns a conflict naming each question; plan-phase asks the user and records each answer as a `D-NN`, or the user leaves to run `/gsd-discuss-phase <N>` or `/gsd-plan-phase <N> --research`. Where no one can be asked (`--auto`, or plan-phase running as a background or nested agent, as `/gsd-autonomous` runs it, or its convergence run, when it does not flatten) no answer is recorded: plan-phase escalates at once and stops there rather than proceeding, and `/gsd-autonomous` and `/gsd-manager` do not execute the plans; they stay on disk, where `/gsd-progress --next` or `/gsd-execute-phase` can still run them. `--chain` and `workflow.auto_advance` reach plan-phase as `--auto` through discuss-phase's chain; a plan-phase run inline without `--auto` asks the user.
 
 ---
 
@@ -2603,6 +2607,8 @@ A run that changes nothing rewrites nothing, so a re-executed phase does not pro
 with no content.
 
 The ledger is read, rebuilt and written whole with no lock, so two overlapping writers could lose an update; no lost update has been reproduced. It is not the Review Dispositions Ledger of reviews-mode planning ([ADR-3806](adr/3806-review-dispositions-ledger.md)).
+
+**Earlier passes stay readable (#6699).** A second `/gsd-code-review` is narrowed to the files changed since the last review and rewrites `<NN>-REVIEW.md`, so before each `/gsd-code-review` pass overwrites it the report is copied to `<NN>-REVIEW.pass-<k>.md` (`gsd-tools query review.archive-pass`; the re-reviews of an `--auto` fix loop keep `<NN>-REVIEW.iter<N>.md` instead). The reviewer is told the highest finding number per prefix already used in the current report, the archives, the `--auto` `.iter<N>.md` backups and the ledger (`id_seed: CR=<n> BL=<n> WR=<n> IN=<n>`, from `review.id-seed`) and numbers on from it, so a second pass never reuses an id the ledger has a decision for. `--fix` also hands the fixer every finding that is still open (a ledger row that is `open`; with no ledger yet, a finding of an earlier pass the current report lacks), in fix scope and missing from the current report, with its full text taken from the pass that raised it, as `<NN>-REVIEW-CARRIED.md` (`review.open-findings`), and this holds when the newest pass came back clean. The fixer fixes them under the same rules and reports them under their own ids; the orchestrator deletes the carried file once the fixer returns. A reviewer pass that left the report unchanged is not archived twice, and `review.check-ids` warns after a pass when its ids do not continue past the earlier ones. The fix step prints "All issues resolved." only when none are left: otherwise it prints `N earlier finding(s) from previous review passes remain open: <ids>`. Neither `.pass-<k>.md` nor `-REVIEW-CARRIED.md` is the current review. A finding that a later pass raises again under a new id is a new finding to the ledger; matching titles across ids is not done.
 
 The record is a sibling artifact rather than a section inside REVIEW.md (see [why a sibling file](explanation/review-pipeline-design.md)).
 The gate remains advisory throughout: it reports and records, and never blocks phase completion.

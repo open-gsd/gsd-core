@@ -32,6 +32,7 @@ const {
 const {
   resolveAntigravityGlobalDir,
   getGlobalConfigDir,
+  getDefaultGlobalConfigDir,
   getGlobalSkillsBase,
   resolveKimiHooksTomlDir,
   isRegisteredRuntimeId,
@@ -422,7 +423,9 @@ const GSD_WINDSURF_HOOK_SCRIPTS = hooksSurface.GSD_WINDSURF_HOOK_SCRIPTS;
 // injection-patterns.js (#3504) is required by gsd-prompt-guard.js and
 // gsd-read-injection-scanner.js — the shared prompt-injection pattern list the
 // two guards require so their copies cannot drift.
-const GSD_HOOK_LIB_FILES = ['git-cmd.js', 'gsd-graphify-rebuild.sh', 'cursor-workspace.js', 'injection-patterns.js'];
+// invisible-chars.js (#6724) is required by the same two guards — the shared
+// invisible-character definition tests/invisible-char-parity.test.cjs holds to src/security.cts.
+const GSD_HOOK_LIB_FILES = ['git-cmd.js', 'gsd-graphify-rebuild.sh', 'cursor-workspace.js', 'injection-patterns.js', 'invisible-chars.js'];
 
 /**
  * Every file GSD stages under `hooks/lib/` (#5335). The install copies `hooks/dist/lib/` wholesale (and the
@@ -978,6 +981,30 @@ function preflightInstallSymlinkDestinations(runtime, configDir, scope, installM
     // The layout agents pass prunes gsd-* entries (including TOML symlinks)
     // before installCodexConfig. Its leaf guard sees the replacement state,
     // so front-running that guard here would introduce a new refusal.
+  } else if (behaviors.tomlConfigInstall) {
+    // #5716: with no agent roles this install strips GSD content from config.toml and the
+    // validated rewrite after it always writes the file, so without GSD_ALLOW_SYMLINKED_DEST a
+    // symlinked config.toml is refused even when the strip has nothing to change. Refuse here,
+    // before the install's first write, so a refused run changes nothing instead of depending on
+    // the best-effort pre-config rollback.
+    // #5951: a link that does not resolve (dangling, a loop) is also refused, in both opt-in states, with the refusal
+    // installCodexConfig gives it when roles are registered: the strip skips it (existsSync
+    // follows it) but the rewrite would replace it with a regular file.
+    const configPath = assertDestWithinConfigHome(configDir, 'config.toml');
+    let isLink = false;
+    try {
+      isLink = fs.lstatSync(configPath).isSymbolicLink();
+    } catch (err) {
+      // No config.toml at all: the rewrite creates it fresh.
+      if (err.code !== 'ENOENT' && err.code !== 'ENOTDIR') throw err;
+    }
+    if (isLink) {
+      if (!fs.existsSync(configPath)) {
+        check(configDir, configPath, installCodexConfigSymlinkRefusalMessage(configDir));
+      } else {
+        assertCodexConfigLinkAllowed(configPath);
+      }
+    }
   }
 
   if (resolveInstallPlan(runtime).installSurface === 'codex-toml') {
@@ -4819,13 +4846,16 @@ function generateCodexConfigBlock(_agents, _targetDir) {
 
 /**
  * Extract a user's pre-existing AgentsToml scalar assignments from a bare
- * `[agents]` table — every known scalar EXCEPT `max_depth` (which GSD manages
- * and always re-emits as 1). Returned as raw `key = value` line strings so
- * mergeCodexConfig can PRESERVE them in the managed block instead of silently
- * dropping the user's tuning when the bare `[agents]` table is purged (#2088
- * review finding: the loosened validator declares such a table legitimate, so
- * install must not destroy it). Only the first bare `[agents]` section is read;
+ * `[agents]` table — every known scalar EXCEPT `max_depth` (GSD-managed, always
+ * re-emitted as 1) — as raw lines so mergeCodexConfig and cleanup PRESERVE the
+ * user's tuning (#2088). Only the first bare `[agents]` section is read;
  * `[agents.<name>]` role tables are ignored. Fail-open → [].
+ * Own-line comments (#5992): every `#` line above a preserved scalar, back to
+ * the previous assignment or table header, is returned immediately before it,
+ * in order and uncapped. Blank lines are skipped without ending the run and
+ * are not returned. A table header or multiline-string interior ends the run;
+ * a run above a dropped key (`max_depth`, unknown, multiline-string start)
+ * goes with that key; a run with no following preserved scalar is not returned.
  * @returns {string[]}
  */
 function extractCodexUserAgentsScalars(content) {
@@ -4838,15 +4868,20 @@ function extractCodexUserAgentsScalars(content) {
   }
   if (!section) return preserved;
   const body = content.slice(section.headerEnd, section.end);
+  let commentRun = [];
   for (const record of getTomlLineRecords(body)) {
-    if (record.startsInMultilineString || record.tableHeader) continue;
+    if (record.startsInMultilineString || record.tableHeader) { commentRun = []; continue; }
     const trimmed = record.text.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (!trimmed) continue;
+    if (trimmed.startsWith('#')) { commentRun.push(trimmed); continue; }
+    const run = commentRun;
+    commentRun = [];
     if (!record.keySegments || record.keySegments.length !== 1) continue;
     const key = record.keySegments[0];
     if (key === 'max_depth') continue; // GSD-managed — GSD's value wins.
     if (!CODEX_AGENTS_TOML_SCALAR_KEYS.has(key)) continue;
     if (tomlAssignmentStartsMultilineString(record.text)) continue; // only its first line would be kept
+    for (const comment of run) preserved.push(comment); // no spread: a very long run would throw RangeError
     preserved.push(trimmed);
   }
   return preserved;
@@ -4861,7 +4896,8 @@ function extractCodexUserAgentsScalars(content) {
  */
 function spliceCodexAgentsScalars(block, scalarLines) {
   if (!scalarLines || scalarLines.length === 0) return block;
-  return block.replace(/(\n\[agents\]\n)(max_depth = )/, `$1${scalarLines.join('\n')}\n$2`);
+  // Replacer function: user comment/scalar text must never be read as `$&`, `$'`, `$$`, `$1` patterns.
+  return block.replace(/(\n\[agents\]\n)(max_depth = )/, (_m, head, tail) => `${head}${scalarLines.join('\n')}\n${tail}`);
 }
 
 /**
@@ -5808,10 +5844,21 @@ function stripLeakedGsdCodexSections(content) {
 
   for (const section of leakedSections) {
     cleaned += content.slice(cursor, section.start);
-    cursor = section.end;
+    // #5992: own-line comments closing the bare `[agents]` body (after its last
+    // setting, or above the next table) are the user's documentation; keep them
+    // in place exactly as uninstall does. Scalars are re-emitted by the merge.
+    cursor = !section.array && section.path === 'agents'
+      ? managedTomlSectionRemovalEnd(content, section)
+      : section.end;
   }
 
   cleaned += content.slice(cursor);
+  // A section removed from offset 0 must not leave the blank separator that
+  // followed it as a leading blank line (the next install would drop it, so
+  // consecutive installs would differ).
+  if (leakedSections[0].start === 0) {
+    cleaned = cleaned.replace(/^(?:[ \t]*\r?\n)+/, '');
+  }
   return collapseTomlBlankLines(cleaned);
 }
 
@@ -6936,13 +6983,38 @@ const __atomicWrittenTmps = hooksSurface.__atomicWrittenTmps;
  *
  * Table headers inside multiline strings do not start the "rest" region (the
  * record parser already excludes them via startsInMultilineString).
+ * `attachAcrossBlank: false` (region above the marker): a file banner above a
+ * blank line is not the first table's comment, so only a touching run moves (#5992).
  */
-function splitTopLevelKeys(content) {
-  for (const record of getTomlLineRecords(content)) {
+function splitTopLevelKeys(content, { attachAcrossBlank = true } = {}) {
+  const records = getTomlLineRecords(content);
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i];
     if (record.tableHeader && !record.startsInMultilineString) {
+      // #5992: an own-line comment run above the first header documents that
+      // table, so it stays with the table, with any blank lines between kept
+      // (unless attachAcrossBlank is false: then a blank line detaches it).
+      const isPlain = (r) => !r.startsInMultilineString;
+      let commentEnd = i;
+      while (
+        attachAcrossBlank && commentEnd > 0 && isPlain(records[commentEnd - 1]) &&
+        records[commentEnd - 1].text.trim() === ''
+      ) commentEnd--;
+      let splitAt = i;
+      if (
+        commentEnd > 0 && isPlain(records[commentEnd - 1]) &&
+        records[commentEnd - 1].text.trimStart().startsWith('#')
+      ) {
+        splitAt = commentEnd;
+        while (
+          splitAt > 0 && isPlain(records[splitAt - 1]) &&
+          records[splitAt - 1].text.trimStart().startsWith('#')
+        ) splitAt--;
+      }
+      const start = records[splitAt].start;
       return {
-        topLevel: content.slice(0, record.start).trim(),
-        rest: content.slice(record.start).trim(),
+        topLevel: content.slice(0, start).trim(),
+        rest: content.slice(start).trim(),
       };
     }
   }
@@ -7164,7 +7236,7 @@ function mergeCodexConfigContent(existing, gsdBlock) {
     // default real-world layout: user tables precede the marker) would merely
     // capture them into THAT table instead of [agents], and the schema
     // validator is blind to non-agents tables.
-    const beforeSplit = before ? splitTopLevelKeys(before) : { topLevel: '', rest: '' };
+    const beforeSplit = before ? splitTopLevelKeys(before, { attachAcrossBlank: false }) : { topLevel: '', rest: '' };
     const { topLevel: afterTopLevel, rest: afterTables } = splitTopLevelKeys(afterUser);
 
     const parts = [];
@@ -8623,6 +8695,36 @@ const RUNTIME_CONTENT_DISPATCH = {
 };
 
 /**
+ * #6747: whether `pathPrefix` (the install root as computePathPrefix derives it for a global
+ * install) is the runtime's own default home, ignoring every config-dir environment variable.
+ * `--config-dir`, COPILOT_HOME and the like make it differ.
+ */
+function isDefaultGlobalInstallRoot(runtime, pathPrefix) {
+  const defaultPrefix = computePathPrefix({
+    isGlobal: true,
+    isOpencode: hostBehaviorsFor(runtime).skipHomePrefixSubstitution === true,
+    isWindowsHost: process.platform === 'win32',
+    resolvedTarget: path.resolve(getDefaultGlobalConfigDir(runtime)).replace(/\\/g, '/'),
+    homeDir: os.homedir().replace(/\\/g, '/'),
+  });
+  return defaultPrefix === pathPrefix;
+}
+
+/**
+ * #6747: the profile workflow, for an install root that is not the default home. The source
+ * names the Claude default home; the generic rewrite then retargets every path below to the
+ * install root. `write-profile` gets the install root's USER-PROFILE.md (it would otherwise
+ * resolve the runtime's default home) and the refresh backup moves next to the profile. Pure.
+ */
+function retargetProfileWorkflowToInstallRoot(content) {
+  return content
+    .split('gsd_run query write-profile --input "$ANALYSIS_PATH" --json')
+    .join('gsd_run query write-profile --input "$ANALYSIS_PATH" --profile-path "$HOME/.claude/gsd-core/USER-PROFILE.md" --json')
+    .split('$HOME/.claude/USER-PROFILE.backup.md')
+    .join('$HOME/.claude/gsd-core/USER-PROFILE.backup.md');
+}
+
+/**
  * Recursively copy directory, replacing paths in .md files
  * Deletes existing destDir first to remove orphaned files from previous versions
  * @param {string} srcDir - Source directory
@@ -8724,6 +8826,14 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
       content = stampInstalledContent(content);
 
       content = filterRuntimeNotesForTarget(content, runtime);
+
+      // #6747: a GLOBAL install into a non-default root (--config-dir, COPILOT_HOME, CLAUDE_CONFIG_DIR…)
+      // has its profile workflow hand the install root's USER-PROFILE.md to write-profile, which
+      // would otherwise resolve the runtime's default home. A default global install and every
+      // --local install keep the source text, so they stay byte-identical.
+      if (isGlobal && !isDefaultGlobalInstallRoot(runtime, pathPrefix)) {
+        content = retargetProfileWorkflowToInstallRoot(content);
+      }
 
       if (!dispatch.mdSkipGenericRewrite) {
         // #4377: with a project-relative prefix, mask `${VAR:-default}` shell
@@ -9264,6 +9374,22 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     }
   }
 
+  // #5953: Codex's hooks.json strip runs after skills, agent .toml files and config.toml are removed,
+  // so a hooks.json it cannot read, parse or rewrite used to throw over a half-removed install.
+  // Refuse here, before anything is removed, over the same events the strip below removes.
+  if (hostBehaviorsFor(runtime).tomlConfigInstall) {
+    const codexHooksRefusal = hooksSurface.codexHooksJsonRemovalRefusal(
+      targetDir,
+      ['SessionStart', ...CODEX_EXTENDED_HOOK_EVENTS],
+    );
+    if (codexHooksRefusal) {
+      console.error(`  ${yellow}⚠${reset} ${codexHooksRefusal}`);
+      console.error('  Nothing was uninstalled.\n');
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   let removedCount = 0;
 
   // #5716: the config.toml strip further down refuses a symlinked config.toml it would
@@ -9751,25 +9877,29 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
       console.log(`  ${green}✓${reset} Removed gsd-core/`);
     } else {
       const stagedProfile = stageUserArtifacts(gsdDir, USER_OWNED_ARTIFACTS, _gsdDirStagingRoot);
-      // Preserve the ORIGINAL truthy-content check exactly: an existing but
-      // EMPTY USER-PROFILE.md was (and still is) silently not restored —
-      // matching prior behavior byte-for-byte rather than widening scope.
-      const preservedProfile = stagedProfile.names.includes('USER-PROFILE.md')
-        ? fs.readFileSync(path.join(stagedProfile.filesDir, 'USER-PROFILE.md'), 'utf8')
-        : null;
+      // #6747: the staged batch can hold more than USER-PROFILE.md (its refresh backup is
+      // user-owned too, and a profile can be empty while the backup is not), so the batch
+      // is restored when ANY staged file has content. An all-empty batch is still not
+      // restored, exactly as an empty USER-PROFILE.md alone never was.
+      const stagedNames = stagedProfile.names;
+      const hasStagedContent = stagedNames.some(
+        (name) => fs.readFileSync(path.join(stagedProfile.filesDir, name), 'utf8').length > 0,
+      );
 
       fs.rmSync(gsdDir, { recursive: true });
       removedCount++;
       console.log(`  ${green}✓${reset} Removed gsd-core/`);
 
       // Restore user-generated files
-      if (preservedProfile) {
+      if (hasStagedContent) {
         try {
           restoreStagedUserArtifacts(gsdDir, stagedProfile);
           discardStagedUserArtifacts(stagedProfile);
-          console.log(`  ${green}✓${reset} Preserved gsd-core/USER-PROFILE.md`);
+          for (const name of stagedNames) {
+            console.log(`  ${green}✓${reset} Preserved gsd-core/${name}`);
+          }
         } catch (err) {
-          console.error(`  ${red}✗${reset} Failed to restore USER-PROFILE.md: ${err.message}`);
+          console.error(`  ${red}✗${reset} Failed to restore ${stagedNames.join(', ')}: ${err.message}`);
         }
       } else {
         // #2875 defect fix: same empty-file orphan leak as the legacy
@@ -11154,6 +11284,43 @@ function collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime }) {
 }
 
 /**
+ * #6747: the `{ prefix, root }` pairs for manifest keys whose files are written outside `installRoot`:
+ * the agents/ and skills/ kinds when the runtime's layout gives them a `home` override
+ * (Antigravity global -> $HOME/.gemini/config/{agents,skills}). Same resolution writeManifest uses to
+ * hash them. Empty when everything lives under the install root.
+ */
+function outOfRootManifestRoots(runtime, installRoot, scope) {
+  const roots = [];
+  const base = path.resolve(installRoot);
+  const outside = (dir) => {
+    const rel = path.relative(base, path.resolve(dir));
+    return rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel);
+  };
+  const agentsDir = _kindDestDirSafe(runtime, installRoot, scope, 'agents')
+    || _kindDestDirSafe(runtime, installRoot, scope, 'kimi-agents');
+  if (agentsDir && outside(agentsDir)) roots.push({ prefix: 'agents/', root: agentsDir });
+  let layout = null;
+  try { layout = resolveRuntimeArtifactLayout(runtime, installRoot, scope); } catch { layout = null; }
+  const skills = installEngine.manifestSkillsRedirect(runtime, layout, installRoot);
+  if (skills) roots.push({ prefix: skills.prefix, root: skills.root });
+  return roots;
+}
+
+/**
+ * The on-disk path of manifest key `relPath`: under `rootDir`, unless the key sits under one of
+ * `outOfRootRoots`' prefixes (#6747). Containment is checked on the redirected path; a key that
+ * would escape its root keeps the rootDir join (the caller's read fails and skips it).
+ */
+function resolveManifestKeyDiskPath(rootDir, relPath, outOfRootRoots) {
+  for (const { prefix, root } of outOfRootRoots) {
+    if (!relPath.startsWith(prefix)) continue;
+    const ref = resolveInstallRelativePath(root, relPath.slice(prefix.length));
+    if (ref) return ref.fullPath;
+  }
+  return path.join(rootDir, relPath);
+}
+
+/**
  * The two content rewrites install() runs on manifest-listed files AFTER the first writeManifest
  * (#5954): the Codex `@~/.claude/gsd-core/` include rewrite (#4667) and the Copilot / Antigravity /
  * Kimi include retarget (#5123, global installs only). Applied to `relPaths` under `rootDir` (the
@@ -11169,6 +11336,13 @@ function collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime }) {
  * against its project, which the converters already handle.
  */
 function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, installRoot }) {
+  // #6747: the retarget below must reach the manifest keys that live OUTSIDE the install root
+  // (Antigravity's global agents/ and skills/ in $HOME/.gemini/config), which reference
+  // gsd-core/ at the install root. Only the real install dir has such roots; a staging dir
+  // holds every key under itself.
+  const outOfRootRoots = (isGlobal && path.resolve(rootDir) === path.resolve(installRoot))
+    ? outOfRootManifestRoots(runtime, installRoot, 'global')
+    : [];
   let rewrittenAny = false;
   const behaviors = hostBehaviorsFor(runtime);
   const textTargets = relPaths.filter((relPath) => {
@@ -11205,7 +11379,7 @@ function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, instal
       homeDir: os.homedir(),
     });
     for (const relPath of textTargets) {
-      const retargetPath = path.join(rootDir, relPath);
+      const retargetPath = resolveManifestKeyDiskPath(rootDir, relPath, outOfRootRoots);
       let retargetContent;
       try {
         retargetContent = fs.readFileSync(retargetPath, 'utf8');
@@ -12086,6 +12260,15 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     }
   }
 
+  // #6747: an install root inside the default home's gsd-core/ cannot have its includes retargeted
+  // unambiguously. Refuse it before the first file of this install is written. The check creates
+  // no entry for a default install; only a root that matches the default payload apart from case
+  // makes it create (and remove) one probe file to learn whether the volume ignores case.
+  if (isGlobal) {
+    const rootRefusal = runtimeArtifactConversion.installRootInsideDefaultPayloadError(hostBehaviorsFor(runtime), pathPrefix, { homeDir });
+    if (rootRefusal) throw new Error(rootRefusal);
+  }
+
   // #5946: the Copilot instructions destinations sit outside the install-root symlink
   // preflight above (AGENTS.md is at the repo root), so refuse a symlinked one HERE, before
   // the first file of this install is written, rather than mid-install at the merge.
@@ -12096,22 +12279,6 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     ].filter(isRefusedSymlinkedDest);
     if (linked.length > 0) {
       throw new Error(linked.map(symlinkedDestRefusal).join('\n'));
-    }
-  }
-
-  // #5716: when the profile registers no Codex agent roles, this install strips GSD content
-  // from config.toml and the validated rewrite after it always writes the file, so without
-  // GSD_ALLOW_SYMLINKED_DEST a symlinked config.toml is refused even when the strip has
-  // nothing to change. Refuse here, with the other destination preflights and before the
-  // install's first write (the orphan recovery below), so a refused run changes nothing
-  // instead of depending on the best-effort pre-config rollback, which leaves
-  // saveLocalPatches's gsd-local-patches/ backup behind. The roles follow the profile
-  // resolved from a committed Runtime Surface above. A dangling link is skipped, as the
-  // strip skips it.
-  if (hostBehaviorsFor(runtime).tomlConfigInstall) {
-    const codexConfigPath = path.join(targetDir, 'config.toml');
-    if (!_codexAgentRolesEnabled() && fs.existsSync(codexConfigPath)) {
-      assertCodexConfigLinkAllowed(codexConfigPath);
     }
   }
 
@@ -16159,6 +16326,8 @@ module.exports = {
     writeNonClaudeDefaults,
     stripJsonComments,
     copyWithPathReplacement,
+    isDefaultGlobalInstallRoot,
+    retargetProfileWorkflowToInstallRoot,
   };
 
 // Main logic — only run when not loaded as a module for testing

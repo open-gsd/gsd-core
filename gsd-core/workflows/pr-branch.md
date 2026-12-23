@@ -40,13 +40,27 @@ Check preconditions. Run the bash blocks of this step and of the later steps in 
 ```bash
 # #5548: drop inherited repo-location vars (set inside git hooks) so cwd, not GIT_DIR, picks ROOT.
 unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
-ROOT=$(gsd_run query project-context --raw) && PROJ=$(gsd_run query project-context --pick projectRoot) && [ -n "$ROOT" ] && [ -n "$PROJ" ] && cd "$PROJ" || exit 1
-# A project root outside this checkout (main checkout, a parent directory) is not the one to publish from.
-[ "$(gsd_run query project-context --raw)" = "$ROOT" ] || cd "$ROOT" || exit 1
+# $ROOT scopes the sub-repo scan.
+ROOT=$(gsd_run query project-context --raw)
 # Resolve the filter mode from config. A non-zero exit or an unset key means the default
 # mode; only the literal string `true` selects strict.
 PR_STRICT=$(gsd_run query config-get planning.pr_strict --raw 2>/dev/null)
 if [ "$PR_STRICT" = "true" ]; then PR_MODE="strict"; else PR_MODE="default"; PR_STRICT="false"; fi
+```
+
+Resolve the project root now, once, while the current branch still has its `.planning/` on disk
+(#7150). It is shown below as `Root`: carry that value as `$PROJECT_ROOT` into every later block.
+
+```bash
+WORKTREE=$(gsd_run query project-context --raw)
+PROJECT_ROOT=$(gsd_run query project-context --pick projectRoot)
+# Never leave this work tree: a linked worktree or a parent workspace can resolve elsewhere.
+# With no `.planning/` found, `projectRoot` is only the start directory.
+[ -d "$PROJECT_ROOT/.planning" ] && [ "$(cd "$PROJECT_ROOT" && gsd_run query project-context --raw)" = "$WORKTREE" ] || PROJECT_ROOT=$WORKTREE
+# The branch changed the start directory's `.planning/`, even on a merged side branch: stay there.
+[ -z "$(git log -1 --full-history --format=%h --end-of-options "$TARGET..$CURRENT_BRANCH" -- .planning)" ] || PROJECT_ROOT=$PWD
+# The later blocks of this shell session run from the project root.
+cd "$PROJECT_ROOT" || exit 1
 ```
 
 **Canonical path declarations.** These three lines are the single source of truth for the
@@ -110,6 +124,11 @@ else
   # unfiltered rather than aborting. Accepted here because `$FORBIDDEN_RE`
   # still asserts their absence downstream in `verify`, catching what this
   # step misses.
+  if [ -z "${PROJECT_ROOT:-}" ]; then
+    echo "PROJECT_ROOT is not set: on the feature branch (${CURRENT_BRANCH:-the one being filtered}), not the PR branch, run the detect_state block that resolves it, then repeat from this block with that value." >&2
+    exit 1
+  fi
+  cd "$PROJECT_ROOT" || exit 1
   MILESTONE_PHASE_DIRS=$(find .planning/milestones -mindepth 1 -maxdepth 1 -type d -name '*-phases' -exec printf '%s/\n' {} \; 2>/dev/null)
   # Appended as its own LINE, and only when non-empty so no blank entry is
   # introduced. The separator is a literal newline inside the quotes — `$(...)`
@@ -218,6 +237,7 @@ Branch: {CURRENT_BRANCH}
 Target: {TARGET}
 Commits: {AHEAD} ahead
 Mode:    {PR_MODE}  (planning.pr_strict={PR_STRICT})
+Root:    {PROJECT_ROOT}
 ```
 </step>
 
@@ -451,7 +471,20 @@ Leaving the filtered file behind in the working tree is not an option either: a 
 touching the same planning path makes `git cherry-pick` abort with *"untracked working tree
 files would be overwritten by merge"*, and every remaining commit is silently dropped.
 
+Carry `$PROJECT_ROOT` into this block from `detect_state`. It is not resolved again here: the
+checkout above may have removed the `.planning/` that identifies the project.
+
 ```bash
+if [ -z "${PROJECT_ROOT:-}" ] || ! cd "$PROJECT_ROOT"; then
+  echo "PROJECT_ROOT is not set or cannot be entered: on the feature branch (${CURRENT_BRANCH:-the one being filtered}), not the PR branch, run the detect_state block that resolves it, then repeat from analyze_commits with that value." >&2
+  # Nothing is picked yet: go back to where the run started.
+  if [ -z "${CURRENT_BRANCH:-}" ]; then
+    echo "You are on $PR_BRANCH and nothing was picked: switch back to your feature branch and delete $PR_BRANCH." >&2
+  elif [ "$(git branch --show-current)" = "$PR_BRANCH" ] && git checkout -q "$CURRENT_BRANCH"; then
+    git branch -q -D "$PR_BRANCH"
+  fi
+  exit 1
+fi
 # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
 # `$VAR` word-splits under bash but not zsh, collapsing every element onto
 # one iteration there.
