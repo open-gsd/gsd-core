@@ -1,7 +1,7 @@
 # Ready-wave gate (#4628)
 
 Read and follow this fragment from `execute-phase.md` step 1
-(`discover_and_group_plans`). It owns the #4628 readiness rules so the host
+(`discover_and_group_plans`). It owns the #4628 readiness rules and the external-job skip so the host
 stays inside its ADR-857 Phase 6 byte budget (#1168).
 
 `phase-plan-index` now exposes, additively: `ready_plans` (top level), and —
@@ -25,6 +25,29 @@ even when a later wave's plans are ready**. In a plain run that read is the
 wave-boundary refresh (`execute-phase/steps/wave-refresh.md`, #5966). A run that
 executes its plans inline (`--interactive`, or Copilot's `COPILOT_SEQUENTIAL`) makes
 no later read, so there a not-ready plan waits for the next run.
+
+**External job (#1165, #5966).** Step 1 and every wave-boundary refresh also skip an incomplete plan that has
+an external job, which the index lists as ready too: a `.planning/async-jobs/*.json` manifest, whatever its
+`status`, whose `plan_id` names the plan by its `id`, or else by its phase and plan number, padded or not and
+joined by `-` or `.` (`03-01` or `3.1` for `03-01-train`). Dispatching it would run the job twice. Report it
+by name: "Skipping {plan.id}: external job {job_id} is {status} ({manifest path})", and reconcile it only as
+`docs/reference/planning-artifacts.md` says for that `status`. If that writes the plan's SUMMARY, run the
+read again and filter its answer from the start. When a plan the other skips leave in the
+selection is named by two manifests, or by one that is not valid JSON or has a `version` or `status` which
+that document does not recognize, dispatch nothing and report the manifests: step 1 ends the run as below, a
+refresh as `wave-refresh.md` says. A plan the index counts complete (`has_summary: true`) is not in the
+selection, so its old manifests stop nothing. A manifest left over from an earlier milestone can name a new
+plan that has the same number: say in the report that the user can remove a file that is not for this plan,
+and never remove one yourself.
+
+**A waiting job is not done either.** End the run, before step 1's all-filtered decision, when this skip takes the
+last plan out of the selection. `verification all-summarized` reads the index, not the manifests, so with every other plan
+complete it can answer `resume-at-gates` and send an unfinished phase to verification. Print a report headed
+`## Phase {X}: {Name} Execution Stopped`, those last two words in English whatever `response_language` is
+because the workflows that launch this one look for them, name each incomplete plan the run's filters keep with
+its reason, present the footer of `wave-refresh.md` § When the run stops, and exit. A run that has `--wave` or
+executes its plans inline, and skipped a plan here, ends the same way after its other plans, instead of
+reporting a finished wave or going on to verification.
 
 **Waiting is not done (#4628).** In step 1's all-filtered decision (the
 `exit-not-ready` outcome of `verification all-summarized`, #6096), after the
