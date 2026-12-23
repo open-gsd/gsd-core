@@ -92,7 +92,11 @@ readiness skip and the `blocked_by` skip included, then:
 - drop every plan this run already dispatched (a retry belongs to step 6 or 7, never to a refresh);
 - drop every plan that depends, directly or through another dropped plan, on a plan this run saw fail
   at step 6 or 7 and the user continued past. The index counts a written SUMMARY as complete even when
-  its spot-check failed; continuing lets the run go on, never the failed plan's dependents.
+  its spot-check failed, so such a dependent reads `ready: true` with nothing unresolved: find it by its
+  `depends_on`. The index prints that field as the plan's author wrote it. Ignoring case, an entry names
+  the plan with that `id`; else the one whose `id` starts with that phase and plan number (`24-01` names
+  `24-01-auth-hardening`); else the one with that bare plan number (`01`). Continuing lets the run go on,
+  never the failed plan's dependents.
 
 This re-read is the only thing that widens the selection: a plan that became ready because its
 predecessor finished is dispatched here, never earlier. From here on, a plan's JSON (`id`,

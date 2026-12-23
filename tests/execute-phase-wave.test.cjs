@@ -1453,6 +1453,10 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'a failed plan the user continued past must not be re-dispatched by a refresh');
     assert.match(t, /drop every plan that depends, directly or through another dropped plan, on a plan this run saw fail at step 6 or 7 and the user continued past/,
       'a failed spot-check leaves a SUMMARY, which the index reads as complete; its dependents must still not run');
+    assert.match(t, /such a dependent reads `ready: true` with nothing unresolved: find it by its `depends_on`/,
+      'depends_on is the only link left once the failed plan has a SUMMARY');
+    assert.match(t, /Ignoring case, an entry names the plan with that `id`; else the one whose `id` starts with that phase and plan number \(`24-01` names `24-01-auth-hardening`\); else the one with that bare plan number \(`01`\)/,
+      'the index prints depends_on as written, so an id comparison alone misses the short forms');
     assert.match(t, /From here on, a plan's JSON \(`id`, `files_modified` and the rest\) comes from this read, not step 1's/);
   });
 
