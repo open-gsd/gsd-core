@@ -32,7 +32,9 @@ substitution produces a valid guard.
 step):** copy the guard below into the dispatched prompt inside a
 `<project_root_pin>` block, substituting `{PINNED_ROOT}` with the literal value
 of `$ORCHESTRATOR_WT` captured at execute_waves entry, shell-single-quoted:
-wrap the path in `'…'` and escape any embedded `'` as `'\''`. A path that
+wrap the path in `'…'` and escape any embedded `'` as `'\''`. The template has
+no quotes of its own, so the substituted value must carry them (`/tmp/my repo`
+goes in as `'/tmp/my repo'`); never insert the raw path. A path that
 cannot be quoted this way must halt the phase (surface a blocker) rather than
 ship a pin that could mis-parse. The comparison is git-vs-git on BOTH sides —
 `git -C` resolves the pinned path to its repo's canonical toplevel in git's

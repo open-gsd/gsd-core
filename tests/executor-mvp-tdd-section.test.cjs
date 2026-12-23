@@ -502,13 +502,22 @@ describe('bug #4254: sequential executor supplied-root pin', () => {
     assert.equal(extractPinGuard().split('{PINNED_ROOT}').length - 1, 1);
   });
 
-  test('#6995: a global placeholder replace passes in the pinned root and halts as root-mismatch elsewhere', () => {
+  test('#6995: a global placeholder replace passes in the pinned root', () => {
     const { primary, lane } = makeOrchestratorLane('gsd-6995-global-');
-    const other = createTempGitProject('gsd-6995-other-');
     try {
       const realLane = fs.realpathSync(lane).replace(/\\/g, '/');
       const match = runGloballySubstitutedGuard(lane, shellQuote(realLane));
       assert.equal(match.exitCode, 0, `global replace must yield a working guard:\n${match.stderr}`);
+    } finally {
+      cleanup(primary);
+    }
+  });
+
+  test('#6995: a global placeholder replace halts as root-mismatch in another repository', () => {
+    const { primary, lane } = makeOrchestratorLane('gsd-6995-mismatch-');
+    const other = createTempGitProject('gsd-6995-other-');
+    try {
+      const realLane = fs.realpathSync(lane).replace(/\\/g, '/');
       const mismatch = runGloballySubstitutedGuard(other, shellQuote(realLane));
       assert.equal(mismatch.exitCode, 1);
       assert.match(mismatch.stderr, /Guard stage: root-mismatch/);
@@ -520,12 +529,18 @@ describe('bug #4254: sequential executor supplied-root pin', () => {
 
   test('#6995: a global replace with a quoted root holding a space and a quote passes', () => {
     const { primary, lane } = makeOrchestratorLane('gsd-6995-quoted-');
+    const other = createTempGitProject('gsd-6995-quoted-other-');
     try {
       const spaced = path.join(primary, "q' x");
       fs.symlinkSync(lane, spaced, 'junction');
       const res = runGloballySubstitutedGuard(lane, shellQuote(spaced));
       assert.equal(res.exitCode, 0, `quoted root must survive a global replace:\n${res.stderr}`);
+      // The same text must still guard: a swallowed guard would pass here too.
+      const mismatch = runGloballySubstitutedGuard(other, shellQuote(spaced));
+      assert.equal(mismatch.exitCode, 1);
+      assert.match(mismatch.stderr, /Guard stage: root-mismatch/);
     } finally {
+      cleanup(other);
       cleanup(primary);
     }
   });
