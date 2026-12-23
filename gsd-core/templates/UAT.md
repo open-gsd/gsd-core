@@ -108,7 +108,7 @@ blocked: [N]
 - Tracks: total, passed, issues, pending, skipped, blocked
 
 **Gaps:**
-- APPENDED by `uat.record-result` only when an issue is found (YAML format)
+- Written by `uat.record-result` only when an issue is found (YAML format)
 - After diagnosis: fill `root_cause`, `artifacts`, `missing`, `debug_session`
 - This section feeds directly into /gsd:plan-phase --gaps
 - `status: resolved` (#1921, #4983): when `/gsd:verify-work`'s `reconcile_gaps`
