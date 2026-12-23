@@ -492,8 +492,8 @@ describe('ADR-1239 Phase A: hostIntegration descriptors', () => {
 // its own, separate from whether a background agent can nest (backgroundDispatch). Claude Code
 // documents that under `claude -p` background work is stopped at CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS
 // after the final turn, and the process still exits 0, so a backgrounded plan agent can lose its
-// work while the run reports success. No documented signal tells a `-p` session from an
-// interactive one, so a host that declares `backgroundSurvivesHeadless: false` must flatten in
+// work while the run reports success. GSD reads no signal, for any host, that tells a one-shot run
+// from an interactive one, so a host that declares `backgroundSurvivesHeadless: false` must flatten in
 // every session. A descriptor that does not declare the axis keeps today's verdict: its absence is
 // not a claim either way.
 describe('#6119: dispatch.backgroundSurvivesHeadless gates the flatten verdict', () => {
@@ -542,10 +542,10 @@ describe('#6119: dispatch.backgroundSurvivesHeadless gates the flatten verdict',
     assert.strictEqual(dispatch.backgroundSurvivesHeadless, false);
   });
 
-  test('no other shipped descriptor declares the axis (each would need its own documented source)', () => {
+  test('no other shipped descriptor claims a documented value (a boolean needs its own source)', () => {
     const declared = RUNTIME_IDS.filter((id) => {
       const d = registry.runtimes[id].runtime.hostIntegration.dispatch;
-      return Object.prototype.hasOwnProperty.call(d, 'backgroundSurvivesHeadless');
+      return typeof d.backgroundSurvivesHeadless === 'boolean';
     });
     assert.deepEqual(declared, ['claude']);
   });
