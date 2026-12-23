@@ -421,10 +421,11 @@ rendered contributions, so the fragment installed, appeared in `loop render-hook
 
 - **The role stays; it gets a landing site** (the #4790 and #5984 precedent).
 - **One owner renders the block:** `loop render-hooks <point> --into executor` filters, escapes and wraps the
-  contributions, each in `<contribution from="<capability-id>">` (ADR-857). `per-plan-executor-routing.md` calls it once per plan and both executor prompt templates hold the
-  result after `${AGENT_SKILLS}`. The host contract generator fails without that call. The owner serves `executor`
-  only; migrating the three inline renderers is tracked as [#7281](https://github.com/open-gsd/gsd-core/issues/7281) (the verifier and code-reviewer ones
-  escape only the exact lowercase closing tag).
+  contributions, each in `<contribution from="<capability-id>">` ([ADR-857](857-capability-system.md)).
+  `per-plan-executor-routing.md` calls it once per plan and both executor prompt templates hold the result after
+  `${AGENT_SKILLS}`. The host contract generator fails without that call. The owner serves `executor` only;
+  migrating the three inline renderers is tracked as [#7281](https://github.com/open-gsd/gsd-core/issues/7281) (the
+  verifier and code-reviewer ones escape only the exact lowercase closing tag).
 - **Delivery is advisory.** A failed render leaves the prompt without the block and blocks nothing.
 - **Delivery points are stated.** `gsd-core/references/loop-hook-dispatch.md` lists the delivered and
   not-delivered points and paths. Delivery on those paths is tracked as
