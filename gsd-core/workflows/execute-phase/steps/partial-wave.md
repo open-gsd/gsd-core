@@ -24,15 +24,15 @@ Apply the same "incomplete" filtering rules as earlier:
 - STOP here
 - Do NOT run phase verification
 - Do NOT mark the phase complete in ROADMAP/STATE
-- Present:
+- Present the footer below, with `--gaps-only` in place of `{gaps_flag}` when this run had it, and nothing otherwise:
 
 ```markdown
 ## Wave {WAVE_FILTER} Complete
 
 Selected wave finished successfully. This phase still has incomplete plans, so phase-level verification and completion were intentionally skipped.
 
-/gsd:execute-phase {phase} ${GSD_WS}                # Continue remaining waves
-/gsd:execute-phase {phase} --wave {next} ${GSD_WS}  # Run the next wave explicitly
+/gsd:execute-phase {phase} {gaps_flag} ${GSD_WS}                # Continue remaining waves
+/gsd:execute-phase {phase} --wave {next} {gaps_flag} ${GSD_WS}  # Run the next wave explicitly
 ```
 
 **If no incomplete plans remain after the selected wave finishes:**

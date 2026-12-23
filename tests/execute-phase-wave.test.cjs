@@ -1487,8 +1487,15 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.match(text, /headed `## Phase \{X\}: \{Name\} Execution Stopped` instead of `Execution Complete`/,
       'a stopped run must not print the "Execution Complete" heading');
     assert.match(text, /it replaces `aggregate_results` for this run/);
-    assert.match(refresh(), /\n\/gsd:execute-phase \{phase\} \$\{GSD_WS\} +# Continue remaining waves once the reasons above are cleared\n/,
-      'the stop footer re-runs the plain command, never a --wave form');
+    assert.match(refresh(), /\n## Phase \{X\}: stopped with failed or incomplete plans\n\n\{failed or incomplete plan ids, each with its reason\}\n/,
+      'a run stopped by a failed plan alone has no incomplete plan to list');
+    assert.match(refresh(), /\n\/gsd:execute-phase \{phase\} \{gaps_flag\} \$\{GSD_WS\} +# Continue remaining waves once the reasons above are cleared\n/,
+      'the stop footer re-runs the plain command, never a --wave form, and keeps --gaps-only');
+    assert.match(text, /Write `--gaps-only` in place of `\{gaps_flag\}` when this run had it, and nothing otherwise/,
+      'a gap-closure run must not be widened by its own footer');
+    assert.match(text, /For each failed plan that has a SUMMARY, say in the report that the next run counts it complete: it skips that plan and dispatches the dependents this stop held back/,
+      'the re-run the footer names builds on the failed plan, so the report must say so');
+    assert.match(text, /To execute the plan again first, the user deletes its `SUMMARY\.md` \(and commits the deletion when `\.planning\/` is tracked\) before re-running/);
     assert.match(text, /Present the footer below, then exit: skip the rest of `execute-phase\.md`/,
       'the stop must end the run, not fall back into the host flow');
     const content = workflow();
@@ -1503,7 +1510,9 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
 
   test('#5966 row 7: the partial-wave text and its footer agree with the refresh', () => {
     const text = partial();
-    assert.match(text, /# Continue remaining waves/, 'the footer still advertises the plain command');
+    assert.match(text, /\n\/gsd:execute-phase \{phase\} \{gaps_flag\} \$\{GSD_WS\} +# Continue remaining waves\n\/gsd:execute-phase \{phase\} --wave \{next\} \{gaps_flag\} \$\{GSD_WS\} +# Run the next wave explicitly\n/,
+      'the footer still advertises the plain command, and neither command drops --gaps-only');
+    assert.match(text, /with `--gaps-only` in place of `\{gaps_flag\}` when this run had it, and nothing otherwise/);
     assert.match(text, /A plain run re-reads at every wave boundary instead, and stops by the rule in `execute-phase\/steps\/wave-refresh\.md`/,
       'partial-wave must no longer read as the only re-read');
     assert.match(flat(refresh()), /This is the partial-wave rule \(`partial-wave\.md`\) applied to a plain run/);
@@ -1609,6 +1618,8 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const doc = flat(read(COMMANDS_DOC_PATH));
     assert.match(doc, /\*\*Waves \(#5966\):\*\* without `--wave` or `--interactive`, the run re-reads the plan index after each wave/);
     assert.match(doc, /On Copilot, which runs plans inline, a run does not re-read to dispatch further waves/);
+    assert.match(doc, /A failed plan that wrote a `SUMMARY\.md` counts as complete to that next run, which skips it and dispatches the plans that depend on it; to execute it again, delete its `SUMMARY\.md` before re-running/,
+      '"re-running continues" alone hides that it builds on the failed plan');
   });
 
   test('#5966 row 18: every read of the index has a rule for an output that was cut', () => {

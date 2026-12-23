@@ -137,17 +137,23 @@ Every stop above ends here, the one for a failed plan the user continued past in
   `{blocked_by}`; waiting on incomplete predecessors `{unresolved_dependencies}` (2b's form, from
   `ready-wave-gate.md`); waiting on failed `{plan ids}`; failed; or awaiting a checkpoint. Name every
   incomplete plan whose id was not in step 1's read as added after this run started.
+- For each failed plan that has a SUMMARY, say in the report that the next run counts it complete: it
+  skips that plan and dispatches the dependents this stop held back. To execute the plan again first, the
+  user deletes its `SUMMARY.md` (and commits the deletion when `.planning/` is tracked) before re-running;
+  if the plan has commits, `safe_resume_gate` then offers `re-execute from scratch`.
 - Do NOT run `verify_phase_goal`, and do NOT mark the phase complete in ROADMAP or STATE.
 - Leave `REQUIREMENTS.md` as the waves left it, and say so in the report when this run counts a plan
   failed: a requirement that plan's SUMMARY let its executor or step 5.7 (`post-wave-requirements.md`)
   mark `Complete` stays marked until a later run reaches `verify_phase_goal`, whose `gaps_found` verdict
   reverts it (`execute-phase-requirement-revert.md`).
-- Present the footer below, then exit: skip the rest of `execute-phase.md`.
+- Present the footer below, then exit: skip the rest of `execute-phase.md`. Write `--gaps-only` in place of
+  `{gaps_flag}` when this run had it, and nothing otherwise: without the flag, the next run would take in
+  plans this one left out.
 
 ```markdown
-## Phase {X}: stopped with incomplete plans
+## Phase {X}: stopped with failed or incomplete plans
 
-{incomplete plan ids, each with its reason}
+{failed or incomplete plan ids, each with its reason}
 
-/gsd:execute-phase {phase} ${GSD_WS}                # Continue remaining waves once the reasons above are cleared
+/gsd:execute-phase {phase} {gaps_flag} ${GSD_WS}    # Continue remaining waves once the reasons above are cleared
 ```
