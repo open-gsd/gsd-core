@@ -121,6 +121,7 @@ const { isPhaseComplete, VerificationStatusError } = verificationMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLifecycleMod = require('./phase-lifecycle.cjs');
 const { deriveProgressFromRoadmap } = phaseLifecycleMod;
+import { milestoneProgressSource } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
 const { SCOPE } = planningScopeMod;
@@ -3764,8 +3765,7 @@ function buildStateFrontmatter(
             // asserts the phase complete. max(disk, ROADMAP) keeps the disk
             // signal for gap detection (a verification-passed phase whose ROADMAP
             // row is not yet flipped still counts) while never UNDER-counting
-            // what the ROADMAP asserts. Scoped exactly like the denominator:
-            // the same milestone window (roadmapScope), the same
+            // what the ROADMAP asserts. Gated like the denominator: the same
             // safeToUseRoadmapCount gate, and never under the #3354/#3573
             // withhold — a whole-document Complete-row count must not leak
             // through an untrustworthy scope. Reuses deriveProgressFromRoadmap
@@ -3773,14 +3773,11 @@ function buildStateFrontmatter(
             // — no second ROADMAP parser here. A ROADMAP without a canonical
             // `## Progress` table resolves no table → floor inert (disk count
             // stands), the owner's own answer to "what is countable".
-            // #5165: the milestone-grouped `## Progress` table keeps every
-            // milestone's rows and sits OUTSIDE any narrower roadmapScope, so the
-            // floor names the milestone STATE asserts (assertedMilestoneVersion —
-            // present on every resync path, unlike the optional storedMilestone
-            // parameter) and the owner counts only that milestone's rows. No row
-            // for it => nulls => the floor is inert and the disk count stands.
-            const roadmapCompletedPhases = roadmapScope !== null && safeToUseRoadmapCount && !diskCountsWithheld
-              ? deriveProgressFromRoadmap(roadmapScope, assertedMilestoneVersion ?? storedMilestone).completedPhases
+            // #5165/#6920: the floor counts only the rows of the milestone STATE asserts, and
+            // reads a `Milestone`-column table from the whole ROADMAP (milestoneProgressSource).
+            const floorMilestone = assertedMilestoneVersion ?? storedMilestone;
+            const roadmapCompletedPhases = roadmapRaw !== null && roadmapScope !== null && safeToUseRoadmapCount && !diskCountsWithheld
+              ? deriveProgressFromRoadmap(milestoneProgressSource(roadmapRaw, roadmapScope, floorMilestone), floorMilestone).completedPhases
               : null;
             const flooredCompletedPhases = roadmapCompletedPhases !== null
               ? Math.max(diskCompletedPhases, roadmapCompletedPhases)
