@@ -747,6 +747,7 @@ describe('workflows forward the workstream to the skills they call (#7110)', () 
   // Calls outside autonomous that still drop the workstream. Not fixed by #7110.
   const NOT_YET_FORWARDING = [
     'discuss-phase-assumptions/steps/auto-advance-dispatch.md gsd-plan-phase',
+    'execute-phase.md gsd-code-review',
     'execute-phase/steps/verify-phase-goal.md gsd-${ref.skill}',
     'manager.md gsd-complete-milestone',
     'manager.md gsd-discuss-phase',

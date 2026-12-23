@@ -1268,7 +1268,9 @@ describe('CR-INTEGRATION: workflow integration points', () => {
       return tokens.has('--fix');
     });
     assert.ok(fixInvocation, 'autonomous.md missing Skill(skill="gsd-code-review", args="... --fix ...") invocation');
-    const argTokens = new Set((fixInvocation.args ?? '').split(/\s+/).filter(Boolean));
+    // #7110: the workstream suffix is glued to the last flag and expands to nothing without --ws.
+    const literal = (fixInvocation.args ?? '').replace('${GSD_WS:+ ${GSD_WS}}', '');
+    const argTokens = new Set(literal.split(/\s+/).filter(Boolean));
     assert.ok(argTokens.has('--auto'),
       `autonomous.md gsd-code-review-fix args missing --auto flag; got args="${fixInvocation.args}"`);
   });
