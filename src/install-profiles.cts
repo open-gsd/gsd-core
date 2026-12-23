@@ -970,6 +970,9 @@ function embedAgentReferences(content: string, agentPath: string, refsBase: stri
     if (!rel || fenced.some((b) => i > b.openLineIdx && (b.closeLineIdx === -1 || i < b.closeLineIdx))) return line;
     if (seen.has(rel)) return `(gsd-core/${rel} is included above.)`;
     seen.add(rel);
+    if (rel.split('/').includes('..')) {
+      throw new Error(`${agentPath}: reference path gsd-core/${rel} contains ".." — refusing to install (#6921)`);
+    }
     const refPath = path.join(refsBase, rel);
     if (!installFs().existsSync(refPath)) {
       throw new Error(`${agentPath}: referenced file gsd-core/${rel} is missing — refusing to install (#6921)`);
@@ -1451,6 +1454,7 @@ export = {
   stageSkillsForProfile,
   stageAgentsForProfile,
   stageAgentsForRuntimeWithConverter,
+  embedAgentReferences, // #6921: scripts/publish-plugin-ref.cjs uses it too
   stageSkillsForRuntimeAsSkills,
   stageCommandsForRuntimeFlat,
   STAGED_DIRS,

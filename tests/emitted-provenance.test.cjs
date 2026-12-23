@@ -359,7 +359,10 @@ test('agents-verbatim is reclassified to derived with the same transforms, sourc
   const got = attributeEmittedPath('agents/gsd-planner.md', 'claude');
   assert.equal(got.kind, 'derived', 'no runtime emits a byte-identical copy — see #2757 design doc');
   assert.deepEqual(got.sources, ['agents/gsd-planner.md', 'gsd-core/references/'], 'the agent file plus, on Claude, the embedded references (#6921)');
-  assert.deepEqual(got.transforms, AGENT_TRANSFORM_SRCS);
+  assert.deepEqual(got.transforms, [...AGENT_TRANSFORM_SRCS, 'src/install-profiles.cts']);
+  const local = attributeEmittedPath('agents/gsd-planner.md', 'claude-local');
+  assert.deepEqual([local.sources, local.transforms], [got.sources, got.transforms]);
+  assert.deepEqual(attributeEmittedPath('agents/gsd-planner.md', 'codex').transforms, AGENT_TRANSFORM_SRCS);
 });
 
 test('#4482 runtime-note-filtered command and skill surfaces declare their converter transform', () => {

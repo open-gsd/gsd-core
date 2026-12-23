@@ -162,9 +162,10 @@ const AGENT_TRANSFORM_SRCS = [
   // derivation), so a change there moves every emitted agents/*.toml without
   // touching any agents/*.md source.
   'src/codex-agent-toml.cts',
-  // #6921: the agent stager embeds referenced text into Claude's installed agents.
-  'src/install-profiles.cts',
 ];
+
+// #6921: both Claude manifest families, the global and the local install.
+const isClaudeInstall = (ctx) => ctx?.runtime === 'claude' || ctx?.runtime === 'claude-local';
 
 // #3738: antigravity's global skills pass through the antigravity converter
 // (src/runtime-artifact-conversion.cts, mirrored hand-authored in bin/install.js
@@ -350,9 +351,9 @@ const PROVENANCE_RULES = [
     // (`<name>.agent.md`) whose source is `agents/<name>.md`; matching it here
     // resolved to a file that does not exist. Same false-attribution class.
     pattern: /^(?!gsd\.md$)(?!.*\.agent\.md$)[^/]+\.md$/,
-    // #6921: a Claude agent's bytes also come from the references it names.
-    sources: (m, ctx) => [`agents/${m[0]}`, ...(ctx?.runtime === 'claude' ? ['gsd-core/references/'] : [])],
-    transforms: AGENT_TRANSFORM_SRCS,
+    // #6921: a Claude agent's bytes also come from the references it names, through the stager.
+    sources: (m, ctx) => [`agents/${m[0]}`, ...(isClaudeInstall(ctx) ? ['gsd-core/references/'] : [])],
+    transforms: (m, ctx) => [...AGENT_TRANSFORM_SRCS, ...(isClaudeInstall(ctx) ? ['src/install-profiles.cts'] : [])],
   },
   {
     id: 'copilot-agent-rename',

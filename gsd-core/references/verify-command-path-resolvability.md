@@ -1,6 +1,6 @@
 # Verify Command Path Resolvability (#2401)
 
-> Reference file for gsd-plan-checker agent. Loaded on-demand via `@` reference.
+> Reference file for gsd-plan-checker agent. Referenced by an `@` line.
 
 **Question:** Does each `<automated>` command's target directory actually resolve from the
 executor's cwd (the project root)? Format sanity above asks whether the *pattern* can match;

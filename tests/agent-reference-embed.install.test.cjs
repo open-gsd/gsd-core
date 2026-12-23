@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { runNode } = require('./helpers/process-seam.cjs');
+const { runGit, runNode } = require('./helpers/process-seam.cjs');
 const { cleanup, parseFrontmatter } = require('./helpers.cjs');
 const { RUNTIME_META, installerEnv, walk } = require('./helpers/install-shared.cjs');
 const { buildOverlayRepo } = require('./helpers/overlay-repo.cjs');
@@ -17,6 +17,8 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { stageAgentsForRuntimeWithConverter } = require('../gsd-core/bin/lib/install-profiles.cjs');
+const { buildPluginRefCommit } = require('../scripts/publish-plugin-ref.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const BOUNDARY = 'gsd-core/references/untrusted-input-boundary.md';
@@ -89,25 +91,38 @@ describe('#6921: installed Claude agents hold the text they refer to', () => {
     }
   });
 
-  test('row 3 — the fenced plan template in gsd-planner keeps its include lines', () => {
-    const planner = installs.global.agents.get('gsd-planner.md');
-    assert.match(planner, /^@\S*gsd-core\/workflows\/execute-plan\.md$/m);
-    assert.match(planner, /^@\S*gsd-core\/templates\/summary\.md$/m);
-  });
-
   test('row 6 — a reference named twice is embedded once', () => {
     const body = installs.global.agents.get('gsd-debugger.md');
     assert.equal(count(body, `<!-- gsd-core/${TAXONOMY} -->`), 1);
     assert.equal(count(body, `(gsd-core/${TAXONOMY} is included above.)`), 1);
   });
 
-  test('row 10 — a reinstall writes the same bytes', () => {
-    const again = install(REPO_ROOT, 'claude', 'global', installs.global.root);
-    assert.equal(again.status, 0, again.output);
-    assert.deepEqual(installedAgents(again.root, 'global'), installs.global.agents);
+  test('row 10 — an update over an install made with the flag off embeds the text', () => {
+    const registry = 'gsd-core/bin/lib/capability-registry.cjs';
+    const off = readRepo(registry).replaceAll('"embedsAgentReferences": true', '"embedsAgentReferences": false');
+    const overlay = buildOverlayRepo({ [registry]: off });
+    roots.push(overlay);
+    const { root } = installs.global;
+    const old = install(overlay, 'claude', 'global', root);
+    assert.equal(old.status, 0, old.output);
+    assert.notDeepEqual(unfencedIncludes(installedAgents(root, 'global').get('gsd-doc-classifier.md')), []);
+    const update = install(REPO_ROOT, 'claude', 'global', root);
+    assert.equal(update.status, 0, update.output);
+    assert.deepEqual(installedAgents(root, 'global'), installs.global.agents);
   });
 
-  test('row 9 — no other runtime gets embedded text', () => {
+  test('row 12 — restaging from the installed corpus keeps the embedded text', () => {
+    const { root } = installs.global;
+    const staged = stageAgentsForRuntimeWithConverter(path.join(root, 'gsd-core', 'agents'),
+      { skills: '*', agents: new Set() }, (content) => content, true,
+      { runtime: 'claude', pathPrefix: `${root.replaceAll('\\', '/')}/`, attribution: undefined });
+    roots.push(staged);
+    const body = fs.readFileSync(path.join(staged, 'gsd-doc-classifier.md'), 'utf8');
+    assert.ok(body.includes('<!-- gsd-core/references/untrusted-input-boundary.md -->'));
+    assert.deepEqual(unfencedIncludes(body), []);
+  });
+
+  test('row 9 — no other runtime gets the embed marker (checks the marker only, not bytes)', () => {
     for (const runtime of Object.keys(RUNTIME_META).filter((r) => r !== 'claude')) {
       const run = install(REPO_ROOT, runtime, 'global');
       roots.push(run.root);
@@ -169,9 +184,56 @@ describe('#6921: what gets embedded, and when the install stops', () => {
     assert.ok(scanFencedBlocks(splitLines(body)).every((b) => b.closeLineIdx !== -1));
   });
 
+  test('row 3 — a fenced reference line stays a line', () => {
+    const planner = 'agents/gsd-planner.md';
+    const anchor = /^@\S*gsd-core\/workflows\/execute-plan\.md$/m;
+    const run = installOverlay({ [planner]: readRepo(planner).replace(anchor, (line) => `${line}\n${include(SECOND)}`) });
+    assert.equal(run.status, 0, run.output);
+    const body = installedAgents(run.root, 'global').get('gsd-planner.md');
+    assert.match(body, /^@\S*workflows\/execute-plan\.md\r?\n@\S*references\/verification-patterns\.md$/m);
+    assert.equal(count(body, `<!-- ${SECOND} -->`), 0);
+  });
+
+  test('row 14 — a reference path with ".." stops the install', () => {
+    const run = installOverlay({ [PROBE]: `${readRepo(PROBE)}\n${include('gsd-core/references/../VERSION.md')}\n` });
+    assert.notEqual(run.status, 0, run.output);
+    assert.match(run.output, /gsd-codebase-mapper\.md.*contains "\.\."/);
+  });
+
   test('row 8 — a missing referenced file stops the install and names agent and file', () => {
     const run = installOverlay({ [PROBE]: `${readRepo(PROBE)}\n${include('gsd-core/references/absent-6921.md')}\n` });
     assert.notEqual(run.status, 0, run.output);
     assert.match(run.output, /gsd-codebase-mapper\.md.*absent-6921\.md/);
+  });
+});
+
+describe('#6921: the published plugin tree', () => {
+  let root;
+  before(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6921-plugin-')); });
+  after(() => cleanup(root));
+
+  test('row 13 — agents/ is staged with the text embedded and the checkout is left alone', () => {
+    const git = (...args) => {
+      const r = runGit(['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root });
+      assert.equal(r.exitCode, 0, `git ${args.join(' ')}: ${r.stderr}`);
+      return String(r.stdout);
+    };
+    for (const dir of ['agents', 'gsd-core/references']) {
+      fs.cpSync(path.join(REPO_ROOT, dir), path.join(root, dir), { recursive: true });
+    }
+    git('init', '-q');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'source');
+    fs.mkdirSync(path.join(root, 'gsd-core', 'bin', 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'gsd-core', 'bin', 'lib', 'cli-exit.cjs'), '');
+    const built = buildPluginRefCommit({ root, source: 'HEAD' });
+    assert.equal(built.ok, true, built.error);
+    for (const name of fs.readdirSync(path.join(root, 'agents'))) {
+      assert.deepEqual(unfencedIncludes(git('show', `${built.commit}:agents/${name}`)), [], name);
+    }
+    const boundary = readRepo(BOUNDARY).split(/\r?\n/).filter((l) => l.trim());
+    const classifier = git('show', `${built.commit}:agents/gsd-doc-classifier.md`);
+    assert.deepEqual(boundary.filter((l) => !classifier.includes(l)), []);
+    assert.equal(git('status', '--porcelain', '--untracked-files=no'), '');
   });
 });
