@@ -3492,6 +3492,32 @@ function phaseChecklistBullet(phasePattern: string, anyState: boolean): RegExp {
   );
 }
 
+/**
+ * #6643: the milestone whose Progress rows are phase `phasePattern`'s: the current milestone's own ROADMAP section names
+ * it, else STATE.md's `milestone:`. Null when neither does, or when the current window does not list the phase (its own
+ * checklist entry or heading), so another milestone's row is never claimed by a guess. `phasePattern` null asks for the
+ * current milestone alone.
+ */
+function progressRowMilestone(content: string, ctx: ProjectContext, phasePattern: string | null): string | null {
+  if (phasePattern !== null) {
+    const window = extractCurrentMilestone(content, ctx);
+    const bullet = phaseChecklistBullet(phasePattern, true);
+    const heading = new RegExp(`^#{2,4}\\s*Phase\\s+${phasePattern}${OPTIONAL_PHASE_TAG_SOURCE}(?=[:\\s])`, 'im');
+    if (!window.split('\n').some((line) => bullet.test(line)) && !heading.test(window)) return null;
+  }
+  if (currentMilestoneRawRanges(content, ctx)) {
+    const version = getMilestoneInfo(ctx).value?.version;
+    if (version) return version;
+  }
+  try {
+    const stateRaw = platformReadSync(path.join(planningDir(ctx), 'STATE.md'));
+    const scalar = stateRaw === null ? null : readStateMilestoneScalar(stateRaw);
+    return scalar === null ? null : classifyMilestoneScalar(scalar).version;
+  } catch {
+    return null;
+  }
+}
+
 /** A checklist bullet of ANY phase: ends the rows nested under the previous one. */
 const ANY_PHASE_BULLET = phaseEntryRegExp('Phase[ \\t]', 'i');
 
@@ -3569,6 +3595,7 @@ export = {
   scanMilestonePhaseIds,
   scanMilestoneNonHeadingPhaseDecls,
   selectDeclarationScan,
+  progressRowMilestone,
   checklistEntrySrc,
   CHECKLIST_NUMERIC_ID_SRC,
   CUSTOM_PHASE_ID_SRC,

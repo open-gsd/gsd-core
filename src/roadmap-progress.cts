@@ -37,7 +37,7 @@
  * owner deliberately does not share.
  */
 
-import { findTableWithColumns, splitTableRow } from './markdown-table.cjs';
+import { findTableWithColumns, splitTableRow, updateTableCell } from './markdown-table.cjs';
 import type { MarkdownTable } from './markdown-table.cjs';
 import { tokenizeHeadings, headingSliceRange, editHeadingSlice } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
@@ -138,12 +138,13 @@ interface MilestoneVersion {
 }
 
 /**
- * `v`, digits and dots, then the suffix (`-A`, `-beta`, `rc1`, `b`); no part of a token matches on its own. A suffix ends
- * before another version (`v3.0-v4.0`, `v3.0_v4.0`, `v3.0-4.0` hold two).
+ * `v`, digits and dots, then the suffix (`-A`, `-beta`, `rc.1.2`, `-2024.1`); no part of a token matches on its own. A
+ * suffix ends before another `v` version. A `-` or `_` and a number of up to three digits right after the digits is the
+ * end of a range (`v3-4`, `v3.0-4.0`), not a suffix.
  */
-const V_VERSION_RE = /(?<![A-Za-z0-9.])v(\d+(?:\.\d+)*)((?:[A-Za-z0-9]|[-+._](?!v\d|\d+\.\d)(?=[A-Za-z0-9]))*)/gi;
-/** The other end of a range that drops the `v` (`-4.0` in `v3.0-4.0`), read where the version before it ends. */
-const RANGE_END_RE = /[-_–—](\d+(?:\.\d+)+)/y;
+const V_VERSION_RE = /(?<![A-Za-z0-9.])v(\d+(?:\.\d+)*)((?:[A-Za-z0-9]|(?![-_](?<=v[\d.]+[-_])\d{1,3}(?:\.\d+)*(?![A-Za-z0-9_]))[-+._](?!v\d)(?=[A-Za-z0-9]))*)/gi;
+/** The other end of a range (`-v5.0`, `-4`, ` - 4.0`, ` to v5.0`), read where the version before it ends. */
+const RANGE_END_RE = /(?:[-_–—]|[ \t]*[-–—][ \t]*(?=v)|[ \t]+(?:[-–—]|to)[ \t]+(?=v|\d+\.\d))v?(\d{1,3}(?:\.\d+)*)(?![A-Za-z0-9_])/iy;
 
 function milestoneVersion(digits: string, suffix: string): MilestoneVersion {
   const parts = digits.split('.').map(Number);
@@ -162,19 +163,39 @@ function readableMilestoneValue(value: string): { text: string; whole: string } 
   return { text, whole: text.replace(/[*_`~[\]]/g, '').trim() };
 }
 
-/** The versions a `Milestone` value holds: every `v` token, else the whole value when it is a dotted number (`3.0`). */
-function milestoneVersionsIn(value: string): MilestoneVersion[] {
+/**
+ * The versions a `Milestone` value holds (every `v` token, else the whole value when it is a dotted number, `3.0`) and
+ * the ranges among them, each as its two ends.
+ */
+function milestoneVersionsIn(value: string): { named: MilestoneVersion[]; ranges: [string, string][] } {
   const { text, whole } = readableMilestoneValue(value);
   // Emphasis underscores are not part of a token, and would hide the `v` behind them (`__v3.0__`).
   const bare = text.replace(/(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])/g, ' ');
   const named: MilestoneVersion[] = [];
+  const ranges: [string, string][] = [];
   for (const m of bare.matchAll(V_VERSION_RE)) {
-    named.push(milestoneVersion(m[1], m[2]));
+    const start = milestoneVersion(m[1], m[2]);
+    named.push(start);
     RANGE_END_RE.lastIndex = m.index + m[0].length;
-    for (let end = RANGE_END_RE.exec(bare); end !== null; end = RANGE_END_RE.exec(bare)) named.push(milestoneVersion(end[1], ''));
+    for (let end = RANGE_END_RE.exec(bare); end !== null; end = RANGE_END_RE.exec(bare)) {
+      const other = milestoneVersion(end[1], '');
+      named.push(other);
+      ranges.push([start.base, other.base]);
+    }
   }
-  if (named.length > 0) return named;
-  return /^\d+(?:\.\d+)+$/.test(whole) ? [milestoneVersion(whole, '')] : [];
+  if (named.length === 0 && /^\d+(?:\.\d+)+$/.test(whole)) named.push(milestoneVersion(whole, ''));
+  return { named, ranges };
+}
+
+/** Numeric order of two version bases (`4` < `4.1` < `10`). */
+function compareVersionBases(a: string, b: string): number {
+  const x = a.split('.').map(Number);
+  const y = b.split('.').map(Number);
+  for (let n = 0; n < Math.max(x.length, y.length); n++) {
+    const d = (x[n] ?? 0) - (y[n] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
 }
 
 /**
@@ -183,13 +204,15 @@ function milestoneVersionsIn(value: string): MilestoneVersion[] {
  * `4.5 weeks`, or the current number with a suffix on one side only, `v8.0` from `v8.0-B`).
  */
 export function milestoneCellRelation(cell: string | undefined, current: string): 'this' | 'other' | 'unnamed' {
-  const [want] = milestoneVersionsIn(current);
+  const [want] = milestoneVersionsIn(current).named;
   if (want === undefined) {
     const token = normalizeMilestoneToken(cell);
     return token !== '' && token === normalizeMilestoneToken(current) ? 'this' : 'unnamed';
   }
-  const named = milestoneVersionsIn(cell ?? '');
-  if (named.some((v) => v.id === want.id)) return 'this';
+  const { named, ranges } = milestoneVersionsIn(cell ?? '');
+  // A range also covers the milestones between its ends.
+  if (named.some((v) => v.id === want.id)
+    || ranges.some(([from, to]) => compareVersionBases(from, want.base) < 0 && compareVersionBases(want.base, to) < 0)) return 'this';
   if (named.length === 0) {
     // A lone integer (`4`) is read only as the current milestone's own number, never as another's.
     const { whole } = readableMilestoneValue(cell ?? '');
@@ -198,6 +221,47 @@ export function milestoneCellRelation(cell: string | undefined, current: string)
   return named.some((v) => v.base === want.base && (v.suffix === '' || want.suffix === '' || v.suffix === want.suffix))
     ? 'unnamed'
     : 'other';
+}
+
+/**
+ * #6643: the one row match of the writers (`phase complete`, `phase remove`, `roadmap update-plan-progress`), for the
+ * rows `isPhaseRow` picks in `text`. A row that names `milestone` is the phase's row alone; else every row that does not
+ * clearly name another milestone. With the milestone unknown, two rows of a `Milestone` table cannot be told apart:
+ * none matches and `ambiguous` is set.
+ */
+export function milestoneRowMatch(
+  text: string,
+  isPhaseRow: (row: Record<string, string>) => boolean,
+  milestone: string | null,
+): { match: (row: Record<string, string>) => boolean; ambiguous: boolean } {
+  const found: Record<string, string>[] = [];
+  updateTableCell(text, (row) => {
+    if (isPhaseRow(row)) found.push({ ...row });
+    return false;
+  }, 'Phase', (current) => current);
+  if (milestone === null) {
+    const ambiguous = found.filter((row) => row['Milestone'] !== undefined).length > 1;
+    return { match: ambiguous ? () => false : isPhaseRow, ambiguous };
+  }
+  const relation = (row: Record<string, string>): string => milestoneCellRelation(row['Milestone'], milestone);
+  const named = found.some((row) => relation(row) === 'this');
+  return {
+    match: (row) => isPhaseRow(row) && (named ? relation(row) === 'this' : relation(row) !== 'other'),
+    ambiguous: false,
+  };
+}
+
+/**
+ * #6643: whether a digit-led cell such as `2FA` or `01-setup` is a custom phase id: the project names its phases that
+ * way (`phase_naming: custom`), or a phase heading of `roadmap` declares the id.
+ */
+export function customPhaseIdTest(roadmap: string, phaseNaming: unknown): (id: string) => boolean {
+  if (typeof phaseNaming === 'string' && phaseNaming.toLowerCase() === 'custom') return () => true;
+  const declared = new Set(tokenizeHeadings(roadmap).flatMap((h) => {
+    const m = /^(?:\[[^\]]*\][ \t]*)?Phase[ \t]+([\w-]+)/i.exec(h.text.trim());
+    return m === null ? [] : [m[1].toLowerCase()];
+  }));
+  return (id) => declared.has(id.toLowerCase());
 }
 
 /**
@@ -227,17 +291,17 @@ const PHASE_CELL_SEPARATOR_SRC = '[.:]?(?=\\s|$)';
 // and under `milestone-prefixed` one `-NN` segment, `3-01`), so a cell the id owner calls a phase id is one here.
 // The writers' row finder (`progressPhaseCellRe`) uses the same decoration strip and separator.
 const phaseCellParseRe = (convention: string | null | undefined): RegExp =>
-  new RegExp(`^(?:${PHASE_CELL_WORD_SRC})?(${phaseIdMod.phaseNumberTokenSource(convention)})${PHASE_CELL_SEPARATOR_SRC}\\s*(.*)$`, 'i');
+  new RegExp(`^(?:${PHASE_CELL_WORD_SRC})?(${phaseIdMod.phaseNumberTokenSource(convention)})${PHASE_CELL_SEPARATOR_SRC}\\s*([\\s\\S]*)$`, 'i');
 const PHASE_CELL_PARSE_RE = phaseCellParseRe(null);
 const PHASE_CELL_MILESTONE_PARSE_RE = phaseCellParseRe(MILESTONE_PREFIXED_CONVENTION);
 // A `phase_naming: custom` id that starts with a digit and carries a letter (`2FA`, `7B-2`; valid per docs/reference/custom-phase-ids.md)
-// is not in the numeric grammar above, so it is its own phase id here, whatever the project's naming. It must end on a word
-// character and hold a letter, so a numeric spelling the grammar refuses (`3-01` under the default convention, `3-`, `3)`) stays refused.
-const PHASE_CELL_DIGIT_CUSTOM_PARSE_RE = new RegExp(`^(?:${PHASE_CELL_WORD_SRC})?(\\d(?=[\\w-]*[A-Za-z])[\\w-]{0,62}\\w)${PHASE_CELL_SEPARATOR_SRC}\\s*(.*)$`, 'i');
-// The readers' `leadingInteger` fallback: a `N-NN` cell under a convention that does not carry `-NN` in the id (`3-01. Create
-// layer`, `10-12: Many digits`, `3-1 Short tail`, `3-01.1 Dotted tail`) is phase `N` followed by its name, as before the
-// grammar (#5626: "every other convention keeps the leading integer"). The `-NN` tail is part of the name's lead-in.
-const PHASE_CELL_LEADING_INTEGER_PARSE_RE = /^(\d+)-\d+(?:\.\d+)*[.:]?(?=\s|$)\s*(.*)$/;
+// is not in the numeric grammar above. It must end on a word character and hold a letter, so a numeric spelling the grammar
+// refuses (`3-01` under the default convention, `3-`, `3)`) stays refused. `isCustomId` says whether the project has the id.
+const PHASE_CELL_DIGIT_CUSTOM_PARSE_RE = new RegExp(`^(?:${PHASE_CELL_WORD_SRC})?(\\d(?=[\\w-]*[A-Za-z])[\\w-]{0,62}\\w)${PHASE_CELL_SEPARATOR_SRC}\\s*([\\s\\S]*)$`, 'i');
+// The readers' `leadingInteger` fallback, the read the state contract had before the grammar: a digit-led cell is that
+// number followed by its name (`3) C`, `3—C`, `01-setup`; `3-01. C` under a convention without `-NN` ids is phase 3, #5626).
+const PHASE_CELL_LEADING_PARSE_RE = /^(\d+(?:\.\d+)*)(?:\s*[.:)–—-])?\s*([\s\S]*)$/;
+const PHASE_CELL_LEADING_MILESTONE_PARSE_RE = /^(\d+(?:-\d+)?(?:\.\d+)*)(?:\s*[.:)–—-])?\s*([\s\S]*)$/;
 /** A dash, en dash or em dash (and the space after it) joining the id to the name: `3 - X`, `3 – X`, `Phase 3 — notes`. */
 const PHASE_CELL_NAME_DASH_RE = /^[-–—]\s*/;
 // A hand-decorated cell (`**3.** C`, `**Phase 3:** C`, `~~3. C~~`, `[3. C](#p3)`) names the same phase as its bare
@@ -286,11 +350,12 @@ export interface ParseProgressPhaseCellOptions {
   /** The project's `phase_id_convention` (null/absent: the default grammar). `milestone-prefixed` lets the id carry one `-NN` segment (`3-01`). */
   convention?: string | null;
   /**
-   * Also read a `N-NN` cell the convention does not give a `-NN` segment (`3-01. X` under the default) as phase `N`, the
-   * leading integer the state contract and the progress count read before the grammar. The writers' row finder does not
-   * find such a cell, so the writers never pass this.
+   * Also read a digit-led cell the grammar refuses (`3) C`, `3-01. X` under the default) by its leading number, as the
+   * state contract did before the grammar. The writers' row finder does not find such a cell.
    */
   leadingInteger?: boolean;
+  /** Whether a digit-led custom id is one of the project's (`customPhaseIdTest`); absent, every such id is read. */
+  isCustomId?: (id: string) => boolean;
 }
 
 /**
@@ -298,10 +363,12 @@ export interface ParseProgressPhaseCellOptions {
  * is what follows the id without the dash that joins them (`3 - X`, `3 – X`, `Phase 3 — notes` all name `X` / `notes`).
  */
 export function parseProgressPhaseCell(cell: string, options: ParseProgressPhaseCellOptions = {}): ProgressPhaseCell | null {
-  const re = options.convention === MILESTONE_PREFIXED_CONVENTION ? PHASE_CELL_MILESTONE_PARSE_RE : PHASE_CELL_PARSE_RE;
+  const prefixed = options.convention === MILESTONE_PREFIXED_CONVENTION;
   const stripped = stripPhaseCellDecoration(cell);
-  const m = re.exec(stripped) ?? PHASE_CELL_DIGIT_CUSTOM_PARSE_RE.exec(stripped)
-    ?? (options.leadingInteger === true ? PHASE_CELL_LEADING_INTEGER_PARSE_RE.exec(stripped) : null);
+  const custom = PHASE_CELL_DIGIT_CUSTOM_PARSE_RE.exec(stripped);
+  const m = (prefixed ? PHASE_CELL_MILESTONE_PARSE_RE : PHASE_CELL_PARSE_RE).exec(stripped)
+    ?? (custom !== null && (options.isCustomId?.(custom[1]) ?? true) ? custom : null)
+    ?? (options.leadingInteger === true ? (prefixed ? PHASE_CELL_LEADING_MILESTONE_PARSE_RE : PHASE_CELL_LEADING_PARSE_RE).exec(stripped) : null);
   return m === null ? null : { id: m[1], name: m[2].replace(PHASE_CELL_NAME_DASH_RE, '').trim() };
 }
 

@@ -137,6 +137,8 @@ interface Owners {
   platformWriteSync: typeof import('./shell-command-projection.cjs')['platformWriteSync'];
   locateRoadmapProgress: typeof import('./roadmap-progress.cjs')['locateRoadmapProgress'];
   parseProgressPhaseCell: typeof import('./roadmap-progress.cjs')['parseProgressPhaseCell'];
+  customPhaseIdTest: typeof import('./roadmap-progress.cjs')['customPhaseIdTest'];
+  loadConfig: typeof import('./config-loader.cjs')['loadConfig'];
   isSentinelPhaseId: typeof import('./phase-id.cjs')['isSentinelPhaseId'];
   parsePhaseFromProse: typeof import('./phase-id.cjs')['parsePhaseFromProse'];
   resolvePhaseIdConvention: typeof import('./planning-workspace.cjs')['resolvePhaseIdConvention'];
@@ -169,6 +171,7 @@ function owners(): Owners {
   const stateDocumentMod = require('./state-document.cjs') as typeof import('./state-document.cjs');
   const frontmatterMod = require('./frontmatter.cjs') as typeof import('./frontmatter.cjs');
   const smartEntryMod = require('./smart-entry.cjs') as typeof import('./smart-entry.cjs');
+  const configLoaderMod = require('./config-loader.cjs') as typeof import('./config-loader.cjs');
   /* eslint-enable @typescript-eslint/no-require-imports */
   _owners = {
     planningPaths: planningWorkspaceMod.planningPaths,
@@ -176,6 +179,8 @@ function owners(): Owners {
     platformWriteSync: shellCommandProjectionMod.platformWriteSync,
     locateRoadmapProgress: roadmapProgressMod.locateRoadmapProgress,
     parseProgressPhaseCell: roadmapProgressMod.parseProgressPhaseCell,
+    customPhaseIdTest: roadmapProgressMod.customPhaseIdTest,
+    loadConfig: configLoaderMod.loadConfig,
     isSentinelPhaseId: phaseIdMod.isSentinelPhaseId,
     parsePhaseFromProse: phaseIdMod.parsePhaseFromProse,
     resolvePhaseIdConvention: planningWorkspaceMod.resolvePhaseIdConvention,
@@ -208,9 +213,9 @@ function buildMilestone(ctx: ProjectContext): string | null {
 // #5626: under `milestone-prefixed` the phase id is the whole `M-NN` (`3-01`), so the id takes one optional
 // `-NN` segment. Chosen by the convention value alone: every other convention keeps the dotted-only id, and
 // the `\d+-\d+` shape stays an ordinary leading integer there. The cell grammar itself (#6643) is the Progress
-// owner's `parseProgressPhaseCell` (given the convention), so a cell no reader or writer finds (`3) C`, `3—C`) is never listed here.
-// `leadingInteger` reads a `N-NN` cell under a convention without `-NN` ids as phase `N` (`3-01. C` is phase 3 under the default
-// convention): such a row is listed even though the writers' row finder does not find it.
+// owner's `parseProgressPhaseCell` (given the convention). `leadingInteger` lists a digit-led cell the grammar refuses by its
+// leading number (`3) C`, `3—C`, `01-setup`; `3-01. C` under a convention without `-NN` ids is phase 3), though the writers'
+// row finder does not find it.
 const MILESTONE_PREFIXED = 'milestone-prefixed';
 
 /** The project's `phase_id_convention` (null when unset or unreadable), through its one owner. */
@@ -225,14 +230,14 @@ function phaseIdConventionOf(ctx: ProjectContext): string | null {
 function phasesFromProgressTable(
   table: { columns: string[]; rows: Record<string, string>[] },
   convention: string | null,
+  isCustomId: (id: string) => boolean,
 ): StateContractPhase[] {
   const { isSentinelPhaseId, parseProgressPhaseCell } = owners();
   const phases: StateContractPhase[] = [];
   for (const row of table.rows) {
     // #6643: the Progress owner's cell grammar, so a `Phase 3: C` row is listed like `3. C`.
-    // `leadingInteger`: a `3-01. C` cell under a convention without `-NN` ids stays phase 3 (#5626).
-    const parsed = parseProgressPhaseCell(row['Phase'] ?? '', { convention, leadingInteger: true });
-    if (parsed === null) continue; // stray note row, or a cell no writer can find (`3) C`)
+    const parsed = parseProgressPhaseCell(row['Phase'] ?? '', { convention, leadingInteger: true, isCustomId });
+    if (parsed === null) continue; // stray note row
     if (isSentinelPhaseId(parsed.id)) continue; // phase 0 / 999.x sentinels
     const name = parsed.name.length > 0 ? parsed.name : null;
     phases.push({ number: parsed.id, name, status: parseRoadmapStatusCell(row['Status']) });
@@ -326,7 +331,11 @@ function buildPhases(ctx: ProjectContext, paths: { roadmap: string; state: strin
 
     const convention = phaseIdConventionOf(ctx);
     const { table } = locateRoadmapProgress(content);
-    if (table) return phasesFromProgressTable(table, convention);
+    if (table) {
+      let phaseNaming: unknown = null;
+      try { phaseNaming = owners().loadConfig(ctx).phase_naming; } catch { /* unreadable config: declared ids only */ }
+      return phasesFromProgressTable(table, convention, owners().customPhaseIdTest(content, phaseNaming));
+    }
     return phasesFromChecklist(content, ctx, paths.state, convention);
   } catch {
     return [];

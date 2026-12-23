@@ -19769,7 +19769,7 @@ ${HEADER}
 
   test('[independence] a ragged row of the phase itself counts as its row: nothing is appended', () => {
     write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 3. C | 0/1 |', '| 4. D | 0/0 | Not started | - |'] }));
-    assert.ok(!('progress_table' in complete('3').result));
+    assert.equal(complete('3').result.progress_table, 'not updated');
     assert.equal(rowLines().filter((l) => /^\|\s*3\./.test(l)).length, 1);
   });
 
@@ -19840,13 +19840,13 @@ ${HEADER}
     }
   });
 
-  test('[row 17] a `3) C` or `3—C` row names no phase: `3. C` is appended and state.json lists phase 3 once', () => {
+  test('[row 17] a `3) C` or `3—C` row is read as phase 3: nothing is appended and the row is reported as not updated', () => {
     for (const cell of ['3) C', '3—C']) {
       resetState();
       write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', `| ${cell} | 0/1 | In Progress | - |`] }));
-      assert.equal(complete('3').result.progress_table, 'updated', cell);
-      assert.deepEqual(tableRows().map((l) => cells(l)[0]), ['1. A', cell, '3. C'], cell);
-      assert.deepEqual(statePhases(), ['1:complete', '3:complete'], `${cell}: the unreadable row is not listed as a phase`);
+      assert.equal(complete('3').result.progress_table, 'not updated', cell);
+      assert.deepEqual(tableRows().map((l) => cells(l)[0]), ['1. A', cell], cell);
+      assert.deepEqual(statePhases(), ['1:complete', '3:in_progress'], `${cell}: phase 3 is listed once`);
     }
   });
 
@@ -19864,7 +19864,8 @@ ${HEADER}
     write(roadmap({ checklist: BASE_LIST, rows: rows('1. A', '2. B', '3A. Q', '4. D') }));
     assert.equal(complete('3').result.progress_table, 'updated');
     assert.deepEqual(tableRows().map((l) => cells(l)[0]), ['1. A', '2. B', '3. C', '3A. Q', '4. D']);
-    write(roadmap({ checklist: ['- [x] **Phase 1: A**', '- [ ] **Phase 2: B**'], rows: rows('1. A', '2FA. Sec', '4. D') }));
+    // The heading declares `2FA` a custom id; without it the readers take that row's leading number, 2.
+    write(`${roadmap({ checklist: ['- [x] **Phase 1: A**', '- [ ] **Phase 2: B**'], rows: rows('1. A', '2FA. Sec', '4. D') })}\n### Phase 2FA: Sec\n`);
     assert.equal(complete('2').result.progress_table, 'updated');
     assert.deepEqual(tableRows().map((l) => cells(l)[0]), ['1. A', '2. B', '2FA. Sec', '4. D']);
   });
@@ -20176,6 +20177,10 @@ ${HEADER}
     ['v8.0-B', 'other', ['v8.0-A']],
     ['v8.0-B', 'unnamed', ['v8.0', '8.0']],
     ['v8.0', 'unnamed', ['v8.0-B']],
+    // A range covers the milestones between its ends; a numbered suffix is part of its version.
+    ['v4.0', 'this', ['v3.0-v5.0', 'v3-5', 'v3.0 - 5.0']],
+    ['v1.0-2024.2', 'other', ['v1.0-2024.1']],
+    ['v1.0-rc.1.3', 'other', ['v1.0-rc.1.2']],
     ['Core', 'this', ['Core', '**Core**']],
     ['Core', 'unnamed', ['v3.0', '-', '']],
   ]) {
@@ -20300,4 +20305,71 @@ ${HEADER}
       },
     ), { numRuns: 12 });
   });
+
+  const EFFORT = '## Effort\n\n| Phase | Plans | Owner |\n|---|---|---|\n| 1 | 4 | Ann |\n';
+  const HEAD_ONLY = `# Roadmap\n\n## Phases\n\n${BASE_LIST.join('\n')}\n\n### Phase 3: C\n**Goal**: c\n**Plans**: 1 plans\n`;
+
+  test('[row 30] a table that is not the Progress table (no Progress heading, no Status column) takes no row', () => {
+    write(`${HEAD_ONLY}\n${EFFORT}`);
+    const { result } = complete('3');
+    assert.ok(!('progress_table' in result), JSON.stringify(result));
+    assert.ok(read().endsWith(EFFORT), read());
+  });
+
+  test('[row 30b] with an Effort table and a Progress table, the row is added to the Progress table only', () => {
+    write(`${HEAD_ONLY}\n${EFFORT}\n## Progress\n\n${HEADER}\n| 1. A | 1/1 | Complete | 2026-01-01 |\n`);
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.ok(read().includes(EFFORT), 'the Effort table is unchanged');
+    assert.deepEqual(rowLines(read().split('## Progress')[1]).map((l) => cells(l)[0]), ['1. A', '3. C']);
+  });
+
+  const SETUP_ROWS = ['| 01-setup | 1/1 | Complete | 2026-01-01 |', '| 03-ui | 0/1 | Planned | - |'];
+
+  test('[row 31] under default naming a `03-ui` row is phase 3: complete appends no second row and state.json lists 3 once', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: SETUP_ROWS }));
+    assert.equal(complete('3').result.progress_table, 'not updated');
+    assert.equal(read().split('\n').filter((l) => /^\|\s*0?3\b/.test(l)).length, 1, read());
+    const state = JSON.parse(fs.readFileSync(planning('state.json'), 'utf8'));
+    assert.equal(state.phases.filter((p) => Number(p.number) === 3).length, 1, JSON.stringify(state.phases));
+  });
+
+  test('[row 31b] under default naming `phase remove 3` deletes a `3-setup` row', () => {
+    write(roadmap({ checklist: BASE_LIST, rows: ['| 1. A | 1/1 | Complete | 2026-01-01 |', '| 3-setup | 0/1 | Planned | - |'] }));
+    const r = runGsdTools('phase remove 3 --force', dir, NOW);
+    assert.ok(r.success, r.error);
+    assert.ok(!read().includes('3-setup'), read());
+  });
+
+  const GROUPED = '| Phase | Milestone | Plans Complete | Status | Completed |\n|---|---|---|---|---|';
+  const OLD_ROW = '| 3. Old | v3.0 | 5/6 | Deferred | - |';
+  const NEW_ROW = '| 3. C | v4.0 | 0/1 | Planned | - |';
+  const grouped = () => write(`${HEAD_ONLY}\n## Progress\n\n${GROUPED}\n${OLD_ROW}\n${NEW_ROW}\n`);
+  const inMilestone = () => fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v4.0\n---\n\n# State\n');
+
+  test('[row 32] with no milestone section in ROADMAP.md, STATE.md names the milestone: the other milestone\'s row is untouched', () => {
+    inMilestone();
+    grouped();
+    complete('3');
+    assert.ok(read().includes(OLD_ROW), read());
+    assert.ok(!read().includes(NEW_ROW), read());
+  });
+
+  test('[row 32b] with the milestone unknown and two rows of the phase, neither is written and a warning says so', () => {
+    grouped();
+    const { result } = complete('3');
+    assert.equal(result.progress_table, 'not updated');
+    assert.ok(read().includes(OLD_ROW) && read().includes(NEW_ROW), read());
+    assert.ok(result.warnings.some((w) => /two rows/.test(w)), JSON.stringify(result.warnings));
+  });
+
+  for (const command of ['phase remove 3 --force', 'roadmap update-plan-progress 3']) {
+    test(`[row 33] \`${command}\` leaves another milestone's row of the phase as written`, () => {
+      inMilestone();
+      grouped();
+      const r = runGsdTools(command, dir, NOW);
+      assert.ok(r.success, r.error);
+      assert.ok(read().includes(OLD_ROW), read());
+      assert.ok(!read().includes(NEW_ROW), read());
+    });
+  }
 });

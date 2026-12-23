@@ -292,33 +292,34 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
     ['Phase3: C', null], ['Phase: C', null], ['Phase C', null], ['P3', null], ['Three', null], ['', null], ['Phase', null],
     // A letter-suffixed id is one id (the phase-id owner's token grammar), so `phase complete 3A` and the readers meet on one row.
     ['3A. Q', '3A'], ['3A', '3A'], ['**3A.** Q', '3A'], ['Phase 3A: Q', '3A'], ['3A.1. Q', '3A.1'],
-    // A cell the writers' row finder cannot find is never counted by a reader (no `3)`, `3—` or `3-` phase).
-    ['3) C', null], ['3—C', null], ['3-', null], ['3- C', null], ['`3.` C', null],
+    // The writers' row finder refuses these; the readers still take the leading number (`3)`, `3—`, `3-`), as before #6643.
+    ['3) C', null, '3'], ['3—C', null, '3'], ['3-', null, '3'], ['3- C', null, '3'], ['`3.` C', null],
     // A dash that joins the id to the name is a separator, not a phase id and not the name's first word.
     ['3 - X', '3'], ['3 – X', '3'], ['3 — X', '3'], ['3 (deferred)', '3'],
     // The writer's leading decoration is the parser's, not a looser one: a lone `~`, a `[` that opens no whole link and a stray `]` name no
     // phase (the parser drops `**`/`__`/`~~` pairs, a leading `*`/`_` run, and a whole `[text](url)` link, nothing else).
     ['~3', null], ['~30', null], ['~3.1', null], ['~3A', null], ['~3. C', null], ['~3~', null], ['~Phase 3', null], ['~*3', null], ['*~3', null],
     ['[3', null], ['[3A', null], ['[3. C', null], ['[3. C]', null], ['[Phase 3', null], ['[*3', null], ['[~3', null], ['[_3', null],
-    ['[3]', null], ['[3](x', null], ['[[3](x)', null], ['~[3](x)', null], ['[~3](x)', null], ['3](x)', null], ['3~', null],
+    ['[3]', null], ['[3](x', null], ['[[3](x)', null], ['~[3](x)', null], ['[~3](x)', null], ['3](x)', null, '3'], ['3~', null, '3'],
     // A whole link, a pair run, and a single mark that the parser reads through are found; a single mark before the separator is not (`3*.`).
     ['[3](x)', '3'], ['[3.](x)', '3'], ['[3](x).', '3'], ['[ 3](x)', '3'], ['* [3](x)', '3'], ['**[3](x)**', '3'], ['[Phase 3](x)', '3'],
-    ['*Phase** 3', '3'], ['**Phase 3', '3'], ['3*', '3'], ['3.*', '3'], ['3**.', '3'], ['3*.', null], ['3***.', null],
-    ['[](x)3', '3'], ['3[](x)', '3'], ['3[](x)](x).[](x)_', null],
+    ['*Phase** 3', '3'], ['**Phase 3', '3'], ['3*', '3'], ['3.*', '3'], ['3**.', '3'], ['3*.', null, '3'], ['3***.', null, '3'],
+    ['[](x)3', '3'], ['3[](x)', '3'], ['3[](x)](x).[](x)_', null, '3'],
     // A link whose text is only whitespace is an empty link: it names the id behind it, and the marks after it read as after an empty link.
     ['[\t](z)3', '3'], ['[ ](z)3.', '3'], ['[\t](z)*3', '3'], ['[\t](z)**3**', '3'], ['[ ](z)Phase 3', '3'],
     // A link after the id whose text starts with whitespace leaves the id followed by that whitespace once the reader replaces the link by its text.
     ['3.[ Name](url)', '3'], ['3[ Name](url)', '3'], ['Phase 3[ Setup](#s)', '3'], ['**3.**[ C](#c)', '3'], ['3[ -](x)A', '3'], ['[3](x)[ y](z)', '3'],
-    ['3[ x', null], ['3[ x](y', null],
+    ['3[ x', null, '3'], ['3[ x](y', null, '3'],
     // An empty or whitespace-only link between the id and the word after it is a separator (`3[ ](#p3)Three` is phase 3, not an id `3Three`).
     ['3[ ](#p3)Three', '3'], ['3[ ](z)X', '3'], ['3[\t](z)X', '3'], ['3[](z)A', '3'], ['3.[ ](z)X', '3'], ['3[ ](z) X', '3'], ['Phase[ ](z)3', null],
     // Cells a random search found where a hand-kept matcher and the parser disagreed.
-    ['[3*](x).', null], ['[ ](z)3](x)', null], ['_ __3', '3'], ['~~ **3', '3'], ['3[**](x)', '3'], ['[*](x)3', '3'], ['3**A', '3A'],
+    ['[3*](x).', null, '3'], ['[ ](z)3](x)', null, '3'], ['_ __3', '3'], ['~~ **3', '3'], ['3[**](x)', '3'], ['[*](x)3', '3'], ['3**A', '3A'],
     // `*` cannot be part of an id, so a single one between a number and the letter after it (alone, or beside an empty link) is decoration or a separator.
     ['3*X', '3'], ['3*[ ](z)X', '3'], ['3[ ](z)*X', '3'], ['Phase 3*X', '3'], ['3*X Y', '3'], ['3.1*X', '3.1'],
-    ['3*.', null], ['3*1', null], ['3**', '3'],
-    // Digit-led custom ids that carry `_`.
-    ['3_X', '3_X'], ['3_[ ](z)X', '3_X'], ['3[ ](z)_X', '3_X'], ['2_FA. Name', '2_FA'],
+    ['3*.', null, '3'], ['3*1', null, '3'], ['3**', '3'],
+    // Digit-led custom ids that carry `_`. Under default naming with no heading that declares them, state.json and the
+    // progress counter read the leading number.
+    ['3_X', '3_X', '3'], ['3_[ ](z)X', '3_X', '3'], ['3[ ](z)_X', '3_X', '3'], ['2_FA. Name', '2_FA', '2'],
   ];
   // The one reader that differs: under default naming the workstream inventory keys through `phaseKeyFromProse`, which
   // drops `_` as emphasis. The base gives the same values, except for `3_[ ](z)X` and `3[ ](z)_X`, which it keys as `03`.
