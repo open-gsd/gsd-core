@@ -242,7 +242,7 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
   // Claude Code resolves an `@` import from the real directory of the file that holds it.
   function assertImportsResolve(file) {
     for (const line of importLines(file)) {
-      const target = path.resolve(fs.realpathSync.native(path.dirname(file)), line.slice(1));
+      const target = path.resolve(fs.realpathSync.native(path.dirname(file)), line.slice(1).replace(/\\ /g, ' '));
       assert.ok(fs.existsSync(target), `${line} in ${file} does not resolve to an existing file`);
     }
   }
@@ -373,6 +373,35 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
       assertImportsResolve(output);
     } finally {
       cleanup(outside);
+    }
+  });
+
+  test('#7037: an import that climbs through a directory with a space escapes the space', () => {
+    const parent = createTempProject();
+    try {
+      const project = path.join(fs.realpathSync.native(parent), 'my project');
+      fs.mkdirSync(path.join(project, '.planning', 'codebase'), { recursive: true });
+      for (const doc of ['PROJECT.md', path.join('codebase', 'STACK.md')]) {
+        fs.copyFileSync(path.join(tmpDir, '.planning', doc), path.join(project, '.planning', doc));
+      }
+      fs.writeFileSync(
+        path.join(project, '.planning', 'config.json'),
+        JSON.stringify({ claude_md_assembly: { mode: 'link' } }),
+        'utf-8'
+      );
+      const outside = path.join(fs.realpathSync.native(parent), 'shared');
+      fs.mkdirSync(outside);
+      fs.symlinkSync(outside, path.join(project, '.claude'), 'junction');
+      const result = runGsdTools(['generate-claude-md'], project, isolatedEnv({ home: project }));
+      assert.ok(result.success, `Expected success but got error: ${result.error}`);
+      const output = JSON.parse(result.output).claude_md_path;
+      assert.deepStrictEqual(importLines(output), [
+        '@../my\\ project/.planning/PROJECT.md',
+        '@../my\\ project/.planning/codebase/STACK.md',
+      ]);
+      assertImportsResolve(output);
+    } finally {
+      cleanup(parent);
     }
   });
 

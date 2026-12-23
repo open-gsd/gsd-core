@@ -1328,8 +1328,8 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
     if (realpathOrNull(dir) === realRoot) insideProject = true;
     else if (path.dirname(dir) === dir) break;
   }
-  // The content is built before platformEnsureDir creates missing directories,
-  // which are then plain directories inside the nearest existing ancestor.
+  // The content is built before platformEnsureDir creates missing directories, so
+  // the real directory is the nearest existing ancestor's real path plus the rest.
   function realDirOf(dir: string): string | null {
     const missing: string[] = [];
     for (let current = dir; ; current = path.dirname(current)) {
@@ -1342,7 +1342,9 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
   const realOutputDir = insideProject ? realDirOf(outputDir) : null;
   function linkImportPath(linkPath: string): string {
     if (realRoot === null || realOutputDir === null) return linkPath;
-    return path.relative(realOutputDir, path.join(realRoot, linkPath)).split(path.sep).join('/');
+    // A path that climbs out of a linked directory names real directories, and Claude
+    // Code reads an unescaped space as the end of the import.
+    return path.relative(realOutputDir, path.join(realRoot, linkPath)).split(path.sep).join('/').replace(/ /g, '\\ ');
   }
 
   // Return the assembled content for a section, respecting link vs embed mode.
