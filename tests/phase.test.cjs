@@ -20556,24 +20556,36 @@ describe('phase remove renumbers a Progress row together with its phase (#6643)'
     });
   });
 
-  const UNCHANGED = /Progress table was not changed: more than one row has phase number/;
+  const UNCHANGED = /^Progress table: more than one row has phase \S+ and it is not known .*so no row was deleted or renumbered; remove that row by hand/;
+  const RENUMBER_BY_HAND = 'remove that row by hand and renumber the later ones';
 
-  test('phase remove 5 leaves the Progress table alone when two other milestones have a row 5', () => {
+  test('phase remove 5 deletes and renumbers no Progress row when two other milestones have a row 5', () => {
     const rows = [...rowsBy('v3.0', ['1', '2', '3', '4', '5', '6']), ...rowsBy('v4.0', ['2', '3', '4']), ...rowsBy('v5.0', ['5', '6'])];
     project(`${current}${section('v5.0 Later', ['5', '6'])}`, ['2', '3', '4', '5', '6'], rows);
     const result = run('phase remove 5 --force');
     assert.deepEqual(seen().rows, rows.map((r) => r.join(' ')));
-    assert.ok(result.warnings.some((w) => UNCHANGED.test(w)), JSON.stringify(result.warnings));
+    assert.ok(result.warnings.some((w) => UNCHANGED.test(w) && w.endsWith(RENUMBER_BY_HAND)), JSON.stringify(result.warnings));
   });
 
-  test('phase remove 3 leaves the Progress table alone when no milestone is known and two rows have number 3', () => {
+  test('phase remove 3 deletes and renumbers no Progress row when no milestone is known and two rows have number 3', () => {
     const ids = ['2', '3', '4'];
     const rows = [...rowsBy('v3.0', ids), ...rowsBy('v4.0', ids)];
     project(section('Phases', ids), ids, rows);
     fs.writeFileSync(planning('STATE.md'), '---\nstatus: x\n---\n# State\n\n**Current Phase:** 02\n**Status:** Executing\n');
     const result = run('phase remove 3 --force');
     assert.deepEqual(seen().rows, rows.map((r) => r.join(' ')));
-    assert.ok(result.warnings.some((w) => UNCHANGED.test(w)), JSON.stringify(result.warnings));
+    assert.ok(result.warnings.some((w) => UNCHANGED.test(w) && w.endsWith(RENUMBER_BY_HAND)), JSON.stringify(result.warnings));
+  });
+
+  test('phase remove 3-02 under milestone-prefixed ids asks for no renumbering when two rows match', () => {
+    const ids = ['3-01', '3-02', '3-03'];
+    const rows = [...rowsBy('v3.0', ids), ...rowsBy('v4.0', ['3-02'])];
+    project(section('Phases', ids), ids.map((i) => `0${i}`), rows);
+    fs.writeFileSync(planning('config.json'), JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
+    fs.writeFileSync(planning('STATE.md'), '---\nstatus: x\n---\n# State\n\n**Current Phase:** 02\n**Status:** Executing\n');
+    const result = run('phase remove 3-02 --force');
+    assert.deepEqual(seen().rows, rows.map((r) => r.join(' ')));
+    assert.ok(result.warnings.some((w) => UNCHANGED.test(w) && w.endsWith('remove that row by hand')), JSON.stringify(result.warnings));
   });
 
   test('update-plan-progress warns when the only row of the phase names another milestone', () => {

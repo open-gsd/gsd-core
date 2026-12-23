@@ -3718,19 +3718,23 @@ function updateRoadmapAfterPhaseRemoval(
     // Another milestone's row of the removed number is not deleted: the row match of `phase complete`.
     const removedMilestone = roadmapParserMod.progressRowMilestone(originalContent, ctx, padTolerant);
     const currentMilestone = roadmapParserMod.progressRowMilestone(originalContent, ctx, null);
-    // When the removed phase's row cannot be told apart, the table is neither cut nor renumbered.
+    // #6643: removing `N.M` renumbers the later sibling decimals of N (`N.M+1` -> `N.M`, ...) in headings, checklist
+    // entries and Progress rows, as `renameDecimalPhases` does their directories; removing integer N renumbers phases above N.
+    const decimalTarget = isDecimal && !customTarget ? /^0*(\d+)\.(\d+)$/.exec(targetPhase) : null;
+    // A milestone-prefixed `M-NN` removal renumbers nothing (see milestoneRemovalTargetId): the heading, entry and
+    // Progress-row passes never match a later `M-NN` id, and the decrement below would shift a later
+    // `Depends on: Phase 4-01` and every `NN-MM` plan reference by the removed id's leading integer.
+    const renumbersLater = milestoneTargetId === null && !customTarget && (!isDecimal || decimalTarget !== null);
+    // When the removed phase's row cannot be told apart, no Progress row is deleted or renumbered, and a warning says so.
     let progressRowAmbiguous = false;
     content = editRoadmapProgress(content, (progressSection) => {
       const found = milestoneRowMatch(progressSection, isRemovedProgressRow, removedMilestone);
       progressRowAmbiguous = found.ambiguous;
-      if (found.ambiguous) warnings.push(`Progress table was not changed: more than one row has phase number ${targetPhase} and it is not known which one belongs to the removed phase; remove that row and renumber the later ones by hand`);
+      if (found.ambiguous) warnings.push(`Progress table: more than one row has phase ${targetPhase} and it is not known which one belongs to the removed phase, so no row was deleted or renumbered; remove that row by hand${renumbersLater ? ' and renumber the later ones' : ''}`);
       const deleteResult = deleteTableRow(progressSection, found.match);
       return deleteResult.ok ? deleteResult.value : progressSection;
     }, { headingless: 'skip' });
 
-    // #6643: removing `N.M` renumbers the later sibling decimals of N (`N.M+1` -> `N.M`, ...) in headings, checklist
-    // entries and Progress rows, as `renameDecimalPhases` does their directories; removing integer N renumbers phases above N.
-    const decimalTarget = isDecimal && !customTarget ? /^0*(\d+)\.(\d+)$/.exec(targetPhase) : null;
     const renumberToken = (token: string): string => {
       if (decimalTarget === null) return decrementRoadmapPhaseToken(token, removedInt);
       const sibling = /^(0*)(\d+)\.(\d+)$/.exec(token);
@@ -3738,10 +3742,7 @@ function updateRoadmapAfterPhaseRemoval(
       const decimal = parseInt(sibling[3], 10);
       return decimal > parseInt(decimalTarget[2], 10) ? `${sibling[1]}${sibling[2]}.${decimal - 1}` : token;
     };
-    // A milestone-prefixed `M-NN` removal renumbers nothing (see milestoneRemovalTargetId): the heading, entry and
-    // Progress-row passes above never matched a later `M-NN` id, and the decrement below would shift a later
-    // `Depends on: Phase 4-01` and every `NN-MM` plan reference by the removed id's leading integer.
-    if (milestoneTargetId === null && !customTarget && (!isDecimal || decimalTarget !== null)) {
+    if (renumbersLater) {
       // #1729: fold an optional pre-colon ( ) tag into the suffix capture so it
       // is re-emitted verbatim — a tagged later phase still gets renumbered.
       // #5007 (Phase 6 / ADR-4910 §8): composes phaseHeadingPrefixSrcFor

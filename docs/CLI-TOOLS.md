@@ -280,7 +280,8 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # (#6643) A directory rename that would collide refuses the removal before anything is deleted.
 # Under milestone-prefixed ids, removing `3-01` renumbers nothing.
 # The removed phase's row is deleted, but not another milestone's row with the same number. When two rows match and the
-# removed phase's row cannot be told apart, the Progress table is left unchanged with a warning.
+# removed phase's row cannot be told apart, no Progress row is deleted or renumbered, and a warning says so
+# (plan references such as `04-01` inside a row are still updated).
 # Otherwise every row after the removed phase is renumbered with the headings, keeping its spelling, except the rows of
 # another milestone that has its own row for the removed number. Word-prefixed (`Phase 4: D`), letter-suffixed (`4A`),
 # multi-segment (`4.1.2`), `4) Name` and `4-name` cells are not renumbered.
