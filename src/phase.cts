@@ -1696,6 +1696,10 @@ function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, 
   const untouched = { content: raw, progress: 'not updated' as ProgressWrite, order: 'not updated' as ProgressWrite };
   const archived = roadmapParserMod.maskArchivedDetails(raw, ctx);
   if (archived.ambiguous) return untouched;
+  // #6643: another milestone's own table is never given the row.
+  const target = roadmapParserMod.progressWriteRange(raw, archived, ctx, currentMilestoneName(raw, ctx));
+  if (target === null) return untouched;
+  const active = target ?? archived.activeRange;
   const inserted = foldPhaseId(id);
   let wrote = false;
   // The new id is spelled the way the table already spells its phases (`1` or `01`); without a header, as folded.
@@ -1707,7 +1711,7 @@ function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, 
     if (written === null) return scoped;
     wrote = true;
     return written;
-  }, archived.activeRange);
+  }, active);
   if (!wrote) return untouched;
   let orderWrote = false;
   // `[^\n]*` keeps the match linear; the trailing whitespace (and a CR) is split off afterwards.
@@ -1720,7 +1724,7 @@ function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, 
     tokens.splice(at === -1 ? tokens.length : at, 0, spelled);
     orderWrote = true;
     return `${lead}${tokens.join(' → ')}${tail.slice(ids.length)}`;
-  }), { active: archived.activeRange });
+  }), { active });
   const restored = archived.restore(visible);
   return restored === null ? untouched : { content: restored, progress: 'updated', order: orderWrote ? 'updated' : 'not updated' };
 }
@@ -7827,9 +7831,13 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // #6643: a `## Progress` section outside every milestone window (the milestone-grouped layout).
         if (!windowHasProgress) {
           const archived = roadmapParserMod.maskArchivedDetails(roadmapContent, ctx);
-          if (findProgressSection(archived.visible, { active: archived.activeRange }) !== null) {
+          const target = roadmapParserMod.progressWriteRange(roadmapContent, archived, ctx, currentMilestoneName(roadmapContent, ctx));
+          if (target === null) {
+            // Every Progress section is another milestone's own: none is written.
+            progressRowSkipped = true;
+          } else if (findProgressSection(archived.visible, { active: archived.activeRange }) !== null) {
             const windowText = extractCurrentMilestone(roadmapContent, ctx);
-            const edited = editProgressTableSlice(archived.visible, (scoped) => writeOutsideRow(scoped, windowText), archived.activeRange);
+            const edited = editProgressTableSlice(archived.visible, (scoped) => writeOutsideRow(scoped, windowText), target ?? archived.activeRange);
             const restored = archived.ambiguous ? null : archived.restore(edited);
             if (restored !== null) {
               roadmapContent = restored;

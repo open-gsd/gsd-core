@@ -20069,11 +20069,55 @@ ${HEADER}
 
   test('[grouped] a word-prefixed row that names no milestone asks for a current-milestone row, not an overwrite', () => {
     groupedRoadmap(true, [['Phase 3: C', '-']]);
+    unrecorded();
     const before = tableRows();
     const { result } = complete('3');
     assert.deepEqual(tableRows(), before);
     assert.equal(result.progress_table, 'not updated');
     assert.ok(result.warnings.some((w) => w.includes('Phase 3: C') && ADD_ROW.test(w)), JSON.stringify(result.warnings));
+  });
+
+  // A shipped section with its own `## Progress` table ahead of the current one; `rows` null writes no later table.
+  const SHIPPED = '## v3.0 Old (Shipped)\n\n- [x] **Phase 3: Old**\n\n## Progress\n\n'
+    + '| Phase | Milestone | Plans Complete | Status | Completed |\n|---|---|---|---|---|\n| 3. Old | v3.0 | 1/1 | Complete | 2025-01-01 |\n\n';
+  const twoTables = (rows) => {
+    groupedRoadmap(true, rows ?? []);
+    const text = read().replace('## v4.0 Current', `${SHIPPED}## v4.0 Current`);
+    write(rows ? text : text.slice(0, text.lastIndexOf('## Progress')));
+  };
+  const shippedPart = () => read().split('## v4.0 Current')[0];
+
+  for (const [label, rows] of [
+    ['has its row', [['1. A', 'v4.0'], ['3. C', 'v4.0']]],
+    ['lacks its row', [['1. A', 'v4.0']]],
+  ]) {
+    test(`[grouped] a shipped section's table is left alone when the shared table ${label}`, () => {
+      twoTables(rows);
+      write(read().replace('| 3. C | v4.0 | 1/1 | Complete | 2026-01-01 |', '| 3. C | v4.0 | 0/1 | In Progress | - |'));
+      const shipped = shippedPart();
+      complete('3');
+      assert.equal(shippedPart(), shipped, 'the shipped section is byte-identical');
+      const own = tableRows().slice(1).map((l) => cells(l)).filter((c) => c[0] === '3. C');
+      assert.deepEqual(own, [['3. C', 'v4.0', '1/1', 'Complete', TODAY]]);
+    });
+  }
+
+  test('[grouped] with a table only in a shipped section, nothing is written and the skipped row is reported', () => {
+    twoTables(null);
+    const before = tableRows();
+    const { result } = complete('3');
+    assert.deepEqual(tableRows(), before);
+    assert.equal(result.progress_table, 'not updated');
+    assert.ok(result.warnings.some((w) => /no row for phase 3\b/.test(w) && /cannot take one/.test(w)), JSON.stringify(result.warnings));
+  });
+
+  test('[grouped] insert and add write the shared table, never a shipped section\'s', () => {
+    twoTables([['1. A', 'v4.0']]);
+    const shipped = shippedPart();
+    assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
+    assert.equal(run('phase add Extra').progress_table, 'updated');
+    assert.equal(shippedPart(), shipped);
+    assert.deepEqual(phaseColumn(), ['3. Old', '1. A', '3.1. Gate', '4. Extra']);
   });
 
   // A `# v4.0` window that holds the Progress table itself.

@@ -70,7 +70,7 @@ const { UNUSABLE_REASON, warnUnusableInput } = unusableInputMod;
 import { tokenizeHeadings, stripTaggedBlocks, withSection, stripFencedCode, scanFencedBlocks, scanInlineCodeSpans } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { isDelimiterRow, splitTableRow } from './markdown-table.cjs';
-import { findProgressSection } from './roadmap-progress.cjs';
+import { findProgressSection, isProgressHeadingTitle, milestoneProgressSection, normalizeMilestoneToken } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -3502,7 +3502,7 @@ function progressRowMilestone(content: string, ctx: ProjectContext, phasePattern
   if (phasePattern !== null) {
     const window = extractCurrentMilestone(content, ctx);
     const bullet = phaseChecklistBullet(phasePattern, true);
-    const heading = new RegExp(`^#{2,4}\\s*Phase\\s+${phasePattern}${OPTIONAL_PHASE_TAG_SOURCE}(?=[:\\s])`, 'im');
+    const heading = new RegExp(`^#{2,4}\\s*${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY)}${phasePattern}${OPTIONAL_PHASE_TAG_SOURCE}(?=[:\\s])`, 'im');
     if (!window.split('\n').some((line) => bullet.test(line)) && !heading.test(window)) return null;
   }
   if (currentMilestoneRawRanges(content, ctx)) {
@@ -3516,6 +3516,42 @@ function progressRowMilestone(content: string, ctx: ProjectContext, phasePattern
   } catch {
     return null;
   }
+}
+
+/**
+ * #6643: the Progress section a writer may edit, as an `active` range for `findProgressSection` in `archived.visible`
+ * (`maskArchivedDetails(raw)`). In order: the one inside the current milestone's window; the one the readers count for
+ * `milestone` (`milestoneProgressSection`); the first one outside every other milestone's section, where a section that
+ * closes the document, with no milestone heading after it, is the shared table. Undefined when no milestone window
+ * resolves or there is no Progress heading (the caller's default stands); null when every one is another milestone's own.
+ */
+function progressWriteRange(
+  raw: string,
+  archived: { visible: string; restore: (edited: string) => string | null },
+  ctx: ProjectContext,
+  milestone: string | null,
+): { start: number; end: number } | null | undefined {
+  const ranges = currentMilestoneRawRanges(raw, ctx);
+  if (!ranges) return undefined;
+  const { visible } = archived;
+  const sections = tokenizeHeadings(visible).filter((h) => h.level === 2 && isProgressHeadingTitle(h.text));
+  if (sections.length === 0) return undefined;
+  const at = (offset: number): { start: number; end: number } => ({ start: offset, end: offset + 1 });
+  // A shipped heading is masked out of `visible`, so ownership is judged in `raw`: restore a mark set at the heading.
+  const rawOffset = (offset: number): number => archived.restore(`${visible.slice(0, offset)}\u0000${visible.slice(offset)}`)?.indexOf('\u0000') ?? offset;
+  const windows = [ranges.primary, ...(ranges.details ? [ranges.details] : [])];
+  const own = sections.find((h) => { const o = rawOffset(h.offset); return windows.some((w) => o >= w.start && o < w.end); });
+  if (own) return at(own.offset);
+  const counted = milestoneProgressSection(visible, milestone);
+  if (counted) return at(counted.at);
+  const milestones = tokenizeHeadings(raw).filter((h) => h.level <= 2 && MILESTONE_LEADING_VERSION_RE.test(h.text));
+  const free = sections.find((h) => {
+    const o = rawOffset(h.offset);
+    const owner = milestones.filter((m) => m.offset < o).at(-1);
+    return owner === undefined || !milestones.some((m) => m.offset > o)
+      || normalizeMilestoneToken(extractMilestoneHeadingName(owner.text)?.version) === normalizeMilestoneToken(milestone);
+  });
+  return free ? at(free.offset) : null;
 }
 
 /** A checklist bullet of ANY phase: ends the rows nested under the previous one. */
@@ -3626,6 +3662,8 @@ export = {
   // #4304: destructive ROADMAP writers classify details blocks through
   // the same closed-summary rule as stripClosedMilestoneDetails.
   isClosedMilestoneDetails,
+  // #6643: which Progress section a writer may edit.
+  progressWriteRange,
   // #5679: the owning milestone version of a ROADMAP offset, archive-aware.
   milestoneVersionAtOffset,
   // #5679: same-length copy with fenced blocks, code spans and HTML comments blanked.

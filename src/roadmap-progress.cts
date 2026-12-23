@@ -454,22 +454,30 @@ export function editRoadmapProgress(
 }
 
 /**
- * #6920: the text a milestone's row count reads: `window` when it holds its own Progress table,
- * else the first Progress section of `roadmap` whose table has a `Milestone` column with rows
- * for `milestone`, else `window`.
+ * #6643: the ONE choice of the Progress section that counts for `milestone`, shared by the count reader
+ * (`milestoneProgressSource`) and the writers (`progressWriteRange`): the first level-2 Progress section of `roadmap`
+ * whose table has a `Milestone` column with rows for it. `at` is its heading's offset; null when no section has such a row.
  */
-export function milestoneProgressSource(roadmap: string, window: string, milestone: string | null | undefined): string {
-  if (locateRoadmapProgress(window).table !== null) return window;
-  if (normalizeMilestoneToken(milestone) === '') return window;
+export function milestoneProgressSection(roadmap: string, milestone: string | null | undefined): { at: number; text: string } | null {
+  if (normalizeMilestoneToken(milestone) === '') return null;
   for (const h of tokenizeHeadings(roadmap)) {
     if (h.level !== 2 || !isProgressHeadingTitle(h.text)) continue;
     const section = findProgressSection(roadmap, { active: { start: h.offset, end: h.offset + 1 } });
     if (!section) continue;
     const text = roadmap.slice(section.start, section.end);
     const { table, rows } = locateRoadmapProgress(text, { milestone });
-    if (table?.columns.includes('Milestone') && rows.length > 0) return text;
+    if (table?.columns.includes('Milestone') && rows.length > 0) return { at: h.offset, text };
   }
-  return window;
+  return null;
+}
+
+/**
+ * #6920: the text a milestone's row count reads: `window` when it holds its own Progress table,
+ * else `milestoneProgressSection`'s, else `window`.
+ */
+export function milestoneProgressSource(roadmap: string, window: string, milestone: string | null | undefined): string {
+  if (locateRoadmapProgress(window).table !== null) return window;
+  return milestoneProgressSection(roadmap, milestone)?.text ?? window;
 }
 
 /** Which table is the Progress table, and what is its milestone slice. */
