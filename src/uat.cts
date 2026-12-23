@@ -1963,17 +1963,18 @@ function recordUatResult(
   let next = content;
   if (!rowEqual) {
     // A replace removes what the old outcome added. A diagnosed or resolved gap is never removed. From
-    // issue to issue the gap stays, for the new report (of several, the one that has it, or the first).
+    // issue to issue one gap stays, for the new report: of several, the one that has it, or the first.
     // The row is rewritten first, at offsets taken from `content`; the entries are then found
     // again in the rewritten text, so a section before `## Tests` cannot shift the row's offsets.
     const oldReason = oldText.get('reason')?.replace(/^reason:[ \t]*/i, '') ?? '';
-    if (row.resultToken === 'issue') refuseDiagnosed(failedGaps(content));
     next = content.slice(0, target.start) + rewriteRow(row, newLines, documentEol(content)) + content.slice(target.end);
     if (row.resultToken === 'issue') {
       const failed = failedGaps(next);
       const readable = failed.filter((e) => !e.fenced);
       const kept = report && (readable.find((e) => carriesReport(e.fields, report)) ?? readable[0]);
-      next = removeSectionEntries(next, GAPS_HEADING, failed.filter((e) => e !== kept), true);
+      const removed = failed.filter((e) => e !== kept);
+      refuseDiagnosed(removed);
+      next = removeSectionEntries(next, GAPS_HEADING, removed, true);
     } else if (row.resultToken === 'skipped' && DEFERRED_REASON_RE.test(oldReason)) {
       // The deferral's own entry has its idea; any other could be a follow-up of its own.
       // It is matched exactly: a looser match could take a follow-up that only resembles it.
@@ -2049,7 +2050,7 @@ function recordUatResult(
 
   if (next === content) {
     const { summary, pending } = readRows(content);
-    return { changed: false, content, gapId: null, summary, nextTest: pending ? { number: pending.number!, name: pending.name! } : null };
+    return { changed: false, content, gapId, summary, nextTest: pending ? { number: pending.number!, name: pending.name! } : null };
   }
 
   const { summary, pending } = readRows(next);
