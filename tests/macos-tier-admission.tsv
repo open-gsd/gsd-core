@@ -15,6 +15,7 @@ tests/adr-parser.unit.test.cjs	baseline (#6551)
 tests/agent-install-check.test.cjs	baseline (#6551)
 tests/agent-install-validation.test.cjs	baseline (#6551)
 tests/agent-skills.test.cjs	baseline (#6551)
+tests/antigravity-hooks-json-6648.test.cjs	#6648: joins the tier: runs the real installer and hook adapter as child processes, so command quoting and home paths are real OS signal
 tests/api-coverage.test.cjs	baseline (#6551)
 tests/args-terminator-nonce.test.cjs	baseline (#6551)
 tests/autopause-cli.test.cjs	baseline (#6551)
