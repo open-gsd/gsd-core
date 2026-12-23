@@ -129,13 +129,13 @@ The key distinction is subagent isolation. `/gsd-quick` spawns a fresh planner a
 
 ## Archiving quick tasks
 
-`.planning/quick/` accumulates one directory per `/gsd-quick` task forever unless you archive it. Archival is **opt-in** (#2142) — it deliberately does not mirror phase-directory archival, which is default-ON. Do nothing and `.planning/quick/` stays exactly as it is.
+The `quick/` folder of the active scope accumulates one directory per `/gsd-quick` task forever unless you archive it. That scope is `.planning/`, or `.planning/workstreams/<name>/` under a workstream; every `quick/` and `milestones/` path below is inside it. Archival is **opt-in** (#2142) — it deliberately does not mirror phase-directory archival, which is default-ON. Do nothing and `quick/` stays exactly as it is.
 
 There are two paths in, depending on when you archive:
 
 ### Forward path — archive at milestone close-out
 
-When you run `/gsd-complete-milestone` and `.planning/quick/` has at least one directory, you are asked:
+When you run `/gsd-complete-milestone` and `quick/` has at least one directory, you are asked:
 
 ```text
 Archive completed quick tasks into this milestone too?
@@ -143,11 +143,11 @@ Archive completed quick tasks into this milestone too?
   Skip
 ```
 
-Choosing "Yes" folds `--archive-quick` into the same `gsd-tools milestone complete` call that archives `ROADMAP.md`/`REQUIREMENTS.md` and phase directories — one command, one `STATE.md` write. "Skip" (or an empty `.planning/quick/`) leaves everything untouched.
+Choosing "Yes" folds `--archive-quick` into the same `gsd-tools milestone complete` call that archives `ROADMAP.md`/`REQUIREMENTS.md` and phase directories — one command, one `STATE.md` write. "Skip" (or an empty `quick/`) leaves everything untouched.
 
 ### Retroactive path — archive an already-completed milestone
 
-`/gsd-complete-milestone` only runs once per milestone, so if quick tasks piled up after you already closed one out, use `/gsd-cleanup` instead. When it finds `.planning/quick/` non-empty, it offers to sweep it into the most recent completed milestone that doesn't yet have a `-quick` archive:
+`/gsd-complete-milestone` only runs once per milestone, so if quick tasks piled up after you already closed one out, use `/gsd-cleanup` instead. When it finds `quick/` non-empty, it offers to sweep it into the most recent completed milestone that doesn't yet have a `-quick` archive:
 
 ```text
 Archive ALL {N} quick-task directories into v{X.Y} — {Milestone Name}?
@@ -161,15 +161,17 @@ Under the hood this calls the narrower `gsd-tools milestone archive-quick <versi
 
 ### What both paths do
 
-1. Move every directory under `.planning/quick/` into `.planning/milestones/<version>-quick/`.
+1. Move every directory under `quick/` into `milestones/<version>-quick/`.
 2. (Re)write that archive directory's `README.md` — a plain list, one entry per archived task directory, linking to its `<dir>-SUMMARY.md` (or legacy bare `SUMMARY.md`) when one exists, listed unlinked when it doesn't. The index is built by scanning the archive directory itself, never from `STATE.md`'s table — the table is known to drift from disk, so the filesystem is the only source of truth here.
 3. Clear the data rows of `STATE.md`'s `### Quick Tasks Completed` table, preserving its header row and whichever column variant (with or without a Status column) was detected.
 
-Step 3 deletes every row, including rows `/gsd-fast` logged without a task directory, whose text is archived nowhere. To keep them, run `gsd-tools state prune --keep-recent-quick 0` first: it moves every row, unchanged, into `.planning/STATE-ARCHIVE.md`.
+Step 3 deletes every row, including rows `/gsd-fast` logged without a task directory, whose text is archived nowhere. To keep them, run `gsd-tools state prune --keep-recent-quick 0` first: it moves every row, unchanged, into `STATE-ARCHIVE.md` beside `STATE.md`.
+
+**Bucket-all, not per-milestone.** Quick tasks carry no on-disk record of which milestone they belong to, so every remaining `quick/*` directory lands in the ONE milestone you're archiving into — including tasks that predate an earlier, unarchived milestone. There's no way to split them after the fact; this is a known limit, not a bug.
 
 ### Keeping only the newest rows in `STATE.md`
 
-The `### Quick Tasks Completed` table grows by one row per task, and agents read all of `STATE.md`. To cap it without losing history, keep the newest N rows and move the older ones into `.planning/STATE-ARCHIVE.md`:
+The `### Quick Tasks Completed` table grows by one row per task, and agents read all of `STATE.md`. To cap it without losing history, keep the newest N rows and move the older ones into `STATE-ARCHIVE.md`:
 
 ```bash
 gsd-tools state prune --keep-recent-quick 20 --dry-run   # what would move
@@ -178,18 +180,16 @@ gsd-tools state prune --keep-recent-quick 20
 
 The rows move verbatim, under a copy of the table header, and nothing about the task directories changes: `/gsd-quick resume <slug>` still finds a moved row and reports the task as complete. It is opt-in and never runs on its own, and it refuses while a `/gsd-quick-batch` run still has a pending item. See [`state prune`](../CLI-TOOLS.md#state-prune) for the options, the archive format and retries.
 
-**Bucket-all, not per-milestone.** Quick tasks carry no on-disk record of which milestone they belong to, so every remaining `.planning/quick/*` directory lands in the ONE milestone you're archiving into — including tasks that predate an earlier, unarchived milestone. There's no way to split them after the fact; this is a known limit, not a bug.
-
 ### Telling "nothing to archive" from "refused to touch it"
 
 Four cases look similar from the outside but mean different things:
 
 | What you see | Meaning |
 |---|---|
-| No archive prompt at all | `.planning/quick/` is absent or empty — nothing to archive, nothing reported |
+| No archive prompt at all | `quick/` is absent or holds no directory — nothing to archive, nothing reported |
 | Archive prompt appears, directories move, but `STATE.md` doesn't change | Your `STATE.md` has no `### Quick Tasks Completed` section yet — normal, since `/gsd-quick` creates that section lazily on first completion, not the project template. This is a silent no-op, not a failure |
 | Directories move, but you see a `warnings` entry naming `quick_tasks_table` | Your `### Quick Tasks Completed` table has a column set that matches neither registered variant. The reset is **refused** — every row is preserved untouched rather than risk destroying data under a schema GSD doesn't recognize |
-| Fewer directories moved than existed in `.planning/quick/` | A rename failed partway through. The result's `archived` count reflects exactly what succeeded — never a false full count — and the directories that didn't move are still in `.planning/quick/` for a retry |
+| Fewer directories moved than existed in `quick/` | A rename failed partway through. The result's `archived` count reflects exactly what succeeded — never a false full count — and the directories that didn't move are still in `quick/` for a retry |
 
 ---
 
