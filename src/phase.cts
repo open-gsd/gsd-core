@@ -8185,7 +8185,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           }
         }
         // #6920: the text both progress counters below read.
-        const postCompletionRoadmapScope = roadmapContent !== null
+        const postCompletionProgressSource = roadmapContent !== null
           ? milestoneProgressSource(roadmapContent, extractCurrentMilestone(roadmapContent, ctx), storedMilestone)
           : null;
         const completeResult = stateAlreadyPast ? { content: stateContent } : transitionCore(
@@ -8206,8 +8206,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           {
             clock: realClock,
             // #4901/#6920: the body counter reads the same text as its frontmatter
-            // twin below (postCompletionRoadmapScope), so the two cannot disagree.
-            roadmapProvider: () => postCompletionRoadmapScope,
+            // twin below (postCompletionProgressSource), so the two cannot disagree.
+            roadmapProvider: () => postCompletionProgressSource,
             sourcePath: statePath,
           },
         );
@@ -8251,8 +8251,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // is a floor no preservation branch can drop below. clampPercent is
         // completePhaseCore's own percent formula (state-transition.cts),
         // reused so the frontmatter and the body `Progress:` line agree.
-        const postCompletionRoadmapProgress = postCompletionRoadmapScope !== null
-          ? deriveProgressFromRoadmapForIntent(postCompletionRoadmapScope, storedMilestone)
+        const postCompletionRoadmapProgress = postCompletionProgressSource !== null
+          ? deriveProgressFromRoadmapForIntent(postCompletionProgressSource, storedMilestone)
           : null;
         const authoritativeProgress: Record<string, number> | undefined =
           postCompletionRoadmapProgress && postCompletionRoadmapProgress.completedPhases !== null

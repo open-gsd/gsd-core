@@ -19813,6 +19813,33 @@ describe('#6920: completed_phases floor on a milestone-grouped ROADMAP', () => {
     const cwd = project(t, { roadmapText: roadmap([active(range(1, 7)), patch], rows) });
     assert.strictEqual(Number(progressOf(cwd).completed_phases), 2);
   });
+
+  // A shipped section and the active one, each with its own `## Progress` table.
+  const tableOf = (rows) => roadmap([], rows).replace('# Roadmap\n\n', '');
+  const shipped = [...section('v3.0 milestone (Shipped)', [30, 31]), tableOf(rowsFor('v3.0', [30, 31], 2))];
+  for (const [label, before] of [
+    ['a shipped section', shipped],
+    ['a shipped section inside <details>', ['<details>', '<summary>v3.0 shipped</summary>', '', ...shipped, '</details>', '']],
+  ]) {
+    const ownTables = () => ['# Roadmap', '', ...before, ...active(range(1, 7)), tableOf(rowsFor('v4.0', range(1, 7), 5))].join('\n');
+
+    test(`the milestone's own table floors state json after ${label} with its own`, (t) => {
+      const cwd = project(t, { roadmapText: ownTables() });
+      assert.strictEqual(Number(progressOf(cwd).completed_phases), 5);
+    });
+
+    test(`phase complete counts the milestone's own table after ${label} with its own`, (t) => {
+      // Rows 1-5 read Complete; the recorded counters still say 4.
+      const cwd = project(t, { roadmapText: ownTables(), phases: range(1, 5), verified: [5], stored: 4 });
+      const statePath = path.join(cwd, '.planning', 'STATE.md');
+      fs.appendFileSync(statePath, ['', '**Current Phase:** 5', '**Total Phases:** 7', '**Completed Phases:** 4', ''].join('\n'));
+      const result = runGsdTools(['phase', 'complete', '5'], cwd);
+      assert.ok(result.success, `phase complete failed: ${result.error}`);
+      const content = fs.readFileSync(statePath, 'utf-8');
+      assert.match(content, /^\*\*Completed Phases:\*\* 5$/m);
+      assert.strictEqual(Number(frontmatterLib.extractFrontmatter(content).progress.completed_phases), 5);
+    });
+  }
 });
 
 // ═════════════════════════════════════════════════════════════════════════

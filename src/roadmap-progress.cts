@@ -174,10 +174,11 @@ export function editRoadmapProgress(
 }
 
 /**
- * #6920: the text a milestone's row count reads. A milestone window can end before the grouped
- * table, so a `Milestone`-column table is read from the whole `roadmap`; otherwise `window` stands.
+ * #6920: the text a milestone's row count reads: `window` when it holds its own Progress table,
+ * else the whole `roadmap` when that table has a `Milestone` column, else `window`.
  */
 export function milestoneProgressSource(roadmap: string, window: string, milestone: string | null | undefined): string {
+  if (locateRoadmapProgress(window).table !== null) return window;
   const sliceable = normalizeMilestoneToken(milestone) !== ''
     && locateRoadmapProgress(roadmap).table?.columns.includes('Milestone') === true;
   return sliceable ? roadmap : window;
