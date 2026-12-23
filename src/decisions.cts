@@ -274,6 +274,11 @@ function blankHtmlComments(text: string): string {
  */
 const decisionTokenRe = new RegExp(`\\bD[0-9]*-[A-Za-z0-9]`, 'm');
 
+// #6993: inside a decisions block or section only a token leading a line or table
+// cell counts (after list, heading or emphasis marks); a citation in prose does not.
+const leadDecisionTokenRe =
+  /(?:^|\|)(?:[^\S\r\n]*(?:\d{1,9}[.)]|[-*+][^\S\r\n]+\[[xX]\]))?(?:(?![\r\n|])[\s\p{P}\p{S}\p{M}\p{Cf}])*D[0-9]*-[A-Za-z0-9]/mu;
+
 /**
  * #2347: format-agnostic evidence that a block/section holds real decision
  * ENTRIES the parser could not read — a bullet whose bold lead-in is an
@@ -752,10 +757,10 @@ export function extractDecisions(content: unknown): DecisionExtraction {
     // FIX A: Block present but 0 extracted and no parse-misses.
     // Only report could-not-parse when there is genuine evidence of real decisions
     // that failed to parse: a bold-lead-in bullet (`- **…**`, any ID grammar — #2347),
-    // a bare `D[phase]-<alnum>` token (#4130) in the block text, or an unterminated fence. An empty scaffold
+    // a line leading with a `D[phase]-<alnum>` token (#4130, #6993), or an unterminated fence. An empty scaffold
     // (<decisions></decisions>) or an all-prose block has no such evidence — treat
     // as none-present so the gate passes cleanly.
-    const hasDecisionTokenInBlock = decisionTokenRe.test(combined);
+    const hasDecisionTokenInBlock = leadDecisionTokenRe.test(combined);
     const hasBoldLeadInBullet = boldLeadInBulletRe.test(combined);
     if (hasDecisionTokenInBlock || hasBoldLeadInBullet || unterminatedFence) {
       return { decisions: [], outcome: 'could-not-parse' };
@@ -784,10 +789,10 @@ export function extractDecisions(content: unknown): DecisionExtraction {
     }
     // FIX A: Heading found but 0 extracted and no parse-misses.
     // Report could-not-parse when the section body holds a decision-entry-shaped
-    // bold-lead-in bullet (`- **…**`, any ID grammar — #2347) or a `D[phase]-<alnum>` token (#4130). A
+    // bold-lead-in bullet (`- **…**`, any ID grammar — #2347) or a line-leading `D[phase]-<alnum>` token (#4130). A
     // heading with only prose, sub-headings, or all-discretion content (no such
     // evidence) is a legitimate empty/discretion section → none-present.
-    const hasDecisionTokenInSection = decisionTokenRe.test(section.body);
+    const hasDecisionTokenInSection = leadDecisionTokenRe.test(section.body);
     const hasBoldLeadInBulletInSection = boldLeadInBulletRe.test(section.body);
     if (hasDecisionTokenInSection || hasBoldLeadInBulletInSection) {
       return { decisions: [], outcome: 'could-not-parse' };
