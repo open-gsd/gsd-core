@@ -504,9 +504,14 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
   const { createTempGitProject, cleanup, homeSandboxEnv, readFileNormalized, TEST_ENV_BASE } = require('./helpers.cjs');
 
   const GSD_TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
-  const fences = (rel) => [...readFileNormalized(path.join(__dirname, '..', 'gsd-core', 'workflows', rel))
-    .matchAll(/```bash\n([\s\S]*?)\n```/g)].map((m) => m[1]);
-  const fenceWith = (rel, needle) => fences(rel).find((f) => f.includes(needle));
+  const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+  const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+  const fenceWith = (rel, needle) => {
+    const lines = splitLines(readFileNormalized(path.join(__dirname, '..', 'gsd-core', 'workflows', rel)));
+    return scanFencedBlocks(lines)
+      .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
+      .find((body) => body.includes(needle));
+  };
 
   const git = (dir, ...args) => gitOrThrow(args, { cwd: dir }).trim();
 
