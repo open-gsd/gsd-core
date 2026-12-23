@@ -1150,7 +1150,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
       .map((b) => `${formatDiagnosticToken(b.cap_id)} (phase ${formatDiagnosticToken(b.phase)}): ${formatDiagnosticToken(b.gate_message)}`)
       .join('; ');
     error(
-      `milestone complete refused: blocking ship:pre gate(s) refuse the close: ${list}.${gateWarnings.map((w) => ` ${renderShipGateWarning(w).trimEnd()}`).join('')} Nothing has been changed. --force does not bypass it.`,
+      `milestone complete refused: blocking ship:pre gate(s) refuse the close: ${list}.${gateWarnings.map((w) => ` ${renderShipGateWarning(w).trimEnd()}.`).join('')} Nothing has been changed. --force does not bypass it.`,
       ERROR_REASON.MILESTONE_GATE_BLOCKED,
       { blocked: gateBlocks, ...(gateWarnings.length > 0 ? { gate_warnings: gateWarnings } : {}) },
     );
