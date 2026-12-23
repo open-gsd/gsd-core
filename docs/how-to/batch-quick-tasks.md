@@ -115,6 +115,12 @@ runnable:
 | A merge conflicts, or a committed diff includes an undeclared file deletion | The item is marked `failed` with a reason; its worktree is **preserved** (never deleted) so you can inspect what happened. | Yes, after you resolve the worktree by hand |
 | An item this item depends on failed | The dependent item is automatically marked `blocked` on the next `--resume`. | Yes, once the blocking item is resolved |
 
+A resume that looks in the wrong place is refused, and the error says where the
+batch is and how to get there. For a batch in a workstream that is `--ws <name>`.
+A batch in the root `.planning/` has no such flag: leaving `--ws` out is not
+enough while a workstream is active, so follow the steps the error lists (clear
+the active workstream, unset `GSD_WORKSTREAM`) and resume again.
+
 Items unrelated to a failure continue normally in the same or a later batch
 run — one item's problem never blocks the rest of the batch.
 
