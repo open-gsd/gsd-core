@@ -225,6 +225,10 @@ const SPLIT_ROWS = {
   'globs, a tilde, $x, a backtick, a quote and a backslash stay literal': [
     ['--insert 5 * ? [a] ~ =ls $x `y "q a\\b', [], '5', '* ? [a] ~ =ls $x `y "q a\\b'],
   ],
+  'a \\c or an escaped space before --ws in the description is not expanded': [
+    ['--insert 5 fix a\\c here --ws B', ['--ws=B'], '5', 'fix a\\c here'],
+    ['--insert 5 fix\\x20--ws prod', [], '5', 'fix\\x20--ws prod'],
+  ],
   'several spaces and a tab between words': [
     ['  --insert   5\t some \t  description  here  ', [], '5', 'some description here'],
   ],

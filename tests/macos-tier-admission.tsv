@@ -158,6 +158,7 @@ tests/hooks-opt-in.test.cjs	baseline (#6551)
 tests/in-process-cli.test.cjs	baseline (#6551)
 tests/init-manager.test.cjs	baseline (#6551)
 tests/init.test.cjs	baseline (#6551)
+tests/insert-phase-init-context.test.cjs	#6968: joins the tier: it runs the shipped insert-phase.md argument fences under real bash and zsh, the macOS default shell, where word splitting and echo's backslash handling differ
 tests/install-fs-adapter-seam.test.cjs	baseline (#6551)
 tests/install-minimal-hooks.test.cjs	baseline (#6551)
 tests/install-path-detection.test.cjs	baseline (#6551)
