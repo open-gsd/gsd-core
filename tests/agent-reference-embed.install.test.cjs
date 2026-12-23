@@ -16,6 +16,7 @@ const { buildOverlayRepo } = require('./helpers/overlay-repo.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const BOUNDARY = 'gsd-core/references/untrusted-input-boundary.md';
@@ -157,14 +158,15 @@ describe('#6921: what gets embedded, and when the install stops', () => {
     assert.notEqual(own, PATH_SENTINEL);
     assert.equal(/^Embedded path: (.*)$/m.exec(body)[1], own);
 
-    assert.match(body, /^```text\n@\S*verification-patterns\.md\n```$/m);
+    const lines = splitLines(body);
+    assert.match(lines[lines.indexOf('```text') + 1], /^@\S*verification-patterns\.md$/);
     assert.match(body, /^Mid line: @\S*verification-patterns\.md$/m);
     assert.match(body, /^@\S*verification-patterns\.md followed by prose$/m);
 
     assert.equal(parseFrontmatter(body).name, 'gsd-codebase-mapper');
     assert.ok(!body.includes('zz-front'));
     assert.ok(!body.includes('gsd:section'));
-    assert.ok(scanFencedBlocks(body.split('\n')).every((b) => b.closeLineIdx !== -1));
+    assert.ok(scanFencedBlocks(splitLines(body)).every((b) => b.closeLineIdx !== -1));
   });
 
   test('row 8 — a missing referenced file stops the install and names agent and file', () => {

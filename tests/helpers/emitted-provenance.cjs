@@ -162,6 +162,8 @@ const AGENT_TRANSFORM_SRCS = [
   // derivation), so a change there moves every emitted agents/*.toml without
   // touching any agents/*.md source.
   'src/codex-agent-toml.cts',
+  // #6921: the agent stager embeds referenced text into Claude's installed agents.
+  'src/install-profiles.cts',
 ];
 
 // #3738: antigravity's global skills pass through the antigravity converter
@@ -348,7 +350,8 @@ const PROVENANCE_RULES = [
     // (`<name>.agent.md`) whose source is `agents/<name>.md`; matching it here
     // resolved to a file that does not exist. Same false-attribution class.
     pattern: /^(?!gsd\.md$)(?!.*\.agent\.md$)[^/]+\.md$/,
-    sources: (m) => [`agents/${m[0]}`],
+    // #6921: a Claude agent's bytes also come from the references it names.
+    sources: (m, ctx) => [`agents/${m[0]}`, ...(ctx?.runtime === 'claude' ? ['gsd-core/references/'] : [])],
     transforms: AGENT_TRANSFORM_SRCS,
   },
   {
