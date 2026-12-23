@@ -1452,33 +1452,32 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
 
 
       // close-phase-todos-stage-deletion: every bound of the commit, mv and comment patterns, at limit - 1, limit and limit + 1.
-      const closePhase = (edit) => (text) => edit(text); // the step file is the step's whole body
       const closeWhy = /close_phase_todos must stage the completed\/ destinations/;
       const noCommit = /no gsd_run query commit \.\.\. --files invocation/;
       gapCases('whitespace between query and commit in close_phase_todos', 'gsd-core/workflows/execute-phase/steps/close-phase-todos.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => closePhase((block) => block.replace('gsd_run query commit', `gsd_run query${' '.repeat(gap)}commit`))(text), 20, noCommit);
+        (text, gap) => text.replace('gsd_run query commit', `gsd_run query${' '.repeat(gap)}commit`), 20, noCommit);
       gapCases('whitespace after --files-removed in close_phase_todos', 'gsd-core/workflows/execute-phase/steps/close-phase-todos.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => closePhase((block) => block.replace('--files-removed "${REMOVED[@]}"', `--files-removed${' '.repeat(gap)}"` + '${REMOVED[@]}"'))(text), 20, closeWhy);
+        (text, gap) => text.replace('--files-removed "${REMOVED[@]}"', `--files-removed${' '.repeat(gap)}"` + '${REMOVED[@]}"'), 20, closeWhy);
       gapCases('characters of the --files list up to the end of the REMOVED array in close_phase_todos', 'gsd-core/workflows/execute-phase/steps/close-phase-todos.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => closePhase((block) => {
-          const start = block.indexOf('--files "${ADDED[@]}"') + '--files '.length;
-          const removedEnd = block.indexOf('"${REMOVED[@]}"') + '"${REMOVED[@]}"'.length;
+        (text, gap) => {
+          const start = text.indexOf('--files "${ADDED[@]}"') + '--files '.length;
+          const removedEnd = text.indexOf('"${REMOVED[@]}"') + '"${REMOVED[@]}"'.length;
           const filler = gap - (removedEnd - start);
           assert.ok(filler >= 1, 'the real list is under the bound');
-          return block.replace(' --files-removed', ` ${'x'.repeat(filler - 1)} --files-removed`);
-        })(text), 2000, closeWhy);
+          return text.replace(' --files-removed', ` ${'x'.repeat(filler - 1)} --files-removed`);
+        }, 2000, closeWhy);
       gapCases('whitespace between mv and "$TODO_FILE" in close_phase_todos', 'gsd-core/workflows/execute-phase/steps/close-phase-todos.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => closePhase((block) => block.replace('mv "$TODO_FILE" "$COMPLETED_DIR/"', `mv${' '.repeat(gap)}"$TODO_FILE" "$COMPLETED_DIR/"`))(text), 20, /close_phase_todos must use plain shell mv to move the file/);
+        (text, gap) => text.replace('mv "$TODO_FILE" "$COMPLETED_DIR/"', `mv${' '.repeat(gap)}"$TODO_FILE" "$COMPLETED_DIR/"`), 20, /close_phase_todos must use plain shell mv to move the file/);
       gapCases('whitespace between "$TODO_FILE" and "$COMPLETED_DIR/" in close_phase_todos', 'gsd-core/workflows/execute-phase/steps/close-phase-todos.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => closePhase((block) => block.replace('mv "$TODO_FILE" "$COMPLETED_DIR/"', `mv "$TODO_FILE"${' '.repeat(gap)}"$COMPLETED_DIR/"`))(text), 20, /close_phase_todos must use plain shell mv to move the file/);
+        (text, gap) => text.replace('mv "$TODO_FILE" "$COMPLETED_DIR/"', `mv "$TODO_FILE"${' '.repeat(gap)}"$COMPLETED_DIR/"`), 20, /close_phase_todos must use plain shell mv to move the file/);
       gapCases('characters of a git mv comment after the hash in close_phase_todos', 'gsd-core/workflows/execute-phase/steps/close-phase-todos.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => closePhase((block) => `${block}\n#${'x'.repeat(gap - ' git mv'.length)} git mv\n`)(text), 2000, /close_phase_todos must NOT use git mv as the move command/);
+        (text, gap) => `${text}\n#${'x'.repeat(gap - ' git mv'.length)} git mv\n`, 2000, /close_phase_todos must NOT use git mv as the move command/);
       // `git` and `mv` are found whatever the whitespace between them (a word walk, no bound): a long gap does not evade the ban.
       for (const gap of [19, 20, 21, 300]) {
         test(`git and mv ${gap} whitespace characters apart is banned by close-phase-todos-stage-deletion`, (t) => {
           const root = copyOfRepoFiles(t);
           const abs = path.join(root, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'close-phase-todos.md');
-          fs.writeFileSync(abs, closePhase((block) => `${block}\ngit${' '.repeat(gap)}mv a b\n`)(fs.readFileSync(abs, 'utf8')));
+          fs.writeFileSync(abs, `${fs.readFileSync(abs, 'utf8')}\ngit${' '.repeat(gap)}mv a b\n`);
           const findings = runShipped(root, ['close-phase-todos-stage-deletion']);
           assert.ok(findings.some((f) => /close_phase_todos must NOT use git mv as the move command/.test(f.message)), JSON.stringify(findings));
         });
@@ -1486,7 +1485,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
       test('git and mv on different lines are banned by close-phase-todos-stage-deletion', (t) => {
         const root = copyOfRepoFiles(t);
         const abs = path.join(root, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'close-phase-todos.md');
-        fs.writeFileSync(abs, closePhase((block) => `${block}\ngit\n\n   mv a b\n`)(fs.readFileSync(abs, 'utf8')));
+        fs.writeFileSync(abs, `${fs.readFileSync(abs, 'utf8')}\ngit\n\n   mv a b\n`);
         assert.ok(runShipped(root, ['close-phase-todos-stage-deletion']).some((f) => /must NOT use git mv/.test(f.message)));
       });
       // The launcher-order check reads the move through the plain mv pattern, so a step with no plain mv is one finding, the plain mv's.
