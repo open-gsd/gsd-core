@@ -250,6 +250,26 @@ test('shard 1\'s aux-suite cost is reserved out of the unit-test packer (#4070)'
   // more summed per-file duration than shard 3/3 and ran ~550s longer, so
   // ~0.52s of wall per summed second, ~3.17s of wall per weight unit), gives
   // 220s / 3.17 ≈ 69 weight units for the same aux-suite wall cost.
+  //
+  // #7299: re-verified 69 — did NOT re-derive it upward — when the lane was
+  // re-sharded four ways and the table refreshed from merge_group run
+  // 50716807840's artifacts (the table mean moved 7557ms -> 5417ms). The aux
+  // suites re-measure at ~279-307s combined (runs 50716807840 and
+  // 50717931382). Refitting the #4070-original conversion (shard 1's unit-only
+  // wall over its unit-only LPT weight) on run 50716807840 gives 643.8s /
+  // 314.73 = 2.05s per weight unit, so a formula-sized reserve would be
+  // 279-307s / 2.05 ≈ 136-150 weight units; the reserve stays 69 because its
+  // job is to keep shard 1 OFF the pole, not
+  // to balance shard 1 against the others. A simulation of the four-way
+  // partition through the REAL packer (selectShard/packChunks/
+  // partitionIsolatedFiles, sanity-checked to reproduce CI's observed
+  // 398/402/402 split exactly — same files, same order) puts the predicted
+  // pole at 965.7s with 1:69 versus 1015.8s at 1:143: the four-way per-bin
+  // share (260.76 weight) is smaller than the three-way one (383.73), so a
+  // formula-sized reserve over-reserves shard 1 and pushes the pole UP. The
+  // refreshed table plus the fourth shard is what restores the headroom:
+  // predicted pole 965.7s against the 32-minute cap, versus shard 3/3's
+  // observed 30m58s = 96.8% of it (#7299).
   const EXPECTED_RESERVE = '1:69';
 
   await t.test('the unit-test step reserves shard 1\'s aux-suite cost for the full-scope lane', () => {

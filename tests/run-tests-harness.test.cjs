@@ -3474,19 +3474,24 @@ describe('partitionIsolatedFiles (#4497 codex-config.test.cjs chunk isolation, d
   // the 600 s chunk timeout) into five parts priced at ~149000ms each in the
   // timings table. Each clears the ~120000ms bar, so each is isolated into its
   // own chunk with a fresh 600 s budget — the intended outcome of the split.
+  //
+  // #7299 refreshed the whole table from merge_group run 50716807840's CI
+  // artifacts (the reshard that ended shard 3/3's near-cap runs — 30m58s =
+  // 96.8% of cap on push run 50606904472 — and the cancelled post-merge push
+  // run of #7270). Under fresh measurements eight of
+  // the twelve pinned files fall below the ~120000ms bar: config
+  // (125512->2558), custom-phase-readers (183758->4860), phase (171369->23129),
+  // roadmap (140748->3523) and state (267296->9668) were phantom weights, and
+  // gsd-secret-read-guard (-part-4, -part-5) now measure 110309/117255/76573ms
+  // — just under the bar. hooks-crash-policy.test.cjs, priced 17843ms in the
+  // stale table, actually runs ~161s (161377ms) and crosses it. The pin follows
+  // the measurement, the same discipline #5805 and #7102 applied.
   const EXPECTED_ISOLATED_UNIT_FILES = [
-    'config.test.cjs',
-    'custom-phase-readers.test.cjs',
     'gsd-secret-read-guard-part-2.test.cjs',
     'gsd-secret-read-guard-part-3.test.cjs',
-    'gsd-secret-read-guard-part-4.test.cjs',
-    'gsd-secret-read-guard-part-5.test.cjs',
-    'gsd-secret-read-guard.test.cjs',
+    'hooks-crash-policy.test.cjs',
     'lint-gate-evidence-drift.test.cjs',
-    'phase.test.cjs',
-    'roadmap.test.cjs',
     'run-tests-harness.test.cjs',
-    'state.test.cjs',
   ].sort();
 
   function liveTableFixtures() {

@@ -10,6 +10,7 @@ const os = require('os');
 const { runGsdTools, createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
+const { referenceRows, LANGUAGES } = require('./helpers/planner-comment-filter-rows.cjs');
 
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -6614,12 +6615,28 @@ describe('#6602: the planner documents and the rule agree', () => {
     assert.deepStrictEqual(r4Warnings('set -o pipefail; npm test | head -5'), []);
   });
 
-  test("the planner's own grep-count recipe draws no R4 warning (control)", () => {
-    const recipe = "grep -v '^#' | grep -c token";
-    const content = fs.readFileSync(PLANNER_MD, 'utf8');
-    assert.ok(content.includes(`Use \`${recipe}\`.`),
-      'the Grep gate hygiene paragraph must still prescribe the recipe this row scans');
-    assert.deepStrictEqual(r4Warnings(recipe), []);
+  // #6884: the planner no longer prescribes the column-0 `grep -v '^#'` recipe; it points at the
+  // per-language filters in planner-antipatterns.md. The old recipe stays a control (plans already
+  // written carry it) and each per-language filter shape draws no R4 warning either.
+  // The per-language recipes are built from the reference rows, so the control scans exactly what
+  // planner-antipatterns.md documents and cannot diverge from it.
+  for (const recipe of [
+    "grep -v '^#' | grep -c token",
+    ...referenceRows().map((row) => `grep -vE '${row.pattern}' f | grep -c token`),
+    ...referenceRows().map((row) => `LC_ALL=C grep -vE '${row.pattern}' f | grep -c token`),
+  ]) {
+    test(`a grep-count comment-filter recipe draws no R4 warning (control): ${recipe}`, () => {
+      assert.deepStrictEqual(r4Warnings(recipe), []);
+    });
+  }
+
+  test("the planner's Grep gate hygiene paragraph points at the per-language filters the controls scan", () => {
+    const paragraph = /^\*\*Grep gate hygiene:\*\*.*$/m.exec(fs.readFileSync(PLANNER_MD, 'utf8'));
+    assert.ok(paragraph, 'gsd-planner.md must carry the Grep gate hygiene paragraph');
+    assert.ok(paragraph[0].includes('Comment filter by language'),
+      'the Grep gate hygiene paragraph must point at the Comment filter by language section');
+    assert.deepEqual(referenceRows().map((r) => r.languages), LANGUAGES,
+      'planner-antipatterns.md must give exactly one filter row per documented language list');
   });
 
   for (const gate of [

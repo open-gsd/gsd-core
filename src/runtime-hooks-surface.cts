@@ -3614,12 +3614,14 @@ function writeKimiHooksToml(
   // symlinked config.toml is refused (resolveKimiConfigDestination) only when a write is needed,
   // and with the opt-in the write lands on the link's real target, never replacing the link.
   const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
-  const stripped = stripKimiHooksTomlBlock(existing) ?? '';
+  const strippedOrNull = stripKimiHooksTomlBlock(existing);
+  const stripped = strippedOrNull ?? '';
   const block = buildKimiHooksTomlBlock(targetDir, trackedOpts);
   const entryCount = block ? (block.match(/\[\[hooks\]\]/g) || []).length : 0;
 
   if (!block) {
-    if (stripped === existing) return { changed: false, path: configPath, entryCount: 0, configuredEntrypoints };
+    // #6523: the same no-op rule uninstall uses, so a link to a blank target is never refused, emptied or rewritten here.
+    if (stripped === existing || kimiStripIsNoop(configPath, existing, strippedOrNull)) return { changed: false, path: configPath, entryCount: 0, configuredEntrypoints };
     const writePath = resolveKimiConfigDestination(configPath);
     if (stripped.trim() === '') {
       removeOrEmptyKimiConfig(configPath, writePath);
@@ -3643,9 +3645,17 @@ function writeKimiHooksToml(
 /**
  * Whether stripping `existing` leaves the file as it is. The ONE rule removeKimiHooksToml and
  * kimiHooksTomlRemovalRefusal share, so the refusal can never fire for a strip the uninstall would not perform.
+ * #6523: a symlinked config.toml with no GSD block is left alone even when blank (the strip reports a blank
+ * file as removable), so a link to an empty or newline-only target is never refused, emptied or rewritten.
  */
-function kimiStripIsNoop(existing: string, stripped: string | null): boolean {
-  return stripped === existing;
+function kimiStripIsNoop(configPath: string, existing: string, stripped: string | null): boolean {
+  if (stripped === existing) return true;
+  if (existing.includes(KIMI_HOOKS_TOML_MARKER_BEGIN)) return false;
+  try {
+    return fs.lstatSync(configPath).isSymbolicLink();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -3657,7 +3667,7 @@ function removeKimiHooksToml(configPath: string): { changed: boolean } {
   if (!fs.existsSync(configPath)) return { changed: false };
   const existing = fs.readFileSync(configPath, 'utf8');
   const stripped = stripKimiHooksTomlBlock(existing);
-  if (kimiStripIsNoop(existing, stripped)) return { changed: false };
+  if (kimiStripIsNoop(configPath, existing, stripped)) return { changed: false };
   // #5949: a symlinked config.toml holding a GSD block is refused without the opt-in; with it the
   // strip lands on the link's real target and the link is kept (a GSD-only target is emptied).
   const writePath = resolveKimiConfigDestination(configPath);
@@ -3681,7 +3691,7 @@ function kimiHooksTomlRemovalRefusal(configPath: string): string | null {
   if (!fs.existsSync(configPath)) return null;
   try {
     const existing = fs.readFileSync(configPath, 'utf8');
-    if (kimiStripIsNoop(existing, stripKimiHooksTomlBlock(existing))) return null;
+    if (kimiStripIsNoop(configPath, existing, stripKimiHooksTomlBlock(existing))) return null;
     const writePath = resolveKimiConfigDestination(configPath);
     const writeDir = path.dirname(writePath);
     try {
