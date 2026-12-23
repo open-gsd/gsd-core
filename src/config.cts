@@ -1024,8 +1024,8 @@ function cmdConfigSaveDefaults(ctx: ProjectContext, settingsJson: string | undef
       { key: 'parallelization', expected: ['boolean', 'object'], got: shown });
   }
 
-  const gsdDir = path.join(resolveGsdHome(), '.gsd');
-  const defaultsPath = path.join(gsdDir, 'defaults.json');
+  const defaultsPath = configLoader.globalDefaultsPath(resolveGsdHome());
+  const gsdDir = path.dirname(defaultsPath);
   // The installer's defaults writers take this lock for their read-modify-write
   // (bin/install.js); holding it too serializes a save with them and with
   // another save, so none of them drops a key the other wrote.

@@ -5556,6 +5556,19 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
     });
   }
 
+  // The loader's globalDefaultsPath is the one place that names the store
+  // (ADR-1411 Decision 5), so a save writes the file it names.
+  test('the save writes the store globalDefaultsPath names', async (t) => {
+    const { gsdHome, defaultsPath, saveInProcess } = defaultsHome(t, BEFORE, { inProcess: true });
+    const named = path.join(gsdHome, 'elsewhere', 'defaults.json');
+    fs.mkdirSync(path.dirname(named));
+    t.mock.method(require('../gsd-core/bin/lib/config-loader.cjs'), 'globalDefaultsPath', () => named);
+    const result = await saveInProcess({ mode: 'yolo' });
+    assert.ok(result.ok, result.err);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(named, 'utf-8')), { mode: 'yolo' });
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
+  });
+
   // In-process, so the fault lands on the store write and nothing before it.
   // A partial write that fails (ENOSPC) must not reach the store: the old seam
   // fell back to writing the store in place and truncated it.
