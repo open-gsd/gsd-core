@@ -153,8 +153,8 @@ Ask user via AskUserQuestion:
 - **options:** "Verify work" / "Complete milestone" / "Exit manager"
 
 Handle responses:
-- "Verify work": `Skill(skill="gsd-verify-work")`. If it printed `PLANNING STOPPED`, handle it as step 5 does, {N} being the phase it verified. Then loop to dashboard.
-- "Complete milestone": `Skill(skill="gsd-complete-milestone")` then exit.
+- "Verify work": `Skill(skill="gsd-verify-work", args="${GSD_WS}")`. If it printed `PLANNING STOPPED`, handle it as step 5 does, {N} being the phase it verified. Then loop to dashboard.
+- "Complete milestone": `Skill(skill="gsd-complete-milestone", args="${GSD_WS}")` then exit.
 - "Exit manager": Go to exit step.
 
 **If NOT all_complete**, build compound options from `recommended_actions`:
@@ -233,14 +233,14 @@ When the user selects a compound option, behavior depends on whether the runtime
 Inline verification:
 
 For each verification recommendation, dispatch by the recommended action's `command`:
-- If `command` contains `execute-phase`, run `Skill(skill="gsd-execute-phase", args="{PHASE_NUM} {manager_flags.execute}")`.
-- If `command` contains `verify-work`, run `Skill(skill="gsd-verify-work", args="{PHASE_NUM}")`. If it printed `PLANNING STOPPED`, handle it as step 5 does.
+- If `command` contains `execute-phase`, run `Skill(skill="gsd-execute-phase", args="{PHASE_NUM} {manager_flags.execute}${GSD_WS:+ ${GSD_WS}}")`.
+- If `command` contains `verify-work`, run `Skill(skill="gsd-verify-work", args="{PHASE_NUM}${GSD_WS:+ ${GSD_WS}}")`. If it printed `PLANNING STOPPED`, handle it as step 5 does.
 - If `command` is missing or unrecognized, stop and show the recommendation row instead of guessing.
 
 Inline discuss:
 
 ```
-Skill(skill="gsd-discuss-phase", args="{PHASE_NUM} {manager_flags.discuss}")
+Skill(skill="gsd-discuss-phase", args="{PHASE_NUM} {manager_flags.discuss}${GSD_WS:+ ${GSD_WS}}")
 ```
 
 After discuss completes, if it printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), handle it as step 5 does; otherwise loop back to dashboard step.
@@ -250,7 +250,7 @@ After discuss completes, if it printed `PLANNING STOPPED` (its chain runs plan-p
 Discussion is interactive — needs user input. Run inline with any configured flags:
 
 ```
-Skill(skill="gsd-discuss-phase", args="{PHASE_NUM} {manager_flags.discuss}")
+Skill(skill="gsd-discuss-phase", args="{PHASE_NUM} {manager_flags.discuss}${GSD_WS:+ ${GSD_WS}}")
 ```
 
 After discuss completes, if it printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), handle it as step 5 does; otherwise loop back to dashboard step.
@@ -277,7 +277,7 @@ Goal: {goal}
 Manager flags: {manager_flags.plan}
 
 Run the plan-phase Skill with any configured manager flags:
-Skill(skill=\"gsd-plan-phase\", args=\"{N} --auto {manager_flags.plan}\")
+Skill(skill=\"gsd-plan-phase\", args=\"{N} --auto {manager_flags.plan}${GSD_WS:+ ${GSD_WS}}\")
 
 This delegates to the full plan-phase pipeline including local patches, research, plan-checker, and all quality gates.
 
@@ -298,7 +298,7 @@ Loop back to dashboard step.
 **Otherwise (`FLATTEN` is `true` — run inline):** Run plan inline so the plan-checker and quality gates actually run — do NOT wrap it in `Agent(run_in_background=true, …)`:
 
 ```
-Skill(skill="gsd-plan-phase", args="{N} --auto {manager_flags.plan}")
+Skill(skill="gsd-plan-phase", args="{N} --auto {manager_flags.plan}${GSD_WS:+ ${GSD_WS}}")
 ```
 
 Display while it runs:
@@ -331,7 +331,7 @@ Goal: {goal}
 Manager flags: {manager_flags.execute}
 
 Run the execute-phase Skill with any configured manager flags:
-Skill(skill=\"gsd-execute-phase\", args=\"{N} {manager_flags.execute}\")
+Skill(skill=\"gsd-execute-phase\", args=\"{N} {manager_flags.execute}${GSD_WS:+ ${GSD_WS}}\")
 
 This delegates to the full execute-phase pipeline including local patches, branching, wave-based execution, verification, and all quality gates.
 
@@ -352,7 +352,7 @@ Loop back to dashboard step.
 **Otherwise (`FLATTEN` is `true` — run inline):** Run execute inline so worktree isolation and the verifier actually run — do NOT wrap it in `Agent(run_in_background=true, …)`:
 
 ```
-Skill(skill="gsd-execute-phase", args="{N} {manager_flags.execute}")
+Skill(skill="gsd-execute-phase", args="{N} {manager_flags.execute}${GSD_WS:+ ${GSD_WS}}")
 ```
 
 Display while it runs:
@@ -372,8 +372,8 @@ Then loop back to dashboard step.
 When notified that a background agent completed:
 
 **If a plan-phase result carries `PLANNING STOPPED`** (a research question needs a user ruling, which `--auto` cannot ask for; `gsd-core/references/revision-loop.md`, Resolve): add {N} to `RESEARCH_STOPPED`. Its plans stay on disk but are not ready to execute. Display `⚠ Phase {N}: planning stopped — research questions need a user ruling`, then ask via AskUserQuestion:
-- "Plan inline now": `Skill(skill="gsd-plan-phase", args="{N} {manager_flags.plan}")` with any `--auto` removed from the flags, so plan-phase asks each question.
-- "Discuss the phase": `Skill(skill="gsd-discuss-phase", args="{N}")`.
+- "Plan inline now": `Skill(skill="gsd-plan-phase", args="{N} {manager_flags.plan}${GSD_WS:+ ${GSD_WS}}")` with any `--auto` removed from the flags, so plan-phase asks each question.
+- "Discuss the phase": `Skill(skill="gsd-discuss-phase", args="{N}${GSD_WS:+ ${GSD_WS}}")`.
 - "Leave it": the phase keeps its `⚠` status.
 If the chosen run ran plan-phase and it ended without printing `PLANNING STOPPED`, remove {N} from `RESEARCH_STOPPED`.
 Then loop back to dashboard step.
@@ -398,7 +398,7 @@ Classify the error:
   - **question:** "Phase {N} failed — permission denied for `{tool_or_command}`. Want me to add it to settings.local.json so it's allowed?"
   - **options:** "Add permission and retry" / "Run this phase inline instead" / "Skip and continue"
   - "Add permission and retry": Use `Skill(skill="update-config")` to add the permission to `settings.local.json`, then re-spawn the background agent. Loop to dashboard.
-  - "Run this phase inline instead": Dispatch the same action inline via the appropriate Skill — use `Skill(skill="gsd-plan-phase", args="{N}")` if the failed action was planning, or `Skill(skill="gsd-execute-phase", args="{N}")` if the failed action was execution. If the plan run printed `PLANNING STOPPED`, handle it as this step's stop clause does; otherwise loop to dashboard after.
+  - "Run this phase inline instead": Dispatch the same action inline via the appropriate Skill — use `Skill(skill="gsd-plan-phase", args="{N}${GSD_WS:+ ${GSD_WS}}")` if the failed action was planning, or `Skill(skill="gsd-execute-phase", args="{N}${GSD_WS:+ ${GSD_WS}}")` if the failed action was execution. If the plan run printed `PLANNING STOPPED`, handle it as this step's stop clause does; otherwise loop to dashboard after.
   - "Skip and continue": Loop to dashboard (phase stays in current state).
 
 **Other errors** (git lock, file conflict, logic error, etc.):
@@ -406,7 +406,7 @@ Classify the error:
   - **question:** "Background agent for Phase {N} encountered an issue: {error}. What next?"
   - **options:** "Retry" / "Run inline instead" / "Skip and continue" / "View details"
   - "Retry": Re-spawn the same background agent. Loop to dashboard.
-  - "Run inline instead": Dispatch the action inline via the appropriate Skill — use `Skill(skill="gsd-plan-phase", args="{N}")` if the failed action was planning, or `Skill(skill="gsd-execute-phase", args="{N}")` if the failed action was execution. If the plan run printed `PLANNING STOPPED`, handle it as this step's stop clause does; otherwise loop to dashboard after.
+  - "Run inline instead": Dispatch the action inline via the appropriate Skill — use `Skill(skill="gsd-plan-phase", args="{N}${GSD_WS:+ ${GSD_WS}}")` if the failed action was planning, or `Skill(skill="gsd-execute-phase", args="{N}${GSD_WS:+ ${GSD_WS}}")` if the failed action was execution. If the plan run printed `PLANNING STOPPED`, handle it as this step's stop clause does; otherwise loop to dashboard after.
   - "Skip and continue": Loop to dashboard (phase stays in current state).
   - "View details": Read STATE.md blockers section, display, then re-present options.
 

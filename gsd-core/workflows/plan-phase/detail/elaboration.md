@@ -10,7 +10,7 @@ Elaboration deferred from the `plan-phase.md` spine under ADR-4139 (Compact Cont
 
 ## § 2401 — prior_verify_commands Is Not Context-Window Gated
 
-**#2401 — `prior_verify_commands` is NOT part of the `CONTEXT_WINDOW >= 500000` prior-phase enrichment and is never gated on `CONTEXT_WINDOW`.** It is a handful of one-line `<automated>` commands harvested from the nearest prior phase that had any; the payload is tiny and its absence at 200k is exactly what made the planner re-invent a verify command and author an unrunnable path. Surface it at every context window.
+**#2401 — `prior_verify_commands` is NOT part of the `CONTEXT_WINDOW >= 500000` prior-phase enrichment and is never gated on `CONTEXT_WINDOW`.** It is a handful of one-line `<automated>` commands harvested from the nearest prior phase that had any; the payload is tiny and its absence at 200k is exactly what made the planner re-invent a verify command and author an unrunnable path. Surface it at every context window. Each entry carries `ran` (#7131): true only when its plan completed (a readable, non-empty SUMMARY that is not `blocked`, `halted` or failed); it does not say the command passed.
 
 ## § research-only — Why Step 5 Skips When RESEARCH_ONLY Is Set
 

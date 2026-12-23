@@ -107,6 +107,21 @@ function makeTimeoutStub() {
   };
 }
 
+/**
+ * #6917: before each `git merge` the cleanup wave asks git read-only questions
+ * about the primary checkout. The fakes here model the gauntlet and the merge,
+ * not that pre-check: "not already merged" plus an unreadable HEAD makes it
+ * step aside. Every other call goes to the wrapped fake unchanged.
+ */
+function answerPrecheck(execGit) {
+  return (args, opts) => {
+    const key = args.join(' ');
+    if (/^merge-base --is-ancestor \S+ HEAD$/.test(key)) return { exitCode: 1, stdout: '', stderr: '' };
+    if (key === 'symbolic-ref --quiet HEAD') return { exitCode: 128, stdout: '', stderr: '' };
+    return execGit(args, opts);
+  };
+}
+
 // ─── execGitDefault real spawn seam (#3050, #6043) ───────────────────────────
 // Root resolution moved to the Project Context Module (ADR-4908); its contract
 // tests live in tests/project-context.test.cjs. What stays here is the half of
@@ -1972,7 +1987,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     // is present; every in-worktree (`-C <WT> ...`) call fails, as it does on a
     // directory that is gone. `state` shapes the porcelain answer.
     function absentWorktreeGit(overrides = {}, state = {}) {
-      return (args) => {
+      return answerPrecheck((args) => {
         const key = args.join(' ');
         if (Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key];
         if (key === 'worktree list --porcelain') {
@@ -1998,7 +2013,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         if (key === `worktree unlock ${WT}`) return { exitCode: 1, stdout: '', stderr: 'not locked' };
         if (key === `branch -D ${BR}`) return { exitCode: 0, stdout: '', stderr: '' };
         throw new Error(`unexpected git call: ${key}`);
-      };
+      });
     }
 
     test('merges the branch instead of blocking as branch_mismatch', () => {
@@ -2211,7 +2226,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         // only happens when an in-worktree read fails — so the only porcelain read
         // reached is the one after the failed `status`, and by then git reports the
         // entry prunable.
-        execGit: (args) => {
+        execGit: answerPrecheck((args) => {
           const key = args.join(' ');
           calls.push(key);
           if (key === `-C ${WT} rev-parse --abbrev-ref HEAD`) {
@@ -2235,7 +2250,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           if (key === 'worktree prune') return { exitCode: 0, stdout: '', stderr: '' };
           if (key === `branch -D ${BR}`) return { exitCode: 0, stdout: '', stderr: '' };
           throw new Error(`unexpected git call: ${key}`);
-        },
+        }),
       });
 
       assert.notEqual(result.entries[0].reason, 'worktree_dirty');
@@ -2282,7 +2297,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       const calls = [];
       const result = executeWorktreeWaveCleanupPlan(plan([entry]), {
         statSync: statGone,
-        execGit: (args) => {
+        execGit: answerPrecheck((args) => {
           const key = args.join(' ');
           calls.push(key);
           if (key === `-C ${WT} rev-parse --abbrev-ref HEAD`) {
@@ -2305,7 +2320,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           if (key === 'worktree prune') return { exitCode: 0, stdout: '', stderr: '' };
           if (key === `branch -D ${BR}`) return { exitCode: 0, stdout: '', stderr: '' };
           throw new Error(`unexpected git call: ${key}`);
-        },
+        }),
       });
 
       assert.equal(result.entries[0].status, 'merged_removed');
@@ -2320,7 +2335,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       const e2 = { agent_id: 'a2', worktree_path: '/repo/.claude/worktrees/agent-a2', branch: 'worktree-agent-a2', expected_base: 'abc123' };
       const result = executeWorktreeWaveCleanupPlan(plan([entry, e2]), {
         statSync: statGone,
-        execGit: (args) => {
+        execGit: answerPrecheck((args) => {
           const key = args.join(' ');
           if (key.startsWith(`-C ${WT} `) || key.startsWith(`-C ${e2.worktree_path} `)) {
             return { exitCode: 128, stdout: '', stderr: ABSENT_ERR };
@@ -2348,7 +2363,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           if (key === 'worktree prune') return { exitCode: 0, stdout: '', stderr: '' };
           if (key === `branch -D ${e2.branch}`) return { exitCode: 0, stdout: '', stderr: '' };
           throw new Error(`unexpected git call: ${key}`);
-        },
+        }),
       });
 
       assert.equal(result.entries[0].reason, 'branch_mismatch');
@@ -2382,7 +2397,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       const porcelain = 'worktree /repo/main\nHEAD deadbeef\nbranch refs/heads/main\n'
         + `\nworktree ${absPath}\nHEAD deadbeef\nbranch refs/heads/${BR}\n`
         + 'prunable gitdir file points to non-existent location\n';
-      const git = (listOutput) => (args) => {
+      const git = (listOutput) => answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === 'worktree list --porcelain') {
           return { exitCode: 0, stdout: listOutput, stderr: '' };
@@ -2398,7 +2413,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         if (key === 'worktree prune') return { exitCode: 0, stdout: '', stderr: '' };
         if (key === `branch -D ${BR}`) return { exitCode: 0, stdout: '', stderr: '' };
         throw new Error(`unexpected git call: ${key}`);
-      };
+      });
 
       const matched = executeWorktreeWaveCleanupPlan(plan([relEntry]), { execGit: git(porcelain) });
       assert.equal(matched.entries[0].status, 'merged_removed',
@@ -2570,7 +2585,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
 
       const result = executeWorktreeWaveCleanupPlan(plan([entry, e2]), {
         statSync: statGone,
-        execGit: (args) => {
+        execGit: answerPrecheck((args) => {
           const key = args.join(' ');
           if (key === 'worktree list --porcelain') {
             return { exitCode: 0, stdout: pruned ? listAfterPrune : listBoth, stderr: '' };
@@ -2595,7 +2610,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
             return { exitCode: 0, stdout: '', stderr: '' };
           }
           throw new Error(`unexpected git call: ${key}`);
-        },
+        }),
       });
 
       assert.equal(result.entries[0].status, 'merged_removed', 'entry 1 merges');
@@ -2705,7 +2720,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       }],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -2729,7 +2744,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: '', stderr: '' };
         }
         return { exitCode: 0, stdout: '', stderr: '' };
-      },
+      }),
     });
 
     assert.equal(result.ok, true);
@@ -2751,7 +2766,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       }],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -2760,7 +2775,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: 'unrelatedbase', stderr: '' };
         }
         throw new Error(`unexpected git call after rejected base: ${key}`);
-      },
+      }),
     });
 
     assert.equal(result.ok, false);
@@ -2877,7 +2892,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -2927,7 +2942,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: '', stderr: '' };
         }
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false, 'overall ok is false because entry 1 blocked');
     assert.equal(result.entries[0].status, 'blocked');
@@ -2959,7 +2974,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         calls.push(key);
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
@@ -3008,7 +3023,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: '', stderr: '' };
         }
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false, 'overall ok is false because entry 1 blocked');
     assert.equal(result.entries[0].status, 'blocked');
@@ -3040,7 +3055,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -3066,7 +3081,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', stderr: '' };
         }
         throw new Error(`unexpected git call — repoRoot is unrecoverable, entry 2 must not be evaluated: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -3103,7 +3118,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -3135,7 +3150,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           };
         }
         throw new Error(`unexpected git call — repo state is unverified, entry 2 must not be evaluated: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -3169,7 +3184,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -3195,7 +3210,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' };
         }
         throw new Error(`unexpected git call — repo state is unverified, entry 2 must not be evaluated: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -3221,7 +3236,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     // A one-entry gauntlet whose every call before the merge succeeds; callers
     // override the merge and the post-failure calls per row. Unknown calls throw so
     // a row cannot pass by accident on a call it never modelled.
-    return (args) => {
+    return answerPrecheck((args) => {
       const key = args.join(' ');
       if (Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key](args);
       for (const prefix of Object.keys(overrides)) {
@@ -3239,7 +3254,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       if (key === 'worktree remove /repo/.claude/worktrees/agent-a2 --force') return { exitCode: 0, stdout: '', stderr: '' };
       if (key === 'branch -D worktree-agent-a2') return { exitCode: 0, stdout: '', stderr: '' };
       throw new Error(`unexpected git call: ${key}`);
-    };
+    });
   }
 
   const twoEntryPlan = () => ({
@@ -4549,7 +4564,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e3 = makeEntry('a3', 'worktree-agent-a3');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2, e3] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           // HEAD is on the wrong branch — branch_mismatch
@@ -4560,7 +4575,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean3 = cleanEntryResponse(key, e3.branch, e3.worktree_path);
         if (clean3) return clean3;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries.length, 3, 'all three entries must be evaluated');
@@ -4576,7 +4591,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e2 = makeEntry('a2', 'worktree-agent-a2');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4587,7 +4602,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4606,7 +4621,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e2 = makeEntry('a2', 'worktree-agent-a2');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4620,7 +4635,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4641,7 +4656,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       // Stated on both axes the implementation reads: git lists the entry (identity)
       // and the directory stats successfully (present, not removed).
       statSync: () => ({ isDirectory: () => true }),
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === 'worktree list --porcelain') {
           return {
@@ -4675,7 +4690,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4689,7 +4704,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e2 = makeEntry('a2', 'worktree-agent-a2');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4704,7 +4719,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4725,7 +4740,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       // Stated on both axes the implementation reads: git lists the entry (identity)
       // and the directory stats successfully (present, not removed).
       statSync: () => ({ isDirectory: () => true }),
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === 'worktree list --porcelain') {
           return {
@@ -4750,7 +4765,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4763,7 +4778,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e2 = makeEntry('a2', 'worktree-agent-a2');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4780,7 +4795,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4794,7 +4809,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const wtResolved = path.resolve(plan.repoRoot, e1.worktree_path);
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = gitKeyFor(plan.repoRoot, args);
         if (key === `-C ${wtResolved} rev-parse --abbrev-ref HEAD`) {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4811,7 +4826,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
       findSummaryFiles: (worktreePath) => {
         if (path.resolve(plan.repoRoot, worktreePath) === wtResolved) {
           return [path.join(wtResolved, '.planning', 'q1-SUMMARY.md')];
@@ -4835,14 +4850,14 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e3 = makeEntry('a3', 'worktree-agent-a3');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2, e3] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         for (const e of [e1, e2, e3]) {
           const clean = cleanEntryResponse(key, e.branch, e.worktree_path);
           if (clean) return clean;
         }
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, true);
     assert.equal(result.entries.length, 3);

@@ -336,6 +336,9 @@ export interface FencedBlockRecord {
   closeLineIdx: number;
 }
 
+/** One list marker and its padding, directly before a fence run. */
+const LIST_MARKER_BEFORE_FENCE_RE = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) {1,4}(?=[`~])/;
+
 /**
  * Shared low-level fence-scanning engine. Walks `lines` and returns every
  * fenced block found, applying the EXACT SAME CommonMark delimiter rules as
@@ -355,19 +358,34 @@ export interface FencedBlockRecord {
  * line-preserving fenced-line skip detection, instead of carrying a third
  * independent copy of the fence state machine (see that module's doc
  * comment).
+ *
+ * `listMarkerOpeners` (default off, #7119) also lets a line outside any open block
+ * open a fence after one list marker (`- `, `1. `). The marker width then counts as
+ * indentation for that block's closing line.
  */
-export function scanFencedBlocks(lines: string[]): FencedBlockRecord[] {
+export function scanFencedBlocks(
+  lines: string[],
+  { listMarkerOpeners = false }: { listMarkerOpeners?: boolean } = {},
+): FencedBlockRecord[] {
   const blocks: FencedBlockRecord[] = [];
   let open: { char: '`' | '~'; len: number; infoString: string; openLineIdx: number } | null = null;
+  let markerWidth = 0; // of the open block's opening line
 
   for (let i = 0; i < lines.length; i++) {
-    const m = matchFenceDelimiter(lines[i]);
+    let start = 0;
+    if (open !== null) {
+      while (start < markerWidth && lines[i][start] === ' ') start++;
+    } else if (listMarkerOpeners) {
+      start = LIST_MARKER_BEFORE_FENCE_RE.exec(lines[i])?.[0].length ?? 0;
+    }
+    const m = matchFenceDelimiter(lines[i].slice(start));
     if (!m) continue;
 
     if (open === null) {
       // CommonMark §4.5: backtick fence info string must not contain a backtick.
       if (!m.canOpen) continue; // not a valid opener — ordinary content
       open = { char: m.char, len: m.len, infoString: m.trailing.trim(), openLineIdx: i };
+      markerWidth = start;
     } else if (m.closes(open)) {
       blocks.push({
         char: open.char,

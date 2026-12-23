@@ -1165,8 +1165,9 @@ describe('CR-INTEGRATION: workflow integration points', () => {
 
     assert.ok(stepContent.includes('ref.skill == "code-review"'),
       'step 5.75 must carve out ref.skill == "code-review" from the generic step-dispatch contract');
-    assert.ok(/Skill\(skill="gsd-code-review",\s*args="\$\{PHASE_NUMBER\}"\)/.test(stepContent),
-      'step 5.75 must dispatch code-review with an explicit args="${PHASE_NUMBER}", matching code_review_gate\'s invocation — the bare generic Skill(skill="gsd-<ref.skill>") form has no phase argument and code-review.md requires one');
+    // #7110: the phase comes first; the workstream follows it and expands to nothing without --ws.
+    assert.ok(/Skill\(skill="gsd-code-review",\s*args="\$\{PHASE_NUMBER\}\$\{GSD_WS:\+ \$\{GSD_WS\}\}"\)/.test(stepContent),
+      'step 5.75 must dispatch code-review with an explicit args="${PHASE_NUMBER}${GSD_WS:+ ${GSD_WS}}", matching code_review_gate\'s invocation — the bare generic Skill(skill="gsd-<ref.skill>") form has no phase argument and code-review.md requires one');
   });
 
   test('execute-phase.md does NOT contain ls.*REVIEW.md.*head pattern', { skip: !PLUGIN_AVAILABLE ? 'Plugin dir not installed' : false }, () => {
@@ -1268,7 +1269,9 @@ describe('CR-INTEGRATION: workflow integration points', () => {
       return tokens.has('--fix');
     });
     assert.ok(fixInvocation, 'autonomous.md missing Skill(skill="gsd-code-review", args="... --fix ...") invocation');
-    const argTokens = new Set((fixInvocation.args ?? '').split(/\s+/).filter(Boolean));
+    // #7110: the workstream suffix is glued to the last flag and expands to nothing without --ws.
+    const literal = (fixInvocation.args ?? '').replace('${GSD_WS:+ ${GSD_WS}}', '');
+    const argTokens = new Set(literal.split(/\s+/).filter(Boolean));
     assert.ok(argTokens.has('--auto'),
       `autonomous.md gsd-code-review-fix args missing --auto flag; got args="${fixInvocation.args}"`);
   });

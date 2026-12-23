@@ -24,7 +24,7 @@ const CONVERGENCE_WORKFLOW = 'gsd-core/workflows/plan-review-convergence.md';
 
 const INIT_MANAGER_DEREF = 'if [[ "$INIT_MANAGER" == @file:* ]]; then INIT_MANAGER=$(cat "${INIT_MANAGER#@file:}"); fi';
 const STATE_PATH_FROM_INIT = 'STATE_PATH=$(_gsd_field "$INIT_MANAGER" state_path)';
-const SKILL_CONVERGENCE = /Skill\(skill="gsd-plan-review-convergence", args="\$\{PHASE_NUM\} \$\{CONVERGENCE_ARGS\}"\)/;
+const SKILL_CONVERGENCE = /Skill\(skill="gsd-plan-review-convergence", args="\$\{PHASE_NUM\} \$\{CONVERGENCE_ARGS\}\$\{GSD_WS:\+ \$\{GSD_WS\}\}"\)/;
 
 function checkConvergeFlag(ctx) {
   const workflow = ctx.doc(WORKFLOW);
@@ -76,7 +76,7 @@ function checkConvergeFlag(ctx) {
     /Run plan convergence for phase \$\{PHASE_NUM\}: Skill\(skill=\\"gsd-plan-review-convergence\\"/,
     'interactive converge mode should dispatch plan convergence in the background agent',
   );
-  workflow.has(/Skill\(skill="gsd-plan-phase", args="\$\{PHASE_NUM\}"\)/, 'local planning path should remain available for default autonomous runs');
+  workflow.has(/Skill\(skill="gsd-plan-phase", args="\$\{PHASE_NUM\}\$\{GSD_WS:\+ \$\{GSD_WS\}\}"\)/, 'local planning path should remain available for default autonomous runs');
 
   // workflow forwards reviewer flags and max cycles to convergence
   assertConvergeArgsForwarded(workflow, 'workflow');

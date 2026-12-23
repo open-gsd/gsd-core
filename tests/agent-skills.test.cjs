@@ -780,6 +780,22 @@ describe('agent-skills global: prefix', () => {
     assert.ok(r.success, `Command failed: ${r.error}`);
     assert.strictEqual(r.ir.block, '', 'block must be empty for empty global: prefix');
   });
+
+  // #7019: a host such as OpenChamber points OPENCODE_CONFIG at its own run folder.
+  test('OpenCode global: skill resolves when OPENCODE_CONFIG points elsewhere (#7019)', () => {
+    const skillDir = path.join(fakeHome, '.config', 'opencode', 'skills', 'tdd');
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '# tdd\n');
+    writeConfig(tmpDir, { agent_skills: { 'gsd-planner': ['global:tdd'] } });
+
+    const r = runAgentSkillsJson(['agent-skills', 'gsd-planner'], tmpDir, {
+      ...isolatedEnv({ home: fakeHome }),
+      GSD_RUNTIME: 'opencode',
+      OPENCODE_CONFIG: path.join(fakeHome, 'run', 'instances', '1', 'opencode.managed.json'),
+    });
+    assert.ok(r.success, `Command failed: ${r.error}`);
+    assert.ok(r.ir.block.includes('tdd/SKILL.md'), `block must reference the global skill: ${JSON.stringify(r.ir)}`);
+  });
 });
 
 // ─── loadTrustedGlobalRoots unit tests (#52) ──────────────────────────────────

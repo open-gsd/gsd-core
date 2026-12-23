@@ -24588,3 +24588,224 @@ describe('#7010: CLI state add-decision treats frontmatter current_phase null/~ 
     }
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #6922 — a date-only `Last Activity` write (`state update`, `state patch`) keeps
+// the description that shares the body line, and the key derived from it.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('#6922: a date-only Last Activity update keeps the description', () => {
+  const OLD = '2026-01-10';
+  const NEW = '2026-02-20';
+  const DESC = 'Phase 1 complete, transitioned to Phase 2';
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createFixture();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  const statePath = () => path.join(tmpDir, '.planning', 'STATE.md');
+  const readState = () => fs.readFileSync(statePath(), 'utf-8');
+  const readFm = () => frontmatterLib.extractFrontmatter(readState(), statePath());
+  const plain = (date, desc) => `Last activity: ${date} — ${desc}`;
+
+  function seed(line, fmDesc = DESC) {
+    fs.writeFileSync(statePath(), [
+      '---',
+      "gsd_state_version: '1.0'",
+      'status: executing',
+      `last_activity: ${OLD}`,
+      ...(fmDesc ? [`last_activity_desc: ${JSON.stringify(fmDesc)}`] : []),
+      '---',
+      '',
+      '# Project State',
+      '',
+      '## Current Position',
+      '',
+      'Phase: 2 of 3 (Build)',
+      'Plan: 1 of 2 in current phase',
+      'Status: Executing Phase 2',
+      line,
+      '',
+    ].join('\n'));
+  }
+
+  function run(args) {
+    const r = runGsdTools(args, tmpDir);
+    assert.ok(r.success, `${args.join(' ')} failed: ${r.error}`);
+    return JSON.parse(r.output);
+  }
+
+  const update = (value) => run(['state', 'update', 'Last Activity', value]);
+  const assertLine = (line) => assert.ok(splitLines(readState()).includes(line), `missing "${line}" in:\n${readState()}`);
+
+  for (const [label, date] of [['a new date', NEW], ['the same date', OLD]]) {
+    test(`${label} keeps the description in the body and the frontmatter`, () => {
+      seed(plain(OLD, DESC));
+      // Once on the seed, once on a repeat run that changes no body byte.
+      for (const attempt of ['first', 'repeat']) {
+        assert.strictEqual(update(date).updated, true, `${attempt} run`);
+        assertLine(plain(date, DESC));
+        assert.strictEqual(readFm().last_activity_desc, DESC);
+      }
+    });
+  }
+
+  test('a value with its own description replaces both', () => {
+    seed(plain(OLD, DESC));
+    update(`${NEW} — new text`);
+    assertLine(plain(NEW, 'new text'));
+    assert.strictEqual(readFm().last_activity_desc, 'new text');
+  });
+
+  for (const [label, value, date, desc] of [
+    ['a new date', NEW, NEW, DESC],
+    ['the same date', OLD, OLD, DESC],
+    ['a value with its own description', `${NEW} — new text`, NEW, 'new text'],
+  ]) {
+    test(`state patch with ${label} writes the expected description`, () => {
+      seed(plain(OLD, DESC));
+      for (const attempt of ['first', 'repeat']) {
+        const { updated, failed } = run(['state', 'patch', '--Last Activity', value]);
+        assert.ok(updated.includes('Last Activity'), `${attempt} run: ${JSON.stringify(updated)}`);
+        assert.deepStrictEqual(failed, [], `${attempt} run`);
+        assertLine(plain(date, desc));
+        assert.strictEqual(readFm().last_activity_desc, desc);
+      }
+    });
+  }
+
+  test('no description is invented when there is none', () => {
+    seed(`Last activity: ${OLD}`, null);
+    update(NEW);
+    assertLine(`Last activity: ${NEW}`);
+    assert.strictEqual(readFm().last_activity_desc, undefined);
+  });
+
+  for (const value of [NEW, `${NEW} 10:30`, 'today', '']) {
+    test(`every name reported as preserved after writing "${value}" exists on disk`, () => {
+      seed(plain(OLD, DESC));
+      const { preserved } = update(value);
+      const fm = readFm();
+      for (const name of preserved) {
+        const key = name === 'Last Activity Description' ? 'last_activity_desc' : name;
+        assert.ok(Object.prototype.hasOwnProperty.call(fm, key), `${name} is reported preserved but absent`);
+      }
+    });
+  }
+
+  for (const [label, before] of [
+    ['a time', `${OLD} 09:00 — ${DESC}`],
+    ['an en dash', `${OLD} \u2013 ${DESC}`],
+    ['a zoned time', `${OLD}T09:00:00Z — ${DESC}`],
+    ['a UTC time', `${OLD} 09:00 UTC — ${DESC}`],
+    ['a one-digit hour', `${OLD} 9:00 — ${DESC}`],
+    ['an unspaced em dash', `${OLD}—${DESC}`],
+    ['an unspaced en dash', `${OLD}\u2013${DESC}`],
+  ]) {
+    test(`a line with ${label} keeps the description on a date-only update`, () => {
+      seed(`Last activity: ${before}`);
+      assert.strictEqual(update(NEW).updated, true);
+      assertLine(plain(NEW, DESC));
+      assert.strictEqual(readFm().last_activity_desc, DESC);
+    });
+  }
+
+  test('the description comes from the line that is replaced, not from a later one', () => {
+    const archived = 'Last activity: 2025-01-01 — ARCHIVED';
+    seed(`**Last Activity**: ${OLD} — REAL\n\n## Archive\n\n${archived}`, 'REAL');
+    assert.strictEqual(update(NEW).updated, true);
+    assertLine(`**Last Activity**: ${NEW} — REAL`);
+    assertLine(archived);
+  });
+
+  // The body line only: the frontmatter readers do not see this spelling.
+  test('a lone **Last Activity**: line keeps its description', () => {
+    seed(`**Last Activity**: ${OLD} — ${DESC}`);
+    assert.strictEqual(update(NEW).updated, true);
+    assertLine(`**Last Activity**: ${NEW} — ${DESC}`);
+  });
+
+  for (const [command, write] of [
+    ['state update', () => assert.strictEqual(update(NEW).updated, true)],
+    ['state patch', () => assert.deepStrictEqual(run(['state', 'patch', '--Last Activity', NEW]).failed, [])],
+  ]) {
+    test(`${command} reports the write when a fenced example line comes first`, () => {
+      const example = 'Last activity: 2025-01-01 — EXAMPLE';
+      seed(`\`\`\`\n${example}\n\`\`\`\n${plain(OLD, DESC)}`);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        write();
+        assertLine(plain(NEW, DESC));
+        assertLine(example);
+      }
+    });
+  }
+
+  test('a padded date counts as a bare date', () => {
+    seed(plain(OLD, DESC));
+    assert.strictEqual(update(` ${NEW} `).updated, true);
+    assertLine(plain(NEW, DESC));
+    assert.strictEqual(readFm().last_activity_desc, DESC);
+  });
+
+  test('a CRLF file keeps the description on a date-only update', () => {
+    seed(plain(OLD, DESC));
+    fs.writeFileSync(statePath(), readState().replace(/\n/g, '\r\n'));
+    assert.strictEqual(update(NEW).updated, true);
+    assertLine(plain(NEW, DESC));
+    assert.strictEqual(readFm().last_activity_desc, DESC);
+  });
+
+  test('a description holding a second dash, hyphens and a colon is kept byte for byte', () => {
+    const rich = 'Phase 2 — step-3: done -- ok';
+    seed(plain(OLD, rich), rich);
+    update(NEW);
+    assertLine(plain(NEW, rich));
+    assert.strictEqual(readFm().last_activity_desc, rich);
+  });
+
+  for (const [label, line] of [
+    ['bold', (date) => `**Last Activity:** ${date} — ${DESC}`],
+    ['plain', (date) => `Last Activity: ${date} — ${DESC}`],
+    ['table', (date) => `| Field | Value |\n| --- | --- |\n| Last Activity | ${date} — ${DESC} |`],
+  ]) {
+    test(`the ${label} spelling of the line keeps the description`, () => {
+      seed(line(OLD));
+      update(NEW);
+      assertLine(line(NEW).split('\n').pop());
+      assert.strictEqual(readFm().last_activity_desc, DESC);
+    });
+  }
+
+  for (const args of [
+    ['state', 'planned-phase', '--phase', '2', '--name', 'Build', '--plans', '2'],
+    ['state', 'advance-plan'],
+  ]) {
+    test(`${args[1]} keeps the description`, () => {
+      seed(plain(OLD, DESC));
+      run(args);
+      assertLine(plain(OLD, DESC));
+      assert.strictEqual(readFm().last_activity_desc, DESC);
+    });
+  }
+
+  for (const [args, desc] of [
+    [['state', 'complete-phase', '--phase', '2'], 'Phase 2 marked complete'],
+    [['milestone', 'complete', 'v1.0', '--confirm'], 'Milestone v1.0 completed and archived'],
+  ]) {
+    test(`${args[0]} ${args[1]} writes its own description`, () => {
+      seed(plain(OLD, DESC));
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n## Milestone v1.0\n\n### Phase 2: Build\n');
+      // `milestone complete` refuses a ROADMAP phase that was never started.
+      const phaseDir = path.join(tmpDir, '.planning', 'phases', '02-build');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      fs.writeFileSync(path.join(phaseDir, '02-01-PLAN.md'), '# Plan\n');
+      fs.writeFileSync(path.join(phaseDir, '02-01-SUMMARY.md'), '# Summary\n');
+      run(args);
+      assert.strictEqual(readFm().last_activity_desc, desc);
+    });
+  }
+});

@@ -3,14 +3,14 @@
 One gap-closure attempt:
 
 ```
-Skill(skill="gsd-plan-phase", args="${PHASE_NUM} --gaps")
+Skill(skill="gsd-plan-phase", args="${PHASE_NUM} --gaps${GSD_WS:+ ${GSD_WS}}")
 ```
 
 Re-run `init phase-op ${PHASE_NUM}`; if `has_plans` is false, handle_blocker: "Gap closure planning for phase ${PHASE_NUM} did not produce plans." If it printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans.
 
 Re-execute:
 ```
-Skill(skill="gsd-execute-phase", args="${PHASE_NUM} --no-transition")
+Skill(skill="gsd-execute-phase", args="${PHASE_NUM} --no-transition${GSD_WS:+ ${GSD_WS}}")
 ```
 
 Re-read verification status:

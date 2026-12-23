@@ -72,6 +72,29 @@ describe('#2665: live-config hermeticity guard', () => {
     }
   });
 
+  test('OPENCODE_CONFIG does not move OpenCode\'s watched root (#7019)', () => {
+    const extra = tmpRoot();
+    const fakeHome = tmpRoot();
+    const names = ['OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'XDG_CONFIG_HOME', 'HOME', 'USERPROFILE'];
+    const saved = names.map((name) => [name, process.env[name]]);
+    try {
+      for (const name of names) delete process.env[name];
+      process.env.HOME = fakeHome;
+      process.env.USERPROFILE = fakeHome;
+      process.env.OPENCODE_CONFIG = path.join(extra, 'opencode.json');
+      const roots = resolveLiveConfigRoots({ os: { homedir: () => fakeHome } });
+      assert.ok(roots.includes(path.resolve(fakeHome, '.config', 'opencode')), JSON.stringify(roots));
+      assert.ok(!roots.includes(path.resolve(extra)), `the extra file's folder is not a root: ${JSON.stringify(roots)}`);
+    } finally {
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      cleanup(extra);
+      cleanup(fakeHome);
+    }
+  });
+
   test('a clean run produces no violations', () => {
     const root = tmpRoot();
     try {
