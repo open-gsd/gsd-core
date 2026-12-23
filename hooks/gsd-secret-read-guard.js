@@ -4376,7 +4376,7 @@ function assignedMatch(text, check) {
   for (const variant of variants) {
     if (variant === text) continue;
     const fields = split ? [variant, ...variant.split(/\s+/)] : [variant];
-    const found = fields.find((field) => field !== '' && check(field));
+    const found = fields.find((field) => field !== '' && check(field, assignedRefs === 'whole'));
     if (found !== undefined) return found;
   }
   return null;
@@ -4895,10 +4895,9 @@ function curlAtValueOpensSecret(v) {
 // operand is. curl 8.23's `--option=value` is read the same way after the `--name=`
 // (`--form=k=@f`), and as the whole word. The cost is a fail-safe denial where a
 // word is read another way than its option gives it (`-d k=@.env`, a URL's `user@`
-// part, `--form-string f=@.env`, `--data-urlencode n=@.env`), pinned in tests. A
-// value the shell builds when it runs the line, from a variable, a command
-// substitution or a glob (`curl -d @$f`, `curl -T .e*`), is judged as written, as
-// every operand is (Documented gaps); a `${…}` default is expanded (curlWordOpensSecret).
+// part, `--form-string f=@.env`, `--data-urlencode n=@.env`), pinned in tests. A name
+// assigned a literal here (`f=.env; curl -d @$f`) and a `${…}` default are expanded;
+// what else the shell builds (`curl -T .e*`) is judged as written (Documented gaps).
 function curlValueNamesSecret(text) {
   const option = CURL_LONG_OPTION_RE.exec(text);
   return curlWordNamesSecret(text) || (option !== null && curlWordNamesSecret(text.slice(option[0].length)));
@@ -4912,7 +4911,7 @@ function curlValueNamesSecret(text) {
 function curlExpansionMatches(text, check) {
   if (check(text)) return true;
   chargeReader(((text.split('${').length - 1) * text.length) >> 4);
-  const variant = paramVariantsMatch(text, (v) => { chargeReader(v.length); return check(v); });
+  const variant = paramVariantsMatch(text, (v, quoted) => { chargeReader(v.length); return check(v, quoted); });
   if (variant === null) return false;
   if (variant === text) curlOpened = text;
   return true;
@@ -4934,9 +4933,10 @@ function curlWordOpensSecret(text) {
   const word = holdWordBlanks(text, held);
   const heldRe = new RegExp(`[${held.join('')}]`, 'g');
   const restore = (v) => v.replace(heldRe, (c) => ' \t\n'[held.indexOf(c)]);
-  const opened = curlExpansionMatches(word, (v) => {
+  // `quoted`: `v` holds an assigned value in a quoted word, whose blanks cut no field (#6650).
+  const opened = curlExpansionMatches(word, (v, quoted) => {
     const value = restore(v);
-    return curlValueNamesSecret(value) || curlAttachedCertNamesSecret(value) || curlFieldsOpenSecret(v, restore);
+    return curlValueNamesSecret(value) || curlAttachedCertNamesSecret(value) || (!quoted && curlFieldsOpenSecret(v, restore));
   });
   if (opened && curlOpened === word) curlOpened = text;
   return opened;
@@ -5965,7 +5965,8 @@ function expansionMayShift(operands, exempt) {
   for (const k of exempt) if (k > last) last = k;
   const leads = (w) => (LEAD_EXPANSION_RE.test(w.text) && !(w.text.startsWith('~/') && !homeMaySet))
     || (w.text.startsWith('{') && w.globUnquoted);
-  return operands.some((w, k) => (w.leadUnquoted && leads(w)) || (k <= last && w.globUnquoted && !ATTACHED_OPTION_RE.test(w.text)));
+  return operands.some((w, k) => (w.leadUnquoted && leads(w))
+    || (k <= last && (valuesMayShift(w) || (w.globUnquoted && !ATTACHED_OPTION_RE.test(w.text)))));
 }
 
 // #5884: grep-family, ripgrep and jq command lines. Their pattern or program
@@ -7501,6 +7502,8 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     const hit = findSecretRead(sub, depth + 1);
     if (hit) return hit;
   }
+  // #6650: with such a variable or an alias set, an assigned name in a search tool's pattern slot may name a file.
+  const setsParsing = assignedLiterals.size > 0 && setsParsingWords(heads, bySeg, maxSeg, rereads ? joined : null);
   for (let s = 0; s <= maxSeg; s++) {
     const segTokens = bySeg.get(s);
     if (!segTokens) continue;
@@ -7645,13 +7648,13 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     const nameOnly = nameOnlyOperandIndices(base, operands);
     // #6650: an assigned `$x` withdraws the carve-out above, but its value in the pattern slot is still a pattern.
     let patterns = SEARCH_TOOLS.has(base) && sepAfter.get(s) !== '(' ? searchOperandIndices(SEARCH_TOOLS.get(base), operands) : new Set();
-    if (expansionMayShift(operands, patterns)) patterns = new Set();
-    // A script a shell runs is split as before: trap's, watch's or parallel's operand, and any after `-c`.
-    const dashC = SEARCH_TOOLS.has(base) ? -1 : operands.findIndex((o) => DASH_C_RE.test(o.text) || o.text === '--command');
+    if (expansionMayShift(operands, patterns) || setsParsing) patterns = new Set();
+    // A script a shell runs is split as before: trap's, watch's or parallel's operand, and the argument of `-c`.
     for (let k = 0; k < operands.length; k++) {
       if (nameOnly.has(k)) continue;
-      assignedRefs = SCRIPT_OPERAND_BASES.has(base) || (dashC !== -1 && k > dashC) ? 'split'
-        : patterns.has(k) && !valuesMayShift(operands[k]) ? 'none' : wordRefs(operands[k]);
+      const flag = operands[k - (operands[k - 1]?.text === '--' ? 2 : 1)]?.text;
+      const script = SCRIPT_OPERAND_BASES.has(base) || (!SEARCH_TOOLS.has(base) && (DASH_C_RE.test(flag) || flag === '--command'));
+      assignedRefs = script ? 'split' : patterns.has(k) ? 'none' : wordRefs(operands[k]);
       const named = operandSecretMatch(operands[k].text);
       if (named !== null) return secretRead(named[0] !== '@' && curlOperandOpensSecret(base, operands, k) ? curlOpened : named);
       if (curlOperandOpensSecret(base, operands, k)) return secretRead(curlOpened);
