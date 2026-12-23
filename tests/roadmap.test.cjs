@@ -2682,6 +2682,421 @@ describe('regressions: insert missing plan rows (#1163) — adversarial: partial
 });
 
 
+// #6169: `roadmap update-plan-progress` inserts a missing plan row, and rewrites the
+// `**Plans:**` count, inside the SAME level-bounded, fence-aware phase scope that
+// missing-row detection reads. A `####` sub-heading or a `#` line inside a fenced
+// block between the `**Plans:**` summary and the bare `Plans:` list must not end
+// the scope early and strand the row above the sub-heading or fence.
+describe('#6169: plan-row insertion and count rewrite use the detection scope', () => {
+  let tmpDir;
+  let roadmapPath;
+
+  beforeEach(() => {
+    tmpDir = createTempProject('gsd-6169-');
+    roadmapPath = path.join(tmpDir, '.planning', 'ROADMAP.md');
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  function plans(dirName, ...names) {
+    const dir = path.join(tmpDir, '.planning', 'phases', dirName);
+    fs.mkdirSync(dir, { recursive: true });
+    for (const n of names) fs.writeFileSync(path.join(dir, n), `# ${n}\n`);
+  }
+
+  // `opts.phase`/`opts.dir` pick another phase (default 12); `opts.config` writes config.json.
+  let lastOutput;
+  function run(roadmap, planFiles = ['12-01-PLAN.md', '12-02-PLAN.md', '12-03-PLAN.md'], opts = {}) {
+    fs.writeFileSync(roadmapPath, roadmap);
+    if (opts.config) fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify(opts.config));
+    plans(opts.dir || '12-test-phase', ...planFiles);
+    const result = runGsdTools(['roadmap', 'update-plan-progress', opts.phase || '12'], tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    lastOutput = JSON.parse(result.output);
+    return fs.readFileSync(roadmapPath, 'utf-8');
+  }
+
+  const lines = (text) => text.split('\n');
+  const indexOfLine = (text, needle) => lines(text).findIndex((l) => l.includes(needle));
+
+  const phase12 = (middle, tail = '') => [
+    '# ROADMAP',
+    '',
+    '## Milestone v1.0',
+    '',
+    '### Phase 12: Test phase',
+    '',
+    '**Goal**: build something',
+    ...middle,
+    'Plans:',
+    '',
+    '- [ ] 12-01-PLAN.md',
+    '- [ ] 12-02-PLAN.md',
+    '',
+    tail,
+  ].join('\n');
+
+  test('a #### sub-heading between **Plans:** and Plans: sends the row to the Plans: list', () => {
+    const out = run(phase12([
+      '**Plans:** 3 plans',
+      '',
+      '#### Success Criteria',
+      '',
+      '- it works',
+      '',
+    ]));
+    const summary = indexOfLine(out, '**Plans:**');
+    const sub = indexOfLine(out, '#### Success Criteria');
+    const list = lines(out).findIndex((l) => l === 'Plans:');
+    const row = indexOfLine(out, '- [ ] 12-03-PLAN.md');
+    assert.ok(row > list, `row must land after the bare Plans: line\n${out}`);
+    assert.ok(row > sub, `row must not land above the sub-heading\n${out}`);
+    assert.ok(!lines(out)[summary + 1].includes('12-03'), `nothing added under **Plans:**\n${out}`);
+    assert.equal(out.match(/12-03-PLAN\.md/g).length, 1);
+  });
+
+  test('a fenced # comment between **Plans:** and Plans: sends the row to the Plans: list', () => {
+    const out = run(phase12([
+      '**Plans:** 3 plans',
+      '',
+      '```sh',
+      '# run the check',
+      'npm test',
+      '```',
+      '',
+    ]));
+    const summary = indexOfLine(out, '**Plans:**');
+    const fenceClose = lines(out).lastIndexOf('```');
+    const list = lines(out).findIndex((l) => l === 'Plans:');
+    const row = indexOfLine(out, '- [ ] 12-03-PLAN.md');
+    assert.ok(row > list && row > fenceClose, `row must land in the Plans: list, below the fence\n${out}`);
+    assert.ok(!lines(out)[summary + 1].includes('12-03'), `nothing added under **Plans:**\n${out}`);
+  });
+
+  test('a fenced `# Phase N` line inside the phase does not end its scope: count rewritten, row lands in the Plans: list once', () => {
+    const out = run(phase12([
+      '',
+      '```sh',
+      '# Phase 3 check',
+      'npm test',
+      '```',
+      '',
+      '**Plans:** 3 plans',
+      '',
+    ]));
+    const fenceClose = lines(out).lastIndexOf('```');
+    const list = lines(out).findIndex((l) => l === 'Plans:');
+    const row = indexOfLine(out, '- [ ] 12-03-PLAN.md');
+    assert.ok(out.includes('**Plans:** 0/3 plans executed'), `count not rewritten\n${out}`);
+    assert.ok(row > list && list > fenceClose, `row must land in the Plans: list, below the fence\n${out}`);
+    assert.equal(out.match(/12-01-PLAN\.md/g).length, 1, `an existing row was inserted again\n${out}`);
+    assert.equal(out.match(/12-03-PLAN\.md/g).length, 1);
+  });
+
+  test('a **Plans:** count line after a #### sub-heading is rewritten', () => {
+    const out = run([
+      '# ROADMAP',
+      '',
+      '### Phase 12: Test phase',
+      '',
+      '**Goal**: build something',
+      '',
+      '#### Success Criteria',
+      '',
+      '- it works',
+      '',
+      '**Plans:** 3 plans',
+      '',
+      'Plans:',
+      '',
+      '- [ ] 12-01-PLAN.md',
+      '- [ ] 12-02-PLAN.md',
+      '- [ ] 12-03-PLAN.md',
+      '',
+    ].join('\n'));
+    assert.ok(out.includes('**Plans:** 0/3 plans executed'), `count not rewritten\n${out}`);
+  });
+
+  // The phase body handed to the count rewrite starts on the line after the heading,
+  // so a `---` rule there must not be read as a frontmatter fence: one rule alone
+  // (an unterminated fence) and a rule closed by a later one both still get the count.
+  for (const [label, rules] of [['alone', 1], ['closed by a later ---', 2]]) {
+    test(`a **Plans:** count line is rewritten when the line under the heading is a --- rule (${label})`, () => {
+      const out = run([
+        '# ROADMAP',
+        '',
+        '### Phase 12: Test phase',
+        '---',
+        '',
+        '**Goal**: build something',
+        '',
+        '**Plans:** 3 plans',
+        '',
+        ...(rules === 2 ? ['---', ''] : []),
+        'Plans:',
+        '',
+        '- [ ] 12-01-PLAN.md',
+        '- [ ] 12-02-PLAN.md',
+        '- [ ] 12-03-PLAN.md',
+        '',
+      ].join('\n'));
+      assert.ok(out.includes('**Plans:** 0/3 plans executed'), `count not rewritten\n${out}`);
+      assert.equal(out.match(/^---$/gm).length, rules, `the --- rules stay as written\n${out}`);
+    });
+  }
+
+  test('(control) the next phase heading still ends the scope: a sibling phase is byte-unchanged', () => {
+    const roadmap = [
+      '# ROADMAP',
+      '',
+      '### Phase 12: Test phase',
+      '',
+      '**Goal**: build something',
+      '**Plans:** 3 plans',
+      '',
+      '#### Notes',
+      '',
+      '- no list here',
+      '',
+      '### Phase 13: Other phase',
+      '',
+      '**Plans:** 1 plans',
+      '',
+      'Plans:',
+      '',
+      '- [ ] 13-01-PLAN.md',
+      '',
+    ].join('\n');
+    const out = run(roadmap);
+    const tail = (text) => text.slice(text.indexOf('### Phase 13'));
+    assert.equal(tail(out), tail(roadmap), `phase 13 changed\n${out}`);
+    assert.ok(out.includes('- [ ] 12-03-PLAN.md'), `phase 12 still got its rows\n${out}`);
+  });
+
+  test('(control) no bare Plans: in scope falls back to the **Plans:** anchor', () => {
+    const out = run([
+      '# ROADMAP',
+      '',
+      '### Phase 12: Test phase',
+      '',
+      '**Goal**: build something',
+      '**Plans:** 3 plans',
+      '',
+      '#### Success Criteria',
+      '',
+      '- it works',
+      '',
+    ].join('\n'));
+    const summary = indexOfLine(out, '**Plans:**');
+    assert.ok(lines(out)[summary + 1].startsWith('- [ ] 12-01-PLAN.md'), `rows go under **Plans:**\n${out}`);
+    assert.ok(out.includes('- [ ] 12-03-PLAN.md'));
+    assert.ok(indexOfLine(out, '- [ ] 12-03-PLAN.md') < indexOfLine(out, '#### Success Criteria'));
+  });
+
+  test('(control) re-running is idempotent', () => {
+    const first = run(phase12(['**Plans:** 3 plans', '', '#### Success Criteria', '', '- it works', '']));
+    const again = runGsdTools(['roadmap', 'update-plan-progress', '12'], tmpDir);
+    assert.ok(again.success);
+    assert.equal(fs.readFileSync(roadmapPath, 'utf-8'), first);
+  });
+
+  test('a custom phase id (SETUP-2) keeps its directory context: rows and count go to SETUP-2, not numeric Phase 2', () => {
+    const roadmap = [
+      '# ROADMAP',
+      '',
+      '## Milestone v1.0',
+      '',
+      '### Phase 2: Numeric',
+      '',
+      '**Plans:** 1 plans',
+      '',
+      'Plans:',
+      '',
+      '- [ ] 02-01-PLAN.md',
+      '',
+      '### Phase SETUP-2: Setup',
+      '',
+      '**Plans:** 2 plans',
+      '',
+      'Plans:',
+      '',
+      '- [ ] SETUP-2-01-PLAN.md',
+      '',
+    ].join('\n');
+    const out = run(roadmap, ['SETUP-2-01-PLAN.md', 'SETUP-2-02-PLAN.md'], {
+      phase: 'SETUP-2', dir: 'SETUP-2-setup', config: { phase_naming: 'custom' },
+    });
+    const numeric = out.slice(out.indexOf('### Phase 2:'), out.indexOf('### Phase SETUP-2:'));
+    const custom = out.slice(out.indexOf('### Phase SETUP-2:'));
+    assert.equal(numeric, roadmap.slice(roadmap.indexOf('### Phase 2:'), roadmap.indexOf('### Phase SETUP-2:')), `numeric Phase 2 was edited\n${out}`);
+    assert.ok(custom.includes('**Plans:** 0/2 plans executed'), `SETUP-2 count not rewritten\n${out}`);
+    assert.ok(custom.includes('- [ ] SETUP-2-02-PLAN.md'), `SETUP-2 row not inserted\n${out}`);
+    assert.equal(out.match(/SETUP-2-01-PLAN\.md/g).length, 1, `existing SETUP-2 row duplicated\n${out}`);
+  });
+
+  test('(control) a digit-leading custom id (2-core) drops the row of a deleted PLAN file from its own section only', () => {
+    const roadmap = [
+      '# ROADMAP',
+      '',
+      '## Milestone v1.0',
+      '',
+      '### Phase 2: Numeric',
+      '',
+      '**Plans:** 1 plans',
+      '',
+      'Plans:',
+      '',
+      '- [ ] 02-01-PLAN.md',
+      '',
+      '### Phase 2-core: Core',
+      '',
+      '**Plans:** 2 plans',
+      '',
+      'Plans:',
+      '',
+      '- [ ] 2-01-PLAN.md',
+      '- [ ] 2-02-PLAN.md',
+      '',
+    ].join('\n');
+    const coreDir = path.join(tmpDir, '.planning', 'phases', '2-core-setup');
+    fs.mkdirSync(coreDir, { recursive: true });
+    fs.writeFileSync(path.join(coreDir, '.phase-id'), '2-core\n');
+    const out = run(roadmap, ['2-01-PLAN.md'], {
+      phase: '2-core', dir: '2-core-setup', config: { phase_naming: 'custom' },
+    });
+    const numeric = out.slice(out.indexOf('### Phase 2:'), out.indexOf('### Phase 2-core:'));
+    const core = out.slice(out.indexOf('### Phase 2-core:'));
+    assert.equal(numeric, roadmap.slice(roadmap.indexOf('### Phase 2:'), roadmap.indexOf('### Phase 2-core:')), `numeric Phase 2 was edited\n${out}`);
+    assert.ok(!core.includes('2-02-PLAN.md'), `stale 2-core row not dropped\n${out}`);
+    assert.ok(core.includes('- [ ] 2-01-PLAN.md'), `live 2-core row lost\n${out}`);
+  });
+
+  test('a `# Phase 12` level-1 heading is a writable target and receives its rows', () => {
+    const out = run(['# Phase 12: Test phase', '', '**Plans:** 3 plans', '', 'Plans:', '', '- [ ] 12-01-PLAN.md', ''].join('\n'));
+    assert.equal(lastOutput.updated, true, JSON.stringify(lastOutput));
+    assert.ok(out.includes('- [ ] 12-02-PLAN.md') && out.includes('- [ ] 12-03-PLAN.md'), out);
+  });
+
+  test('a bracket-prefixed `### [v1.0] Phase 12` heading is a writable target and receives its rows', () => {
+    const out = run(['# ROADMAP', '', '### [v1.0] Phase 12: Test phase', '', '**Plans:** 3 plans', '', 'Plans:', '', '- [ ] 12-01-PLAN.md', ''].join('\n'));
+    assert.equal(lastOutput.updated, true, JSON.stringify(lastOutput));
+    assert.ok(out.includes('- [ ] 12-02-PLAN.md') && out.includes('- [ ] 12-03-PLAN.md'), out);
+  });
+
+  test('a phase heading that exists only inside a fenced block is not a target: declines, file unchanged', () => {
+    const roadmap = ['# ROADMAP', '', '```md', '### Phase 12: Test phase', '', 'Plans:', '', '- [ ] 12-01-PLAN.md', '```', ''].join('\n');
+    const out = run(roadmap);
+    assert.equal(lastOutput.updated, false, JSON.stringify(lastOutput));
+    assert.equal(lastOutput.reason, 'missing_phase_details');
+    assert.equal(out, roadmap);
+  });
+
+  test('(control) a nested sub-section with its own **Plans:** line: the first **Plans:** in the phase is rewritten, the nested one is left alone', () => {
+    const out = run([
+      '# ROADMAP', '', '### Phase 12: Test phase', '', '**Plans:** 3 plans', '',
+      '#### Details', '', '**Plans:** stale nested', '', 'Plans:', '', '- [ ] 12-01-PLAN.md', '- [ ] 12-02-PLAN.md', '',
+    ].join('\n'));
+    assert.ok(out.includes('**Plans:** 0/3 plans executed'), out);
+    assert.ok(out.includes('**Plans:** stale nested'), `nested field rewritten\n${out}`);
+    assert.equal(out.match(/\*\*Plans:\*\*/g).length, 2);
+  });
+
+  test('a bare `Plans:` line in a nested sub-section is the preferred insertion anchor over the **Plans:** summary', () => {
+    const out = run([
+      '# ROADMAP', '', '### Phase 12: Test phase', '', '**Plans:** 3 plans', '',
+      '#### Notes', '', 'Plans: see the notes above', '',
+    ].join('\n'));
+    const anchor = indexOfLine(out, 'Plans: see the notes above');
+    assert.ok(lines(out)[anchor + 1].startsWith('- [ ] 12-01-PLAN.md'), `rows go under the bare Plans: line\n${out}`);
+    assert.ok(lines(out)[indexOfLine(out, '**Plans:**') + 1] === '', `nothing added under **Plans:**\n${out}`);
+  });
+
+  test('(control) an unterminated fence in a sub-section after the Plans: list does not stop the count rewrite or the row insertion', () => {
+    const out = run([
+      '# ROADMAP', '', '### Phase 12: Test phase', '', '**Plans:** 3 plans', '', 'Plans:', '', '- [ ] 12-01-PLAN.md', '',
+      '#### Notes', '', '```sh', 'npm test', '',
+    ].join('\n'));
+    assert.ok(out.includes('**Plans:** 0/3 plans executed'), out);
+    assert.ok(out.includes('- [ ] 12-03-PLAN.md'), out);
+  });
+
+  test('a `Plans:` line inside a fence is not the list: rows go under the **Plans:** summary', () => {
+    const fence = ['```md', '# x', 'Plans:', '```'];
+    const out = run(['# ROADMAP', '', '### Phase 12: Test phase', '', '**Plans:** 3 plans', '- [ ] 12-01-PLAN.md', '', '#### Example', '', ...fence, ''].join('\n'));
+    assert.ok(out.includes(`\n${fence.join('\n')}\n`), `the fence must be unchanged\n${out}`);
+    assert.ok(indexOfLine(out, '- [ ] 12-02-PLAN.md') < indexOfLine(out, '#### Example'), out);
+    assert.ok(indexOfLine(out, '- [ ] 12-03-PLAN.md') < indexOfLine(out, '#### Example'), out);
+  });
+
+  test('a plain `Plans:` count inside a fence is left alone, and the real one keeps its comment', () => {
+    const out = run(['# ROADMAP', '', '### Phase 12: Test phase', '', '```md', 'Plans: 9 plans', '```', '', 'Plans: 3 plans <!-- keep -->', ''].join('\n'));
+    assert.ok(lines(out).includes('Plans: 9 plans'), out);
+    assert.ok(lines(out).includes('Plans: 0/3 plans executed <!-- keep -->'), out);
+  });
+
+  test('a ragged table under a sub-heading does not block the count rewrite', () => {
+    const out = run(phase12(['**Plans:** 3 plans', ''], ['#### Notes', '', '| a | b |', '|---|---|', '| 1 |', ''].join('\n')));
+    assert.ok(lines(out).includes('**Plans:** 0/3 plans executed'), out);
+  });
+
+  for (const heading of ['#### Phase 12 Success Criteria', '#### Phase goals']) {
+    test(`the phase's own sub-heading \`${heading}\` does not end its scope`, () => {
+      const out = run(phase12(['**Plans:** 3 plans', '', heading, '', '- it works', '']));
+      assert.equal(lines(out).filter((l) => l.includes('12-01-PLAN.md')).length, 1, `12-01 must not be inserted twice\n${out}`);
+      assert.ok(indexOfLine(out, '12-03-PLAN.md') > indexOfLine(out, heading), out);
+    });
+  }
+
+  test('(control) a deeper heading of another phase still ends the scope', () => {
+    for (const heading of ['#### Phase 13: Next', '#### Phase AUTH: Login']) {
+      const out = run(`# ROADMAP\n\n### Phase 12: Test phase\n\n**Plans:** 3 plans\n\n${heading}\n\nPlans:\n`);
+      assert.ok(indexOfLine(out, '12-03-PLAN.md') < indexOfLine(out, heading), out);
+    }
+  });
+
+  // Ticks and drops read the scope detection and insertion read, so a list past a fenced `# Phase` line gets all four.
+  test('past a fenced `# Phase N` line, completed rows are ticked and the row of a deleted plan is dropped', () => {
+    plans('12-test-phase', '12-01-SUMMARY.md', '12-03-SUMMARY.md');
+    const roadmap = phase12(['**Plans:** 3 plans', '', '```bash', '# Phase 3 check', '```', '']).replace('- [ ] 12-02-PLAN.md', '- [ ] 12-02-PLAN.md\n- [ ] 12-09-PLAN.md');
+    const out = run(roadmap);
+    const rows = lines(out).filter((l) => l.startsWith('- ['));
+    assert.deepEqual([...rows].sort(), ['- [ ] 12-02-PLAN.md', '- [x] 12-01-PLAN.md', '- [x] 12-03-PLAN.md'], out);
+  });
+
+  test('a CRLF roadmap gets the row in the `Plans:` list and one line-ending style', () => {
+    const out = run(phase12(['**Plans:** 3 plans', '', '#### Success Criteria', '', '- it works', '']).replace(/\n/g, '\r\n'));
+    assert.equal(new Set(out.match(/\r?\n/g)).size, 1, JSON.stringify(out));
+    assert.ok(indexOfLine(out, '12-03-PLAN.md') > indexOfLine(out, 'Success Criteria'), out);
+    assert.ok(out.includes('**Plans:** 0/3 plans executed'), out);
+  });
+
+  test('`###Phase 12` with no space is not a Markdown heading: declines, file unchanged', () => {
+    const roadmap = '# ROADMAP\n\n###Phase 12: Test phase\n\n**Plans:** 3 plans\n';
+    assert.equal(run(roadmap), roadmap);
+    assert.equal(lastOutput.updated, false);
+  });
+
+  test('(control) a phase absent from ROADMAP.md is a no-op: declines, file unchanged', () => {
+    const roadmap = ['# ROADMAP', '', '### Phase 13: Other phase', '', '**Plans:** 1 plans', '', 'Plans:', '', '- [ ] 13-01-PLAN.md', ''].join('\n');
+    const out = run(roadmap);
+    assert.equal(lastOutput.updated, false, JSON.stringify(lastOutput));
+    assert.equal(out, roadmap);
+  });
+
+  test('(control) a decimal phase 2.1 writes its own section and leaves phase 2 byte-unchanged', () => {
+    const roadmap = [
+      '# ROADMAP', '', '### Phase 2: Whole', '', '**Plans:** 1 plans', '', 'Plans:', '', '- [ ] 02-01-PLAN.md', '',
+      '### Phase 2.1: Sub', '', '**Plans:** 1 plans', '', 'Plans:', '', '- [ ] 02.1-01-PLAN.md', '',
+    ].join('\n');
+    const out = run(roadmap, ['02.1-01-PLAN.md', '02.1-02-PLAN.md'], { phase: '2.1', dir: '02.1-sub' });
+    const whole = (text) => text.slice(text.indexOf('### Phase 2:'), text.indexOf('### Phase 2.1:'));
+    assert.equal(whole(out), whole(roadmap));
+    assert.ok(out.slice(out.indexOf('### Phase 2.1:')).includes('- [ ] 02.1-02-PLAN.md'), out);
+  });
+});
+
 describe('#5483: update-plan-progress ticks only the active milestone row', () => {
   let tmpDir;
   let roadmapPath;
