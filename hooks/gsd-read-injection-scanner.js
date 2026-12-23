@@ -24,6 +24,8 @@
 const path = require('path');
 const { HOOK_ON_CRASH, allow, crash } = require('./lib/hook-exit.js');
 const { readConfigFileBounded, projectConfigPath } = require('./lib/config-read.js');
+// Shared with gsd-prompt-guard.js (#6724); tests/invisible-char-parity.test.cjs holds it to src/security.cts.
+const { listInvisibleChars } = require('./lib/invisible-chars.js');
 
 // This is a PostToolUse advisory scanner over content the tool call already
 // returned; a crash while scanning must not retroactively block that Read/
@@ -219,6 +221,11 @@ function normalizeKimiPayload(data) {
   return data;
 }
 
+function isTagBlockChar(ch) {
+  const cp = ch.codePointAt(0);
+  return cp >= 0xE0000 && cp <= 0xE007F;
+}
+
 let inputBuf = '';
 const stdinTimeout = setTimeout(() => allow(undefined), 5000);
 process.stdin.setEncoding('utf8');
@@ -299,18 +306,16 @@ process.stdin.on('end', () => {
       }
     }
 
-    // Invisible Unicode (zero-width, RTL override, soft hyphen, BOM)
-    if (/[\u200B-\u200F\u2028-\u202F\uFEFF\u00AD\u2060-\u2069]/.test(content)) {
+    // Invisible Unicode (zero-width, RTL override, soft hyphen, BOM), listed once from the
+    // definition shared via hooks/lib/invisible-chars.js (#6724).
+    const invisibles = listInvisibleChars(content);
+    if (invisibles.some(ch => !isTagBlockChar(ch))) {
       findings.push({ ruleId: RULE_IDS.INVISIBLE_UNICODE, match: null });
     }
 
     // Unicode tag block U+E0000–E007F (invisible instruction injection vector)
-    try {
-      if (/[\u{E0000}-\u{E007F}]/u.test(content)) {
-        findings.push({ ruleId: RULE_IDS.UNICODE_TAG_BLOCK, match: null });
-      }
-    } catch {
-      // Engine does not support Unicode property escapes — skip this check
+    if (invisibles.some(isTagBlockChar)) {
+      findings.push({ ruleId: RULE_IDS.UNICODE_TAG_BLOCK, match: null });
     }
 
     if (findings.length === 0) {
