@@ -774,21 +774,30 @@ const frontmatterEnd = (content: string): number => locateFrontmatterFence(conte
  * for which milestone is active, so document order is the pinned tie-break.
  */
 function selectQuickTasksSection(stateContent: string): Section | null {
+  const sections = quickTasksSections(stateContent);
+  return sections.find((section) => quickTasksTableOf(section) !== null) ?? sections[0] ?? null;
+}
+
+/** Every heading-matching section in document order, bounded as above; none starts in the frontmatter (#6532). */
+function quickTasksSections(stateContent: string): Section[] {
   const bodyStart = frontmatterEnd(stateContent);
-  const candidates = collectSections(stateContent, (h: HeadingToken) => h.offset >= bodyStart && isQuickTasksHeading(h));
-  if (candidates.length === 0) return null;
+  return collectSections(stateContent, (h: HeadingToken) => h.offset >= bodyStart && isQuickTasksHeading(h))
+    .map((cand) => collectSection(stateContent, (h: HeadingToken) => h.offset === cand.heading.offset))
+    .filter((section): section is Section => section !== null);
+}
 
-  const boundedOf = (cand: Section): Section | null =>
-    collectSection(stateContent, (h: HeadingToken) => h.offset === cand.heading.offset);
+/** The section's table when it has a recognized Quick Tasks schema. */
+function quickTasksTableOf(section: Section): MarkdownTable | null {
+  const parsed = parseMarkdownTable(section.body);
+  return parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks' ? parsed.value : null;
+}
 
-  const firstBounded = boundedOf(candidates[0]);
-  for (const cand of candidates) {
-    const bounded = boundedOf(cand);
-    if (!bounded) continue;
-    const parsed = parseMarkdownTable(bounded.body);
-    if (parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks') return bounded;
-  }
-  return firstBounded;
+/**
+ * The rows of every recognized Quick Tasks table, an older milestone's section
+ * included: what "STATE.md already has this task's row" is judged on (#6532).
+ */
+export function quickTaskRows(stateContent: string): Record<string, string>[] {
+  return quickTasksSections(stateContent).flatMap((section) => quickTasksTableOf(section)?.rows ?? []);
 }
 
 /** Fields needed to render one "Quick Tasks Completed" row (schema-driven). */

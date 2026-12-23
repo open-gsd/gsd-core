@@ -8,13 +8,15 @@ value as `$TASK_FILE`. Otherwise the remaining, non-flag text of `$ARGUMENTS`
 IS the inline task list (a bulleted/numbered list, ≥2 items — the same
 grammar `parseTaskList` enforces).
 
-**Store the batch's modes (#6532).** Every `--resume` of this batch uses them, so pass the set the run uses to `create` (canonical order: `research`, then `validate`):
+**Store the batch's modes (#6532).** Every `--resume` of this batch uses them, so pass the set the run uses to `create` (canonical order: `research`, then `validate`). A new shell call has neither variable: assign both, as Step 1 printed them, before this block, and run it in one call with the create block below:
 ```bash
-QB_OPTIONS_JSON='{"modes":[]}'
-if [ "$RESEARCH_MODE" = true ] && [ "$VALIDATE_MODE" = true ]; then QB_OPTIONS_JSON='{"modes":["research","validate"]}'
-elif [ "$RESEARCH_MODE" = true ]; then QB_OPTIONS_JSON='{"modes":["research"]}'
-elif [ "$VALIDATE_MODE" = true ]; then QB_OPTIONS_JSON='{"modes":["validate"]}'
-fi
+case "${RESEARCH_MODE-}:${VALIDATE_MODE-}" in
+  true:true) QB_OPTIONS_JSON='{"modes":["research","validate"]}' ;;
+  true:false) QB_OPTIONS_JSON='{"modes":["research"]}' ;;
+  false:true) QB_OPTIONS_JSON='{"modes":["validate"]}' ;;
+  false:false) QB_OPTIONS_JSON='{"modes":[]}' ;;
+  *) echo "ERROR: RESEARCH_MODE and VALIDATE_MODE must be true or false, as Step 1 printed them. No batch was created: assign both and run this block again." >&2; exit 1 ;;
+esac
 ```
 
 If `$TASK_FILE` is set:
@@ -42,8 +44,9 @@ if [[ "$QB_CREATE_JSON" == @file:* ]]; then QB_CREATE_JSON=$(cat "${QB_CREATE_JS
 ```
 
 **If `$QB_CREATE_RC` is non-zero:** the task list failed to parse (fewer than
-2 items — row 2/12) or the dependency DAG was invalid. Print the CLI's error
-message verbatim and STOP. Do not dispatch anything.
+2 items — row 2/12), the dependency DAG was invalid, or `$QB_OPTIONS_JSON` was
+not set in that shell call (`--options` is not valid JSON: run both blocks in one
+call). Otherwise print the CLI's error message verbatim and STOP. Do not dispatch anything.
 
 **Otherwise:** parse `$QB_CREATE_JSON` for `batchId` and `manifest` (every
 item starts `pending`, wave `0` — no dependency/file-overlap signal exists

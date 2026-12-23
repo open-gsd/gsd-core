@@ -632,10 +632,8 @@ describe('#6530 hasLegacyQuickTaskRow', () => {
   });
 });
 
-// Minor 4 of the 2026-11-27 review: hasLegacyQuickTaskRow repeats hasQuickTaskRow's section, table
-// and schema resolution (src/quick-batch.cts is frozen for this branch by row 48 of
-// tests/gsd-quick-batch-quick-regression.test.cjs). Over generated STATE.md files where every row's
-// Directory cell names `<#>-task`, the two must agree for every id.
+// hasLegacyQuickTaskRow and hasQuickTaskRow judge the same rows (`quickTaskRows`). Over generated
+// STATE.md files where every row's Directory cell names `<#>-task`, the two must agree for every id.
 describe('#6530 hasLegacyQuickTaskRow agrees with hasQuickTaskRow', () => {
   test('(control) property: same answer on any STATE.md when each row names its own directory', () => {
     const dirOf = (id) => `${id}-task`;

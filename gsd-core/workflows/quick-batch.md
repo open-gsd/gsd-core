@@ -53,7 +53,7 @@ fi
 if [[ "$QB_PARSE_JSON" == @file:* ]]; then QB_PARSE_JSON=$(cat "${QB_PARSE_JSON#@file:}"); fi
 ```
 
-Parse `$QB_PARSE_JSON` for `jobs` (`"auto"` or an integer), `validate` (bool), `research` (bool), `resume` (batch id or null). Store as `$JOBS`, `$VALIDATE_MODE`, `$RESEARCH_MODE`, `$RESUME_BATCH_ID`. These two mode variables are the invocation's flags only; the init block below replaces them with the modes the run uses (#6532).
+Parse `$QB_PARSE_JSON` for `jobs` (`"auto"` or an integer), `validate` (bool), `research` (bool), `resume` (batch id or null). Store as `$JOBS`, `$VALIDATE_MODE`, `$RESEARCH_MODE`, `$RESUME_BATCH_ID` (empty for null). A new shell call has none of them, so assign the last three before the init block, which stops without them. These two mode variables are the invocation's flags only; the init block below replaces them with the modes the run uses (#6532).
 
 Extract the raw task-list text / `--file <path>` from the `<arguments>` block (everything that is not `--jobs <v>`, `--validate`, `--research`, `--resume <id>`, or `--file <path>`'s own flag pair).
 
@@ -64,6 +64,10 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
+case "${VALIDATE_MODE-}:${RESEARCH_MODE-}:${RESUME_BATCH_ID+set}" in
+  true:true:set|true:false:set|false:true:set|false:false:set) ;;
+  *) echo "ERROR: assign VALIDATE_MODE and RESEARCH_MODE (true or false) and RESUME_BATCH_ID (empty for a new batch) from parse-args' result, then run this block again." >&2; exit 1 ;;
+esac
 VALIDATE_PARAM=""; if [ "$VALIDATE_MODE" = true ]; then VALIDATE_PARAM="--validate"; fi
 RESEARCH_PARAM=""; if [ "$RESEARCH_MODE" = true ]; then RESEARCH_PARAM="--research"; fi
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
@@ -84,7 +88,7 @@ AGENT_SKILLS_RESEARCHER=$(gsd_run query agent-skills gsd-phase-researcher ${GSD_
 
 The two printed values are the run's modes; every later step uses them, not the flags.
 
-**If the block exits non-zero:** print the CLI's error verbatim and STOP — the resume named an unknown or corrupt batch, one of another workstream, or mode flags that differ from the modes the batch was created with (the error says which). Do not dispatch anything. Init output with no `modes` array (not JSON, or an older `gsd-tools`) stops the block too.
+**If the block exits non-zero:** when it says to assign a variable, do that and run it again. Otherwise print the CLI's error verbatim and STOP — the resume named an unknown or corrupt batch, one of another workstream, or mode flags that differ from the modes the batch was created with (the error says which). Do not dispatch anything. Init output with no `modes` array (not JSON, or an older `gsd-tools`) stops the block too.
 
 Parse `$INIT` for: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `researcher_model`, `commit_docs`, `quick_dir`, `quick_batches_dir`, `roadmap_exists`, `planning_exists`.
 

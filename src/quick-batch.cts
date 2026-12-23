@@ -25,8 +25,9 @@
  *     PRE-NORMALIZED `planned_files` (normalization happens at THIS module's
  *     boundary, never inside the Phase 2 helper — its own design lock).
  *
- * `BATCH.json` lives at `.planning/quick-batches/<batch-id>/BATCH.json` — a
- * SIBLING of `.planning/quick/`, never inside it, so `scanQuickTasks`
+ * `BATCH.json` lives at `.planning/quick-batches/<batch-id>/BATCH.json`, or
+ * for a run in a workstream under `.planning/workstreams/<name>/` (ADR-1239) — a
+ * SIBLING of that scope's `quick/`, never inside it, so `scanQuickTasks`
  * (src/audit.cts) never misreads a batch manifest as a broken quick task.
  *
  * ADR-457 build-at-publish: compiled by tsc to gsd-core/bin/lib/quick-batch.cjs.
@@ -37,13 +38,10 @@ import path from 'node:path';
 import { requireSafePath, safeJsonParse, PathAcceptance } from './security.cjs';
 import {
   appendQuickTaskRow,
-  parseMarkdownTable,
-  matchTableSchema,
+  quickTaskRows,
   ensureQuickTasksSection,
 } from './markdown-table.cjs';
 import type { Result } from './write-set.cjs';
-import { collectSections } from './markdown-sectionizer.cjs';
-import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { posixNormalize, platformWriteSync, toPosixPath } from './shell-command-projection.cjs';
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
@@ -52,6 +50,9 @@ import planningWorkspace = require('./planning-workspace.cjs');
 const {
   withPlanningLock, planningDir, planningRoot, planningPaths, quickDirFrom, resolveEnvWorkstream, listAvailableWorkstreams, isPlanningSegment,
 } = planningWorkspace;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6532: `export =` module, as above
+import activeWorkstreamStore = require('./active-workstream-store.cjs');
+const { rootAccess } = activeWorkstreamStore;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import fileOverlapPartitioner = require('./file-overlap-partitioner.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -613,12 +614,15 @@ function resolveBatchModes(
   ctx: ProjectContext,
   batchId: string,
   flagModes: string[],
-): Result<{ modes: string[]; stored: boolean }> | DetailedFailure {
+): Result<{ modes: string[]; stored: boolean; scope: string | null }> | DetailedFailure {
   requireProjectContext(ctx, 'resolveBatchModes');
-  const loaded = loadBatch(ctx, batchId);
+  const found = findBatchScope(ctx, batchId);
+  if (!found.ok) return found;
+  const scope = found.value;
+  const loaded = loadBatchIn(ctx, batchId, scope);
   if (!loaded.ok) return loaded;
   const stored = readBatchModes(loaded.value);
-  if (stored === null) return { ok: true, value: { modes: flagModes, stored: false } };
+  if (stored === null) return { ok: true, value: { modes: flagModes, stored: false, scope } };
   if (flagModes.length > 0 && flagModes.join(',') !== stored.join(',')) {
     return {
       ok: false,
@@ -629,7 +633,7 @@ function resolveBatchModes(
       given_modes: flagModes,
     };
   }
-  return { ok: true, value: { modes: stored, stored: true } };
+  return { ok: true, value: { modes: stored, stored: true, scope } };
 }
 
 // ─── BATCH.json creation ────────────────────────────────────────────────────────
@@ -644,8 +648,9 @@ function batchManifestPath(ctx: ProjectContext, batchId: string, ws?: string | n
  * collision-free quick ids (one for the batch itself, one per item) and
  * durably writes `BATCH.json` — all inside ONE `withPlanningLock` transaction,
  * so concurrent `createBatch` calls can never collide (#3675 design lock).
- * `BATCH.json` lives at `.planning/quick-batches/<batch-id>/BATCH.json`, a
- * SIBLING of `.planning/quick/` — never inside it (scanQuickTasks safety).
+ * `BATCH.json` lives at `quick-batches/<batch-id>/BATCH.json` in the run's
+ * scope (the root `.planning/`, or its workstream), a SIBLING of that scope's
+ * `quick/` — never inside it (scanQuickTasks safety).
  */
 function createBatch(
   ctx: ProjectContext,
@@ -1006,9 +1011,18 @@ function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManif
   return scope.ok ? loadBatchIn(ctx, batchId, scope.value) : scope;
 }
 
-/** How an error names a scope: the root, or a workstream. */
-function scopeLabel(ws: string | null): string {
-  return ws === null ? 'the root .planning/ (run without --ws)' : `workstream ${ws} (run with --ws ${ws})`;
+/**
+ * How an error names a scope and the way there: `--ws` for a workstream. The
+ * root has no flag, and a run without `--ws` still takes its workstream from
+ * GSD_WORKSTREAM or a stored pointer, so `access` names what is in the way.
+ */
+function scopeLabel(ws: string | null, access: ReturnType<typeof rootAccess>): string {
+  if (ws !== null) return `workstream ${ws} (run with --ws ${ws})`;
+  const first: string[] = [];
+  if (access.clear_argv) first.push(`run \`${access.clear_argv.join(' ')}\``);
+  if (access.remove_file) first.push(`delete ${access.remove_file}, the marker that sessions without a workstream of their own inherit`);
+  return `the root .planning/ (${first.map((step) => `${step}; `).join('')}`
+    + `${first.length > 0 ? 'then ' : ''}run without --ws and with ${access.unset_env.join(', ')} unset)`;
 }
 
 /**
@@ -1022,7 +1036,9 @@ function scopeLabel(ws: string | null): string {
  * stored modes in the one other scope that has the id and keeps it, its lock and its STATE.md rows
  * there, as before. A batch with stored modes belongs to the scope it was
  * created in: a run in another one is refused, with the places that hold the id
- * as `batch_locations`.
+ * as `batch_locations` and, when the root is one, the steps there as
+ * `root_access`. A batch in one other scope that does not load is refused with
+ * that failure as well (`load_error`), since the way there would only lead to it.
  */
 function findBatchScope(ctx: ProjectContext, batchId: string): Result<string | null> | DetailedFailure {
   if (typeof batchId !== 'string' || batchId === '' || !SAFE_BATCH_ID_RE.test(batchId)) {
@@ -1034,17 +1050,21 @@ function findBatchScope(ctx: ProjectContext, batchId: string): Result<string | n
   const others = [null, ...listAvailableWorkstreams(ctx).filter(isPlanningSegment).sort()]
     .filter((ws) => ws !== own && fs.existsSync(batchManifestPath(ctx, batchId, ws)));
   if (others.length === 0) return { ok: true, value: own }; // the load reports it as missing
-  // More than one place is never guessed between, whatever the copies hold.
-  if (own !== null && others.length === 1) {
-    const loaded = loadBatchIn(ctx, batchId, others[0]);
-    if (loaded.ok && readBatchModes(loaded.value) === null) return { ok: true, value: others[0] };
-  }
-  return {
+  const access = rootAccess(ctx);
+  const elsewhere: DetailedFailure = {
     ok: false,
     reason: `no BATCH.json found for batch ${batchId} in ${own === null ? 'the root .planning/' : `workstream ${own}`}; `
-      + `it is in ${others.map(scopeLabel).join(' and in ')}`,
+      + `it is in ${others.map((ws) => scopeLabel(ws, access)).join(' and in ')}`,
     batch_locations: others,
+    ...(others.includes(null) ? { root_access: access } : {}),
   };
+  // More than one place is never guessed between, whatever the copies hold.
+  if (others.length > 1) return elsewhere;
+  const loaded = loadBatchIn(ctx, batchId, others[0]);
+  if (!loaded.ok) {
+    return { ...loaded, ...elsewhere, reason: `${elsewhere.reason}, and does not load there: ${loaded.reason}`, load_error: loaded.reason };
+  }
+  return own !== null && readBatchModes(loaded.value) === null ? { ok: true, value: others[0] } : elsewhere;
 }
 
 /** `loadBatch` in one scope; `batchId` has passed `findBatchScope`. */
@@ -1071,28 +1091,16 @@ function loadBatchIn(ctx: ProjectContext, batchId: string, ws: string | null): R
 
 // ─── Exactly-once STATE.md completion ───────────────────────────────────────────
 
-const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
-
 /**
  * Idempotency check backing exactly-once STATE completion: does a "Quick
  * Tasks Completed" table row already carry this `quickId` in its `#` column?
- * Mirrors `appendQuickTaskRow`'s own section/table resolution (heading match
- * -> parseMarkdownTable -> matchTableSchema) without modifying it, so the two
- * can never silently diverge on what counts as "the" Quick Tasks table.
+ * `quickTaskRows` and `appendQuickTaskRow` share one section rule
+ * (src/markdown-table.cts), so the two cannot diverge on what counts as a
+ * Quick Tasks table.
  */
 function hasQuickTaskRow(stateContent: string, quickId: string): boolean {
   if (!stateContent) return false;
-  const sections = collectSections(stateContent, (h: HeadingToken) => QUICK_TASKS_HEADING_RE.test(h.text.trim()));
-  for (const section of sections) {
-    const parsed = parseMarkdownTable(section.body);
-    if (!parsed.ok) continue;
-    const match = matchTableSchema(parsed.value.columns);
-    if (!match || match.id !== 'QuickTasks') continue;
-    for (const row of parsed.value.rows) {
-      if (row['#'] === quickId) return true;
-    }
-  }
-  return false;
+  return quickTaskRows(stateContent).some((row) => row['#'] === quickId);
 }
 
 interface CompleteQuickItemFields {

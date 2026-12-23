@@ -1855,6 +1855,8 @@ function cmdInitQuickBatch(
     const resolved = quickBatchMod.resolveBatchModes(ctx, options['resume'], flagModes);
     if (resolved.ok) {
       modes = resolved.value.modes;
+      // An older `--ws` batch can be in another scope than the run's own.
+      result['quick_batches_dir'] = toPosixPath(path.join(planningDir(ctx, resolved.value.scope), 'quick-batches'));
     } else {
       const { ok: _ok, reason, ...extra } = resolved;
       error(reason, ERROR_REASON.USAGE, extra);
