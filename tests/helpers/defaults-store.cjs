@@ -3,7 +3,7 @@
 /**
  * #5681 — a temp GSD_HOME holding the global defaults store,
  * `$GSD_HOME/.gsd/defaults.json`, for the config-save-defaults and
- * new-project suites (`tests/config.test.cjs`, `tests/config.platform.test.cjs`).
+ * new-project suites (`tests/config.test.cjs`, `tests/config.process.test.cjs`).
  *
  * `contents` is written as it is when a string, else as JSON; `undefined`
  * writes no file. The `.gsd/` directory is made whenever a file is written,
