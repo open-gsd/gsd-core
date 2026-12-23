@@ -24,7 +24,8 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
-  migrateQuickTasksTable, parseMarkdownTable, matchTableSchema, TABLE_SCHEMAS, appendQuickTaskRow, findTableBySchema, findTableWithColumns, updateTableCell, deleteTableRow, resetQuickTaskRows, QUICK_TASKS_SECTION_ABSENT } = require('../gsd-core/bin/lib/markdown-table.cjs');
+  migrateQuickTasksTable, parseMarkdownTable, matchTableSchema, TABLE_SCHEMAS, appendQuickTaskRow, findTableBySchema, findTableWithColumns, updateTableCell, deleteTableRow, resetQuickTaskRows, ensureQuickTasksSection, QUICK_TASKS_SECTION_ABSENT } = require('../gsd-core/bin/lib/markdown-table.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { buildHeader, normalize } = require('../scripts/lint-table-schema-drift.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
@@ -245,6 +246,36 @@ describe('parseMarkdownTable: property-based round-trip', () => {
         });
       }),
     );
+  });
+});
+
+// ─── ensureQuickTasksSection (#6532) ───────────────────────────────────────────
+
+describe('ensureQuickTasksSection (#6532)', () => {
+  const FIELDS = { description: 'a | b', date: '2026-12-22', commit: 'abc1234', quickId: '261222-abc' };
+
+  test('property: the result takes a row, keeps every line of the input in order and one line-ending style, and is stable', () => {
+    const LINE = fc.constantFrom(
+      '', 'text', '# Project State', '## Current Position', '### Blockers/Concerns', '### blockers/concerns', '- one', '#### Detail',
+      '## Session Continuity', '| A | B |', 'Quick Tasks Completed',
+    );
+    fc.assert(fc.property(fc.array(LINE, { maxLength: 14 }), fc.constantFrom('\n', '\r\n'), (lines, eol) => {
+      const input = lines.join(eol);
+      const out = ensureQuickTasksSection(input);
+      assert.equal(appendQuickTaskRow(out, FIELDS).ok, true);
+      assert.equal(ensureQuickTasksSection(out), out);
+      const text = (s) => splitLines(s).filter((l) => l.trim() !== '');
+      const at = text(out).indexOf('### Quick Tasks Completed');
+      assert.deepEqual(text(out).toSpliced(at, 3), text(input));
+      if (input.includes('\r\n')) assert.equal(/(?<!\r)\n/.test(out), false);
+    }));
+  });
+
+  test('a file that has the section is returned as it is, a table it cannot read included', () => {
+    for (const body of ['', '| Odd | Table |\n|---|---|\n', '| # | Description | Date | Commit | Status | Directory |\n|---|---|---|---|---|---|\n']) {
+      const input = `# S\n\n### Quick Tasks Completed (v1.1+)\n\n${body}\n## End\n`;
+      assert.equal(ensureQuickTasksSection(input), input);
+    }
   });
 });
 

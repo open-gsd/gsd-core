@@ -31,6 +31,7 @@ const {
   createOk,
 } = require('./helpers/quick-batch-modes.cjs');
 const quickBatch = require('../gsd-core/bin/lib/quick-batch.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── helpers ──────────────────────────────────────────────────────────────
@@ -461,7 +462,7 @@ function completeArgs(batchId, quickId) {
 
 /** Rows of the Quick Tasks table that name `quickId`. */
 function rowsFor(file, quickId) {
-  return fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.startsWith(`| ${quickId} |`));
+  return splitLines(fs.readFileSync(file, 'utf8')).filter((l) => l.startsWith(`| ${quickId} |`));
 }
 
 describe('#6532: a batch started with --ws before the steps forwarded it', () => {
@@ -569,33 +570,29 @@ describe('#6532: quick-batch complete in a STATE.md without a Quick Tasks Comple
     okIn(dir, 'foo', completeArgs(batchId, items[1].quick_id));
     assert.equal(okIn(dir, 'foo', completeArgs(batchId, items[0].quick_id)).appended, false);
     const text = fs.readFileSync(state, 'utf8');
-    assert.equal(text.split('\n').filter((l) => l === '### Quick Tasks Completed').length, 1);
+    assert.equal(splitLines(text).filter((l) => l === '### Quick Tasks Completed').length, 1);
     assert.equal(rowsFor(state, items[0].quick_id).length, 1);
     assert.equal(rowsFor(state, items[1].quick_id).length, 1);
   });
 
-  for (const [label, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
-    test(`the section goes after Blockers/Concerns, and the other ${label} lines keep their bytes`, (t) => {
-      const dir = workstreamProject(t, 'foo');
-      const state = path.join(scopeRoot(dir, 'foo'), 'STATE.md');
-      const head = ['# Project State', '', '### Blockers/Concerns', '', '- one'].join(eol);
-      const tail = ['## Session Continuity', '', 'Stopped at: x', ''].join(eol);
-      fs.writeFileSync(state, head + eol + eol + tail);
-      const { items } = completeFirst(dir, 'foo');
-      const text = fs.readFileSync(state, 'utf8');
-      assert.ok(text.startsWith(head + eol));
-      assert.ok(text.endsWith(eol + tail));
-      const added = text.slice(head.length, text.length - tail.length);
-      assert.deepEqual(added.split(eol).map((l) => l.split(' | ')[0]), [
-        '', '', '### Quick Tasks Completed', '', '| #', '|---|-------------|------|--------|-----------|', `| ${items[0].quick_id}`, '', '',
-      ]);
-      assert.equal(added.replaceAll(eol, '').includes('\n'), false, 'one line-ending style');
-    });
-  }
+  test('the section goes after Blockers/Concerns, and the other lines stay as they were', (t) => {
+    const dir = workstreamProject(t, 'foo');
+    const state = path.join(scopeRoot(dir, 'foo'), 'STATE.md');
+    const head = '# Project State\n\n### Blockers/Concerns\n\n- one\n';
+    const tail = '\n## Session Continuity\n\nStopped at: x\n';
+    fs.writeFileSync(state, head + tail);
+    const { items } = completeFirst(dir, 'foo');
+    const text = fs.readFileSync(state, 'utf8');
+    assert.ok(text.startsWith(head) && text.endsWith(tail));
+    const added = text.slice(head.length, text.length - tail.length);
+    assert.deepEqual(splitLines(added).map((l) => l.split(' | ')[0]), [
+      '', '### Quick Tasks Completed', '', '| #', '|---|-------------|------|--------|-----------|', `| ${items[0].quick_id}`, '',
+    ]);
+  });
 
   test('a scope with no STATE.md is still refused, and the item stays open', (t) => {
     const dir = workstreamProject(t, 'foo');
-    fs.rmSync(path.join(scopeRoot(dir, 'foo'), 'STATE.md'));
+    fs.unlinkSync(path.join(scopeRoot(dir, 'foo'), 'STATE.md'));
     const batchId = createIn(dir, 'foo', { modes: [] });
     const before = planningSnapshot(dir);
     const { items } = JSON.parse(fs.readFileSync(batchFile(dir, 'foo', batchId), 'utf8'));

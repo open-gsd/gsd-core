@@ -512,11 +512,12 @@ function planningPaths(ctx: ProjectContext, ws?: string | null): PlanningPaths {
  *   Pass a fake clock from tests/helpers/clock.cjs to drive timeout/stale logic
  *   without real wall-clock waits.
  */
-function withPlanningLock<T>(ctx: ProjectContext, fn: () => T, clock?: Clock): T {
+function withPlanningLock<T>(ctx: ProjectContext, fn: () => T, clock?: Clock, ws?: string | null): T {
   requireProjectContext(ctx, 'withPlanningLock');
   const cwd = ctx.projectRoot;
   if (clock === undefined) clock = realClock;
-  const lockPath = path.join(planningDir(ctx), '.lock');
+  // `ws` as in `planningDir`: omitted is the active scope, null the root (#6532).
+  const lockPath = path.join(planningDir(ctx, ws), '.lock');
   const lockTimeout = 10000; // 10 seconds
   // Deadman ceiling (audit M1 / R4-FIX) — set ABOVE lockTimeout so a holder that reads
   // as alive but is actually a pid-reuse alias (the .lock body has no startTime, so
@@ -534,7 +535,7 @@ function withPlanningLock<T>(ctx: ProjectContext, fn: () => T, clock?: Clock): T
   // contention pointing at a nonexistent holder (epic #1879 / F16, #1884).
   // `mkdirSync(recursive:true)` does not throw on an existing dir, so the normal
   // path (dir already present) is unaffected; only real creation failures propagate.
-  platformEnsureDir(planningDir(ctx));
+  platformEnsureDir(planningDir(ctx, ws));
 
   function acquireLock(): void {
     // Atomic create — fails if file exists

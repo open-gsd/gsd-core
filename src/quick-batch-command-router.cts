@@ -116,18 +116,16 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
   /** Forward a `Result<T>` from either module straight to output()/error(). */
   function emit(result: unknown): void {
     if (result && typeof result === 'object' && 'ok' in result) {
-      const r = result as { ok: boolean; reason?: string; value?: unknown; field?: unknown };
-      if (!r.ok) {
-        // #6532: a failure about one field (`options.modes`) names it as a typed
-        // `field` for `--json-errors` callers.
-        if (typeof r.field === 'string') {
-          error(r.reason ?? 'quick-batch command failed', ERROR_REASON.USAGE, { field: r.field });
-        } else {
-          error(r.reason ?? 'quick-batch command failed', ERROR_REASON.USAGE);
-        }
+      const { ok, reason, value, ...facts } = result as { ok: boolean; reason?: string; value?: unknown; [fact: string]: unknown };
+      if (!ok) {
+        // #6532: the typed facts of a failure (`field`, `batch_locations`,
+        // `repair_argv`) go to `--json-errors` callers beside its text.
+        const message = reason ?? 'quick-batch command failed';
+        if (Object.keys(facts).length > 0) error(message, ERROR_REASON.USAGE, facts);
+        else error(message, ERROR_REASON.USAGE);
         return;
       }
-      output(r.value, raw);
+      output(value, raw);
       return;
     }
     output(result, raw);

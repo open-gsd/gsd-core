@@ -726,7 +726,8 @@ export function escapeCell(value: string): string {
  * Shared sentinel `reason` returned by both `appendQuickTaskRow` and
  * `resetQuickTaskRows` when the "Quick Tasks Completed" heading is absent
  * from `stateContent` (#2142). The section is created lazily by
- * `gsd-core/workflows/quick.md` Step 7b and is absent from
+ * `gsd-core/workflows/quick.md` Step 7b or `ensureQuickTasksSection`
+ * (`quick-batch complete`, #6532) and is absent from
  * `gsd-core/templates/state.md`, so an absent section is the common case,
  * not an anomaly — callers compare against this constant rather than
  * matching on the free-form reason string (CONTRIBUTING.md "Prohibited:
@@ -909,6 +910,30 @@ export function appendQuickTaskRow(
   return { ok: true, value: { content, row, variant: match.label, warnings } };
 }
 
+
+/**
+ * `stateContent` with an empty Quick Tasks Completed section, for a STATE.md
+ * that has none (#6532): the section `workflows/quick.md` Step 7b creates, in
+ * its no-Status form, after `### Blockers/Concerns` or, without that heading,
+ * at the end. Only blank lines around it change. A file that has the section is returned
+ * unchanged, whatever its table looks like.
+ */
+export function ensureQuickTasksSection(stateContent: string): string {
+  if (selectQuickTasksSection(stateContent)) return stateContent;
+  const eol = /\r\n/.test(stateContent) ? '\r\n' : '\n';
+  const { columns } = TABLE_SCHEMAS.QuickTasks[0];
+  const block = [
+    '### Quick Tasks Completed',
+    '',
+    `| ${columns.join(' | ')} |`,
+    `|${columns.map((c) => '-'.repeat(c.length + 2)).join('|')}|`,
+  ].join(eol);
+  const after = collectSection(stateContent, (h: HeadingToken) => /^blockers\/concerns$/i.test(h.text.trim()));
+  const at = after ? after.bodyEnd : stateContent.length;
+  const before = stateContent.slice(0, at).trimEnd();
+  const rest = stateContent.slice(at);
+  return `${before}${before === '' ? '' : eol + eol}${block}${eol}${rest === '' ? '' : eol + rest}`;
+}
 
 // ─── migrateQuickTasksTable (#3730 option b) ───────────────────────────────
 

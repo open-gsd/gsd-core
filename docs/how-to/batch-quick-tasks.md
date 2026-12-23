@@ -126,7 +126,11 @@ gives each item room for its crash-recovery records (`planned`, `merged`,
 
 - **Upgrading** needs nothing from you. Resume the batch with the new GSD as
   usual. Its first write to a schema-1 `BATCH.json` upgrades the file in
-  place; a resume that changes nothing leaves the file as it is.
+  place; a resume that changes nothing leaves the file as it is. A batch you
+  started with `--ws <name>` may be in the root `.planning/quick-batches/`, or
+  in the workstream that was active then: older versions put it there. Resume
+  it with the same `--ws`. GSD finds it and keeps it, and its STATE.md rows,
+  where it is.
 - **Downgrading** is different: a GSD that predates schema 2 refuses to resume
   a schema-2 batch, including one it started that a newer GSD has since
   touched. Finish or abandon every batch in flight before you go back to an

@@ -74,6 +74,7 @@ VALIDATE_MODE=false; RESEARCH_MODE=false
 for QB_MODE in $(printf '%s' "$QB_MODES"); do
   case "$QB_MODE" in validate) VALIDATE_MODE=true ;; research) RESEARCH_MODE=true ;; esac
 done
+printf 'VALIDATE_MODE=%s\nRESEARCH_MODE=%s\n' "$VALIDATE_MODE" "$RESEARCH_MODE"
 AGENT_SKILLS_PLANNER=$(gsd_run query agent-skills gsd-planner ${GSD_WS:+--ws=${GSD_WS##* }})
 AGENT_SKILLS_EXECUTOR=$(gsd_run query agent-skills gsd-executor ${GSD_WS:+--ws=${GSD_WS##* }})
 AGENT_SKILLS_CHECKER=$(gsd_run query agent-skills gsd-plan-checker ${GSD_WS:+--ws=${GSD_WS##* }})
@@ -81,7 +82,9 @@ AGENT_SKILLS_VERIFIER=$(gsd_run query agent-skills gsd-verifier ${GSD_WS:+--ws=$
 AGENT_SKILLS_RESEARCHER=$(gsd_run query agent-skills gsd-phase-researcher ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
-**If `$QB_INIT_RC` is non-zero:** print the CLI's error verbatim and STOP — the resume named an unknown or corrupt batch, or its mode flags differ from the modes the batch was created with (the error names them). Do not dispatch anything. Init output with no `modes` array (not JSON, or an older `gsd-tools`) stops the block too.
+The two printed values are the run's modes; every later step uses them, not the flags.
+
+**If the block exits non-zero:** print the CLI's error verbatim and STOP — the resume named an unknown or corrupt batch, one of another workstream, or mode flags that differ from the modes the batch was created with (the error says which). Do not dispatch anything. Init output with no `modes` array (not JSON, or an older `gsd-tools`) stops the block too.
 
 Parse `$INIT` for: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `researcher_model`, `commit_docs`, `quick_dir`, `quick_batches_dir`, `roadmap_exists`, `planning_exists`.
 
