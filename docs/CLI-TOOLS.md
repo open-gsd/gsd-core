@@ -277,18 +277,12 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # Remove phase, renumber subsequent
 # (bracket convention: also reports roadmap_lines_rewritten and
 # references_left_untouched, see below)
-# (#6643) Every directory rename is planned before anything is deleted, in ascending order (`02-x` -> `01-x`, then
-# `03-x` -> `02-x`). A taken destination, or two directories renumbering onto one name, refuses with the phase
-# directory and ROADMAP.md untouched.
-# Under milestone-prefixed ids, removing `3-01` renumbers no directory, `NN-MM` plan reference or later `Depends on`.
-# Every later Progress row is renumbered with its heading, in its own spelling: `N.`, `N:`, a decimal id, a bare number
-# (`| 4 |` becomes `| 3 |`), or emphasis around the id (`**4.** D`). A word-prefixed cell (`Phase 4: D`) is neither
-# deleted nor renumbered. A letter-suffixed (`4A`) or multi-segment (`4.1.2`) id is left as it is.
-# The removed phase's row is also deleted when spelled `3) C` or `3-setup`.
-# Zero padding is dropped, as in headings. A column-aligned table keeps each cell's width. Other tables keep the cell's
-# own trailing pad (`| 04 |` becomes `| 3 |`, `|10|` becomes `|9|`).
-# Rows of another milestone are neither deleted nor renumbered. When the current milestone is unknown and two rows of
-# the phase match, neither is deleted and `warnings[]` says so.
+# (#6643) A directory rename that would collide refuses the removal before anything is deleted.
+# Under milestone-prefixed ids, removing `3-01` renumbers nothing.
+# A Progress row is renumbered when its own phase (heading, checklist entry or directory) is, in any milestone, keeping
+# its spelling. Word-prefixed (`Phase 4: D`), letter-suffixed (`4A`) and multi-segment (`4.1.2`) cells are not renumbered.
+# The removed phase's row is deleted, but not another milestone's row with the same number. With the current milestone
+# unknown and two matching rows, neither is deleted and `warnings[]` says so.
 node gsd-tools.cjs phase remove <phase> [--force]
 
 # Mark phase complete, update state + roadmap

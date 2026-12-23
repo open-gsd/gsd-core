@@ -20373,3 +20373,91 @@ ${HEADER}
     });
   }
 });
+
+describe('phase remove renumbers a Progress row together with its phase (#6643)', () => {
+  let dir;
+  beforeEach(() => { dir = createTempProject(); });
+  afterEach(() => { cleanup(dir); });
+
+  const planning = (...parts) => path.join(dir, '.planning', ...parts);
+  const roadmap = () => fs.readFileSync(planning('ROADMAP.md'), 'utf8');
+  const section = (title, ids) => `## ${title}\n\n${ids.map((i) => `- [ ] **Phase ${i}: P${i}**`).join('\n')}\n\n`
+    + ids.map((i) => `### Phase ${i}: P${i}\n**Goal**: g\n**Plans**: 1 plans\n\n`).join('');
+  const project = (body, ids, rows) => {
+    for (const id of ids) {
+      const [int, sub] = id.split('.');
+      const prefix = `${int.padStart(2, '0')}${sub ? `.${sub}` : ''}`;
+      const phase = planning('phases', `${prefix}-p${id.replace('.', '-')}`);
+      fs.mkdirSync(phase, { recursive: true });
+      fs.writeFileSync(path.join(phase, `${prefix}-01-PLAN.md`), '# plan\n');
+    }
+    fs.writeFileSync(planning('ROADMAP.md'), `# Roadmap\n\n${body}## Progress\n\n`
+      + '| Phase | Milestone | Plans Complete | Status | Completed |\n|---|---|---|---|---|\n'
+      + `${rows.map(([p, m]) => `| ${p} | ${m} | 0/1 | Not started | - |`).join('\n')}\n`);
+    fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v4.0\n---\n# State\n\n**Current Phase:** 02\n**Status:** Executing\n');
+  };
+  const run = (command) => {
+    const r = runGsdTools(command, dir);
+    assert.ok(r.success, r.error);
+    return JSON.parse(r.output);
+  };
+  const seen = () => ({
+    rows: roadmap().slice(roadmap().indexOf('## Progress')).split('\n').filter((l) => /^\|\s*\d/.test(l))
+      .map((l) => splitTableRow(l).slice(0, 2).map((c) => c.trim()).join(' ')),
+    headings: [...roadmap().matchAll(/^### Phase ([\d.]+): (\S+)/gm)].map((m) => `${m[1]} ${m[2]}`),
+    directories: fs.readdirSync(planning('phases')).sort(),
+    statePhases: JSON.parse(fs.readFileSync(planning('state.json'), 'utf8')).phases.map((p) => p.number),
+  });
+
+  const IDS = ['2', '3', '4', '5', '6'];
+  const ROWS = [['2. P2', 'v4.0'], ['3. P3', 'v4.0'], ['4. P4', 'v4.0'], ['5. P5', 'v5.0'], ['6. P6', 'v5.0']];
+  const TWO = section('v4.0 Current (In Progress)', ['2', '3', '4']) + section('v5.0 Later (Planned)', ['5', '6']);
+  const AFTER_3 = {
+    rows: ['2. P2 v4.0', '3. P4 v4.0', '4. P5 v5.0', '5. P6 v5.0'],
+    headings: ['2 P2', '3 P4', '4 P5', '5 P6'],
+    directories: ['02-p2', '03-p4', '04-p5', '05-p6'],
+    statePhases: ['2', '3', '4', '5'],
+  };
+
+  for (const [label, body, ids, rows, target, expected] of [
+    ['continuous numbering across two milestones', TWO, IDS, ROWS, '3', AFTER_3],
+    ['only STATE.md names the current milestone', section('Phases', IDS), IDS, ROWS, '3', AFTER_3],
+    ['a future milestone\'s phase', TWO, IDS, ROWS, '5', {
+      rows: ['2. P2 v4.0', '3. P3 v4.0', '4. P4 v4.0', '5. P6 v5.0'],
+      headings: ['2 P2', '3 P3', '4 P4', '5 P6'],
+      directories: ['02-p2', '03-p3', '04-p4', '05-p6'],
+      statePhases: ['2', '3', '4', '5'],
+    }],
+    ['a future milestone\'s decimal phase',
+      section('v4.0 Current (In Progress)', ['2', '3']) + section('v5.0 Later (Planned)', ['5', '5.1', '5.2']),
+      ['2', '3', '5', '5.1', '5.2'],
+      [['2. P2', 'v4.0'], ['3. P3', 'v4.0'], ['5. P5', 'v5.0'], ['5.1. P5.1', 'v5.0'], ['5.2. P5.2', 'v5.0']],
+      '5.1', {
+        rows: ['2. P2 v4.0', '3. P3 v4.0', '5. P5 v5.0', '5.1. P5.2 v5.0'],
+        headings: ['2 P2', '3 P3', '5 P5', '5.1 P5.2'],
+        directories: ['02-p2', '03-p3', '05-p5', '05.1-p5-2'],
+        statePhases: ['2', '3', '5', '5.1'],
+      }],
+    ['an older milestone\'s row numbered like a moved phase',
+      `<details>\n<summary>v3.0 Shipped</summary>\n\nArchived.\n\n</details>\n\n${section('v4.0 Current (In Progress)', ['2', '3', '4'])}`,
+      ['2', '3', '4'], [['4: Old4', 'v3.0'], ...ROWS.slice(0, 3)], '3', {
+        rows: ['4: Old4 v3.0', '2. P2 v4.0', '3. P4 v4.0'],
+        headings: ['2 P2', '3 P4'],
+        directories: ['02-p2', '03-p4'],
+        statePhases: ['4', '2', '3'],
+      }],
+  ]) {
+    test(`phase remove ${target}, ${label}: rows, headings, directories and state.json agree`, () => {
+      project(body, ids, rows);
+      run(`phase remove ${target} --force`);
+      assert.deepEqual(seen(), expected);
+    });
+  }
+
+  test('update-plan-progress warns when the only row of the phase names another milestone', () => {
+    project(section('v4.0 Current (In Progress)', ['2', '3']), ['2', '3'], [['3. Old', 'v3.0']]);
+    const result = run('roadmap update-plan-progress 3');
+    assert.ok(roadmap().includes('| 3. Old | v3.0 | 0/1 | Not started | - |'), roadmap());
+    assert.ok(result.warnings.some((w) => /was not updated: its Milestone cell names another milestone/.test(w)), JSON.stringify(result.warnings));
+  });
+});

@@ -1546,6 +1546,14 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
       let text = scoped;
       const { match: rowMatch, ambiguous } = milestoneRowMatch(scoped, isPhaseRow, rowMilestone);
       if (ambiguous) warnings.push(`Progress table has two rows for phase ${formatDiagnosticToken(String(phaseNum))} and the current milestone is unknown: neither was updated, set \`milestone:\` in STATE.md`);
+      // #6643: every row of this phase names another milestone, so none is written; say so.
+      let matched = false;
+      let elsewhere = false;
+      updateTableCell(scoped, (row) => {
+        if (isPhaseRow(row)) { if (rowMatch(row)) matched = true; else elsewhere = true; }
+        return false;
+      }, 'Phase', (current) => current);
+      if (!ambiguous && elsewhere && !matched) warnings.push(`Progress table row for phase ${formatDiagnosticToken(String(phaseNum))} was not updated: its Milestone cell names another milestone than the current ${formatDiagnosticToken(String(rowMilestone))}. Add a row for the current milestone; do not overwrite the row found.`);
 
       const plansResult = updateTableCell(text, rowMatch, 'Plans Complete', ` ${summaryCount}/${planCount} `);
       if (plansResult.ok) { text = plansResult.value; tableRowFound = true; }
