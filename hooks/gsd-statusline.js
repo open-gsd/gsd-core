@@ -819,7 +819,7 @@ function parseStateMd(content) {
       const raw = bodyStatus[1].trim().toLowerCase();
       if (raw.includes('ready to plan') || raw.includes('planning')) state.status = 'planning';
       else if (raw.includes('ready to execute')) state.status = 'planned';
-      else if (raw.includes('execut')) state.status = 'executing';
+      else if (raw.includes('execut') || normalizeStateStatus(raw, null) === 'executing') state.status = 'executing';
       else if (raw.includes('complet') || raw.includes('archived') || normalizeStateStatus(raw, null) === 'completed') state.status = 'complete';
     }
   }

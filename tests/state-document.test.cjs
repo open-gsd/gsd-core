@@ -3416,8 +3416,12 @@ describe('#7130 a planned phase is not reported as executing', () => {
         run('state.advance-plan');
       },
       'all plans done': () => {
-        beginPhase('2', 'Beta', '1');
-        run('state.advance-plan');
+        beginPhase('2', 'Beta', '3');
+        for (const i of [1, 2, 3]) {
+          summary(`02-0${i}`);
+          run('state.advance-plan');
+        }
+        assert.strictEqual(field('status'), 'verifying');
       },
       'written by the old advance-plan': () =>
         write('STATE.md', stateDoc('planning', 'Ready to execute').replace('PLANNING', 'EXECUTING').replace('Not started', '2 of 3')),
@@ -3428,6 +3432,27 @@ describe('#7130 a planned phase is not reported as executing', () => {
       planBeta();
       assert.strictEqual(field('status'), 'executing', name);
     }
+  });
+
+  test('the phase named by `Executing Phase X` alone decides whether work has begun', () => {
+    const rows = {
+      'another sub-phase (3-01, planning 3-02)': [() => beginPhase('3-01', 'Gamma', '3'), '3-02'],
+      'another phase than the Phase line names': [
+        () => write('STATE.md', stateDoc('planning', 'Executing Phase 1').replace(' — PLANNING', '')),
+        '2',
+      ],
+    };
+    for (const [name, [arrange, phase]] of Object.entries(rows)) {
+      write('STATE.md', stateDoc('planning', 'Ready to plan'));
+      arrange();
+      run('state.planned-phase', '--phase', phase, '--name', 'Beta', '--plans', '3');
+      assert.match(state(), /^Status: Ready to execute$/m, name);
+      assert.strictEqual(field('status'), 'planned', name);
+    }
+  });
+
+  test('the status line reads a body-only `In progress` as executing', () => {
+    assert.strictEqual(parseStateMd('# Project State\n\nStatus: In progress\n').status, 'executing');
   });
 
   test('advance-plan after planning beside an executing phase stays executing (#6509)', () => {

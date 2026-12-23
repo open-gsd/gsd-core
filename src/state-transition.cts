@@ -2690,15 +2690,16 @@ function completePhaseCore(
 // ----------------------------------------------------------------------------
 
 /**
- * #7130: does the document say work on `phase` has begun? Its Status is `Executing Phase <phase>`, or the Current
- * Position `Phase:` line names it and either the Status is an executing or verifying one, or the line still carries
- * `begin-phase`'s `— EXECUTING` marker and the `Plan:` line is past the first plan.
+ * #7130: does the document say work on `phase` has begun? A Status of `Executing Phase <id>` alone decides, with
+ * both ids compared as written (`3-01` is not `3-02`). Otherwise the Current Position `Phase:` line names the phase
+ * and either the Status is an executing or verifying one, or the line still carries `begin-phase`'s `— EXECUTING`
+ * marker and the `Plan:` line is past the first plan.
  */
 function phaseWorkHasBegun(body: string, phase: string | number): boolean {
-  const plannedId = phaseIdMod.parsePhaseFromProse(String(phase)).phase ?? String(phase);
   const status = stateExtractField(body, 'Status')?.trim() ?? '';
   const executingId = /^Executing Phase\s+(\S+)/i.exec(status)?.[1];
-  if (executingId !== undefined && samePhaseToken(executingId, plannedId)) return true;
+  if (executingId !== undefined) return samePhaseToken(executingId, phase);
+  const plannedId = phaseIdMod.parsePhaseFromProse(String(phase)).phase ?? String(phase);
   const section = sliceCurrentPositionSection(body);
   const line = section === null ? undefined : /^Phase:[ \t]*([^\r\n]*)/im.exec(section)?.[1];
   if (section === null || line === undefined) return false;
