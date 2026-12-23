@@ -744,7 +744,7 @@ const GIT_COMMAND_CONFIG_KEYS = new Set([
   'remote.*.uploadpack', 'remote.*.receivepack',
   'sendemail.smtpserver', 'sendemail.sendmailcmd', 'sendemail.tocmd', 'sendemail.cccmd', 'sendemail.headercmd',
   'sendemail.*.smtpserver', 'sendemail.*.sendmailcmd', 'sendemail.*.tocmd', 'sendemail.*.cccmd',
-  'sendemail.*.headercmd', 'hook.*.command',
+  'sendemail.*.headercmd', 'hook.*.command', 'svn.authorsprog',
 ]);
 const GIT_BANG_COMMAND_CONFIG_KEYS = new Set(['submodule.*.update']);
 const GIT_CREDENTIAL_HELPER_KEYS = new Set(['credential.helper', 'credential.*.helper']);
@@ -762,13 +762,18 @@ const GIT_BOOLEAN_RE = /^(?:true|false|yes|no|on|off|1|0|)$/i;
 // ENVIRONMENT, git-var(1), checked live on git 2.43). Where both are set git
 // prefers one (GIT_EDITOR over core.editor over VISUAL over EDITOR; GIT_PAGER
 // over core.pager over PAGER), but every value is scanned, so the order does
-// not matter here. GIT_SSH execs a program, like core.askPass; it is scanned
-// conservatively.
+// not matter here. GIT_SSH and GIT_ASK_YESNO (Windows) exec a program, like
+// core.askPass; they are scanned conservatively. GIT_DIFFTOOL_EXTCMD is
+// `difftool -x` in the environment, run for whichever tool is chosen
+// (git-difftool--helper.sh). P4EDITOR (git-p4.py), SVN_SSH (git-svn) and
+// ARCH_CLIENT (git-archimport.perl) have no key: each names one run the same way.
 const GIT_ENV_CONFIG_KEYS = new Map([
   ['GIT_EDITOR', 'core.editor'], ['VISUAL', 'core.editor'], ['EDITOR', 'core.editor'],
   ['GIT_SEQUENCE_EDITOR', 'sequence.editor'], ['GIT_SSH_COMMAND', 'core.sshcommand'], ['GIT_SSH', 'core.sshcommand'],
   ['GIT_EXTERNAL_DIFF', 'diff.external'], ['GIT_ASKPASS', 'core.askpass'], ['SSH_ASKPASS', 'core.askpass'],
   ['GIT_PROXY_COMMAND', 'core.gitproxy'], ['GIT_PAGER', 'core.pager'], ['PAGER', 'core.pager'],
+  ['GIT_DIFFTOOL_EXTCMD', 'difftool.*.cmd'], ['P4EDITOR', 'core.editor'], ['SVN_SSH', 'core.sshcommand'],
+  ['ARCH_CLIENT', 'core.editor'], ['GIT_ASK_YESNO', 'core.askpass'],
 ]);
 // Variables naming a config file git reads (and may quote in an error).
 const GIT_CONFIG_FILE_VARS = ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG'];
@@ -6157,9 +6162,11 @@ function gitConfigIndex(entries, next) {
   const rewrites = [];
   let vcsExt = false;
   for (const config of entries) {
-    const same = byKey.get(config.key);
-    if (same) same.push(config);
-    else byKey.set(config.key, [config]);
+    for (const key of config.aliasKey === null ? [config.key] : [config.key, config.aliasKey]) {
+      const same = byKey.get(key);
+      if (same) same.push(config);
+      else byKey.set(key, [config]);
+    }
     if (/^url\..*\.(?:push)?insteadof$/.test(config.key)) {
       rewrites.push([config.value, config.rawKey.slice(4, config.rawKey.lastIndexOf('.'))]);
     }
@@ -6214,11 +6221,13 @@ function gitConfigsNamed(ctx, key) {
 // The definitions of the alias a git command invokes: every one in force, except that one the command sets itself
 // (`-c`, `--config-env`) shadows those an outer git command's own did. Git reads a command's own config after the
 // GIT_CONFIG_PARAMETERS it inherits and the last value wins, so the inherited one never runs there; the command that
-// set it scanned it. Within one command every definition still runs, as do those the environment sets.
+// set it scanned it. Within one command every definition still runs, as do those the environment sets. Only the plain
+// spelling shadows: git before 2.54 reads `alias.r.command` as another alias, so an inherited `alias.r` still runs.
 function invokedAliasConfigs(ctx, invoked, own, ownGlobals) {
   const all = gitConfigsNamed(ctx, invoked);
-  if (!ownGlobals.some((config) => config.key === invoked)) return all;
-  return all.filter((config) => own.includes(config) || config.source.startsWith('$'));
+  if (!ownGlobals.some((config) => config.key === invoked && config.aliasKey === null)) return all;
+  const ownConfigs = new Set(own);
+  return all.filter((config) => ownConfigs.has(config) || config.source.startsWith('$'));
 }
 
 // Every url.<base>.insteadOf rewrite in force, and whether vcs=ext is.
@@ -6233,10 +6242,20 @@ function gitRewritesInForce(ctx) {
   return { rewrites, vcsExt };
 }
 
+// The other name git 2.54 gives an alias key, as `alias.<name>`, or null: `alias.<name>.command` defines <name>, and an
+// empty subsection counts as none (`alias..<name>`; alias.c). Before 2.54 the whole text after `alias.` is the name
+// (`alias.r.command` is the alias `r.command`), and the hook cannot tell which git runs, so an entry keeps both.
+function gitAliasKey(key) {
+  if (!key.startsWith('alias.')) return null;
+  const name = key.slice('alias.'.length);
+  if (name.startsWith('.') && !name.includes('.', 1)) return `alias${name}`;
+  return name.endsWith('.command') && name.length > '.command'.length ? `alias.${name.slice(0, -'.command'.length)}` : null;
+}
+
 // A config entry; `rawKey` keeps its case (url.<base>.insteadOf needs the
 // base). `source` is where it was set (`-c`, `--config-env`, `$VAR`).
 function gitConfigEntry(source, rawKey, value, key = rawKey.toLowerCase()) {
-  return { source, rawKey, key, shape: gitConfigShape(key), value };
+  return { source, rawKey, key, aliasKey: gitAliasKey(key), shape: gitConfigShape(key), value };
 }
 
 // The step a config contributes to a block's resolution chain.
@@ -6745,7 +6764,8 @@ const isGitPagerKey = (key) => key === 'core.pager' || key.startsWith('pager.');
 // Scripts a subcommand runs from its trailing words, as [label, script]
 // pairs, rebuilt the way git runs them: `submodule foreach` as
 // `sh -c '<first> "$@"'`, `bisect run` as its words single-quoted under
-// `sh -c`, `for-each-repo` as a nested git command line, `remote-ext` as an
+// `sh -c`, `bisect view` / `visualize` as its words when the first is `tig` or
+// starts with `git` and as a git command line otherwise, `for-each-repo` as a nested git command line, `remote-ext` as an
 // ext:: command.
 function gitTrailingScripts(sub, args) {
   if (sub === 'submodule' || sub === 'submodule--helper') {
@@ -6761,6 +6781,12 @@ function gitTrailingScripts(sub, args) {
     return k < args.length ? [[`${sub} foreach`, [args[k], ...args.slice(k + 1).map(shellQuote)].join(' ')]] : [];
   }
   if (sub === 'bisect' && args[0] === 'run') return [['bisect run', args.slice(1).map(shellQuote).join(' ')]];
+  // Words that start with an option are `git log`'s, which runs none of them.
+  if (sub === 'bisect' && (args[0] === 'view' || args[0] === 'visualize') && args.length > 1 && !args[1].startsWith('-')) {
+    const words = args.slice(1);
+    if (words[0] !== 'tig' && !words[0].startsWith('git')) words.unshift('git');
+    return [[`bisect ${args[0]}`, words.map(shellQuote).join(' ')]];
+  }
   if (sub === 'for-each-repo') {
     let k = 0;
     // git takes any prefix of `--config` (`--conf x.repos`). Its value names the variable listing the repositories
@@ -6852,7 +6878,8 @@ function scanGitConfigValues(configs, depth, ctx) {
 // definition but the invoked one is scanned on its own as well.
 function scanGitAliasDefinitions(configs, invoked, depth, ctx) {
   for (const config of configs) {
-    if (!config.key.startsWith('alias.') || config.key === invoked) continue;
+    if (!config.key.startsWith('alias.')) continue;
+    if (invoked !== null && (config.key === invoked || config.aliasKey === invoked)) continue;
     const hit = scanGitAlias(config, [], depth, ctx, false);
     if (hit !== null) return hit;
   }
@@ -9411,6 +9438,8 @@ function sourcedFileVars(ctx, names = STARTUP_FILE_VARS) {
   let fd = false;
   for (const name of names) {
     for (const value of shellVarValues(ctx.shellVars, name, ctx)) {
+      // Judged again for every command it reaches, so its bytes are charged each time (#5492).
+      charge(ctx, value.length + GIT_ENTRY_WORK);
       const read = startupFileValueRead(value);
       if (read.secret) return { hit: secretRead(`${name}=${value}`), fd };
       fd = fd || read.fd;
