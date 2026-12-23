@@ -1573,6 +1573,29 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
     }
   }
 
+  // To every reader but `phase uat-passed`, `  # note` is a heading that ends the section: what follows
+  // it is not seen, and an entry added there would take over those lines.
+  const HEADING = '  # seen on staging';
+  const OPEN9 = [...OTHER, HEADING, '  root_cause: "found it"'];
+  const DEFERRED9 = ['- test: 9', '  idea: "old"', HEADING, '  deferred_at: 2026-11-01'];
+  for (const [label, start, args] of [
+    ['the gap to update', before(PENDING, gap().flatMap((l) => (l.startsWith('  severity:') ? [HEADING, l] : [l]))), SECOND],
+    ['the gap that would stay as it is', before(SECOND_ROW, updated().flatMap((l) => (l.startsWith('  test:') ? [l, HEADING] : [l]))), SECOND],
+    ['the gap to remove', before(FIRST_ROW, gap().flatMap((l) => (l.startsWith('  artifacts:') ? [HEADING, l] : [l]))), ['2', '--result', 'pass', '--replace']],
+    ['another test\'s gap, before a new one', before(PENDING, OPEN9), SECOND],
+    ['another test\'s gap, before the test\'s own', before(PENDING, [...OPEN9, ...gap()]), SECOND],
+    ['the end of the last gap, where a new one goes', before(PENDING, [...OTHER, HEADING]), SECOND],
+    ['another test\'s follow-up', doc({ tail: ['', '## Deferred Follow-Ups', '', ...DEFERRED9] }), ['2', '--result', 'skipped', '--deferred', '--reason', 'later']],
+  ]) {
+    test(`an indented line that reads as a heading, in ${label}, is refused`, (t) => {
+      const s = setup(t, start);
+      const r = record(s.dir, [REL, ...args]);
+      assert.equal(refusalOf(r), R().MALFORMED_SECTION);
+      assertCause(r, 'INDENTED_HEADING');
+      assert.equal(s.read(), start);
+    });
+  }
+
   // Each field of a gap entry is a list of lines and, for `reason` and `severity`, the note after its
   // value. The expected entry is built from the same parts, so any other changed byte fails.
   test('the rewritten gap is valid YAML, keeps every other line and note, and repeating the call is a no-op', () => {
@@ -1591,7 +1614,7 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
     const severityField = fc.oneof(absent, empty('severity'), single('severity', ['major', 'blocker', '"minor"', '"blocker"', "'major'"]));
     const others = {
       gap_id: ['gap_id: G-05-2'], truth: ['truth: "old # no note"'], status: ['status: failed'], test: ['test: 2'],
-      artifacts: ['artifacts: []'], missing: ['missing: []  # none yet'], own: ['own: keep me  # mine', '# a line of its own'],
+      artifacts: ['artifacts: []'], missing: ['missing: []  # none yet'], own: ['own: keep me  # mine', '#a line of its own'],
     };
     const fieldNames = [...Object.keys(others), 'reason', 'severity'];
     fc.assert(fc.property(
