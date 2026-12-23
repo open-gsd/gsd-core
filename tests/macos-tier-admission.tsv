@@ -62,6 +62,7 @@ tests/codex-agent-roster-emit-6158.test.cjs	baseline (#6551)
 tests/codex-config-agents-part-3.test.cjs	baseline (#6551)
 tests/codex-config-hooks.test.cjs	baseline (#6551)
 tests/codex-config-install.test.cjs	baseline (#6551)
+tests/codex-uninstall-hooks-json-preflight-5953.test.cjs	#5953: joins the tier: runs the shipped Codex installer and uninstaller in a temp HOME and carries the symlink-privilege skip
 tests/command-arguments-block.test.cjs	baseline (#6551)
 tests/commands.platform.test.cjs	baseline (#6551)
 tests/commit-files-deletion.test.cjs	baseline (#6551)

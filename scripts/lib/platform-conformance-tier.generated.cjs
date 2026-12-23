@@ -66,6 +66,7 @@ module.exports = {
   "tests/codex-config-install.test.cjs",
   "tests/codex-config.test.cjs",
   "tests/codex-inherit-smoke.test.cjs",
+  "tests/codex-uninstall-hooks-json-preflight-5953.test.cjs",
   "tests/codex-windows-shim-node-resolution.test.cjs",
   "tests/command-arguments-block.test.cjs",
   "tests/commands.platform.test.cjs",

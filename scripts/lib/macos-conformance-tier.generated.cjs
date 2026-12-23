@@ -66,6 +66,7 @@ module.exports = {
   "tests/codex-config-agents-part-3.test.cjs",
   "tests/codex-config-hooks.test.cjs",
   "tests/codex-config-install.test.cjs",
+  "tests/codex-uninstall-hooks-json-preflight-5953.test.cjs",
   "tests/command-arguments-block.test.cjs",
   "tests/commands.platform.test.cjs",
   "tests/commit-files-deletion.test.cjs",
