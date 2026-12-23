@@ -1491,18 +1491,6 @@
       "line": 892
     },
     {
-      "id": "SEAM.bracket-roadmap-normalization.enforced-by",
-      "klass": "SEAM",
-      "value": "test:tests/shell-command-projection-md-normalize.test.cjs",
-      "line": 64
-    },
-    {
-      "id": "SEAM.bracket-roadmap-normalization.owns",
-      "klass": "SEAM",
-      "value": "every Markdown write through normalizeContent/platformWriteSync publishes the inner lines of a CommonMark fenced block (scanFencedBlocks) as given, for every phase_id_convention; there is no opt-in option (#4304, #7119)",
-      "line": 63
-    },
-    {
       "id": "SEAM.capability-activation-precedence-owner.enforced-by",
       "klass": "SEAM",
       "value": "test:tests/capability-precedence-parity.test.cjs",
@@ -1633,6 +1621,18 @@
       "klass": "SEAM",
       "value": "bounded, never-throw git repository introspection — base-branch detection, worktree-info detection, phase change-set detection",
       "line": 382
+    },
+    {
+      "id": "SEAM.markdown-write-normalization.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/shell-command-projection-md-normalize.test.cjs",
+      "line": 64
+    },
+    {
+      "id": "SEAM.markdown-write-normalization.owns",
+      "klass": "SEAM",
+      "value": "every Markdown write through normalizeContent/platformWriteSync publishes the inner lines of a CommonMark fenced block (scanFencedBlocks), a fence opened on a list-item line included (listMarkerOpeners), as given, for every phase_id_convention; there is no opt-in option (#4304, #7119)",
+      "line": 63
     },
     {
       "id": "SEAM.package-identity.enforced-by",

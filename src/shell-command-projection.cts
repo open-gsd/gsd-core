@@ -1314,6 +1314,8 @@ function _normalizeMd(content: string, prior?: string): string {
     if (result[result.length - 1] !== '') result.push('');
   };
   const fenceRegex = /^```/;
+  // This column-0 toggle stays: it only places blanks outside fences, and replacing it
+  // with the shared scan below would change that spacing in existing documents.
   const insideFence = new Array<boolean>(lines.length);
   let fenceOpen = false;
   for (let i = 0; i < lines.length; i++) {
@@ -1328,7 +1330,7 @@ function _normalizeMd(content: string, prior?: string): string {
   const closesFence = new Array<boolean>(lines.length).fill(false);
   const body = lines.slice(frontmatterLines);
   if (body.length > 0) body[0] = withoutBom(body[0]);
-  for (const { openLineIdx, closeLineIdx } of scanFencedBlocks(body)) {
+  for (const { openLineIdx, closeLineIdx } of scanFencedBlocks(body, { listMarkerOpeners: true })) {
     const end = closeLineIdx === -1 ? body.length : closeLineIdx;
     for (let i = openLineIdx + 1; i < end; i++) fenced[frontmatterLines + i] = true;
     opensFence[frontmatterLines + openLineIdx] = true;
@@ -1370,13 +1372,16 @@ function _normalizeMd(content: string, prior?: string): string {
     result.push(line);
     if (/^#{1,6}\s/.test(trimmed) && i < lines.length - 1 && (lines[i + 1] ?? '').trimEnd() !== '' && !keptAfter) blank();
     if (/^```\s*$/.test(trimmed) && !opensFence[i] && i > 0 && insideFence[i - 1] && i < lines.length - 1 && (lines[i + 1] ?? '').trimEnd() !== '' && !keptAfter) blank();
-    if (/^(\s*[-*+]\s|\s*\d+\.\s)/.test(line) && i < lines.length - 1 && !keptAfter) {
+    if (/^(\s*[-*+]\s|\s*\d+\.\s)/.test(line) && !opensFence[i] && i < lines.length - 1 && !keptAfter) {
       const next = lines[i + 1];
       if (next !== undefined && next.trimEnd() !== '' && !/^(\s*[-*+]\s|\s*\d+\.\s)/.test(next) && !/^\s/.test(next)) blank();
     }
   }
-  text = result.join('\n').replace(/\n*$/, '\n');
-  return text;
+  text = result.join('\n');
+  // An index loop: /\n*$/ is quadratic on a long blank run that is not at the end.
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '\n') end--;
+  return text.slice(0, end) + '\n';
 }
 
 /**

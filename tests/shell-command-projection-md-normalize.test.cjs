@@ -969,7 +969,7 @@ describe('#7119: Markdown writes keep the lines of a fenced block', () => {
   /** Inner lines of every fenced block; an unclosed block loses only its trailing blank lines. */
   const fencedBodies = (text) => {
     const lines = text.replace(/\n+$/, '').split('\n');
-    return scanFencedBlocks(lines).map((b) =>
+    return scanFencedBlocks(lines, { listMarkerOpeners: true }).map((b) =>
       lines.slice(b.openLineIdx + 1, b.closeLineIdx === -1 ? lines.length : b.closeLineIdx));
   };
 
@@ -1027,17 +1027,37 @@ describe('#7119: Markdown writes keep the lines of a fenced block', () => {
     );
   });
 
+  for (const [marker, run] of [['- ', '```'], ['1. ', '```'], ['* ', '~~~'], ['- ', '~~~']]) {
+    test(`a fence opened on a list item (${marker}${run}) closes on its indented closer`, () => {
+      const pad = ' '.repeat(marker.length);
+      const block = [`${marker}${run}sh`, `${pad}x`, `${pad}# c`, `${pad}- y`, `${pad}z`, pad + run];
+      const out = write(doc(...block, '', 'text', '# H', 'more', '', '', '', '- a', 'b'));
+      assert.strictEqual(out, doc(...block, '', 'text', '', '# H', '', 'more', '', '- a', '', 'b'));
+      assert.strictEqual(write(out), out);
+    });
+  }
+
+  test('a list-item fence line inside an open block opens and closes nothing', () => {
+    const outer = write(doc('```md', '- ```sh', '# c', '```', '# H', 'text'));
+    assert.strictEqual(outer, doc('```md', '- ```sh', '# c', '```', '', '# H', '', 'text'));
+    assert.strictEqual(write(outer), outer);
+    const listed = doc('- ```md', '  - ```', '  # c', '  - ~~~', '  ```');
+    assert.strictEqual(write(listed), listed);
+  });
+
   const fence = fc.record({
+    marker: fc.constantFrom('', '- ', '* ', '1. '),
     char: fc.constantFrom('`', '~'),
     len: fc.integer({ min: 3, max: 6 }),
     body: fc.array(
       fc.constantFrom('', '# c', '## d', '- x', '1. y', 'text', '  indented', '```', '~~~', '````'),
       { maxLength: 8 },
     ),
-  }).map(({ char, len, body }) => {
+  }).map(({ marker, char, len, body }) => {
     const run = char.repeat(len);
     const closes = (l) => l.startsWith(run);
-    return [run, ...body.filter((l) => !closes(l)), run];
+    const pad = ' '.repeat(marker.length);
+    return [marker + run, ...body.filter((l) => !closes(l)).map((l) => pad + l), pad + run];
   });
   const prose = fc.constantFrom('', 'text', '# h', '- item', '1. item', '  more');
 
@@ -1055,7 +1075,7 @@ describe('#7119: Markdown writes keep the lines of a fenced block', () => {
   });
 
   test('parity: the normalizer treats exactly the lines scanFencedBlocks marks as fenced', () => {
-    const line = fc.constantFrom('```', '````', '~~~', '```sh', '  ```', '    ```', '```a`b', '# h', '- x', 'text', '');
+    const line = fc.constantFrom('```', '````', '~~~', '```sh', '  ```', '    ```', '```a`b', '- ```', '1. ~~~', '# h', '- x', 'text', '');
     fc.assert(
       fc.property(fc.array(line, { maxLength: 14 }), (lines) => {
         // A heading between two prose lines is spaced only when it is outside every fence.
@@ -1064,7 +1084,7 @@ describe('#7119: Markdown writes keep the lines of a fenced block', () => {
         const out = write(input);
         assert.deepStrictEqual(fencedBodies(out), fencedBodies(input));
         const at = probe.length - 2;
-        const fenced = scanFencedBlocks(probe).some((b) =>
+        const fenced = scanFencedBlocks(probe, { listMarkerOpeners: true }).some((b) =>
           at > b.openLineIdx && (b.closeLineIdx === -1 || at < b.closeLineIdx));
         assert.strictEqual(out.includes('p\n# probe\nq\n'), fenced);
       }),
