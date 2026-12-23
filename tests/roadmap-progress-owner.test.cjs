@@ -320,7 +320,7 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
     ['3_X', '3_X'], ['3_[ ](z)X', '3_X'], ['3[ ](z)_X', '3_X'], ['2_FA. Name', '2_FA'],
   ];
   // The one reader that differs: under default naming the workstream inventory keys through `phaseKeyFromProse`, which
-  // drops `_` as emphasis. The base gives the same values.
+  // drops `_` as emphasis. The base gives the same values, except for `3_[ ](z)X` and `3[ ](z)_X`, which it keys as `03`.
   const WS_DEFAULT_EXCEPTIONS = new Map([['3_X', ['03X']], ['3_[ ](z)X', ['03X']], ['3[ ](z)_X', ['03X']], ['2_FA. Name', []]]);
   // `milestone-prefixed` ids carry one `-NN` segment; under the default convention that cell names no phase.
   // The optional third element is the id the readers take under the default convention: the cell's leading integer (#5626).
