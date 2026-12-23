@@ -4,7 +4,7 @@
 
 **Prerequisites:** a GSD project with `.planning/phases/`. You ran a phase command and it reported the phase as not found, or an `init` phase verb reported `phase_found: false` with `ambiguous_matches`.
 
-GSD refuses to guess between directories that share a number (ADR-7241). Commands such as `phase list-plans`, `phase complete` and `scaffold` report the phase as not found. The `init` phase verbs list the candidates in `ambiguous_matches`.
+GSD refuses to guess between directories that share a number (ADR-7241). Commands such as `phase list-plans`, `phase complete` and `scaffold` report the phase as not found. The `init` phase verbs and `find-phase` list the candidates in `ambiguous_matches`.
 
 ---
 
@@ -40,9 +40,15 @@ Run the command from step 1 again. It now reports `phase_found: true` and the `p
 The matches are paths under `.planning/milestones/` when the number has no active directory and more than one archive holds it. GSD no longer picks the newest archive for you.
 
 - If the phase is in the current `.planning/ROADMAP.md`, GSD treats it as a phase not created yet, whatever the archives hold. Plan it as a new phase.
-- Otherwise, read the archived phase you want by the path that `ambiguous_matches` lists.
+- Otherwise, name the milestone whose phase you want:
+
+  ```bash
+  node gsd-tools.cjs find-phase 1 --milestone 1.0
+  ```
+
+  The `directory` field is that milestone's own phase. A workstream archive (`milestones/ws-*/phases/`) carries no version, so read one by the path that `ambiguous_matches` lists.
 
 ## Related
 
-- [CLI tools reference: phase resolution in the phase verbs](../CLI-TOOLS.md)
+- [CLI tools reference: which directory `find-phase` names, and phase resolution in the phase verbs](../CLI-TOOLS.md)
 - [ADR-7241: one phase-resolution owner](../adr/7241-phase-resolution-owner.md)
