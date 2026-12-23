@@ -24,7 +24,7 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
-  migrateQuickTasksTable, parseMarkdownTable, matchTableSchema, TABLE_SCHEMAS, appendQuickTaskRow, findTableBySchema, findTableWithColumns, updateTableCell, deleteTableRow, resetQuickTaskRows, QUICK_TASKS_SECTION_ABSENT, fencedLineFlags } = require('../gsd-core/bin/lib/markdown-table.cjs');
+  migrateQuickTasksTable, parseMarkdownTable, matchTableSchema, TABLE_SCHEMAS, appendQuickTaskRow, findTableBySchema, findTableWithColumns, updateTableCell, deleteTableRow, resetQuickTaskRows, QUICK_TASKS_SECTION_ABSENT, fencedLineFlags, hiddenLineStarts } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { buildHeader, normalize } = require('../scripts/lint-table-schema-drift.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -2004,9 +2004,50 @@ describe('#6643 fencedLineFlags follows the fence grammar tokenizeHeadings appli
     assert.deepEqual(flagsOf(['```npm test``` runs the suite.', 'text']), [false, false]);
   });
 
-  test('an unclosed fence runs to the end, and is not counted when only closed fences are asked for', () => {
+  test('an unclosed fence runs to the end', () => {
     const lines = ['```sh', 'npm test', '```', '~~~', 'text'].map((line) => ({ line, start: 0 }));
     assert.deepEqual(fencedLineFlags(lines), [true, true, true, true, true]);
-    assert.deepEqual(fencedLineFlags(lines, true), [true, true, true, false, false]);
+  });
+});
+
+// ─── #6643: comments and code blocks are read in one pass ─────────────────────
+
+describe('#6643 hiddenLineStarts reads comments and code blocks in one pass', () => {
+  // One line of each kind, none of which can be read as another.
+  const kinds = ['<!--', '-->', '<!-- c -->', '```', '```sh', '~~~', 'text'];
+
+  // The reference: a state machine over the line kinds. A bare fence line closes; `sh` can only open.
+  const hiddenByKind = (lines) => {
+    const hidden = lines.map(() => false);
+    let inComment = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (inComment) {
+        hidden[i] = true;
+        inComment = line !== '-->' && line !== '<!-- c -->';
+      } else if (line === '<!--' || line === '<!-- c -->') {
+        hidden[i] = true;
+        inComment = line === '<!--';
+      } else if (line === '```' || line === '```sh' || line === '~~~') {
+        const close = lines.indexOf(line === '~~~' ? '~~~' : '```', i + 1);
+        if (close === -1) break;
+        hidden.fill(true, i, close + 1);
+        i = close;
+      }
+    }
+    return hidden;
+  };
+
+  test('the same generated lines are hidden as the reference hides', () => {
+    fc.assert(fc.property(fc.array(fc.constantFrom(...kinds), { maxLength: 14 }), fc.constantFrom('\n', '\r\n'), (lines, eol) => {
+      const starts = hiddenLineStarts(lines.join(eol));
+      let start = 0;
+      const actual = lines.map((line) => {
+        const hidden = starts.has(start);
+        start += line.length + eol.length;
+        return hidden;
+      });
+      assert.deepEqual(actual, hiddenByKind(lines), JSON.stringify({ lines, eol }));
+    }), { numRuns: 500 });
   });
 });

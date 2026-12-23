@@ -20919,7 +20919,42 @@ describe('#6643 inline code and unclosed fences do not hide the Progress table',
     });
   }
 
-  for (const [label, before] of [['a line of inline code', INLINE], ['an unclosed fence', '```md\nexample\n\n']]) {
+  // A fence delimiter inside a comment opens and closes nothing, so it cannot pair with the fence that follows it.
+  const FENCE = '```sh\nnpm test\n```\n\n';
+  const COMMENTS = [
+    ['a comment holding a fence whose closer ends the comment', '<!--\n```md\nold notes\n``` -->\n\n'],
+    ['a comment holding a lone fence line', '<!--\nremoved:\n```\n-->\n\n'],
+  ];
+  const WRITES = [
+    ['complete marks the row Complete', () => {
+      run('phase complete 3');
+      assert.equal(statusOfPhase3(), 'Complete');
+    }],
+    ['insert adds the row and says updated', () => {
+      assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
+      assert.deepEqual(phaseCells(), ['1. A', '3. C', '3.1. Gate']);
+    }],
+    ['remove deletes the row', () => {
+      run('phase remove 3 --force');
+      assert.deepEqual(phaseCells(), ['1. A']);
+    }],
+  ];
+  for (const [label, comment] of COMMENTS) {
+    for (const layout of Object.keys(LAYOUTS)) {
+      for (const [outcome, check] of WRITES) {
+        test(`${layout}: ${label}, then a closed fence, above ## Progress: ${outcome}`, () => {
+          project(layout, { before: comment + FENCE });
+          check();
+        });
+      }
+    }
+  }
+
+  for (const [label, before] of [
+    ['a line of inline code', INLINE],
+    ['an unclosed fence', '```md\nexample\n\n'],
+    ['an unclosed fence over an unclosed comment', '```sh\nnpm test\n<!-- todo\n\n'],
+  ]) {
     test(`${label} above a table without a Progress heading: complete writes it`, () => {
       project('flat', { before, tableHeading: '### Table' });
       run('phase complete 3');
