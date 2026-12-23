@@ -19,11 +19,13 @@ that first read that the `--gaps-only` filter (when set) keeps, whatever its `re
 value, one skipped for its external job included. A refresh never widens it. A plan id that was not in that first read is never dispatched by this
 run, even when it is ready.
 
-The run keeps three more sets beside it: the plans it has dispatched, the plans it saw fail at step 6 or
-7 that the user continued past, and the plans the user chose to `mark-and-skip` at `safe_resume_gate`. Retrying and continuing are separate
-choices at step 6 or 7, and a refresh never re-dispatches a plan, so a plan a retry completed never enters the second set. All four live in this
+The run keeps four more sets beside it: the plans it has dispatched (one whose delegation failed is not among them until the normal
+executor runs it), the plans it saw fail at step 6 or
+7 that the user continued past, the plans the user chose to `mark-and-skip` at `safe_resume_gate`, and the plans
+whose failed cross-AI delegation the user chose to `skip`. Retrying and continuing are separate
+choices at step 6 or 7, and a refresh never re-dispatches a plan, so a plan a retry completed never enters the second set. All five live in this
 run's context, not on disk. A resumed run (`/gsd:pause-work`, then `/gsd:execute-phase` in a fresh session) is a new run: its step 1 records a new
-`RUN_SCOPE` from what is still incomplete, all three sets start empty, and a plan that failed with a SUMMARY
+`RUN_SCOPE` from what is still incomplete, all four sets start empty, and a plan that failed with a SUMMARY
 reads as complete to it, so its own `verify_phase_goal` judges that plan. Within one run, if `RUN_SCOPE`
 or any of the sets can no longer be stated, stop as below rather than refresh from an empty one: an empty
 scope would read as "nothing incomplete" and continue into verification.
@@ -125,7 +127,8 @@ predecessor finished is dispatched here, never earlier. From here on, a plan's J
    First run the pre-wave dependency check (step 7b,
    `gsd-core/references/execute-phase-between-wave-reset.md`) on that wave's plans: in a plain run this is
    the only place it runs, because step 7b comes before the refresh has chosen them. Then
-   `cross_ai_delegation` over that wave's plans only, then `execute_waves` from its entry, the cwd-drift
+   `cross_ai_delegation` over that wave's plans only, leaving out each plan the user already chose to `skip`
+   there (it goes to the normal executor), then `execute_waves` from its entry, the cwd-drift
    guard first, for the plans delegation did not handle. When delegation handles all of them, run this
    fragment again from step 1. If the user aborts a delegation, in this wave or the first, the run ends:
    go straight to § When the run stops, and report the aborted plan as failed.

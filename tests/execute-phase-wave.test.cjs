@@ -1588,11 +1588,11 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'the host still resolves a failed delegation before the refresh');
   });
 
-  test('#5966 row 17: the run\'s scope and its three sets live in its context, and losing one stops the run', () => {
+  test('#5966 row 17: the run\'s scope and its four sets live in its context, and losing one stops the run', () => {
     const text = flat(refresh());
-    assert.match(text, /keeps three more sets beside it: the plans it has dispatched, the plans it saw fail at step 6 or 7 that the user continued past, and the plans the user chose to `mark-and-skip` at `safe_resume_gate`\./);
-    assert.match(text, /all three sets start empty/);
-    assert.match(text, /All four live in this run's context, not on disk/);
+    assert.match(text, /keeps four more sets beside it: the plans it has dispatched \(one whose delegation failed is not among them until the normal executor runs it\), the plans it saw fail at step 6 or 7 that the user continued past, the plans the user chose to `mark-and-skip` at `safe_resume_gate`, and the plans whose failed cross-AI delegation the user chose to `skip`\./);
+    assert.match(text, /all four sets start empty/);
+    assert.match(text, /All five live in this run's context, not on disk/);
     assert.match(text, /A resumed run \(`\/gsd:pause-work`, then `\/gsd:execute-phase` in a fresh session\) is a new run: its step 1 records a new `RUN_SCOPE`/);
     assert.match(text, /a plan a retry completed never enters the second set/,
       'the continued-past stop must not fire on a plan a retry completed');
@@ -1755,6 +1755,16 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.match(flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md'))),
       /3\. After all plans: proceed to verification \(same as normal mode\), unless step 1 skipped a plan for its external job: that run ends as `gsd-core\/workflows\/execute-phase\/steps\/ready-wave-gate\.md` says/);
     assert.match(flat(stepBlock(workflow(), 'check_interactive_mode')), /After all plans, proceed to verification as normal/, 'control: what the rule overrides');
+  });
+
+  test('#5966 row 28: a refresh does not delegate a plan again after the user chose skip', () => {
+    const text = flat(refresh());
+    const dispatch = text.substring(text.indexOf('5. **Dispatch** the earliest wave'), text.indexOf('**When the refreshed selection is empty'));
+    assert.match(dispatch, /`cross_ai_delegation` over that wave's plans only, leaving out each plan the user already chose to `skip` there \(it goes to the normal executor\), then `execute_waves` from its entry/,
+      'step 1\'s delegation covers later waves too, so a plan skipped there comes back at a refresh');
+    const branches = flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md')));
+    assert.match(branches, /- \*\*skip\*\* — fall back to normal executor for this plan \(re-add to execute_waves list\), in whichever wave it runs: a wave-boundary refresh does not delegate it again \(`gsd-core\/workflows\/execute-phase\/steps\/wave-refresh\.md`, #5966\)\. If the failed attempt left a `SUMMARY\.md` for the plan, tell the user and delete it: the index would count the plan complete/,
+      'where the choice is made; a refresh drops a plan that reads complete, so nothing would run it');
   });
 
   test('#5966 row 24: an aborted delegation ends the run at the stop report, in the first wave and in a later one', () => {
