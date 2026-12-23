@@ -2513,7 +2513,7 @@ Each `warnings` entry is a coded diagnostic object (`{code, severity, message, r
 | `S003` | warning | STATE.md's phase sources (frontmatter vs. body) disagree on the current phase |
 | `S004` | warning | The phases directory, or a directory matching the current phase, is missing or unreadable |
 | `S005` | warning | STATE.md's plan count disagrees with the plan count on disk |
-| `S006` | warning | STATE.md still says "executing" but a `*-VERIFICATION.md` in the phase shows verification passed |
+| `S006` | warning | STATE.md still says "executing" but a `*-VERIFICATION.md` in the phase shows verification passed, or the phase reads `skipped` (`workflow.verifier: false`, #6943) |
 | `S007` | warning | Every plan in the phase has a summary, but STATE.md still says "executing" |
 | `S008` | warning | STATE.md's `Last activity` value does not begin with a real calendar date, so no reader can date the project's activity |
 | `S009` | warning | The `Last activity` description wrapped onto a second line, and every reader silently drops the remainder |

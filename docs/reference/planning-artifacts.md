@@ -245,9 +245,9 @@ actuals:
 
 | | |
 |---|---|
-| **Purpose** | With `workflow.verifier: false`, evidence that the gates before the verifier ran for the phase's current plans and summaries (a digest of them, #6943). It is not a report and carries no status. Commit it with the phase. |
-| **Produced by** | `verification record-gates`, run by the verify step within `/gsd-execute-phase`. |
-| **Consumed by** | `verification status`, which reads `skipped` for a phase with no VERIFICATION.md only while the digest matches. |
+| **Purpose** | With `workflow.verifier: false`, evidence that the gates before the verifier ran for the phase's current plans and summaries (a digest of them, #6943). It is not a report and carries no status. The verify step commits it when it is written. |
+| **Produced by** | `verification record-gates`, run by the verify step within `/gsd-execute-phase` or `/gsd-verify-work`. |
+| **Consumed by** | `verification status`, which reads `skipped` for a phase with no VERIFICATION.md only while the digest matches; the regression gate of the other phases, for which the record marks a prior phase whether or not the digest matches. |
 
 ### `<NN>-UAT.md`
 

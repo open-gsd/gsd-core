@@ -68,7 +68,7 @@ into the `--discuss`/`--research`/`--validate` facts before evaluation) and
 | `always` | Section is always applicable. |
 | `flag:--wave` | Applicable when the workflow runs with `--wave`. |
 | `state:gap-closure-phase` | Applicable when the phase number is a gap-closure phase (has a decimal, e.g. `4.1`). |
-| `state:has-prior-phases` | Applicable when prior phases (and their `VERIFICATION.md` files) exist. |
+| `state:has-prior-phases` | Applicable when another phase has been through the verify step's gates: its directory holds a `VERIFICATION.md` of its own, or the `GATES.json` a phase completed with `workflow.verifier: false` has instead (#6943). Neither has to be fresh, and the current value of the toggle does not matter. |
 | `flag:--auto` | Applicable when the workflow runs with `--auto`. |
 | `flag:--discuss` | Applicable when the workflow runs with `--discuss`. |
 | `flag:--fix` | Applicable when the workflow runs with `--fix` (`code-review.md`'s resolved fix decision — `--fix` itself, or `--all`/`--auto` implying it via `code-review-flags.cjs`). |
