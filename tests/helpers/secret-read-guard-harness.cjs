@@ -144,7 +144,6 @@ function measureInChild(hookPath, cmd, cap) {
 // inspector session before it measures and starts it again before it writes the result (v8.stopCoverage()
 // leaves it off at exit, and Node prints two "Precise coverage has not been started" lines). A failed
 // post reaches only its callback, where a throw becomes a warning, so `post` throws it after post returns.
-// `shippedWork` keeps the hook's own MAX_SCAN_WORK (#5492).
 function measureOnWorker(hookPath, cmd, cap, shippedWork) {
   const v8 = require('node:v8');
   let session = null;
@@ -260,7 +259,7 @@ const runInWorker = (src) =>
   });
 // The command `build` returns, measured by measureOnWorker on a worker thread awaited to its exit,
 // with no spawn bound. The worker's heap and array builtins are its own, so the patches never
-// reach this thread.
+// reach this thread. `shippedWork` keeps the hook's own MAX_SCAN_WORK (#5492).
 const countOnWorker = (build, cap, shippedWork = false) =>
   runInWorker(`(${measureOnWorker})(${JSON.stringify(HOOK_PATH)}, (${build})(), ${cap}, ${shippedWork});`);
 // The command `build` returns, measured by measureInChild in a child process with coverage off

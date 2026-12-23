@@ -1123,9 +1123,8 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
   // command on a worker thread (countOnWorker) and bounds what that leaves:
   // - A copy is made by an array builtin, so the first row bounds the array
   //   elements the builtins return or walk at 256 a character. The fixed hook
-  //   uses about 67.8 with #5492's scans (Node 22, 24 and 26 alike); the copy put
-  //   back through slice, concat, spread, Array.from, flat, toSpliced or
-  //   structuredClone reaches the bound.
+  //   uses about 67.8 (Node 22, 24 and 26); the copy put back through slice, concat,
+  //   spread, Array.from, flat, toSpliced or structuredClone reaches the bound.
   // - The flattening happens inside V8 when a character is read from a string
   //   built by `+=`, with no builtin call to count, but each one copies the whole
   //   word. The second row bounds the bytes allocated at 4,096 a character; with
