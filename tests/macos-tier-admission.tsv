@@ -54,13 +54,16 @@ tests/cli-parity.process.test.cjs	baseline (#6551)
 tests/cline-install.test.cjs	baseline (#6551)
 tests/cline-uninstall-symlinked-agents-md.test.cjs	baseline (#6551)
 tests/code-review-fix-pipeline-regression.test.cjs	baseline (#6551)
+tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows and realpath comparisons of the carried file are real macOS signal (the temp directory is a /var to /private/var link), and the commit_review glob fence runs under zsh, the macOS default shell, where an unmatched glob is an error
 tests/code-review-pipeline-regression.test.cjs	baseline (#6551)
 tests/code-review-tier3-files-override-scoping.test.cjs	baseline (#6551)
 tests/code-review.test.cjs	baseline (#6551)
 tests/codex-agent-roster-emit-6158.test.cjs	baseline (#6551)
+tests/codex-agentless-dangling-config-5951.test.cjs	#5951: joins the tier: it runs the shipped installer as a real subprocess against a dangling config.toml symlink, symlink-refusal behavior only a real macOS lane proves
 tests/codex-config-agents-part-3.test.cjs	baseline (#6551)
 tests/codex-config-hooks.test.cjs	baseline (#6551)
 tests/codex-config-install.test.cjs	baseline (#6551)
+tests/codex-uninstall-hooks-json-preflight-5953.test.cjs	#5953: joins the tier: runs the shipped Codex installer and uninstaller in a temp HOME and carries the symlink-privilege skip
 tests/command-arguments-block.test.cjs	baseline (#6551)
 tests/commands.platform.test.cjs	baseline (#6551)
 tests/commit-files-deletion.test.cjs	baseline (#6551)
@@ -127,6 +130,7 @@ tests/gsd-agent-isolation-guard.test.cjs	baseline (#6551)
 tests/gsd-mcp-server.test.cjs	#6146: joins the tier: its confinement cases create file, directory, dangling and symlinked-root links, real macOS signal for the realpath containment (/var vs /private/var temp roots)
 tests/gsd-path-export-hook.test.cjs	baseline (#6551)
 tests/gsd-pause-hook.test.cjs	#7027: joins the tier: it runs the shipped Stop hook script and the `ps` host-process lookup and creates a real directory symlink, behavior only a real macOS lane proves
+tests/gsd-phase-boundary-backslash-6816.test.cjs	#6816: joins the tier: it runs the shipped phase-boundary hook under real bash, sh and zsh and the session-state hook under real bash and zsh, with backslash and separator payloads, shell behavior only a real macOS lane proves
 tests/gsd-resume-hook.test.cjs	#7028: joins the tier: it runs the shipped SessionStart hook script and the `ps` host-process lookup under a `claude`-named launcher and creates a real executable symlink, behavior only a real macOS lane proves
 tests/gsd-secret-read-guard-brace-expansion.test.cjs	#6142: pins zsh's own brace-range readings (macOS's default shell), the zsh-dispatch signal the tier exists for
 tests/gsd-secret-read-guard-comment-continuation-5945.test.cjs	#5945: joins the tier: it spawns the shipped hook and real shells (bash, dash, zsh readings of comments and line continuations inside substitutions), shell behavior only a real macOS lane proves
@@ -153,6 +157,7 @@ tests/hinted-executor-isolation.test.cjs	baseline (#6551)
 tests/hooks-crash-policy.test.cjs	baseline (#6551)
 tests/hooks-opt-in.test.cjs	baseline (#6551)
 tests/in-process-cli.test.cjs	baseline (#6551)
+tests/ingest-docs-dependency-cycles-6693.test.cjs	#6693: joins the tier: its symlinked classification file is refused on a real filesystem
 tests/init-manager.test.cjs	baseline (#6551)
 tests/init.test.cjs	baseline (#6551)
 tests/install-fs-adapter-seam.test.cjs	baseline (#6551)

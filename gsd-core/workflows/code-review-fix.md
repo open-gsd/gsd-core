@@ -104,8 +104,6 @@ gsd_run lane-evidence-clear "$REVIEW_PATH" || true
 ```
 
 Default is active (`workflow.code_review` schema default is `true`) — only skip when explicitly disabled. This check runs AFTER phase validation so invalid phase errors are shown first.
-
-Note: This reuses the code-review capability activation rather than introducing a separate code-review-fix capability. Rationale: fixes are meaningless without review, so a single activation boundary makes sense. If independent control is needed later, a separate key can be added in v2.
 </step>
 
 <step name="check_review_exists">
@@ -140,7 +138,12 @@ REVIEW_STATUS=$(REVIEW_PATH="${REVIEW_PATH}" node -e "
 " 2>/dev/null)
 ```
 
-If status is "clean" or "skipped":
+If status is "clean" or "skipped" (#6699):
+```bash
+EARLIER_IDS=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --format ids) || { echo "Error: review history unreadable; not exiting clean." >&2; gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
+echo "earlier_open_ids: ${EARLIER_IDS:-none}"
+```
+Take the exit below only when that exited 0 and echoed `earlier_open_ids: none`; with ids go on to spawn_fixer:
 ```
 No issues to fix in Phase ${PHASE_ARG} REVIEW.md (status: ${REVIEW_STATUS}).
 ```
@@ -209,9 +212,11 @@ Spawn the gsd-code-fixer agent with config (runs in a subagent — no output unt
 # Build config for agent
 echo "Applying fixes from ${REVIEW_PATH}..."
 echo "Fix scope: ${FIX_SCOPE}"
+CARRIED_PATH=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --format carried --carried-out "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md") || { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
+echo "carried_findings_path: ${CARRIED_PATH:-none}"
 ```
 
-Use Agent() to spawn agent:
+Use Agent() to spawn agent (`{CARRIED_PATH}` = the echoed path; `none`: drop its two lines):
 
 <!-- #2508 runtime-aware-dispatch -->
 
@@ -225,12 +230,14 @@ Use Agent() to spawn agent:
 Agent(subagent_type="gsd-code-fixer", model="{FIXER_MODEL}", prompt="
 <required_reading>
 ${REVIEW_PATH}
+{CARRIED_PATH}
 </required_reading>
 
 <config>
 phase_dir: ${PHASE_DIR}
 padded_phase: ${PADDED_PHASE}
 review_path: ${REVIEW_PATH}
+carried_findings_path: {CARRIED_PATH}
 fix_scope: ${FIX_SCOPE}
 fix_report_path: ${FIX_REPORT_PATH}
 iteration: 1
@@ -238,6 +245,9 @@ iteration: 1
 
 Read REVIEW.md findings, apply fixes, commit each atomically, write REVIEW-FIX.md. Do NOT commit REVIEW-FIX.md (orchestrator handles that).
 ${AGENT_SKILLS_FIXER}")
+```
+```bash
+[ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
 ```
 
 > **ORCHESTRATOR RULE — CODEX RUNTIME**: After calling Agent() above, stop working on this task immediately. Do not read more files, edit code, or run tests related to this task while the subagent is active. Wait for the subagent to return its result. This prevents duplicate work, conflicting edits, and wasted context. Only resume when the subagent result is available.
@@ -249,9 +259,10 @@ If Agent() fails:
 Error: Code fix agent failed: ${error_message}
 ```
 
-Remove the spent lane evidence (#5019):
+Remove the spent lane evidence (#5019) and carried file:
 ```bash
 gsd_run lane-evidence-clear "$REVIEW_PATH" || true
+[ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
 ```
 
 Check if FIX_REPORT_PATH exists:
@@ -277,18 +288,10 @@ if [ "$AUTO_MODE" = "true" ]; then
   # Total fix passes = MAX_ITERATIONS. Loop uses -lt (not -le) intentionally.
   ITERATION=1
   MAX_ITERATIONS=3
-  # #3190's convergence-vs-degradation distinction still governs whether the .iterN.md backups are
-  # spent scratch or a post-mortem trail — but the removal moved to `cleanup_iteration_backups`,
-  # after `record_disposition` has read them, so nothing in THIS loop consumes the flag any more.
-  # It is re-derived there from the final REVIEW.md's status, which is exactly the condition the
-  # `break` below fires on. A variable set here and read nowhere would just be a decoy.
+  # #3190: `cleanup_iteration_backups` owns backup removal (keep/remove from the final REVIEW.md status).
 
-  # #4100: the loop used to stop only on a re-review returning `status: clean`. A review whose
-  # remaining findings are all OUTSIDE the fix scope (Info, or necessity findings without --all)
-  # never reaches clean, so the loop re-spawned the fixer with nothing to fix until the cap and then
-  # printed the degradation warning over a run with no work left. The fixer is the scope authority:
-  # its REVIEW-FIX.md `findings_in_scope` is read strictly — only a frontmatter value of 0 proves
-  # zero scope; a missing report or an unusable value keeps the old behaviour.
+  # #4100: out-of-scope-only findings never reach `clean`; only REVIEW-FIX.md `findings_in_scope` 0
+  # proves zero scope; a missing report or unusable value keeps the old behaviour.
   _gsd_fix_scope_empty() {
     [ -f "$1" ] || return 1
     _gsd_n=$(FIX_REPORT_PATH="$1" node -e "
@@ -341,6 +344,9 @@ if [ "$AUTO_MODE" = "true" ]; then
       done
     fi
     
+    # #6699: the seed spans the `.iterN.md` copies just written
+    ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw) || ID_SEED=""
+    echo "id_seed: ${ID_SEED}"
     # Spawn gsd-code-reviewer agent to re-review (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)
     # (This overwrites REVIEW_PATH with latest review state)
     # #5019: re-surface the lane evidence code-review.md persisted; absent => prompt unchanged.
@@ -354,6 +360,7 @@ ${EXTERNAL_EVIDENCE_BLOCK}<config>
 depth: ${REVIEW_DEPTH}
 phase_dir: ${PHASE_DIR}
 review_path: ${REVIEW_PATH}
+id_seed: {the id_seed echoed above; omit this line when empty}
 ${FILES_CONFIG}
 </config>
 
@@ -373,6 +380,7 @@ ${AGENT_SKILLS_REVIEWER}")
         console.log('unknown');
       }
     " 2>/dev/null)
+    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw || :
     
     if [ -z "$NEW_STATUS" ] || [ "$NEW_STATUS" = "unknown" ] \
       || [ "$(cksum < "${REVIEW_PATH}" 2>/dev/null)" = "$PRE_REVIEW_SUM" ]; then
@@ -382,25 +390,29 @@ ${AGENT_SKILLS_REVIEWER}")
       break
     fi
     if [ "$NEW_STATUS" = "clean" ]; then
-      # Convergence: the re-review came back clean. This leaves REVIEW.md at `status: clean`, which
-      # is what `cleanup_iteration_backups` re-derives the decision from.
+      # Converged: REVIEW.md stays `status: clean`, which `cleanup_iteration_backups` reads.
       echo ""
-      echo "✓ All issues resolved after iteration ${ITERATION}."
+      EARLIER=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format summary) || EARLIER="the review history could not be read"
+      if [ -z "$EARLIER" ]; then echo "✓ All issues resolved after iteration ${ITERATION}."; else echo "⚠ ${EARLIER}. Re-run /gsd:code-review ${PHASE_ARG} --fix$([ "$FIX_SCOPE" = all ] && echo ' --all')."; fi
       break
     fi
     
     # Still has issues — spawn fixer again (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)
     echo "Issues remain. Applying fixes for iteration ${ITERATION}..."
-    
+    CARRIED_PATH=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format carried --carried-out "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md") || { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
+    echo "carried_findings_path: ${CARRIED_PATH:-none}"
+    # {CARRIED_PATH}: as in spawn_fixer (none: drop both lines)
     Agent(subagent_type="gsd-code-fixer", model="{FIXER_MODEL}", prompt="
 <required_reading>
 ${REVIEW_PATH}
+{CARRIED_PATH}
 </required_reading>
 
 <config>
 phase_dir: ${PHASE_DIR}
 padded_phase: ${PADDED_PHASE}
 review_path: ${REVIEW_PATH}
+carried_findings_path: {CARRIED_PATH}
 fix_scope: ${FIX_SCOPE}
 fix_report_path: ${FIX_REPORT_PATH}
 iteration: ${ITERATION}
@@ -409,6 +421,7 @@ iteration: ${ITERATION}
 Read REVIEW.md findings, apply fixes, commit each atomically, write REVIEW-FIX.md (overwrite previous). Do NOT commit REVIEW-FIX.md.
 ${AGENT_SKILLS_FIXER}")
     # ORCHESTRATOR RULE — CODEX RUNTIME: After calling Agent() above, stop working on this task immediately. Do not read more files, edit code, or run tests related to this task while the subagent is active. Wait for the subagent to return its result before proceeding.
+    [ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
     
     # Check if fixer succeeded
     if [ ! -f "${FIX_REPORT_PATH}" ]; then
@@ -423,9 +436,7 @@ ${AGENT_SKILLS_FIXER}")
     fi
   done
   
-  # After loop completes. The iteration COUNTER alone cannot tell degradation from success: a loop
-  # that converges on the final iteration also exits with ITERATION == MAX_ITERATIONS. Convergence
-  # is re-derived from the review the loop left behind, the signal cleanup_iteration_backups reads.
+  # After loop: ITERATION == MAX_ITERATIONS also holds on final-iteration convergence; re-derive it from the review left.
   if [ "$NO_SCOPE_LEFT" = false ] && [ "$REREVIEW_FAILED" = false ] && [ $ITERATION -ge $MAX_ITERATIONS ]; then
     LOOP_END_STATUS=$(REVIEW_PATH="${REVIEW_PATH}" node -e "
       const fs = require('fs');
@@ -436,17 +447,13 @@ ${AGENT_SKILLS_FIXER}")
       } catch (e) { console.log('unknown'); }
     " 2>/dev/null)
     if [ "$LOOP_END_STATUS" = "clean" ]; then
-      # Silent on convergence: the loop printed "All issues resolved"; skip the warning.
+      # SILENT: the break already printed; only the degradation warning is skipped.
       :
     else
       echo ""
       echo "⚠ Reached maximum iterations (${MAX_ITERATIONS}). Remaining issues documented in REVIEW-FIX.md."
     fi
   fi
-
-  # #3190's cleanup of the .iterN.md backups now runs in `cleanup_iteration_backups`, AFTER
-  # `record_disposition` — see that step for why. Removing them here deleted the only record of
-  # what the earlier iterations fixed before anything had read it.
 fi
 ```
 
@@ -455,19 +462,16 @@ Key design decisions for --auto (addresses ALL review HIGH concerns):
 2. **Artifact semantics**: REVIEW.md is overwritten by each re-review (latest review state). REVIEW-FIX.md is overwritten by each fixer iteration (latest fix state with iteration count). There is ONE final version of each artifact, not per-iteration copies.
    Backup files (.iterN.md) preserve history for post-mortem analysis if iterations degrade. On
    successful convergence (#3190) the backups are spent scratch and removed; on degradation (hit
-   MAX_ITERATIONS / fixer failure) they are retained for post-mortem. With `commit_docs` on, both
-   changes are committed (#5506): the retained backups, and the removal of backups that are
-   tracked. The removal happens in `cleanup_iteration_backups`, after
-   `record_disposition` has read them — they are the only surviving record of what an earlier
-   iteration fixed, since this artifact keeps one final version rather than per-iteration copies.
+   MAX_ITERATIONS / fixer failure) they are retained. With `commit_docs` on, both changes are
+   committed (#5506). The removal happens in `cleanup_iteration_backups`, after `record_disposition`
+   has read them — the only surviving record of what an earlier iteration fixed.
 3. **Commit timing**: Fix commits happen per-finding inside the agent. REVIEW-FIX.md is NOT
-   committed until step 7 (after ALL iterations complete). One docs commit for the fix report, not
-   one per iteration (plus a separate one for the backups, see above). In --auto the
-   fix-report commit also stages the converged REVIEW.md alongside REVIEW-FIX.md (#3190), so the
-   two committed artifacts agree — the initial code-review commit held iteration-1 REVIEW.md
-   content, and the --auto re-review loop overwrote it each iteration. In --auto, REVIEW.md is also
-   committed when the fix report is invalid or missing (#5527); the malformed report is never
-   staged.
+   committed until step 7 (after ALL iterations complete): one docs commit for the fix report, not
+   one per iteration (plus a separate one for the backups). In --auto the fix-report commit also
+   stages the converged REVIEW.md alongside REVIEW-FIX.md (#3190), so the two committed artifacts
+   agree — the initial code-review commit held iteration-1 REVIEW.md content. In --auto, REVIEW.md
+   is also committed when the fix report is invalid or missing (#5527); the malformed report is
+   never staged.
 </step>
 
 <step name="commit_fix_report">
@@ -558,24 +562,15 @@ both, not two competing ones.
 The `.iterN.md` backup removal below runs only if AUTO_MODE is true. The #5019 lane-evidence removal fence at the end of this step runs whatever AUTO_MODE is.
 
 **Removes the `.iterN.md` scratch — deliberately AFTER `record_disposition`, not at the end of the
-loop.** #3190's rule is unchanged: on convergence the backups are spent scratch and go; on degradation
-they are retained for post-mortem and, when `COMMIT_DOCS` is true, committed so the tree stays
-clean. For the same reason a converged run commits the removal of backups that an earlier degraded
-run committed. The timing of the removal changed, and it was load-bearing. This workflow keeps ONE
-final version of `REVIEW.md` and `REVIEW-FIX.md` rather than per-iteration copies, so the
-backups are the only surviving record of what an earlier iteration fixed — and the re-review drops a
-finding once it is fixed, so the final review does not carry it either. Deleting them inside the loop
-meant the disposition ledger reached a converged `--auto` run with every early fix already erased, and
-recorded those findings as `open (not in the current review)`: indistinguishable from never triaged,
-which is the one distinction #3829 exists to make.
+loop.** #3190: on convergence the backups go; on degradation they are retained and, when
+`COMMIT_DOCS` is true, committed; a converged run also commits the removal of backups an earlier
+degraded run committed. They are the only surviving record of what an earlier iteration fixed (the
+re-review drops fixed findings), so deleting them inside the loop made the ledger record those as
+`open (not in the current review)`, the distinction #3829 exists to make.
 
-Convergence is re-derived here rather than carried. Shell state does not survive the loop's fence, so
-a flag set there would be gone by this step — and once nothing in the loop consumed it, keeping it
-would have left a variable set in one place and read in none. The loop breaks on exactly one
-condition that counts as convergence, a re-review returning clean, and that leaves `REVIEW.md` at
-`status: clean`: the final review's status IS the converged case. Its other stop, nothing left in
-fix scope (#4100), leaves out-of-scope findings in a non-clean review, so the backups are kept. Hitting `MAX_ITERATIONS` leaves the last re-review non-clean,
-and the backups are kept.
+Convergence is re-derived here (shell state does not survive the loop's fence): the converged case is
+a final `REVIEW.md` at `status: clean`. Every other stop (nothing left in fix scope #4100,
+`MAX_ITERATIONS`) leaves it non-clean, so the backups are kept.
 
 ```bash
 if [ "$AUTO_MODE" = "true" ]; then
@@ -749,12 +744,13 @@ if [ "${FINDINGS_IN_SCOPE:-}" = "0" ]; then
     echo ""
   fi
 elif [ "$FIX_STATUS" = "all_fixed" ] && [ "$UNVERIFIED" != true ]; then
-  echo "✓ All issues resolved."
+  EARLIER=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format summary) || EARLIER="the review history could not be read"
+  if [ -z "$EARLIER" ]; then echo "✓ All issues resolved."; else echo "⚠ ${EARLIER}."; fi
   echo ""
   echo "Full report: ${FIX_REPORT_PATH}"
   echo ""
   echo "Next step:"
-  echo "  /gsd:verify-work  — Verify phase completion"
+  if [ -z "$EARLIER" ]; then echo "  /gsd:verify-work  — Verify phase completion"; else echo "  /gsd:code-review ${PHASE_NUMBER} --fix$([ "$FIX_SCOPE" = all ] && echo ' --all')  — Fix them (see ${PADDED_PHASE}-REVIEW-DISPOSITION.md)"; fi
   echo ""
 fi
 ```
