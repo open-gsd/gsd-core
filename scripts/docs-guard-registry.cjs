@@ -253,6 +253,8 @@ const DOCS_GUARD_TESTS = {
     'docs/tutorials/install-your-first-capability.md',
     'docs/reference/capability-manifest.md',
   ],
+  // #6981: the code-paths list must match what scripts/ci-test-scope.cjs classifies.
+  'tests/ci-code-paths-doc-parity.test.cjs': ['docs/branch-protection.md'],
   'tests/claude-md.test.cjs': ['docs/COMMANDS.md'],
   'tests/claude-orchestration-4747.test.cjs': ['docs/how-to/enable-claude-orchestration-workflow-backend.md'],
   'tests/claude-orchestration.test.cjs': ['docs/explanation/claude-orchestration-capability.md'],

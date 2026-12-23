@@ -1,4 +1,3 @@
-// allow-test-rule: runtime-contract-is-the-product
 // #6981: docs/branch-protection.md lists the paths scripts/ci-test-scope.cjs treats as code.
 'use strict';
 
@@ -8,12 +7,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
 const scope = require('../scripts/ci-test-scope.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
 const DOC = path.join(__dirname, '..', 'docs', 'branch-protection.md');
 const CI_YAML_GLOBS = ['.github/**/*.yml', '.github/**/*.yaml'];
 
 function section() {
-  const text = fs.readFileSync(DOC, 'utf8').replace(/\r\n/g, '\n');
+  const text = splitLines(fs.readFileSync(DOC, 'utf8')).join('\n');
   const start = text.indexOf('### Canonical code-paths list');
   assert.notEqual(start, -1, 'section not found');
   const end = text.indexOf('\n### ', start + 4);
@@ -22,7 +23,8 @@ function section() {
 
 // Fenced blocks of the section: [product code, CI YAML].
 function blocks() {
-  return [...section().matchAll(/^```\n([\s\S]*?)^```$/gm)].map((m) => m[1].split('\n').filter(Boolean));
+  const lines = splitLines(section());
+  return scanFencedBlocks(lines).map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).filter(Boolean));
 }
 
 const sample = (glob) => glob.replace('**/*', 'a/b').replace('**', 'a/b').replace('*', '.x');
