@@ -1103,7 +1103,8 @@ function dashWordStart(str, i) {
 // `${` after any run outside "…". bash also skips a `<( )` or `>( )` whole,
 // within "…" too, and can run it there; dash has no process substitution and
 // zsh reads a `<(` in a `${…}` word as text, so their readings do not open
-// one there (`${x:-$(cat .env)<(}` ends at its `}` in both). dash reads the
+// one there (`${x:-$(cat .env)<(}` ends at its `}` in both), but in the
+// scan readByEarlierWordRules runs. dash reads the
 // parameter and the one or two characters it takes as its operator before it reads the word
 // (dashWordStart). The commands of each `$( )`, `<( )` and
 // backtick span inside go to `nested`, when given: the shell runs them when
@@ -1146,6 +1147,19 @@ function zshRunsFileSub(str, i, at, op) {
   return op[0].includes('/') && p >= i + op[0].length && str[p] === '/';
 }
 
+// #6115: whether the `<` or `>` at `i` in a `${…}` word opens a `<( )` or `>( )` the reading `shell` skips whole: under
+// bash's reading alone, past the `\<newline>` continuations bash deletes. In the scan readByEarlierWordRules runs, the
+// rule is the one before #6115: every reading, but dash's and zsh's not within "…", and only a `(` right after the
+// character. `wordRulesDiffer` is set where the two rules differ, here and in braceOpenAt, which calls for that scan.
+let earlierWordRules = false;
+let wordRulesDiffer = false;
+function opensWordProcsub(str, i, shell, inDq) {
+  const opens = shell === 'bash' && str[afterContinuations(str, i + 1)] === '(';
+  const openedBefore = str[i + 1] === '(' && (!inDq || shell === 'bash');
+  if (opens !== openedBefore) wordRulesDiffer = true;
+  return earlierWordRules ? openedBefore : opens;
+}
+
 function ansiCBraceClose(str, i, shell, nested, inDq) {
   if (asBefore) return ansiCBraceCloseBefore(str, i, shell);
   const quotes = !inDq || shell === 'bash' || (shell === 'dash' && bracePatternOp(str, i));
@@ -1179,7 +1193,7 @@ function ansiCBraceClose(str, i, shell, nested, inDq) {
       const j = doubleQuoteEnd(str, i + 1, shell, nested);
       if (j >= str.length) return unclosed(str, read);
       i = j + 1;
-    } else if ((ch === '<' || ch === '>') && str[afterContinuations(str, i + 1)] === '(' && shell === 'bash') {
+    } else if ((ch === '<' || ch === '>') && opensWordProcsub(str, i, shell, inDq)) {
       // #6115: a `\<newline>` between the `<` or `>` and the `(` is deleted first, as #5945 deletes one after a `$`.
       i = afterContinuations(str, i + 1) + 1;
       const e = findParenClose(str, i, shell);
@@ -3342,9 +3356,13 @@ function braceSequenceValues({ letters, quote, from, to, by, width, count }) {
 }
 
 // #6115: the index of the `{` of a `${` whose `$` is at `i`, under a shell reading past the `\<newline>` continuations
-// the shell deletes first (`$\<newline>{x}` is `${x}`). Helpers, so tokenize's frame keeps its size.
+// the shell deletes first (`$\<newline>{x}` is `${x}`), but not in the scan readByEarlierWordRules runs. Helpers, so
+// tokenize's frame keeps its size.
 function braceOpenAt(str, i, reading) {
-  return reading ? afterContinuations(str, i + 1) : i + 1;
+  const open = reading ? afterContinuations(str, i + 1) : i + 1;
+  if (open === i + 1 || str[open] !== '{') return i + 1;
+  wordRulesDiffer = true;
+  return earlierWordRules ? i + 1 : open;
 }
 
 // The text a `${…}` adds to its word: bash deletes a `\<newline>` from an unquoted heredoc tag word before it reads
@@ -6627,6 +6645,7 @@ function findSecretRead(command, depth) {
   heldNested = null;
   scanUnfinished = false;
   readingsRan = false;
+  wordRulesDiffer = false;
   firstBraceTexts.clear();
   spanBodies.clear();
   if (!budgetHeld) {
@@ -6651,6 +6670,7 @@ function findSecretRead(command, depth) {
   // a scan that could not finish is still denied.
   const unfinished = scanUnfinished;
   if (hit === null && readingsRan && (!unfinished || failure !== null)) hit = readAsBefore(command);
+  if (hit === null && wordRulesDiffer && !unfinished && !scanUnfinished) hit = readByEarlierWordRules(command);
   if (hit !== null) return hit;
   // A scan that could not finish is the more specific verdict than a body held for being nested too deep (#6136).
   if (heldNested !== null && !(heldNested.code === 'nesting-too-deep' && (unfinished || scanUnfinished))) return heldNested;
@@ -6948,11 +6968,33 @@ let asBefore = false;
 // anyway, so it is not read again; nor is one no reading reached, which that
 // scan reads exactly as the plain one does.
 function readAsBefore(command) {
+  asBefore = true;
+  try {
+    return readOnceMore(command);
+  } finally {
+    asBefore = false;
+  }
+}
+
+// #6115: the scan of `command` with a `<( )` or `>( )` in a `${…}` word (opensWordProcsub) and a `${` split by a line
+// continuation (braceOpenAt) read by the rules before #6115, so a command denied under those rules is still denied.
+// findSecretRead runs it on a command the scans before it found nothing in, when a reading met one the two sets of
+// rules read differently.
+function readByEarlierWordRules(command) {
+  earlierWordRules = true;
+  try {
+    return readOnceMore(command);
+  } finally {
+    earlierWordRules = false;
+  }
+}
+
+// One more scan of `command`, under the flag its caller set, on what is left of the command's budget.
+function readOnceMore(command) {
   // #6560: this reading flips a tokenizer flag too, so it judges the exempt line's read-only verdict itself
   // and leaves the earlier readings' cached one as it found it (as findSecretReadUnderShellReadings does).
   const readOnlyBefore = exemption.bashReadOnly;
   exemption.bashReadOnly = null;
-  asBefore = true;
   scanUnfinished = false;
   let hit = null;
   try {
@@ -6961,7 +7003,6 @@ function readAsBefore(command) {
     if (!unfinishedBy(e)) throw e;
     scanUnfinished = true;
   } finally {
-    asBefore = false;
     exemption.bashReadOnly = readOnlyBefore;
   }
   return hit;

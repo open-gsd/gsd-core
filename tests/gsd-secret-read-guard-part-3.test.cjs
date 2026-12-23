@@ -1628,6 +1628,24 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       });
     }
 
+    // A `}` in the `<( )` or `>( )` of a word after a `$$`. bash runs the read in each, and the guard denied each
+    // before #6115 too (control).
+    for (const word of ['$${x-<(echo })#}', '$${x->(cat })#}', '$${<(true })#}']) {
+      test(`a read after ${JSON.stringify(word)} stays denied (control)`, () => {
+        assert.deepEqual(checkBashCommand(`echo ${word}; cat .env`), SECRET_READ, word);
+      });
+      test(`allows a command after ${JSON.stringify(word)} that reads no secret (control)`, () => {
+        assert.equal(checkBashCommand(`echo ${word}; cat notes.txt`), null, word);
+      });
+    }
+
+    // No shell runs this one: its last quote never closes. The guard denied it before #6115 too (control).
+    test('a `$( )` in a split `${` after a `$$`, ahead of a quote that never closes, stays denied (control)', () => {
+      const cmd = ': $${z-$\\\n{x:-$( #)}}"';
+      const block = checkBashCommand(cmd);
+      assert.equal(block && block.code, 'secret-read', cmd);
+    });
+
     // The guard denied both commands before #6115 too (control).
     test('a read after a plain expansion, and a plain read, stay denied (control)', () => {
       for (const cmd of ['echo ${x:-a}; cat .env', 'cat .env']) assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
