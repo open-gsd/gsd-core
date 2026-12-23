@@ -6714,6 +6714,34 @@ describe('#7058: phase-branch handling reads --files and --files-removed', () =>
     assertStayed(tmpDir, base);
   });
 
+  // A renumbering on the base branch: the number of the removed path's directory
+  // now belongs to a directory without committed history.
+  function renumber(tmpDir) {
+    const phases = path.join(tmpDir, '.planning', 'phases');
+    fs.renameSync(path.join(phases, '07-foo'), path.join(phases, '12-foo'));
+    fs.mkdirSync(path.join(phases, '07-new'));
+  }
+
+  test('a removed path whose number has a new owner creates that phase branch on the base branch', (t) => {
+    const { tmpDir } = seed(t);
+    renumber(tmpDir);
+    const stderr = commit(tmpDir, ['--files-removed', phaseFile('07-foo', 'drop')]);
+    assert.ok(stderr.includes('phase branch "gsd/phase-07-new" created; switched to it for this commit.'), `got stderr=${stderr}`);
+    assert.strictEqual(git(tmpDir, 'rev-parse', '--abbrev-ref', 'HEAD'), 'gsd/phase-07-new');
+  });
+
+  test('a removed path whose number has a new owner creates no branch off the base branch', (t) => {
+    const { tmpDir, base } = seed(t);
+    git(tmpDir, 'checkout', '-b', 'other');
+    renumber(tmpDir);
+    const stderr = commit(tmpDir, ['--files-removed', phaseFile('07-foo', 'drop')]);
+    assert.ok(
+      stderr.includes(`(the current branch "other" is not the resolved base branch "${base}")`),
+      `got stderr=${stderr}`,
+    );
+    assertStayed(tmpDir, 'other');
+  });
+
   test('branching off: a removal-only commit prints no notice', (t) => {
     const { tmpDir, base } = seed(t, 'none');
     remove(tmpDir, phaseFile('07-foo', 'drop'));
