@@ -84,7 +84,7 @@ import phaseIdDisplayMod = require('./phase-id-display.cjs');
 const { milestoneToken, phaseToken } = phaseIdDisplayMod;
 import { isBoxCharChecked, isPhaseEntryChecked, phaseEntryPrefixSrc, phaseEntryRegExp, phaseEntrySplitRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { escapeRegex } from './pattern.cjs';
-import { traceabilityRowExists } from './markdown-table.cjs';
+import { traceabilityRowExists, traceabilityRowIds } from './markdown-table.cjs';
 import { declareGateExit } from './gate-exit.cjs';
 import { gateVerdict } from './gate-verdict.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
@@ -154,7 +154,7 @@ import { parsePlanningDoc, findField, readNode, setFieldValue, serialize } from 
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
 import { transitionCore, isStatePastPhase } from './state-transition.cjs';
-import { updateTableCell, updateTraceabilityCell, leadingRequirementStatus, deleteTableRow, escapeCell, splitTableRow, insertTableRow } from './markdown-table.cjs';
+import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow } from './markdown-table.cjs';
 import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, type HeadingToken } from './markdown-sectionizer.cjs';
 import { PathAcceptance, tryWithinRoot } from './security.cjs';
 // #5060: the Phase Status Module owns the ROADMAP Status-cell token vocabulary.
@@ -7479,6 +7479,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           // otherwise) — the `if (reqUpdate.ok)` below previously had no
           // `else`, discarding this fact silently instead of surfacing it.
           const traceabilityWriteMisses: string[] = [];
+          // #6651: cited IDs whose traceability row is ambiguous (see AMBIGUOUS_REQUIREMENT_ROW): refused, not written.
+          const traceabilityAmbiguousIds: string[] = [];
 
           if (reqLine) {
             // #2334 HIGH 3 + #3697: selection and under-selection detection both
@@ -7518,13 +7520,17 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
 
               // Traceability row: | <REQ-ID> | Phase N | Pending|In Progress | ->
               // ... Complete | via the markdown-table seam (ADR-2143 §7). Match the
-              // row by its FIRST cell's value (the requirement-ID column) regardless
-              // of that column's HEADER name — real tables head it `REQ-ID`, others
-              // `Requirement` (#2769/#2203); this mirrors the prior regex's first-cell
-              // `\|\s*<id>\s*\|` anchor, not a by-name lookup. Object.values(row) is in
-              // header order, so [0] is the first column. Case-insensitive.
-              const reqRowMatch = (row: Record<string, string>): boolean =>
-                (Object.values(row)[0] ?? '').trim().toLowerCase() === reqId.toLowerCase();
+              // row by the requirement-ID cell regardless of that column's HEADER name
+              // — real tables head it `REQ-ID`, others `Requirement` (#2769/#2203).
+              // updateTraceabilityCell hands the matcher each row plus the candidate
+              // ID cell as its third argument (#6651; the ID column may sit anywhere
+              // in the table), never by key position. In a table whose only ID
+              // headers are a bare `Requirement` / `Req`, it offers each row once per
+              // candidate cell: primary first, then each ID-shaped alternate
+              // (column 0 / a bare `Requirement` or `Req` column), so a row matches by any of them.
+              // Case-insensitive.
+              const reqRowMatch = (_row: Record<string, string>, _index: number, idCell: string): boolean =>
+                requirementIdMatches(idCell, reqId);
               // Ragged-tolerant (#2245 Blocker 2): drive the write purely off
               // updateTableCell's own tolerant row scan — a DIFFERENT
               // requirement's row elsewhere in the same table having a
@@ -7548,6 +7554,11 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
               });
               if (reqUpdate.ok) {
                 reqContent = reqUpdate.value;
+              } else if (reqUpdate.reason === AMBIGUOUS_REQUIREMENT_ROW) {
+                // #6651: the ID matches more than one row of a table whose first column competes
+                // with its requirement-ID column: nothing is written, the checkbox is not flipped.
+                reqContent = beforeCheckbox;
+                traceabilityAmbiguousIds.push(reqId);
               } else if (!isPlaceholderReqId(reqId)) {
                 traceabilityWriteMisses.push(reqId);
               }
@@ -7667,20 +7678,10 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
             }
           }
 
-          const traceabilityHeadingMatch = reqContent.match(/^#{1,6}\s+Traceability\b/im);
-          const traceabilitySection = traceabilityHeadingMatch
-            ? reqContent.slice(traceabilityHeadingMatch.index)
-            : '';
-          const tableReqIds = new Set<string>();
-          // #2203: match REQ-IDs in any pipe-delimited cell (not just the first
-          // column) so a traceability table that leads with a status column (e.g.
-          // | ☐ | REQ-01 | …) is parsed correctly instead of reporting every row
-          // as missing.
-          const tableRowPat = /\|\s*([A-Z][A-Z0-9]*-\d+)\s*\|/g;
-          let tableMatch: RegExpExecArray | null;
-          while ((tableMatch = tableRowPat.exec(traceabilitySection)) !== null) {
-            tableReqIds.add(tableMatch[1]);
-          }
+          // #6651: read through the one ranked traceability-table read the Status write
+          // binds (#2203: the ID column is found wherever it sits, so a table that leads
+          // with a status column, | ☐ | REQ-01 | …, is still parsed).
+          const tableReqIds = traceabilityRowIds(reqContent);
 
           const unregistered = bodyReqIds.filter((id) => !tableReqIds.has(id));
           if (unregistered.length > 0) {
@@ -7725,10 +7726,11 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
             }
             // Surface 2 — Traceability row exists at all (any Status value),
             // via the SAME no-op-probe-through-updateTraceabilityCell
-            // technique milestone.cts's `hasRow` uses (:210-214): a case-
-            // insensitive first-cell match, regardless of current Status.
-            const rowProbeMatch = (row: Record<string, string>): boolean =>
-              (Object.values(row)[0] ?? '').trim().toLowerCase() === id.toLowerCase();
+            // technique milestone.cts's `hasRow` uses: the row's bound
+            // requirement-ID column, handed to the matcher first, matched
+            // case-insensitively, regardless of current Status.
+            const rowProbeMatch = (_row: Record<string, string>, _index: number, idCell: string): boolean =>
+              requirementIdMatches(idCell, id);
             // #5844: a table with no Status column fails the probe above with
             // `unknown column`, so row existence is also read directly.
             return updateTraceabilityCell(reqContent, rowProbeMatch, 'Status', (current) => current).ok
@@ -7755,6 +7757,11 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           // missing row — name the real cause instead of blaming the row.
           const noStatusCellIds = traceabilityWriteFailures.filter((id) => traceabilityRowExists(reqContent, id));
           const noRowIds = traceabilityWriteFailures.filter((id) => !noStatusCellIds.includes(id));
+          if (traceabilityAmbiguousIds.length > 0) {
+            warnings.push(
+              `REQUIREMENTS.md: Traceability row write refused for REQ-ID(s) cited by ROADMAP (more than one row could be the requirement's, ${AMBIGUOUS_REQUIREMENT_ROW}): ${traceabilityAmbiguousIds.join(', ')}`,
+            );
+          }
           if (noRowIds.length > 0) {
             warnings.push(
               `REQUIREMENTS.md: Traceability row write skipped for REQ-ID(s) cited by ROADMAP (no matching row found): ${noRowIds.join(', ')}`,
