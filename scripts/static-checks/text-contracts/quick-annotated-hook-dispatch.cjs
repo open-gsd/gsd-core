@@ -153,7 +153,8 @@ module.exports = {
       for (const call of calls(text).filter((c) => c.annotated)) {
         const block = squash(dispatchText(text, call));
         if (!block.includes('`--quick "${quick_id}" --quick-modes "${QUICK_MODES}"`') || !block.includes('in place of `--phase`')) return `${call.point}: no quick arguments`;
-        if (/--phase "/.test(block)) return `${call.point}: passes --phase`;
+        // A shell comment passes nothing: Step 6's names the isolation record's `--phase` key (#6596).
+        if (/--phase "/.test(dispatchText(text, call).replace(/^\s*#.*$/gm, ''))) return `${call.point}: passes --phase`;
         if (!block.includes('a skill, agent or agent-verdict gate the envelope\'s `quickContext`')) return `${call.point}: the quick context for the wrong hooks`;
         if (!block.includes(STOP)) return `${call.point}: no gate stop`;
       }
