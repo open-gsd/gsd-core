@@ -23,11 +23,13 @@ Verify Command Path Resolvability — BLOCKER
 
 ## Fix it in three steps
 
-### 1. Read the prior phase's proven command first
+### 1. Read the prior phase's command first
 
 The planner is handed `prior_verify_commands` — the `<automated>` commands from the nearest
-prior phase that had any — at **every** context window. If a previous phase already lints or
-builds the same tree, that command resolved in a real run. Reuse it verbatim.
+prior phase that had any — at **every** context window. Each entry carries `ran`: `true` means its
+plan completed (a readable, non-empty SUMMARY that is not `blocked`, `halted` or failed), not that
+the command passed. Reuse such a command when the phase lints or builds the same tree.
+Treat a `ran: false` entry as an unverified example. Re-root absolute paths in either case.
 
 ```bash
 gsd-tools query init.plan-phase N --pick prior_verify_commands
