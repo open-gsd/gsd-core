@@ -972,3 +972,44 @@ proposals.
   contract. The quick-batch verb names are #6535's.
 - **`fast`.** `/gsd-fast` runs inline with no hooks at all. Whether it becomes a third context is left
   to a later issue.
+
+## Amendment (2026-12-23): increment 1's names and departures
+
+The approval of increment 1 ([#6533](https://github.com/open-gsd/gsd-core/issues/6533)) has two
+conditions on this ADR: the contract names are settled here, and Departures 1, 8, 9 and 10 are
+accepted here. This section does both and records two points that the implementation of increment 1
+(PR #7237) raised. Issue: [#7355](https://github.com/open-gsd/gsd-core/issues/7355). Nothing above is
+rewritten.
+
+**1. Names.** The "Names" open question is closed for increment 1. These names are the contract, as
+D1, D3 and D5 use them:
+
+| Surface | Names |
+|---|---|
+| Manifest field and its values | `executionContexts`: `"phase"`, `"quick"` |
+| `loop render-hooks` flags | `--context`, `--quick`, `--quick-modes` |
+| Render contexts | `quick`, `quick-legacy` |
+| Render envelope key | `quickContext` |
+| Quick context keys | `quick_id`, `task_dir`, `task_file`, `cwd`, `modes`, `batch_id`, `planning`, `items` |
+| Task file verb and flags | `quick-tasks-task-json`: `--quick-id`, `--quick-modes` |
+| Task files | `<quick_id>-TASK.json` (schema 1), `<quick_id>-DESCRIPTION.md` |
+| Host contract | the `gsd:quick-cell` marker, the `QUICK_HOST_CONTRACT` export |
+
+`quick-batch-legacy` stays core-internal. `--quick-batch`, `--planning` and the quick-batch verbs
+stay open until increment 3 (#6535).
+
+**2. Departures 1, 8, 9 and 10 are accepted** as written above. Departures 1 and 8 take effect with
+increment 2 (#6534), Departures 9 and 10 with increment 1. The other departures are not ruled here.
+
+**3. `quick-tasks-task-json` looks at the task directory only when a hook is scheduled.** D3 says the
+verb refuses a task directory that does not exist. It does so only when at least one annotated hook
+is scheduled; with none it returns `{ "written": false, "task_file": null, "scheduled": 0 }` without
+the lookup, as the render does at a point with no annotated hook. Otherwise two directories with the
+same quick id would stop a task in a project that has no annotated hook, which v1.21.0 does not do.
+The id and the mode set are validated in both cases.
+
+**4. A `query` gate cannot pass for a quick task yet.** D3 gives query gates the `--quick` and
+`--quick-modes` arguments, but no core `check` verb gives a gate verdict for a quick task. A verb
+that does not know the flags must refuse them rather than read one as its phase, so such a gate errors
+and follows its `onError`; under `halt` it stops every quick task. The validator accepts the shape,
+because the contract allows it and a later core check can answer it.
