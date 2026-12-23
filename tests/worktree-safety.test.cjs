@@ -3773,6 +3773,8 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const absWorktree = path.join(repoRoot, worktreePath);
     fs.mkdirSync(path.join(absWorktree, '.planning'), { recursive: true });
     fs.writeFileSync(path.join(absWorktree, '.planning', 'q1-SUMMARY.md'), 'summary content');
+    // A real linked worktree has a `.git` file; without one it is half-removed (#6512).
+    fs.writeFileSync(path.join(absWorktree, '.git'), 'gitdir: /repo/.git/worktrees/agent-rel-4758\n');
 
     const plan = {
       ok: true,
@@ -8619,6 +8621,8 @@ describe('#2596 SUMMARY-artifact predicate and its parity with the walker', () =
     nodeFs.writeFileSync(path.join(planning, 'notes.md'), 'x');
     nodeFs.mkdirSync(path.join(tmp, 'docs'), { recursive: true });
     nodeFs.writeFileSync(path.join(tmp, 'docs', 'SUMMARY.md'), 'x');
+    // A real linked worktree has a `.git` file; without one it is half-removed (#6512).
+    nodeFs.writeFileSync(path.join(tmp, '.git'), 'gitdir: /repo/.git/worktrees/agent-a1\n');
 
     const copiedFrom = [];
     executeWorktreeWaveCleanupPlan(
@@ -8874,11 +8878,13 @@ describe('#2596 scope conformance — executeWorktreeWaveCleanupPlan integration
     // round 3) — an entry merged on the evidence that its checkout was already gone
     // reported `merged_removed`/`ok` indistinguishably from an ordinary merge, which
     // removed the operator's only signal for the case where something OTHER than the
-    // harness removed the path.
+    // harness removed the path. ACCEPTED_HALF_REMOVED_WORKTREE (#6512) records a
+    // merge accepted for a folder that had lost its `.git` entry.
     assert.deepEqual(
       Object.keys(WAVE_CLEANUP_WARNING).sort(),
       [
         'ACCEPTED_ABSENT_WORKTREE',
+        'ACCEPTED_HALF_REMOVED_WORKTREE',
         'MERGE_AUTOSTASH_UNRESTORED',
         'MERGE_RESIDUE_LEFT_STAGED',
         'MERGE_RESIDUE_RESTORED',
