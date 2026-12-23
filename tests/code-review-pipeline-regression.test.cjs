@@ -5014,3 +5014,49 @@ describe('#5640 helper modules resolve from the installed runtime', { skip: !HAS
     for (const s of shapes) assert.equal(s, shapes[0], 'a site drifted from the shared resolver');
   });
 });
+
+describe('#7064 — the fixer copies each finding title, and the ledger reconciles it', () => {
+  const PI_FIXER_PATH = path.join(ROOT, 'pi', 'package-agents', 'gsd-code-fixer.md');
+  const open = (stdout) => stdout.match(/(\d+) of (\d+) finding\(s\) open/)?.slice(1).map(Number);
+  const reviewOf = (...findings) => ['---', 'status: issues_found', '---', '', ...findings.map((f) => '### ' + f)].join('\n\n');
+  const byId = (ledger) => Object.fromEntries(ledgerRows(ledger).map((r) => [r.id, r.disposition]));
+  const LONG = [
+    'WR-03: Near-miss labelled bullets are dropped silently, against D-19\'s "nothing is silently dropped"',
+    'WR-04: The retry loop swallows the error, then reports success, even on the last attempt',
+    'WR-06: `a | b` splits the cell: "quoted", \'single\' and a trailing space ',
+  ];
+
+  test('every place that writes the finding heading says to copy id and title unabridged', () => {
+    for (const file of [FIXER_PATH, path.join(ROOT, 'agents', 'gsd-code-fixer.compact.md'), PI_FIXER_PATH]) {
+      const step = (fs.readFileSync(file, 'utf8').split('<step name="write_fix_report">')[1] ?? '').split('</step>')[0];
+      const headings = step.match(/^### \{.*$/gm) ?? [];
+      assert.deepStrictEqual(headings.map((h) => h.trim()), ['### {finding_id}: {title}', '### {finding_id}: {title}'], file);
+      assert.match(step, /copy each finding's id and `\{title\}` from its REVIEW\.md `###` heading verbatim and whole/i, file);
+      assert.match(step, /never shortened, re-cased or reworded/, file);
+    }
+  });
+
+  test('a fix report carrying the full titles reconciles every entry, with no note', () => {
+    const fixText = ['## Fixed Issues', '', '### ' + LONG[0], '', '### ' + LONG[2], '', '## Skipped Issues', '', '### ' + LONG[1]].join('\n');
+    const out = runShippedDisposition({ reviewText: reviewOf(...LONG), fixText });
+    assert.deepStrictEqual(byId(out.ledger), { 'WR-03': 'fixed', 'WR-04': 'skipped', 'WR-06': 'fixed' });
+    assert.deepStrictEqual(open(out.stdout), [0, 3]);
+    assert.doesNotMatch(out.stdout, /finding differently/);
+  });
+
+  test('a title cut at its first comma still gets the note and stays open', () => {
+    const fixText = ['## Fixed Issues', '', '### ' + LONG[0].split(',')[0]].join('\n');
+    const out = runShippedDisposition({ reviewText: reviewOf(LONG[0]), fixText });
+    assert.deepStrictEqual(byId(out.ledger), { 'WR-03': 'open' });
+    assert.match(out.stdout, /titles its finding differently from the review.*WR-03/);
+  });
+
+  test('a reused id with another title does not inherit the prior fixed', () => {
+    const fixText = ['## Fixed Issues', '', '### ' + LONG[1]].join('\n');
+    const first = runShippedDisposition({ reviewText: reviewOf(LONG[1]), fixText });
+    assert.deepStrictEqual(byId(first.ledger), { 'WR-04': 'fixed' });
+    const next = reviewOf('WR-04: A different finding that took the same id');
+    const second = runShippedDisposition({ reviewText: next, priorText: first.ledger, fixText });
+    assert.deepStrictEqual(byId(second.ledger), { 'WR-04': 'open' });
+  });
+});
