@@ -19656,6 +19656,166 @@ describe('#4129: completed_phases derives from the ROADMAP authority and survive
 });
 
 // ═════════════════════════════════════════════════════════════════════════
+// #6920: on a milestone-grouped ROADMAP the milestone window ends before the
+// top-level `## Progress` table, so the #4129 floor must read the whole file.
+// ═════════════════════════════════════════════════════════════════════════
+
+describe('#6920: completed_phases floor on a milestone-grouped ROADMAP', () => {
+  const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  const rowsFor = (milestone, phases, complete) => phases.map((p, i) => ({ p, milestone, done: i < complete }));
+  const section = (title, phases) => [`## ${title}`, '', ...phases.flatMap((p) => [`### Phase ${p}: P${p}`, ''])];
+
+  function roadmap(sections, rows, { milestoneColumn = true } = {}) {
+    const cells = (r) => [`${r.p}.`, ...(milestoneColumn ? [r.milestone] : []), '1/1', r.done ? 'Complete' : 'Planned', r.done ? '2026-01-01' : '-'];
+    const header = ['Phase', ...(milestoneColumn ? ['Milestone'] : []), 'Plans Complete', 'Status', 'Completed'];
+    return [
+      '# Roadmap',
+      '',
+      ...sections.flat(),
+      '## Progress',
+      '',
+      `| ${header.join(' | ')} |`,
+      `|${header.map(() => '---').join('|')}|`,
+      ...rows.map((r) => `| ${cells(r).join(' | ')} |`),
+      '',
+    ].join('\n');
+  }
+
+  function project(t, { roadmapText, phases = range(1, 7), verified = [], milestone = 'v4.0', stored = null }) {
+    const cwd = createTempDir('gsd-6920-');
+    t.after(() => cleanup(cwd));
+    const planningDir = path.join(cwd, '.planning');
+    fs.mkdirSync(path.join(planningDir, 'phases'), { recursive: true });
+    if (roadmapText !== null) fs.writeFileSync(path.join(planningDir, 'ROADMAP.md'), roadmapText);
+    const progress = stored === null
+      ? []
+      : ['progress:', '  total_phases: 7', `  completed_phases: ${stored}`, '  total_plans: 7', '  completed_plans: 7'];
+    fs.writeFileSync(path.join(planningDir, 'STATE.md'), [
+      '---', 'gsd_state_version: 1.0', `milestone: ${milestone}`, 'status: executing', ...progress, '---',
+      '', '# Project State', '', '## Current Position', '', 'Status: Executing', '',
+      '## Session', '', 'Last session: 2026-01-03T10:00:00.000Z', 'Stopped at: x', 'Resume file: None', '',
+    ].join('\n'));
+    for (const p of phases) {
+      const pp = String(p).padStart(2, '0');
+      const dir = path.join(planningDir, 'phases', `${pp}-p${p}`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${pp}-01-PLAN.md`), '# Plan\n');
+      fs.writeFileSync(path.join(dir, `${pp}-01-SUMMARY.md`), '# Summary\n');
+      if (verified.includes(p)) writePassedVerification(cwd, `${pp}-p${p}`, pp);
+    }
+    return cwd;
+  }
+
+  function progressOf(cwd) {
+    const result = runGsdTools(['state', 'json'], cwd);
+    assert.ok(result.success, `state json failed: ${result.error}`);
+    return JSON.parse(result.output).progress;
+  }
+
+  function storedAfterWrite(cwd) {
+    const result = runGsdTools(['state', 'record-session', '--stopped-at', 'x'], cwd);
+    assert.ok(result.success, `record-session failed: ${result.error}`);
+    return frontmatterLib.extractFrontmatter(fs.readFileSync(path.join(cwd, '.planning', 'STATE.md'), 'utf-8')).progress;
+  }
+
+  const active = (phases) => section('v4.0 milestone (ACTIVE)', phases);
+  const planned = section('v5.0 milestone (Planned)', [20, 21]);
+
+  test('every row Complete floors the count, on read and on write', (t) => {
+    const cwd = project(t, { roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v4.0', range(1, 7), 7)) });
+    const reported = progressOf(cwd);
+    assert.strictEqual(Number(reported.completed_phases), 7);
+    assert.strictEqual(Number(reported.percent), 100);
+    assert.strictEqual(Number(storedAfterWrite(cwd).completed_phases), 7);
+  });
+
+  test('only the Complete rows of the milestone floor the count', (t) => {
+    const cwd = project(t, {
+      roadmapText: roadmap([active(range(1, 10)), planned], rowsFor('v4.0', range(1, 10), 7)),
+      phases: range(1, 10),
+    });
+    const reported = progressOf(cwd);
+    assert.strictEqual(Number(reported.completed_phases), 7);
+    assert.strictEqual(Number(reported.percent), 70);
+  });
+
+  test('Complete rows of other milestones are not counted', (t) => {
+    const rows = [...rowsFor('v3.0', [30, 31], 2), ...rowsFor('v4.0', range(1, 7), 5), ...rowsFor('v5.0', [20, 21], 2)];
+    const cwd = project(t, { roadmapText: roadmap([active(range(1, 7)), planned], rows) });
+    assert.strictEqual(Number(progressOf(cwd).completed_phases), 5);
+  });
+
+  test('a flat table without a Milestone column outside the window stays inert', (t) => {
+    const cwd = project(t, {
+      roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v4.0', range(1, 7), 7), { milestoneColumn: false }),
+    });
+    assert.strictEqual(Number(progressOf(cwd).completed_phases), 0);
+  });
+
+  test('a milestone with no matching row keeps the disk count', (t) => {
+    const cwd = project(t, {
+      roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v3.0', [30, 31], 2)),
+      verified: [1],
+    });
+    assert.strictEqual(Number(progressOf(cwd).completed_phases), 1);
+  });
+
+  test('a disk count above the row count stands', (t) => {
+    const cwd = project(t, {
+      roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v4.0', range(1, 7), 1)),
+      verified: [1, 2, 3],
+    });
+    assert.strictEqual(Number(progressOf(cwd).completed_phases), 3);
+  });
+
+  test('a single-milestone ROADMAP keeps flooring', (t) => {
+    const cwd = project(t, { roadmapText: roadmap([active(range(1, 7))], rowsFor('v4.0', range(1, 7), 7)) });
+    assert.strictEqual(Number(progressOf(cwd).completed_phases), 7);
+  });
+
+  for (const [label, shape] of [
+    ['#3354 asserted milestone with no heading', {
+      roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v9.0', range(1, 7), 7)), milestone: 'v9.0',
+    }],
+    ['#3573 absent ROADMAP', { roadmapText: null }],
+    ['#5038 explicit null milestone', {
+      roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v4.0', range(1, 7), 7)), milestone: 'null',
+    }],
+  ]) {
+    test(`${label} keeps the stored counters`, (t) => {
+      const cwd = project(t, { ...shape, stored: 2 });
+      const after = storedAfterWrite(cwd);
+      assert.strictEqual(Number(after.completed_phases), 2);
+      assert.strictEqual(Number(after.total_phases), 7);
+    });
+  }
+
+  test('phase complete derives both counters from the grouped table', (t) => {
+    // Rows 1-4 already read Complete; the recorded counters still say 3.
+    const cwd = project(t, {
+      roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v4.0', range(1, 7), 4)),
+      phases: range(1, 4),
+      verified: [4],
+      stored: 3,
+    });
+    const statePath = path.join(cwd, '.planning', 'STATE.md');
+    fs.appendFileSync(statePath, ['', '**Current Phase:** 4', '**Total Phases:** 7', '**Completed Phases:** 3', ''].join('\n'));
+    const result = runGsdTools(['phase', 'complete', '4'], cwd);
+    assert.ok(result.success, `phase complete failed: ${result.error}`);
+    const content = fs.readFileSync(statePath, 'utf-8');
+    assert.match(content, /^\*\*Completed Phases:\*\* 4$/m);
+    assert.strictEqual(Number(frontmatterLib.extractFrontmatter(content).progress.completed_phases), 4);
+  });
+
+  test('Milestone cells are matched whole: v4.0 does not count v4.0.1', (t) => {
+    const patch = section('v4.0.1 milestone (Planned)', [20, 21, 22]);
+    const rows = [...rowsFor('v4.0', range(1, 7), 2), ...rowsFor('v4.0.1', [20, 21, 22], 3)];
+    const cwd = project(t, { roadmapText: roadmap([active(range(1, 7)), patch], rows) });
+    assert.strictEqual(Number(progressOf(cwd).completed_phases), 2);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
 // #3872 / ADR-3473 §8.7: what a command reports it wrote
 // (.gsd/phase/feat-3872-transaction-diff-reporting/{40-design,50-test-matrix}.md)
 //
