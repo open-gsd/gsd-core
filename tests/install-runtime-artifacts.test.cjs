@@ -8788,7 +8788,7 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
   const path5123 = path;
   const created = [];
 
-  function runtimeInstall(runtimeFlag, home, configDir) {
+  function runtimeInstall(runtimeFlag, home, configDir, extraEnv) {
     const args = [path5123.join(__dirname, '..', 'bin', 'install.js'), runtimeFlag, '--global'];
     if (configDir) args.push('--config-dir', configDir);
     const result = __spawnSync4667(process.execPath, args, {
@@ -8801,6 +8801,7 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
           GSD_TEST_MODE: '',
           NO_UPDATE_NOTIFIER: '1',
           npm_config_update_notifier: 'false',
+          ...(extraEnv || {}),
         },
       }),
       encoding: 'utf8',
@@ -8817,12 +8818,14 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
 
   // Manifest-tracked .md/.toml artifacts of one install root, CHANGELOG excluded
   // (the installer's own scope for its rewrite and leak scan).
-  function manifestArtifacts(root) {
+  // `extraRoots`: other directories a manifest key may live under (Antigravity's global agents/
+  // and skills/ land in `$HOME/.gemini/config`, outside the install root); the install root wins.
+  function manifestArtifacts(root, extraRoots = []) {
     const manifest = JSON.parse(fs4667.readFileSync(path5123.join(root, 'gsd-file-manifest.json'), 'utf8'));
     return Object.keys(manifest.files)
       .filter((rel) => /\.(md|toml)$/.test(rel) && path5123.basename(rel) !== 'CHANGELOG.md')
-      .map((rel) => path5123.join(root, rel))
-      .filter((file) => fs4667.existsSync(file));
+      .map((rel) => [root, ...extraRoots].map((base) => path5123.join(base, rel)).find((file) => fs4667.existsSync(file)))
+      .filter(Boolean);
   }
 
   const INCLUDE_RE = /@((?:~|\$HOME)\/[^\s`"')\]]+?\.md|\/[^\s`"')\]]+?\.md|[A-Za-z]:\/[^\s`"')\]]+?\.md)/g;
@@ -8861,6 +8864,52 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
     );
   }
 
+  // #6747: an install rooted at `root` (`prefix` is its in-HOME literal, e.g. `$HOME/cfg/`)
+  // must not name the default home for any plain gsd-core path, every retargeted ref must
+  // exist in the install (USER-PROFILE*.md is written at runtime, not shipped), and the
+  // path the profile workflow hands to write-profile must equal every path that reads it.
+  function assertPlainPathsFollowInstall(root, prefix, defaultLiteral, extraRoots = []) {
+    const files = manifestArtifacts(root, extraRoots);
+    const defaultRoot = escapeRegex(defaultLiteral.slice(3, -1));
+    const defaultRe = new RegExp(`(?:~|\\$HOME)\\/${defaultRoot}\\/gsd-core\\/[A-Za-z0-9_./-]*`, 'g');
+    const prefixRe = new RegExp(`${escapeRegex(prefix)}gsd-core\\/[A-Za-z0-9_./-]*[A-Za-z0-9_]`, 'g');
+    const readerRe = /[^\s"'`()=]*gsd-core\/USER-PROFILE(?:\.backup)?\.md/g;
+    const stale = [];
+    const dangling = [];
+    const readers = new Set();
+    let retargeted = 0;
+    for (const file of files) {
+      const text = fs4667.readFileSync(file, 'utf8');
+      for (const ref of text.match(defaultRe) || []) stale.push(`${ref} (in ${path5123.basename(file)})`);
+      for (const ref of text.match(prefixRe) || []) {
+        retargeted += 1;
+        if (/USER-PROFILE(?:\.backup)?\.md$/.test(ref)) continue;
+        if (!fs4667.existsSync(path5123.join(root, ref.slice(prefix.length)))) {
+          dangling.push(`${ref} (in ${path5123.basename(file)})`);
+        }
+      }
+      for (const ref of text.match(readerRe) || []) readers.add(ref);
+    }
+    assert.deepStrictEqual(stale.slice(0, 5), [], 'plain paths still naming the default home');
+    assert.ok(retargeted > 50, `expected many retargeted plain paths, found ${retargeted}`);
+    assert.deepStrictEqual(dangling.slice(0, 5), [], 'retargeted paths naming files the install lacks');
+    const profile = `${prefix}gsd-core/USER-PROFILE.md`;
+    const backup = `${prefix}gsd-core/USER-PROFILE.backup.md`;
+    assert.ok(readers.has(profile), 'the install must reference the profile at the install root');
+    assert.deepStrictEqual([...readers].filter((r) => r !== profile && r !== backup), [],
+      'every profile/backup reference must name the install root');
+    const workflow = fs4667.readFileSync(path5123.join(root, 'gsd-core', 'workflows', 'profile-user.md'), 'utf8');
+    const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+    const written = splitLines(workflow)
+      .filter((line) => line.includes('write-profile'))
+      .map((line) => /--profile-path "([^"]+)"/.exec(line))
+      .filter(Boolean)
+      .map((m) => m[1]);
+    assert.deepStrictEqual(written, [profile], 'write-profile must write where every reader looks');
+    assert.ok(workflow.includes(`cp "${profile}" "${backup}"`), 'the backup must sit next to the profile');
+    assert.ok(workflow.includes(`BACKUP_PATH="${backup}"`), 'the backup reader must name the same backup path');
+  }
+
   after(() => {
     for (const dir of created) __cleanup4667(dir);
   });
@@ -8869,12 +8918,14 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
     ['--copilot', '@~/.copilot/', 'copilot'],
     ['--antigravity', '@~/.gemini/antigravity/', 'antigravity'],
   ]) {
+    // Antigravity's global agents/ and skills/ are written to `$HOME/.gemini/config`, outside the config dir (#6747).
+    const extraRootsFor = (home) => (flag === '--antigravity' ? [path5123.join(home, '.gemini', 'config')] : []);
     describe(`${label} --global --config-dir`, () => {
       test('a config dir inside HOME: includes resolve under it', () => {
         const home = tempDir(`${label}-home`);
         const configDir = path5123.join(home, 'cfg');
         runtimeInstall(flag, home, configDir);
-        const files = manifestArtifacts(configDir);
+        const files = manifestArtifacts(configDir, extraRootsFor(home));
         assertIncludesResolve(files, home, `${label} in-HOME config dir`);
         const stale = files.filter((f) => fs4667.readFileSync(f, 'utf8').includes(defaultLiteral));
         assert.equal(stale.length, 0, `files still pointing at the default home ${defaultLiteral}:\n${stale.slice(0, 5).join('\n')}`);
@@ -8884,18 +8935,70 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
         const home = tempDir(`${label}-home`);
         const configDir = tempDir(`${label}-cfg`);
         runtimeInstall(flag, home, configDir);
-        assertIncludesResolve(manifestArtifacts(configDir), home, `${label} outside-HOME config dir`);
+        assertIncludesResolve(manifestArtifacts(configDir, extraRootsFor(home)), home, `${label} outside-HOME config dir`);
       });
 
       test('reinstalling into the same config dir changes nothing (idempotent)', () => {
         const home = tempDir(`${label}-home`);
         const configDir = path5123.join(home, 'cfg');
         runtimeInstall(flag, home, configDir);
-        const snapshot = () => manifestArtifacts(configDir).map((f) => `${f}\n${fs4667.readFileSync(f, 'utf8')}`).join('\n\0');
+        const snapshot = () => manifestArtifacts(configDir, extraRootsFor(home)).map((f) => `${f}\n${fs4667.readFileSync(f, 'utf8')}`).join('\n\0');
         const first = snapshot();
         runtimeInstall(flag, home, configDir);
         assert.equal(snapshot(), first);
       });
+
+      // #6747: the plain (non-@) Read paths follow the config dir like the @ includes.
+      test('plain default-root gsd-core paths resolve under the config dir (#6747)', () => {
+        const home = tempDir(`${label}-home`);
+        const configDir = path5123.join(home, 'cfg');
+        runtimeInstall(flag, home, configDir);
+        assertPlainPathsFollowInstall(configDir, '$HOME/cfg/', defaultLiteral, extraRootsFor(home));
+      });
+
+      // #6747: the refresh backup sits next to the profile under gsd-core/, which a reinstall
+      // rewrites; both are user-owned and must come back.
+      test('USER-PROFILE.md and USER-PROFILE.backup.md survive a reinstall (#6747)', () => {
+        const home = tempDir(`${label}-home`);
+        const configDir = path5123.join(home, 'cfg');
+        runtimeInstall(flag, home, configDir);
+        const profile = path5123.join(configDir, 'gsd-core', 'USER-PROFILE.md');
+        const backup = path5123.join(configDir, 'gsd-core', 'USER-PROFILE.backup.md');
+        fs4667.writeFileSync(profile, 'profile-bytes\n');
+        fs4667.writeFileSync(backup, 'backup-bytes\n');
+        runtimeInstall(flag, home, configDir);
+        assert.equal(fs4667.readFileSync(profile, 'utf8'), 'profile-bytes\n');
+        assert.equal(fs4667.readFileSync(backup, 'utf8'), 'backup-bytes\n');
+        const manifest = JSON.parse(fs4667.readFileSync(path5123.join(configDir, 'gsd-file-manifest.json'), 'utf8'));
+        assert.deepStrictEqual(
+          Object.keys(manifest.files).filter((rel) => /USER-PROFILE/.test(rel)), [],
+          'user-owned artifacts stay out of the manifest',
+        );
+      });
+    });
+
+    if (flag === '--copilot') {
+      test('COPILOT_HOME: plain paths, the profile reader/writer and its backup follow it (#6747)', () => {
+        const home = tempDir(`${label}-home`);
+        const copilotHome = path5123.join(home, 'chome');
+        runtimeInstall(flag, home, null, { COPILOT_HOME: copilotHome });
+        assertPlainPathsFollowInstall(copilotHome, '$HOME/chome/', defaultLiteral);
+      });
+    }
+
+    // #6747: a default global install is byte-identical to what it was before the profile wiring:
+    // write-profile takes no path and the refresh backup stays beside the config dir.
+    test(`${label} --global without --config-dir keeps the source profile wiring (#6747)`, () => {
+      const home = tempDir(`${label}-home`);
+      runtimeInstall(flag, home, null);
+      const defaultHome = defaultLiteral.slice(3, -1);
+      const workflow = fs4667.readFileSync(
+        path5123.join(home, ...defaultHome.split('/'), 'gsd-core', 'workflows', 'profile-user.md'), 'utf8');
+      assert.ok(!workflow.includes('--profile-path'), 'a default install passes write-profile no path');
+      assert.ok(workflow.includes('gsd_run query write-profile --input "$ANALYSIS_PATH" --json'));
+      assert.ok(workflow.includes(`BACKUP_PATH="$HOME/${defaultHome}/USER-PROFILE.backup.md"`));
+      assert.ok(workflow.includes(`cp "$HOME/${defaultHome}/gsd-core/USER-PROFILE.md" "$HOME/${defaultHome}/USER-PROFILE.backup.md"`));
+      assert.ok(!workflow.includes('gsd-core/USER-PROFILE.backup.md'));
     });
 
     test(`${label} --global without --config-dir keeps the default-home includes`, () => {
@@ -8908,6 +9011,366 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
       assert.ok(kept.length > 0, `${label}: the default install must keep ${defaultLiteral} includes unchanged`);
     });
   }
+
+  // #6747: --local installs keep the profile wiring they had: write-profile gets no path
+  // (so it writes the global profile) and the readers are the project's own copies.
+  describe('--local installs keep the base profile wiring (#6747)', () => {
+    function localInstall(runtimeFlag, home, project) {
+      const result = __spawnSync4667(process.execPath, [path5123.join(__dirname, '..', 'bin', 'install.js'), runtimeFlag, '--local'], {
+        cwd: project,
+        env: isolatedEnv({
+          home,
+          base: __isolatedNpmEnv4667(),
+          override: { GSD_HOME: home, GSD_TEST_MODE: '', NO_UPDATE_NOTIFIER: '1', npm_config_update_notifier: 'false' },
+        }),
+        encoding: 'utf8',
+        timeout: INSTALL_TIMEOUT_MS,
+      });
+      assert.equal(result.status, 0, `${runtimeFlag} --local install failed:\n${result.stdout}\n${result.stderr}`);
+    }
+
+    for (const [flag, localDir] of [['--claude', '.claude'], ['--copilot', '.github'], ['--codex', '.codex']]) {
+      test(`${flag}: write-profile takes no path and the readers name the project's own profile`, () => {
+        const home = tempDir(`local${flag}-home`);
+        const project = path5123.join(home, 'proj');
+        fs4667.mkdirSync(project, { recursive: true });
+        localInstall(flag, home, project);
+        const workflowsDir = path5123.join(project, localDir, 'gsd-core', 'workflows');
+        const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+        const lines = (rel) => splitLines(fs4667.readFileSync(path5123.join(workflowsDir, rel), 'utf8'));
+        const profileUser = lines('profile-user.md');
+        const written = profileUser.filter((line) => line.includes('write-profile') && line.includes('gsd_run'));
+        assert.deepStrictEqual(written, ['gsd_run query write-profile --input "$ANALYSIS_PATH" --json']);
+        const readerPath = (rows) => rows.filter((row) => row.startsWith('PROFILE_PATH='));
+        const own = readerPath(profileUser);
+        assert.equal(own.length, 1);
+        assert.ok(own[0].endsWith(`${localDir}/gsd-core/USER-PROFILE.md"`), own[0]);
+        assert.ok(!own[0].includes('$HOME'), 'a --local reader does not name the global home');
+        assert.deepStrictEqual(readerPath(lines(path5123.join('discuss-phase', 'modes', 'advisor.md'))), own);
+      });
+    }
+  });
+
+  // #6747: every runtime's default global install keeps the source profile wiring; only an install
+  // root that is not the runtime's default home gets `--profile-path` and the moved backup.
+  describe('profile workflow wiring by install root (#6747)', () => {
+    const profileWorkflow = (root) =>
+      fs4667.readFileSync(path5123.join(root, 'gsd-core', 'workflows', 'profile-user.md'), 'utf8');
+
+    for (const [flag, defaultDir] of [
+      ['--claude', '.claude'], ['--codex', '.codex'], ['--copilot', '.copilot'], ['--antigravity', '.gemini/antigravity'],
+    ]) {
+      test(`${flag}: a default install passes write-profile no path and keeps the backup beside the config dir`, () => {
+        const home = tempDir('wiring-home');
+        runtimeInstall(flag, home, null);
+        const workflow = profileWorkflow(path5123.join(home, ...defaultDir.split('/')));
+        assert.ok(!workflow.includes('--profile-path'));
+        assert.ok(workflow.includes('gsd_run query write-profile --input "$ANALYSIS_PATH" --json'));
+        assert.ok(workflow.includes(`BACKUP_PATH="$HOME/${defaultDir}/USER-PROFILE.backup.md"`));
+        assert.ok(!workflow.includes('gsd-core/USER-PROFILE.backup.md'));
+      });
+
+      test(`${flag}: --config-dir passes write-profile the install root's profile and moves the backup next to it`, () => {
+        const home = tempDir('wiring-home');
+        const configDir = path5123.join(home, 'cfg');
+        runtimeInstall(flag, home, configDir);
+        const workflow = profileWorkflow(configDir);
+        const profile = '$HOME/cfg/gsd-core/USER-PROFILE.md';
+        assert.ok(workflow.includes(`gsd_run query write-profile --input "$ANALYSIS_PATH" --profile-path "${profile}" --json`));
+        assert.ok(workflow.includes(`cp "${profile}" "$HOME/cfg/gsd-core/USER-PROFILE.backup.md"`));
+        assert.ok(workflow.includes('BACKUP_PATH="$HOME/cfg/gsd-core/USER-PROFILE.backup.md"'));
+        // The profile workflow's display text also names the runtime's global instruction file and
+        // skills under the default home; only the gsd-core payload follows the install root.
+        assert.ok(!workflow.includes(`$HOME/${defaultDir}/gsd-core/`), 'no gsd-core path may name the default home');
+      });
+    }
+
+    test('an install root equal to the default home takes the default wiring even when its variable is set', () => {
+      const home = tempDir('wiring-home');
+      const copilotHome = path5123.join(home, '.copilot');
+      runtimeInstall('--copilot', home, null, { COPILOT_HOME: copilotHome });
+      assert.ok(!profileWorkflow(copilotHome).includes('--profile-path'));
+    });
+
+    test('isDefaultGlobalInstallRoot ignores the config-dir environment', () => {
+      const { isDefaultGlobalInstallRoot } = require('../bin/install.js');
+      const saved = process.env.COPILOT_HOME;
+      process.env.COPILOT_HOME = path5123.join(os.homedir(), 'elsewhere');
+      try {
+        assert.equal(isDefaultGlobalInstallRoot('copilot', '$HOME/.copilot/'), true);
+        assert.equal(isDefaultGlobalInstallRoot('copilot', '$HOME/elsewhere/'), false);
+        assert.equal(isDefaultGlobalInstallRoot('copilot', '/opt/cfg/'), false);
+        assert.equal(isDefaultGlobalInstallRoot('claude', '$HOME/.claude/'), true);
+        assert.equal(isDefaultGlobalInstallRoot('claude', '$HOME/.claude/x/'), false);
+      } finally {
+        if (saved === undefined) delete process.env.COPILOT_HOME; else process.env.COPILOT_HOME = saved;
+      }
+    });
+
+    test('retargetProfileWorkflowToInstallRoot is idempotent and leaves other text alone', () => {
+      const { retargetProfileWorkflowToInstallRoot: retarget } = require('../bin/install.js');
+      const source = fs4667.readFileSync(path5123.join(__dirname, '..', 'gsd-core', 'workflows', 'profile-user.md'), 'utf8');
+      const once = retarget(source);
+      assert.notEqual(once, source);
+      assert.equal(retarget(once), once);
+      assert.equal(retarget('nothing to see'), 'nothing to see');
+    });
+
+    // The install root cannot be retargeted unambiguously inside the default home's gsd-core/.
+    test('an install root inside the default home\'s gsd-core/ is refused before any write', () => {
+      const home = tempDir('nested-home');
+      const nested = path5123.join(home, '.copilot', 'gsd-core', 'x');
+      const result = __spawnSync4667(process.execPath, [
+        path5123.join(__dirname, '..', 'bin', 'install.js'), '--copilot', '--global', '--config-dir', nested,
+      ], {
+        cwd: home,
+        env: isolatedEnv({
+          home,
+          base: __isolatedNpmEnv4667(),
+          override: { GSD_HOME: home, GSD_TEST_MODE: '', NO_UPDATE_NOTIFIER: '1', npm_config_update_notifier: 'false' },
+        }),
+        encoding: 'utf8',
+        timeout: INSTALL_TIMEOUT_MS,
+      });
+      assert.notEqual(result.status, 0, `${result.stdout}\n${result.stderr}`);
+      assert.match(`${result.stdout}\n${result.stderr}`, /inside the default home's gsd-core\//);
+      assert.ok(!fs4667.existsSync(path5123.join(nested, 'gsd-core')), 'nothing was installed');
+    });
+
+    test('installRootInsideDefaultPayloadError names only roots inside <default home>/gsd-core/', () => {
+      const { installRootInsideDefaultPayloadError: refuse } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+      const copilot = { defaultHomeIncludeRoot: '.copilot' };
+      assert.match(refuse(copilot, '$HOME/.copilot/gsd-core/'), /inside the default home/);
+      assert.match(refuse(copilot, '$HOME/.copilot/gsd-core/x/'), /inside the default home/);
+      for (const fine of ['$HOME/.copilot/', '$HOME/.copilot/gsd-corex/', '$HOME/.copilot/a/', '$HOME/', '/opt/cfg/', '$HOME/cfg/gsd-core/']) {
+        assert.equal(refuse(copilot, fine), null, fine);
+      }
+      assert.equal(refuse({}, '$HOME/.copilot/gsd-core/'), null);
+      assert.equal(refuse(null, '$HOME/.copilot/gsd-core/'), null);
+    });
+
+    // The refusal compares REAL paths: another spelling of the same directory is refused too.
+    const refuseNestedInstall = (home, configDir) => __spawnSync4667(process.execPath, [
+      path5123.join(__dirname, '..', 'bin', 'install.js'), '--copilot', '--global', '--config-dir', configDir,
+    ], {
+      cwd: home,
+      env: isolatedEnv({
+        home,
+        base: __isolatedNpmEnv4667(),
+        override: { GSD_HOME: home, GSD_TEST_MODE: '', NO_UPDATE_NOTIFIER: '1', npm_config_update_notifier: 'false' },
+      }),
+      encoding: 'utf8',
+      timeout: INSTALL_TIMEOUT_MS,
+    });
+    // Independent of the code under test: does this volume resolve a case-swapped name to the same dir?
+    const volumeIsCaseInsensitive = (dir) => {
+      const probe = path5123.join(dir, 'CaseProbe');
+      fs4667.mkdirSync(probe);
+      return fs4667.existsSync(path5123.join(dir, 'caseprobe'));
+    };
+
+    test('a case variant of the default home\'s gsd-core/ is refused on a case-insensitive volume', (t) => {
+      const home = tempDir('nested-case-home');
+      if (!volumeIsCaseInsensitive(home)) {
+        t.skip('case-sensitive volume: .Copilot is a different directory from .copilot');
+        return;
+      }
+      fs4667.mkdirSync(path5123.join(home, '.copilot'));
+      const nested = path5123.join(home, '.Copilot', 'gsd-core', 'x');
+      const result = refuseNestedInstall(home, nested);
+      assert.notEqual(result.status, 0, `${result.stdout}\n${result.stderr}`);
+      assert.match(`${result.stdout}\n${result.stderr}`, /inside the default home's gsd-core\//);
+      assert.ok(!fs4667.existsSync(path5123.join(home, '.copilot', 'gsd-core')), 'nothing was installed');
+    });
+
+    test('a symlink alias of the default home is refused for a root inside its gsd-core/', (t) => {
+      const home = tempDir('nested-alias-home');
+      fs4667.mkdirSync(path5123.join(home, '.copilot'));
+      try {
+        fs4667.symlinkSync(path5123.join(home, '.copilot'), path5123.join(home, 'alias'), 'dir');
+      } catch (error) {
+        t.skip(`cannot create a symlink here: ${error.code}`);
+        return;
+      }
+      const result = refuseNestedInstall(home, path5123.join(home, 'alias', 'gsd-core', 'x'));
+      assert.notEqual(result.status, 0, `${result.stdout}\n${result.stderr}`);
+      assert.match(`${result.stdout}\n${result.stderr}`, /inside the default home's gsd-core\//);
+      assert.ok(!fs4667.existsSync(path5123.join(home, '.copilot', 'gsd-core')), 'nothing was installed');
+    });
+
+    test('installRootInsideDefaultPayloadError with a home dir resolves real paths and leaves other roots alone', () => {
+      const { installRootInsideDefaultPayloadError: refuse } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+      const copilot = { defaultHomeIncludeRoot: '.copilot' };
+      const home = tempDir('nested-real-home');
+      const options = { homeDir: home };
+      assert.match(refuse(copilot, '$HOME/.copilot/gsd-core/x/', options), /inside the default home/);
+      assert.match(refuse(copilot, path5123.join(home, '.copilot', 'gsd-core', 'x') + '/', options), /inside the default home/);
+      for (const fine of ['$HOME/.copilot/', '$HOME/.copilot/gsd-corex/', '$HOME/cfg/', '$HOME/', '/opt/cfg/']) {
+        assert.equal(refuse(copilot, fine, options), null, fine);
+      }
+    });
+
+    // Both sides are folded as APFS folds names: U+017F folds to s, ß and ẞ to ss, ﬁ to fi; the dotless ı
+    // (U+0131) and the dotted İ (U+0130) do not fold to i.
+    test('installRootInsideDefaultPayloadError folds U+017F, ß and ﬁ on a case-insensitive volume', (t) => {
+      const { installRootInsideDefaultPayloadError: refuse } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+      const home = tempDir('nested-fold-home');
+      if (!volumeIsCaseInsensitive(home)) {
+        t.skip('case-sensitive volume: no case fold applies');
+        return;
+      }
+      const options = { homeDir: home };
+      const copilot = { defaultHomeIncludeRoot: '.copilot' };
+      assert.match(refuse(copilot, '$HOME/.copilot/gſd-core/x/', options), /inside the default home/);
+      assert.match(refuse(copilot, '$HOME/.copilot/GSD-core/x/', options), /inside the default home/);
+      assert.equal(refuse(copilot, '$HOME/.copilot/gſd-corex/', options), null);
+      const sharpS = { defaultHomeIncludeRoot: '.cassa' };
+      assert.match(refuse(sharpS, '$HOME/.caßa/gsd-core/x/', options), /inside the default home/);
+      assert.equal(refuse(sharpS, '$HOME/.caßa/gsd-corex/', options), null);
+      assert.match(refuse(sharpS, '$HOME/.caẞa/gsd-core/x/', options), /inside the default home/);
+      const ligature = { defaultHomeIncludeRoot: '.file' };
+      assert.match(refuse(ligature, '$HOME/.ﬁle/gsd-core/x/', options), /inside the default home/);
+      assert.equal(refuse(ligature, '$HOME/.ﬁle2/gsd-core/x/', options), null);
+    });
+
+    // The volume does not equate ı (U+0131) or İ (U+0130) with i, so these are other directories.
+    test('installRootInsideDefaultPayloadError does not fold the dotless ı or the dotted İ to i', (t) => {
+      const { installRootInsideDefaultPayloadError: refuse } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+      const home = tempDir('nested-dotless-home');
+      if (!volumeIsCaseInsensitive(home)) {
+        t.skip('case-sensitive volume: no case fold applies');
+        return;
+      }
+      fs4667.mkdirSync(path5123.join(home, '.copilot'));
+      const options = { homeDir: home };
+      const copilot = { defaultHomeIncludeRoot: '.copilot' };
+      assert.match(refuse(copilot, '$HOME/.Copilot/gsd-core/x/', options), /inside the default home/);
+      assert.equal(refuse(copilot, '$HOME/.copılot/gsd-core/x/', options), null);
+      assert.equal(refuse(copilot, '$HOME/.copİlot/gsd-core/x/', options), null);
+      assert.equal(refuse(copilot, '$HOME/.copılot/gsd-core/', options), null);
+    });
+
+    // The volume is probed with a name of our own, never with the home's: a home named ılgın must not
+    // read as case-sensitive just because the volume does not pair ı with I.
+    test('installRootInsideDefaultPayloadError refuses a case variant under a home whose name has a dotless ı', (t) => {
+      const { installRootInsideDefaultPayloadError: refuse } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+      const copilot = { defaultHomeIncludeRoot: '.copilot' };
+      const probeDir = tempDir('nested-dotless-name-home');
+      if (!volumeIsCaseInsensitive(probeDir)) {
+        t.skip('case-sensitive volume: .Copilot is a different directory from .copilot');
+        return;
+      }
+      for (const name of ['user', 'ılgın']) {
+        const home = path5123.join(probeDir, name);
+        fs4667.mkdirSync(home);
+        const options = { homeDir: home };
+        assert.match(refuse(copilot, '$HOME/.Copilot/gsd-core/x/', options), /inside the default home/, name);
+        assert.equal(refuse(copilot, '$HOME/.Copilot/gsd-corex/', options), null, name);
+        assert.deepEqual(fs4667.readdirSync(home), [], `${name}: the probe left nothing behind`);
+      }
+    });
+
+    // The volume probe creates an entry, so it runs only when the root and the default payload differ in
+    // spelling yet fold together: a default install (and any root that is plainly elsewhere) opens none.
+    describe('the case probe', () => {
+      const probeOpens = (run) => {
+        const opened = [];
+        const realOpen = fs4667.openSync;
+        fs4667.openSync = function (target, ...rest) {
+          if (String(target).includes('gsdcaseprobe')) opened.push(String(target));
+          return realOpen.call(fs4667, target, ...rest);
+        };
+        try {
+          run();
+        } finally {
+          fs4667.openSync = realOpen;
+        }
+        return opened;
+      };
+
+      test('a default install, or a root that is plainly elsewhere, opens no probe file', () => {
+        const { installRootInsideDefaultPayloadError: refuse } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+        const copilot = { defaultHomeIncludeRoot: '.copilot' };
+        const home = tempDir('probe-default-home');
+        fs4667.mkdirSync(path5123.join(home, '.copilot'));
+        const options = { homeDir: home };
+        const opened = probeOpens(() => {
+          for (const prefix of ['~/.copilot/', '$HOME/.copilot/', '$HOME/cfg/', '$HOME/', '/opt/cfg/']) {
+            assert.equal(refuse(copilot, prefix, options), null, prefix);
+          }
+          assert.match(refuse(copilot, '$HOME/.copilot/gsd-core/x/', options), /inside the default home/);
+        });
+        assert.deepEqual(opened, [], 'no probe file is created');
+      });
+
+      test('a spelling that differs from the default payload yet folds to it probes once and removes the probe', () => {
+        const { installRootInsideDefaultPayloadError: refuse } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+        const copilot = { defaultHomeIncludeRoot: '.copilot' };
+        const home = tempDir('probe-fold-home');
+        const options = { homeDir: home };
+        const opened = probeOpens(() => {
+          refuse(copilot, '$HOME/.Copilot/gsd-core/x/', options);
+        });
+        assert.equal(opened.length, 1, 'exactly one probe file is opened');
+        assert.deepEqual(fs4667.readdirSync(home), [], 'the probe is removed afterwards');
+      });
+    });
+
+    // A user-owned backup survives an uninstall even when the profile next to it is empty.
+    test('uninstall restores gsd-core/USER-PROFILE.backup.md beside an empty USER-PROFILE.md', () => {
+      const home = tempDir('uninstall-home');
+      const configDir = path5123.join(home, 'cfg');
+      runtimeInstall('--claude', home, configDir);
+      fs4667.writeFileSync(path5123.join(configDir, 'gsd-core', 'USER-PROFILE.md'), '');
+      fs4667.writeFileSync(path5123.join(configDir, 'gsd-core', 'USER-PROFILE.backup.md'), 'backup-bytes\n');
+      const result = __spawnSync4667(process.execPath, [
+        path5123.join(__dirname, '..', 'bin', 'install.js'), '--claude', '--global', '--config-dir', configDir, '--uninstall',
+      ], {
+        cwd: home,
+        env: isolatedEnv({
+          home,
+          base: __isolatedNpmEnv4667(),
+          override: { GSD_HOME: home, GSD_TEST_MODE: '', NO_UPDATE_NOTIFIER: '1', npm_config_update_notifier: 'false' },
+        }),
+        encoding: 'utf8',
+        timeout: INSTALL_TIMEOUT_MS,
+      });
+      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+      assert.equal(fs4667.readFileSync(path5123.join(configDir, 'gsd-core', 'USER-PROFILE.backup.md'), 'utf8'), 'backup-bytes\n');
+      assert.match(result.stdout, /Preserved gsd-core\/USER-PROFILE\.backup\.md/);
+      assert.ok(!fs4667.existsSync(path5123.join(configDir, 'gsd-core', 'workflows')), 'the rest of gsd-core/ was removed');
+    });
+
+    // An all-empty staged batch is not worth keeping: an empty USER-PROFILE.md alone never kept gsd-core/.
+    for (const [title, files] of [
+      ['an empty USER-PROFILE.md alone', { 'USER-PROFILE.md': '' }],
+      ['an empty USER-PROFILE.md beside an empty backup', { 'USER-PROFILE.md': '', 'USER-PROFILE.backup.md': '' }],
+    ]) {
+      test(`uninstall removes gsd-core/ entirely when it holds only ${title} (#6747)`, () => {
+        const home = tempDir('uninstall-empty-home');
+        const configDir = path5123.join(home, 'cfg');
+        runtimeInstall('--claude', home, configDir);
+        for (const [name, bytes] of Object.entries(files)) {
+          fs4667.writeFileSync(path5123.join(configDir, 'gsd-core', name), bytes);
+        }
+        const result = __spawnSync4667(process.execPath, [
+          path5123.join(__dirname, '..', 'bin', 'install.js'), '--claude', '--global', '--config-dir', configDir, '--uninstall',
+        ], {
+          cwd: home,
+          env: isolatedEnv({
+            home,
+            base: __isolatedNpmEnv4667(),
+            override: { GSD_HOME: home, GSD_TEST_MODE: '', NO_UPDATE_NOTIFIER: '1', npm_config_update_notifier: 'false' },
+          }),
+          encoding: 'utf8',
+          timeout: INSTALL_TIMEOUT_MS,
+        });
+        assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+        assert.ok(!fs4667.existsSync(path5123.join(configDir, 'gsd-core')), 'gsd-core/ is gone');
+        assert.doesNotMatch(result.stdout, /Preserved gsd-core\//);
+      });
+    }
+  });
 
   describe('kimi --global', () => {
     test('no dangling "GSD core/" path survives and the replaced references resolve', () => {
@@ -8984,12 +9447,224 @@ describe('retargetInstalledIncludes (#5123)', () => {
       const once = retarget(`@~/${home}/gsd-core/a.md @~/${home}/pxp/b.md`, runtime, prefix);
       assert.equal(once, `@${prefix}gsd-core/a.md @${prefix}pxp/b.md`, runtime);
       assert.equal(retarget(once, runtime, prefix), once, runtime);
+      // the plain (no `@`) form that already names the nested root is kept too
+      const plain = `~/${home}/p.p/gsd-core/c.md`;
+      assert.equal(retarget(plain, runtime, prefix), plain, runtime);
+      // an install root itself named `gsd-core`: the default gsd-core include is still retargeted, once
+      const nested = `$HOME/${home}/gsd-core/`;
+      const nestedOnce = retarget(`@~/${home}/gsd-core/a.md`, runtime, nested);
+      assert.equal(nestedOnce, `@${nested}gsd-core/a.md`, runtime);
+      assert.equal(retarget(nestedOnce, runtime, nested), nestedOnce, runtime);
     }
+  });
+
+  test('the compiled-rule cache stays bounded across 1000 distinct install prefixes (#6747)', () => {
+    const lib = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+    const max = lib._CONFIG_DIR_REWRITE_RE_CACHE_MAX;
+    assert.ok(Number.isInteger(max) && max >= 1 && max <= 64, `a small bound, got ${max}`);
+    for (let i = 0; i < 1000; i++) {
+      const prefix = `/opt/cfg${i}/`;
+      assert.equal(retarget('@~/.copilot/gsd-core/a.md', 'copilot', prefix), `@${prefix}gsd-core/a.md`);
+      assert.ok(lib._configDirRewriteReCacheSize() <= max, `cache size ${lib._configDirRewriteReCacheSize()} after ${i + 1} prefixes`);
+    }
+    // limit-1 / limit / limit+1: each new distinct prefix grows the cache by one until it holds
+    // `max`, then holds at `max`; a prefix already seen after eviction rewrites correctly.
+    const modPath = require.resolve('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+    const saved = require.cache[modPath];
+    delete require.cache[modPath];
+    try {
+      const fresh = require(modPath); // a fresh module instance has an empty cache
+      assert.equal(fresh._configDirRewriteReCacheSize(), 0);
+      for (let i = 0; i <= max; i++) {
+        fresh.retargetInstalledIncludes('@~/.copilot/gsd-core/a.md', hostBehaviorsFor('copilot'), `/opt/grow${i}/`);
+        assert.equal(fresh._configDirRewriteReCacheSize(), Math.min(i + 1, max), `size after ${i + 1} new prefixes (limit ${max})`);
+      }
+    } finally {
+      require.cache[modPath] = saved;
+    }
+    assert.equal(retarget('~/.copilot/gsd-core/b.md', 'copilot', '/opt/cfg0/'), '/opt/cfg0/gsd-core/b.md');
+  });
+
+  test('the compiled-rule cache evicts the least recently used prefix, not the oldest inserted (#6747)', () => {
+    const lib = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+    const max = lib._CONFIG_DIR_REWRITE_RE_CACHE_MAX;
+    const NativeRegExp = RegExp;
+    let built = 0;
+    // A cache hit reuses the compiled RegExp; a miss constructs one, so constructions are the observable.
+    const countBuilds = (fn) => {
+      globalThis.RegExp = new Proxy(NativeRegExp, { construct(t, args, nt) { built += 1; return Reflect.construct(t, args, nt); } });
+      built = 0;
+      try { fn(); } finally { globalThis.RegExp = NativeRegExp; }
+      return built;
+    };
+    const at = (i) => retarget('@~/.copilot/gsd-core/a.md', 'copilot', `/opt/lru${i}/`);
+    for (let i = 0; i < max; i++) at(i); // cache now holds exactly lru0..lru(max-1), lru0 the oldest
+    assert.equal(lib._configDirRewriteReCacheSize(), max);
+    at(0); // touch the oldest: lru1 becomes the least recently used
+    at(max); // limit+1: one entry is evicted
+    assert.equal(lib._configDirRewriteReCacheSize(), max);
+    const hot = countBuilds(() => at(0));
+    const evicted = countBuilds(() => at(1));
+    assert.equal(hot, 0, 'the touched entry was retained (no recompile)');
+    assert.ok(evicted > 0, 'the least recently used entry was evicted (recompiled)');
   });
 
   test('leaves other text alone: .claude includes, prose mentions, the other runtime home', () => {
     const text = '@~/.claude/gsd-core/a.md and ~/.copilot prose and @~/.gemini/antigravity/x.md';
     assert.equal(retarget(text, 'copilot', '/opt/cfg/'), text);
+  });
+
+  describe('plain default-root gsd-core paths (#6747)', () => {
+    const HOME_ROOTS = [['copilot', '.copilot'], ['antigravity', '.gemini/antigravity']];
+
+    for (const [runtime, root] of HOME_ROOTS) {
+      test(`${runtime}: ~/ and $HOME/ forms become the install root, @ forms stay @-prefixed`, () => {
+        const text = [
+          `Read \`~/${root}/gsd-core/references/a.md\``,
+          `Read \`$HOME/${root}/gsd-core/references/b.md\``,
+          `@~/${root}/gsd-core/c.md`,
+          `@$HOME/${root}/gsd-core/d.md`,
+        ].join('\n');
+        assert.equal(
+          retarget(text, runtime, '/opt/cfg/'),
+          [
+            'Read `/opt/cfg/gsd-core/references/a.md`',
+            'Read `/opt/cfg/gsd-core/references/b.md`',
+            '@/opt/cfg/gsd-core/c.md',
+            '@/opt/cfg/gsd-core/d.md',
+          ].join('\n'),
+        );
+        assert.equal(retarget(`~/${root}/gsd-core/x.md`, runtime, '$HOME/cfg/'), '$HOME/cfg/gsd-core/x.md');
+      });
+
+      test(`${runtime}: a default prefix leaves plain paths byte-identical`, () => {
+        const text = `~/${root}/gsd-core/a.md $HOME/${root}/gsd-core/b.md ~/${root}/gsd-core`;
+        assert.equal(retarget(text, runtime, `$HOME/${root}/`), text);
+      });
+    }
+
+    test('copilot: files outside the payload, fallback chains, skill prose and the Claude corpus stay', () => {
+      const text = [
+        '~/.copilot/mcp.json ~/.copilot/hooks/x ~/.copilot/settings.json ~/.copilot',
+        '${COPILOT_HOME:-$HOME/.copilot}/gsd-core/bin/lib ${X:-$HOME/.copilot}',
+        '~/.copilot/skills/gsd-foo/ ~/.claude/gsd-core/a.md',
+      ].join('\n');
+      assert.equal(retarget(text, 'copilot', '/opt/cfg/'), text);
+    });
+
+    test('copilot: the other runtime home and a longer segment are not the default root', () => {
+      const text = '~/.gemini/antigravity/gsd-core/a.md ~/.copilot2/gsd-core/a.md ~/.copilot-x/gsd-core/a.md';
+      assert.equal(retarget(text, 'copilot', '/opt/cfg/'), text);
+      assert.equal(retarget('~/.copilot/gsd-core/a.md', 'codex', '/opt/cfg/'), '~/.copilot/gsd-core/a.md');
+    });
+
+    test('limit-1 / limit / limit+1 of the gsd-core segment: trailing slash, bare, longer name', () => {
+      assert.equal(retarget('~/.copilot/gsd-core/', 'copilot', '/opt/cfg/'), '/opt/cfg/gsd-core/');
+      assert.equal(retarget('see ~/.copilot/gsd-core.', 'copilot', '/opt/cfg/'), 'see /opt/cfg/gsd-core.');
+      assert.equal(retarget('`~/.copilot/gsd-core`', 'copilot', '/opt/cfg/'), '`/opt/cfg/gsd-core`');
+      for (const same of ['~/.copilot/gsd-core-extra/a.md', '~/.copilot/gsd-core2/', '~/.copilot/gsd-core.json']) {
+        assert.equal(retarget(same, 'copilot', '/opt/cfg/'), same);
+      }
+    });
+
+    test('left boundary: a source literal inside a longer path is not rewritten', () => {
+      const text = 'x~/.copilot/gsd-core/a.md /x/~/.copilot/gsd-core/a.md /h/$HOME/.copilot/gsd-core/a.md';
+      assert.equal(retarget(text, 'copilot', '/opt/cfg/'), text);
+    });
+
+    test('a prefix that contains the source literal is not rewritten again (idempotent)', () => {
+      const prefix = '/x/~/.copilot/';
+      const once = retarget('~/.copilot/gsd-core/a.md', 'copilot', prefix);
+      assert.equal(once, '/x/~/.copilot/gsd-core/a.md');
+      assert.equal(retarget(once, 'copilot', prefix), once);
+    });
+
+    test('a prefix that extends the source home is not extended again (#5123 @ rule, #6747 plain rule)', () => {
+      const cases = [
+        ['$HOME/.copilot/a/', '@~/.copilot/gsd-core/c.md', '@$HOME/.copilot/a/gsd-core/c.md'],
+        ['$HOME/.copilot/a/', '@$HOME/.copilot/gsd-core/c.md', '@$HOME/.copilot/a/gsd-core/c.md'],
+        ['$HOME/.copilot/a/', '~/.copilot/gsd-core/c.md', '$HOME/.copilot/a/gsd-core/c.md'],
+        ['$HOME/.copilot/a/', '$HOME/.copilot/gsd-core', '$HOME/.copilot/a/gsd-core'],
+        ['$HOME/.copilot/gsd-core/', '@~/.copilot/gsd-core/c.md', '@$HOME/.copilot/gsd-core/gsd-core/c.md'],
+        ['$HOME/.copilot/gsd-core/', '~/.copilot/gsd-core/c.md', '$HOME/.copilot/gsd-core/gsd-core/c.md'],
+      ];
+      for (const [prefix, text, expected] of cases) {
+        const once = retarget(`a/ ${text}`, 'copilot', prefix);
+        assert.equal(once, `a/ ${expected}`);
+        assert.equal(retarget(once, 'copilot', prefix), once);
+      }
+    });
+
+    test('a prefix that starts a source literal, or extends it by gsd-core/, does not shadow the source rules (#6747)', () => {
+      for (const [runtime, root] of HOME_ROOTS) {
+        const cases = [
+          // the install root IS the home: `--config-dir $HOME`
+          ['$HOME/', `@$HOME/${root}/gsd-core/c.md`, '@$HOME/gsd-core/c.md'],
+          ['$HOME/', `@~/${root}/gsd-core/c.md`, '@$HOME/gsd-core/c.md'],
+          ['$HOME/', `$HOME/${root}/gsd-core/c.md`, '$HOME/gsd-core/c.md'],
+          ['$HOME/', `~/${root}/gsd-core/c.md`, '$HOME/gsd-core/c.md'],
+          ['$HOME/', `~/${root}/gsd-core`, '$HOME/gsd-core'],
+          // the install root is the default home's own gsd-core/
+          [`$HOME/${root}/gsd-core/`, `@$HOME/${root}/gsd-core/c.md`, `@$HOME/${root}/gsd-core/gsd-core/c.md`],
+          [`$HOME/${root}/gsd-core/`, `@~/${root}/gsd-core/c.md`, `@$HOME/${root}/gsd-core/gsd-core/c.md`],
+          [`$HOME/${root}/gsd-core/`, `$HOME/${root}/gsd-core/c.md`, `$HOME/${root}/gsd-core/gsd-core/c.md`],
+          [`$HOME/${root}/gsd-core/`, `~/${root}/gsd-core/c.md`, `$HOME/${root}/gsd-core/gsd-core/c.md`],
+          // a root whose own directory is named gsd-core
+          ['$HOME/cfgroot/gsd-core/', `@$HOME/${root}/gsd-core/c.md`, '@$HOME/cfgroot/gsd-core/gsd-core/c.md'],
+          ['$HOME/cfgroot/gsd-core/', `$HOME/${root}/gsd-core/c.md`, '$HOME/cfgroot/gsd-core/gsd-core/c.md'],
+        ];
+        for (const [prefix, text, expected] of cases) {
+          const once = retarget(`see ${text}`, runtime, prefix);
+          assert.equal(once, `see ${expected}`, `${runtime} prefix ${prefix}: ${text}`);
+          assert.equal(retarget(once, runtime, prefix), once, `${runtime} prefix ${prefix}: second pass changed ${once}`);
+        }
+      }
+    });
+
+    test('a prefix that starts a source literal keeps its own already-retargeted text (idempotent)', () => {
+      const once = retarget('@~/.copilot/mcp.json @~/.copilot/gsd-core/a.md', 'copilot', '$HOME/');
+      assert.equal(once, '@$HOME/mcp.json @$HOME/gsd-core/a.md');
+      assert.equal(retarget(once, 'copilot', '$HOME/'), once);
+    });
+
+    test('a prefix holding $& / $1 / $$ is emitted literally', () => {
+      assert.equal(retarget('~/.copilot/gsd-core/a.md', 'copilot', '/opt/$&cfg/$1$$/'), '/opt/$&cfg/$1$$/gsd-core/a.md');
+    });
+
+    test('parity: the plain rule and the @ rule emit the same prefix', () => {
+      for (const [runtime, root] of HOME_ROOTS) {
+        for (const prefix of ['/opt/cfg/', '$HOME/cfg/', 'C:/Users/x/cfg/']) {
+          const x = `~/${root}/gsd-core/a.md`;
+          assert.equal(retarget('@' + x, runtime, prefix), '@' + retarget(x, runtime, prefix));
+        }
+      }
+    });
+
+    test('property: retargeting its own output changes nothing and the default prefix is the identity', () => {
+      const segment = fc.constantFrom('a', 'cfg', '~', '.copilot', '$HOME', '$&', '$1', 'x y', '.gemini', 'antigravity', 'gsd-core');
+      const prefixArb = fc.array(segment, { minLength: 1, maxLength: 5 })
+        .chain((segs) => fc.constantFrom('/', '$HOME/', 'C:/').map((head) => head + segs.join('/') + '/'));
+      const token = fc.constantFrom(
+        '~/.copilot/gsd-core/a.md', '$HOME/.copilot/gsd-core/b.md', '@~/.copilot/gsd-core/c.md',
+        '~/.gemini/antigravity/gsd-core/d.md', '$HOME/.gemini/antigravity/gsd-core', '${V:-$HOME/.copilot}/gsd-core/e',
+        '~/.copilot/mcp.json', '~/.copilot', ' ', '`', '\n', 'prose', 'x~/.copilot/gsd-core/f.md',
+        '@~/.copilot/mcp.json', '@$HOME/.copilot/gsd-core/g.md', '@$HOME/.gemini/antigravity/gsd-core/h.md',
+      );
+      const textArb = fc.array(token, { maxLength: 12 }).map((parts) => parts.join(''));
+      for (const runtime of ['copilot', 'antigravity']) {
+        // Prefixes that extend a source home are the ones a second pass could extend again.
+        const extendingPrefix = fc.constantFrom(
+          '$HOME/.copilot/a/', '$HOME/.copilot/gsd-core/', '$HOME/.gemini/antigravity/a/', '$HOME/.gemini/antigravity/gsd-core/',
+          '$HOME/', '$HOME/cfgroot/gsd-core/',
+        );
+        fc.assert(fc.property(textArb, fc.oneof(prefixArb, extendingPrefix), (text, prefix) => {
+          const once = retarget(text, runtime, prefix);
+          return retarget(once, runtime, prefix) === once;
+        }), { numRuns: 500 });
+        const defaultPrefix = runtime === 'copilot' ? '$HOME/.copilot/' : '$HOME/.gemini/antigravity/';
+        fc.assert(fc.property(textArb, (text) => retarget(text, runtime, defaultPrefix) === text));
+      }
+    });
   });
 
   test('kimi: "GSD core/<path>" becomes the real path and the unsupported @ is dropped', () => {

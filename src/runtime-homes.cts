@@ -186,9 +186,12 @@ interface RuntimeDescriptor {
   };
 }
 
-function resolveDescriptorWithOptions(configHome: ConfigHomeDescriptor): string {
+function resolveDescriptorWithOptions(
+  configHome: ConfigHomeDescriptor,
+  env: Record<string, string | undefined> = process.env,
+): string {
   return resolveConfigHomeFromDescriptor(configHome, {
-    env: process.env,
+    env,
     home: os.homedir(),
     existsSync: fs.existsSync,
   });
@@ -632,11 +635,20 @@ export function getGlobalConfigDir(runtime: string, explicitDir?: string | null)
   // (`''`) is the generic "no runtime" path and still reaches the default.
   assertKnownRuntime(runtime);
   if (explicitDir) return expandTilde(explicitDir);
+  return resolveGlobalConfigDirFromEnv(runtime, process.env);
+}
 
+/**
+ * The one owner of the per-runtime global config directory branches, evaluated against `env`.
+ * `getGlobalConfigDir` passes `process.env`; `getDefaultGlobalConfigDir` passes an empty one.
+ */
+function resolveGlobalConfigDirFromEnv(
+  runtime: string,
+  env: Record<string, string | undefined>,
+): string {
   // ── Legacy non-registry runtimes (grok): table-driven, not registry-backed ─
   if (Object.prototype.hasOwnProperty.call(LEGACY_NON_REGISTRY_RUNTIME_HOMES, runtime)) {
     const legacy = LEGACY_NON_REGISTRY_RUNTIME_HOMES[runtime];
-    const env = process.env as Record<string, string | undefined>;
     const override = env[legacy.env];
     return override ? expandTilde(override) : path.join(os.homedir(), ...legacy.dir);
   }
@@ -646,12 +658,22 @@ export function getGlobalConfigDir(runtime: string, explicitDir?: string | null)
 
   const runtimeEntry = runtimes[runtime];
   if (runtimeEntry?.runtime?.configHome) {
-    return resolveDescriptorWithOptions(runtimeEntry.runtime.configHome);
+    return resolveDescriptorWithOptions(runtimeEntry.runtime.configHome, env);
   }
 
   // ── Default (unknown runtime → Claude fallback) ───────────────────────────
-  const env = process.env as Record<string, string | undefined>;
   return env['CLAUDE_CONFIG_DIR'] ? expandTilde(env['CLAUDE_CONFIG_DIR']) : path.join(os.homedir(), '.claude');
+}
+
+/**
+ * #6747: the runtime's default global config directory, with every config-dir environment
+ * variable ignored (`getGlobalConfigDir` with an empty environment). The installer compares an
+ * install root against this to tell a default install from `--config-dir` / `COPILOT_HOME` and
+ * the like. Same branches as `getGlobalConfigDir` (one owner), same unknown-runtime guard.
+ */
+export function getDefaultGlobalConfigDir(runtime: string): string {
+  assertKnownRuntime(runtime);
+  return resolveGlobalConfigDirFromEnv(runtime, {});
 }
 
 /**
