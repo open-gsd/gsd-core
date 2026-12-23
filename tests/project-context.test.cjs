@@ -16,7 +16,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const fc = require('fast-check');
+const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
@@ -953,5 +953,226 @@ describe('probeGitDirs', () => {
     assert.deepEqual(b.calls[0].args, ['rev-parse', '--show-toplevel']);
     assert.equal(a.calls.length, 1);
     assert.equal(b.calls.length, 1);
+  });
+});
+
+/**
+ * #6919: readGitFacts decided "linked worktree" by comparing two path STRINGS that git prints
+ * in different spellings for the same `.git` (relative vs absolute, 8.3 short name vs long
+ * name, symlinked alias). A main checkout reached through a spelling git did not canonicalise
+ * was misread as linked and paid a needless `git worktree list`. The decision now compares the
+ * directories through the resolver's own realpath seam.
+ *
+ * Every case injects `deps.readGitLayout`, a recording `deps.execGit` and `deps.fs.realpathSync`:
+ * no real git, no symlinks, no platform dependence.
+ */
+describe('#6919 readGitFacts decides linked by directory identity, not path spelling', () => {
+  const ROOT = path.resolve(path.sep, 'gsd-6919');
+  const MAIN = path.join(ROOT, 'main');
+  const MAIN_GIT = path.join(MAIN, '.git');
+  const NESTED = path.join(MAIN, 'sub', 'proj');
+  const REL_MAIN_GIT = path.join('..', '..', '.git');
+  const ALIAS_GIT = path.join(path.resolve(path.sep, 'gsd-6919-alias'), '.git');
+
+  function ok(stdout) {
+    return { exitCode: 0, stdout, stderr: '', signal: null, error: null, timedOut: false };
+  }
+
+  function porcelain(...roots) {
+    return roots.map((root) => `worktree ${root}\nHEAD 0000000000000000000000000000000000000000\nbranch refs/heads/x\n`).join('\n');
+  }
+
+  /**
+   * Resolve `start` with the filesystem reader declining. `realpathOf` maps a path to its canonical
+   * spelling, or returns undefined to throw; every realpath argument is recorded.
+   */
+  function resolveWith({ start, top, gitDir, common, list, realpathOf }) {
+    const calls = [];
+    const realpathArgs = [];
+    const ctx = resolveProjectContext(start, {
+      deps: {
+        readGitLayout: () => null,
+        execGit: (args) => {
+          calls.push(args);
+          if (args[0] === 'rev-parse') return ok([top, gitDir, common].join('\n'));
+          if (args[0] === 'worktree') return ok(list);
+          throw new Error(`unexpected git call: ${args.join(' ')}`);
+        },
+        fs: {
+          realpathSync: (p) => {
+            realpathArgs.push(p);
+            const real = realpathOf(p);
+            if (real === undefined) throw new Error(`ENOENT: ${p}`);
+            return real;
+          },
+        },
+      },
+    });
+    return { ctx, calls, realpathArgs };
+  }
+
+  function mapping(pairs) {
+    const table = new Map(pairs);
+    return (p) => table.get(p);
+  }
+
+  function assertOneRevParse(result) {
+    assert.equal(result.calls.length, 1, `exactly one git process, got: ${JSON.stringify(result.calls)}`);
+    assert.equal(result.calls[0][0], 'rev-parse');
+    assert.equal(result.ctx.isLinkedWorktree, false);
+    assert.equal(result.ctx.repoRoot, MAIN);
+    assert.equal(result.ctx.worktreeRoot, MAIN);
+  }
+
+  test('1: --git-dir relative, --git-common-dir an absolute alias of the same .git: one git call', () => {
+    const result = resolveWith({
+      start: NESTED,
+      top: MAIN,
+      gitDir: REL_MAIN_GIT,
+      common: ALIAS_GIT,
+      list: porcelain(MAIN),
+      realpathOf: mapping([[MAIN_GIT, MAIN_GIT], [ALIAS_GIT, MAIN_GIT]]),
+    });
+    assertOneRevParse(result);
+  });
+
+  test('2: --git-dir an absolute alias, --git-common-dir relative: one git call', () => {
+    const result = resolveWith({
+      start: NESTED,
+      top: MAIN,
+      gitDir: ALIAS_GIT,
+      common: REL_MAIN_GIT,
+      list: porcelain(MAIN),
+      realpathOf: mapping([[MAIN_GIT, MAIN_GIT], [ALIAS_GIT, MAIN_GIT]]),
+    });
+    assertOneRevParse(result);
+  });
+
+  test('3: an 8.3 short-name spelling and its long name are one .git: one git call', () => {
+    // The reported shape: the process started in the short-spelled nested dir; git prints the long
+    // absolute top and --git-dir but a --git-common-dir relative to the short start, so the
+    // resolved strings differ and only the realpath seam proves they are one `.git`.
+    const shortMain = path.join(ROOT, 'RUNNER~1');
+    const shortNested = path.join(shortMain, 'sub', 'proj');
+    const shortGit = path.join(shortMain, '.git');
+    const result = resolveWith({
+      start: shortNested,
+      top: MAIN,
+      gitDir: MAIN_GIT,
+      common: REL_MAIN_GIT,
+      list: porcelain(MAIN),
+      realpathOf: mapping([[shortGit, MAIN_GIT], [MAIN_GIT, MAIN_GIT]]),
+    });
+    assertOneRevParse(result);
+  });
+
+  test('4: a genuinely linked worktree still runs worktree list and takes repoRoot from the first non-bare entry', () => {
+    const wt = path.join(ROOT, 'wt');
+    const result = resolveWith({
+      start: wt,
+      top: wt,
+      gitDir: path.join(MAIN_GIT, 'worktrees', 'wt'),
+      common: MAIN_GIT,
+      list: porcelain(MAIN, wt),
+      realpathOf: (p) => p,
+    });
+    assert.deepEqual(result.calls.map((c) => c[0]), ['rev-parse', 'worktree']);
+    assert.equal(result.ctx.isLinkedWorktree, true);
+    assert.equal(result.ctx.repoRoot, MAIN);
+    assert.equal(result.ctx.worktreeRoot, wt);
+  });
+
+  test('5: identical spellings decide on the string match and never ask the realpath seam about .git', () => {
+    const result = resolveWith({
+      start: NESTED,
+      top: MAIN,
+      gitDir: MAIN_GIT,
+      common: MAIN_GIT,
+      list: porcelain(MAIN),
+      realpathOf: (p) => p,
+    });
+    assertOneRevParse(result);
+    assert.deepEqual(result.realpathArgs.filter((p) => path.basename(p) === '.git'), []);
+  });
+
+  test('6: spellings differ and realpath throws: conservative worktree list, correct result, no throw', () => {
+    const result = resolveWith({
+      start: NESTED,
+      top: MAIN,
+      gitDir: REL_MAIN_GIT,
+      common: ALIAS_GIT,
+      list: porcelain(MAIN),
+      realpathOf: () => undefined,
+    });
+    assert.deepEqual(result.calls.map((c) => c[0]), ['rev-parse', 'worktree']);
+    assert.equal(result.ctx.repoRoot, MAIN);
+    assert.equal(result.ctx.isLinkedWorktree, false);
+  });
+
+  test('7: spellings differ and realpath names two different directories: still linked, worktree list runs', () => {
+    const other = path.join(ROOT, 'other', '.git');
+    const result = resolveWith({
+      start: NESTED,
+      top: MAIN,
+      gitDir: REL_MAIN_GIT,
+      common: other,
+      list: porcelain(MAIN),
+      realpathOf: mapping([[MAIN_GIT, MAIN_GIT], [other, other]]),
+    });
+    assert.deepEqual(result.calls.map((c) => c[0]), ['rev-parse', 'worktree']);
+  });
+
+  test('9: the start is a symlink straight to the nested dir, --git-common-dir relative to the physical dir: one git call', () => {
+    const alias = path.join(ROOT, 'links', 'deep', 'proj-link');
+    const result = resolveWith({
+      start: alias,
+      top: MAIN,
+      gitDir: MAIN_GIT,
+      common: REL_MAIN_GIT,
+      list: porcelain(MAIN),
+      realpathOf: mapping([[alias, NESTED], [MAIN_GIT, MAIN_GIT]]),
+    });
+    assert.equal(result.calls.length, 1, `exactly one git process, got: ${JSON.stringify(result.calls)}`);
+    assert.equal(result.ctx.isLinkedWorktree, false);
+    assert.equal(result.ctx.repoRoot, MAIN);
+    assert.equal(result.ctx.gitCommonDir, MAIN_GIT);
+  });
+
+  test('10: a linked worktree reached through a symlink still runs worktree list', () => {
+    const alias = path.join(ROOT, 'wt-link');
+    const wt = path.join(ROOT, 'wt');
+    const result = resolveWith({
+      start: alias,
+      top: wt,
+      gitDir: path.join(MAIN_GIT, 'worktrees', 'wt'),
+      common: MAIN_GIT,
+      list: porcelain(MAIN, wt),
+      realpathOf: (p) => (p === alias ? wt : p),
+    });
+    assert.deepEqual(result.calls.map((c) => c[0]), ['rev-parse', 'worktree']);
+    assert.equal(result.ctx.isLinkedWorktree, true);
+    assert.equal(result.ctx.repoRoot, MAIN);
+  });
+
+  test('8: property: two spellings the seam maps to one directory cost one git call, to two directories cost two', () => {
+    const segment = fc
+      .array(fc.constantFrom(...'abcdefghij0123456789~'.split('')), { minLength: 1, maxLength: 8 })
+      .map((chars) => chars.join(''));
+    fc.assert(
+      fc.property(segment, segment, fc.boolean(), (a, b, same) => {
+        fc.pre(a !== b);
+        const gitDir = path.join(ROOT, a, '.git');
+        const common = path.join(ROOT, b, '.git');
+        const result = resolveWith({
+          start: NESTED,
+          top: MAIN,
+          gitDir,
+          common,
+          list: porcelain(MAIN),
+          realpathOf: (p) => (same && p === gitDir ? common : p),
+        });
+        return result.calls.length === (same ? 1 : 2);
+      }),
+    );
   });
 });

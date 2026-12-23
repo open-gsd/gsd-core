@@ -12,14 +12,14 @@ import path from 'node:path';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { realClock } from './clock.cjs';
 import { escapeRegex } from './pattern.cjs';
-import { PHASE_ENTRY_BOLD_CLOSE_SRC, isBoxCharChecked, isPhaseEntryChecked, phaseEntryPrefixSrc, phaseEntryRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
+import { PHASE_ENTRY_BOLD_CLOSE_SRC, isBoxCharChecked, isPhaseEntryChecked, phaseEntryRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { splitLines, detectEol, joinLines } from './text-lines.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, error, formatDiagnosticToken, declineNoOp } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
-const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase, bracketQualifiedKey, foldBracketId } = phaseIdMod;
+const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
 const {
@@ -32,7 +32,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
-const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader } = roadmapParserModule;
+const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey } = roadmapParserModule;
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
@@ -455,29 +455,10 @@ type AnalyzePhaseCollection = {
   statusError: PhaseStatusError;
 };
 
-// #612 composes the convention-qualified sentinel reading with upstream's
-// canonical legacy sentinel owner. A reserved bracket milestone OR a reserved
-// phase token excludes the occurrence.
-const isSentinelPhase = (num: string, bracketId?: string): boolean => {
-  if (bracketId && isSentinelPhaseId(`${bracketId}-${num}`, 'bracket')) return true;
-  return isSentinelPhaseId(num);
-};
-
-// #2761 M1: missing-detail identity is milestone-qualified under bracket.
-// Prefer the canonical qualified-key owner, which case-folds accepted ids, so
-// `[gsd.02] 01` and `[GSD.02] 01` are one occurrence. It is intentionally not
-// padding-tolerant: the milestone grammar has one canonical spelling (pad2
-// below 100, no leading zero above), so `[GSD.2]` is malformed rather than an
-// alternate spelling of `[GSD.02]`. Hyphenated tokens and other shapes the
-// qualified-key owner refuses retain a folded composite, keeping distinct
-// bracket/token pairs from collapsing onto one missing-detail verdict.
-const occurrenceKey = (num: string, bracketId?: string): string => {
-  if (!bracketId) return num;
-  const qualified = num.includes('-')
-    ? null
-    : bracketQualifiedKey(`${bracketId}-${num}`, 'bracket');
-  return qualified ?? `${foldBracketId(bracketId)}|${num}`;
-};
+// `isSentinelPhase` (the sentinel predicate) and `occurrenceKey` (the
+// milestone-qualified occurrence identity, #2761 M1) live in roadmap-parser.cts
+// beside `checklistEntrySrc`: `state`'s declared-phase count (#6785) reads the
+// same bullets through the same three owners.
 
 /**
  * #3165: scan `content` for phase-detail headings (`##/###/#### Phase N: Name`)
@@ -673,6 +654,13 @@ function collectAnalyzePhases(
   const stripPadA = (s: string) => s.replace(/^0+(?=.)/, '');
   const seen = new Set(phases.map((ph) => stripPadA(ph.number)));
   for (const tr of collectTablePhaseRows(content)) {
+    // #6785: a Progress-table row for a `0`, `00` or `0.N` sentinel phase is
+    // excluded exactly as a sentinel heading or bullet is (999 and 999.x rows
+    // were already dropped by collectTablePhaseRows), through the same owner, so
+    // `roadmap analyze` and `state` count the same declared phases. The filter
+    // lives here, not in collectTablePhaseRows: `roadmap get-phase` and
+    // hasPhaseEntries read that collector too and must still see the row.
+    if (isSentinelPhase(tr.id)) continue;
     // #3577 table declarations were part of the pre-existing detail set.
     // Preserve that behavior while heading occurrences gain bracket identity.
     detailKeys.add(occurrenceKey(tr.id));
@@ -762,16 +750,28 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   // Scan the scoped milestone window for phase-detail headings and enrich each
   // with its on-disk status. Extracted into `collectAnalyzePhases` (#3165) so
   // the SAME enrichment re-runs on the fallback below — not a second copy.
-  let collected = collectAnalyzePhases(ctx, content, phasesDir, _phaseDirNames, convention, directoryContext);
-  let phases = collected.phases;
-  let detailKeys = collected.detailKeys;
+  // #6785: the window-or-fallback decision is `selectDeclarationScan`'s, shared
+  // with `state`'s declared-phase count; the recovery rationale is below.
+  const scanned = roadmapParserModule.selectDeclarationScan({
+    rawContent,
+    window: content,
+    scope,
+    hasPhaseDirs: _phaseDirNames.length > 0,
+    scan: (text) => collectAnalyzePhases(ctx, text, phasesDir, _phaseDirNames, convention, directoryContext),
+    declared: (reading) => reading.phases.length > 0,
+  });
+  const collected = scanned.result;
+  const phases = collected.phases;
+  const detailKeys = collected.detailKeys;
   // #5118: carried from every phaseStatus read this command makes.
-  let statusError: PhaseStatusError = collected.statusError;
+  let statusError: PhaseStatusError = scanned.fellBack
+    ? firstStatusError(scanned.first.statusError, collected.statusError)
+    : collected.statusError;
   // `effectiveContent` is what the downstream checklist scan (missing_details)
   // iterates. Defaults to the scoped window; switched to the fallback document
-  // when the recovery path below fires, so a phase found via fallback is not
+  // when the recovery path fires, so a phase found via fallback is not
   // falsely reported as "in checklist but missing a detail section."
-  let effectiveContent = content;
+  const effectiveContent = scanned.content;
 
   // #3165: recover phase_count when the scoped window came back empty. A
   // CLOSED milestone heading sitting between the active milestone heading and
@@ -786,18 +786,7 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   // still tell this is a best-effort count, not a cleanly scoped one. Position
   // alone cannot attribute phases to the active vs the intervening closed
   // milestone, so this never claims COMPLETE — it converts silence into a
-  // populated, flagged result.
-  if (phases.length === 0 && scope !== SCOPE.COMPLETE && _phaseDirNames.length > 0) {
-    const fallbackContent = stripShippedMilestones(rawContent);
-    const fallbackCollection = collectAnalyzePhases(ctx, fallbackContent, phasesDir, _phaseDirNames, convention, directoryContext);
-    if (fallbackCollection.phases.length > 0) {
-      collected = fallbackCollection;
-      phases = collected.phases;
-      detailKeys = collected.detailKeys;
-      statusError = firstStatusError(statusError, collected.statusError);
-      effectiveContent = fallbackContent;
-    }
-  }
+  // populated, flagged result. (Implemented by `selectDeclarationScan` above.)
 
   // Extract milestone info. #3216: routed through the canonical
   // `listMilestoneHeadings` owner (deleted the inline `##…` regex, which
@@ -1154,21 +1143,6 @@ function foldPhaseId(token: string): string {
 function insideOpenDetails(text: string, idx: number): boolean {
   const prior = text.slice(0, idx).toLowerCase();
   return prior.lastIndexOf('<details>') > prior.lastIndexOf('</details>');
-}
-
-/** #5221: a `phase_naming: custom` id (`Phase AUTH:`). */
-const CUSTOM_PHASE_ID_SRC = '[A-Za-z][\\w-]{0,63}';
-
-/**
- * #5221: source of a `- [ ] **Phase N:` checklist entry, the one shape `roadmap analyze` reads and
- * phase add/insert anchor on. Token is the last group; `custom` also admits a custom id before `:`.
- */
-function checklistEntrySrc(convention: string | null | undefined, capturing = false, custom = false): string {
-  // phase-id-owner: uses [.-] (dot-or-dash) separator variant, not the canonical dot-only token; swapping to PHASE_NUMBER_TOKEN_SOURCE would drop hyphenated phase-id matches.
-  const numeric = '[A-Za-z]?\\d+[A-Z]?(?:[.-]\\d+)*';
-  // numeric must end at a word edge, else `P1-setup` matches as `P1` before the custom alternative is tried.
-  const token = custom ? `(?:${numeric}(?![\\w-])|${CUSTOM_PHASE_ID_SRC}(?=:))` : numeric;
-  return `${phaseEntryPrefixSrc({ bold: 'required' })}${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, capturing)}(${token})`;
 }
 
 /**

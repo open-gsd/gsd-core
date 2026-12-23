@@ -256,8 +256,8 @@ describe('#4465: undo commit selection is bounded', () => {
   });
 
   test('M: both modes refuse a PHASE_DIR that resolves under milestones/', () => {
-    // find-phase falls back to archived milestone dirs, and its ambiguity check does
-    // not span them; anchoring there selects a LATER milestone's same-numbered phase.
+    // find-phase answers from an archive when exactly one archived directory holds the
+    // number; anchoring there selects a LATER milestone's same-numbered phase.
     // Two guards, one per mode — a single one would leave the other selecting.
     // BOTH archive layouts the phase locator enumerates (listArchiveVersionDirs): the flat
     // `v<X.Y>-phases/<phase>` and the workstream archive `ws-<name>-<date>/phases/<phase>`.
@@ -475,21 +475,17 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
     assert.deepEqual(subjects(out), ['feat(03-01): add beta feature flag']);
   });
 
-  // Round 2: find-phase's ambiguity check is scoped to ONE searchDir (the
-  // `matches.length > 1` test sits inside cmdFindPhase's per-directory loop), and the
-  // live `phases/` dir is searched first. So a phase number that is NOT live resolves
-  // silently to the OLDEST archived milestone carrying one. Two archived milestones is
-  // the reported scenario; the current milestone has not reached phase 03 yet.
+  // Round 2: the live `phases/` dir is searched first, so a phase number that is NOT live
+  // resolves into the archives. The current milestone has not reached phase 03 yet.
   //
-  // THE RESOLVER CONTRACT, stated precisely because there are TWO readers of the archive
-  // tree and they disagree (review round 4). `find-phase` routes to cmdFindPhase
-  // (src/phase.cts), which builds its OWN search list: the live `phases/` dir, then
-  // `milestones/` entries matching /^v\d+.*-phases$/ — the flat layout ONLY. The phase
-  // locator (listArchiveVersionDirs, src/phase-locator.cts) additionally enumerates the
-  // workstream archive `milestones/ws-<name>-<date>/phases/`, which `workstream complete`
-  // writes; find-phase never searches it. The tests below pin what find-phase actually
-  // returns for BOTH layouts, so a change to either reader shows up here.
-  function twoArchivedMilestonesFixture() {
+  // THE RESOLVER CONTRACT (ADR-7241, #7253): find-phase and the phase locator are one
+  // resolver. It answers an archived directory, flat (`v<X.Y>-phases/`) or workstream
+  // (`ws-<name>-<date>/phases/`), only when exactly one holds the number; a number that
+  // several hold names no directory. The tests below pin both answers.
+  //
+  // `v2`: what became of v2.0's phase 03. 'removed' leaves v1.0's archive the only holder
+  // of the number; 'archived' makes two archives hold it.
+  function archivedMilestonesFixture(v2) {
     const cwd = createTempGitProject('gsd-4465-arch-');
     seedPhase(cwd, '03-auth', { '03-01-PLAN.md': '# auth\n' });
     gitOrThrow(['add', '-A'], { cwd });
@@ -502,9 +498,13 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
     gitOrThrow(['add', '-A'], { cwd });
     gitOrThrow(['commit', '-q', '-m', 'docs(03-01): v2.0 phase plan'], { cwd });
     commitFile(cwd, 'src/search.js', 's\n', 'feat(03-01): add search index');
-    fs.mkdirSync(path.join(cwd, '.planning', 'milestones', 'v2.0-phases'), { recursive: true });
-    gitOrThrow(['mv', '.planning/phases/03-search', '.planning/milestones/v2.0-phases/03-search'], { cwd });
-    gitOrThrow(['commit', '-q', '-m', 'chore: archive v2.0 milestone files'], { cwd });
+    if (v2 === 'archived') {
+      fs.mkdirSync(path.join(cwd, '.planning', 'milestones', 'v2.0-phases'), { recursive: true });
+      gitOrThrow(['mv', '.planning/phases/03-search', '.planning/milestones/v2.0-phases/03-search'], { cwd });
+    } else {
+      gitOrThrow(['rm', '-rq', '.planning/phases/03-search'], { cwd });
+    }
+    gitOrThrow(['commit', '-q', '-m', `chore: v2.0 phase files ${v2}`], { cwd });
     // v3.0 in progress; phase 03 does not exist live, which is what sends find-phase
     // into the archives at all.
     seedPhase(cwd, '01-setup', { '01-01-PLAN.md': '# setup\n' });
@@ -514,7 +514,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
   }
 
   test('negative control: WITHOUT the archived guard, an archived resolution selects the WRONG milestone', (t) => {
-    const cwd = twoArchivedMilestonesFixture();
+    const cwd = archivedMilestonesFixture('removed');
     t.after(() => cleanup(cwd));
     // Anchor + select with the guard fence omitted — i.e. this PR's round-1 state.
     // find-phase returns v1.0's dir, PHASE_START is the v1.0 ARCHIVAL commit, and the
@@ -525,14 +525,14 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
     const out = runFences(cwd, 'TARGET_PHASE=03', [phaseResolve, phaseAnchor, phaseSelect],
       'echo "PHASE_DIR=${PHASE_DIR}"');
     assert.ok(out.includes('PHASE_DIR=.planning/milestones/v1.0-phases/03-auth'),
-      `expected the OLDEST archived dir to win; got:\n${out}`);
+      `expected the one archived dir that holds phase 03; got:\n${out}`);
     assert.deepEqual(subjects(out.replace(/PHASE_DIR=.*\n?/, '')),
       ['feat(03-01): add search index', 'docs(03-01): v2.0 phase plan'],
       'the unguarded window must select v2.0\'s phase 03 and none of v1.0\'s');
   });
 
   test('--phase REFUSES an archived resolution: no anchor, no range, nothing selected', (t) => {
-    const cwd = twoArchivedMilestonesFixture();
+    const cwd = archivedMilestonesFixture('removed');
     t.after(() => cleanup(cwd));
     const out = runFences(cwd, 'TARGET_PHASE=03',
       [phaseResolve, phaseArchivedGuard, phaseAnchor, phaseSelect],
@@ -546,7 +546,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
   });
 
   test('--plan REFUSES an archived resolution too', (t) => {
-    const cwd = twoArchivedMilestonesFixture();
+    const cwd = archivedMilestonesFixture('removed');
     t.after(() => cleanup(cwd));
     const out = runFences(cwd, 'TARGET_PLAN=03-01', [planAnchor, planSelect],
       'printf "ARCHIVED=[%s]\\nUNDO_RANGE=[%s]\\n" "$PHASE_DIR_ARCHIVED" "$UNDO_RANGE"');
@@ -555,6 +555,22 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
     assert.ok(out.includes('UNDO_RANGE=[]'), `UNDO_RANGE must stay empty; got:\n${out}`);
     assert.deepEqual(subjects(out.replace(/(ARCHIVED|UNDO_RANGE)=.*\n?/g, '')), [],
       'nothing may be selected once the resolution is refused');
+  });
+
+  test('a phase number two archives hold resolves to neither, so both modes stop with nothing selected', (t) => {
+    const cwd = archivedMilestonesFixture('archived');
+    t.after(() => cleanup(cwd));
+    for (const [seed, fences] of [
+      ['TARGET_PHASE=03', [phaseResolve, phaseArchivedGuard, phaseAnchor, phaseSelect]],
+      ['TARGET_PLAN=03-01', [planAnchor, planSelect]],
+    ]) {
+      const out = runFences(cwd, seed, fences,
+        'printf "ARCHIVED=[%s]\\nPHASE_DIR=[%s]\\nUNDO_RANGE=[%s]\\n" "$PHASE_DIR_ARCHIVED" "$PHASE_DIR" "$UNDO_RANGE"');
+      assert.ok(out.includes('ARCHIVED=[]') && out.includes('PHASE_DIR=[]') && out.includes('UNDO_RANGE=[]'),
+        `${seed}: neither archive may be named; got:\n${out}`);
+      assert.deepEqual(subjects(out.replace(/(ARCHIVED|PHASE_DIR|UNDO_RANGE)=.*\n?/g, '')), [],
+        `${seed}: nothing may be selected`);
+    }
   });
 
   test('the archived guard is inert on a LIVE resolution — it refuses archives, not phases', (t) => {
@@ -800,45 +816,22 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
     assert.deepEqual(subjects(out.replace(/(REUSED|UNDO_RANGE)=.*\n?/g, '')), []);
   });
 
-  test('find-phase does not search the ws-* archive: a phase only there resolves to nothing, and nothing is selected', (t) => {
-    // The actual resolver contract, pinned: cmdFindPhase admits only /^v\d+.*-phases$/ under
-    // milestones/. So the ws-* archive never reaches the archived refusal through find-phase;
-    // the not-found rule fails closed instead. If find-phase is ever taught the ws-* layout this
-    // test goes red, and the stubbed-resolver test below is what keeps the refusal honest then.
+  test('a phase only a ws-* archive holds resolves there and is REFUSED, in both modes', (t) => {
+    // Without the ws-* arm of the guard, PHASE_START would be the archival commit and the
+    // window would run forward from it -- the exact contamination the refusal exists for.
     const cwd = workstreamArchiveFixture({ recreate: false });
     t.after(() => cleanup(cwd));
-    const out = runFences(cwd, 'TARGET_PHASE=03',
-      [phaseResolve, phaseArchivedGuard, phaseAnchor, phaseSelect],
-      'printf "PHASE_DIR=[%s]\\nARCHIVED=[%s]\\nUNDO_RANGE=[%s]\\n" "$PHASE_DIR" "$PHASE_DIR_ARCHIVED" "$UNDO_RANGE"');
-    assert.ok(out.includes('PHASE_DIR=[]'), `find-phase must not resolve into ws-*; got:\n${out}`);
-    assert.ok(out.includes('UNDO_RANGE=[]'), `no anchor, no range; got:\n${out}`);
-    assert.deepEqual(subjects(out.replace(/(PHASE_DIR|ARCHIVED|UNDO_RANGE)=.*\n?/g, '')), [],
-      'the later milestone\'s same-numbered commit must not be selected');
-  });
-
-  test('the archived refusal covers the ws-* layout if a resolver ever returns it (both modes)', (t) => {
-    // Stubbed resolver: stands in for a find-phase that has been taught the locator's second
-    // layout. Without the ws-* arm, PHASE_START would be the archival commit and the window
-    // would run forward from it -- the exact contamination the refusal exists for.
-    const cwd = workstreamArchiveFixture({ recreate: false });
-    t.after(() => cleanup(cwd));
-    // Scoped to `query find-phase` only: selection now ALSO calls `gsd_run` (the
-    // select-revert-commits subcommand), where the retired grep pipeline never did, so an
-    // unconditional stub here would answer every gsd_run call with this literal path — including
-    // the selection step's own call — instead of only the resolver's.
-    const stub = 'gsd_run() { if [ "$1 $2" = "query find-phase" ]; then '
-      + 'echo ".planning/milestones/ws-feat-2026-09-01/phases/03-auth"; else node "$GSD_TOOLS_BIN" "$@"; fi; }';
     const report = 'printf "ARCHIVED=[%s]\\nPHASE_DIR=[%s]\\nUNDO_RANGE=[%s]\\n" "$PHASE_DIR_ARCHIVED" "$PHASE_DIR" "$UNDO_RANGE"';
     for (const [seed, fences] of [
-      ['TARGET_PHASE=03', [stub, phaseResolve, phaseArchivedGuard, phaseAnchor, phaseSelect]],
-      ['TARGET_PLAN=03-01', [stub, planAnchor, planSelect]],
+      ['TARGET_PHASE=03', [phaseResolve, phaseArchivedGuard, phaseAnchor, phaseSelect]],
+      ['TARGET_PLAN=03-01', [planAnchor, planSelect]],
     ]) {
       const out = runFences(cwd, seed, fences, report);
       assert.ok(out.includes('ARCHIVED=[.planning/milestones/ws-feat-2026-09-01/phases/03-auth]'),
         `${seed}: a ws-* archive path must be refused; got:\n${out}`);
       assert.ok(out.includes('PHASE_DIR=[]') && out.includes('UNDO_RANGE=[]'), `${seed}: got:\n${out}`);
       assert.deepEqual(subjects(out.replace(/(ARCHIVED|PHASE_DIR|UNDO_RANGE)=.*\n?/g, '')), [],
-        `${seed}: nothing may be selected once the resolution is refused`);
+        `${seed}: the later milestone's same-numbered commit must not be selected`);
     }
   });
 

@@ -2931,12 +2931,23 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
       assertLinkUntouched(missing);
     });
 
-    // Probed: uninstall reaches the hooks.json removal and refuses with DANGLING.
+    // #5953: uninstall refuses in its preflight like the Windsurf/Kimi/Cursor uninstalls: it prints,
+    // sets exit code 1 and returns, without throwing.
     test('uninstall is refused and leaves the link and its missing target as found', (t) => {
       const missing = plantDanglingHooksJson(t);
       if (missing === null) return;
-      assert.throws(() => runCodexUninstall(codexHome),
-        (err) => err.code === CODEX_HOOKS_JSON_SYMLINK_REFUSAL.DANGLING);
+      const previousExitCode = process.exitCode;
+      const errors = [];
+      t.mock.method(console, 'error', (...args) => { errors.push(args.join(' ')); });
+      try {
+        process.exitCode = undefined;
+        assert.doesNotThrow(() => runCodexUninstall(codexHome));
+        assert.strictEqual(process.exitCode, 1, 'a refused uninstall must set exit code 1');
+      } finally {
+        process.exitCode = previousExitCode;
+      }
+      const printed = errors.join('\n');
+      assert.ok(printed.includes('does not exist'), `the refusal must say the target is missing:\n${printed}`);
       assertLinkUntouched(missing);
     });
 

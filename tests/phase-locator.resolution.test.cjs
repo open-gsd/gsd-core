@@ -10,8 +10,8 @@
  *      candidates, never resolved to one of them (active pool or archives);
  *   3. a foreign-prefixed reference never collapses to the bare number;
  *   4. flat `vX.Y-phases` and `ws-*` archives are both searched;
- *   5. a phase the current ROADMAP lists, with no active directory, is not yet
- *      created even when archives hold it (resolvePhase only; #4801 projects 1-4).
+ *   5. a ROADMAP-listed phase with no active directory is not yet created (resolvePhase only, #4801);
+ *   6. a named milestone is an exact scope with no fallback (#7253).
  */
 
 'use strict';
@@ -26,7 +26,7 @@ const phaseLocator = require('../gsd-core/bin/lib/phase-locator.cjs');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
-const { resolvePhase, findPhaseInternal } = phaseLocator;
+const { resolvePhase, resolvePhaseDirectory, findPhaseInternal } = phaseLocator;
 
 const ROADMAP_PHASE_1 = ['# Roadmap', '', '### Phase 1: Foundation Work', '', '**Goal:** bootstrap', ''].join('\n');
 
@@ -337,6 +337,118 @@ describe('#7252 resolvePhase: the foreign-prefix guard reaches every caller (rul
   });
 });
 
+describe('#7253 resolvePhase: a named milestone is an exact scope (rule 6)', () => {
+  // The current milestone is v2.0; its ROADMAP lists phase 1.
+  const ROADMAP_V2 = ['# Roadmap', '', '## v2.0 Current', '', '### Phase 1: Foundation Work', '', '**Goal:** g', ''].join('\n');
+  const scoped = (ref, milestone) => resolvePhase(stubProjectContext(tmpDir), ref, { milestone });
+
+  test('the current milestone resolves the active directory; another milestone never does', () => {
+    tmpDir = createTempProject('gsd-7253-');
+    writePlanning(tmpDir, 'ROADMAP.md', ROADMAP_V2);
+    activeDirs(tmpDir, ['01-next']);
+    archiveDirs(tmpDir, 'v1.0', ['01-setup']);
+    for (const version of ['2.0', 'v2.0']) assert.equal(scoped('1', version).phase.directory, '.planning/phases/01-next', version);
+    for (const version of ['1.0', 'v1.0']) {
+      const record = scoped('1', version);
+      assert.equal(record.location, 'archived', version);
+      assert.equal(record.archive, 'v1.0', version);
+      assert.equal(record.phase.directory, '.planning/milestones/v1.0-phases/01-setup', version);
+    }
+  });
+
+  test('a number several archives hold resolves once the milestone is named', () => {
+    tmpDir = createTempProject('gsd-7253-');
+    archiveDirs(tmpDir, 'v1.0', ['03-old']);
+    archiveDirs(tmpDir, 'v1.1', ['03-new']);
+    assert.equal(resolvePhase(stubProjectContext(tmpDir), '3').status, 'ambiguous');
+    assert.equal(scoped('3', '1.0').phase.directory, '.planning/milestones/v1.0-phases/03-old');
+    assert.equal(scoped('3', '1.1').phase.directory, '.planning/milestones/v1.1-phases/03-new');
+  });
+
+  test('a phase the named milestone does not hold is absent: no other archive, no active directory, no ROADMAP entry', () => {
+    tmpDir = createTempProject('gsd-7253-');
+    writePlanning(tmpDir, 'ROADMAP.md', ROADMAP_V2);
+    activeDirs(tmpDir, ['01-next']);
+    archiveDirs(tmpDir, 'v1.0', ['01-setup']);
+    archiveDirs(tmpDir, 'v1.5', ['02-other']);
+    const record = scoped('1', '1.5');
+    assert.equal(record.status, 'absent');
+    assert.equal(record.roadmap, null);
+    assert.equal(record.displayName, null);
+    assert.deepEqual(record.searched, ['.planning/milestones/v1.5-phases']);
+  });
+
+  test('the current milestone reads its ROADMAP entry for a phase with no directory', () => {
+    tmpDir = createTempProject('gsd-7253-');
+    writePlanning(tmpDir, 'ROADMAP.md', ROADMAP_V2);
+    archiveDirs(tmpDir, 'v1.0', ['01-setup']);
+    const record = scoped('1', '2.0');
+    assert.equal(record.status, 'roadmap_only');
+    assert.equal(record.displayName, 'Foundation Work');
+  });
+
+  test('a workstream archive matches no named milestone, not even its own directory name', () => {
+    tmpDir = createTempProject('gsd-7253-');
+    archiveDirs(tmpDir, 'ws-feat-2026-01-01', ['04-side']);
+    assert.equal(resolvePhase(stubProjectContext(tmpDir), '4').status, 'directory');
+    for (const milestone of ['1.0', 'ws-feat-2026-01-01']) assert.equal(scoped('4', milestone).status, 'absent', milestone);
+  });
+
+  test('two matches inside the named archive are still refused', () => {
+    tmpDir = createTempProject('gsd-7253-');
+    archiveDirs(tmpDir, 'v1.0', ['03-a', '03-b']);
+    const record = scoped('3', '1.0');
+    assert.equal(record.status, 'ambiguous');
+    assert.equal(record.candidates.length, 2);
+  });
+
+  test('a suffixed version is its own milestone, found with and without the scope', () => {
+    tmpDir = createTempProject('gsd-7253-');
+    archiveDirs(tmpDir, 'v1.0-rc1', ['05-trial']);
+    const trial = '.planning/milestones/v1.0-rc1-phases/05-trial';
+    assert.equal(findPhaseInternal(stubProjectContext(tmpDir), '5').directory, trial);
+    assert.equal(scoped('5', '1.0-rc1').phase.directory, trial);
+    assert.equal(scoped('5', '1.0').status, 'absent');
+  });
+
+  test('a blank milestone names none: it never widens to an unscoped lookup', () => {
+    tmpDir = createTempProject('gsd-7253-');
+    activeDirs(tmpDir, ['01-next']);
+    for (const milestone of ['', '  ']) assert.equal(scoped('1', milestone).status, 'absent', JSON.stringify(milestone));
+    assert.equal(scoped('1', null).status, 'directory');
+  });
+});
+
+describe('#7253 resolvePhaseDirectory: the record without the ROADMAP (rules 1-4 and 6)', () => {
+  test('an archived directory the current ROADMAP lists is named, where resolvePhase answers not yet created', () => {
+    tmpDir = createTempProject('gsd-7253-');
+    writePlanning(tmpDir, 'ROADMAP.md', ROADMAP_PHASE_1);
+    archiveDirs(tmpDir, 'v1.0', ['01-setup']);
+    const ctx = stubProjectContext(tmpDir);
+    assert.equal(resolvePhase(ctx, '1').status, 'roadmap_only');
+    const record = resolvePhaseDirectory(ctx, '1');
+    assert.equal(record.status, 'directory');
+    assert.equal(record.roadmap, null);
+    assert.deepEqual(record.phase, findPhaseInternal(ctx, '1'));
+  });
+
+  test('a refusal lists every directory the scope covers, oldest archive first; a resolved phase lists none', () => {
+    tmpDir = createTempProject('gsd-7253-');
+    activeDirs(tmpDir, ['01-next']);
+    for (const version of ['v1.10', 'v1.2']) archiveDirs(tmpDir, version, ['02-x']);
+    archiveDirs(tmpDir, 'ws-feat-2026-01-01', ['03-y']);
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'milestones', 'ws-empty-2026-01-01'));
+    const ctx = stubProjectContext(tmpDir);
+    assert.deepEqual(resolvePhaseDirectory(ctx, '9').searched, [
+      '.planning/phases',
+      '.planning/milestones/v1.2-phases',
+      '.planning/milestones/v1.10-phases',
+      '.planning/milestones/ws-feat-2026-01-01/phases',
+    ]);
+    assert.deepEqual(resolvePhaseDirectory(ctx, '1').searched, []);
+  });
+});
+
 describe('#7252 property: resolution names a directory only when its tier has exactly one', () => {
   test('active tier first, then all archives together; ROADMAP rule 5 for resolvePhase only', () => {
     const archiveNames = ['v1.0', 'v1.1', 'ws-a-2026-01-01'];
@@ -373,6 +485,38 @@ describe('#7252 property: resolution names a directory only when its tier has ex
         } else {
           assert.equal(projected, null, label);
         }
+      } finally {
+        cleanup(root);
+      }
+    }), { numRuns: 40 });
+  });
+});
+
+describe('#7253 property: a named milestone sees its own directories and nothing else', () => {
+  test('the scoped answer is the answer a project holding only that milestone would give', () => {
+    const versions = ['v1.0', 'v1.1', 'v2.0'];
+    const world = fc.record({
+      active: fc.integer({ min: 0, max: 2 }),
+      archives: fc.array(fc.integer({ min: 0, max: 2 }), { minLength: 3, maxLength: 3 }),
+      ws: fc.integer({ min: 0, max: 1 }),
+      asked: fc.constantFrom(...versions),
+      bare: fc.boolean(),
+    });
+    fc.assert(fc.property(world, ({ active, archives, ws, asked, bare }) => {
+      const root = createTempProject('gsd-7253-prop-');
+      try {
+        writePlanning(root, 'ROADMAP.md', '# Roadmap\n\n## v2.0 Current\n\n### Phase 1: One\n');
+        activeDirs(root, Array.from({ length: active }, (_, i) => `07-act${i}`));
+        archives.forEach((count, a) => archiveDirs(root, versions[a], Array.from({ length: count }, (_, i) => `07-arc${a}${i}`)));
+        archiveDirs(root, 'ws-a-2026-01-01', Array.from({ length: ws }, (_, i) => `07-ws${i}`));
+        const label = JSON.stringify({ active, archives, ws, asked, bare });
+        const own = archives[versions.indexOf(asked)];
+        const tier = asked === 'v2.0' && active > 0 ? active : own;
+        const record = resolvePhaseDirectory(stubProjectContext(root), '7', { milestone: bare ? asked.slice(1) : asked });
+        assert.equal(record.status, tier === 0 ? 'absent' : tier === 1 ? 'directory' : 'ambiguous', label);
+        const from = asked === 'v2.0' && active > 0 ? '07-act' : `.planning/milestones/${asked}-phases/`;
+        for (const candidate of record.candidates) assert.ok(candidate.startsWith(from), `${label}: ${candidate}`);
+        if (tier === 1) assert.ok(record.phase.directory.includes(from), label);
       } finally {
         cleanup(root);
       }
