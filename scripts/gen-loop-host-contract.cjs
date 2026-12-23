@@ -3,7 +3,7 @@
 
 /**
  * gen-loop-host-contract.cjs — generates gsd-core/bin/lib/loop-host-contract.cjs
- * from the <!-- gsd:loop-host ... --> blocks in the five step workflows.
+ * from the <!-- gsd:loop-host ... --> blocks in the step workflows.
  *
  * Usage:
  *   node scripts/gen-loop-host-contract.cjs              # print to stdout
@@ -27,7 +27,7 @@ const ROOT = path.resolve(__dirname, '..');
 const WORKFLOWS_DIR = path.join(ROOT, 'gsd-core', 'workflows');
 const CONTRACT_PATH = path.join(ROOT, 'gsd-core', 'bin', 'lib', 'loop-host-contract.cjs');
 
-// The five step workflows in pipeline order
+// The step workflows in pipeline order
 const STEP_WORKFLOWS = [
   { file: 'discuss-phase.md', step: 'discuss' },
   {
@@ -381,7 +381,7 @@ function assertPointsCoverage(entries) {
 // ─── Contract builder ─────────────────────────────────────────────────────────
 
 /**
- * Read and parse all five step workflows. Returns the contract array.
+ * Read and parse all step workflows. Returns the contract array.
  * Throws on any parse or cross-check error.
  *
  * @param {string} [workflowsDir]  Override for testing

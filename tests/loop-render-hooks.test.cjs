@@ -165,7 +165,7 @@ describe('canonical point validation', () => {
     );
   });
 
-  // FIX 2: all 12 canonical points are listed in the error message
+  // FIX 2: all canonical points are listed in the error message
   test('invalid point error lists the canonical points', () => {
     const emptyRegistry = makeRegistry();
     assert.throws(

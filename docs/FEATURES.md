@@ -4577,7 +4577,7 @@ from the tracker at execution time instead of reading it inline out of `PLAN.md`
   declared resolver that fails, times out or returns ambiguous/malformed output blocks the plan
   gate and reports the verify gate unreadable. Plans without `tracker-id` are unchanged.
 - `execute:task` is a new dispatch shape below wave granularity, deliberately **not** one of the
-  12 existing loop extension points (`discuss:pre` … `ship:post`) and not routed through
+  existing loop extension points (`discuss:pre` … `ship:post`) and not routed through
   `gsd_run loop render-hooks <point>` / `activeHooks`. It exists because the existing
   `step`/`gate` prose-dispatch mechanism cannot deliver a hard-halt guarantee while dispatch
   reliability at that layer is an open concern (#3647) — see ADR-3646's Context and Rejected
@@ -4587,7 +4587,7 @@ See [Develop a task-content resolver capability](how-to/develop-a-task-content-r
 for the authoring walkthrough, [Capability manifest → `taskContentResolver`](reference/capability-manifest.md#taskcontentresolver)
 for the field reference, and
 [`loop-hook-dispatch.md`](../gsd-core/references/loop-hook-dispatch.md#the-executetask-point-a-different-shape)
-for how `execute:task` differs from the twelve prose-dispatched points.
+for how `execute:task` differs from the prose-dispatched points.
 
 ---
 
