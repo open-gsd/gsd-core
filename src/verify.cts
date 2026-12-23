@@ -577,15 +577,20 @@ function shellTexts(text: string): string[] {
 }
 
 const SHELL_LITERAL_RE = /\\(.)|'([^']*)'|"((?:\\.|[^"\\])*)"/g;
-// Data becomes `q%`: an escaped blank or operator, and a quoted literal that is more than one
+// Data becomes `q%`: an escaped blank, operator or parenthesis, and a quoted literal that is more than one
 // plain word. `%` keeps the placeholder from reading as a program name.
 function maskShellLiterals(text: string): string {
   return text.replace(SHELL_LITERAL_RE, (match: string, escaped?: string, single?: string, double?: string) => {
-    if (escaped !== undefined) return /[\s;&|]/.test(escaped) ? 'q%' : match;
+    if (escaped !== undefined) return /[\s;&|()]/.test(escaped) ? 'q%' : match;
     const word = single ?? double ?? '';
     return /^[\w./-]*$/.test(word) ? word : 'q%';
   });
 }
+
+// Puts a quoted literal that spans lines on one line, less its comment lines, so its command is
+// judged whole. A quote that never closes matches nothing: the lines after it are read one by one.
+const joinQuotedLines = (block: string): string => block.replace(/\\.|(?<![^\s;])#.*|'[^']*'|"(?:\\.|[^"\\])*"/g,
+  (match) => (/^["']/.test(match) ? match.replace(/\n[ \t]*#.*(?=\n)/g, '').replace(/\n/g, '; ') : match));
 
 const GIT_WORD_RE = /\bgit\s+[-a-z]/;
 // Programs and keywords that can run a later `git`. A missing one silences a warning `next` gave.
@@ -595,6 +600,7 @@ const MAY_RUN_GIT: ReadonlySet<string> = new Set([
   'unbuffer', 'chronic', 'script', 'chroot', 'docker', 'direnv', 'busybox', 'taskset', 'gtimeout', 'fd', 'npx',
   'if', 'then', 'elif', 'else', 'fi', 'while', 'until', 'for', 'do', 'done', 'case', 'esac', 'in',
   'function', 'select', 'coproc', 'uv', 'podman', 'kubectl', 'mise', 'caffeinate', 'runuser',
+  'pnpm', 'npm', 'yarn', 'bunx', 'poetry', 'nix', 'cross-env', 'xvfb-run', 'gosu', 'noglob', 'genv',
 ]);
 
 // Whether a command certainly runs no `git`: past any `!`, `(`, `{` and `NAME=value` words it
@@ -620,8 +626,8 @@ function gitFeedsPipe(text: string, prose: boolean): boolean {
   if (!text.includes('git')) return false;
   if (!prose) {
     return shellTexts(text).some((body) => {
-      // The last command that may run git feeds the pipe while the running balance stays above
-      // `peak`, its highest value since. `&&` and `||` read as `;`, and backticks are not cut.
+      // In `{ git log; a | b; } | wc -l` the stage `b; }` closes the group `git log` ran in, so git
+      // feeds that pipe; in `git fetch; ls | wc -l` nothing closes. `&&` and `||` read as `;`.
       let [depth, peak] = [0, Infinity];
       const code = maskShellLiterals(body).replace(/&&|\|\||(?<![<>|])&(?!>)/g, ';');
       return splitTopLevel(code, '|', { depth: 0, backtick: false, group: 0 }).slice(0, -1).some((stage) => {
@@ -652,13 +658,13 @@ function gitFeedsPipe(text: string, prose: boolean): boolean {
  * `grep` with nothing written to keep that command's status (#6602). The body
  * is read as text, command by command: a `#` comment is dropped, a line ending
  * in `|` continues on the next, and `&&`, `||` and `;` separate commands. A
- * pipeline is flagged when its last stage runs one of the three programs,
- * unless
+ * pipeline is flagged when its last stage runs one of the three programs, unless
  *   - an earlier command of the same body is a `pipefail` switch, and the
  *     latest one turns it on (inside a `( … )` group, until it closes), or
  *   - the next command, in the same group, has bash's `$PIPESTATUS` in it, or
  *   - the last stage is `grep` and every stage feeding it is a text filter
- *     (a leading `!` on the pipeline aside).
+ *     (a leading `!` on the pipeline aside), or
+ *   - `gitFeedsPipe` holds: a git pipeline has its own R4 message.
  * Nothing is executed and control flow is not followed: a switch written
  * after `&&` or `||` counts like any other.
  */
@@ -705,6 +711,7 @@ function hasPipedGate(automated: string): boolean {
     const stages = pieces.map((piece) => piece.text);
     const last = pieces[pieces.length - 1];
     const filter = pipelineStageCommand(stages[stages.length - 1]);
+    // A git pipeline has its own R4 message, so it skips the piped-gate check.
     if (stages.length >= 2 && PIPED_GATE_FILTERS.has(filter) && !gitFeedsPipe(text, false)) {
       const feeding = stages.slice(0, -1);
       feeding[0] = feeding[0].replace(/^([\s({]*)!\s+/, '$1');
@@ -1382,7 +1389,7 @@ function scanQuantitativeCriteria(content: string): { errors: string[]; warnings
     // R4 — a pipeline reports its LAST stage's status, so an earlier `git` failure is swallowed.
     // Warn-only (#7113). The `<automated>` blocks of a `<verify>` are their own zone.
     const gitText = zone.automated || zone.prose ? text : stripTaggedBlocks(text, 'automated', false, true);
-    if (gitText.split('\n').some((line) => gitFeedsPipe(line, !zone.automated))) {
+    if ((zone.automated ? joinQuotedLines(gitText) : gitText).split('\n').some((line) => gitFeedsPipe(line, !zone.automated))) {
       record(
         warnings,
         'R4',

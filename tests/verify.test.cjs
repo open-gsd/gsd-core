@@ -6271,6 +6271,35 @@ describe('#4024: scanQuantitativeCriteria — pure unit tests', () => {
     ]);
   });
 
+  test('#7113 R4: a quote is carried across the lines of a command block', () => {
+    const rows = [];
+    for (const quote of ["'", '"']) {
+      for (const separator of ['&&', ';']) {
+        rows.push([1, `node -e ${quote}\nconsole.log(1)\n${quote} ${separator} git log --oneline | head -1`]);
+      }
+    }
+    assertR4Counts('automated', [
+      ...rows,
+      [1, 'x="$(\n# don\'t\ngit log | wc -l\n)"'],
+      // a quote that never closes silences nothing: the lines after it are read one by one
+      [1, "echo 'oops\ngit log | wc -l"],
+      [1, 'echo "oops\ngit log | wc -l'],
+      // an apostrophe in a comment opens no quote
+      [1, "# don't\ngit log | wc -l\necho 'x'"],
+    ]);
+  });
+
+  test('#7113 R4: an escaped parenthesis, a substituted git and more runners', () => {
+    assertR4Counts('automated', [
+      [1, '{ git log; grep foo\\( f; } | wc -l'],
+      // `git` inside a substitution that is only an argument feeds no pipe
+      [0, 'echo "$(git log)" | wc -l'],
+      [0, 'diff <(git log) f | wc -l'],
+      ...['pnpm', 'npm', 'yarn', 'bunx', 'poetry', 'nix', 'cross-env', 'xvfb-run', 'gosu', 'noglob', 'genv']
+        .map((program) => [1, `${program} git log | wc -l`]),
+    ]);
+  });
+
   test('#7113 R4: substitutions are searched down to the depth cap of 32', () => {
     for (const [count, depth] of [[1, 31], [1, 32], [0, 33], [0, 16000]]) {
       assertR4Counts('automated', [[count, `${'$('.repeat(depth)}git log | wc -l${')'.repeat(depth)}`]]);
