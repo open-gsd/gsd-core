@@ -27,6 +27,7 @@ const { deriveProgressFromRoadmap } = require('../gsd-core/bin/lib/phase-lifecyc
 const { buildStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 const { inspectWorkstream, parseRoadmapProgressRows } = require('../gsd-core/bin/lib/workstream-inventory.cjs');
 const { phaseKeyFromToken, phaseDirectoryContext } = require('../gsd-core/bin/lib/phase-id.cjs');
+const { escapeRegex: idRe } = require('../gsd-core/bin/lib/pattern.cjs');
 const { cleanup, runGsdTools } = require('./helpers.cjs');
 const { createFixture, seedWorkstream } = require('./fixtures/index.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -333,7 +334,6 @@ describe('#6643 Progress Phase cell grammar: parser, readers and writer matcher 
   ];
   // The token a `- [ ] **Phase N:` checklist entry carries (`3`, `P3`, `3A`, `3-01`, `3.1`), restated here independently of the source.
   const CHECKLIST_TOKEN_RE = /^(?:Phase[ \t]+)?([A-Za-z]?\d+[A-Z]?(?:[.-]\d+)*)(?![\w-])(?=[.:]?(?:\s|$))/i;
-  const idRe = (id) => id.replace(/\./g, '\\.');
   const escapeRe = (id) => `0*${idRe(id.replace(/^0+(?=\d)/, ''))}`;
 
   test('parseProgressPhaseCell names the id of every accepted spelling and rejects the rest', () => {

@@ -486,7 +486,7 @@ describe('phase remove renumbering destination held by a dangling symlink (#6643
       const stateBefore = fs.readFileSync(statePath, 'utf8');
       const result = runGsdTools(`phase remove ${arg} --force`, tmpDir);
       assert.equal(result.success, false);
-      assert.match(result.error, new RegExp(`${link.replace(/\./g, '\\.')} already exists`));
+      assert.ok(result.error.includes(`${link} already exists`), result.error);
       assert.deepEqual(fs.readdirSync(phasesPath()).sort(), kept, 'nothing was deleted or moved');
       assert.ok(fs.lstatSync(phasesPath(link)).isSymbolicLink(), 'the symlink is still there');
       assert.equal(fs.readFileSync(roadmapPath(), 'utf8'), roadmapBefore);
