@@ -772,7 +772,7 @@ function namesSecretOperand(tok) {
 }
 
 // A leading `/…/`, `s/…/` or `print if /…/` in a sed or `perl -e` script is a regex, not a path (#7173).
-// Only when nothing after it can run or open the match, and no other option adds script text; else judged as written.
+// Only when nothing after it can run or open the match and every switch is on a list; else judged as written.
 const SCRIPT_PATTERN_RE = /^(s|print if )?\/(?:\\.|[^\\/\n'"`$@{};&|<>])*\//;
 const SUBSTITUTE_REST_RE = /^[\w-]*\/[gimpsxIM0-9]*$/; // a one-word replacement; flags without `e` or `w`
 function withoutScriptPattern(base, operands, k) {
@@ -783,15 +783,33 @@ function withoutScriptPattern(base, operands, k) {
   const [pattern, lead] = match;
   const rest = text.slice(pattern.length);
   const closed = lead === 's' ? SUBSTITUTE_REST_RE.test(rest) : rest === '' || (!lead && base === 'sed' && /^[dp]$/.test(rest));
-  let soleScript = false;
-  if (base === 'sed') {
-    const options = operands.filter((w) => /^-[^-]*[ef]|^--[ef]/.test(w.text));
-    soleScript = options.length === 0 || (options.length === 1 && /^-[nrEsz]*e$/.test(options[0].text));
-  } else if (base === 'perl' && k > 0 && /^-[A-Za-z0-9]*[eE]$/.test(operands[k - 1].text)) {
-    // perl joins every `-e` into one program; `-M`, `-F` and `-d` put code in front of it.
-    soleScript = operands.filter((w) => /^-[^-]*[eEmMFd]/.test(w.text)).length === 1;
+  return closed && soleKnownScript(base, operands, k) ? `${lead || ''}//${rest}` : text;
+}
+
+// The switches that neither add script text nor run code; the second of each pair takes the script after it.
+const SED_SWITCHES = [/^-(?:[nrEszu]+|i[A-Za-z0-9._]*)$/, /^-[nrEszu]*e$/];
+const PERL_SWITCHES = [/^-(?:[nplw0as]+|[nplw0as]*i[A-Za-z0-9._]*|I[A-Za-z0-9._/-]+)$/, /^-[nplw0as]*[eE]$/];
+// Whether `operands[k]` is the one script of a sed or perl command whose switches are all listed.
+function soleKnownScript(base, operands, k) {
+  if (base !== 'sed' && base !== 'perl') return false;
+  const [plain, takesScript] = base === 'sed' ? SED_SWITCHES : PERL_SWITCHES;
+  let scripts = 0;
+  for (let i = 0; i < operands.length; i++) {
+    const { text } = operands[i];
+    // A substitution leaves the word without the text it adds: `-n$(echo f)` reads here as `-n`.
+    if ((i <= k || text.startsWith('-')) && (operands[i].substituted || operands[i].braced || operands[i].procsub !== undefined)) return false;
+    if (i === k) continue;
+    if (base === 'sed' && text === '' && i < k && i > 0 && operands[i - 1].text === '-i') continue; // BSD `-i ''`
+    if (!text.startsWith('-')) {
+      if (i < k) return false;
+    } else if (takesScript.test(text)) {
+      if (i !== k - 1) return false;
+      scripts++;
+    } else if (!plain.test(text)) {
+      return false;
+    }
   }
-  return closed && soleScript ? `${lead || ''}//${rest}` : text;
+  return base === 'sed' || scripts === 1; // without -e, perl takes the word for a file
 }
 
 // ---------------------------------------------------------------------------
@@ -7142,11 +7160,14 @@ function scanCommand(command, depth, reading) {
   const inherited = noSearchCarveOut;
   const inheritedStdin = xargsStdinFrom;
   const inheritedHome = homeMaySet;
+  const inheritedAsWritten = patternAsWritten;
   // Tested with `\<newline>` removed, as the shell reads a body: `"$\<newline>@"` is `"$@"`.
   const joined = command.includes('\\\n') ? command.replace(/\\\n/g, '') : command;
   const plain = joined.replace(/["'\\]/g, '');
   // A brace group can build the name as well (`export HO{M,}ME=-e`, #6408 Major 3).
   homeMaySet = inheritedHome || plain.includes('HOME') || globMaySetParsingVar(plain, ['HOME']) || bracesMaySpell(plain, ['HOME']);
+  // PERL5OPT, PERL5LIB and PERL5DB add code to any perl the command starts.
+  patternAsWritten = inheritedAsWritten || /PERL5(?:OPT|LIB|DB)/.test(plain);
   const unseenAt = inherited ? 0 : unseenWordsAt(command, joined);
   // The bodies it holds are scanned under the whole text's verdict; its segments by unseenAt (scanSegments).
   noSearchCarveOut = unseenAt >= 0;
@@ -7156,12 +7177,29 @@ function scanCommand(command, depth, reading) {
     noSearchCarveOut = inherited;
     xargsStdinFrom = inheritedStdin;
     homeMaySet = inheritedHome;
+    patternAsWritten = inheritedAsWritten;
   }
 }
 
 // #6282: set while a scan runs whose text, or any text it was reached from, may set HOME (`HOME=-eKEY`), which
 // makes `~/…` a word the guard does not see (expansionMayShift).
 let homeMaySet = false;
+
+// #7173: set while every sed and perl word is judged as written: a PERL5 variable, or output handed to a program
+// that may run it (a pipe into anything but PLAIN_SINKS, or a `>( )`). A body scanned under it inherits it.
+let patternAsWritten = false;
+const PLAIN_SINKS = new Set(['head', 'tail', 'wc', 'sort', 'uniq', 'less', 'cat', 'grep']);
+// The last segment with a pipe into a program not in PLAIN_SINKS, or -1.
+function lastRunningPipe(tokens) {
+  let next = '';
+  let last = -1;
+  for (let k = tokens.length - 1; k >= 0; k--) {
+    const t = tokens[k];
+    if (t.kind === 'word' && (k === 0 || tokens[k - 1].kind !== 'op')) next = t.text;
+    else if (t.kind === 'sep' && (t.text === '|' || t.text === '|&') && !PLAIN_SINKS.has(next)) last = Math.max(last, t.seg);
+  }
+  return last;
+}
 
 // #6282: whether the command sets a variable that changes how a search tool parses its words, or an alias (`alias
 // grep='grep -eKEY'`): in a word of a segment, as the reading decodes it, other than a search tool's operands, which
@@ -7369,6 +7407,9 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     }
   }
 
+  const asWritten = patternAsWritten;
+  const runningPipe = writtenInto.size > 0 ? maxSeg : lastRunningPipe(tokens);
+  patternAsWritten = asWritten || runningPipe >= 0;
   heredocBodiesBySegMap.set(bySeg, heredocsBySeg);
   const heads = segmentHeads(bySeg, maxSeg);
   const rereads = rereadsText(heads);
@@ -7560,7 +7601,8 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     const nameOnly = nameOnlyOperandIndices(base, operands);
     for (let k = 0; k < operands.length; k++) {
       if (nameOnly.has(k)) continue;
-      const named = operandSecretMatch(withoutScriptPattern(base, operands, k));
+      const word = asWritten || runningPipe >= s ? operands[k].text : withoutScriptPattern(base, operands, k);
+      const named = operandSecretMatch(word);
       if (named !== null) return secretRead(named[0] !== '@' && curlOperandOpensSecret(base, operands, k) ? curlOpened : named);
       if (curlOperandOpensSecret(base, operands, k)) return secretRead(curlOpened);
     }

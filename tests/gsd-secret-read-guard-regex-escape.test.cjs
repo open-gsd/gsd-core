@@ -168,6 +168,11 @@ describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not 
     R`sed -n -e '/b\.env a/p' src/operator.ts`,
     R`sed 's/c\.env as X/y/g' src/operator.ts`,
     R`perl -ne 'print if m{c\.env} and 1' src/operator.ts`,
+    R`perl -I/home/me/lib -ne 'print if /c\.env/' src/operator.ts`,
+    R`perl -i.bak -pe 's/c\.env a/y/' src/operator.ts`,
+    R`sed -i '' 's/c\.env a/y/' src/operator.ts`,
+    R`sed -nE '/c\.env a/p' src/operator.ts`,
+    R`sed 's/c\.env a/y/' src/operator.ts | head -3`,
     // As before: a script that opens a file by a string is a documented gap.
     R`perl -e 'open F, ".env"; print <F>'`,
   ];
@@ -225,6 +230,36 @@ describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not 
     // A replacement that writes a command, or re-emits the match, stays judged as written.
     R`sed 's/c\.env a/cat \.env/g' notes.txt | sh`,
     R`sed 's/cat \.env a/&/g' notes.txt | sh`,
+    // A switch that is not on the list, or one a substitution, brace or variable finishes.
+    R`perl '-w -esystem q' -e '/echo \.env /'`,
+    R`perl '-w -Mstrict;system q' -e '/echo \.env /'`,
+    R`perl -w-e 'system q' -e '/echo \.env /'`,
+    R`x=e; perl -$x 'system q' -e '/echo \.env /'`,
+    R`perl $(echo -e) 'system q' -e '/echo \.env /'`,
+    R`perl {-w,-e} 'system q' -e '/echo \.env /'`,
+    R`perl -{w,e} 'system q' -e '/echo \.env /'`,
+    R`perl -$'e' 'system q' -e '/echo \.env /'`,
+    R`perl -pie 's/c\.env a/y/' src/operator.ts`,
+    R`x=e; sed -n -$x e -e '/echo \.env a/p' notes.txt`,
+    R`sed -n {-e,e} -e '/echo \.env a/p' notes.txt`,
+    R`sed -n -e '/echo \.env a/p' --exp=e notes.txt`,
+    R`sed --posix '/echo \.env a/e' notes.txt`,
+    R`sed '/echo \.env a/r x\.env' notes.txt`,
+    R`sed -n$(echo f) '/c\.env a/p' src/operator.ts`,
+    R`sed "-n$(echo f)" '/c\.env a/p' src/operator.ts`,
+    R`sed "/cat \.env a/p$(echo ';e')" notes.txt`,
+    // PERL5OPT adds code to the perl the command starts.
+    R`PERL5OPT='-Mstrict;system(q' perl -e '/echo \.env /'`,
+    R`env PERL5OPT='-Mstrict;system(q' perl -e '/echo \.env /'`,
+    R`export PERL5OPT='-Mstrict;system(q'; perl -e '/echo \.env /'`,
+    // Output piped into anything but a plain filter may be run.
+    R`sed -n '/echo \.env a/p' notes.txt | sh`,
+    R`perl -ne 'print if /echo \.env a/' notes.txt | sh`,
+    R`ls -a | sed -n '/x \.env a/p' | xargs cat`,
+    R`sed 's/x \.env a/y/' notes.txt | cat | sh`,
+    R`(sed 's/x \.env a/y/' notes.txt) | python3`,
+    R`echo "$(sed 's/x \.env a/y/' notes.txt)" | sh`,
+    R`sed 's/x \.env a/y/' notes.txt > >(sh)`,
   ];
   for (const cmd of blocks) {
     test(`still blocks ${JSON.stringify(cmd)}`, () => {

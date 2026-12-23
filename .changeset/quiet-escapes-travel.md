@@ -2,4 +2,4 @@
 type: Fixed
 pr: 0
 ---
-**A `sed` or `perl -e` script that starts with a `/…/`, `s/…/` or `print if /…/` pattern naming an escaped `.env`, and only matches, prints, deletes or substitutes one word, is no longer blocked as a secret read** — `gsd-secret-read-guard` took the backslash of a regex such as `c\.env` for a Windows path separator and denied edits to unrelated source files. (#7173)
+**Common `sed` and `perl -e` one-liners that search for or replace an escaped `.env` are no longer blocked as a secret read** — `gsd-secret-read-guard` took the backslash of `c\.env` for a Windows path separator. Only known switches and patterns that cannot run the match qualify, and output piped into anything but a plain filter is judged as before. (#7173)
