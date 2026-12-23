@@ -6083,22 +6083,82 @@ describe('#4024: scanQuantitativeCriteria — pure unit tests', () => {
     );
   });
 
-  test('#4774 R4: a quoted || ahead of a real pipe goes quiet — pinned accepted trade-off', () => {
-    // Adversarial review Finding 3: the lookahead cannot reach past a doubled
-    // pipe, so a QUOTED '||' literal inside a grep pattern ahead of a real
-    // pipeline boundary is no longer flagged. This is a deliberate, disclosed
-    // trade-off (warn-only, narrow class, and the quoted form is exactly the
-    // case where "||" is most likely to be DATA, not control). Pinned here so
-    // a future grammar change makes the trade-off decision consciously.
+  test('#4774 R4: a quoted || ahead of a real pipe still warns (#7113)', () => {
+    // #4774 pinned this as quiet because its lookahead could not reach past the
+    // doubled pipe. #7113 reads stages quote-aware, so the real pipe is seen.
     const content = makeCriteriaPlan(
       "  - `git grep 'a||b' f | wc -l` is 0.",
       '',
     );
     const result = scanQuantitativeCriteria(content);
     assert.ok(
-      !result.warnings.some(w => w.includes('[plan-criteria R4]')),
-      `pinned trade-off: quoted || ahead of a real pipe is quiet; got: ${JSON.stringify(result.warnings)}`,
+      result.warnings.some(w => w.includes('[plan-criteria R4]')),
+      `a quoted || does not hide a real pipe; got: ${JSON.stringify(result.warnings)}`,
     );
+  });
+
+  // #7113 — R4 reads each pipeline stage's command word, not the word `git` anywhere.
+  const gitR4 = (result) => result.warnings.filter(w => w.includes('A fallible `git`'));
+  const scanAutomated = (command) => scanQuantitativeCriteria(makeCriteriaPlan('', command));
+
+  test('#7113 R4: a quoted or argument `git` is not a piped git command', () => {
+    for (const command of [
+      "test \"$(rg -v '^\\s*//' f | rg -o -F 'is in the middle of git am' | wc -l)\" -ge 1",
+      "grep -c 'git' f | wc -l",
+      'echo "git status | tail" | wc -l',
+      "rg 'git log' f | head",
+      "rg -F '$(git log | head)' f | wc -l",
+      'echo x | git log',
+    ]) {
+      assert.deepStrictEqual(gitR4(scanAutomated(command)), [], command);
+    }
+  });
+
+  test('#7113 R4: a git command in a non-final stage still warns', () => {
+    for (const command of [
+      'git rev-parse HEAD | cut -c1-10',
+      'test "$(git diff --name-only | wc -l)" -ge 1',
+      'FOO=1 git log | head -1',
+      'GIT_DIR="a b" git log | head -1',
+      'env git log | head',
+      '/usr/bin/git log | head -1',
+      'git log |& head',
+      '( git log ) | head',
+      '{ git log; echo; } | head',
+      'test "`git log | wc -l`" -ge 1',
+      'echo "$(git fetch && git log | wc -l)"',
+      'diff <(git log | head) f',
+      'cd x; git log | head',
+      'sleep 1 & git log | head',
+      '! git log | head',
+      'if git log | head; then :; fi',
+      'if true; then git log | head; fi',
+      'for f in a; do git log "$f" | head; done',
+      'sudo git log | head',
+    ]) {
+      assert.strictEqual(gitR4(scanAutomated(command)).length, 1, command);
+    }
+  });
+
+  test('#7113 R4: a backticked command in acceptance prose still warns', () => {
+    for (const line of [
+      '  - `git log | head -1` prints a sha.',
+      "  - The repo's `git log | head -1` isn't empty.",
+    ]) {
+      assert.strictEqual(gitR4(scanQuantitativeCriteria(makeCriteriaPlan(line, ''))).length, 1, line);
+    }
+  });
+
+  test('#7113 R4 property: no stage runs git, so quoted arguments never warn', () => {
+    const fc = require('./helpers/fast-check-setup.cjs');
+    const words = fc.array(fc.constantFrom('git', 'am', 'log', '|', '||', '&&', ';', '(', ')', ' '), { maxLength: 8 })
+      .map(parts => parts.join(' '));
+    const stage = fc.tuple(fc.constantFrom('rg', 'echo', 'sed -n', 'grep -F'), words, fc.constantFrom("'", '"'))
+      .map(([command, text, quote]) => `${command} ${quote}git ${text}${quote}`);
+    fc.assert(fc.property(fc.array(stage, { minLength: 1, maxLength: 4 }), (stages) => {
+      const command = `${stages.join(' | ')} | wc -l`;
+      assert.deepStrictEqual(gitR4(scanAutomated(command)), [], command);
+    }));
   });
 
   // Row 10 — phase 443 row 24: BSD wc pads, grep -x 0 never matches
