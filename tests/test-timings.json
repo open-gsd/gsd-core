@@ -190,7 +190,7 @@
     "code-review-command.test.cjs": 128,
     "code-review-depth.test.cjs": 290,
     "code-review-disposition.property.test.cjs": 23556,
-    "code-review-fix-pipeline-regression.test.cjs": 25381,
+    "code-review-fix-pipeline-regression.process.test.cjs": 25381,
     "code-review-flags.test.cjs": 265,
     "code-review-iteration-backup-name.property.test.cjs": 142,
     "code-review-necessity.test.cjs": 219,

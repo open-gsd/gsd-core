@@ -9,7 +9,7 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { stepRegion } = require('./helpers/workflow-step.cjs');
 const laneSandbox = require('./helpers/lane-sandbox.cjs');
 // The helper loads lane-evidence.cjs (new in this PR) so a tree without it still loads this file.
@@ -118,8 +118,13 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
 
 describe('#5019 — --auto re-review keeps the external reviewer lane evidence', () => {
   // The child env of a verb run: HOME and every temp dir inside `dir`. The in-process verb run
-  // still merges ambient GSD_* keys back in (tests/helpers.cjs runGsdToolsCaptured).
-  const hermeticTmp = (dir) => isolatedEnv({ home: dir, override: { TMPDIR: dir, TEMP: dir, TMP: dir } });
+  // still merges ambient GSD_* keys back in (tests/helpers.cjs runGsdToolsCaptured). An ambient
+  // GIT_CEILING_DIRECTORIES sends the verb's project lookup to `git rev-parse`, so it is unset for
+  // the test and restored after it.
+  const hermeticTmp = (t, dir) => {
+    setEnvForTest(t, { GIT_CEILING_DIRECTORIES: undefined });
+    return isolatedEnv({ home: dir, override: { TMPDIR: dir, TEMP: dir, TMP: dir } });
+  };
   // The typed `reason` of a verb's JSON error; a non-JSON stderr fails with the argv and raw text.
   const reasonOf = (r, argv) => {
     try { return JSON.parse(r.stderr).reason; } catch { return assert.fail(`${JSON.stringify(argv)}: stderr is not JSON: ${r.stderr}`); }
@@ -127,7 +132,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
 
   test('lane-evidence-clear: no argument is a usage error; an absent file is a quiet no-op', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
-    const env = hermeticTmp(dir);
+    const env = hermeticTmp(t, dir);
     const noArg = runGsdToolsCaptured(['lane-evidence-clear'], dir, { ...env, GSD_JSON_ERRORS: '1' });
     assert.notStrictEqual(noArg.exitCode, 0);
     assert.strictEqual(reasonOf(noArg, ['lane-evidence-clear']), 'usage');
@@ -144,7 +149,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     const probe = path.join(dir, 'pwned');
     const review = path.join(dir, '01-REVIEW.md');
     // an empty-stdin persist removes a lane dir under TMPDIR: keep it inside `dir`
-    const env = { ...hermeticTmp(dir), GSD_JSON_ERRORS: '1' };
+    const env = { ...hermeticTmp(t, dir), GSD_JSON_ERRORS: '1' };
     const hostile = hostilePaths(probe);
     // A review path is opaque data except the empty string and a lone flag name.
     const asPath = (arg) => (arg === '' || arg === '--json-errors' ? 'usage' : 'ok');
@@ -188,7 +193,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   test('lane-evidence verbs: an unknown flag or one positional past the registry bound is a usage error', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
     const review = path.join(dir, '01-REVIEW.md');
-    const env = hermeticTmp(dir);
+    const env = hermeticTmp(t, dir);
     const cases = [
       ['lane-evidence-clear', review, '--weird'],
       ['lane-evidence-clear', review, '--keep-auto', 'x'],

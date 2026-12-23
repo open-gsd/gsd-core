@@ -732,7 +732,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
   // missing, else a tracked rewritten REVIEW.md stays dirty and /gsd-ship asks to commit or
   // stash. The fence is EXECUTED with a stub gsd_run that records its argv.
   test('T7 — commit_fix_report EXECUTED: --auto REVIEW.md committed ' +
-    'when fix report is invalid/missing/valid (real bash)', { skip: BASH_SKIP }, (t) => {
+    'when fix report is invalid/missing/valid (real bash, node)', { skip: BASH_SKIP }, (t) => {
     const src = fs.readFileSync(WORKFLOW_PATH, 'utf8');
     const fence = stepFence(src, 'commit_fix_report');
 
@@ -896,14 +896,21 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   const readSnippet = () => lines(stepRegion(FIX, 'auto_iteration_loop'), '# #5019: re-surface', READ_END);
   // What the read snippet leaves in EXTERNAL_EVIDENCE_BLOCK for a block the typed reader returns.
   const shellBlock = (typed) => (typed === '' ? '' : `${typed}\n\n`);
+  // The one line of a region that is exactly `call`: a longer line that merely contains it (an
+  // `|| { …; lane-evidence-clear … || true; exit 1; }` guard) is not the removal.
+  const wholeLine = (region, call) => {
+    const found = splitLines(region).filter((x) => x.trim() === call);
+    assert.strictEqual(found.length, 1, `exactly one line is ${call}`);
+    return found[0];
+  };
   const REMOVALS = {
-    'cleanup_iteration_backups': () => lines(stepRegion(FIX, 'cleanup_iteration_backups'), CALL, CALL),
-    'check_empty_scope': () => lines(stepRegion(REVIEW, 'check_empty_scope'), CALL_FLAG, CALL_FLAG),
+    'cleanup_iteration_backups': () => wholeLine(stepRegion(FIX, 'cleanup_iteration_backups'), CALL),
+    'check_empty_scope': () => wholeLine(stepRegion(REVIEW, 'check_empty_scope'), CALL_FLAG),
     // every early exit calls the one shared verb; each site's call is executed, not grepped
-    'check_config_gate': () => lines(stepRegion(FIX, 'check_config_gate'), CALL, CALL),
-    'check_review_exists': () => lines(stepRegion(FIX, 'check_review_exists'), CALL, CALL),
-    'check_review_status': () => lines(stepRegion(FIX, 'check_review_status'), CALL, CALL),
-    'spawn_fixer': () => lines(stepRegion(FIX, 'spawn_fixer'), CALL, CALL),
+    'check_config_gate': () => wholeLine(stepRegion(FIX, 'check_config_gate'), CALL),
+    'check_review_exists': () => wholeLine(stepRegion(FIX, 'check_review_exists'), CALL),
+    'check_review_status': () => wholeLine(stepRegion(FIX, 'check_review_status'), CALL),
+    'spawn_fixer': () => wholeLine(stepRegion(FIX, 'spawn_fixer'), CALL),
     // the reviewer-failure exit derives its own REVIEW_PATH: the step's last fence, its own shell
     'spawn_reviewer': () => {
       const l = splitLines(stepRegion(REVIEW, 'spawn_reviewer'));
@@ -1241,15 +1248,25 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
     let end = marker;
     while (end < lines.length && !/^```\s*$/.test(lines[end])) end++;
     const fence = lines.slice(start + 1, end).join('\n');
-    const run = (inScope) => runHook('-c', [fence], {
+    // #6699: the all_fixed line consults the review history through gsd_run, so the fence runs in a
+    // real project with a phase directory and the launcher's gsd_run (an unreadable history never
+    // prints "All issues resolved.").
+    const project = createTempDir('gsd-4100-present-');
+    const phaseDir = path.join(project, '.planning', 'phases', '01-x');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    const gsdRun = `gsd_run() { ${JSON.stringify(process.execPath)} ${JSON.stringify(TOOLS_PATH)} "$@"; }`;
+    const run = (inScope) => runHook('-c', [`cd ${JSON.stringify(project)}\n${gsdRun}\n${fence}`], {
       interpreter: 'bash',
       env: { ...process.env, FIX_STATUS: 'all_fixed', FINDINGS_IN_SCOPE: inScope, FIX_SCOPE: 'critical_warning',
-        FIX_REPORT_PATH: 'x', REVIEW_PATH: 'y', PHASE_NUMBER: '1' },
+        FIX_REPORT_PATH: path.join(phaseDir, '01-REVIEW-FIX.md'), REVIEW_PATH: 'y', PHASE_NUMBER: '1',
+        PHASE_DIR: phaseDir, PADDED_PHASE: '01' },
     }).stdout;
-    const zero = run('0');
-    assert.ok(zero.includes('No findings were in fix scope'), 'zero scope says so');
-    assert.ok(!zero.includes('All issues resolved.'), 'and does not claim resolution');
-    assert.ok(run('2').includes('All issues resolved.'), 'a real all_fixed run is unchanged');
+    try {
+      const zero = run('0');
+      assert.ok(zero.includes('No findings were in fix scope'), 'zero scope says so');
+      assert.ok(!zero.includes('All issues resolved.'), 'and does not claim resolution');
+      assert.ok(run('2').includes('All issues resolved.'), 'a real all_fixed run is unchanged');
+    } finally { cleanup(project); }
   });
 });
 

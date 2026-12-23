@@ -3,7 +3,7 @@
 // #5019: the lane-evidence verbs (persist, read, clear) are the one owner of the persisted
 // external-reviewer evidence. State lives under TMPDIR keyed to the review path; these tests call
 // the functions through their tmpDir seam (no bash, so Windows lanes run them). The executed
-// workflow fences in code-review-fix-pipeline-regression.test.cjs drive the CLI verbs.
+// workflow fences in code-review-fix-pipeline-regression.process.test.cjs drive the CLI verbs.
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
