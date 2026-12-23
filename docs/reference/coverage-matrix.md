@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 106 | 106 | 106 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 107 | 107 | 107 | 0 | 0 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 32 | 32 | 32 | 0 | 0 |
