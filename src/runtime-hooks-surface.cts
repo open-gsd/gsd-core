@@ -1290,20 +1290,22 @@ function resolveCodexHooksJsonDestination(targetDir: string): string {
 
 type CodexHooksJsonRead =
   | { ok: true; raw: string; parsed: Record<string, unknown> }
-  | { ok: false; error: string; stage: 'read' | 'parse' };
+  | { ok: false; error: string; stage: 'read'; code: string }
+  | { ok: false; error: string; stage: 'parse' };
 
 /**
- * #5953: the one reader of a Codex hooks.json, shared by the strip (reconcileCodexHooksJsonEvent) and
+ * #5953: the one reader of a Codex hooks.json, shared by the strip (planCodexHooksJsonEvent) and
  * the uninstall preflight (codexHooksJsonRemovalRefusal) so they cannot disagree on what is
- * unparseable. Never throws: a read failure carries the raw fs message, a parse failure the
- * "hooks.json parse failed" message; blank content parses to {}.
+ * unparseable. Never throws: a read failure carries the raw fs message and code, a parse failure the
+ * "hooks.json parse failed" message; blank content parses to {}. A parse message quotes the file,
+ * so the preflight prints its own instead.
  */
 function readCodexHooksJson(filePath: string): CodexHooksJsonRead {
   let raw: string;
   try {
     raw = fs.readFileSync(filePath, 'utf8');
   } catch (err) {
-    return { ok: false, error: (err as Error).message, stage: 'read' };
+    return { ok: false, error: (err as Error).message, stage: 'read', code: String((err as NodeJS.ErrnoException).code) };
   }
   if (!raw.trim()) return { ok: true, raw, parsed: {} };
   try {
@@ -1313,8 +1315,18 @@ function readCodexHooksJson(filePath: string): CodexHooksJsonRead {
   }
 }
 
-function reconcileCodexHooksJsonEvent(targetDir: string, eventName: string, opts: ReconcileCodexOpts = {}): ReconcileResult {
-  const hooksJsonPath = path.join(targetDir, 'hooks.json');
+interface CodexHooksJsonPlan {
+  destination: string;
+  nextContent: string;
+  changed: boolean;
+  shouldWrite: boolean;
+}
+
+/**
+ * Decide what reconcileCodexHooksJsonEvent would do to hooks.json without writing it, so the
+ * uninstall preflight (#5953) asks the writer's own code whether a removal changes the file.
+ */
+function planCodexHooksJsonEvent(targetDir: string, eventName: string, opts: ReconcileCodexOpts = {}): CodexHooksJsonPlan {
   const managedCommand = typeof opts.managedCommand === 'string' ? opts.managedCommand : null;
   const commandWindows = typeof opts.commandWindows === 'string' ? opts.commandWindows : null;
   const matcher = typeof opts.matcher === 'string' ? opts.matcher : undefined;
@@ -1408,13 +1420,21 @@ function reconcileCodexHooksJsonEvent(targetDir: string, eventName: string, opts
   if (Object.keys(hookTable).length === 0) delete parsed['hooks'];
 
   const nextContent = `${JSON.stringify(parsed, null, 2)}\n`;
-  const changed = currentContent !== nextContent;
+  // A removal that found no managed hook leaves the file as it is: reformatting a user's file
+  // is not a removal, and it would make uninstall need write access for nothing (#5953).
+  const changed = (managedCommand !== null || removedLegacy) && currentContent !== nextContent;
   const shouldWrite = changed && (currentContent !== null || Object.keys(parsed).length > 0);
+
+  return { destination: effectiveHooksJsonPath, nextContent, changed, shouldWrite };
+}
+
+function reconcileCodexHooksJsonEvent(targetDir: string, eventName: string, opts: ReconcileCodexOpts = {}): ReconcileResult {
+  const { destination, nextContent, changed, shouldWrite } = planCodexHooksJsonEvent(targetDir, eventName, opts);
   if (shouldWrite) {
-    atomicWriteFileSync(effectiveHooksJsonPath, nextContent, 'utf8');
+    atomicWriteFileSync(destination, nextContent, 'utf8');
   }
 
-  return { changed: changed || removedLegacy, wrote: shouldWrite, path: hooksJsonPath };
+  return { changed, wrote: shouldWrite, path: path.join(targetDir, 'hooks.json') };
 }
 
 // ---------------------------------------------------------------------------
@@ -2719,28 +2739,46 @@ function windsurfHooksJsonRemovalRefusal(targetDir: string): string | null {
 }
 
 /**
- * #5953: the refusal message when the Codex hooks.json strip would throw, else null. The strip runs
- * after skills, agent .toml files and config.toml are already removed, so a symlink without
- * GSD_ALLOW_SYMLINKED_DEST, a dangling link or unparseable JSON used to surface as an uncaught throw
- * over a half-removed install. The uninstall runs this before its first removal. Mirrors the strip's
- * own steps: resolve the destination through the one resolver, then parse what it points at.
+ * #5953: the refusal message when stripping `eventNames` from the Codex hooks.json would throw, else
+ * null. The strip runs after skills, agent .toml files and config.toml are already removed, so the
+ * uninstall runs this before its first removal. Mirrors the strip's own steps: resolve the
+ * destination through the one resolver, read and parse it, then, only if the strip's own plan would
+ * rewrite it, check that the directory can take atomicWriteFileSync's temp file.
  */
-function codexHooksJsonRemovalRefusal(targetDir: string): string | null {
+function codexHooksJsonRemovalRefusal(targetDir: string, eventNames: readonly string[]): string | null {
+  const hooksJsonPath = path.join(targetDir, 'hooks.json');
+  const unreadable = (code: string | undefined): string => `hooks.json at "${hooksJsonPath}" cannot be read (${code}).`;
   try {
-    fs.lstatSync(path.join(targetDir, 'hooks.json'));
+    fs.lstatSync(hooksJsonPath);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    return (err as Error).message;
+    const { code } = err as NodeJS.ErrnoException;
+    return code === 'ENOENT' ? null : unreadable(code);
   }
   try {
     const destination = resolveCodexHooksJsonDestination(targetDir);
     if (!fs.existsSync(destination)) return null;
     const read = readCodexHooksJson(destination);
-    if (read.ok) return null;
-    // A read failure (a directory, EACCES) names no file on its own; say which one.
-    return read.stage === 'read' ? `hooks.json unreadable: ${read.error}` : read.error;
+    if (!read.ok) {
+      return read.stage === 'read' ? unreadable(read.code) : `hooks.json at "${hooksJsonPath}" is not valid JSON.`;
+    }
+    const wouldWrite = eventNames.some(
+      (eventName) => planCodexHooksJsonEvent(targetDir, eventName, { managedCommand: null }).shouldWrite,
+    );
+    if (!wouldWrite) return null;
+    const writeDir = path.dirname(destination);
+    try {
+      fs.accessSync(writeDir, fs.constants.W_OK | fs.constants.X_OK);
+    } catch (cause) {
+      return (
+        `hooks.json at "${hooksJsonPath}" cannot be rewritten: GSD cannot create its temporary file in "${writeDir}" ` +
+        `(${(cause as NodeJS.ErrnoException).code}). Make that directory writable, then re-run.`
+      );
+    }
+    return null;
   } catch (err) {
-    return (err as Error).message;
+    const { code, message } = err as NodeJS.ErrnoException;
+    const isLinkRefusal = Object.values(CODEX_HOOKS_JSON_SYMLINK_REFUSAL).some((known) => known === code);
+    return isLinkRefusal ? message : unreadable(code);
   }
 }
 

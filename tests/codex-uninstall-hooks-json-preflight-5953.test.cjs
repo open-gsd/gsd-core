@@ -27,6 +27,14 @@ const INSTALL = path.join(__dirname, '..', 'bin', 'install.js');
 const ISOLATED_ENV = ['GSD_ALLOW_SYMLINKED_DEST', 'GSD_TEST_MODE', 'CODEX_HOME'];
 const OPT_IN = 'GSD_ALLOW_SYMLINKED_DEST';
 const SYMLINK_UNAVAILABLE = ['EPERM', 'EACCES', 'ENOTSUP'];
+const CHMOD_SKIP = process.platform === 'win32'
+  ? 'chmod does not restrict access on Windows'
+  : (process.getuid && process.getuid() === 0)
+    ? 'root ignores permission bits'
+    : false;
+const SECRET = 'sk-FAKESECRET123';
+const EVENTS = ['SessionStart', 'Stop'];
+const refusalFor = (dir) => codexHooksJsonRemovalRefusal(dir, EVENTS);
 
 /** Every path under `dir` with its kind and content (link target for a symlink), sorted. */
 function snapshot(dir) {
@@ -186,7 +194,7 @@ describe('codex uninstall: a hooks.json the removal cannot handle removes nothin
     const before = snapshot(home);
     const result = run(['--uninstall']);
     assertRefusedWhole(result, before);
-    assert.ok(result.output.includes('parse failed'), `the refusal must name the parse failure:\n${result.output}`);
+    assert.ok(result.output.includes('is not valid JSON'), `the refusal must name the parse failure:\n${result.output}`);
     assert.strictEqual(fs.readFileSync(hooksJson, 'utf8'), '{ "hooks": [', 'the file must be byte-identical');
   });
 
@@ -196,6 +204,57 @@ describe('codex uninstall: a hooks.json the removal cannot handle removes nothin
     assert.strictEqual(result.exitCode, 0, result.output);
     assert.ok(!result.output.includes('Nothing was uninstalled.'), result.output);
     assert.strictEqual(fs.existsSync(path.join(codexDir, 'gsd-core')), false, 'gsd-core must be removed');
+  });
+
+  test('row 8: a linked hooks.json in a read-only directory is refused before the first removal', { skip: CHMOD_SKIP }, (t) => {
+    if (!link(t)) return;
+    const dir = path.dirname(dotfile);
+    try {
+      fs.chmodSync(dir, 0o555);
+      const before = snapshot(home);
+      const result = run(['--uninstall'], { optIn: true });
+      assertRefusedWhole(result, before);
+      assert.ok(result.output.includes('cannot be rewritten'), result.output);
+      assert.ok(result.output.includes('EACCES'), result.output);
+    } finally {
+      fs.chmodSync(dir, 0o755);
+    }
+  });
+
+  test('row 9: a read-only directory is not refused when hooks.json holds no GSD entry', { skip: CHMOD_SKIP }, (t) => {
+    if (!link(t)) return;
+    const dir = path.dirname(dotfile);
+    const own = '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo mine"}]}]}}';
+    fs.writeFileSync(dotfile, own);
+    try {
+      fs.chmodSync(dir, 0o555);
+      const result = run(['--uninstall'], { optIn: true });
+      assert.strictEqual(result.exitCode, 0, result.output);
+      assert.strictEqual(fs.readFileSync(dotfile, 'utf8'), own, 'a file with nothing to remove must be left as found');
+      assert.strictEqual(fs.existsSync(path.join(codexDir, 'gsd-core')), false, 'gsd-core must be removed');
+    } finally {
+      fs.chmodSync(dir, 0o755);
+    }
+  });
+
+  test('row 10: a read-only linked file in a writable directory is stripped', { skip: CHMOD_SKIP }, (t) => {
+    if (!link(t)) return;
+    fs.chmodSync(dotfile, 0o444);
+    try {
+      const result = run(['--uninstall'], { optIn: true });
+      assert.strictEqual(result.exitCode, 0, result.output);
+      assert.deepStrictEqual(gsdCommands(JSON.parse(fs.readFileSync(dotfile, 'utf8'))), [], 'no GSD hook entry may stay');
+    } finally {
+      fs.chmodSync(dotfile, 0o644);
+    }
+  });
+
+  test('row 11: the refusal of a malformed hooks.json prints none of its content', () => {
+    fs.writeFileSync(hooksJson, `{"env":{"TOKEN": ${SECRET}}}`);
+    const before = snapshot(home);
+    const result = run(['--uninstall']);
+    assertRefusedWhole(result, before);
+    assert.ok(!result.output.includes('sk-FAKE'), `file content must not be printed:\n${result.output}`);
   });
 });
 
@@ -229,24 +288,24 @@ describe('codexHooksJsonRemovalRefusal (#5953)', () => {
   }
 
   test('absent: null', () => {
-    assert.strictEqual(codexHooksJsonRemovalRefusal(dir), null);
+    assert.strictEqual(refusalFor(dir), null);
   });
 
   test('regular valid file: null', () => {
     fs.writeFileSync(path.join(dir, 'hooks.json'), '{"hooks":{}}');
-    assert.strictEqual(codexHooksJsonRemovalRefusal(dir), null);
+    assert.strictEqual(refusalFor(dir), null);
   });
 
   test('regular blank file: null', () => {
     fs.writeFileSync(path.join(dir, 'hooks.json'), '  \n');
-    assert.strictEqual(codexHooksJsonRemovalRefusal(dir), null);
+    assert.strictEqual(refusalFor(dir), null);
   });
 
   test('symlink without the opt-in: a message naming the opt-in', (t) => {
     const target = path.join(dir, 'elsewhere.json');
     fs.writeFileSync(target, '{}');
     if (!symlinkTo(t, target)) return;
-    const refusal = codexHooksJsonRemovalRefusal(dir);
+    const refusal = refusalFor(dir);
     assert.strictEqual(typeof refusal, 'string');
     assert.ok(refusal.includes(OPT_IN), refusal);
   });
@@ -256,7 +315,7 @@ describe('codexHooksJsonRemovalRefusal (#5953)', () => {
     fs.writeFileSync(target, '{}');
     if (!symlinkTo(t, target)) return;
     process.env[OPT_IN] = '1';
-    assert.strictEqual(codexHooksJsonRemovalRefusal(dir), null);
+    assert.strictEqual(refusalFor(dir), null);
   });
 
   test('symlink with the opt-in to invalid JSON: the parse failure', (t) => {
@@ -264,16 +323,15 @@ describe('codexHooksJsonRemovalRefusal (#5953)', () => {
     fs.writeFileSync(target, '{ nope');
     if (!symlinkTo(t, target)) return;
     process.env[OPT_IN] = '1';
-    const refusal = codexHooksJsonRemovalRefusal(dir);
-    assert.strictEqual(typeof refusal, 'string');
-    assert.ok(refusal.startsWith('hooks.json parse failed: '), refusal);
+    const refusal = refusalFor(dir);
+    assert.strictEqual(refusal, `hooks.json at "${path.join(dir, 'hooks.json')}" is not valid JSON.`);
   });
 
   for (const optIn of [false, true]) {
     test(`dangling symlink (opt-in ${optIn ? 'set' : 'unset'}): a message saying the target does not exist`, (t) => {
       if (!symlinkTo(t, path.join(dir, 'gone.json'))) return;
       if (optIn) process.env[OPT_IN] = '1';
-      const refusal = codexHooksJsonRemovalRefusal(dir);
+      const refusal = refusalFor(dir);
       assert.strictEqual(typeof refusal, 'string');
       assert.ok(refusal.includes('does not exist'), refusal);
     });
@@ -281,9 +339,8 @@ describe('codexHooksJsonRemovalRefusal (#5953)', () => {
 
   test('a hooks.json that is a directory: a message naming hooks.json', () => {
     fs.mkdirSync(path.join(dir, 'hooks.json'));
-    const refusal = codexHooksJsonRemovalRefusal(dir);
-    assert.strictEqual(typeof refusal, 'string');
-    assert.ok(refusal.startsWith('hooks.json unreadable: '), refusal);
+    const refusal = refusalFor(dir);
+    assert.strictEqual(refusal, `hooks.json at "${path.join(dir, 'hooks.json')}" cannot be read (EISDIR).`);
   });
 
   test('parity: the preflight reader and the strip agree on an unparseable file', () => {
@@ -292,13 +349,58 @@ describe('codexHooksJsonRemovalRefusal (#5953)', () => {
     const read = readCodexHooksJson(file);
     assert.strictEqual(read.ok, false);
     assert.throws(() => removeCodexHooksJsonEvent(dir, 'SessionStart'), { message: read.error });
-    assert.strictEqual(codexHooksJsonRemovalRefusal(dir), read.error);
+    assert.strictEqual(refusalFor(dir), `hooks.json at "${file}" is not valid JSON.`);
   });
 
-  test('regular file holding invalid JSON: the parse failure', () => {
-    fs.writeFileSync(path.join(dir, 'hooks.json'), '{ "hooks": [');
-    const refusal = codexHooksJsonRemovalRefusal(dir);
-    assert.strictEqual(typeof refusal, 'string');
-    assert.ok(refusal.startsWith('hooks.json parse failed: '), refusal);
+  test('regular file holding invalid JSON: names the file and quotes none of it', () => {
+    fs.writeFileSync(path.join(dir, 'hooks.json'), SECRET);
+    assert.strictEqual(refusalFor(dir), `hooks.json at "${path.join(dir, 'hooks.json')}" is not valid JSON.`);
   });
+
+  for (const content of ['null', '[1]']) {
+    test(`JSON ${content}: null, and the strip leaves it as found`, () => {
+      const file = path.join(dir, 'hooks.json');
+      fs.writeFileSync(file, content);
+      assert.strictEqual(refusalFor(dir), null);
+      assert.strictEqual(removeCodexHooksJsonEvent(dir, 'Stop').wrote, false);
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), content);
+    });
+  }
+
+  test('a link inside the root without the opt-in: a message naming the opt-in', (t) => {
+    fs.writeFileSync(path.join(dir, 'real.json'), '{}');
+    if (!symlinkTo(t, 'real.json')) return;
+    assert.ok(String(refusalFor(dir)).includes(OPT_IN));
+  });
+
+  test('an unreadable file: names the file and the error code', { skip: CHMOD_SKIP }, () => {
+    const file = path.join(dir, 'hooks.json');
+    fs.writeFileSync(file, '{}');
+    try {
+      fs.chmodSync(file, 0o000);
+      assert.strictEqual(refusalFor(dir), `hooks.json at "${file}" cannot be read (EACCES).`);
+    } finally {
+      fs.chmodSync(file, 0o644);
+    }
+  });
+
+  for (const [label, command, refused] of [
+    ['no GSD entry', () => 'echo mine', false],
+    ['a GSD entry under an extended event only', () => `node "${path.join(dir, 'hooks', 'gsd-context-monitor.js')}"`, true],
+  ]) {
+    test(`read-only directory, ${label}: ${refused ? 'refused' : 'null'}`, { skip: CHMOD_SKIP }, () => {
+      fs.writeFileSync(
+        path.join(dir, 'hooks.json'),
+        JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: command() }] }] } }),
+      );
+      try {
+        fs.chmodSync(dir, 0o555);
+        const refusal = refusalFor(dir);
+        if (refused) assert.ok(String(refusal).includes('cannot be rewritten'), String(refusal));
+        else assert.strictEqual(refusal, null);
+      } finally {
+        fs.chmodSync(dir, 0o755);
+      }
+    });
+  }
 });
