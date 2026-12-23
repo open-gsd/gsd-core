@@ -30,6 +30,7 @@ const fc = require('fast-check');
 const { runHook, runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { toLegacyResult, gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { skipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
 const { createTempDir, createTempGitProject, cleanup, readFileNormalized } = require('./helpers.cjs');
 const { findShellFencedMatches } = require('./helpers/shell-doc-scan.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -3385,7 +3386,9 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
     }
   });
 
-  test('block 2 renders code-review:post once per ledger write and never blocks (#5745)', { skip: !HAS_BASH }, (t) => {
+  test('block 2 renders code-review:post once per ledger write and never blocks (#5745)', {
+    skip: process.platform === 'win32' ? platformSkip('the fence is POSIX bash') : skipUnless('bash'),
+  }, (t) => {
     const fence = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
     const dir = createTempDir('gsd-5745-post-');
     t.after(() => cleanup(dir));
