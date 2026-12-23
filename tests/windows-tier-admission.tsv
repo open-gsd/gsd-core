@@ -170,6 +170,7 @@ tests/in-process-cli.test.cjs	baseline (#6551)
 tests/in-tier-msys-fork-stress.test.cjs	baseline (#6551)
 tests/in-tier-sh-pipeline-timing.test.cjs	baseline (#6551)
 tests/ingest-classifier-output-file-6692.test.cjs	#6692: runs the shipped classifier fence under a real `bash`, the signal the tier exists for
+tests/ingest-docs-dependency-cycles-6693.test.cjs	#6693: joins the tier: its symlinked classification file is refused on a real filesystem, the signal the tier exists for
 tests/init-manager.test.cjs	baseline (#6551)
 tests/insert-phase-init-context.test.cjs	baseline (#6551)
 tests/insert-phase-note-literal.test.cjs	baseline (#6551)

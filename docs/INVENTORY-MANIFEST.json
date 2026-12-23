@@ -494,6 +494,7 @@
       "host-runtime-detection.cjs",
       "http-body-cap.cjs",
       "in-process-cli.cjs",
+      "ingest-docs.cjs",
       "init-command-router.cjs",
       "init.cjs",
       "install-effort-resolver.cjs",
