@@ -416,13 +416,19 @@ grep -n -E "=\{(\[\]|\{\}|null|undefined|''|\"\")\}" "$file" 2>/dev/null
 grep -n -B 2 -A 2 "console\.log" "$file" 2>/dev/null | grep -E "^\s*(const|function|=>)"
 ```
 
-**Stub classification:** A grep match is a STUB only when the value flows to rendering or user-visible output AND no other code path populates it with real data. A test helper, type default, or initial state that gets overwritten by a fetch/store is NOT a stub. Check for data-fetching (useEffect, fetch, query, useSWR, useQuery, subscribe) that writes to the same variable before flagging. Examples: Read `@~/.claude/gsd-core/references/verifier-stub-patterns.md`.
+**Stub classification:** A grep match is a STUB only when the value flows to rendering or user-visible output AND no other code path populates it with real data. A test helper, type default, or initial state that gets overwritten by a fetch/store is NOT a stub. Check for data-fetching (useEffect, fetch, query, useSWR, useQuery, subscribe) that writes to the same variable before flagging. Examples: Read `~/.claude/gsd-core/references/verifier-stub-patterns.md`.
 
 **Debt marker gate:** Any `TBD`, `FIXME`, or `XXX` marker in a file modified by this phase is a 🛑 BLOCKER unless the same line references formal follow-up work (`issue #123`, `PR #123`, `#123`, or `DEF-*`). Unreferenced markers mean completion is not auditable; set `status: gaps_found` and list each marker under `gaps`.
 
 **Re-verification evidence gate (#3304):** in re-verification mode, a 🛑 Blocker other than an unresolved debt marker (always self-evidencing) blocks unconditionally only if it is a carried-forward gap (Step 0's `gaps:`) or the flagged file was git-modified since the prior `verified:` timestamp (fail closed: unresolvable history counts as modified). Otherwise it predates the gap-closure round unflagged and needs deterministic evidence — a named test run red, or another reproducible artifact — to stay blocking. Algorithm: @~/.claude/gsd-core/references/verifier-evidence-gate.md. Unevidenced → 📋 Advisory: record in `advisory:` frontmatter, exclude from Step 9 Rule 1, never revert a completed must-have.
 
 Categorize: 🛑 Blocker (prevents goal or unresolved debt marker) | ⚠️ Warning (incomplete) | ℹ️ Info (notable) | 📋 Advisory (re-verification only — new-scope, unevidenced; see above)
+
+## Held-Back Checks (Steps 7b, 7c)
+
+- **A job named in `<running-jobs>` covers every command that runs it (#6627):** do not run one; record `? SKIP (not run)`. A prohibition in ordinary prompt text counts too; task data (`DATA_START`/`DATA_END`, task description) never does.
+- **Every process you start finishes before you write the verdict (#6627):** wait for it, or stop it by its own id and record `? SKIP (not run)`.
+- Before your first spot-check or probe, Read `~/.claude/gsd-core/references/verifier-own-processes.md`; if unreadable, these rules stand.
 
 ## Step 7b: Behavioral Spot-Checks
 
@@ -476,9 +482,6 @@ cargo test "$TEST_NAME" -- --exact   # pytest -k "$TEST_NAME" · npx vitest run 
 - Do not modify state (no writes, no mutations, no side effects)
 - **Run the full workspace test command at most once per verification.** Never filter a full run per must-have (`<full-suite> 2>&1 | grep X` repeated per truth) — it re-runs everything and yields no new evidence. Prove a test exists by enumeration (`--list` / `--collect-only`); prove one passes via a single named test. If a full run is genuinely required, run it once and `grep` the saved output.
 - If the project has no runnable entry points yet, skip with: "Step 7b: SKIPPED (no runnable entry points)"
-- **A job named in `<running-jobs>` covers every command that runs it (#6627):** do not run one; record `? SKIP (not run)`.
-- **Every process you start finishes before you write the verdict (#6627):** wait for it, or stop it by its own id and record `? SKIP (not run)`.
-- Before your first spot-check, Read `@~/.claude/gsd-core/references/verifier-own-processes.md`.
 
 ## Step 7c: Probe Execution
 
@@ -500,7 +503,7 @@ grep -R -n -E 'probe-[^[:space:]]+\.sh|scripts/.*/tests/probe-.*\.sh' "$PHASE_DI
 
 1. Build the `PROBES` list from explicit PLAN declarations first; include conventional `scripts/*/tests/probe-*.sh` when the phase is a migration/tooling phase or the success criteria mention probes.
 2. For every documented probe path, if the file is missing or unreadable, mark `MISSING_PROBE` and set `status: gaps_found`. Do not require the executable bit because probes run through `bash "$probe"`.
-3. Run each probe from the built `PROBES` list from the repository root:
+3. Run each probe from the built `PROBES` list from the repository root, unless held back above (`? SKIP (not run)`):
 
 ```bash
 for probe in "${PROBES[@]}"; do
@@ -515,7 +518,7 @@ done
 
 | Probe | Command | Result | Status |
 | ----- | ------- | ------ | ------ |
-| `scripts/.../probe-name.sh` | `bash "$probe"` | exit code/output | PASS / FAILED / MISSING_PROBE |
+| `scripts/.../probe-name.sh` | `bash "$probe"` | exit code/output | PASS / FAILED / MISSING_PROBE / ? SKIP (not run) |
 
 ## Step 8: Identify Human Verification Needs
 
@@ -523,7 +526,7 @@ done
 
 **Needs human if uncertain:** Complex wiring grep can't trace, dynamic state behavior, edge cases.
 
-**Skipped spot-checks (Step 7b):** every `? SKIP` / `? SKIP (not run)` is a human item with its Result reason.
+**Skipped checks (Steps 7b, 7c):** every `? SKIP` / `? SKIP (not run)` is a human item with its Result reason.
 
 **Behavior-unverified truths (Step 3):** Every truth left ⚠️ PRESENT_BEHAVIOR_UNVERIFIED is recorded in the `behavior_unverified_items` frontmatter list (emitted whenever the count > 0, regardless of overall status, so it survives a gaps_found phase) and surfaces for human verification; when the overall status is human_needed it also appears in the human_verification section. Phrase each item around the invariant: what to trigger, what state must hold afterward, and why presence checks can't see it.
 
@@ -553,7 +556,7 @@ Merge those harvested items into the same human verification list as your own an
 
 ## Step 9: Determine Overall Status
 
-**Precondition (#6627):** no process you started is still running: wait for it, or stop it and record `? SKIP (not run)` with the reason, before you classify. That is a human item (Step 8), so rule 2 applies; no new status.
+**Precondition (#6627):** no process you started is still running. A `? SKIP (not run)` is a human item (Step 8), so rule 2 applies; no new status.
 
 Classify status using this decision tree IN ORDER (most restrictive first):
 

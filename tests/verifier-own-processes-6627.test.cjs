@@ -4,9 +4,10 @@
 // still running, and ran a check that re-ran a job the orchestrator had running
 // on shared state. Content contract for the shipped prompt surfaces (the agent
 // and workflow .md files ARE the deployed product), parsed by section rather
-// than by whole-file substring: the Step 7b constraints list, the Step 9
-// preamble, and the Agent( prompt of each verifier spawn step.
-// Rows 1-11 follow .gsd/bug/fix-6627-*/50-test-matrix.md.
+// than by whole-file substring: the held-back-checks rules, Steps 7b, 7c, 8 and
+// 9, and the Agent( prompt of each verifier spawn step.
+// Rows 1-12 follow .gsd/bug/fix-6627-*/50-test-matrix.md. Rows 4, 6, 9 and 11
+// are guard rows: they hold without the fix.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -20,7 +21,8 @@ const read = (...segments) => readFileNormalized(path.join(ROOT, ...segments));
 
 const AGENT = read('agents', 'gsd-verifier.md');
 const MIRROR = read('pi', 'package-agents', 'gsd-verifier.md');
-const REFERENCE = read('gsd-core', 'references', 'verifier-own-processes.md');
+// Read inside the rows that use it, so a missing reference fails only those rows.
+const reference = () => read('gsd-core', 'references', 'verifier-own-processes.md');
 const STEP_FILES = {
   'verify-phase-goal.md': read('gsd-core', 'workflows', 'execute-phase', 'steps', 'verify-phase-goal.md'),
   'quick-verification.md': read('gsd-core', 'workflows', 'quick', 'steps', 'quick-verification.md'),
@@ -127,26 +129,30 @@ function orchestratorParagraph(text) {
   return lineIdx === -1 ? null : { lineIdx, text: lines[lineIdx] };
 }
 
-// ─── Rows 1, 2, 5: Step 7b constraints ───────────────────────────────────
+// ─── Rows 1, 2, 5: the rules that hold back Step 7b and 7c checks ────────
 // The agent states each rule in one line (size cap); the full text is in the
 // lazily read reference. Both copies are pinned.
 
-// The one `- ` item with this title, in the agent's constraints list or in the reference.
+const RULES_HEADING = 'Held-Back Checks (Steps 7b, 7c)';
+const heldBackItems = (text) => section(text, RULES_HEADING).split('\n').filter((line) => line.startsWith('- '));
+
+// The one `- ` item with this title, in the agent's rules or in the reference.
 function agentRule(title) {
-  const rule = constraintItems(AGENT).find((item) => title.test(item));
-  assert.ok(rule, `Step 7b constraints must carry ${title}`);
+  const rule = heldBackItems(AGENT).find((item) => title.test(item));
+  assert.ok(rule, `the held-back-checks rules must carry ${title}`);
   return rule;
 }
 function referenceRule(title) {
-  const rule = REFERENCE.split('\n').find((line) => line.startsWith('- ') && title.test(line));
+  const rule = reference().split('\n').find((line) => line.startsWith('- ') && title.test(line));
   assert.ok(rule, `verifier-own-processes.md must carry ${title}`);
   return rule;
 }
 const PROCESS_TITLE = /Every process you start finishes before you write the verdict/;
 const JOBS_TITLE = /A job named in `<running-jobs>` covers every command that runs it/;
 
-test('the agent reads the reference before its first spot-check (#6627)', () => {
-  agentRule(/Before your first spot-check, Read `@~\/\.claude\/gsd-core\/references\/verifier-own-processes\.md`/);
+test('the agent reads the reference before its first spot-check or probe, and the rules stand without it (#6627)', () => {
+  const pointer = agentRule(/Before your first spot-check or probe, Read `~\/\.claude\/gsd-core\/references\/verifier-own-processes\.md`/);
+  assert.match(pointer, /if unreadable, these rules stand/);
 });
 
 test('row 1: a process still running when its call returns is waited for or stopped by its own id (#6627)', () => {
@@ -168,8 +174,9 @@ test('row 2: a stopped process is recorded as ? SKIP (not run) with a reason (#6
 
 test('row 5: a job named in <running-jobs> covers every command that runs it (#6627)', () => {
   assert.match(agentRule(JOBS_TITLE), /do not run one; record `\? SKIP \(not run\)`/);
+  assert.match(agentRule(JOBS_TITLE), /A prohibition in ordinary prompt text counts too/);
   const rule = referenceRule(JOBS_TITLE);
-  assert.match(rule, /a test suite, a single test, a script or any command/);
+  assert.match(rule, /a test suite, a single test, a script, a probe or any command/);
   assert.match(rule, /the same work over the same files or folders/);
   assert.match(rule, /a test that runs the pipeline counts as running the pipeline/);
   assert.match(rule, /do not run it: record that check `\? SKIP \(not run\)`/);
@@ -182,8 +189,7 @@ test('row 5: a job named in <running-jobs> covers every command that runs it (#6
 test('row 3: Step 9 precondition forbids a status while a started process runs, ahead of rule 1 (#6627)', () => {
   const preamble = step9Preamble(AGENT);
   assert.match(preamble, /\*\*Precondition \(#6627\):\*\* no process you started is still running/);
-  assert.match(preamble, /wait for it, or stop it and record `\? SKIP \(not run\)` with the reason, before you classify/);
-  assert.match(preamble, /is a human item \(Step 8\), so rule 2 applies/);
+  assert.match(preamble, /A `\? SKIP \(not run\)` is a human item \(Step 8\), so rule 2 applies/);
   assert.match(section(AGENT, 'Step 8'), /every `\? SKIP` \/ `\? SKIP \(not run\)` is a human item with its Result reason/);
   const body = section(AGENT, 'Step 9: Determine Overall Status');
   assert.ok(body.indexOf('**Precondition (#6627):**') < body.indexOf('\n1. IF '), 'precondition precedes decision-tree rule 1');
@@ -196,7 +202,10 @@ test('row 4: an exited process follows the unchanged decision tree, rule order 1
     { n: 2, status: 'human_needed' },
     { n: 3, status: 'passed' },
   ]);
-  assert.match(REFERENCE, /a process that already finished feeds its result into the decision tree as usual/);
+});
+
+test('the reference feeds a finished process into the decision tree (#6627)', () => {
+  assert.match(reference(), /a process that already finished feeds its result into the decision tree as usual/);
 });
 
 test('row 6: status vocabulary is exactly the writer subset of VERIFICATION_STATUS, adding no value (#6627)', () => {
@@ -205,7 +214,27 @@ test('row 6: status vocabulary is exactly the writer subset of VERIFICATION_STAT
   assert.deepEqual(writer, [VERIFICATION_STATUS.GAPS_FOUND, VERIFICATION_STATUS.HUMAN_NEEDED, VERIFICATION_STATUS.PASSED].sort());
   assert.deepEqual([...templateStatusTokens(AGENT)].sort(), writer, 'agent <output> frontmatter template');
   assert.deepEqual(step9RuleStatuses(AGENT).map((r) => r.status).sort(), writer, 'Step 9 decision-tree statuses');
+});
+
+test('the Step 9 precondition says it adds no status (#6627)', () => {
   assert.match(step9Preamble(AGENT), /no new status\./);
+});
+
+// ─── Row 12: one copy of the rules serves Steps 7b and 7c ────────────────
+
+test('row 12: the rules appear once, ahead of Steps 7b and 7c (#6627)', () => {
+  for (const title of [PROCESS_TITLE, JOBS_TITLE]) {
+    assert.equal(AGENT.split('\n').filter((line) => title.test(line)).length, 1);
+  }
+  const at = (heading) => AGENT.indexOf(`\n## ${heading}`);
+  assert.ok(at(RULES_HEADING) !== -1 && at(RULES_HEADING) < at('Step 7b') && at('Step 7b') < at('Step 7c'));
+});
+
+test('row 12: a held-back probe has a not-run status that Step 8 covers (#6627)', () => {
+  const probes = section(AGENT, 'Step 7c');
+  assert.match(probes, /unless held back above \(`\? SKIP \(not run\)`\)/);
+  assert.match(probes, /\| PASS \/ FAILED \/ MISSING_PROBE \/ \? SKIP \(not run\) \|/);
+  assert.match(section(AGENT, 'Step 8'), /\*\*Skipped checks \(Steps 7b, 7c\):\*\*/);
 });
 
 // ─── Rows 7, 8: the three orchestrator spawn steps ───────────────────────
@@ -249,7 +278,7 @@ test('row 9: autonomous.md reaches the verifier only through execute-phase, no d
 test('row 10: the pi mirror is generator-clean and carries the #6627 contract text (#6627)', () => {
   const result = runNode([path.join(ROOT, 'scripts', 'gen-pi-package-skills.cjs'), '--check'], { cwd: ROOT });
   assert.equal(result.status, 0, `generator --check must pass: ${result.summary}`);
-  const items = constraintItems(MIRROR);
+  const items = heldBackItems(MIRROR);
   assert.ok(items.some((item) => /A job named in `<running-jobs>` covers every command that runs it \(#6627\)/.test(item)));
   assert.ok(items.some((item) => /Every process you start finishes before you write the verdict \(#6627\)/.test(item)));
   assert.ok(classificationBullets(MIRROR).some((line) => /\? SKIP \(not run\)/.test(line)));
