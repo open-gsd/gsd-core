@@ -7498,7 +7498,9 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   // (the body's, else the stored one), in the folders `find-phase` would name for it.
   const namedPhase = bodyCurrentPhase(stripFrontmatter(content), ctx).phase
     || stateFieldValue(existingSyncFm, '', 'current_phase', null).value;
-  const currentPhase = parsePhaseFromProse((namedPhase ?? '').replace(/[*_`~]/g, ''), syncConvention, directoryContext).phase;
+  // Raw first: a custom id can hold `_`, which the emphasis strip would remove.
+  const currentPhase = parsePhaseFromProse(namedPhase, syncConvention, directoryContext).phase
+    ?? parsePhaseFromProse((namedPhase ?? '').replace(/[*_`~]/g, ''), syncConvention, directoryContext).phase;
   const currentDirs = new Set(currentPhase === null ? [] : matchPhaseDirsForLookup(
     entries,
     resolvePhaseDirectoryLookup(ctx, currentPhase, undefined, directoryContext),

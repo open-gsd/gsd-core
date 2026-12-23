@@ -8202,10 +8202,32 @@ describe('#7205: state sync counts the current phase\'s plans', () => {
     assert.strictEqual(syncedTotal(), 3);
   });
 
+  test('current phase and a later one both incomplete: the current phase wins', () => {
+    writeProject({ body: ['Phase: 01 (Alpha)'], dirs: [['01-alpha', 2, 1], ['02-beta', 3, 1]] });
+    assert.strictEqual(syncedTotal(), 2);
+  });
+
+  // The emphasis strip must not eat the `_` of a custom id.
+  for (const [label, ids, current, dirs] of [
+    ['CORE_API', ['AUTH', 'CORE_API'], 'CORE_API', [['01-login', 1], ['CORE_API-x', 3]]],
+    ['A_B beside AB', ['AB', 'A_B'], 'A_B', [['AB-x', 1], ['A_B-y', 3]]],
+  ]) {
+    test(`custom id with an underscore: ${label}`, () => {
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_naming: 'custom' }));
+      fs.writeFileSync(
+        path.join(tmpDir, '.planning', 'ROADMAP.md'),
+        `# Roadmap\n\n${ids.map((id) => `### Phase ${id}: T\n**Goal:** g\n`).join('\n')}`,
+      );
+      writeProject({ body: [`Phase: ${current}`], dirs });
+      assert.strictEqual(syncedTotal(), 3);
+    });
+  }
+
   for (const [label, position, dirs] of [
     ['decimal 7.2', { fm: ["current_phase: '7.2'"], body: [] }, [['07.1-a', 1], ['07.2-b', 3]]],
     ['unpadded 2', { body: ['Phase: 2'] }, ALPHA_BETA],
     ['decorated Current Phase field', { body: ['Current Phase: 2 of 5 (Beta)'] }, ALPHA_BETA],
+    ['bold Current Phase value', { body: ['Current Phase: **2** of 5'] }, ALPHA_BETA],
     ['project-code directory names', { body: ['Phase: 02'] }, [['CK-01-alpha', 1], ['CK-02-beta', 3]]],
     // sync regenerates current_phase from the body, so the count must follow the body too
     ['body over stale frontmatter', { fm: ["current_phase: '01'"], body: ['Phase: 02'] }, ALPHA_BETA],
