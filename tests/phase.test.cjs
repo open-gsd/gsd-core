@@ -19997,11 +19997,66 @@ ${HEADER}
     assert.deepEqual(phaseColumn(), ['3. Old', '1. A', '3. C', '9. Nine']);
   });
 
-  test('[grouped] control: a phase whose row exists outside the milestone window is left as written', () => {
-    groupedRoadmap(true, [...OLD_ROWS, ['3. C', 'v4.0']]);
-    const before = tableRows();
-    assert.ok(!('progress_table' in complete('3').result));
-    assert.deepEqual(tableRows(), before);
+  // The issue's own path: `phase insert` writes `3.1 | Not started` outside the sections; completing it updates that row.
+  test('[grouped] insert then complete: the row naming the current milestone is updated in place, once', () => {
+    groupedRoadmap(true, [['3. Old', 'v3.0'], ...OLD_ROWS]);
+    const older = tableRows()[0];
+    run('phase insert 3 Gate');
+    phaseDir('03.1-gate', '03.1');
+    assert.ok(!('progress_table' in complete('3.1').result));
+    assert.equal(tableRows()[0], older, 'the v3.0 row is byte-identical');
+    assert.deepEqual(cells(tableRows().find((l) => l.includes('3.1. Gate'))), ['3.1. Gate', 'v4.0', '1/1', 'Complete', TODAY]);
+    const after = read();
+    complete('3.1');
+    assert.equal(read(), after, 'a second complete changes nothing');
+  });
+
+  for (const [label, withColumn, rows] of [
+    ['a `-` Milestone cell', true, [['3. C', '-']]],
+    ['two rows of the phase', true, [['3. C', '-'], ['3. C', 'v4.0']]],
+    ['no Milestone column', false, [['3. C']]],
+  ]) {
+    test(`[grouped] complete with ${label} outside the milestone sections leaves the table and warns`, () => {
+      groupedRoadmap(withColumn, rows);
+      const before = tableRows();
+      const { result } = complete('3');
+      assert.deepEqual(tableRows(), before);
+      assert.equal(result.progress_table, 'not updated');
+      assert.ok(result.warnings.some((w) => /row for phase 3\b/.test(w) && /not updated/.test(w)), JSON.stringify(result.warnings));
+    });
+  }
+
+  // A `# v4.0` window that holds the Progress table itself.
+  const inWindow = (cell, extra = '') => {
+    write(`# Roadmap\n\n# v4.0 Current\n\n${BASE_LIST.join('\n')}\n\n### Phase 3: C\n**Goal**: c\n${extra}**Plans**: 1 plans\n\n`
+      + `## Progress\n\n| Phase | Milestone | Plans Complete | Status | Completed |\n|---|---|---|---|---|\n| 3. C | ${cell} | 0/1 | In Progress | - |\n`);
+    fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v4.0\n---\n# State\n\n**Current Phase:** 03\n**Status:** Executing\n');
+  };
+
+  for (const cell of ['Core', 'M4', '-', '', 'v4', '4.0', 'v4.0 Core', '[v4.0](#v40)', '**v4.0**', '`v4.0`']) {
+    test(`[grouped] a row with Milestone cell "${cell}" is the phase's row, updated in place`, () => {
+      inWindow(cell);
+      assert.ok(!('progress_table' in complete('3').result));
+      assert.deepEqual(tableRows().map((l) => cells(l)), [['3. C', cell, '1/1', 'Complete', TODAY]]);
+    });
+  }
+
+  for (const cell of ['v3.0', '3.0', 'v3', '**v3.0**', '[v3.0](#v30)', 'v3.0 Legacy']) {
+    test(`[grouped] a row with Milestone cell "${cell}" is another milestone's and stays byte-identical`, () => {
+      inWindow(cell);
+      const other = tableRows()[0];
+      assert.equal(complete('3').result.progress_table, 'updated');
+      assert.ok(tableRows().includes(other));
+      assert.equal(tableRows().length, 2);
+    });
+  }
+
+  test('[grouped] a `Depends on` mention does not claim another phase for the current milestone', () => {
+    inWindow('v4.0', '**Depends on**: Phase 2 (B)\n');
+    write(read().replace('- [x] **Phase 2: B**\n', '') + '| 2. B | v3.0 | 0/1 | In Progress | - |\n');
+    assert.ok(!('progress_table' in complete('2').result));
+    assert.deepEqual(tableRows().map((l) => cells(l)[0]), ['3. C', '2. B']);
+    assert.equal(cells(tableRows()[1])[3], 'Complete');
   });
 
   // The readers count `3-01. C` as phase 3 under the default convention (`leadingInteger`); the writers' row finder does not

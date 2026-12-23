@@ -130,6 +130,26 @@ export function normalizeMilestoneToken(value: unknown): string {
   return first.replace(/^[*_`]+|[*_`:,;]+$/g, '').replace(/^v/i, '').toLowerCase();
 }
 
+/** The versions a `Milestone` value holds (`v3`, `v3.0`, `3.0`; a link's url is not read), with `v4` equal to `v4.0`. */
+function milestoneVersionsIn(value: string): string[] {
+  const text = value.replace(/\]\([^)]*\)/g, ']');
+  return (text.match(/(?<![A-Za-z0-9.])(?:v\d+(?:\.\d+)*|\d+(?:\.\d+)+)(?![A-Za-z0-9])/gi) ?? [])
+    .map((v) => v.replace(/^v/i, '').split('.').map(Number).join('.').replace(/(\.0)+$/, ''));
+}
+
+/**
+ * #6643: which milestone a Progress row's `Milestone` cell names, seen from `current`: `this` one, an `other` one (only a
+ * cell holding a different version), or none it can be told apart by (`unnamed`: empty, `-`, `Core`, `M4`).
+ */
+export function milestoneCellRelation(cell: string | undefined, current: string): 'this' | 'other' | 'unnamed' {
+  const token = normalizeMilestoneToken(cell);
+  if (token !== '' && token === normalizeMilestoneToken(current)) return 'this';
+  const named = milestoneVersionsIn(cell ?? '');
+  if (named.length === 0) return 'unnamed';
+  const [want] = milestoneVersionsIn(current);
+  return want !== undefined && named.includes(want) ? 'this' : 'other';
+}
+
 /**
  * #5165: a STATE.md `milestone:` frontmatter value as a trimmed version string,
  * or null when it is absent, blank or not scalar text.

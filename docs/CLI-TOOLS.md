@@ -295,8 +295,14 @@ node gsd-tools.cjs phase remove <phase> [--force]
 # in phase order and in the table's own id spelling, named from the phase's checklist entry (else its `### Phase N:`
 # heading, with tags such as `(INSERTED)` stripped, else its directory slug), with its plan count (under `Plans
 # Complete`, or a bare `Plans` column when the header has no `Plans Complete`), `Complete` and today's date, padded to the cell widths of a column-aligned table (a name wider than its column widens the column: the header, the delimiter row and every row are re-padded to match); `progress_table` is "updated" then. A milestone-grouped table (a `Milestone` column), also under a `## Progress` section outside every milestone section,
-# takes the row with the current milestone in that column, ordered among that milestone's rows; rows of other milestones are
-# neither matched nor rewritten. An existing row in a section outside every milestone section is left as written.
+# takes the row with the current milestone in that column, ordered among that milestone's rows.
+# A row with the phase's id belongs to another milestone, and is neither matched nor rewritten, only when its `Milestone` cell
+# holds a different version (`v3.0`, `3.0`, `v3`, also linked, bold, backticked or followed by a name; `v4` equals `v4.0`);
+# every other cell (empty, `-`, `Core`, `M4`) is the phase's row.
+# A phase belongs to the current milestone only through its own checklist entry or `### Phase N:` heading there, never a prose mention.
+# An existing row in a section outside every milestone section is updated only when the table has a `Milestone` column and
+# exactly one row is the phase's row, with a cell naming the current milestone; otherwise it is left as written,
+# `progress_table` is "not updated" and `warnings[]` names the phase.
 # When the table cannot take a row (milestone-grouped where ROADMAP.md has no section for the current milestone, the
 # phase is not in it, or `Phase` is not the first column;
 # or malformed) `progress_table` is "not updated" and `warnings[]` names the phase. `progress_table` is absent when the
