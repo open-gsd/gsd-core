@@ -656,7 +656,8 @@ node gsd-tools.cjs roadmap update-plan-progress <N>
 ```
 
 When the phase has no writable ROADMAP entry — no matching Progress-table row,
-no `### Phase N` detail section, and no checklist bullet this command can update
+no `### Phase N` detail section (`### [CK.01] NN:` under the bracket
+convention), and no checklist bullet this command can update
 (the checklist-only form) — the command declines with `updated: false` and a
 `missing_phase_details` reason instead of claiming success, and leaves
 `ROADMAP.md` byte-identical.

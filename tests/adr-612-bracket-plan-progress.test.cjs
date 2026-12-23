@@ -10,6 +10,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const fc = require('./helpers/fast-check-setup.cjs');
+const { labelBracketPhases } = require('../gsd-core/bin/lib/roadmap.cjs');
 
 const projects = new Set();
 
@@ -211,5 +213,59 @@ describe('#6956: update-plan-progress under the bracket convention', () => {
     const { out, roadmap } = update(dir);
     assert.equal(out.updated, true);
     assert.match(roadmap, /^- \[x\] 01-01-PLAN\.md$/m);
+  });
+
+  test('leaves roadmap validate silent about an earlier milestone\'s `Phase` section', () => {
+    const before = ['# Roadmap', '', '## v0.9 Old', '',
+      ...section('### Phase 1: Old', '- [x] 01-01-PLAN.md', '- [x] 01-02-PLAN.md'),
+      '## [CK.01] v1.0 - Foundation', '',
+      ...section('### [CK.01] 01: Alpha', '- [ ] 01-01-PLAN.md')].join('\n');
+    const res = runGsdTools(['roadmap', 'validate'], project(before));
+    assert.ok(res.success, res.error);
+    assert.deepEqual(JSON.parse(res.output).warnings, []);
+  });
+
+  test('a current bullet with no colon still keeps an earlier `Phase 1` section out', () => {
+    const old = ['## v0.9 Old', '', ...section('### Phase 1: Old', '- [ ] 01-01-PLAN.md')];
+    const before = ['# Roadmap', '', ...old, '## [CK.01] v1.0 - Foundation', '', '- [ ] **[CK.01] 01 Alpha**', ''].join('\n');
+    const dir = project(before);
+    fs.writeFileSync(path.join(dir, '.planning', 'phases', 'CK.01-01-alpha', '01-VERIFICATION.md'), '---\nstatus: passed\n---\n');
+    const { roadmap } = update(dir);
+    assert.ok(roadmap.includes(old.join('\n').trimEnd()), roadmap);
+  });
+
+  test('relabels the bracket id of a heading, not text in a comment ahead of it', () => {
+    const headings = ['### <!-- Phase --> [CK.01] 02: Beta', '### <!-- [CK.01] --> [CK.02] 03: Gamma'];
+    const before = lines(...section('### [CK.01] 01: Alpha', '- [ ] 01-01-PLAN.md'),
+      ...section(headings[0]), ...section(headings[1]));
+    const { out, roadmap } = update(project(before));
+    assert.equal(out.updated, true);
+    for (const heading of headings) assert.ok(roadmap.includes(heading), JSON.stringify(roadmap));
+  });
+});
+
+describe('#6956: labelBracketPhases round trip', () => {
+  const id = fc.constantFrom('[CK.01]', '[CK.02]', '[ZZ.01]');
+  const number = fc.constantFrom('01', '02', '01.01');
+  const label = fc.constantFrom('', 'Phase ', 'phase\t');
+  const comment = fc.constantFrom('', '<!-- Phase --> ', '<!-- Phase ~ --> ', '<!-- [CK.01] --> ');
+  const title = fc.array(fc.constantFrom('Alpha', ' ', 'Phase ', 'Phase ~', 'Phase 1: ', '[CK.01] 01: ', '[CK.02] ',
+    '\u2028', '\u2029', '\r', '**', '<!-- x -->', ':'), { maxLength: 6 }).map((parts) => parts.join(''));
+  const line = fc.oneof(
+    fc.tuple(fc.integer({ min: 1, max: 6 }), comment, id, label, number, title)
+      .map(([depth, c, i, l, n, t]) => `${'#'.repeat(depth)} ${c}${i} ${l}${n}: ${t}`),
+    fc.tuple(id, label, number, fc.constantFrom(':', ' '), title)
+      .map(([i, l, n, sep, t]) => `- [ ] **${i} ${l}${n}${sep}${t}**`),
+    fc.tuple(fc.constantFrom('### ', '- [ ] **'), comment, title).map(([start, c, t]) => `${start}${c}Phase 1: ${t}`),
+    title,
+  );
+  const text = fc.tuple(fc.array(line, { maxLength: 8 }), fc.constantFrom('\n', '\r\n'))
+    .map(([rows, eol]) => rows.join(eol));
+
+  test('restore(label(text)) is the text', () => {
+    fc.assert(fc.property(text, fc.constantFrom('CK.1', 'CK.2', null), (input, ownId) => {
+      const labelled = labelBracketPhases(input, ownId, '0*1');
+      assert.equal(labelled.restore(labelled.text), input);
+    }));
   });
 });

@@ -1150,14 +1150,16 @@ function labelBracketPhases(
   ownId: string | null,
   phasePattern: string,
 ): { text: string; restore: (edited: string) => string | null } {
-  const swapped: Array<{ written: string; label: string }> = [];
+  // `nth`: how many of `label` the line already held before the swap, e.g. in a comment ahead of the id.
+  const swapped: Array<{ written: string; label: string; nth: number }> = [];
   const lines = blankFencesAndComments(text).split('\n').map((live) => {
     const probe = live.replace(/\r$/, '');
     const id = BRACKET_PHASE_HEADING_LINE_RE.exec(probe)?.[1] ?? parsePhaseChecklistLine(probe, 'bracket')?.bracketId;
     const writtenRe = id ? new RegExp(`\\[${escapeRegex(id)}\\][ \\t]*(?:Phase[ \\t]+)?`, 'i') : null;
     return { probe, writtenRe, own: !!id && foldBracketId(id) === ownId };
   });
-  const askedNumber = new RegExp(`^(?:${phasePattern})${OPTIONAL_PHASE_TAG_SOURCE}[ \\t]*:`, 'i');
+  // The bullet grammar takes white space as well as `:` after the number; a heading only reaches here with its `:`.
+  const askedNumber = new RegExp(`^(?:${phasePattern})${OPTIONAL_PHASE_TAG_SOURCE}(?=[:\\s]|$)`, 'i');
   const ownHasPhase = lines.some(({ probe, writtenRe, own }) => {
     const m = own ? writtenRe!.exec(probe) : null;
     return !!m && askedNumber.test(probe.slice(m.index + m[0].length));
@@ -1167,20 +1169,26 @@ function labelBracketPhases(
   const labelled = text.split('\n').map((line, i) => {
     const { probe, writtenRe, own } = lines[i];
     if (!writtenRe && !(ownHasPhase && (bareHeading.test(probe) || bareBullet.test(probe)))) return line;
-    const written = (writtenRe ?? /Phase[ \t]+/i).exec(line)![0];
+    // Located in `probe` (same offsets as `line`), so text inside a comment is never the thing swapped.
+    const found = (writtenRe ?? /Phase[ \t]+/i).exec(probe)!;
+    const written = line.slice(found.index, found.index + found[0].length);
     const label = own ? 'Phase ' : 'Phase ~';
-    const mark = `\u0000gsd-bracket:${swapped.push({ written, label }) - 1}\u0000`;
-    return line.replace(written, () => label).replace(/\r?$/, (cr) => mark + cr);
+    const before = line.slice(0, found.index);
+    const mark = `\u0000gsd-bracket:${swapped.push({ written, label, nth: before.split(label).length - 1 }) - 1}\u0000`;
+    return (before + label + line.slice(found.index + written.length)).replace(/\r?$/, (cr) => mark + cr);
   }).join('\n');
   const restore = (edited: string): string | null => {
     const seen = swapped.map(() => 0);
-    // `[^\n]`, not `.`: a title may hold U+2028, U+2029 or a lone CR.
-    const out = edited.replace(/^([^\n]*?)\u0000gsd-bracket:(\d+)\u0000/gm, (match, head: string, n: string) => {
+    // One `\n` line at a time: a title may hold U+2028, U+2029 or a lone CR, and `^` with the m flag matches after each.
+    const out = edited.split('\n').map((line) => line.replace(/^([^\n]*?)\u0000gsd-bracket:(\d+)\u0000/, (match, head: string, n: string) => {
       const entry = swapped[Number(n)];
-      if (!entry || !head.includes(entry.label)) return match;
+      if (!entry) return match;
+      let at = head.indexOf(entry.label);
+      for (let skip = 0; skip < entry.nth && at !== -1; skip++) at = head.indexOf(entry.label, at + 1);
+      if (at === -1) return match;
       seen[Number(n)]++;
-      return head.replace(entry.label, () => entry.written);
-    });
+      return head.slice(0, at) + entry.written + head.slice(at + entry.label.length);
+    })).join('\n');
     return seen.every((count) => count === 1) ? out : null;
   };
   return { text: labelled, restore };
@@ -1232,8 +1240,7 @@ const DROPPED_ROW_SENTINEL = '\u0000gsd-dropped-plan-row\u0000';
 
 /** The numeric prefix of a phase directory name (`01` from `01-alpha`, `02.1` from `02.1-fix`), or null. */
 function phasePlanPrefix(directory: string): string | null {
-  const name = path.basename(directory).replace(/^[A-Z][A-Z0-9_]*\.\d+-/, ''); // bracket `CK.01-01-alpha` (#6956)
-  const m = new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})(?=-|$)`, 'i').exec(name);
+  const m = new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})(?=-|$)`, 'i').exec(path.basename(directory));
   return m ? m[1].toLowerCase() : null;
 }
 
@@ -1924,7 +1931,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
       const out = editPhaseScopes(text, (scope) => coreUtils.tickAnchoredPlanRow(scope, planId), true);
       if (out !== text) return out;
       // A located scope without the row: a row no sibling phase owns (under a non-phase heading) is still this phase's.
-      if (located) return tickUnowned(text, planId);
+      // Bracket plan ids repeat in every milestone, so there an unlocated phase takes only an unowned row too (#6956).
+      if (located || convention === 'bracket') return tickUnowned(text, planId);
       if (fallbackTicked.has(planId)) return out;
       // First row outside every phase bullet's rows: one nested under a sibling's bullet is that sibling's.
       let ticked = text;
@@ -2031,7 +2039,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // #6270: a plan row whose PLAN file is gone is dropped from the phase's own detail section, so the `Plans:` count (read
     // from disk) and the list under it agree. A row with a wrapped continuation line is kept and reported, since dropping
     // its first line alone would hand the continuation to the row above.
-    const planPrefix = phasePlanPrefix(phaseInfo!.directory);
+    // A bracket directory is `CK.01-01-alpha`. Stripped here only: `roadmap validate` reads the name as it is (#6956).
+    const planPrefix = phasePlanPrefix(path.basename(phaseInfo!.directory).replace(/^[A-Z][A-Z0-9_]*\.\d+-/, ''));
     if (planPrefix !== null) {
       const onDisk = planFileStems(phaseDir);
       let sectionRows: string[] = [];
@@ -2501,4 +2510,5 @@ export = {
   foldPhaseId,
   insideOpenDetails,
   checklistEntrySrc,
+  labelBracketPhases,
 };
