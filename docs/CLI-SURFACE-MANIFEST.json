@@ -310,6 +310,21 @@
       ]
     },
     {
+      "verb": "executor.automated",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "plan-file": "value"
+      },
+      "required": [
+        "plan-file"
+      ],
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "plan-file"
+      ]
+    },
+    {
       "verb": "executor.guard",
       "aliases": [],
       "positionals": 2,

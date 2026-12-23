@@ -1,10 +1,10 @@
 # ADR-6216: Executor worktree guards and the plan commit ledger as single commands [Proposed]
 
-- **Status:** Proposed. Implemented in `src/executor-guard.cts` and routed as `query executor.guard` and `query executor.ledger`; the maintainer's approval of #6216 made the ledger's storage location a condition, recorded here.
+- **Status:** Proposed. Implemented in `src/executor-guard.cts` and `src/executor-automated.cts`, and routed as `query executor.guard`, `query executor.automated` and `query executor.ledger`; the maintainer's approval of #6216 made the ledger's storage location a condition, recorded here.
 - **Date:** 2026-11-24
 - **Issue:** [#6216](https://github.com/open-gsd/gsd-core/issues/6216). Approved as a feature with three conditions: the guards stay verify-only and fail closed (#48); the ledger's storage outside the shared `.git/worktrees/` path is specified in an ADR; the reporter supplies the refused commands.
 - **Relationship to prior work:** [ADR-4908](4908-project-context.md) gives every router the resolved `ProjectContext`; these verbs take its `projectRoot` for configuration and read the worktree from the directory the command ran in. [ADR-4630](4630-dispatch-identity-and-isolation-decision-seam.md) moved the dispatch-side isolation decision into `query dispatch-isolation`; this ADR does the same for the executor side and changes neither.
-- **Scope:** the executor's spawn-time `worktree_branch_check`, its pre-commit checks (steps 0a, 0b and 0) and its plan commit ledger (step 0c and the SUMMARY's `commits:` measurement). Multi-repo `commit-to-subrepo` hashes are unchanged.
+- **Scope:** the executor's spawn-time `worktree_branch_check`, its pre-commit checks (steps 0a, 0b and 0), its plan commit ledger (the executor's step 0c and the SUMMARY's `commits:` measurement), `<worktree_metadata_capture>` in `agents/gsd-executor.md`, and the `<automated>` command guard (step 0c of `gsd-core/references/worktree-path-safety.md`, #4767). The last two were added at the maintainer's request in review of #6656. Multi-repo `commit-to-subrepo` hashes are unchanged.
 
 ## Context
 
@@ -60,6 +60,24 @@ When `gsd_run` cannot run, the executor checks the root and the branch with sing
 
 The executor runs each git command it composes on its own, and the planner writes `<automated>` verify steps as single commands: one `git diff --quiet HEAD -- <paths…>` in place of a loop of `git diff --quiet -- <path>`. With `HEAD` it sees a staged change as well as an unstaged one; it does not see a change an earlier task already committed. This also stands in for the issue's `git diff --name-only <base>` wording.
 
+### 5. The `<automated>` commands are checked by one command
+
+`gsd_run query executor.automated --plan-file <PLAN.md>` replaces the shell block of step 0c in `worktree-path-safety.md`. It reads the plan, checks every `<automated>` command in it and runs none of them. The plan's path is the argument, not a command's text, so no planner-written shell is quoted into a Bash call.
+
+A command is refused when it:
+
+- moves to a directory outside the worktree: `cd`, `pushd`, `popd`, or the directory flag of `npm`, `npx`, `pnpm`, `yarn`, `make`, `git` or `env`, relative or absolute, each resolved from the directory the command has reached;
+- names an absolute path that resolves inside the main checkout and outside the worktree;
+- cannot be read as shell (an unclosed quote or group, a redirect with no target, or nesting past a fixed depth).
+
+The payload of a shell interpreter or `eval`, a command substitution, and a heredoc or `echo` a shell reads are read the same way; the words given to `python3`, `node`, `perl` and `ruby` are searched for absolute paths. Paths are followed through links. The verb prints each command with its verdict as JSON and a `FATAL:` line for each refused one, and exits 42, also when the plan, the worktree or its git layout cannot be read, or the plan holds an `<automated>` tag it cannot read a command from. A refused command is a plan defect: the executor halts and reports it, and never rewrites the command (#3050).
+
+The shell block matched the raw text with regular expressions. The verb reads the text as the shell splits it, so quoted prose is no longer taken for a command, and a `cd` after a control keyword or in a pipeline is followed as the shell would. What it does not see is listed in step 0c. When `gsd_run` cannot run, the executor runs only an `<automated>` command with no `..` path segment and no absolute path outside the worktree, `/dev/`, `/usr/` and `/tmp/`, and otherwise halts.
+
+### 6. The worktree metadata comes from the guard's output
+
+`<worktree_metadata_capture>` is no longer a shell block. The executor takes `worktree_path`, `branch` and `expected_base` from the `worktree_root`, `branch` and `head` its first `executor.guard` run prints, before the first commit. The guard also prints `isolated_layout`, `true` when `.git` is a file or the git dir is not the common dir; when it is `false` the fields stay empty, as they did when `.git` was not a file.
+
 ## Alternatives considered
 
 - **Keep the ledger in `.git/worktrees/<name>/`, written by the verb.** A process can write there, but the maintainer asked for storage outside that shared path, and the Write tool fallback still cannot reach it.
@@ -68,6 +86,6 @@ The executor runs each git command it composes on its own, and the planner write
 
 ## Consequences
 
-- The shell blocks in `agents/gsd-executor.md` and `gsd-core/references/worktree-branch-check.md` become single `gsd_run` lines, and the executor file shrinks.
+- The shell blocks in `agents/gsd-executor.md` and `gsd-core/references/worktree-branch-check.md`, and step 0c's in `gsd-core/references/worktree-path-safety.md`, become single `gsd_run` lines. Step 0p (the supplied-root pin, #4254) is unchanged.
 - `executor.ledger clear` removes one file, the named plan's record; the guards still write nothing.
 - `.gsd/` in a worktree now holds an `executor-ledger/` directory beside any dispatch records.

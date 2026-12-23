@@ -467,6 +467,7 @@ const routeTaskCommand = lazyFn('./lib/task-command-router.cjs', 'routeTaskComma
 const parseNamedArgsOrExit = lazyFn('./lib/command-arg-projection.cjs', 'parseNamedArgsOrExit');
 const isFlagToken = lazyFn('./lib/command-arg-projection.cjs', 'isFlagToken');
 const cmdGitBaseBranch = lazyFn('./lib/git-base-branch.cjs', 'cmdGitBaseBranch');
+const executorAutomated = lazyModule('./lib/executor-automated.cjs');
 const executorGuard = lazyModule('./lib/executor-guard.cjs');
 const getEffectiveAuthority = lazyFn('./lib/plan-drift-guard.cjs', 'getEffectiveAuthority');
 const classifyDriftSeverity = lazyFn('./lib/plan-drift-guard.cjs', 'classifyDriftSeverity');
@@ -882,6 +883,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       }, raw);
       return;
     }
+    if (sub === 'automated') {
+      const parsed = parseNamedArgsOrExit(args, specFor('executor.automated'), error);
+      executorAutomated.cmdExecutorAutomated(invokedFrom, parsed['plan-file'], raw);
+      return;
+    }
     if (sub === 'ledger') {
       // Flags first, so a usage error names the flag; then the action.
       const parsed = parseNamedArgsOrExit(args, specFor('executor.ledger'), error);
@@ -899,7 +905,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       return;
     }
     error(
-      `Unknown executor subcommand: ${sub || '(none)'}. Available: guard, ledger`,
+      `Unknown executor subcommand: ${sub || '(none)'}. Available: guard, automated, ledger`,
       ERROR_REASON.SDK_UNKNOWN_COMMAND,
     );
   }

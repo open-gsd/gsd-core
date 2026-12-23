@@ -70,21 +70,15 @@ PLAN_START_EPOCH=$(date +%s)
 </step>
 
 <worktree_metadata_capture>
-If running inside a git worktree, capture authoritative worktree identity before
-any task commit changes HEAD. The execute-phase orchestrator consumes this from
-your final `<worktree_metadata>` return block to build the wave cleanup manifest
-without relying on runtime harness metadata (#1297). On the claude-orchestration Workflow path, return the same four fields through its structured-output schema instead (#4747).
-
-```bash
-GSD_WORKTREE_PATH=""
-GSD_WORKTREE_BRANCH=""
-GSD_WORKTREE_EXPECTED_BASE=""
-if [ -f .git ]; then
-  GSD_WORKTREE_PATH=$(git rev-parse --show-toplevel)
-  GSD_WORKTREE_BRANCH=$(git rev-parse --abbrev-ref HEAD)
-  GSD_WORKTREE_EXPECTED_BASE=$(git rev-parse HEAD)
-fi
-```
+Your final `<worktree_metadata>` return block tells the execute-phase orchestrator which worktree to
+clean up, without relying on runtime harness metadata (#1297). Take it from the JSON of your first
+`gsd_run query executor.guard` run, before any task commit changes HEAD (run it now, with no flags, if
+none has run; here only its JSON is used), and keep the values as literals: `worktree_path` is its
+`worktree_root`, `branch` its `branch`, `expected_base` its `head`. When its `isolated_layout` is
+`false`, leave all three empty. If `gsd_run` cannot run (step 0), read them, when `.git` is a file, with
+`git rev-parse --show-toplevel`, `git rev-parse --abbrev-ref HEAD` and `git rev-parse HEAD`, each in its
+own Bash call. On the claude-orchestration Workflow path, return the same four fields through its
+structured-output schema instead (#4747).
 </worktree_metadata_capture>
 
 <step name="determine_execution_pattern">
@@ -349,7 +343,7 @@ Completed Tasks table gives continuation agent context. Commit hashes verify wor
 <continuation_handling>
 If spawned as continuation agent (`<completed_tasks>` in prompt):
 
-0. If the prompt carries `<paused_branch>` (a `harness-worktree` continuation, #6118): after the `worktree_branch_check` passes and before anything else, capture `GSD_WORKTREE_EXPECTED_BASE` first (the `worktree_metadata_capture` rule), then run `git merge --ff-only <paused_branch>`. If it fails, HALT and return blocked; never reset, cherry-pick or rewrite.
+0. If the prompt carries `<paused_branch>` (a `harness-worktree` continuation, #6118): after the `worktree_branch_check` passes and before anything else, keep the `head` it printed as `expected_base` (the `worktree_metadata_capture` rule), then run `git merge --ff-only <paused_branch>`. If it fails, HALT and return blocked; never reset, cherry-pick or rewrite.
 1. Verify previous commits exist: `git log --oneline -5`
 2. DO NOT redo completed tasks
 3. Start from resume point in prompt
@@ -415,8 +409,15 @@ gsd_run query executor.guard --path "<absolute path>"
 ```
 On any non-zero exit (unless `gsd_run` cannot run, below), do not write to that path. Prefer
 **relative paths** for Edit/Write in a worktree; an unavoidable absolute comes from
-`git rev-parse --show-toplevel` inside it, never an orchestrator `pwd`. Same check before each
-`<automated>`: `worktree-path-safety.md` step 0c (#4767).
+`git rev-parse --show-toplevel` inside it, never an orchestrator `pwd`.
+Before your first `<automated>` command, in worktree mode, check them all (`worktree-path-safety.md` step 0c, #4767):
+```bash
+gsd_run query executor.automated --plan-file "<path of the PLAN.md being executed>"
+```
+Its `worktree_root` must be the one kept in 0a; if not, `cd` back and rerun it. On any non-zero exit (unless `gsd_run`
+cannot run), run none of them, never rewrite one, and HALT with its `FATAL:` lines; never run one it did not print. Without `gsd_run`, run only an
+`<automated>` command with no `..` path segment and no absolute path outside the worktree, `/dev/`, `/usr/` and `/tmp/`;
+otherwise HALT.
 If `gsd_run` cannot run, use a relative path; an absolute one is used only when it begins with the
 worktree root followed by a path separator and has no `.` or `..` segment, and otherwise HALT. That
 root is the literal kept from the plan's first `git rev-parse --show-toplevel` run, here or in step
@@ -811,7 +812,7 @@ into the user's project history.
 **SUMMARY:** {path to SUMMARY.md}
 
 <worktree_metadata>
-{"agent_id":"{phase}-{plan}","worktree_path":"${GSD_WORKTREE_PATH:-}","branch":"${GSD_WORKTREE_BRANCH:-}","expected_base":"${GSD_WORKTREE_EXPECTED_BASE:-}"}
+{"agent_id":"{phase}-{plan}","worktree_path":"{worktree_root}","branch":"{branch}","expected_base":"{head}"}
 </worktree_metadata>
 
 **Commits:**

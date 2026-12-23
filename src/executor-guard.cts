@@ -98,6 +98,8 @@ export interface GuardResult {
   branch: string;
   head: string;
   worktree_root: string;
+  /** Whether `.git` is a file or the git dir is not the common dir: the executor reports worktree metadata only then. */
+  isolated_layout: boolean;
   checks: GuardCheck[];
 }
 
@@ -226,9 +228,11 @@ export function resolveLanding(
   return { landing: tail.length > 0 ? path.join(cur, ...tail) : cur };
 }
 
-interface WorktreeFacts {
+export interface WorktreeFacts {
   /** Top level of the worktree, or null when the directory is not in one. */
   root: string | null;
+  /** The common git dir, resolved, or null when the layout could not be read. */
+  commonDir: string | null;
   /** The worktree reads that gave no answer (a timeout, a signal or a spawn error), so a failed check names the cause. */
   stops: { toplevel: string | null; layout: string | null };
   /**
@@ -243,14 +247,14 @@ interface WorktreeFacts {
   isolatedLayout: boolean;
 }
 
-function readWorktree(deps: ExecutorGuardDeps | undefined, from: string): WorktreeFacts {
+export function readWorktree(deps: ExecutorGuardDeps | undefined, from: string): WorktreeFacts {
   const stops: WorktreeFacts['stops'] = { toplevel: null, layout: null };
   const { r: top, args: topArgs } = gitProbe(deps, from, probeGitTopLevel);
   stops.toplevel = gitStopped(top, topArgs);
   if (top.exitCode !== 0 || top.stdout === '') {
     const outsideWorktree = stops.toplevel === null &&
       (top.exitCode === 0 || /not a git repository|must be run in a work tree/i.test(String(top.stderr || '')));
-    return { root: null, stops, outsideWorktree, layoutKnown: false, isolatedLayout: false };
+    return { root: null, commonDir: null, stops, outsideWorktree, layoutKnown: false, isolatedLayout: false };
   }
   // Native form: git prints `C:/…` on Windows.
   const root = path.resolve(top.stdout);
@@ -265,11 +269,11 @@ function readWorktree(deps: ExecutorGuardDeps | undefined, from: string): Worktr
   stops.layout = gitStopped(dirs, dirsArgs);
   const answers = dirs.stdout.endsWith(`\n${top.stdout}`) ? dirs.stdout.slice(0, -top.stdout.length).trim() : '';
   const lines = answers.split(/\r?\n/).filter((l) => l !== '');
-  if (dirs.exitCode !== 0 || lines.length !== 2) return { root, stops, outsideWorktree: false, layoutKnown: false, isolatedLayout: dotGitFile };
+  if (dirs.exitCode !== 0 || lines.length !== 2) return { root, commonDir: null, stops, outsideWorktree: false, layoutKnown: false, isolatedLayout: dotGitFile };
   const gitDir = realpathOr(deps, path.resolve(from, lines[0]));
   const commonDir = realpathOr(deps, path.resolve(from, lines[1]));
-  if (gitDir === null || commonDir === null) return { root, stops, outsideWorktree: false, layoutKnown: false, isolatedLayout: dotGitFile };
-  return { root, stops, outsideWorktree: false, layoutKnown: true, isolatedLayout: dotGitFile || gitDir !== commonDir };
+  if (gitDir === null || commonDir === null) return { root, commonDir: null, stops, outsideWorktree: false, layoutKnown: false, isolatedLayout: dotGitFile };
+  return { root, commonDir, stops, outsideWorktree: false, layoutKnown: true, isolatedLayout: dotGitFile || gitDir !== commonDir };
 }
 
 /** The git reads whose answers each check uses: the toplevel read, the layout read, the branch and HEAD reads. */
@@ -441,7 +445,7 @@ export function evaluateGuard(
     const whys = CHECK_READS[c.name].map((k) => stops[k]).filter((w): w is string => w !== null && !c.detail.includes(w));
     if (whys.length > 0) c.detail += `; ${whys.join('; ')}`;
   }
-  return { ok: checks.every((c) => c.ok), branch, head, worktree_root: facts.root ?? '', checks };
+  return { ok: checks.every((c) => c.ok), branch, head, worktree_root: facts.root ?? '', isolated_layout: facts.isolatedLayout, checks };
 }
 
 /** CLI: `gsd-tools query executor.guard …`. Prints the result as JSON; exits 42 on any failed check. */

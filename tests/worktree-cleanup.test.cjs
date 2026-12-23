@@ -683,10 +683,13 @@ describe('bug #3384: worktree cleanup workflow contracts', () => {
 
   test('#1297 gsd-executor self-reports authoritative worktree metadata', () => {
     const content = fs.readFileSync(EXECUTOR_AGENT_PATH, 'utf8');
-    assert.match(content, /<worktree_metadata_capture>/);
-    assert.match(content, /git rev-parse --show-toplevel/);
-    assert.match(content, /git rev-parse --abbrev-ref HEAD/);
-    assert.match(content, /GSD_WORKTREE_EXPECTED_BASE=\$\(git rev-parse HEAD\)/);
+    // #6216: read from the guard's first JSON, not a shell block; tests/executor-guard.test.cjs checks those fields.
+    const capture = content.split('<worktree_metadata_capture>')[1].split('</worktree_metadata_capture>')[0].replace(/\s+/g, ' ');
+    assert.match(capture, /first `gsd_run query executor\.guard` run, before any task commit changes HEAD/);
+    assert.match(capture, /`worktree_path` is its `worktree_root`, `branch` its `branch`, `expected_base` its `head`/);
+    assert.match(capture, /When its `isolated_layout` is `false`, leave all three empty/);
+    assert.match(capture, /If `gsd_run` cannot run \(step 0\), .*`git rev-parse --show-toplevel`, `git rev-parse --abbrev-ref HEAD` and `git rev-parse HEAD`/);
+    assert.doesNotMatch(capture, /```/, 'the capture must stay free of a shell block');
     assert.match(content, /<worktree_metadata>/);
     assert.match(content, /"worktree_path":/);
     assert.match(content, /"branch":/);

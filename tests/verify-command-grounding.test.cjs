@@ -48,6 +48,8 @@ const os = require('node:os');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, runGsdTools } = require('./helpers.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { runGit } = require('./helpers/process-seam.cjs');
 
 const {
   extractAutomatedCommands,
@@ -1218,6 +1220,30 @@ describe('#4767 — quick mode runs the path probe as plan-phase does', () => {
     );
     assert.ok(/PATH FORM \(#4767\)/.test(quick), "quick.md's planner <constraints> lack the #4767 path-form rule");
     assert.ok(/repo-root-relative/.test(reference) && /repo-root-relative/.test(quick));
+  });
+});
+
+describe('#6216: the unchanged-files check the planner guidance names', () => {
+  test('sees an unstaged and a staged change, and not a committed one', (t) => {
+    const reference = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'references', 'planner-verify-command-grounding.md'), 'utf8');
+    const forms = [...reference.matchAll(/One `(git diff [^`]{0,80}) <paths…>`/g)].map((m) => m[1]);
+    assert.equal(forms.length, 1, 'the guidance names one form');
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6216-'));
+    t.after(() => cleanup(cwd));
+    const git = (...args) => gitOrThrow(['-c', 'user.name=gsd-test', '-c', 'user.email=gsd-test@example.invalid', ...args], { cwd });
+    const check = () => runGit([...forms[0].split(' ').slice(1), 'a.txt'], { cwd }).exitCode;
+    const file = path.join(cwd, 'a.txt');
+    git('init', '-q');
+    fs.writeFileSync(file, 'one\n');
+    git('add', 'a.txt');
+    git('commit', '-q', '-m', 'one');
+    assert.equal(check(), 0, 'unchanged');
+    fs.writeFileSync(file, 'two\n');
+    assert.equal(check(), 1, 'an unstaged change');
+    git('add', 'a.txt');
+    assert.equal(check(), 1, 'a staged change');
+    git('commit', '-q', '-m', 'two');
+    assert.equal(check(), 0, 'a committed change is not seen, as the guidance says');
   });
 });
 

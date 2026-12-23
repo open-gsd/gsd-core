@@ -127,6 +127,9 @@ describe('executor.guard (#6216): verify-only, fails closed with exit 42', () =>
     assert.equal(out.ok, true);
     assert.equal(out.branch, 'agent-a1b2c3');
     assert.equal(out.worktree_root, wt);
+    // The executor's <worktree_metadata> takes `head` as expected_base, and is filled only in an isolated layout.
+    assert.equal(out.head, base);
+    assert.equal(out.isolated_layout, true);
     assert.deepEqual(out.checks.map((c) => c.name), ['head-attached', 'not-protected', 'agent-namespace', 'base']);
   });
 
@@ -151,6 +154,7 @@ describe('executor.guard (#6216): verify-only, fails closed with exit 42', () =>
     const res = run(['executor.guard'], main, tmp);
     assert.equal(res.exitCode, GUARD_EXIT_CODE);
     assert.deepEqual(failed(res), ['not-protected']);
+    assert.equal(json(res).isolated_layout, false, 'the main checkout has no worktree to report');
   });
 
   test('refuses a detached HEAD', (t) => {

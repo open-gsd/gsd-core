@@ -113,6 +113,7 @@ module.exports = {
   "tests/execute-plan-update-codebase-map-diff-base.test.cjs",
   "tests/executed-plan.test.cjs",
   "tests/execution-target-containment.test.cjs",
+  "tests/executor-automated.test.cjs",
   "tests/executor-guard.test.cjs",
   "tests/executor-mvp-tdd-section.test.cjs",
   "tests/executor-policy-new-project-6211.test.cjs",

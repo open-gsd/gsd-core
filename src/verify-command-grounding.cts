@@ -1099,4 +1099,6 @@ export = {
   resolveFailingDirection,
   extractFailingDirections,
   probePhaseFailingDirections,
+  MISSING_SENTINEL_RE,
+  MAX_BLOCK_WALK,
 };
