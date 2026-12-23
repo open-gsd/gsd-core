@@ -1583,7 +1583,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const text = flat(refresh());
     assert.match(text, /When `cross_ai_delegation` sent you here instead, no wave ran and steps 5 to 8 did not/,
       'the reconcile step must not assume the post-wave steps ran for a delegated selection');
-    assert.match(text, /a failed delegation never reaches this fragment \(its retry, skip and abort choices resolve it first\), so step 2 has no checkpoint or failure to read and the refresh goes on at step 3/);
+    assert.match(text, /a failed delegation never reaches this step \(retry and skip resolve it first, and an abort goes straight to § When the run stops\), so step 2 has no checkpoint or failure to read and the refresh goes on at step 3/);
     assert.match(flat(stepBlock(workflow(), 'cross_ai_delegation')), /offer \*\*retry\*\* \/ \*\*skip\*\* \(falls back to the normal executor\) \/ \*\*abort\*\*/,
       'the host still resolves a failed delegation before the refresh');
   });
@@ -1710,6 +1710,17 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.match(gateStep, /a match is a legal `external_job_waiting` deferral .* never re-dispatch/, 'control: the host holds the plan back');
     assert.match(gateStep, /- `mark-and-skip` — record the anomaly and move on/, 'control: the choice the rule names');
     assert.match(flat(read(path.join(__dirname, '..', 'docs', 'reference', 'planning-artifacts.md'))), /is excluded from EVERY dispatch path — .*`execute-phase`'s wave-boundary refresh/);
+  });
+
+  test('#5966 row 24: an aborted delegation ends the run at the stop report, in the first wave and in a later one', () => {
+    const text = flat(refresh());
+    const dispatch = text.substring(text.indexOf('5. **Dispatch** the earliest wave'), text.indexOf('**When the refreshed selection is empty'));
+    assert.match(dispatch, /If the user aborts a delegation, in this wave or the first, the run ends: go straight to § When the run stops, and report the aborted plan as failed\./,
+      'without the report the callers see neither a verified phase nor `Execution Stopped`');
+    assert.match(text, /from `cross_ai_delegation` when delegation leaves `execute_waves` no plan to run or the user aborts it\./);
+    const branches = flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md')));
+    assert.match(branches, /- \*\*abort\*\* — stop execution entirely, preserve state for resume\. A run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops in `gsd-core\/workflows\/execute-phase\/steps\/wave-refresh\.md`, which prints its report/,
+      'the abort choice is read here, so this is where it has to say how the run ends');
   });
 
   test('#5966 row 22: both discuss chains show the report of a stopped execution', () => {
