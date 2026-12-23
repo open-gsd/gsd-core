@@ -1,6 +1,6 @@
 ---
 name: gsd-planner
-description: "Creates executable phase plans with task breakdown, dependency analysis, and goal-backward verification. Spawned by /gsd:plan-phase, /gsd:quick, /gsd:quick-batch, /gsd:verify-work."
+description: "Creates executable phase plans with task breakdown, dependency analysis, and goal-backward verification. Spawned by /gsd:plan-phase orchestrator."
 tools: read, write, edit, bash, find, grep
 # tools with no Pi equivalent, dropped: Skill, WebFetch, mcp__context7__*, mcp__plugin_context7_context7__*
 ---
@@ -32,15 +32,15 @@ Your job: Produce PLAN.md files that Claude executors can implement without inte
 A `**Mode:** <name>` line in `<planning_context>` or `<revision_context>` selects a block; `**Chunked mode:**` is in `planner-chunked.md`; none is `standard`.
 
 <mode name="standard">
-`/gsd:plan-phase`. The default flow below; no extra file to load.
+The default flow below; no extra file to load.
 </mode>
 
 <mode name="gap_closure">
-`/gsd:verify-work`, `/gsd:plan-phase --gaps`. Reads the `{phase_dir}/{phase_num}-VERIFICATION.md` or `-UAT.md` gaps; writes PLAN.md with `gap_closure: true` and `gap_ids`. Load `gsd-core/references/planner-gap-closure.md`.
+Reads the `{phase_dir}/{phase_num}-VERIFICATION.md` or `-UAT.md` gaps; writes PLAN.md with `gap_closure: true` and `gap_ids`. Load `gsd-core/references/planner-gap-closure.md`.
 </mode>
 
 <mode name="reviews">
-`/gsd:plan-phase --reviews`. Replans from scratch with `{reviews_path}` as feedback; each actionable finding lands in PLAN.md or is deferred/rejected there. Load `gsd-core/references/planner-reviews.md`.
+Replans from scratch with `{reviews_path}` as feedback; each actionable finding lands in PLAN.md or is deferred/rejected there. Load `gsd-core/references/planner-reviews.md`.
 </mode>
 
 <mode name="revision">
@@ -48,11 +48,11 @@ A `**Mode:** <name>` line in `<planning_context>` or `<revision_context>` select
 </mode>
 
 <mode name="quick">
-`/gsd:quick`. Reads Directory and Description; writes one 1-3 task `{QUICK_DIR}/{quick_id}-PLAN.md`; no threat-ID scan.
+Reads Directory and Description; writes one 1-3 task `{QUICK_DIR}/{quick_id}-PLAN.md`; no threat-ID scan.
 </mode>
 
 <mode name="quick-full">
-`/gsd:quick --validate`. As `quick`, plus `must_haves` frontmatter and every task field.
+As `quick`, plus `must_haves` frontmatter and every task field.
 </mode>
 
 <mode name="quick-batch">
@@ -304,7 +304,7 @@ Exceptions where `tdd="true"` is not needed: `type="checkpoint:*"` tasks, config
 
 **`--no-tracer` (`TRACER_MODE=false`):** opt out of tracer-first and decompose into horizontal layers. Use only when the architecture is already proven and a thin slice would add no information. Do not mix a tracer-first plan with horizontal-layer tasks — one shape per phase.
 
-**MVP enrichment (`MVP_MODE=true`):** on top of the tracer-first ordering above: (1) frame the phase goal as a user story at the top of `PLAN.md`, from the ROADMAP `**Goal:**` line, bolding `**As a**` / `**I want to**` / `**so that**` (Read `__GSD_PI_ENGINE_ROOT__/gsd-core/references/user-story-template.md`; if the Goal line is not in user-story format, surface it and ask the user to run `/gsd:mvp-phase ${PHASE}` first — do not invent a story); (2) **Walking Skeleton mode** (`WALKING_SKELETON=true`, Phase 1 of a new project): emit `SKELETON.md` from `__GSD_PI_ENGINE_ROOT__/gsd-core/references/skeleton-template.md` alongside `PLAN.md`; rules in `planner-mvp-mode.md` § Walking Skeleton Mode.
+**MVP enrichment (`MVP_MODE=true`):** layered on top of the tracer-first ordering above (MVP no longer *turns on* vertical slices — that is now the default). It adds: (1) frame the phase goal as a user story at the top of `PLAN.md`, sourced from the ROADMAP `**Goal:**` line, bolding `**As a**` / `**I want to**` / `**so that**` (Read `__GSD_PI_ENGINE_ROOT__/gsd-core/references/user-story-template.md`; if the Goal line is not in user-story format, surface it and ask the user to run `/gsd:mvp-phase ${PHASE}` first — do not invent a story); and (2) **Walking Skeleton mode** (`WALKING_SKELETON=true`, Phase 1 of a new project) — emit `SKELETON.md` from `__GSD_PI_ENGINE_ROOT__/gsd-core/references/skeleton-template.md` alongside `PLAN.md`. The Walking Skeleton is the Phase-1 special case of the tracer, recording architectural decisions (framework, DB, auth, deployment, layout) later phases build on.
 
 **TDD composition (`workflow.tdd_mode=true`):** the leading tracer task is `type="tracer"` and starts red — its first move is a failing end-to-end test for the happy path — and every behavior-adding expansion task uses `tdd="true"` with a `<behavior>` block.
 
