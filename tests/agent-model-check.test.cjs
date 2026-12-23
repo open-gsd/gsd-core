@@ -871,7 +871,10 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(evaluate(inSession('haiku', 'sess-upper')).action, 'allow');
   });
 
-  test('init --ws still runs when the guard module cannot load', (t) => {
+  const spawnsTheCli = process.env.GSD_TEST_CLI_MODE === 'process'
+    && 'GSD_TEST_CLI_MODE=process runs the CLI in a child, which the in-process Module._load mock cannot reach';
+
+  test('init --ws still runs when the guard module cannot load', { skip: spawnsTheCli }, (t) => {
     setupCarry(t, ISSUE_CONFIG, 'sess-noload');
     const Module = require('node:module');
     const load = Module._load;
