@@ -118,7 +118,10 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --raw 2>/d
      in the working tree. Review `git status` and `git diff` before proceeding."
    - Offer three choices:
      - **retry** — run the same plan through cross-AI again
-     - **skip** — fall back to normal executor for this plan (re-add to execute_waves list)
+     - **skip** — fall back to normal executor for this plan (re-add to execute_waves list),
+       in whichever wave it runs: a wave-boundary refresh does not delegate it again
+       (`gsd-core/workflows/execute-phase/steps/wave-refresh.md`, #5966). If the failed attempt left a
+       `SUMMARY.md` for the plan, tell the user and delete it: the index would count the plan complete
      - **abort** — stop execution entirely, preserve state for resume. A run without `--wave`,
        `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops in
        `gsd-core/workflows/execute-phase/steps/wave-refresh.md`, which prints its report (#5966)
