@@ -79,7 +79,7 @@ Parse `$ARGUMENTS` before loading any context:
 - Optional `--no-cross-ai` → `CROSS_AI_DISABLED=true` (disable cross-AI for this run, overrides config and frontmatter)
 - Optional `--force-mvp-gate "<reason>"` → `FORCE_MVP_GATE_REASON` (required value; see `execute-phase/steps/verify-phase-goal.md`)
 
-If `--wave` is absent, execute the phase's incomplete waves (step 9, #5966).
+If `--wave` is absent, execute the phase's incomplete waves (step 9).
 </step>
 
 <step name="initialize" priority="first">
@@ -1173,7 +1173,7 @@ re-verification route runs them too (#5118).
 If `section_manifest` is `null` or `"partial-wave"` is in its `included` list: read and execute `gsd-core/workflows/execute-phase/steps/partial-wave.md`. Otherwise skip — do not read the file.
 <!-- /gsd:section -->
 
-A run stopped by `wave-refresh.md` or `ready-wave-gate.md` stops here: never run `verify_phase_goal` (#5966).
+A run stopped by `wave-refresh.md` or `ready-wave-gate.md` stops here: never run `verify_phase_goal`.
 
 <step name="verify_phase_goal">
 Verify phase achieved its GOAL, not just completed tasks: read and execute
