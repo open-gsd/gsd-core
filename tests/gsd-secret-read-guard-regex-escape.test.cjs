@@ -157,6 +157,8 @@ describe('gsd-secret-read-guard: a regex escape in a quoted operand is not a pat
 
 describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not a path (#7173)', () => {
   const R = String.raw;
+  const P = R`sed -n '/cat \.env a/p' notes.txt`;
+  // One sed or perl command on its own. A row marked control is also allowed without the #7173 rule.
   const allows = [
     R`perl -pi -e 's/configuredSecrets\(c\.env as X\)/y/' src/operator.ts`,
     R`sed -i '' 's/configuredSecrets\(c\.env as X\)/y/' src/operator.ts`,
@@ -167,14 +169,16 @@ describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not 
     R`sed '/b\.env a/d' src/operator.ts`,
     R`sed -n -e '/b\.env a/p' src/operator.ts`,
     R`sed 's/c\.env as X/y/g' src/operator.ts`,
-    R`perl -ne 'print if m{c\.env} and 1' src/operator.ts`,
-    R`perl -I/home/me/lib -ne 'print if /c\.env/' src/operator.ts`,
+    R`perl -ne 'print if m{c\.env} and 1' src/operator.ts`, // control
+    R`perl -I/home/me/lib -ne 'print if /c\.env a/' src/operator.ts`,
     R`perl -i.bak -pe 's/c\.env a/y/' src/operator.ts`,
-    R`sed -i '' 's/c\.env a/y/' src/operator.ts`,
     R`sed -nE '/c\.env a/p' src/operator.ts`,
-    R`sed 's/c\.env a/y/' src/operator.ts | head -3`,
+    P,
+    `/usr/bin/${P}`,
+    `${P} 2>/dev/null`,
+    `${P} 2>&1`,
     // As before: a script that opens a file by a string is a documented gap.
-    R`perl -e 'open F, ".env"; print <F>'`,
+    R`perl -e 'open F, ".env"; print <F>'`, // control
   ];
   for (const cmd of allows) {
     test(`allows ${JSON.stringify(cmd)}`, () => {
@@ -182,6 +186,7 @@ describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not 
     });
   }
 
+  // Every row here is a control: each is also blocked without the #7173 rule.
   const blocks = [
     R`bash -c 'cat ./config/.env'`,
     R`powershell -c "type .\.env"`,
@@ -207,8 +212,6 @@ describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not 
     // perl joins every -e into one program, so a later word can continue a string an earlier one opened.
     R`perl -e 'system q' -e '/cat \.env /'`,
     R`perl -e 'print qx' -e '/cat \.env /'`,
-    R`sudo perl -e 'system q' -e '/cat \.env /'`,
-    R`env perl -we 'system q' -e '/cat \.env /'`,
     R`perl -E 'system q' -E '/cat \.env /'`,
     R`perl -e'system q' -e '/cat \.env /'`,
     // -M puts code in front of the script.
@@ -219,6 +222,7 @@ describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not 
     R`sed 's/cat \.env a/&/ge' notes.txt`,
     R`sed 's/cat \.env a/&/w x\.env' notes.txt`,
     R`sed '/cat \.env a/w x\.env' notes.txt`,
+    R`sed '/echo \.env a/r x\.env' notes.txt`,
     // Several script words: a later one can act on what an earlier one matched.
     R`sed -e '/cat \.env a/!d' -e 'e' notes.txt`,
     R`sed -e '/cat \.env a/!d' --expression=e notes.txt`,
@@ -227,59 +231,43 @@ describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not 
     R`perl -ne '/cat \.env a/ and system $&' notes.txt`,
     R`perl -pe 's/cat \.env a/$&/ee' notes.txt`,
     R`perl -pe 's/cat \.env a/@{[ system $& ]}/' notes.txt`,
-    // A replacement that writes a command, or re-emits the match, stays judged as written.
-    R`sed 's/c\.env a/cat \.env/g' notes.txt | sh`,
-    R`sed 's/cat \.env a/&/g' notes.txt | sh`,
-    // A switch that is not on the list, or one a substitution, brace or variable finishes.
+    // A switch that is not on the list.
     R`perl '-w -esystem q' -e '/echo \.env /'`,
-    R`perl '-w -Mstrict;system q' -e '/echo \.env /'`,
     R`perl -w-e 'system q' -e '/echo \.env /'`,
-    R`x=e; perl -$x 'system q' -e '/echo \.env /'`,
+    R`perl -pie 's/c\.env a/y/' src/operator.ts`,
+    R`sed --posix '/echo \.env a/e' notes.txt`,
+    // An expansion or substitution outside single quotes finishes a word the guard does not see.
+    R`perl -$x 'system q' -e '/echo \.env /'`,
     R`perl $(echo -e) 'system q' -e '/echo \.env /'`,
     R`perl {-w,-e} 'system q' -e '/echo \.env /'`,
-    R`perl -{w,e} 'system q' -e '/echo \.env /'`,
     R`perl -$'e' 'system q' -e '/echo \.env /'`,
-    R`perl -pie 's/c\.env a/y/' src/operator.ts`,
-    R`x=e; sed -n -$x e -e '/echo \.env a/p' notes.txt`,
-    R`sed -n {-e,e} -e '/echo \.env a/p' notes.txt`,
-    R`sed -n -e '/echo \.env a/p' --exp=e notes.txt`,
-    R`sed --posix '/echo \.env a/e' notes.txt`,
-    R`sed '/echo \.env a/r x\.env' notes.txt`,
     R`sed -n$(echo f) '/c\.env a/p' src/operator.ts`,
-    R`sed "-n$(echo f)" '/c\.env a/p' src/operator.ts`,
     R`sed "/cat \.env a/p$(echo ';e')" notes.txt`,
-    // PERL5OPT adds code to the perl the command starts.
+    R`perl -ne 'print if /c\.env a/' "cat .env$(echo '|')"`,
+    // The first word is not sed or perl: an assignment, a wrapper or a group.
     R`PERL5OPT='-Mstrict;system(q' perl -e '/echo \.env /'`,
     R`env PERL5OPT='-Mstrict;system(q' perl -e '/echo \.env /'`,
-    R`export PERL5OPT='-Mstrict;system(q'; perl -e '/echo \.env /'`,
-    // Output piped into anything but a plain filter may be run.
-    R`sed -n '/echo \.env a/p' notes.txt | sh`,
-    R`perl -ne 'print if /echo \.env a/' notes.txt | sh`,
-    R`ls -a | sed -n '/x \.env a/p' | xargs cat`,
-    R`sed 's/x \.env a/y/' notes.txt | cat | sh`,
-    R`(sed 's/x \.env a/y/' notes.txt) | python3`,
-    R`echo "$(sed 's/x \.env a/y/' notes.txt)" | sh`,
-    R`sed 's/x \.env a/y/' notes.txt > >(sh)`,
-    // The output can be run or name a file without a pipe: a substitution, a script handed to a shell, a redirect,
-    // a function, or a PERL5 variable.
-    R`eval "$(sed -n '/cat \.env a/p' notes.txt)"`,
-    R`$(sed -n '/cat \.env a/p' notes.txt)`,
-    R`sh -c "$(sed -n '/cat \.env a/p' notes.txt)"`,
-    R`sh <<< "$(sed -n '/cat \.env a/p' notes.txt)"`,
-    R`x=$(sed -n '/cat \.env a/p' notes.txt); $x`,
-    R`cat $(sed -n '/cat \.env a/p' notes.txt)`,
-    R`sed -n '/cat \.env a/p' notes.txt > x.sh; sh x.sh`,
-    R`sed -n '/cat \.env a/p' notes.txt | cat > x.sh; sh x.sh`,
-    R`(sed -n '/cat \.env a/p' notes.txt) > x.sh; sh x.sh`,
-    R`cat() { sh; }; sed -n '/cat \.env a/p' notes.txt | cat`,
-    R`source <(sed -n '/cat \.env a/p' notes.txt)`,
-    R`export PERL5{OPT,X}=a; perl -e '/echo \.env /'`,
-    // A sink that writes a file or runs a program.
-    R`sed -n '/cat \.env a/p' notes.txt | uniq - x.sh; sh x.sh`,
-    R`sed -n '/cat \.env a/p' notes.txt | less -ox.sh; sh x.sh`,
-    R`export LESSOPEN='||-sh %s'; sed -n '/cat \.env a/p' notes.txt | less`,
-    // In place, printing leaves a file of what matched.
-    R`sed -i -n '/cat \.env a/p' x.sh; sh x.sh`,
+    R`sudo perl -e 'system q' -e '/cat \.env /'`,
+    `(${P})`,
+    // Anything chained, piped or redirected, whatever it runs.
+    `${P} | head -3`,
+    `${P} | sh`,
+    `${P} | cat "$(sh)"`,
+    `${P} | cat <(sh)`,
+    `${P} > x.sh`,
+    `${P} > >(sh)`,
+    `cd x && ${P}`,
+    `${P}; sh x.sh`,
+    `${P} &`,
+    `${P}\nsh x.sh`,
+    `eval 'cat() { sh; }'; ${P} | cat`,
+    `eval 'exec >x.sh'; ${P}; sh x.sh`,
+    `hash -p /bin/sh cat; ${P} | cat`,
+    `PATH=./bin:$PATH; ${P} | cat`,
+    `BASH_ALIASES[cat]=sh; ${P} | cat`,
+    `eval "$(${P})"`,
+    R`x='cat .env|'; perl -ne 'print if /c\.env a/' "$x"`,
+    R`p=PERL; export "$p"5OPT='-Mstrict;system(q'; perl -e '/echo \.env /'`,
     // perl's two-argument open runs or reads through these file operands.
     R`perl -ne 'print if /c\.env a/' "cat .env|"`,
     R`perl -ne 'print if /c\.env a/' "<.env"`,
@@ -305,5 +293,11 @@ describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not 
       assertBlocked(runHook(bash(nested)), nested);
       assertBlocked(runHook(bash(executing)), executing);
     }), PROPERTY_RUNS);
+  });
+
+  test('a sed command with 110,000 patterns is judged, and allowed', () => {
+    // Short patterns: the whole command stays under the hook's length limit.
+    const cmd = `sed -n ${"'/a b/p' ".repeat(110000)}notes.txt`;
+    assertAllowed(runHook(bash(cmd)), '110,000 patterns');
   });
 });
