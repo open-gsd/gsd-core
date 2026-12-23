@@ -1588,14 +1588,15 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'the host still resolves a failed delegation before the refresh');
   });
 
-  test('#5966 row 17: the run\'s three sets live in its context, and losing one stops the run', () => {
+  test('#5966 row 17: the run\'s scope and its three sets live in its context, and losing one stops the run', () => {
     const text = flat(refresh());
-    assert.match(text, /the plans it has dispatched, and the plans it saw fail at step 6 or 7 that the user continued past\./);
-    assert.match(text, /All three live in this run's context, not on disk/);
+    assert.match(text, /keeps three more sets beside it: the plans it has dispatched, the plans it saw fail at step 6 or 7 that the user continued past, and the plans the user chose to `mark-and-skip` at `safe_resume_gate`\./);
+    assert.match(text, /all three sets start empty/);
+    assert.match(text, /All four live in this run's context, not on disk/);
     assert.match(text, /A resumed run \(`\/gsd:pause-work`, then `\/gsd:execute-phase` in a fresh session\) is a new run: its step 1 records a new `RUN_SCOPE`/);
     assert.match(text, /a plan a retry completed never enters the second set/,
       'the continued-past stop must not fire on a plan a retry completed');
-    assert.match(text, /if `RUN_SCOPE` or either set can no longer be stated, stop as below rather than refresh from an empty one/,
+    assert.match(text, /if `RUN_SCOPE` or any of the sets can no longer be stated, stop as below rather than refresh from an empty one/,
       'an empty scope reads as "nothing incomplete" and would continue into verification');
   });
 
@@ -1693,8 +1694,22 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
 
   test('#5966 row 21: the stop report has a reason for every plan a stop can leave failed or incomplete', () => {
     const text = flat(refresh());
-    assert.match(text, /with its reason: blocked by halted `\{blocked_by\}`; waiting on incomplete predecessors `\{unresolved_dependencies\}` \(2b's form, from `ready-wave-gate\.md`\), leaving out those this run has completed since that read; waiting on failed `\{plan ids\}`; its SUMMARY says `status: blocked`; failed; awaiting a checkpoint; waiting on its external job \(`external_job_waiting`\); not started because the run stopped first; or, when none of these holds, what kept it from finishing\./,
+    assert.match(text, /with its reason: blocked by halted `\{blocked_by\}`; waiting on incomplete predecessors `\{unresolved_dependencies\}` \(2b's form, from `ready-wave-gate\.md`\), leaving out those this run has completed since that read; waiting on failed `\{plan ids\}`; its SUMMARY says `status: blocked`; failed; awaiting a checkpoint; waiting on its external job \(`external_job_waiting`\), or, once that job has ended, its manifest's `status`; skipped by the user at `safe_resume_gate`; not started because the run stopped first; or, when none of these holds, what kept it from finishing\./,
       'the index reads a blocked SUMMARY as none, and a stop at step 2 leaves plans that are ready or were never dispatched');
+  });
+
+  test('#5966 row 23: a plan held back before the first wave is not dispatched by a refresh', () => {
+    const text = flat(refresh());
+    const filters = text.substring(text.indexOf('- keep only plans in `RUN_SCOPE`;'), text.indexOf('This re-read is the only thing that widens the selection'));
+    assert.match(filters, /- drop every plan the user chose to `mark-and-skip` at `safe_resume_gate`: it has no SUMMARY, so the index still lists it as ready;/);
+    assert.match(filters, /- drop every plan that has an external job, which the index lists as ready too: a `\.planning\/async-jobs\/\*\.json` manifest, whatever its `status`, whose `plan_id` names the plan by its `id`, or else by its phase and plan number, padded or not and joined by `-` or `\.` \(`03-01` or `3\.1` for `03-01-train`\)/,
+      'planning-artifacts.md keeps a plan with a manifest of any status out of every dispatch path');
+    assert.match(filters, /When a plan still in the selection is named by two manifests, or by one that is not valid JSON or has a `version` or `status` that `docs\/reference\/planning-artifacts\.md` does not recognize, stop as below and report the manifests\. A plan that has its SUMMARY is not in the selection/,
+      'the contract fails closed on a conflict, and never picks a manifest');
+    const gateStep = flat(stepBlock(workflow(), 'safe_resume_gate'));
+    assert.match(gateStep, /a match is a legal `external_job_waiting` deferral .* never re-dispatch/, 'control: the host holds the plan back');
+    assert.match(gateStep, /- `mark-and-skip` — record the anomaly and move on/, 'control: the choice the rule names');
+    assert.match(flat(read(path.join(__dirname, '..', 'docs', 'reference', 'planning-artifacts.md'))), /is excluded from EVERY dispatch path — .*`execute-phase`'s wave-boundary refresh/);
   });
 
   test('#5966 row 22: both discuss chains show the report of a stopped execution', () => {
@@ -1796,6 +1811,17 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
       assert.equal(after.unresolved_dependencies, undefined, `${label}: and nothing is listed as unresolved`);
       assert.deepEqual(after.depends_on, [printed], `${label}: depends_on is what still names the failed plan`);
     }
+  });
+
+  test('the index reports a plan with an external job as ready, so only the refresh\'s own rule holds it back', (t) => {
+    const proj = refreshFixture(t);
+    const jobs = path.join(proj, '.planning', 'async-jobs');
+    fs.mkdirSync(jobs, { recursive: true });
+    fs.writeFileSync(path.join(jobs, '12345.json'), JSON.stringify({ version: '1.0', job_id: '12345', plan_id: '01-01', phase: '01', status: 'running' }));
+    const r = runRefresh(proj);
+    assert.equal(r.exitCode, 0, r.stderr);
+    const [plan] = JSON.parse(r.stdout).plans;
+    assert.deepEqual([plan.id, plan.has_summary, plan.ready], ['01-01', false, true]);
   });
 
   test('the status in a failed plan\'s SUMMARY decides what the next run does with it and its dependents', (t) => {
