@@ -8,7 +8,7 @@
 
 ## Identify the failing report
 
-A phase's `*-VERIFICATION.md` may carry only `status: passed`, `gaps_found`, or `human_needed`. Any other value stops every command that reads the report. The error names the file, the value it found, and the accepted values:
+A phase's `*-VERIFICATION.md` may carry only `status: passed`, `gaps_found`, or `human_needed`. Any other value stops every command that reads the report. One exception: `audit-open` lists such a report in an archived milestone as an open item, which you can acknowledge (see [`/gsd-complete-milestone`](../COMMANDS.md#gsd-complete-milestone)). The error names the file, the value it found, and the accepted values:
 
 ```bash
 node gsd-tools.cjs verification status .planning/phases/01-foo

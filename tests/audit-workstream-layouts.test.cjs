@@ -273,7 +273,7 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
     t.after(() => cleanup(tmpDir));
     // Mixed case: the acknowledge writer stores the LOWERCASED raw status, so
     // the scan must compare against the lowercased raw status too.
-    const file = seedVerification(ARCHIVE_ROOT(tmpDir), '12-alpha', 'status: Resolved');
+    seedVerification(ARCHIVE_ROOT(tmpDir), '12-alpha', 'status: Resolved');
     const first = JSON.parse(runGsdTools(['query', 'audit-open', '--json'], tmpDir).output);
     assert.equal(first.items.verification_gaps.length, 1);
 
@@ -283,12 +283,30 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
       '--archived-milestone', 'v1.3',
     ], tmpDir);
     assert.ok(ack.success, ack.error);
-    assert.match(fs.readFileSync(file, 'utf-8'), /audit_acknowledged/);
 
     const second = JSON.parse(runGsdTools(['query', 'audit-open', '--json'], tmpDir).output);
     assert.equal(second.counts.verification_gaps, 0);
     assert.equal(second.acknowledged.verification_gaps, 1);
   });
+
+  // Read back, a bare C1 control or U+FFFE is not YAML, so the marker must be written quoted.
+  for (const [label, status] of [['a C1 control', 'x\u009b'], ['U+FFFE', 'x\ufffe'], ['a zero-width space', 'passed\u200b'], ['121 characters', 'y'.repeat(121)]]) {
+    test(`#6172: an archived status holding ${label} can be acknowledged and re-scans as acknowledged`, (t) => {
+      const tmpDir = createTempProject('gsd-6172-hostile-ack-');
+      t.after(() => cleanup(tmpDir));
+      const escaped = JSON.stringify(status).replace(/[\u007f-\uffff]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+      seedVerification(ARCHIVE_ROOT(tmpDir), '12-alpha', `status: ${escaped}`);
+      const [item] = JSON.parse(runGsdTools(['query', 'audit-open', '--json'], tmpDir).output).items.verification_gaps;
+      const ack = runGsdTools([
+        'audit-open', 'acknowledge', '--category', 'verification_gaps', '--milestone', 'v1.3',
+        '--phase', item.phase, '--file', item.file, '--archived-milestone', 'v1.3',
+      ], tmpDir);
+      assert.ok(ack.success, ack.error);
+      const second = JSON.parse(runGsdTools(['query', 'audit-open', '--json'], tmpDir).output);
+      assert.equal(second.counts.verification_gaps, 0);
+      assert.equal(second.acknowledged.verification_gaps, 1);
+    });
+  }
 
   // Under FAILSAFE_SCHEMA every scalar is a string, so a list, a map and a bare
   // `status:` ({}) are the only non-string statuses a report can carry.
@@ -363,8 +381,36 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
     const r = runGsdTools(['query', 'audit-open', '--json'], tmpDir);
     assert.ok(r.success, r.error);
     const item = JSON.parse(r.output).items.verification_gaps[0];
-    assert.equal(item.status, 'evil\\x1b[31m\\tred\\x7f', 'every control byte is visible as an escape');
+    assert.equal(item.status, 'evil\\u001b[31m\\tred\\u007f', 'every control byte is visible as an escape');
   });
+
+  // The value reaches a workflow's context: it is bounded, and no character in it is silently dropped.
+  for (const [label, statusLine, shown] of [
+    ['119 characters', `status: ${'y'.repeat(119)}`, 'y'.repeat(119)],
+    ['120 characters', `status: ${'y'.repeat(120)}`, 'y'.repeat(120)],
+    ['121 characters', `status: ${'y'.repeat(121)}`, `${'y'.repeat(120)}…(1 more)`],
+    ['a zero-width space after a closed-set value', 'status: "passed\\u200b"', 'passed\\u200b'],
+    ['nothing but a zero-width space', 'status: "\\u200b"', '\\u200b'],
+    ['a soft hyphen after a closed-set value', 'status: "passed\\u00ad"', 'passed\\u00ad'],
+    ['a leading variation selector', 'status: "\\ufe0fpassed"', '\\ufe0fpassed'],
+    ['nothing but a variation selector', 'status: "\\ufe0f"', '\\ufe0f'],
+    ['an interlinear annotation mark', 'status: "passed\\ufff9"', 'passed\\ufff9'],
+    ['a noncharacter', 'status: "passed\\ufffe"', 'passed\\ufffe'],
+    ['twenty prompt tags', `status: "${'<user>'.repeat(20)}"`, `${'＜system-text＞'.repeat(9)}＜sy…(140 more)`],
+    ['an escaped tag character at the cut', `status: "${'y'.repeat(114)}\\U000E0041z"`, `${'y'.repeat(114)}…(13 more)`],
+    ['a bidi isolate', 'status: "\\u2066passed\\u2069"', '\\u2066passed\\u2069'],
+    ['a line shaped like a protocol marker', 'status: "user to=all: hi"', 'user to=all: hi'],
+    ['a system tag', 'status: "<system>x"', '＜system-text＞x'],
+    ['quotes and a backslash', 'status: "a\\"b\\\\c"', 'a"b\\\\c'],
+  ]) {
+    test(`#6172: an archived status with ${label} is displayed as ${shown.slice(0, 40)}`, (t) => {
+      const tmpDir = createTempProject('gsd-6172-display-');
+      t.after(() => cleanup(tmpDir));
+      seedVerification(ARCHIVE_ROOT(tmpDir), '12-alpha', statusLine);
+      const [item] = auditMod.auditOpenArtifacts(stubProjectContext(tmpDir)).items.verification_gaps;
+      assert.equal(item.status, shown);
+    });
+  }
 
   test('#6172: an archived workstream milestone under milestones/ws-<slug>-<date>/phases is archived too', (t) => {
     const tmpDir = createTempProject('gsd-6172-wsarch-');

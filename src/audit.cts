@@ -46,7 +46,7 @@ import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
 // #5118: the verification-status owner's report reader and closed enum.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
-const { reportStatusOf, VERIFICATION_STATUS, VERIFIER_STATUSES, VerificationStatusError } = verificationMod;
+const { reportStatusOf, displayRawStatus, VERIFICATION_STATUS, VERIFIER_STATUSES, VerificationStatusError } = verificationMod;
 import { realClock } from './clock.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
@@ -1129,26 +1129,17 @@ function scanUatGaps(planDir: string, ctx: ProjectContext): ScanOutcome<UatGapIt
 }
 
 /**
- * A `verification_gaps` report's raw `status:` as a string (#6172): a string
- * is kept as written (case and padding preserved); a list or map (the only
- * non-strings the frontmatter parser yields, including the `{}` of a bare
- * `status:`) is JSON text; an absent or empty status is `unknown`. This is
- * the value an out-of-set archived item shows, after display sanitizing.
- */
-function verificationStatusText(rawStatus: unknown): string {
-  if (!rawStatus) return 'unknown';
-  return typeof rawStatus === 'string' ? rawStatus : JSON.stringify(rawStatus);
-}
-
-/**
  * The value `audit_acknowledged.status` snapshots for a `verification_gaps`
- * item: the raw status text, lowercased. Shared by `scanVerificationGaps`
- * (out-of-set archived reports) and `cmdAuditAcknowledge` so the writer and
- * the scanner cannot disagree (#6172). Used only for that comparison, never
- * for display.
+ * item: the raw `status:` lowercased, with a list or map (the only non-strings
+ * the frontmatter parser yields, including the `{}` of a bare `status:`) as
+ * JSON text and an absent or empty status as `unknown`. Shared by
+ * `scanVerificationGaps` (out-of-set archived reports) and
+ * `cmdAuditAcknowledge` so the writer and the scanner cannot disagree (#6172).
+ * Used only for that comparison, never for display.
  */
 function deriveVerificationStatusSnapshotValue(rawStatus: unknown): string {
-  return verificationStatusText(rawStatus).toLowerCase();
+  if (!rawStatus) return 'unknown';
+  return (typeof rawStatus === 'string' ? rawStatus : JSON.stringify(rawStatus)).toLowerCase();
 }
 
 // ─── scanVerificationGaps ─────────────────────────────────────────────────────
@@ -1211,9 +1202,8 @@ function scanVerificationGaps(planDir: string, ctx: ProjectContext): ScanOutcome
       // is history: one stale status there must not abort the whole audit
       // (and with it /gsd-complete-milestone's pre-close gate), so for an
       // archived target the out-of-set value becomes ONE open item carrying
-      // the raw status (as written, sanitized for display), and the scan
-      // moves on. The closed-set reader itself
-      // is unchanged.
+      // the raw status as its owner renders it for display, and the scan
+      // moves on. The closed-set reader itself is unchanged.
       let status: string | null;
       // The acknowledgement comparison value: the closed-set status, or for an
       // out-of-set report the lowercased raw status `cmdAuditAcknowledge`
@@ -1226,7 +1216,7 @@ function scanVerificationGaps(planDir: string, ctx: ProjectContext): ScanOutcome
       } catch (err) {
         if (!(err instanceof VerificationStatusError) || target.milestone === undefined) throw err;
         outOfSet = true;
-        status = verificationStatusText(fm['status']);
+        status = displayRawStatus(fm['status']);
         ackValue = deriveVerificationStatusSnapshotValue(fm['status']);
       }
 
@@ -1241,9 +1231,9 @@ function scanVerificationGaps(planDir: string, ctx: ProjectContext): ScanOutcome
       const item: VerificationGapItem = {
         phase: sanitizeLabel(phaseNum),
         file: sanitizeLabel(file),
-        // An out-of-set status is raw, author-controlled content that lands in
-        // a one-line report: escape every C0, DEL and C1 character visibly first.
-        status: sanitizeForDisplay(outOfSet ? sanitizeLabel(status) : status),
+        // Not `sanitizeForDisplay` for a raw status: it drops a whole line that looks
+        // like a protocol marker, and this one-line value must never read as empty.
+        status: outOfSet ? status : sanitizeForDisplay(status),
       };
       if (outOfSet) item.out_of_set = true;
       if (target.milestone !== undefined) item.archived_milestone = sanitizeLabel(target.milestone);
@@ -1550,7 +1540,6 @@ const OUT_OF_SET_STATUS_LIST = [...VERIFIER_STATUSES].sort().join('/');
  * @param auditResult - Result from auditOpenArtifacts()
  * @returns Formatted report
  */
-
 function formatAuditReport(auditResult: AuditResult): string {
   const { counts, items, has_open_items, acknowledged } = auditResult;
   const lines: string[] = [];
