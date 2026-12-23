@@ -228,12 +228,18 @@ Discovery only — never auto-calls `/gsd:validate-phase`.
 
 (`PLANNING_ROOT` is `$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)`, the same scope root step 2 reads, so a named-project or workstream audit lands beside its own phases.)
 
+Take `audited:` from the tool, never a hand-typed date (#6724: `milestone next-step` compares it with phase artifact mtimes, so it must be an ISO-8601 UTC datetime):
+
+```bash
+AUDITED_AT=$(gsd_run query current-timestamp full --raw)
+```
+
 Create `${PLANNING_ROOT}/v{version}-MILESTONE-AUDIT.md` with:
 
 ```yaml
 ---
 milestone: {version}
-audited: {timestamp}
+audited: {AUDITED_AT}
 status: passed | gaps_found | tech_debt
 scores:
   requirements: N/M

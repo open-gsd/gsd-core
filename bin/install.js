@@ -32,6 +32,7 @@ const {
 const {
   resolveAntigravityGlobalDir,
   getGlobalConfigDir,
+  getDefaultGlobalConfigDir,
   getGlobalSkillsBase,
   resolveKimiHooksTomlDir,
   isRegisteredRuntimeId,
@@ -422,7 +423,9 @@ const GSD_WINDSURF_HOOK_SCRIPTS = hooksSurface.GSD_WINDSURF_HOOK_SCRIPTS;
 // injection-patterns.js (#3504) is required by gsd-prompt-guard.js and
 // gsd-read-injection-scanner.js — the shared prompt-injection pattern list the
 // two guards require so their copies cannot drift.
-const GSD_HOOK_LIB_FILES = ['git-cmd.js', 'gsd-graphify-rebuild.sh', 'cursor-workspace.js', 'injection-patterns.js'];
+// invisible-chars.js (#6724) is required by the same two guards — the shared
+// invisible-character definition tests/invisible-char-parity.test.cjs holds to src/security.cts.
+const GSD_HOOK_LIB_FILES = ['git-cmd.js', 'gsd-graphify-rebuild.sh', 'cursor-workspace.js', 'injection-patterns.js', 'invisible-chars.js'];
 
 /**
  * Every file GSD stages under `hooks/lib/` (#5335). The install copies `hooks/dist/lib/` wholesale (and the
@@ -8623,6 +8626,36 @@ const RUNTIME_CONTENT_DISPATCH = {
 };
 
 /**
+ * #6747: whether `pathPrefix` (the install root as computePathPrefix derives it for a global
+ * install) is the runtime's own default home, ignoring every config-dir environment variable.
+ * `--config-dir`, COPILOT_HOME and the like make it differ.
+ */
+function isDefaultGlobalInstallRoot(runtime, pathPrefix) {
+  const defaultPrefix = computePathPrefix({
+    isGlobal: true,
+    isOpencode: hostBehaviorsFor(runtime).skipHomePrefixSubstitution === true,
+    isWindowsHost: process.platform === 'win32',
+    resolvedTarget: path.resolve(getDefaultGlobalConfigDir(runtime)).replace(/\\/g, '/'),
+    homeDir: os.homedir().replace(/\\/g, '/'),
+  });
+  return defaultPrefix === pathPrefix;
+}
+
+/**
+ * #6747: the profile workflow, for an install root that is not the default home. The source
+ * names the Claude default home; the generic rewrite then retargets every path below to the
+ * install root. `write-profile` gets the install root's USER-PROFILE.md (it would otherwise
+ * resolve the runtime's default home) and the refresh backup moves next to the profile. Pure.
+ */
+function retargetProfileWorkflowToInstallRoot(content) {
+  return content
+    .split('gsd_run query write-profile --input "$ANALYSIS_PATH" --json')
+    .join('gsd_run query write-profile --input "$ANALYSIS_PATH" --profile-path "$HOME/.claude/gsd-core/USER-PROFILE.md" --json')
+    .split('$HOME/.claude/USER-PROFILE.backup.md')
+    .join('$HOME/.claude/gsd-core/USER-PROFILE.backup.md');
+}
+
+/**
  * Recursively copy directory, replacing paths in .md files
  * Deletes existing destDir first to remove orphaned files from previous versions
  * @param {string} srcDir - Source directory
@@ -8724,6 +8757,14 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
       content = stampInstalledContent(content);
 
       content = filterRuntimeNotesForTarget(content, runtime);
+
+      // #6747: a GLOBAL install into a non-default root (--config-dir, COPILOT_HOME, CLAUDE_CONFIG_DIR…)
+      // has its profile workflow hand the install root's USER-PROFILE.md to write-profile, which
+      // would otherwise resolve the runtime's default home. A default global install and every
+      // --local install keep the source text, so they stay byte-identical.
+      if (isGlobal && !isDefaultGlobalInstallRoot(runtime, pathPrefix)) {
+        content = retargetProfileWorkflowToInstallRoot(content);
+      }
 
       if (!dispatch.mdSkipGenericRewrite) {
         // #4377: with a project-relative prefix, mask `${VAR:-default}` shell
@@ -9751,25 +9792,29 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
       console.log(`  ${green}✓${reset} Removed gsd-core/`);
     } else {
       const stagedProfile = stageUserArtifacts(gsdDir, USER_OWNED_ARTIFACTS, _gsdDirStagingRoot);
-      // Preserve the ORIGINAL truthy-content check exactly: an existing but
-      // EMPTY USER-PROFILE.md was (and still is) silently not restored —
-      // matching prior behavior byte-for-byte rather than widening scope.
-      const preservedProfile = stagedProfile.names.includes('USER-PROFILE.md')
-        ? fs.readFileSync(path.join(stagedProfile.filesDir, 'USER-PROFILE.md'), 'utf8')
-        : null;
+      // #6747: the staged batch can hold more than USER-PROFILE.md (its refresh backup is
+      // user-owned too, and a profile can be empty while the backup is not), so the batch
+      // is restored when ANY staged file has content. An all-empty batch is still not
+      // restored, exactly as an empty USER-PROFILE.md alone never was.
+      const stagedNames = stagedProfile.names;
+      const hasStagedContent = stagedNames.some(
+        (name) => fs.readFileSync(path.join(stagedProfile.filesDir, name), 'utf8').length > 0,
+      );
 
       fs.rmSync(gsdDir, { recursive: true });
       removedCount++;
       console.log(`  ${green}✓${reset} Removed gsd-core/`);
 
       // Restore user-generated files
-      if (preservedProfile) {
+      if (hasStagedContent) {
         try {
           restoreStagedUserArtifacts(gsdDir, stagedProfile);
           discardStagedUserArtifacts(stagedProfile);
-          console.log(`  ${green}✓${reset} Preserved gsd-core/USER-PROFILE.md`);
+          for (const name of stagedNames) {
+            console.log(`  ${green}✓${reset} Preserved gsd-core/${name}`);
+          }
         } catch (err) {
-          console.error(`  ${red}✗${reset} Failed to restore USER-PROFILE.md: ${err.message}`);
+          console.error(`  ${red}✗${reset} Failed to restore ${stagedNames.join(', ')}: ${err.message}`);
         }
       } else {
         // #2875 defect fix: same empty-file orphan leak as the legacy
@@ -11154,6 +11199,43 @@ function collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime }) {
 }
 
 /**
+ * #6747: the `{ prefix, root }` pairs for manifest keys whose files are written outside `installRoot`:
+ * the agents/ and skills/ kinds when the runtime's layout gives them a `home` override
+ * (Antigravity global -> $HOME/.gemini/config/{agents,skills}). Same resolution writeManifest uses to
+ * hash them. Empty when everything lives under the install root.
+ */
+function outOfRootManifestRoots(runtime, installRoot, scope) {
+  const roots = [];
+  const base = path.resolve(installRoot);
+  const outside = (dir) => {
+    const rel = path.relative(base, path.resolve(dir));
+    return rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel);
+  };
+  const agentsDir = _kindDestDirSafe(runtime, installRoot, scope, 'agents')
+    || _kindDestDirSafe(runtime, installRoot, scope, 'kimi-agents');
+  if (agentsDir && outside(agentsDir)) roots.push({ prefix: 'agents/', root: agentsDir });
+  let layout = null;
+  try { layout = resolveRuntimeArtifactLayout(runtime, installRoot, scope); } catch { layout = null; }
+  const skills = installEngine.manifestSkillsRedirect(runtime, layout, installRoot);
+  if (skills) roots.push({ prefix: skills.prefix, root: skills.root });
+  return roots;
+}
+
+/**
+ * The on-disk path of manifest key `relPath`: under `rootDir`, unless the key sits under one of
+ * `outOfRootRoots`' prefixes (#6747). Containment is checked on the redirected path; a key that
+ * would escape its root keeps the rootDir join (the caller's read fails and skips it).
+ */
+function resolveManifestKeyDiskPath(rootDir, relPath, outOfRootRoots) {
+  for (const { prefix, root } of outOfRootRoots) {
+    if (!relPath.startsWith(prefix)) continue;
+    const ref = resolveInstallRelativePath(root, relPath.slice(prefix.length));
+    if (ref) return ref.fullPath;
+  }
+  return path.join(rootDir, relPath);
+}
+
+/**
  * The two content rewrites install() runs on manifest-listed files AFTER the first writeManifest
  * (#5954): the Codex `@~/.claude/gsd-core/` include rewrite (#4667) and the Copilot / Antigravity /
  * Kimi include retarget (#5123, global installs only). Applied to `relPaths` under `rootDir` (the
@@ -11169,6 +11251,13 @@ function collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime }) {
  * against its project, which the converters already handle.
  */
 function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, installRoot }) {
+  // #6747: the retarget below must reach the manifest keys that live OUTSIDE the install root
+  // (Antigravity's global agents/ and skills/ in $HOME/.gemini/config), which reference
+  // gsd-core/ at the install root. Only the real install dir has such roots; a staging dir
+  // holds every key under itself.
+  const outOfRootRoots = (isGlobal && path.resolve(rootDir) === path.resolve(installRoot))
+    ? outOfRootManifestRoots(runtime, installRoot, 'global')
+    : [];
   let rewrittenAny = false;
   const behaviors = hostBehaviorsFor(runtime);
   const textTargets = relPaths.filter((relPath) => {
@@ -11205,7 +11294,7 @@ function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, instal
       homeDir: os.homedir(),
     });
     for (const relPath of textTargets) {
-      const retargetPath = path.join(rootDir, relPath);
+      const retargetPath = resolveManifestKeyDiskPath(rootDir, relPath, outOfRootRoots);
       let retargetContent;
       try {
         retargetContent = fs.readFileSync(retargetPath, 'utf8');
@@ -12084,6 +12173,15 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     if (!current.includes(hooksSurface.KIMI_HOOKS_TOML_MARKER_BEGIN)) {
       hooksSurface.resolveKimiConfigDestination(kimiConfigToml);
     }
+  }
+
+  // #6747: an install root inside the default home's gsd-core/ cannot have its includes retargeted
+  // unambiguously. Refuse it before the first file of this install is written. The check creates
+  // no entry for a default install; only a root that matches the default payload apart from case
+  // makes it create (and remove) one probe file to learn whether the volume ignores case.
+  if (isGlobal) {
+    const rootRefusal = runtimeArtifactConversion.installRootInsideDefaultPayloadError(hostBehaviorsFor(runtime), pathPrefix, { homeDir });
+    if (rootRefusal) throw new Error(rootRefusal);
   }
 
   // #5946: the Copilot instructions destinations sit outside the install-root symlink
@@ -16159,6 +16257,8 @@ module.exports = {
     writeNonClaudeDefaults,
     stripJsonComments,
     copyWithPathReplacement,
+    isDefaultGlobalInstallRoot,
+    retargetProfileWorkflowToInstallRoot,
   };
 
 // Main logic — only run when not loaded as a module for testing

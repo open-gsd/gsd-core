@@ -42,6 +42,7 @@ const INTERNAL_TOP_LEVEL_NAMES = new Set([
 ]);
 const USER_OWNED_PATHS = new Set([
   'gsd-core/USER-PROFILE.md',
+  'gsd-core/USER-PROFILE.backup.md',
   'commands/gsd/dev-preferences.md',
   'skills/gsd-dev-preferences/SKILL.md',
 ]);
