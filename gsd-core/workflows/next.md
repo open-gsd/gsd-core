@@ -274,9 +274,17 @@ If all plans in the current phase have summaries:
 If the current phase is complete and the next phase exists in ROADMAP:
 → Next action: `/gsd:discuss-phase <next-phase>`
 
-**Route 7: All phases complete → complete milestone**
-If all phases are complete:
-→ Next action: `/gsd:complete-milestone`
+**Route 7: All phases complete → audit, close gaps, or close**
+If all phases are complete, bind the current milestone and read its route:
+
+```bash
+GSD_WS="${GSD_WS:-}"
+MILESTONE_VERSION=$(gsd_run query init.milestone-op ${GSD_WS:+--ws=${GSD_WS##* }} --pick milestone_version)
+MILESTONE_ROUTE=$(gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick route)
+```
+
+→ `audit` or `close` (no audit, a stale one or an unreadable status routes to the audit; passed or tech debt to the close): Next action: `gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_command`
+→ `gap-closure`: no command is invoked. Show `gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_action` and STOP: closure phases need a target phase and a gap description that a bare `/gsd:phase --insert` cannot supply.
 
 **Route 8: Paused → resume**
 If this session's own handoff exists (`state sessions --pick paused` is `true`) or STATE.md shows paused_at (Gate 0):
@@ -351,6 +359,7 @@ Do not ask for confirmation — the whole point of `/gsd:progress --next` is zer
 **If `--auto` was passed:** after the determined command completes, automatically re-invoke `/gsd:progress --next --auto` (forwarding `--converge`/`--cross-ai` and any reviewer flags if they were originally passed) to continue chaining to the next step. Repeat until one of:
 - A milestone completes (`/gsd:complete-milestone` is reached)
 - A blocking decision is required (safety gate triggers, prior-phase completeness prompt, user input needed)
+- Route 7 returns `gap-closure` (the audit found gaps: show its `next_action` and stop; the user chooses where closure phases go)
 - An error or paused state is detected (a recorded pause, Gate 0, ends the chain at `/gsd:resume-work`)
 - A command in the chain printed `PLANNING STOPPED` (a research question needs a user ruling; `gsd-core/references/revision-loop.md`, Resolve): its plans stay on disk and are not executed, so do not re-invoke
 

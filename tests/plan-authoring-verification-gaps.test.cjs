@@ -123,7 +123,7 @@ describe('#4927 authored count/match gates are run before they ship', () => {
   });
 
   test('the planner points at that section from its grep-gate rule', () => {
-    assert.match(planner, /Grep gate hygiene[\s\S]{0,600}planner-verify-command-grounding|baseline/i);
+    assert.match(planner, /^\*\*Grep gate hygiene:\*\*[^\n]*planner-verify-command-grounding/im);
   });
 
   test('the plan checker runs read-only grep gates and treats the result as a finding', () => {
