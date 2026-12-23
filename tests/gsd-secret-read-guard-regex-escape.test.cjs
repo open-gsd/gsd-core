@@ -271,6 +271,10 @@ describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not 
     // perl's two-argument open runs or reads through these file operands.
     R`perl -ne 'print if /c\.env a/' "cat .env|"`,
     R`perl -ne 'print if /c\.env a/' "<.env"`,
+    R`perl -ne 'print if /c\.env a/' " .env"`,
+    R`perl -ne 'print if /c\.env a/' "+<.env"`,
+    R`perl -ne 'print if /c\.env a/' '+< .env'`,
+    R`perl -ne 'print if /c\.env a/' "+>.env"`,
   ];
   for (const cmd of blocks) {
     test(`still blocks ${JSON.stringify(cmd)}`, () => {
@@ -300,4 +304,13 @@ describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not 
     const cmd = `sed -n ${"'/a b/p' ".repeat(110000)}notes.txt`;
     assertAllowed(runHook(bash(cmd)), '110,000 patterns');
   });
+
+  // A trailing separator fails the whole-command match. Without the lookahead that ends each unquoted run, the
+  // match then tries every split of the letters and does not finish.
+  for (const end of [';', '|']) {
+    test(`a long word before a trailing ${end} is judged, and allowed`, () => {
+      const cmd = `sed ${'a'.repeat(60)}${end}`;
+      assertAllowed(runHook(bash(cmd)), cmd);
+    });
+  }
 });

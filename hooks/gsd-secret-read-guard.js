@@ -773,8 +773,8 @@ function namesSecretOperand(tok) {
 
 // #7173: a leading `/…/`, `s/…/` or `print if /…/` in a sed or `perl -e` script is a regex, not a path. It is set
 // aside only when the whole command is that one sed or perl command (LONE_SCRIPT_COMMAND_RE): no separator, pipe,
-// assignment or group, no redirect but `2>/dev/null` and `>&N`, no expansion outside single quotes. Each run of
-// characters is matched whole (the lookahead), so a long command cannot make the match backtrack.
+// assignment or group, no redirect but `2>/dev/null`, `>&N`, `<&N` and `>&-`, no `$` or backtick outside single
+// quotes, no braces. Each run of characters is matched whole (the lookahead), so a long command cannot backtrack.
 const LONE_SCRIPT_COMMAND_RE = /^\s*(?:[\w.-]*\/)*(?:sed|perl)(?:[ \t]+(?:2>[ \t]*\/dev\/null|[0-9]?[<>]&[0-9-]|(?:'[^']*'|"[^"\\$`]*(?:\\.[^"\\$`]*)*"|\\.|[^\s'"\\$`;&|<>(){}#]+(?![^\s'"\\$`;&|<>(){}#]))+))*\s*$/;
 const SCRIPT_PATTERN_RE = /^(s|print if )?\/(?:\\.|[^\\/\n'"`$@{};&|<>])*\//;
 const SUBSTITUTE_REST_RE = /^[\w-]*\/[gimpsxIM0-9]*$/; // a one-word replacement; flags without `e` or `w`
@@ -787,7 +787,9 @@ function withoutScriptPattern(base, text) {
   const closed = lead === 's' ? SUBSTITUTE_REST_RE.test(rest) : rest === '' || (!lead && base === 'sed' && /^[dp]$/.test(rest));
   return closed ? `${lead || ''}//${rest}` : text;
 }
-const PERL_OPEN_RE = /^\s*[<>|]|\|\s*$/; // a file operand perl's two-argument `open` runs or reads through
+// A file operand perl's two-argument `open` does not take as a plain name: it trims blanks and reads a leading
+// `+<`, `<`, `>` or `|` or a trailing `|` as a mode.
+const PERL_OPEN_RE = /^[\s+<>|]|\|\s*$/;
 
 // The switches that neither add script text nor run code; the second of each pair takes the script after it.
 const SED_SWITCHES = [/^-(?:[nrEszu]+|i[A-Za-z0-9._]*)$/, /^-[nrEszu]*e$/];
