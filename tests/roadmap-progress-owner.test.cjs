@@ -106,6 +106,17 @@ describe('#5761 owner: where the Progress table is', () => {
     assert.notEqual(findProgressSection(` # Progress\n\n${REAL}`, { levels: [1, 2] }), null);
   });
 
+  test('a ## Progress heading inside an HTML comment is no heading; a `<!--` inside a fence is no comment', () => {
+    const commented = '<!--\n## Progress\n\nexample\n-->\n';
+    const real = `## Progress\n\n${REAL}`;
+    for (const content of [`${commented}\n${real}`, `${real}\n${commented}`, `\`\`\`md\n<!--\n\`\`\`\n\n${real}`]) {
+      const section = findProgressSection(content);
+      assert.equal(section?.start, content.lastIndexOf('## Progress\n\n|'), content);
+    }
+    assert.equal(findProgressSection(commented), null);
+    assert.equal(findProgressSection(commented, { active: { start: 0, end: commented.length } }), null);
+  });
+
   // The workstream inventory always read a milestone table that sits outside an existing
   // `## Progress` section; the section-scoped default (derive, state contract) still does not.
   test("sectionMiss: 'document' reads a table outside a table-less Progress section; the default does not", () => {

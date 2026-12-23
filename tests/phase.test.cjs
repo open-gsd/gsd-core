@@ -20252,6 +20252,31 @@ ${HEADER}
     assert.deepEqual(stateJsonPhases().map(([n]) => n), ['1', '3.1']);
   });
 
+  for (const [command, act, row] of [
+    ['phase complete', () => complete('3'), /^\| 3\. C \| v4\.0 \| 1\/1 \| Complete /m],
+    ['phase insert', () => run('phase insert 3 Gate'), /^\| 3\.1\. Gate \|/m],
+    ['phase add', () => run('phase add Extra'), /^\| \d+\. Extra \|/m],
+  ]) {
+    test(`[commented table] ${command} writes the real table and leaves the commented one`, () => {
+      const comment = `<!--\n${progress(true, [['99. Example', 'v9.0']])}-->\n`;
+      current(progress(true, [['1. A', 'v4.0']]) + V4 + comment);
+      act();
+      const [before, after] = read().split('<!--\n');
+      assert.match(before.split('## v4.0 Current')[0], row);
+      assert.equal(`<!--\n${after}`, comment);
+    });
+  }
+
+  for (const withColumn of [true, false]) {
+    test(`[commented table] a commented-out Progress section, ${withColumn ? 'with' : 'without'} a Milestone column, takes no row from insert or add`, () => {
+      const comment = `<!--\n${progress(withColumn, [['99. Example', 'v9.0']])}-->\n`;
+      current(V4 + comment);
+      assert.equal(run('phase insert 3 Gate').progress_table, 'not updated');
+      assert.equal(run('phase add Extra').progress_table, 'not updated');
+      assert.equal(`<!--\n${read().split('<!--\n')[1]}`, comment);
+    });
+  }
+
   test('[property] progressWriteRange takes the current milestone\'s table, never one whose rows all name its own other milestone', () => {
     const { progressWriteRange } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
     const { progressSections, locateRoadmapProgress } = require('../gsd-core/bin/lib/roadmap-progress.cjs');

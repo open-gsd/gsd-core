@@ -417,14 +417,15 @@ export function progressRowPhaseId(line: string, options: ParseProgressPhaseCell
 
 /**
  * The Progress section of `content`: the first level-2 heading (`levels` widens
- * this) outside fenced code whose text starts with the word `Progress`, up to
- * the next level-1/2 heading. Null when the document has no such heading.
+ * this) outside fenced code and HTML comments whose text starts with the word
+ * `Progress`, up to the next level-1/2 heading. Null when there is no such heading.
  */
 export function findProgressSection(content: string, options: FindProgressSectionOptions = {}): ProgressSectionRange | null {
   const headings = tokenizeHeadings(content);
   const { active, exclude, levels = [2] } = options;
+  const commented = content.includes('<!--') ? commentedLineStarts(content) : null;
   const isProgress = (h: HeadingToken): boolean =>
-    levels.includes(h.level) && isProgressHeadingTitle(h.text) && !(exclude && exclude(h.offset));
+    levels.includes(h.level) && isProgressHeadingTitle(h.text) && !commented?.has(h.offset) && !(exclude && exclude(h.offset));
   // #5553: with an active-milestone range, the first Progress heading INSIDE it wins over an
   // earlier one (a shipped plain section's own table); with none in range, the first overall.
   const inActive = active ? headings.findIndex((h) => isProgress(h) && h.offset >= active.start && h.offset < active.end) : -1;
@@ -453,11 +454,10 @@ export function editRoadmapProgress(
   return editHeadingSlice(content, section, edit);
 }
 
-/** Each level-2 Progress section of `roadmap` in document order (after the first, none inside an HTML comment); `at` is its heading's offset. */
+/** Each level-2 Progress section of `roadmap` in document order; `at` is its heading's offset. */
 export function progressSections(roadmap: string): { at: number; text: string }[] {
-  const commented = commentedLineStarts(roadmap);
-  return tokenizeHeadings(roadmap).filter((h) => h.level === 2 && isProgressHeadingTitle(h.text)).filter((h, i) => i === 0 || !commented.has(h.offset)).flatMap((h) => {
-    const section = findProgressSection(roadmap, { active: { start: h.offset, end: h.offset + 1 } });
+  return tokenizeHeadings(roadmap).filter((h) => h.level === 2 && isProgressHeadingTitle(h.text)).flatMap((h) => {
+    const section = findProgressSection(roadmap, { exclude: (offset) => offset !== h.offset });
     return section ? [{ at: h.offset, text: roadmap.slice(section.start, section.end) }] : [];
   });
 }
