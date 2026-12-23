@@ -397,7 +397,7 @@ const assert = require('node:assert/strict');
 
 There are two approved cleanup patterns. Choose the one that fits the situation.
 
-**Pattern 1 — Shared fixtures (`beforeEach`/`afterEach`):** Use when all tests in a `describe` block share identical setup and teardown. This is the most common case.
+**Pattern 1 — Shared fixtures (`beforeEach`/`afterEach`):** Use when all tests in a `describe` block share identical setup and teardown. This is the most common case. A fixture built once in `before()` or at module scope is instead cleaned in `after()`.
 
 ```javascript
 // GOOD — shared setup/teardown with hooks
@@ -459,7 +459,7 @@ const { createTempProject, createTempGitProject, createTempDir, cleanup, runGsdT
 | `createTempProject(prefix?)` | tmpDir with `.planning/phases/` | Testing GSD tools that need planning structure |
 | `createTempGitProject(prefix?)` | Same + git init + initial commit | Testing git-dependent features |
 | `createTempDir(prefix?)` | Bare temp directory | Testing features that don't need `.planning/` |
-| `cleanup(tmpDir)` | Removes directory recursively | Always use in `afterEach` |
+| `cleanup(tmpDir)` | Removes directory recursively | A per-test directory: in `afterEach` or `t.after()`. A fixture built in `before()` or at module scope: in `after()` |
 | `runGsdTools(args, cwd, env?)` | Runs a gsd-tools command in the test process (no child process) | Testing CLI commands |
 | `await runGsdToolsAsync(args, cwd, env?)` | The same, for any command including the asynchronous ones | Testing `capability`, `review-lane`, `websearch` and the other commands `runGsdTools` refuses |
 | `runGsdToolsProcess(args, cwd, env?)` | Runs the same command in a spawned `node gsd-tools.cjs` | Testing the process boundary itself, from a `*.process.test.cjs` file |
