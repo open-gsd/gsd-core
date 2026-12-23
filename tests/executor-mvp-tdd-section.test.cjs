@@ -305,7 +305,17 @@ describe('bug #4254: sequential executor supplied-root pin', () => {
   const shellQuote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
 
   function composeGuard(pinQuotedLiteral) {
-    return extractPinGuard().replace("PINNED_ROOT='{PINNED_ROOT}'", `PINNED_ROOT=${pinQuotedLiteral}`);
+    return extractPinGuard().replace(/^PINNED_ROOT=.*$/m, () => `PINNED_ROOT=${pinQuotedLiteral}`);
+  }
+
+  // A replace-all of the placeholder token, as a `sed s///g` or an editor does it.
+  function runGloballySubstitutedGuard(cwd, value) {
+    return runHook('-c', [extractPinGuard().split('{PINNED_ROOT}').join(value)], {
+      interpreter: 'bash',
+      cwd,
+      timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    });
   }
 
   // Run the composed guard in `cwd`; `probe` (optional bash line) runs only if
@@ -483,6 +493,38 @@ describe('bug #4254: sequential executor supplied-root pin', () => {
       assert.equal(res.exitCode, 0, `quoted metacharacter pin must match its checkout:\n${res.stderr}`);
       assert.equal(fs.existsSync(path.join(lane, 'PWNED')), false, 'command substitution in the pin must not execute');
       assert.equal(fs.existsSync(marker), true);
+    } finally {
+      cleanup(primary);
+    }
+  });
+
+  test('#6995: the guard holds the placeholder token exactly once', () => {
+    assert.equal(extractPinGuard().split('{PINNED_ROOT}').length - 1, 1);
+  });
+
+  test('#6995: a global placeholder replace passes in the pinned root and halts as root-mismatch elsewhere', () => {
+    const { primary, lane } = makeOrchestratorLane('gsd-6995-global-');
+    const other = createTempGitProject('gsd-6995-other-');
+    try {
+      const realLane = fs.realpathSync(lane).replace(/\\/g, '/');
+      const match = runGloballySubstitutedGuard(lane, shellQuote(realLane));
+      assert.equal(match.exitCode, 0, `global replace must yield a working guard:\n${match.stderr}`);
+      const mismatch = runGloballySubstitutedGuard(other, shellQuote(realLane));
+      assert.equal(mismatch.exitCode, 1);
+      assert.match(mismatch.stderr, /Guard stage: root-mismatch/);
+    } finally {
+      cleanup(other);
+      cleanup(primary);
+    }
+  });
+
+  test('#6995: a global replace with a quoted root holding a space and a quote passes', () => {
+    const { primary, lane } = makeOrchestratorLane('gsd-6995-quoted-');
+    try {
+      const spaced = path.join(primary, "q' x");
+      fs.symlinkSync(lane, spaced, 'junction');
+      const res = runGloballySubstitutedGuard(lane, shellQuote(spaced));
+      assert.equal(res.exitCode, 0, `quoted root must survive a global replace:\n${res.stderr}`);
     } finally {
       cleanup(primary);
     }
