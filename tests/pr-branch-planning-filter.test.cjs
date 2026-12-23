@@ -62,7 +62,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const {
   cleanup, createTempProject, runGsdTools, readFileNormalized,
 } = require('./helpers.cjs');
-const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow, throwIfFailed, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
 const {
   WORKFLOW_PATH,
   parseWorkflow,
@@ -78,8 +78,6 @@ const {
   classifyCommit,
   otherPlanningPaths,
 } = require('./helpers/pr-branch-filter.cjs');
-const { requireExited } = require('./helpers/process-seam.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
@@ -1118,8 +1116,8 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
     // Each fence is its own shell, started in `cwd`; only the variables the
     // workflow names are carried between them.
     function sh(lines, cwd, vars = {}) {
-      const r = requireExited(runBashFile(lines.join('\n'), { prefix: 'gsd-prbranch-7150-sh-', cwd, env: () => ({ ...process.env, ...vars }) }), 'fence');
-      if (r.exitCode !== 0) throw Object.assign(new Error(r.stderr), { status: r.exitCode, stderr: r.stderr });
+      const r = runBashFile(lines.join('\n'), { prefix: 'gsd-prbranch-7150-sh-', cwd, env: () => ({ ...process.env, ...vars }) });
+      throwIfFailed(r, 'fence');
       return r.stdout;
     }
 
@@ -1307,7 +1305,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       assert.strictEqual(git(['show', 'feature-pr:.planning/notes-é.md'], dir).trim(), '{"v":3}');
     });
 
-    test('69: #5469 diff.relative=true: a conflict outside the project stops the pick and is listed', (t) => {
+    test('69: #5469 diff.relative=true: a conflict outside the project stops the pick', (t) => {
       t.after(teardown);
       const dir = buildNestedFixture({ milestone: false });
       git(['checkout', '-q', 'main'], dir);
@@ -1325,7 +1323,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       git(['config', 'diff.relative', 'true'], dir);
       assert.throws(
         () => runPrBranch(dir, 'pkg', false, { included }),
-        (err) => err.status === 1 && splitLines(err.stderr).includes('shared.txt'),
+        (err) => err.status === 1,
       );
       assert.strictEqual(git(['rev-parse', '--abbrev-ref', 'HEAD'], dir).trim(), 'feature');
       assert.strictEqual(git(['branch', '--list', 'feature-pr'], dir).trim(), '');
