@@ -75,11 +75,14 @@ interface RouteStateCommandOptions {
 
 function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateCommandOptions): void {
   const parsePlans = (plans: string | null | undefined): number | null => {
-    if (plans != null && !/^\d+$/.test(plans)) {
+    if (plans == null) return null;
+    // A digit string above Number.MAX_SAFE_INTEGER would be stored as a different number.
+    const count = /^\d+$/.test(plans) ? Number(plans) : NaN;
+    if (!Number.isSafeInteger(count)) {
       error('Invalid --plans value. Expected a non-negative integer.', ERROR_REASON.USAGE);
       return null;
     }
-    return plans == null ? null : Number.parseInt(plans, 10);
+    return count;
   };
   // #7011: the two phase verbs refuse a repeated or valueless --plans; other verbs' parsing is unchanged.
   const phaseSpec = {

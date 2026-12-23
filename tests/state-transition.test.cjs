@@ -5509,11 +5509,13 @@ describe('regressions (#7116): a negative --plans count is refused', () => {
       });
     }
 
-    // #7011: --plans takes one whole number, once.
+    // #7011: --plans takes one whole number, once, no larger than Number.MAX_SAFE_INTEGER.
+    // The `-1` and `--plans=3 --plans 4` rows are controls: they also pass on the base.
     const WHOLE = /^Invalid --plans value\. Expected a non-negative integer\.$/;
     const TWICE = /^--plans given more than once$/;
     for (const [plansArgs, message] of [
       ...['3.5', '3x', '0x3', '1e2', ' 3', '3 ', '+3', '3\n', '-1'].map((v) => [['--plans', v], WHOLE]),
+      ...['9007199254740992', '9'.repeat(23)].map((v) => [['--plans', v], WHOLE]),
       [['--plans'], WHOLE],
       [['--plans', '--name', 'x'], WHOLE],
       [['--plans', ''], WHOLE],
@@ -5535,6 +5537,12 @@ describe('regressions (#7116): a negative --plans count is refused', () => {
       const { result, content } = run(verb, verbArgs, ['--plans', '007'], t);
       assert.equal(result.success, true, result.error);
       assert.equal(stateExtractField(content, 'Total Plans in Phase'), '7');
+    });
+
+    test(`#7011: state ${verb} --plans 9007199254740991 is stored exactly`, (t) => {
+      const { result, content } = run(verb, verbArgs, ['--plans', '9007199254740991'], t);
+      assert.equal(result.success, true, result.error);
+      assert.equal(stateExtractField(content, 'Total Plans in Phase'), '9007199254740991');
     });
   }
 });
