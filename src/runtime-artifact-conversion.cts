@@ -721,17 +721,39 @@ function convertClaudeCommandToKimiSkill(content, skillName, _runtime = null, cm
  * workflows to AI agents"). The invocation prefix is `/skill:<name>`,
  * identical to Python kimi-cli.
  *
- * Today the output is byte-identical to `convertClaudeCommandToKimiSkill`
- * (the Python kimi-cli converter) because both products consume the same
- * Agent Skills format + `/skill:` invocation. The distinct function name
- * lets a future divergence land cleanly if Kimi Code's skill format evolves
- * independently of Python kimi-cli.
+ * The output matches `convertClaudeCommandToKimiSkill` (the Python kimi-cli
+ * converter, same Agent Skills format + `/skill:` invocation) except for the
+ * two skills below that name Claude Code's own runtime (#6979).
  *
  * Registered as `convertClaudeCommandToKimiCodeSkill` in the capabilities/
  * kimi-code/capability.json `artifactLayout` `converter` field (#2454 PR 2).
  */
 function convertClaudeCommandToKimiCodeSkill(content, skillName, _runtime = null, cmdNames = null) {
-  return convertClaudeCommandToKimiSkill(content, skillName, _runtime, cmdNames);
+  const skill = convertClaudeCommandToKimiSkill(content, skillName, _runtime, cmdNames);
+  const name = normalizeKimiSkillName(skillName);
+  if (name === 'gsd-surface') return retargetSurfaceSkillToKimiCode(skill);
+  // Autopause is Claude Code only: never run a hook found under either install root.
+  if (name === 'gsd-autopause') return skill.replace(/^if \[ -z "\$AP_HOOK" \]; then .*$/m, 'echo "autopause=unavailable"');
+  return skill;
+}
+
+/**
+ * gsd-surface names its runtime id and config dir in code (#6979). The `$HOME/.claude`
+ * written here is retargeted to the real install root by the `contentRewriteProfile` pass.
+ */
+function retargetSurfaceSkillToKimiCode(skill: string): string {
+  return skill
+    .replace("const runtime = 'claude';", "const runtime = 'kimi-code';")
+    .replace(
+      "process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')",
+      () => '"$HOME/.claude".replace(/^\\$HOME(?=\\/)/, () => os.homedir())',
+    )
+    .replace('"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"', () => '"$HOME/.claude"')
+    .replace('# Claude Code — global install', '# Kimi Code — global install')
+    .replace('base Claude config directory', 'base Kimi Code config directory')
+    .replace('`claude global` layout', '`kimi-code global` layout')
+    .replace(' as `process.env.CLAUDE_CONFIG_DIR || ~/.claude`', '')
+    .replace(/\n\nAll paths can be overridden by reading the `CLAUDE_CONFIG_DIR` env var if set\./, '');
 }
 
 /**

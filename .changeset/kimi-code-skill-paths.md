@@ -2,4 +2,4 @@
 type: Fixed
 pr: 0
 ---
-**Kimi Code skills load GSD files from the Kimi Code install** — a global install left `~/.claude/` paths in the generated skills and warned about unreplaced references; they now name the default or selected Kimi Code directory. (#6979)
+**Kimi Code skills use the Kimi Code install** — the generated skills named `~/.claude/` paths, and `gsd-surface` loaded and re-staged Claude Code's files. Both now use the default or selected Kimi Code directory, with includes in the `~/` form Kimi Code expands. (#6979)
