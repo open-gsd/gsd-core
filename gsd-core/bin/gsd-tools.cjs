@@ -1001,12 +1001,6 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }
   }
 
-  // Every flag providerAvailability reads; loadConfig must return each one.
-  const RESEARCH_PROVIDER_CONFIG_KEYS = [
-    'exa_search', 'tavily_search', 'brave_search', 'firecrawl', 'ref_search', 'perplexity',
-    'jina', 'serply_search', 'keenable_search', 'webrouter_search', 'tinyfish_search',
-  ];
-
   function routeResearchPlan({ args, cwd, raw, ctx }) {
     const { input: inputPath } = parseNamedArgsOrExit(args, specFor('research-plan'), error);
     const researchProvider = require('./lib/research-provider.cjs');
@@ -1028,7 +1022,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     let projectConfig = {};
     try { projectConfig = (require('./lib/config-loader.cjs').loadConfigResolved(ctx, { persist: false }) || {}).config || {}; } catch { projectConfig = {}; }
     const projectFlags = {};
-    for (const key of RESEARCH_PROVIDER_CONFIG_KEYS) {
+    for (const key of researchProvider.PROVIDER_CONFIG_KEYS) {
       if (projectConfig[key] !== undefined && projectConfig[key] !== null) projectFlags[key] = projectConfig[key];
     }
     const inputFlags = {};

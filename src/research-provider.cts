@@ -196,6 +196,12 @@ function classifyConfidence(input: ClassifyConfidenceInput): ConfidenceLevel {
 // Cycle 5: providerAvailability
 // ---------------------------------------------------------------------------
 
+// Config keys providerAvailability reads; research-plan loads them from project config.
+const PROVIDER_CONFIG_KEYS: readonly string[] = Object.freeze([
+  'exa_search', 'tavily_search', 'brave_search', 'firecrawl', 'ref_search', 'perplexity',
+  'jina', 'serply_search', 'keenable_search', 'webrouter_search', 'tinyfish_search',
+]);
+
 function providerAvailability(config?: ProviderAvailabilityConfig): Record<string, boolean> {
   const cfg = config ?? {};
   return {
@@ -291,4 +297,4 @@ function planResearch(options: PlanResearchOptions): PlanResearchResult {
 // Exports
 // ---------------------------------------------------------------------------
 
-export = { PROVIDER_WATERFALL, classifyConfidence, providerAvailability, planResearch };
+export = { PROVIDER_WATERFALL, PROVIDER_CONFIG_KEYS, classifyConfidence, providerAvailability, planResearch };

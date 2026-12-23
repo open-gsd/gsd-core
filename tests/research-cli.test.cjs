@@ -600,8 +600,10 @@ describe('research-plan: provider flags from the project config', () => {
 
   test('every other provider flag is read from the project config too', async () => {
     assert.equal(await planWebProvider({ serply_search: true }), 'serply');
-    assert.equal(await planWebProvider({ keenable_search: true, webrouter_search: true }), 'keenable');
-    assert.equal(await planWebProvider({ tavily_search: true, perplexity: true }), 'tavily');
+    assert.equal(await planWebProvider({ keenable_search: true }), 'keenable');
+    assert.equal(await planWebProvider({ webrouter_search: true }), 'webrouter');
+    assert.equal(await planWebProvider({ perplexity: true }), 'perplexity');
+    assert.equal(await planWebProvider({ tavily_search: 'tvly-0123456789' }), 'tavily');
     assert.equal(await planWebProvider({ firecrawl: true }, undefined, 'scrape'), 'firecrawl');
     assert.equal(await planWebProvider({ jina: false }, undefined, 'scrape'), 'websearch');
     assert.equal(await planWebProvider({}, undefined, 'scrape'), 'jina');
@@ -609,5 +611,23 @@ describe('research-plan: provider flags from the project config', () => {
 
   test('no flag anywhere keeps web questions on websearch', async () => {
     assert.equal(await planWebProvider({}), 'websearch');
+  });
+});
+
+describe('loadConfig returns every research provider flag (#7186)', () => {
+  test('each key providerAvailability reads comes back from .planning/config.json', () => {
+    const tmpDir = makeTempDir();
+    try {
+      const { PROVIDER_CONFIG_KEYS } = require('../gsd-core/bin/lib/research-provider.cjs');
+      const { loadConfigResolved } = require('../gsd-core/bin/lib/config-loader.cjs');
+      const saved = Object.fromEntries(PROVIDER_CONFIG_KEYS.map((key) => [key, true]));
+      fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify(saved));
+      const { config } = loadConfigResolved(resolveProjectContext(tmpDir), { persist: false });
+      assert.equal(PROVIDER_CONFIG_KEYS.length, 11);
+      for (const key of PROVIDER_CONFIG_KEYS) assert.equal(config[key], true, key);
+    } finally {
+      cleanup(tmpDir);
+    }
   });
 });
