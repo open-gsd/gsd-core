@@ -522,6 +522,51 @@ describe('baseline shape parity across the two benchmark scripts (#6904)', () =>
       assert.notStrictEqual(reportFor(skipped), reportFor(drifted));
     });
 
+    test(`${name}: the drift report covers a baseline entry with a missing or unreadable count, live or removed`, (t) => {
+      const tmp = createTempDir('gsd-bench-unreadable-');
+      t.after(() => cleanup(tmp));
+      const live = mod.buildReport();
+      const clean = mod.toBaseline(live);
+      const baselinePath = path.join(tmp, 'baseline.json');
+      const reportFor = (items) => {
+        fs.writeFileSync(baselinePath, JSON.stringify({ ...clean, [itemsKey]: items }));
+        return mod.formatDriftReport(baselinePath, live);
+      };
+      const cleanReport = reportFor(clean[itemsKey]);
+      const [first, ...rest] = Object.keys(clean[itemsKey]);
+      const objectCount = { offTokens: { toString: 1, valueOf: 1 }, onTokens: 1, reductionPct: 0 };
+
+      const removed = reportFor({ ...clean[itemsKey], 'retired-item': null });
+      assert.notStrictEqual(removed, cleanReport);
+      for (const entry of [false, 0, '', 'x', [1], objectCount]) {
+        assert.strictEqual(reportFor({ ...clean[itemsKey], 'retired-item': entry }), removed);
+      }
+      // `constructor` is a name every plain object inherits, so it is not a live item either.
+      assert.strictEqual(reportFor({ ...clean[itemsKey], constructor: null }), removed.replaceAll('retired-item', 'constructor'));
+
+      const unreadable = reportFor({ ...clean[itemsKey], [first]: null });
+      assert.strictEqual(reportFor({ ...clean[itemsKey], [first]: objectCount }), unreadable);
+      const withoutFirst = Object.fromEntries(rest.map((key) => [key, clean[itemsKey][key]]));
+      assert.notStrictEqual(reportFor(withoutFirst), unreadable, 'an entry with an unreadable count is not reported as new');
+    });
+
+    test(`${name}: property: the drift report never throws, whatever JSON the baseline's items hold`, (t) => {
+      const tmp = createTempDir('gsd-bench-any-json-');
+      t.after(() => cleanup(tmp));
+      const baselinePath = path.join(tmp, 'baseline.json');
+      const items = { alpha: { offTokens: 10, onTokens: 5, reductionPct: 50 } };
+      const live = { label: mod.buildReport().label, [itemsKey]: items, aggregate: mod.computeAggregate(items) };
+      const itemKey = fc.oneof(fc.constantFrom('alpha', '__proto__', 'constructor', 'toString'), fc.string());
+      const anyCount = fc.oneof(fc.nat(), fc.constant({ toString: 1, valueOf: 1 }), fc.jsonValue());
+      const anyEntry = fc.oneof(fc.record({ offTokens: anyCount, onTokens: anyCount, reductionPct: anyCount }), fc.jsonValue());
+      fc.assert(
+        fc.property(fc.oneof(fc.dictionary(itemKey, anyEntry), fc.jsonValue()), (baselineItems) => {
+          fs.writeFileSync(baselinePath, JSON.stringify({ label: live.label, [itemsKey]: baselineItems }));
+          assert.strictEqual(typeof mod.formatDriftReport(baselinePath, live), 'string');
+        }),
+      );
+    });
+
     test(`${name}: deriving the baseline aggregate skips entries without finite counts`, () => {
       const items = JSON.parse(
         '{"a":{"offTokens":10,"onTokens":5},"b":null,"c":"x","d":{"offTokens":"1","onTokens":1},' +

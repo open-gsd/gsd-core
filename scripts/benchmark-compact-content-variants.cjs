@@ -194,6 +194,19 @@ function deriveBaselineAggregate(baselinePairs) {
 }
 
 /**
+ * A baseline entry whose three counts are numbers or strings, or `null`: a hand-edited
+ * entry can be empty, or hold anything else JSON allows.
+ *
+ * @param {unknown} entry
+ * @returns {{offTokens: number|string, onTokens: number|string, reductionPct: number|string} | null}
+ */
+function readableEntry(entry) {
+  if (!entry) return null;
+  const counts = [entry.offTokens, entry.onTokens, entry.reductionPct];
+  return counts.every((count) => typeof count === 'number' || typeof count === 'string') ? entry : null;
+}
+
+/**
  * Format a human-readable drift summary between a (possibly missing/invalid)
  * committed baseline and a freshly-computed live report. Never throws.
  * @param {string} baselinePath
@@ -240,14 +253,16 @@ function formatDriftReport(baselinePath, live) {
   }
 
   for (const name of [...allNames].sort()) {
-    const b = baselinePairs[name];
-    const l = livePairs[name];
-    if (!b) {
+    const b = readableEntry(baselinePairs[name]);
+    const l = Object.hasOwn(livePairs, name) ? livePairs[name] : null;
+    if (!l) {
       anyDrift = true;
-      lines.push(`DRIFT: pair "${name}" is new (not in committed baseline) — live off=${l.offTokens} on=${l.onTokens} reduction=${l.reductionPct}%`);
-    } else if (!l) {
+      const was = b ? `off=${b.offTokens} on=${b.onTokens} reduction=${b.reductionPct}%` : 'entry has a missing or unreadable count';
+      lines.push(`DRIFT: pair "${name}" was removed (present in committed baseline, not found live) — baseline ${was}`);
+    } else if (!b) {
       anyDrift = true;
-      lines.push(`DRIFT: pair "${name}" was removed (present in committed baseline, not found live) — baseline off=${b.offTokens} on=${b.onTokens} reduction=${b.reductionPct}%`);
+      const why = Object.hasOwn(baselinePairs, name) ? 'has a missing or unreadable count in the committed baseline' : 'is new (not in committed baseline)';
+      lines.push(`DRIFT: pair "${name}" ${why} — live off=${l.offTokens} on=${l.onTokens} reduction=${l.reductionPct}%`);
     } else if (b.offTokens !== l.offTokens || b.onTokens !== l.onTokens || b.reductionPct !== l.reductionPct) {
       anyDrift = true;
       lines.push(

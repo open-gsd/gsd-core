@@ -258,6 +258,19 @@ function deriveBaselineAggregate(baselineSplits) {
 }
 
 /**
+ * A baseline entry whose three counts are numbers or strings, or `null`: a hand-edited
+ * entry can be empty, or hold anything else JSON allows.
+ *
+ * @param {unknown} entry
+ * @returns {{offTokens: number|string, onTokens: number|string, reductionPct: number|string} | null}
+ */
+function readableEntry(entry) {
+  if (!entry) return null;
+  const counts = [entry.offTokens, entry.onTokens, entry.reductionPct];
+  return counts.every((count) => typeof count === 'number' || typeof count === 'string') ? entry : null;
+}
+
+/**
  * Format a human-readable drift summary between a (possibly missing/invalid)
  * committed baseline and a freshly-computed live report. Never throws — a
  * missing or unparseable baseline is reported as "no baseline found" /
@@ -308,14 +321,16 @@ function formatDriftReport(baselinePath, live) {
   }
 
   for (const name of [...allNames].sort()) {
-    const b = baselineSplits[name];
-    const l = liveSplits[name];
-    if (!b) {
+    const b = readableEntry(baselineSplits[name]);
+    const l = Object.hasOwn(liveSplits, name) ? liveSplits[name] : null;
+    if (!l) {
       anyDrift = true;
-      lines.push(`DRIFT: split "${name}" is new (not in committed baseline) — live off=${l.offTokens} on=${l.onTokens} reduction=${l.reductionPct}%`);
-    } else if (!l) {
+      const was = b ? `off=${b.offTokens} on=${b.onTokens} reduction=${b.reductionPct}%` : 'entry has a missing or unreadable count';
+      lines.push(`DRIFT: split "${name}" was removed (present in committed baseline, not found live) — baseline ${was}`);
+    } else if (!b) {
       anyDrift = true;
-      lines.push(`DRIFT: split "${name}" was removed (present in committed baseline, not found live) — baseline off=${b.offTokens} on=${b.onTokens} reduction=${b.reductionPct}%`);
+      const why = Object.hasOwn(baselineSplits, name) ? 'has a missing or unreadable count in the committed baseline' : 'is new (not in committed baseline)';
+      lines.push(`DRIFT: split "${name}" ${why} — live off=${l.offTokens} on=${l.onTokens} reduction=${l.reductionPct}%`);
     } else if (b.offTokens !== l.offTokens || b.onTokens !== l.onTokens || b.reductionPct !== l.reductionPct) {
       anyDrift = true;
       lines.push(
