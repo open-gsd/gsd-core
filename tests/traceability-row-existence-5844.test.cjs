@@ -81,11 +81,13 @@ describe('#5844 traceabilityRowExists', () => {
     assert.match(write.value, /\| KNOWN-01 \| Phase 1 \| Complete \|/);
   });
 
-  test('hasRequirementTable follows the same scope: a bare ID table binds only with a Status column, or under the heading (#6651)', () => {
+  test('hasRequirementTable follows the same scope: a bare ID table binds only with a Status column and a checkbox requirement, or under the heading (#6651)', () => {
     const decisions = ['# Requirements', '', '## Decisions', '', '| ID | Decision |', '|---|---|', '| D-1 | use X |', ''].join('\n');
     assert.strictEqual(markdownTable.hasRequirementTable(decisions), false);
-    const idStatus = ['# Requirements', '', '| ID | Phase | Status |', '|---|---|---|', '| KNOWN-01 | 1 | Pending |', ''].join('\n');
-    assert.strictEqual(markdownTable.hasRequirementTable(idStatus), true);
+    // #6651 r10: outside the heading a generic header is evidence only when an ID cell names a checkbox requirement.
+    const idStatus = ['# Requirements', '', '| ID | Phase | Status |', '|---|---|---|', '| KNOWN-01 | 1 | Pending |', ''];
+    assert.strictEqual(markdownTable.hasRequirementTable(idStatus.join('\n')), false);
+    assert.strictEqual(markdownTable.hasRequirementTable(['- [ ] **KNOWN-01**: a thing', '', ...idStatus].join('\n')), true);
     const unnamedUnderHeading = doc(['| Feature | Phase | Status |', '|---|---|---|', '| KNOWN-01 | 1 | Pending |']);
     assert.strictEqual(markdownTable.hasRequirementTable(unnamedUnderHeading), true);
     const unnamedNoHeading = ['# Requirements', '', '| Feature | Phase | Status |', '|---|---|---|', '| KNOWN-01 | 1 | Pending |', ''].join('\n');
@@ -103,8 +105,9 @@ describe('#5844 traceabilityRowExists', () => {
       '```', '| Requirement | Phase | Status |', '|---|---|---|', '| KNOWN-01 | 9 | Blocked |', '```', '',
       '| Phase | Requirement | Status |', '|---|---|---|', '| 1 | KNOWN-01 | Pending |',
     ]);
+    // #6651 r29: `match` reads the ID from its third argument, never by key position.
     const write = markdownTable.updateTraceabilityCell(
-      text, (row) => (Object.values(row)[0] ?? '').trim() === 'KNOWN-01', 'Status', ' Complete ',
+      text, (_row, _index, idCell) => idCell.trim() === 'KNOWN-01', 'Status', ' Complete ',
     );
     assert.strictEqual(write.ok, true);
     assert.match(write.value, /\| 1 \| KNOWN-01 \| Complete \|/);
@@ -284,8 +287,9 @@ describe('#6651 table binding: ID shape, unheaded fallback, Status-less requirem
     assert.ok(result.success, `mark-complete failed: ${result.error}`);
     return JSON.parse(result.output);
   };
+  // #6651 r29: `match` reads the ID from its third argument, never by key position.
   const writeStatus = (text) => markdownTable.updateTraceabilityCell(
-    text, (row) => (Object.values(row)[0] ?? '').trim() === 'KNOWN-01', 'Status', ' Complete ',
+    text, (_row, _index, idCell) => idCell.trim() === 'KNOWN-01', 'Status', ' Complete ',
   );
   const descTable = (status) => ['| ID | Requirement | Phase | Status |', '|---|---|---|---|', `| KNOWN-01 | Users can log in | 1 | ${status} |`];
 
