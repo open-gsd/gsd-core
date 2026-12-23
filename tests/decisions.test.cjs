@@ -3533,7 +3533,10 @@ describe('#6710: decision-shaped lines the grammars cannot read are reported by 
     '+ **D-03:** flag it',
     '- D-03 [deferred] — flag it',
     '- (D-03): flag it',
-    '- ~~D-03~~: flag it',
+    '- ~D-03: flag it',
+    '**D-03 — Title** body',
+    '**D-03 – Title** body',
+    '- D-03: x <!-- note -->',
     '#### D-03 flag it',
     '- D-03 (draft): x',
     '**D-03 [security]:** x',
@@ -3574,6 +3577,40 @@ describe('#6710: decision-shaped lines the grammars cannot read are reported by 
     assert.deepStrictEqual(r.unreadableIds, ['D-04']);
     assert.deepStrictEqual(r.decisions.map((d) => [d.id, d.text]), [['D-03', 'x tail']]);
   });
+
+  test('a line inside a multi-line HTML comment is not reported', () => {
+    const r = after('<!--', '- D-03: x', '### D-04: y', '**D-05:** z', '-->');
+    assert.strictEqual(r.outcome, 'parsed');
+    assert.strictEqual(r.decisions.length, 2);
+  });
+
+  for (const lines of [
+    ['<!--', '- D-03: x'],
+    ['the `<!--` opener', '- D-03: x', '-->'],
+    ['<!-- a -->', '- D-03: x', '<!-- b -->'],
+  ]) {
+    test(`a line outside a closed comment is still reported: ${JSON.stringify(lines)}`, () => {
+      assert.deepStrictEqual(after(...lines).unreadableIds, ['D-03']);
+    });
+  }
+
+  for (const [line, ids] of [
+    ['- D-03 / D-04: x', ['D-03', 'D-04']],
+    ['- D-03 & D-04: x', ['D-03', 'D-04']],
+    ['- D-03; D-04: x', ['D-03', 'D-04']],
+    ['- D-03 – D-04: x', ['D-03', 'D-04']],
+    ['- D-03 and D-04: x', ['D-03', 'D-04']],
+    ['- D-03, and D-04: x', ['D-03', 'D-04']],
+    ['- **D-03 / D-04:** x', ['D-04']],
+    ['### D-03-D-04: Storage', ['D-03', 'D-04']],
+    ['- **D-03-D-04:** x', ['D-03', 'D-04']],
+  ]) {
+    test(`id list ${JSON.stringify(line)} reports ${ids.join(', ')}`, () => {
+      const r = after(line);
+      assert.strictEqual(r.outcome, 'could-not-parse');
+      assert.deepStrictEqual(r.unreadableIds, ids);
+    });
+  }
 
   const read = extractDecisions(block(two)).decisions;
   for (const lines of [
@@ -3645,6 +3682,11 @@ describe('#6710: decision-shaped lines the grammars cannot read are reported by 
     '* **D-Bus** transport',
     '* **D-pad** navigation',
     '| D-03 | use X |',
+    '- ~~D-03: x~~',
+    '- ~~D-03~~: x',
+    '- ~~**D-03:** x~~ (superseded by D-02)',
+    '<!-- - D-03: x -->',
+    '**D-03** — see above',
   ]) {
     test(`prose ${JSON.stringify(line)} stays clean`, () => {
       const r = after(line);
@@ -3679,7 +3721,7 @@ describe('#6710: decision-shaped lines the grammars cannot read are reported by 
     });
   }
 
-  const emphasis = [['', ''], ['**', '**'], ['__', '__'], ['⚑ ', ''], ['**⚑ ', '**'], ['~~', '~~'], ['(', ')'], ['`', '`']];
+  const emphasis = [['', ''], ['**', '**'], ['__', '__'], ['⚑ ', ''], ['**⚑ ', '**'], ['(', ')'], ['`', '`']];
   const shapesOf = (...ids) => fc.record({
     marker: fc.constantFrom('- ', '* ', '+ ', '1. ', '7) ', '- [ ] ', '- [x] ', '### ', '#### ', ''),
     pair: fc.constantFrom(...emphasis),
@@ -3720,6 +3762,9 @@ describe('#6710: decision-shaped lines the grammars cannot read are reported by 
     ['id list run', '- D-03' + ', D-04'.repeat(6667)],
     ['checkbox space run', '- ' + ' '.repeat(40000) + '[x'],
     ['hyphen run', '- D-03 ' + '-'.repeat(40000)],
+    ['comment opener run', '- ' + '<!--'.repeat(10000)],
+    ['and run', '- D-03' + ' and D-04'.repeat(4445)],
+    ['range run', '- D-01' + '-D-01'.repeat(8000)],
   ]) {
     test(`hostile 40k line (${name}) is prose`, () => {
       const r = after(line);

@@ -28,6 +28,7 @@ import {
   stripFencedCode,
   extractTaggedBlocks,
   collectSection,
+  scanInlineCodeSpans,
 } from './markdown-sectionizer.cjs';
 import { indentWidth } from './token-scanner.cjs';
 import { escapeRegex } from './pattern.cjs';
@@ -205,12 +206,14 @@ const decisionShapedRe = new RegExp(
 );
 /** The wider probe counts only a numbered id (`D-03`, `D4-01`, `D-INFRA-01`), not `D-Bus`. */
 const numberedIdRe = /^D[0-9]*-(?:[A-Za-z][A-Za-z0-9_]*-)*[0-9]/;
-/** What may follow the id: `[tag]`, `(tag)` and `, <id>`. */
-const idListRe = /^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|,\s*D[0-9]*-[A-Za-z0-9_-]+(?![A-Za-z0-9_-])))*/;
+/** What may follow the id: `[tag]`, `(tag)` and more ids after `,` `/` `&` `;` `–` or `and`. */
+const idListRe = /^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|(?:[,/&;](?:\s*and(?=\s))?|–|and(?=\s))\s*D[0-9]*-[A-Za-z0-9_-]+(?![A-Za-z0-9_-])))*/;
 /** What makes an unbolded id a declaration: after the list and emphasis, `:` or a spaced dash or hyphen. */
 const idTerminatorRe = /^[*_~`)\]]*(?::|\s+(?:[—–]|--?)\s)/;
-/** A bare bold paragraph declares only with a `:` after the list and closing emphasis. */
-const boldLineColonRe = /^[*_~`)\]]*:/;
+/** A bare bold paragraph declares with a `:` after the list and emphasis, or a dash inside the bold. */
+const boldLineTerminatorRe = /^(?:[*_~`)\]]*:|\s*[—–]|\s+--?\s)/;
+/** The hyphen of an id range (`D-01-D-02`): one between a numbered id and the next. */
+const rangeHyphenRe = /(?<=[0-9][a-z]?)-(?=D[0-9]*-[A-Za-z0-9])/;
 
 /**
  * The ids a decision-shaped line attempts, else none, the lead id first. Bold
@@ -221,18 +224,45 @@ function decisionShapedLineIds(line: string): string[] {
   const m = decisionShapedRe.exec(line);
   if (m === null) return [];
   const [head, listMarker, heading, leadIn, id] = m;
+  if (leadIn.includes('~~')) return []; // struck through: withdrawn
   const rest = line.slice(head.length);
   const list = idListRe.exec(rest)?.[0] ?? '';
   const tail = rest.slice(list.length);
   const bold = leadIn.includes('**') || leadIn.includes('__');
   const declares =
     listMarker === undefined && heading === undefined
-      ? boldLineColonRe.test(tail)
+      ? boldLineTerminatorRe.test(tail)
       : bold || heading !== undefined || idTerminatorRe.test(tail);
   if (!parseMissGuardRe.test(line) && !(declares && numberedIdRe.test(id))) return [];
   const more = list.replace(/\[[^\]]*\]|\([^)]*\)/g, '').match(/D[0-9]*-[A-Za-z0-9_-]+/g) ?? [];
   // Closing `_` emphasis is not part of an id; the lookbehind keeps the trim linear.
-  return [id, ...more.filter((x) => numberedIdRe.test(x))].map((x) => x.replace(/(?<!_)_+$/, ''));
+  return [id, ...more.filter((x) => numberedIdRe.test(x))]
+    .flatMap((x) => x.split(rangeHyphenRe))
+    .map((x) => x.replace(/(?<!_)_+$/, ''));
+}
+
+/** A same-length copy with closed HTML comments blanked; an unclosed or backticked `<!--` is text. Linear. */
+function blankHtmlComments(text: string): string {
+  const spans = scanInlineCodeSpans(text);
+  let out = '';
+  let at = 0;
+  let span = 0;
+  let from = 0;
+  for (;;) {
+    const open = text.indexOf('<!--', from);
+    if (open === -1) break;
+    while (span < spans.length && spans[span].end <= open) span += 1;
+    if (span < spans.length && spans[span].start <= open) {
+      from = spans[span].end;
+      continue;
+    }
+    const close = text.indexOf('-->', open + 2);
+    if (close === -1) break;
+    out += text.slice(at, open) + text.slice(open, close + 3).replace(/[^\n]/g, ' ');
+    at = close + 3;
+    from = at;
+  }
+  return out + text.slice(at);
 }
 
 /**
@@ -552,12 +582,13 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
   };
 
   // #6710: the wider shapes only record ids, judged after the loop; they never change the walk.
-  const note = (line: string, from = 0): void => {
-    const ids = decisionShapedLineIds(line).slice(from);
-    if (ids.length > 0) candidates.push({ ids, shown: line.trim() });
+  const visible = blankHtmlComments(lines.join('\n')).split('\n');
+  const note = (index: number, from = 0): void => {
+    const ids = decisionShapedLineIds(visible[index]).slice(from);
+    if (ids.length > 0) candidates.push({ ids, shown: lines[index].trim() });
   };
 
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
 
     // Track category headings (`### Heading`)
@@ -574,7 +605,7 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
         .replace(/[‘’‚‛“”„‟''"`]/g, '')
         .trim();
       inDiscretion = DISCRETION_HEADINGS.has(normalized);
-      note(line);
+      note(index);
       continue;
     }
 
@@ -598,8 +629,9 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
       continue;
     }
 
-    // A grammar reads only the lead id of `- **D-03, D-04:**` (#6710).
-    if (bulletColonRe.test(line) || bulletEmDashRe.test(line) || bulletTitledColonRe.test(line)) note(line, 1);
+    // A grammar reads only the lead id of `- **D-03, D-04:**` (#6710); a range it reads as neither end.
+    const lead = (bulletColonRe.exec(line) ?? bulletEmDashRe.exec(line) ?? bulletTitledColonRe.exec(line))?.[1];
+    if (lead !== undefined) note(index, rangeHyphenRe.test(lead) ? 0 : 1);
 
     // Colon form: `- **D[phase]-NN[ [tags]]:** text`
     const colonMatch = line.match(bulletColonRe);
@@ -658,7 +690,7 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
 
     // #6710: a deeper non-heading line is the open decision's elaboration, not a declaration.
     const nested = current && openIndent !== null && indentWidth(line) > openIndent;
-    if (!nested || trimmed.startsWith('#')) note(line);
+    if (!nested || trimmed.startsWith('#')) note(index);
 
     // Continuation line for current decision (indented with space OR tab,
     // non-bullet, non-empty) — tab indentation must work too (review F12).
