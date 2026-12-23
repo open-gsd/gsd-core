@@ -83,8 +83,9 @@ case "$INDEX_KIND" in
   *) echo "FATAL: the phase-plan-index re-read is not a plan index; stop, never dispatch from it." >&2; exit 1 ;;
 esac
 # The index can be long enough for the output to be cut before it is read, so a file holds it too, in the
-# directory where gsd-tools removes `gsd-` files over five minutes old.
-INDEX_COPY=$(mkdir -p "${TMPDIR:-/tmp}/gsd" && mktemp "${TMPDIR:-/tmp}/gsd/gsd-plan-index-XXXXXX") && printf '%s\n' "$PLAN_INDEX" > "$INDEX_COPY" && echo "The whole plan index is also in $INDEX_COPY: read it there if this output is cut." >&2
+# directory where gsd-tools removes `gsd-` files over five minutes old. Under Git Bash, `cygpath -m` names it as
+# Windows tools do: they cannot open a `/tmp/` path.
+INDEX_COPY=$(mkdir -p "${TMPDIR:-/tmp}/gsd" && mktemp "${TMPDIR:-/tmp}/gsd/gsd-plan-index-XXXXXX") && printf '%s\n' "$PLAN_INDEX" > "$INDEX_COPY" && echo "The whole plan index is also in $(cygpath -m "$INDEX_COPY" 2>/dev/null || printf '%s' "$INDEX_COPY"): read it there if this output is cut." >&2
 printf '%s\n' "$PLAN_INDEX"
 ```
 
