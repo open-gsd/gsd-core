@@ -53,7 +53,7 @@ instead of surfacing as a bare `Actual root: <none>`.
 
 ```bash
 # gsd:guard=supplied-root-pin (#4254) — run before the first Edit/Write and before every commit.
-PINNED_ROOT='{PINNED_ROOT}'  # orchestrator build-time substitution — the only valid source of this value
+PINNED_ROOT={PINNED_ROOT}  # orchestrator build-time substitution — the only valid source of this value
 PIN_STAGE=''
 PIN_DIAG=''
 gsd_pin_fail() {
@@ -81,8 +81,9 @@ if [ -z "$BS" ]; then
   PIN_DIAG='backslash comparator generation failed (printf octal escape returned empty)'
   gsd_pin_fail
 fi
+# The unbound sentinel is split into quoted pieces so a replace-all of the placeholder cannot rewrite it.
 case "$PINNED_ROOT" in
-  ''|'{PINNED_ROOT}') PIN_STAGE=pin-unbound; gsd_pin_fail ;;  # empty or unexpanded pin — fail closed, never warn-and-proceed
+  ''|'{'PINNED_ROOT'}') PIN_STAGE=pin-unbound; gsd_pin_fail ;;  # empty or unexpanded pin — fail closed, never warn-and-proceed
   /*) ;;                                                     # absolute POSIX form
   [A-Za-z]:/*|[A-Za-z]:"$BS"*) ;;                            # Windows drive form, forward- or backslash-separated
   *) PIN_STAGE=form-gate; gsd_pin_fail ;;                    # relative pin — never trustworthy across cwds
