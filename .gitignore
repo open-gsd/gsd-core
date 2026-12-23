@@ -305,6 +305,8 @@ build/
 /gsd-core/bin/lib/quick-resume.cjs
 # #4863: compiled from src/review-scope.cts (ADR-457 build-at-publish).
 /gsd-core/bin/lib/review-scope.cjs
+# #6699: compiled from src/review-history.cts (ADR-457 build-at-publish).
+/gsd-core/bin/lib/review-history.cjs
 /gsd-core/bin/lib/phase-estimation.cjs
 /gsd-core/bin/lib/estimate-cli.cjs
 /gsd-core/bin/lib/roadmap-parser.cjs

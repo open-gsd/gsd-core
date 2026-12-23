@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 107 | 107 | 107 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 111 | 111 | 111 | 0 | 0 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 32 | 32 | 32 | 0 | 0 |
@@ -185,6 +185,10 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `review-scope.append` | [CLI-TOOLS.md#review-scope](../CLI-TOOLS.md#review-scope) | Reference | 3/3 | — |
 | `review-scope.carry` | [CLI-TOOLS.md#review-scope](../CLI-TOOLS.md#review-scope) | Reference | 2/2 | — |
 | `review-scope.select` | [CLI-TOOLS.md#review-scope](../CLI-TOOLS.md#review-scope) | Reference | 1/1 | — |
+| `review.archive-pass` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
+| `review.check-ids` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
+| `review.id-seed` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
+| `review.open-findings` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 6/6 | — |
 | `runtime-identity` | [COMMANDS.md#runtime-identity](../COMMANDS.md#runtime-identity) | Reference | n/a | — |
 | `scaffold` | [CLI-TOOLS.md#scaffold-commands](../CLI-TOOLS.md#scaffold-commands) | Reference | 2/2 | — |
 | `select-revert-commits` | [CLI-TOOLS.md#select-revert-commits---range-git-range---phase-id----plan-id](../CLI-TOOLS.md#select-revert-commits---range-git-range---phase-id----plan-id) | Reference | 3/3 | — |

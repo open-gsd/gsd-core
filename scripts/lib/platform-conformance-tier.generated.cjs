@@ -53,6 +53,7 @@ module.exports = {
   "tests/code-review-fix-pipeline-regression.test.cjs",
   "tests/code-review-flags.test.cjs",
   "tests/code-review-necessity.test.cjs",
+  "tests/code-review-pass-history-6699.test.cjs",
   "tests/code-review-pipeline-regression.test.cjs",
   "tests/code-review-tier3-files-override-scoping.test.cjs",
   "tests/code-review.test.cjs",
