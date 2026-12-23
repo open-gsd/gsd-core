@@ -1227,14 +1227,18 @@ function scanCommentLine(line: string, inComment: boolean): { commentLine: boole
 /**
  * #6643: the start offset of every line of `text` that is inside an HTML comment or a CLOSED code fence: example or
  * removed text. One pass, so a fence delimiter inside a comment and a comment marker inside a fence mean nothing.
- * An unclosed fence ends the pass and hides nothing, so a real table below a stray fence line stays writable.
+ * An unclosed fence or comment ends the pass and hides nothing below it, so a real table below a stray opener stays
+ * writable.
  */
 export function hiddenLineStarts(text: string): Set<number> {
   const lines = splitLinesWithOffsets(text);
   const hidden = new Set<number>();
   let inComment = false;
+  let commentOpenedAt = 0;
   for (let i = 0; i < lines.length; i++) {
     const step = scanCommentLine(lines[i].line, inComment);
+    // A line that ends one comment and opens the next is where the open comment starts.
+    if (step.inComment && (!inComment || lines[i].line.includes('-->'))) commentOpenedAt = i;
     inComment = step.inComment;
     if (step.commentLine) {
       hidden.add(lines[i].start);
@@ -1248,6 +1252,7 @@ export function hiddenLineStarts(text: string): Set<number> {
     for (; i < close; i++) hidden.add(lines[i].start);
     hidden.add(lines[close].start);
   }
+  if (inComment) for (const { start } of lines.slice(commentOpenedAt + 1)) hidden.delete(start);
   return hidden;
 }
 

@@ -20924,6 +20924,8 @@ describe('#6643 inline code and unclosed fences do not hide the Progress table',
   const COMMENTS = [
     ['a comment holding a fence whose closer ends the comment', '<!--\n```md\nold notes\n``` -->\n\n'],
     ['a comment holding a lone fence line', '<!--\nremoved:\n```\n-->\n\n'],
+    ['a comment that is never closed', '<!-- never closed\n\n'],
+    ['a second comment that is never closed', '<!-- a\n--> <!-- b\n\n'],
   ];
   const WRITES = [
     ['complete marks the row Complete', () => {
