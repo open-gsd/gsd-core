@@ -34,7 +34,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-autonomous` | [COMMANDS.md#gsd-autonomous](../COMMANDS.md#gsd-autonomous) | Reference | 5/5 | — |
 | `/gsd-autopause` | [COMMANDS.md#gsd-autopause](../COMMANDS.md#gsd-autopause) | Reference | n/a | — |
 | `/gsd-capture` | [COMMANDS.md#gsd-capture](../COMMANDS.md#gsd-capture) | Reference | 9/9 | — |
-| `/gsd-cleanup` | [COMMANDS.md#gsd-cleanup](../COMMANDS.md#gsd-cleanup) | Reference | n/a | — |
+| `/gsd-cleanup` | [COMMANDS.md#gsd-cleanup](../COMMANDS.md#gsd-cleanup) | Reference | 1/1 | — |
 | `/gsd-code-review` | [COMMANDS.md#gsd-code-review](../COMMANDS.md#gsd-code-review) | Reference | 5/5 | — |
 | `/gsd-complete-milestone` | [COMMANDS.md#gsd-complete-milestone](../COMMANDS.md#gsd-complete-milestone) | Reference | n/a | — |
 | `/gsd-config` | [COMMANDS.md#gsd-config](../COMMANDS.md#gsd-config) | Reference | 3/3 | — |

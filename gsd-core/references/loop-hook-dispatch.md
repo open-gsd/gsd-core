@@ -51,7 +51,8 @@ and a literal closing tag inside a fragment is escaped so it cannot end the bloc
 Dispatch the referenced unit. Exactly one of `ref.skill`, `ref.agent`, or `ref.command` is set.
 
 - `ref.skill` present → keep `activeHooks[].ref.skill` bare and dispatch it as
-  `Skill(skill="gsd-" + ref.skill)`. The rendered `### Step N: skill:gsd-<name>` heading already
+  `Skill(skill="gsd-${ref.skill}", args="${GSD_WS}")`: `args` carries only the workstream, and is
+  empty without `--ws`. The rendered `### Step N: skill:gsd-<name>` heading already
   displays that prefixed id. For example, in `### Step N: skill:gsd-<name> (<capId>)`, the
   invocable id is `gsd-<name>`; the `skill:` label and capability id are not part of it. Never
   apply another prefix to the rendered heading text.

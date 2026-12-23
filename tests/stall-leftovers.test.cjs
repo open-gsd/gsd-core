@@ -2,7 +2,7 @@
 
 /**
  * #6086 — the leftover-stall helper itself: a stall made the direct child (`exec sleep`) is killed by the
- * bound and leaves nothing; a stall under a shell is orphaned and the helper catches it.
+ * bound and leaves nothing; a stall left running, orphaned or not, is listed by the helper.
  */
 
 const { describe, test } = require('node:test');
@@ -31,25 +31,6 @@ describe('stall-leftovers (#6086)', () => {
     assertNoLeftoverStall(assert, 'sleep 31.0871', 'exec stall');
   });
 
-  test('a stall left running after its parent exits is reported by the helper', { skip }, (t) => {
-    const marker = 'sleep 31.0872';
-    // a backgrounded sleep outlives the shell that started it, exactly the reparented orphan of #6086;
-    // the shell prints the sleep's pid so the test ends exactly the process it made
-    const r = runHook('-c', [`${marker} </dev/null >/dev/null 2>&1 & echo $!`], { interpreter: 'bash' });
-    assert.equal(r.outcome, OUTCOME.EXITED);
-    const orphan = Number.parseInt(r.stdout.trim(), 10);
-    assert.ok(Number.isInteger(orphan) && orphan > 0, `the shell must print the sleep's pid; got ${JSON.stringify(r.stdout)}`);
-    t.after(() => {
-      try {
-        process.kill(orphan, 'SIGTERM');
-      } catch {
-        // already gone
-      }
-    });
-    assert.deepEqual(leftoversOf(marker), [marker]);
-    assert.throws(() => assertNoLeftoverStall(assert, marker, 'orphaned stall'), /outlived the test/);
-  });
-
   /** The state letter of `pid` (`Z` is a zombie), '' when gone: /proc where it exists (the bench has no `ps`). */
   function stateOf(pid) {
     if (fs.existsSync('/proc/self/stat')) {
@@ -63,6 +44,28 @@ describe('stall-leftovers (#6086)', () => {
     const r = runHook('-o', ['stat=', '-p', String(pid)], { interpreter: 'ps' });
     return r.outcome === OUTCOME.EXITED && r.exitCode === 0 ? r.stdout.trim().charAt(0) : '';
   }
+
+  /**
+   * A running `sleep <seconds>`, ended after the test. `spawn` returns once the exec has begun, which on Linux is
+   * before the new command line can be read (#7248): list until the stall shows, or until its process has died.
+   */
+  function startStall(t, seconds) {
+    const stall = spawnShell('sleep', [seconds], { stdio: 'ignore' });
+    t.after(() => stall.kill('SIGTERM'));
+    stall.unref();
+    while (leftoversOf(`sleep ${seconds}`).length === 0) {
+      if (stall.pid === undefined || ['', 'Z', 'X'].includes(stateOf(stall.pid))) {
+        throw new Error('the stall died before it showed');
+      }
+    }
+  }
+
+  test('a stall left running is reported by the helper', { skip }, (t) => {
+    const marker = 'sleep 31.0872';
+    startStall(t, '31.0872');
+    assert.deepEqual(leftoversOf(marker), [marker]);
+    assert.throws(() => assertNoLeftoverStall(assert, marker, 'running stall'), /outlived the test/);
+  });
 
   /** An orphaned `sleep 31.0873` whose pid its hook recorded; `delay` is hook text run before the recording. */
   async function orphanedHookStall(t, delay = '') {
@@ -133,11 +136,9 @@ describe('stall-leftovers (#6086)', () => {
     assertNoLeftoverStall(assert, 'sleep 31.0873', 'thrown body');
   });
 
-  test('killRecordedStalls with a marker also ends a stall whose pid was never recorded (a hook that started after the file was read)', { skip }, () => {
+  test('killRecordedStalls with a marker also ends a stall whose pid was never recorded (a hook that started after the file was read)', { skip }, (t) => {
     const marker = 'sleep 31.0874';
-    // a stall no pid file knows about: the late hook of a loaded host, reparented once its shell exits
-    const r = runHook('-c', [`${marker} </dev/null >/dev/null 2>&1 & echo $!`], { interpreter: 'bash' });
-    assert.equal(r.outcome, OUTCOME.EXITED);
+    startStall(t, '31.0874'); // no pid file knows about it, like the late hook of a loaded host
     assert.deepEqual(leftoversOf(marker), [marker], 'the unrecorded stall is alive');
     const missing = path.join(os.tmpdir(), 'gsd-6086-no-such-pid-file.txt');
     killRecordedStalls(missing, marker);
