@@ -1539,7 +1539,7 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
     test('a brace group whose `${…}` word holds a `$(` split by two line continuations is read apart under zsh', () => {
       const cmd = 'cat {.env,${x:-${x:+$\\\n\\\n(echo a } )}}';
       assert.deepEqual(checkBashCommand(cmd), { code: 'brace-word-unreadable', text: cmd.slice(4) }, cmd);
-      const twin = 'cat {a,${x:-${x:+$\\\n\\\n(echo a } )}}';
+      const twin = 'cat {a,${x:-${x:+$\\\n\\\n(echo a )}}}';
       assert.equal(checkBashCommand(twin), null, twin);
     });
 
@@ -1639,12 +1639,23 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       });
     }
 
-    // No shell runs this one: its last quote never closes. The guard denied it before #6115 too (control).
-    test('a `$( )` in a split `${` after a `$$`, ahead of a quote that never closes, stays denied (control)', () => {
-      const cmd = ': $${z-$\\\n{x:-$( #)}}"';
-      const block = checkBashCommand(cmd);
-      assert.equal(block && block.code, 'secret-read', cmd);
-    });
+    // Each command below was denied before #6115, and only the scan by the rules of that time still finds it (wordRule):
+    // each row fails when the rule it names is taken out of that scan. `twin` is a command like it that was allowed.
+    for (const [rule, cmd, code, twin] of [
+      ['a `${` split after a `$$` ahead of a `<( )`, for a brace group', 'echo $$\\\n{x-<(echo })#}; cat .env', 'brace-word-unreadable'],
+      ['a `${` split after a `$$` ahead of a `>( )`, for a brace group', 'echo $$\\\n{x->(cat })#}; cat .env', 'brace-word-unreadable'],
+      ['the same inside a quoted `${…}`, where that `${…}` ends at its first `}`', 'echo "${"$$\\\n{<("}', 'brace-word-unreadable'],
+      ['a `$( )` in a split `${`', ': $${z-$\\\n{x:-$( #)}}"', 'secret-read'],
+      ['a `\\` right after the name, for dash', "echo $'\\'' '${x\\} #}; cat .env", 'secret-read', "echo $'\\'' '${x\\} #}; cat notes.txt"],
+      ['a `$((` split in a heredoc tag', 'cat <<$\\\n((${""$${}))}\ncat .env', 'secret-read', 'cat <<$\\\n((${""$${}))}\ncat notes.txt'],
+      ['a debugger launch after a split `${`', 'echo $$\\\n{"$\\\n("\nclaude --agent gsd-debugger', 'debugger-cli-spawn', 'echo $$\\\n{"$\\\n("\nclaude --agent other'],
+    ]) {
+      test(`${rule}: ${JSON.stringify(cmd)} stays denied (control)`, () => {
+        const block = checkBashCommand(cmd);
+        assert.equal(block && block.code, code, cmd);
+        if (twin !== undefined) assert.equal(checkBashCommand(twin), null, twin);
+      });
+    }
 
     // The guard denied both commands before #6115 too (control).
     test('a read after a plain expansion, and a plain read, stay denied (control)', () => {
