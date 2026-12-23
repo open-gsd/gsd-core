@@ -52,7 +52,6 @@ const {
   comparePhaseNum,
   matchPhaseDirs,
   phaseLookupQuery,
-  phaseNumberForMatch,
   phaseKeyFromDir,
   customPhaseDirectoryParts,
   customDirectoryOwner,
@@ -91,7 +90,7 @@ import { gateVerdict } from './gate-verdict.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
 import phaseLocatorMod = require('./phase-locator.cjs');
 const {
-  phaseDirectoryOptions, findPhaseInternal, getArchivedPhaseDirs, listMilestonePhaseDirs, listAllPhaseDirs,
+  phaseDirectoryOptions, findPhaseInternal, resolvePhaseDirectory, getArchivedPhaseDirs, listMilestonePhaseDirs, listAllPhaseDirs,
   resolvePhaseDirectoryLookup, matchPhaseDirsForLookup,
 } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-scope.cjs is an export= CommonJS module
@@ -110,7 +109,6 @@ const {
   editCurrentMilestone,
   findMilestoneScopeHeadingLines,
   getMilestoneInfo,
-  sameMilestoneVersion,
   // #5679: the STATE.md milestone read getMilestoneInfo itself uses, and the
   // archive-aware owner of a ROADMAP offset.
   readStateMilestoneScalar,
@@ -651,173 +649,107 @@ function cmdFindPhase(
     error('phase identifier required');
   }
 
-  const planBase = planningDir(ctx);
+  // ADR-7241 (#7253): the phase locator resolves the reference; this command only shapes the answer.
   const directoryContext = phaseDirectoryOptions(ctx);
-  const lookup = resolvePhaseDirectoryLookup(ctx, phase, undefined, directoryContext);
-  const { normalized, convention } = lookup;
-  // #5676: `lookup.convention` is only ever 'bracket'; the directory token grammar
-  // (`03-02-beta` -> `03-02` + `beta`) needs the repo's own convention.
+  const resolution = resolvePhaseDirectory(ctx, phase, { context: directoryContext, milestone });
+  const resolved = resolution.status === 'directory' ? resolution.phase : null;
+  if (!resolved || resolved.directory === null) {
+    const { candidates, normalized } = resolution;
+    // #2237: several matches name no directory, so nothing can write into another project's or milestone's phase.
+    const remedy = resolution.location === 'active'
+      ? 'Set a distinct project_code in .planning/config.json to scope resolution.'
+      : 'Pass --milestone <version> to search one milestone, or keep one directory per phase number.';
+    output({
+      found: false,
+      directory: null,
+      phase_number: null,
+      phase_name: null,
+      plans: [],
+      summaries: [],
+      // #3218: scalar counts alongside the arrays above. Left `null` (not `0`)
+      // when the phase can't be resolved at all — a fabricated `0` here would
+      // read identically to "phase exists with zero plans", which is a real,
+      // distinct answer (see the `status: superseded` case below).
+      plan_count: null,
+      summary_count: null,
+      plan_count_all: null,
+      searched_directories: resolution.searched,
+      ...(resolution.status === 'ambiguous' ? {
+        ambiguous_matches: candidates,
+        warning: `Phase ${normalized} is ambiguous: ${candidates.length} directories match (${candidates.map(m => `"${m}"`).join(', ')}). ${remedy}`,
+      } : {}),
+    }, raw, '');
+    return;
+  }
+
+  const phaseDir = path.join(cwd, resolved.directory);
+  const match = path.basename(phaseDir);
+  // #5676: the directory token grammar (`03-02-beta` -> `03-02` + `beta`) needs the repo's own convention.
   const tokenConvention = resolvePhaseIdConvention(ctx);
-  const notFound = {
-    found: false,
-    directory: null,
-    phase_number: null,
-    phase_name: null,
-    plans: [],
-    summaries: [],
-    // #3218: scalar counts alongside the arrays above. Left `null` (not `0`)
-    // when the phase can't be resolved at all — a fabricated `0` here would
-    // read identically to "phase exists with zero plans", which is a real,
-    // distinct answer (see the `status: superseded` case below).
-    plan_count: null,
-    summary_count: null,
-    plan_count_all: null,
-    searched_directories: [] as string[],
+  let phaseNumber: string | null = resolved.phase_number;
+  let phaseName = resolved.phase_name;
+  // ADR-7241 §3 keeps find-phase's values. The record splits some names elsewhere (`PROJ-03-x` is `PROJ-03` there and `03`
+  // here; `03-02-x` is `03-02` there and `03` here), so a non-bracket directory's number and name are read from it here.
+  if (!(tokenConvention === 'bracket' && BRACKET_DIRECTORY_PREFIX_RE.test(foldBracketId(match)))) {
+    const custom = phaseIdMod.customPhaseQuery(phase, phaseLocatorMod.phaseDirectoryContextForRoot(directoryContext, path.dirname(phaseDir)));
+    const customParts = custom ? customPhaseDirectoryParts(match, custom) : null;
+    const tokenSource = phaseNumberTokenSource(tokenConvention);
+    const dirMatch = match.match(new RegExp(`^${OPTIONAL_PROJECT_CODE_PREFIX_SOURCE}(${tokenSource})-?(.*)`, 'i'))
+      || match.match(new RegExp(`^(${tokenSource})-?(.*)`, 'i'));
+    phaseNumber = customParts?.id || (dirMatch ? dirMatch[1] : resolution.normalized);
+    phaseName = customParts?.slug || dirMatch?.[2] || null;
+  }
+
+  const phaseFiles = fs.readdirSync(phaseDir);
+  // #3183: canonical, live (superseded-excluded) plan/summary sets
+  // (root+nested) from the single owner, rather than a root-only
+  // isCanonicalPlanFile filter + hand-rolled summary filter.
+  //
+  // #2893 (regression fix): both `plans` and the naming-diagnostic
+  // "matched" set are further intersected with the STRICT
+  // `isCanonicalPlanFile` predicate — scanPhasePlans's own
+  // planFiles/allPlanFiles carry `isRootPlanFile`'s loose `/PLAN/i`
+  // fallback (deliberately permissive for live-plan COUNTING elsewhere),
+  // which silently recognized a non-canonically-named file (e.g.
+  // `01-PLAN-01-foundation.md`) as a valid plan here and defeated this
+  // command's #2893 naming-convention diagnostic (no warning, offender
+  // listed in `plans` as if valid).
+  const phaseScan = scanPhasePlans(phaseDir);
+  const plans = phaseScan.planFiles.filter(isCanonicalPlanFile).sort();
+  const summaries = phaseScan.summaryFiles.slice().sort();
+  // describeNonCanonicalPlans is a NAMING-CONVENTION diagnostic, unrelated
+  // to supersession — compare against allPlanFiles (every plan-shaped file
+  // the owner recognizes, canonical or not) rather than the live-only
+  // `plans`, so a superseded-but-canonically-named plan is not misreported
+  // as a naming violation.
+  const canonicalAllPlanFiles = phaseScan.allPlanFiles.filter(isCanonicalPlanFile);
+  const planNamingWarning = describeNonCanonicalPlans(phaseFiles, canonicalAllPlanFiles);
+
+  const result: Record<string, unknown> = {
+    found: true,
+    directory: resolved.directory,
+    phase_number: phaseNumber,
+    phase_name: phaseName,
+    plans,
+    summaries,
+    // #3218: scalar counts additive alongside `plans[]`/`summaries[]`,
+    // which stay unchanged for existing consumers. Naming mirrors
+    // `roadmap.analyze`'s `plan_count`/`summary_count` (live, i.e.
+    // status:superseded EXCLUDED — same set as `plans`/`summaries`
+    // above) so the two surfaces read alike. `plan_count_all` is the
+    // PHYSICAL count — every canonically-named plan file on disk,
+    // status:superseded INCLUDED, same set `planNamingWarning` above
+    // diffs against (`canonicalAllPlanFiles`). The `_all` suffix
+    // deliberately echoes `scanPhasePlans`'s own `allPlanFiles` field so
+    // a reader can trace the name back to its source rather than guess
+    // which of two similarly-named integers is the filtered one.
+    plan_count: plans.length,
+    summary_count: summaries.length,
+    plan_count_all: canonicalAllPlanFiles.length,
   };
+  if (planNamingWarning) result['warning'] = planNamingWarning;
 
-  const searchDirs: string[] = [];
-  const flatPhasesDir = path.join(planBase, 'phases');
-  // #6978: with --milestone, the active phases belong to the scope only when the milestone is the current one; an
-  // unresolvable current milestone matches none.
-  const currentMilestone = milestone === null ? null : getMilestoneInfo(ctx).value?.version ?? null;
-  const activeInScope = milestone === null || (currentMilestone !== null && sameMilestoneVersion(currentMilestone, milestone));
-  if (activeInScope && fs.existsSync(flatPhasesDir)) searchDirs.push(flatPhasesDir);
-  try {
-    const milestonesDir = path.join(planBase, 'milestones');
-    const entries = fs
-      .readdirSync(milestonesDir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && /^v\d+.*-phases$/.test(e.name))
-      // #6978: with --milestone, only that milestone's archive.
-      .filter((e) => milestone === null || sameMilestoneVersion(e.name.slice(0, -'-phases'.length), milestone))
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    for (const e of entries) {
-      searchDirs.push(path.join(milestonesDir, e.name));
-    }
-  } catch {
-    /* no milestones dir */
-  }
-
-  notFound.searched_directories = searchDirs.map((searchDir) =>
-    toPosixPath(
-      path.join(path.relative(cwd, planBase), path.relative(planBase, searchDir)),
-    ),
-  );
-
-  for (const searchDir of searchDirs) {
-    const searchContext = phaseLocatorMod.phaseDirectoryContextForRoot(directoryContext, searchDir);
-    const custom = phaseIdMod.customPhaseQuery(phase, searchContext);
-    try {
-      const entries = fs.readdirSync(searchDir, { withFileTypes: true });
-      const dirs = entries
-        .filter((e) => e.isDirectory())
-        .map((e) => e.name)
-        .sort((a, b) => comparePhaseNum(a, b, searchContext));
-
-      // #2237: fail loud when multiple directories match the same bare phase
-      // number — prevents cross-project file writes when unrelated projects
-      // share a .planning/phases/ tree.
-      // #2528: selection delegates to the canonical two-pass matcher (exact
-      // token match, then the bare-integer leading-digit-run fallback) shared
-      // with the locator and the phase-plan-index scan.
-      const { matches, usedBareFallback } = matchPhaseDirsForLookup(
-        dirs,
-        lookup,
-        searchDir === flatPhasesDir ? undefined : null,
-        searchContext,
-      );
-      if (matches.length === 0) continue;
-      if (matches.length > 1) {
-        output({
-          ...notFound,
-          ambiguous_matches: matches,
-          warning: `Phase ${normalized} is ambiguous: ${matches.length} directories match (${matches.map(m => `"${m}"`).join(', ')}). Set a distinct project_code in .planning/config.json to scope resolution.`,
-        }, raw, '');
-        return;
-      }
-      const match = matches[0];
-
-      const isBracketDirectory = convention === 'bracket'
-        && BRACKET_DIRECTORY_PREFIX_RE.test(foldBracketId(match));
-      const dirMatch = isBracketDirectory
-        ? null
-        : match.match(
-          new RegExp(`^${OPTIONAL_PROJECT_CODE_PREFIX_SOURCE}(${phaseNumberTokenSource(tokenConvention)})-?(.*)`, 'i')
-        ) || match.match(new RegExp(`^(${phaseNumberTokenSource(tokenConvention)})-?(.*)`, 'i'));
-      const customParts = custom ? customPhaseDirectoryParts(match, custom) : null;
-      const phaseNumber = isBracketDirectory
-        ? phaseNumberForMatch(match, usedBareFallback, convention)
-        : customParts?.id || (dirMatch ? dirMatch[1] : normalized);
-      let phaseName = customParts?.slug || (dirMatch && dirMatch[2] ? dirMatch[2] : null);
-      if (isBracketDirectory) {
-        const id = parsePhaseId(match);
-        const idToken = `${id.phase}${id.subphase ? `.${id.subphase}` : ''}`;
-        phaseName = match.slice(`${id.project}.${id.milestone}-${idToken}`.length).replace(/^-/, '') || null;
-      }
-
-      const phaseDir = path.join(searchDir, match);
-      const phaseFiles = fs.readdirSync(phaseDir);
-      // #3183: canonical, live (superseded-excluded) plan/summary sets
-      // (root+nested) from the single owner, rather than a root-only
-      // isCanonicalPlanFile filter + hand-rolled summary filter.
-      //
-      // #2893 (regression fix): both `plans` and the naming-diagnostic
-      // "matched" set are further intersected with the STRICT
-      // `isCanonicalPlanFile` predicate — scanPhasePlans's own
-      // planFiles/allPlanFiles carry `isRootPlanFile`'s loose `/PLAN/i`
-      // fallback (deliberately permissive for live-plan COUNTING elsewhere),
-      // which silently recognized a non-canonically-named file (e.g.
-      // `01-PLAN-01-foundation.md`) as a valid plan here and defeated this
-      // command's #2893 naming-convention diagnostic (no warning, offender
-      // listed in `plans` as if valid).
-      const phaseScan = scanPhasePlans(phaseDir);
-      const plans = phaseScan.planFiles.filter(isCanonicalPlanFile).sort();
-      const summaries = phaseScan.summaryFiles.slice().sort();
-      // describeNonCanonicalPlans is a NAMING-CONVENTION diagnostic, unrelated
-      // to supersession — compare against allPlanFiles (every plan-shaped file
-      // the owner recognizes, canonical or not) rather than the live-only
-      // `plans`, so a superseded-but-canonically-named plan is not misreported
-      // as a naming violation.
-      const canonicalAllPlanFiles = phaseScan.allPlanFiles.filter(isCanonicalPlanFile);
-      const planNamingWarning = describeNonCanonicalPlans(phaseFiles, canonicalAllPlanFiles);
-
-      const result: Record<string, unknown> = {
-        found: true,
-        directory: toPosixPath(
-          path.join(
-            path.relative(cwd, planBase),
-            path.relative(planBase, searchDir),
-            match,
-          ),
-        ),
-        phase_number: phaseNumber,
-        phase_name: phaseName,
-        plans,
-        summaries,
-        // #3218: scalar counts additive alongside `plans[]`/`summaries[]`,
-        // which stay unchanged for existing consumers. Naming mirrors
-        // `roadmap.analyze`'s `plan_count`/`summary_count` (live, i.e.
-        // status:superseded EXCLUDED — same set as `plans`/`summaries`
-        // above) so the two surfaces read alike. `plan_count_all` is the
-        // PHYSICAL count — every canonically-named plan file on disk,
-        // status:superseded INCLUDED, same set `planNamingWarning` above
-        // diffs against (`canonicalAllPlanFiles`). The `_all` suffix
-        // deliberately echoes `scanPhasePlans`'s own `allPlanFiles` field so
-        // a reader can trace the name back to its source rather than guess
-        // which of two similarly-named integers is the filtered one.
-        plan_count: plans.length,
-        summary_count: summaries.length,
-        plan_count_all: canonicalAllPlanFiles.length,
-      };
-      if (planNamingWarning) result['warning'] = planNamingWarning;
-
-      output(result, raw, result['directory']);
-      return;
-    } catch {
-      continue;
-    }
-  }
-
-  output(notFound, raw, '');
+  output(result, raw, resolved.directory);
 }
 
 interface RawPlan {

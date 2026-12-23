@@ -385,17 +385,33 @@ directories via the same canonical sentinel predicate `phases list` uses —
 previously its own regex excluded `999` but not `0`, so a `0-*` directory was
 archived with the rest.
 
+### Which directory `find-phase` names
+
+`find-phase` answers from the phase locator's resolver, the same one the `init`
+phase verbs and the other phase-reading commands use (ADR-7241):
+
+| What the reference matches | `found` | `directory` | Notes |
+|---|---|---|---|
+| One directory in the active `phases/` | `true` | that directory | Wins over any archive. |
+| Several directories in the active `phases/` | `false` | `null` | `ambiguous_matches` lists the directory names. |
+| No active directory; one archived directory | `true` | the archived directory | `milestones/v<version>-phases/` and `milestones/ws-*/phases/` archives are both searched. `found` means a directory exists, so an archived phase that the current ROADMAP also lists is found here, while the `init` verbs read it as not yet created. |
+| No active directory; several archived directories | `false` | `null` | `ambiguous_matches` lists their project-relative paths. No archive is preferred; name one with `--milestone`. |
+| A reference with another project's code (`OTHER-01` when `project_code` is `PROJ`) | `false` unless a directory names `OTHER-01` exactly | `null` | Never falls back to the bare number. |
+
+When `found` is `false`, `searched_directories` lists the phase directories the
+lookup covered.
+
 ### `find-phase --milestone` (one milestone's phases)
 
-Without the flag, `find-phase` searches the active `phases/`, then every
-`milestones/v*-phases/` archive, oldest first, and answers the first directory
-that matches. After `--reset-phase-numbers` several milestones reuse the same
-numbers, so that answer can belong to another milestone.
+After `--reset-phase-numbers` several milestones reuse the same numbers, so a
+lookup without a milestone can be ambiguous, or can name another milestone's
+phase.
 
 `--milestone <version>` (or `--milestone=<version>`, written `1.0` or `v1.0`)
 searches only that milestone's phases:
 
-- its archive, `milestones/v<version>-phases/`;
+- its archive, `milestones/v<version>-phases/` (a `ws-*` workstream archive
+  carries no version, so it matches no named milestone);
 - the active `phases/`, only when `<version>` is the current milestone (the one
   `STATE.md` / `ROADMAP.md` name). When no current milestone can be read, the
   active phases are not searched.
