@@ -1692,8 +1692,6 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
       requireExited(runHook('-c', [script], { interpreter: 'bash', env }), 'present_results');
     }
     const seen = { consulted: fs.existsSync(consulted), named: fs.existsSync(named) };
-    fs.rmSync(consulted, { force: true });
-    fs.rmSync(named, { force: true });
     return seen;
   }
 
