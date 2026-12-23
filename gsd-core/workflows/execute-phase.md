@@ -1093,8 +1093,8 @@ increases monotonically across waves. `{status}` is `complete` (success),
 
 @~/.claude/gsd-core/references/execute-phase-between-wave-reset.md
 
-8. **Execute checkpoint plans between waves** — see `<checkpoint_handling>`.
-9. **Proceed to next wave.** Without `WAVE_FILTER`, read and follow `execute-phase/steps/wave-refresh.md`.
+8. **Execute checkpoint plans between waves** — see `<checkpoint_handling>`. Skip if a failure is unresolved (no successful retry, no Continue).
+9. **Proceed to next wave.** Without `WAVE_FILTER`, or if a failure is unresolved, read and follow `execute-phase/steps/wave-refresh.md`.
 </step>
 <step name="checkpoint_handling">
 Plans with `autonomous: false` require user interaction.
@@ -1173,7 +1173,7 @@ re-verification route runs them too (#5118).
 If `section_manifest` is `null` or `"partial-wave"` is in its `included` list: read and execute `gsd-core/workflows/execute-phase/steps/partial-wave.md`. Otherwise skip — do not read the file.
 <!-- /gsd:section -->
 
-A plain run that stopped at the wave-boundary refresh stops here too: report the failed or incomplete plans, present the footer from `execute-phase/steps/wave-refresh.md`, never run `verify_phase_goal` (#5966).
+A run that stopped by `execute-phase/steps/wave-refresh.md` stops here too: never run `verify_phase_goal` (#5966).
 
 <step name="verify_phase_goal">
 Verify phase achieved its GOAL, not just completed tasks: read and execute

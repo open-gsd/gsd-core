@@ -20,7 +20,15 @@ Apply the same "incomplete" filtering rules as earlier:
 - ignore plans with `has_summary: true`
 - if `--gaps-only`, only consider `gap_closure: true` plans (a plan object with no `gap_closure` key is the same STOP as in `discover_and_group_plans`, never an empty selection)
 
-**If incomplete plans still remain anywhere in the phase:**
+**If a failure in the wave is unresolved** (a plan failed, no retry completed it, and the user did not choose
+to continue): the run ended at step 9 of `execute_waves`, whatever the index lists: it can count a failed
+plan that wrote a `SUMMARY.md` as complete, so neither case below applies.
+- Do NOT run phase verification
+- Do NOT mark the phase complete in ROADMAP/STATE
+- Name each failed plan, in the report and footer of § When the run stops in
+  `gsd-core/workflows/execute-phase/steps/wave-refresh.md`. If step 9 did not print them, do it now.
+
+**Otherwise, if incomplete plans still remain anywhere in the phase:**
 - STOP here
 - Do NOT run phase verification
 - Do NOT mark the phase complete in ROADMAP/STATE
@@ -35,7 +43,7 @@ Selected wave finished successfully. This phase still has incomplete plans, so p
 /gsd:execute-phase {phase} --wave {next} {gaps_flag} ${GSD_WS}  # Run the next wave explicitly
 ```
 
-**If no incomplete plans remain after the selected wave finishes:**
+**Otherwise, if no incomplete plans remain after the selected wave finishes:**
 - continue with the normal phase-level verification and completion flow below
 - this means the selected wave happened to be the last remaining work in the phase
 </step>
