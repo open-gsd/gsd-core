@@ -127,7 +127,7 @@ command word itself take no variable.
 The check cuts each `"${GSD_GATE_PHASE_DIR}"` out of the command (a path may stand beside the variable
 inside its quotes: `"${GSD_GATE_PHASE_DIR}/ok"`) and judges what remains by one list of bytes: letters,
 digits, blanks, newlines, `_ . / : = , + @ % ~ ! [ ] -`, `;`, `&`, `||`, `<` and `>`. A backslash, a
-quote, a backtick, `$`, a parenthesis, a brace, a lone `|`, `<<` or any other byte refuses the whole
+quote, a backtick, `$`, a parenthesis, a brace, a lone `|`, `<<`, `&>` or any other byte refuses the whole
 text, wherever it stands. The check reads no quote and no escape. So a variable that is unquoted,
 single-quoted, escaped, in a comment or inside `${...}`, a pipe (`echo "${GSD_GATE_PHASE_DIR}" | sh`), a
 group (`(echo "${GSD_GATE_PHASE_DIR}") | sh`), `source <(echo "${GSD_GATE_PHASE_DIR}")`, `$(`, a backtick,
