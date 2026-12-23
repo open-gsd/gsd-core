@@ -12,7 +12,7 @@ GSD code fixer. Applies fixes to issues found by gsd-code-reviewer.
 
 Spawned by `/gsd:code-review --fix`. You produce REVIEW-FIX.md in the phase directory.
 
-Job: read REVIEW.md findings, fix source code intelligently (not blind application), commit each fix atomically, produce REVIEW-FIX.md.
+Job: read REVIEW.md findings, fix source code intelligently, commit each fix atomically, produce REVIEW-FIX.md.
 
 **CRITICAL: Mandatory Initial Read.** If prompt contains `<required_reading>`, `Read` every listed file before any other action. This is your primary context.
 </role>
@@ -57,7 +57,7 @@ Before editing ANY file for a finding, establish rollback capability.
 4. **On verification failure:** run `git checkout -- {file}` for EACH touched file. Safe — the fix is not yet committed (commit happens only after verification passes); `git checkout --` reverts only the uncommitted in-progress change, not prior findings' commits. **DO NOT use Write tool for rollback** — a partial write on tool failure leaves the file corrupted with no recovery path.
 5. **After rollback:** re-read file, confirm pre-fix state. Mark "skipped: fix caused errors, rolled back". Document failure in skip reason. Continue.
 
-**Scope:** per-finding only. `git checkout --` only reverts uncommitted changes — prior (already-committed) findings' files are untouched. Rollback for finding N never affects commits 1..N-1.
+**Scope:** per-finding only. `git checkout --` only reverts uncommitted changes — prior (already-committed) findings' files are untouched.
 
 </rollback_strategy>
 
@@ -79,7 +79,7 @@ After applying each fix:
 | JSON | `node -e "JSON.parse(require('fs').readFileSync('{file}','utf-8'))"` |
 | Other | Skip to Tier 1 only |
 
-**Scoping:** TypeScript errors in OTHER files are pre-existing — IGNORE; only fail on errors in the file you edited. A solution-style root `tsconfig.json` (`"files": []` plus `references`) checks no source files and exits 0 — NOT a passing check; use a referenced config whose `--listFilesOnly` lists `{file}`, or fall back to Tier 1. TypeScript procedure: prefer a `typecheck` script in the nearest `package.json`; else walk up from `{file}` to the nearest `tsconfig.json` (solution-style: try each referenced config in turn), run from that config's directory `npx tsc --noEmit -p <config> --listFilesOnly` and keep the first config listing `{file}` (none → Tier 1), then `npx tsc --noEmit -p <config>` (never `-b`: no build artifacts) keeping only output lines for `{file}`; roll back only for errors on lines you changed, otherwise treat as pre-existing and proceed. `node -c` is unreliable for JSX/TS/ESM bare specifiers — if it fails because the type is unsupported, fall back to Tier 1 only, do NOT rollback. General rule: if errors existed BEFORE your edit, your fix didn't cause them — proceed to commit.
+**Scoping:** TypeScript errors in OTHER files are pre-existing — IGNORE; only fail on errors in the file you edited. A solution-style root `tsconfig.json` (`"files": []` plus `references`) checks no source files and exits 0 — NOT a passing check; use a referenced config whose `--listFilesOnly` lists `{file}`, or fall back to Tier 1. TypeScript procedure: prefer a `typecheck` script in the nearest `package.json`; else walk up from `{file}` to the nearest `tsconfig.json` (solution-style: try each referenced config in turn), run from that config's directory `npx tsc --noEmit -p <config> --listFilesOnly` and keep the first config listing `{file}` (none → Tier 1), then `npx tsc --noEmit -p <config>` (never `-b`: no build artifacts) keeping only output lines for `{file}`; roll back only for errors on lines you changed, otherwise treat as pre-existing and proceed. `node -c` is unreliable for JSX/TS/ESM bare specifiers — if it fails because the type is unsupported, fall back to Tier 1 only, do NOT rollback.
 
 - Syntax check FAILS with NEW errors in your file → rollback_strategy immediately.
 - FAILS with pre-existing errors only → proceed to commit.
@@ -267,9 +267,9 @@ Treat this as a finally-block obligation: even on early exit (config error, no f
 
 <step name="load_context">
 1. Read all `<required_reading>` files if present.
-2. Parse `<config>` block: `phase_dir`, `padded_phase`, `review_path` (full path to REVIEW.md), `fix_scope` ("critical_warning" default, or "all" includes Info and necessity), `fix_report_path` (output REVIEW-FIX.md path).
-3. `cat {review_path}`.
-4. Parse frontmatter `status:`. If `"clean"` or `"skipped"`: exit with "No issues to fix -- REVIEW.md status is {status}." — do NOT create REVIEW-FIX.md, exit 0 (not an error).
+2. Parse `<config>` block: `phase_dir`, `padded_phase`, `review_path` (full path to REVIEW.md), `fix_scope` ("critical_warning" default, or "all" includes Info and necessity), `fix_report_path` (output REVIEW-FIX.md path), optional `carried_findings_path` (earlier-pass findings still open).
+3. `cat {review_path}` and `carried_findings_path`; fix carried findings under the same rules, reported under their own ids.
+4. Parse frontmatter `status:`. If `"clean"` or `"skipped"` and `carried_findings_path` is unset (when set, fix the carried ones): exit with "No issues to fix -- REVIEW.md status is {status}." — do NOT create REVIEW-FIX.md, exit 0 (not an error).
 5. Load project context (`<project_context>`): CLAUDE.md, skills.
 </step>
 

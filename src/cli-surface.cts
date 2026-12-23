@@ -416,6 +416,13 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   'review-scope.carry': { positionals: 2, valueFlags: ['reviews-file', 'phase-dir'], requiredFlags: ['reviews-file', 'phase-dir'], nonEmptyFlags: ['reviews-file', 'phase-dir'] },
   'review-scope.append': { positionals: 2, valueFlags: ['reviews-file', 'block-file', 'phase-dir'], requiredFlags: ['reviews-file', 'block-file', 'phase-dir'], nonEmptyFlags: ['reviews-file', 'block-file', 'phase-dir'] },
 
+  // ─── review pass history (#6699) ───────────────────────────────────────────
+  // `--phase <N>` resolves the phase like every phase verb; `--phase-dir <dir>` names the directory outright.
+  'review.id-seed': { positionals: 2, valueFlags: ['phase', 'phase-dir'] },
+  'review.check-ids': { positionals: 2, valueFlags: ['phase', 'phase-dir'] },
+  'review.open-findings': { positionals: 2, valueFlags: ['phase', 'phase-dir', 'scope', 'format', 'fix-report', 'carried-out'] },
+  'review.archive-pass': { positionals: 2, valueFlags: ['phase', 'phase-dir'] },
+
   // ─── per-session pause (#6796, ADR-4962) ───────────────────────────
   // The session id comes from --session or a runtime key, never a terminal token; with neither, both verbs write and delete nothing.
   'state.session-resume': {
