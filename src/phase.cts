@@ -5440,13 +5440,13 @@ function cmdPhaseRemove(
     ? bracketIdsInContext(phasesDir, removeContext).map(({ dir }) => dir)
     : subdirs;
   const directoryContext = phaseDirectoryOptions(ctx);
-  // One pass, no bracket context. An unreadable directory matches nothing.
+  // One pass, no bracket context, over the names listed above.
   let { matches: phaseDirMatches } = lookupPhaseInDir(phasesDir, {
     normalized: removeConvention === 'bracket' ? normalized : phaseLookupQuery(targetPhase, directoryContext),
     legacyNormalized: undefined,
     convention: removeConvention === 'bracket' ? 'bracket' : undefined,
     bracketContext: undefined,
-  }, { directoryContext, candidates: () => candidateDirs });
+  }, { directoryContext, candidates: candidateDirs });
   if (removeContext && requestedSlug !== undefined) {
     phaseDirMatches = phaseDirMatches.filter((dir) =>
       bracketDirSlug(dir, parsePhaseId(dir)) === requestedSlug);

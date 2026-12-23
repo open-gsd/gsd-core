@@ -2000,10 +2000,11 @@ function customPhaseDirectoryParts(dir: string, query: CustomPhaseQuery): { id: 
  * lone-directory resolution and the two-directory refusal.
  *
  * WHAT IS SHARED IS SELECTION, NOT AMBIGUITY POLICY. This function is the one
- * owner of "which directories does this query name"; code outside this module
- * and `phase-locator.cts` asks through the locator. What a caller does with two
- * matches is its own decision: a destructive or "which phase is this" caller
- * refuses them (#2237), a caller that only decorates a row takes the first.
+ * owner of "which directories does this query name"; a single-phase lookup asks
+ * through `phase-locator.cts`, while drift-lint-exempt pairings and sweeps call
+ * it directly. What a caller does with two matches is its own decision: a
+ * destructive or "which phase is this" caller refuses them (#2237), a caller
+ * that only decorates a row takes the first.
  *
  * Without an active bracket context the historical first-match/ambiguity policy
  * remains the caller's responsibility. With a context, only migration-window

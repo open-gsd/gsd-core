@@ -34,6 +34,7 @@ const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const { findPhaseInternal, resolvePhase } = require('../gsd-core/bin/lib/phase-locator.cjs');
 const { detectSignals } = require('../gsd-core/bin/lib/smart-entry.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { listAs, failListing } = require('./helpers/listing-mock.cjs');
 const { resolvePhaseDirByToken } = require('../gsd-core/bin/lib/gate-phase-context.cjs');
 
 // Path 4 has no JSON resolution surface to read: `detectVerifyFailed` resolves a
@@ -664,7 +665,7 @@ describe('#2528 consumer parity — the eight sites migrated to matchPhaseDirs',
   });
 });
 
-// Characterization of the single-phase lookups before they move behind the locator.
+// Characterization of the single-phase lookups: each caller's order and failure policy.
 describe('#7254 each lookup keeps its own order and failure policy', () => {
   // `files` maps a path under .planning/ to its content; a trailing slash makes a directory.
   function planningProject(t, files) {
@@ -683,24 +684,6 @@ describe('#7254 each lookup keeps its own order and failure policy', () => {
   }
 
   const phasesOf = (root) => path.join(root, '.planning', 'phases');
-
-  // Replaces the listing of one directory; every other path reads the disk.
-  function mockListing(t, dir, answer) {
-    const real = fs.readdirSync;
-    const targets = [path.resolve(dir), fs.realpathSync(dir)];
-    t.mock.method(fs, 'readdirSync', (p, ...rest) => (
-      typeof p === 'string' && targets.includes(path.resolve(p))
-        ? answer(() => real(p, ...rest))
-        : real(p, ...rest)
-    ));
-  }
-
-  const listAs = (t, dir, order) => mockListing(t, dir, (read) => read()
-    .sort((a, b) => order.indexOf(a.name ?? a) - order.indexOf(b.name ?? b)));
-
-  const failListing = (t, dir, code) => mockListing(t, dir, () => {
-    throw Object.assign(new Error(code), { code });
-  });
 
   function runJson(args, root) {
     const result = runGsdTools(args, root);
@@ -794,14 +777,14 @@ describe('#7254 each lookup keeps its own order and failure policy', () => {
     });
   }
 
-  test('phase remove acts on the bracket identity alone', (t) => {
+  test('phase remove deletes the current milestone\'s directory and keeps an older milestone\'s', (t) => {
     const root = bracketRemoval(t, 'CK.01-02-old');
     const out = runJson(['phase', 'remove', '2'], root);
     assert.strictEqual(out.directory_deleted, 'CK.02-02-two');
     assert.deepStrictEqual(fs.readdirSync(phasesOf(root)).sort(), ['CK.01-02-old', 'CK.02-01-one']);
   });
 
-  test('phase remove acts on the bracket identity alone, and refuses a legacy spelling of it', (t) => {
+  test('phase remove refuses when a legacy-spelled directory shares the number, and deletes nothing', (t) => {
     const root = bracketRemoval(t, '02-legacy');
     assert.strictEqual(runRefused(['phase', 'remove', '2'], root).ok, false);
     assert.deepStrictEqual(
@@ -930,6 +913,21 @@ describe('#7254 each lookup keeps its own order and failure policy', () => {
     const root = planningProject(t, { 'STATE.md': NO_PHASE_STATE, 'phases/02-b/SUMMARY.md': FAILED });
     failListing(t, phasesOf(root), 'EACCES');
     assert.strictEqual(verifyFailed(root), false);
+  });
+
+  test('smart-entry with no phases directory leaves config.json byte-identical', (t) => {
+    const root = planningProject(t, {
+      'config.json': JSON.stringify({
+        phase_id_convention: 'bracket', project_code: 'CK', depth: 'quick', unknown_key_x: 1,
+      }),
+      'STATE.md': ['---', 'current_phase: 5', 'milestone: v2.0', 'status: executing', '---', '# State', ''].join('\n'),
+    });
+    cleanup(phasesOf(root));
+    assert.strictEqual(fs.existsSync(phasesOf(root)), false);
+    const config = path.join(root, '.planning', 'config.json');
+    const before = fs.readFileSync(config, 'utf-8');
+    assert.strictEqual(verifyFailed(root), false);
+    assert.strictEqual(fs.readFileSync(config, 'utf-8'), before);
   });
 
   const UAT = ['---', 'status: partial', '---', '', '# UAT', ''].join('\n');

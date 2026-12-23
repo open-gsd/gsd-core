@@ -25,6 +25,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const phaseLocator = require('../gsd-core/bin/lib/phase-locator.cjs');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { mockListing, listAs, failListing } = require('./helpers/listing-mock.cjs');
 
 const { resolvePhase, resolvePhaseDirectory, findPhaseInternal } = phaseLocator;
 
@@ -650,24 +651,6 @@ describe('#7254 lookup seams in the phase locator', () => {
     return { root, ctx: stubProjectContext(root), phasesDir: path.join(root, '.planning', 'phases') };
   }
 
-  // Replaces the listing of one directory; every other path reads the disk.
-  function mockListing(t, dir, answer) {
-    const real = fs.readdirSync;
-    const targets = [path.resolve(dir), fs.realpathSync(dir)];
-    t.mock.method(fs, 'readdirSync', (p, ...rest) => (
-      typeof p === 'string' && targets.includes(path.resolve(p))
-        ? answer(() => real(p, ...rest))
-        : real(p, ...rest)
-    ));
-  }
-
-  const listAs = (t, dir, order) => mockListing(t, dir, (read) => read()
-    .sort((a, b) => order.indexOf(a.name ?? a) - order.indexOf(b.name ?? b)));
-
-  const failListing = (t, dir, code) => mockListing(t, dir, () => {
-    throw Object.assign(new Error(code), { code });
-  });
-
   function lookup(ctx, phasesDir, phase, opts = {}) {
     const directoryContext = phaseLocator.phaseDirectoryOptions(ctx);
     const query = phaseLocator.resolvePhaseDirectoryLookup(ctx, phase, undefined, directoryContext);
@@ -747,6 +730,20 @@ describe('#7254 lookup seams in the phase locator', () => {
     assert.equal(found.readError.code, 'EACCES');
   });
 
+  test('lookupPhaseInDir matches an array of candidates without listing the directory', (t) => {
+    const { ctx, phasesDir } = project(t, []);
+    let listed = 0;
+    mockListing(t, phasesDir, () => {
+      listed += 1;
+      throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    });
+    const found = lookup(ctx, phasesDir, '5', { candidates: ['05-alpha', '15-beta'] });
+    assert.equal(listed, 0);
+    assert.deepEqual(found.matches, ['05-alpha']);
+    assert.deepEqual(found.candidates, ['05-alpha', '15-beta']);
+    assert.equal(found.readError, null);
+  });
+
   test('lookupPhaseInDir looks nowhere but the directory it is given', (t) => {
     const { ctx, root, phasesDir } = project(t, ['01-other']);
     archiveDirs(root, 'v1.0', ['05-archived']);
@@ -798,14 +795,14 @@ describe('#7254 lookup seams in the phase locator', () => {
     assert.equal(inMilestone(ctx, phasesDir, BRACKET_FIVE, 'bracket'), 'CK.02-05-new');
   });
 
-  test('lookupPhaseInMilestone prefers the current milestone, else the whole directory, else null', (t) => {
+  test('lookupPhaseInMilestone falls back to the whole directory, else null', (t) => {
     const { root, ctx, phasesDir } = project(t, ['05-outside']);
     writePlanning(root, 'ROADMAP.md', ['# Roadmap', '', '## v2.0 Current', '', '### Phase 1: One', ''].join('\n'));
     assert.equal(inMilestone(ctx, phasesDir, PLAIN_FIVE, null), '05-outside');
     assert.equal(inMilestone(ctx, phasesDir, { ...PLAIN_FIVE, normalized: '09' }, null), null);
   });
 
-  test('lookupPhaseInMilestone prefers the current milestone, and is null when unreadable', (t) => {
+  test('lookupPhaseInMilestone is null when the directory is unreadable', (t) => {
     const { ctx, phasesDir } = project(t, ['05-alpha']);
     failListing(t, phasesDir, 'EACCES');
     assert.equal(inMilestone(ctx, phasesDir, PLAIN_FIVE, null), null);

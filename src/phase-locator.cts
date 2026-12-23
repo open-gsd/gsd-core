@@ -269,23 +269,32 @@ type PhaseDirQuery = PhaseDirectoryLookup | { key: string; convention?: string |
  * `candidates` says which listed names may answer and in what order (default:
  * directories as listed). The caller decides what several matches or an
  * unreadable directory (`readError`) mean.
+ * Names passed as an array are matched as given, without listing `phasesDir`.
  */
 function lookupPhaseInDir(
   phasesDir: string,
   query: PhaseDirQuery,
-  opts: { directoryContext?: PhaseDirectoryContext; candidates?: (entries: fs.Dirent[]) => string[] } = {},
+  opts: {
+    directoryContext?: PhaseDirectoryContext;
+    candidates?: string[] | ((entries: fs.Dirent[]) => string[]);
+  } = {},
 ): { matches: string[]; candidates: string[]; readError: Error | null } {
-  let entries: fs.Dirent[] = [];
+  const { directoryContext, candidates: chosen } = opts;
   let readError: Error | null = null;
-  try {
-    entries = fs.readdirSync(phasesDir, { withFileTypes: true });
-  } catch (err) {
-    readError = err as Error;
+  let candidates: string[];
+  if (Array.isArray(chosen)) {
+    candidates = chosen;
+  } else {
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(phasesDir, { withFileTypes: true });
+    } catch (err) {
+      readError = err as Error;
+    }
+    candidates = chosen
+      ? chosen(entries)
+      : entries.filter((e) => e.isDirectory()).map((e) => e.name);
   }
-  const { directoryContext } = opts;
-  const candidates = opts.candidates
-    ? opts.candidates(entries)
-    : entries.filter((e) => e.isDirectory()).map((e) => e.name);
   let matches: string[] = [];
   if (query !== null) {
     matches = 'key' in query

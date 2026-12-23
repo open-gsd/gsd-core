@@ -358,13 +358,7 @@ function detectVerifyFailed(ctx: ProjectContext, currentPhaseRaw: string | null)
   // the same current-checkout grammar. Bracket is the only opt-in widening.
   const convention = resolvePhaseIdConvention(ctx) === 'bracket' ? 'bracket' : undefined;
   const directoryContext = phaseDirectoryOptions(ctx);
-  const phaseToken = phaseTokenFromState(currentPhaseRaw, directoryContext);
-  const lookup = phaseToken
-    ? resolvePhaseDirectoryLookup(ctx, phaseToken, undefined, directoryContext)
-    : null;
-  // #2528: a miss here reads as "not failed", so this uses the shared phase
-  // match, or `05-80-20-cleanup` never surfaces its own failed verification.
-  const { matches, candidates: phaseEntries } = lookupPhaseInDir(phasesDir, lookup, {
+  const { candidates: phaseEntries } = lookupPhaseInDir(phasesDir, null, {
     directoryContext,
     // Every entry with a phase token, files included, in token then name order.
     candidates: (listed) => {
@@ -385,8 +379,19 @@ function detectVerifyFailed(ctx: ProjectContext, currentPhaseRaw: string | null)
   });
   if (phaseEntries.length === 0) return false;
 
-  // No current phase in state: the highest-numbered phase dir.
-  const targetDir: string | undefined = lookup ? matches[0] : phaseEntries[phaseEntries.length - 1];
+  // The phase lookup is resolved only now: under bracket it loads the config,
+  // which may rewrite config.json.
+  const phaseToken = phaseTokenFromState(currentPhaseRaw, directoryContext);
+  let targetDir: string | undefined;
+  if (phaseToken) {
+    const lookup = resolvePhaseDirectoryLookup(ctx, phaseToken, undefined, directoryContext);
+    // #2528: a miss here reads as "not failed", so this uses the shared phase
+    // match, or `05-80-20-cleanup` never surfaces its own failed verification.
+    targetDir = lookupPhaseInDir(phasesDir, lookup, { directoryContext, candidates: phaseEntries }).matches[0];
+  } else {
+    // No current phase in state: the highest-numbered phase dir.
+    targetDir = phaseEntries[phaseEntries.length - 1];
+  }
   if (!targetDir) return false;
   const latestDir = path.join(phasesDir, targetDir);
   let files: string[] = [];
