@@ -53,7 +53,7 @@ describe('#7107: map-codebase fills the instruction file', () => {
   let file;
 
   beforeEach(() => {
-    dir = createTempGitProject();
+    dir = createTempGitProject('gsd refresh '); // the path holds spaces
     file = path.join(dir, '.claude', 'CLAUDE.md');
     write('.planning/PROJECT.md', '# Demo\n\n## What This Is\n\nA small demo.\n');
   });
@@ -139,18 +139,50 @@ describe('#7107: map-codebase fills the instruction file', () => {
     });
   }
 
+  test('asks about and fills the sections of a CRLF file', () => {
+    generate();
+    fs.writeFileSync(file, read().replace(/\n/g, '\r\n'));
+    commitAll();
+    writeMap();
+
+    assert.equal(refresh(), 'stack conventions architecture');
+    assertFilled(DOCS);
+    assert.equal(refresh(), '');
+  });
+
   test('keeps a section with a hand-added line and fills the others', () => {
     generate();
     fs.writeFileSync(file, read().replace(FALLBACKS[1], `${FALLBACKS[1]}\n\nUse tabs.`));
     commitAll();
     writeMap();
 
-    refresh();
+    assert.equal(refresh(), 'stack architecture');
 
     const content = read();
     assert.ok(content.includes('Use tabs.'));
     assert.ok(!content.includes('mapped-CONVENTIONS'));
     assert.ok(content.includes('mapped-STACK') && content.includes('mapped-ARCHITECTURE'));
+    assert.equal(refresh(), '', 'a second map does not ask about the kept edit');
+  });
+
+  test('does not ask about a user note that quotes a placeholder', () => {
+    writeMap();
+    generate();
+    fs.appendFileSync(file, `\nNote: "${FALLBACKS[0]}" is what GSD prints.\n`);
+    assert.equal(refresh(), '');
+  });
+
+  test('does not ask about a placeholder in a file that holds other markers only', () => {
+    write('.claude/CLAUDE.md', `${FALLBACKS[1]}\n\n<!-- GSD:profile-start -->\nx\n<!-- GSD:profile-end -->\n`);
+    writeMap();
+    assert.equal(refresh(), '');
+  });
+
+  test('does not ask for an empty map document', () => {
+    generate();
+    writeMap(['CONVENTIONS', 'ARCHITECTURE']);
+    write('.planning/codebase/STACK.md', '');
+    assert.equal(refresh(), 'conventions architecture');
   });
 
   test('creates no instruction file', () => {
@@ -194,17 +226,17 @@ describe('#7107: map-codebase fills the instruction file', () => {
     assertFilled(['STACK']);
   });
 
-  test('makes no commit and no error when the refresh changes nothing', () => {
+  test('reports the commit result and makes no commit when the refresh changes nothing', () => {
+    writeMap();
     generate();
-    fs.writeFileSync(file, read().replace(FALLBACKS[0], `${FALLBACKS[0]}\n\nMine.`));
-    writeMap(['STACK']);
-    // Settle every other section first, so the second refresh has nothing to write.
-    refresh();
     commitAll();
     const before = head();
     const content = read();
 
-    assert.equal(refresh(), 'stack');
+    const [, apply] = refreshFences();
+    const out = bash(apply.replace('<instruction file>', '.claude/CLAUDE.md'));
+
+    assert.ok(out.includes('nothing_to_commit'), out);
     assert.equal(head(), before);
     assert.equal(read(), content);
   });
