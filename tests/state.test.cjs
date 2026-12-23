@@ -8154,7 +8154,7 @@ describe('#7205: state sync counts the current phase\'s plans', () => {
   const statePath = () => path.join(tmpDir, '.planning', 'STATE.md');
 
   // dirs: [name, plans, summaries = plans]
-  function writeProject({ fm = [], body, recorded = 99, dirs }) {
+  function writeProject({ fm = [], body, recorded = 99, dirs, heading = true }) {
     const phasesDir = path.join(tmpDir, '.planning', 'phases');
     cleanup(phasesDir);
     for (const [name, plans, summaries = plans] of dirs) {
@@ -8167,19 +8167,19 @@ describe('#7205: state sync counts the current phase\'s plans', () => {
     }
     fs.writeFileSync(statePath(), [
       ...(fm.length ? ['---', ...fm, '---', ''] : []),
-      '# Project State', '', '## Current Position', '', ...body,
+      '# Project State', '', ...(heading ? ['## Current Position', ''] : []), ...body,
       'Current Plan: 1', `Total Plans in Phase: ${recorded}`, '',
     ].join('\n'));
   }
 
-  function sync(args = ['state', 'sync']) {
-    const result = runGsdTools(args, tmpDir);
+  function sync(args = ['state', 'sync'], env = {}) {
+    const result = runGsdTools(args, tmpDir, env);
     assert.ok(result.success, `Command failed: ${result.error}`);
     return JSON.parse(result.output);
   }
 
-  function syncedTotal() {
-    sync();
+  function syncedTotal(env) {
+    sync(undefined, env);
     return Number(/^Total Plans in Phase: (\d+)/m.exec(fs.readFileSync(statePath(), 'utf-8'))[1]);
   }
 
@@ -8210,12 +8210,38 @@ describe('#7205: state sync counts the current phase\'s plans', () => {
     // sync regenerates current_phase from the body, so the count must follow the body too
     ['body over stale frontmatter', { fm: ["current_phase: '01'"], body: ['Phase: 02'] }, ALPHA_BETA],
     ['frontmatter only', { fm: ["current_phase: '02'"], body: [] }, ALPHA_BETA],
+    ['folder slug that starts with digits', { body: ['Phase: 02'] }, [['01-alpha', 1], ['02-24-7-autonomy', 3]]],
   ]) {
     test(`resolves the current phase directory: ${label}`, () => {
       writeProject({ ...position, dirs });
       assert.strictEqual(syncedTotal(), 3);
     });
   }
+
+  // One folder answers for the phase: its only incomplete one, else the first.
+  for (const [label, dirs, expected] of [
+    ['the incomplete one, listed before a complete one', [['02-beta', 3, 1], ['02-old', 5]], 3],
+    ['the incomplete one, listed after a complete one', [['02-aaa', 5], ['02-beta', 3, 1]], 3],
+    ['both complete: the first', [['02-aaa', 5], ['02-beta', 3]], 5],
+    ['both incomplete: the first', [['02-aaa', 5, 0], ['02-beta', 3, 1]], 5],
+    ['an empty folder does not answer', [['02-aaa', 0], ['02-beta', 3]], 3],
+  ]) {
+    test(`two folders for the current phase, ${label}`, () => {
+      writeProject({ body: ['Phase: 02'], dirs });
+      assert.strictEqual(syncedTotal(), expected);
+    });
+  }
+
+  test('body without a Current Position heading over stale frontmatter: one sync settles', () => {
+    writeProject({ fm: ["current_phase: '01'"], body: ['Phase: 02'], heading: false, dirs: ALPHA_BETA });
+    // Pinned clock: last_updated is the one line that would differ between two runs.
+    const pinned = { GSD_TEST_MODE: '1', GSD_NOW_MS: '1700000000000' };
+    assert.strictEqual(syncedTotal(pinned), 3);
+    const first = fs.readFileSync(statePath(), 'utf-8');
+    assert.match(first, /^current_phase: ['"]?02['"]?$/m);
+    sync(undefined, pinned);
+    assert.strictEqual(fs.readFileSync(statePath(), 'utf-8'), first);
+  });
 
   test('resolves the current phase directory under the bracket convention', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'bracket' }));

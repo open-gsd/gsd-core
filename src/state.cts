@@ -7636,7 +7636,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
 
   const syncResult = transitionCore(
     modified,
-    { kind: 'sync', totalPlansInPhase: currentPhasePlanCount ??(highestIncompletePhase ? highestIncompletePhaseplanCount : null), percent },
+    { kind: 'sync', totalPlansInPhase: currentPhasePlanCount ?? (highestIncompletePhase ? highestIncompletePhaseplanCount : null), percent },
     { clock: realClock },
   );
   modified = syncResult.content;
