@@ -3747,8 +3747,7 @@ function volumeIgnoresCase(target: string): boolean {
     let dir: fs.Stats | null = null;
     try { dir = fs.statSync(current); } catch { /* not there yet: probe a higher ancestor */ }
     if (dir?.isDirectory()) {
-      const letters = crypto.randomBytes(12);
-      const probe = 'gsdcaseprobe' + [...letters].map((n) => String.fromCharCode(97 + (n % 26))).join('');
+      const probe = 'gsdcaseprobe' + Array.from({ length: 12 }, () => String.fromCharCode(97 + crypto.randomInt(26))).join('');
       const own = path.join(current, probe);
       try {
         fs.closeSync(fs.openSync(own, 'wx'));
