@@ -63,6 +63,7 @@ const {
   cleanup, createTempProject, runGsdTools, readFileNormalized,
 } = require('./helpers.cjs');
 const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
+const { SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const {
   WORKFLOW_PATH,
   parseWorkflow,
@@ -379,6 +380,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
         'CURRENT_BRANCH=feature',
         'PR_BRANCH=prbranch',
         'TARGET=main',
+        'PROJECT_ROOT=$PWD',
         // FORBIDDEN_RE/STRUCTURAL_RE are referenced by the #4606 third-bucket
         // conflict-resolution block inside the extracted loop; this layer
         // only exercises the filter recipe (rm/checkout/conflict-halt/empty-
@@ -976,6 +978,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
         const script = [
           'set -u',
           'PR_STRICT=false',
+          'PROJECT_ROOT=$PWD',
           declarationsBlock(),
           derivationBlock(),
           'printf \'%s\' "$FILTER_PATHS"',
@@ -1054,6 +1057,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
           'PR_BRANCH=prbranch',
           'TARGET=main',
           'PR_STRICT=false',
+          'PROJECT_ROOT=$PWD',
           declarationsBlock(),
           derivationBlock(),
           `INCLUDED_COMMITS="${c2}"`,
@@ -1081,5 +1085,284 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
         teardown();
       }
     });
+  });
+
+  // ── L8: #7150 the fences run from a subdirectory ─────────────────────
+  describe('L8: #7150 create_pr_branch and verify from a subdirectory (real git)', () => {
+    const activeDirs = [];
+    function teardown() {
+      while (activeDirs.length) cleanup(activeDirs.pop());
+    }
+
+    const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs').split(path.sep).join('/');
+    const GSD_RUN = `gsd_run() { "${process.execPath.split(path.sep).join('/')}" "${GSD_TOOLS}" "$@"; }`;
+
+    function fence(marker) {
+      return extractBashBlockContaining(fs.readFileSync(WORKFLOW_PATH, 'utf-8'), marker);
+    }
+
+    // Each fence is its own shell, started in `cwd`; only the variables the
+    // workflow names are carried between them.
+    function sh(lines, cwd, vars = {}) {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-prbranch-7150-sh-'));
+      try {
+        const file = path.join(tmp, 'recipe.sh');
+        fs.writeFileSync(file, lines.join('\n'));
+        return execFileSync('sh', [file], {
+          // The hang backstop only: completion decides.
+          cwd, encoding: 'utf8', timeout: SEAM_DEFAULT_TIMEOUT_MS, env: { ...process.env, ...vars },
+        });
+      } finally {
+        cleanup(tmp);
+      }
+    }
+
+    // The detect_state fence that resolves the root. A workflow with no such fence
+    // carries none, and the rows below then judge what its other fences do.
+    function projectRoot(cwd, vars = {}) {
+      let block;
+      try {
+        block = fence('--pick projectRoot');
+      } catch (err) {
+        if (!/no bash block found/.test(err.message)) throw err;
+        return '';
+      }
+      return sh([GSD_RUN, block, 'printf \'%s\' "${PROJECT_ROOT:-}"'], cwd, { TARGET: 'main', CURRENT_BRANCH: 'feature', ...vars });
+    }
+
+    /**
+     * main:    src/a/keep.js, .planning/config.json
+     * feature: c1 edits only config.json (excluded); c2 adds src/a.js, a
+     *          phase plan, a milestone phase plan and edits config.json again,
+     *          so picking c2 leaves config.json unmerged.
+     */
+    function buildFixture() {
+      const base = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-prbranch-7150-'));
+      activeDirs.push(base);
+      const dir = path.join(base, 'repo with space');
+      initRepo(dir);
+      writeFile(dir, 'src/a/keep.js', 'keep\n');
+      writeFile(dir, '.planning/config.json', '{"v":1}\n');
+      commitAll(dir, 'chore: base');
+      git(['checkout', '-q', '-b', 'feature'], dir);
+      writeFile(dir, '.planning/config.json', '{"v":2}\n');
+      commitAll(dir, 'chore: c1 planning-only');
+      writeFile(dir, 'src/a.js', 'code\n');
+      writeFile(dir, '.planning/config.json', '{"v":3}\n');
+      writeFile(dir, '.planning/phases/01/PLAN.md', 'plan\n');
+      writeFile(dir, '.planning/milestones/v1.0-phases/02/PLAN.md', 'plan\n');
+      commitAll(dir, 'feat: c2');
+      return dir;
+    }
+
+    // `lose` names the fence whose shell starts without PROJECT_ROOT.
+    function runPrBranch(dir, sub, strict, { branch = 'feature', included, lose } = {}) {
+      const cwd = path.join(dir, sub);
+      const vars = {
+        CURRENT_BRANCH: branch,
+        TARGET: 'main',
+        // The create fence names the PR branch itself; the later fences get that name.
+        PR_BRANCH: `${branch}-pr`,
+        PR_STRICT: String(strict),
+        PROJECT_ROOT: projectRoot(cwd, { CURRENT_BRANCH: branch }),
+        INCLUDED_COMMITS: included || git(['rev-parse', branch], dir).trim(),
+      };
+      if (lose === 'derivation') vars.PROJECT_ROOT = '';
+      const declarations = fence('MILESTONE_PHASES_RE=');
+      const derived = sh([
+        GSD_RUN, declarations, fence('MILESTONE_PHASE_DIRS='),
+        'printf \'%s\\0%s\\0%s\' "$FILTER_PATHS" "$FORBIDDEN_RE" "${PROJECT_ROOT:-}"',
+      ], cwd, vars).split('\0');
+      [vars.FILTER_PATHS, vars.FORBIDDEN_RE, vars.PROJECT_ROOT] = derived;
+      if (lose === 'loop') vars.PROJECT_ROOT = '';
+      sh([fence('git checkout -b "$PR_BRANCH" "$TARGET"')], cwd, vars);
+      sh([declarations, fence('for HASH in $(printf \'%s\' "$INCLUDED_COMMITS")')], cwd, vars);
+      const gates = sh([
+        declarations, fence('PLANNING_DELETIONS=$('), 'printf \'%s %s\' "$FORBIDDEN" "$PLANNING_DELETIONS"',
+      ], cwd, vars);
+      return {
+        gates,
+        tree: git(['rev-parse', `${vars.PR_BRANCH}^{tree}`], dir).trim(),
+        diff: git(['diff', '--name-only', `main..${vars.PR_BRANCH}`], dir).split('\n').filter(Boolean).sort(),
+      };
+    }
+
+    // A project below the git root: main has pkg/, feature adds code and plans.
+    function buildNestedFixture({ milestone = true } = {}) {
+      const base = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-prbranch-7150-pkg-'));
+      activeDirs.push(base);
+      const dir = path.join(base, 'repo with space');
+      initRepo(dir);
+      writeFile(dir, 'pkg/src/keep.js', 'keep\n');
+      writeFile(dir, 'pkg/.planning/config.json', '{"v":1}\n');
+      commitAll(dir, 'chore: base');
+      git(['checkout', '-q', '-b', 'feature'], dir);
+      writeFile(dir, 'pkg/src/a.js', 'code\n');
+      writeFile(dir, 'pkg/.planning/phases/01/PLAN.md', 'plan\n');
+      if (milestone) writeFile(dir, 'pkg/.planning/milestones/v1.0-phases/02/PLAN.md', 'plan\n');
+      commitAll(dir, 'feat: c2');
+      return dir;
+    }
+
+    for (const strict of [false, true]) {
+      const mode = strict ? 'strict' : 'default';
+      // Default mode keeps the third-bucket config.json; strict filters it.
+      const expected = strict
+        ? { diff: ['src/a.js'], config: '{"v":1}' }
+        : { diff: ['.planning/config.json', 'src/a.js'], config: '{"v":3}' };
+      let rootTree;
+
+      for (const [depth, sub] of [[0, '.'], [1, 'src'], [2, 'src/a']]) {
+        test(`55: #7150 ${mode} mode, depth ${depth}: same PR branch as from the root`, () => {
+          try {
+            const dir = buildFixture();
+            const result = runPrBranch(dir, sub, strict);
+            assert.deepStrictEqual(result.diff, expected.diff);
+            assert.strictEqual(git(['show', 'feature-pr:.planning/config.json'], dir).trim(), expected.config);
+            assert.strictEqual(result.gates, '0 0');
+            rootTree = rootTree || result.tree;
+            assert.strictEqual(result.tree, rootTree);
+          } finally {
+            teardown();
+          }
+        });
+      }
+    }
+
+    test('57: #7150/#7151 a project below the git root resolves to the project, not the git root', () => {
+      try {
+        const dir = buildNestedFixture();
+        const root = projectRoot(path.join(dir, 'pkg', 'src'));
+        assert.strictEqual(fs.realpathSync.native(root), fs.realpathSync.native(path.join(dir, 'pkg')));
+        assert.deepStrictEqual(runPrBranch(dir, 'pkg/src', false).diff, ['pkg/src/a.js']);
+      } finally {
+        teardown();
+      }
+    });
+
+    test('56: #7150 a linked worktree without .planning/ never moves the run to the main checkout', () => {
+      try {
+        const dir = buildFixture();
+        git(['checkout', '-q', 'main'], dir);
+        const linked = path.join(path.dirname(dir), 'linked');
+        git(['worktree', 'add', '-q', '-b', 'bare', linked], dir);
+        git(['rm', '-r', '-q', '.planning'], linked);
+        git(['commit', '-q', '-m', 'chore: no planning here'], linked);
+        const root = projectRoot(path.join(linked, 'src'));
+        assert.strictEqual(fs.realpathSync.native(root), fs.realpathSync.native(linked));
+        writeFile(linked, 'src/b.js', 'code\n');
+        commitAll(linked, 'feat: code on the worktree branch');
+        const result = runPrBranch(linked, 'src', false, { branch: 'bare' });
+        assert.deepStrictEqual(result.diff, ['src/b.js']);
+        assert.strictEqual(result.gates, '0 0');
+        assert.strictEqual(git(['rev-parse', '--abbrev-ref', 'HEAD'], dir).trim(), 'main');
+      } finally {
+        teardown();
+      }
+    });
+
+    for (const [row, lose, fenceName] of [[58, 'derivation', 'the mode projections'], [59, 'loop', 'the pick loop']]) {
+      test(`${row}: #7150 PROJECT_ROOT lost before ${fenceName} stops the run on the feature branch`, () => {
+        try {
+          const dir = buildNestedFixture();
+          assert.throws(
+            () => runPrBranch(dir, 'pkg', false, { lose }),
+            (err) => err.status !== 0 && /PROJECT_ROOT/.test(err.stderr) && /detect_state/.test(err.stderr)
+              && /feature branch \(feature\), not the PR branch/.test(err.stderr),
+          );
+          assert.strictEqual(git(['rev-parse', '--abbrev-ref', 'HEAD'], dir).trim(), 'feature');
+          assert.strictEqual(git(['branch', '--list', 'feature-pr'], dir).trim(), '');
+        } finally {
+          teardown();
+        }
+      });
+    }
+
+    test('60: #7150 a branch that deleted .planning/, run from src/, filters from the work tree root', () => {
+      try {
+        const dir = buildFixture();
+        git(['checkout', '-q', '-b', 'dropped', 'main'], dir);
+        writeFile(dir, 'src/b.js', 'code\n');
+        writeFile(dir, '.planning/phases/01/PLAN.md', 'plan\n');
+        commitAll(dir, 'feat: code and plan');
+        const included = git(['rev-parse', 'HEAD'], dir).trim();
+        git(['rm', '-r', '-q', '.planning'], dir);
+        commitAll(dir, 'chore: drop planning');
+        const result = runPrBranch(dir, 'src', false, { branch: 'dropped', included });
+        assert.deepStrictEqual(result.diff, ['src/b.js']);
+      } finally {
+        teardown();
+      }
+    });
+
+    for (const [row, rootPlanning] of [[61, false], [62, true]]) {
+      for (const strict of [false, true]) {
+        const above = rootPlanning ? ' under a root with .planning/' : '';
+        test(`${row}: #7150 ${strict ? 'strict' : 'default'} mode, a nested project${above} that deleted its .planning/ stays the root`, () => {
+          try {
+            const dir = buildNestedFixture({ milestone: false });
+            const included = git(['rev-parse', 'HEAD'], dir).trim();
+            git(['rm', '-r', '-q', 'pkg/.planning'], dir);
+            if (rootPlanning) writeFile(dir, '.planning/config.json', '{"v":1}\n');
+            commitAll(dir, 'chore: drop planning');
+            assert.deepStrictEqual(runPrBranch(dir, 'pkg', strict, { included }).diff, ['pkg/src/a.js']);
+          } finally {
+            teardown();
+          }
+        });
+      }
+    }
+
+    for (const [row, current, endsOn, left, message] of [
+      [64, 'feature', 'feature', '', /feature branch \(feature\), not the PR branch/],
+      [65, '', 'feature-pr', 'feature-pr', /You are on feature-pr and nothing was picked: switch back to your feature branch and delete feature-pr\./],
+    ]) {
+      test(`${row}: #7150 the pick loop cannot enter PROJECT_ROOT, ${current ? 'CURRENT_BRANCH set' : 'CURRENT_BRANCH lost'}`, () => {
+        try {
+          const dir = buildNestedFixture();
+          const vars = { CURRENT_BRANCH: 'feature', TARGET: 'main', PR_BRANCH: 'feature-pr' };
+          sh([fence('git checkout -b "$PR_BRANCH" "$TARGET"')], dir, vars);
+          assert.throws(
+            () => sh([fence('for HASH in $(printf \'%s\' "$INCLUDED_COMMITS")')], dir, {
+              ...vars, CURRENT_BRANCH: current, PROJECT_ROOT: path.join(dir, 'missing'), INCLUDED_COMMITS: git(['rev-parse', 'feature'], dir).trim(),
+            }),
+            (err) => err.status !== 0 && /PROJECT_ROOT/.test(err.stderr) && message.test(err.stderr),
+          );
+          assert.strictEqual(git(['rev-parse', '--abbrev-ref', 'HEAD'], dir).trim(), endsOn);
+          assert.strictEqual(git(['status', '--porcelain'], dir).trim(), '');
+          assert.strictEqual(git(['branch', '--list', '--format=%(refname:short)', 'feature-pr'], dir).trim(), left);
+        } finally {
+          teardown();
+        }
+      });
+    }
+
+    for (const strict of [false, true]) {
+      test(`63: #7150 ${strict ? 'strict' : 'default'} mode, a nested .planning/ added and deleted on a merged side branch stays out of history`, () => {
+        try {
+          const base = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-prbranch-7150-side-'));
+          activeDirs.push(base);
+          const dir = path.join(base, 'repo with space');
+          initRepo(dir);
+          writeFile(dir, 'pkg/src/keep.js', 'keep\n');
+          commitAll(dir, 'chore: base');
+          git(['checkout', '-q', '-b', 'feature'], dir);
+          git(['checkout', '-q', '-b', 'side'], dir);
+          writeFile(dir, 'pkg/src/a.js', 'code\n');
+          writeFile(dir, 'pkg/.planning/phases/01/PLAN.md', 'plan\n');
+          commitAll(dir, 'feat: code and plan');
+          const included = git(['rev-parse', 'HEAD'], dir).trim();
+          git(['rm', '-r', '-q', 'pkg/.planning'], dir);
+          commitAll(dir, 'chore: drop planning');
+          git(['checkout', '-q', 'feature'], dir);
+          git(['merge', '-q', '--no-ff', '-m', 'merge side', 'side'], dir);
+          runPrBranch(dir, 'pkg', strict, { included });
+          const history = git(['log', '--name-only', '--format=', 'main..feature-pr'], dir).split('\n').filter(Boolean);
+          assert.deepStrictEqual(history, ['pkg/src/a.js']);
+        } finally {
+          teardown();
+        }
+      });
+    }
   });
 });
