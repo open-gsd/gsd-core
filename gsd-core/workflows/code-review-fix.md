@@ -525,7 +525,7 @@ This commit happens ONCE at the end of the workflow, after all iterations (if --
 <step name="record_disposition">
 **Reconcile the per-finding disposition ledger, now that REVIEW-FIX.md exists.** Read and execute
 `gsd-core/workflows/execute-phase/steps/code-review-disposition.md`. It consumes `PHASE_DIR`,
-`PHASE_NUMBER` and, when set, `GSD_WS`, and derives everything else, and it is advisory throughout: it never blocks.
+`PHASE_NUMBER`, any `GSD_WS`; derives the rest, and it is advisory throughout: it never blocks.
 
 This is the step's second and final call site, and without it REQ-REVIEW-10 is unreachable in every
 shipped path. `execute-phase.md`'s `code_review_gate` runs the same step immediately after review,
