@@ -1663,18 +1663,36 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
     }
 
     for (const [name, root] of [['unset', ''], ['missing', 'no-such-directory']]) {
-      test(`78: #7151 classify stops when PROJECT_ROOT is ${name}`, () => {
+      test(`82: #7151 classify stops when PROJECT_ROOT is ${name}`, () => {
         try {
           const dir = buildDirtyFixture({});
           assert.throws(
             () => classify(dir, '.', ['src/a.js'], { PROJECT_ROOT: root }),
-            (err) => err.status !== 0 && /PROJECT_ROOT is not set[\s\S]*detect_state/.test(err.stderr),
+            (err) => err.status !== 0 && /PROJECT_ROOT is not set or cannot be entered[\s\S]*detect_state/.test(err.stderr),
           );
         } finally {
           teardown();
         }
       });
     }
+
+    // Both refs resolve, so only the diff can report the failure.
+    const BROKEN_DIFF = 'git() { for a; do case $a in diff) echo "error: unable to read a tree" >&2; return 128;; esac; done; command git "$@"; }';
+
+    test('83: #7151 verify stops instead of counting 0 when git cannot diff two readable refs', () => {
+      try {
+        const dir = buildDirtyFixture(addedAndDeleted('pkg/'));
+        assert.throws(
+          () => sh([
+            BROKEN_DIFF, fence('MILESTONE_PHASES_RE='), 'FORBIDDEN_RE=\'^\\.planning/phases/\'',
+            fence('PLANNING_DELETIONS=$('),
+          ], path.join(dir, 'pkg'), { TARGET: 'main', PR_BRANCH: 'feature', PROJECT_ROOT: path.join(dir, 'pkg') }),
+          (err) => err.status !== 0 && /git could not diff main\.\.feature/.test(err.stderr),
+        );
+      } finally {
+        teardown();
+      }
+    });
 
     // ── #7151: git older than 2.28 rejects --no-relative ─────────────────
 

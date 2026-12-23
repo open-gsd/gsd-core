@@ -36,8 +36,10 @@ Confirm it took:
 gsd-tools query config-get planning.pr_strict --raw
 ```
 
-`true` means every `.planning/` path will be filtered out of the generated PR branch —
-`STATE.md` and `ROADMAP.md` included, not only the per-phase artifacts.
+`true` means every path under the project's own `.planning/` will be filtered out of the generated
+PR branch — `STATE.md` and `ROADMAP.md` included, not only the per-phase artifacts. The project's
+own `.planning/` is the one of the directory the command runs for. A `.planning/` directory of
+another project in the same repository counts as ordinary files.
 
 ## 3. Do the work normally
 
@@ -74,9 +76,9 @@ Mode: strict
 Planning paths in diff: 0 (allowed 0, forbidden 0 — must be 0)
 ```
 
-`forbidden` is the number that matters. In strict mode it counts every `.planning/` path that
-survived into the branch, and it must be `0`. `allowed` is always `0` in strict mode — there is no
-allowed population.
+`forbidden` is the number that matters. In strict mode it counts every path under the
+project's own `.planning/` that survived into the branch, and it must be `0`. `allowed` is always
+`0` in strict mode — there is no allowed population.
 
 ### What each outcome means
 

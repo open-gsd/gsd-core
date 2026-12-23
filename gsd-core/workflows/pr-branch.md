@@ -15,6 +15,9 @@ cherry-picked history. Two modes, selected by the `planning.pr_strict` config ke
   executor worktrees still find their PLAN.md, while the public PR carries nothing from
   `.planning/`.
 
+The filter covers the project's own `.planning/`: the one of the directory the command runs
+for. A `.planning/` directory of another project in the same repository counts as ordinary files.
+
 Uses git cherry-pick with path filtering to rebuild a clean history.
 </purpose>
 
@@ -339,7 +342,7 @@ For each commit, check what it touches:
 # For each commit hash. Carry `$PROJECT_ROOT` from detect_state: as in verify, `.planning/`
 # paths are read relative to it (#7151), and a path outside the project is non-planning.
 if [ -z "${PROJECT_ROOT:-}" ] || [ ! -d "$PROJECT_ROOT" ]; then
-  echo "PROJECT_ROOT is not set: on the feature branch (${CURRENT_BRANCH:-the one being filtered}), not the PR branch, run the detect_state block that resolves it, then repeat from analyze_commits with that value." >&2
+  echo "PROJECT_ROOT is not set or cannot be entered: on the feature branch (${CURRENT_BRANCH:-the one being filtered}), not the PR branch, run the detect_state block that resolves it, then repeat from analyze_commits with that value." >&2
   exit 1
 fi
 if ! ALL_FILES=$(git diff-tree --no-commit-id --name-only -r "$HASH") \
@@ -635,7 +638,7 @@ When `$OTHER` is non-empty (default mode only — strict forbids all of it), app
 - [ ] PR branch created from target
 - [ ] Planning-only commits excluded
 - [ ] Zero paths matching the active mode's `$FORBIDDEN_RE` in the PR branch diff —
-      strict: no `.planning/` path at all; default: none from `$TRANSIENT_DIRS`
+      strict: nothing under the project's own `.planning/`; default: none from `$TRANSIENT_DIRS`
 - [ ] No `.planning/` path the target branch already tracked was deleted
 - [ ] Every included commit landed — none dropped by a failed cherry-pick
 - [ ] Commit messages preserved from original
