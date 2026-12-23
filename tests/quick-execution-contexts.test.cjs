@@ -262,7 +262,8 @@ describe('#6533 loop render-hooks --context (ADR-6178 D1, D3)', () => {
 describe('#6533 a quick task directory that cannot be read is an error with its code, never a missing task (ADR-6178 D3)', () => {
   const RENDER = ['loop', 'render-hooks', 'plan:pre', '--context', 'quick', '--quick', QUICK_ID, '--quick-modes', 'none', '--raw', '--json-errors'];
   const VERB = ['quick-tasks-task-json', '--quick-id', QUICK_ID, '--quick-modes', 'none', '--raw', '--json-errors'];
-  const quickRoot = () => path.dirname(taskDir);
+  // The path the commands read: they resolve the project root, and macOS's temp directory is a link.
+  const quickRoot = () => fs.realpathSync(path.dirname(taskDir));
   /** The typed error payload of a failed call. */
   const refusal = (argv) => {
     const r = cli(argv, { stdin: 'demo task' });
