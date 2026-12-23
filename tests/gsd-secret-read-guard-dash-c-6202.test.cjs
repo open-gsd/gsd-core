@@ -294,6 +294,20 @@ describe('gsd-secret-read-guard: the script behind -c options and -- is scanned 
     ["zsh -c -O -- '-x;cat .env'", SECRET],
     ["zsh -c -R -- '-x;cat .env'", SECRET],
     ["zsh -c +O -- '-x;cat .env'", SECRET],
+    // A `-c` among the shell's own words is its marker only before the script operand: none here, so the words
+    // xargs appends may be what the shell runs.
+    ['xargs bash -rcfile f run.sh < list', UNSEEN],
+    ['xargs bash -restricted run.sh < list', UNSEEN],
+    ['xargs bash run.sh -cx foo < list', UNSEEN],
+    ['xargs bash run.sh -check foo < list', UNSEEN],
+    ['xargs bash run.sh --c foo < list', UNSEEN],
+    ['xargs -a list bash run.sh -cache dir', UNSEEN],
+    ['xargs -I{} bash -rcfile f {} < list', UNSEEN],
+    // An expansion that may become an option before the script operand: every later word may be the script.
+    ['bash "$X" \'cat .env\'', SECRET],
+    ['bash -c "$X" \'cat .env\'', SECRET],
+    ["X=-c; bash -x $X 'cat .env'", SECRET],
+    ["bash -o $X 'cat .env'", SECRET],
   ];
   for (const [cmd, code] of BLOCKS) {
     test(`blocks ${cmd}`, () => {
@@ -326,6 +340,14 @@ describe('gsd-secret-read-guard: the script behind -c options and -- is scanned 
     "dash -c 'echo hi'",
     "sh -cs 'echo hi' <<< 'echo ok'",
     "bash -c -T 1 'echo hi'",
+    // Words after the script operand are its arguments, and a path such as `$DIR/x` cannot become an option.
+    'bash -c \'echo "$1"\' _ \'cat .env\'',
+    'bash "$ROOT/commit.sh" -m "fix: never cat .env in hooks"',
+    'bash "$DIR/note.sh" "docs: explain the .env file"',
+    'bash ${DIR}/note.sh "docs: explain the .env file"',
+    'bash scripts/run.sh -check "fix: never cat .env"',
+    "sh -c 'npm test' _ -c 'cat .env'",
+    'echo "cat .env" | bash "$DIR/run.sh" prod',
   ];
   for (const cmd of ALLOWS) {
     test(`allows ${cmd}`, () => {

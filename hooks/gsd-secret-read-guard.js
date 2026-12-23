@@ -5584,16 +5584,48 @@ function modeCScan(operands, cIdx, base, walked = null) {
 // span (`substituted`, which leaves no text), or a `<(…)`/`>(…)` (`procsub`).
 const holdsExpansion = (word) => word.substituted === true || word.procsub !== undefined || /[$`]/.test(word.text);
 
+// Whether an expansion in `word` may give the shell an option (#6202): a substitution, or a text that starts with
+// `-`, `+`, `$` or a backtick. A path (`$DIR/x`, `${DIR}/x`) is not one: what follows the `/` cannot be an option
+// or an option's value a shell accepts.
+const PATH_EXPANSION_RE = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[^}]*\})\//;
+const mayBecomeOption = (word) => holdsExpansion(word) && !PATH_EXPANSION_RE.test(word.text)
+  && (word.substituted === true || word.procsub !== undefined || /^[-+$`]/.test(word.text));
+
+// The index of the first operand that ends the options of a shell that does not permute, or operands.length. A word
+// that may become an option is passed over. su, fish, csh and tcsh: operands.length, every operand is still read.
+function firstPlainOperand(operands, base) {
+  if (PERMUTING_SHELLS.has(base) || UNCONDITIONAL_C_SHELLS.has(base)) return operands.length;
+  for (let m = 0; m < operands.length; m++) {
+    chargeScan(1);
+    const text = operands[m].text;
+    if (text === '--' || text === '-') return m + 1;
+    if (text.length > 1 && (text[0] === '-' || text[0] === '+') && !holdsExpansion(operands[m])) {
+      if (text[0] === '-' && text[1] !== '-') {
+        const name = text.slice(1);
+        if (name === 'rcfile' || name === 'init-file') { m++; continue; }
+        if (SHELL_LONG_OPTIONS.has(name)) continue;
+      }
+      m += optionValueWords(text);
+      continue;
+    }
+    if (text === '+' || mayBecomeOption(operands[m])) continue;
+    return m;
+  }
+  return operands.length;
+}
+
 // Every operand that may be a shell's script (#6202), and the one rule that
 // replaces modelling each shell's option parser: the UNION of
-//  (a) for each mode-c word anywhere (any shell): the operand after it (the
-//      shell may read options differently), modeCScan's option-skipping
-//      script, and for fish/csh/tcsh the word after a splitting value;
-//      plus every word that skipping took as an option value (`zsh -c -O 'cat
-//      .env'` runs it);
-//  (b) once an operand holds an expansion, every operand after it (it may
-//      split into `-c` or an option value, so any later word may be the script);
-//  (c) next's reading (dashCIndices): the script past the options of a `-c`, also a `+c` cluster.
+//  (a) for each mode-c word before the first plain operand (firstPlainOperand):
+//      the operand after it (the shell may read options differently),
+//      modeCScan's option-skipping script, and for fish/csh/tcsh the word after
+//      a splitting value; plus every word that skipping took as an option value
+//      (`zsh -c -O 'cat .env'` runs it);
+//  (b) once an operand before the first plain one may become an option, every
+//      operand after it (it may split into `-c` or an option value, so any later
+//      word may be the script); su, fish, csh and tcsh: any expansion anywhere;
+//  (c) next's reading (dashCIndices): the script past the options of a `-c`, also a `+c` cluster, for a marker
+//      before the first plain operand.
 // `pipedWordIsScript`: that expansion is the last operand, or a marker's
 // options run past the end (`sh -c --`, `bash -c -o pipefail`), so the word an
 // upstream `xargs` appends may be the script. [] with neither: file mode.
@@ -5608,7 +5640,8 @@ function modeCCandidates(operands, base) {
   const walked = new Set();
   let runsOut = false;
   let fishScanned = false;
-  for (let m = 0; m < operands.length; m++) {
+  const plain = firstPlainOperand(operands, base);
+  for (let m = 0; m < plain && m < operands.length; m++) {
     if (!isModeCWord(operands[m].text)) continue;
     if (m + 1 < operands.length) scripts.add(operands[m + 1]);
     if (base !== 'fish' || !fishScanned) {
@@ -5623,10 +5656,13 @@ function modeCCandidates(operands, base) {
   // next's reading of the same options (dashCIndices): a `+` cluster (`bash +c '…'`), and `T`/`R` taking no value
   // (`bash -c -T -o pipefail '…'`), which optionValueWords counts as taking one. Both readings are kept.
   for (const cIdx of dashCIndices(operands)) {
+    if (cIdx >= plain) continue;
     for (const k of dashCScriptIndices(operands, cIdx)) scripts.add(operands[k]);
     if (dashCScriptIndex(operands, cIdx) >= operands.length) runsOut = true;
   }
-  const e = operands.findIndex(holdsExpansion);
+  const e = PERMUTING_SHELLS.has(base) || UNCONDITIONAL_C_SHELLS.has(base)
+    ? operands.findIndex(holdsExpansion)
+    : operands.slice(0, plain).findIndex(mayBecomeOption);
   if (e !== -1) for (let i = e + 1; i < operands.length; i++) scripts.add(operands[i]);
   return { scripts: [...scripts], pipedWordIsScript: runsOut || (e !== -1 && e === operands.length - 1) };
 }
@@ -7898,7 +7934,7 @@ function findDebuggerCliSpawnUnder(command, depth, reading) {
 // Whether a mode-c shell also reads stdin as a script (#6202): an option word before its first operand holds `s`
 // (`dash -cs true`, `-c -s`, `-sc`), so stdin runs after the `-c` script. An option-position word that may expand
 // into an option (`S=-s; dash -c $S true`, `dash -c "$S" true`, `X='-c -s'; dash $X true`) keeps stdin too, since the
-// walk cannot see the value: a word that starts with `-`, `+`, `$` or a backtick, or holds a substitution, and is
+// walk cannot see the value: a word that mayBecomeOption (a path such as `$DIR/x` is not one), and is
 // unquoted (it may split into words) or has another operand after it (it may be the option before the script). A
 // word that begins with a literal other character cannot expand into an option. Over-reads rather than under-reads.
 function modeCKeepsStdin(operands, base) {
@@ -7906,8 +7942,7 @@ function modeCKeepsStdin(operands, base) {
   for (let m = 0; m < operands.length; m++) {
     const text = operands[m].text;
     const word = operands[m];
-    if (!isModeCWord(text) && text !== '--' && holdsExpansion(word)
-      && (word.substituted === true || /^[-+$`]/.test(text))
+    if (!isModeCWord(text) && text !== '--' && mayBecomeOption(word)
       && (mayWordSplit(word) || m + 1 < operands.length)) return true;
     if (text.length < 2 || (text[0] !== '-' && text[0] !== '+') || text === '--') return false;
     if (/^-[A-Za-z]*s[A-Za-z]*$/.test(text)) return true;
@@ -8333,9 +8368,9 @@ function filledReplaceRead(subOperands, replaceStr, words) {
 function xargsSubTakesWords(subIsShell, subOperands, replaceStr, base) {
   if (!subIsShell) return true;
   // The scripts are the modeCCandidates (#6202); none, or the piped word itself, means the shell may run what is added.
-  // No mode-c marker at all is file mode, which takes the added words as arguments (an expansion's later words are
-  // candidates only to the scanners, not evidence that a script is named here).
-  if (!subOperands.some((w) => isModeCWord(w.text))) return true;
+  // No mode-c marker among the shell's own options (findModeCIndex) is file mode, which takes the added words as
+  // arguments (an expansion's later words are candidates only to the scanners, not evidence a script is named here).
+  if (findModeCIndex(subOperands, base) === -1) return true;
   const { scripts, pipedWordIsScript } = modeCCandidates(subOperands, base);
   return scripts.length === 0 || pipedWordIsScript || scripts.some((script) => SCRIPT_TAKES_WORDS_RE.test(script.text)
     || SCRIPT_TAKES_WORDS_RE.test(script.text.replace(/["']/g, ''))
