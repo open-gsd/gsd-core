@@ -662,3 +662,203 @@ describe('shell fences name no root .planning/ artifact literal (#5861)', () => 
     for (const a of ALLOWLIST) assert.ok(a.why && a.why.length > 10, `allowlist entry for ${a.file} needs a reason`);
   });
 });
+
+// #7110: a skill reads the workstream only from its own arguments, so every Skill() call must carry it.
+describe('workflows forward the workstream to the skills they call (#7110)', () => {
+  const ROOT = path.join(__dirname, '..');
+  const WORKFLOWS = 'gsd-core/workflows';
+  const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const allWorkflowFiles = fs.readdirSync(path.join(ROOT, WORKFLOWS), { recursive: true })
+    .map((f) => f.split(path.sep).join('/'))
+    .filter((f) => f.endsWith('.md'))
+    .sort();
+
+  // Skill(skill="x", args="y"), also with single quotes or the \" form inside an Agent prompt.
+  function skillCalls(rel) {
+    const text = read(rel);
+    const calls = [...text.matchAll(/Skill\(skill=\\?["']([^"'\\]+)\\?["'](?:, args=\\?(["'])(.*?)\\?\2)?\)/g)]
+      .map((m) => ({ file: rel, skill: m[1], args: m[3] || '' }));
+    assert.equal(calls.length, text.split('Skill(skill=').length - 1, `${rel} has a Skill(skill= call this test cannot parse`);
+    return calls;
+  }
+
+  // autonomous.md, the step files it reads and the reference that dispatches its plan:pre hooks.
+  const AUTONOMOUS_FILES = [
+    `${WORKFLOWS}/autonomous.md`,
+    ...allWorkflowFiles.filter((f) => f.startsWith('autonomous/')).map((f) => `${WORKFLOWS}/${f}`),
+    'gsd-core/references/autonomous-ui-design-contract.md',
+  ];
+
+  function expandedArgs(ws, files = AUTONOMOUS_FILES) {
+    const calls = files.flatMap(skillCalls).filter((c) => !Object.hasOwn(NOT_WORKSTREAM_SCOPED, c.skill));
+    const script = [
+      'PHASE=7',
+      'PHASE_NUMBER=7',
+      'PHASE_NUM=7',
+      'milestone_version=v1.0',
+      'CONVERGENCE_ARGS=--codex',
+      ws ? `GSD_WS="${ws}"` : 'unset GSD_WS',
+      ...calls.map((c) => `printf '[%s]\\n' "${c.args}"`),
+    ].join('\n');
+    const r = runHookSeam('-c', [script], { interpreter: 'bash', cwd: ROOT });
+    throwIfFailed(r, 'expanding Skill() args');
+    const values = r.stdout.trimEnd().split('\n').map((l) => l.slice(1, -1));
+    return calls.map((c, i) => `${path.posix.basename(c.file)} ${c.skill} [${values[i]}]`);
+  }
+
+  // What each call passes when no --ws is given: the text from before #7110.
+  const WITHOUT_WS = [
+    ['autonomous.md', 'gsd-discuss-phase', '7'],
+    ['autonomous.md', 'gsd-plan-phase', '7'],
+    ['autonomous.md', 'gsd-plan-phase', '7'],
+    ['autonomous.md', 'gsd-plan-phase', '7'],
+    ['autonomous.md', 'gsd-execute-phase', '7 --no-transition'],
+    ['autonomous.md', 'gsd-execute-phase', '7 --no-transition'],
+    ['autonomous.md', 'gsd-execute-phase', '7 --no-transition'],
+    ['autonomous.md', 'gsd-${ref.skill}', '7'],
+    ['autonomous.md', 'gsd-code-review', '7 --fix --auto'],
+    ['autonomous.md', 'gsd-${ref.skill}', '7'],
+    ['autonomous.md', 'gsd-audit-milestone', ''],
+    ['autonomous.md', 'gsd-complete-milestone', 'v1.0'],
+    ['autonomous.md', 'gsd-cleanup', ''],
+    ['autonomous.md', 'gsd-audit-milestone', ''],
+    ['converge-dispatch-bg.md', 'gsd-plan-review-convergence', '7 --codex'],
+    ['converge-dispatch-inline.md', 'gsd-plan-review-convergence', '7 --codex'],
+    ['converge-loop.md', 'gsd-plan-review-convergence', '7 --codex'],
+    ['gap-closure.md', 'gsd-plan-phase', '7 --gaps'],
+    ['gap-closure.md', 'gsd-execute-phase', '7 --no-transition'],
+    ['autonomous-ui-design-contract.md', 'gsd-${ref.skill}', '7'],
+  ];
+
+  test('autonomous: without --ws every Skill() call passes what it passed before', () => {
+    assert.deepEqual(expandedArgs(''), WITHOUT_WS.map(([f, s, a]) => `${f} ${s} [${a}]`));
+  });
+
+  test('autonomous: with --ws alpha every Skill() call also passes --ws alpha', () => {
+    assert.deepEqual(expandedArgs('--ws alpha'),
+      WITHOUT_WS.map(([f, s, a]) => `${f} ${s} [${a ? `${a} ` : ''}--ws alpha]`));
+  });
+
+  test('complete-milestone reads --ws from the version plus workstream that autonomous passes', () => {
+    const parse = read(`${WORKFLOWS}/complete-milestone.md`).split('\n').find((l) => l.startsWith('GSD_WS=$('));
+    const r = runHookSeam('-c', [`GSD_ARGS="v1.0 --ws alpha"\n${parse}\nprintf '%s' "$GSD_WS"`], { interpreter: 'bash', cwd: ROOT });
+    throwIfFailed(r, 'parsing --ws');
+    assert.equal(r.stdout, '--ws alpha');
+  });
+
+  // Skills with no workflow file that binds GSD_WS, with the reason.
+  const NOT_WORKSTREAM_SCOPED = {
+    'update-config': 'changes settings, not planning state',
+    'gsd-mempalace-capture': 'no workflow file: the command prose reads --ws and passes it to planning.inspect',
+    'gsd-mempalace-recall': 'no workflow file: the command prose reads --ws and passes it to planning.inspect',
+  };
+
+  // The other workflows that call a skill, in the same form as WITHOUT_WS.
+  const OTHER_FILES = [
+    `${WORKFLOWS}/manager.md`,
+    `${WORKFLOWS}/execute-phase.md`,
+    `${WORKFLOWS}/execute-phase/steps/verify-phase-goal.md`,
+    `${WORKFLOWS}/verify-work.md`,
+    `${WORKFLOWS}/discuss-phase-assumptions/steps/auto-advance-dispatch.md`,
+    'gsd-core/references/loop-hook-dispatch.md',
+  ];
+  const OTHERS_WITHOUT_WS = [
+    ['manager.md', 'gsd-verify-work', ''],
+    ['manager.md', 'gsd-complete-milestone', ''],
+    ['manager.md', 'gsd-execute-phase', '{PHASE_NUM} {manager_flags.execute}'],
+    ['manager.md', 'gsd-verify-work', '{PHASE_NUM}'],
+    ['manager.md', 'gsd-discuss-phase', '{PHASE_NUM} {manager_flags.discuss}'],
+    ['manager.md', 'gsd-discuss-phase', '{PHASE_NUM} {manager_flags.discuss}'],
+    ['manager.md', 'gsd-plan-phase', '{N} --auto {manager_flags.plan}'],
+    ['manager.md', 'gsd-plan-phase', '{N} --auto {manager_flags.plan}'],
+    ['manager.md', 'gsd-execute-phase', '{N} {manager_flags.execute}'],
+    ['manager.md', 'gsd-execute-phase', '{N} {manager_flags.execute}'],
+    ['manager.md', 'gsd-plan-phase', '{N} {manager_flags.plan}'],
+    ['manager.md', 'gsd-discuss-phase', '{N}'],
+    ['manager.md', 'gsd-plan-phase', '{N}'],
+    ['manager.md', 'gsd-execute-phase', '{N}'],
+    ['manager.md', 'gsd-plan-phase', '{N}'],
+    ['manager.md', 'gsd-execute-phase', '{N}'],
+    ['execute-phase.md', 'gsd-code-review', '7'],
+    ['verify-phase-goal.md', 'gsd-${ref.skill}', '7'],
+    ['verify-work.md', 'gsd-${ref.skill}', '{phase}'],
+    ['auto-advance-dispatch.md', 'gsd-plan-phase', '7 --auto'],
+    ['loop-hook-dispatch.md', 'gsd-${ref.skill}', ''],
+  ];
+
+  test('other workflows: without --ws every Skill() call passes what it passed before', () => {
+    assert.deepEqual(expandedArgs('', OTHER_FILES), OTHERS_WITHOUT_WS.map(([f, s, a]) => `${f} ${s} [${a}]`));
+  });
+
+  test('other workflows: with --ws alpha every Skill() call also passes --ws alpha', () => {
+    assert.deepEqual(expandedArgs('--ws alpha', OTHER_FILES),
+      OTHERS_WITHOUT_WS.map(([f, s, a]) => `${f} ${s} [${a ? `${a} ` : ''}--ws alpha]`));
+  });
+
+  test('parity: every Skill() call in a workflow that binds GSD_WS forwards it', () => {
+    const workflowOf = (f) => f.split('/')[0].replace(/\.md$/, '');
+    const binding = new Set(allWorkflowFiles.filter((f) => read(`${WORKFLOWS}/${f}`).includes('GSD_WS=')).map(workflowOf));
+    const files = allWorkflowFiles.filter((f) => binding.has(workflowOf(f))).map((f) => `${WORKFLOWS}/${f}`);
+    const dropping = [...files, 'gsd-core/references/autonomous-ui-design-contract.md', 'gsd-core/references/loop-hook-dispatch.md']
+      .flatMap(skillCalls)
+      .filter((c) => !/\bGSD_WS\b/.test(c.args) && !Object.hasOwn(NOT_WORKSTREAM_SCOPED, c.skill))
+      .map((c) => `${c.file.replace(`${WORKFLOWS}/`, '')} ${c.skill}`);
+    assert.deepEqual(dropping, [], 'forward ${GSD_WS} to the skill, or add it to NOT_WORKSTREAM_SCOPED with a reason');
+  });
+
+  test('parity: every called skill sets GSD_WS from its arguments', () => {
+    const docs = [...allWorkflowFiles.map((f) => `${WORKFLOWS}/${f}`),
+      ...fs.readdirSync(path.join(ROOT, 'gsd-core', 'references')).filter((f) => f.endsWith('.md')).map((f) => `gsd-core/references/${f}`)];
+    const literal = docs.flatMap((rel) => [...read(rel).matchAll(/Skill\(skill=\\?["']([^"'\\]+)/g)].map((m) => m[1]))
+      .filter((n) => !n.includes('${'));
+    // `gsd-${ref.skill}` resolves to the step skills the capability manifests declare.
+    const hooked = fs.readdirSync(path.join(ROOT, 'capabilities'), { withFileTypes: true })
+      .filter((e) => e.isDirectory() && fs.existsSync(path.join(ROOT, 'capabilities', e.name, 'capability.json')))
+      .flatMap((e) => JSON.parse(read(`capabilities/${e.name}/capability.json`)).steps || [])
+      .flatMap((s) => (s.ref && s.ref.skill ? [`gsd-${s.ref.skill}`] : []));
+    const unbound = [...new Set([...literal, ...hooked])].sort()
+      .filter((skill) => !Object.hasOwn(NOT_WORKSTREAM_SCOPED, skill))
+      .filter((skill) => {
+        const rel = `${WORKFLOWS}/${skill.replace(/^gsd-/, '')}.md`;
+        if (!fs.existsSync(path.join(ROOT, rel))) return true;
+        const text = read(rel);
+        return !/\$ARGUMENTS\r?\nGSD_ARGS_END/.test(text) || !text.includes('GSD_WS=$(echo " $GSD_ARGS"');
+      });
+    assert.deepEqual(unbound, [], 'set GSD_WS from $ARGUMENTS in the workflow, or add the skill to NOT_WORKSTREAM_SCOPED with a reason');
+  });
+
+  test('cleanup: every scoped fence names the --ws workstream, not the active one', () => {
+    const tools = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
+    // Selected by what the fence does, not by GSD_WS, so a new fence that drops the workstream fails.
+    const fences = extractBashBlocks(read(`${WORKFLOWS}/cleanup.md`))
+      .filter((f) => f.includes('planning.inspect') || f.includes('milestone.archive-quick'));
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cleanup-ws-'));
+    try {
+      for (const ws of ['alpha', 'beta']) {
+        fs.mkdirSync(path.join(repo, '.planning', 'workstreams', ws, 'phases'), { recursive: true });
+      }
+      const env = { ...process.env, GSD_SESSION_KEY: 'cleanup-ws' };
+      // Only planning.inspect runs for real; every command that reads or moves files is echoed.
+      const prelude = [
+        `gsd_run() { case "$*" in "query planning.inspect"*) node "${tools}" "$@";; *) echo "CALL $*";; esac; }`,
+        ...['cat', 'ls', 'mkdir', 'mv'].map((c) => `${c}() { echo "${c} $*"; }`),
+      ].join('\n');
+      const run = (script, args) => {
+        const r = runHookSeam('-c', [script.replace(/^\$ARGUMENTS$/m, args)], { interpreter: 'bash', cwd: repo, env });
+        throwIfFailed(r, 'bash <cleanup fence>');
+        return r.stdout;
+      };
+      run(`node "${tools}" workstream set beta`, '');
+      assert.ok(fences.length > 0, 'cleanup.md has scoped fences');
+      for (const fence of fences) {
+        const named = run(`${prelude}\n${fence}`, '--ws alpha');
+        assert.ok(/alpha/.test(named) && !/beta/.test(named), `expected alpha, got: ${named}`);
+        const active = run(`${prelude}\n${fence}`, '');
+        const expected = fence.includes('milestone.archive-quick') ? /^CALL query milestone\.archive-quick v/ : /workstreams\/beta/;
+        assert.match(active, expected);
+      }
+    } finally {
+      cleanup(repo);
+    }
+  });
+});
