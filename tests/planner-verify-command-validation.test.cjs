@@ -226,6 +226,34 @@ describe('the validation reference (#4586)', () => {
   });
 });
 
+// ─── P: prior commands are proven only with a run on record (#7131) ───────────
+
+describe('the planner is not told an unrun command ran (#7131)', () => {
+  test('P1 — the plan-phase block separates run from unrun entries', () => {
+    const md = read('gsd-core/workflows/plan-phase.md');
+    const block = md.slice(md.indexOf('<prior_verify_commands>'), md.indexOf('</prior_verify_commands>'));
+    assert.ok(block.length > 0, 'the planner prompt carries a <prior_verify_commands> block');
+    assert.ok(!md.includes('proven_verify_commands'));
+    assert.doesNotMatch(block, /actually ran|real run|copy the command verbatim/);
+    assert.ok(block.includes('`[ran]`') && block.includes('proven'));
+    assert.ok(block.includes('`[not run]`') && block.includes('unverified'));
+    assert.ok(block.includes('re-root'));
+  });
+
+  test('P2 — the guidance reuses only run commands and re-roots absolute paths', () => {
+    const grounding = read('gsd-core/references/planner-verify-command-grounding.md');
+    assert.ok(grounding.includes('`ran: true`') && grounding.includes('`ran: false`'));
+    assert.ok(!grounding.includes('reuse that command verbatim'));
+    const line = read('agents/gsd-planner.md').split('\n').find((l) => l.includes('prior_verify_commands'));
+    assert.ok(line.includes('`ran`'));
+    assert.ok(!line.includes('verbatim'));
+    for (const rel of [REFERENCE, 'gsd-core/references/planner-failing-direction.md', HOWTO]) {
+      assert.ok(read(rel).includes('`ran: true`'), `${rel} ties the claim to a run on record`);
+    }
+    assert.ok(read('gsd-core/workflows/plan-phase/detail/elaboration.md').includes('`ran`'));
+  });
+});
+
 // ─── V: the sanctioned forms, executed ────────────────────────────────────────
 
 describe('the sanctioned forms validate without executing (external-tool agreement)', () => {

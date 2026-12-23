@@ -972,6 +972,100 @@ describe('harvestPriorVerifyCommands', () => {
     assert.equal(r.commands.length, 1);
     assert.equal(r.commands[0].command, 'npm test');
   });
+
+  // #7131: an entry is `ran` only when its plan has a completion SUMMARY.
+  const summary = (status) => `---\nstatus: ${status}\n---\n\n# Summary\n`;
+  const ranByCommand = (name, plans) => {
+    const { planningDir } = planningWithPhases(name, { '01-alpha': plans });
+    return harvestPriorVerifyCommands({ planningDir, beforePhase: 2 })
+      .commands.map((c) => [c.command, c.ran]);
+  };
+
+  test('#7131 — plans without a summary are not run', () => {
+    assert.deepEqual(
+      ranByCommand('7131-unrun', { '01-01-PLAN.md': planWith(['npm test', 'npm run lint']) }),
+      [['npm test', false], ['npm run lint', false]],
+    );
+  });
+
+  test('#7131 — a plan with its summary is run', () => {
+    assert.deepEqual(
+      ranByCommand('7131-run', {
+        '01-01-PLAN.md': planWith(['npm test']),
+        '01-01-SUMMARY.md': summary('complete'),
+      }),
+      [['npm test', true]],
+    );
+  });
+
+  test('#7131 — a blocked or halted summary is not a run', () => {
+    for (const status of ['blocked', 'halted']) {
+      assert.deepEqual(
+        ranByCommand(`7131-${status}`, {
+          '01-01-PLAN.md': planWith(['npm test']),
+          '01-01-SUMMARY.md': summary(status),
+        }),
+        [['npm test', false]],
+        status,
+      );
+    }
+  });
+
+  test('#7131 — each entry is judged by its own plan', () => {
+    assert.deepEqual(
+      ranByCommand('7131-mixed', {
+        '01-01-PLAN.md': planWith(['npm run a']),
+        '01-01-SUMMARY.md': summary('complete'),
+        '01-02-PLAN.md': planWith(['npm run b']),
+      }),
+      [['npm run a', true], ['npm run b', false]],
+    );
+  });
+
+  test('#7131 — a command shared by an unrun and a run plan is one entry, from the run plan', () => {
+    const { planningDir } = planningWithPhases('7131-shared', {
+      '01-alpha': {
+        '01-01-PLAN.md': planWith(['npm test', 'npm run lint']),
+        '01-02-PLAN.md': planWith(['npm test']),
+        '01-02-SUMMARY.md': summary('complete'),
+      },
+    });
+    const { commands } = harvestPriorVerifyCommands({ planningDir, beforePhase: 2 });
+    assert.deepEqual(commands.map((c) => [c.command, c.ran]), [['npm test', true], ['npm run lint', false]]);
+    assert.ok(commands[0].plan.endsWith('01-02-PLAN.md'));
+  });
+
+  test('#7131 — run records leave order and the cap unchanged (19 / 20 / 21)', () => {
+    for (const n of [19, 20, 21]) {
+      const cmds = Array.from({ length: n }, (_, i) => `npm --prefix ./p${i} run build`);
+      const got = ranByCommand(`7131-cap-${n}`, {
+        '01-01-PLAN.md': planWith(cmds),
+        '01-02-PLAN.md': planWith(cmds.slice(-1)),
+        '01-02-SUMMARY.md': summary('complete'),
+      });
+      assert.deepEqual(got.map(([c]) => c), cmds.slice(0, 20), `${n} commands`);
+    }
+  });
+
+  test('#7131 — init.plan-phase carries the marker', () => {
+    const root = fixtureRoot('7131-init');
+    const phase = path.join('phases', '01-alpha');
+    writePhase(root, phase, { '01-01-PLAN.md': planWith(['npm test']) });
+    writePhase(root, path.join('phases', '02-beta'), {});
+    fs.writeFileSync(
+      path.join(root, '.planning', 'ROADMAP.md'),
+      '# Roadmap\n\n### Phase 1: Alpha\n\n### Phase 2: Beta\n',
+      'utf8',
+    );
+    const ran = () => {
+      const r = runGsdTools(['query', 'init.plan-phase', '2'], root);
+      assert.ok(r.success, r.error);
+      return JSON.parse(r.output).prior_verify_commands.map((c) => c.ran);
+    };
+    assert.deepEqual(ran(), [false]);
+    writePhase(root, phase, { '01-01-SUMMARY.md': summary('complete') });
+    assert.deepEqual(ran(), [true]);
+  });
 });
 
 describe('check verify-command-paths verb', () => {
