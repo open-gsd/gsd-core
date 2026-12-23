@@ -250,9 +250,8 @@
 //   quoted argument of a program other than ssh's `-o` (`vim -c`, `tmux new
 //   "…"`, `script -c`) or on the stdin of one that is not a shell (`at`,
 //   `batch`, `make -f -`), an alias the line defines and a later line uses
-//   (`alias g=…`, `shopt -s expand_aliases`, `g status`), the program
-//   `scp -S` / `sftp -S` / `sftp -D` runs, and words xargs reads
-//   from `-a <file>` or a file redirected to its stdin (`< list`). One more comes from the scan
+//   (`alias g=…`, `shopt -s expand_aliases`, `g status`), and the program
+//   `scp -S` / `sftp -S` / `sftp -D` runs. One more comes from the scan
 //   underneath: a key, value or option that arrives through a shell variable
 //   (one `read` or `printf -v` sets included) or a `$( )` output is not
 //   expanded (`E='cat .env #'; git -c core.editor="$E" log`), the `$VAR` gap
