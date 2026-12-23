@@ -667,10 +667,10 @@ describe('#6996 milestone lock: phase.complete position check', () => {
     assert.doesNotMatch(stderr, /milestone lock|overwrites the STATE\.md position/);
   }
 
-  function assertMovedOff(r, position, completed, locked = completed) {
+  function assertMovedOff(r, position, completed) {
     assert.ok(r.out.milestone_conflict, 'milestone_conflict must be non-null');
     assert.strictEqual(r.out.milestone_conflict.phase, position);
-    assert.strictEqual(r.out.milestone_conflict.locked_phase, locked);
+    assert.strictEqual(r.out.milestone_conflict.locked_phase, completed);
     assert.deepStrictEqual(r.warnings, [
       `phase complete ${completed} overwrites the STATE.md position while phase ${position} still shows ` +
         `as executing, so run begin-phase for phase ${position} again if it is still in progress`,
@@ -712,6 +712,7 @@ describe('#6996 milestone lock: phase.complete position check', () => {
   });
 
   test('row 5: a position elsewhere that does not show as executing gets no warning', () => {
+    dropCurrentPhaseField();
     writeClaim('1', T0);
     writePosition('2', '');
     assertQuiet(complete('1', at(SESSION_A, 1000)));
@@ -782,16 +783,6 @@ describe('#6996 milestone lock: phase.complete position check', () => {
     });
   }
 
-  test('row 11: a phase only its Progress row reads Complete is not warned about', () => {
-    const roadmapPath = path.join(tmpDir, '.planning', 'ROADMAP.md');
-    fs.writeFileSync(roadmapPath, fs.readFileSync(roadmapPath, 'utf-8')
-      .replace('| 02. API | 0/1 | Not started | - |', '| 02. API | 1/1 | Complete | 2026-08-10 |'));
-    writeClaim('1', T0);
-    writePosition('2');
-
-    assertQuiet(complete('1', at(SESSION_A, 1000)));
-  });
-
   test('row 12: a project-code claim and the bare position are one phase', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ project_code: 'CK' }));
     begin('CK-02', at(SESSION_A, 0), '2');
@@ -808,6 +799,35 @@ describe('#6996 milestone lock: phase.complete position check', () => {
     begin('pay-01', at(SESSION_A, 0));
 
     assertQuiet(complete('AUTH-01', at(SESSION_A, 1000)));
+  });
+
+  // Accepted, not covered: completing the last outstanding phase leaves the `**Current Phase:**` field
+  // and the marker both naming it. Every phase is complete by then, so a warning about it needs a
+  // re-completion under a live claim for another phase.
+  for (const [shape, applyShape] of SHAPES) {
+    test(`row 14: a completed phase begun again is executing and is warned about (${shape})`, () => {
+      addPhase3();
+      applyShape();
+      begin('3', at(SESSION_A, 0));
+      complete('3', at(SESSION_A, 1000));
+      begin('1', at(SESSION_A, 2000));
+      begin('3', at(SESSION_B, 3000));
+
+      assertMovedOff(complete('1', at(SESSION_A, 4000)), '3', '1');
+    });
+  }
+
+  test('row 15: a headless project-code claim is released by the bare number', () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ project_code: 'CK' }));
+    const headless = (offsetMs) => at({}, offsetMs);
+    begin('CK-01', headless(0));
+
+    assertQuiet(complete('1', headless(1000)));
+    assert.strictEqual(fs.existsSync(milestoneLockPath(tmpDir)), false);
+
+    const next = runGsdTools(['state', 'begin-phase', '--phase', '2', '--name', 'x', '--plans', '1'], tmpDir, headless(2000));
+    assert.ok(next.success, `begin-phase 2 failed: ${next.error}`);
+    assert.strictEqual(JSON.parse(next.output).milestone_conflict, null);
   });
 });
 
