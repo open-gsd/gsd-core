@@ -6,6 +6,7 @@ tests/5100-win32-bare-bash-sentinel.property.test.cjs	baseline (#6551)
 tests/6451-tdd-deviation-acceptance.test.cjs	#6451: joins the tier
 tests/6503-api-coverage-probe-install-lookup.test.cjs	#6503: joins the tier: spawns POSIX sh through the process seam, carries the win32 skip
 tests/6811-moved-phase-verification.test.cjs	#6811: joins the tier: its `.planning` store is a junction on Windows, and its file-symlink cases skip themselves there (symlink creation needs privilege)
+tests/7111-complete-milestone-quick-root.test.cjs	#7111: joins the tier: runs the shipped complete-milestone shell fences against real workstream paths
 tests/adr-612-bracket-phase-remove.test.cjs	baseline (#6551)
 tests/adr-612-bracket-write-path.test.cjs	baseline (#6551)
 tests/adr-index-gate.test.cjs	baseline (#6551)
@@ -34,6 +35,7 @@ tests/check-env.test.cjs	baseline (#6551)
 tests/check-glossary-refs.test.cjs	baseline (#6551)
 tests/check-predicate.test.cjs	baseline (#6551)
 tests/check-router-gate-boundaries.test.cjs	baseline (#6551)
+tests/check-todos-commit-removal.test.cjs	#7182: joins the tier: runs the workflow's own commit fence through bash, git and the CLI, so the bash and path handling is real Windows signal
 tests/check-ui-safety-gate.test.cjs	baseline (#6551)
 tests/check-update-config-dir.test.cjs	baseline (#6551)
 tests/check-update-fail-open.test.cjs	baseline (#6551)
@@ -44,6 +46,7 @@ tests/ci-test-scope.test.cjs	baseline (#6551)
 tests/claude-loader-env.test.cjs	baseline (#6551)
 tests/claude-md.test.cjs	baseline (#6551)
 tests/claude-orchestration-4747.test.cjs	baseline (#6551)
+tests/cleanup-wave-primary-precheck-6917.test.cjs	#6917: joins the tier: compares real git status paths with the primary checkout's files, so path case and separators are real OS signal
 tests/cli-surface-host-router-locks.test.cjs	baseline (#6551)
 tests/cline-install.test.cjs	baseline (#6551)
 tests/cline-uninstall-symlinked-agents-md.test.cjs	baseline (#6551)
@@ -206,6 +209,7 @@ tests/launcher-main-checkout-install.test.cjs	#6046: joins the tier: it runs the
 tests/library-root-contract.test.cjs	#6935: joins the tier: its symlinked-planning-store case is real Windows signal (symlink creation needs privilege there and the case skips itself when it fails)
 tests/lint-phase-arg-assignment.test.cjs	baseline (#6551)
 tests/lint-workflow-shellcheck-fetch.test.cjs	baseline (#6551)
+tests/live-config-guard.test.cjs	checks which OpenCode folder the guard watches, a path rule that differs by OS (#7019)
 tests/lockfile-cve-audit.test.cjs	baseline (#6551)
 tests/locking-bugs-1909-1916-1925-1927.test.cjs	baseline (#6551)
 tests/mcp-catalog.test.cjs	baseline (#6551)
