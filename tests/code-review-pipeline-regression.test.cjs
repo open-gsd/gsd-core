@@ -3403,8 +3403,8 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
     // The envelope is the parse-able JSON after the marker the dispatch prose looks for; null when none is printed.
     const marker = 'CODE_REVIEW_POST_HOOKS_JSON=';
     const envelope = (res) => {
-      const at = res.stdout.indexOf(marker);
-      return at === -1 ? null : JSON.parse(res.stdout.slice(at + marker.length));
+      const [, tail] = res.stdout.split(marker);
+      return tail === undefined ? null : JSON.parse(tail);
     };
     const hooks = [{ kind: 'step', ref: { skill: 'x' } }];
     const json = JSON.stringify({ point: 'code-review:post', activeHooks: hooks }, null, 2);
