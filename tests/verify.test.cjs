@@ -6210,12 +6210,29 @@ describe('#4024: scanQuantitativeCriteria — pure unit tests', () => {
       // programs that may run git
       [1, 'find . -exec git log {} \\; | wc -l'],
       [1, 'npx git log | wc -l'],
-      // one fault, one warning of either kind
-      [1, '{ git -C d log; } | head'],
-      [1, 'if x; then git -C d log; fi | head'],
-      [1, '{ git log; } | head'],
-      [1, '{ git log; echo; } | head'],
-      [1, '{ git fetch && git log; } | head'],
+      [1, 'uv run git log | wc -l'],
+      [1, 'podman run x git log | wc -l'],
+      [1, 'kubectl exec p -- git log | wc -l'],
+      [1, 'mise exec git log | wc -l'],
+      [1, 'caffeinate git log | wc -l'],
+      [1, 'runuser git log | wc -l'],
+      // a `;` or `&` inside backticks cuts no command
+      [1, 'git log `x; y` | wc -l'],
+      [1, 'git log `x & y` | wc -l'],
+      // a one-line group gets both warnings, `git` and piped gate
+      [2, '{ git -C d log; } | head'],
+      [2, 'if x; then git -C d log; fi | head'],
+      [2, '{ git log; } | head'],
+      [2, '{ git log; echo; } | head'],
+      [2, '{ git fetch && git log; } | head'],
+      // the piped-gate warning of a group over several lines stands
+      [1, 'for f in a b\ndo\n  git show HEAD:$f\ndone | tail -3'],
+      [1, 'for f in a b; do\n  git show HEAD:$f\ndone | tail -3'],
+      [1, '{\n  git fetch\n  pytest -x\n} | tail -20'],
+      [1, '{ git log\n  echo\n} | tail -5'],
+      [1, '(\n  git log\n  pytest -x\n) | tail'],
+      [1, 'while read f; do\n  git show $f\n  pytest -x\ndone | grep ok'],
+      [1, 'if x; then\n  git log\nfi | grep -q y'],
       // an unquoted \' opens no quote
       [0, "echo it\\'s | git log || sort -u"],
       // `!`, `(` and `{` ahead of an argument `git`

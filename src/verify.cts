@@ -588,13 +588,13 @@ function maskShellLiterals(text: string): string {
 }
 
 const GIT_WORD_RE = /\bgit\s+[-a-z]/;
-// Programs and keywords that can run a later `git`. A missing name only costs a warning.
+// Programs and keywords that can run a later `git`. A missing one silences a warning `next` gave.
 const MAY_RUN_GIT: ReadonlySet<string> = new Set([
   'git', 'env', 'sudo', 'doas', 'nice', 'ionice', 'nohup', 'timeout', 'time', 'xargs', 'stdbuf', 'setsid',
   'command', 'builtin', 'exec', 'eval', 'find', 'watch', 'parallel', 'ssh', 'flock', 'su', 'strace',
   'unbuffer', 'chronic', 'script', 'chroot', 'docker', 'direnv', 'busybox', 'taskset', 'gtimeout', 'fd', 'npx',
   'if', 'then', 'elif', 'else', 'fi', 'while', 'until', 'for', 'do', 'done', 'case', 'esac', 'in',
-  'function', 'select', 'coproc',
+  'function', 'select', 'coproc', 'uv', 'podman', 'kubectl', 'mise', 'caffeinate', 'runuser',
 ]);
 
 // Whether a command certainly runs no `git`: past any `!`, `(`, `{` and `NAME=value` words it
@@ -604,19 +604,13 @@ function certainlyNotGit(command: string): boolean {
   return /^(?=.*[A-Za-z])[\w./][\w./+-]*$/.test(word) && !MAY_RUN_GIT.has(word.slice(word.lastIndexOf('/') + 1));
 }
 
-// What ends and what opens a group or compound, read at the start of a command.
-const GROUP_CLOSER_RE = /^\s*(?:\}|fi|done|esac)(?![\w-])|\)/g;
-const GROUP_OPENER_RE = /(?<=^\s*(?:(?:!|then|do|else|\{)\s+)*)(?:\{|if|while|until|for|select|case)(?=\s)|\(/g;
-
-// What feeds the pipe after these commands: the last one, or the whole group it closes.
-function feedingCommands(commands: string[]): string[] {
-  let from = commands.length;
-  let open = 0;
-  do {
-    const command = maskShellLiterals(commands[--from] ?? '');
-    open += (command.match(GROUP_CLOSER_RE)?.length ?? 0) - (command.match(GROUP_OPENER_RE)?.length ?? 0);
-  } while (open > 0 && from > 0);
-  return commands.slice(from);
+// Groups and compounds a command closes, less those it opens. An opening word counts at the
+// start, past any `!`, `then`, `do`, `else` and `{`.
+function groupBalance(command: string): number {
+  const [lead] = /^\s*(?:(?:!|then|do|else|\{)\s+)*/.exec(command) as RegExpExecArray;
+  const opened = lead.split('{').length + command.split('(').length - 2 +
+    Number(/^(?:if|while|until|for|select|case)(?=\s)/.test(command.slice(lead.length)));
+  return (command.match(/^\s*(?:\}|fi|done|esac)(?![\w-])|\)/g)?.length ?? 0) - opened;
 }
 
 // Whether a pipeline stage other than the last may run `git`. A `git <word>` outside quoted
@@ -625,13 +619,17 @@ function feedingCommands(commands: string[]): string[] {
 function gitFeedsPipe(text: string, prose: boolean): boolean {
   if (!text.includes('git')) return false;
   if (!prose) {
-    // `&&` and `||` read as `;` here: cutting at them first would break up a group.
     return shellTexts(text).some((body) => {
-      const commands: string[] = [];
-      const code = maskShellLiterals(body).replace(/&&|\|\|/g, ';');
+      // The last command that may run git feeds the pipe while the running balance stays above
+      // `peak`, its highest value since. `&&` and `||` read as `;`, and backticks are not cut.
+      let [depth, peak] = [0, Infinity];
+      const code = maskShellLiterals(body).replace(/&&|\|\||(?<![<>|])&(?!>)/g, ';');
       return splitTopLevel(code, '|', { depth: 0, backtick: false, group: 0 }).slice(0, -1).some((stage) => {
-        commands.push(...stage.text.split(/;|(?<![<>])&(?!>)/));
-        return feedingCommands(commands).some((command) => GIT_WORD_RE.test(command) && !certainlyNotGit(command));
+        for (const command of stage.text.match(/(?:[^;\u0060\\]+|\\.|\u0060[^\u0060]*\u0060)+/g) ?? []) {
+          peak = GIT_WORD_RE.test(command) && !certainlyNotGit(command) ? -Infinity : Math.max(peak, depth);
+          depth += groupBalance(command);
+        }
+        return peak < depth;
       });
     });
   }
@@ -707,9 +705,7 @@ function hasPipedGate(automated: string): boolean {
     const stages = pieces.map((piece) => piece.text);
     const last = pieces[pieces.length - 1];
     const filter = pipelineStageCommand(stages[stages.length - 1]);
-    // A pipeline R4's `git` message already warns about is left to it.
-    if (stages.length >= 2 && PIPED_GATE_FILTERS.has(filter) &&
-      !gitFeedsPipe(feedingCommands(commands.slice(0, i + 1).map((c) => c.text)).join('; '), false)) {
+    if (stages.length >= 2 && PIPED_GATE_FILTERS.has(filter) && !gitFeedsPipe(text, false)) {
       const feeding = stages.slice(0, -1);
       feeding[0] = feeding[0].replace(/^([\s({]*)!\s+/, '$1');
       const textOnly = filter === 'grep' &&
