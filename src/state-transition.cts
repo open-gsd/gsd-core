@@ -16,7 +16,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
-import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice } from './state-document.cjs';
+import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate } from './state-document.cjs';
 import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
@@ -3268,6 +3268,38 @@ function milestoneCompleteCore(
     : { content: reassemble(body), updated };
 }
 
+/**
+ * The value on the very line `stateReplaceField` would rewrite, or null when it
+ * would rewrite nothing. Found by replacing it with a marker, so the read cannot
+ * pick a different line than the write (#6922).
+ */
+export function stateReplacedFieldValue(content: string, field: string): string | null {
+  // Frontmatter is never the line written, so it is never the line read.
+  const body = stripFrontmatter(content);
+  const probe = stateReplaceField(body, field, '\u0000');
+  if (probe === null) return null;
+  let start = 0;
+  while (start < body.length && body[start] === probe[start]) start++;
+  let tail = 0;
+  while (tail < body.length - start && body[body.length - 1 - tail] === probe[probe.length - 1 - tail]) tail++;
+  return body.slice(start, body.length - tail).trim();
+}
+
+/**
+ * #6922: the `Last Activity` line holds the date and the description, so a bare
+ * date written to it keeps the description. Shared by `patch` and `update`.
+ * A time belongs to the old date and is dropped. The separator is written as the
+ * spaced form the description readers split on, an en dash as an em dash; a
+ * plain hyphen separates only when spaced.
+ */
+function keepActivityDescription(body: string, field: string, value: string): string {
+  const date = value.trim();
+  if (field.toLowerCase() !== 'last activity' || leadingCalendarDate(date) !== date) return value;
+  const kept = /^\d{4}-\d{2}-\d{2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?(?:Z| UTC)?)?(?:\s*([—–]{1,2})\s*|\s+(-{1,2})\s+)(\S.*)$/
+    .exec(stateReplacedFieldValue(body, field) ?? '');
+  return kept ? `${date} ${(kept[1] ?? kept[2]).replace('–', '—')} ${kept[3]}` : value;
+}
+
 // ----------------------------------------------------------------------------
 // patch — intent implementation (Phase 6)
 // ----------------------------------------------------------------------------
@@ -3339,8 +3371,12 @@ function patchCore(
 
   const updated: string[] = [];
   const failed: string[] = [];
+  // #6922: the value each field really got, which is what the adapter compares
+  // with the persisted line — it can be longer than the requested one.
+  const written: Record<string, string> = {};
 
   for (const [field, value] of Object.entries(intent.patches)) {
+    written[field] = value;
     // Body-first: a key that resolves against a body field is the
     // legitimate, documented case (display-cased body fields — Status,
     // Current Plan, Phase — are never frontmatter keys) and wins
@@ -3360,7 +3396,8 @@ function patchCore(
       // the value matched (#4488), as stateReplaceField reports it.
       replaced = inSession !== body || sessionSourceExists(body, sessionWriteLabels) ? inSession : null;
     } else {
-      replaced = stateReplaceField(body, field, value);
+      written[field] = keepActivityDescription(body, field, value);
+      replaced = stateReplaceField(body, field, written[field]);
     }
     if (replaced !== null) {
       body = replaced;
@@ -3392,7 +3429,7 @@ function patchCore(
     // formatting), which would falsely defeat `readModifyWriteStateMd`'s
     // #948 no-op write guard for every patch that updates nothing, not just
     // a frontmatter-shaped one.
-    return { content, updated, data: { updated, failed } };
+    return { content, updated, data: { updated, failed, written } };
   }
 
   const result = hasFrontmatter
@@ -3401,7 +3438,7 @@ function patchCore(
       ? `${fmPrefix}${body}`
       : body;
 
-  return { content: result, updated, data: { updated, failed } };
+  return { content: result, updated, data: { updated, failed, written } };
 }
 
 // ----------------------------------------------------------------------------
@@ -3435,13 +3472,15 @@ function updateCore(
   // rule for the other writer; this one had not adopted it.
   const sessionWriteLabels = sessionLabelsForBodyField(intent.field);
   let result: string | null;
+  let written = intent.value;
   if (sessionWriteLabels) {
     // Replace-only by contract: the session writer never inserts a missing field.
     const replaced = stateReplaceFieldInSession(body, sessionWriteLabels.primary, sessionWriteLabels.fallback, intent.value);
     // A field already holding the value matched; unchanged with no field is the miss (#4488).
     result = replaced !== body || sessionSourceExists(body, sessionWriteLabels) ? replaced : null;
   } else {
-    result = stateReplaceField(body, intent.field, intent.value);
+    written = keepActivityDescription(body, intent.field, intent.value);
+    result = stateReplaceField(body, intent.field, written);
   }
   if (result === null) {
     // #3699 case D — the frontmatter fallback.
@@ -3491,7 +3530,7 @@ function updateCore(
     return { content, updated: [], data: { updated: false } };
   }
   const reassembled = reassemble(result);
-  return { content: reassembled, updated: [intent.field], data: { updated: true } };
+  return { content: reassembled, updated: [intent.field], data: { updated: true, written } };
 }
 
 // ----------------------------------------------------------------------------
