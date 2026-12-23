@@ -1333,12 +1333,13 @@ function getConfigDirFromHome(runtime, isGlobal) {
     const antigravityDir = getGlobalConfigDir(runtime, explicitConfigDir);
     const rel = path.relative(os.homedir(), antigravityDir);
     const segments = rel.split(path.sep).filter(Boolean);
-    if (segments.length > 0 && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+    // A dir outside HOME gives leading `..` segments, which path.join(homeDir, ...) resolves.
+    if (segments.length > 0 && !path.isAbsolute(rel)) {
       // #6906: the segments are user-chosen path text spliced into hook source.
       return segments.map((seg) => JSON.stringify(seg)).join(', ');
     }
-    // If resolution points outside HOME (e.g. via env override), keep the
-    // stable legacy template so generated path.join() calls remain valid.
+    // No relative path to write: `rel` is absolute (another Windows drive) or empty
+    // (the config dir is HOME itself). The hooks then name the default dir.
     return "'.gemini', 'antigravity'";
   }
   // All other runtimes: single source-of-truth fragment table (ADR-1239 Phase B,

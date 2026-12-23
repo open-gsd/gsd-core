@@ -94,8 +94,14 @@ interface JsonlRecord {
 
 // ─── Session I/O Helpers ──────────────────────────────────────────────────────
 
+// Messages name this value, not a `~/...` literal: installers rewrite such literals per
+// runtime, but the folder searched is Claude Code's session history on every runtime.
+function defaultSessionsDir(): string {
+  return path.join(os.homedir(), '.claude', 'projects');
+}
+
 function getSessionsDir(overridePath?: string | null): string | null {
-  const dir = overridePath || path.join(os.homedir(), '.claude', 'projects');
+  const dir = overridePath || defaultSessionsDir();
   if (!fs.existsSync(dir)) return null;
   return dir;
 }
@@ -238,7 +244,7 @@ async function streamExtractMessages(filePath: string, filterFn: (r: JsonlRecord
 function cmdScanSessions(overridePath: string | null | undefined, options: { json?: boolean; verbose?: boolean }, raw: boolean): void {
   const sessionsDir = getSessionsDir(overridePath);
   if (!sessionsDir) {
-    const searchedPath = overridePath || '~/.claude/projects';
+    const searchedPath = overridePath || defaultSessionsDir();
     error(`No Claude Code sessions found at ${searchedPath}.${overridePath ? '' : ' Is Claude Code installed?'}`);
   }
 
@@ -331,7 +337,7 @@ function cmdScanSessions(overridePath: string | null | undefined, options: { jso
 async function cmdExtractMessages(projectArg: string, options: { sessionId?: string; limit?: number }, raw: boolean, overridePath?: string | null): Promise<void> {
   const sessionsDir = getSessionsDir(overridePath);
   if (!sessionsDir) {
-    const searchedPath = overridePath || '~/.claude/projects';
+    const searchedPath = overridePath || defaultSessionsDir();
     error(`No Claude Code sessions found at ${searchedPath}.${overridePath ? '' : ' Is Claude Code installed?'}`);
   }
 
@@ -475,7 +481,7 @@ async function cmdExtractMessages(projectArg: string, options: { sessionId?: str
 async function cmdProfileSample(overridePath: string | null | undefined, options: { limit?: number; maxChars?: number; maxPerProject?: number }, raw: boolean): Promise<void> {
   const sessionsDir = getSessionsDir(overridePath);
   if (!sessionsDir) {
-    const searchedPath = overridePath || '~/.claude/projects';
+    const searchedPath = overridePath || defaultSessionsDir();
     error(`No Claude Code sessions found at ${searchedPath}.${overridePath ? '' : ' Is Claude Code installed?'}`);
   }
 

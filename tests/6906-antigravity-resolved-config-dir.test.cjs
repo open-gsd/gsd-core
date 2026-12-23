@@ -431,6 +431,18 @@ describe('global antigravity install with ANTIGRAVITY_CONFIG_DIR override (#6906
     ]);
   });
 
+  // The installed code searches Claude Code's session history under HOME, not the config dir,
+  // so the message has to name that folder.
+  test('the installed session commands name the folder they searched', () => {
+    const tool = path.join(home, '.gemini', dirName, 'gsd-core', 'bin', 'gsd-tools.cjs');
+    const searched = path.join(home, '.claude', 'projects');
+    for (const args of [['scan-sessions'], ['extract-messages', 'x'], ['profile-sample']]) {
+      const res = runNode([tool, ...args], { env: installerEnv(isolatedEnv({ home })), cwd: home, timeoutMs: INSTALL_TIMEOUT_MS });
+      assert.notEqual(res.exitCode, 0, `${args[0]} found sessions in an empty HOME`);
+      assert.ok(res.stderr.includes(`No Claude Code sessions found at ${searched}.`), `${args[0]}: ${res.stderr}`);
+    }
+  });
+
   test('uninstall removes the new rules and the legacy <configDir>/{agents,skills} rules, keeping user rules', () => {
     const settingsPath = path.join(home, '.gemini', dirName, 'settings.json');
     const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
@@ -559,37 +571,53 @@ describe('global antigravity install into a dir with an apostrophe, a space and 
   });
 });
 
-describe('global antigravity install with --config-dir (#6906)', () => {
-  let home;
-  const configDir = () => path.join(home, 'custom');
+// The installed hook runs with ANTIGRAVITY_CONFIG_DIR unset: only the path the install wrote
+// into it can name the dir.
+const UPDATE_HOOK_DIRS = [
+  { where: 'under home', via: '--config-dir', outside: false },
+  { where: 'outside home', via: '--config-dir', outside: true },
+  { where: 'outside home', via: 'ANTIGRAVITY_CONFIG_DIR', outside: true },
+];
 
-  before(() => {
-    home = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6906-flag-'));
-    runInstaller(home, {}, ['--config-dir', configDir()]);
-  });
-  after(() => cleanup(home));
+for (const { where, via, outside } of UPDATE_HOOK_DIRS) {
+  describe(`global antigravity install ${where} with ${via} (#6906)`, () => {
+    let home;
+    let outsideRoot;
+    const configDir = () => path.join(outside ? outsideRoot : home, 'custom');
 
-  test('the installed update hook looks for the install under that dir', () => {
-    // Run the installed hook with its worker spawn replaced by a recorder.
-    const preload = path.join(home, 'record-spawn.cjs');
-    const record = path.join(home, 'spawned.json');
-    fs.writeFileSync(preload, [
-      "require('child_process').spawn = (cmd, args, options) => {",
-      `  require('fs').writeFileSync(${JSON.stringify(record)}, JSON.stringify(options.env.GSD_GLOBAL_VERSION_FILE));`,
-      '  return { on() {}, unref() {} };',
-      '};',
-      '',
-    ].join('\n'));
-    const env = installerEnv(isolatedEnv({ home }));
-    const res = runNode(['-r', preload, path.join(configDir(), 'hooks', 'gsd-check-update.js')], {
-      env,
-      cwd: home,
-      timeoutMs: INSTALL_TIMEOUT_MS,
+    before(() => {
+      home = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6906-flag-'));
+      if (outside) outsideRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6906-outside-'));
+      if (via === '--config-dir') runInstaller(home, {}, ['--config-dir', configDir()]);
+      else runInstaller(home, { ANTIGRAVITY_CONFIG_DIR: configDir() });
     });
-    assert.strictEqual(res.exitCode, 0, `hook failed: ${res.stderr}`);
-    assert.equal(JSON.parse(fs.readFileSync(record, 'utf8')), path.join(configDir(), 'gsd-core', 'VERSION'));
+    after(() => {
+      cleanup(home);
+      if (outsideRoot) cleanup(outsideRoot);
+    });
+
+    test('the installed update hook looks for the install under that dir', () => {
+      // Run the installed hook with its worker spawn replaced by a recorder.
+      const preload = path.join(home, 'record-spawn.cjs');
+      const record = path.join(home, 'spawned.json');
+      fs.writeFileSync(preload, [
+        "require('child_process').spawn = (cmd, args, options) => {",
+        `  require('fs').writeFileSync(${JSON.stringify(record)}, JSON.stringify(options.env.GSD_GLOBAL_VERSION_FILE));`,
+        '  return { on() {}, unref() {} };',
+        '};',
+        '',
+      ].join('\n'));
+      const env = installerEnv(isolatedEnv({ home }));
+      const res = runNode(['-r', preload, path.join(configDir(), 'hooks', 'gsd-check-update.js')], {
+        env,
+        cwd: home,
+        timeoutMs: INSTALL_TIMEOUT_MS,
+      });
+      assert.strictEqual(res.exitCode, 0, `hook failed: ${res.stderr}`);
+      assert.equal(JSON.parse(fs.readFileSync(record, 'utf8')), path.join(configDir(), 'gsd-core', 'VERSION'));
+    });
   });
-});
+}
 
 describe('antigravity installed tree: agent files are where the installed text says (#6906)', () => {
   const AGENT_REF = /((?:~|\$HOME)\/[\w./-]+?|\.agents)\/agents\/(gsd-[a-z-]+\.md)/g;
@@ -617,7 +645,8 @@ describe('antigravity installed tree: agent files are where the installed text s
   }
 });
 
-// The same `gsd:` rule serves every runtime below; each copies installer-migrations/*.cjs.
+// Each runtime below installs installer-migrations/*.cjs. The `gsd:` rule fixed here rewrites
+// them for antigravity, copilot, cursor and windsurf; augment copies its .cjs files unchanged.
 describe('installed JavaScript parses for every runtime that hyphenates `gsd:` (#6906)', () => {
   for (const runtime of ['antigravity', 'augment', 'copilot', 'cursor', 'windsurf']) {
     test(`${runtime}: every installed .js and .cjs file parses`, (t) => {
