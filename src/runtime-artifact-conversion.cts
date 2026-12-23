@@ -19,6 +19,7 @@
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 // #2874 (ADR-58 cleanup phase): route this module's content-rewrite-pass fs
 // calls through the installRuntimeArtifacts call tree's injectable seam —
 // see install-fs-adapter.cts's module doc. Resolves to real `node:fs` unless
@@ -720,17 +721,41 @@ function convertClaudeCommandToKimiSkill(content, skillName, _runtime = null, cm
  * workflows to AI agents"). The invocation prefix is `/skill:<name>`,
  * identical to Python kimi-cli.
  *
- * Today the output is byte-identical to `convertClaudeCommandToKimiSkill`
- * (the Python kimi-cli converter) because both products consume the same
- * Agent Skills format + `/skill:` invocation. The distinct function name
- * lets a future divergence land cleanly if Kimi Code's skill format evolves
- * independently of Python kimi-cli.
+ * The output matches `convertClaudeCommandToKimiSkill` (the Python kimi-cli
+ * converter, same Agent Skills format + `/skill:` invocation) except for the
+ * two skills below that name Claude Code's own runtime (#6979).
  *
  * Registered as `convertClaudeCommandToKimiCodeSkill` in the capabilities/
  * kimi-code/capability.json `artifactLayout` `converter` field (#2454 PR 2).
  */
 function convertClaudeCommandToKimiCodeSkill(content, skillName, _runtime = null, cmdNames = null) {
-  return convertClaudeCommandToKimiSkill(content, skillName, _runtime, cmdNames);
+  const skill = convertClaudeCommandToKimiSkill(content, skillName, _runtime, cmdNames);
+  const name = normalizeKimiSkillName(skillName);
+  if (name === 'gsd-surface') return retargetSurfaceSkillToKimiCode(skill);
+  // Autopause is Claude Code only: never run a hook found under either install root.
+  if (name === 'gsd-autopause') {
+    return skill.replace(/^AP_ROOT=[\s\S]*?^if \[ -z "\$AP_HOOK" \]; then .*$/m, 'echo "autopause=unavailable"');
+  }
+  return skill;
+}
+
+/**
+ * gsd-surface names its runtime id and config dir in code (#6979). The `$HOME/.claude`
+ * written here is retargeted to the real install root by the `contentRewriteProfile` pass.
+ */
+function retargetSurfaceSkillToKimiCode(skill: string): string {
+  return skill
+    .replace("const runtime = 'claude';", "const runtime = 'kimi-code';")
+    .replace(
+      "process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')",
+      () => '"$HOME/.claude".replace(/^\\$HOME(?=\\/)/, () => os.homedir())',
+    )
+    .replace('"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"', () => '"$HOME/.claude"')
+    .replace('# Claude Code — global install', '# Kimi Code — global install')
+    .replace('base Claude config directory', 'base Kimi Code config directory')
+    .replace('`claude global` layout', '`kimi-code global` layout')
+    .replace(' as `process.env.CLAUDE_CONFIG_DIR || ~/.claude`', '')
+    .replace(/\n\nAll paths can be overridden by reading the `CLAUDE_CONFIG_DIR` env var if set\./, '');
 }
 
 /**
@@ -3620,6 +3645,8 @@ function computePathPrefix({
  *   elsewhere and `@~/<root>/gsd-core/…` points at nothing. `@~/<root>/` and
  *   `@$HOME/<root>/` become `@<pathPrefix>`. A default install (pathPrefix is
  *   already `$HOME/<root>/`) is returned unchanged, so it stays byte-identical.
+ *   #6747: plain `~/<root>/gsd-core` and `$HOME/<root>/gsd-core` Read paths follow
+ *   the same prefix (so the runtime-written USER-PROFILE.md lands under it too).
  * - `retargetsGsdCoreProsePath` (Kimi): Kimi has no `@` include, so its prompt
  *   converter turns `~/.claude/gsd-core` into the prose "GSD core", leaving
  *   `@GSD core/x.md` pointing nowhere. A `GSD core/<path>` reference followed
@@ -3628,7 +3655,11 @@ function computePathPrefix({
  *
  * `pathPrefix` is the install root as computePathPrefix derives it
  * (`$HOME/…/` under HOME, otherwise absolute), with a trailing slash. Pure and
- * idempotent: a second pass finds none of the literals it rewrites.
+ * idempotent: a second pass finds none of the literals it rewrites, and text that
+ * already starts with `@<pathPrefix>` or `<pathPrefix>` is matched first and kept as is,
+ * so even a prefix that extends a source literal is not extended again. A prefix that
+ * is the START of a source literal (`$HOME/`) or extends it by `gsd-core/` keeps only
+ * `<pathPrefix>gsd-core`, so it never shadows a real source form (#6747).
  */
 function retargetInstalledIncludes(
   content: string,
@@ -3648,12 +3679,206 @@ function retargetInstalledIncludes(
   }
   const home = behaviors.defaultHomeIncludeRoot;
   if (typeof home === 'string' && home.length > 0 && pathPrefix !== `$HOME/${home}/`) {
+    // Identity alternatives come first (the alternation takes the first rule that matches at
+    // a position): text that already starts with the retargeted prefix is consumed as is, so
+    // a prefix that extends a source literal (`$HOME/<root>/a/` against `@$HOME/<root>/`) is
+    // never extended a second time. They must not shadow a source rule, though: a prefix that
+    // is the START of a source literal (`$HOME/` against `@$HOME/<root>/gsd-core/c.md`) or that
+    // extends it by `gsd-core/` (`$HOME/<root>/gsd-core/`, where `@$HOME/<root>/gsd-core/c.md`
+    // is the source form) would swallow real source text. Only `<prefix>gsd-core` (what every
+    // emitted gsd-core path looks like) is kept then, and the `@` source rules are anchored on
+    // `gsd-core` in the extends-by-`gsd-core/` case so what they emit is not matched again.
+    const keep = (match: string): string => match;
+    const sourceLiterals = [`~/${home}/`, `$HOME/${home}/`];
+    const shadowsSource = sourceLiterals.some((literal) => literal.startsWith(pathPrefix));
+    const extendsByGsdCore = sourceLiterals.some(
+      (literal) => pathPrefix.startsWith(literal) && pathPrefix.slice(literal.length).startsWith('gsd-core'),
+    );
+    const left = '(?<![\\w/.~$-])';
+    const prefixRe = escapeRegExp(pathPrefix);
     rules.push(
-      { pattern: '@~\\/' + escapeRegExp(home) + '\\/', replacement: `@${pathPrefix}` },
-      { pattern: '@\\$HOME\\/' + escapeRegExp(home) + '\\/', replacement: `@${pathPrefix}` },
+      { pattern: '@' + prefixRe + '(?=gsd-core)', replacement: keep },
+      { pattern: left + prefixRe + '(?=gsd-core)', replacement: keep },
+    );
+    if (!shadowsSource && !extendsByGsdCore) {
+      rules.push(
+        { pattern: '@' + prefixRe, replacement: keep },
+        { pattern: left + prefixRe, replacement: keep },
+      );
+    }
+    const atAnchor = extendsByGsdCore ? '(?=gsd-core)' : '';
+    rules.push(
+      { pattern: '@~\\/' + escapeRegExp(home) + '\\/' + atAnchor, replacement: `@${pathPrefix}` },
+      { pattern: '@\\$HOME\\/' + escapeRegExp(home) + '\\/' + atAnchor, replacement: `@${pathPrefix}` },
+    );
+    // #6747: the same default home is baked into plain (non-`@`) Read paths, so with
+    // `--config-dir` / COPILOT_HOME they named a payload that is not there. Anchor on
+    // `<root>/gsd-core` so mcp.json, hooks/, settings.json, skill prose and the `}` of a
+    // `${VAR:-$HOME/<root>}` fallback stay as they are. Same grammar as
+    // configDirRuleBuilders: slash form first, then the bare form with its boundary.
+    // The left boundary keeps a prefix that itself contains the source literal
+    // (`/x/~/<root>/`) from matching on a second pass; the `@` rules get that from the `@`.
+    const gsdCore = escapeRegExp(home) + '\\/gsd-core';
+    rules.push(
+      { pattern: left + '~\\/' + gsdCore + '\\/', replacement: `${pathPrefix}gsd-core/` },
+      { pattern: left + '\\$HOME\\/' + gsdCore + '\\/', replacement: `${pathPrefix}gsd-core/` },
+      { pattern: left + '~\\/' + gsdCore + CLAUDE_HOME_BARE_BOUNDARY, replacement: `${pathPrefix}gsd-core` },
+      { pattern: left + '\\$HOME\\/' + gsdCore + CLAUDE_HOME_BARE_BOUNDARY, replacement: `${pathPrefix}gsd-core` },
     );
   }
   return rewriteSourceFormsOnce(content, rules);
+}
+
+/**
+ * #6747: `target` with its nearest existing ancestor realpath'd and the not-yet-existing
+ * segments appended unchanged. Never throws.
+ */
+function realPathOfNearestAncestor(target: string): string {
+  const missing: string[] = [];
+  let current = path.resolve(target);
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(current), ...missing.reverse());
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return path.join(current, ...missing.reverse());
+      missing.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+/**
+ * #6747: whether the volume holding `target` ignores case, probed on the real filesystem with an
+ * entry of our own: a file whose name is ASCII letters only is created in the nearest existing
+ * directory above `target`, and its case-swapped twin either resolves to the same inode
+ * (insensitive) or does not exist (sensitive). The probe is removed. The name is ASCII so the
+ * answer never depends on how the volume treats the user's own names (`ılgın` has an `ı` that a
+ * volume may or may not equate with `I`). Never keyed on process.platform. Where the probe cannot
+ * be created in a directory, that directory's own name is swapped instead when it is ASCII
+ * letters and digits with a letter in it (its twin resolving to the same inode is insensitive, any
+ * stat failure is sensitive); a directory whose name cannot be swapped passes the question to its
+ * parent, and with no ancestor left the volume is taken as case-sensitive. The caller asks only
+ * when the two spellings differ and fold together, so a default install creates no probe.
+ */
+function volumeIgnoresCase(target: string): boolean {
+  const swapCase = (name: string): string =>
+    [...name].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join('');
+  const sameFile = (a: fs.Stats, b: fs.Stats): boolean => a.ino === b.ino && a.dev === b.dev;
+  let current = path.resolve(target);
+  for (;;) {
+    const name = path.basename(current);
+    let dir: fs.Stats | null = null;
+    try { dir = fs.statSync(current); } catch { /* not there yet: probe a higher ancestor */ }
+    if (dir?.isDirectory()) {
+      const probe = 'gsdcaseprobe' + Array.from({ length: 12 }, () => String.fromCharCode(97 + crypto.randomInt(26))).join('');
+      const own = path.join(current, probe);
+      try {
+        fs.closeSync(fs.openSync(own, 'wx'));
+      } catch {
+        // cannot create the probe here: fall back to this directory's own name
+        const swapped = swapCase(name);
+        if (/^[A-Za-z0-9]+$/.test(name) && swapped !== name) {
+          try {
+            return sameFile(fs.statSync(current), fs.statSync(path.join(path.dirname(current), swapped)));
+          } catch {
+            return false;
+          }
+        }
+      }
+      if (fs.existsSync(own)) {
+        try {
+          const real = fs.lstatSync(own);
+          try {
+            return sameFile(real, fs.lstatSync(path.join(current, swapCase(probe))));
+          } catch {
+            // the swapped spelling does not exist: this volume tells the two apart
+            return false;
+          }
+        } catch {
+          return false;
+        } finally {
+          try { fs.unlinkSync(own); } catch { /* best effort: the name is unique */ }
+        }
+      }
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
+}
+
+/**
+ * #6747: the fold applied to both sides of the case-insensitive payload compare, the one an APFS
+ * volume applies to names: canonical decomposition (NFD), then each character lowered, upper-cased
+ * and lowered again, which maps `ſ` (U+017F) to `s`, `ß` and `ẞ` to `ss`, `ﬁ` to `fi` and `K`
+ * (Kelvin) to `k`. The dotless `ı` (U+0131) stays as it is: round-tripping it through upper case
+ * gives `I`, but the volume does not equate `ı` with `i` or `I`. `İ` (U+0130) lowers to `i` plus a
+ * combining dot, which is not `i` either. The whole string is folded before the prefix/segment
+ * compare, so a changed length cannot misalign it. The fold follows the JavaScript engine's Unicode
+ * tables (the Node ICU version), not APFS's own, so it can differ from a volume on a few
+ * characters: on Node v26.13.1 it equates U+0277 with U+A7DD, U+027C with U+A7E2, U+AB4B with
+ * U+AB6C and U+AB4C with U+AB6D, which APFS tells apart. An over-fold refuses an install root the
+ * volume would have accepted (nothing is written); it does not accept one.
+ */
+function foldPathCase(value: string): string {
+  return [...value.normalize('NFD')]
+    .map((c) => (c === '\u0131' ? c : c.toLowerCase().toUpperCase().toLowerCase()))
+    .join('')
+    .normalize('NFD');
+}
+
+/** #6747: whether `pathPrefix`, resolved to a real path, is `<home>/<home root>/gsd-core` or below it. */
+function installRootResolvesInsideDefaultPayload(
+  home: string,
+  pathPrefix: string,
+  homeDir: unknown,
+): boolean {
+  if (typeof homeDir !== 'string' || homeDir.length === 0) return false;
+  let requested: string;
+  if (pathPrefix === '$HOME/' || pathPrefix === '~/') requested = homeDir;
+  else if (pathPrefix.startsWith('$HOME/')) requested = path.join(homeDir, pathPrefix.slice('$HOME/'.length));
+  else if (pathPrefix.startsWith('~/')) requested = path.join(homeDir, pathPrefix.slice('~/'.length));
+  else if (path.isAbsolute(pathPrefix)) requested = pathPrefix;
+  else return false;
+  const payload = realPathOfNearestAncestor(path.join(homeDir, ...home.split('/'), 'gsd-core'));
+  const root = realPathOfNearestAncestor(requested);
+  const insideOrEqual = (a: string, b: string): boolean =>
+    a === b || a.startsWith(b.endsWith(path.sep) ? b : b + path.sep);
+  // The spelling as given decides first: a root that is the payload (or below it) as written is
+  // refused on any volume, and one whose folded spelling differs is accepted on any volume, so the
+  // volume is probed (an entry is created) only when the two spellings differ yet fold together.
+  if (insideOrEqual(root, payload)) return true;
+  if (!insideOrEqual(foldPathCase(root), foldPathCase(payload))) return false;
+  return volumeIgnoresCase(path.dirname(payload) === payload ? payload : path.dirname(payload));
+}
+
+/**
+ * #6747: why a global install root cannot be retargeted, or null. A root INSIDE the default
+ * home's `gsd-core/` (`$HOME/<root>/gsd-core/…`) makes an emitted `@<pathPrefix>agents/x.md`
+ * indistinguishable from a source `@$HOME/<root>/gsd-core/…` include, so no retarget is both
+ * complete and idempotent there; `<root>/gsd-core/` is also what a default install replaces.
+ * `behaviors` is the runtime's hostBehaviors, `pathPrefix` as computePathPrefix derives it.
+ * With `options.homeDir` the root is also compared by REAL path: the nearest existing ancestor
+ * is realpath'd and the remaining segments appended, as is the default home's `gsd-core/`, and
+ * the two are compared case-insensitively (both folded with `foldPathCase`, so `ſ` equals `s` and `ı` does not equal `i`) when the volume under the default home is (probed on
+ * the real filesystem), so `$HOME/.Copilot/gsd-core/x` on macOS and a symlink alias of the
+ * default root are refused like the plain spelling. Without `homeDir` it is a pure string check.
+ */
+function installRootInsideDefaultPayloadError(
+  behaviors: { defaultHomeIncludeRoot?: unknown } | null | undefined,
+  pathPrefix: string,
+  options?: { homeDir?: string } | null,
+): string | null {
+  const home = behaviors?.defaultHomeIncludeRoot;
+  if (typeof home !== 'string' || home.length === 0 || typeof pathPrefix !== 'string') return null;
+  const inside = [`~/${home}/`, `$HOME/${home}/`].some(
+    (literal) => pathPrefix.startsWith(literal) && pathPrefix.slice(literal.length).startsWith('gsd-core/'),
+  ) || installRootResolvesInsideDefaultPayload(home, pathPrefix, options?.homeDir);
+  if (!inside) return null;
+  return `The install root ${pathPrefix} is inside the default home's gsd-core/ directory ($HOME/${home}/gsd-core/), `
+    + 'which a default install replaces and whose paths this install cannot tell apart from its own. '
+    + 'Choose a different config directory.';
 }
 
 /** Return a safe project-relative prefix for a resolved install target. */
@@ -3872,6 +4097,56 @@ function restoreClaudeGlobalAtRefTilde(content, pathPrefix, options: { anchorBar
   return content.replace(atRefRe, () => `@${tildeEquivalent}`);
 }
 
+// A fence whose body a shell or JavaScript evaluates, and a command that names a `$HOME` path.
+const SHELL_OR_JS_FENCE_RE = /^(?:(bash|sh|shell|zsh)|js|javascript|cjs|mjs)\b/i;
+const HOME_COMMAND_RE = /^\s*(?:\$ )?(?:(?:node|bash|sh|source|cat|ls|cp|mv|rm|mkdir|test)\s+(?:-\S+\s+)*["']?\$HOME\/|[A-Z_][A-Z0-9_]*=)/;
+
+/**
+ * #6979: Kimi Code's file tools expand `~` and never `$HOME`. A `$HOME/<root>` path stays
+ * only where a shell or JavaScript evaluates it: a non-comment line of a shell or
+ * JavaScript fence, a `${VAR:-…}` default, or a command (`node "$HOME/…"`, `VAR=…`)
+ * written as a line or an inline code span. Every other one is text an agent reads and
+ * takes the `~/` form. A root outside the home directory is absolute and stays.
+ */
+function tildeHomePathsInProse(content: string, pathPrefix: string): string {
+  if (!pathPrefix.startsWith('$HOME/')) return content;
+  const root = pathPrefix.replace(/\/$/, '');
+  const tilde = '~' + root.slice('$HOME'.length);
+  const rootRe = new RegExp(escapeRegExp(root) + CLAUDE_HOME_BARE_BOUNDARY, 'g');
+  const lines = content.split('\n');
+  // Line index -> the comment marker of the shell or JavaScript fence that holds it.
+  const codeLines = new Map<number, string>();
+  // Trimmed: a fence indented under a list item or an XML step is still a fence.
+  for (const { openLineIdx, closeLineIdx, infoString } of scanFencedBlocks(lines.map((line) => line.trimStart()))) {
+    const lang = SHELL_OR_JS_FENCE_RE.exec(infoString);
+    if (!lang) continue;
+    const end = closeLineIdx === -1 ? lines.length : closeLineIdx;
+    for (let i = openLineIdx + 1; i < end; i += 1) codeLines.set(i, lang[1] ? '#' : '//');
+  }
+  return lines
+    .map((line, i) => {
+      const comment = codeLines.get(i);
+      if (comment !== undefined) {
+        return line.trimStart().startsWith(comment) ? line.replace(rootRe, () => tilde) : line;
+      }
+      if (HOME_COMMAND_RE.test(line)) return line;
+      const commandSpans = [...line.matchAll(/`([^`]*)`/g)].filter((span) => HOME_COMMAND_RE.test(span[1]));
+      return line.replace(rootRe, (match: string, offset: number) => {
+        if (line.slice(0, offset).endsWith(':-')) return match;
+        if (commandSpans.some((span) => offset > span.index && offset < span.index + span[0].length)) return match;
+        return tilde;
+      });
+    })
+    .join('\n');
+}
+
+/** {@link tildeHomePathsInProse} for the runtimes whose rewrite profile asks for it. */
+function tildeProsePathsForRuntime(content: string, runtime: string, pathPrefix: string): string {
+  return hostBehaviorsFor(runtime).contentRewriteProfile === 'slash-lookahead-tilde-prose'
+    ? tildeHomePathsInProse(content, pathPrefix)
+    : content;
+}
+
 /**
  * Apply the per-runtime rewrite table to a single content string.
  * Relocated from bin/install.js `_applyRuntimeRewrites`.
@@ -4010,16 +4285,25 @@ interface ConfigDirRewriteRule {
   replacement: string | ((match: string) => string);
 }
 
+// #6747: a rule set can embed the install prefix, so the distinct sources are unbounded in a
+// long-lived process; keep the most recently used few (an install uses one or two).
+const CONFIG_DIR_REWRITE_RE_CACHE_MAX = 16;
 const CONFIG_DIR_REWRITE_RE_CACHE = new Map<string, RegExp>();
 
 function rewriteSourceFormsOnce(content: string, rules: ReadonlyArray<ConfigDirRewriteRule>): string {
   if (rules.length === 0) return content;
   const source = rules.map((rule) => '(' + rule.pattern + ')').join('|');
   let re = CONFIG_DIR_REWRITE_RE_CACHE.get(source);
-  if (!re) {
+  if (re) {
+    CONFIG_DIR_REWRITE_RE_CACHE.delete(source); // re-insert: the Map's first key is the least recently used
+  } else {
     re = new RegExp(source, 'g');
-    CONFIG_DIR_REWRITE_RE_CACHE.set(source, re);
+    if (CONFIG_DIR_REWRITE_RE_CACHE.size >= CONFIG_DIR_REWRITE_RE_CACHE_MAX) {
+      const oldest = CONFIG_DIR_REWRITE_RE_CACHE.keys().next();
+      if (!oldest.done) CONFIG_DIR_REWRITE_RE_CACHE.delete(oldest.value);
+    }
   }
+  CONFIG_DIR_REWRITE_RE_CACHE.set(source, re);
   return content.replace(re, (match: string, ...groups: unknown[]) => {
     for (let i = 0; i < rules.length; i++) {
       if (groups[i] !== undefined) {
@@ -4259,7 +4543,10 @@ function _applyRuntimeRewritesInner(content, runtime, pathPrefix, isGlobal = fal
     // skills carry bare `~/.claude` / `${CLAUDE_CONFIG_DIR:-$HOME/.claude}` forms
     // (the gsd-surface skill) that need the negative-lookahead bare rewrites the
     // claude profile deliberately does not have (it would change claude's bytes).
+    // kimi-code (#6979) takes `slash-lookahead-tilde-prose`: the same forms, and every
+    // path an agent reads (not only the `@` includes) comes out in tilde form.
     case 'slash-lookahead-tilde-restore':
+    case 'slash-lookahead-tilde-prose':
       content = rewriteSourceFormsOnce(content, [
         ...b.slash('.claude'),
         ...b.localSlash('.claude'),
@@ -4267,6 +4554,7 @@ function _applyRuntimeRewritesInner(content, runtime, pathPrefix, isGlobal = fal
         ...b.localBare('.claude', CLAUDE_HOME_BARE_BOUNDARY),
       ]);
       content = restoreClaudeGlobalAtRefTilde(content, pathPrefix);
+      content = tildeProsePathsForRuntime(content, runtime, pathPrefix);
       content = processAttribution(content, attribution);
       break;
 
@@ -4628,7 +4916,7 @@ function applyAgentPathRewritesInner(content: string, runtime: string, pathPrefi
   if (hostBehaviorsFor(runtime).restoreAtRefTildeInAgents) {
     content = restoreClaudeGlobalAtRefTilde(content, normalizedPathPrefix);
   }
-  return content;
+  return tildeProsePathsForRuntime(content, runtime, pathPrefix);
 }
 
 // ── End rewrite engine ────────────────────────────────────────────────────────
@@ -4923,6 +5211,7 @@ export = {
   _projectRelativePrefixFromProjectRoot: projectRelativePrefixFromProjectRoot,
   _localIncludeDirName: localIncludeDirName,
   _restoreClaudeGlobalAtRefTilde: restoreClaudeGlobalAtRefTilde,
+  _tildeProsePathsForRuntime: tildeProsePathsForRuntime,
   _applyRuntimeRewrites,
   _rewriteSpecTreeConfigDirForms: rewriteSpecTreeConfigDirForms,
   _rewriteOpencodeFamilyConfigDirForms: rewriteOpencodeFamilyConfigDirForms,
@@ -4936,4 +5225,8 @@ export = {
   NON_CLAUDE_RUNTIMES,
   // #5123: post-install include retarget (config-dir aware; Kimi prose path)
   retargetInstalledIncludes,
+  installRootInsideDefaultPayloadError,
+  // #6747: test seam for the bounded rewrite-regex cache
+  _configDirRewriteReCacheSize: (): number => CONFIG_DIR_REWRITE_RE_CACHE.size,
+  _CONFIG_DIR_REWRITE_RE_CACHE_MAX: CONFIG_DIR_REWRITE_RE_CACHE_MAX,
 };
