@@ -558,7 +558,7 @@ describe('FINDING-4: research-store put rejects flag-as-value', () => {
 });
 
 // ---------------------------------------------------------------------------
-// (#7195) research-plan: provider flags come from .planning/config.json
+// (#7186) research-plan: provider flags come from .planning/config.json
 // ---------------------------------------------------------------------------
 
 describe('research-plan: provider flags from the project config', () => {
@@ -577,8 +577,8 @@ describe('research-plan: provider flags from the project config', () => {
         isolatedEnv({ home: tmpDir }),
       );
       assert.ok(result.success, `research-plan failed: ${result.error}`);
-      const before = fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8');
-      assert.equal(before, JSON.stringify(projectConfig), 'research-plan must not rewrite config.json');
+      const after = fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8');
+      assert.equal(after, JSON.stringify(projectConfig), 'research-plan must not rewrite config.json');
       return JSON.parse(result.output).items[0].fetch.provider;
     } finally {
       cleanup(tmpDir);
@@ -586,11 +586,16 @@ describe('research-plan: provider flags from the project config', () => {
   }
 
   test('tinyfish_search: true in config.json routes web questions to tinyfish with no input config', async () => {
-    assert.equal(await planWebProvider({ tinyfish_search: true }), 'tinyfish');
+    // A legacy key makes a persisting load rewrite config.json.
+    assert.equal(await planWebProvider({ branching_strategy: 'none', tinyfish_search: true }), 'tinyfish');
   });
 
   test('a flag in the --input config overrides the project config', async () => {
     assert.equal(await planWebProvider({ tinyfish_search: true }, { tinyfish_search: false }), 'websearch');
+  });
+
+  test('a null flag in the --input config does not override the project config', async () => {
+    assert.equal(await planWebProvider({ tinyfish_search: true }, { tinyfish_search: null }), 'tinyfish');
   });
 
   test('no flag anywhere keeps web questions on websearch', async () => {

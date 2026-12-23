@@ -30,7 +30,7 @@ Restart Claude Code and sign in when the browser opens. A client that cannot do 
 
 Once it is on, the text of each web research query is sent to TinyFish's hosted server at `https://agent.tinyfish.ai/mcp`, and its `search` tool returns ranked results with `url`, `title`, and `snippet`, plus `site_name` and a `date` when one is known.
 
-TinyFish bills MCP searches the same way as its API; see [TinyFish pricing](https://www.tinyfish.ai/pricing). Searches are kept on your TinyFish account: the server's `get_search_usage` tool lists past searches from up to the last 31 days ([tools reference](https://docs.tinyfish.ai/mcp-integration/tools)), and TinyFish may log queries and use them to improve its service.
+TinyFish bills MCP searches the same way as its API ([TinyFish MCP documentation](https://docs.tinyfish.ai/mcp-integration); prices are on the [pricing page](https://www.tinyfish.ai/pricing)). Searches are kept on your TinyFish account: the server's `get_search_usage` tool lists past searches from up to the last 31 days ([tools reference](https://docs.tinyfish.ai/mcp-integration/tools)).
 
 ---
 
