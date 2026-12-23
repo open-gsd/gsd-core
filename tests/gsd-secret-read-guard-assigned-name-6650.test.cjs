@@ -31,11 +31,46 @@ const ALLOWED = [
   'read -r x < name.txt; cat "$x"',
   'x=.env; cat $xy',
   'x=.env; echo $x',
+  // A quoted reference is one word, as the written-out value is.
+  'msg="chore: ignore .env"; git commit -m "$msg"',
+  'body="Adds .env"; gh pr comment 1 --body "$body"',
+  'm="missing .env file"; jq -n --arg m "$m" 1',
+  'm="missing .env file"; curl -d "$m" h',
+  'm="missing .env file"; node s.js "$m"',
+  // The assigned name is the search pattern.
+  'x=.env; grep "$x" .gitignore',
+  'x=.env; rg "$x" src',
+  'x=.env; grep -qxF "$x" .gitignore || echo "$x" >> .gitignore',
+  // Nothing expands.
+  "x=.env; cat '$x'",
+  'x=.env; cat \\$x',
+  "x=.env; cat $'x'",
+  "x=.env; cat < '$x'",
 ];
 
-// One name assigned `count` distinct values: with the word as written that is `count + 1` candidates.
-const assigns = (count, first) => Array.from({ length: count }, (_, i) => `x=${i === 0 && first ? first : `f${i}`}`).join('; ');
+// Denied, whatever the denial names.
+const DENIED_ANY = [
+  'export y x=.env; cat $x',
+  'export x=.env y; cat $x',
+  'f() { local a x=.env; cat $x; }; f',
+  'x="README.md .env"; cat $x',
+  'x="cat .env"; bash -c "$x"',
+  'x=.env; grep foo "$x"',
+  'x=.env; grep "$x" "$x"',
+  'x=.env; grep -f "$x" README.md',
+  'x=--file=.env; grep "$x" README.md',
+  'x="p .env"; grep $x README.md',
+];
+
+// One name assigned `count` distinct values: with the word as written that is `count + 1` candidates. A value with
+// `tail` `.environment` can spell `.env` without naming a secret.
+const assigns = (count, first, tail = '.environment') =>
+  Array.from({ length: count }, (_, i) => `x=${i === 0 && first ? first : `f${i}${tail}`}`).join('; ');
 const CAP = 4096; // MAX_PARAM_VARIANTS
+
+// `count` names assigned one value each, all referenced in one word.
+const oneEach = (count, value) =>
+  `${Array.from({ length: count }, (_, i) => `v${i}=${value}`).join('; ')}; node s.js "${Array.from({ length: count }, (_, i) => `$v${i}`).join('/')}"`;
 
 describe('gsd-secret-read-guard: a literal the same command assigns (#6650)', () => {
   for (const cmd of DENIED) {
@@ -44,6 +79,21 @@ describe('gsd-secret-read-guard: a literal the same command assigns (#6650)', ()
 
   for (const cmd of ALLOWED) {
     test(`allowed: ${cmd}`, () => assertAllowed(runHook(bash(cmd)), cmd));
+  }
+
+  for (const cmd of DENIED_ANY) {
+    test(`denied: ${cmd}`, () => assertBlocked(runHook(bash(cmd)), cmd, { code: 'secret-read' }));
+  }
+
+  test('past the bound, values that cannot spell a protected name are allowed', () => {
+    assertAllowed(runHook(bash(`${assigns(CAP + 1, undefined, '')}; cat $x`)), 'unspellable');
+  });
+
+  for (const count of [12, 13, 14]) {
+    test(`${count} names of one value each never multiply`, () => {
+      assertAllowed(runHook(bash(oneEach(count, 'a.environment'))), `${count} benign`);
+      assertBlocked(runHook(bash(oneEach(count, '.env'))), `${count} secret`, { code: 'secret-read' });
+    });
   }
 
   for (const [count, over] of [[CAP - 2, false], [CAP - 1, false], [CAP, true]]) {

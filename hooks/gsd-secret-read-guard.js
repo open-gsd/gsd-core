@@ -133,7 +133,7 @@
 // Documented gaps (none are followed by this hook, and Claude
 // Code's own 2.1.259 Bash-side enforcement does not resolve them either):
 //   `$VAR` indirection (`bash -c "$TEST_CMD"`, `cat "$F"`; only a literal the
-//   same command assigns is read, in a file operand or input redirect, #6650; a `${VAR}`
+//   same command assigns is read, in a file operand or input redirect, #6650), and a `${VAR}`
 //   inside an `env -S` string that is set, `Z=claude env -S '${Z} …'`,
 //   `P=.env env -S 'cat ${P}'`: the string is read with each `${VAR}` kept as
 //   written and with it empty, as env expands an unset name), shell globs
@@ -3225,6 +3225,9 @@ function tokenize(str, reading) {
   let leadUnquoted = false;
   let globUnquoted = false;
   let braceUnquoted = false;
+  // #6650: whether the word holds a `$` the shell expands, unquoted or in double quotes.
+  let dollarBare = false;
+  let dollarDq = false;
   let seg = 0;
   let heredocs = [];
   let orphanQueue = [];
@@ -3312,7 +3315,7 @@ function tokenize(str, reading) {
       // #6282's marks for a word as written. The words a group makes are the shell's own, so they keep only the
       // glob and substitution marks: the scan of the word as written ran first, with the brace marks.
       const brace = braceUnquoted && (buf.includes(',') || buf.includes('..'));
-      const marks = { leadUnquoted, globUnquoted: globUnquoted || brace, braced: brace, substituted };
+      const marks = { leadUnquoted, globUnquoted: globUnquoted || brace, braced: brace, substituted, dollarBare, dollarDq };
       const prev = tokens[tokens.length - 1];
       if (words === undefined) {
         tokens.push({ kind: 'word', text, quoted, seg, ...marks });
@@ -3325,7 +3328,7 @@ function tokenize(str, reading) {
         // A redirect's target stays one word; the scan judges its alternatives where it judges the target.
         tokens.push({ kind: 'word', text, quoted, seg, ...marks, braceAlts: words.map((w) => w.text) });
       } else {
-        for (const w of words) tokens.push({ kind: 'word', text: w.text, quoted: w.quoted, seg, leadUnquoted, globUnquoted, substituted });
+        for (const w of words) tokens.push({ kind: 'word', text: w.text, quoted: w.quoted, seg, leadUnquoted, globUnquoted, substituted, dollarBare, dollarDq });
       }
       if (furtherReading) noteCommandPosition();
     }
@@ -3336,7 +3339,7 @@ function tokenize(str, reading) {
     braceSplit = false;
     braceDepth = 0;
     rawEdits.length = 0;
-    leadUnquoted = globUnquoted = braceUnquoted = false;
+    leadUnquoted = globUnquoted = braceUnquoted = dollarBare = dollarDq = false;
   };
   // The word in `buf`, just pushed, moves the further reading's command position.
   const noteCommandPosition = () => {
@@ -3463,6 +3466,7 @@ function tokenize(str, reading) {
     const ch = str[i];
     if (hasWord) wordEnd = i;
     else wordStart = i;
+    if (ch === '$' && str[i + 1] !== "'" && str[i + 1] !== '"') dollarBare = true;
 
     // A run of `$` under any reading but the plain one: dollar-quoting (none
     // under dash's), tested before the plain quote branches (see the
@@ -3550,6 +3554,7 @@ function tokenize(str, reading) {
       if (quoted === 'none') quoted = 'double';
       i++;
       while (i < str.length && str[i] !== '"') {
+        if (str[i] === '$' && str[i + 1] !== '"') dollarDq = true;
         const el = dqElement(str, i, reading, expectTag !== null, nested, true);
         buf += el.text;
         i = el.next;
@@ -4295,10 +4300,10 @@ function withAssignedLiterals(inherited, bySeg) {
     const words = commandWords(segTokens);
     let k = 0;
     while (k < words.length && RESERVED_BEFORE_COMMAND.has(words[k].text)) k++;
-    if (k < words.length && ASSIGNING_BUILTINS.has(words[k].text)) {
-      do k++; while (k < words.length && words[k].text.startsWith('-'));
-    }
-    const assigns = words.slice(k);
+    const declares = k < words.length && ASSIGNING_BUILTINS.has(words[k].text);
+    if (declares) do k++; while (k < words.length && words[k].text.startsWith('-'));
+    // `export y x=.env`: a bare name declares without assigning, and the other words still assign.
+    const assigns = words.slice(k).filter((w) => !(declares && /^[A-Za-z_]\w*$/.test(w.text)));
     if (!assigns.every((w) => ASSIGNMENT_PREFIX_RE.test(w.text))) continue;
     for (const w of assigns) {
       const m = /^([A-Za-z_]\w*)=([^$`]+)$/.exec(w.text);
@@ -4314,18 +4319,47 @@ function withAssignedLiterals(inherited, bySeg) {
   return literals;
 }
 
-// The first reading of `text`, with each assigned `$name`/`${name}` as one of its literals or as written, that names a
-// secret by `check`. Past the candidate bounds the word fails closed.
+// How the word being judged holds its references: `split` into fields, kept `whole` (quoted), or `none` of them expand.
+let assignedRefs = 'split';
+const wordRefs = (w) => (w.dollarBare !== false ? 'split' : w.dollarDq ? 'whole' : 'none');
+// Bases that run a quoted operand as a script.
+const SCRIPT_OPERAND_BASES = new Set(['trap', 'watch', 'parallel', 'sem']);
+const ASSIGNED_PIECE_RE = /(\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*))/;
+const assignedSummaries = new WeakMap();
+
+// Whether a value of a name in `w` could make it an option or, unquoted, more than one word: not a search pattern then.
+function valuesMayShift(w) {
+  const shifts = (v) => v.startsWith('-') || (w.dollarBare !== false && /\s/.test(v));
+  return [...w.text.matchAll(ASSIGNED_REF_RE)].some((m) => [...(assignedLiterals.get(m[1] || m[2]) || [])].some(shifts));
+}
+
+// Whether `.env` or `.secrets` can be spelled from `text` and the values of its names (quotes and `\` left out, a `{`
+// counted as able to). A word that cannot is not enumerated, so the bounds fail closed only on one that can.
+function maySpellSecret(text) {
+  const lit = (s) => BRACE_SUMMARY.lit(s.includes('{') ? BRACE_SECRET_NAMES[0] : s.replace(/[\\"']/g, ''));
+  const parts = text.split(ASSIGNED_PIECE_RE).map((piece, i) => {
+    if (i % 2 === 0) return lit(piece);
+    const values = assignedLiterals.get(piece.replace(/[${}]/g, ''));
+    if (values === undefined) return lit('$');
+    if (!assignedSummaries.has(values)) assignedSummaries.set(values, BRACE_SUMMARY.any([lit('$'), ...[...values].map(lit)]));
+    return assignedSummaries.get(values);
+  });
+  return ((parts.reduce(BRACE_SUMMARY.join).ends[0] >> BRACE_MATCH) & 1) === 1;
+}
+
+// The first reading of `text`, with each assigned `$name`/`${name}` as one of its literals (or as written, when it has
+// several), that names a secret by `check`. Past the candidate bounds the word fails closed.
 function assignedMatch(text, check) {
-  if (assignedLiterals.size === 0 || !text.includes('$')) return null;
-  const names = new Set([...text.matchAll(ASSIGNED_REF_RE)].map((m) => m[1] || m[2]));
+  if (assignedRefs === 'none' || assignedLiterals.size === 0 || !text.includes('$')) return null;
+  const names = [...new Set([...text.matchAll(ASSIGNED_REF_RE)].map((m) => m[1] || m[2]))].filter((n) => assignedLiterals.has(n));
+  if (names.length === 0 || !maySpellSecret(text)) return null;
   let variants = [text];
   for (const name of names) {
     const values = assignedLiterals.get(name);
-    if (values === undefined) continue;
-    if (variants.length * (values.size + 1) > MAX_PARAM_VARIANTS) return text;
+    // A name assigned one value takes it: no second candidate as written, so such names never multiply.
+    if (values.size > 1 && variants.length * (values.size + 1) > MAX_PARAM_VARIANTS) return text;
     const ref = new RegExp(`\\$(?:\\{${name}\\}|${name}(?![A-Za-z0-9_]))`, 'g');
-    const next = [...variants];
+    const next = values.size > 1 ? [...variants] : [];
     let chars = 0;
     for (const variant of variants) {
       const refs = variant.split(ref).length - 1;
@@ -4338,8 +4372,10 @@ function assignedMatch(text, check) {
     chargeScan(chars);
     variants = next;
   }
-  for (const variant of variants.slice(1)) {
-    const fields = /\s/.test(text) ? [variant] : [variant, ...variant.split(/\s+/)];
+  const split = assignedRefs === 'split' && !/\s/.test(text);
+  for (const variant of variants) {
+    if (variant === text) continue;
+    const fields = split ? [variant, ...variant.split(/\s+/)] : [variant];
     const found = fields.find((field) => field !== '' && check(field));
     if (found !== undefined) return found;
   }
@@ -7201,6 +7237,7 @@ function scanCommand(command, depth, reading) {
     xargsStdinFrom = inheritedStdin;
     homeMaySet = inheritedHome;
     assignedLiterals = inheritedLiterals;
+    assignedRefs = 'split';
   }
 }
 
@@ -7483,6 +7520,7 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
         const target = segTokens[k + 1];
         if (target && target.kind === 'word') {
           k++;
+          assignedRefs = wordRefs(target);
           if (t.text.endsWith('<<<')) hereStrings.push(target.text); // stdin data for a shell
           // Input redirects are reads regardless of the command's exemption.
           else if (t.read && (namesSecretOperand(target.text) || paramVariantsMatch(target.text, namesSecretOperand) !== null)) return secretRead(target.text);
@@ -7490,6 +7528,7 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
             const alt = target.braceAlts.find(namesSecretVariant);
             if (alt !== undefined) return secretRead(alt);
           }
+          assignedRefs = 'split';
         }
         continue;
       }
@@ -7604,12 +7643,20 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     if (NON_READING_COMMANDS.has(base)) continue;
 
     const nameOnly = nameOnlyOperandIndices(base, operands);
+    // #6650: an assigned `$x` withdraws the carve-out above, but its value in the pattern slot is still a pattern.
+    let patterns = SEARCH_TOOLS.has(base) && sepAfter.get(s) !== '(' ? searchOperandIndices(SEARCH_TOOLS.get(base), operands) : new Set();
+    if (expansionMayShift(operands, patterns)) patterns = new Set();
+    // A script a shell runs is split as before: trap's, watch's or parallel's operand, and any after `-c`.
+    const dashC = SEARCH_TOOLS.has(base) ? -1 : operands.findIndex((o) => DASH_C_RE.test(o.text) || o.text === '--command');
     for (let k = 0; k < operands.length; k++) {
       if (nameOnly.has(k)) continue;
+      assignedRefs = SCRIPT_OPERAND_BASES.has(base) || (dashC !== -1 && k > dashC) ? 'split'
+        : patterns.has(k) && !valuesMayShift(operands[k]) ? 'none' : wordRefs(operands[k]);
       const named = operandSecretMatch(operands[k].text);
       if (named !== null) return secretRead(named[0] !== '@' && curlOperandOpensSecret(base, operands, k) ? curlOpened : named);
       if (curlOperandOpensSecret(base, operands, k)) return secretRead(curlOpened);
     }
+    assignedRefs = 'split';
   }
   // No secret read found; a `$'…'` word with no value to check, or a word past the brace budget that is not
   // in place (braceWordInPlace), still denies.
