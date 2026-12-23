@@ -892,7 +892,8 @@ describe('#6979 — Kimi Code skills name the Kimi Code install root', () => {
       .map((name) => [name, fs.readFileSync(path.join(skillsDir, name, 'SKILL.md'), 'utf8')]));
   }
 
-  // The installed Markdown minus its shell and JavaScript fences: the text an agent reads.
+  // Each installed Markdown file: its text minus shell and JavaScript fences (what an
+  // agent reads as prose), and all of its lines.
   function proseOfTree(dir) {
     const out = [];
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -900,12 +901,13 @@ describe('#6979 — Kimi Code skills name the Kimi Code install root', () => {
       if (entry.isDirectory()) out.push(...proseOfTree(full));
       else if (entry.name.endsWith('.md')) {
         const lines = fs.readFileSync(full, 'utf8').split(/\r?\n/);
+        const allLines = [...lines];
         for (const block of scanFencedBlocks(lines.map((line) => line.trimStart()))) {
           if (!/^(?:bash|sh|shell|zsh|js|javascript|cjs|mjs)\b/i.test(block.infoString)) continue;
           const end = block.closeLineIdx === -1 ? lines.length : block.closeLineIdx;
           for (let i = block.openLineIdx + 1; i < end; i += 1) lines[i] = '';
         }
-        out.push([full, lines.join('\n')]);
+        out.push([full, lines.join('\n'), allLines]);
       }
     }
     return out;
@@ -957,9 +959,14 @@ describe('#6979 — Kimi Code skills name the Kimi Code install root', () => {
       assert.ok(skills.get('gsd-help').includes(`Follow ${include}/gsd-core/workflows/help.md`), skills.get('gsd-help'));
 
       // Outside shell and JavaScript fences, `$HOME` stays only in a `${VAR:-…}` default.
+      // In a fence or not, no file quotes a `~/` path to the root: a shell leaves it literal.
       if (!outsideHome) {
         const homeRoot = `$HOME/${customName || '.kimi-code'}`;
-        for (const [file, text] of proseOfTree(configDir)) {
+        const literalTilde = ['"', "'", '='].map((lead) => `${lead}~/${customName || '.kimi-code'}`);
+        for (const [file, text, allLines] of proseOfTree(configDir)) {
+          allLines.forEach((line, i) => {
+            assert.ok(!literalTilde.some((bad) => line.includes(bad)), `${file}:${i + 1}: ${line}`);
+          });
           for (let at = text.indexOf(homeRoot); at !== -1; at = text.indexOf(homeRoot, at + 1)) {
             assert.equal(text.slice(at - 2, at), ':-', `${file}: ${text.slice(at - 80, at + 80)}`);
           }
