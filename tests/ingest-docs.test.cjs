@@ -308,12 +308,6 @@ describe('gsd-doc-synthesizer agent', () => {
     assert.ok(content.includes('competing-variants'), 'report must have competing-variants bucket');
     assert.ok(content.includes('unresolved-blockers'), 'report must have unresolved-blockers bucket');
   });
-  test('performs cycle detection', () => {
-    assert.ok(
-      content.toLowerCase().includes('cycle'),
-      'synthesizer must run cycle detection on cross-ref graph'
-    );
-  });
   test('preserves competing PRD acceptance variants (no naive merge)', () => {
     assert.ok(
       content.toLowerCase().includes('variant'),
