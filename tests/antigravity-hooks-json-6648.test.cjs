@@ -822,7 +822,7 @@ describe('#6648 antigravity refusals and reinstall', () => {
     assert.equal(runInstall(home, cwd, ['--antigravity', '--global']).exitCode, 0);
     const seeded = readJson(globalHooksJson(home));
     seeded['gsd-prompt-guard'].enabled = false;
-    fs.writeFileSync(globalHooksJson(home), JSON.stringify(seeded).replace('{', '{"__proto__":{"SessionStart":[]},'));
+    fs.writeFileSync(globalHooksJson(home), `{"__proto__":{"SessionStart":[]},${JSON.stringify(seeded).slice(1)}`);
     assert.equal(runInstall(home, cwd, ['--antigravity', '--global']).exitCode, 0);
     const kept = readJson(globalHooksJson(home));
     assert.equal(kept['gsd-prompt-guard'].enabled, false);
