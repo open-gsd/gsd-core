@@ -1,6 +1,6 @@
 <purpose>
 
-Archive accumulated phase directories from completed milestones into `.planning/milestones/v{X.Y}-phases/`. Identifies which phases belong to each completed milestone, shows a dry-run summary, and moves directories on confirmation. Also offers retroactive archival of `.planning/quick/` (#2142) when it is non-empty.
+Archive accumulated phase directories from completed milestones into `{planning_root}/milestones/v{X.Y}-phases/`. Identifies which phases belong to each completed milestone, shows a dry-run summary, and moves directories on confirmation. Also offers retroactive archival of `{planning_root}/quick/` (#2142) when it is non-empty.
 
 </purpose>
 
@@ -100,7 +100,7 @@ Match phase directories to milestone membership. Only include directories that s
 
 <step name="identify_quick_tasks">
 
-Check whether `.planning/quick/` has anything to retroactively archive (#2142):
+Check whether `{planning_root}/quick/` has anything to retroactively archive (#2142):
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -113,7 +113,7 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 ls -d "${PLANNING_ROOT}"/quick/*/ 2>/dev/null || true
 ```
 
-**If no directories are found:** `.planning/quick/` is empty (or absent) — say nothing about quick-task archival and do not offer the step. Skip straight to `show_dry_run` with no quick-task summary or prompt.
+**If no directories are found:** `{planning_root}/quick/` is empty (or absent) — say nothing about quick-task archival and do not offer the step. Skip straight to `show_dry_run` with no quick-task summary or prompt.
 
 **If at least one directory is found:** determine the target milestone. Unlike phase directories — whose milestone membership is derivable from the archived ROADMAP snapshot each completed milestone already has — quick tasks carry **no on-disk provenance** at all; there is no way to tell which milestone any given quick task directory belongs to. The target is therefore the single most recent completed milestone (from `{planning_root}/MILESTONES.md`, already read in `identify_completed_milestones`, listed newest-first) that does not yet have a `-quick` archive directory:
 
@@ -145,27 +145,27 @@ These phase directories will be archived:
 - 02-auth/
 - 03-core-features/
 
-Destination: .planning/milestones/v{X.Y}-phases/
+Destination: {planning_root}/milestones/v{X.Y}-phases/
 
 ### v{X.Z} — {Milestone Name}
 These phase directories will be archived:
 - 04-security/
 - 05-hardening/
 
-Destination: .planning/milestones/v{X.Z}-phases/
+Destination: {planning_root}/milestones/v{X.Z}-phases/
 ```
 
 **If a quick-task target milestone was determined in `identify_quick_tasks`**, add:
 
 ```
 ### Quick tasks — bucket-all into v{X.Y}
-{N} directories under .planning/quick/ will ALL be archived into this ONE milestone
+{N} directories under {planning_root}/quick/ will ALL be archived into this ONE milestone
 (v{X.Y} — {Milestone Name}), regardless of when each was actually completed.
 Quick tasks carry no on-disk record of which milestone they belong to, so this is
 a bucket-all, not a per-milestone split — unlike the phase archival above, which
 is derived per-milestone from each archived ROADMAP snapshot.
 
-Destination: .planning/milestones/v{X.Y}-quick/
+Destination: {planning_root}/milestones/v{X.Y}-quick/
 ```
 
 **Stale local branches (upstream gone):**
@@ -259,7 +259,7 @@ GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9.
 gsd_run query milestone.archive-quick ${GSD_WS:+--ws=${GSD_WS##* }} "v{X.Y}"
 ```
 
-This moves every directory under `.planning/quick/` into `.planning/milestones/v{X.Y}-quick/`, (re)writes that directory's `README.md` index, and clears STATE.md's `### Quick Tasks Completed` table rows — identical move/index/reset behavior to the `--archive-quick` flag documented in `complete-milestone.md`'s `archive_milestone` step, without touching ROADMAP.md, REQUIREMENTS.md, MILESTONES.md, or milestone-completion guards. Extract `archived` from the result to confirm.
+This moves every directory under `{planning_root}/quick/` into `{planning_root}/milestones/v{X.Y}-quick/`, (re)writes that directory's `README.md` index, and clears STATE.md's `### Quick Tasks Completed` table rows — identical move/index/reset behavior to the `--archive-quick` flag documented in `complete-milestone.md`'s `archive_milestone` step, without touching ROADMAP.md, REQUIREMENTS.md, MILESTONES.md, or milestone-completion guards. Extract `archived` from the result to confirm.
 
 </step>
 
@@ -303,13 +303,13 @@ gsd_run query commit "chore: archive phase directories from completed milestones
 ```
 Archived:
 {For each milestone}
-- v{X.Y}: {N} phase directories → .planning/milestones/v{X.Y}-phases/
+- v{X.Y}: {N} phase directories → {planning_root}/milestones/v{X.Y}-phases/
 {If quick-task archival ran}
-- v{X.Y}: {N} quick-task directories → .planning/milestones/v{X.Y}-quick/ (bucket-all — see known limit)
+- v{X.Y}: {N} quick-task directories → {planning_root}/milestones/v{X.Y}-quick/ (bucket-all — see known limit)
 
 Pruned: {N} local branches whose upstream is gone.
 
-.planning/phases/ cleaned up.
+{planning_root}/phases/ cleaned up.
 ```
 
 </step>
@@ -321,9 +321,9 @@ Pruned: {N} local branches whose upstream is gone.
 - [ ] All completed milestones without existing phase archives identified
 - [ ] Phase membership determined from archived ROADMAP snapshots
 - [ ] Dry-run summary shown and user confirmed (covers both archival and pruning)
-- [ ] Phase directories moved to `.planning/milestones/v{X.Y}-phases/`
+- [ ] Phase directories moved to `{planning_root}/milestones/v{X.Y}-phases/`
 - [ ] Stale local branches pruned (branches whose upstream is gone)
-- [ ] `.planning/quick/` checked; quick-task archival offered only when non-empty
+- [ ] `{planning_root}/quick/` checked; quick-task archival offered only when non-empty
 - [ ] When offered and confirmed, ALL remaining quick-task directories archived into the single named target milestone (bucket-all, not per-milestone) via `milestone.archive-quick`
 - [ ] Changes committed
 
