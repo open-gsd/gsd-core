@@ -1651,11 +1651,12 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.ok(gapStop > gap.indexOf('Re-execute:') && gapStop < gap.indexOf('Re-read verification status:'),
       'a stopped gap closure must not read the verification status an earlier run left');
     // plan-phase launches execute-phase itself under --auto and `workflow.auto_advance`, so each step that runs it reads the stop too
-    const discussed = auto.indexOf('If that chain ran execute-phase and it stopped before verification (3c names the reports), go to handle_blocker with its report');
+    const discussed = auto.indexOf('If that chain ran execute-phase and it stopped before verification (3c names the reports), go to handle_blocker with its report and execute (3c) as the failed step.');
     assert.ok(discussed >= 0 && discussed < auto.indexOf('**3a.5. UI Design Contract'), 'after the interactive discuss chain');
-    const planned = auto.indexOf('If plan-phase went on to run execute-phase (`workflow.auto_advance`) and it stopped before verification (3c names the reports), go to handle_blocker with its report instead of executing the phase again');
+    const planned = auto.indexOf('If plan-phase went on to run execute-phase (`workflow.auto_advance`) and it stopped before verification (3c names the reports), go to handle_blocker with its report and execute (3c) as the failed step, instead of executing the phase again');
     assert.ok(planned > discussed && planned < auto.indexOf('**3c. Execute**'), 'after plan-phase, before 3c would execute the phase again');
-    assert.match(gap.substring(0, gap.indexOf('Re-execute:')), /If it went on to run execute-phase and that run stopped as described below, go to handle_blocker with its report/);
+    assert.match(gap.substring(0, gap.indexOf('Re-execute:')), /If it went on to run execute-phase and that run stopped as described below, go to handle_blocker with its report and the re-execute step below as the failed step\./,
+      'handle_blocker re-runs the failed step, and a partly executed phase must not be planned again');
     assert.ok(flat(read(path.join(WORKFLOWS, 'next.md'))).includes(`An execute-phase run in the chain stopped before verification (its report ${reports}): display the report, and do not re-invoke`),
       'progress --next --auto must not chain past the stop');
     assert.ok(flat(read(path.join(WORKFLOWS, 'manager.md'))).includes(`Display \`⚠\` in place of \`✓\` when an execute-phase result ${reports}`));
