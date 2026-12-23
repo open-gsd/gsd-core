@@ -35,6 +35,7 @@ module.exports = {
   "tests/check-glossary-refs.test.cjs",
   "tests/check-predicate.test.cjs",
   "tests/check-router-gate-boundaries.test.cjs",
+  "tests/check-todos-commit-removal.test.cjs",
   "tests/check-ui-safety-gate.test.cjs",
   "tests/check-update-config-dir.test.cjs",
   "tests/check-update-fail-open.test.cjs",
