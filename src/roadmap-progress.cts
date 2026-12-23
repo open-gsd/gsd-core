@@ -37,7 +37,7 @@
  * owner deliberately does not share.
  */
 
-import { findTableWithColumns, splitTableRow, updateTableCell } from './markdown-table.cjs';
+import { commentedLineStarts, findTableWithColumns, splitTableRow, updateTableCell } from './markdown-table.cjs';
 import type { MarkdownTable } from './markdown-table.cjs';
 import { tokenizeHeadings, headingSliceRange, editHeadingSlice } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
@@ -453,9 +453,10 @@ export function editRoadmapProgress(
   return editHeadingSlice(content, section, edit);
 }
 
-/** Each level-2 Progress section of `roadmap` in document order; `at` is its heading's offset. */
+/** Each level-2 Progress section of `roadmap` in document order (after the first, none inside an HTML comment); `at` is its heading's offset. */
 export function progressSections(roadmap: string): { at: number; text: string }[] {
-  return tokenizeHeadings(roadmap).filter((h) => h.level === 2 && isProgressHeadingTitle(h.text)).flatMap((h) => {
+  const commented = commentedLineStarts(roadmap);
+  return tokenizeHeadings(roadmap).filter((h) => h.level === 2 && isProgressHeadingTitle(h.text)).filter((h, i) => i === 0 || !commented.has(h.offset)).flatMap((h) => {
     const section = findProgressSection(roadmap, { active: { start: h.offset, end: h.offset + 1 } });
     return section ? [{ at: h.offset, text: roadmap.slice(section.start, section.end) }] : [];
   });
@@ -468,15 +469,20 @@ export function roadmapProgressTables(roadmap: string): MarkdownTable[] {
 }
 
 /**
- * #6643: the ONE choice of the Progress section that counts for `milestone`, shared by the count reader
- * (`milestoneProgressSource`) and the writers (`progressWriteRange`): the first level-2 Progress section of `roadmap`
- * whose table has a `Milestone` column with rows for it. `at` is its heading's offset; null when no section has such a row.
+ * #6643: the Progress section that counts for `milestone`, for the count reader (`milestoneProgressSource`) and the
+ * writers (`progressWriteRange`): the first level-2 Progress section of `roadmap` whose table has a `Milestone` row
+ * `names` accepts. The reader compares tokens (the rows it then counts); the writers pass `milestoneCellRelation`.
+ * `at` is its heading's offset; null when no section has such a row.
  */
-export function milestoneProgressSection(roadmap: string, milestone: string | null | undefined): { at: number; text: string } | null {
+export function milestoneProgressSection(
+  roadmap: string,
+  milestone: string | null | undefined,
+  names: (cell: string | undefined) => boolean = (cell) => normalizeMilestoneToken(cell) === normalizeMilestoneToken(milestone),
+): { at: number; text: string } | null {
   if (normalizeMilestoneToken(milestone) === '') return null;
   return progressSections(roadmap).find(({ text }) => {
-    const { table, rows } = locateRoadmapProgress(text, { milestone });
-    return table?.columns.includes('Milestone') === true && rows.length > 0;
+    const { table, rows } = locateRoadmapProgress(text);
+    return table?.columns.includes('Milestone') === true && rows.some((row) => names(row['Milestone']));
   }) ?? null;
 }
 

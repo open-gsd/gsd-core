@@ -20224,6 +20224,64 @@ ${HEADER}
     });
   }
 
+  // #6643: only the table with a row of the current milestone, else the closing one, is written.
+  for (const [label, shipped, closing] of [
+    ['Q: shipped "v3", the closing table spells the current milestone "v4"', [['1. A', 'v3']], [['3. C', 'v4'], ['20. T', 'v5']]],
+    ['Q2: shipped "v2.0" and "v3.0", the closing table spells the current milestone "v4"', [['0.5. Zero', 'v2.0'], ['1. A', 'v3.0']], [['3. C', 'v4'], ['20. T', 'v5']]],
+    ['K: shipped "v2.0" and "v3.0", the closing table has no current row', [['0.5. Zero', 'v2.0'], ['1. A', 'v3.0']], [['1. A', 'v3.0'], ['20. T', 'v5.0']]],
+    ['J: the shipped rows name only an earlier milestone', [['0.5. Zero', 'v2.0']], [['1. A', 'v3.0'], ['20. T', 'v5.0']]],
+  ]) {
+    for (const [command, act, row] of [
+      ['phase complete', () => complete('3'), /^\| 3\. C \| v4(?:\.0)? \| 1\/1 \| Complete /m],
+      ['phase insert', () => run('phase insert 3 Gate'), /^\| 3\.1\. Gate \|/m],
+      ['phase add', () => run('phase add Extra'), /^\| \d+\. Extra \|/m],
+    ]) {
+      test(`[two tables] ${command} writes the closing table only, ${label}`, () => {
+        current(V3 + progress(true, shipped) + V4 + V5 + progress(true, closing).replace(/(\| 3\. C \| v4 \|).*\n/, '$1 0/1 | In Progress | - |\n'));
+        const before = read().split('## v4.0 Current')[0];
+        act();
+        assert.equal(read().split('## v4.0 Current')[0], before, 'the shipped table is byte-identical');
+        assert.match(read().split('## v5.0 Later')[1], row);
+      });
+    }
+  }
+
+  test('[commented table] state.json does not list the rows of a Progress section inside an HTML comment', () => {
+    current(progress(true, [['1. A', 'v4.0']]) + V4 + `<!--\n${progress(true, [['99. Example', 'v9.0']])}-->\n`);
+    run('phase insert 3 Gate');
+    assert.deepEqual(stateJsonPhases().map(([n]) => n), ['1', '3.1']);
+  });
+
+  test('[property] progressWriteRange takes the current milestone\'s table, never one whose rows all name its own other milestone', () => {
+    const { progressWriteRange } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
+    const { progressSections, locateRoadmapProgress } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
+    const row = fc.record({ of: fc.nat(3), spelled: fc.constantFrom('vN', 'vN.0', '-') });
+    const table = fc.record({ kind: fc.constantFrom('none', 'grouped', 'plain'), rows: fc.array(row, { maxLength: 3 }) });
+    const layout = fc.record({ top: table, owns: fc.array(table, { minLength: 2, maxLength: 4 }), at: fc.nat(3), closing: table });
+    fc.assert(fc.property(layout, ({ top, owns, at, closing }) => {
+      const cur = at % owns.length;
+      const render = ({ kind, rows }) => (kind === 'none' ? '' : progress(kind === 'grouped',
+        rows.map((r, i) => [`${i + 1}. X`, r.spelled.replace('N', String((r.of % owns.length) + 1))])));
+      const raw = `# Roadmap\n\n${render(top)}${owns.map((own, i) => `## v${i + 1}.0 M${i + 1}\n\n- [ ] **Phase ${i + 1}: P**\n\n${render(own)}`).join('')}${render(closing)}`;
+      fs.writeFileSync(planning('STATE.md'), `---\nmilestone: v${cur + 1}.0\n---\n# State\n`);
+      const range = progressWriteRange(raw, { visible: raw, restore: (text) => text }, stubProjectContext(dir), `v${cur + 1}.0`);
+      const sections = progressSections(raw).map((s) => {
+        const { table: found, rows } = locateRoadmapProgress(s.text);
+        const named = found?.columns.includes('Milestone') ? rows.map((r) => r['Milestone']).filter((c) => c !== '-') : [];
+        // The index of the milestone heading above the section, -1 for none.
+        return { at: s.at, owner: raw.slice(0, s.at).split('\n## v').length - 2, named: named.map((c) => Number(c.slice(1)) - 1) };
+      });
+      if (sections.length <= 1) return assert.equal(range, undefined, raw);
+      // A table inside the current milestone's section comes before one that only names it.
+      const wanted = sections.find((s) => s.owner === cur) ?? sections.find((s) => s.named.includes(cur));
+      if (wanted) assert.equal(range?.start, wanted.at, raw);
+      if (range === null) return;
+      const chosen = sections.find((s) => s.at === range.start);
+      assert.ok(chosen, raw);
+      if (chosen.owner >= 0 && chosen.owner !== cur && chosen.named.length > 0) assert.ok(!chosen.named.every((m) => m === chosen.owner), raw);
+    }));
+  });
+
   test('[restarted numbers] a shipped milestone\'s own row of the same number is not the completion: warned, no table changed', () => {
     current(V3 + progress(false, [['1. A'], ['3. OldThree']]) + V4 + V5 + progress(false, [['20. T']]) + '## v6.0 Far (Planned)\n\n- [ ] **Phase 30: F**\n\n');
     const before = rowLines();

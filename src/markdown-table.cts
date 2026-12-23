@@ -1224,6 +1224,13 @@ function htmlCommentLineFlags(lines: LineOffset[], fenced: boolean[]): boolean[]
   return flags;
 }
 
+/** #6643: the start offset of every line of `text` that is inside an HTML comment (`htmlCommentLineFlags`). */
+export function commentedLineStarts(text: string): Set<number> {
+  const lines = splitLinesWithOffsets(text);
+  const commented = htmlCommentLineFlags(lines, fencedLineFlags(lines));
+  return new Set(lines.filter((_, i) => commented[i]).map((l) => l.start));
+}
+
 /** A requirement ID cell: one token with a digit (`REQ-02`, `AUTH-1`, `R2.1`), never a sentence. */
 const REQUIREMENT_ID_CELL_RE = /^(?=[^\s]*\d)[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
