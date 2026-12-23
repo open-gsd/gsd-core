@@ -19,7 +19,7 @@ import ioMod = require('./io.cjs');
 const { output, error, formatDiagnosticToken, declineNoOp } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
-const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase, foldBracketId, parsePhaseChecklistLine } = phaseIdMod;
+const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase, foldBracketId, parsePhaseChecklistLine, BRACKET_PROJECT_CODE_SRC } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- CJS `export =` module (#6956)
 import phaseIdDisplayMod = require('./phase-id-display.cjs');
 const { milestoneToken } = phaseIdDisplayMod;
@@ -2044,7 +2044,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // from disk) and the list under it agree. A row with a wrapped continuation line is kept and reported, since dropping
     // its first line alone would hand the continuation to the row above.
     // A bracket directory is `CK.01-01-alpha`. Stripped here only: `roadmap validate` reads the name as it is (#6956).
-    const planPrefix = phasePlanPrefix(path.basename(phaseInfo!.directory).replace(/^[A-Z][A-Z0-9_]*\.\d+-/, ''));
+    const planPrefix = phasePlanPrefix(path.basename(phaseInfo!.directory).replace(new RegExp(`^${BRACKET_PROJECT_CODE_SRC}\\.\\d+-`), ''));
     if (planPrefix !== null) {
       const onDisk = planFileStems(phaseDir);
       let sectionRows: string[] = [];
