@@ -1639,3 +1639,179 @@ describe('planning-inspect — halted plans (#5823)', () => {
     assert.strictEqual(outcomes[0], '1/1');
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// #6746 — phases/ and phase directories that are links, in process. The
+// integration rows live in tests/planning-inspect.test.cjs; these are the
+// mutation shard's view of the same behavior. Directory links are created as
+// junctions, which Windows allows without the symlink privilege (POSIX ignores
+// the type).
+// ═══════════════════════════════════════════════════════════════════════════
+
+const ROOT_DEGRADED_DETAIL = 'The phases directory does not resolve to a directory inside .planning/; no phase could be listed (scope "unreadable").';
+const ORPHAN_DETAIL = 'Phase directory exists on disk but is not declared in the current milestone window.';
+const NO_PHASE_NUMBER_DETAIL = 'Phase directory name carries no recognizable phase number; ROADMAP section cannot be located.';
+const NO_PERMISSION_BITS = process.platform === 'win32' || (process.getuid && process.getuid() === 0);
+
+function mkTemp(t) {
+  const dir = mkCwd();
+  t.after(() => cleanup(dir));
+  return dir;
+}
+
+function linkDir(target, link) {
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(target, link, 'junction');
+}
+
+// A finished, verified phase: one plan, one complete summary, a passed report.
+function fillPhase(dir, n) {
+  writeAbs(path.join(dir, `${n}-01-PLAN.md`), '<objective>x</objective>\n<tasks></tasks>\n');
+  writeAbs(path.join(dir, `${n}-01-SUMMARY.md`), '---\nstatus: complete\n---\n');
+  writeAbs(path.join(dir, `${n}-VERIFICATION.md`), '---\nstatus: passed\n---\n');
+}
+
+function phaseRowView(payload) {
+  return payload.phases.map((p) => [p.dir, p.complete, p.verification.status, p.plan_count, p.summary_count, p.scope]);
+}
+
+function diagnosticsWithCode(payload, cwd, code) {
+  return diagnosticRows(payload, cwd).filter((row) => row[0] === code);
+}
+
+const readDone = (dir) => [dir, true, 'passed', 1, 1, 'complete'];
+const notRead = (dir) => [dir, false, 'missing', 0, 0, 'unreadable'];
+const fraction = (completed, total, percent, scope) => ({ completed, total, percent, scope });
+
+describe('planning-inspect — #6746 the phases directory itself', () => {
+  test('an absent phases/ is an empty complete answer, not a degraded one', (t) => {
+    const cwd = mkTemp(t);
+    mkPlanningProject(cwd, [[1, 'One']]);
+
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
+    assert.deepStrictEqual(result.phases, []);
+    assert.deepStrictEqual(result.progress.accepted_phases, fraction(0, 0, 0, 'complete'));
+    assert.deepStrictEqual(diagnosticRows(result, cwd), []);
+  });
+
+  test('a .planning that is a plain file leaves phases/ absent, not degraded', (t) => {
+    const cwd = mkTemp(t);
+    writeFile(cwd, '.planning', 'not a directory');
+
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
+    assert.deepStrictEqual(result.phases, []);
+    assert.deepStrictEqual(diagnosticsWithCode(result, cwd, 'phase_scope_degraded'), []);
+  });
+
+  test('a .planning that links to itself reports the phases directory as degraded', { skip: process.platform === 'win32' }, (t) => {
+    const cwd = mkTemp(t);
+    linkDir(path.join(cwd, '.planning'), path.join(cwd, '.planning'));
+
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
+    assert.deepStrictEqual(diagnosticsWithCode(result, cwd, 'phase_scope_degraded'), [
+      ['phase_scope_degraded', '<cwd>/.planning/phases', ROOT_DEGRADED_DETAIL],
+    ]);
+  });
+
+  test('a phases/ link leaving the root with nothing to list names the directory and withholds progress', (t) => {
+    const cwd = mkTemp(t);
+    mkPlanningProject(cwd, [[1, 'One']]);
+    linkDir(mkTemp(t), path.join(cwd, '.planning', 'phases'));
+
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
+    assert.deepStrictEqual(result.phases, []);
+    assert.deepStrictEqual(result.progress.accepted_phases, fraction(0, 0, null, 'unreadable'));
+    assert.deepStrictEqual(diagnosticsWithCode(result, cwd, 'phase_scope_degraded'), [
+      ['phase_scope_degraded', '<cwd>/.planning/phases', ROOT_DEGRADED_DETAIL],
+    ]);
+  });
+
+  test('a phases/ link leaving the root reads no declared phase and names no outside orphan', (t) => {
+    const cwd = mkTemp(t);
+    mkPlanningProject(cwd, [[1, 'One']]);
+    const outside = mkTemp(t);
+    fillPhase(path.join(outside, '01-one'), 1);
+    fs.mkdirSync(path.join(outside, '07-outside-only'));
+    linkDir(mkTemp(t), path.join(outside, '08-outside-link'));
+    linkDir(outside, path.join(cwd, '.planning', 'phases'));
+
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
+    assert.deepStrictEqual(phaseRowView(result), [notRead('01-one')]);
+    assert.deepStrictEqual(result.orphan_phase_dirs, []);
+    assert.deepStrictEqual(result.progress.accepted_phases, fraction(0, 0, null, 'unreadable'));
+    // The degraded row already carries the answer, so the root is not named too.
+    assert.deepStrictEqual(diagnosticsWithCode(result, cwd, 'phase_scope_degraded'), [
+      ['phase_scope_degraded', '01-one', 'Phase evidence is incomplete (scope "unreadable").'],
+    ]);
+  });
+});
+
+describe('planning-inspect — #6746 a phase directory that is a link', () => {
+  for (const where of ['outside', 'inside']) {
+    test(`a link to a directory ${where} the root is an unread row, in phase order, left out of progress`, (t) => {
+      const cwd = mkTemp(t);
+      mkPlanningProject(cwd, [[1, 'One'], [2, 'Two'], [3, 'Three']]);
+      fillPhase(phaseDirOf(cwd, '01-one'), 1);
+      fillPhase(phaseDirOf(cwd, '03-three'), 3);
+      const target = where === 'outside' ? mkTemp(t) : path.join(cwd, '.planning', '_real', '02-two');
+      fillPhase(target, 2);
+      linkDir(target, phaseDirOf(cwd, '02-two'));
+
+      const result = buildPlanningInspect(resolveProjectContext(cwd));
+      assert.deepStrictEqual(phaseRowView(result), [readDone('01-one'), notRead('02-two'), readDone('03-three')]);
+      assert.deepStrictEqual(result.phases[1].uat, { unresolved: [], scope: 'unreadable' });
+      assert.deepStrictEqual(result.orphan_phase_dirs, []);
+      assert.deepStrictEqual(result.progress.accepted_phases, fraction(2, 2, null, 'unreadable'));
+      assert.deepStrictEqual(result.progress.completed_plans, fraction(2, 2, null, 'unreadable'));
+    });
+  }
+
+  test('links outside the milestone window are orphans, listed once each and sorted with the real ones', (t) => {
+    const cwd = mkTemp(t);
+    mkPlanningProject(cwd, [[1, 'One'], [2, 'Two']]);
+    fillPhase(phaseDirOf(cwd, '01-one'), 1);
+    fs.mkdirSync(phaseDirOf(cwd, '05-five'));
+    linkDir(mkTemp(t), phaseDirOf(cwd, '02-two'));
+    linkDir(mkTemp(t), phaseDirOf(cwd, '04-four'));
+    linkDir(mkTemp(t), phaseDirOf(cwd, '999-icebox'));
+
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
+    assert.deepStrictEqual(phaseRowView(result), [readDone('01-one'), notRead('02-two')]);
+    assert.deepStrictEqual(result.orphan_phase_dirs, ['04-four', '05-five', '999-icebox']);
+    assert.deepStrictEqual(diagnosticsWithCode(result, cwd, 'orphan_phase_dir'), [
+      ['orphan_phase_dir', '04-four', ORPHAN_DETAIL],
+      ['orphan_phase_dir', '05-five', ORPHAN_DETAIL],
+      ['orphan_phase_dir', '999-icebox', ORPHAN_DETAIL],
+    ]);
+  });
+
+  test('a phase directory that cannot be listed reports UAT presence as unknown', { skip: NO_PERMISSION_BITS }, (t) => {
+    const cwd = mkCwd();
+    const dir = phaseDirOf(cwd, '01-one');
+    // One hook, so the permission is restored before the tree is removed.
+    t.after(() => {
+      fs.chmodSync(dir, 0o755);
+      cleanup(cwd);
+    });
+    mkPlanningProject(cwd, [[1, 'One']]);
+    fillPhase(dir, 1);
+    fs.chmodSync(dir, 0o000);
+
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
+    assert.deepStrictEqual(result.phases[0].uat, { unresolved: [], scope: 'unreadable' });
+    assert.strictEqual(result.phases[0].scope, 'unreadable');
+    assert.deepStrictEqual(diagnosticsWithCode(result, cwd, 'uat_unreadable'), [['uat_unreadable', '01-one', UAT_LISTING_DETAIL]]);
+  });
+
+  test('a phase directory name with no phase number says the ROADMAP section cannot be located', (t) => {
+    const cwd = mkTemp(t);
+    mkPlanningProject(cwd, []);
+    fs.mkdirSync(phaseDirOf(cwd, 'notes'), { recursive: true });
+
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
+    assert.strictEqual(result.phases[0].phase_id, null);
+    assert.deepStrictEqual(result.phases[0].goal, { value: null, scope: 'unscoped' });
+    assert.deepStrictEqual(result.phases[0].dependencies, { value: [], scope: 'unscoped' });
+    assert.deepStrictEqual(diagnosticsWithCode(result, cwd, 'roadmap_unscoped'), [['roadmap_unscoped', 'notes', NO_PHASE_NUMBER_DETAIL]]);
+  });
+});
