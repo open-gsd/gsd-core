@@ -227,19 +227,27 @@ describe('git location env scrub (#5548)', () => {
       gitOrThrow(['add', '-A'], { cwd: sub });
       gitOrThrow(['commit', '-m', 'init'], { cwd: sub });
       const b = otherRepo();
-      const r = runHook('-c', [`${gsdRunPrelude()}SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '%s' "$DIRTY_REPOS"`], {
+      const r = runHook('-c', [`${gsdRunPrelude()}SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '{"dirty":"%s"}' "$DIRTY_REPOS"`], {
         interpreter: 'bash', cwd: a, env: { ...process.env, ...leak(b), GIT_WORK_TREE: b }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
       });
-      assert.equal(r.stdout, '', 'sub is clean; a leaked GIT_DIR must not make it look dirty');
+      assert.equal(r.exitCode, 0, r.stderr);
+      assert.deepEqual(JSON.parse(r.stdout), { dirty: '' }, 'sub is clean; a leaked GIT_DIR must not make it look dirty');
       // #5469: the run sits in the project root, which can lie below the checkout top.
       fs.writeFileSync(path.join(sub, 'g.txt'), '2\n');
       const nested = path.join(a, 'pkg');
       fs.mkdirSync(nested);
       fs.renameSync(sub, path.join(nested, 'sub'));
-      const below = runHook('-c', [`${gsdRunPrelude()}SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '%s' "$DIRTY_REPOS"`], {
-        interpreter: 'bash', cwd: nested, env: { ...process.env, ...leak(b), GIT_WORK_TREE: b }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+      const below = runHook('-c', [`${gsdRunPrelude()}SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '{"dirty":"%s"}' "$DIRTY_REPOS"`], {
+        interpreter: 'bash', cwd: nested, env: { ...process.env, ...leak(b), GIT_WORK_TREE: b },
       });
-      assert.equal(below.stdout, 'sub', below.stderr);
+      assert.equal(below.exitCode, 0, below.stderr);
+      assert.deepEqual(JSON.parse(below.stdout), { dirty: 'sub' });
+      // The directory check before the companion PR resolves the same name from the same root.
+      const check = (md.match(/SUB_REPO_DIR=\$\(node -e "[\s\S]*?2>\/dev\/null\)/) || [])[0];
+      assert.ok(check, 'sub-repo directory check not found');
+      const found = runHook('-c', [`REPO_REL=sub\n${check}\nnode -e 'console.log(JSON.stringify({ dir: process.argv[1] }))' "$SUB_REPO_DIR"`], { interpreter: 'bash', cwd: nested });
+      assert.equal(found.exitCode, 0, found.stderr);
+      assert.equal(fs.realpathSync.native(JSON.parse(found.stdout).dir), fs.realpathSync.native(path.join(nested, 'sub')));
     });
 
     test('pr-branch.md unset line clears every location var', () => {

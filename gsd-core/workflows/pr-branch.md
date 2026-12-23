@@ -123,7 +123,7 @@ else
   # still asserts their absence downstream in `verify`, catching what this
   # step misses.
   if [ -z "${PROJECT_ROOT:-}" ]; then
-    echo "PROJECT_ROOT is not set: on the feature branch (${CURRENT_BRANCH:-the one being filtered}), not the PR branch, run the detect_state block that resolves it, then repeat from this block with that value." >&2
+    echo "PROJECT_ROOT is not set: on the feature branch ($(printf '%s' "${CURRENT_BRANCH:-the one being filtered}" | LC_ALL=C tr -c '[:print:]' '?')), not the PR branch, run the detect_state block that resolves it, then repeat from this block with that value." >&2
     exit 1
   fi
   cd "$PROJECT_ROOT" || exit 1
@@ -476,7 +476,7 @@ checkout above may have removed the `.planning/` that identifies the project.
 
 ```bash
 if [ -z "${PROJECT_ROOT:-}" ] || ! cd "$PROJECT_ROOT"; then
-  echo "PROJECT_ROOT is not set or cannot be entered: on the feature branch (${CURRENT_BRANCH:-the one being filtered}), not the PR branch, run the detect_state block that resolves it, then repeat from analyze_commits with that value." >&2
+  echo "PROJECT_ROOT is not set or cannot be entered: on the feature branch ($(printf '%s' "${CURRENT_BRANCH:-the one being filtered}" | LC_ALL=C tr -c '[:print:]' '?')), not the PR branch, run the detect_state block that resolves it, then repeat from analyze_commits with that value." >&2
   # Nothing is picked yet: go back to where the run started.
   if [ -z "${CURRENT_BRANCH:-}" ]; then
     echo "You are on $PR_BRANCH and nothing was picked: switch back to your feature branch and delete $PR_BRANCH." >&2
@@ -616,7 +616,7 @@ PR_COMMITS=$(TO=60 _to git rev-list --count "$TARGET_SHA"..refs/heads/"$PR_BRANC
 # excludes content a cherry-picked commit ADDED; pre-existing target-tracked
 # planning files must survive byte-identical. The plain $DIFF_PATHS list cannot see
 # status, so gate on the --diff-filter=D read, across every planning category.
-PLANNING_DELETIONS=$(grep -c "\.planning/" <<<"$DELETED" || true)
+PLANNING_DELETIONS=$(grep -v '^\.\./' <<<"$DELETED" | grep -c "\.planning/" || true)
 
 # Default mode preserves anything under .planning/ that is neither transient nor
 # structural — config.json, intel/, workstreams/. That is deliberate and unchanged, but it

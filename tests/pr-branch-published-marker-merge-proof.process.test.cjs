@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { refOf } = require('./helpers/pr-branch-filter.cjs');
-const { HOSTILE, git, commitAll, write, commitRound, publish, runSh, mergePr, printedCmd, markerOf, pendingOf, builtOf, refsOf, prMergedFns, squashMerge, onlyRound2, ghPrelude, boundsOf, renameFixture, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
+const { HOSTILE, git, commitAll, write, commitRound, publish, runSh, mergePr, printedCmd, markerOf, pendingOf, builtOf, refsOf, prMergedFns, squashMerge, probePrMerged, onlyRound2, ghPrelude, boundsOf, renameFixture, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
 describe('#5469 pr-branch published marker (real git): merge-proof', { skip: skipUnless('bash') }, () => {
   const repo = useRepos();
@@ -60,6 +60,27 @@ describe('#5469 pr-branch published marker (real git): merge-proof', { skip: ski
     onlyRound2(publish(dir), dir);
     assert.equal(boundsOf(dir, 'git', '-c', 'diff.relative=false', 'diff', '--quiet').length, 1);
   });
+
+  // The content proof compares 100 paths per git diff.
+  for (const count of [99, 100, 101]) {
+    test(`pr_merged by content over ${count} paths sees a difference in any batch`, () => {
+      const dir = repo();
+      const files = Array.from({ length: count }, (_, i) => `f${String(i).padStart(3, '0')}.txt`);
+      for (const f of files) write(dir, f, 'x\n');
+      commitAll(dir, 'feat: many');
+      assert.equal(publish(dir).status, 0);
+      git(dir, 'checkout', '-q', 'main');
+      git(dir, 'checkout', 'feature-pr', '--', ...files);
+      commitAll(dir, 'feat: squashed');
+      assert.deepEqual(probePrMerged(dir), { merged: true, failed: false });
+      for (const f of [files[0], files[count - 1]]) {
+        write(dir, f, 'edited\n');
+        commitAll(dir, `chore: edit ${f}`);
+        assert.deepEqual(probePrMerged(dir), { merged: false, failed: false }, f);
+        git(dir, 'reset', '-q', '--hard', 'HEAD~1');
+      }
+    });
+  }
 
   test('squash-merged -pr deleted afterwards: promoted by content, nothing replayed', () => {
     const dir = repo();

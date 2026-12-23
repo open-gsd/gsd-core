@@ -80,7 +80,7 @@ describe('#5469 pr-branch published marker (real git): refusals', { skip: skipUn
     assert.deepEqual(refsOf(dir), before, 'a refused run changes no ref');
   });
 
-  test('-pr merged as built, then given a commit: the build still counts as published; the menu only offers discarding the branch', () => {
+  test('-pr merged as built, then given a commit: the build still counts as published; discarding the branch replays only round 2', () => {
     const dir = repo();
     commitRound(dir, 1);
     assert.equal(publish(dir).status, 0);
@@ -95,7 +95,6 @@ describe('#5469 pr-branch published marker (real git): refusals', { skip: skipUn
     const r = publish(dir);
     assert.notEqual(r.status, 0);
     assert.deepEqual(refsOf(dir), before, 'a refused run changes no ref');
-    assert.throws(() => printedCmd(r.stderr, 'published (re-anchor)'), 'the menu offers no re-anchor');
     assert.equal(runSh(printedCmd(r.stderr, 'discard'), dir).status, 0);
     onlyRound2(publish(dir), dir);
     assert.equal(markerOf(dir), tip1);
