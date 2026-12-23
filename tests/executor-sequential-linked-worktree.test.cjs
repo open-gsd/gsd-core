@@ -164,6 +164,7 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     assert.ok(apart(finalCommit), 'the commit and clear are separate blocks, so a failed commit is seen first');
     // Where the main context writes the SUMMARY.
     const plan = read('gsd-core/workflows/execute-plan.md');
+    assert.equal(plan.split(clear).length, 2, 'clear runs nowhere else in execute-plan.md');
     const metadata = plan.slice(plan.indexOf('<step name="git_commit_metadata">'));
     const step = metadata.slice(0, metadata.indexOf('</step>'));
     assert.ok(step.indexOf(clear) > step.lastIndexOf('gsd_run query commit "docs('), 'execute-plan.md clears after its SUMMARY commit');
