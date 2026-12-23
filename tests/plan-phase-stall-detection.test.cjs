@@ -194,8 +194,8 @@ function extractStallHelpersBash() {
   return body;
 }
 
-// MSYS bash prints this at startup when a parallel shell has /tmp momentarily unmapped (the
-// per-user mount table is shared, in memory). It is not output of the script under test.
+// MSYS bash can print this at startup when /tmp is not mapped.
+// It is not output of the script under test.
 function stripBashStartupWarning(stderr) {
   return stderr.replace(/(?<![^\n])(?:(?:[A-Za-z]:)?[\\/](?:[^:\r\n]*[\\/])?)?bash(?:\.exe)?: warning: could not find \/tmp, please create!\r?\n/g, '');
 }
@@ -302,6 +302,14 @@ describe('stripBashStartupWarning', () => {
 
   test('CRLF: the warning is removed and the other bytes are kept', () => {
     assert.equal(stripBashStartupWarning(`${warning}\r\n${refusal}\r\n`), `${refusal}\r\n`);
+  });
+
+  test('runBashScript applies the filter to the stderr it returns', (t) => {
+    t.after(() => mock.restoreAll());
+    mock.method(processSeam, 'runHook', () => (
+      { outcome: OUTCOME.EXITED, exitCode: 1, stdout: '', stderr: `${warning}\n${refusal}\n`, timedOut: false, signal: null, killed: false, code: null }
+    ));
+    assert.equal(runBashScript('exit 1\n').stderr, `${refusal}\n`);
   });
 });
 
