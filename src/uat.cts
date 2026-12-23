@@ -1442,9 +1442,10 @@ function carriesReport(fields: Record<string, string>, report: GapReport): boole
 
 /**
  * Write `report` over a gap entry's `reason` and `severity`, each value with the lines that belong to
- * it (ownedValueLines); a severity that already reads so stays, a field the entry lacks is added at its
- * end, and every other line of the entry is kept. The line written is the one the audit parser reads (entryFieldLines). A comment on a rewritten
- * line, or indented text that could be the value's or a note, is refused.
+ * it (ownedValueLines). A severity that already reads so stays, a field the entry lacks is added at its
+ * end, and every other line is kept. The line written is the one the audit parser reads
+ * (entryFieldLines). A comment on a rewritten line, or indented text that could be the value's or a
+ * note, is refused.
  */
 function writeGapReport(content: string, entry: SectionEntry, report: GapReport): string {
   const eol = documentEol(content);

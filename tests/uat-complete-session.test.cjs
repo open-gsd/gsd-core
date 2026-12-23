@@ -1644,7 +1644,7 @@ describe('#6390 the rest of the write', () => {
     assert.equal(out, expected);
   });
 
-  test('a CRLF document stays CRLF when the recorded test is the last row (review m1)', (t) => {
+  test('a CRLF document stays CRLF when the recorded test is the last row', (t) => {
     // `## Tests` is the last section, so test 3's row runs to the end of the file.
     const tests3 = (rows3) => ['## Tests', '', ...row(1, PENDING), ...row(2, PENDING),
       `### 3. ${NAMES[3]}`, `expected: ${EXPECTED[3]}`, ...rows3];
@@ -1664,7 +1664,7 @@ describe('#6390 the rest of the write', () => {
     assert.equal(/(^|[^\r])\n/.test(out), false, 'no bare LF');
   });
 
-  test('[none yet] goes when the first gap is written, whatever comments surround it, and comes back when the last goes (review m5)', (t) => {
+  test('[none yet] goes when the first gap is written, whatever comments surround it, and comes back when the last goes', (t) => {
     const COMMENT = '<!-- YAML format for plan-phase --gaps consumption -->';
     const start = doc({ gaps: ['## Gaps', '', COMMENT, '[none yet]'] });
     const s = setup(t, start);
@@ -1728,7 +1728,7 @@ describe('#6390 refusals leave the file untouched', () => {
     ['a duplicate --result', ['1', '--result', 'pass', '--result', 'issue', '--reason', 'x'], 'INVALID_FLAGS'],
     ['a duplicate --reason', ['1', '--result', 'issue', '--reason', 'a', '--reason', 'b'], 'INVALID_FLAGS'],
     ['a duplicate --reason across the two forms', ['1', '--result', 'issue', '--reason=a', '--reason', 'b'], 'INVALID_FLAGS'],
-    // A value flag present without a value is refused, never read as absent (review B1).
+    // A value flag present without a value is refused, never read as absent.
     ['a --reason whose next token is --commit', ['1', '--result', 'blocked', '--blocked-by', 'server', '--reason', '--commit'], 'INVALID_FLAGS'],
     ['a --reason whose next token is --replace', ['3', '--result', 'issue', '--reason', '--replace'], 'INVALID_FLAGS'],
     ['a bare trailing --reason', ['1', '--result', 'blocked', '--reason'], 'INVALID_FLAGS'],
@@ -1821,7 +1821,7 @@ describe('#6390 refusals leave the file untouched', () => {
     ['a key with no space after its colon', 'updated: 2026-11-01T10:00:00Z', 'updated:2026-01-01'],
     ['an unterminated quoted value', 'phase: 05-auth', 'phase: 05-auth\nfoo: "abc'],
   ]) {
-    test(`a frontmatter block with ${label} is refused (review m2/m3)`, (t) => {
+    test(`a frontmatter block with ${label} is refused`, (t) => {
       const content = BASE.replace(from, to);
       assert.notEqual(content, BASE);
       const s = setup(t, content);
@@ -1838,11 +1838,11 @@ describe('#6390 refusals leave the file untouched', () => {
     ['a row with a duplicate owned field', doc({ rows: { 1: ['result: [pending]', 'reason: a', 'reason: b'] } }), 'MALFORMED_ROW'],
     ['a row holding a fenced block', doc({ rows: { 1: ['result: [pending]', '```', 'x', '```'] } }), 'MALFORMED_ROW'],
     ['two rows with the same number', BASE.replace('### 2. Logout button', '### 1. Logout button'), 'DUPLICATE_TEST'],
-    // Codex review: a second Tests section holding test 1 too was invisible to the duplicate check.
+    // A second Tests section may hold test 1 too, which counting the rows of one section does not show.
     ['two Tests sections', BASE + ['', '## Tests', '', ...row(1, PENDING)].join('\n') + '\n', 'DUPLICATE_TESTS_SECTION'],
-    // Codex review: an opening fence with no closer skipped the frontmatter check.
+    // An opening fence with no closer is refused like a block that does not parse.
     ['an unclosed frontmatter block', BASE.replace('updated: 2026-11-01T10:00:00Z\n---\n', 'updated: 2026-11-01T10:00:00Z\n'), 'FRONTMATTER_UNPARSEABLE'],
-    // Codex review: a result line inside an HTML comment is not the row's result.
+    // A result line inside an HTML comment is not the row's result.
     ['a row whose only result line is inside a comment', doc({ rows: { 1: ['<!--', 'result: [pending]', '-->'] } }), 'MALFORMED_ROW'],
   ]) {
     test(`a document with ${label} is refused`, (t) => {
@@ -1863,9 +1863,7 @@ describe('#6390 refusals leave the file untouched', () => {
   });
 });
 
-// ─── Text that starts with `--` (review M1) ──────────────────────────────────
-
-// ─── Section order and comments (Codex review) ──────────────────────────────
+// ─── Section order and comments ─────────────────────────────────────────────
 
 describe('#6390 --replace works whichever section comes first', () => {
   // `## Gaps` / `## Deferred Follow-Ups` before or after `## Tests`.
@@ -1905,7 +1903,7 @@ describe('#6390 --replace works whichever section comes first', () => {
   }
 });
 
-// ─── Text around what the verb rewrites or removes (adversarial review) ─────
+// ─── Text around what the verb rewrites or removes ──────────────────────────
 
 describe('#6390 text the verb does not own is kept or the write is refused, never deleted', () => {
   const R = () => lib().UAT_RECORD_REFUSAL;
@@ -2154,7 +2152,7 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
   });
 });
 
-describe('#6390 the verb records what the readers can read (adversarial review)', () => {
+describe('#6390 the verb records what the readers can read', () => {
   const R = () => lib().UAT_RECORD_REFUSAL;
   // Tests 3 and 4 sit under a heading a hand edit put inside `## Tests`.
   const SPLIT = doc().replace('### 3. Token refresh', '## Notes\n\n### 3. Token refresh').replace('\n## Summary', '\n### 4. Extra\nexpected: Extra\nresult: [pending]\n\n## Summary');
@@ -2296,7 +2294,7 @@ describe('#6390 the verb records what the readers can read (adversarial review)'
 });
 
 describe('#6390 HTML comments: one masked view of the whole document', () => {
-  // (inferred) The verb finds every comment after the frontmatter once, over the whole document,
+  // The verb finds every comment after the frontmatter once, over the whole document,
   // and locates rows, fields, counts and sections with the comment bytes blanked. It does not
   // mirror the readers: before writing, `phase uat-passed` (readUatForGate) and `audit-uat`
   // (parseUatItemsWithStats) must both read test N as the verb does, and the candidate must read
@@ -2326,16 +2324,16 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
       ['1', '--result', 'issue', '--reason', 'Nope'], 'UNTERMINATED_COMMENT'],
     ['a Summary count line with a comment on it', () => doc().replace('\npassed: 1\n', '\npassed: 1 <!-- by hand -->\n'),
       ['1', '--result', 'pass'], 'MALFORMED_SECTION', 'COMMENT'],
-    // Codex review 4: audit-uat reads the raw text, so a heading hidden in a comment ends the row for it.
+    // audit-uat reads the raw text, so a heading hidden in a comment ends the row for it.
     ['a row heading hidden in a comment inside the row', () => doc({ rows: { 1: ['<!--', '### 99. Hidden', '-->', 'result: [pending]'] } }),
       ['1', '--result', 'blocked', '--blocked-by', 'server'], 'MALFORMED_ROW', 'READERS_DISAGREE'],
     // Kept refused: in the raw text row 2's commented-out `result:` line is a second one in row 1's span.
     ['a row commented out across rows, recording the row the comment opens in', () => doc({ rows: { 1: ['result: [pending]', '<!--'], 2: ['result: [pending]', '-->'] } }),
       ['1', '--result', 'pass'], 'MALFORMED_ROW', 'DUPLICATE_FIELD'],
-    // Codex review 4, refused now on the candidate: the raw text reads a second `total:` line in `## Summary`.
+    // Refused on the candidate: the raw text reads a second `total:` line in `## Summary`.
     ['a commented-out Summary count line', () => doc().replace('\nskipped: 0\n', '\nskipped: 0\n<!--\ntotal: 9\n-->\n'),
       ['1', '--result', 'pass'], 'WRITE_CHECK_FAILED'],
-    // Codex review 5: every case where the verb's reading and a real reader's disagreed.
+    // Cases where the verb's reading and a real reader's disagree.
     ['a result line the gate\'s comment stripping exposes (`<!-- x -->result: pass`)', () => doc({ rows: { 1: ['<!-- x -->result: pass', 'result: [pending]'] } }),
       ['1', '--result', 'issue', '--reason', 'Nope'], 'MALFORMED_ROW', 'DUPLICATE_FIELD'],
     ['a second result line in upper case (`RESULT: pass`)', () => doc({ rows: { 1: ['result: [pending]', 'RESULT: pass'] } }),
@@ -2350,12 +2348,12 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
       ['1', '--result', 'skipped', '--reason', 'Later'], 'MALFORMED_SECTION', 'LINE_SEPARATOR'],
     ['a commented-out heading before the Summary counts (`<!--\\n## Notes\\n-->`)', () => doc().replace('## Summary\n\n', '## Summary\n\n<!--\n## Notes\n-->\n'),
       ['1', '--result', 'pass'], 'WRITE_CHECK_FAILED'],
-    // Codex review 6: a reader the last round's check left out, or read vacuously.
+    // Cases only one of the readers shows.
     ['a commented-out `## Gaps` resolving test 1 before the real sections (audit-uat would list no issue)', () => doc().replace('\n## Tests\n', '\n<!--\n## Gaps\n\n- test: 1\n  status: resolved\n-->\n\n## Tests\n'),
       ['1', '--result', 'issue', '--reason', 'Nope'], 'WRITE_CHECK_FAILED'],
     ['a commented-out `## Tests` before the real one (uat complete-session reads that one)', () => doc().replace('\n## Tests\n', '\n<!--\n## Tests\n-->\n\n## Tests\n'),
       ['1', '--result', 'blocked', '--blocked-by', 'server'], 'MALFORMED_ROW', 'READERS_DISAGREE'],
-    // Codex review 4: the last row's trailing comment is part of the row's span (validated against the document, not the trimmed view).
+    // The last row's trailing comment is part of the row's span (validated against the document, not the trimmed view).
     ['a comment closing the last row\'s result line at the end of the file', () => doc({ rows: { 3: ['result: [pending] <!-- note -->'] }, sum: [3, 0, 0, 3, 0], gaps: [] }).replace(/\n## Summary[\s\S]*$/, '\n'),
       ['3', '--result', 'pass'], 'MALFORMED_ROW', 'COMMENT'],
     ['a comment closing the last row\'s result line before `## Summary`', () => doc({ rows: { 3: ['result: [pending] <!-- note -->'] }, sum: [3, 0, 0, 3, 0] }),
@@ -2386,8 +2384,8 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
     assert.deepEqual(readers(out, (t) => t !== n), readers(before, (t) => t !== n));
   };
 
-  // Codex review 4 cases the last round refused by comparing its own raw and masked readings; the
-  // real readers read them alike, so the write goes ahead and the readers are asserted directly.
+  // The raw and the masked text differ here, but the real readers read them alike, so the write goes
+  // ahead and the readers are asserted directly.
   for (const [label, start, args, n, result] of [
     ['a heading below level 3 inside the row, after its fields', () => doc({ rows: { 1: ['result: [pending]', '#### Notes', 'free text'] } }),
       ['1', '--result', 'pass'], 1, 'pass'],
@@ -2408,7 +2406,7 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
   }
 
   for (const [name, eol] of EOLS) {
-    // Codex review 6: an upper-case `REASON:` is the deferral's reason line; replacing it removes the entry.
+    // An upper-case `REASON:` is the deferral's reason line; replacing it removes the entry.
     test(`replacing a deferral whose reason key is upper case removes its Deferred Follow-Ups entry (${name})`, (t) => {
       const input = doc({
         rows: { 1: ['result: skipped', 'REASON: "Deferred follow-up: old"'] }, sum: [3, 1, 0, 1, 1],
@@ -2548,7 +2546,7 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
   }
 
   test('the write is checked against the real readers: a candidate that does not read back as recorded is refused', () => {
-    // The check takes the recorded input (round 6): what test 1 must read back as.
+    // The check takes the recorded input: what test 1 must read back as.
     const { checkRecordCandidate, recordUatResult, UAT_RECORD_REFUSAL } = lib();
     const refusal = (fn) => { try { fn(); return null; } catch (err) { return err.refusal; } };
     const input = { test: 1, result: 'pass', phaseNum: '05' };
@@ -2561,12 +2559,12 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
       written.replace('\nresult: pass\n', '\nresult: issue\n'), // (a) test 1 reads another result
       written.replace('\npassed: 2\n', '\npassed: 3\n'), // (c) the counts disagree with the gate
       written.replace('\n## Gaps', '\n## Summary\n\n## Gaps'), // (e) a repeated section
-      written.replace(`expected: ${EXPECTED[3]}`, 'expected: changed'), // (b) another row's bytes (round 6)
+      written.replace(`expected: ${EXPECTED[3]}`, 'expected: changed'), // (b) another row's bytes
       `${written}\n## Deferred Follow-Ups\n\n- test: 1\n  idea: "stray"\n  deferred_at: 2026-11-01\n`, // (a) a follow-up for a pass
     ]) {
       assert.equal(refusal(() => checkRecordCandidate(BASE, candidate, input)), UAT_RECORD_REFUSAL.WRITE_CHECK_FAILED, candidate);
     }
-    // Codex delta check: only whole trailing blank lines are ignored; the last content line keeps its bytes.
+    // Only whole trailing blank lines are ignored; the last content line keeps its bytes.
     const spaced = doc({ rows: { 2: ['result: [pending]', 'notes: keep  '] } });
     const spacedOut = recordUatResult(spaced, input).content;
     assert.equal(refusal(() => checkRecordCandidate(spaced, spacedOut, input)), null);
@@ -2580,7 +2578,7 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
     }
   });
 
-  test('one result among 2,000 rows parses its sections a fixed number of times (Codex review 6: no quadratic parse)', () => {
+  test('one result among 2,000 rows parses its sections a fixed number of times, never once per row', () => {
     // audit-uat used to read the Gaps resolutions once per issue row, one section parse per row, and
     // the verb parsed the input twice. The section parser is counted through a fresh load of the
     // module, so the count is the same for 50 rows and 2,000 rows; the result is asserted so an early
@@ -2612,7 +2610,7 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
   });
 });
 
-// ─── The reply as a data file (Codex review M2) ─────────────────────────────
+// ─── The reply as a data file ───────────────────────────────────────────────
 
 describe('#6390 --reason-file carries the reply as data', () => {
   const MAX_REPLY_BYTES = 64 * 1024; // far more than a reply, small enough to read whole
@@ -2749,14 +2747,14 @@ describe('#6390 the write is atomic', () => {
 
   // Under umask 022 a mode given to open(2) loses the group and other write bits of 664 and 666.
   for (const mode of [0o600, 0o664, 0o666]) {
-    test(`the rewritten file keeps mode ${mode.toString(8)} under umask 022`, { skip: process.platform === 'win32' && 'no permission bits on Windows' }, (t) => {
+    test(`the rewritten file keeps mode ${mode.toString(8)} under umask 022`, (t) => {
       const s = setup(t, BASE);
       fs.chmodSync(s.file, mode);
       const umask = process.umask(0o022);
       t.after(() => process.umask(umask));
       assert.ok(record(s.dir, [REL, '1', '--result', 'pass']).success);
       assert.notEqual(s.read(), BASE);
-      assert.equal(fs.statSync(s.file).mode & 0o777, mode);
+      if (process.platform !== 'win32') assert.equal(fs.statSync(s.file).mode & 0o777, mode);
     });
   }
 
@@ -2847,7 +2845,7 @@ describe('#6390 --commit', () => {
     assert.deepEqual([r.json.changed, r.json.committed, r.json.reason], [false, false, 'unchanged']);
   });
 
-  test('a --reason with no value before --commit is refused: nothing written, nothing committed (review B1)', (t) => {
+  test('a --reason with no value before --commit is refused: nothing written, nothing committed', (t) => {
     const s = seed(t);
     const headBefore = git(s.dir, ['rev-parse', 'HEAD']);
     const r = record(s.dir, [REL, '1', '--result', 'blocked', '--blocked-by', 'server', '--reason', '--commit']);
@@ -2892,7 +2890,7 @@ describe('#6390 verify-work records each result through the verb', () => {
     }
   });
 
-  test('the user\'s words reach the verb as a data file, never as shell text (Codex review M2)', () => {
+  test('the user\'s words reach the verb as a data file, never as shell text', () => {
     const block = step('process_response');
     assert.ok((block.match(/--reason-file "\{reply_file\}"/g) || []).length >= 4, 'every outcome that takes a reason passes the reply file, quoted');
     assert.equal(/--reason-file [^"]/.test(block), false, 'the reply file path is always quoted (a temp path may hold spaces)');

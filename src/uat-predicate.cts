@@ -547,7 +547,7 @@ function planClaimsGapId(phaseFullDir: string, planBasename: string, gapId: stri
 
 /**
  * #6390: one UAT file's text as `phase uat-passed` reads it: line endings normalized at the read
- * boundary (#3078-CR, so a lone-CR file is not read as one unbroken line), the malformed-markdown
+ * boundary (#3078, so a lone-CR file is not read as one unbroken line), the malformed-markdown
  * signals, and the result items and Gaps entries parsed from the cleaned body. #4546: a `skipped`
  * item whose reason matches the verify-work writer's "Deferred follow-up:" template is a
  * deliberately deferred follow-up (#1921), non-blocking; quote-tolerant because the writer emits
@@ -645,7 +645,7 @@ function evaluateUatPassed(
     uatFiles.push(file);
     let raw = '';
     try {
-      // #3078-CR MEDIUM: readUatForGate normalizes line endings at the read boundary.
+      // #3078: readUatForGate normalizes line endings at the read boundary.
       raw = fs.readFileSync(uatFilePath, 'utf-8');
     } catch {
       blockers.push(`${file}: could not read file`);
