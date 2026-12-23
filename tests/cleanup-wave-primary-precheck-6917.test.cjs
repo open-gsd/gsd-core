@@ -809,3 +809,109 @@ describe('#6917 -z parsers survive the trimming seam', () => {
     assert.equal(parseNameStatusZ('M\0\0'), null);
   });
 });
+
+describe('#6917 the current branch\'s merge options are read exactly', () => {
+  const stageUnrelated = (repo) => {
+    write(repo, 'u.txt', 'staged edit\n');
+    git(['add', 'u.txt'], repo);
+  };
+  const currentBranch = (repo) => git(['symbolic-ref', '--short', 'HEAD'], repo).trim();
+  const setOptions = (repo, value) => git(['config', `branch.${currentBranch(repo)}.mergeOptions`, value], repo);
+
+  function run(prefix, primaryDirt) {
+    let out;
+    withFixture(prefix, {
+      branchChange: (wt) => write(wt, 'b.txt', 'branch edit\n'),
+      primaryDirt,
+    }, (fx) => {
+      const spy = makeSpy();
+      const result = runWave(fx, spy);
+      out = { result, mergeCalls: spy.mergeCalls().length, stderr: String(result.entries[0].stderr || '') };
+    });
+    return out;
+  }
+
+  function assertBlocked({ result, mergeCalls }) {
+    assertPrecheckBlock(result, `${CLAUSE_STAGED}: u.txt`, ['u.txt']);
+    assert.equal(mergeCalls, 0, 'git merge must not run');
+  }
+
+  function assertReachesGit({ mergeCalls, stderr }) {
+    assert.ok(!stderr.includes('before git ran'), stderr);
+    assert.equal(mergeCalls, 1, 'git merge ran');
+  }
+
+  test('row 35: --no-autostash in mergeOptions wins over merge.autostash=true', () => {
+    assertBlocked(run('pc6917-r35-', (repo) => {
+      git(['config', 'merge.autostash', 'true'], repo);
+      setOptions(repo, '--no-autostash');
+      stageUnrelated(repo);
+    }));
+  });
+
+  test('row 36: the last of --autostash / --no-autostash wins', () => {
+    assertBlocked(run('pc6917-r36a-', (repo) => {
+      setOptions(repo, '--autostash --no-autostash');
+      stageUnrelated(repo);
+    }));
+    assertReachesGit(run('pc6917-r36b-', (repo) => {
+      setOptions(repo, '--no-autostash --autostash');
+      stageUnrelated(repo);
+    }));
+  });
+
+  test('row 37: a tag named like the current branch does not hide its mergeOptions', () => {
+    assertReachesGit(run('pc6917-r37-', (repo) => {
+      setOptions(repo, '--autostash');
+      git(['tag', currentBranch(repo)], repo);
+      stageUnrelated(repo);
+    }));
+  });
+
+  test('row 38: a detached HEAD reads branch.HEAD.mergeoptions', () => {
+    assertReachesGit(run('pc6917-r38-', (repo) => {
+      git(['config', 'branch.HEAD.mergeOptions', '--autostash'], repo);
+      git(['checkout', '--detach'], repo);
+      stageUnrelated(repo);
+    }));
+  });
+
+  for (const options of ['"--autostash"', '--auto\\stash', '-s ours', '-Xtheirs', '--strategy=ort', '--strategy-option theirs', '--autost', '--no-autost', '--au']) {
+    test(`row 39: mergeOptions ${options} is not modelled, so the pre-check steps aside`, () => {
+      assertReachesGit(run('pc6917-r39-', (repo) => {
+        setOptions(repo, options);
+        stageUnrelated(repo);
+      }));
+    });
+  }
+
+  test('row 40: other merge options are ignored', () => {
+    assertBlocked(run('pc6917-r40-', (repo) => {
+      setOptions(repo, '--no-edit --no-ff --stat');
+      stageUnrelated(repo);
+    }));
+  });
+
+  test('row 41: a tracked file replaced by a nested repository is still refused', () => {
+    withFixture('pc6917-r41-', {
+      branchChange: (wt) => write(wt, 'b.txt', 'branch edit\n'),
+      primaryDirt: (repo) => {
+        const nested = path.join(repo, 'b.txt');
+        fs.unlinkSync(nested);
+        fs.mkdirSync(nested);
+        git(['init'], nested);
+        git(['config', 'user.email', 'test@test.com'], nested);
+        git(['config', 'user.name', 'Test'], nested);
+        git(['config', 'commit.gpgsign', 'false'], nested);
+        write(nested, 'k', 'k\n');
+        git(['add', '-A'], nested);
+        git(['commit', '-m', 'nested'], nested);
+      },
+    }, (fx) => {
+      const spy = makeSpy();
+      const result = runWave(fx, spy);
+      assertPrecheckBlock(result, `${CLAUSE_UNSTAGED}: b.txt`, ['b.txt']);
+      assert.equal(spy.mergeCalls().length, 0, 'git merge must not run');
+    });
+  });
+});

@@ -1200,8 +1200,8 @@ function createCollisionCheck(mergePaths: readonly string[], foldCase: boolean):
 interface PrimaryStatusRecord {
   xy: string;
   path: string;
-  /** Porcelain v2 `sub` field; set only for a submodule (`S<c><m><u>`). */
-  sub?: string;
+  /** Set when the index mode (`mI`) is 160000: the index holds a submodule here. */
+  gitlink?: true;
 }
 
 // The pre-check reads one record per dirty, untracked or merge-written path, which
@@ -1252,8 +1252,8 @@ function parsePrimaryStatusZ(stdout: string): PrimaryStatusRecord[] | null {
       const fields = kind === '1' ? 8 : kind === '2' ? 9 : 10;
       const recordPath = afterFields(token, fields);
       if (xy.length !== 2 || token[4] !== ' ' || recordPath === null || recordPath === '') return null;
-      const sub = token.slice(5, 9);
-      records.push(sub.startsWith('S') ? { xy: toV1(xy), path: recordPath, sub } : { xy: toV1(xy), path: recordPath });
+      const gitlink = token.split(' ', 5)[4] === '160000';
+      records.push(gitlink ? { xy: toV1(xy), path: recordPath, gitlink } : { xy: toV1(xy), path: recordPath });
       // A rename/copy record is followed by its origin path as a bare token.
       if (kind === '2') i += 1;
     } else {
@@ -1281,17 +1281,49 @@ function parseNameStatusZ(stdout: string): string[] | null {
 }
 
 /**
+ * Read `branch.<current>.mergeoptions` as far as it bears on the pre-check.
+ * `autostash` is what the last `--autostash` / `--no-autostash` says, or null
+ * when neither is there. Returns null when the pre-check must step aside: a
+ * failed read, or an option it does not model (quoting, a strategy or strategy
+ * option, an abbreviated autostash flag). Other options are ignored.
+ */
+function readMergeOptions(read: (args: string[]) => GitResult): { autostash: boolean | null } | null {
+  // git exits 1 for "detached HEAD" and for "key not set"; anything else is a failed read.
+  const unset = (result: GitResult): boolean => result.exitCode === 1 && !result.timedOut && !result.signal;
+  // Not `--short`: with a tag of the same name it prints `heads/<name>`.
+  const head = read(['symbolic-ref', '--quiet', 'HEAD']);
+  if (!gitResultOk(head) && !unset(head)) return null;
+  // git itself reads `branch.HEAD.mergeoptions` on a detached HEAD.
+  const current = gitResultOk(head) ? (head.stdout || '').trim().replace(/^refs\/heads\//, '') : 'HEAD';
+  const options = read(['config', '--get', `branch.${current}.mergeoptions`]);
+  if (unset(options)) return { autostash: null };
+  if (!gitResultOk(options)) return null;
+
+  const value = options.stdout || '';
+  if (/["'\\]/.test(value)) return null;
+  let autostash: boolean | null = null;
+  for (const option of value.split(/\s+/)) {
+    if (option === '--autostash') autostash = true;
+    else if (option === '--no-autostash') autostash = false;
+    // git accepts any unambiguous prefix, from `--au` / `--no-au` on.
+    else if (/^-[sX]|^--strategy/.test(option)) return null;
+    else if (['--autostash', '--no-autostash'].some((full) => full.startsWith(option) && option.length >= full.indexOf('au') + 2)) return null;
+  }
+  return { autostash };
+}
+
+/**
  * #6917: decide, from read-only git calls, whether git will refuse to merge
  * `branch` into the primary checkout over the primary's uncommitted state.
  * Returns the refusal text naming each clause and its paths, or null when the
  * merge may proceed. NEVER writes the index, the working tree or the stash
  * (`merge-tree --write-tree` only adds objects to the object database).
  *
- * Any failed read (old git, failed status, malformed output) returns null, so
- * the merge runs as before. An already merged branch lifts the staged, unstaged
- * and untracked clauses; autostash lifts staged and unstaged only; neither lifts
- * unmerged paths. A submodule's working-tree state is never "unstaged" here: git
- * merges over it.
+ * Any failed read (old git, failed status, malformed output) or unmodelled
+ * merge option returns null, so the merge runs as before. An already merged
+ * branch lifts the staged, unstaged and untracked clauses; autostash lifts
+ * staged and unstaged only; neither lifts unmerged paths. The working-tree state of a submodule (index mode 160000) is
+ * never "unstaged" here: git merges over it.
  */
 function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: string): string | null {
   const read = (args: string[]): GitResult =>
@@ -1299,19 +1331,16 @@ function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: strin
   const ancestor = read(['merge-base', '--is-ancestor', branch, 'HEAD']);
   const alreadyMerged = !!ancestor && !ancestor.timedOut && !ancestor.signal && ancestor.exitCode === 0;
 
-  // Autostash (merge.autostash=true, or `--autostash` in the current branch's
-  // mergeOptions): git stashes the primary's staged and unstaged dirt, merges,
-  // and reapplies it, so those clauses do not apply. Unmerged paths and untracked
-  // collisions are still refused by git, so those clauses stay.
+  // Autostash (merge.autostash=true, overridden by `--autostash` /
+  // `--no-autostash` in the current branch's mergeOptions): git stashes the
+  // primary's staged and unstaged dirt, merges, and reapplies it, so those
+  // clauses do not apply. Unmerged paths and untracked collisions are still
+  // refused by git, so those clauses stay.
+  const mergeOptions = readMergeOptions(read);
+  if (mergeOptions === null) return null;
   const autostashRead = read(['config', '--type=bool', '--get', 'merge.autostash']);
-  let autostash = !!autostashRead && autostashRead.exitCode === 0 && (autostashRead.stdout || '').trim() === 'true';
-  if (!autostash) {
-    const head = read(['symbolic-ref', '--quiet', '--short', 'HEAD']);
-    if (gitResultOk(head)) {
-      const options = read(['config', '--get', `branch.${(head.stdout || '').trim()}.mergeoptions`]);
-      autostash = gitResultOk(options) && (options.stdout || '').split(/\s+/).includes('--autostash');
-    }
-  }
+  const configured = !!autostashRead && autostashRead.exitCode === 0 && (autostashRead.stdout || '').trim() === 'true';
+  const autostash = mergeOptions.autostash ?? configured;
 
   // The exact set of paths the merge writes: the diff between HEAD and the tree
   // merge-tree would produce. Exit 1 is a conflicted merge, which still prints
@@ -1351,7 +1380,7 @@ function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: strin
   const unstaged: string[] = [];
   const untracked: string[] = [];
   const dirtyApplies = !alreadyMerged && !autostash;
-  for (const { xy, path: recordPath, sub } of records) {
+  for (const { xy, path: recordPath, gitlink } of records) {
     if (xy === '??') {
       if (!alreadyMerged && collides(recordPath)) untracked.push(recordPath);
     } else if (UNMERGED_XY.has(xy)) {
@@ -1360,7 +1389,7 @@ function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: strin
       continue;
     } else if (xy[0] !== ' ' && xy[0] !== '!') {
       staged.push(recordPath);
-    } else if (!sub && xy[1] !== ' ' && xy[1] !== '!' && xy[1] !== 'D' && mergeSet.has(recordPath)) {
+    } else if (!gitlink && xy[1] !== ' ' && xy[1] !== '!' && xy[1] !== 'D' && mergeSet.has(recordPath)) {
       // A worktree deletion (` D`) of a path the branch modifies is not refused:
       // git merges it.
       unstaged.push(recordPath);
@@ -1807,7 +1836,8 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       // on a case-insensitive filesystem) or a failed read (AC4, e.g. git older
       // than 2.38) still reaches git, and git's own rollback applies.
       // Unseen, merging as before: tracked file replaced by an empty directory, assume-unchanged
-      // or skip-worktree edits, untracked nested repository. Also: a custom merge driver runs once
+      // or skip-worktree edits, untracked nested repository, a staged submodule bump as the only
+      // change under autostash. Also: a custom merge driver runs once
       // more in the pre-check. Rare false refusals: a branch add over a file outside the sparse
       // cone; a staged submodule change with `ignore=all`.
       // "Your local changes would be overwritten" is precisely the refusal a
