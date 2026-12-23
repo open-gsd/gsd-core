@@ -26,7 +26,10 @@ const {
   resolveBase,
   resolveChangedPaths,
   baseRefCandidates,
+  resolveAttributionBase,
+  REPO_ROOT,
 } = require('./helpers/emitted-runtime.cjs');
+const { makeStalePinRepo } = require('./helpers/stale-pin-repo.cjs');
 const {
   INLINE_RESPONSE_LANGUAGE_DIRECTIVE,
   importsDirectiveReference,
@@ -230,8 +233,8 @@ function isRunKeyedRecordSweepLine(file, sign, body, addedBodies, removedBodies)
  * gate. Any OTHER line — ordinary quick prose, steps, contracts — still trips
  * this row exactly as before.
  */
-function editsBeyondSharedDirective(base, file) {
-  const diff = git(['diff', '--unified=0', `${base}...HEAD`, '--', file]);
+function editsBeyondSharedDirective(base, file, cwd) {
+  const diff = git(['diff', '--unified=0', `${base}...HEAD`, '--', file], { cwd });
   const diffLines = diff.split('\n');
   const bodiesOf = (sign) => diffLines
     .filter((l) => l.startsWith(sign) && !l.startsWith(sign.repeat(3)))
@@ -268,22 +271,21 @@ function editsBeyondSharedDirective(base, file) {
   });
 }
 
-describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48)', () => {
-  test('commands/gsd/quick.md and gsd-core/workflows/quick.md are not in this branch\'s changed-path set', (t) => {
-    // Environmental skip (ADR-2719 §6 idiom) — same as tests/emitted-attribution.test.cjs:
-    // a base ref is not universally resolvable (gsd-test's shallow-merged container
-    // carries no origin/* remote-tracking refs). t.skip is REPORTED as skipped, unlike
-    // a bare `return`, which node:test scores as a silent pass.
-    const resolved = resolveBase();
+/**
+ * Row 48 against `cwd`: `{ skip }` when it does not apply, else `{ violations }`; both
+ * carry the `sha` it measured from and the `changed` paths once a base resolves.
+ */
+function evaluateRow48({ env = process.env, cwd = REPO_ROOT } = {}) {
+    const resolved = resolveBase(env, { cwd });
     if (!resolved) {
-      t.skip(
-        'no base ref resolvable — tried ' + baseRefCandidates().join(', ') +
-        '. Set GSD_EMITTED_BASE=<ref|sha> to run this regression check elsewhere.',
-      );
-      return;
+      return {
+        skip: 'no base ref resolvable — tried ' + baseRefCandidates(env).join(', ') +
+          '. Set GSD_EMITTED_BASE=<ref|sha> to run this regression check elsewhere.',
+      };
     }
+    const sha = git(['merge-base', resolved.sha, 'HEAD'], { cwd }).trim();
 
-    const changed = resolveChangedPaths(resolved.ref);
+    const changed = resolveChangedPaths(resolved.ref, { cwd });
     // #3730 review: row 48 is the #3676 PHASE's invariant — quick-batch adds new
     // call sites onto shared primitives without editing ordinary quick. Judging
     // every FUTURE branch by it would freeze quick.md forever (observed: the
@@ -301,27 +303,22 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     // this row away from, arriving by the other door: not a branch that misses
     // the surface, but one that touches all of it. So a path counts only when
     // its diff says something other than the coverage contract.
-    const isPhaseWork = (p) => editsBeyondSharedDirective(resolved.ref, p);
+    const isPhaseWork = (p) => editsBeyondSharedDirective(resolved.ref, p, cwd);
     const touchesQuickBatch = changed.some((p) =>
       /quick-batch/.test(p) && !p.startsWith('tests/') && isPhaseWork(p));
     if (!touchesQuickBatch) {
-      t.skip(
-        `branch does no quick-batch phase work (${changed.length} changed paths; any ` +
-        'quick-batch path it touches carries only the shared response-language directive) — ' +
-        'row 48 governs #3676-phase branches only',
-      );
-      return;
+      return {
+        sha,
+        changed,
+        skip: `branch does no quick-batch phase work (${changed.length} changed paths; any ` +
+          'quick-batch path it touches carries only the shared response-language directive) — ' +
+          'row 48 governs #3676-phase branches only',
+      };
     }
     // Same reading on both sides of the row: a directive-only edit is the
     // coverage contract every workflow carries, not a quick-batch edit.
-    assert.ok(
-      !quickWholeFileViolation(changed, isPhaseWork, 'commands/gsd/quick.md'),
-      'commands/gsd/quick.md must stay untouched by the #3676 quick-batch phase',
-    );
-    assert.ok(
-      !quickWholeFileViolation(changed, isPhaseWork, 'gsd-core/workflows/quick.md'),
-      'gsd-core/workflows/quick.md must stay untouched by the #3676 quick-batch phase',
-    );
+    const violations = ['commands/gsd/quick.md', 'gsd-core/workflows/quick.md']
+      .filter((p) => quickWholeFileViolation(changed, isPhaseWork, p));
     // The step fragments under quick/steps/ are likewise untouched — quick-batch
     // has its own, separate quick-batch/steps/ tree.
     //
@@ -332,8 +329,61 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     // revision-loop contract applies (same pattern as ui-phase.md/verify-work.md). A branch
     // fixing that contract in both independent copies is not the regression row 48 exists to
     // catch; same false-positive class already scoped away twice above (#3730, #2529 round 40).
-    const touchedQuickSteps = unexpectedQuickStepChanges(changed, isPhaseWork);
-    assert.deepEqual(touchedQuickSteps, [], `unexpected changes under gsd-core/workflows/quick/steps/: ${touchedQuickSteps.join(', ')}`);
+    violations.push(...unexpectedQuickStepChanges(changed, isPhaseWork));
+    return { sha, changed, violations };
+}
+
+describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48)', () => {
+  test('commands/gsd/quick.md and gsd-core/workflows/quick.md are not in this branch\'s changed-path set', (t) => {
+    // Environmental skip (ADR-2719 §6 idiom) — same as tests/emitted-attribution.test.cjs:
+    // a base ref is not universally resolvable (gsd-test's shallow-merged container
+    // carries no origin/* remote-tracking refs). t.skip is REPORTED as skipped, unlike
+    // a bare `return`, which node:test scores as a silent pass.
+    const result = evaluateRow48();
+    if (result.skip) {
+      t.skip(result.skip);
+      return;
+    }
+    assert.deepEqual(
+      result.violations, [],
+      `must stay untouched by the #3676 quick-batch phase: ${result.violations.join(', ')}`,
+    );
+  });
+
+  const QUICK = 'gsd-core/workflows/quick.md';
+  const BATCH = 'gsd-core/workflows/quick-batch.md';
+  const seed = { [QUICK]: 'quick v0\n', [BATCH]: 'batch v0\n' };
+  const phasePr = { [BATCH]: 'batch v1\n' };
+
+  test('#6951: a stale pin does not blame the branch for a base-only quick.md edit', (t) => {
+    const { root, b1, env } = makeStalePinRepo(t, { seed, baseOnly: { [QUICK]: 'quick v1\n' }, pr: phasePr });
+    const result = evaluateRow48({ env, cwd: root });
+    assert.deepEqual(result.violations, []);
+    assert.deepEqual(result.changed, [BATCH]);
+    assert.equal(result.sha, b1);
+  });
+
+  test('#6951: a branch that edits quick.md itself is still reported', (t) => {
+    const { root, env } = makeStalePinRepo(t, {
+      seed, baseOnly: { 'other.txt': 'x\n' }, pr: { ...phasePr, [QUICK]: 'quick by the PR\n' },
+    });
+    assert.deepEqual(evaluateRow48({ env, cwd: root }).violations, [QUICK]);
+  });
+
+  test('#6951: a pin equal to HEAD leaves no changed paths', (t) => {
+    const { root } = makeStalePinRepo(t, { seed, baseOnly: { [QUICK]: 'quick v1\n' }, pr: phasePr });
+    const result = evaluateRow48({ env: { GSD_EMITTED_BASE: 'HEAD' }, cwd: root });
+    assert.deepEqual(result.changed, []);
+  });
+
+  test('#6951: row 48 measures from the same sha as the emitted-attribution gate', (t) => {
+    const { root, env } = makeStalePinRepo(t, { seed, baseOnly: { [QUICK]: 'quick v1\n' }, pr: phasePr });
+    assert.equal(evaluateRow48({ env, cwd: root }).sha, resolveAttributionBase(env, { cwd: root }).sha);
+  });
+
+  test('#6951: row 48 skips when no base ref resolves', (t) => {
+    const { root } = makeStalePinRepo(t, { seed, baseOnly: {}, pr: phasePr, branch: 'main' });
+    assert.match(evaluateRow48({ env: {}, cwd: root }).skip, /no base ref resolvable/);
   });
 
   test('the #4904 hold-renewal carve-out accepts only the expansion appended to an otherwise unchanged line', () => {
