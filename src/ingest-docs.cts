@@ -288,10 +288,14 @@ function stronglyConnectedComponents(adjacency: number[][]): { components: numbe
   return { components, componentOf };
 }
 
+// File identity is read with { bigint: true }: a Windows file id exceeds 2^53, so as a number two
+// different files can round to the same dev/ino.
+type BigIntLstat = (file: string, options: { bigint: true }) => fs.BigIntStats;
+
 /** Test seams for the file read: the open-flag constant and the lstat, so the no-O_NOFOLLOW (Windows) path runs on any host. */
 interface ReadSeams {
   noFollow?: number | undefined;
-  lstatSync?: (file: string) => fs.Stats;
+  lstatSync?: BigIntLstat;
   /** Lowers MAX_CLASSIFICATION_TOTAL_BYTES so the aggregate boundary is testable with small files. */
   maxTotalBytes?: number;
 }
@@ -306,7 +310,7 @@ interface ReadSeams {
  */
 function isCaseInsensitiveDirectory(
   dir: string,
-  { readdirSync = fs.readdirSync, lstatSync = fs.lstatSync }: { readdirSync?: (dir: string) => string[]; lstatSync?: (file: string) => fs.Stats } = {},
+  { readdirSync = fs.readdirSync, lstatSync = fs.lstatSync }: { readdirSync?: (dir: string) => string[]; lstatSync?: BigIntLstat } = {},
 ): boolean {
   try {
     const entries = readdirSync(dir);
@@ -314,9 +318,9 @@ function isCaseInsensitiveDirectory(
     for (const name of entries.filter((entry) => entry.endsWith('.json')).sort()) {
       const swapped = name === name.toUpperCase() ? name.toLowerCase() : name.toUpperCase();
       if (swapped === name || present.has(swapped)) continue;
-      const original = lstatSync(path.join(dir, name));
+      const original = lstatSync(path.join(dir, name), { bigint: true });
       if (original.isSymbolicLink()) continue;
-      const other = lstatSync(path.join(dir, swapped));
+      const other = lstatSync(path.join(dir, swapped), { bigint: true });
       if (other.isSymbolicLink()) return false;
       return original.dev === other.dev && original.ino === other.ino;
     }
@@ -430,9 +434,9 @@ function readClassificationFile(
   const lstat = seams.lstatSync ?? fs.lstatSync;
   let fd: number | undefined;
   try {
-    let before: fs.Stats | undefined;
+    let before: fs.BigIntStats | undefined;
     if (noFollow === undefined) {
-      before = lstat(file);
+      before = lstat(file, { bigint: true });
       if (before.isSymbolicLink()) return { ok: false, error: `refusing classification ${file}: it is a symbolic link` };
       // Without O_NONBLOCK (Windows) a pipe or device must be refused before the open can block on it.
       if (!before.isFile()) return { ok: false, error: `refusing classification ${file}: it is not a regular file` };
@@ -444,16 +448,16 @@ function readClassificationFile(
       if ((e as NodeJS.ErrnoException).code === 'ELOOP') return { ok: false, error: `refusing classification ${file}: it is a symbolic link` };
       throw e;
     }
-    const stat = fs.fstatSync(fd);
+    const stat = fs.fstatSync(fd, { bigint: true });
     if (before !== undefined && (before.dev !== stat.dev || before.ino !== stat.ino)) {
       return { ok: false, error: `refusing classification ${file}: it changed while being opened` };
     }
     if (!stat.isFile()) return { ok: false, error: `refusing classification ${file}: it is not a regular file` };
-    if (stat.size > MAX_CLASSIFICATION_BYTES) {
+    if (stat.size > BigInt(MAX_CLASSIFICATION_BYTES)) {
       return { ok: false, error: `refusing classification ${file}: ${stat.size} bytes exceeds the ${MAX_CLASSIFICATION_BYTES}-byte limit` };
     }
     // The aggregate cap is checked on the descriptor's size, before any byte is read.
-    const refusedTotal = refuseSize(stat.size);
+    const refusedTotal = refuseSize(Number(stat.size)); // exact: at most MAX_CLASSIFICATION_BYTES here
     if (refusedTotal !== undefined) return { ok: false, error: refusedTotal };
     // Bounded read: at most one byte past the cap, so a file that grew after the fstat is still refused.
     const buffer = Buffer.alloc(MAX_CLASSIFICATION_BYTES + 1);

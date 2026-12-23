@@ -779,18 +779,18 @@ describe('ingest-docs.cycle-check: absolute source paths and project-root entrie
   describe('the case-folding probe', () => {
     const names = () => ['c000.json', 'notes.txt'];
 
-    const regular = (ino) => ({ dev: 1, ino, isSymbolicLink: () => false });
+    const regular = (ino) => ({ dev: 1n, ino, isSymbolicLink: () => false });
 
     test('a swapped-case name that is the same file (same dev and ino) means a case-insensitive filesystem', () => {
-      const lstatSync = () => regular(7);
+      const lstatSync = () => regular(7n);
       assert.equal(isCaseInsensitiveDirectory('/x', { readdirSync: names, lstatSync }), true);
     });
 
     test('a swapped-case name that is another file, or missing, means a case-sensitive filesystem', () => {
-      const other = (file) => regular(file.endsWith('c000.json') ? 7 : 8);
+      const other = (file) => regular(file.endsWith('c000.json') ? 7n : 8n);
       assert.equal(isCaseInsensitiveDirectory('/x', { readdirSync: names, lstatSync: other }), false);
       const missing = (file) => {
-        if (file.endsWith('c000.json')) return regular(7);
+        if (file.endsWith('c000.json')) return regular(7n);
         throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
       };
       assert.equal(isCaseInsensitiveDirectory('/x', { readdirSync: names, lstatSync: missing }), false);
@@ -798,15 +798,15 @@ describe('ingest-docs.cycle-check: absolute source paths and project-root entrie
 
     test('a planted hardlink to the same file under the swapped-case name is its own entry: case-sensitive, no false cycle', () => {
       const planted = () => ['c000.json', 'C000.JSON'];
-      assert.equal(isCaseInsensitiveDirectory('/x', { readdirSync: planted, lstatSync: () => regular(7) }), false);
+      assert.equal(isCaseInsensitiveDirectory('/x', { readdirSync: planted, lstatSync: () => regular(7n) }), false);
     });
 
     test('a planted symlink under the swapped-case name is case-sensitive, whether or not it is listed', () => {
       const planted = () => ['c000.json', 'C000.JSON'];
-      const link = (file) => ({ dev: 1, ino: 7, isSymbolicLink: () => file.endsWith('C000.JSON') });
+      const link = (file) => ({ dev: 1n, ino: 7n, isSymbolicLink: () => file.endsWith('C000.JSON') });
       assert.equal(isCaseInsensitiveDirectory('/x', { readdirSync: planted, lstatSync: link }), false);
       assert.equal(isCaseInsensitiveDirectory('/x', { readdirSync: names, lstatSync: link }), false);
-      const originalLink = (file) => ({ dev: 1, ino: 7, isSymbolicLink: () => file.endsWith('c000.json') });
+      const originalLink = (file) => ({ dev: 1n, ino: 7n, isSymbolicLink: () => file.endsWith('c000.json') });
       assert.equal(isCaseInsensitiveDirectory('/x', { readdirSync: names, lstatSync: originalLink }), false);
     });
 
@@ -826,7 +826,7 @@ describe('ingest-docs.cycle-check: absolute source paths and project-root entrie
     });
 
     test('a directory with no classification file, or one that cannot be read, is not case-insensitive', () => {
-      assert.equal(isCaseInsensitiveDirectory('/x', { readdirSync: () => ['notes.txt'], lstatSync: () => regular(7) }), false);
+      assert.equal(isCaseInsensitiveDirectory('/x', { readdirSync: () => ['notes.txt'], lstatSync: () => regular(7n) }), false);
       assert.equal(isCaseInsensitiveDirectory('/nonexistent-gsd-6693'), false);
     });
 
@@ -984,10 +984,31 @@ describe('ingest-docs.cycle-check: file-count cap and descriptor reads (#6693)',
       const dir = classificationsDir([doc('benign.md')]);
       const real = fs.lstatSync;
       const swapped = (file) => {
-        const stat = real(file);
-        return { dev: stat.dev, ino: stat.ino + 1, isSymbolicLink: () => false, isFile: () => true };
+        const stat = real(file, { bigint: true });
+        return { dev: stat.dev, ino: stat.ino + 1n, isSymbolicLink: () => false, isFile: () => true };
       };
       const result = readClassifications(dir, { noFollow: undefined, lstatSync: swapped });
+      assert.equal(result.ok, false);
+      assert.match(result.error, /c000\.json: it changed while being opened/);
+    });
+
+    // A Windows file id can exceed 2^53: as a number, 2^53 and 2^53 + 1 are the same value. Both stats are
+    // stubbed, and each answers in the form it is asked for, so number-based stats fail this row on every OS.
+    test('inodes above 2^53 that differ by 1 are refused', (t) => {
+      const dir = classificationsDir([doc('benign.md')]);
+      const big = 2n ** 53n;
+      const idAs = (ino, options) => (options?.bigint ? ino : Number(ino));
+      const realLstat = fs.lstatSync;
+      const realFstat = fs.fstatSync;
+      t.mock.method(fs, 'fstatSync', (fd, options) => {
+        const stat = realFstat(fd, options);
+        return { dev: stat.dev, ino: idAs(big, options), size: stat.size, isFile: () => true };
+      });
+      const lstatSync = (file, options) => {
+        const stat = realLstat(file, options);
+        return { dev: stat.dev, ino: idAs(big + 1n, options), isSymbolicLink: () => false, isFile: () => true };
+      };
+      const result = readClassifications(dir, { noFollow: undefined, lstatSync });
       assert.equal(result.ok, false);
       assert.match(result.error, /c000\.json: it changed while being opened/);
     });
@@ -996,8 +1017,8 @@ describe('ingest-docs.cycle-check: file-count cap and descriptor reads (#6693)',
       const dir = classificationsDir([doc('benign.md')]);
       const real = fs.lstatSync;
       const otherDevice = (file) => {
-        const stat = real(file);
-        return { dev: stat.dev + 1, ino: stat.ino, isSymbolicLink: () => false, isFile: () => true };
+        const stat = real(file, { bigint: true });
+        return { dev: stat.dev + 1n, ino: stat.ino, isSymbolicLink: () => false, isFile: () => true };
       };
       const result = readClassifications(dir, { noFollow: undefined, lstatSync: otherDevice });
       assert.equal(result.ok, false);
@@ -1006,7 +1027,7 @@ describe('ingest-docs.cycle-check: file-count cap and descriptor reads (#6693)',
 
     test('a symbolic link seen by the lstat is refused before the open', () => {
       const dir = classificationsDir([doc('benign.md')]);
-      const link = () => ({ dev: 0, ino: 0, isSymbolicLink: () => true });
+      const link = () => ({ dev: 0n, ino: 0n, isSymbolicLink: () => true });
       const result = readClassifications(dir, { noFollow: undefined, lstatSync: link });
       assert.equal(result.ok, false);
       assert.match(result.error, /c000\.json: it is a symbolic link/);
@@ -1014,7 +1035,7 @@ describe('ingest-docs.cycle-check: file-count cap and descriptor reads (#6693)',
 
     test('a non-regular file seen by the lstat is refused before the open', () => {
       const dir = classificationsDir([doc('benign.md')]);
-      const pipe = () => ({ dev: 0, ino: 0, isSymbolicLink: () => false, isFile: () => false });
+      const pipe = () => ({ dev: 0n, ino: 0n, isSymbolicLink: () => false, isFile: () => false });
       const result = readClassifications(dir, { noFollow: undefined, lstatSync: pipe });
       assert.equal(result.ok, false);
       assert.match(result.error, /c000\.json: it is not a regular file/);
