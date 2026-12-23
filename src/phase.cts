@@ -7761,18 +7761,15 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // #6643: a table outside every milestone section (where `phase add`/`insert` write) takes the missing row, or has
         // the phase's one row updated when that row names the current milestone; any other existing row is reported
         // unless it already records the completion.
-        const rowsFound = (scoped: string, match: (row: Record<string, string>) => boolean): Record<string, string>[] => {
-          const found: Record<string, string>[] = [];
-          updateTableCell(scoped, (row) => {
-            if (match(row)) found.push({ ...row });
-            return false;
-          }, 'Phase', (current) => current);
-          return found;
-        };
         const writeOutsideRow = (scoped: string, windowText: string): string => {
           const appended = appendMissingRow(scoped, windowText);
           if (appended !== scoped) return appended;
-          const found = rowsFound(scoped, phaseRowIn(scoped));
+          const phaseRow = phaseRowIn(scoped);
+          const found: Record<string, string>[] = [];
+          updateTableCell(scoped, (row) => {
+            if (phaseRow(row)) found.push({ ...row });
+            return false;
+          }, 'Phase', (current) => current);
           if (found.length === 0) return scoped;
           if (found.length === 1 && relationOf(found[0]['Milestone']) === 'this') return updateProgressRow(scoped);
           const dated = hasColumn(scoped, 'Completed');
@@ -7839,14 +7836,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           const archived = roadmapParserMod.maskArchivedDetails(roadmapContent, ctx);
           const target = roadmapParserMod.progressWriteRange(roadmapContent, archived, ctx, currentMilestoneName(roadmapContent, ctx));
           if (target === null) {
-            // Every Progress section is another milestone's own: none is written, and nothing is said when the table the
-            // readers take for want of one of the milestone's already records the completion.
-            editProgressTableSlice(archived.visible, (scoped) => {
-              const found = rowsFound(scoped, milestoneRowMatch(scoped, isPhaseRow, rowMilestone).match);
-              const dated = hasColumn(scoped, 'Completed');
-              progressRowForeign = found.length === 0 || !found.every((row) => isRecorded(row, dated));
-              return scoped;
-            }, archived.activeRange);
+            // Every Progress section is another milestone's own: none is written.
+            progressRowForeign = true;
           } else if (findProgressSection(archived.visible, { active: archived.activeRange }) !== null) {
             const windowText = extractCurrentMilestone(roadmapContent, ctx);
             const edited = editProgressTableSlice(archived.visible, (scoped) => writeOutsideRow(scoped, windowText), target ?? archived.activeRange);

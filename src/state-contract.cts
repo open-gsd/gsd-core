@@ -7,12 +7,11 @@
  * already answers:
  *   - `planning-workspace.cjs`'s `planningPaths` for every `.planning/` path
  *     (workstream-aware — never re-derived here).
- *   - `roadmap-progress.cjs`'s `locateRoadmapProgress` (#5761; was
- *     `phase-lifecycle`'s `locateProgressTable`) for
- *     "where is the Progress table" — the SAME table
- *     `deriveProgressFromRoadmap` counts from, so `phases[]` and
- *     `deriveProgressFromRoadmap`'s `totalPhases` can never disagree about
- *     which rows are data rows.
+ *   - `roadmap-progress.cjs`'s `roadmapProgressTables` for the Progress rows:
+ *     the table of every Progress section, in document order (#6643), each
+ *     located by `locateRoadmapProgress` (#5761), the locator
+ *     `deriveProgressFromRoadmap` also uses. It counts one of those tables, so
+ *     with several `phases[]` lists more rows than it counts.
  *   - `phase-id.cjs`'s `isSentinelPhaseId` / `parsePhaseFromProse` for
  *     sentinel exclusion and STATE.md phase-token parsing.
  *   - `roadmap-parser.cjs`'s `getMilestoneInfo` for milestone identity.
@@ -135,9 +134,7 @@ interface Owners {
   planningPaths: typeof import('./planning-workspace.cjs')['planningPaths'];
   platformReadSync: typeof import('./shell-command-projection.cjs')['platformReadSync'];
   platformWriteSync: typeof import('./shell-command-projection.cjs')['platformWriteSync'];
-  locateRoadmapProgress: typeof import('./roadmap-progress.cjs')['locateRoadmapProgress'];
-  milestoneProgressSource: typeof import('./roadmap-progress.cjs')['milestoneProgressSource'];
-  extractCurrentMilestone: typeof import('./roadmap-parser.cjs')['extractCurrentMilestone'];
+  roadmapProgressTables: typeof import('./roadmap-progress.cjs')['roadmapProgressTables'];
   parseProgressPhaseCell: typeof import('./roadmap-progress.cjs')['parseProgressPhaseCell'];
   customPhaseIdTest: typeof import('./roadmap-progress.cjs')['customPhaseIdTest'];
   loadConfig: typeof import('./config-loader.cjs')['loadConfig'];
@@ -179,7 +176,7 @@ function owners(): Owners {
     planningPaths: planningWorkspaceMod.planningPaths,
     platformReadSync: shellCommandProjectionMod.platformReadSync,
     platformWriteSync: shellCommandProjectionMod.platformWriteSync,
-    locateRoadmapProgress: roadmapProgressMod.locateRoadmapProgress,
+    roadmapProgressTables: roadmapProgressMod.roadmapProgressTables,
     parseProgressPhaseCell: roadmapProgressMod.parseProgressPhaseCell,
     customPhaseIdTest: roadmapProgressMod.customPhaseIdTest,
     loadConfig: configLoaderMod.loadConfig,
@@ -187,8 +184,6 @@ function owners(): Owners {
     parsePhaseFromProse: phaseIdMod.parsePhaseFromProse,
     resolvePhaseIdConvention: planningWorkspaceMod.resolvePhaseIdConvention,
     getMilestoneInfo: roadmapParserMod.getMilestoneInfo,
-    extractCurrentMilestone: roadmapParserMod.extractCurrentMilestone,
-    milestoneProgressSource: roadmapProgressMod.milestoneProgressSource,
     collectSection: markdownSectionizerMod.collectSection,
     stateFieldValue: stateDocumentMod.stateFieldValue,
     extractFrontmatter: frontmatterMod.extractFrontmatter,
@@ -232,13 +227,13 @@ function phaseIdConventionOf(ctx: ProjectContext): string | null {
 }
 
 function phasesFromProgressTable(
-  table: { columns: string[]; rows: Record<string, string>[] },
+  rows: Record<string, string>[],
   convention: string | null,
   isCustomId: (id: string) => boolean,
 ): StateContractPhase[] {
   const { isSentinelPhaseId, parseProgressPhaseCell } = owners();
   const phases: StateContractPhase[] = [];
-  for (const row of table.rows) {
+  for (const row of rows) {
     // #6643: the Progress owner's cell grammar, so a `Phase 3: C` row is listed like `3. C`.
     const parsed = parseProgressPhaseCell(row['Phase'] ?? '', { convention, leadingInteger: true, isCustomId });
     if (parsed === null) continue; // stray note row
@@ -327,21 +322,18 @@ function phasesFromChecklist(
 }
 
 function buildPhases(ctx: ProjectContext, paths: { roadmap: string; state: string }): StateContractPhase[] {
-  const { platformReadSync, locateRoadmapProgress } = owners();
+  const { platformReadSync, roadmapProgressTables } = owners();
   try {
     let content = platformReadSync(paths.roadmap);
     if (content === null) return [];
     if (content.charCodeAt(0) === 0xfeff) content = content.slice(1); // strip leading BOM
 
     const convention = phaseIdConventionOf(ctx);
-    // #6643: the Progress section that counts for the current milestone (`milestoneProgressSource`), else the first.
-    const { getMilestoneInfo, extractCurrentMilestone, milestoneProgressSource } = owners();
-    const counted = locateRoadmapProgress(milestoneProgressSource(content, extractCurrentMilestone(content, ctx), getMilestoneInfo(ctx).value?.version));
-    const { table } = counted.section && counted.table ? counted : locateRoadmapProgress(content);
-    if (table) {
+    const tables = roadmapProgressTables(content);
+    if (tables.length > 0) {
       let phaseNaming: unknown = null;
       try { phaseNaming = owners().loadConfig(ctx).phase_naming; } catch { /* unreadable config: declared ids only */ }
-      return phasesFromProgressTable(table, convention, owners().customPhaseIdTest(content, phaseNaming));
+      return phasesFromProgressTable(tables.flatMap((t) => t.rows), convention, owners().customPhaseIdTest(content, phaseNaming));
     }
     return phasesFromChecklist(content, ctx, paths.state, convention);
   } catch {

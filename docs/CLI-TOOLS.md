@@ -271,7 +271,8 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # roadmap_entry says which ("checklist" | "progress_table" | "none")
 # (#6506) beside a checklist entry they also add the phase's Progress table row and its execution-order
 # entry; `progress_table` and `execution_order` each report "updated" or "not updated" (a milestone-grouped
-# table that cannot name the milestone (see `phase complete` below), no table, an order line that is not a plain id list); the new row is indented like the row
+# table that cannot name the milestone (see `phase complete` below), every Progress table belongs to another milestone, no table,
+# an order line that is not a plain id list); the new row is indented like the row
 # above it, and padded to the cell widths when the table is column-aligned
 
 # Remove phase, renumber subsequent

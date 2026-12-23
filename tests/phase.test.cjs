@@ -20127,16 +20127,6 @@ ${HEADER}
     assert.deepEqual(tableRows(), before);
   });
 
-  test('[grouped] with every table another milestone\'s own, a completion the readers already see reports nothing', () => {
-    foreignTables();
-    write(read().replace('| 3. Old | v3.0 | 1/1 | Complete | 2025-01-01 |', '| 3. Old | v3.0 | 1/1 | Complete | 2025-01-01 |\n| 3. C | - | 1/1 | Complete | 2026-01-01 |'));
-    const before = tableRows();
-    const { result } = complete('3');
-    assert.deepEqual(tableRows(), before);
-    assert.ok(!('progress_table' in result), JSON.stringify(result));
-    assert.deepEqual(progressWarnings(result), []);
-  });
-
   test('[grouped] insert and add write the shared table, never a shipped section\'s', () => {
     twoTables([['1. A', 'v4.0']]);
     const shipped = shippedPart();
@@ -20193,10 +20183,54 @@ ${HEADER}
     }
   }
 
-  test('[grouped] state.json lists the phases of the Progress section that counts for the current milestone', () => {
+  test('[grouped] state.json lists the phases of every Progress table, in document order', () => {
     twoTables([['1. A', 'v4.0']]);
     complete('3');
-    assert.deepEqual(stateJsonPhases().map(([n]) => n), ['1', '3']);
+    assert.deepEqual(stateJsonPhases().map(([n]) => n), ['3', '1', '3']);
+  });
+
+  // #6643: ROADMAPs with `v4.0` current; `progress` is one Progress section, with or without a `Milestone` column.
+  const progress = (withColumn, rows) => `## Progress\n\n| Phase |${withColumn ? ' Milestone |' : ''} Plans Complete | Status | Completed |\n|---|${withColumn ? '---|' : ''}---|---|---|\n`
+    + rows.map(([name, version]) => `| ${name} |${withColumn ? ` ${version} |` : ''} 1/1 | Complete | 2025-01-01 |\n`).join('') + '\n';
+  const V3 = '## v3.0 Old (Shipped)\n\n- [x] **Phase 1: A**\n\n';
+  const V4 = `## v4.0 Current (In Progress)\n\n${BASE_LIST.join('\n')}\n\n### Phase 3: C\n**Goal**: c\n**Plans**: 1 plans\n\n`;
+  const V5 = '## v5.0 Later (Planned)\n\n- [ ] **Phase 20: T**\n\n';
+  const ARCHIVED = (withColumn) => '<details>\n<summary>v2.0 Older (Shipped)</summary>\n\n## v2.0 Older (Shipped)\n\n- [x] **Phase 0.5: Zero**\n\n'
+    + `${progress(withColumn, [['0.5. Zero', 'v2.0']])}</details>\n\n`;
+  const current = (body) => {
+    write(`# Roadmap\n\n${body}`);
+    fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v4.0\n---\n# State\n\n**Current Phase:** 03\n**Status:** Executing\n');
+  };
+
+  test('[two tables without a Milestone column] state.json lists the phases of both', () => {
+    current(V3 + progress(false, [['1. A']]) + V4 + V5 + progress(false, [['4. D']]));
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.deepEqual(stateJsonPhases().map(([n]) => n), ['1', '3', '4']);
+  });
+
+  for (const [label, body, written] of [
+    ['an archived table and one visible shared table, grouped', ARCHIVED(true) + V3 + progress(true, [['1. A', 'v3.0'], ['20. T', 'v5.0']]) + V4 + V5,
+      ['0.5. Zero', '1. A', '20. T', '3. C']],
+    ['an archived table and one visible shared table, plain', ARCHIVED(false) + V3 + progress(false, [['1. A']]) + V4, ['0.5. Zero', '1. A', '3. C']],
+    ['a table of mixed rows is shared although a later milestone follows', V3 + progress(true, [['1. A', 'v3.0'], ['20. T', 'v5.0']]) + V4 + V5 + progress(true, [['21. U', 'v5.0']]),
+      ['1. A', '20. T', '3. C', '21. U']],
+  ]) {
+    test(`[shared table] ${label}: the row is written and nothing is warned`, () => {
+      current(body);
+      const { result } = complete('3');
+      assert.equal(result.progress_table, 'updated');
+      assert.deepEqual(progressWarnings(result), []);
+      assert.deepEqual(rowLines().map((l) => cells(l)[0]), written);
+    });
+  }
+
+  test('[restarted numbers] a shipped milestone\'s own row of the same number is not the completion: warned, no table changed', () => {
+    current(V3 + progress(false, [['1. A'], ['3. OldThree']]) + V4 + V5 + progress(false, [['20. T']]) + '## v6.0 Far (Planned)\n\n- [ ] **Phase 30: F**\n\n');
+    const before = rowLines();
+    const { result } = complete('3');
+    assert.deepEqual(rowLines(), before);
+    assert.equal(result.progress_table, 'not updated');
+    assert.deepEqual(progressWarnings(result), [FOREIGN]);
   });
 
   // A `# v4.0` window that holds the Progress table itself.

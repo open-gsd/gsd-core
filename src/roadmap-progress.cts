@@ -453,6 +453,20 @@ export function editRoadmapProgress(
   return editHeadingSlice(content, section, edit);
 }
 
+/** Each level-2 Progress section of `roadmap` in document order; `at` is its heading's offset. */
+export function progressSections(roadmap: string): { at: number; text: string }[] {
+  return tokenizeHeadings(roadmap).filter((h) => h.level === 2 && isProgressHeadingTitle(h.text)).flatMap((h) => {
+    const section = findProgressSection(roadmap, { active: { start: h.offset, end: h.offset + 1 } });
+    return section ? [{ at: h.offset, text: roadmap.slice(section.start, section.end) }] : [];
+  });
+}
+
+/** #6643: the Progress table of every such section (state.json lists the phases of all); else a headingless document's. */
+export function roadmapProgressTables(roadmap: string): MarkdownTable[] {
+  const sections = progressSections(roadmap);
+  return (sections.length > 0 ? sections.map((s) => s.text) : [roadmap]).flatMap((text) => locateRoadmapProgress(text).table ?? []);
+}
+
 /**
  * #6643: the ONE choice of the Progress section that counts for `milestone`, shared by the count reader
  * (`milestoneProgressSource`) and the writers (`progressWriteRange`): the first level-2 Progress section of `roadmap`
@@ -460,15 +474,10 @@ export function editRoadmapProgress(
  */
 export function milestoneProgressSection(roadmap: string, milestone: string | null | undefined): { at: number; text: string } | null {
   if (normalizeMilestoneToken(milestone) === '') return null;
-  for (const h of tokenizeHeadings(roadmap)) {
-    if (h.level !== 2 || !isProgressHeadingTitle(h.text)) continue;
-    const section = findProgressSection(roadmap, { active: { start: h.offset, end: h.offset + 1 } });
-    if (!section) continue;
-    const text = roadmap.slice(section.start, section.end);
+  return progressSections(roadmap).find(({ text }) => {
     const { table, rows } = locateRoadmapProgress(text, { milestone });
-    if (table?.columns.includes('Milestone') && rows.length > 0) return { at: h.offset, text };
-  }
-  return null;
+    return table?.columns.includes('Milestone') === true && rows.length > 0;
+  }) ?? null;
 }
 
 /**
