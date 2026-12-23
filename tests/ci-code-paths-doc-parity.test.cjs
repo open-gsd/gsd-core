@@ -26,7 +26,7 @@ function blocks() {
   return scanFencedBlocks(lines).map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).filter(Boolean));
 }
 
-const sample = (glob) => glob.replace('**/*', 'a/b').replace('**', 'a/b').replace('*', '.x');
+const sample = (glob) => glob.replace(/\*\*\/\*|\*\*|\*/g, (s) => (s === '*' ? '.x' : 'a/b'));
 
 function toRegExp(glob) {
   const escaped = glob.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
