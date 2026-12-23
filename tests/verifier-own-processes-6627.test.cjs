@@ -277,7 +277,7 @@ test('row 9: autonomous.md reaches the verifier only through execute-phase, no d
 
 test('row 10: the pi mirror is generator-clean and carries the #6627 contract text (#6627)', () => {
   const result = runNode([path.join(ROOT, 'scripts', 'gen-pi-package-skills.cjs'), '--check'], { cwd: ROOT });
-  assert.equal(result.status, 0, `generator --check must pass: ${result.summary}`);
+  assert.equal(result.exitCode, 0, `generator --check must pass: ${result.summary}`);
   const items = heldBackItems(MIRROR);
   assert.ok(items.some((item) => /A job named in `<running-jobs>` covers every command that runs it \(#6627\)/.test(item)));
   assert.ok(items.some((item) => /Every process you start finishes before you write the verdict \(#6627\)/.test(item)));
