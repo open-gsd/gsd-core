@@ -256,7 +256,7 @@ describe('#5762 CLI writers edit the table the readers read', () => {
 describe('#5762 one Traceability slice for REQUIREMENTS.md', () => {
   const REQ_TABLE = '| Requirement | Phase | Status |\n| --- | --- | --- |\n| AUTH-01 | 1 | Pending |\n| AUTH-02 | 2 | Pending |\n';
   const OUT_OF_SCOPE = '| Feature | Reason |\n| --- | --- |\n| Mobile | later |\n';
-  const byReq = (id) => (row) => (Object.values(row)[0] ?? '').trim() === id;
+  const byReq = (id) => (_row, _index, idCell) => idCell.trim() === id;
   const flip = (text, id) => updateTraceabilityCell(text, byReq(id), 'Status', ' Complete ');
 
   test('## Traceability and ## Traceability Status both scope the write', () => {

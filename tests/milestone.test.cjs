@@ -1357,6 +1357,555 @@ describe('requirements mark-complete command', () => {
   });
 });
 
+describe('requirements mark-complete: status_refused bucket (#6651)', () => {
+  let tmpDir;
+
+  beforeEach(() => { tmpDir = createTempProject(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  const reqPathOf = (dir) => path.join(dir, '.planning', 'REQUIREMENTS.md');
+  const readRequirements = (dir) => fs.readFileSync(reqPathOf(dir), 'utf-8');
+
+  function fixture({ header = 'Requirement', checkbox = ' ', id = 'REQ-02', status = 'Blocked' } = {}) {
+    return [
+      '# Requirements',
+      '',
+      '## Coverage',
+      `- [${checkbox}] **${id}**: feature`,
+      '',
+      '## Traceability',
+      '',
+      `| ${header} | Phase | Status |`,
+      '|---|---|---|',
+      `| ${id} | 1 | ${status} |`,
+      '',
+    ].join('\n');
+  }
+
+  function run(dir, content, ids) {
+    fs.writeFileSync(reqPathOf(dir), content, 'utf-8');
+    const result = runGsdTools(`requirements mark-complete ${ids}`, dir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    return JSON.parse(result.output);
+  }
+
+  test('a refused row is reported apart from an absent ID, naming the status', () => {
+    const out = run(tmpDir, fixture(), 'REQ-02 REQ-99');
+    assert.deepStrictEqual(out.not_found, ['REQ-99']);
+    assert.deepStrictEqual(out.status_refused, [{ requirement: 'REQ-02', status: 'Blocked' }]);
+    assert.deepStrictEqual(out.marked_complete, []);
+  });
+
+  test('the requirements file stays byte-unchanged for a refused row and an absent ID', () => {
+    const content = fixture();
+    run(tmpDir, content, 'REQ-02 REQ-99');
+    assert.strictEqual(readRequirements(tmpDir), content);
+  });
+
+  test('the checkbox of a refused row does not flip (#2788 rollback holds)', () => {
+    run(tmpDir, fixture(), 'REQ-02');
+    assert.match(readRequirements(tmpDir), /- \[ \] \*\*REQ-02\*\*/);
+  });
+
+  test('an absent ID alone: not_found unchanged, status_refused present and empty', () => {
+    const out = run(tmpDir, fixture(), 'REQ-99');
+    assert.deepStrictEqual(out.not_found, ['REQ-99']);
+    assert.deepStrictEqual(out.status_refused, []);
+  });
+
+  test('a checked checkbox with a refused row is status_refused, in no other bucket', () => {
+    const out = run(tmpDir, fixture({ checkbox: 'x' }), 'REQ-02');
+    assert.deepStrictEqual(out.status_refused, [{ requirement: 'REQ-02', status: 'Blocked' }]);
+    assert.deepStrictEqual(out.not_found, []);
+    assert.deepStrictEqual(out.table_unmatched, []);
+    assert.deepStrictEqual(out.already_complete, []);
+    assert.deepStrictEqual(out.marked_complete, []);
+  });
+
+  test('an annotated status is reported as the trimmed cell as written', () => {
+    const out = run(tmpDir, fixture({ status: 'Blocked (waiting on vendor)' }), 'REQ-02');
+    assert.deepStrictEqual(out.status_refused, [
+      { requirement: 'REQ-02', status: 'Blocked (waiting on vendor)' },
+    ]);
+  });
+
+  for (const status of ['Pending', 'Gaps Found']) {
+    test(`a ${status} row advances: marked_complete, status_refused empty`, () => {
+      const out = run(tmpDir, fixture({ id: 'REQ-01', status }), 'REQ-01');
+      assert.deepStrictEqual(out.marked_complete, ['REQ-01']);
+      assert.deepStrictEqual(out.status_refused, []);
+      assert.match(readRequirements(tmpDir), /\| REQ-01 \| 1 \| Complete \|/);
+    });
+  }
+
+  test('a Complete row is already_complete, not status_refused', () => {
+    const out = run(tmpDir, fixture({ id: 'REQ-01', checkbox: 'x', status: 'Complete' }), 'REQ-01');
+    assert.deepStrictEqual(out.already_complete, ['REQ-01']);
+    assert.deepStrictEqual(out.status_refused, []);
+  });
+
+  test('a checked checkbox with no row stays table_unmatched', () => {
+    const content = fixture({ id: 'REQ-01', checkbox: 'x' }).replace('| REQ-01 | 1 | Blocked |', '| REQ-07 | 1 | Pending |');
+    const out = run(tmpDir, content, 'REQ-01');
+    assert.deepStrictEqual(out.table_unmatched, ['REQ-01']);
+    assert.deepStrictEqual(out.status_refused, []);
+  });
+
+  test('no traceability table: the checkbox completes the ID, status_refused empty', () => {
+    const out = run(tmpDir, '# Requirements\n\n## Coverage\n- [ ] **REQ-01**: feature\n', 'REQ-01');
+    assert.deepStrictEqual(out.marked_complete, ['REQ-01']);
+    assert.deepStrictEqual(out.status_refused, []);
+  });
+
+  test('a REQ-ID-headed table reports a Deferred row as status_refused', () => {
+    const out = run(tmpDir, fixture({ header: 'REQ-ID', status: 'Deferred' }), 'REQ-02');
+    assert.deepStrictEqual(out.status_refused, [{ requirement: 'REQ-02', status: 'Deferred' }]);
+    assert.deepStrictEqual(out.not_found, []);
+  });
+
+  for (const header of ['ID', 'Req']) {
+    test(`a ${header}-headed table reports a Blocked row as status_refused, not not_found`, () => {
+      const content = fixture({ header });
+      const out = run(tmpDir, content, 'REQ-02');
+      assert.deepStrictEqual(out.status_refused, [{ requirement: 'REQ-02', status: 'Blocked' }]);
+      assert.deepStrictEqual(out.not_found, []);
+      assert.strictEqual(readRequirements(tmpDir), content);
+    });
+  }
+
+  // An unnamed first column holds the ID and a bare `Requirement` column holds a
+  // description: a row matches by its first-column cell or its Requirement cell
+  // (altIdIndex); here the first column holds the ID, so a refused row is never
+  // mistaken for a missing one and a Pending row still advances.
+  const describedFixture = ({ header, checkbox = ' ', status }) => [
+    '# Requirements',
+    '',
+    '## Coverage',
+    `- [${checkbox}] **REQ-02**: feature`,
+    '',
+    '## Traceability',
+    '',
+    `| ${header} | Requirement | Phase | Status |`,
+    '|---|---|---|---|',
+    `| REQ-02 | Users can sign in with a passkey | 1 | ${status} |`,
+    '',
+  ].join('\n');
+
+  for (const header of ['#', 'Ref', 'Code', 'Key']) {
+    test(`a ${header}-headed ID column beside a Requirement description: a Blocked row is status_refused and the file is byte-unchanged`, () => {
+      const content = describedFixture({ header, status: 'Blocked' });
+      const out = run(tmpDir, content, 'REQ-02');
+      assert.deepStrictEqual(out.status_refused, [{ requirement: 'REQ-02', status: 'Blocked' }]);
+      assert.deepStrictEqual(out.not_found, []);
+      assert.deepStrictEqual(out.marked_complete, []);
+      assert.strictEqual(readRequirements(tmpDir), content);
+    });
+
+    test(`a ${header}-headed ID column beside a Requirement description: a Pending row is flipped to Complete`, () => {
+      const out = run(tmpDir, describedFixture({ header, status: 'Pending' }), 'REQ-02');
+      assert.deepStrictEqual(out.marked_complete, ['REQ-02']);
+      assert.deepStrictEqual(out.status_refused, []);
+      assert.match(readRequirements(tmpDir), /\| REQ-02 \| Users can sign in with a passkey \| 1 \| Complete \|/);
+    });
+
+    test(`a ${header}-headed ID column beside a Requirement description: a checked Blocked row is status_refused, not table_unmatched`, () => {
+      const out = run(tmpDir, describedFixture({ header, checkbox: 'x', status: 'Blocked' }), 'REQ-02');
+      assert.deepStrictEqual(out.status_refused, [{ requirement: 'REQ-02', status: 'Blocked' }]);
+      assert.deepStrictEqual(out.table_unmatched, []);
+      assert.deepStrictEqual(out.already_complete, []);
+    });
+  }
+
+  // The same shapes through `phase complete`, which binds through the same
+  // updateTraceabilityCell seam.
+  function phaseCompleteFixture(dir, { header, status }) {
+    const planDir = path.join(dir, '.planning');
+    const phaseDir = path.join(planDir, 'phases', '01-foundation');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(planDir, 'REQUIREMENTS.md'), describedFixture({ header, status }), 'utf-8');
+    fs.writeFileSync(path.join(planDir, 'ROADMAP.md'), [
+      '# Roadmap', '',
+      '- [ ] Phase 01: Foundation', '',
+      '### Phase 01: Foundation',
+      '**Goal:** Build the foundation',
+      '**Requirements:** REQ-02',
+      '**Plans:** 1 plans', '',
+      '## Progress', '',
+      '| Phase | Plans Complete | Status | Completed |',
+      '|-------|----------------|--------|-----------|',
+      '| 01. Foundation | 0/1 | Not started | - |', '',
+    ].join('\n'), 'utf-8');
+    fs.writeFileSync(path.join(planDir, 'STATE.md'), '# State\n\n**Current Phase:** 01\n**Current Phase Name:** Foundation\n**Status:** In progress\n**Completed Phases:** 0\n**Total Phases:** 1\n**Progress:** 0%\n', 'utf-8');
+    fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '# Plan 1\nDo the work.\n', 'utf-8');
+    fs.writeFileSync(path.join(phaseDir, '01-01-SUMMARY.md'), '# Summary 1\nDone.\n', 'utf-8');
+    fs.writeFileSync(path.join(phaseDir, '01-VERIFICATION.md'), '---\nstatus: passed\n---\n# V\n', 'utf-8');
+  }
+
+  for (const header of ['#', 'Ref', 'Code', 'Key']) {
+    test(`phase complete, ${header}-headed ID column beside a Requirement description: a Blocked row keeps its checkbox and row`, () => {
+      phaseCompleteFixture(tmpDir, { header, status: 'Blocked' });
+      const result = runGsdTools(['phase', 'complete', '1'], tmpDir);
+      assert.ok(result.success, `Command failed: ${result.error}`);
+      assert.match(readRequirements(tmpDir), /- \[ \] \*\*REQ-02\*\*/);
+      assert.match(readRequirements(tmpDir), /\| REQ-02 \| Users can sign in with a passkey \| 1 \| Blocked \|/);
+    });
+
+    test(`phase complete, ${header}-headed ID column beside a Requirement description: a Pending row is flipped to Complete`, () => {
+      phaseCompleteFixture(tmpDir, { header, status: 'Pending' });
+      const result = runGsdTools(['phase', 'complete', '1'], tmpDir);
+      assert.ok(result.success, `Command failed: ${result.error}`);
+      assert.match(readRequirements(tmpDir), /- \[x\] \*\*REQ-02\*\*/);
+      assert.match(readRequirements(tmpDir), /\| REQ-02 \| Users can sign in with a passkey \| 1 \| Complete \|/);
+    });
+  }
+
+  test('a Phase column before a Requirement column holding the ID still binds Requirement', () => {
+    const content = [
+      '# Requirements',
+      '',
+      '- [ ] **REQ-02**: feature',
+      '',
+      '## Traceability',
+      '',
+      '| Phase | Requirement | Status |',
+      '|---|---|---|',
+      '| Phase 1 | REQ-02 | Pending |',
+      '',
+    ].join('\n');
+    const out = run(tmpDir, content, 'REQ-02');
+    assert.deepStrictEqual(out.marked_complete, ['REQ-02']);
+    assert.match(readRequirements(tmpDir), /\| Phase 1 \| REQ-02 \| Complete \|/);
+  });
+
+  test('a blank Status cell is reported as an empty string, as written', () => {
+    const content = fixture({ status: '' });
+    const out = run(tmpDir, content, 'REQ-02');
+    assert.deepStrictEqual(out.status_refused, [{ requirement: 'REQ-02', status: '' }]);
+    assert.deepStrictEqual(out.not_found, []);
+    assert.strictEqual(readRequirements(tmpDir), content);
+  });
+
+  test('write_set for a refused row reports both surfaces unapplied', () => {
+    const out = run(tmpDir, fixture(), 'REQ-02');
+    assert.deepStrictEqual(out.write_set, [
+      { requirement: 'REQ-02', surface: 'checkbox', applied: false },
+      { requirement: 'REQ-02', surface: 'traceability', applied: false },
+    ]);
+    assert.strictEqual(out.write_set_complete, false);
+  });
+
+  // The traceability row is read from the requirement's OWN table: outside
+  // fenced code, header with a requirement-ID column (any position), scoped to
+  // `## Traceability` when present. Checkbox and row always agree (both change
+  // or neither); status_refused only ever names a status read from that row.
+  const F = '```';
+  const checkboxOf = (content) => (/- \[(.)\] \*\*REQ-02\*\*/.exec(content) || [])[1];
+
+  describe('traceability table binding', () => {
+    const base = ['# Requirements', '', '## Coverage', '- [ ] **REQ-02**: x', ''];
+
+    test('P1: a fenced example table is not a row: checkbox is the sole surface, example untouched', () => {
+      const content = [...base, '## Format example', '', `${F}markdown`, '| Requirement | Phase | Status |', '|---|---|---|', '| REQ-02 | 1 | Blocked |', F, ''].join('\n');
+      const out = run(tmpDir, content, 'REQ-02');
+      assert.deepStrictEqual(out.status_refused, []);
+      assert.deepStrictEqual(out.not_found, []);
+      assert.deepStrictEqual(out.marked_complete, ['REQ-02']);
+      const after = readRequirements(tmpDir);
+      assert.strictEqual(checkboxOf(after), 'x');
+      assert.match(after, /\| REQ-02 \| 1 \| Blocked \|/);
+    });
+
+    test('P2: a risk table with a Status column is not a requirement row', () => {
+      const content = [...base, '## Risks', '', '| Item | Owner | Status |', '|---|---|---|', '| REQ-02 | ops | Open |', ''].join('\n');
+      const out = run(tmpDir, content, 'REQ-02');
+      assert.deepStrictEqual(out.status_refused, []);
+      assert.deepStrictEqual(out.marked_complete, ['REQ-02']);
+      const after = readRequirements(tmpDir);
+      assert.strictEqual(checkboxOf(after), 'x');
+      assert.match(after, /\| REQ-02 \| ops \| Open \|/);
+    });
+
+    test('P3: a Status table in another section never supplies the status; the Traceability table has no row', () => {
+      const content = [...base, '## Risks', '', '| Item | Status |', '|---|---|', '| REQ-02 | Open |', '', '## Traceability', '', '| Requirement | Phase | Status |', '|---|---|---|', '| REQ-01 | 1 | Pending |', ''].join('\n');
+      const out = run(tmpDir, content, 'REQ-02');
+      assert.deepStrictEqual(out.status_refused, []);
+      assert.deepStrictEqual(out.table_unmatched, ['REQ-02']);
+      const after = readRequirements(tmpDir);
+      assert.strictEqual(checkboxOf(after), 'x');
+      assert.match(after, /\| REQ-02 \| Open \|/);
+    });
+
+    test('P4: a fenced example inside Traceability is skipped for the real table', () => {
+      const content = [...base, '## Traceability', '', F, '| Requirement | Phase | Status |', '|---|---|---|', '| REQ-02 | 1 | Blocked |', F, '', '| Requirement | Phase | Status |', '|---|---|---|', '| REQ-01 | 1 | Pending |', ''].join('\n');
+      const out = run(tmpDir, content, 'REQ-02');
+      assert.deepStrictEqual(out.status_refused, []);
+      assert.deepStrictEqual(out.table_unmatched, ['REQ-02']);
+      assert.match(readRequirements(tmpDir), /\| REQ-02 \| 1 \| Blocked \|/);
+    });
+
+    for (const header of ['ID', 'Req', 'Requirement']) {
+      test(`P5/P6: a checked checkbox with a Blocked row under a ${header} header is status_refused, never already_complete`, () => {
+        const content = fixture({ header, checkbox: 'x' });
+        const out = run(tmpDir, content, 'REQ-02');
+        assert.deepStrictEqual(out.status_refused, [{ requirement: 'REQ-02', status: 'Blocked' }]);
+        assert.deepStrictEqual(out.already_complete, []);
+        assert.deepStrictEqual(out.marked_complete, []);
+        assert.strictEqual(readRequirements(tmpDir), content);
+      });
+    }
+
+    test('P7: a summary table with a Status column ahead of the requirement table: checkbox and row both unchanged', () => {
+      const content = [...base, '## Traceability', '', '| Phase | Count | Status |', '|---|---|---|', '| 1 | 2 | Active |', '', '| Requirement | Phase | Status |', '|---|---|---|', '| REQ-02 | 1 | Blocked |', ''].join('\n');
+      const out = run(tmpDir, content, 'REQ-02');
+      assert.deepStrictEqual(out.status_refused, [{ requirement: 'REQ-02', status: 'Blocked' }]);
+      assert.deepStrictEqual(out.marked_complete, []);
+      assert.deepStrictEqual(out.table_unmatched, []);
+      assert.strictEqual(readRequirements(tmpDir), content);
+    });
+
+    test('P7b: the same layout advances the real row and the checkbox together when the row is Pending', () => {
+      const content = [...base, '## Traceability', '', '| Phase | Count | Status |', '|---|---|---|', '| 1 | 2 | Active |', '', '| Requirement | Phase | Status |', '|---|---|---|', '| REQ-02 | 1 | Pending |', ''].join('\n');
+      const out = run(tmpDir, content, 'REQ-02');
+      assert.deepStrictEqual(out.marked_complete, ['REQ-02']);
+      const after = readRequirements(tmpDir);
+      assert.strictEqual(checkboxOf(after), 'x');
+      assert.match(after, /\| REQ-02 \| 1 \| Complete \|/);
+      assert.match(after, /\| 1 \| 2 \| Active \|/);
+    });
+
+    test('P8: the requirement column need not be first: a Blocked row leaves checkbox and row unchanged', () => {
+      const content = [...base, '## Traceability', '', '| Phase | Requirement | Status |', '|---|---|---|', '| 1 | REQ-02 | Blocked |', ''].join('\n');
+      const out = run(tmpDir, content, 'REQ-02');
+      assert.deepStrictEqual(out.status_refused, [{ requirement: 'REQ-02', status: 'Blocked' }]);
+      assert.deepStrictEqual(out.table_unmatched, []);
+      assert.strictEqual(readRequirements(tmpDir), content);
+    });
+
+    test('P8b: the requirement column need not be first: a Pending row advances with the checkbox', () => {
+      const content = [...base, '## Traceability', '', '| Phase | Requirement | Status |', '|---|---|---|', '| 1 | REQ-02 | Pending |', ''].join('\n');
+      const out = run(tmpDir, content, 'REQ-02');
+      assert.deepStrictEqual(out.marked_complete, ['REQ-02']);
+      const after = readRequirements(tmpDir);
+      assert.strictEqual(checkboxOf(after), 'x');
+      assert.match(after, /\| 1 \| REQ-02 \| Complete \|/);
+    });
+
+    test('P9: a Status table with no requirement-ID header and no checkbox is not_found, never status_refused', () => {
+      const content = ['# Requirements', '', '## Changes', '', '| Ref | Status |', '|---|---|', '| REQ-02 | Superseded |', ''].join('\n');
+      const out = run(tmpDir, content, 'REQ-02');
+      assert.deepStrictEqual(out.not_found, ['REQ-02']);
+      assert.deepStrictEqual(out.status_refused, []);
+      assert.strictEqual(readRequirements(tmpDir), content);
+    });
+
+    // An explicit `## Traceability` section binds its first Status table even
+    // when no header names a requirement ID: the ID is the column whose cells
+    // score highest as requirement IDs (here the first column, the only one
+    // holding REQ-02), the pre-#6651 binding. Headers the matcher does name as
+    // IDs bind by header. Checkbox and row agree on every header, both commands.
+    const NON_ID_HEADERS = ['Requirements', 'REQ_ID', 'Item', 'Story', '**Requirement**', 'Requirement(s)', 'Feature'];
+    const NAMED_ID_HEADERS = ['Requirement-ID', 'Req #', '#', 'Key'];
+    const HEADER_KINDS = [['non-ID', NON_ID_HEADERS], ['named-ID', NAMED_ID_HEADERS]];
+
+    function scaffoldPhase(dir, requirements) {
+      const planning = path.join(dir, '.planning');
+      const phaseDir = path.join(planning, 'phases', '01-foo');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      fs.writeFileSync(path.join(planning, 'REQUIREMENTS.md'), requirements);
+      fs.writeFileSync(path.join(planning, 'ROADMAP.md'), [
+        '# Roadmap', '', '## Phases', '', '- [ ] **Phase 1: Foo**', '', '## Phase Details', '', '### Phase 1: Foo',
+        '**Goal**: foo', '**Requirements**: REQ-02', '**Plans**: 1 plans', '', 'Plans:', '- [ ] 01-01-PLAN.md', '',
+        '## Progress', '', '| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', '| 1. Foo | 0/1 | In Progress | - |', '',
+      ].join('\n'));
+      fs.writeFileSync(path.join(planning, 'STATE.md'), ['# Project State', '', '## Current Position', '', 'Phase: 1 of 1 (Foo)', 'Plan: 1 of 1', 'Status: Executing', ''].join('\n'));
+      fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '---\nphase: 01\nplan: 01\nrequirements: [REQ-02]\n---\n# Plan\n');
+      fs.writeFileSync(path.join(phaseDir, '01-01-SUMMARY.md'), '---\nphase: 01\nplan: 01\n---\n# Summary\n');
+      fs.writeFileSync(path.join(phaseDir, '01-VERIFICATION.md'), '---\nstatus: passed\n---\n# Verification\n');
+    }
+
+    for (const [kind, header] of HEADER_KINDS.flatMap(([k, hs]) => hs.map((h) => [k, h]))) {
+      test(`B1 mark-complete: a Pending row under a ${kind} "${header}" header advances with its checkbox`, () => {
+        const out = run(tmpDir, fixture({ header, status: 'Pending' }), 'REQ-02');
+        assert.deepStrictEqual(out.marked_complete, ['REQ-02']);
+        assert.deepStrictEqual(out.table_unmatched, []);
+        const after = readRequirements(tmpDir);
+        assert.strictEqual(checkboxOf(after), 'x');
+        assert.match(after, /\| REQ-02 \| 1 \| Complete \|/);
+      });
+
+      test(`B1 mark-complete: a Blocked row under a ${kind} "${header}" header is status_refused, file unchanged`, () => {
+        const content = fixture({ header, status: 'Blocked' });
+        const out = run(tmpDir, content, 'REQ-02');
+        assert.deepStrictEqual(out.status_refused, [{ requirement: 'REQ-02', status: 'Blocked' }]);
+        assert.deepStrictEqual(out.marked_complete, []);
+        assert.deepStrictEqual(out.not_found, []);
+        assert.strictEqual(readRequirements(tmpDir), content);
+      });
+
+      test(`B1 phase complete: a Pending row under a ${kind} "${header}" header advances with its checkbox`, () => {
+        scaffoldPhase(tmpDir, fixture({ header, status: 'Pending' }));
+        const result = runGsdTools('phase complete 1', tmpDir);
+        assert.ok(result.success, `Command failed: ${result.error}`);
+        const after = readRequirements(tmpDir);
+        assert.strictEqual(checkboxOf(after), 'x');
+        assert.match(after, /\| REQ-02 \| 1 \| Complete \|/);
+      });
+
+      test(`B1 phase complete: a Blocked row under a ${kind} "${header}" header leaves checkbox and row unchanged`, () => {
+        const content = fixture({ header, status: 'Blocked' });
+        scaffoldPhase(tmpDir, content);
+        const result = runGsdTools('phase complete 1', tmpDir);
+        assert.ok(result.success, `Command failed: ${result.error}`);
+        assert.strictEqual(readRequirements(tmpDir), content);
+      });
+    }
+
+    test('M1: a Decisions table headed ID, with no traceability table, is not a traceability table', () => {
+      const content = ['# Requirements', '', '- [x] **REQ-02**: x', '- [ ] **REQ-03**: y', '', '## Decisions', '', '| ID | Decision |', '|---|---|', '| D-1 | use X |', ''].join('\n');
+      const out = run(tmpDir, content, 'REQ-02 REQ-03');
+      assert.deepStrictEqual(out.already_complete, ['REQ-02']);
+      assert.deepStrictEqual(out.marked_complete, ['REQ-03']);
+      assert.deepStrictEqual(out.table_unmatched, []);
+      assert.deepStrictEqual(out.write_set, [
+        { requirement: 'REQ-02', surface: 'checkbox', applied: false },
+        { requirement: 'REQ-03', surface: 'checkbox', applied: true },
+      ]);
+    });
+  });
+
+  describe('`#` / `Key` tables, Status-less catalogs and cell normalisation (#6651 r8)', () => {
+    const questions = ['| # | Question | Status |', '|---|---|---|', '| 1 | Which DB? | Open |'];
+
+    test('K1: a lone `# | Question | Status` table is not a traceability table: the checkbox is the sole surface', () => {
+      const content = ['# Requirements', '', '- [ ] **REQ-02**: x', '', '## Open Questions', '', ...questions, ''].join('\n');
+      const out = run(tmpDir, content, 'REQ-02');
+      assert.deepStrictEqual(out.marked_complete, ['REQ-02']);
+      assert.deepStrictEqual(out.table_unmatched, []);
+      assert.deepStrictEqual(out.status_refused, []);
+      assert.deepStrictEqual(out.write_set, [{ requirement: 'REQ-02', surface: 'checkbox', applied: true }]);
+      assert.match(readRequirements(tmpDir), /\| 1 \| Which DB\? \| Open \|/);
+    });
+
+    test('K2: an `ID | Description` catalog holding the ID beside a `#` question table: a checked checkbox is already_complete', () => {
+      const content = ['# Requirements', '', '- [x] **REQ-02**: x', '', '| ID | Description |', '|---|---|', '| REQ-02 | Log in |', '', '## Open Questions', '', ...questions, ''].join('\n');
+      const out = run(tmpDir, content, 'REQ-02');
+      assert.deepStrictEqual(out.already_complete, ['REQ-02']);
+      assert.deepStrictEqual(out.table_unmatched, []);
+      assert.strictEqual(readRequirements(tmpDir), content);
+    });
+
+    test('K4b: a numeric ID writes the `ID` table, not a later `#` question table', () => {
+      const content = ['# Requirements', '', '- [ ] **1**: x', '', '| ID | Phase | Status |', '|---|---|---|', '| 1 | 1 | Pending |', '', '## Open Questions', '', '| # | Question | Status |', '|---|---|---|', '| 1 | Which DB? | Pending |', ''].join('\n');
+      const out = run(tmpDir, content, '1');
+      assert.deepStrictEqual(out.marked_complete, ['1']);
+      const after = readRequirements(tmpDir);
+      assert.match(after, /\| 1 \| 1 \| Complete \|/);
+      assert.match(after, /\| 1 \| Which DB\? \| Pending \|/);
+    });
+
+    test('K4c: a numeric ID writes the Traceability `Item` table, not a later `#` note table', () => {
+      const content = ['# Requirements', '', '- [ ] **1**: x', '', '## Traceability', '', '| Item | Phase | Status |', '|---|---|---|', '| 1 | 1 | Pending |', '', '| # | Note | Status |', '|---|---|---|', '| 1 | n | Pending |', ''].join('\n');
+      const out = run(tmpDir, content, '1');
+      assert.deepStrictEqual(out.marked_complete, ['1']);
+      const after = readRequirements(tmpDir);
+      assert.match(after, /\| 1 \| 1 \| Complete \|/);
+      assert.match(after, /\| 1 \| n \| Pending \|/);
+    });
+
+    test('`Req #` still names the ID column and outranks an earlier generic `ID` table', () => {
+      const content = ['# Requirements', '', '- [ ] **1**: x', '', '| ID | Phase | Status |', '|---|---|---|', '| 1 | 1 | Pending |', '', '| Req # | Phase | Status |', '|---|---|---|', '| 1 | 1 | Pending |', ''].join('\n');
+      const out = run(tmpDir, content, '1');
+      assert.deepStrictEqual(out.marked_complete, ['1']);
+      const rows = readRequirements(tmpDir).split('\n').filter((l) => l.startsWith('| 1 |'));
+      assert.deepStrictEqual(rows, ['| 1 | 1 | Pending |', '| 1 | 1 | Complete |']);
+    });
+
+    const noStatusThenRegister = ['| Requirement | Phase |', '|---|---|', '| REQ-02 | 1 |', '', '| ID | Area | Status |', '|---|---|---|', '| A-1 | ui | Open |'];
+    const headedDoc = (checkbox, table) => ['# Requirements', '', `- [${checkbox}] **REQ-02**: x`, '', '## Traceability', '', ...table, ''].join('\n');
+
+    test('A6: a row in a Status-less Requirement table above an ID + Status register is a row: an unchecked checkbox is not table_unmatched', () => {
+      const out = run(tmpDir, headedDoc(' ', noStatusThenRegister), 'REQ-02');
+      assert.deepStrictEqual(out.marked_complete, ['REQ-02']);
+      assert.deepStrictEqual(out.table_unmatched, []);
+    });
+
+    test('A6b: the same layout with a checked checkbox is already_complete, in no other bucket', () => {
+      const out = run(tmpDir, headedDoc('x', noStatusThenRegister), 'REQ-02');
+      assert.deepStrictEqual(out.already_complete, ['REQ-02']);
+      assert.deepStrictEqual(out.table_unmatched, []);
+      assert.deepStrictEqual(out.marked_complete, []);
+      assert.deepStrictEqual(out.not_found, []);
+    });
+
+    test('A6c: an ID in neither the Status-less table nor the Status register is still table_unmatched', () => {
+      const table = ['| Requirement | Phase |', '|---|---|', '| OTHER-01 | 1 |', '', '| ID | Area | Status |', '|---|---|---|', '| A-1 | ui | Open |'];
+      const out = run(tmpDir, headedDoc('x', table), 'REQ-02');
+      assert.deepStrictEqual(out.table_unmatched, ['REQ-02']);
+      assert.deepStrictEqual(out.already_complete, []);
+    });
+
+    describe('requirement-ID cell normalisation', () => {
+      const { normalizeRequirementIdCell, stripEdgeMarks } = require('../gsd-core/bin/lib/markdown-table.cjs');
+      const probes = (text) => {
+        let n = 0;
+        stripEdgeMarks(text, () => { n++; });
+        return n;
+      };
+
+      test('mark stripping inspects each character once: probes double when the cell doubles', () => {
+        const shapes = [
+          (n) => '*'.repeat(n),
+          (n) => 'x' + '*'.repeat(n) + 'x',
+          (n) => '*'.repeat(n) + 'x',
+          (n) => 'x' + '*'.repeat(n),
+          (n) => '`_*'.repeat(n) + 'REQ-02' + '*_`'.repeat(n),
+        ];
+        for (const shape of shapes) {
+          for (const n of [1, 1000, 4000]) {
+            const small = probes(shape(n));
+            const big = probes(shape(2 * n));
+            assert.ok(small <= shape(n).length + 2, `probes ${small} for n=${n} exceed the cell length`);
+            assert.ok(big <= 2 * small + 2, `probes grew from ${small} to ${big} when the cell doubled`);
+          }
+        }
+      });
+
+      test('property (fast-check): the index scans give the same cell as the leading/trailing mark regex', () => {
+        const fc = require('./helpers/fast-check-setup.cjs');
+        const cellGen = fc
+          .array(fc.constantFrom('*', '_', '`', ' ', '\t', 'a', 'Z', '1', '-', '.'), { maxLength: 30 })
+          .map((chars) => chars.join(''));
+        fc.assert(
+          fc.property(cellGen, (cell) => {
+            const expected = String(cell).trim().replace(/^[*_`]+|[*_`]+$/g, '').trim();
+            assert.strictEqual(normalizeRequirementIdCell(cell), expected);
+          }),
+          { numRuns: 500 },
+        );
+      });
+    });
+  });
+
+  test('property (fast-check): a row with any non-advanceable status is status_refused, an absent ID is not_found', () => {
+    const fc = require('./helpers/fast-check-setup.cjs');
+    const { leadingRequirementStatus } = require('../gsd-core/bin/lib/markdown-table.cjs');
+    const statusGen = fc
+      .stringMatching(/^[A-Za-z][A-Za-z0-9 ()-]{0,15}[A-Za-z0-9)]$/)
+      .filter((w) => leadingRequirementStatus(w, ['pending', 'gaps found', 'complete']) === null && w === w.trim());
+
+    fc.assert(
+      fc.property(statusGen, (status) => {
+        const content = fixture({ status });
+        const out = run(tmpDir, content, 'REQ-02 REQ-99');
+        assert.deepStrictEqual(out.status_refused, [{ requirement: 'REQ-02', status }]);
+        assert.deepStrictEqual(out.not_found, ['REQ-99']);
+        assert.strictEqual(readRequirements(tmpDir), content);
+      }),
+      { numRuns: 15 },
+    );
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // requirements mark-complete: traceability write (regression, ADR-2143 §7)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1417,8 +1966,8 @@ describe('requirements mark-complete: traceability write (regression, ADR-2143 �
   for (const header of ['REQ-ID', 'Requirement']) {
     test(`traceability row matched regardless of ID-column header name ('${header}') (#2769/#2203)`, () => {
       // Real tables head the requirement-ID column 'REQ-ID'; some head it
-      // 'Requirement'. The row must be matched by its FIRST cell's value,
-      // independent of what that column is named in the header.
+      // 'Requirement'. The row must be matched by the cell in its requirement-ID
+      // column, named by header in any position (#6651).
       writeRequirements(
         tmpDir,
         `# Requirements
