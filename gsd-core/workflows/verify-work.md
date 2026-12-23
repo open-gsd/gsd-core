@@ -623,7 +623,7 @@ Resolve whether the secure-phase step hook is enabled: an entry with `kind == "s
 If the secure-phase step hook is enabled AND `SECURITY_FILE` is empty, dispatch the registry-provided skill stem:
 
 ```
-Skill(skill="gsd-${ref.skill}", args="{phase}")
+Skill(skill="gsd-${ref.skill}", args="{phase}${GSD_WS:+ ${GSD_WS}}")
 ```
 
 After the skill returns, refresh `SECURITY_FILE`:

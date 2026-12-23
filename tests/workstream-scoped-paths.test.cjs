@@ -689,9 +689,11 @@ describe('workflows forward the workstream to the skills they call (#7110)', () 
     'gsd-core/references/autonomous-ui-design-contract.md',
   ];
 
-  function expandedArgs(ws) {
-    const calls = AUTONOMOUS_FILES.flatMap(skillCalls);
+  function expandedArgs(ws, files = AUTONOMOUS_FILES) {
+    const calls = files.flatMap(skillCalls).filter((c) => !Object.hasOwn(NOT_WORKSTREAM_SCOPED, c.skill));
     const script = [
+      'PHASE=7',
+      'PHASE_NUMBER=7',
       'PHASE_NUM=7',
       'milestone_version=v1.0',
       'CONVERGENCE_ARGS=--codex',
@@ -744,29 +746,59 @@ describe('workflows forward the workstream to the skills they call (#7110)', () 
     assert.equal(r.stdout, '--ws alpha');
   });
 
-  // Calls outside autonomous that still drop the workstream. Not fixed by #7110.
-  const NOT_YET_FORWARDING = [
-    'discuss-phase-assumptions/steps/auto-advance-dispatch.md gsd-plan-phase',
-    'execute-phase.md gsd-code-review',
-    'execute-phase/steps/verify-phase-goal.md gsd-${ref.skill}',
-    'manager.md gsd-complete-milestone',
-    'manager.md gsd-discuss-phase',
-    'manager.md gsd-execute-phase',
-    'manager.md gsd-plan-phase',
-    'manager.md gsd-verify-work',
-    'manager.md update-config',
-    'verify-work.md gsd-${ref.skill}',
+  // Skills that take no workstream, with the reason.
+  const NOT_WORKSTREAM_SCOPED = {
+    'update-config': 'changes settings, not planning state',
+  };
+
+  // The other workflows that call a skill, in the same form as WITHOUT_WS.
+  const OTHER_FILES = [
+    `${WORKFLOWS}/manager.md`,
+    `${WORKFLOWS}/execute-phase.md`,
+    `${WORKFLOWS}/execute-phase/steps/verify-phase-goal.md`,
+    `${WORKFLOWS}/verify-work.md`,
+    `${WORKFLOWS}/discuss-phase-assumptions/steps/auto-advance-dispatch.md`,
   ];
+  const OTHERS_WITHOUT_WS = [
+    ['manager.md', 'gsd-verify-work', ''],
+    ['manager.md', 'gsd-complete-milestone', ''],
+    ['manager.md', 'gsd-execute-phase', '{PHASE_NUM} {manager_flags.execute}'],
+    ['manager.md', 'gsd-verify-work', '{PHASE_NUM}'],
+    ['manager.md', 'gsd-discuss-phase', '{PHASE_NUM} {manager_flags.discuss}'],
+    ['manager.md', 'gsd-discuss-phase', '{PHASE_NUM} {manager_flags.discuss}'],
+    ['manager.md', 'gsd-plan-phase', '{N} --auto {manager_flags.plan}'],
+    ['manager.md', 'gsd-plan-phase', '{N} --auto {manager_flags.plan}'],
+    ['manager.md', 'gsd-execute-phase', '{N} {manager_flags.execute}'],
+    ['manager.md', 'gsd-execute-phase', '{N} {manager_flags.execute}'],
+    ['manager.md', 'gsd-plan-phase', '{N} {manager_flags.plan}'],
+    ['manager.md', 'gsd-discuss-phase', '{N}'],
+    ['manager.md', 'gsd-plan-phase', '{N}'],
+    ['manager.md', 'gsd-execute-phase', '{N}'],
+    ['manager.md', 'gsd-plan-phase', '{N}'],
+    ['manager.md', 'gsd-execute-phase', '{N}'],
+    ['execute-phase.md', 'gsd-code-review', '7'],
+    ['verify-phase-goal.md', 'gsd-${ref.skill}', '7'],
+    ['verify-work.md', 'gsd-${ref.skill}', '{phase}'],
+    ['auto-advance-dispatch.md', 'gsd-plan-phase', '7 --auto'],
+  ];
+
+  test('other workflows: without --ws every Skill() call passes what it passed before', () => {
+    assert.deepEqual(expandedArgs('', OTHER_FILES), OTHERS_WITHOUT_WS.map(([f, s, a]) => `${f} ${s} [${a}]`));
+  });
+
+  test('other workflows: with --ws alpha every Skill() call also passes --ws alpha', () => {
+    assert.deepEqual(expandedArgs('--ws alpha', OTHER_FILES),
+      OTHERS_WITHOUT_WS.map(([f, s, a]) => `${f} ${s} [${a ? `${a} ` : ''}--ws alpha]`));
+  });
 
   test('parity: every Skill() call in a workflow that binds GSD_WS forwards it', () => {
     const workflowOf = (f) => f.split('/')[0].replace(/\.md$/, '');
     const binding = new Set(allWorkflowFiles.filter((f) => read(`${WORKFLOWS}/${f}`).includes('GSD_WS=')).map(workflowOf));
     const files = allWorkflowFiles.filter((f) => binding.has(workflowOf(f))).map((f) => `${WORKFLOWS}/${f}`);
-    const dropping = new Set([...files, 'gsd-core/references/autonomous-ui-design-contract.md']
+    const dropping = [...files, 'gsd-core/references/autonomous-ui-design-contract.md']
       .flatMap(skillCalls)
-      .filter((c) => !/\bGSD_WS\b/.test(c.args))
-      .map((c) => `${c.file.replace(`${WORKFLOWS}/`, '')} ${c.skill}`));
-    assert.deepEqual([...dropping].sort(), [...NOT_YET_FORWARDING].sort(),
-      'forward ${GSD_WS} to the skill, or (stale entry) remove it from NOT_YET_FORWARDING');
+      .filter((c) => !/\bGSD_WS\b/.test(c.args) && !Object.hasOwn(NOT_WORKSTREAM_SCOPED, c.skill))
+      .map((c) => `${c.file.replace(`${WORKFLOWS}/`, '')} ${c.skill}`);
+    assert.deepEqual(dropping, [], 'forward ${GSD_WS} to the skill, or add it to NOT_WORKSTREAM_SCOPED with a reason');
   });
 });
