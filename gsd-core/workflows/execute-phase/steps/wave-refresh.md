@@ -81,14 +81,15 @@ case "$INDEX_KIND" in
   no-plans) printf '%s\n' "$PLAN_INDEX" >&2; echo "FATAL: the phase-plan-index re-read found no plans; stop, never dispatch from an empty index." >&2; exit 1 ;;
   *) echo "FATAL: the phase-plan-index re-read is not a plan index; stop, never dispatch from it." >&2; exit 1 ;;
 esac
-# The index can be long enough for the output to be cut before it is read, so a file holds it too.
-INDEX_COPY=$(mktemp "${TMPDIR:-/tmp}/gsd-plan-index-XXXXXX") && printf '%s\n' "$PLAN_INDEX" > "$INDEX_COPY" && echo "The whole plan index is also in $INDEX_COPY: read it there if this output is cut." >&2
+# The index can be long enough for the output to be cut before it is read, so a file holds it too, in the
+# directory where gsd-tools removes `gsd-` files over five minutes old.
+INDEX_COPY=$(mkdir -p "${TMPDIR:-/tmp}/gsd" && mktemp "${TMPDIR:-/tmp}/gsd/gsd-plan-index-XXXXXX") && printf '%s\n' "$PLAN_INDEX" > "$INDEX_COPY" && echo "The whole plan index is also in $INDEX_COPY: read it there if this output is cut." >&2
 printf '%s\n' "$PLAN_INDEX"
 ```
 
 The block prints the index, and on stderr the path of a file that holds it too. If any of the output was
-cut or shortened, read that file to its end before filtering (with no path printed, run the block again
-with its output sent to a file): a plan the cut hides would read as one that does not exist, and the run
+cut or shortened, read that file to its end before filtering (with no path printed, or that file gone, run the
+block again with its output sent to a file): a plan the cut hides would read as one that does not exist, and the run
 could go on to verification without it. Apply § Filtering from step 1 again, the #4628
 readiness skip and the `blocked_by` skip included, then:
 
