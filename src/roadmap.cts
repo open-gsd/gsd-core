@@ -1550,6 +1550,10 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     const labelPhases = (text: string): { text: string; restore: (edited: string) => string | null } =>
       convention === 'bracket' ? labelBracketPhases(text, ownBracketId, phasePattern) : { text, restore: (edited) => edited };
     const probeContent = labelPhases(originalContent).text;
+    // With no own id every bracket line is labelled as another milestone's, so say why nothing in them ticks (#6956).
+    if (convention === 'bracket' && ownBracketId === null && probeContent !== originalContent) {
+      warnings.push('Cannot resolve this project\'s bracket milestone id, so no bracket phase section was updated — set `project_code` in .planning/config.json and a `milestone:` such as v1.0 in STATE.md.');
+    }
     // #4247: target detection runs against the ORIGINAL content's active
     // (archive-masked) text — the same milestone scoping every writer
     // below applies — so the gate asks "does the file carry a writable phase

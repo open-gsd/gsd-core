@@ -185,6 +185,23 @@ describe('#6956: update-plan-progress under the bracket convention', () => {
     assert.match(out.warnings.join('\n'), /01-09/);
   });
 
+  for (const [name, file, content] of [
+    ['has no project_code', 'config.json', '{"phase_id_convention":"bracket"}\n'],
+    ['has a STATE milestone of v1.2.3', 'STATE.md', '---\nmilestone: v1.2.3\n---\n'],
+  ]) {
+    test(`warns that no bracket section was updated when the project ${name}`, () => {
+      const table = ['## Progress', '', '| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|',
+        '| 1. Alpha | 0/1 | Not started | - |'];
+      const dir = project(lines(...section('### [CK.01] 01: Alpha', '- [ ] 01-01-PLAN.md'), ...table));
+      fs.writeFileSync(path.join(dir, '.planning', file), content);
+      const { out, roadmap } = update(dir);
+      assert.equal(out.updated, true);
+      assert.equal(ticked(roadmap), 0);
+      assert.equal(out.warnings.length, 1);
+      assert.match(out.warnings[0], /project_code.*STATE\.md/);
+    });
+  }
+
   // Bracket ids have no letter form in the directory lookup (`get-phase 02A` finds a letter phase), so only the decimal case exists here.
   test('ticks a decimal phase section', () => {
     const dir = project(
@@ -263,7 +280,7 @@ describe('#6956: labelBracketPhases round trip', () => {
     .map(([rows, eol]) => rows.join(eol));
 
   test('restore(label(text)) is the text', () => {
-    fc.assert(fc.property(text, fc.constantFrom('CK.1', 'CK.2', null), (input, ownId) => {
+    fc.assert(fc.property(text, fc.constantFrom('CK.01', 'CK.02', null), (input, ownId) => {
       const labelled = labelBracketPhases(input, ownId, '0*1');
       assert.equal(labelled.restore(labelled.text), input);
     }));
