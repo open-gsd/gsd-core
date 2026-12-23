@@ -16,7 +16,7 @@ incomplete plans of wave {WAVE_FILTER} in step 1's read that the `--gaps-only` f
 
 `RUN_SCOPE` is fixed once, by step 1 of `discover_and_group_plans`: the ids of every incomplete plan in
 that first read that the `--gaps-only` filter (when set) keeps, whatever its `ready` or `blocked_by`
-value. A refresh never widens it. A plan id that was not in that first read is never dispatched by this
+value, one skipped for its external job included. A refresh never widens it. A plan id that was not in that first read is never dispatched by this
 run, even when it is ready.
 
 The run keeps three more sets beside it: the plans it has dispatched, the plans it saw fail at step 6 or
@@ -103,13 +103,6 @@ readiness skip and the `blocked_by` skip included, then:
 - drop every plan this run already dispatched (a retry belongs to step 6 or 7, never to a refresh);
 - drop every plan the user chose to `mark-and-skip` at `safe_resume_gate`: it has no SUMMARY, so the index
   still lists it as ready;
-- drop every plan that has an external job, which the index lists as ready too: a
-  `.planning/async-jobs/*.json` manifest, whatever its `status`, whose `plan_id` names the plan by its `id`,
-  or else by its phase and plan number, padded or not and joined by `-` or `.` (`03-01` or `3.1` for
-  `03-01-train`). Dispatching it would run the job twice. When a plan still in the selection is named by two
-  manifests, or by one that is not valid JSON or has a `version` or `status` that
-  `docs/reference/planning-artifacts.md` does not recognize, stop as below and report the manifests. A
-  plan that has its SUMMARY is not in the selection, so its old manifests stop nothing;
 - drop every plan that depends, directly or through another dropped plan, on a plan this run saw fail
   at step 6 or 7 and the user continued past. The index counts a written SUMMARY as complete even when
   its spot-check failed, so such a dependent reads `ready: true` with nothing unresolved: find it by its
@@ -117,7 +110,9 @@ readiness skip and the `blocked_by` skip included, then:
   with that `id`; else the one whose phase and plan number it is (`24-01` names `24-01-auth-hardening`,
   and `PROJ-24-01-auth` under a project code); else the one with that bare plan number (`01`). An entry
   that fits more than one plan names each of them here. Continuing lets the run go on, never the failed
-  plan's dependents.
+  plan's dependents;
+- last, drop every plan that has an external job, by the **External job** rule of `ready-wave-gate.md`. Where that
+  rule dispatches nothing because of a plan's manifests, stop as below and report the manifests.
 
 This re-read is the only thing that widens the selection: a plan that became ready because its
 predecessor finished is dispatched here, never earlier. From here on, a plan's JSON (`id`,

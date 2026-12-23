@@ -1173,7 +1173,7 @@ re-verification route runs them too (#5118).
 If `section_manifest` is `null` or `"partial-wave"` is in its `included` list: read and execute `gsd-core/workflows/execute-phase/steps/partial-wave.md`. Otherwise skip — do not read the file.
 <!-- /gsd:section -->
 
-A run that stopped by `wave-refresh.md` stops here too: never run `verify_phase_goal` (#5966).
+A run stopped by `wave-refresh.md` or `ready-wave-gate.md` stops here: never run `verify_phase_goal` (#5966).
 
 <step name="verify_phase_goal">
 Verify phase achieved its GOAL, not just completed tasks: read and execute

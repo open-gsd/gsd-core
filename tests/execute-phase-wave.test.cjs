@@ -1505,12 +1505,12 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'the stop must end the run, not fall back into the host flow');
     const content = workflow();
     const sectionEnd = content.indexOf('<!-- /gsd:section -->', content.indexOf('<!-- gsd:section id="partial-wave"'));
-    const guard = content.indexOf('A run that stopped by `wave-refresh.md` stops here too');
+    const guard = content.indexOf('A run stopped by `wave-refresh.md` or `ready-wave-gate.md` stops here');
     assert.ok(sectionEnd >= 0 && guard > sectionEnd,
       'the host stop must sit outside the --wave-gated partial-wave section, or a plain run never reads it');
     assert.ok(guard < content.indexOf('<step name="verify_phase_goal">'),
       'the stop must come before verify_phase_goal');
-    assert.match(flat(content.substring(guard, guard + 400)), /stops here too: never run `verify_phase_goal`/);
+    assert.match(flat(content.substring(guard, guard + 400)), /stops here: never run `verify_phase_goal`/);
   });
 
   test('#5966 row 7: the partial-wave text and its footer agree with the refresh', () => {
@@ -1709,14 +1709,52 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const text = flat(refresh());
     const filters = text.substring(text.indexOf('- keep only plans in `RUN_SCOPE`;'), text.indexOf('This re-read is the only thing that widens the selection'));
     assert.match(filters, /- drop every plan the user chose to `mark-and-skip` at `safe_resume_gate`: it has no SUMMARY, so the index still lists it as ready;/);
-    assert.match(filters, /- drop every plan that has an external job, which the index lists as ready too: a `\.planning\/async-jobs\/\*\.json` manifest, whatever its `status`, whose `plan_id` names the plan by its `id`, or else by its phase and plan number, padded or not and joined by `-` or `\.` \(`03-01` or `3\.1` for `03-01-train`\)/,
-      'planning-artifacts.md keeps a plan with a manifest of any status out of every dispatch path');
-    assert.match(filters, /When a plan still in the selection is named by two manifests, or by one that is not valid JSON or has a `version` or `status` that `docs\/reference\/planning-artifacts\.md` does not recognize, stop as below and report the manifests\. A plan that has its SUMMARY is not in the selection/,
-      'the contract fails closed on a conflict, and never picks a manifest');
+    assert.match(filters, /plan's dependents; - last, drop every plan that has an external job, by the \*\*External job\*\* rule of `ready-wave-gate\.md`\. Where that rule dispatches nothing because of a plan's manifests, stop as below and report the manifests\./,
+      'both reads follow one rule, which row 26 pins, and a plan another drop removes must not stop the run with its manifests');
+    assert.ok(!/async-jobs|plan_id/.test(filters), 'a second copy of the matching could drift from the one step 1 follows');
     const gateStep = flat(stepBlock(workflow(), 'safe_resume_gate'));
     assert.match(gateStep, /a match is a legal `external_job_waiting` deferral .* never re-dispatch/, 'control: the host holds the plan back');
     assert.match(gateStep, /- `mark-and-skip` — record the anomaly and move on/, 'control: the choice the rule names');
     assert.match(flat(read(path.join(__dirname, '..', 'docs', 'reference', 'planning-artifacts.md'))), /is excluded from EVERY dispatch path — .*`execute-phase`'s wave-boundary refresh/);
+  });
+
+  test('#5966 row 26: the first wave skips a plan that has an external job, by the rule a refresh follows', () => {
+    assert.match(flat(stepBlock(workflow(), 'discover_and_group_plans')), /read and follow `execute-phase\/steps\/ready-wave-gate\.md`/,
+      'step 1 reads its skips from the gate');
+    const text = flat(gate());
+    const rule = text.substring(text.indexOf('**External job (#1165, #5966).**'), text.indexOf('**Waiting is not done (#4628).**'));
+    assert.match(rule, /Step 1 and every wave-boundary refresh also skip an incomplete plan that has an external job, which the index lists as ready too: a `\.planning\/async-jobs\/\*\.json` manifest, whatever its `status`, whose `plan_id` names the plan by its `id`, or else by its phase and plan number, padded or not and joined by `-` or `\.` \(`03-01` or `3\.1` for `03-01-train`\)/,
+      'planning-artifacts.md keeps a plan with a manifest of any status out of every dispatch path');
+    assert.match(rule, /Report it by name: "Skipping \{plan\.id\}: external job \{job_id\} is \{status\} \(\{manifest path\}\)"/,
+      'a skipped plan is named, as the other skips do');
+    assert.match(rule, /When a plan the other skips leave in the selection is named by two manifests, or by one that is not valid JSON or has a `version` or `status` which that document does not recognize, dispatch nothing and report the manifests: step 1 ends the run as below, a refresh as `wave-refresh\.md` says\. A plan the index counts complete \(`has_summary: true`\) is not in the selection, so its old manifests stop nothing\./,
+      'the contract fails closed on a conflict, and never picks a manifest');
+    assert.match(rule, /reconcile it only as `docs\/reference\/planning-artifacts\.md` says for that `status`\. If that writes the plan's SUMMARY, run the read again and filter its answer from the start\./,
+      'a job closed here can leave nothing to skip, or make a dependent ready');
+    assert.match(rule, /say in the report that the user can remove a file that is not for this plan, and never remove one yourself\./,
+      'plan numbers start again with a new milestone, and nothing clears the old manifests');
+    const delegation = flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md')));
+    assert.match(delegation, /\*\*Activation logic:\*\* only a plan that step 1's skips left in its selection can be marked, never one with an external job/,
+      '`--cross-ai` marks every ready plan, and the index lists a waiting one as ready');
+    assert.match(flat(refresh()), /whatever its `ready` or `blocked_by` value, one skipped for its external job included\./,
+      'a plan left out of RUN_SCOPE would let the run go on to verification without it');
+    const artifacts = flat(read(path.join(__dirname, '..', 'docs', 'reference', 'planning-artifacts.md')));
+    assert.match(artifacts, /`execute-phase`'s step 1 and its wave-boundary refresh, which only hold plans back, also accept the phase and plan number/);
+    assert.match(artifacts, /is excluded from EVERY dispatch path — .*`execute-phase` `discover_and_group_plans` \(normal and cross-AI\)/);
+  });
+
+  test('#5966 row 27: a run left with only waiting jobs ends before the all-filtered decision, and its callers can tell', () => {
+    const text = flat(gate());
+    const rule = text.substring(text.indexOf('**A waiting job is not done either.**'), text.indexOf('**Waiting is not done (#4628).**'));
+    assert.match(rule, /End the run, before step 1's all-filtered decision, when this skip takes the last plan out of the selection\./);
+    assert.match(rule, /headed `## Phase \{X\}: \{Name\} Execution Stopped`, those last two words in English whatever `response_language` is/,
+      'the heading row 19 has the callers look for');
+    assert.match(rule, /present the footer of `wave-refresh\.md` § When the run stops, and exit\./, 'the how-to sends the user to the command there');
+    assert.match(rule, /A run that has `--wave` or executes its plans inline, and skipped a plan here, ends the same way after its other plans, instead of reporting a finished wave or going on to verification\./,
+      'an inline run makes no later read that would find the plan incomplete, and partial-wave.md calls the wave finished');
+    assert.match(flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md'))),
+      /3\. After all plans: proceed to verification \(same as normal mode\), unless step 1 skipped a plan for its external job: that run ends as `gsd-core\/workflows\/execute-phase\/steps\/ready-wave-gate\.md` says/);
+    assert.match(flat(stepBlock(workflow(), 'check_interactive_mode')), /After all plans, proceed to verification as normal/, 'control: what the rule overrides');
   });
 
   test('#5966 row 24: an aborted delegation ends the run at the stop report, in the first wave and in a later one', () => {
@@ -1840,6 +1878,20 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     assert.equal(r.exitCode, 0, r.stderr);
     const [plan] = JSON.parse(r.stdout).plans;
     assert.deepEqual([plan.id, plan.has_summary, plan.ready], ['01-01', false, true]);
+  });
+
+  test('the all-filtered decision does not see an external job, so step 1 must stop before it', (t) => {
+    const proj = refreshFixture(t);
+    const jobs = path.join(proj, '.planning', 'async-jobs');
+    fs.mkdirSync(jobs, { recursive: true });
+    fs.writeFileSync(path.join(jobs, '12345.json'), JSON.stringify({ version: '1.0', job_id: '12345', plan_id: '01-01', phase: '01', status: 'running' }));
+    const index = runRefresh(proj);
+    assert.equal(index.exitCode, 0, index.stderr);
+    fs.writeFileSync(path.join(proj, 'index.json'), index.stdout);
+    const r = refreshExited(runRefreshShell('-c', [`node '${REFRESH_TOOLS}' query verification all-summarized .planning/phases/01-alpha --plan-index @file:index.json --phase-marked false`],
+      { interpreter: 'bash', cwd: proj, env: REFRESH_ENV }), 'verification all-summarized');
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.deepEqual([JSON.parse(index.stdout).plans[0].has_summary, JSON.parse(r.stdout).decision], [false, 'resume-at-gates'], 'the code route goes on to verification with the plan incomplete');
   });
 
   test('the status in a failed plan\'s SUMMARY decides what the next run does with it and its dependents', (t) => {
