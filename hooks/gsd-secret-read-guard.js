@@ -130,9 +130,10 @@
 // (`cat {<(true),.env}`), and a brace word that runs into a `(` (an extglob or
 // zsh glob, `cat {.env,x}?(y)`), are denied as `brace-word-unreadable`.
 //
-// Documented gaps (none are statically resolvable by a hook, and Claude
+// Documented gaps (none are followed by this hook, and Claude
 // Code's own 2.1.259 Bash-side enforcement does not resolve them either):
-//   `$VAR` indirection (`bash -c "$TEST_CMD"`, `cat "$F"`, and a `${VAR}`
+//   `$VAR` indirection (`bash -c "$TEST_CMD"`, `cat "$F"`; only a literal the
+//   same command assigns is read, in a file operand or input redirect, #6650; a `${VAR}`
 //   inside an `env -S` string that is set, `Z=claude env -S '${Z} …'`,
 //   `P=.env env -S 'cat ${P}'`: the string is read with each `${VAR}` kept as
 //   written and with it empty, as env expands an unset name), shell globs
@@ -4282,6 +4283,69 @@ function textOutsideParams(text) {
   }
 }
 
+// #6650: the literals the command being scanned assigns to each name. Order is ignored, so each stays a candidate.
+let assignedLiterals = new Map();
+const ASSIGNING_BUILTINS = new Set(['export', 'declare', 'local', 'readonly']);
+const ASSIGNED_REF_RE = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g;
+
+// `inherited` plus the literals of each segment made only of assignment words (so not `x=.env cat $x`).
+function withAssignedLiterals(inherited, bySeg) {
+  let literals = inherited; // copied, and the copy charged to the scan budget, only when this text assigns
+  for (const segTokens of bySeg.values()) {
+    const words = commandWords(segTokens);
+    let k = 0;
+    while (k < words.length && RESERVED_BEFORE_COMMAND.has(words[k].text)) k++;
+    if (k < words.length && ASSIGNING_BUILTINS.has(words[k].text)) {
+      do k++; while (k < words.length && words[k].text.startsWith('-'));
+    }
+    const assigns = words.slice(k);
+    if (!assigns.every((w) => ASSIGNMENT_PREFIX_RE.test(w.text))) continue;
+    for (const w of assigns) {
+      const m = /^([A-Za-z_]\w*)=([^$`]+)$/.exec(w.text);
+      if (m === null || w.substituted) continue;
+      if (literals === inherited) {
+        chargeScan([...inherited.values()].reduce((n, values) => n + values.size, 0));
+        literals = new Map([...inherited].map(([name, values]) => [name, new Set(values)]));
+      }
+      if (!literals.has(m[1])) literals.set(m[1], new Set());
+      literals.get(m[1]).add(m[2]);
+    }
+  }
+  return literals;
+}
+
+// The first reading of `text`, with each assigned `$name`/`${name}` as one of its literals or as written, that names a
+// secret by `check`. Past the candidate bounds the word fails closed.
+function assignedMatch(text, check) {
+  if (assignedLiterals.size === 0 || !text.includes('$')) return null;
+  const names = new Set([...text.matchAll(ASSIGNED_REF_RE)].map((m) => m[1] || m[2]));
+  let variants = [text];
+  for (const name of names) {
+    const values = assignedLiterals.get(name);
+    if (values === undefined) continue;
+    if (variants.length * (values.size + 1) > MAX_PARAM_VARIANTS) return text;
+    const ref = new RegExp(`\\$(?:\\{${name}\\}|${name}(?![A-Za-z0-9_]))`, 'g');
+    const next = [...variants];
+    let chars = 0;
+    for (const variant of variants) {
+      const refs = variant.split(ref).length - 1;
+      for (const value of values) {
+        chars += variant.length + refs * value.length;
+        if (chars > MAX_PARAM_VARIANT_CHARS) return text;
+        next.push(variant.replace(ref, () => value));
+      }
+    }
+    chargeScan(chars);
+    variants = next;
+  }
+  for (const variant of variants.slice(1)) {
+    const fields = /\s/.test(text) ? [variant] : [variant, ...variant.split(/\s+/)];
+    const found = fields.find((field) => field !== '' && check(field));
+    if (found !== undefined) return found;
+  }
+  return null;
+}
+
 // The first variant of a word holding `${…}` (paramVariants) that names a secret by `check`, or one of its fields.
 // A default can hold another expansion (`${x:-${y:-.env}}`): the variants are expanded again until none holds one. Past
 // a bound, or for an expansion that never balances, the word cannot be read exhaustively and fails closed: the name can be
@@ -4289,6 +4353,8 @@ function textOutsideParams(text) {
 // for a word with a default operator in it: one with only operator-free expansions has no variant to read, and a word past
 // the bound that does is a scan the command's budget cannot cover (`command-too-complex`), not a read of a named secret.
 function paramVariantsMatch(text, check) {
+  const assigned = assignedMatch(text, check);
+  if (assigned !== null) return assigned;
   if (!text.includes('${')) return null;
   if (text.length > MAX_PARAM_TEXT) {
     if (!holdsParamDefault(text)) return null;
@@ -7119,6 +7185,7 @@ function scanCommand(command, depth, reading) {
   const inherited = noSearchCarveOut;
   const inheritedStdin = xargsStdinFrom;
   const inheritedHome = homeMaySet;
+  const inheritedLiterals = assignedLiterals;
   // Tested with `\<newline>` removed, as the shell reads a body: `"$\<newline>@"` is `"$@"`.
   const joined = command.includes('\\\n') ? command.replace(/\\\n/g, '') : command;
   const plain = joined.replace(/["'\\]/g, '');
@@ -7133,6 +7200,7 @@ function scanCommand(command, depth, reading) {
     noSearchCarveOut = inherited;
     xargsStdinFrom = inheritedStdin;
     homeMaySet = inheritedHome;
+    assignedLiterals = inheritedLiterals;
   }
 }
 
@@ -7347,6 +7415,7 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
   }
 
   heredocBodiesBySegMap.set(bySeg, heredocsBySeg);
+  assignedLiterals = withAssignedLiterals(assignedLiterals, bySeg);
   const heads = segmentHeads(bySeg, maxSeg);
   const rereads = rereadsText(heads);
   // A file that source or `.` runs is text the guard does not see, which may set a parsing variable with no `$` in
