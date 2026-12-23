@@ -152,9 +152,9 @@ Wait for user response.
 - If user replies with number (1, 2) → Load that file, go to `resume_from_file`
 - If user replies with phase number → Treat as new session, go to `create_uat_file`
 
-**If active sessions exist AND a phase argument:**
+**If a phase argument is given:**
 
-Check if session exists for that phase. If yes, offer to resume or restart.
+Check if an active session exists for that phase. If yes, offer to resume or restart.
 If no, continue to `create_uat_file`.
 
 **If no active sessions AND no phase argument:**
@@ -164,10 +164,6 @@ No active UAT sessions.
 
 Provide a phase number to start testing (e.g., /gsd:verify-work 4)
 ```
-
-**If no active sessions AND a phase argument:**
-
-Continue to `create_uat_file`.
 </step>
 
 <!-- gsd:section id="automated-ui-verification" when="state:ui-phase-active" -->
