@@ -551,7 +551,7 @@ describe('#5080 by-path block line: the executor reference and the orchestrator 
   });
 
   for (const [name, src] of [['worktree-path-safety.md', safetySrc], ['sequential-root-pin.md', pinStepSrc]]) {
-    test(`${name}'s line passes on the bound guard file and exits 1 on a missing or tampered one`, { skip: BASH_SKIP }, (t) => {
+    test(`${name}'s line passes on the bound guard file and exits 1 on a missing one or one bound to another checkout`, { skip: BASH_SKIP }, (t) => {
       const { primary, lane } = makeOrchestratorLane(t, 'gsd-5080-doc-');
       const pin = writeGuardFile(lane, bindGuard(lane), lane);
       assert.equal(pin.res.exitCode, 0, pin.res.stderr);
@@ -561,11 +561,11 @@ describe('#5080 by-path block line: the executor reference and the orchestrator 
       assert.equal(fs.readFileSync(ok, 'utf8'), 'W');
 
       const bound = fs.readFileSync(pin.file, 'utf8');
-      const tamperedText = bound.replace(`PINNED_ROOT=${shellQuote(lane)}`, `PINNED_ROOT=${shellQuote(primary)}`);
-      assert.notEqual(tamperedText, bound, 'the tampered copy must differ from the bound file');
-      const tampered = path.join(primary, 'tampered-pin.sh');
-      fs.writeFileSync(tampered, tamperedText);
-      for (const [label, guardFile] of [['missing', path.join(lane, 'no-such-pin.sh')], ['tampered', tampered]]) {
+      const otherBoundText = bound.replace(`PINNED_ROOT=${shellQuote(lane)}`, `PINNED_ROOT=${shellQuote(primary)}`);
+      assert.notEqual(otherBoundText, bound, 'the copy bound to the other checkout must differ from the bound file');
+      const otherBound = path.join(primary, 'other-bound-pin.sh');
+      fs.writeFileSync(otherBound, otherBoundText);
+      for (const [label, guardFile] of [['missing', path.join(lane, 'no-such-pin.sh')], ['bound-elsewhere', otherBound]]) {
         const marker = path.join(lane, `${label}-marker`);
         const r = runBlockThenWrite({ file: guardFile, ok: pin.ok }, lane, marker, '', src);
         assert.equal(r.exitCode, 1, `${label}: ${r.stderr}`);
