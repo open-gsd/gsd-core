@@ -257,6 +257,8 @@ subsequent command executions:
 
 ```bash
 DIRTY_FILE=$(mktemp)
+# $ROOT scopes the sub-repo scan and the companion PRs: the project root, the current directory.
+ROOT=$PWD
 
 node -e "
   const repos = JSON.parse(process.argv[1]);
@@ -289,7 +291,7 @@ node -e "
     } catch (_) {}
   }
   fs.writeFileSync(process.argv[3], out.join('\n'));
-" "$SUB_REPOS_JSON" "$PWD" "$DIRTY_FILE"
+" "$SUB_REPOS_JSON" "$ROOT" "$DIRTY_FILE"
 
 DIRTY_REPOS=$(cat "$DIRTY_FILE")
 ```
@@ -362,7 +364,7 @@ if [ -n "$REMOTE_SLUG" ]; then
       if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) process.exit(1);
       process.stdout.write(resolved);
     } catch (_) { process.exit(1); }
-  " "$PWD" "$REPO_REL" 2>/dev/null)
+  " "$ROOT" "$REPO_REL" 2>/dev/null)
 
   if [ -z "$SUB_REPO_DIR" ]; then
     echo "Refusing unsafe sub-repo path: $REPO_REL" >&2
