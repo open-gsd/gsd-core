@@ -27,6 +27,10 @@ default `gsd-executor`. `plan_id` (the current plan's id, same scope step 2.5 us
   rule applies only when `EXECUTOR_MODEL_SOURCE=resolved`. When the printed source is `init` the
   resolve failed: the orchestrator uses init's `{executor_model}` unchanged and ignores the empty
   `EXECUTOR_MODEL`.
+- `DISPATCH_EMBED` is `workflow.dispatch_embed` (#5080): `path` or `inline`. The `<execution_context>` note in the
+  `Agent()` template and the root-pin embed in `sequential-root-pin.md` both use this printed value. When the key
+  cannot be read, or holds any other value, the block warns and prints `inline`: tell the user, since a project
+  that set `path` then gets the full copies.
 - A hint naming a GSD non-executor role (for example `gsd-verifier`) is refused:
   `resolve-agent` prints a warning and `EXECUTOR_TYPE` stays `gsd-executor`.
 - Effort comes from the hinted agent's own frontmatter; no `effort=` is passed.
@@ -63,6 +67,16 @@ fi
 
 # The orchestrator reads these three lines and substitutes them into the Agent() template.
 printf 'EXECUTOR_TYPE=%s\nEXECUTOR_MODEL=%s\nEXECUTOR_MODEL_SOURCE=%s\n' "$EXECUTOR_TYPE" "$EXECUTOR_MODEL" "$EXECUTOR_MODEL_SOURCE"
+
+# #5080: how this dispatch carries the procedure files and the root-pin guard. Read here, where the resolver
+# line above has defined gsd_run, so a failed read is reported instead of passing for the default.
+DISPATCH_EMBED=$(gsd_run query config-get workflow.dispatch_embed --raw) || DISPATCH_EMBED=""
+case "$DISPATCH_EMBED" in
+  path|inline) ;;
+  *) echo "WARNING: workflow.dispatch_embed could not be read as path or inline (got '${DISPATCH_EMBED}'); this dispatch uses inline." >&2
+     DISPATCH_EMBED=inline ;;
+esac
+printf 'DISPATCH_EMBED=%s\n' "$DISPATCH_EMBED"
 ```
 
 `gsd_run query resolve-agent` consults the **active runtime's agent directory**

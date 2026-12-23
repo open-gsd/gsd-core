@@ -9,9 +9,9 @@
  *     (`gsd-root-pin-ok-<cksum of the guard text>`); each <project_root_pin> block carries one line that
  *     requires exit 0 and that output and otherwise prints FATAL and exits 1.
  *
- * The rows run the shipped config read in a temp project, and the write step and the block line against real git
- * fixtures; the rows that run the block line put a write on the next line of the same shell, as an executor running
- * the pin and a commit in one call would.
+ * The rows run the shipped routing step, which reads the key, in a temp project, and the write step and the block
+ * line against real git fixtures; the rows that run the block line put a write on the next line of the same shell, as
+ * an executor running the pin and a commit in one call would.
  */
 
 // Source text is the product here (#5080): execute-phase.md, the
@@ -34,6 +34,7 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const ROOT = path.join(__dirname, '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
 const executePhaseSrc = read('gsd-core', 'workflows', 'execute-phase.md');
+const routingSrc = read('gsd-core', 'workflows', 'execute-phase', 'steps', 'per-plan-executor-routing.md');
 const pinStepSrc = read('gsd-core', 'workflows', 'execute-phase', 'steps', 'sequential-root-pin.md');
 const safetySrc = read('gsd-core', 'references', 'worktree-path-safety.md');
 const executorSrc = read('agents', 'gsd-executor.md');
@@ -57,11 +58,19 @@ function executionContextBlock() {
   return executePhaseSrc.slice(start, end);
 }
 
-/** The words after `gsd_run` in a backticked config read naming workflow.dispatch_embed. */
-function configReadArgs(src) {
-  const m = src.match(/`gsd_run (query config-get workflow\.dispatch_embed --raw)`/);
-  assert.ok(m, 'the dispatch_embed config read must be spelled out as a gsd_run command');
-  return m[1].split(' ');
+/** Run per-plan-executor-routing.md's shipped block in `project`, resolver line included, against this checkout's CLI. */
+function runRoutingStep(project) {
+  const block = routingSrc.split('```bash\n').find((b) => b.includes('gsd_run query resolve-agent'));
+  assert.ok(block, 'per-plan-executor-routing.md must ship its resolution block');
+  // Sourced from a file: Windows argument quoting does not keep the resolver line's \" sequences in a `bash -c` string.
+  const file = path.join(project, 'routing-step.sh');
+  fs.writeFileSync(file, block.split('```')[0]);
+  const res = bash(
+    `unset CLAUDE_ENV_FILE\nRUNTIME_DIR=${shellQuote(bashPath(ROOT))}\nPHASE_NUMBER=01\nplan_id=01-01\n. ${shellQuote(bashPath(file))}`,
+    project,
+  );
+  const embed = splitLines(res.stdout).filter((l) => l.startsWith('DISPATCH_EMBED='));
+  return { res, embed, warned: splitLines(res.stderr).some((l) => l.includes('workflow.dispatch_embed')) };
 }
 
 /** The shipped step-0p guard: the ```bash block that starts with the marker. */
@@ -180,22 +189,37 @@ describe('#5080 <execution_context> note', () => {
     assert.deepEqual(lines.slice(8).map((l) => l.trim()), [''], 'no other entry may follow the list');
   });
 
-  test('the command the note names reads the key: inline by default, path once set', (t) => {
-    const args = configReadArgs(executionContextBlock());
+  test('the note and sequential-root-pin.md take the by-path branch on the line the routing step prints', { skip: BASH_SKIP }, (t) => {
     const project = createTempProject('gsd-5080-note-');
     t.after(() => cleanup(project));
-    const before = runGsdTools(args, project);
-    assert.equal(before.exitCode, 0, before.output);
-    assert.equal(before.output.trim(), 'inline');
     assert.equal(runGsdTools(['config-set', 'workflow.dispatch_embed', 'path'], project).exitCode, 0);
-    const after = runGsdTools(args, project);
-    assert.equal(after.exitCode, 0, after.output);
-    assert.equal(after.output.trim(), 'path');
+    const { embed } = runRoutingStep(project);
+    assert.equal(embed.length, 1);
+    assert.ok(executionContextBlock().includes(`\`${embed[0]}\``), 'the <execution_context> note must name the printed line');
+    assert.ok(pinStepSrc.includes(`\`${embed[0]}\``), 'sequential-root-pin.md must name the printed line');
   });
+});
 
-  test('sequential-root-pin.md reads the same key itself', () => {
-    assert.deepEqual(configReadArgs(pinStepSrc), configReadArgs(executionContextBlock()));
-  });
+describe('#5080 routing step: the printed embed mode', { skip: BASH_SKIP }, () => {
+  const configFile = (project) => path.join(project, '.planning', 'config.json');
+  for (const [label, config, mode, warns] of [
+    ['the key unset', '{}', 'inline', false],
+    ['inline set', '{"workflow":{"dispatch_embed":"inline"}}', 'inline', false],
+    ['path set', '{"workflow":{"dispatch_embed":"path"}}', 'path', false],
+    ['a config.json that does not parse', '{"workflow":{"dispatch_embed":"path"}', 'inline', true],
+    ['a hand-edited value outside the enum', '{"workflow":{"dispatch_embed":"paths"}}', 'inline', true],
+    ['a hand-edited empty value', '{"workflow":{"dispatch_embed":""}}', 'inline', true],
+  ]) {
+    test(`${label}: prints ${mode}${warns ? ' and reports it' : ' with no report'}`, (t) => {
+      const project = createTempProject('gsd-5080-mode-');
+      t.after(() => cleanup(project));
+      fs.writeFileSync(configFile(project), config);
+      const { res, embed, warned } = runRoutingStep(project);
+      assert.equal(res.exitCode, 0, res.stderr);
+      assert.deepEqual(embed, [`DISPATCH_EMBED=${mode}`]);
+      assert.equal(warned, warns, res.stderr);
+    });
+  }
 });
 
 describe('#5080 by-path root-pin guard: the write step', { skip: BASH_SKIP }, () => {

@@ -59,13 +59,13 @@ do not pass this instruction through in its place. The template has no quotes of
 substituted value must carry its own `'...'` (`/tmp/my repo` goes in as `'/tmp/my repo'`); never
 insert the raw path.
 
-**By path (#5080):** when `gsd_run query config-get workflow.dispatch_embed --raw` prints
-`path`, deliver the same bound guard by file instead of copying it into every prompt. Once per
-run, before the first sequential dispatch, write the guard (identical `{PINNED_ROOT}`
+**By path (#5080):** when this plan's `per-plan-executor-routing.md` run printed `DISPATCH_EMBED=path`,
+deliver the same bound guard by file instead of copying it into every prompt. Once per
+run, before the first such dispatch, write the guard (identical `{PINNED_ROOT}`
 substitution and quoting contract) to a file in the checkout's git dir, followed by a line
 that prints this run's ok line (`gsd-root-pin-ok-` and the `cksum` of the guard text above it),
-then prove it bound before any dispatch uses it. Start the Bash call that runs that config read, and the one that
-runs this block, with the `gsd_run` resolver line that opens the check's block above: a function defined in an earlier
+then prove it bound before any dispatch uses it. Start the Bash call that runs this block with the
+`gsd_run` resolver line that opens the check's block above: a function defined in an earlier
 call is gone, and not every runtime puts `gsd_run` on PATH:
 
 ```bash

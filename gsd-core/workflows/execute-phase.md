@@ -718,7 +718,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
        </parallel_execution>
 
        <execution_context>
-       ORCHESTRATOR build-time embed (not a sub-agent step): if `gsd_run query config-get workflow.dispatch_embed --raw` prints `path` (#5080), replace this note with `Read each file below IN FULL before you start.` and the list as absolute paths; else read each file and replace this note with their contents, verbatim, in order. No `@`-include lines: `@path` never expands in an Agent() prompt (#3324).
+       ORCHESTRATOR build-time embed (not a sub-agent step): if Executor routing printed `DISPATCH_EMBED=path` (#5080), replace this note with `Read each file below IN FULL before you start.` and the list as absolute paths; else read each file and replace this note with their contents, verbatim, in order. No `@`-include lines: `@path` never expands in an Agent() prompt (#3324).
        - `~/.claude/gsd-core/workflows/execute-plan.md`
        - `~/.claude/gsd-core/templates/summary.md`
        - `~/.claude/gsd-core/references/checkpoints.md`
