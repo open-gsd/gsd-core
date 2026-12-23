@@ -7501,12 +7501,18 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   // Raw first: a custom id can hold `_`, which the emphasis strip would remove.
   const currentPhase = parsePhaseFromProse(namedPhase, syncConvention, directoryContext).phase
     ?? parsePhaseFromProse((namedPhase ?? '').replace(/[*_`~]/g, ''), syncConvention, directoryContext).phase;
-  const currentDirs = new Set(currentPhase === null ? [] : matchPhaseDirsForLookup(
+  const dirsNamed = (id: string): string[] => matchPhaseDirsForLookup(
     entries,
-    resolvePhaseDirectoryLookup(ctx, currentPhase, undefined, directoryContext),
+    resolvePhaseDirectoryLookup(ctx, id, undefined, directoryContext),
     undefined,
     phaseLocatorMod.phaseDirectoryContextForRoot(directoryContext, phasesDir),
-  ).matches);
+  ).matches;
+  let currentMatches = currentPhase === null ? [] : dirsNamed(currentPhase);
+  // Extra zero padding (`010.1` for folder `10.1-x`): retry with the canonical key.
+  if (currentPhase !== null && currentMatches.length === 0) {
+    currentMatches = dirsNamed(phaseKeyFromToken(currentPhase, directoryContext));
+  }
+  const currentDirs = new Set(currentMatches);
   const currentCounts: Array<{ plans: number; open: boolean }> = [];
 
   for (const dir of entries) {

@@ -8040,7 +8040,7 @@ describe('state sync command', () => {
   });
 
   test('drifted STATE.md + correct filesystem: after sync, fields match disk', () => {
-    // STATE says phase 1 with 0 plans, but disk has phase 2 with 3 plans
+    // STATE says phase 1 with 0 plans; disk has 1 plan for phase 1 and 3 for phase 2
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
       `# Project State\n\n**Status:** Planning\n**Current Phase:** 1\n**Total Plans in Phase:** 0\n**Current Plan:** 0\n**Progress:** 0%\n`
@@ -8064,8 +8064,8 @@ describe('state sync command', () => {
     assert.ok(output.synced, 'Should report synced');
 
     const stateAfter = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    // Total plans in current phase (phase 2 since it's highest with incomplete plans) should be 3
-    assert.ok(stateAfter.match(/Total Plans in Phase.*3/), 'Total Plans should match disk (3)');
+    // #7205: the named phase 1 answers, although phase 2 is the incomplete one
+    assert.match(stateAfter, /^\*\*Total Plans in Phase:\*\* 1$/m, 'Total Plans should match phase 1 on disk (1)');
   });
 
   test('run sync twice is idempotent', () => {
@@ -8226,6 +8226,7 @@ describe('#7205: state sync counts the current phase\'s plans', () => {
   for (const [label, position, dirs] of [
     ['decimal 7.2', { fm: ["current_phase: '7.2'"], body: [] }, [['07.1-a', 1], ['07.2-b', 3]]],
     ['unpadded 2', { body: ['Phase: 2'] }, ALPHA_BETA],
+    ['over-padded decimal 010.1', { body: ['Phase: 010.1'] }, [['10.1-a', 3], ['100-other', 5, 0]]],
     ['decorated Current Phase field', { body: ['Current Phase: 2 of 5 (Beta)'] }, ALPHA_BETA],
     ['bold Current Phase value', { body: ['Current Phase: **2** of 5'] }, ALPHA_BETA],
     ['project-code directory names', { body: ['Phase: 02'] }, [['CK-01-alpha', 1], ['CK-02-beta', 3]]],
