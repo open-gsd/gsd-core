@@ -238,7 +238,8 @@ node gsd-tools.cjs state prune --keep-recent-quick N [--keep-recent K] [--dry-ru
   like any other. `0` archives every row. It works on the table `quick-tasks-append` writes to (the first Quick Tasks
   section with a recognized schema); other suffixed Quick Tasks sections, such as an older `(v1.0)` table, are left
   alone. A `/gsd-quick` task whose row moved still counts as recorded: `/gsd-quick resume` looks in the archive as
-  well. `quick-tasks-append` checks only STATE.md, so running it by hand for that task adds a row again. It needs no
+  well. Only a missing file counts as "no row" there: when STATE.md or the archive exists but cannot be read,
+  `init quick --resume` exits 1 with the file name and the error code. `quick-tasks-append` checks only STATE.md, so running it by hand for that task adds a row again. It needs no
   phase position. Given alone, only the quick part runs; given with `--keep-recent`, both run in one archive block and
   one STATE.md write, and a phase cutoff of 0 or less skips only the phase part. A run without a phase part leaves the
   `progress.*` frontmatter as it is. A STATE.md without a Quick Tasks section has nothing to prune there (exit 0).
@@ -255,7 +256,8 @@ node gsd-tools.cjs state prune --keep-recent-quick N [--keep-recent K] [--dry-ru
   cutoff it now covers). A retry with the same option set that prunes less than the interrupted run, in no part more
   and in at least one part less (a smaller phase cutoff, that is a larger `--keep-recent`, or a larger N), finishes
   the interrupted run at its options when that block's phase cutoff is not above the current phase and the prune at
-  those options equals that block exactly, and reports them; with any other options it appends its whole prune, so
+  those options equals that block exactly, and reports them (without `--keep-recent-quick` only the cutoff:
+  `cutoff_phase` is then the interrupted run's and `keep_recent` the value given); with any other options it appends its whole prune, so
   rows may then appear twice but none is lost.
 - **Refusals (exit 1, nothing written).** `--keep-recent-quick` refuses while any
   `.planning/quick-batches/*/BATCH.json` has a `pending` item, or whose manifest cannot be read (a FIFO, device or
@@ -268,14 +270,15 @@ node gsd-tools.cjs state prune --keep-recent-quick N [--keep-recent K] [--dry-ru
   of losing a row) until the batch is finished, resumed or removed. It refuses as well when the Quick Tasks section is
   not a table GSD can address, or when a blank line or other text splits the table's rows, since the rows after the
   gap would not be counted (`quick_table_unrecognized`; `gsd-tools quick-tasks-migrate` converts a legacy table, and
-  removing the gap repairs a split one). A real run checks the batches and moves the rows while holding the planning
+  removing the gap repairs a split one). `quick-tasks-append` still accepts a split table and adds its row below the
+  last one, so after the repair the rows stand in append order. A real run checks the batches and moves the rows while holding the planning
   lock that `quick-batch` holds when it writes a row or a manifest, so no batch starts or records a row in between; a
   `quick-batch` command waits for the prune.
 - **Output.** `{ pruned, cutoff_phase, keep_recent, sections: [{ section, entries_archived }], total_archived,
   archive_file }`; `--dry-run` reports `dry_run: true`, `entries_would_archive` and `total_would_archive` and writes
-  nothing. With `--keep-recent-quick` the result also carries `keep_recent_quick` (the N applied, which is an
-  interrupted run's N when the run completed it), `cutoff_phase` is `null` when no phase part ran and `keep_recent`
-  is `null` without `--keep-recent`; the quick rows appear in `sections` as `Quick Tasks Completed`. `--raw` prints
+  nothing. With `--keep-recent-quick` the result also carries `keep_recent_quick`; `cutoff_phase`, `keep_recent` and
+  `keep_recent_quick` are the options applied, which are an interrupted run's when the run completed it.
+  `cutoff_phase` is `null` when no phase part ran and `keep_recent` is `null` without `--keep-recent`; the quick rows appear in `sections` as `Quick Tasks Completed`. `--raw` prints
   `true` or `false` (whether anything was, or would be, archived).
 
 ### State Snapshot
@@ -2236,8 +2239,10 @@ node gsd-tools.cjs quick-tasks-append --task "<description>"
 node gsd-tools.cjs quick-tasks-append --task "<description>" --quick-id <id> --slug <slug>
 node gsd-tools.cjs quick-tasks-append --task "<description>" --directory "[<id>-<slug>](./quick/<id>-<slug>/)"
 # All four flags are optional. Omit them (as `fast.md` does, having neither an id nor a task
-# directory) and the emitted row is byte-identical to the pre-#3356 behavior. `--directory` wins
-# outright when given; otherwise `--quick-id` + `--slug` together derive the permalink.
+# directory) and the row has an em-dash `Directory` and a numeric `#`: one more than the larger of the
+# row count and the highest all-digit `#` in the table (#6389). `--directory` wins outright when given;
+# otherwise `--quick-id` + `--slug` together derive the permalink. The row goes below the table's last
+# row; when a blank line or other text splits the table, the rows below the gap count as its rows.
 # --status (#4906 Phase 3, #4958) writes the Status column on a table that has one (the
 # $VALIDATE_MODE row shape workflows/quick.md renders) — omitted, the Status cell falls back to
 # `appendQuickTaskRow`'s own '—' default, unchanged for every caller that never sets it:
