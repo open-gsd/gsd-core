@@ -34,8 +34,7 @@ import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from
 import type { GateResult } from './gate-verdict.cjs';
 import { resolvePhaseDir } from './gate-phase-context.cjs';
 import { readDirEvidence, readPlanSetEvidence, readTextEvidence } from './gate-evidence.cjs';
-import type { RecordedCommit } from './gate-evaluation-scope.cjs';
-import type { GitRunner } from './gate-evaluation-scope.cjs';
+import type { RecordedCommit, GitRunner } from './gate-evaluation-scope.cjs';
 import { resolveEvaluationScope, commitIsAncestor, recordedPlanCommits, auditSkipDetail, subjectKind } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
@@ -196,15 +195,17 @@ function unreadableReview(phase: string, tddPlans: number, unreadable: Unreadabl
 
 /**
  * The recorded evidence of one plan (#5354): `red` when the table has its `test(...)`, and the plans (itself or a
- * dependent, #4867) whose GREEN the table holds. `ship.md` pairs a `test:` with the next implementation commit of
- * any plan, so row order across plans is not commit order: only an unpaired GREEN listed before the RED is early.
+ * dependent, #4867) whose GREEN the table lists after it: in the RED's row or a later one. `early` means a RED and
+ * a GREEN are recorded but no GREEN follows the RED.
  */
-function recordedEvidence(planId: string, recorded: readonly RecordedCommit[]): { red: boolean; refactor: boolean; greenBy: string[] } {
+function recordedEvidence(planId: string, recorded: readonly RecordedCommit[]): { red: boolean; refactor: boolean; early: boolean; greenBy: string[] } {
   const redAt = recorded.findIndex((c) => c.planId === planId && c.kind === 'test');
-  const greens = redAt < 0 ? [] : recorded.filter((c, at) => GREEN_KINDS.includes(c.kind) && (c.paired || at > redAt));
+  const isGreen = (c: RecordedCommit): boolean => GREEN_KINDS.includes(c.kind);
+  const greens = redAt < 0 ? [] : recorded.slice(redAt + 1).filter(isGreen);
   return {
     red: redAt >= 0,
     refactor: recorded.some((c) => c.planId === planId && c.kind === 'refactor'),
+    early: redAt >= 0 && greens.length === 0 && recorded.some(isGreen),
     greenBy: [...new Set(greens.map((c) => c.planId))].sort(),
   };
 }
@@ -357,19 +358,20 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     if (read?.kind === 'unreadable') notes.push({ planId, input: TDD_UNREAD.AUDIT_RECORD, detail: read.reason });
     if (read?.kind === 'found') for (const skipped of read.value.skipped) notes.push({ planId, input: TDD_UNREAD.AUDIT_INPUT, detail: auditSkipDetail(skipped) });
     const recordPass = record !== undefined && record.greenBy.length > 0;
-    // Both commit kinds exist but no GREEN follows a RED: its own reason. A row that fails for a
-    // missing commit keeps the exact shape it always had (`missing` already says why).
+    // Both commit kinds exist, live or recorded, but no GREEN follows a RED: its own reason. A row that fails
+    // for a missing commit keeps the exact shape it always had (`missing` already says why).
+    const early = !recordPass && (record?.early ?? false);
     const status = passed || recordPass ? TDD_ROW_STATUS.PASS : TDD_ROW_STATUS.FAIL;
-    const reason = status === TDD_ROW_STATUS.FAIL && missing.length === 0 ? TDD_ROW_REASON.GREEN_BEFORE_RED : undefined;
+    const reason = status === TDD_ROW_STATUS.FAIL && (early || missing.length === 0) ? TDD_ROW_REASON.GREEN_BEFORE_RED : undefined;
     const suppliers = recordPass ? (record.greenBy.includes(planId) ? [] : record.greenBy) : greenFrom;
 
     rows.push({
       planId,
-      red: recordPass || red,
+      red: recordPass || early || red,
       green: recordPass || green,
       refactor: refactor || (record?.refactor ?? false),
       status,
-      missing: recordPass ? [] : missing,
+      missing: recordPass || early ? [] : missing,
       ...(reason ? { reason } : {}),
       ...(suppliers.length > 0 ? { greenFrom: suppliers } : {}),
       ...(status === TDD_ROW_STATUS.FAIL && acceptedDeviations.has(planId) ? { deviationAccepted: true as const } : {}),

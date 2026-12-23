@@ -343,9 +343,11 @@ Records are separated by `\x1e`; the fields inside each are `\x1f`-separated —
 
 Pair commits by their conventional-commit type (the `type:` prefix of the subject):
 
-- A `test:` commit is the RED row. Pair it with the next following **implementation** commit — a `feat:` or `fix:` — as its **Impl commit** (the GREEN step), skipping over any intervening `refactor:`, `docs:`, or `chore:` commits so they are never mistaken for the GREEN step.
+- A `test:` commit is the RED row. Its **Impl commit** (the GREEN step) is a following **implementation** commit — a `feat:` or `fix:` — skipping over any intervening `refactor:`, `docs:`, or `chore:` commits.
+- Pair `test(<plan>):` with the next implementation commit of that plan. Finish all same-plan pairs first. A test still without one takes the next commit of a dependent: one that lists it in `depends_on`, directly or through a chain. A `test:` with no scope takes only an unscoped commit.
+- Each implementation commit fills one row. Keep rows in the commit order of their first commit: `tdd.review-checkpoint` counts a GREEN only in the RED's row or a later one.
 - A `refactor:`, `docs:`, or `chore:` commit that is not consumed as an Impl pairing is a standalone row with Impl commit `—`.
-- A `feat:`/`fix:` commit with no preceding unpaired `test:` is a standalone row.
+- A `feat:`/`fix:` commit that no `test:` row took is a standalone row.
 
 Surface each commit's `gate-status:` value, normalized to exactly one of `skill`, `fallback`, `exempt`, or `missing` — never the raw trailer text. A commit whose trailer is absent, whose value is none of the first three, or which carries more than one `gate-status:` trailer (ambiguous) is counted as **missing** and still listed. This section is informational; it never blocks the ship.
 
@@ -375,7 +377,7 @@ After every other section — including any configured `pr_body_sections` — em
 gate-status: skill=2, fallback=1, exempt=1, missing=0
 ```
 
-Use the exact key order `skill=`, `fallback=`, `exempt=`, `missing=` so downstream tooling parses it stably. Keeping it last means a GitHub squash-merge that defaults its commit message to the PR description carries the aggregate into `${BASE_BRANCH}`, preserving the audit footprint in `git log` after the PR branch is deleted. (Best-effort: it depends on the repo's squash-message default; the in-body `## TDD Audit` section is the source of truth regardless.)
+Use the exact key order `skill=`, `fallback=`, `exempt=`, `missing=` so downstream tooling parses it stably. Keeping it last means a GitHub squash-merge that defaults its commit message to the PR description carries the aggregate into `${BASE_BRANCH}`, preserving the audit footprint in `git log` after the PR branch is deleted. (Best-effort: the squash commit carries the trailer and the `## TDD Audit` section only when its message is the PR description. `tdd.review-checkpoint` reads commit messages only, so another squash message loses the record.)
 </step>
 
 <step name="create_pr">
@@ -396,7 +398,7 @@ gh pr create \
 
 If `--draft` flag was passed: add `--draft`.
 
-Report: "PR #{number} created: {url}"
+Report: "PR #{number} created: {url}". When the body has a `## TDD Audit` section, add: "Squash-merge with the PR description as the commit message, or `tdd.review-checkpoint` loses this record."
 </step>
 
 <step name="optional_review">
