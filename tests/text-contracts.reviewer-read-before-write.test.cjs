@@ -15,16 +15,17 @@ const textContracts = require('../scripts/static-checks/text-contracts.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const CONTRACT = 'reviewer-read-before-write';
-const COPIES = ['agents/gsd-code-reviewer.md', 'agents/gsd-code-reviewer.compact.md', 'pi/package-agents/gsd-code-reviewer.md'];
+const { REVIEWER_COPIES: COPIES } = require('../scripts/reviewer-copies-helpers.cjs');
 const GUARDED = ['Read it first, then Write over it', 'return its error as your result'];
 
 function copyOfRepoFiles(t) {
   const root = createTempDir('gsd-reviewer-read-before-write-contract-');
   t.after(() => cleanup(root));
-  const dir = path.join(root, 'contracts');
+  // the contract requires its helper as '../../<name>', so the copy keeps the scripts/ layout
+  const dir = path.join(root, 'scripts', 'static-checks', 'text-contracts');
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(path.join(REPO_ROOT, 'scripts', 'static-checks', 'text-contracts', `${CONTRACT}.cjs`), path.join(dir, `${CONTRACT}.cjs`));
-  for (const rel of COPIES) {
+  for (const rel of [...COPIES, 'scripts/reviewer-copies-helpers.cjs']) {
     const abs = path.join(root, ...rel.split('/'));
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.copyFileSync(path.join(REPO_ROOT, ...rel.split('/')), abs);
