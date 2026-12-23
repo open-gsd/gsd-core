@@ -31,6 +31,13 @@ describe('gsd-secret-read-guard: xargs and find actions run a command (#6147)', 
     denied(`sh -c '${G}'`);
   });
 
+  test('a + that does not follow {} is a word of the find action', () => {
+    denied('find . -maxdepth 0 -exec claude + --agent gsd-debugger -p x \\;');
+    denied('find . -exec claude -p + --agent gsd-debugger \\;');
+    denied("find . -exec sh + -c 'cat .env' \\;", { code: 'secret-read' });
+    allowed('find . -exec echo + claude --agent gsd-debugger -p x \\;');
+  });
+
   test('commands that do not launch the debugger stay allowed', () => {
     allowed('echo x | xargs claude -p x');
     allowed('find . -exec claude --agent other -p x \\;');
@@ -66,7 +73,7 @@ describe('gsd-secret-read-guard: xargs and find actions run a command (#6147)', 
   test('both scans find the command xargs runs behind the same options', () => {
     for (const flag of XARGS_FLAGS) {
       denied(`echo x | xargs ${flag} ${run(flag, G)}`);
-      denied(`echo x | xargs ${flag} cat .env`, { code: 'secret-read' });
+      denied(`echo x | xargs ${flag} sh -c 'cat .env'`, { code: 'secret-read' });
       allowed(`echo x | xargs ${flag} ${run(flag, 'claude -p x')}`);
     }
   });

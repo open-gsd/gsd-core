@@ -9363,14 +9363,14 @@ function findXargsShellScriptRead(script, replaceStr, upstream, depth) {
 // scanShellInterpreter, so `find . -exec sh -c 'cat .env' \;` reads its script. An action whose command is not a
 // shell needs nothing more: its operands are already find's operands, which the ordinary check reads.
 const FIND_ACTIONS = new Set(['-exec', '-execdir', '-ok', '-okdir']);
-// The words of each action's command, up to its `;` or `+`; the debugger check reads them too (#6147).
+// The words of each action's command, up to its `;` or `{} +`; the debugger check reads them too (#6147).
 function findActionCommands(operands) {
   const actions = [];
   for (let i = 0; i < operands.length; i++) {
     if (!FIND_ACTIONS.has(operands[i].text)) continue;
     const action = [];
     let j = i + 1;
-    while (j < operands.length && operands[j].text !== ';' && operands[j].text !== '+') action.push(operands[j++]);
+    while (j < operands.length && operands[j].text !== ';' && !(operands[j].text === '+' && operands[j - 1].text === '{}')) action.push(operands[j++]);
     i = j;
     actions.push(action);
   }
