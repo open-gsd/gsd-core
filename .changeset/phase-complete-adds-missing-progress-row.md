@@ -1,5 +1,5 @@
 ---
 type: Fixed
-pr: 0
+pr: 7332
 ---
 **`phase complete` now records the phase in the Progress table when its row is missing** — a phase with no row completed without one, so progress and the milestone percent stayed short. The row is now appended in phase order with its name, plan count, `Complete` and the date; when it cannot be placed, the result says `progress_table: "not updated"` with a warning. A ROADMAP.md without a Progress table, or whose table has no `Phase` column or delimiter row, is left without one and gets no warning. Progress counts now also read hand-written rows: `Phase 3: Name`, `**3.** Name`, `[3. Name](#p3)` and `Phase 3 (deferred)` are all phase 3, and `3A` is its own phase. A cell written as `3) Name`, which `phase complete` cannot find, is no longer counted. `phase remove` deletes the removed phase's row and renumbers the later rows and decimal phases to match the headings and directories; removing a `milestone-prefixed` phase such as `3-01` renumbers nothing. All directory renames are now planned first and run in ascending order, so `phase remove 1` no longer fails with `ENOTEMPTY` half-way, and a name already taken refuses before anything is deleted. (#6643)
