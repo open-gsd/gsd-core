@@ -574,6 +574,18 @@ describe('#6530 hasLegacyQuickTaskRow', () => {
     assert.equal(hasLegacyQuickTaskRow(crlf, '20250101', DIR), true);
   });
 
+  test('a row in a frontmatter table, or in a table of the section after it, is no answer', () => {
+    const table = quickTasksTable([['20250101', directoryCell('link', DIR)]]);
+    const rows = table.slice(table.indexOf('|'));
+    for (const state of [
+      `---\n${table}---\n\n# STATE\n`,
+      `# STATE\n\n## Quick Tasks Completed\n\nNone yet.\n\n## Notes\n\n${rows}`,
+    ]) {
+      assert.equal(hasLegacyQuickTaskRow(state, '20250101', DIR), false);
+      assert.equal(hasQuickTaskRow(state, '20250101'), false);
+    }
+  });
+
   test('(control) a row naming the directory under another # does not match', () => {
     assert.equal(hasLegacyQuickTaskRow(doc([['20250102', directoryCell('link', DIR)]]), '20250101', DIR), false);
   });

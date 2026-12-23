@@ -31,7 +31,8 @@ const {
   createOk,
 } = require('./helpers/quick-batch-modes.cjs');
 const quickBatch = require('../gsd-core/bin/lib/quick-batch.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { parseMarkdownTable } = require('../gsd-core/bin/lib/markdown-table.cjs');
+const { collectSections, tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── helpers ──────────────────────────────────────────────────────────────
@@ -283,12 +284,12 @@ describe('#6532: the mode rules hold for arbitrary mode arrays', () => {
         const { stored, batchId } = batches[i];
         const r = quickBatch.resolveBatchModes(stubProjectContext(dir), batchId, flags);
         if (stored === null) {
-          assert.deepEqual(r, { ok: true, value: { modes: flags, stored: false } });
+          assert.deepEqual(r, { ok: true, value: { modes: flags, stored: false, scope: null } });
           return;
         }
         const accept = flags.length === 0 || sameSet(flags, stored);
         assert.equal(r.ok, accept, `stored ${JSON.stringify(stored)}, flags ${JSON.stringify(flags)}`);
-        if (accept) assert.deepEqual(r.value, { modes: stored, stored: true });
+        if (accept) assert.deepEqual(r.value, { modes: stored, stored: true, scope: null });
         else assert.equal(r.field, 'options.modes');
       }), { examples });
     });
@@ -422,12 +423,12 @@ const HEAD_A = 'a'.repeat(40);
 const HEAD_B = 'b'.repeat(40);
 
 /** A gsd-tools call in workstream `ws` (null: none), with typed errors. */
-function inScope(dir, ws, args) {
-  return runGsdTools([...(ws === null ? [] : [`--ws=${ws}`]), '--json-errors', ...args, '--raw'], dir);
+function inScope(dir, ws, args, env = {}) {
+  return runGsdTools([...(ws === null ? [] : [`--ws=${ws}`]), '--json-errors', ...args, '--raw'], dir, env);
 }
 
-function okIn(dir, ws, args) {
-  const r = inScope(dir, ws, args);
+function okIn(dir, ws, args, env = {}) {
+  const r = inScope(dir, ws, args, env);
   assert.ok(r.success, `${args.join(' ')} failed: ${r.error}`);
   return JSON.parse(r.output);
 }
@@ -460,9 +461,18 @@ function completeArgs(batchId, quickId) {
   return ['quick-batch', 'complete', '--batch', batchId, '--quick-id', quickId, '--description', 'first task', '--date', '2026-12-22', '--commit', 'abc1234'];
 }
 
-/** Rows of the Quick Tasks table that name `quickId`. */
+/** The parsed table of each Quick Tasks Completed section of a STATE.md. */
+function quickTaskTables(file) {
+  return collectSections(fs.readFileSync(file, 'utf8'), (h) => h.text === 'Quick Tasks Completed').map((section) => {
+    const table = parseMarkdownTable(section.body);
+    assert.equal(table.ok, true, table.reason);
+    return table.value;
+  });
+}
+
+/** Rows of the Quick Tasks tables that name `quickId`. */
 function rowsFor(file, quickId) {
-  return splitLines(fs.readFileSync(file, 'utf8')).filter((l) => l.startsWith(`| ${quickId} |`));
+  return quickTaskTables(file).flatMap((table) => table.rows).filter((row) => row['#'] === quickId);
 }
 
 describe('#6532: a batch started with --ws before the steps forwarded it', () => {
@@ -476,7 +486,9 @@ describe('#6532: a batch started with --ws before the steps forwarded it', () =>
       const file = batchFile(dir, home, batchId);
       const fooState = fs.readFileSync(path.join(scopeRoot(dir, 'foo'), 'STATE.md'));
 
-      assert.deepEqual(okIn(dir, 'foo', ['query', 'init.quick-batch', '--resume', batchId, '--validate']).modes, ['validate']);
+      const init = okIn(dir, 'foo', ['query', 'init.quick-batch', '--resume', batchId, '--validate']);
+      assert.deepEqual(init.modes, ['validate']);
+      assert.ok(fs.existsSync(path.join(init.quick_batches_dir, batchId, 'BATCH.json')), 'init names the directory that holds the batch');
       const resumed = okIn(dir, 'foo', ['quick-batch', 'resume', '--batch', batchId, '--current-base-revision', HEAD_A]);
       const [first] = resumed.eligible;
       okIn(dir, 'foo', ['quick-batch', 'update', '--batch', batchId, '--head-revision', HEAD_B]);
@@ -546,6 +558,101 @@ describe('#6532: a batch with stored modes belongs to the scope it was created i
     });
   }
 
+  /** Does what a refusal's `root_access` says; returns the environment to run in. */
+  function followRootAccess(dir, access, env) {
+    const next = { ...env };
+    for (const key of access.unset_env) delete next[key];
+    if (access.clear_argv) assert.ok(runGsdTools(access.clear_argv, dir, next).success);
+    if (access.remove_file) fs.unlinkSync(access.remove_file);
+    return next;
+  }
+
+  const SESSION = { GSD_SESSION_KEY: 'gsd-6532-root-access' };
+  const activate = (env) => (dir) => assert.ok(runGsdTools(['workstream', 'set', 'foo'], dir, env).success);
+  for (const [label, ws, env, setUp, steps] of [
+    ['--ws alone', 'foo', {}, [], []],
+    ['the shared pointer', null, {}, [activate({})], ['clear_argv']],
+    ['the session\'s own pointer', null, SESSION, [activate(SESSION)], ['clear_argv']],
+    ['the shared pointer, which a session inherits', null, SESSION, [activate({})], ['remove_file']],
+    ['the session\'s own pointer over a shared one', null, SESSION, [activate({}), activate(SESSION)], ['clear_argv', 'remove_file']],
+    ['GSD_WORKSTREAM', null, { GSD_WORKSTREAM: 'foo' }, [], []],
+    ['GSD_WORKSTREAM over the shared pointer', null, { GSD_WORKSTREAM: 'foo' }, [activate({})], ['clear_argv']],
+    ['--ws over GSD_WORKSTREAM and both pointers', 'foo', { ...SESSION, GSD_WORKSTREAM: 'bar' }, [activate({}), activate(SESSION)], ['clear_argv', 'remove_file']],
+  ]) {
+    test(`the steps to a root batch open it when the workstream comes from ${label}`, (t) => {
+      const dir = workstreamProject(t, 'foo', 'bar');
+      okIn(dir, null, ['workstream', 'set', '--clear']);
+      const batchId = createIn(dir, null, { modes: ['validate'] });
+      for (const step of setUp) step(dir);
+
+      const resume = ['quick-batch', 'resume', '--batch', batchId];
+      const init = ['query', 'init.quick-batch', '--resume', batchId];
+      const { batch_locations: locations, root_access: access } = errorPayload(inScope(dir, ws, resume, env));
+      assert.deepEqual(locations, [null]);
+      assert.ok(access, 'the refusal carries the steps as data');
+      assert.deepEqual(errorPayload(inScope(dir, ws, init, env)).root_access, access);
+      assert.deepEqual(access.unset_env, ['GSD_WORKSTREAM']);
+      assert.deepEqual(Object.keys(access).filter((key) => key !== 'unset_env').sort(), steps, 'only the steps this run needs');
+
+      const next = followRootAccess(dir, access, env);
+      assert.deepEqual(okIn(dir, null, init, next).modes, ['validate']);
+      assert.equal(okIn(dir, null, resume, next).manifest.batch_id, batchId);
+    });
+  }
+
+  // --ws and GSD_WORKSTREAM win before the pointer is read, so a run can get this far with a marker that cannot be read.
+  function unreadableMarker(t, options) {
+    const dir = workstreamProject(t, 'foo');
+    okIn(dir, null, ['workstream', 'set', '--clear']);
+    const batchId = createIn(dir, null, options);
+    fs.mkdirSync(path.join(dir, '.planning', 'active-workstream'));
+    return { dir, resume: ['quick-batch', 'resume', '--batch', batchId] };
+  }
+
+  test('(control) a marker that cannot be read does not stop --ws from finding an older root batch', (t) => {
+    const { dir, resume } = unreadableMarker(t, undefined);
+    assert.equal(okIn(dir, 'foo', resume).eligible.length, 2);
+  });
+
+  test('a marker that cannot be read is in the way of a run without --ws', (t) => {
+    const { dir, resume } = unreadableMarker(t, { modes: [] });
+    const { root_access: access } = errorPayload(inScope(dir, 'foo', resume, SESSION));
+    assert.ok(access.remove_file, 'the marker is one of the steps');
+    fs.rmdirSync(access.remove_file);
+    assert.equal(okIn(dir, null, resume, SESSION).eligible.length, 2);
+  });
+
+  test('a batch of another workstream needs no step to the root', (t) => {
+    const dir = workstreamProject(t, 'foo', 'bar');
+    const batchId = createIn(dir, 'bar', { modes: [] });
+    assert.equal('root_access' in errorPayload(inScope(dir, 'foo', ['quick-batch', 'resume', '--batch', batchId])), false);
+  });
+
+  for (const [label, corrupt, field] of [
+    ['not JSON', () => '{', undefined],
+    ['an invalid options.modes', (text) => JSON.stringify({ ...JSON.parse(text), options: { modes: ['bogus'] } }), 'options.modes'],
+    ['an unknown schema_version', (text) => JSON.stringify({ ...JSON.parse(text), schema_version: 99 }), undefined],
+  ]) {
+    for (const [from, home] of [['foo', null], ['foo', 'bar'], [null, 'bar']]) {
+      test(`a batch that does not load is refused with that failure and its place: ${label}, in ${home ?? 'the root'}, opened from ${from ?? 'the root'}`, (t) => {
+        const dir = workstreamProject(t, 'foo', 'bar');
+        okIn(dir, null, ['workstream', 'set', '--clear']);
+        const batchId = createIn(dir, home, { modes: ['validate'] });
+        const file = batchFile(dir, home, batchId);
+        fs.writeFileSync(file, corrupt(fs.readFileSync(file, 'utf8')));
+        const before = planningSnapshot(dir);
+        for (const args of [['query', 'init.quick-batch', '--resume', batchId], ['quick-batch', 'resume', '--batch', batchId]]) {
+          const there = errorPayload(inScope(dir, home, args));
+          const payload = errorPayload(inScope(dir, from, args));
+          assert.equal(payload.load_error, there.message, 'the failure is the one its own scope reports');
+          assert.equal(payload.field, field);
+          assert.deepEqual(payload.batch_locations, [home]);
+        }
+        assert.deepEqual(planningSnapshot(dir), before);
+      });
+    }
+  }
+
   test('an id that is nowhere names no place', (t) => {
     const dir = workstreamProject(t, 'foo');
     const payload = errorPayload(inScope(dir, 'foo', ['quick-batch', 'resume', '--batch', '260101-zzz']));
@@ -576,8 +683,7 @@ describe('#6532: quick-batch complete in a STATE.md without a Quick Tasks Comple
     // The next item, and a repeat of the first, use the section that is there now.
     okIn(dir, 'foo', completeArgs(batchId, items[1].quick_id));
     assert.equal(okIn(dir, 'foo', completeArgs(batchId, items[0].quick_id)).appended, false);
-    const text = fs.readFileSync(state, 'utf8');
-    assert.equal(splitLines(text).filter((l) => l === '### Quick Tasks Completed').length, 1);
+    assert.equal(quickTaskTables(state).length, 1);
     assert.equal(rowsFor(state, items[0].quick_id).length, 1);
     assert.equal(rowsFor(state, items[1].quick_id).length, 1);
   });
@@ -591,10 +697,12 @@ describe('#6532: quick-batch complete in a STATE.md without a Quick Tasks Comple
     const { items } = completeFirst(dir, 'foo');
     const text = fs.readFileSync(state, 'utf8');
     assert.ok(text.startsWith(head) && text.endsWith(tail));
-    const added = text.slice(head.length, text.length - tail.length);
-    assert.deepEqual(splitLines(added).map((l) => l.split(' | ')[0]), [
-      '', '### Quick Tasks Completed', '', '| #', '|---|-------------|------|--------|-----------|', `| ${items[0].quick_id}`, '',
+    assert.deepEqual(tokenizeHeadings(text).map((h) => [h.level, h.text]), [
+      [1, 'Project State'], [3, 'Blockers/Concerns'], [3, 'Quick Tasks Completed'], [2, 'Session Continuity'],
     ]);
+    const [table] = quickTaskTables(state);
+    assert.deepEqual(table.columns, ['#', 'Description', 'Date', 'Commit', 'Directory']);
+    assert.deepEqual(table.rows.map((row) => row['#']), [items[0].quick_id]);
   });
 
   test('a scope with no STATE.md is still refused, and the item stays open', (t) => {
@@ -605,6 +713,54 @@ describe('#6532: quick-batch complete in a STATE.md without a Quick Tasks Comple
     const { items } = JSON.parse(fs.readFileSync(batchFile(dir, 'foo', batchId), 'utf8'));
     assert.equal(errorPayload(inScope(dir, 'foo', completeArgs(batchId, items[0].quick_id))).reason, 'usage');
     assert.deepEqual(planningSnapshot(dir), before);
+  });
+});
+
+describe('#6532: only a row of the Quick Tasks section counts as the item\'s row', () => {
+  const TABLE = '| # | Description | Date | Commit | Directory |\n|---|---|---|---|---|\n';
+  const row = (id) => `| ${id} | first task | 2026-12-22 | abc1234 | x |\n`;
+
+  /** A batch in `foo` whose STATE.md is `state(<first quick id>)`. */
+  function batchOver(t, state) {
+    const dir = workstreamProject(t, 'foo');
+    const batchId = createIn(dir, 'foo', { modes: [] });
+    const manifest = () => JSON.parse(fs.readFileSync(batchFile(dir, 'foo', batchId), 'utf8'));
+    const first = manifest().items[0].quick_id;
+    const file = path.join(scopeRoot(dir, 'foo'), 'STATE.md');
+    fs.writeFileSync(file, state(first));
+    return { dir, batchId, first, file, status: () => manifest().items[0].status };
+  }
+
+  for (const [label, body] of [
+    ['with a section', `# Project State\n\n### Quick Tasks Completed\n\n${TABLE}`],
+    ['without a section', '# Project State\n'],
+  ]) {
+    test(`a table in the frontmatter does not hold it: a STATE.md ${label}`, (t) => {
+      const frontmatter = (id) => `---\n### Quick Tasks Completed\n${TABLE}${row(id)}---\n\n`;
+      const b = batchOver(t, (id) => frontmatter(id) + body);
+      okIn(b.dir, 'foo', ['quick-batch', 'resume', '--batch', b.batchId]);
+      assert.equal(b.status(), 'pending', 'the resume takes nothing from the frontmatter');
+      assert.equal(okIn(b.dir, 'foo', completeArgs(b.batchId, b.first)).appended, true);
+      assert.equal(b.status(), 'complete');
+      const text = fs.readFileSync(b.file, 'utf8');
+      assert.ok(text.startsWith(frontmatter(b.first)));
+      assert.equal(rowsFor(b.file, b.first).length, 2, 'the frontmatter line and the new row');
+      assert.equal(okIn(b.dir, 'foo', completeArgs(b.batchId, b.first)).appended, false);
+    });
+  }
+
+  test('a table of the section after it does not hold it', (t) => {
+    const b = batchOver(t, (id) => `# Project State\n\n### Quick Tasks Completed\n\nNone yet.\n\n## Notes\n\n${TABLE}${row(id)}`);
+    const before = planningSnapshot(b.dir);
+    okIn(b.dir, 'foo', ['quick-batch', 'resume', '--batch', b.batchId]);
+    assert.equal(errorPayload(inScope(b.dir, 'foo', completeArgs(b.batchId, b.first))).reason, 'usage');
+    assert.deepEqual(planningSnapshot(b.dir), before, 'a section without a table is refused, not taken as done');
+  });
+
+  test('(control) a row in an older milestone\'s section holds it', (t) => {
+    const b = batchOver(t, (id) => `# Project State\n\n### Quick Tasks Completed (v2)\n\n${TABLE}\n### Quick Tasks Completed (v1)\n\n${TABLE}${row(id)}`);
+    assert.equal(okIn(b.dir, 'foo', completeArgs(b.batchId, b.first)).appended, false);
+    assert.equal(b.status(), 'complete');
   });
 });
 

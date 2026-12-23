@@ -25,6 +25,7 @@ const {
 } = require('./helpers.cjs');
 const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { writeTasks, manifestPath, readManifest, createOk } = require('./helpers/quick-batch-modes.cjs');
 
@@ -33,6 +34,8 @@ const WORKFLOW_PATH = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'quick-batch
 const STEPS_DIR = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'quick-batch', 'steps');
 const BATCH_INIT_PATH = path.join(STEPS_DIR, 'batch-init.md');
 const RESUME_MODE_PATH = path.join(STEPS_DIR, 'resume-mode.md');
+// What the blocks run: `node` is gsd-tools, `git` finds the checkout and the base revision.
+const SKIP = skipUnless('bash', 'node', 'git');
 
 // ─── helpers ──────────────────────────────────────────────────────────────
 
@@ -98,6 +101,12 @@ function initModesBlock(args = '') {
 const INIT_STUB = 'gsd_run() { case "$*" in *init.quick-batch*) printf \'%s\' "$QB_STUB_INIT" ;; esac; }';
 
 /**
+ * A `gsd_run` stand-in that writes the argv `init.quick-batch` got to `init-argv`, one NUL-terminated token each, and
+ * answers with an empty modes array, so the block runs to its end.
+ */
+const ARGV_STUB = `gsd_run() { case "$2" in init.quick-batch) printf '%s\\0' "$@" > init-argv; printf '%s' '{"modes":[]}' ;; esac; }`;
+
+/**
  * Runs quick-batch.md's init+modes block for a resume (or a new batch when `resumeId` is empty).
  * With `stubInit`, `init.quick-batch` prints that text instead of running the real gsd-tools.
  * `ws` is the workstream of a `--ws <name>` in the invocation's arguments.
@@ -128,7 +137,7 @@ const PRINT_BATCH = 'printf \'VAR:BATCH=%s\\n\' "$(printf \'%s\' "$QB_CREATE_JSO
 
 // ─── Item 1: batch-init.md passes the modes to create ───────────────────────
 
-describe('#6532 item 1, real bash (the shipped batch-init.md blocks run by a shell): create gets the parsed modes', () => {
+describe('#6532 item 1, real bash (the shipped batch-init.md blocks run by a shell): create gets the parsed modes', { skip: SKIP }, () => {
   for (const [label, createFence, listVars] of [
     ['a task file', TASK_FILE_CREATE, (dir) => ({ TASK_FILE: writeTasks(dir) })],
     [
@@ -166,9 +175,73 @@ describe('#6532 item 1, real bash (the shipped batch-init.md blocks run by a she
   }
 });
 
+// ─── A shell that did not get the variables ─────────────────────────────────
+
+describe('#6532, real bash (the shipped blocks run by a shell that lacks a variable): a missing mode stops the run', { skip: SKIP }, () => {
+  const INLINE_CREATE = ['quick-batch create', '"$INLINE_TASK_LIST"'];
+  const REACHED = 'printf \'VAR:REACHED=1\\n\'';
+  const without = (vars, name) => Object.fromEntries(Object.entries(vars).filter(([key]) => key !== name));
+  const BAD_MODES = [
+    ['no VALIDATE_MODE', { RESEARCH_MODE: 'false' }],
+    ['no RESEARCH_MODE', { VALIDATE_MODE: 'true' }],
+    ['neither', {}],
+    ['an empty VALIDATE_MODE', { VALIDATE_MODE: '', RESEARCH_MODE: 'false' }],
+    ['a VALIDATE_MODE that is no boolean', { VALIDATE_MODE: '$VALIDATE_MODE', RESEARCH_MODE: 'false' }],
+  ];
+
+  for (const [label, vars] of BAD_MODES) {
+    test(`batch-init.md creates no batch with ${label}`, (t) => {
+      const dir = createTempGitProject('gsd-6532-lost-modes-');
+      t.after(() => cleanup(dir));
+      const res = runBlocks(
+        t,
+        dir,
+        [extractBashFence(BATCH_INIT_PATH, ['QB_OPTIONS_JSON=']), REACHED, extractBashFence(BATCH_INIT_PATH, TASK_FILE_CREATE)],
+        { TASK_FILE: writeTasks(dir), ...vars },
+        [],
+      );
+      assert.notEqual(res.exitCode, 0);
+      assert.equal(res.values.REACHED, undefined, 'nothing after the block runs');
+      assert.notEqual(res.stderr, '', 'the coordinator is told');
+      assert.equal(fs.existsSync(path.join(dir, '.planning', 'quick-batches')), false);
+    });
+  }
+
+  for (const [label, fence, listVars] of [
+    ['a task file', TASK_FILE_CREATE, (dir) => ({ TASK_FILE: writeTasks(dir) })],
+    ['an inline list', INLINE_CREATE, (dir) => ({
+      INLINE_TASK_LIST: '- first task\n- second task', quick_dir: path.join(dir, '.planning', 'quick'),
+    })],
+  ]) {
+    test(`(control) create refuses ${label} when the block that sets QB_OPTIONS_JSON ran in another shell`, (t) => {
+      const dir = createTempGitProject('gsd-6532-lost-options-');
+      t.after(() => cleanup(dir));
+      const res = runBlocks(t, dir, [launcherBlock(), extractBashFence(BATCH_INIT_PATH, fence)], listVars(dir), ['QB_CREATE_RC']);
+      assert.match(res.values.QB_CREATE_RC, /^[1-9]\d*$/, res.stderr);
+      assert.equal(fs.existsSync(path.join(dir, '.planning', 'quick-batches')), false);
+    });
+  }
+
+  const ALL = { VALIDATE_MODE: 'true', RESEARCH_MODE: 'false', RESUME_BATCH_ID: '' };
+  for (const [label, vars] of [
+    ...BAD_MODES.map(([what, modes]) => [what, { RESUME_BATCH_ID: '', ...modes }]),
+    ['no RESUME_BATCH_ID, which a new batch sets empty', without(ALL, 'RESUME_BATCH_ID')],
+  ]) {
+    test(`the init block stops with ${label}`, (t) => {
+      const dir = createTempProject('gsd-6532-lost-flags-');
+      t.after(() => cleanup(dir));
+      const res = runBlocks(t, dir, [ARGV_STUB, initModesBlock(), REACHED], vars, []);
+      assert.notEqual(res.exitCode, 0);
+      assert.equal(res.values.REACHED, undefined);
+      assert.notEqual(res.stderr, '', 'the coordinator is told');
+      assert.equal(fs.existsSync(path.join(dir, 'init-argv')), false, 'init did not run with a lost flag');
+    });
+  }
+});
+
 // ─── Items 3-5: the resume block sets the variables from the stored modes ───
 
-describe('#6532 items 3-5, real bash (the shipped quick-batch.md init block run by a shell): a resume sets the mode variables from the stored modes', () => {
+describe('#6532 items 3-5, real bash (the shipped quick-batch.md init block run by a shell): a resume sets the mode variables from the stored modes', { skip: SKIP }, () => {
   test('a --validate batch resumed with no mode flags sets VALIDATE_MODE and loads verification-wave', (t) => {
     const dir = createTempProject('gsd-6532-resume-validate-');
     t.after(() => cleanup(dir));
@@ -203,7 +276,7 @@ describe('#6532 items 3-5, real bash (the shipped quick-batch.md init block run 
   });
 });
 
-describe('#6532 item 4, real bash (the shipped quick-batch.md init block run by a shell): a resume whose mode flags equal the stored set runs', () => {
+describe('#6532 item 4, real bash (the shipped quick-batch.md init block run by a shell): a resume whose mode flags equal the stored set runs', { skip: SKIP }, () => {
   for (const [stored, sections] of [
     [['research', 'validate'], ['research-phase', 'verification-wave']],
     [['validate'], ['verification-wave']],
@@ -230,7 +303,7 @@ describe('#6532 item 4, real bash (the shipped quick-batch.md init block run by 
 
 // ─── A batch in a workstream (`--ws <name>`) ───────────────────────────────
 
-describe('#6532, real bash (the shipped create, init and resume blocks run by a shell): a batch started with --ws', () => {
+describe('#6532, real bash (the shipped create, init and resume blocks run by a shell): a batch started with --ws', { skip: SKIP }, () => {
   /** A project with workstream `foo`, and the id of a `--validate` batch that batch-init.md's create block made with `--ws foo`. */
   function workstreamBatch(t) {
     const dir = createTempGitProject('gsd-6532-ws-');
@@ -307,7 +380,7 @@ describe('#6532, real bash (the shipped create, init and resume blocks run by a 
 
 // ─── What the coordinator sees ──────────────────────────────────────────────
 
-describe('#6532, real bash (the output of the shipped init block run by a shell): the coordinator is shown the modes', () => {
+describe('#6532, real bash (the output of the shipped init block run by a shell): the coordinator is shown the modes', { skip: SKIP }, () => {
   for (const stored of [[], ['validate'], ['research', 'validate']]) {
     test(`a flagless resume of a ${JSON.stringify(stored)} batch prints both values`, (t) => {
       const dir = createTempProject('gsd-6532-shown-');
@@ -322,7 +395,7 @@ describe('#6532, real bash (the output of the shipped init block run by a shell)
 
 // ─── A failed create reports its status ─────────────────────────────────────
 
-describe('#6532, real bash (the shipped batch-init.md create blocks run by a shell): QB_CREATE_RC is the status of create', () => {
+describe('#6532, real bash (the shipped batch-init.md create blocks run by a shell): QB_CREATE_RC is the status of create', { skip: SKIP }, () => {
   for (const [label, fence, listVars] of [
     ['a task file', TASK_FILE_CREATE, (dir, text) => {
       const file = path.join(dir, '.planning', 'tasks.md');
@@ -354,7 +427,7 @@ describe('#6532, real bash (the shipped batch-init.md create blocks run by a she
 
 // ─── Item 4: the block stops on a refused resume ────────────────────────────
 
-describe('#6532 item 4, real bash (the exit status of the shipped init block run by a shell): a resume whose flags differ stops the block', () => {
+describe('#6532 item 4, real bash (the exit status of the shipped init block run by a shell): a resume whose flags differ stops the block', { skip: SKIP }, () => {
   const cases = [
     ['a subset', ['research', 'validate'], ['--validate']],
     ['a superset', ['validate'], ['--validate', '--research']],
@@ -381,7 +454,7 @@ describe('#6532 item 4, real bash (the exit status of the shipped init block run
 
 // ─── Item 8: batches without stored modes keep the flag-derived variables ──
 
-describe('#6532, real bash (the shipped init block run by a shell): a batch without options.modes keeps the flag-derived variables', () => {
+describe('#6532, real bash (the shipped init block run by a shell): a batch without options.modes keeps the flag-derived variables', { skip: SKIP }, () => {
   test('no flags: nothing loaded; --validate: verification loaded', (t) => {
     const dir = createTempProject('gsd-6532-legacy-');
     t.after(() => cleanup(dir));
@@ -401,7 +474,7 @@ describe('#6532, real bash (the shipped init block run by a shell): a batch with
 
 // ─── A new batch (no --resume) ───────────────────────────────────────────────
 
-describe('#6532, real bash (the shipped init block run by a shell): a new batch sets the variables from its flags', () => {
+describe('#6532, real bash (the shipped init block run by a shell): a new batch sets the variables from its flags', { skip: SKIP }, () => {
   for (const [flags, modes] of [[[], []], [['--validate'], ['validate']], [['--research', '--validate'], ['research', 'validate']]]) {
     test(`flags ${JSON.stringify(flags)} -> modes ${JSON.stringify(modes)}`, (t) => {
       const dir = createTempProject('gsd-6532-new-');
@@ -416,7 +489,7 @@ describe('#6532, real bash (the shipped init block run by a shell): a new batch 
 
 // ─── An init without a modes array stops the block ──────────────────────────
 
-describe('#6532, real bash (the exit status of the shipped init block run by a shell): an init result without a modes array stops the block', () => {
+describe('#6532, real bash (the exit status of the shipped init block run by a shell): an init result without a modes array stops the block', { skip: SKIP }, () => {
   for (const [label, stubInit] of [
     ['a JSON init that omits modes', '{"section_manifest":{"included":[]},"quick_dir":".planning/quick"}'],
     ['init output that is not JSON', 'not json\n{"modes":["validate"]}'],
@@ -431,7 +504,7 @@ describe('#6532, real bash (the exit status of the shipped init block run by a s
   }
 });
 
-describe('#6532, real bash (the shipped init block run by a shell): init\'s modes replace the flag variables', () => {
+describe('#6532, real bash (the shipped init block run by a shell): init\'s modes replace the flag variables', { skip: SKIP }, () => {
   test('flags that init does not return as modes are off', (t) => {
     const dir = createTempProject('gsd-6532-replace-');
     t.after(() => cleanup(dir));
@@ -446,13 +519,7 @@ describe('#6532, real bash (the shipped init block run by a shell): init\'s mode
 
 const HOSTILE_RESUME_ID = 'x $(touch pwned) ; touch pwned2';
 
-/**
- * A `gsd_run` stand-in that writes the argv `init.quick-batch` got to `init-argv`, one NUL-terminated token each, and
- * answers with an empty modes array, so the block runs to its end.
- */
-const ARGV_STUB = `gsd_run() { case "$2" in init.quick-batch) printf '%s\\0' "$@" > init-argv; printf '%s' '{"modes":[]}' ;; esac; }`;
-
-describe('#6532, real bash (shell quoting of the shipped init block is the subject): a hostile resume id', () => {
+describe('#6532, real bash (shell quoting of the shipped init block is the subject): a hostile resume id', { skip: SKIP }, () => {
   test('the workflow block passes a hostile resume id to init.quick-batch as one argument', (t) => {
     const dir = createTempProject('gsd-6532-hostile-argv-');
     t.after(() => cleanup(dir));
