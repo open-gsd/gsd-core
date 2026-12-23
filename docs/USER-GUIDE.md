@@ -512,6 +512,8 @@ What each check covers and each resolver value means: [`plan_review.source_groun
 /gsd-complete-milestone     # Archive, tag, done
 ```
 
+With [`workflow.security_audit_phase`](CONFIGURATION.md#security-settings) set to `true`, `/gsd-complete-milestone` also prints an advisory, non-blocking reminder when the milestone shows no evidence of a whole-codebase security audit.
+
 ### Speed vs Quality Presets
 
 The preset combinations are in [Common Setting Combinations](CONFIGURATION.md#common-setting-combinations). In `yolo` mode, set `workflow.skip_discuss: true` via `/gsd-settings` to skip discuss-phase.
