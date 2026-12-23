@@ -217,6 +217,8 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   // `--json` is passed by the shipped plan-pre probe (capabilities/assumption-delta/fragments/plan-pre.md); the output is JSON either way.
   'assumption-delta.scan': { positionals: 2, freePositionals: true, valueFlags: ['terms'], booleanFlags: JSON_FLAG },
   'milestone.archive-quick': { positionals: 3, booleanFlags: DRY_RUN },
+  // #6724: `milestone next-step <version>` routes the milestone-end step (audit | gap-closure | close); `--ws` is a global flag.
+  'milestone.next-step': { positionals: 3, workstreamScoped: true },
   'milestone.complete': {
     positionals: 3,
     // `--archive-phases` is the documented default spelled out; nothing reads it, callers pass it (milestone tests).
