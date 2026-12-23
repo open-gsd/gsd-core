@@ -1272,22 +1272,15 @@ function parseNameStatusZ(stdout: string): string[] | null {
 
 /**
  * #6917: decide, from read-only git calls, whether git will refuse to merge
- * `branch` into the primary checkout over the primary's own uncommitted state.
+ * `branch` into the primary checkout over the primary's uncommitted state.
  * Returns the refusal text naming each clause and its paths, or null when the
- * merge may proceed. NEVER writes to the index, the working tree or the stash;
- * its only write is into the object database (`merge-tree --write-tree` stores
- * the merged trees, and on a conflicted merge the blobs holding conflict
- * markers), which no merge, rollback or stash apply reads.
+ * merge may proceed. NEVER writes the index, the working tree or the stash
+ * (`merge-tree --write-tree` only adds objects to the object database).
  *
- * Any read that fails (old git without merge-tree --write-tree, a failed
- * status, malformed output) returns null: the merge then runs as it did before
- * this check existed, so the refusal is only decided before git runs when every
- * read here succeeds. Two states change what git refuses, and each suppresses
- * only the clauses it actually lifts: a branch already merged into HEAD makes git
- * answer "Already up to date." over staged, unstaged and untracked state, and
- * merge.autostash=true lets staged and unstaged dirt through; neither lifts the
- * refusal over unmerged paths (a merge in progress), and autostash does not lift
- * an untracked file at a path the branch adds.
+ * Any failed read (old git, failed status, malformed output) returns null, so
+ * the merge runs as before. An already merged branch lifts the staged, unstaged
+ * and untracked clauses; `merge.autostash=true` lifts staged and unstaged only;
+ * neither lifts unmerged paths.
  */
 function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: string): string | null {
   const ancestor = execGit(['merge-base', '--is-ancestor', branch, 'HEAD'], { cwd: repoRoot });
