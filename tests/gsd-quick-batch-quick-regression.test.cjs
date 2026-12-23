@@ -164,6 +164,52 @@ function isSequentialDispatchCheckSweepLine(sign, body) {
   return sign === '+' && QUICK_SEQUENTIAL_CHECK_6594_LINES.has(body);
 }
 
+// #6596: ordinary quick keys its isolation record and its executor prompt marker on one run
+// token, `quick-<quick_id>`, so a recorded `none` keeps governing the run's executors past the
+// guard's trust window. That is a change to the shared dispatch-identity contract, and the
+// quick-batch worker note that called the marker's phase token numeric is corrected beside it;
+// neither is #3676 quick-batch phase work. Carved out exactly: the marker line, the three
+// comment lines above the record call, the record call's `--phase` flag and its value, two
+// conditional expansions so zsh passes two words (#6048; counts only when the diff pairs the
+// line with its flag-free twin, the #4772 pairing rule), and the worktree-dispatch
+// note's removed and added lines. Any OTHER line still trips row 48.
+const RUN_KEY_FLAG_6596 = ' ${quick_id:+--phase} ${quick_id:+"quick-${quick_id}"}';
+const RUN_KEY_QUICK_ADDED_6596 = new Set([
+  '[gsd:dispatch phase="quick-${quick_id}"]',
+  '# `--phase "quick-${quick_id}"` keys the record to this quick run (#6596); the executor',
+  '# prompt below opens with the matching `[gsd:dispatch phase="quick-${quick_id}"]` marker,',
+  '# so a recorded `none` still governs the run\'s later executors after the trust window.',
+]);
+const RUN_KEY_DISPATCH_NOTE_REMOVED_6596 = new Set([
+  'marker line: its phase token is numeric (`hooks/lib/dispatch-identity.js`) and a quick item has none, and',
+  'the guard that reads it gates harness-worktree Agent dispatches, not this',
+  'process spawn.',
+]);
+const RUN_KEY_DISPATCH_NOTE_ADDED_6596 = new Set([
+  'marker line: the guard that reads it gates harness-worktree Agent dispatches, not this',
+  'process spawn, so a worker spawn has no use for it. (The marker\'s `phase` value is any string without `"`,',
+  '`]` or a line break; only the prose fallback frame `execute plan … of phase …` takes a numeric token.',
+  '`/gsd:quick` keys its own executor marker `quick-<quick_id>`.)',
+]);
+function isRunKeyedRecordSweepLine(file, sign, body, addedBodies, removedBodies) {
+  if (file === 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md') {
+    return sign === '+'
+      ? RUN_KEY_DISPATCH_NOTE_ADDED_6596.has(body)
+      : RUN_KEY_DISPATCH_NOTE_REMOVED_6596.has(body);
+  }
+  if (file !== 'gsd-core/workflows/quick.md') return false;
+  if (sign === '+' && RUN_KEY_QUICK_ADDED_6596.has(body)) return true;
+  if (sign === '+' && body.includes(RUN_KEY_FLAG_6596)) {
+    return removedBodies.has(body.split(RUN_KEY_FLAG_6596).join(''));
+  }
+  if (sign === '-') {
+    for (const added of addedBodies) {
+      if (added.includes(RUN_KEY_FLAG_6596) && added.split(RUN_KEY_FLAG_6596).join('') === body) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Does this path's diff say anything beyond the shared response-language
  * directive (#2529)?
@@ -198,6 +244,7 @@ function editsBeyondSharedDirective(base, file) {
     if (isWorkstreamForwardingSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (isRenewHeldSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (isScopedPlanningSweepLine(line[0], body, addedBodies)) return false;
+    if (isRunKeyedRecordSweepLine(file, line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isQuickTaskTitleSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isExecutorStateReadingSweepLine(line[0], body)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isSequentialDispatchCheckSweepLine(line[0], body)) return false;
@@ -346,6 +393,51 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     // A reworded paragraph line and unrelated quick prose are not exempted.
     assert.equal(isSequentialDispatchCheckSweepLine('+', 'do not dispatch until the check is green.'), false);
     assert.equal(isSequentialDispatchCheckSweepLine('+', 'Spawn the executor with --validate'), false);
+  });
+
+  test('positive control: the #6596 run-key carve-out exempts only its own lines, per file', () => {
+    const QUICK = 'gsd-core/workflows/quick.md';
+    const DISPATCH = 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md';
+    const twin = 'gsd_run query dispatch-isolation --raw --force-isolation "$ISOLATION" >/dev/null 2>&1 || true';
+    const keyed = 'gsd_run query dispatch-isolation --raw' + RUN_KEY_FLAG_6596 + ' --force-isolation "$ISOLATION" >/dev/null 2>&1 || true';
+    const added = new Set([keyed]);
+    const removed = new Set([twin]);
+    // The paired flag line is the carve-out on both sides of the diff.
+    assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', keyed, added, removed), true, 'the added side of the pair');
+    assert.equal(isRunKeyedRecordSweepLine(QUICK, '-', twin, added, removed), true, 'the removed side of the pair');
+    // The flag on a line with no flag-free twin removed beside it is new content, on either side.
+    assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', keyed, added, new Set()), false);
+    assert.equal(isRunKeyedRecordSweepLine(QUICK, '-', twin, new Set(['unrelated added line']), removed), false);
+    // The flag plus any other change to the line is not the pair.
+    const edited = keyed.replace('--raw', '--json');
+    assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', edited, new Set([edited]), removed), false);
+    // The flag as one joined expansion (the zsh-hostile spelling) is not the carve-out's flag.
+    const joined = keyed.replace(RUN_KEY_FLAG_6596, ' ${quick_id:+--phase "quick-${quick_id}"}');
+    assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', joined, new Set([joined]), removed), false);
+    // The flag line belongs to quick.md only.
+    assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '+', keyed, added, removed), false);
+    assert.equal(isRunKeyedRecordSweepLine('gsd-core/workflows/quick/steps/quick-execution.md', '+', keyed, added, removed), false);
+    // Each exact line of quick.md's set, added side only.
+    for (const body of RUN_KEY_QUICK_ADDED_6596) {
+      assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', body, new Set(), new Set()), true, body);
+      assert.equal(isRunKeyedRecordSweepLine(QUICK, '-', body, new Set(), new Set()), false, `removed: ${body}`);
+      // A quick.md line offered to the worktree-dispatch sets is not exempted there.
+      assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '+', body, new Set(), new Set()), false, `dispatch: ${body}`);
+      // A reworded marker is not exempted.
+      assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', `${body} (reworded)`, new Set(), new Set()), false, `reworded: ${body}`);
+    }
+    // The worktree-dispatch note: removed lines on the removed side, added lines on the added side, nothing crossed.
+    for (const body of RUN_KEY_DISPATCH_NOTE_REMOVED_6596) {
+      assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '-', body, new Set(), new Set()), true, body);
+      assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '+', body, new Set(), new Set()), false, `added: ${body}`);
+      assert.equal(isRunKeyedRecordSweepLine(QUICK, '-', body, new Set(), new Set()), false, `quick.md: ${body}`);
+    }
+    for (const body of RUN_KEY_DISPATCH_NOTE_ADDED_6596) {
+      assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '+', body, new Set(), new Set()), true, body);
+      assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '-', body, new Set(), new Set()), false, `removed: ${body}`);
+      assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', body, new Set(), new Set()), false, `quick.md: ${body}`);
+      assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '+', `${body} (reworded)`, new Set(), new Set()), false, `reworded: ${body}`);
+    }
   });
 
   test('positive control: the #5118 allowance exempts exactly one path; every other quick path in the same branch shape still trips row 48', () => {

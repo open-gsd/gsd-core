@@ -144,7 +144,7 @@ const {
 import phaseLifecycleMod = require('./phase-lifecycle.cjs');
 const { deriveProgressFromRoadmap: deriveProgressFromRoadmapForIntent, clampPercent: clampPercentForIntent } = phaseLifecycleMod;
 // #5761: the Progress table locator and milestone-identity helpers live in their one owner.
-import { locateRoadmapProgress, editRoadmapProgress, findProgressSection, isProgressHeadingTitle, milestoneVersionOf, normalizeMilestoneToken, parseProgressPhaseCell, PHASE_CELL_LEAD_SRC, progressPhaseCellRe, progressRowPhaseId } from './roadmap-progress.cjs';
+import { locateRoadmapProgress, editRoadmapProgress, findProgressSection, isProgressHeadingTitle, milestoneVersionOf, normalizeMilestoneToken, parseProgressPhaseCell, PHASE_CELL_LEAD_SRC, progressPhaseCellRe, progressRowPhaseId, milestoneProgressSource } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-workspace.cjs is an export= CommonJS module
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module
@@ -8449,6 +8449,10 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
             /* best-effort: an unreadable next phase keeps `Ready to plan` */
           }
         }
+        // #6920: the text both progress counters below read.
+        const postCompletionProgressSource = roadmapContent !== null
+          ? milestoneProgressSource(roadmapContent, extractCurrentMilestone(roadmapContent, ctx), storedMilestone)
+          : null;
         const completeResult = stateAlreadyPast ? { content: stateContent } : transitionCore(
           stateContent,
           {
@@ -8466,11 +8470,9 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           },
           {
             clock: realClock,
-            // #4901: the body counter derives from the same current-milestone scope
-            // as its frontmatter twin below (postCompletionRoadmapScope), not the
-            // whole file, so the two writers cannot disagree on which
-            // `## Progress` table they count.
-            roadmapProvider: () => (roadmapContent !== null ? extractCurrentMilestone(roadmapContent, ctx) : null),
+            // #4901/#6920: the body counter reads the same text as its frontmatter
+            // twin below (postCompletionProgressSource): both read the same text.
+            roadmapProvider: () => postCompletionProgressSource,
             phaseIdConvention: resolvePhaseIdConvention(ctx),
             sourcePath: statePath,
           },
@@ -8515,11 +8517,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // is a floor no preservation branch can drop below. clampPercent is
         // completePhaseCore's own percent formula (state-transition.cts),
         // reused so the frontmatter and the body `Progress:` line agree.
-        const postCompletionRoadmapScope = roadmapContent !== null
-          ? extractCurrentMilestone(roadmapContent, ctx)
-          : null;
-        const postCompletionRoadmapProgress = postCompletionRoadmapScope !== null
-          ? deriveProgressFromRoadmapForIntent(postCompletionRoadmapScope, storedMilestone, resolvePhaseIdConvention(ctx))
+        const postCompletionRoadmapProgress = postCompletionProgressSource !== null
+          ? deriveProgressFromRoadmapForIntent(postCompletionProgressSource, storedMilestone, resolvePhaseIdConvention(ctx))
           : null;
         const authoritativeProgress: Record<string, number> | undefined =
           postCompletionRoadmapProgress && postCompletionRoadmapProgress.completedPhases !== null

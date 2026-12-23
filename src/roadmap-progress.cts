@@ -327,6 +327,25 @@ export function editRoadmapProgress(
   return editHeadingSlice(content, section, edit);
 }
 
+/**
+ * #6920: the text a milestone's row count reads: `window` when it holds its own Progress table,
+ * else the first Progress section of `roadmap` whose table has a `Milestone` column with rows
+ * for `milestone`, else `window`.
+ */
+export function milestoneProgressSource(roadmap: string, window: string, milestone: string | null | undefined): string {
+  if (locateRoadmapProgress(window).table !== null) return window;
+  if (normalizeMilestoneToken(milestone) === '') return window;
+  for (const h of tokenizeHeadings(roadmap)) {
+    if (h.level !== 2 || !isProgressHeadingTitle(h.text)) continue;
+    const section = findProgressSection(roadmap, { active: { start: h.offset, end: h.offset + 1 } });
+    if (!section) continue;
+    const text = roadmap.slice(section.start, section.end);
+    const { table, rows } = locateRoadmapProgress(text, { milestone });
+    if (table?.columns.includes('Milestone') && rows.length > 0) return text;
+  }
+  return window;
+}
+
 /** Which table is the Progress table, and what is its milestone slice. */
 export function locateRoadmapProgress(content: string, options: LocateRoadmapProgressOptions = {}): RoadmapProgressLocation {
   const section = findProgressSection(content);
