@@ -771,6 +771,15 @@ function namesSecretOperand(tok) {
   return named(tok) || tok.split(/\s+/).some((w) => w.includes('\\') && named(w));
 }
 
+// A leading `/…/`, `s/…/` or `print if /…/` in a sed or `perl -e` script is a regex, not a path (#7173).
+// One holding a quote, `$ @ { ;` or a shell operator can run code, so it is judged as written.
+const SCRIPT_PATTERN_RE = /^(s|print if )?\/(?:\\.|[^\\/\n'"`$@{};&|<>])*\//;
+function withoutScriptPattern(base, operands, k) {
+  const { text } = operands[k];
+  const isScript = base === 'sed' || (base === 'perl' && k > 0 && /^-[A-Za-z0-9]*[eE]$/.test(operands[k - 1].text));
+  return isScript && /\s/.test(text) ? text.replace(SCRIPT_PATTERN_RE, '$1//') : text;
+}
+
 // ---------------------------------------------------------------------------
 // Grep glob analysis
 // ---------------------------------------------------------------------------
@@ -7537,7 +7546,7 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     const nameOnly = nameOnlyOperandIndices(base, operands);
     for (let k = 0; k < operands.length; k++) {
       if (nameOnly.has(k)) continue;
-      const named = operandSecretMatch(operands[k].text);
+      const named = operandSecretMatch(withoutScriptPattern(base, operands, k));
       if (named !== null) return secretRead(named[0] !== '@' && curlOperandOpensSecret(base, operands, k) ? curlOpened : named);
       if (curlOperandOpensSecret(base, operands, k)) return secretRead(curlOpened);
     }
