@@ -579,7 +579,8 @@ describe('#6651 table binding: ID shape, unheaded fallback, Status-less requirem
       assert.deepStrictEqual(out.marked_complete, ['KNOWN-01']);
       assert.deepStrictEqual(out.table_unmatched, []);
       assert.strictEqual(out.write_set_complete, true);
-      assert.match(fs.readFileSync(reqPath(), 'utf-8'), new RegExp(`\\| ${cell.replace(/[*]/g, '\\*')} \\| 1 \\| Complete \\|`));
+      const after = fs.readFileSync(reqPath(), 'utf-8');
+      assert.ok(after.includes(`| ${cell} | 1 | Complete |`), after);
     });
   }
 
@@ -595,7 +596,8 @@ describe('#6651 table binding: ID shape, unheaded fallback, Status-less requirem
       const out = run(body(table));
       assert.deepStrictEqual(out.status_refused, []);
       assert.deepStrictEqual(out.marked_complete, ['KNOWN-01']);
-      assert.match(fs.readFileSync(reqPath(), 'utf-8'), new RegExp(table[2].replace(/[|]/g, '\\|')));
+      const after = fs.readFileSync(reqPath(), 'utf-8');
+      assert.ok(after.includes(table[2]), after);
     });
 
     test(`headed ${table[0]}: the Traceability heading binds it on the column whose cells score highest as requirement IDs, here the first (#6651 r7)`, () => {
