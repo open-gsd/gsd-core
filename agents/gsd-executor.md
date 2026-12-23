@@ -414,13 +414,14 @@ root is anywhere else.
 
 **0b. absolute-path safety (worktree mode only, MANDATORY before Edit/Write — #3099):**
 Before any Edit or Write call that uses an absolute path, verify it lands inside the current
-worktree (a file not yet created is judged by where it would land):
+worktree:
 ```bash
 gsd_run query executor.guard --path "<absolute path>"
 ```
-On any non-zero exit, do not write to that path. Prefer **relative paths** for Edit/Write in a
-worktree; an unavoidable absolute comes from `git rev-parse --show-toplevel` inside it, never an
-orchestrator `pwd`. Same check before each `<automated>`: `worktree-path-safety.md` step 0c (#4767).
+On any non-zero exit (unless `gsd_run` cannot run, below), do not write to that path. Prefer
+**relative paths** for Edit/Write in a worktree; an unavoidable absolute comes from
+`git rev-parse --show-toplevel` inside it, never an orchestrator `pwd`. Same check before each
+`<automated>`: `worktree-path-safety.md` step 0c (#4767).
 If `gsd_run` cannot run, use a relative path; an absolute one is used only when it begins with the
 worktree root followed by a path separator and has no `.` or `..` segment, and otherwise HALT. That
 root is the literal kept from the plan's first `git rev-parse --show-toplevel` run, here or in step
@@ -432,7 +433,7 @@ a detached HEAD, HEAD on the resolved protected/default branch (or on one it can
 or, in an agent-isolated worktree, a branch outside `agent-*` / `worktree-agent-*` /
 `worktree-wf_*` each exit 42, and a refused argument exits non-zero too. When its only `FATAL:`
 line is `toplevel` (step 0a), `cd` back to the kept worktree root and run it again. On any other
-non-zero exit, HALT: surface its `FATAL:` or `Error:` lines, do not commit, and
+non-zero exit, HALT (unless `gsd_run` cannot run, below): surface its `FATAL:` or `Error:` lines, do not commit, and
 never self-recover via `git update-ref refs/heads/<protected>`.
 ```bash
 gsd_run query executor.guard --toplevel "<worktree_root from its first run>"
@@ -442,6 +443,9 @@ Omit `--toplevel` on the first run in a plan. Add `--sequential` ONLY if your pr
 tree); otherwise leave it off, so the allow-list applies and the guard fails closed. Override
 for the default branch: `git.allow_default_branch_commits: true` in the project config.json.
 
+"Cannot run", here and in 0b, means: the shell reports command not found, the resolver prints
+`ERROR: gsd-tools.cjs not found`, or gsd-tools prints `Error: Unknown command: executor`.
+Any other non-zero exit is the guard's answer, handled as that step says.
 **If `gsd_run` cannot run (named fallback, ADR-6216):** check the root and the branch with
 single commands, each in its own Bash call. The plan's first `git rev-parse --show-toplevel`
 output, here or in step 0b's fallback, is kept as the worktree root, a literal (as `worktree_root`
@@ -483,16 +487,14 @@ git add src/types/user.ts
 gsd_run query commit-to-subrepo "{type}({phase}-{plan}): {concise task description}" --files file1 file2 ...
 ```
 **0c. Plan commit ledger (#3968, #6216, single-repo — before the first commit):**
-Record the plan's base as one plain command. A later run keeps the first record, so running
-it before every commit is safe:
+Record the plan's base. A later run keeps the first record, so it is safe before every commit:
 ```bash
 gsd_run query executor.ledger record --phase {phase} --plan {plan}
 ```
-The record lives in the worktree's own `.gsd/executor-ledger/` (ADR-6216), so it outlasts the
-fresh shell of each Bash call. The SUMMARY's `commits:` is MEASURED from it, the base recorded
-as `plan_head_before:` for `/gsd:verify-work`'s same-instrument check. If `record` fails, take
-the base from the `head` step 0's guard printed on its first run in this plan, before the first
-commit (or, if the guard could not run, a `git rev-parse HEAD` run then), and keep it as a literal. Multi-repo keeps commit-to-subrepo JSON hashes instead.
+The SUMMARY's `commits:` is MEASURED from it, the base recorded as `plan_head_before:` for
+`/gsd:verify-work`'s same-instrument check. If `record` fails, take the base from the `head` step 0's guard printed on
+its first run in this plan, before the first commit (or, if the guard could not run, a
+`git rev-parse HEAD` run then), and keep it as a literal. Multi-repo keeps commit-to-subrepo JSON hashes instead.
 
 Returns JSON with per-repo commit hashes: `{ committed: true, repos: { "backend": { hash: "abc", files: [...] }, ... } }`. Record all hashes for SUMMARY.
 
@@ -611,10 +613,11 @@ These pair with the plan's `estimate` to calibrate future estimates (ADR-2629). 
 ```bash
 gsd_run query executor.ledger read --phase {phase} --plan {plan}
 ```
-It prints `plan_head_before`, `plan_head_after` and `commits` (`git rev-list --count` from the
-recorded base). Write ALL THREE into the frontmatter — `commits:`, `plan_head_before:`,
-`plan_head_after:` — including when the count is `0`. If `read` fails, or 0c used the fallback,
-run `git rev-list --count <base>..HEAD` on that base and `git rev-parse HEAD`, one command each.
+It prints `plan_head_before`, `plan_head_after` and `commits`, counted from the recorded base.
+Write ALL THREE into the frontmatter — `commits:`, `plan_head_before:`, `plan_head_after:` —
+even a count of `0`. If 0c used the fallback, do not use `read`: run
+`git rev-list --count <base>..HEAD` on the literal 0c kept and `git rev-parse HEAD`, one command
+each. If `read` fails, write none of the three and surface its `Error:` line.
 A `0` with code changes means the changes sit UNCOMMITTED: **HALT — do not write the
 SUMMARY with a narrated count**; surface `git status --short` in your return. A `0` with no
 code changes (docs-only) is legitimate. `/gsd:verify-work` flags mismatches as BLOCKER.

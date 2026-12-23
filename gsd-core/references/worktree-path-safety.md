@@ -140,7 +140,12 @@ gsd_run query executor.guard --toplevel "<worktree_root from its first run>"
 ```
 
 When its only `FATAL:` line is `toplevel`, `cd` back to the kept worktree root and run
-it again. On any other non-zero exit, HALT and do not commit.
+it again. On any other non-zero exit, HALT and do not commit (unless `gsd_run` cannot run).
+
+"Cannot run", here and in step 0b, means one of three things: the shell reports command not
+found, the resolver prints `ERROR: gsd-tools.cjs not found`, or gsd-tools prints
+`Error: Unknown command: executor`. Any other non-zero exit is the guard's answer, handled as
+that step says.
 
 This is step 0's pre-commit command, so its branch checks run too: add `--sequential`
 only when the executor's prompt has a `<sequential_execution>` block (#4799). Without it
@@ -162,8 +167,8 @@ gsd_run query executor.guard --path "<absolute path>"
 ```
 
 It exits 42 when the path lands outside the worktree root, or cannot be resolved,
-judging a file not yet created by where it would land. On any non-zero exit, do not
-write to that path.
+judging a file not yet created by where it would land. On any non-zero exit (unless
+`gsd_run` cannot run), do not write to that path.
 
 Given alone, `--path` runs only this check: the branch checks of step 0 are not run,
 so the command is the same in a sequential dispatch. `--sequential` beside it is

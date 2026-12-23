@@ -96,34 +96,57 @@ describe('#4799 the orchestrator tells each sequential executor, in its own prom
     // The step 0b fallback's root test, in both texts.
     const rootTest = /an absolute (?:one|path) is used only when it\s+begins with the\s+worktree root followed by a path separator and has no `\.` or `\.\.`\s+segment[;,] (?:and )?otherwise HALT/i;
 
+    // What starts the fallback, in each text: three answers that are not the guard's, and a halt on any other.
+    const cannotRun = /"Cannot run"(?:, here and in (?:step )?0b,)? means(?: one of three things)?: the shell reports command not found, the resolver prints `ERROR: gsd-tools\.cjs not found`, or gsd-tools prints `Error: Unknown command: executor`\. Any other non-zero exit is the guard's answer, (?:and halts|handled as that step says)\./;
+    const flat = (s) => s.replace(/\s+/g, ' ');
+
     const executor = read('agents/gsd-executor.md');
     const step0b = between(executor, '**0b. absolute-path safety', '**0. Pre-commit HEAD safety assertion');
-    assert.match(step0b, /```\s+On any non-zero exit, do not write to that path\./);
+    assert.match(flat(step0b), /``` On any non-zero exit \(unless `gsd_run` cannot run, below\), do not write to that path\./);
     assert.match(step0b, /If `gsd_run` cannot run, use a relative path; /);
     assert.match(step0b.replace(/\s+/g, ' '), new RegExp(rootTest.source.replace(/\\s\+/g, ' '), 'i'));
     assert.match(step0b, /root is the literal kept from the plan's first `git rev-parse --show-toplevel` run, here or in step\s+0's fallback, whichever came first; run it now if neither has run/);
     const step0 = between(executor, '**0. Pre-commit HEAD safety assertion', '**1. Check modified files:**');
     assert.match(step0, toplevelRetry);
+    assert.match(flat(step0), /non-zero exit, HALT \(unless `gsd_run` cannot run, below\)/);
+    assert.match(flat(step0), cannotRun);
+    // Step 0 re-runs a `toplevel` failure and step 0b skips the path, so neither text may say every exit halts.
+    assert.doesNotMatch(flat(executor), /guard's answer, and halts/);
     assert.match(step0, /The plan's first `git rev-parse --show-toplevel`\s+output, here or in step 0b's fallback, is kept as the worktree root, a literal/);
     assert.match(step0, /every later run must print that literal/);
 
     const fragment = read('gsd-core/references/worktree-branch-check.md');
-    assert.match(fragment, /On any non-zero exit, HALT immediately/);
+    const block = flat(between(fragment, '<worktree_branch_check>\nFIRST ACTION', '</worktree_branch_check>'));
+    assert.match(block, /On any non-zero exit, HALT immediately \(unless `gsd_run` cannot run, as defined below\)/);
+    assert.match(block, cannotRun);
 
     const safety = read('gsd-core/references/worktree-path-safety.md');
     const safety0a = between(safety, '## cwd-drift check — step 0a', '## Absolute-path guard — step 0b');
     assert.match(safety0a, /when `gsd_run` cannot\s+run, the plan's first `git rev-parse --show-toplevel` output, here or in step 0b, is kept\s+as the root/);
     assert.match(safety0a, toplevelRetry);
-    assert.match(safety0a, /HALT and do not commit/);
+    assert.match(flat(safety0a), /HALT and do not commit \(unless `gsd_run` cannot run\)/);
+    assert.match(flat(safety0a), cannotRun);
+    assert.doesNotMatch(flat(safety), /guard's answer, and halts/);
     const safety0b = between(safety, '## Absolute-path guard — step 0b', '## `<automated>` command guard — step 0c');
-    assert.match(safety0b, /On any non-zero exit, do not\s+write to that path/);
+    assert.match(flat(safety0b), /On any non-zero exit \(unless `gsd_run` cannot run\), do not write to that path/);
     assert.match(safety0b, /If `gsd_run` cannot run, use a relative path\./);
     assert.match(safety0b.replace(/\s+/g, ' '), new RegExp(rootTest.source.replace(/\\s\+/g, ' '), 'i'));
     assert.match(safety0b, /That root is the plan's first `git rev-parse --show-toplevel`\s+output, here or in step 0a, kept as a literal; run it now if it has not run/);
 
     const adr = read('docs/adr/6216-executor-guard-verbs.md');
-    assert.match(adr, /so the step texts halt on any non-zero exit, except that a pre-commit call whose only failed check is `toplevel` is re-run from the kept worktree root/);
+    assert.match(adr, /so the step texts halt on any non-zero exit, with three exceptions: a pre-commit call whose only failed check is `toplevel` is re-run from the kept worktree root, a step 0b call means that path is not written to, and §3's fallback starts when `gsd_run` cannot run\./);
+    assert.match(adr, /Any other non-zero exit is the guard's answer, handled as §1 says\./);
+    assert.match(adr, /`gsd_run` cannot run in three cases: the shell reports command not found, the resolver prints `ERROR: gsd-tools\.cjs not found`, or gsd-tools prints `Error: Unknown command: executor`/);
     assert.match(adr, /The root it compares against is the plan's first `git rev-parse --show-toplevel` output, from step 0 or step 0b, whichever runs first, kept as a literal\. For step 0b it uses a relative path, and an absolute one only when it begins with that root followed by a path separator and has no `\.` or `\.\.` segment; otherwise it halts\./);
+  });
+
+  test('commits: is counted from the ledger or from the fallback literal, never from a base read refused (#6216)', () => {
+    const flat = (s) => s.replace(/\s+/g, ' ');
+    const executor = read('agents/gsd-executor.md');
+    const measured = flat(executor.slice(executor.indexOf('**`commits:` is measured, never narrated'), executor.indexOf('**One-liner must be substantive')));
+    assert.match(measured, /If 0c used the fallback, do not use `read`: run `git rev-list --count <base>\.\.HEAD` on the literal 0c kept/);
+    assert.match(measured, /If `read` fails, write none of the three and surface its `Error:` line\./);
+    assert.doesNotMatch(measured, /If `read` fails,[^.]*rev-list/);
   });
 
   test('the plan ledger record is cleared only after a SUMMARY commit made or not needed, in the executor and in execute-plan.md (#6216)', () => {

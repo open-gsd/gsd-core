@@ -24,11 +24,15 @@ guard below as ONE plain command (#6216). It refuses a detached HEAD, a HEAD on
 `main`, `master`, `develop`, `trunk` or `release/*`, a
 branch outside the `agent-*` / `worktree-agent-*` / `worktree-wf_*` namespace, and a
 HEAD that is neither expected base, and it exits 42 on any of them; a refused
-argument exits non-zero too. On any non-zero exit, HALT immediately — surface its
-FATAL or Error lines and let the orchestrator (the lifecycle owner) decide recovery. Do NOT self-recover via `git update-ref`, do NOT commit.
+argument exits non-zero too. On any non-zero exit, HALT immediately (unless `gsd_run`
+cannot run, as defined below) — surface its FATAL or Error lines and let the orchestrator
+(the lifecycle owner) decide recovery. Do NOT self-recover via `git update-ref`, do NOT commit.
 ```bash
 gsd_run query executor.guard --expected-base "{EXPECTED_BASE}" --expected-base-alternate "{EXPECTED_BASE_ALTERNATE}"
 ```
+"Cannot run" means one of three things: the shell reports command not found, the resolver
+prints `ERROR: gsd-tools.cjs not found`, or gsd-tools prints `Error: Unknown command: executor`.
+Any other non-zero exit is the guard's answer, and halts.
 If `gsd_run` cannot run, check with single commands, each in its own Bash call:
 `git symbolic-ref --quiet --short HEAD` must print a branch that is not `main`,
 `master`, `develop`, `trunk` or `release/*` and is `agent-`, `worktree-agent-` or
