@@ -1628,6 +1628,13 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       '"re-running continues" alone hides that it builds on the failed plan');
   });
 
+  test('#5966 row 25: the user guide\'s wave diagram is followed by the run that stops before the Verifier', () => {
+    const guide = read(path.join(__dirname, '..', 'docs', 'USER-GUIDE.md'));
+    const section = guide.substring(guide.indexOf('### Execution Wave Coordination'), guide.indexOf('### Isolated-run Recovery'));
+    assert.match(section, /A run that stops at a wave boundary never reaches the Verifier; .*\(how-to\/execute-a-phase\.md#resume-a-stalled-execution\)/);
+    assert.match(read(path.join(__dirname, '..', 'docs', 'how-to', 'execute-a-phase.md')), /\n## Resume a stalled execution\n/, 'the heading the link names');
+  });
+
   test('#5966 row 18: every read of the index has a rule for an output that was cut', () => {
     assert.match(flat(refresh()), /If any of the output was cut or shortened, read that file to its end before filtering \(with no path printed, or that file gone, run the block again with its output sent to a file\)/);
     const rule = /cut or shortened, run (?:the|that) block again with its output sent to a file and read the file to its end before filtering/;

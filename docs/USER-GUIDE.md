@@ -244,6 +244,8 @@ Decisions captured in CONTEXT.md as numbered bullets (`- **D-01:** …`) are che
                └── FAIL -> Issues logged for /gsd-verify-work
 ```
 
+A run that stops at a wave boundary never reaches the Verifier; its report names the failed or incomplete plans. See [Resume a stalled execution](how-to/execute-a-phase.md#resume-a-stalled-execution).
+
 ### Isolated-run Recovery (fail-safe)
 
 A rejected worktree-isolated run halts safely and never defaults recovery to editing the primary checkout; see [Multi-agent orchestration](explanation/multi-agent-orchestration.md#isolated-run-recovery-fail-safe).
