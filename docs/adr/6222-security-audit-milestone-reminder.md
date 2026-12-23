@@ -4,7 +4,7 @@
 - **Date:** 2026-12-21
 - **Issue:** [#6222](https://github.com/open-gsd/gsd-core/issues/6222) (first-slice tracker: [#7196](https://github.com/open-gsd/gsd-core/issues/7196))
 - **Supersedes:** no ADR.
-- **Related:** [ADR-4139](4139-compact-content-seam.md) (the step lives in `complete-milestone.md`'s eager spine; the +369 proxy-token growth is acknowledged via the `Emitted-Drift-Ack-Growth` trailer per ADR-3942 and the regenerated compact-content benchmark baseline).
+- **Related:** [ADR-4139](4139-compact-content-seam.md) (the step lives in `complete-milestone.md`'s eager spine; the +499 proxy-token growth is acknowledged via the `Emitted-Drift-Ack-Growth` trailer per ADR-3942 and the regenerated compact-content benchmark baseline).
 - **Owner rulings (2026-11-16, 2026-12-06, 2026-12-21):**
   - Ship the `workflow.security_audit_phase` key and the `/gsd-complete-milestone` reminder first, as the entire scope of the first slice.
   - The audit stays tool-agnostic: report "no audit tooling available" instead of fabricating results.
@@ -19,9 +19,9 @@ Issue #6222 asked for a final "Security Audit" roadmap phase gated by a `workflo
 
 ## Decision
 
-### 1. One central workflow key, registered at every sibling seam
+### 1. One central workflow key, registered at the seams the central workflow keys use
 
-`workflow.security_audit_phase` (boolean, default `false`, absent = disabled) is a central-schema workflow key mirroring `workflow.plan_bounce` / `workflow.skip_discuss` / `workflow.compact_content` / `audit.enabled` — deliberately **not** a capability: this slice creates no capability, and the key is registered at every seam the sibling `security_*` keys use (schema and defaults manifests, the new-project template, `SCHEMA_DEFAULTS`, the flat `CONFIG_DEFAULTS` projection, `BLOCKED_SECTION_PROJECTIONS.workflow`, and the new-project seeding). A boolean-only validator refuses non-boolean values and leaves the previous value intact.
+`workflow.security_audit_phase` (boolean, default `false`, absent = disabled) is a central-schema workflow key — deliberately **not** a capability: this slice creates no capability. Like `workflow.plan_bounce`, `workflow.skip_discuss` and `workflow.compact_content`, it is declared in the schema and defaults manifests (the `security_*` sibling keys live in `capabilities/security/capability.json` instead). The key is registered at every seam those central workflow keys use — schema and defaults manifests, the new-project template, `SCHEMA_DEFAULTS`, the flat `CONFIG_DEFAULTS` projection, `BLOCKED_SECTION_PROJECTIONS.workflow`, and the new-project seeding. A boolean-only validator refuses non-boolean values and leaves the previous value intact.
 
 ### 2. An advisory reminder at milestone close
 
@@ -39,7 +39,7 @@ The key read keeps the sibling `|| echo "false"` fallback, so a broken `gsd-tool
 
 - With the key `false` (default) or absent, nothing changes — zero behavior change for every existing project.
 - With the key on, the close gains one advisory banner; the close proceeds either way.
-- The step adds 369 proxy tokens to `complete-milestone.md`'s eager spine (14500 → 14869 off / 9425 → 9794 on; ADR-4139 boundary; baseline regenerated).
+- The step adds 499 proxy tokens to `complete-milestone.md`'s eager spine (14500 → 14999 off / 9425 → 9924 on; ADR-4139 boundary; baseline regenerated).
 - Audit evidence is the executing model's judgment; the reminder is advisory by design (see Decision 3).
 - Deferred until the reminder proves insufficient: the `/gsd-new-project` / `/gsd-new-milestone` question and the roadmapper-injected final "Security Audit" phase (tracked on #6222, per the owner ruling).
 
