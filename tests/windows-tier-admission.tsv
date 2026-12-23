@@ -52,6 +52,7 @@ tests/code-review-cicd.test.cjs	baseline (#6551)
 tests/code-review-fix-pipeline-regression.test.cjs	baseline (#6551)
 tests/code-review-flags.test.cjs	#6237: joins the tier: it runs the shipped code-review flag-capture block under a real `bash` (execFileSync interpreter), the signal the tier exists for
 tests/code-review-necessity.test.cjs	baseline (#6551)
+tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows need symlink creation (privileged on Windows, so those rows skip without it), its read-only phase directory row is a POSIX chmod case that carries the win32 skip, and the shipped workflow fences run under bash (Git Bash on win32) through the process seam
 tests/code-review-pipeline-regression.test.cjs	baseline (#6551)
 tests/code-review-tier3-files-override-scoping.test.cjs	baseline (#6551)
 tests/code-review.test.cjs	baseline (#6551)
