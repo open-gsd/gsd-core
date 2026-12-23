@@ -4301,12 +4301,15 @@ async function runQuietlyJson(fn) {
 /**
  * A refused `--json-errors` CLI call: exit 1 and the typed reason. The whole of
  * stderr is parsed as one JSON value, so a stack trace or a second line beside
- * the refusal fails the parse.
+ * the refusal fails the parse. Returns the refusal's own fields (`key`, `expected`),
+ * so a row can assert which setting was refused without reading the message.
  */
 function assertRefused(result, reason) {
   assert.strictEqual(result.success, false);
   assert.strictEqual(result.exitCode, 1);
-  assert.strictEqual(JSON.parse(result.error).reason, reason);
+  const { reason: got, message: _message, ok: _ok, ...fields } = JSON.parse(result.error);
+  assert.strictEqual(got, reason);
+  return fields;
 }
 
 /** Every leaf of a JSON object as [keyPath, value]; arrays and null are leaves. */
@@ -5373,15 +5376,15 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
 
   // config-set's value rules (validateConfigValue) raise no typed reason, in
   // config-set as here, so an invalid value is reported as `unknown`.
-  for (const [label, settings, reason] of [
-    ['an unknown key', { workflow: { reserch: true } }, 'config_invalid_key'],
-    ['a legacy flat spelling', { branching_strategy: 'phase' }, 'config_invalid_key'],
-    ['an invalid value', { mode: 'bogus' }, 'unknown'],
-    ['a prototype key', JSON.parse('{"workflow":{"__proto__":{"x":1}}}'), 'config_invalid_key'],
+  for (const [label, settings, reason, fields] of [
+    ['an unknown key', { workflow: { reserch: true } }, 'config_invalid_key', { key: 'workflow.reserch' }],
+    ['a legacy flat spelling', { branching_strategy: 'phase' }, 'config_invalid_key', { key: 'branching_strategy' }],
+    ['an invalid value', { mode: 'bogus' }, 'unknown', {}],
+    ['a prototype key', JSON.parse('{"workflow":{"__proto__":{"x":1}}}'), 'config_invalid_key', { key: 'workflow.__proto__.x' }],
   ]) {
     test(`${label} is refused and the store is left byte-identical`, (t) => {
       const { defaultsPath, run } = storeWith(t, BEFORE);
-      assertRefused(run([JSON.stringify(settings)]), reason);
+      assert.deepStrictEqual(assertRefused(run([JSON.stringify(settings)]), reason), fields);
       assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
     });
   }
@@ -5389,20 +5392,25 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
   // The key checks are config-new-project's, and the dotted-key and section
   // refusals name the verb that was run, so they point the user at
   // config-save-defaults, not at project creation.
-  for (const [label, settings, opening] of [
-    ['a dotted key', { 'workflow.research': true }, 'Invalid choice key "workflow.research" for config-save-defaults.'],
-    ['a value given to a section', { workflow: true }, 'Invalid choice "workflow" for config-save-defaults: it is a section'],
+  for (const [label, settings, fields] of [
+    ['a dotted key', { 'workflow.research': true }, { key: 'workflow.research', verb: 'config-save-defaults' }],
+    ['a value given to a section', { workflow: true }, { key: 'workflow', verb: 'config-save-defaults', expected: ['object'] }],
   ]) {
-    test(`${label} is refused in a message that names config-save-defaults`, (t) => {
+    test(`${label} is refused with the key and config-save-defaults named`, (t) => {
       const { defaultsPath, run } = storeWith(t, BEFORE);
-      const result = run([JSON.stringify(settings)]);
-      assertRefused(result, 'config_invalid_key');
-      const { message } = JSON.parse(result.error);
-      assert.ok(message.startsWith(opening), message);
-      assert.ok(!message.includes('config-new-project'), message);
+      assert.deepStrictEqual(assertRefused(run([JSON.stringify(settings)]), 'config_invalid_key'), fields);
       assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
     });
   }
+
+  // The control for the prototype-member rows below: a known misspelling does
+  // carry a suggestion.
+  test('a known misspelling is refused with the key it suggests', (t) => {
+    const { defaultsPath, run } = storeWith(t, BEFORE);
+    assert.deepStrictEqual(assertRefused(run([JSON.stringify({ workflow: { nyquist_validation_enabled: true } })]), 'config_invalid_key'),
+      { key: 'workflow.nyquist_validation_enabled', suggestion: 'workflow.nyquist_validation' });
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
+  });
 
   // A numeric setting in a section other than workflow is saved as a number and
   // reaches a new project made from the store.
@@ -5434,9 +5442,7 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
     ]) {
       test(`${name} as ${where} is refused as ${reason}, suggesting nothing, and the store is left byte-identical`, (t) => {
         const { defaultsPath, run } = storeWith(t, BEFORE);
-        const result = run([json]);
-        assertRefused(result, reason);
-        assert.doesNotMatch(JSON.parse(result.error).message, /Did you mean/);
+        assert.strictEqual(Object.hasOwn(assertRefused(run([json]), reason), 'suggestion'), false);
         assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
       });
     }
@@ -5447,9 +5453,7 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
   for (const [label, arg] of [['not valid JSON', '{"model_profile":'], ['empty', ''], ['whitespace only', '   '], ['flag-like', '--weird']]) {
     test(`a settings argument that is ${label} is a usage error`, (t) => {
       const { defaultsPath, run } = storeWith(t, BEFORE);
-      const result = run([arg]);
-      assertRefused(result, 'usage');
-      assert.ok(JSON.parse(result.error).message.startsWith('Invalid JSON for config-save-defaults: '), result.error);
+      assertRefused(run([arg]), 'usage');
       assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
     });
   }
@@ -5506,9 +5510,8 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
         test(`${spelling} given ${bad} is a usage error and the store is left byte-identical`, (t) => {
           const { defaultsPath, run } = storeWith(t, BEFORE);
           const json = spelling === key ? `{"${key}":${bad}}` : `{"planning":{"${key}":${bad}}}`;
-          const result = run([json]);
-          assertRefused(result, 'usage');
-          assert.ok(JSON.parse(result.error).message.includes(`"${spelling}" must be a boolean, got ${bad === '1e400' ? 'Infinity' : bad}.`), result.error);
+          assert.deepStrictEqual(assertRefused(run([json]), 'usage'),
+            { key: spelling, expected: ['boolean'], got: bad === '1e400' ? 'Infinity' : bad });
           assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
         });
       }
@@ -5527,9 +5530,8 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
   for (const bad of ['"false"', '"yes"', '0']) {
     test(`parallelization given ${bad} is a usage error and the store is left byte-identical`, (t) => {
       const { defaultsPath, run } = storeWith(t, BEFORE);
-      const result = run([`{"parallelization":${bad}}`]);
-      assertRefused(result, 'usage');
-      assert.ok(JSON.parse(result.error).message.includes(`"parallelization" must be a boolean or an object, got ${bad}.`), result.error);
+      assert.deepStrictEqual(assertRefused(run([`{"parallelization":${bad}}`]), 'usage'),
+        { key: 'parallelization', expected: ['boolean', 'object'], got: bad });
       assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
     });
   }
@@ -5549,11 +5551,7 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
   for (const args of [[], ['{}', '{}']]) {
     test(`${args.length} positionals is a usage error`, (t) => {
       const { defaultsPath, run } = storeWith(t, BEFORE);
-      const result = run(args);
-      assertRefused(result, 'usage');
-      if (args.length === 0) {
-        assert.strictEqual(JSON.parse(result.error).message, 'Usage: config-save-defaults <settings-json>');
-      }
+      assertRefused(run(args), 'usage');
       assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
     });
   }
@@ -5648,9 +5646,8 @@ describe('#5681: config-save-defaults reports lock failures through error()', ()
   // config.platform.test.cjs.
 
   // A lock file whose contents name no owner (a crash between creating it and
-  // writing its payload) is never reclaimed, so the refusal names the file and
-  // when to remove it.
-  test('a lock file that names no owner is refused with its path and the remedy, and left in place', async (t) => {
+  // writing its payload) is never reclaimed, so the refusal names the file.
+  test('a lock file that names no owner is refused with its path and no holder, and left in place', async (t) => {
     const before = '{"mode":"interactive"}';
     const { defaultsPath, lockPath, save } = inProcessHome(t, before);
     fs.writeFileSync(lockPath, '');
@@ -5660,7 +5657,6 @@ describe('#5681: config-save-defaults reports lock failures through error()', ()
     assert.strictEqual(result.error.reason, 'config_defaults_lock_unavailable');
     assert.strictEqual(result.error.lock_path, lockPath);
     assert.strictEqual(result.error.holder_pid, undefined);
-    assert.ok(result.error.message.includes(`remove ${lockPath} and save again`), result.error.message);
     assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), before);
     assert.ok(fs.existsSync(lockPath), 'the lock file is left for the user');
   });

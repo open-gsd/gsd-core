@@ -191,7 +191,7 @@ function validateKnownConfigKeyPath(keyPath: string): void {
     ? CONFIG_KEY_SUGGESTIONS[keyPath]
     : undefined;
   if (suggested) {
-    error(`Unknown config key: ${keyPath}. Did you mean ${suggested}?`, ERROR_REASON.CONFIG_INVALID_KEY);
+    error(`Unknown config key: ${keyPath}. Did you mean ${suggested}?`, ERROR_REASON.CONFIG_INVALID_KEY, { key: keyPath, suggestion: suggested });
   }
 }
 
@@ -205,7 +205,7 @@ function assertKnownConfigKey(ctx: ProjectContext, kp: string): void {
   validateKnownConfigKeyPath(kp);
 
   if (!isValidConfigKey(kp, ctx)) {
-    error(`Unknown config key: "${kp}". Valid keys: ${[...VALID_CONFIG_KEYS].sort().join(', ')}, agent_skills.<agent-type>, features.<feature_name>, phase_commit_docs.<phase-id>`, ERROR_REASON.CONFIG_INVALID_KEY);
+    error(`Unknown config key: "${kp}". Valid keys: ${[...VALID_CONFIG_KEYS].sort().join(', ')}, agent_skills.<agent-type>, features.<feature_name>, phase_commit_docs.<phase-id>`, ERROR_REASON.CONFIG_INVALID_KEY, { key: kp });
   }
 }
 
@@ -704,6 +704,7 @@ function validateConfigChoices(
         error(
           `Invalid choice key "${key}" for ${verb}. Nest it instead of using a dotted key, e.g. {"workflow":{"research":true}}.`,
           ERROR_REASON.CONFIG_INVALID_KEY,
+          { key: kp, verb },
         );
       }
     }
@@ -728,6 +729,7 @@ function validateConfigChoices(
       error(
         `Invalid choice "${kp}" for ${verb}: it is a section, so its value must be an object of settings, e.g. {"workflow":{"research":true}}.`,
         ERROR_REASON.CONFIG_INVALID_KEY,
+        { key: kp, verb, expected: ['object'] },
       );
     }
 
@@ -1016,7 +1018,7 @@ function cmdConfigSaveDefaults(ctx: ProjectContext, settingsJson: string | undef
       const value = readPath(patch, spelling);
       if (setsValue(value) && value !== null && typeof value !== want) {
         const shown = typeof value === 'number' ? String(value) : JSON.stringify(value);
-        error(`Invalid settings for config-save-defaults: "${spelling}" must be a ${want}, got ${shown}.`, ERROR_REASON.USAGE);
+        error(`Invalid settings for config-save-defaults: "${spelling}" must be a ${want}, got ${shown}.`, ERROR_REASON.USAGE, { key: spelling, expected: [want], got: shown });
       }
     }
   }
@@ -1026,7 +1028,8 @@ function cmdConfigSaveDefaults(ctx: ProjectContext, settingsJson: string | undef
   const parallelization = readPath(patch, 'parallelization');
   if (parallelization !== null && isUnreadGlobalDefault('parallelization', parallelization)) {
     const shown = typeof parallelization === 'number' ? String(parallelization) : JSON.stringify(parallelization);
-    error(`Invalid settings for config-save-defaults: "parallelization" must be a boolean or an object, got ${shown}.`, ERROR_REASON.USAGE);
+    error(`Invalid settings for config-save-defaults: "parallelization" must be a boolean or an object, got ${shown}.`, ERROR_REASON.USAGE,
+      { key: 'parallelization', expected: ['boolean', 'object'], got: shown });
   }
 
   const gsdDir = path.join(resolveGsdHome(), '.gsd');
