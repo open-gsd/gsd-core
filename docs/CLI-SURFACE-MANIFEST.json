@@ -567,6 +567,14 @@
       "workstreamScoped": false
     },
     {
+      "verb": "milestone.next-step",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": true
+    },
+    {
       "verb": "normalize-test-command",
       "aliases": [],
       "positionals": 2,
@@ -1021,6 +1029,54 @@
         "phase-dir"
       ],
       "passthroughAfter": "--"
+    },
+    {
+      "verb": "review.archive-pass",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "value",
+        "phase-dir": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "review.check-ids",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "value",
+        "phase-dir": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "review.id-seed",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "value",
+        "phase-dir": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "review.open-findings",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "carried-out": "value",
+        "fix-report": "value",
+        "format": "value",
+        "phase": "value",
+        "phase-dir": "value",
+        "scope": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
     },
     {
       "verb": "runtime-identity",
