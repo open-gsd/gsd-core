@@ -154,3 +154,64 @@ describe('gsd-secret-read-guard: a regex escape in a quoted operand is not a pat
     }), PROPERTY_RUNS);
   });
 });
+
+describe('gsd-secret-read-guard: a regex literal in a sed or perl script is not a path (#7173)', () => {
+  const R = String.raw;
+  const allows = [
+    R`perl -pi -e 's/configuredSecrets\(c\.env as X\)/y/' src/operator.ts`,
+    R`sed -i '' 's/configuredSecrets\(c\.env as X\)/y/' src/operator.ts`,
+    R`perl -ne 'print if /c\.env/' src/operator.ts`,
+    R`perl -pi -e "s/configuredSecrets\(c\.env as X\)/y/" src/operator.ts`,
+    R`perl -ne "print if /c\.env/" src/operator.ts`,
+    R`perl -0pe 's/b\.env a/y/' src/operator.ts`,
+    R`sed '/b\.env a/d' src/operator.ts`,
+    // As before: a script that opens a file by a string is a documented gap.
+    R`perl -e 'open F, ".env"; print <F>'`,
+    R`perl -ne 'print if m{c\.env} and 1' src/operator.ts`,
+  ];
+  for (const cmd of allows) {
+    test(`allows ${JSON.stringify(cmd)}`, () => {
+      assertAllowed(runHook(bash(cmd)), cmd);
+    });
+  }
+
+  const blocks = [
+    R`bash -c 'cat ./config/.env'`,
+    R`powershell -c "type .\.env"`,
+    R`powershell -NoProfile -Command "Get-Content .\.env | Select -First 1"`,
+    R`cmd /c "type C:\x\.env"`,
+    R`cmd /c "type \\srv\s\.env"`,
+    R`cmd /c "type config\.env"`,
+    R`cmd /c "type ..\.env"`,
+    R`powershell -c "type ~\.env"`,
+    R`perl -ne 'print' .env`,
+    R`sed -n 'p' .env`,
+    // Only sed, and perl behind -e, take the word for a script.
+    R`cmd /c "type s/x\.env/"`,
+    R`cmd /c "type if /x\.env/"`,
+    R`perl run.pl 's/c\.env a/y/'`,
+    // Outside the leading pattern a script word is judged as before.
+    R`sed 'r x\.env' src/operator.ts`,
+    R`sed 's/a/type x\.env/' src/operator.ts`,
+    R`perl -e 'system q(type .\.env )'`,
+    // A pattern that can run code or interpolate is not set aside.
+    R`perl -e 's/$x .\.env /y/'`,
+    R`perl -e 'print if /(?{ system q(type .\.env ) })/'`,
+  ];
+  for (const cmd of blocks) {
+    test(`still blocks ${JSON.stringify(cmd)}`, () => {
+      assertBlocked(runHook(bash(cmd)), cmd);
+    });
+  }
+
+  const STEM = fc.constantFrom('c', 'config', 'x_y');
+  const NAME = fc.constantFrom(R`\.env`, R`\.env.local`, R`\.secrets`);
+  test('property: the same escape is a pattern to sed and a path to a nested Windows command', () => {
+    fc.assert(fc.property(STEM, NAME, (stem, name) => {
+      const script = `sed 's/${stem}${name} a/y/' f`;
+      const nested = `cmd /c "type ${stem}${name} a"`;
+      assertAllowed(runHook(bash(script)), script);
+      assertBlocked(runHook(bash(nested)), nested);
+    }), PROPERTY_RUNS);
+  });
+});
