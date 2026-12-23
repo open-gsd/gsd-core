@@ -5,7 +5,6 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const fc = require('fast-check');
 const scope = require('../scripts/ci-test-scope.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
@@ -71,15 +70,17 @@ describe('canonical code-paths list (#6981)', () => {
     }
   });
 
-  test('property: a path matches the product list exactly when classify() calls it product code', () => {
+  test('a path matches the product list exactly when classify() calls it product code', () => {
     const [product] = blocks();
     const patterns = product.map(toRegExp);
     const heads = [...product.map((g) => sample(g)), 'docs/', '.changeset/', '.github/', 'tsconfig', 'other/', ''];
-    const tail = fc.constantFrom('', '.cjs', '.json', '.md', '/x.cts', '/x.yml');
-    fc.assert(fc.property(fc.constantFrom(...heads), tail, (head, end) => {
-      const file = `${head}${end}`;
-      fc.pre(file !== '' && !scope.DATA_LOG_FILES.has(file));
-      assert.equal(scope.classify([file]).product_changed, patterns.some((re) => re.test(file)), file);
-    }));
+    const tails = ['', '.cjs', '.json', '.md', '/x.cts', '/x.yml'];
+    for (const head of heads) {
+      for (const tail of tails) {
+        const file = `${head}${tail}`;
+        if (file === '' || scope.DATA_LOG_FILES.has(file)) continue;
+        assert.equal(scope.classify([file]).product_changed, patterns.some((re) => re.test(file)), file);
+      }
+    }
   });
 });

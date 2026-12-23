@@ -293,7 +293,7 @@ run the default required matrix:
 - Windows / Node 24 scoped Windows/path/shell tests
 - Ubuntu / Node 24 coverage
 
-PRs that touch workflow, package, test-runner, install, release, or Windows
+PRs that touch ruleset, package, test-runner, install, release, or Windows
 sensitive surfaces also run install/slow on the primary Ubuntu lane and the full
 parity matrix:
 
@@ -325,16 +325,16 @@ tsconfig*.json
 The one exception is the data log `tests/ci-timeout-budget-history.jsonl`, which
 counts as neither.
 
-CI YAML is a separate class: `code_changed` is true but `product_changed` is
-false, so a PR that changes only these files runs the workflow-lint tests and
-not the matrix:
+CI YAML outside `.github/rulesets/` is a separate class: `code_changed` is true
+but `product_changed` is false, so a PR that changes only these files runs the
+workflow-lint and workflow-contract tests and not the matrix:
 
 ```
 .github/**/*.yml
 .github/**/*.yaml
 ```
 
-This list should stay aligned with changeset/docs policy where those gates care
+The product list should stay aligned with changeset/docs policy where those gates care
 about the same user-facing surfaces.
 
 ### Adding a new code path
