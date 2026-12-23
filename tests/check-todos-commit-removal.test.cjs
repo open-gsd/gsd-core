@@ -33,9 +33,9 @@ function commitFence() {
 
 /**
  * Seed a repository with one pending todo, move it as execute_action does, edit STATE.md, then run
- * the step. `tracked: false` creates the todo after the seed commit.
+ * the step. `tracked: false` creates the todo after the seed commit; `staged: true` then adds it.
  */
-function startWork(t, { file = 't.md', config = { commit_docs: true }, ignored = false, tracked = true, ws } = {}) {
+function startWork(t, { file = 't.md', config = { commit_docs: true }, ignored = false, tracked = true, staged = false, ws } = {}) {
   const dir = createTempDir('gsd-7182-');
   t.after(() => cleanup(dir));
   const git = (...args) => gitOrThrow(args, { cwd: dir, timeoutMs: DEFAULT_TIMEOUT_MS });
@@ -57,6 +57,7 @@ function startWork(t, { file = 't.md', config = { commit_docs: true }, ignored =
   git('add', '-A');
   git('commit', '-q', '-m', 'initial');
   if (!tracked) write(`${PENDING}/${file}`, 'todo\n');
+  if (staged) git('add', `${PENDING}/${file}`);
   fs.mkdirSync(path.join(dir, COMPLETED), { recursive: true });
   fs.renameSync(path.join(dir, PENDING, file), path.join(dir, COMPLETED, file));
   write(state, 'state\nmore\n');
@@ -75,7 +76,8 @@ function startWork(t, { file = 't.md', config = { commit_docs: true }, ignored =
 
   const list = (...args) => git(...args).split('\0').join('\n').split('\n').filter(Boolean).sort();
   return {
-    result: JSON.parse(res.stdout),
+    // From the first `{`: a fence that prints git's own output first still reaches the assertions.
+    result: JSON.parse(res.stdout.slice(res.stdout.indexOf('{'))),
     commits: Number(git('rev-list', '--count', 'HEAD').trim()),
     subject: git('log', '-1', '--format=%s').trim(),
     changes: list('show', '--name-status', '--no-renames', '--format=', 'HEAD'),
@@ -109,6 +111,13 @@ describe('#7182: check-todos commits the removal of a started todo', { skip: ski
 
   test('a pending todo that was never committed still commits', (t) => {
     const run = startWork(t, { tracked: false });
+    assert.equal(run.result.committed, true, JSON.stringify(run.result));
+    assert.deepEqual(run.todos, [`${COMPLETED}/t.md`]);
+    assert.deepEqual(run.status, []);
+  });
+
+  test('a pending todo that was staged but never committed still commits', (t) => {
+    const run = startWork(t, { tracked: false, staged: true });
     assert.equal(run.result.committed, true, JSON.stringify(run.result));
     assert.deepEqual(run.todos, [`${COMPLETED}/t.md`]);
     assert.deepEqual(run.status, []);

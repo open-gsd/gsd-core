@@ -168,6 +168,7 @@ If todo was moved to completed/, commit the change:
 ```bash
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
+git rm --cached --quiet --ignore-unmatch ".planning/todos/pending/[filename]" 2>/dev/null || true
 gsd_run query commit "docs: start work on todo - [title]" --files ".planning/todos/completed/[filename]" "${PLANNING_ROOT}/STATE.md" --files-removed ".planning/todos/pending/[filename]"
 ```
 
