@@ -24,6 +24,8 @@ const { cleanup } = require('./helpers.cjs');
 const { GIT_FIXTURE_TIMEOUT_MS, GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runBash } = require('./helpers/doc-bash-span.cjs');
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const {
   RELEASE_MAP_STATUSES,
   RELEASE_MAP_TAG_STATES,
@@ -436,8 +438,10 @@ describe('documentation and reference rule', () => {
 
 describe('the release map fences run in the requested workstream (#7112)', { skip: posixBashSkip() }, () => {
   // Each fence is its own shell. The shim line is dropped so the test's gsd_run stays in force.
-  const fences = [...read(RELEASE_MAP_STEP).matchAll(/```bash\r?\n([\s\S]*?)```/g)]
-    .map((m) => m[1].split(/\r?\n/).filter((l) => !l.trim().startsWith('_GSD_SHIM_NAME=')))
+  const stepLines = splitLines(read(RELEASE_MAP_STEP));
+  const fences = scanFencedBlocks(stepLines)
+    .filter((b) => b.infoString === 'bash')
+    .map((b) => stepLines.slice(b.openLineIdx + 1, b.closeLineIdx).filter((l) => !l.trim().startsWith('_GSD_SHIM_NAME=')))
     .filter((lines) => lines.some((l) => l.includes('gsd_run ')))
     .map((lines) => lines.map((l) => l.replaceAll('[X.Y]', '1.0')));
 
