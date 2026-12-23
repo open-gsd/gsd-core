@@ -77,12 +77,17 @@ Exact per-category bash (including the `@file:` large-payload handling, the `tod
 **Security-audit reminder (opt-in — `workflow.security_audit_phase`, default `false`).** When the key is `false` this step prints nothing and changes nothing.
 
 ```bash
-SECURITY_AUDIT_PHASE=$(gsd_run query config-get workflow.security_audit_phase --raw --default "" 2>/dev/null || echo "false")
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+SECURITY_AUDIT_PHASE=$(gsd_run query config-get workflow.security_audit_phase --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 ```
 
 If `SECURITY_AUDIT_PHASE` is not `"true"`: skip this step silently — zero output.
 
-If `"true"`: look for evidence that a security audit of the code this milestone ships was performed during the milestone (e.g. a security-audit report or record in the milestone's phase artifacts, verification summaries, or `.planning/` notes). Per-phase `secure-phase` verification and code review are NOT a whole-codebase security audit and do not count as evidence.
+If `"true"`: look for evidence that a security audit of the code this milestone ships was performed during the milestone (e.g. a security-audit report or record in the milestone's phase artifacts, verification summaries, or notes in the milestone's own planning root — the workstream's planning directory when `--ws` is used). Per-phase `secure-phase` verification and code review are NOT a whole-codebase security audit and do not count as evidence.
 
 **If evidence exists:** note it in one line and continue.
 

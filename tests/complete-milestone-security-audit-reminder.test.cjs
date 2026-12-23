@@ -17,8 +17,13 @@
 const { describe, test, beforeEach, afterEach, before } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { runHook } = require('./helpers/process-seam.cjs');
+const { throwIfFailed } = require('./helpers/git-fixture.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const GSD_ROOT = path.join(__dirname, '..', 'gsd-core');
 const CONFIG_TEMPLATE_PATH = path.join(GSD_ROOT, 'templates', 'config.json');
@@ -98,16 +103,13 @@ describe('security_audit_phase: config key registration and validation', () => {
 });
 
 describe('security_audit_phase: config template default', () => {
-  test('config new-project seeds workflow.security_audit_phase false in the written config.json', () => {
+  test('config new-project seeds workflow.security_audit_phase false in the written config.json', (t) => {
     const dir = createTempProject();
-    try {
-      const result = runGsdTools(['config-new-project', '{}'], dir);
-      assert.ok(result.success, `config-new-project should succeed: ${result.error}`);
-      const cfg = JSON.parse(fs.readFileSync(path.join(dir, '.planning', 'config.json'), 'utf8'));
-      assert.strictEqual(cfg.workflow.security_audit_phase, false);
-    } finally {
-      cleanup(dir);
-    }
+    t.after(() => cleanup(dir));
+    const result = runGsdTools(['config-new-project', '{}'], dir);
+    assert.ok(result.success, `config-new-project should succeed: ${result.error}`);
+    const cfg = JSON.parse(fs.readFileSync(path.join(dir, '.planning', 'config.json'), 'utf8'));
+    assert.strictEqual(cfg.workflow.security_audit_phase, false);
   });
 
   test('config template ships security_audit_phase default false', () => {
@@ -137,6 +139,29 @@ describe('security_audit_phase: complete-milestone.md reminder step', () => {
     assert.ok(
       step.includes('gsd_run query config-get workflow.security_audit_phase'),
       'the step must read workflow.security_audit_phase via config-get'
+    );
+  });
+
+  test('the config-get read is workstream-scoped: --ws is forwarded', () => {
+    const lines = splitLines(step);
+    let fence = null;
+    for (const block of scanFencedBlocks(lines)) {
+      if (block.closeLineIdx === -1 || (block.infoString || '').trim() !== 'bash') continue;
+      fence = lines.slice(block.openLineIdx + 1, block.closeLineIdx).join('\n');
+      break;
+    }
+    assert.ok(fence, 'the step must contain a bash fence');
+    const fed = fence
+      .split('\n')
+      .map((line) => (line === '$ARGUMENTS' ? '--ws alpha' : line))
+      .join('\n');
+    const script = `gsd_run() { printf 'gsd_run_call:%s\\n' "$*"; }\n${fed}\nprintf 'OUT=%s\\n' "$SECURITY_AUDIT_PHASE"`;
+    const r = runHook('-c', [script], { interpreter: 'bash', cwd: os.tmpdir() });
+    throwIfFailed(r, 'bash <security_audit_reminder fence>');
+    assert.match(
+      r.stdout,
+      /OUT=gsd_run_call:query config-get workflow\.security_audit_phase --raw --default\s+--ws=alpha/,
+      `expected the config-get read to forward --ws=alpha, got: ${r.stdout}`
     );
   });
 
