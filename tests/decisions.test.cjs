@@ -211,6 +211,15 @@ describe('extractDecisions — typed outcome (#1364 + #1365)', () => {
     assert.deepStrictEqual(result.decisions, []);
   });
 
+  test('returns outcome:none-present when D-NN is only mentioned mid-sentence (#6993)', () => {
+    for (const md of [
+      '<decisions>\n\nJust prose, no D-NN bullets\n\n</decisions>\n',
+      '## Locked decisions\n\nNo D-NN bullets here, just prose.\n',
+    ]) {
+      assert.deepStrictEqual(extractDecisions(md), { decisions: [], outcome: 'none-present' }, md);
+    }
+  });
+
   test('returns outcome:none-present for generic prose with no decision signals', () => {
     // No block, no /decisions?/i heading, no \bD- token — genuinely no decisions
     const md = '## Context\n\nSome architecture notes.\n\n## Goals\n\nBe fast.\n';
@@ -463,6 +472,24 @@ describe('check.decision-coverage-plan — fail-loud on could-not-parse (#1365)'
       msg.includes('format') || msg.includes('mismatch') || msg.includes('could not parse') || msg.includes('parse'),
       `Message must mention format mismatch or parsing issue. Got: "${parsed.message}"`
     );
+  });
+
+  test('<decisions> block mentioning D-NN mid-sentence → passed and skipped (#6993)', () => {
+    writeContextFile(phaseDir, [
+      '# Phase 1',
+      '',
+      '<decisions>',
+      '',
+      'See the ADR for architecture choices. No D-NN bullets here.',
+      '',
+      '</decisions>',
+    ].join('\n'));
+    writePlanFile(phaseDir, '01', '# Plan\n## Objective\nImplement feature.\n');
+
+    const result = runDecisionCoveragePlan(phaseDir, path.join(phaseDir, 'CONTEXT.md'), tmpDir);
+    const parsed = JSON.parse(result.output || '');
+    assert.strictEqual(parsed.passed, true, result.output);
+    assert.strictEqual(parsed.skipped, true, result.output);
   });
 
   test('CONTEXT.md with \\bD- token in prose but no parseable decisions → passed:false', () => {
@@ -3853,8 +3880,35 @@ describe('#6993: only an id in the lead position is evidence of an unreadable de
     }));
   });
 
-  // No wall-clock assert (repo rule): a quadratic pattern turns these into CI timeouts.
+  for (const line of [
+    '- **Decision D-01:** Use Postgres', '- [LOCKED] **D-01:** Use Postgres', '- **Storage (D-01):** Use Postgres',
+    '#### Decision D-01: Use Postgres', '1. __Decision D-01__ Use Postgres', '1. [x] D-01 use Postgres',
+    '- 1. D-01 use Postgres', 'a) D-01 use Postgres', '- [x] a) D-01 use Postgres',
+  ]) {
+    test(`a labelled or ordered id stays could-not-parse: ${line}`, () => {
+      assert.deepStrictEqual(extractDecisions(block(line)), { decisions: [], outcome: 'could-not-parse' });
+    });
+  }
+
+  for (const line of [
+    '- Use Postgres (per D-01)', '- Storage: see **D-01**', '- **Storage** follows D-01', '- __Storage__ (D-01)',
+  ]) {
+    test(`an id outside the opening bold run stays a citation: ${line}`, () => {
+      assert.strictEqual(extractDecisions(block(line)).outcome, 'none-present');
+    });
+  }
+
+  test('known limit: a citation wrapped so that it starts a line counts as leading', () => {
+    const md = block('- Store sessions in Postgres, as required by', '  D-G-03 from phase 2');
+    assert.strictEqual(extractDecisions(md).outcome, 'could-not-parse');
+  });
+
+  // Large inputs on each repeated run of the two evidence patterns; only the outcome is asserted.
   for (const [name, text] of [
+    ['U+2028 run', '\u2028'.repeat(40000) + 'x'],
+    ['U+2029 run', '\u2029'.repeat(40000) + 'x'],
+    ['bullet marker run', '- '.repeat(20000) + 'x'],
+    ['unclosed bold run', '- **' + 'x '.repeat(20000)],
     ['space run', ' '.repeat(40000) + 'x'],
     ['blank lines', '\n'.repeat(40000) + 'x'],
     ['pipe run', '|'.repeat(40000) + 'x'],
