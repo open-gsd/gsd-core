@@ -5121,6 +5121,81 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     assert.deepStrictEqual(store, {});
   });
 
+  /** The save step's JSON in settings.md, parsed, with every `<current>` as null. */
+  function settingsSaveTemplate() {
+    const settingsMd = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'settings.md'), 'utf-8');
+    const open = "DEFAULTS_JSON=$(cat <<'JSON'\n";
+    const start = settingsMd.indexOf(open);
+    assert.ok(start !== -1, 'settings.md must assign DEFAULTS_JSON with a quoted heredoc');
+    const body = settingsMd.slice(start + open.length, settingsMd.indexOf('\nJSON\n', start));
+    return JSON.parse(body.replaceAll('<current>', 'null'));
+  }
+  const dotted = (obj) => keyPathLeaves(obj).map(([keyPath]) => keyPath.join('.')).sort();
+
+  /** The key paths of the JSON sketch in settings.md's update_config step. */
+  function settingsProjectKeys() {
+    const settingsMd = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'settings.md'), 'utf-8');
+    const step = settingsMd.slice(settingsMd.indexOf('<step name="update_config">'));
+    const start = step.indexOf('```json');
+    const sketch = step.slice(start, step.indexOf('```', start + 3));
+    const keys = [];
+    const sections = [];
+    for (const line of sketch.split(/\r?\n/).map((text) => text.trim())) {
+      if (line.startsWith('}')) sections.pop();
+      if (!line.startsWith('"')) continue;
+      const key = line.slice(1, line.indexOf('"', 1));
+      if (line.endsWith('{')) sections.push(key);
+      else keys.push([...sections, key].join('.'));
+    }
+    return keys;
+  }
+
+  // Settings in update_config that the save step leaves out: the flow asks no
+  // question about the first three and only reads the model_policy ones.
+  const NOT_SAVED = [
+    'workflow.text_mode', 'workflow.discuss_mode', 'hooks.workflow_guard',
+    'model_policy.provider', 'model_policy.budget', 'model_policy.high', 'model_policy.medium', 'model_policy.low',
+  ];
+
+  // A setting added to update_config must reach the save step too: an answer the
+  // save leaves out keeps the store's old value, so "Saved as Defaults: Yes" would
+  // be wrong for it.
+  test('every setting in update_config is in the save step or listed as not saved', () => {
+    const projectKeys = settingsProjectKeys();
+    assert.ok(projectKeys.includes('model_profile') && projectKeys.includes('git.create_tag'), `precondition: the update_config keys are read (${projectKeys.join(', ')})`);
+    for (const key of NOT_SAVED) assert.ok(projectKeys.includes(key), `${key} is no longer in update_config; drop it from NOT_SAVED`);
+    const saved = dotted(settingsSaveTemplate());
+    assert.deepStrictEqual(projectKeys.filter((key) => !saved.includes(key)).sort(), [...NOT_SAVED].sort());
+  });
+
+  // Each answer replaces an opposite default an earlier save stored, both ways.
+  // The settings sent are cut from the workflow's own template, so a key missing
+  // from it is not saved and the row fails.
+  for (const key of ['git.create_tag', 'hooks.context_warnings', 'workflow.research_before_questions', 'workflow.use_worktrees']) {
+    for (const answer of [true, false]) {
+      test(`a saved ${key}: ${answer} replaces a stored ${!answer} and reaches a new project`, (t) => {
+        const [section, field] = key.split('.');
+        const template = settingsSaveTemplate();
+        const settings = Object.hasOwn(template[section] ?? {}, field) ? { [section]: { [field]: answer } } : {};
+        const home = defaultsHome(t, { [section]: { [field]: !answer } });
+        const projectDir = tempProject(t);
+        const saved = home.save(settings, projectDir);
+        assert.ok(saved.success, saved.error);
+        assert.strictEqual(valueAt(home.read(), key), answer);
+        const created = runGsdTools(['config-new-project', '{}'], projectDir, home.env);
+        assert.ok(created.success, created.error);
+        const config = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+        assert.strictEqual(valueAt(config, key), answer);
+      });
+    }
+  }
+
+  // "Leave unchanged" drops the use_worktrees line, so the store keeps its value.
+  test('a save without use_worktrees leaves the stored value', (t) => {
+    const { store } = newProjectAfterSave(t, { workflow: { use_worktrees: false } }, { workflow: { research: false } });
+    assert.deepStrictEqual(store, { workflow: { use_worktrees: false, research: false } });
+  });
+
   // Every key the /gsd-settings template saves, each set to a value that is not
   // its default, over a store holding the stale legacy spellings. The saved
   // values are what the new project's config.json holds. The keys are checked
@@ -5129,25 +5204,19 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
   test('every setting the settings template saves reaches a new project', (t) => {
     const template = {
       mode: 'yolo', granularity: 'fine', model_profile: 'quality', commit_docs: false, parallelization: false,
-      git: { branching_strategy: 'phase', quick_branch_template: 'q/{slug}' },
+      git: { branching_strategy: 'phase', quick_branch_template: 'q/{slug}', create_tag: false },
+      hooks: { context_warnings: false },
       workflow: {
         research: false, plan_check: false, verifier: false, auto_advance: true, nyquist_validation: false,
         pattern_mapper: false, ui_phase: false, ui_safety_gate: false, ai_integration_phase: false, tdd_mode: true,
         code_review: false, code_review_depth: 'deep', ui_review: false, skip_discuss: true, compact_content: true,
-        agent_hint_routing: false,
+        agent_hint_routing: false, research_before_questions: true, use_worktrees: false,
       },
       plan_review: { source_grounding: false },
       intel: { enabled: true },
       graphify: { enabled: true, auto_update: true },
     };
-    const dotted = (obj) => keyPathLeaves(obj).map(([keyPath]) => keyPath.join('.')).sort();
-    const settingsMd = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'settings.md'), 'utf-8');
-    const open = "DEFAULTS_JSON=$(cat <<'JSON'\n";
-    const start = settingsMd.indexOf(open);
-    assert.ok(start !== -1, 'settings.md must assign DEFAULTS_JSON with a quoted heredoc');
-    const body = settingsMd.slice(start + open.length, settingsMd.indexOf('\nJSON\n', start));
-    const workflowTemplate = JSON.parse(body.replaceAll('<current>', 'null'));
-    assert.deepStrictEqual(dotted(template), dotted(workflowTemplate));
+    assert.deepStrictEqual(dotted(template), dotted(settingsSaveTemplate()));
 
     const { gsdHome } = defaultsHome(t);
     fs.mkdirSync(path.join(gsdHome, '.gsd'), { recursive: true });

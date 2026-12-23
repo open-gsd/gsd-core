@@ -579,7 +579,7 @@ AskUserQuestion([
 ])
 ```
 
-If "Yes": `config-save-defaults` merges into `${GSD_HOME:-$HOME}/.gsd/defaults.json`; never write it. Fill `<current>` as JSON from the answer, else `read_current`'s value or default. Drop a valueless line and any comma before `}`. No `null`: it deletes the key.
+If "Yes": `config-save-defaults` merges into `${GSD_HOME:-$HOME}/.gsd/defaults.json`; never write it. Fill `<current>` as JSON from the answer, else `read_current`'s value or listed default. With neither, drop the line and any comma before `}`, but save `quick_branch_template` as `null`, which deletes it; no other `null`. `use_worktrees` comes only from its answer: drop it if unanswered or "Leave unchanged"; never save `true` when `INSPECTED_ISOLATION` is `none`.
 
 ```bash
 DEFAULTS_JSON=$(cat <<'JSON'
@@ -591,7 +591,11 @@ DEFAULTS_JSON=$(cat <<'JSON'
   "parallelization": <current>,
   "git": {
     "branching_strategy": <current>,
-    "quick_branch_template": <current>
+    "quick_branch_template": <current>,
+    "create_tag": <current>
+  },
+  "hooks": {
+    "context_warnings": <current>
   },
   "workflow": {
     "research": <current>,
@@ -607,7 +611,9 @@ DEFAULTS_JSON=$(cat <<'JSON'
     "code_review": <current>,
     "code_review_depth": <current>,
     "ui_review": <current>,
+    "research_before_questions": <current>,
     "skip_discuss": <current>,
+    "use_worktrees": <current>,
     "compact_content": <current>,
     "agent_hint_routing": <current>
   },
@@ -680,7 +686,7 @@ Quick commands:
 
 <success_criteria>
 - [ ] Current config read
-- [ ] User presented with 27 settings (profile + workflow toggles + features + git branching + git tagging + ctx warnings + compact content + executor policy; Review Depth and Graph auto-update are conditional), grouped into six sections: Planning, Execution, Docs & Output, Features, Model & Pipeline, Misc. `code_review_depth` is conditional on `code_review=on`. Model profile uses a two-question split (Q1: Adaptive / Standard tier / Inherit; Q2: Quality / Balanced / Budget — only when Standard tier chosen) to stay within the 4-option AskUserQuestion cap while exposing all 5 valid profiles (#3784). Drift Guard (`plan_review.source_grounding`) is in the Planning section.
+- [ ] User presented with 27 settings in six sections: Planning, Execution, Docs & Output, Features, Model & Pipeline, Misc. Review Depth and Graph auto-update are conditional. Model profile uses a two-question split to expose all 5 valid profiles (#3784).
 - [ ] Config updated with model_profile, workflow, and git sections
 - [ ] User offered to save as global defaults (~/.gsd/defaults.json)
 - [ ] Changes confirmed to user
