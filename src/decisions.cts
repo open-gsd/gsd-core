@@ -205,6 +205,7 @@ const decisionShapedRe = new RegExp(
   'u',
 );
 /** The wider probe counts only a numbered id (`D-03`, `D4-01`, `D-INFRA-01`), not `D-Bus`. */
+// phase-id-owner: the decision-id grammar (`D-INFRA-01`), not a phase id or bracket project code.
 const numberedIdRe = /^D[0-9]*-(?:[A-Za-z][A-Za-z0-9_]*-)*[0-9]/;
 /** What may follow the id: `[tag]`, `(tag)` and more ids after `,` `/` `&` `;` `–` or `and`. */
 const idListRe = /^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|(?:[,/&;](?:\s*and(?=\s))?|–|and(?=\s))\s*D[0-9]*-[A-Za-z0-9_-]+(?![A-Za-z0-9_-])))*/;
