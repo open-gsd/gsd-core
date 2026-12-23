@@ -780,23 +780,62 @@ function selectQuickTasksSection(stateContent: string): Section | null {
   return firstBounded;
 }
 
+/** A Quick Tasks table read across the gaps in it (`parseSplitTable`). */
+interface SplitTable extends MarkdownTable {
+  /** The text it was read from, one entry per line. */
+  lines: string[];
+  headerIdx: number;
+  /** The line of each entry of `rows`. */
+  rowLines: number[];
+  /** The line a new row goes below: the end of the last run of rows, or the delimiter when there is no row. */
+  lastLine: number;
+  /** True when a gap (a blank line, prose, a comment, fenced code) cuts rows off from the ones above it. */
+  split: boolean;
+}
+
 /**
- * #7006: does a blank line or prose cut rows off from the table ending at `tableEnd`? `parseMarkdownTable` stops at
- * the gap, so its row count misses such rows. A later run of pipe lines counts when it is outside fenced code, has no
- * delimiter row of its own (that is another table) and holds a line of `width` cells (a `|` note does not).
+ * #6389: `parseMarkdownTable`, plus the rows a gap cuts off from the table: the ONE answer to "which rows does this
+ * Quick Tasks table hold", asked by every reader (`hasQuickTaskRow`, `hasLegacyQuickTaskRow`) and by the append, the
+ * migration and the prune. `parseMarkdownTable` stops at the first line that does not start with `|`, so a hand-made
+ * blank line hides every row below it. A later run of pipe lines belongs to the table when it is outside fenced code
+ * and HTML comments, has no delimiter row of its own (that is another table) and holds a line of the header's width (a
+ * `|` note does not); its lines of that width are rows. Rows below another table of the same width are that table's.
  */
-function hasRowsAfterGap(body: string[], tableEnd: number, width: number): boolean {
-  const lines = [...body];
-  for (const f of scanFencedBlocks(body)) lines.fill('', f.openLineIdx, f.closeLineIdx === -1 ? undefined : f.closeLineIdx + 1);
+export function parseSplitTable(sectionText: string): Result<SplitTable> {
+  const parsed = parseMarkdownTable(sectionText);
+  if (!parsed.ok) return parsed;
+  const width = parsed.value.columns.length;
+  const lines = sectionText.split(/\r?\n/);
+  const headerIdx = lines.findIndex(isTableHeaderLine);
+  const tableEnd = headerIdx + 1 + parsed.value.rows.length;
+  const rowLines = parsed.value.rows.map((_, k) => headerIdx + 2 + k);
+  let lastLine = tableEnd;
+
+  const hidden: boolean[] = lines.map(() => false);
+  for (const f of scanFencedBlocks(lines)) hidden.fill(true, f.openLineIdx, f.closeLineIdx === -1 ? undefined : f.closeLineIdx + 1);
+  htmlCommentLineFlags(splitLinesWithOffsets(sectionText), hidden).forEach((inComment, i) => { if (inComment) hidden[i] = true; });
+  const isPipeLine = (i: number): boolean => !hidden[i] && lines[i].trim().startsWith('|');
+
   for (let i = tableEnd + 1; i < lines.length; i++) {
-    let end = i;
-    while (end < lines.length && lines[end].trim().startsWith('|')) end++;
-    if (end === i) continue;
-    const run = lines.slice(i, end).map(splitTableRow);
-    if (!(run.length > 1 && isDelimiterRow(run[1])) && run.some((cells) => cells.length === width)) return true;
-    i = end;
+    if (!isPipeLine(i)) continue;
+    const start = i;
+    while (i + 1 < lines.length && isPipeLine(i + 1)) i++;
+    const run = lines.slice(start, i + 1).map(splitTableRow);
+    if (run.length > 1 && isDelimiterRow(run[1])) {
+      if (run[0].length === width) break;
+      continue;
+    }
+    const found = run.flatMap((cells, k) => (cells.length === width && !isDelimiterRow(cells) ? [start + k] : []));
+    if (found.length === 0) continue;
+    for (const line of found) rowLines.push(line);
+    lastLine = i;
   }
-  return false;
+
+  const split = rowLines.length > parsed.value.rows.length;
+  if (!split) return { ok: true, value: { ...parsed.value, lines, headerIdx, rowLines, lastLine, split } };
+  const joined = parseMarkdownTable([headerIdx, headerIdx + 1, ...rowLines].map((i) => lines[i]).join('\n'));
+  if (!joined.ok) return joined;
+  return { ok: true, value: { ...joined.value, lines, headerIdx, rowLines, lastLine, split } };
 }
 
 /** Fields needed to render one "Quick Tasks Completed" row (schema-driven). */
@@ -832,8 +871,8 @@ export const QUICK_TASK_DESCRIPTION_MAX_CHARS = STATE_MD_ENTRY_MAX_CHARS;
 
 /**
  * #6389: the `#` for a row appended without a quick id (`/gsd-fast`). One more than the larger of the row count
- * and the highest numeric `#` in the table, so the next number skips every numeric `#` the table already holds,
- * pruned or not: a table whose older rows were moved to STATE-ARCHIVE.md by `state prune --keep-recent-quick`
+ * and the highest numeric `#` in the table, rows below a gap included (`parseSplitTable`), so the next number skips
+ * every numeric `#` the table already holds, pruned or not: a table whose older rows were moved to STATE-ARCHIVE.md by `state prune --keep-recent-quick`
  * (rows 11-30 kept: the next is 31, not 21), and equally a table that never lost a row but holds a `#` above its
  * row count, such as a legacy table migrated by `quick-tasks-migrate` with date-numbered `#` cells (260101, 260102:
  * the next is 260103, where the plain `rows.length + 1` gave 3). Only when no numeric `#` exceeds the row count is
@@ -874,6 +913,9 @@ function nextQuickTaskOrdinal(rows: Record<string, string>[]): string {
  * The new row is inserted immediately after the LAST existing table row line
  * (or immediately after the header/delimiter when the table has zero data
  * rows), preserving any surrounding blank lines/trailing content in the section.
+ * Rows below a gap count (#6389, `parseSplitTable`): the row goes below the last
+ * of them, so table order stays append order and a later
+ * `state prune --keep-recent-quick` archives the oldest rows, never this one.
  */
 export function appendQuickTaskRow(
   stateContent: string,
@@ -884,7 +926,7 @@ export function appendQuickTaskRow(
     return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
   }
 
-  const parsed = parseMarkdownTable(section.body);
+  const parsed = parseSplitTable(section.body);
   if (!parsed.ok) {
     return { ok: false, reason: `quick-tasks table: ${parsed.reason}` };
   }
@@ -918,20 +960,13 @@ export function appendQuickTaskRow(
   // the rejoin below preserves CRLF instead of downgrading a CRLF section to
   // mixed EOL (the inserted `row` itself never contains a newline).
   const eol = /\r\n/.test(section.body) ? '\r\n' : '\n';
-  const lines = section.body.split(/\r?\n/);
-  // The row goes after the table parseMarkdownTable read: its header (same
-  // predicate, same `section.body`, so always found and followed by the
-  // delimiter) and the contiguous run of pipe lines below it. A later pipe line
-  // in the section (a second table, a one-pipe note) is not this table (review
-  // of #6561).
-  let lastTableLineIdx = lines.findIndex(isTableHeaderLine) + 1;
-  while (lastTableLineIdx + 1 < lines.length && lines[lastTableLineIdx + 1].trim().startsWith('|')) {
-    lastTableLineIdx++;
-  }
+  // A later pipe line that is no row of this table (a second table, a one-pipe
+  // note) is left below the new row (review of #6561).
+  const { lines, lastLine } = parsed.value;
   const newLines = [
-    ...lines.slice(0, lastTableLineIdx + 1),
+    ...lines.slice(0, lastLine + 1),
     row,
-    ...lines.slice(lastTableLineIdx + 1),
+    ...lines.slice(lastLine + 1),
   ];
   const newBody = newLines.join(eol);
 
@@ -993,7 +1028,7 @@ export function migrateQuickTasksTable(
     return { ok: true, value: { content: stateContent, migrated: false } };
   }
 
-  const parsed = parseMarkdownTable(section.body);
+  const parsed = parseSplitTable(section.body);
   if (!parsed.ok) {
     return { ok: false, reason: `quick-tasks table: ${parsed.reason}` };
   }
@@ -1043,29 +1078,21 @@ export function migrateQuickTasksTable(
   });
 
   const eol = /\r\n/.test(section.body) ? '\r\n' : '\n';
-  const lines = section.body.split(/\r?\n/);
-  // CONTIGUOUS-run bound (#3730 review), mirroring resetQuickTaskRows: the
-  // section body may carry a SECOND table (a `#### Notes` subsection or a
-  // trailing table after a blank line) that parseMarkdownTable never read —
-  // scanning for the last pipe line anywhere in the body would splice the
-  // rewrite across it and silently destroy it. Only the first CONTIGUOUS run
-  // of pipe lines — the table that was parsed — is replaced.
-  const firstTableLineIdx = lines.findIndex(isTableHeaderLine);
-  let lastTableLineIdx = firstTableLineIdx;
-  while (lastTableLineIdx + 1 < lines.length && lines[lastTableLineIdx + 1].trim().startsWith('|')) {
-    lastTableLineIdx++;
-  }
+  // Only the lines of the table that was parsed are replaced, each in place: a
+  // SECOND table in the section (a `#### Notes` subsection or a trailing table
+  // after a blank line) is not this table (#3730 review). Rows below a gap are
+  // (#6389), so they migrate too: left in the old shape, no later append or
+  // prune would count them.
+  const newLines = [...parsed.value.lines];
+  const { headerIdx, rowLines } = parsed.value;
   const header = `| ${canonical.join(' | ')} |`;
   // Widths match workflows/quick.md's canonical template byte-for-byte
   // (#3730 review): its delimiter is max(3, len+2) per column.
   const delimiter = `| ${canonical.map((c) => '-'.repeat(Math.max(3, c.length + 2))).join(' | ')} |`;
-  const newBody = [
-    ...lines.slice(0, firstTableLineIdx),
-    header,
-    delimiter,
-    ...rows,
-    ...lines.slice(lastTableLineIdx + 1),
-  ].join(eol);
+  newLines[headerIdx] = header;
+  newLines[headerIdx + 1] = delimiter;
+  rowLines.forEach((line, k) => { newLines[line] = rows[k]; });
+  const newBody = newLines.join(eol);
 
   return {
     ok: true,
@@ -1172,7 +1199,7 @@ export function resetQuickTaskRows(
  * `appendQuickTaskRow`'s (`selectQuickTasksSection`), with its fail-loud posture and nothing modified on failure:
  * no section, which includes a document that is empty or only whitespace -> `QUICK_TASKS_SECTION_ABSENT` (the one
  * reason `pruneCore` treats as nothing to prune, so the empty case needs no second sentinel there); not a table, a
- * ragged row, or rows below a gap (`hasRowsAfterGap`) -> `quick-tasks table: ...`; an unknown
+ * ragged row, or rows below a gap (`parseSplitTable`) -> `quick-tasks table: ...`; an unknown
  * header -> `unrecognized Quick Tasks schema (...)`; also non-string input or a `keepRecent` that is not a whole
  * number >= 0. Only the removed row lines leave the document: a row is its text plus its own `\r` (CRLF), and its
  * `\n` goes with it, except that an unterminated last line of the document goes alone so the line before keeps its
@@ -1200,7 +1227,7 @@ export function pruneQuickTaskRows(
   if (!section) {
     return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
   }
-  const parsed = parseMarkdownTable(section.body);
+  const parsed = parseSplitTable(section.body);
   if (!parsed.ok) {
     return { ok: false, reason: `quick-tasks table: ${parsed.reason}` };
   }
@@ -1214,10 +1241,8 @@ export function pruneQuickTaskRows(
 
   // The parsed table's lines: its header (found with the parser's own test), delimiter and rows. They are cut from
   // `stateContent`, not from `section.body`, which is trimEnd()-ed and could drop the last row's own ending.
-  const body = section.body.split(/\r?\n/);
-  const headerIdx = body.findIndex(isTableHeaderLine);
-  const tableEnd = headerIdx + 1 + parsed.value.rows.length;
-  if (hasRowsAfterGap(body, tableEnd, parsed.value.columns.length)) {
+  const { headerIdx, split } = parsed.value;
+  if (split) {
     return { ok: false, reason: 'quick-tasks table: a blank line or other text splits its rows' };
   }
   const starts = splitLinesWithOffsets(stateContent.slice(section.bodyStart)).map((l) => section.bodyStart + l.start);

@@ -16,7 +16,7 @@ import path from 'node:path';
 import { isFlagToken } from './command-arg-projection.cjs';
 import { collectSections } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { parseMarkdownTable, matchTableSchema } from './markdown-table.cjs';
+import { parseSplitTable, matchTableSchema } from './markdown-table.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import planningWorkspace = require('./planning-workspace.cjs');
@@ -133,7 +133,7 @@ function hasLegacyQuickTaskRow(stateContent: string, datePrefix: string, dirName
   if (!stateContent) return false;
   const sections = collectSections(stateContent, (h: HeadingToken) => QUICK_TASKS_HEADING_RE.test(h.text.trim()));
   for (const section of sections) {
-    const parsed = parseMarkdownTable(section.body);
+    const parsed = parseSplitTable(section.body);
     if (!parsed.ok) continue;
     const schema = matchTableSchema(parsed.value.columns);
     if (!schema || schema.id !== 'QuickTasks') continue;

@@ -37,7 +37,7 @@ import path from 'node:path';
 import { requireSafePath, safeJsonParse, PathAcceptance } from './security.cjs';
 import {
   appendQuickTaskRow,
-  parseMarkdownTable,
+  parseSplitTable,
   matchTableSchema,
 } from './markdown-table.cjs';
 import type { Result } from './write-set.cjs';
@@ -906,14 +906,14 @@ const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
  * Idempotency check backing exactly-once STATE completion: does a "Quick
  * Tasks Completed" table row already carry this `quickId` in its `#` column?
  * Mirrors `appendQuickTaskRow`'s own section/table resolution (heading match
- * -> parseMarkdownTable -> matchTableSchema) without modifying it, so the two
+ * -> parseSplitTable, rows below a gap included -> matchTableSchema) without modifying it, so the two
  * can never silently diverge on what counts as "the" Quick Tasks table.
  */
 function hasQuickTaskRow(stateContent: string, quickId: string): boolean {
   if (!stateContent) return false;
   const sections = collectSections(stateContent, (h: HeadingToken) => QUICK_TASKS_HEADING_RE.test(h.text.trim()));
   for (const section of sections) {
-    const parsed = parseMarkdownTable(section.body);
+    const parsed = parseSplitTable(section.body);
     if (!parsed.ok) continue;
     const match = matchTableSchema(parsed.value.columns);
     if (!match || match.id !== 'QuickTasks') continue;
