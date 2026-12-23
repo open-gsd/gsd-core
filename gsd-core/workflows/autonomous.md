@@ -412,6 +412,8 @@ Skill(skill="gsd-execute-phase", args="${PHASE_NUM} --no-transition")
 Skill(skill="gsd-execute-phase", args="${PHASE_NUM} --no-transition")
 ```
 
+If execute-phase's report is headed `Execution Stopped`, go to handle_blocker with that report instead of running 3c.5 and 3d: plans failed or are incomplete, and nothing was verified.
+
 **3c.5. Code Review and Fix**
 
 Auto-invoke code review and fix chain. Autonomous mode chains both review and fix (unlike execute-phase/quick which only suggest fix).

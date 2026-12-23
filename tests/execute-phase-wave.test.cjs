@@ -1628,6 +1628,22 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     assert.match(flat(gate()), rule, 'step 1 reads its rules from ready-wave-gate.md');
     assert.match(flat(partial()), rule, 'the --wave re-read decides whether the phase goes on to verification');
   });
+
+  test('#5966 row 19: the workflows that launch execute-phase end on a stopped run', () => {
+    const WORKFLOWS = path.join(__dirname, '..', 'gsd-core', 'workflows');
+    assert.match(flat(refresh()), /headed `## Phase \{X\}: \{Name\} Execution Stopped`/, 'the heading the callers read');
+    const chain = flat(read(path.join(WORKFLOWS, 'plan-phase', 'steps', 'auto-advance-check.md')));
+    const returns = chain.substring(chain.indexOf('**Handle execute-phase return:**'));
+    assert.match(returns, /- \*\*EXECUTION STOPPED\*\* \(the report is headed `Execution Stopped`: plans failed or are incomplete, and the phase was not verified\) → Stop chain\. Display the report, then the footer it ends with/);
+    const auto = flat(read(path.join(WORKFLOWS, 'autonomous.md')));
+    const stop = auto.indexOf("If execute-phase's report is headed `Execution Stopped`, go to handle_blocker with that report instead of running 3c.5 and 3d");
+    assert.ok(stop > auto.indexOf('**3c. Execute**') && stop < auto.indexOf('**3c.5. Code Review and Fix**'),
+      'autonomous reads the stop after it executes and before it reviews and fixes a phase with incomplete plans');
+    const gap = flat(read(path.join(WORKFLOWS, 'autonomous', 'steps', 'gap-closure.md')));
+    const gapStop = gap.indexOf('If its report is headed `Execution Stopped`, go to handle_blocker with that report');
+    assert.ok(gapStop > gap.indexOf('Re-execute:') && gapStop < gap.indexOf('Re-read verification status:'),
+      'a stopped gap closure must not read the verification status an earlier run left');
+  });
 });
 
 // ─── #5966 — the wave-boundary re-read fence, run ───────────────────────────────────────────────────────────
