@@ -246,7 +246,7 @@ describe('phase-boundary .planning match across separators (#6816)', () => {
         'bash',
         [
           '-c',
-          'bash "$1" | node -e \'const o=JSON.parse(require("fs").readFileSync(0,"utf8")).hookSpecificOutput;' +
+          'bash "$1" | node -e \'const o=JSON.parse(require("fs").readFileSync(0).toString("utf8")).hookSpecificOutput;' +
             'process.stdout.write(JSON.stringify({m:o.planning_modified,n:o.file_path.length,h:o.file_path.slice(0,10)}))\'; ' +
             'exit "${PIPESTATUS[0]}"',
           'sh',
@@ -260,6 +260,52 @@ describe('phase-boundary .planning match across separators (#6816)', () => {
       );
       assert.equal(r.exitCode, 0, `hook must exit 0: ${r.stderr}`);
       assert.deepEqual(JSON.parse(r.stdout), { m: true, n: size, h: head });
+    });
+  }
+
+  // Node 24.21-24.24 can overflow the heap in `readFileSync(0, <encoding>)` on a large pipe
+  // (nodejs/node#66939). The preload makes that call throw inside the hook's node processes, so
+  // a hook that goes back to it exits non-zero here on every Node version.
+  const STDIN_ROWS = [
+    ['phase-boundary', PHASE_BOUNDARY, { tool_name: 'Write', tool_input: { file_path: '.planning/x.md' } },
+      (out) => {
+        assert.equal(out.hookEventName, 'PostToolUse');
+        assert.equal(out.planning_modified, true);
+        assert.equal(out.file_path, '.planning/x.md');
+      }],
+    ['session-state', SESSION_STATE, {},
+      (out) => {
+        assert.equal(out.hookEventName, 'SessionStart');
+        assert.equal(out.state_present, true);
+        assert.ok(out.additionalContext.includes('Phase: déjà vu — 計画'));
+      }],
+  ];
+
+  for (const [label, hook, payload, check] of STDIN_ROWS) {
+    test(`${label}: reads stdin without an encoding argument`, async () => {
+      fs.writeFileSync(path.join(projectDir, '.planning', 'STATE.md'), 'Phase: déjà vu — 計画\n');
+      const preload = path.join(projectDir, 'no-encoded-fd0-read.cjs');
+      fs.writeFileSync(
+        preload,
+        "const fs = require('node:fs');\n" +
+          'const read = fs.readFileSync;\n' +
+          'fs.readFileSync = function (target, options) {\n' +
+          "  if (target === 0 && (typeof options === 'string' || options?.encoding)) {\n" +
+          "    throw new Error('encoded readFileSync(0) (nodejs/node#66939)');\n" +
+          '  }\n' +
+          '  return read.apply(this, arguments);\n' +
+          '};\n',
+      );
+      const r = await runSeamAsync('bash', [hook], {
+        input: JSON.stringify(payload),
+        cwd: projectDir,
+        env: {
+          ...hookEnv,
+          NODE_OPTIONS: [hookEnv.NODE_OPTIONS, `--require=${JSON.stringify(preload)}`].filter(Boolean).join(' '),
+        },
+      });
+      assert.equal(r.exitCode, 0, `hook must exit 0: ${r.stderr}`);
+      check(JSON.parse(r.stdout).hookSpecificOutput);
     });
   }
 

@@ -53,7 +53,8 @@ if [ "$PLANNING_MODIFIED" = "true" ]; then
   # `/`-led one is rewritten to a Windows path by MSYS2 (Git Bash) when a native
   # executable starts, and a path above the OS argv limit fails E2BIG (#6816).
   printf '%s' "$FILE" | node -e '
-    const file = require("fs").readFileSync(0, "utf8");
+    // No encoding argument: Node 24.21-24.24 can overflow the heap in the utf8 fd read (nodejs/node#66939).
+    const file = require("fs").readFileSync(0).toString("utf8");
     const additionalContext = ".planning/ file modified: " + file + "\n" +
       "Check: Should STATE.md be updated to reflect this change?";
     process.stdout.write(JSON.stringify({

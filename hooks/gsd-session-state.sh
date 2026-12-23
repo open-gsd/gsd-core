@@ -42,7 +42,8 @@ fi
 # command substitution keeps NUL and a NUL inside a value would shift the fields; with
 # NUL stripped, NUL is a safe separator.
 printf '%s\0%s\0%s' "$STATE_PRESENT" "$STATE_HEAD" "$CONFIG_MODE" | node -e '
-  const [statePresent, stateHead, configMode] = require("fs").readFileSync(0, "utf8").split("\u0000");
+  // No encoding argument: Node 24.21-24.24 can overflow the heap in the utf8 fd read (nodejs/node#66939).
+  const [statePresent, stateHead, configMode] = require("fs").readFileSync(0).toString("utf8").split("\u0000");
   const headerLines = ["## Project State Reminder", ""];
   if (statePresent === "true") {
     headerLines.push("STATE.md exists - check for blockers and current phase.");
