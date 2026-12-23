@@ -1359,8 +1359,9 @@ function getConfigDirFromHome(runtime, isGlobal) {
     const segments = rel.split(path.sep).filter(Boolean);
     // A dir outside HOME gives leading `..` segments, which path.join(homeDir, ...) resolves.
     if (segments.length > 0 && !path.isAbsolute(rel)) {
-      // #6906: the segments are user-chosen path text spliced into hook source.
-      return segments.map((seg) => JSON.stringify(seg)).join(', ');
+      // #6906: the segments are user-chosen path text spliced into hook source. Only a segment
+      // that would break a single-quoted literal takes the escaped form.
+      return segments.map((seg) => (/['\\\x00-\x1f]/.test(seg) ? JSON.stringify(seg) : `'${seg}'`)).join(', ');
     }
     // No relative path to write: `rel` is absolute (another Windows drive) or empty
     // (the config dir is HOME itself). The hooks then name the default dir.

@@ -1450,8 +1450,14 @@ function convertAntigravityPaths(content, isGlobal, configDir) {
     // #6906: the payload lives under the RESOLVED config dir, not always the default.
     const dirForms = antigravityGlobalDirForms(configDir);
     emitted = dirForms.home;
+    // #6747: a plain (non-`@`) gsd-core path under a non-default dir takes the `$HOME` form,
+    // which a quoted shell argument expands and the profile readers and writer share.
+    const plainGsdCore = dirForms.home === antigravityGlobalDirForms(undefined).home
+      ? []
+      : [{ pattern: '(?<!@)~\\/\\.claude\\/(?=gsd-core\\b)', replacement: `${dirForms.home}/` }];
     // One pass, slash forms first: the emitted dir is never rescanned by a later rule.
     c = rewriteSourceFormsOnce(c, [
+      ...plainGsdCore,
       { pattern: '\\$HOME\\/\\.claude\\/', replacement: `${dirForms.home}/` },
       { pattern: '~\\/\\.claude\\/', replacement: `${dirForms.tilde}/` },
       { pattern: '\\$HOME\\/\\.claude\\b', replacement: dirForms.home },
