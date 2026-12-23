@@ -117,7 +117,6 @@ export function envRuntimeDirs({ env, home }: EnvRuntimeDirsOpts): RuntimeDirEnt
   else if (env['KILO_CONFIG']) out.push(['kilo', path.dirname(ex(env['KILO_CONFIG']))]);
   else if (env['XDG_CONFIG_HOME']) out.push(['kilo', path.join(ex(env['XDG_CONFIG_HOME']), 'kilo')]);
   if (env['OPENCODE_CONFIG_DIR']) out.push(['opencode', ex(env['OPENCODE_CONFIG_DIR'])]);
-  else if (env['OPENCODE_CONFIG']) out.push(['opencode', path.dirname(ex(env['OPENCODE_CONFIG']))]);
   else if (env['XDG_CONFIG_HOME']) out.push(['opencode', path.join(ex(env['XDG_CONFIG_HOME']), 'opencode')]);
   if (env['CODEX_HOME']) out.push(['codex', ex(env['CODEX_HOME'])]);
   return out;
@@ -141,12 +140,18 @@ function resolveGlobalCandidate(
   home: string,
   preferred: string,
 ): { runtime: string; dir: string } {
-  for (const [rt, absdir] of preferFirst(envRuntimeDirs({ env, home }), preferred)) {
-    if (hasInstall(fs, absdir)) return { runtime: rt, dir: path.resolve(absdir) };
+  const envDirs = envRuntimeDirs({ env, home });
+  const homeDirs: RuntimeDirEntry[] = RUNTIME_DIRS.map(([rt, reldir]) => [rt, path.resolve(home, reldir)]);
+  // #7019: installs made before this sit beside the OPENCODE_CONFIG file, which is not
+  // OpenCode's home, so that folder is probed only after ~/.config/opencode.
+  if (!env['OPENCODE_CONFIG_DIR'] && env['OPENCODE_CONFIG']) {
+    const old: RuntimeDirEntry = ['opencode', path.dirname(expandHome(env['OPENCODE_CONFIG'], home))];
+    // Preferred OpenCode keeps both folders ahead of other runtimes' homes.
+    if (preferred === 'opencode') envDirs.push(['opencode', path.resolve(home, '.config/opencode')], old);
+    else homeDirs.splice(homeDirs.findIndex(([rt]) => rt === 'opencode') + 1, 0, old);
   }
-  for (const [rt, reldir] of preferFirst(RUNTIME_DIRS, preferred)) {
-    const cand = path.resolve(home, reldir);
-    if (hasInstall(fs, cand)) return { runtime: rt, dir: cand };
+  for (const [rt, absdir] of [...preferFirst(envDirs, preferred), ...preferFirst(homeDirs, preferred)]) {
+    if (hasInstall(fs, absdir)) return { runtime: rt, dir: path.resolve(absdir) };
   }
   return { runtime: '', dir: '' };
 }

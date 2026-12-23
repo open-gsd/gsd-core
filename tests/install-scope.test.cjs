@@ -175,14 +175,12 @@ describe('resolveScope', () => {
   });
 
   // Row 14
-  test('preserves opencode/kilo config-file precedence', () => {
+  test('preserves kilo config-file precedence; opencode ignores OPENCODE_CONFIG (#7019)', () => {
     const filePath = '/home/x/custom/opencode-config.json';
-    const result = resolveScope(fixture({
-      id: 'global',
-      runtime: 'opencode',
-      env: { OPENCODE_CONFIG: filePath },
-    }));
-    assert.strictEqual(result.configHome, path.dirname(filePath));
+    const kilo = resolveScope(fixture({ id: 'global', runtime: 'kilo', env: { KILO_CONFIG: filePath } }));
+    assert.strictEqual(kilo.configHome, path.posix.dirname(filePath));
+    const opencode = resolveScope(fixture({ id: 'global', runtime: 'opencode', env: { OPENCODE_CONFIG: filePath } }));
+    assert.strictEqual(opencode.configHome, toPosixPath(path.join(FAKE_HOME, '.config', 'opencode')));
   });
 
   // Row 15

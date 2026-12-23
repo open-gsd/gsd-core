@@ -81,6 +81,8 @@ const NON_REGISTRY_CONFIG_LOCATION_ENV_KEYS = [
   'GSD_RUNTIME',
   'GSD_PROJECT',
   'GSD_WORKSTREAM',
+  // #7019: no longer in a descriptor, still read by src/update-context.cts.
+  'OPENCODE_CONFIG',
   // #3245: host-session signals GSD now reads (host-runtime-detection.cts's
   // detectHostRuntime / resolveReportedRuntime). Scrubbed for the same reason
   // GSD_RUNTIME is — an ambiently-set CODEX_SANDBOX / (this repo's test suite

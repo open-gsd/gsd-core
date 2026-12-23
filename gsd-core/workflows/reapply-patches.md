@@ -62,16 +62,20 @@ if [ -z "$PATCHES_DIR" ] && [ -n "$OPENCODE_CONFIG_DIR" ]; then
   if [ -d "$candidate" ]; then
     PATCHES_DIR="$candidate"
   fi
-elif [ -z "$PATCHES_DIR" ] && [ -n "$OPENCODE_CONFIG" ]; then
-  candidate="$(dirname "$(expand_home "$OPENCODE_CONFIG")")/gsd-local-patches"
-  if [ -d "$candidate" ]; then
-    PATCHES_DIR="$candidate"
-  fi
 elif [ -z "$PATCHES_DIR" ] && [ -n "$XDG_CONFIG_HOME" ]; then
   candidate="$(expand_home "$XDG_CONFIG_HOME")/opencode/gsd-local-patches"
   if [ -d "$candidate" ]; then
     PATCHES_DIR="$candidate"
   fi
+fi
+# Installs made before #7019 sit beside this file; OpenCode's home is checked first.
+if [ -z "$PATCHES_DIR" ] && [ -z "$OPENCODE_CONFIG_DIR" ] && [ -n "$OPENCODE_CONFIG" ]; then
+  for candidate in "$HOME/.config/opencode/gsd-local-patches" "$(dirname "$(expand_home "$OPENCODE_CONFIG")")/gsd-local-patches"; do
+    if [ -d "$candidate" ]; then
+      PATCHES_DIR="$candidate"
+      break
+    fi
+  done
 fi
 
 if [ -z "$PATCHES_DIR" ] && [ -n "$ANTIGRAVITY_CONFIG_DIR" ]; then

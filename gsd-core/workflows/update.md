@@ -428,10 +428,14 @@ elif [ -n "$XDG_CONFIG_HOME" ]; then
 fi
 if [ -n "$OPENCODE_CONFIG_DIR" ]; then
   CACHE_DIRS+=( "$(expand_home "$OPENCODE_CONFIG_DIR")" )
-elif [ -n "$OPENCODE_CONFIG" ]; then
-  CACHE_DIRS+=( "$(dirname "$(expand_home "$OPENCODE_CONFIG")")" )
-elif [ -n "$XDG_CONFIG_HOME" ]; then
-  CACHE_DIRS+=( "$(expand_home "$XDG_CONFIG_HOME")/opencode" )
+else
+  if [ -n "$XDG_CONFIG_HOME" ]; then
+    CACHE_DIRS+=( "$(expand_home "$XDG_CONFIG_HOME")/opencode" )
+  fi
+  # Not OpenCode's home, but installs made before #7019 still sit beside this file.
+  if [ -n "$OPENCODE_CONFIG" ]; then
+    CACHE_DIRS+=( "$(dirname "$(expand_home "$OPENCODE_CONFIG")")" )
+  fi
 fi
 if [ -n "$CODEX_HOME" ]; then
   CACHE_DIRS+=( "$(expand_home "$CODEX_HOME")" )

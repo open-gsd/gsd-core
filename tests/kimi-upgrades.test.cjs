@@ -788,3 +788,241 @@ describe('#3031 — opt-in reclaim of orphaned ~/.kimi GSD artifacts', () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// #6979: generated Kimi Code skills name their own install root
+// ---------------------------------------------------------------------------
+
+describe('#6979 — Kimi Code skills name the Kimi Code install root', () => {
+  const conversion = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+  const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+  const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
+
+  const SOURCE = [
+    '---', 'name: gsd:x', 'description: X', '---',
+    '@~/.claude/gsd-core/workflows/x.md',
+    'Skill dirs: `~/.claude/skills/gsd-x/`',
+    'node "$HOME/.claude/gsd-core/bin/gsd-tools.cjs"',
+    'Follow $HOME/.claude/gsd-core/workflows/x.md and `$HOME/.claude/gsd-core/references/x.md`.',
+    '```bash',
+    '# see $HOME/.claude/gsd-core/x.md',
+    'cat "$HOME/.claude/gsd-core/x.md"',
+    '```',
+    '   ```js',
+    '   const dir = "$HOME/.claude";',
+    '   ```',
+    '```',
+    'Read $HOME/.claude/agents/gsd-x.md',
+    '```',
+    '',
+  ].join('\n');
+
+  // Rows 1-3: the converter output, run through the staged-skill rewrite the install uses.
+  function stagedSkill(t, source, configDirName = '.kimi-code', outsideHome = false) {
+    const home = createTempDir('gsd-6979-home-');
+    const staged = createTempDir('gsd-6979-staged-');
+    t.after(() => { cleanup(home); cleanup(staged); });
+    const skill = path.join(staged, 'SKILL.md');
+    fs.writeFileSync(skill, conversion.convertClaudeCommandToKimiCodeSkill(source, 'gsd-x', 'kimi-code', ['help']));
+    const configDir = path.join(outsideHome ? staged : home, configDirName);
+    const rewrite = () => {
+      conversion.rewriteStagedSkillBodies(staged, { runtime: 'kimi-code', configDir, scope: 'global', homedir: () => home });
+      return fs.readFileSync(skill, 'utf8');
+    };
+    return { configDir: toPosixPath(path.resolve(configDir)), rewrite };
+  }
+
+  // Kimi Code's Read tool expands `~/` but not `$HOME`; what a shell or JavaScript evaluates needs `$HOME`.
+  for (const [label, configDirName, outsideHome] of [
+    ['default root', '.kimi-code'],
+    ['custom root under home', 'kc'],
+    ['custom root with a space', 'my kimi'],
+    ['custom root outside home', 'kc', true],
+  ]) {
+    test(`prose takes the tilde form and code keeps $HOME for the ${label}`, (t) => {
+      const { configDir, rewrite } = stagedSkill(t, SOURCE, configDirName, outsideHome);
+      const include = outsideHome ? configDir : `~/${configDirName}`;
+      const root = outsideHome ? configDir : `$HOME/${configDirName}`;
+      const out = rewrite();
+      for (const expected of [
+        `@${include}/gsd-core/workflows/x.md`,
+        `\`${include}/skills/gsd-x/\``,
+        `node "${root}/gsd-core/bin/gsd-tools.cjs"`,
+        `Follow ${include}/gsd-core/workflows/x.md and \`${include}/gsd-core/references/x.md\`.`,
+        `# see ${include}/gsd-core/x.md`,
+        `cat "${root}/gsd-core/x.md"`,
+        `const dir = "${root}";`,
+        `Read ${include}/agents/gsd-x.md`,
+      ]) {
+        assert.ok(out.includes(expected), `missing ${expected} in:\n${out}`);
+      }
+      assert.equal(rewrite(), out, 'a second pass must not change the text');
+    });
+  }
+
+  test('other runtimes\' folders and Claude-only names stay as they are', (t) => {
+    const kept = [
+      'for _h in "" /.claude /.codex',
+      '"${CODEX_HOME:-$HOME/.codex}" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" ~/.codex/x',
+      'Claude Code keeps project skills in .claude/skills/ and state in ~/.claude.json and .claude-plugin',
+    ];
+    const launcher = '"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"';
+    const out = stagedSkill(t, `---\ndescription: X\n---\n${[...kept, launcher].join('\n')}\n`).rewrite();
+    for (const line of kept) assert.ok(out.includes(line), `changed: ${line}\n${out}`);
+    // The launcher default does not stay: its fallback is retargeted to the install root.
+    assert.ok(out.includes('"${CLAUDE_CONFIG_DIR:-$HOME/.kimi-code}"'), out);
+  });
+
+  function installGlobal(home, configDir) {
+    const args = [INSTALL_SCRIPT, '--kimi-code', '--global'];
+    if (configDir) args.push('--config-dir', configDir);
+    const result = runNode(args, {
+      cwd: home,
+      env: installerEnv(isolatedEnv({ home })),
+      timeoutMs: INSTALL_TIMEOUT_MS,
+    });
+    assert.equal(result.exitCode, 0, `${result.stdout}\n${result.stderr}`);
+    return `${result.stdout}${result.stderr}`;
+  }
+
+  function readSkills(configDir) {
+    const skillsDir = path.join(configDir, 'skills');
+    return new Map(fs.readdirSync(skillsDir)
+      .filter((name) => name.startsWith('gsd-'))
+      .map((name) => [name, fs.readFileSync(path.join(skillsDir, name, 'SKILL.md'), 'utf8')]));
+  }
+
+  // Each installed Markdown file: its text minus shell and JavaScript fences (what an
+  // agent reads as prose), and all of its lines.
+  function proseOfTree(dir) {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...proseOfTree(full));
+      else if (entry.name.endsWith('.md')) {
+        const lines = fs.readFileSync(full, 'utf8').split(/\r?\n/);
+        const allLines = [...lines];
+        for (const block of scanFencedBlocks(lines.map((line) => line.trimStart()))) {
+          if (!/^(?:bash|sh|shell|zsh|js|javascript|cjs|mjs)\b/i.test(block.infoString)) continue;
+          const end = block.closeLineIdx === -1 ? lines.length : block.closeLineIdx;
+          for (let i = block.openLineIdx + 1; i < end; i += 1) lines[i] = '';
+        }
+        out.push([full, lines.join('\n'), allLines]);
+      }
+    }
+    return out;
+  }
+
+  for (const [label, customName, outsideHome] of [
+    ['default root'],
+    ['custom root under home', 'kc'],
+    ['custom root with a space', 'my kimi'],
+    ['custom root outside home', 'kc', true],
+  ]) {
+    test(`a global install into the ${label} leaks nothing and every path it names resolves`, (t) => {
+      const home = createTempDir('gsd-6979-install-');
+      const elsewhere = createTempDir('gsd-6979-elsewhere-');
+      t.after(() => { cleanup(home); cleanup(elsewhere); });
+      const custom = customName ? path.join(outsideHome ? elsewhere : home, customName) : null;
+      const configDir = custom || path.join(home, '.kimi-code');
+
+      const output = installGlobal(home, custom);
+      assert.doesNotMatch(output, /unreplaced \.claude path reference/);
+
+      const skills = readSkills(configDir);
+      assert.ok(skills.size > 0, 'the install must generate skills');
+      let includes = 0;
+      for (const [name, body] of skills) {
+        assert.doesNotMatch(body, /(?:~|\$HOME)\/\.claude\b/, `${name} names the Claude config home`);
+        for (const [, target] of body.matchAll(/@((?:~|\$HOME|\/|[A-Za-z]:)[^\n`]*?\.(?:md|cjs|json))(?!\w)/g)) {
+          // As Kimi Code reads it: only a leading `~/` is expanded; anything else is
+          // taken relative to the working directory.
+          const resolved = target.startsWith('~/') ? path.join(home, target.slice(2)) : path.resolve(elsewhere, target);
+          assert.ok(fs.existsSync(resolved), `${name}: @${target} does not resolve`);
+          includes += 1;
+        }
+      }
+      assert.ok(includes > 0, 'at least one include must name the install root');
+
+      // Paths in plain read instructions, resolved the same way as the includes.
+      const include = outsideHome ? toPosixPath(configDir) : `~/${customName || '.kimi-code'}`;
+      const shipped = new RegExp(`${escapeRegex(include)}/(?:gsd-core/(?:workflows|references|templates)|agents)/[\\w./-]+?\\.md`, 'g');
+      let prosePaths = 0;
+      for (const [name, body] of skills) {
+        for (const [target] of body.matchAll(shipped)) {
+          const resolved = target.startsWith('~/') ? path.join(home, target.slice(2)) : path.resolve(elsewhere, target);
+          assert.ok(fs.existsSync(resolved), `${name}: ${target} does not resolve`);
+          prosePaths += 1;
+        }
+      }
+      assert.ok(prosePaths > 0, 'at least one prose path must name the install root');
+      assert.ok(skills.get('gsd-help').includes(`Follow ${include}/gsd-core/workflows/help.md`), skills.get('gsd-help'));
+
+      // Outside shell and JavaScript fences, `$HOME` stays only in a `${VAR:-…}` default.
+      // In a fence or not, no file quotes a `~/` path to the root: a shell leaves it literal.
+      if (!outsideHome) {
+        const homeRoot = `$HOME/${customName || '.kimi-code'}`;
+        const literalTilde = ['"', "'", '='].map((lead) => `${lead}~/${customName || '.kimi-code'}`);
+        for (const [file, text, allLines] of proseOfTree(configDir)) {
+          allLines.forEach((line, i) => {
+            assert.ok(!literalTilde.some((bad) => line.includes(bad)), `${file}:${i + 1}: ${line}`);
+          });
+          for (let at = text.indexOf(homeRoot); at !== -1; at = text.indexOf(homeRoot, at + 1)) {
+            assert.equal(text.slice(at - 2, at), ':-', `${file}: ${text.slice(at - 80, at + 80)}`);
+          }
+        }
+      }
+
+      const surface = skills.get('gsd-surface');
+      assert.doesNotMatch(surface, /CLAUDE_CONFIG_DIR|claude global/i);
+      const shellRoot = outsideHome ? toPosixPath(configDir) : `$HOME/${customName || '.kimi-code'}`;
+      assert.ok(surface.includes(`RUNTIME_CONFIG_DIR="${shellRoot}"`), surface);
+      assert.doesNotMatch(skills.get('gsd-autopause'), /AP_HOOK|AP_ROOT|gsd-pause-hook/, 'autopause is Claude Code only');
+
+      installGlobal(home, custom);
+      assert.deepEqual(readSkills(configDir), skills, 'a reinstall must not change the skills');
+    });
+  }
+
+  // Runs the installed Setup block of gsd-surface as written and returns what it bound.
+  function runSurfaceSetup(home, configDir, env = {}) {
+    const skill = fs.readFileSync(path.join(configDir, 'skills', 'gsd-surface', 'SKILL.md'), 'utf8');
+    const lines = skill.split(/\r?\n/);
+    const start = lines.indexOf('// surface-setup');
+    const end = lines.indexOf('```', start);
+    assert.ok(start > 0 && end > start, 'the Setup block must be present');
+    const block = lines.slice(start, end).join('\n');
+    const script = path.join(home, 'surface-setup.cjs');
+    fs.writeFileSync(script, `${block}\nprocess.stdout.write(JSON.stringify({ runtime, runtimeConfigDir }));\n`);
+    const result = runNode([script], { cwd: home, env: { ...isolatedEnv({ home }), ...env }, timeoutMs: INSTALL_TIMEOUT_MS });
+    assert.equal(result.exitCode, 0, `${result.stdout}\n${result.stderr}`);
+    const bound = JSON.parse(result.stdout);
+    return { runtime: bound.runtime, runtimeConfigDir: toPosixPath(bound.runtimeConfigDir) };
+  }
+
+  for (const [label, customName] of [['default root'], ['custom root with a space', 'my kimi']]) {
+    for (const withClaude of [false, true]) {
+      const installed = withClaude ? 'Claude Code installed too' : 'only Kimi Code installed';
+      test(`gsd-surface Setup uses the ${label} with ${installed}`, (t) => {
+        const home = createTempDir('gsd-6979-surface-');
+        t.after(() => cleanup(home));
+        const custom = customName ? path.join(home, customName) : null;
+        const configDir = custom || path.join(home, '.kimi-code');
+        const env = {};
+        if (withClaude) {
+          const result = runNode([INSTALL_SCRIPT, '--claude', '--global'], {
+            cwd: home, env: installerEnv(isolatedEnv({ home })), timeoutMs: INSTALL_TIMEOUT_MS,
+          });
+          assert.equal(result.exitCode, 0, `${result.stdout}\n${result.stderr}`);
+          env.CLAUDE_CONFIG_DIR = path.join(home, '.claude');
+        }
+        installGlobal(home, custom);
+
+        assert.deepEqual(runSurfaceSetup(home, configDir, env), {
+          runtime: 'kimi-code',
+          runtimeConfigDir: toPosixPath(configDir),
+        });
+      });
+    }
+  }
+});

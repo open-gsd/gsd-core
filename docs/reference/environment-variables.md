@@ -24,7 +24,7 @@ To keep concurrent sessions in one working tree from sharing a single active-wor
 | Runtime | Variables (first set wins) | Default directory |
 |---------|----------------------------|-------------------|
 | Claude Code | `CLAUDE_CONFIG_DIR` | `~/.claude` |
-| OpenCode | `OPENCODE_CONFIG_DIR`, then `OPENCODE_CONFIG` (a config file; its directory is used), then `XDG_CONFIG_HOME` | `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode` |
+| OpenCode | `OPENCODE_CONFIG_DIR`, then `XDG_CONFIG_HOME` (`OPENCODE_CONFIG` names an extra config file and does not move the directory) | `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode` |
 | Kilo | `KILO_CONFIG_DIR`, then `KILO_CONFIG` (a config file; its directory is used), then `XDG_CONFIG_HOME` | `$XDG_CONFIG_HOME/kilo` or `~/.config/kilo` |
 | Codex | `CODEX_HOME` | `~/.codex` |
 | Kimi CLI | `KIMI_CONFIG_DIR` selects the skills root; `KIMI_SHARE_DIR` selects the directory holding the native `config.toml` | skills: `~/.config/agents`; `config.toml`: `~/.kimi` |

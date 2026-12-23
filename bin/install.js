@@ -8901,6 +8901,9 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
       // Re-run attribution after converter for runtimes that need it (copilot, antigravity)
       if (dispatch.mdReattributeAfter) content = processAttribution(content, getCommitAttribution(runtime));
 
+      // #6979: a runtime whose file tools never expand `$HOME` reads `~/` in prose.
+      content = runtimeArtifactConversion._tildeProsePathsForRuntime(content, runtime, pathPrefix);
+
       // Rename .md → .toml for command files (unused since gemini removal, #1928)
       const finalPath = (dispatch.mdTomlRenameOnCommand && isCommand) ? destPath.replace(/\.md$/, '.toml') : destPath;
       fs.writeFileSync(finalPath, content);
