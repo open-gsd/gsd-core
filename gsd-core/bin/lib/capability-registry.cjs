@@ -3176,7 +3176,6 @@ const capabilities = {
         "name": "opencode",
         "env": [
           "OPENCODE_CONFIG_DIR",
-          "OPENCODE_CONFIG",
           "XDG_CONFIG_HOME"
         ]
       },
@@ -7782,7 +7781,6 @@ const runtimes = {
         "name": "opencode",
         "env": [
           "OPENCODE_CONFIG_DIR",
-          "OPENCODE_CONFIG",
           "XDG_CONFIG_HOME"
         ]
       },
