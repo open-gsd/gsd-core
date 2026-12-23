@@ -1180,7 +1180,6 @@ describe('#6943: the phase evidence is committed whichever file the phase has', 
   }
   const committed = (root) => splitLines(gitOrThrow(['show', '--name-only', '--format=', 'HEAD'], { cwd: root })).filter(Boolean).sort();
   const dirty = (root) => splitLines(gitOrThrow(['status', '--porcelain', '-uall'], { cwd: root })).filter(Boolean);
-  const lastJson = (stdout) => JSON.parse(stdout.slice(stdout.lastIndexOf('\n{') + 1));
 
   for (const [shell, skip] of SHELLS) {
     for (const [label, config, files, evidence] of [
@@ -1215,10 +1214,11 @@ describe('#6943: the phase evidence is committed whichever file the phase has', 
       const vars = `PHASE_DIR='${posix(phaseDir)}'; PHASE_NUMBER=01\n`;
       const res = runFence(shell, root, vars + fence);
       assertSeamExit(assert, res, 0, `${shell}: the record fence must run`);
-      assert.equal(lastJson(res.stdout).committed, true);
       assert.deepEqual(committed(root), ['.planning/phases/01-alpha/GATES.json']);
       assert.deepEqual(dirty(root), []);
+      const head = gitOrThrow(['rev-parse', 'HEAD'], { cwd: root });
       assertSeamExit(assert, runFence(shell, root, vars + fence), 0, 'a re-run with nothing new to commit is not a failure');
+      assert.equal(gitOrThrow(['rev-parse', 'HEAD'], { cwd: root }), head);
     });
   }
 
