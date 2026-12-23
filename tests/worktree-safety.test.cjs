@@ -2337,7 +2337,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         statSync: statGone,
         execGit: answerPrecheck((args) => {
           const key = args.join(' ');
-          if (key.startsWith(`-C ${WT} `) ||key.startsWith(`-C ${e2.worktree_path} `)) {
+          if (key.startsWith(`-C ${WT} `) || key.startsWith(`-C ${e2.worktree_path} `)) {
             return { exitCode: 128, stdout: '', stderr: ABSENT_ERR };
           }
           if (key === 'worktree list --porcelain') {
