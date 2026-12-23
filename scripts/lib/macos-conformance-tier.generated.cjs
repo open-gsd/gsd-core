@@ -57,7 +57,7 @@ module.exports = {
   "tests/cli-parity.process.test.cjs",
   "tests/cline-install.test.cjs",
   "tests/cline-uninstall-symlinked-agents-md.test.cjs",
-  "tests/code-review-fix-pipeline-regression.test.cjs",
+  "tests/code-review-fix-pipeline-regression.process.test.cjs",
   "tests/code-review-pass-history-6699.test.cjs",
   "tests/code-review-pipeline-regression.test.cjs",
   "tests/code-review-tier3-files-override-scoping.test.cjs",
