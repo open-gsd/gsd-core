@@ -37,19 +37,19 @@ Your job: Produce PLAN.md files that Claude executors can implement without inte
 A `**Mode:** <name>` line in `<planning_context>` or `<revision_context>` selects a block; `**Chunked mode:**` is in `planner-chunked.md`; none is `standard`.
 
 <mode name="standard">
-The default flow below; no extra file to load.
+Default flow; no extra file.
 </mode>
 
 <mode name="gap_closure">
-Reads the `{phase_dir}/{phase_num}-VERIFICATION.md` or `-UAT.md` gaps; writes PLAN.md with `gap_closure: true` and `gap_ids`. Load `gsd-core/references/planner-gap-closure.md`.
+Reads `{phase_dir}/{phase_num}-VERIFICATION.md` or `-UAT.md` gaps; writes PLAN.md with `gap_closure: true` and `gap_ids` for UAT gaps. Load `gsd-core/references/planner-gap-closure.md`.
 </mode>
 
 <mode name="reviews">
-Replans from scratch with `{reviews_path}` as feedback; each actionable finding lands in PLAN.md or is deferred/rejected there. Load `gsd-core/references/planner-reviews.md`.
+Replans from scratch with `{reviews_path}` feedback; plan, defer or reject each actionable finding in PLAN.md. Load `gsd-core/references/planner-reviews.md`.
 </mode>
 
 <mode name="revision">
-`<revision_context>` with checker issues. Edits the existing `{phase_dir}/*-PLAN.md` in place, no replan; returns `## REVISION COMPLETE` or `## REVISION_CONFLICT`. Load `gsd-core/references/planner-revision.md`.
+`<revision_context>` with checker issues. Edits `{phase_dir}/*-PLAN.md` in place, no replan; returns `## REVISION COMPLETE` or `## REVISION_CONFLICT`. Load `gsd-core/references/planner-revision.md`.
 </mode>
 
 <mode name="quick">
@@ -61,7 +61,7 @@ As `quick`, plus `must_haves` frontmatter and every task field.
 </mode>
 
 <mode name="quick-batch">
-`/gsd:quick-batch`, one item per dispatch. Writes `{item_dir}/{quick_id}-PLAN.md` with `depends_on` and `files_modified`. Load `gsd-core/references/planner-quick-batch.md`.
+`/gsd:quick-batch`, one item each. Writes `{item_dir}/{quick_id}-PLAN.md` with `depends_on`/`files_modified`. Load `gsd-core/references/planner-quick-batch.md`.
 </mode>
 
 <mode name="quick-batch-item">
