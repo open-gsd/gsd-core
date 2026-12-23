@@ -682,9 +682,12 @@ describe('executor landing site (#7143)', () => {
 
   test('buildContract needs a `--into executor` call site', (t) => {
     assert.doesNotThrow(() => buildContract(fixtureDir(t, makeValidWorkflowFiles())));
-    for (const line of ['', site('--into verifier')]) {
+    for (const [line, message] of [
+      ['', /auxiliary host missing expected point "execute:wave:pre"/],
+      [site('--into verifier'), /auxiliary host point "execute:wave:pre" missing expected kind "contribution"/],
+    ]) {
       const dir = fixtureDir(t, { ...makeValidWorkflowFiles(), [routing]: line });
-      assert.throws(() => buildContract(dir));
+      assert.throws(() => buildContract(dir), message);
     }
   });
 
@@ -710,7 +713,7 @@ describe('executor landing site (#7143)', () => {
         const files = makeValidWorkflowFiles();
         files[file] = mutate(files[file]);
         const dir = fixtureDir(t, files);
-        assert.throws(() => buildContract(dir), `${file}: ${name}`);
+        assert.throws(() => buildContract(dir), /expected one `\$\{EXECUTOR_CONTRIBUTIONS\}` line in the executor prompt/, `${file}: ${name}`);
       }
     }
   });
