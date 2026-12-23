@@ -1,7 +1,7 @@
 # Wave-boundary refresh (#5966)
 
 Read and follow this fragment from `execute-phase.md` step 9 of `execute_waves`, and from
-`cross_ai_delegation` when delegation leaves `execute_waves` no plan to run. It owns the rule for what a
+`cross_ai_delegation` when delegation leaves `execute_waves` no plan to run or the user aborts it. It owns the rule for what a
 plain run does after each wave, so the host stays inside its byte budget.
 
 A plain run here is one without `--wave` or `--interactive`. `--wave N` keeps its meaning: one wave,
@@ -42,8 +42,8 @@ change at a refresh.
 1. **Reconcile first.** After an `execute_waves` wave, every plan in it has reached a terminal state and
    steps 5 to 8 have run for it (step 8 is skipped when a failure is unresolved). When `cross_ai_delegation` sent you here instead, no wave ran and steps 5
    to 8 did not: each plan it handled wrote a validated SUMMARY and counts as dispatched, a failed
-   delegation never reaches this fragment (its retry, skip and abort choices resolve it first), so step 2
-   has no checkpoint or failure to read and the refresh goes on at step 3.
+   delegation never reaches this step (retry and skip resolve it first, and an abort goes straight to
+   § When the run stops), so step 2 has no checkpoint or failure to read and the refresh goes on at step 3.
 2. **Stop instead of refreshing** when any of these holds:
    - a checkpoint is still awaiting the user's response;
    - a failure is unresolved: a plan of the finished wave failed, and neither a retry completed it nor
@@ -131,7 +131,8 @@ predecessor finished is dispatched here, never earlier. From here on, a plan's J
    the only place it runs, because step 7b comes before the refresh has chosen them. Then
    `cross_ai_delegation` over that wave's plans only, then `execute_waves` from its entry, the cwd-drift
    guard first, for the plans delegation did not handle. When delegation handles all of them, run this
-   fragment again from step 1.
+   fragment again from step 1. If the user aborts a delegation, in this wave or the first, the run ends:
+   go straight to § When the run stops, and report the aborted plan as failed.
 
 **When the refreshed selection is empty and no incomplete plan in `RUN_SCOPE` remains**, the wave loop is
 done. Stop as below, naming the plan, when either holds:
