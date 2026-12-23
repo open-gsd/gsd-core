@@ -597,11 +597,20 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
       assert.deepEqual(run(project(t), { useWorktrees: 'false', isolation: 'none' }), SEQUENTIAL);
     });
 
-    // Known limit: the verdict before the commit cannot see the commit itself move HEAD.
-    test('HEAD at the fork base without baseRef=head: the commit is made and step 6 then degrades', (t) => {
-      const r = run(project(t));
-      assert.equal(r.commits, 1);
-      assert.equal(r.isolation, 'none');
+    test('HEAD at the fork base without baseRef=head: the commit would force sequential, so none is made', (t) => {
+      const dir = project(t);
+      assert.deepEqual(run(dir), SEQUENTIAL);
+      const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
+      const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
+      assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
+    });
+
+    test('HEAD at the fork base with commit_docs=false: nothing moves HEAD, the run stays in its worktree', (t) => {
+      const dir = project(t, { commitDocs: false });
+      const head = git(dir, 'rev-parse', 'HEAD');
+      assert.deepEqual(run(dir), {
+        commits: 0, parent: '', plan: head, useWorktrees: 'true', isolation: 'harness-worktree',
+      });
     });
 
     test('a failing base-check leaves the commit as it was', (t) => {
