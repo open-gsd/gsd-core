@@ -287,6 +287,21 @@ describe('executor.ledger (#6216): the plan base, recorded once in the worktree'
     assert.equal(picked.output.trim(), '2');
   });
 
+  test('a repeated record writes nothing, so it answers where the ledger cannot be written', (t) => {
+    const { wt } = mkFixture(t);
+    const record = () => cmdExecutorLedgerRecord({ projectRoot: wt }, wt, '01', '01', false);
+    const first = record();
+    const write = fs.writeFileSync;
+    t.after(() => { fs.writeFileSync = write; });
+    fs.writeFileSync = (...args) => {
+      if (typeof args[0] === 'string' && args[0].includes('executor-ledger')) throw Object.assign(new Error('stopped'), { code: 'EACCES' });
+      return write(...args);
+    };
+    const again = record();
+    assert.equal(again.recorded, false);
+    assert.equal(again.plan_head_before, first.plan_head_before);
+  });
+
   test('plans are recorded apart', (t) => {
     const { tmp, wt } = mkFixture(t);
     run(['executor.ledger', 'record', '--phase', '02', '--plan', '01'], wt, tmp);
@@ -933,6 +948,27 @@ describe('#6216: separators, layouts, ledger ignore file, fail-closed exit', () 
       assert.equal(res.reason, 'ledger_path_unsafe', JSON.stringify(content));
       assert.ok(!fs.existsSync(path.join(wt, '.gsd', 'executor-ledger', '01+01.json')), JSON.stringify(content));
     }
+  });
+
+  test('a record stopped while it writes the ignore file leaves none half-written, and the next record succeeds (#6216)', (t) => {
+    const { wt } = mkFixture(t);
+    const dir = path.join(wt, '.gsd', 'executor-ledger');
+    const record = () => cmdExecutorLedgerRecord({ projectRoot: wt }, wt, '01', '01', false);
+    // The first file `record` writes is created and then never filled, as when the process is killed there.
+    const write = fs.writeFileSync;
+    t.after(() => { fs.writeFileSync = write; });
+    fs.writeFileSync = (file, _body, options) => {
+      write(file, '', options);
+      throw Object.assign(new Error('stopped'), { code: 'EIO' });
+    };
+    const res = ledgerRefusal(record);
+    fs.writeFileSync = write;
+    assert.equal(res.payload.reason, 'ledger_io_failed');
+    assert.ok(!fs.existsSync(path.join(dir, '.gitignore')), 'no empty ignore file is left to refuse the next record');
+
+    assert.equal(record().recorded, true);
+    assert.equal(fs.readFileSync(path.join(dir, '.gitignore'), 'utf8'), '*\n');
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['.gitignore', '01+01.json']);
   });
 
   test('record accepts an executor-ledger/.gitignore git reads as ignoring everything, and git status agrees', (t) => {

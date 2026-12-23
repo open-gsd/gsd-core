@@ -582,6 +582,25 @@ function ensureRealDir(dir: string, want: string, create: boolean): void {
   if (real !== want) fail(`${dir} resolves to ${real}, outside the worktree`, ERROR_REASON.LEDGER_PATH_UNSAFE);
 }
 
+/**
+ * Create `file` in `dir` with `body`, whole or not at all: written to a temporary name, then
+ * hard-linked into place, so a reader or a killed process never leaves it partly written. Returns
+ * false, changing nothing, when `file` already exists.
+ */
+function writeOnce(dir: string, file: string, body: string): boolean {
+  const tmp = path.join(dir, `.tmp-${process.pid}-${randomBytes(6).toString('hex')}`);
+  try {
+    fs.writeFileSync(tmp, body, { flag: 'wx' });
+    fs.linkSync(tmp, file);
+    return true;
+  } catch (err) {
+    if (errCode(err) === 'EEXIST') return false;
+    return fail(`cannot write ${file}: ${(err as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
+  } finally {
+    try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+  }
+}
+
 /** The ledger directory, confined to `<root>/.gsd/executor-ledger` and ignored by its own `.gitignore`. */
 function ledgerDir(root: string, create: boolean): string {
   const gsd = path.join(root, '.gsd');
@@ -602,10 +621,14 @@ function ledgerDir(root: string, create: boolean): string {
   ensureRealDir(gsd, gsd, create);
   ensureRealDir(dir, dir, create);
   const ignore = path.join(dir, '.gitignore');
+  // Looked for first: a repeated `record` writes nothing, so it still answers where the ledger cannot be written.
+  let present = true;
   try {
-    fs.writeFileSync(ignore, '*\n', { flag: 'wx' });
+    fs.lstatSync(ignore);
   } catch (err) {
-    if (errCode(err) !== 'EEXIST') fail(`cannot write ${ignore}: ${(err as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
+    present = errCode(err) !== 'ENOENT';
+  }
+  if (present || !writeOnce(dir, ignore, '*\n')) {
     let content: string | null = null;
     try {
       if (fs.lstatSync(ignore).isFile()) content = fs.readFileSync(ignore, 'utf8');
@@ -706,25 +729,15 @@ export function cmdExecutorLedgerRecord(
     branch: symbolic.exitCode === 0 ? symbolic.stdout : '',
     recorded_at: (deps?.now ?? (() => new Date()))().toISOString(),
   };
-  // Written whole to a temp name, then linked into place: the link fails if the record exists,
-  // and a reader never sees a partly written record.
   const body = JSON.stringify(record, null, 2) + '\n';
   if (Buffer.byteLength(body) > RECORD_MAX_BYTES) {
     fail(`the record for ${file} would be over the ${RECORD_MAX_BYTES} bytes read accepts; nothing was written`,
       ERROR_REASON.LEDGER_IO_FAILED);
   }
-  const tmp = path.join(dir, `.tmp-${process.pid}-${randomBytes(6).toString('hex')}`);
-  try {
-    fs.writeFileSync(tmp, body, { flag: 'wx' });
-    fs.linkSync(tmp, file);
-  } catch (err) {
-    if (errCode(err) === 'EEXIST') {
-      const raced = readRecord(file, phase, plan);
-      if (raced) return keep(raced);
-    }
-    fail(`cannot write ${file}: ${(err as Error).message}`, ERROR_REASON.LEDGER_IO_FAILED);
-  } finally {
-    try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+  if (!writeOnce(dir, file, body)) {
+    const raced = readRecord(file, phase, plan);
+    if (raced) return keep(raced);
+    fail(`cannot write ${file}: a record made meanwhile is already gone`, ERROR_REASON.LEDGER_IO_FAILED);
   }
   const result = { recorded: true, path: file, plan_head_before: record.plan_head_before };
   output(result, raw, record.plan_head_before);
