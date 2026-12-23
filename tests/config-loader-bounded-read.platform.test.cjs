@@ -35,6 +35,7 @@ const { runNode, runHook, OUTCOME, assertSeamExit } = require('./helpers/process
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { PROBE_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const LIB_DIR = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
 const CONFIG_LOADER_PATH = path.join(LIB_DIR, 'config-loader.cjs');
@@ -2667,8 +2668,8 @@ describe('#7129 generate-claude-md / generate-claude-profile with a special --ou
   });
   afterEach(() => { cleanup(tmpDir); });
 
-  const env = (extra = {}) => installSpawnEnv({ GSD_RUNTIME: 'claude', GSD_WORKSTREAM: '', ...extra });
-  const run = (argv, extra) => runNode([TOOLS_PATH, ...argv], { cwd: tmpDir, env: env(extra) });
+  const env = () => installSpawnEnv({ GSD_RUNTIME: 'claude', GSD_WORKSTREAM: '' });
+  const run = (argv, childEnv = env()) => runNode([TOOLS_PATH, ...argv], { cwd: tmpDir, env: childEnv });
   const COMMANDS = [
     ['generate-claude-md', ['generate-claude-md']],
     ['generate-claude-profile', ['generate-claude-profile', '--analysis', 'analysis.json']],
@@ -2772,7 +2773,8 @@ describe('#7129 generate-claude-md / generate-claude-profile with a special --ou
     const fifo = path.join(home, '.claude', 'CLAUDE.md');
     makeFifo(fifo);
 
-    const r = run(['generate-claude-profile', '--analysis', 'analysis.json', '--global', '--output', 'x.md'], { HOME: home });
+    const r = run(['generate-claude-profile', '--analysis', 'analysis.json', '--global', '--output', 'x.md'],
+      isolatedEnv({ home, override: { GSD_RUNTIME: 'claude' } }));
 
     assertExited(r);
     assert.notStrictEqual(r.exitCode, 0, r.summary);

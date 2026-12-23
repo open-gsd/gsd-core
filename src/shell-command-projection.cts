@@ -2013,6 +2013,21 @@ function descriptorAliasFd(resolvedTarget: string): number | null {
   return m !== null && Number(m[1]) <= 2 ? Number(m[1]) : null;
 }
 
+/** What `allowSpecialTarget` writes in place: a device, a pipe or an own stdio alias. */
+function isInPlaceTarget(st: fs.Stats, resolvedTarget: string): boolean {
+  return st.isCharacterDevice() || st.isFIFO() || descriptorAliasFd(resolvedTarget) !== null;
+}
+
+/** True when `filePath` names a non-file or stdio alias: it has no prior content to read (#7129). */
+export function isSpecialWriteTarget(filePath: string): boolean {
+  let st: fs.Stats;
+  try { st = fs.statSync(filePath); } catch { return false; }
+  let dir = path.dirname(filePath);
+  try { dir = fs.realpathSync.native(dir); } catch { /* the write refuses it */ }
+  dir = dir.replace(`/proc/${process.pid}/`, '/proc/self/');
+  return st.isBlockDevice() || st.isSocket() || isInPlaceTarget(st, path.join(dir, path.basename(filePath)));
+}
+
 /** A path component that is absent (ENOENT) or is not a directory (ENOTDIR). */
 function isMissing(err: unknown): boolean {
   const code = (err as NodeJS.ErrnoException).code;
@@ -2251,7 +2266,7 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
     if (special !== null && (special.isBlockDevice() || (special.isSocket() && !isDescriptorAlias))) {
       throw Object.assign(new Error(`ENXIO: cannot write ${filePath}: block devices and sockets are never written`), { code: 'ENXIO' });
     }
-    if (special !== null && (special.isCharacterDevice() || special.isFIFO() || isDescriptorAlias)) {
+    if (special !== null && isInPlaceTarget(special, resolvedTarget)) {
       const aliasFd = descriptorAliasFd(resolvedTarget);
       if (aliasFd !== null) {
         writeSpecialTargetWithBackoff(filePath, Buffer.from(normalized, encoding), opts.specialTargetWait, aliasFd);
