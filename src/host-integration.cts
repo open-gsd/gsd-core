@@ -917,6 +917,7 @@ const MAX_ARGV_STRING_BYTES = 131071;
  *
  * `promptFile` (#7147) names a file holding `prompt`. A descriptor with
  * `promptStdinArg` (codex: `-`) then gets that argument, `stdinFile`, and no prompt in argv.
+ * Only Linux (`platform`) refuses an argv prompt above the single-argument limit.
  */
 function resolveOrchestratorExec(
   orchestratorExec: OrchestratorExec | undefined,
@@ -924,6 +925,7 @@ function resolveOrchestratorExec(
   prompt?: string,
   model?: string,
   promptFile?: string,
+  platform: string = process.platform,
 ): OrchestratorExecResolution {
   if (!orchestratorExec || typeof orchestratorExec !== 'object' || Array.isArray(orchestratorExec)) {
     return { ok: false, reason: 'missing_command' };
@@ -975,7 +977,7 @@ function resolveOrchestratorExec(
   if (!stdinArg && typeof prompt === 'string' && prompt.startsWith('-')) {
     return { ok: false, reason: 'unsafe_leading_dash_prompt' };
   }
-  if (!stdinArg && typeof prompt === 'string' && Buffer.byteLength(prompt) > MAX_ARGV_STRING_BYTES) {
+  if (!stdinArg && platform === 'linux' && typeof prompt === 'string' && Buffer.byteLength(prompt) > MAX_ARGV_STRING_BYTES) {
     return { ok: false, reason: 'prompt_exceeds_argv_limit' };
   }
   if (cwd.startsWith('-')) {

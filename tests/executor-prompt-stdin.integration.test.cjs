@@ -1,5 +1,6 @@
 // #7147: Linux refuses one argument above 131071 bytes, so the executor prompt
 // reaches Codex through a file and stdin. Integration suite: the Linux lane.
+// The platform rule is checked for every system through the injected platform.
 'use strict';
 
 const { describe, test, before, after } = require('node:test');
@@ -74,6 +75,7 @@ function spawnExec(exec) {
   return fs.readFileSync(copy);
 }
 
+const samePath = (a, b) => assert.equal(path.resolve(a), path.resolve(b));
 const argvFits = (argv) => argv.every((a) => Buffer.byteLength(a) <= LIMIT);
 const descriptorOf = (id) => registry.runtimes[id].runtime.orchestratorExec;
 
@@ -85,7 +87,7 @@ describe('#7147 an executor prompt above the argument limit', () => {
         const d = decide('codex', ['--prompt-file', file], verb);
         assert.equal(d.isolation, 'orchestrator-worktree', `${verb} ${size}: ${d.stderr}`);
         assert.deepEqual(d.exec.args, ['exec', '--cd', worktree, '-'], `${verb} ${size}`);
-        assert.equal(d.exec.stdinFile, file);
+        samePath(d.exec.stdinFile, file);
         assert.ok(argvFits([d.exec.command, ...d.exec.args]));
       }
       assert.equal(spawnExec(decide('codex', ['--prompt-file', file]).exec).length, size);
@@ -129,7 +131,7 @@ describe('#7147 an executor prompt above the argument limit', () => {
     }
   });
 
-  test('a host without stdin takes a prompt at the limit and refuses one over it, counted in bytes', () => {
+  test('a host without stdin takes a prompt at the limit; over it only Linux refuses, counted in bytes', () => {
     for (const host of ARGV_HOSTS) {
       for (const size of [LIMIT - 1, LIMIT]) {
         const d = decide(host, ['--prompt-file', promptFile('x'.repeat(size))]);
@@ -138,9 +140,29 @@ describe('#7147 an executor prompt above the argument limit', () => {
       // The last one is 65536 characters and 131072 bytes.
       for (const text of ['x'.repeat(LIMIT + 1), 'x'.repeat(LIMIT + 2), '\u00e9'.repeat(65536)]) {
         const d = decide(host, ['--prompt-file', promptFile(text)]);
-        assert.equal(d.exec, null, host);
-        assert.equal(d.isolation, 'none');
-        assert.match(d.stderr, /prompt_exceeds_argv_limit/);
+        if (process.platform === 'linux') {
+          assert.equal(d.exec, null, host);
+          assert.equal(d.isolation, 'none');
+          assert.match(d.stderr, /prompt_exceeds_argv_limit/);
+        } else {
+          assert.equal(d.exec.args.at(-1), text, host);
+        }
+      }
+    }
+  });
+
+  test('only linux refuses an argv prompt above the limit', () => {
+    for (const host of ARGV_HOSTS) {
+      for (const platform of ['linux', 'darwin', 'win32']) {
+        for (const size of [LIMIT - 1, LIMIT, LIMIT + 1]) {
+          const r = resolveOrchestratorExec(descriptorOf(host), worktree, 'x'.repeat(size), undefined, undefined, platform);
+          const label = `${host} ${platform} ${size}`;
+          if (platform === 'linux' && size > LIMIT) {
+            assert.deepEqual(r, { ok: false, reason: 'prompt_exceeds_argv_limit' }, label);
+          } else {
+            assert.equal(r.args.at(-1).length, size, label);
+          }
+        }
       }
     }
   });
@@ -170,6 +192,16 @@ describe('#7147 an executor prompt above the argument limit', () => {
     }
   });
 
+  test('a FIFO as --prompt-file is refused without blocking', { skip: process.platform === 'win32' && 'Windows has no mkfifo' }, () => {
+    const fifo = path.join(project, 'fifo');
+    const made = runHook('-c', ['mkfifo "$0"', fifo], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    assert.equal(made.exitCode, 0, made.stderr);
+    const r = cli('codex', ['dispatch-isolation', '--json', '--cwd-target', worktree, '--prompt-file', fifo]);
+    assert.equal(r.outcome, OUTCOME.EXITED, r.stderr);
+    assert.notEqual(r.exitCode, 0);
+    assert.match(r.stderr, /not a regular file/);
+  });
+
   test('a prompt that starts with - goes over stdin and stays refused in argv', () => {
     const file = promptFile('-rf');
     assert.equal(spawnExec(decide('codex', ['--prompt-file', file]).exec).toString(), '-rf');
@@ -181,7 +213,8 @@ describe('#7147 an executor prompt above the argument limit', () => {
     const content = readFileNormalized(DISPATCH_STEP_PATH);
     const fill = (text) => text
       .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', '3').replaceAll('{plan_id}', '07-03')
-      .replaceAll('{phase_dir}', '.planning/phases/07-x').replaceAll('{plan_padded}', '03');
+      .replaceAll('{phase_dir}', '.planning/phases/07-x').replaceAll('{plan_padded}', '03').replaceAll('{worker_note}', '');
+    const completeBlock = fill(extractFencedBashBlockContaining(content, 'gsd_run query worktree.worker-complete'));
     const spawnBlock = fill(extractFencedBashBlockContaining(content, 'EXEC_JSON=$(gsd_run query dispatch-isolation'));
     const recordBlock = fill(extractFencedBashBlockContaining(content, '--pid "$WORKER_PID"'));
     const prompt = `<required_reading>\nskipped_gitignored\n${HOSTILE}${'y'.repeat(200 * 1024)}\n`;
@@ -193,6 +226,7 @@ describe('#7147 an executor prompt above the argument limit', () => {
     const script = path.join(project, 'step.sh');
     fs.writeFileSync(script, [
       'set -euo pipefail',
+      'umask 022',
       `gsd_run() { "${process.execPath}" "${TOOLS_PATH}" "$@"; }`,
       fill(readBlock(content)),
       spawnBlock,
@@ -202,6 +236,10 @@ describe('#7147 an executor prompt above the argument limit', () => {
       'WORKER_PID=$!',
       'wait "$WORKER_PID"',
       recordBlock,
+      // Still there, and owner-only, until the completion step.
+      'node -e \'process.stdout.write((require("fs").statSync(process.argv[1]).mode&0o777).toString(8))\' "$WT_PATH.worker.prompt" > "$RESULT.mode"',
+      'WORKER_EXIT=0',
+      completeBlock,
       'printf \'%s\\n\' "$WT_PATH" "$(field 3)" "$(field 4)" "$(field 6)" > "$RESULT"',
     ].join('\n'));
     const result = path.join(project, 'step-result');
@@ -217,9 +255,41 @@ describe('#7147 an executor prompt above the argument limit', () => {
     const [wtPath, flag, last, stdinFile] = fs.readFileSync(result, 'utf8').split(/\r?\n/);
     assert.ok(fs.existsSync(path.join(wtPath, '.git')), 'the worktree is made');
     assert.deepEqual([flag, last], [wtPath, '-']);
-    assert.equal(stdinFile, `${wtPath}.worker.prompt`);
+    samePath(stdinFile, `${wtPath}.worker.prompt`);
+    const mode = fs.readFileSync(`${result}.mode`, 'utf8');
+    if (process.platform !== 'win32') assert.equal(mode, '600', 'readable by the owner only');
+    assert.ok(!fs.existsSync(`${wtPath}.worker.prompt`), 'removed once the worker is terminal');
     assert.ok(fs.readFileSync(copy).equals(Buffer.from(prompt)), 'the host read the prompt byte for byte');
     assert.ok(fs.existsSync(`${wtPath}.worker.json`), 'the worker is recorded');
+  });
+
+  test('the step leaves no prompt file after an argv dispatch or a refused one', () => {
+    const content = readFileNormalized(DISPATCH_STEP_PATH);
+    const base = runHook('-c', ['git rev-parse HEAD'], { interpreter: 'bash', cwd: project, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).stdout.trim();
+    const real = `gsd_run() { "${process.execPath}" "${TOOLS_PATH}" "$@"; }`;
+    const failing = `gsd_run() { case "$2" in dispatch-isolation) return 3 ;; esac; "${process.execPath}" "${TOOLS_PATH}" "$@"; }`;
+    const cases = [['11', 'kimi', real, 0], ['12', 'claude', real, 1], ['13', 'codex', failing, 1]];
+    for (const [plan, runtime, gsdRun, exitCode] of cases) {
+      const block = extractFencedBashBlockContaining(content, 'EXEC_JSON=$(gsd_run query dispatch-isolation')
+        .replaceAll('{plan_number}', plan).replaceAll('{plan_id}', `07-${plan}`);
+      const script = path.join(project, `step-${plan}.sh`);
+      const result = path.join(project, `step-result-${plan}`);
+      const manifest = path.join(project, `manifest-${plan}.json`);
+      fs.writeFileSync(manifest, '{"worktrees":[]}');
+      fs.writeFileSync(script, ['set -euo pipefail', 'trap \'printf %s "$WT_PATH" > "$RESULT"\' EXIT', gsdRun, block].join('\n'));
+      const r = runHook(script, [], {
+        interpreter: 'bash', cwd: project, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+        env: envFor(runtime, {
+          ORCH_ROOT: project, EXPECTED_BASE: base, WAVE_WORKTREE_MANIFEST: manifest, EXECUTOR_PROMPT: 'go',
+          PLAN_FILES: '', PLAN_DELETIONS: '', PHASE_NUMBER: '7', RESULT: result,
+        }),
+      });
+      assert.equal(r.exitCode, exitCode, `${runtime}: ${r.stderr}`);
+      if (exitCode !== 0) assert.match(r.stderr, /FATAL: could not resolve/, runtime);
+      const wtPath = fs.readFileSync(result, 'utf8');
+      assert.ok(fs.existsSync(path.join(wtPath, '.git')), `${runtime}: the worktree is made`);
+      assert.ok(!fs.existsSync(`${wtPath}.worker.prompt`), `${runtime}: the prompt file is gone`);
+    }
   });
 
   test('the stdin argument is validated, resolved and mirrored as one field', () => {
