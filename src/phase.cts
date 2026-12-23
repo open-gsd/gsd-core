@@ -1702,10 +1702,11 @@ function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, 
   const active = target ?? archived.activeRange;
   const inserted = foldPhaseId(id);
   let wrote = false;
-  // The new id is spelled the way the table already spells its phases (`1` or `01`); without a header, as folded.
+  // The new id is spelled the way the table that is written already spells its phases (`1` or `01`); without a header, as folded.
   const convention = resolvePhaseIdConvention(ctx);
-  const spelled = progressRowSpelling(archived.visible, id, convention);
+  let spelled = inserted;
   const edited = editProgressTableSlice(archived.visible, (scoped: string) => {
+    spelled = progressRowSpelling(scoped, id, convention);
     const cell: Record<string, string> = { Phase: `${spelled}. ${description}`, 'Plans Complete': '0/0', Status: 'Not started' };
     const written = insertProgressRowInOrder(scoped, id, cell, convention, currentMilestoneName(raw, ctx));
     if (written === null) return scoped;
@@ -7144,6 +7145,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   let progressRowLeft = false;
   // #6643: the same, when no such row clearly names the current milestone (its `Milestone` column names none, or another).
   let progressRowUnclear = false;
+  // #6643: every Progress table is another milestone's own, so the phase's row was written nowhere: reported.
+  let progressRowForeign = false;
   // #6643: the phase's row has fewer cells than the header, so not every cell could be written: reported.
   let progressRowShort = false;
   let stateUpdated = false;
@@ -7758,15 +7761,18 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // #6643: a table outside every milestone section (where `phase add`/`insert` write) takes the missing row, or has
         // the phase's one row updated when that row names the current milestone; any other existing row is reported
         // unless it already records the completion.
+        const rowsFound = (scoped: string, match: (row: Record<string, string>) => boolean): Record<string, string>[] => {
+          const found: Record<string, string>[] = [];
+          updateTableCell(scoped, (row) => {
+            if (match(row)) found.push({ ...row });
+            return false;
+          }, 'Phase', (current) => current);
+          return found;
+        };
         const writeOutsideRow = (scoped: string, windowText: string): string => {
           const appended = appendMissingRow(scoped, windowText);
           if (appended !== scoped) return appended;
-          const phaseRow = phaseRowIn(scoped);
-          const found: Record<string, string>[] = [];
-          updateTableCell(scoped, (row) => {
-            if (phaseRow(row)) found.push({ ...row });
-            return false;
-          }, 'Phase', (current) => current);
+          const found = rowsFound(scoped, phaseRowIn(scoped));
           if (found.length === 0) return scoped;
           if (found.length === 1 && relationOf(found[0]['Milestone']) === 'this') return updateProgressRow(scoped);
           const dated = hasColumn(scoped, 'Completed');
@@ -7833,8 +7839,14 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           const archived = roadmapParserMod.maskArchivedDetails(roadmapContent, ctx);
           const target = roadmapParserMod.progressWriteRange(roadmapContent, archived, ctx, currentMilestoneName(roadmapContent, ctx));
           if (target === null) {
-            // Every Progress section is another milestone's own: none is written.
-            progressRowSkipped = true;
+            // Every Progress section is another milestone's own: none is written, and nothing is said when the table the
+            // readers take for want of one of the milestone's already records the completion.
+            editProgressTableSlice(archived.visible, (scoped) => {
+              const found = rowsFound(scoped, milestoneRowMatch(scoped, isPhaseRow, rowMilestone).match);
+              const dated = hasColumn(scoped, 'Completed');
+              progressRowForeign = found.length === 0 || !found.every((row) => isRecorded(row, dated));
+              return scoped;
+            }, archived.activeRange);
           } else if (findProgressSection(archived.visible, { active: archived.activeRange }) !== null) {
             const windowText = extractCurrentMilestone(roadmapContent, ctx);
             const edited = editProgressTableSlice(archived.visible, (scoped) => writeOutsideRow(scoped, windowText), target ?? archived.activeRange);
@@ -7864,6 +7876,9 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         }
         if (progressRowAmbiguous) {
           warnings.push(`Progress table has two rows for phase ${phaseNum} and the current milestone is unknown: neither was updated, set \`milestone:\` in STATE.md`);
+        }
+        if (progressRowForeign) {
+          warnings.push(`Progress table row for phase ${phaseNum} was not written: every Progress table in ROADMAP.md belongs to another milestone, and the current milestone needs its own \`## Progress\` table`);
         }
         if (progressRowSkipped && !progressRowAdded) {
           const why = progressRowNoPlans ? 'has no `Plans Complete` (or `Plans`) column, so it cannot take one' : 'layout (milestone-grouped or malformed) cannot take one';
@@ -8810,7 +8825,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     roadmap_updated: roadmapUpdated,
     // #6643: ADDITIVE — `progress_table` is `updated` when a missing row was appended (the #6506 vocabulary), `not updated`
     // when the table could not take one or an existing row was left without the completion (see `warnings[]`), else absent.
-    ...(progressRowAdded ? { progress_table: 'updated' } : progressRowSkipped || progressRowUnwritableCell !== null || progressRowLeft || progressRowUnclear || progressRowShort || progressRowAmbiguous ? { progress_table: 'not updated' } : {}),
+    ...(progressRowAdded ? { progress_table: 'updated' } : progressRowSkipped || progressRowForeign || progressRowUnwritableCell !== null || progressRowLeft || progressRowUnclear || progressRowShort || progressRowAmbiguous ? { progress_table: 'not updated' } : {}),
     state_updated: stateUpdated,
     requirements_updated: requirementsUpdated,
     auto_pruned: autoPruned,

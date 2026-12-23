@@ -70,7 +70,7 @@ const { UNUSABLE_REASON, warnUnusableInput } = unusableInputMod;
 import { tokenizeHeadings, stripTaggedBlocks, withSection, stripFencedCode, scanFencedBlocks, scanInlineCodeSpans } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { isDelimiterRow, splitTableRow } from './markdown-table.cjs';
-import { findProgressSection, isProgressHeadingTitle, milestoneProgressSection, normalizeMilestoneToken } from './roadmap-progress.cjs';
+import { findProgressSection, isProgressHeadingTitle, locateRoadmapProgress, milestoneProgressSection, normalizeMilestoneToken } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -3521,9 +3521,10 @@ function progressRowMilestone(content: string, ctx: ProjectContext, phasePattern
 /**
  * #6643: the Progress section a writer may edit, as an `active` range for `findProgressSection` in `archived.visible`
  * (`maskArchivedDetails(raw)`). In order: the one inside the current milestone's window; the one the readers count for
- * `milestone` (`milestoneProgressSection`); the first one outside every other milestone's section, where a section that
- * closes the document, with no milestone heading after it, is the shared table. Undefined when no milestone window
- * resolves or there is no Progress heading (the caller's default stands); null when every one is another milestone's own.
+ * `milestone` (`milestoneProgressSection`); of several sections, the first that is not another milestone's own. Another
+ * milestone's own section follows that milestone's heading and either precedes a later milestone heading or has a
+ * `Milestone` table whose rows all name it. Undefined when no milestone window resolves or the document has at most one
+ * Progress section, which is then the shared one (the caller's default stands); null when every one is another's own.
  */
 function progressWriteRange(
   raw: string,
@@ -3534,8 +3535,9 @@ function progressWriteRange(
   const ranges = currentMilestoneRawRanges(raw, ctx);
   if (!ranges) return undefined;
   const { visible } = archived;
-  const sections = tokenizeHeadings(visible).filter((h) => h.level === 2 && isProgressHeadingTitle(h.text));
-  if (sections.length === 0) return undefined;
+  const progressHeadings = (text: string): HeadingToken[] =>
+    tokenizeHeadings(text).filter((h) => h.level === 2 && isProgressHeadingTitle(h.text));
+  const sections = progressHeadings(visible);
   const at = (offset: number): { start: number; end: number } => ({ start: offset, end: offset + 1 });
   // A shipped heading is masked out of `visible`, so ownership is judged in `raw`: restore a mark set at the heading.
   const rawOffset = (offset: number): number => archived.restore(`${visible.slice(0, offset)}\u0000${visible.slice(offset)}`)?.indexOf('\u0000') ?? offset;
@@ -3544,12 +3546,20 @@ function progressWriteRange(
   if (own) return at(own.offset);
   const counted = milestoneProgressSection(visible, milestone);
   if (counted) return at(counted.at);
+  // Sections inside an archived <details> count too, so the raw text is what is counted.
+  if (progressHeadings(raw).length <= 1) return undefined;
   const milestones = tokenizeHeadings(raw).filter((h) => h.level <= 2 && MILESTONE_LEADING_VERSION_RE.test(h.text));
   const free = sections.find((h) => {
     const o = rawOffset(h.offset);
     const owner = milestones.filter((m) => m.offset < o).at(-1);
-    return owner === undefined || !milestones.some((m) => m.offset > o)
-      || normalizeMilestoneToken(extractMilestoneHeadingName(owner.text)?.version) === normalizeMilestoneToken(milestone);
+    if (owner === undefined) return true;
+    const owned = normalizeMilestoneToken(extractMilestoneHeadingName(owner.text)?.version);
+    if (owned === normalizeMilestoneToken(milestone)) return true;
+    if (milestones.some((m) => m.offset > o)) return false;
+    const section = findProgressSection(visible, { active: at(h.offset) });
+    const { table, rows } = locateRoadmapProgress(section ? visible.slice(section.start, section.end) : '');
+    return !(table?.columns.includes('Milestone') && rows.length > 0
+      && rows.every((row) => normalizeMilestoneToken(row['Milestone']) === owned));
   });
   return free ? at(free.offset) : null;
 }

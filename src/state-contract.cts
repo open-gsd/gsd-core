@@ -136,6 +136,8 @@ interface Owners {
   platformReadSync: typeof import('./shell-command-projection.cjs')['platformReadSync'];
   platformWriteSync: typeof import('./shell-command-projection.cjs')['platformWriteSync'];
   locateRoadmapProgress: typeof import('./roadmap-progress.cjs')['locateRoadmapProgress'];
+  milestoneProgressSource: typeof import('./roadmap-progress.cjs')['milestoneProgressSource'];
+  extractCurrentMilestone: typeof import('./roadmap-parser.cjs')['extractCurrentMilestone'];
   parseProgressPhaseCell: typeof import('./roadmap-progress.cjs')['parseProgressPhaseCell'];
   customPhaseIdTest: typeof import('./roadmap-progress.cjs')['customPhaseIdTest'];
   loadConfig: typeof import('./config-loader.cjs')['loadConfig'];
@@ -185,6 +187,8 @@ function owners(): Owners {
     parsePhaseFromProse: phaseIdMod.parsePhaseFromProse,
     resolvePhaseIdConvention: planningWorkspaceMod.resolvePhaseIdConvention,
     getMilestoneInfo: roadmapParserMod.getMilestoneInfo,
+    extractCurrentMilestone: roadmapParserMod.extractCurrentMilestone,
+    milestoneProgressSource: roadmapProgressMod.milestoneProgressSource,
     collectSection: markdownSectionizerMod.collectSection,
     stateFieldValue: stateDocumentMod.stateFieldValue,
     extractFrontmatter: frontmatterMod.extractFrontmatter,
@@ -330,7 +334,10 @@ function buildPhases(ctx: ProjectContext, paths: { roadmap: string; state: strin
     if (content.charCodeAt(0) === 0xfeff) content = content.slice(1); // strip leading BOM
 
     const convention = phaseIdConventionOf(ctx);
-    const { table } = locateRoadmapProgress(content);
+    // #6643: the Progress section that counts for the current milestone (`milestoneProgressSource`), else the first.
+    const { getMilestoneInfo, extractCurrentMilestone, milestoneProgressSource } = owners();
+    const counted = locateRoadmapProgress(milestoneProgressSource(content, extractCurrentMilestone(content, ctx), getMilestoneInfo(ctx).value?.version));
+    const { table } = counted.section && counted.table ? counted : locateRoadmapProgress(content);
     if (table) {
       let phaseNaming: unknown = null;
       try { phaseNaming = owners().loadConfig(ctx).phase_naming; } catch { /* unreadable config: declared ids only */ }

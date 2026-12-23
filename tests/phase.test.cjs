@@ -20102,13 +20102,39 @@ ${HEADER}
     });
   }
 
-  test('[grouped] with a table only in a shipped section, nothing is written and the skipped row is reported', () => {
-    twoTables(null);
+  // Two Progress tables, each another milestone's own: the shipped one, and a planned milestone's closing one.
+  const FOREIGN = 'Progress table row for phase 3 was not written: every Progress table in ROADMAP.md belongs to another milestone, and the current milestone needs its own `## Progress` table';
+  const foreignTables = () => {
+    groupedRoadmap(true, [['9. Nine', 'v5.0']]);
+    write(read().replace('## v4.0 Current', `${SHIPPED}## v4.0 Current`));
+  };
+  const progressWarnings = (result) => (result.warnings ?? []).filter((w) => /Progress table/.test(w));
+
+  test('[grouped] with every table another milestone\'s own, complete writes no row and says the milestone needs its own', () => {
+    foreignTables();
     const before = tableRows();
     const { result } = complete('3');
     assert.deepEqual(tableRows(), before);
     assert.equal(result.progress_table, 'not updated');
-    assert.ok(result.warnings.some((w) => /no row for phase 3\b/.test(w) && /cannot take one/.test(w)), JSON.stringify(result.warnings));
+    assert.deepEqual(progressWarnings(result), [FOREIGN]);
+  });
+
+  test('[grouped] insert and add leave a planned milestone\'s own closing table and the shipped table as they are', () => {
+    foreignTables();
+    const before = tableRows();
+    assert.equal(run('phase insert 3 Gate').progress_table, 'not updated');
+    assert.equal(run('phase add Extra').progress_table, 'not updated');
+    assert.deepEqual(tableRows(), before);
+  });
+
+  test('[grouped] with every table another milestone\'s own, a completion the readers already see reports nothing', () => {
+    foreignTables();
+    write(read().replace('| 3. Old | v3.0 | 1/1 | Complete | 2025-01-01 |', '| 3. Old | v3.0 | 1/1 | Complete | 2025-01-01 |\n| 3. C | - | 1/1 | Complete | 2026-01-01 |'));
+    const before = tableRows();
+    const { result } = complete('3');
+    assert.deepEqual(tableRows(), before);
+    assert.ok(!('progress_table' in result), JSON.stringify(result));
+    assert.deepEqual(progressWarnings(result), []);
   });
 
   test('[grouped] insert and add write the shared table, never a shipped section\'s', () => {
@@ -20117,7 +20143,60 @@ ${HEADER}
     assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
     assert.equal(run('phase add Extra').progress_table, 'updated');
     assert.equal(shippedPart(), shipped);
-    assert.deepEqual(phaseColumn(), ['3. Old', '1. A', '3.1. Gate', '4. Extra']);
+    // `tableRows` drops only the first table's header and separator, so the second table's are filtered here.
+    assert.deepEqual(phaseColumn().filter((c) => c !== 'Phase' && !/^-+$/.test(c)), ['3. Old', '1. A', '3.1. Gate', '4. Extra']);
+  });
+
+  test('[grouped] the new id is spelled as the table that is written spells it, not as an earlier shipped table does', () => {
+    twoTables([['1. A', 'v4.0']]);
+    write(read().replace('| 3. Old |', '| 03. Old |'));
+    run('phase insert 3 Gate');
+    assert.ok(tableRows().some((l) => cells(l)[0] === '3.1. Gate'), read());
+  });
+
+  // #6643: one Progress section is the shared table wherever it stands, here ahead of the milestone added after it.
+  for (const [label, wrap] of [
+    ['a shipped section', (s) => s],
+    ['a shipped section inside <details>', (s) => `<details>\n<summary>v3.0 Old (Shipped)</summary>\n\n${s}\n</details>\n\n`],
+    ['two planned milestones', (s) => s.replace('v3.0 Old (Shipped)', 'v5.0 Later (Planned)')],
+  ]) {
+    for (const withColumn of [true, false]) {
+      const layout = `${label}, ${withColumn ? 'with' : 'without'} a Milestone column`;
+      const cell = (v) => (withColumn ? [v] : []);
+      const oneTable = () => {
+        const table = `## Progress\n\n| Phase |${withColumn ? ' Milestone |' : ''} Plans Complete | Status | Completed |\n|---|${withColumn ? '---|' : ''}---|---|---|\n`
+          + `| 1. Old |${withColumn ? ' v3.0 |' : ''} 1/1 | Complete | 2025-01-01 |\n\n`;
+        const next = label === 'two planned milestones' ? '## v6.0 Far (Planned)\n\n- [ ] **Phase 30: Far**\n\n' : '';
+        // Only the milestone section is wrapped: the table stays outside the <details>.
+        write(`# Roadmap\n\n${wrap('## v3.0 Old (Shipped)\n\n- [x] **Phase 1: Old**\n\n')}${table}`
+          + `## v4.0 Current (In Progress)\n\n${BASE_LIST.join('\n')}\n\n### Phase 3: C\n**Goal**: c\n**Plans**: 1 plans\n\n${next}`);
+        fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v4.0\n---\n# State\n\n**Current Phase:** 03\n**Status:** Executing\n');
+      };
+      const rowOf = (name) => {
+        const line = read().split('\n').find((l) => l.startsWith(`| ${name} |`));
+        return line === undefined ? null : cells(line);
+      };
+
+      test(`[one table] complete writes it: ${layout}`, () => {
+        oneTable();
+        assert.equal(complete('3').result.progress_table, 'updated');
+        assert.deepEqual(rowOf('3. C'), ['3. C', ...cell('v4.0'), '1/1', 'Complete', TODAY]);
+      });
+
+      test(`[one table] insert and add write it: ${layout}`, () => {
+        oneTable();
+        assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
+        assert.equal(run('phase add Extra').progress_table, 'updated');
+        assert.notEqual(rowOf('3.1. Gate'), null, read());
+        assert.ok(/^\| \d+\. Extra \|/m.test(read()), read());
+      });
+    }
+  }
+
+  test('[grouped] state.json lists the phases of the Progress section that counts for the current milestone', () => {
+    twoTables([['1. A', 'v4.0']]);
+    complete('3');
+    assert.deepEqual(stateJsonPhases().map(([n]) => n), ['1', '3']);
   });
 
   // A `# v4.0` window that holds the Progress table itself.
