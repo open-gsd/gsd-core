@@ -1879,9 +1879,18 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
       assert.equal(pointer.stdout, `${direct}\n`, `${length}: the file's index is printed, not its path`);
       for (const [label, r] of [['the real CLI', real], ['an @file: answer', pointer]]) {
         assert.equal(fs.readFileSync(indexCopyOf(r), 'utf8'), `${direct}\n`, `${length}: ${label}: the file named on stderr holds the whole index, in case the output is cut`);
-        assert.equal(path.dirname(indexCopyOf(r)), path.join(proj, 'gsd'), `${length}: ${label}: gsd-tools clears its stale files from this directory, so the copies do not pile up`);
+        // by identity: Windows can spell the temp directory in a short and a long form
+        const [holds, cleared] = [path.dirname(indexCopyOf(r)), path.join(proj, 'gsd')].map((dir) => fs.statSync(dir, { bigint: true }));
+        assert.deepEqual([holds.dev, holds.ino], [cleared.dev, cleared.ino], `${length}: ${label}: gsd-tools clears its stale files from this directory, so the copies do not pile up`);
       }
     }
+  });
+
+  test('under Git Bash the block names the index copy as Windows tools do', (t) => {
+    const proj = refreshFixture(t);
+    const r = runRefresh(proj, { gsdRun: `${REAL_GSD_RUN}\ncygpath() { [ "$1" = -m ] && printf 'C:/mixed%s' "$2"; }` });
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.match(indexCopyOf(r), /^C:\/mixed.*\/gsd\/gsd-plan-index-\w+$/, 'a /tmp/ path is one that Windows tools cannot open');
   });
 
   test('an index whose copy cannot be written is still printed, and no file is offered', (t) => {
