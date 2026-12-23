@@ -22,7 +22,9 @@ missing predecessors: "Skipping {plan.id}: incomplete predecessor
 plan's own dependencies are already complete, so **a not-ready plan must
 never be dispatched before the read that finds its dependencies complete,
 even when a later wave's plans are ready**. In a plain run that read is the
-wave-boundary refresh (`execute-phase/steps/wave-refresh.md`, #5966).
+wave-boundary refresh (`execute-phase/steps/wave-refresh.md`, #5966). A run that
+executes its plans inline (`--interactive`, or Copilot's `COPILOT_SEQUENTIAL`) makes
+no later read, so there a not-ready plan waits for the next run.
 
 **Waiting is not done (#4628).** In step 1's all-filtered decision (the
 `exit-not-ready` outcome of `verification all-summarized`, #6096), after the
@@ -37,7 +39,7 @@ wave-boundary refresh (`execute-phase/steps/wave-refresh.md`, #5966).
 > themselves were already dispatched this run — the executor wave loop
 > dispatches every ready plan of the earliest ready wave, and the
 > wave-boundary refresh dispatches each later wave, adding each plan whose
-> dependencies complete during the run. A refresh that finds nothing ready stops by `wave-refresh.md`'s rule,
+> dependencies complete during the run; an inline run has no refresh. A refresh that finds nothing ready stops by `wave-refresh.md`'s rule,
 > naming these plans in this report's form.)
 
 This ordering is fail-closed: a later wave is never selected while any
