@@ -194,6 +194,72 @@ describe('state prune (#1970)', () => {
       assert.match(newState, /\|-------|-------|----------|--------\|/);
     });
 
+    // #7325: `state record-metric` starts its rows with `Phase N PNN`, not a bare phase number.
+    const perPlanState = (rows, eol = '\n') => [
+      '# Session State',
+      '',
+      '**Current Phase:** 9',
+      '',
+      '## Performance Metrics',
+      '',
+      '| Plan | Duration | Tasks | Files |',
+      '|------|----------|-------|-------|',
+      ...rows,
+      '',
+    ].join(eol);
+
+    test('#7325: prunes the rows state record-metric writes by the same cutoff', () => {
+      writeStateMd(tmpDir, perPlanState(['| Phase 1 P01 | 5min | 2 tasks | 3 files |']));
+      for (const [phase, plan] of [['06', '02'], ['6.1', '1'], ['7', '01'], ['9', '01']]) {
+        const recorded = runGsdTools(['state', 'record-metric', '--phase', phase, '--plan', plan, '--duration', '5min'], tmpDir);
+        assert.ok(recorded.success, `Command failed: ${recorded.error}`);
+      }
+
+      // Phase 9, keep-recent 3: the cutoff is 6.
+      const dryRun = runGsdTools('state prune --keep-recent 3 --dry-run', tmpDir);
+      assert.ok(dryRun.success, `Command failed: ${dryRun.error}`);
+      assert.deepStrictEqual(JSON.parse(dryRun.output).sections, [{ section: 'Performance Metrics', entries_would_archive: 3 }]);
+      assert.ok(readStateMd(tmpDir).includes('| Phase 1 P01 |'), 'a dry run changes nothing');
+      assert.strictEqual(archiveExists(tmpDir), false);
+
+      const result = runGsdTools('state prune --keep-recent 3', tmpDir);
+      assert.ok(result.success, `Command failed: ${result.error}`);
+      assert.strictEqual(JSON.parse(result.output).total_archived, 3);
+
+      const state = readStateMd(tmpDir);
+      const archive = readArchive(tmpDir);
+      for (const label of ['Phase 1 P01', 'Phase 06 P02', 'Phase 6.1 P1']) {
+        assert.ok(!state.includes(`| ${label} |`), `${label} leaves STATE.md`);
+        assert.ok(archive.includes(`| ${label} |`), `${label} is archived`);
+      }
+      for (const label of ['Phase 7 P01', 'Phase 9 P01']) {
+        assert.ok(state.includes(`| ${label} |`), `${label} stays`);
+        assert.ok(!archive.includes(`| ${label} |`), `${label} is not archived`);
+      }
+      assert.ok(state.includes('| Plan | Duration | Tasks | Files |'), 'the header stays');
+      assert.ok(state.includes('|------|----------|-------|-------|'), 'the separator stays');
+    });
+
+    test('#7325: rows of another shape stay, whatever number they carry', () => {
+      const other = [
+        '| Phase 1 | 5min | no plan | 3 files |',
+        '| Phase 1 Planning | 5min | a word, not a plan id | 3 files |',
+        '| Phase 1-02 P01 | 5min | milestone 1, phase 2 | 3 files |',
+        '| Phases 1 P01 | 5min | 2 tasks | 3 files |',
+        '| Total | Phase 1 P01 | 2 tasks | 3 files |',
+        'Phase 1 P01 was slow.',
+      ];
+      writeStateMd(tmpDir, perPlanState([...other, '| Phase 2 P01 | 5min | 2 tasks | 3 files |'], '\r\n'));
+
+      const result = runGsdTools('state prune --keep-recent 3', tmpDir);
+      assert.ok(result.success, `Command failed: ${result.error}`);
+      assert.strictEqual(JSON.parse(result.output).total_archived, 1);
+
+      const state = readStateMd(tmpDir);
+      for (const row of other) assert.ok(state.includes(row), `stays: ${row}`);
+      assert.ok(!state.includes('| Phase 2 P01 |'));
+    });
+
     test('--dry-run reports metrics rows that would be pruned', () => {
       writeStateMd(tmpDir, [
         '# Session State',

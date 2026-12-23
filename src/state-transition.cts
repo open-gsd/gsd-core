@@ -3600,9 +3600,11 @@ function pruneCore(
     (body) => {
       const keep: string[] = [], archive: string[] = [];
       for (const line of body.split('\n')) {
-        const tableRowMatch = line.match(/^\|\s*(\d+)\s*\|/);
+        // A bare phase number, or the `Phase N PNN` label `state record-metric` writes (#7325). A milestone-prefixed
+        // id (`Phase 1-02 P01`) stays: its first number is not the phase the cutoff counts.
+        const tableRowMatch = line.match(/^\|\s*(?:(\d+)|Phase\s+(\d+)[A-Z]?(?:\.\d+)*\s+P\d\S*)\s*\|/i);
         if (tableRowMatch) {
-          const rowPhase = parseInt(tableRowMatch[1], 10);
+          const rowPhase = parseInt(tableRowMatch[1] ?? tableRowMatch[2], 10);
           if (rowPhase <= cutoff) { archive.push(line); } else { keep.push(line); }
         } else {
           keep.push(line);
