@@ -568,6 +568,7 @@
   "gsd-core/workflows/verify-work/steps/automated-ui-verification.md",
   "gsd-core/workflows/verify-work/steps/mvp-uat-framing.md",
   "gsd-hooks/gsd-agent-isolation-guard.js",
+  "gsd-hooks/gsd-antigravity-adapter.js",
   "gsd-hooks/gsd-check-update-worker.js",
   "gsd-hooks/gsd-check-update.js",
   "gsd-hooks/gsd-config-reload.js",

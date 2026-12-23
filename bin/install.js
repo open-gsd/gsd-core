@@ -1751,6 +1751,57 @@ function writeSettings(settingsPath, settings) {
   atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf8');
 }
 
+/**
+ * #6648: remove the GSD-managed entries from a settings object's `hooks` (an Antigravity install of an earlier
+ * version registered them there, a key Antigravity never loads). Entries and hooks that are not GSD's keep their
+ * place and bytes; an event that ends empty is dropped, and so is `hooks` when it ends empty. Returns whether
+ * anything was removed.
+ */
+function pruneManagedSettingsHooks(settings) {
+  const hooks = settings && settings.hooks;
+  if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return false;
+  let changed = false;
+  for (const eventName of Object.keys(hooks)) {
+    const entries = hooks[eventName];
+    if (!Array.isArray(entries)) continue;
+    const kept = [];
+    let eventChanged = false;
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object' || !Array.isArray(entry.hooks)) { kept.push(entry); continue; }
+      const remaining = entry.hooks.filter((h) => !(h && typeof h.command === 'string'
+        && isManagedHookCommand(h.command, { surface: 'settings-json' })));
+      if (remaining.length === entry.hooks.length) { kept.push(entry); continue; }
+      eventChanged = true;
+      if (remaining.length > 0) kept.push({ ...entry, hooks: remaining });
+    }
+    if (!eventChanged) continue;
+    changed = true;
+    if (kept.length === 0) delete hooks[eventName];
+    else hooks[eventName] = kept;
+  }
+  if (changed && Object.keys(hooks).length === 0) delete settings.hooks;
+  return changed;
+}
+
+/**
+ * #6648: the refusal message when removing the retired GSD hooks from a SYMLINKED Antigravity settings.json would
+ * change it and GSD_ALLOW_SYMLINKED_DEST is not set, else null. Same policy as hooks.json (#5978): the link is the
+ * user's, so it is refused up front, before anything is written, and kept (the target is written) with the opt-in.
+ */
+function antigravitySettingsHooksSymlinkRefusal(settingsPath) {
+  let stat;
+  try { stat = fs.lstatSync(settingsPath); } catch (_) { return null; }
+  if (!stat.isSymbolicLink() || isSymlinkedDestOptIn()) return null;
+  let parsed = null;
+  try {
+    const raw = fs.readFileSync(settingsPath, 'utf8');
+    try { parsed = JSON.parse(raw); } catch (_) { parsed = JSON.parse(stripJsonComments(raw)); }
+  } catch (_) { return null; }
+  if (!parsed || typeof parsed !== 'object' || !pruneManagedSettingsHooks(parsed)) return null;
+  return `Antigravity settings.json at "${settingsPath}" is a symlink, refusing to change it. ` +
+    'If this is an intentional user-owned symlink layout, re-run with GSD_ALLOW_SYMLINKED_DEST=1 (the link is kept).';
+}
+
 // #2875 Part 2 (J8): model-override resolution (readGsdGlobalModelOverrides /
 // readGsdEffectiveModelOverrides / readGsdRuntimeProfileResolver, plus the
 // shared resolveAgentModelOverride precedence chain) was extracted into the
@@ -9233,6 +9284,18 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     }
   }
 
+  // #6648: the same for Antigravity's native hooks.json (symlink without GSD_ALLOW_SYMLINKED_DEST, unparseable file).
+  if (resolveInstallPlan(runtime).hooksSurface === 'antigravity-hooks-json') {
+    // A symlinked settings.json is refused by the #5037 preflight below.
+    const antigravityRefusal = hooksSurface.antigravityHooksJsonRemovalRefusal(antigravityHooksJsonDir(isGlobal, targetDir), targetDir);
+    if (antigravityRefusal) {
+      console.error(`  ${yellow}⚠${reset} ${antigravityRefusal}`);
+      console.error('  Nothing was uninstalled.\n');
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   // #6522: Kimi's native config.toml is stripped last, so a symlink the strip refuses, or a directory it
   // cannot write its temp file into, used to surface as an uncaught throw after the profile marker,
   // agents, skills and hooks were already removed. Refuse here, before anything is removed.
@@ -9578,6 +9641,17 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
         fs.rmdirSync(windsurfHooksDir);
       }
     } catch { /* best-effort */ }
+  }
+
+  // 1b-antigravity (#6648): remove this install's GSD named hooks from Antigravity's native hooks.json (the file goes
+  // only when nothing else remains). The adapter and the hook scripts under <configDir>/hooks are removed with the
+  // shared GSD hooks below (the adapter is in MANAGED_HOOKS).
+  if (resolveInstallPlan(runtime).hooksSurface === 'antigravity-hooks-json') {
+    const antigravityHooksJsonCleanup = hooksSurface.removeAntigravityHooksJson(antigravityHooksJsonDir(isGlobal, targetDir), targetDir);
+    if (antigravityHooksJsonCleanup.changed) {
+      removedCount++;
+      console.log(`  ${green}✓${reset} Removed GSD-managed Antigravity hooks from hooks.json`);
+    }
   }
 
   // 1c. Claude local: remove flat gsd-*.md commands from commands/ (current layout,
@@ -11791,6 +11865,15 @@ function reportInstallerMigrationResult(result) {
   }
 }
 
+/**
+ * #6648: the directory holding Antigravity's native hooks.json. Global installs use the artifact home
+ * ~/.gemini/config (where the global skills and agents already go, the dir the host scans); local installs
+ * use the project's `.agents` config dir. The hook scripts and the adapter stay under `<configDir>/hooks`.
+ */
+function antigravityHooksJsonDir(isGlobal, targetDir) {
+  return isGlobal ? path.join(os.homedir(), '.gemini', 'config') : targetDir;
+}
+
 function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // #2093: isKilo dropped — Kilo's agent/model-override handling below reads
   // hostBehaviorsFor(runtime).frontmatterDialect === 'kilo' instead of this flag.
@@ -12068,6 +12151,16 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // run HERE, before the first file of this install is written, instead of inside writeWindsurfHooksJson.
   if (plan.hooksSurface === 'windsurf-hooks-json') {
     hooksSurface.windsurfHooksJsonInstallPreflight(targetDir, src, { platform: process.platform });
+  }
+  // #6648: the same refusals for Antigravity's native hooks.json, before this install writes anything.
+  if (plan.hooksSurface === 'antigravity-hooks-json') {
+    const settingsRefusal = antigravitySettingsHooksSymlinkRefusal(path.join(targetDir, 'settings.json'));
+    if (settingsRefusal) throw new Error(settingsRefusal);
+    hooksSurface.antigravityHooksJsonInstallPreflight(antigravityHooksJsonDir(isGlobal, targetDir), targetDir, src, {
+      platform: process.platform,
+      contextWarnings: runtimeSupportsContextWarnings(runtime),
+      portableHooks: hasPortableHooks,
+    });
   }
   // #5950: the same refusals for Cursor's hooks.json (a symlink without the opt-in, a dangling link).
   if (plan.installSurface === 'cursor-hooks-json') {
@@ -14558,6 +14651,11 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     return { settingsPath: null, settings: null, statuslineCommand: null, updateBannerCommand: null, runtime, configDir: targetDir, configuredEntrypoints: [], rollbackInstallerMigrations };
   }
   const settings = validateHookFields(cleanupOrphanedHooks(rawSettings));
+  // #6648: an earlier version registered Antigravity's managed hooks under settings.json `hooks`, a key Antigravity
+  // never loads. They live in hooks.json now, so the dead entries go; user entries and every other key stay.
+  if (plan.hooksSurface === 'antigravity-hooks-json' && pruneManagedSettingsHooks(settings)) {
+    console.log(`  ${green}✓${reset} Removed the retired GSD hooks from ${settingsFileName} (Antigravity never loaded them; they are in hooks.json now) (#6648)`);
+  }
   // #3002 CR / #3662: rewrite legacy `node .../gsd-*.js` command strings (pre-
   // #2979 installs) AND entries baked with another environment's absolute node
   // path onto the runtime-resolving runner. Without this, existing managed
@@ -14703,11 +14801,32 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     console.log(`  ${dim}↳${reset} ${getRuntimeLabel(runtime)}: agent-facing context warnings are unsupported (no statusline writes the context metrics the monitor reads), so the context monitor hook is not registered`);
   }
 
+  // #6648: Antigravity never loads settings.json hooks; its managed hooks go to the native hooks.json through the
+  // protocol adapter (the scripts and the adapter are already staged under <configDir>/hooks by the shared bundle).
+  if (plan.hooksSurface === 'antigravity-hooks-json') {
+    const antigravityResult = hooksSurface.writeAntigravityHooksJson(antigravityHooksJsonDir(isGlobal, targetDir), targetDir, src, {
+      platform: process.platform,
+      contextWarnings,
+      portableHooks: hasPortableHooks,
+    });
+    configuredEntrypoints.push(...antigravityResult.configuredEntrypoints);
+    console.log(antigravityResult.changed
+      ? `  ${green}✓${reset} Configured ${antigravityResult.registered.length} Antigravity hook(s) in ${antigravityResult.hooksJsonPath}`
+      : `  ${green}✓${reset} Antigravity hooks already up to date in ${antigravityResult.hooksJsonPath}`);
+    for (const skipped of antigravityResult.skipped) {
+      console.warn(`  ${yellow}⚠${reset}  Skipped Antigravity hook ${skipped.file} — ${skipped.reason}`);
+    }
+    for (const key of antigravityResult.foreign) {
+      console.warn(`  ${yellow}⚠${reset}  Kept your existing "${key}" hook in ${antigravityResult.hooksJsonPath}; the GSD hook of that name was not written`);
+    }
+  }
+
   // Compute the update-banner hook command alongside the others so
   // installAllRuntimes can register it at finalize time when the user opts
   // in (#2795). Computed here (not in finishInstall) so the same buildHookCommand
   // / localCmd resolution logic is shared with the other JS hooks.
-  const updateBannerCommand = hostBehaviorsFor(runtime).skipUpdateBannerCommand
+  // #6648: the banner registers into settings.json hooks, a key Antigravity never loads, so it is not offered there.
+  const updateBannerCommand = (hostBehaviorsFor(runtime).skipUpdateBannerCommand || plan.hooksSurface === 'antigravity-hooks-json')
     ? null
     : (isGlobal
       ? buildHookCommand(targetDir, 'gsd-update-banner.js', hookOpts)
@@ -14821,7 +14940,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
 // ahead of this gate, with no revert path, so it is left on disk broken;
 // every other (settings.json-based) runtime writes strictly after this gate,
 // so a failure here means nothing new was persisted for it.
-const ENTRYPOINT_LEFT_UNREVERTED_RUNTIMES = new Set(['cursor', 'windsurf', 'kimi', 'kimi-code', 'cline']);
+const ENTRYPOINT_LEFT_UNREVERTED_RUNTIMES = new Set(['cursor', 'windsurf', 'antigravity', 'kimi', 'kimi-code', 'cline']);
 function describeEntrypointConsequence(invalidRuntime) {
   if (invalidRuntime === 'codex') return 'reverted: its pre-install snapshot was restored';
   if (ENTRYPOINT_LEFT_UNREVERTED_RUNTIMES.has(invalidRuntime)) return 'NOT reverted: its config file is already written and was left on disk — fix the reported path and rerun install';

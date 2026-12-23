@@ -12,6 +12,7 @@ module.exports = {
   "tests/adr-index-gate.test.cjs",
   "tests/agent-install-check.test.cjs",
   "tests/agent-skills.test.cjs",
+  "tests/antigravity-hooks-json-6648.test.cjs",
   "tests/args-terminator-nonce.test.cjs",
   "tests/autopause-cli.test.cjs",
   "tests/blocking-guard-budget-parity.test.cjs",

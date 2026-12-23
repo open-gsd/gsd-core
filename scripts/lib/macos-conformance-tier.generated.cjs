@@ -19,6 +19,7 @@ module.exports = {
   "tests/agent-install-check.test.cjs",
   "tests/agent-install-validation.test.cjs",
   "tests/agent-skills.test.cjs",
+  "tests/antigravity-hooks-json-6648.test.cjs",
   "tests/api-coverage.test.cjs",
   "tests/args-terminator-nonce.test.cjs",
   "tests/autopause-cli.test.cjs",
