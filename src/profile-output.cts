@@ -368,8 +368,9 @@ function updateSection(fileContent: string, sectionName: string, newContent: str
  * writes the body generated now, `current` leaves a section that already holds that body,
  * byte for byte as the write persists it under the marker written now, so the undone
  * re-spacing cannot widen the write's scope. A section is unedited when it matches one of
- * `references` (the body generated now, then the fallback body written while the source
- * was missing), after trimming and collapsing 3+ newlines, either as written or in its
+ * `references` (the body generated now, then in link mode the project-root-relative import
+ * that earlier versions wrote, then the fallback body written while the source was
+ * missing), after trimming and collapsing 3+ newlines, either as written or in its
  * persisted form: the reference replaces the section in the file as read and the whole
  * document is normalized as `platformWriteSync` normalizes it (`prior` from `markdownWritePrior`),
  * line endings aside. With a prior only the reference is re-spaced, so a hand edit still
