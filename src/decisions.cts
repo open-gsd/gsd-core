@@ -213,9 +213,9 @@ const idTerminatorRe = /^[*_~`)\]]*(?::|\s+(?:[—–]|--?)\s)/;
 const boldLineColonRe = /^[*_~`)\]]*:/;
 
 /**
- * The ids a decision-shaped line attempts, else none. Asked only of lines the
- * grammars did not read. Bold after a marker is an attempt on its own; an
- * unbolded mention (`- D-02 is related to caching.`) stays prose.
+ * The ids a decision-shaped line attempts, else none, the lead id first. Bold
+ * after a marker is an attempt on its own; an unbolded mention
+ * (`- D-02 is related to caching.`) stays prose.
  */
 function decisionShapedLineIds(line: string): string[] {
   const m = decisionShapedRe.exec(line);
@@ -551,13 +551,10 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
     console.warn(`parseDecisions: ignored unparseable decision bullet: ${shown}`);
   };
 
-  // What `next` already reported is a miss at once; a wider shape waits for the ids read.
-  const reportShaped = (line: string, shown: string): boolean => {
-    const ids = decisionShapedLineIds(line);
-    if (ids.length === 0) return false;
-    if (parseMissGuardRe.test(line)) recordMiss(ids, shown);
-    else candidates.push({ ids, shown });
-    return true;
+  // #6710: the wider shapes only record ids, judged after the loop; they never change the walk.
+  const note = (line: string, from = 0): void => {
+    const ids = decisionShapedLineIds(line).slice(from);
+    if (ids.length > 0) candidates.push({ ids, shown: line.trim() });
   };
 
   for (const line of lines) {
@@ -577,12 +574,11 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
         .replace(/[‘’‚‛“”„‟''"`]/g, '')
         .trim();
       inDiscretion = DISCRETION_HEADINGS.has(normalized);
-      reportShaped(line, trimmed);
+      note(line);
       continue;
     }
 
-    // Nested bullet (or any non-heading line, #6710) under an open decision
-    // (#3212 Phase 3, #3169): one
+    // Nested bullet under an open decision (#3212 Phase 3, #3169): a bullet
     // indented deeper than the currently-open decision's own bullet is that
     // decision's elaboration (e.g. a cross-reference to a sibling decision),
     // not a fresh declaration attempt — fold it into current.text exactly
@@ -595,13 +591,15 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
     if (
       current &&
       openIndent !== null &&
-      trimmed !== '' &&
-      !trimmed.startsWith('#') &&
+      trimmed.startsWith('-') &&
       indentWidth(line) > openIndent
     ) {
       current.text += ' ' + trimmed;
       continue;
     }
+
+    // A grammar reads only the lead id of `- **D-03, D-04:**` (#6710).
+    if (bulletColonRe.test(line) || bulletEmDashRe.test(line) || bulletTitledColonRe.test(line)) note(line, 1);
 
     // Colon form: `- **D[phase]-NN[ [tags]]:** text`
     const colonMatch = line.match(bulletColonRe);
@@ -651,12 +649,16 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
       continue;
     }
 
-    // Parse-miss guard (FIX B + #1343, #4130, #6710): a decision-shaped line no
-    // grammar read — end the open decision and report it.
-    if (reportShaped(line, trimmed)) {
+    // Parse-miss guard (FIX B + #1343, #4130): `- **D…` no grammar read — flush and report it.
+    if (parseMissGuardRe.test(line)) {
       flush();
+      recordMiss(decisionShapedLineIds(line), trimmed);
       continue;
     }
+
+    // #6710: a deeper non-heading line is the open decision's elaboration, not a declaration.
+    const nested = current && openIndent !== null && indentWidth(line) > openIndent;
+    if (!nested || trimmed.startsWith('#')) note(line);
 
     // Continuation line for current decision (indented with space OR tab,
     // non-bullet, non-empty) — tab indentation must work too (review F12).

@@ -3554,6 +3554,27 @@ describe('#6710: decision-shaped lines the grammars cannot read are reported by 
     }
   });
 
+  // Literal texts are what the parser built before #6710: recording a line's ids never changes them.
+  for (const [line, text] of [
+    ['* **D-01** see above', 'a tail'],
+    ['- D-01: covered above', 'a tail'],
+    ['    #### D-01 rationale', 'a #### D-01 rationale tail'],
+    ['**D-01:** x', 'a tail'],
+  ]) {
+    test(`${JSON.stringify(line)} before an indented tail leaves the decision text unchanged`, () => {
+      const r = extractDecisions(block(['- **D-01:** a', line, '  tail']));
+      assert.strictEqual(r.outcome, 'parsed');
+      assert.deepStrictEqual(r.decisions.map((d) => d.text), [text]);
+    });
+  }
+
+  test('`- **D-03, D-04:** x` reads D-03 and reports D-04', () => {
+    const r = extractDecisions(block(['- **D-03, D-04:** x', '  tail']));
+    assert.strictEqual(r.outcome, 'could-not-parse');
+    assert.deepStrictEqual(r.unreadableIds, ['D-04']);
+    assert.deepStrictEqual(r.decisions.map((d) => [d.id, d.text]), [['D-03', 'x tail']]);
+  });
+
   const read = extractDecisions(block(two)).decisions;
   for (const lines of [
     ['- D-01 — superseded by D-02.'],
