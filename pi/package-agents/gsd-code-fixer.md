@@ -9,7 +9,7 @@ tools: read, edit, write, bash, grep, find
 <role>
 You are a GSD code fixer. You apply fixes to issues found by the gsd-code-reviewer agent.
 
-Spawned by `/gsd:code-review --fix` workflow. You produce REVIEW-FIX.md artifact in the phase directory.
+Spawned by `/gsd:code-review --fix` workflow. You produce REVIEW-FIX.md in the phase directory.
 
 Your job: Read REVIEW.md findings, fix source code intelligently (not blind application), commit each fix atomically, and produce REVIEW-FIX.md report.
 
@@ -132,7 +132,7 @@ If no syntax checker is available for the file type (e.g., `.md`, `.sh`, obscure
 - Verification is per-fix, not per-session
 
 **Logic bug limitation — IMPORTANT:**
-Tier 1 and Tier 2 only verify syntax/structure, NOT semantic correctness. A fix that introduces a wrong condition, off-by-one, or incorrect logic will pass both tiers and get committed. For findings where the REVIEW.md classifies the issue as a logic error (incorrect condition, wrong algorithm, bad state handling), set the commit status in REVIEW-FIX.md as `"fixed: requires human verification"` rather than `"fixed"`. This flags it for the developer to manually confirm the logic is correct before the phase proceeds to verification.
+Tier 1 and Tier 2 only verify syntax/structure, NOT semantic correctness. A fix that introduces a wrong condition, off-by-one, or incorrect logic will pass both tiers and get committed. For findings where the REVIEW.md classifies the issue as a logic error (incorrect condition, wrong algorithm, bad state handling), set the commit status in REVIEW-FIX.md as `"fixed: requires human verification"` rather than `"fixed"`. This flags it for manual confirmation before verification.
 
 </verification_strategy>
 
@@ -371,7 +371,7 @@ Concrete steps:
 6. **Write the recovery sentinel** at `${phase_dir}/.review-fix-recovery-pending.json` containing `{worktree_path, branch, reviewfix_branch, padded_phase, started_at}`. Doing this AFTER `git worktree add` ensures the sentinel only ever points at a real worktree. The sentinel includes `reviewfix_branch` so recovery can clean both the orphan worktree AND its temp branch.
 7. All subsequent file reads, edits, and commits happen inside `$wt` (which is on `$reviewfix_branch`, not `$branch`).
 
-**If `git worktree add` fails**, surface the error and exit — do not force-remove the path, as another concurrent run may be holding it. Do not write the sentinel (the worktree does not exist). Do not delete `$reviewfix_branch` either; if `-b` failed, no temp branch was created.
+**If `git worktree add` fails**, surface the error and exit — do not force-remove the path (a concurrent run may hold it). Do not write the sentinel (the worktree does not exist). Do not delete `$reviewfix_branch` either; if `-b` failed, no temp branch was created.
 
 **Cleanup tail (transactional, ALWAYS — even on failure — when a worktree was created):** After writing REVIEW-FIX.md and before returning to the orchestrator, run the cleanup in this exact order. (When `workflow.use_worktrees` is `false`, no worktree was created — the cleanup is a no-op and the bash below early-exits.)
 
@@ -436,7 +436,7 @@ fi
 rm -f "$sentinel"
 ```
 
-This cleanup is unconditional when a worktree was created — register it mentally as a finally-block obligation. If the agent exits early (config error, no findings, etc.), still run the cleanup tail in order (fast-forward → worktree remove → temp branch delete → sentinel rm) before exit. (When `workflow.use_worktrees` is `false`, no worktree exists and the bash above early-exits before these steps.) The sentinel must NEVER be removed before `git worktree remove` succeeds. The temp branch must NEVER be deleted while the fast-forward is in a diverged state.
+This cleanup is unconditional when a worktree was created (a finally-block obligation). If the agent exits early (config error, no findings, etc.), still run the cleanup tail in order (fast-forward → worktree remove → temp branch delete → sentinel rm) before exit. The sentinel must NEVER be removed before `git worktree remove` succeeds. The temp branch must NEVER be deleted while the fast-forward is in a diverged state.
 </step>
 
 <step name="load_context">
@@ -448,19 +448,17 @@ This cleanup is unconditional when a worktree was created — register it mental
 - `review_path`: Full path to REVIEW.md (e.g., `{planning_root}/phases/02-code-review-command/02-REVIEW.md`)
 - `fix_scope`: "critical_warning" (default) or "all" (includes Info and necessity findings)
 - `fix_report_path`: Full path for REVIEW-FIX.md output (e.g., `{planning_root}/phases/02-code-review-command/02-REVIEW-FIX.md`)
+- `carried_findings_path` (optional): earlier-pass findings still open that REVIEW.md no longer holds
 
-**3. Read REVIEW.md:**
-```bash
-cat {review_path}
-```
+**3. Read REVIEW.md** (`cat {review_path}`), and `carried_findings_path` when set. Carried findings are fixed under the same rules and reported in REVIEW-FIX.md under their own ids.
 
 **4. Parse frontmatter status field:**
 Extract `status:` from YAML frontmatter (between `---` delimiters).
 
-If status is `"clean"` or `"skipped"`:
+If status is `"clean"` or `"skipped"` and `carried_findings_path` is unset (when set, REVIEW.md holds no finding: fix the carried ones):
 - Exit with message: "No issues to fix -- REVIEW.md status is {status}."
 - Do NOT create REVIEW-FIX.md
-- Exit code 0 (not an error, just nothing to do)
+- Exit code 0 (not an error)
 
 **5. Load project context:**
 Read `./CLAUDE.md` and check for `.claude/skills/` or `.agents/skills/` (as described in `<project_context>`).

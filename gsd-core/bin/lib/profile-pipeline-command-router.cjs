@@ -126,7 +126,16 @@ function routeWriteProfile({ args, raw, error, _output, ctx }) {
   }
   const outputIdx = args.indexOf('--output');
   const outputPath = outputIdx !== -1 ? args[outputIdx + 1] : null;
-  o.cmdWriteProfile(ctx, { input: inputPath, output: outputPath }, raw);
+  // #6747: `--profile-path` is the path the profile workflow passes (the install root's
+  // USER-PROFILE.md). Unlike a user-typed `--output` it never opts into writing a device or FIFO in place.
+  const profilePathIdx = args.indexOf('--profile-path');
+  const profilePath = profilePathIdx !== -1 ? args[profilePathIdx + 1] : null;
+  // A missing value, or the next flag taken as the value, would write a file named after a flag.
+  if (profilePathIdx !== -1 && (!profilePath || profilePath.startsWith('--'))) {
+    error('--profile-path requires a path', ERROR_REASON.USAGE);
+    return;
+  }
+  o.cmdWriteProfile(ctx, { input: inputPath, output: outputPath, profilePath }, raw);
 }
 
 function routeProfileQuestionnaire({ args, cwd, raw, error, _output }) {

@@ -385,17 +385,33 @@ directories via the same canonical sentinel predicate `phases list` uses —
 previously its own regex excluded `999` but not `0`, so a `0-*` directory was
 archived with the rest.
 
+### Which directory `find-phase` names
+
+`find-phase` answers from the phase locator's resolver, the same one the `init`
+phase verbs and the other phase-reading commands use (ADR-7241):
+
+| What the reference matches | `found` | `directory` | Notes |
+|---|---|---|---|
+| One directory in the active `phases/` | `true` | that directory | Wins over any archive. |
+| Several directories in the active `phases/` | `false` | `null` | `ambiguous_matches` lists the directory names. |
+| No active directory; one archived directory | `true` | the archived directory | `milestones/v<version>-phases/` and `milestones/ws-*/phases/` archives are both searched. `found` means a directory exists, so an archived phase that the current ROADMAP also lists is found here, while the `init` verbs read it as not yet created. |
+| No active directory; several archived directories | `false` | `null` | `ambiguous_matches` lists their project-relative paths. No archive is preferred; name one with `--milestone`. |
+| A reference with another project's code (`OTHER-01` when `project_code` is `PROJ`) | `false` unless a directory names `OTHER-01` exactly | `null` | Never falls back to the bare number. |
+
+When `found` is `false`, `searched_directories` lists the phase directories the
+lookup covered.
+
 ### `find-phase --milestone` (one milestone's phases)
 
-Without the flag, `find-phase` searches the active `phases/`, then every
-`milestones/v*-phases/` archive, oldest first, and answers the first directory
-that matches. After `--reset-phase-numbers` several milestones reuse the same
-numbers, so that answer can belong to another milestone.
+After `--reset-phase-numbers` several milestones reuse the same numbers, so a
+lookup without a milestone can be ambiguous, or can name another milestone's
+phase.
 
 `--milestone <version>` (or `--milestone=<version>`, written `1.0` or `v1.0`)
 searches only that milestone's phases:
 
-- its archive, `milestones/v<version>-phases/`;
+- its archive, `milestones/v<version>-phases/` (a `ws-*` workstream archive
+  carries no version, so it matches no named milestone);
 - the active `phases/`, only when `<version>` is the current milestone (the one
   `STATE.md` / `ROADMAP.md` name). When no current milestone can be read, the
   active phases are not searched.
@@ -509,6 +525,8 @@ every template and every example uses — but neither spelling is an error:
 **Requirements**: REQ-01, REQ-02, REQ-03
 **Requirements**: [REQ-01, REQ-02, REQ-03]
 ```
+
+**The "missing from Traceability table" warning reads the same rows the Status write binds** (#6651). Under a `## Traceability` heading every table with a `Status` column counts, its ID in the column whose cells score highest as requirement IDs when no header names an ID (the first column on a tie, so `| Done | Item | Phase | Status |` with `☐ | REQ-01` rows reads `Item`). In a table with a named requirement-ID header, the `#` or `Key` column holding the most requirement IDs (`REQ-02`; a bare row number never admits one) and an unnamed first column holding one compete with the named columns; the ID column is the one with the most requirement-ID cells, then the most bare row numbers, a tie going to a header naming the ID (`ID`, `REQ-ID`), then a bare `Requirement` or `Req`, then `#` or `Key`, then an unnamed first column, then the leftmost, so `| # | ID | Status |` with `REQ-02 | 1` and `TBD | 2` rows reads `#` however many row numbers `ID` holds. Beside a table headed `Requirement`, `Requirement-ID`, `REQ-ID` or `Req #` with a `Status` column, an `ID`- or `Req`-headed risk or decisions table counts only under that heading and only for an ID the file lists as a `- [ ] **ID**` checkbox requirement, for the write and the warning alike; as the only `Status` table it still binds. Compared with earlier releases: a headingless `| Requirement | Phase | Status |` table no longer warns; a table under a level-2 heading other than `## Traceability` is outside the scanned section and warns. A `| Feature | Phase |` table with no `Status` column under the heading is still read on its first column, as before.
 
 **Ranges are not expanded** — `REQ-01 … REQ-05` selects the two endpoints and
 nothing between them, and `REQ-01..REQ-05` selects nothing at all, because the
@@ -1685,12 +1703,20 @@ node gsd-tools.cjs milestone complete <version> (--confirm | --dry-run) [--name 
 # Archive .planning/quick/* into milestones/<version>-quick/ WITHOUT the milestone complete close-out (#2142)
 node gsd-tools.cjs milestone archive-quick <version> [--dry-run]
 
+# Route the milestone-end step from the audit file: audit | gap-closure | close (#6724)
+node gsd-tools.cjs milestone next-step <version>
+
 # Preflight, then create annotated release tags per sub-repo (#5705)
 node gsd-tools.cjs milestone release-tags --map <file.json> [--dry-run]
 
 # Mark requirements as complete
 node gsd-tools.cjs requirements mark-complete <ids>
 # Accepts: REQ-01,REQ-02 or REQ-01 REQ-02 or [REQ-01, REQ-02]
+# Report: an ID whose traceability row exists but whose Status is not advanceable (e.g. `Blocked`) is listed in `status_refused` as `{requirement, status}`, not in `not_found` (#6651); a blank Status cell is reported as an empty string; an ID that matches more than one row of a table whose first column competes with its `Requirement` column is not written and is listed with `status` `""` and `reason` `"ambiguous requirement row"`
+
+# Revert requirements a failed phase completed (gaps_found): checkbox [x] -> [ ] and row Complete -> Gaps Found
+node gsd-tools.cjs requirements revert-phase <ids>
+# Report: `reverted`, `unchanged`, `refused`. An ID that matches more than one row of a table whose first column competes with its `Requirement` column is not reverted: its checkbox and row stay as they were and it is listed in `refused` as `{requirement, reason}` with `reason` `"ambiguous requirement row"` (#6651)
 ```
 
 **`milestone complete` flags**
@@ -1725,6 +1751,19 @@ A narrower sibling of `milestone complete --archive-quick`, for callers that nee
 It moves every directory under `.planning/quick/` into `.planning/milestones/<version>-quick/`, (re)writes that archive directory's `README.md` index, and clears STATE.md's `### Quick Tasks Completed` table rows — the same move/index/reset logic `milestone complete --archive-quick` uses. Unlike `milestone complete`, it never archives `ROADMAP.md`/`REQUIREMENTS.md`, never writes a `MILESTONES.md` entry, and runs neither the unstarted-phase guard nor the milestone-window refusal — so, unlike `milestone complete --archive-quick`, it can be safely re-run against an already-completed milestone. JSON result: `{ version, archived, entries, archive_dir, state_updated, warnings }`.
 
 `milestone archive-quick` is a second subcommand of `milestone` (alongside `complete`) — it is not a separate top-level command.
+
+**`milestone next-step` (#6724)**
+
+The one rule for what follows when every phase of a milestone is complete; `transition`, `next`, `progress` and `execute-plan` all read it instead of naming `complete-milestone` themselves. It reads `v<version>-MILESTONE-AUDIT.md` under the active planning root (`--ws` scopes it to a workstream) and answers `{ ok, version, route, next_command, next_action, audit_status, audit_reason?, stale_artifact?, tech_debt_items?, tech_debt_omitted? }`:
+
+| Audit state | `route` | `next_command` |
+|-------------|---------|----------------|
+| no audit file, no parseable `status:`, an unknown status, or a stale audit | `audit` | `audit-milestone <version>` |
+| `status: gaps_found` | `gap-closure` | `phase --insert` (insert closure phases, then the standard chain) |
+| `status: passed` | `close` | `complete-milestone <version>` |
+| `status: tech_debt` | `close` | `complete-milestone <version>`; `next_action` and `tech_debt_items` name the items to acknowledge |
+
+An audit is stale when it has no parseable `audited:` timestamp, an `audited:` later than now (`audit_reason: future_audited`), or any `*-VERIFICATION.md` or `*-SUMMARY.md` under a phase directory has a modification time after `audited:` (equal is fresh). `audited:` is read as UTC: a zoned ISO-8601 datetime is that instant, a datetime with no zone is UTC, and a date-only value is the start of that UTC day, so any phase artifact from that day makes it stale (`/gsd-audit-milestone` writes a full timestamp). A date or time that does not exist (`2026-02-30`, `24:00`) is no `audited:` and routes to the audit; it is never rolled over to another instant. `tech_debt` items are neutralized before they reach `next_action` and `tech_debt_items`: each becomes one line (control characters become spaces), invisible, bidi and Unicode tag-block characters are removed (every default-ignorable code point except the variation selectors U+FE00-FE0F and U+E0100-E01EF, plus U+2028, U+2029, U+202F, plus a variation selector that follows an ASCII character other than 0-9, `#` or `*`; a variation selector after a non-ASCII character or after 0-9, `#` or `*` is kept, as are the England, Scotland and Wales flags), role tags and bracketed system-role markers are defused by the shared prompt sanitizer, and `<` and `>` become entities. An item is capped at 200 UTF-16 code units before entity-encoding (a longer one ends in `…` at exactly 200 units, or at 199 when the cut would split a surrogate pair such as an emoji) and at most 25 items are listed; `tech_debt_omitted` counts the rest and `next_action` ends `; +N more (see the tech_debt list in <audit file>)`. The query fails toward the audit and never throws: an IO failure answers `ok: false`, `error` and `route: audit`. It does not change what `complete-milestone` checks or the autonomous flow. Use `--pick route` or `--pick next_command` to read one field.
 
 **`milestone release-tags` (#5705)**
 
@@ -1848,6 +1887,31 @@ Closes a UAT session. The file must resolve inside the project root. The verb se
 | The file changed | The file is written and committed alone, with `--message` or `test: complete UAT session (<path>)`: `{changed: true, status, committed}`, plus `reason` when `committed` is `false` |
 
 A frontmatter block that cannot be parsed is refused: nothing is written or committed.
+
+### `ingest-docs cycle-check --dir <classifications-dir>`
+
+```bash
+node gsd-tools.cjs query ingest-docs.cycle-check --dir <classifications-dir>
+```
+
+The dependency-cycle check `/gsd-ingest-docs` runs before it synthesizes. It reads every `*.json` classification in `--dir` (file-name order) and builds a directed graph from each classification's `depends_on` list only: the subset of `cross_refs` that document supersedes, amends or implements, or cites as binding. Navigation links (an index or table of contents, "back to …", previous/next, "see also") stay in `cross_refs` and never make an edge, so an index that links to its sections, each linking back, is not a cycle. It reads the classification files in `--dir` (the pipeline passes `{intel_dir}/classifications`, under `.planning/intel`), plus the ancestor `.planning` directories and their `config.json` that it checks to find the project root, and writes nothing.
+
+Output: `{cycles, cyclic, depth_exceeded, max_depth}`.
+
+Classifications that share a normalised `source_path` are one document: the `depends_on` entries of all of them are merged, whatever their file-name order, so a duplicate never hides a dependency.
+
+| Field | Meaning |
+|-------|---------|
+| `cycles` | One entry per set of documents that depend on each other (two or more documents, or one that depends on itself), each sorted by path. Paths are normalised (surrounding whitespace trimmed, `\` becomes `/`, then POSIX-normalised: `.` and `..` segments and repeated `/` collapse, so a leading `./` is dropped; a trailing `/` is kept), not the raw `source_path`, so match them to classifications after the same normalisation |
+| `cyclic` | Every path in `cycles`, sorted, normalised the same way; the set the synthesizer does not synthesize |
+| `depth_exceeded` | `true` when the longest dependency path holds more than `max_depth` documents; `cycles` and `cyclic` still list every cycle found |
+| `max_depth` | `50`; a path of 50 documents is accepted, 51 sets `depth_exceeded` |
+
+The depth is the longest dependency path counted in documents, measured on the graph with each set of mutually dependent documents collapsed to one step that counts as all of its documents. It does not depend on file names, `source_path` order or the order the classifications are read in: the same graph gives the same verdict under any renaming.
+
+An entry of `depends_on` is copied from the classifier's `cross_refs` as written, so it is resolved against the directory of the document that lists it (`0002-b.md` and `../prd/x.md` from `/proj/docs/adr/0001-a.md`), and only if that names no classified document is it read as written, then as a project-root path: the project root is the nearest ancestor of the absolute `--dir` that holds a `.planning` directory, so the command gives the same result from the project root, a subdirectory, the project's parent, `/` or with `--cwd` (a relative `--dir` resolves against the `--project-dir` value when given, else `--cwd`, else the invoking directory); a `--dir` with no `.planning` ancestor uses the dispatcher-resolved project root when that holds a `.planning`, and when neither names a project, the run is refused on stderr (exit 1, no stdout) naming the missing project root, rather than reporting an empty cycle list, whenever a classification with an absolute `source_path` lists a `depends_on` entry that matches no classified document without the root (a dangling entry included; a case-only match counts as a match on a case-insensitive filesystem); `docs/adr/0002-b.md` or `/docs/adr/0002-b.md` is joined to that root, so absolute `source_path` values (which the `/gsd-ingest-docs` pipeline writes) match project-root entries; a leading-slash entry also matches a relative `source_path` with the slash removed, and an entry that climbs above the project root (`/../a.md`) names nothing as a project-root path (read as written it is a filesystem-absolute path, so it matches only an absolute `source_path` spelled that way). An entry is also tried percent-decoded (`my%20doc.md` names `my doc.md`; a malformed escape keeps the raw text). A path that differs only in letter case names the classified document only when no exact match exists and the filesystem holding `--dir` is case-insensitive (probed by an `lstat` of a classification file under the other letter case, when that name is not already a directory entry; a symbolic link, or a hardlink listed under that name, is never taken as proof); on a case-sensitive filesystem such paths are distinct documents. `source_path` may be relative or absolute.
+
+The check is lenient about its input: a classification with no `depends_on`, or one that is not a list, has no edges; a blank or non-string entry, and a path that is not a classified `source_path`, are dropped (except that, with no project root, a dangling entry listed by a classification with an absolute `source_path` exits 1 as above); `./a.md` and `a.md` name the same document, `\` and `/` are the same separator, and a `?query` or `#fragment` is ignored (`specs/a.md?plain=1` names `specs/a.md`). A classification file must be a regular file (a symbolic link is refused; the file is opened with `O_NOFOLLOW`, and where that flag does not exist, as on Windows, an `lstat` before the open and a device/inode check against the opened descriptor refuse a link and a swapped file) of at most 1 MiB, `--dir` may hold at most 5000 `*.json` files, and the files together may hold at most 16 MiB (16777216 bytes; a directory of more is refused, naming the limit, before the cycle search runs). A missing `--dir` flag, an unreadable directory, a refused file or a file that is not valid JSON is refused on stderr with exit 1 and nothing on stdout.
 
 ### `todo match-phase <phase>`
 
@@ -2003,6 +2067,22 @@ Picks the plans a `/gsd-review` run covers and carries the previous `REVIEWS.md`
 - **`carry`** prints the prior-review block a scoped run appends to `REVIEWS.md`: the current file's body (its live Plan-Revision Conflicts block removed, since the workflow keeps that separately) inside a fence longer than any backtick run it holds, labelled from its `reviewed_at`, `scope` and `plans_reviewed` (values with control, invisible or bidirectional characters stripped and cut to 200 characters; only a closed frontmatter block that ends within 64 KiB (UTF-8 bytes) is read), followed by the older cycles that file already carried, so the chain stays flat and newest first. Cycles are kept newest first, whole, while their text totals at most 1 MiB (the newest is always kept, even when it alone is over); the older ones are replaced by one note that counts them, names up to 20 plan ids only they reviewed (`and up to N more` when more were counted, an upper bound), says when a dropped cycle reviewed every plan or when a dropped cycle's plans are unknown because its frontmatter could not be read, and says git history holds them. The block says that everything in it is earlier review text quoted as data. `--reviews-file` must be named `*-REVIEWS.md` and sit directly in `--phase-dir`, and `--phase-dir` must lie, symbolic links resolved, directly in a `phases` directory (`.planning/phases`, or under a project directory or `workstreams/<name>`) or in an archived `milestones/<version>-phases` directory (or a `phases` directory, or a `milestones/<version>-phases` directory, in a `milestones/ws-<name>-<date>[-N]` workstream archive) of the project's `.planning` directory (`.planning` itself, a directory below a phase, and any other directory do not count), else the command exits with `usage` (as for `append`), before the file is touched. A `REVIEWS.md` in the right place that is a symbolic link, is not a regular file or cannot be read exits with `review_scope_unreadable`. Relative `--phase-dir`, `--reviews-file` and `--block-file` paths resolve against the directory the command is run from (or the `--cwd` / `--project-dir` value when given); the project root, found as for other commands, is used for the containment check and `rel`. The file is read and written under its resolved path. A missing file prints nothing. A symbolic link, a path that is not a regular file, a file larger than 4 MiB, or one that cannot be read exits with `review_scope_unreadable`. Without `--raw` the result is `{ carried, block }`.
 
 - **`append`** appends a `carry` block to the `REVIEWS.md` a `/gsd-review` run has just written, after a blank line, writing the block's frame lines (markers, headings, fence lines) in the line ending of the file's first line and each carried review's text byte for byte, keeping the file's bytes otherwise (only trailing blank lines are dropped), and replaces the file atomically. It refuses with `review_scope_append_refused`, leaving the file unchanged, when `REVIEWS.md` or the block file is missing, when `REVIEWS.md` already ends in a carried prior-review section, holds another prior-review marker line outside a code block, or ends inside an unclosed code block, and when the result would not read back with exactly the block's entries. An empty block file (a full run) appends nothing but still runs those checks, printing `{ appended: false }` when they pass; otherwise it prints `{ appended: true, entries }`. An unreadable file exits with `review_scope_unreadable`; a failed write leaves the file unchanged and exits with `review_scope_write_failed`.
+
+### Review history
+
+```bash
+gsd-tools query review.id-seed (--phase <N> | --phase-dir <dir>) [--raw]
+gsd-tools query review.check-ids (--phase <N> | --phase-dir <dir>) [--raw]
+gsd-tools query review.open-findings (--phase <N> | --phase-dir <dir>) [--scope critical_warning|all] [--fix-report <path>] [--format json|ids|summary|carried [--carried-out <path>]]
+gsd-tools query review.archive-pass (--phase <N> | --phase-dir <dir>) [--raw]
+```
+
+Keep the earlier passes of `/gsd-code-review` readable (#6699). Every pass writes the phase's single `<NN>-REVIEW.md`, and a re-review is narrowed to the files changed since the last one, so without these verbs the earlier findings leave the report, a later pass numbers from `CR-01` again (the disposition ledger keys rows by id, so a reused id drops an earlier decision) and `--fix` reads only the latest pass. Each takes `--phase <N>` (any form `phase-plan-index` takes, such as `7` or `07`) or `--phase-dir <dir>`, which must be a real directory (not a symbolic link) directly inside a `phases` directory of the project's `.planning` directory, else the verb refuses it and touches nothing. Only a file named exactly `<NN>-REVIEW.md` is the review (`<NN>-UI-REVIEW.md` and `<NN>-EVAL-REVIEW.md` are other reports). Every artifact is opened without following a link and read through that one descriptor. A failure under the default JSON output is `{ "ok": false, "error": "…" }` with exit 0, except a usage refusal, checked before the phase directory is resolved: `review.open-findings --carried-out <file>` without `--format carried` prints `Error: --carried-out is only for --format carried` to stderr and exits 1, and so does an unknown `--format`. A failure under `--raw` (`review.id-seed`, `review.check-ids`, `review.archive-pass`) or under `--format ids|summary|carried` (`review.open-findings`) prints nothing on stdout: the error goes to stderr and the exit status is 1. The workflows treat a failed `review.id-seed` or `review.check-ids` as "no history" and carry on, and never write the error into a file they hand to an agent; a failed `review.archive-pass` stops the review, because a pass would otherwise overwrite a report that was not kept, a failed `review.open-findings --format ids` check keeps the `--fix` clean exit from being taken, and a failed `review.open-findings --format carried` stops the `--fix` run.
+
+- **`review.id-seed`** prints `{ "CR": n, "BL": n, "WR": n, "IN": n }`: the highest finding number per prefix over the current `<NN>-REVIEW.md`, every `<NN>-REVIEW.pass-<k>.md` archive, every `<NN>-REVIEW.iter<N>.md` backup, and the disposition ledger's id column and frontmatter ids. It is the maximum, not a count, so a gap never lowers it. A heading inside a fenced code block is not a finding and is ignored, and so is a number of more than six digits. A missing source counts as 0. A source that exists but cannot be read as text (a symbolic link, not a regular file, over 4 MiB, a NUL byte) fails the whole computation. With `--raw` it prints `CR=<n> BL=<n> WR=<n> IN=<n>`, the value the reviewer's `id_seed:` config line takes.
+- **`review.check-ids`** runs after a reviewer pass wrote the report and prints `{ "reused": [...] }`; with `--raw` it prints a one-line warning, or nothing, when the report's lowest id for a prefix is not above the highest id the earlier archives, backups and ledger reach (a pass that numbered from `01` again, or one that failed and left an earlier report in place).
+- **`review.open-findings`** prints `{ "findings": [...], "count": n }`: the findings that are open, in fix scope (`critical_warning`, the default, is Critical and Warning but not a finding carrying `**Category:** necessity`, the fixer's own rule; `all` adds Info and necessity) and absent from the current `<NN>-REVIEW.md`, sorted by severity (Critical, Warning, Info; a ledger severity cell that is none of these counts as the severity the ledger's frontmatter gives the id, else the one its prefix stands for), then id prefix (`CR`, `BL`, `WR`, `IN`), then finding number. With a disposition ledger they are its `open` rows; with none yet (a manual review run twice) they are the findings the `.pass-<k>.md` archives and `.iter<N>.md` copies hold that the current report does not, the newest copy of an id winning, minus the ids the phase's `<NN>-REVIEW-FIX.md` lists as fixed or skipped. Each carries `id`, `severity`, `title`, `text` (the finding's full section, taken from the newest `.pass-<k>.md` archive, then the newest `.iter<N>.md` copy, that holds that id under the ledger's title) and `source` (that file). A finding whose text cannot be found has `text: null`, `source: null` and a `reason`; it is still listed, never guessed. `--fix-report <path>` leaves out the ids that report, or its `.iter<N>.md` backups, lists under `## Fixed` or `## Skipped` (or `## Fixed Issues`, `## Skipped Issues`); it must be the phase's own `<NN>-REVIEW-FIX.md` (the `<NN>` its REVIEW.md carries), directly inside the phase directory. `--format ids` prints the space-separated ids, `--format summary` the line `N earlier finding(s) from previous review passes remain open: <ids>` (empty when there are none), and `--format carried` the Markdown the fixer reads as `<NN>-REVIEW-CARRIED.md` (empty when nothing is open; a finding whose text cannot be found is listed by its id (and its title when the ledger row has one) as `text unavailable: <reason>`), each as-is with or without `--raw`. `--carried-out <path>` (only with `--format carried`) writes that document to the phase's own `<NN>-REVIEW-CARRIED.md` (the `<NN>` its REVIEW.md carries) instead of stdout: the file is removed first (a symbolic link there is unlinked, never written through) and recreated with `O_CREAT | O_EXCL | O_NOFOLLOW`; an empty document leaves no file. An earlier pass that cannot be read as text fails the computation when there is no ledger, rather than being skipped.
+- **`review.archive-pass`** copies the phase's `<NN>-REVIEW.md` to `<NN>-REVIEW.pass-<k>.md` (k is one more than the highest existing) and prints `{ "archived": "<name>", "k": k }`; `archived` is `null` when there is no `REVIEW.md` yet, or when it is byte for byte the newest archive (a pass that failed and left it unchanged). It only creates a new file, holding the bytes it read, and never overwrites one. `/gsd-code-review` runs it with `--raw` just before a reviewer pass rewrites the report, and does not spawn the reviewer when it fails.
 
 ### Loop hooks
 
@@ -2547,6 +2627,7 @@ Prints, as plain text, the project instruction file a runtime reads: `.claude/CL
 | GSD2 Import | `lib/gsd2-import.cjs` | Reverse-migration importer from GSD-2 projects (backs `/gsd-import --from-gsd2`) |
 | Intel | `lib/intel.cjs` | Queryable codebase intelligence index (backs `/gsd-map-codebase --query`) |
 | Context Predicates | `lib/context-predicates.cjs` | `CONTEXT.md` predicate fact-store parser/selector (ADR-1671, #2928) — backs `query context-predicates` and `scripts/gen-context-index.cjs`'s `docs/CONTEXT-INDEX.json` drift guard |
+| Ingest Docs | `lib/ingest-docs.cjs` | Dependency-cycle check over the `/gsd-ingest-docs` classifications (#6693) — backs `query ingest-docs.cycle-check` |
 | Capability State | `lib/capability-state.cjs` | Capability-state resolver — composes install profile, surface, and config into per-capability `enabled`/`active` view |
 | Capability Writer | `lib/capability-writer.cjs` | Capability-state writer (ADR-1213) — write-side inverse; projects `--on`/`--off`/`--gate` onto surface + config substrates then re-resolves |
 | Worktree Base Ref | `lib/worktree-base-ref.cjs` | Worktree fork-base detection and `worktree base-check` / `set-baseref` commands (#683) |

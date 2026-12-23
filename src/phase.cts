@@ -52,7 +52,6 @@ const {
   comparePhaseNum,
   matchPhaseDirs,
   phaseLookupQuery,
-  phaseNumberForMatch,
   phaseKeyFromDir,
   customPhaseDirectoryParts,
   customDirectoryOwner,
@@ -85,13 +84,13 @@ import phaseIdDisplayMod = require('./phase-id-display.cjs');
 const { milestoneToken, phaseToken } = phaseIdDisplayMod;
 import { isBoxCharChecked, isPhaseEntryChecked, phaseEntryPrefixSrc, phaseEntryRegExp, phaseEntrySplitRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { escapeRegex } from './pattern.cjs';
-import { traceabilityRowExists } from './markdown-table.cjs';
+import { traceabilityRowExists, traceabilityRowIds } from './markdown-table.cjs';
 import { declareGateExit } from './gate-exit.cjs';
 import { gateVerdict } from './gate-verdict.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
 import phaseLocatorMod = require('./phase-locator.cjs');
 const {
-  phaseDirectoryOptions, findPhaseInternal, getArchivedPhaseDirs, listMilestonePhaseDirs, listAllPhaseDirs,
+  phaseDirectoryOptions, findPhaseInternal, resolvePhaseDirectory, getArchivedPhaseDirs, listMilestonePhaseDirs, listAllPhaseDirs,
   resolvePhaseDirectoryLookup, matchPhaseDirsForLookup,
 } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-scope.cjs is an export= CommonJS module
@@ -110,7 +109,6 @@ const {
   editCurrentMilestone,
   findMilestoneScopeHeadingLines,
   getMilestoneInfo,
-  sameMilestoneVersion,
   // #5679: the STATE.md milestone read getMilestoneInfo itself uses, and the
   // archive-aware owner of a ROADMAP offset.
   readStateMilestoneScalar,
@@ -144,7 +142,7 @@ const {
 import phaseLifecycleMod = require('./phase-lifecycle.cjs');
 const { deriveProgressFromRoadmap: deriveProgressFromRoadmapForIntent, clampPercent: clampPercentForIntent } = phaseLifecycleMod;
 // #5761: the Progress table locator and milestone-identity helpers live in their one owner.
-import { locateRoadmapProgress, editRoadmapProgress, findProgressSection, isProgressHeadingTitle, milestoneVersionOf, normalizeMilestoneToken } from './roadmap-progress.cjs';
+import { locateRoadmapProgress, editRoadmapProgress, findProgressSection, isProgressHeadingTitle, milestoneVersionOf, normalizeMilestoneToken, milestoneProgressSource } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-workspace.cjs is an export= CommonJS module
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module
@@ -156,7 +154,7 @@ import { parsePlanningDoc, findField, readNode, setFieldValue, serialize } from 
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
 import { transitionCore, isStatePastPhase } from './state-transition.cjs';
-import { updateTableCell, updateTraceabilityCell, leadingRequirementStatus, deleteTableRow, escapeCell, splitTableRow, insertTableRow } from './markdown-table.cjs';
+import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow } from './markdown-table.cjs';
 import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, type HeadingToken } from './markdown-sectionizer.cjs';
 import { PathAcceptance, tryWithinRoot } from './security.cjs';
 // #5060: the Phase Status Module owns the ROADMAP Status-cell token vocabulary.
@@ -651,173 +649,107 @@ function cmdFindPhase(
     error('phase identifier required');
   }
 
-  const planBase = planningDir(ctx);
+  // ADR-7241 (#7253): the phase locator resolves the reference; this command only shapes the answer.
   const directoryContext = phaseDirectoryOptions(ctx);
-  const lookup = resolvePhaseDirectoryLookup(ctx, phase, undefined, directoryContext);
-  const { normalized, convention } = lookup;
-  // #5676: `lookup.convention` is only ever 'bracket'; the directory token grammar
-  // (`03-02-beta` -> `03-02` + `beta`) needs the repo's own convention.
+  const resolution = resolvePhaseDirectory(ctx, phase, { context: directoryContext, milestone });
+  const resolved = resolution.status === 'directory' ? resolution.phase : null;
+  if (!resolved || resolved.directory === null) {
+    const { candidates, normalized } = resolution;
+    // #2237: several matches name no directory, so nothing can write into another project's or milestone's phase.
+    const remedy = resolution.location === 'active'
+      ? 'Set a distinct project_code in .planning/config.json to scope resolution.'
+      : 'Pass --milestone <version> to search one milestone, or keep one directory per phase number.';
+    output({
+      found: false,
+      directory: null,
+      phase_number: null,
+      phase_name: null,
+      plans: [],
+      summaries: [],
+      // #3218: scalar counts alongside the arrays above. Left `null` (not `0`)
+      // when the phase can't be resolved at all — a fabricated `0` here would
+      // read identically to "phase exists with zero plans", which is a real,
+      // distinct answer (see the `status: superseded` case below).
+      plan_count: null,
+      summary_count: null,
+      plan_count_all: null,
+      searched_directories: resolution.searched,
+      ...(resolution.status === 'ambiguous' ? {
+        ambiguous_matches: candidates,
+        warning: `Phase ${normalized} is ambiguous: ${candidates.length} directories match (${candidates.map(m => `"${m}"`).join(', ')}). ${remedy}`,
+      } : {}),
+    }, raw, '');
+    return;
+  }
+
+  const phaseDir = path.join(cwd, resolved.directory);
+  const match = path.basename(phaseDir);
+  // #5676: the directory token grammar (`03-02-beta` -> `03-02` + `beta`) needs the repo's own convention.
   const tokenConvention = resolvePhaseIdConvention(ctx);
-  const notFound = {
-    found: false,
-    directory: null,
-    phase_number: null,
-    phase_name: null,
-    plans: [],
-    summaries: [],
-    // #3218: scalar counts alongside the arrays above. Left `null` (not `0`)
-    // when the phase can't be resolved at all — a fabricated `0` here would
-    // read identically to "phase exists with zero plans", which is a real,
-    // distinct answer (see the `status: superseded` case below).
-    plan_count: null,
-    summary_count: null,
-    plan_count_all: null,
-    searched_directories: [] as string[],
+  let phaseNumber: string | null = resolved.phase_number;
+  let phaseName = resolved.phase_name;
+  // ADR-7241 §3 keeps find-phase's values. The record splits some names elsewhere (`PROJ-03-x` is `PROJ-03` there and `03`
+  // here; `03-02-x` is `03-02` there and `03` here), so a non-bracket directory's number and name are read from it here.
+  if (!(tokenConvention === 'bracket' && BRACKET_DIRECTORY_PREFIX_RE.test(foldBracketId(match)))) {
+    const custom = phaseIdMod.customPhaseQuery(phase, phaseLocatorMod.phaseDirectoryContextForRoot(directoryContext, path.dirname(phaseDir)));
+    const customParts = custom ? customPhaseDirectoryParts(match, custom) : null;
+    const tokenSource = phaseNumberTokenSource(tokenConvention);
+    const dirMatch = match.match(new RegExp(`^${OPTIONAL_PROJECT_CODE_PREFIX_SOURCE}(${tokenSource})-?(.*)`, 'i'))
+      || match.match(new RegExp(`^(${tokenSource})-?(.*)`, 'i'));
+    phaseNumber = customParts?.id || (dirMatch ? dirMatch[1] : resolution.normalized);
+    phaseName = customParts?.slug || dirMatch?.[2] || null;
+  }
+
+  const phaseFiles = fs.readdirSync(phaseDir);
+  // #3183: canonical, live (superseded-excluded) plan/summary sets
+  // (root+nested) from the single owner, rather than a root-only
+  // isCanonicalPlanFile filter + hand-rolled summary filter.
+  //
+  // #2893 (regression fix): both `plans` and the naming-diagnostic
+  // "matched" set are further intersected with the STRICT
+  // `isCanonicalPlanFile` predicate — scanPhasePlans's own
+  // planFiles/allPlanFiles carry `isRootPlanFile`'s loose `/PLAN/i`
+  // fallback (deliberately permissive for live-plan COUNTING elsewhere),
+  // which silently recognized a non-canonically-named file (e.g.
+  // `01-PLAN-01-foundation.md`) as a valid plan here and defeated this
+  // command's #2893 naming-convention diagnostic (no warning, offender
+  // listed in `plans` as if valid).
+  const phaseScan = scanPhasePlans(phaseDir);
+  const plans = phaseScan.planFiles.filter(isCanonicalPlanFile).sort();
+  const summaries = phaseScan.summaryFiles.slice().sort();
+  // describeNonCanonicalPlans is a NAMING-CONVENTION diagnostic, unrelated
+  // to supersession — compare against allPlanFiles (every plan-shaped file
+  // the owner recognizes, canonical or not) rather than the live-only
+  // `plans`, so a superseded-but-canonically-named plan is not misreported
+  // as a naming violation.
+  const canonicalAllPlanFiles = phaseScan.allPlanFiles.filter(isCanonicalPlanFile);
+  const planNamingWarning = describeNonCanonicalPlans(phaseFiles, canonicalAllPlanFiles);
+
+  const result: Record<string, unknown> = {
+    found: true,
+    directory: resolved.directory,
+    phase_number: phaseNumber,
+    phase_name: phaseName,
+    plans,
+    summaries,
+    // #3218: scalar counts additive alongside `plans[]`/`summaries[]`,
+    // which stay unchanged for existing consumers. Naming mirrors
+    // `roadmap.analyze`'s `plan_count`/`summary_count` (live, i.e.
+    // status:superseded EXCLUDED — same set as `plans`/`summaries`
+    // above) so the two surfaces read alike. `plan_count_all` is the
+    // PHYSICAL count — every canonically-named plan file on disk,
+    // status:superseded INCLUDED, same set `planNamingWarning` above
+    // diffs against (`canonicalAllPlanFiles`). The `_all` suffix
+    // deliberately echoes `scanPhasePlans`'s own `allPlanFiles` field so
+    // a reader can trace the name back to its source rather than guess
+    // which of two similarly-named integers is the filtered one.
+    plan_count: plans.length,
+    summary_count: summaries.length,
+    plan_count_all: canonicalAllPlanFiles.length,
   };
+  if (planNamingWarning) result['warning'] = planNamingWarning;
 
-  const searchDirs: string[] = [];
-  const flatPhasesDir = path.join(planBase, 'phases');
-  // #6978: with --milestone, the active phases belong to the scope only when the milestone is the current one; an
-  // unresolvable current milestone matches none.
-  const currentMilestone = milestone === null ? null : getMilestoneInfo(ctx).value?.version ?? null;
-  const activeInScope = milestone === null || (currentMilestone !== null && sameMilestoneVersion(currentMilestone, milestone));
-  if (activeInScope && fs.existsSync(flatPhasesDir)) searchDirs.push(flatPhasesDir);
-  try {
-    const milestonesDir = path.join(planBase, 'milestones');
-    const entries = fs
-      .readdirSync(milestonesDir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && /^v\d+.*-phases$/.test(e.name))
-      // #6978: with --milestone, only that milestone's archive.
-      .filter((e) => milestone === null || sameMilestoneVersion(e.name.slice(0, -'-phases'.length), milestone))
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    for (const e of entries) {
-      searchDirs.push(path.join(milestonesDir, e.name));
-    }
-  } catch {
-    /* no milestones dir */
-  }
-
-  notFound.searched_directories = searchDirs.map((searchDir) =>
-    toPosixPath(
-      path.join(path.relative(cwd, planBase), path.relative(planBase, searchDir)),
-    ),
-  );
-
-  for (const searchDir of searchDirs) {
-    const searchContext = phaseLocatorMod.phaseDirectoryContextForRoot(directoryContext, searchDir);
-    const custom = phaseIdMod.customPhaseQuery(phase, searchContext);
-    try {
-      const entries = fs.readdirSync(searchDir, { withFileTypes: true });
-      const dirs = entries
-        .filter((e) => e.isDirectory())
-        .map((e) => e.name)
-        .sort((a, b) => comparePhaseNum(a, b, searchContext));
-
-      // #2237: fail loud when multiple directories match the same bare phase
-      // number — prevents cross-project file writes when unrelated projects
-      // share a .planning/phases/ tree.
-      // #2528: selection delegates to the canonical two-pass matcher (exact
-      // token match, then the bare-integer leading-digit-run fallback) shared
-      // with the locator and the phase-plan-index scan.
-      const { matches, usedBareFallback } = matchPhaseDirsForLookup(
-        dirs,
-        lookup,
-        searchDir === flatPhasesDir ? undefined : null,
-        searchContext,
-      );
-      if (matches.length === 0) continue;
-      if (matches.length > 1) {
-        output({
-          ...notFound,
-          ambiguous_matches: matches,
-          warning: `Phase ${normalized} is ambiguous: ${matches.length} directories match (${matches.map(m => `"${m}"`).join(', ')}). Set a distinct project_code in .planning/config.json to scope resolution.`,
-        }, raw, '');
-        return;
-      }
-      const match = matches[0];
-
-      const isBracketDirectory = convention === 'bracket'
-        && BRACKET_DIRECTORY_PREFIX_RE.test(foldBracketId(match));
-      const dirMatch = isBracketDirectory
-        ? null
-        : match.match(
-          new RegExp(`^${OPTIONAL_PROJECT_CODE_PREFIX_SOURCE}(${phaseNumberTokenSource(tokenConvention)})-?(.*)`, 'i')
-        ) || match.match(new RegExp(`^(${phaseNumberTokenSource(tokenConvention)})-?(.*)`, 'i'));
-      const customParts = custom ? customPhaseDirectoryParts(match, custom) : null;
-      const phaseNumber = isBracketDirectory
-        ? phaseNumberForMatch(match, usedBareFallback, convention)
-        : customParts?.id || (dirMatch ? dirMatch[1] : normalized);
-      let phaseName = customParts?.slug || (dirMatch && dirMatch[2] ? dirMatch[2] : null);
-      if (isBracketDirectory) {
-        const id = parsePhaseId(match);
-        const idToken = `${id.phase}${id.subphase ? `.${id.subphase}` : ''}`;
-        phaseName = match.slice(`${id.project}.${id.milestone}-${idToken}`.length).replace(/^-/, '') || null;
-      }
-
-      const phaseDir = path.join(searchDir, match);
-      const phaseFiles = fs.readdirSync(phaseDir);
-      // #3183: canonical, live (superseded-excluded) plan/summary sets
-      // (root+nested) from the single owner, rather than a root-only
-      // isCanonicalPlanFile filter + hand-rolled summary filter.
-      //
-      // #2893 (regression fix): both `plans` and the naming-diagnostic
-      // "matched" set are further intersected with the STRICT
-      // `isCanonicalPlanFile` predicate — scanPhasePlans's own
-      // planFiles/allPlanFiles carry `isRootPlanFile`'s loose `/PLAN/i`
-      // fallback (deliberately permissive for live-plan COUNTING elsewhere),
-      // which silently recognized a non-canonically-named file (e.g.
-      // `01-PLAN-01-foundation.md`) as a valid plan here and defeated this
-      // command's #2893 naming-convention diagnostic (no warning, offender
-      // listed in `plans` as if valid).
-      const phaseScan = scanPhasePlans(phaseDir);
-      const plans = phaseScan.planFiles.filter(isCanonicalPlanFile).sort();
-      const summaries = phaseScan.summaryFiles.slice().sort();
-      // describeNonCanonicalPlans is a NAMING-CONVENTION diagnostic, unrelated
-      // to supersession — compare against allPlanFiles (every plan-shaped file
-      // the owner recognizes, canonical or not) rather than the live-only
-      // `plans`, so a superseded-but-canonically-named plan is not misreported
-      // as a naming violation.
-      const canonicalAllPlanFiles = phaseScan.allPlanFiles.filter(isCanonicalPlanFile);
-      const planNamingWarning = describeNonCanonicalPlans(phaseFiles, canonicalAllPlanFiles);
-
-      const result: Record<string, unknown> = {
-        found: true,
-        directory: toPosixPath(
-          path.join(
-            path.relative(cwd, planBase),
-            path.relative(planBase, searchDir),
-            match,
-          ),
-        ),
-        phase_number: phaseNumber,
-        phase_name: phaseName,
-        plans,
-        summaries,
-        // #3218: scalar counts additive alongside `plans[]`/`summaries[]`,
-        // which stay unchanged for existing consumers. Naming mirrors
-        // `roadmap.analyze`'s `plan_count`/`summary_count` (live, i.e.
-        // status:superseded EXCLUDED — same set as `plans`/`summaries`
-        // above) so the two surfaces read alike. `plan_count_all` is the
-        // PHYSICAL count — every canonically-named plan file on disk,
-        // status:superseded INCLUDED, same set `planNamingWarning` above
-        // diffs against (`canonicalAllPlanFiles`). The `_all` suffix
-        // deliberately echoes `scanPhasePlans`'s own `allPlanFiles` field so
-        // a reader can trace the name back to its source rather than guess
-        // which of two similarly-named integers is the filtered one.
-        plan_count: plans.length,
-        summary_count: summaries.length,
-        plan_count_all: canonicalAllPlanFiles.length,
-      };
-      if (planNamingWarning) result['warning'] = planNamingWarning;
-
-      output(result, raw, result['directory']);
-      return;
-    } catch {
-      continue;
-    }
-  }
-
-  output(notFound, raw, '');
+  output(result, raw, resolved.directory);
 }
 
 interface RawPlan {
@@ -7547,6 +7479,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           // otherwise) — the `if (reqUpdate.ok)` below previously had no
           // `else`, discarding this fact silently instead of surfacing it.
           const traceabilityWriteMisses: string[] = [];
+          // #6651: cited IDs whose traceability row is ambiguous (see AMBIGUOUS_REQUIREMENT_ROW): refused, not written.
+          const traceabilityAmbiguousIds: string[] = [];
 
           if (reqLine) {
             // #2334 HIGH 3 + #3697: selection and under-selection detection both
@@ -7586,13 +7520,17 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
 
               // Traceability row: | <REQ-ID> | Phase N | Pending|In Progress | ->
               // ... Complete | via the markdown-table seam (ADR-2143 §7). Match the
-              // row by its FIRST cell's value (the requirement-ID column) regardless
-              // of that column's HEADER name — real tables head it `REQ-ID`, others
-              // `Requirement` (#2769/#2203); this mirrors the prior regex's first-cell
-              // `\|\s*<id>\s*\|` anchor, not a by-name lookup. Object.values(row) is in
-              // header order, so [0] is the first column. Case-insensitive.
-              const reqRowMatch = (row: Record<string, string>): boolean =>
-                (Object.values(row)[0] ?? '').trim().toLowerCase() === reqId.toLowerCase();
+              // row by the requirement-ID cell regardless of that column's HEADER name
+              // — real tables head it `REQ-ID`, others `Requirement` (#2769/#2203).
+              // updateTraceabilityCell hands the matcher each row plus the candidate
+              // ID cell as its third argument (#6651; the ID column may sit anywhere
+              // in the table), never by key position. In a table whose only ID
+              // headers are a bare `Requirement` / `Req`, it offers each row once per
+              // candidate cell: primary first, then each ID-shaped alternate
+              // (column 0 / a bare `Requirement` or `Req` column), so a row matches by any of them.
+              // Case-insensitive.
+              const reqRowMatch = (_row: Record<string, string>, _index: number, idCell: string): boolean =>
+                requirementIdMatches(idCell, reqId);
               // Ragged-tolerant (#2245 Blocker 2): drive the write purely off
               // updateTableCell's own tolerant row scan — a DIFFERENT
               // requirement's row elsewhere in the same table having a
@@ -7616,6 +7554,11 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
               });
               if (reqUpdate.ok) {
                 reqContent = reqUpdate.value;
+              } else if (reqUpdate.reason === AMBIGUOUS_REQUIREMENT_ROW) {
+                // #6651: the ID matches more than one row of a table whose first column competes
+                // with its requirement-ID column: nothing is written, the checkbox is not flipped.
+                reqContent = beforeCheckbox;
+                traceabilityAmbiguousIds.push(reqId);
               } else if (!isPlaceholderReqId(reqId)) {
                 traceabilityWriteMisses.push(reqId);
               }
@@ -7735,20 +7678,10 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
             }
           }
 
-          const traceabilityHeadingMatch = reqContent.match(/^#{1,6}\s+Traceability\b/im);
-          const traceabilitySection = traceabilityHeadingMatch
-            ? reqContent.slice(traceabilityHeadingMatch.index)
-            : '';
-          const tableReqIds = new Set<string>();
-          // #2203: match REQ-IDs in any pipe-delimited cell (not just the first
-          // column) so a traceability table that leads with a status column (e.g.
-          // | ☐ | REQ-01 | …) is parsed correctly instead of reporting every row
-          // as missing.
-          const tableRowPat = /\|\s*([A-Z][A-Z0-9]*-\d+)\s*\|/g;
-          let tableMatch: RegExpExecArray | null;
-          while ((tableMatch = tableRowPat.exec(traceabilitySection)) !== null) {
-            tableReqIds.add(tableMatch[1]);
-          }
+          // #6651: read through the one ranked traceability-table read the Status write
+          // binds (#2203: the ID column is found wherever it sits, so a table that leads
+          // with a status column, | ☐ | REQ-01 | …, is still parsed).
+          const tableReqIds = traceabilityRowIds(reqContent);
 
           const unregistered = bodyReqIds.filter((id) => !tableReqIds.has(id));
           if (unregistered.length > 0) {
@@ -7793,10 +7726,11 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
             }
             // Surface 2 — Traceability row exists at all (any Status value),
             // via the SAME no-op-probe-through-updateTraceabilityCell
-            // technique milestone.cts's `hasRow` uses (:210-214): a case-
-            // insensitive first-cell match, regardless of current Status.
-            const rowProbeMatch = (row: Record<string, string>): boolean =>
-              (Object.values(row)[0] ?? '').trim().toLowerCase() === id.toLowerCase();
+            // technique milestone.cts's `hasRow` uses: the row's bound
+            // requirement-ID column, handed to the matcher first, matched
+            // case-insensitively, regardless of current Status.
+            const rowProbeMatch = (_row: Record<string, string>, _index: number, idCell: string): boolean =>
+              requirementIdMatches(idCell, id);
             // #5844: a table with no Status column fails the probe above with
             // `unknown column`, so row existence is also read directly.
             return updateTraceabilityCell(reqContent, rowProbeMatch, 'Status', (current) => current).ok
@@ -7823,6 +7757,11 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           // missing row — name the real cause instead of blaming the row.
           const noStatusCellIds = traceabilityWriteFailures.filter((id) => traceabilityRowExists(reqContent, id));
           const noRowIds = traceabilityWriteFailures.filter((id) => !noStatusCellIds.includes(id));
+          if (traceabilityAmbiguousIds.length > 0) {
+            warnings.push(
+              `REQUIREMENTS.md: Traceability row write refused for REQ-ID(s) cited by ROADMAP (more than one row could be the requirement's, ${AMBIGUOUS_REQUIREMENT_ROW}): ${traceabilityAmbiguousIds.join(', ')}`,
+            );
+          }
           if (noRowIds.length > 0) {
             warnings.push(
               `REQUIREMENTS.md: Traceability row write skipped for REQ-ID(s) cited by ROADMAP (no matching row found): ${noRowIds.join(', ')}`,
@@ -8184,6 +8123,10 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
             /* best-effort: an unreadable next phase keeps `Ready to plan` */
           }
         }
+        // #6920: the text both progress counters below read.
+        const postCompletionProgressSource = roadmapContent !== null
+          ? milestoneProgressSource(roadmapContent, extractCurrentMilestone(roadmapContent, ctx), storedMilestone)
+          : null;
         const completeResult = stateAlreadyPast ? { content: stateContent } : transitionCore(
           stateContent,
           {
@@ -8201,11 +8144,9 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           },
           {
             clock: realClock,
-            // #4901: the body counter derives from the same current-milestone scope
-            // as its frontmatter twin below (postCompletionRoadmapScope), not the
-            // whole file, so the two writers cannot disagree on which
-            // `## Progress` table they count.
-            roadmapProvider: () => (roadmapContent !== null ? extractCurrentMilestone(roadmapContent, ctx) : null),
+            // #4901/#6920: the body counter reads the same text as its frontmatter
+            // twin below (postCompletionProgressSource): both read the same text.
+            roadmapProvider: () => postCompletionProgressSource,
             sourcePath: statePath,
           },
         );
@@ -8249,11 +8190,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // is a floor no preservation branch can drop below. clampPercent is
         // completePhaseCore's own percent formula (state-transition.cts),
         // reused so the frontmatter and the body `Progress:` line agree.
-        const postCompletionRoadmapScope = roadmapContent !== null
-          ? extractCurrentMilestone(roadmapContent, ctx)
-          : null;
-        const postCompletionRoadmapProgress = postCompletionRoadmapScope !== null
-          ? deriveProgressFromRoadmapForIntent(postCompletionRoadmapScope, storedMilestone)
+        const postCompletionRoadmapProgress = postCompletionProgressSource !== null
+          ? deriveProgressFromRoadmapForIntent(postCompletionProgressSource, storedMilestone)
           : null;
         const authoritativeProgress: Record<string, number> | undefined =
           postCompletionRoadmapProgress && postCompletionRoadmapProgress.completedPhases !== null

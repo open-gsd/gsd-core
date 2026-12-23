@@ -268,6 +268,66 @@ describe('#2528 resolution-path parity — locator / find-phase / phase-plan-ind
   }
 });
 
+// ─── ADR-7241 command parity (#7253) ─────────────────────────────────────────
+/**
+ * One reference, one answer: findPhaseInternal, `find-phase` and every init phase verb name the same directory across
+ * the active phases and both archive layouts, or all name none. The scenarios above hold directories in `phases/` only,
+ * so the archives, where find-phase used to keep its own walk, had no parity row.
+ *
+ * `init`, when set, is where an init verb differs by design: ADR-7241 rule 5 reads an archived phase the current
+ * ROADMAP lists as not yet created, and only the init verbs apply it (#4801).
+ */
+const INIT_PHASE_VERBS = ['plan-phase', 'execute-phase', 'verify-work', 'phase-op', 'code-review', 'review', 'discuss-phase-assumptions'];
+const V10 = '.planning/milestones/v1.0-phases';
+const V11 = '.planning/milestones/v1.1-phases';
+const WS = '.planning/milestones/ws-feat-2026-01-01/phases';
+const COMMAND_SCENARIOS = [
+  { name: 'an active phase wins over an archived one', dirs: ['.planning/phases/03-live', `${V10}/03-old`], query: '3', directory: '.planning/phases/03-live' },
+  { name: 'a phase one flat archive holds', dirs: [`${V10}/03-old`], query: '3', directory: `${V10}/03-old` },
+  { name: 'a phase only a workstream archive holds', dirs: [`${WS}/03-side`], query: '3', directory: `${WS}/03-side` },
+  { name: 'a phase a suffixed-version archive holds', dirs: ['.planning/milestones/v1.0-rc1-phases/03-trial'], query: '3', directory: '.planning/milestones/v1.0-rc1-phases/03-trial' },
+  { name: 'a number two flat archives hold', dirs: [`${V10}/03-old`, `${V11}/03-new`], query: '3', ambiguous: [`${V10}/03-old`, `${V11}/03-new`] },
+  { name: 'a number a flat and a workstream archive hold', dirs: [`${V10}/03-old`, `${WS}/03-side`], query: '3', ambiguous: [`${V10}/03-old`, `${WS}/03-side`] },
+  { name: 'two directories of one archive', dirs: [`${V10}/03-a`, `${V10}/03-b`], query: '3', ambiguous: [`${V10}/03-a`, `${V10}/03-b`] },
+  { name: 'two active directories', dirs: ['.planning/phases/03-a', '.planning/phases/03-b'], query: '3', ambiguous: ['03-a', '03-b'] },
+  { name: "another project's code never falls back to the bare number", dirs: ['.planning/phases/03-live'], config: { project_code: 'PROJ' }, query: 'OTHER-03' },
+  { name: "another project's code in an archive never falls back either", dirs: [`${V10}/03-old`], config: { project_code: 'PROJ' }, query: 'OTHER-03' },
+  { name: "the project's own code resolves", dirs: ['.planning/phases/PROJ-03-live'], config: { project_code: 'PROJ' }, query: 'PROJ-03', directory: '.planning/phases/PROJ-03-live' },
+  { name: 'a phase nothing holds', dirs: ['.planning/phases/04-other'], query: '3' },
+  { name: 'an archived phase the current ROADMAP lists', dirs: [`${V10}/03-old`], roadmap: '# Roadmap\n\n### Phase 3: Again\n\n**Goal:** g\n', query: '3', directory: `${V10}/03-old`, init: null },
+];
+
+describe('ADR-7241 command parity: findPhaseInternal, find-phase and the init phase verbs', () => {
+  for (const { name, dirs, config, roadmap, query, directory = null, ambiguous, init = directory } of COMMAND_SCENARIOS) {
+    test(name, (t) => {
+      const tmpDir = createTempProject();
+      t.after(() => cleanup(tmpDir));
+      for (const rel of dirs) fs.mkdirSync(path.join(tmpDir, ...rel.split('/')), { recursive: true });
+      if (config) fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify(config));
+      if (roadmap) fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), roadmap);
+      const json = (argv) => {
+        const r = runGsdTools(argv, tmpDir);
+        assert.ok(r.success, `${argv.join(' ')}: ${r.error}`);
+        return JSON.parse(r.output);
+      };
+      const sorted = (list) => (list === undefined ? undefined : [...list].sort());
+
+      assert.equal(findPhaseInternal(stubProjectContext(tmpDir), query)?.directory ?? null, directory, 'findPhaseInternal');
+      const found = json(['find-phase', query]);
+      assert.equal(found.directory, directory, 'find-phase');
+      assert.equal(found.found, directory !== null, 'find-phase found means a directory exists');
+      assert.deepEqual(sorted(found.ambiguous_matches), sorted(ambiguous), 'find-phase candidates');
+      for (const verb of INIT_PHASE_VERBS) {
+        const payload = json(['init', verb, query]);
+        // The init verbs answer an absolute path (#2376); the project root is resolved, so compare from .planning/ on.
+        const phaseDir = payload.phase_dir === null ? null : payload.phase_dir.replace(/\\/g, '/').replace(/^.*\/(?=\.planning\/)/, '');
+        assert.equal(phaseDir, init, `init ${verb}`);
+        assert.deepEqual(sorted(payload.ambiguous_matches), sorted(ambiguous), `init ${verb} candidates`);
+      }
+    });
+  }
+});
+
 // ─── #2528 consumer parity ───────────────────────────────────────────────────
 /**
  * The four paths above are the resolution APIs. Review found eight further call

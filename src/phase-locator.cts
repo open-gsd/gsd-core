@@ -70,7 +70,7 @@ import planDependencyGraphModule = require('./plan-dependency-graph.cjs');
 const { computeHaltPropagation, buildSummaryFileIndex, isSummaryFileHalted, isSummaryFileBlocked } = planDependencyGraphModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
-const { getMilestoneInfo, getMilestonePhaseFilter, getRoadmapPhaseInternal } = roadmapParserModule;
+const { getMilestoneInfo, getMilestonePhaseFilter, getRoadmapPhaseInternal, sameMilestoneVersion } = roadmapParserModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdDisplayModule = require('./phase-id-display.cjs');
 const { milestoneToken, phaseToken } = phaseIdDisplayModule;
@@ -162,6 +162,8 @@ interface ArchivedPhaseDir {
 interface ArchiveVersionDir {
   version: string;
   archivePath: string;
+  /** 'flat': milestones/v<version>-phases/. 'workstream': milestones/ws-<slug>-<date>/phases/, which carries no version. */
+  layout: 'flat' | 'workstream';
 }
 
 type BracketPhaseLookupContext = {
@@ -278,8 +280,9 @@ function matchPhaseDirsForLookup(
  * Never throws: an absent/unreadable milestones/ dir yields [].
  */
 function compareArchiveVersionDesc(aName: string, bName: string): number {
-  const aParts = (aName.match(/^v([\d.]+)-phases$/)?.[1] ?? '').split('.').map(Number);
-  const bParts = (bName.match(/^v([\d.]+)-phases$/)?.[1] ?? '').split('.').map(Number);
+  // The numeric part alone; a suffixed version (`v1.0-rc1`) sorts with the version it suffixes.
+  const aParts = (aName.match(/^v([\d.]+)/)?.[1] ?? '').split('.').map(Number);
+  const bParts = (bName.match(/^v([\d.]+)/)?.[1] ?? '').split('.').map(Number);
   const len = Math.max(aParts.length, bParts.length);
   for (let i = 0; i < len; i++) {
     const a = aParts[i] ?? 0;
@@ -288,6 +291,8 @@ function compareArchiveVersionDesc(aName: string, bName: string): number {
   }
   return 0;
 }
+
+const FLAT_ARCHIVE_DIR_RE = /^v\d.*-phases$/;
 
 function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null): ArchiveVersionDir[] {
   const cwd = ctx.projectRoot;
@@ -299,7 +304,9 @@ function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null)
   // Pre-#3804 only the flat shape matched, so workstream-archived milestones
   // were invisible (the reporter's repo: 20 hidden phase artifacts). The
   // ws-* shape's phase dirs sit one level deeper (under phases/) and its dir
-  // name fails ^v[\d.]+-phases$ — both the name AND the level are modeled.
+  // name fails the flat grammar — both the name AND the level are modeled.
+  // #7253: the flat grammar admits a suffixed version (`v1.0-rc1-phases`), which
+  // `milestone complete` writes and find-phase has always searched.
   // Version labels: flat keeps the bare vX.Y; ws-* shapes carry the dir name
   // (no numeric version). Flat-newest-first (compareArchiveVersionDesc), then
   // ws dirs by name descending — deterministic. The AUDIT's cross-workstream
@@ -310,11 +317,11 @@ function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null)
   const milestonesDir = path.join(planningDir(ctx, wsOverride ?? undefined), 'milestones');
   const out: ArchiveVersionDir[] = [];
   const seen = new Set<string>();
-  const pushVersion = (version: string, archivePath: string): void => {
+  const pushVersion = (version: string, archivePath: string, layout: ArchiveVersionDir['layout']): void => {
     const rel = toPosixPath(path.relative(cwd, archivePath));
     if (seen.has(rel)) return;
     seen.add(rel);
-    out.push({ version, archivePath });
+    out.push({ version, archivePath, layout });
   };
 
   let entries: fs.Dirent[];
@@ -324,11 +331,11 @@ function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null)
     return [];
   }
   const flat = entries
-    .filter(e => e.isDirectory() && /^v[\d.]+-phases$/.test(e.name))
+    .filter(e => e.isDirectory() && FLAT_ARCHIVE_DIR_RE.test(e.name))
     .map(e => e.name)
     .sort(compareArchiveVersionDesc);
   for (const archiveName of flat) {
-    pushVersion(archiveName.match(/^(v[\d.]+)-phases$/)![1], path.join(milestonesDir, archiveName));
+    pushVersion(archiveName.slice(0, -'-phases'.length), path.join(milestonesDir, archiveName), 'flat');
   }
   const wsDirs = entries
     .filter(e => e.isDirectory() && /^ws-/.test(e.name))
@@ -336,7 +343,7 @@ function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null)
     .sort()
     .reverse();
   for (const wsName of wsDirs) {
-    pushVersion(wsName, path.join(milestonesDir, wsName, 'phases'));
+    pushVersion(wsName, path.join(milestonesDir, wsName, 'phases'), 'workstream');
   }
 
   return out;
@@ -710,6 +717,22 @@ interface PhaseResolution {
   slug: string | null;
   /** 'ambiguous' only: active-pool directory names, or project-relative archive paths. */
   candidates: string[];
+  /** The reference as the matcher compared it (`3` -> `03`). */
+  normalized: string;
+  /**
+   * The project-relative phase directories on disk that the lookup's scope covers (rules 4 and 6), the active one
+   * first, then the archives oldest first. Empty when a directory resolves: only a refusal has to say where it looked.
+   */
+  searched: string[];
+}
+
+interface PhaseResolutionOptions {
+  /** Overrides the configured phase-id convention. */
+  convention?: string | null;
+  /** Reuses a caller's directory context (config naming, project code, ids). */
+  context?: PhaseDirectoryContext;
+  /** ADR-7241 rule 6: a milestone version (`1.0` or `v1.0`) that scopes the lookup exactly. */
+  milestone?: string | null;
 }
 
 /**
@@ -755,19 +778,19 @@ function notYetCreatedPhase(entry: RoadmapPhaseEntry): NotYetCreatedPhase {
 function resolvePhaseRecord(
   ctx: ProjectContext,
   phase: unknown,
-  convention: string | null | undefined,
-  context: PhaseDirectoryContext | undefined,
+  opts: PhaseResolutionOptions,
   readRoadmap: boolean,
 ): PhaseResolution {
   const empty: PhaseResolution = {
     status: 'absent', phase: null, location: null, archive: null, roadmap: null,
     foreignPrefix: false, displayName: null, diskName: null, slug: null, candidates: [],
+    normalized: '', searched: [],
   };
   const ref = typeof phase === 'string' ? phase : String(phase);
   if (!phase) return empty;
   const cwd = ctx.projectRoot;
   // Existing callers may omit context; multi-phase readers supply one reusable context.
-  context ??= phaseDirectoryOptions(ctx);
+  const context = opts.context ?? phaseDirectoryOptions(ctx);
   const foreign = isForeignPrefixedPhaseQuery(ref, context.projectCode);
   // Rule 3 (#2056): a foreign-prefixed reference keeps only a match naming it exactly.
   const passesPrefixGuard = (result: PhaseSearchResult): boolean =>
@@ -775,8 +798,18 @@ function resolvePhaseRecord(
 
   const phasesDir = path.join(planningDir(ctx), 'phases');
   const { normalized, legacyNormalized, convention: lookupConvention, bracketContext } =
-    resolvePhaseDirectoryLookup(ctx, phase, convention, context);
+    resolvePhaseDirectoryLookup(ctx, phase, opts.convention, context);
   const relPhasesDir = toPosixPath(path.relative(cwd, phasesDir));
+
+  // Rule 6: a named milestone is an exact scope. The active directory and the current ROADMAP belong to it only when it
+  // is the current milestone (an unresolvable current milestone matches none), and the only archive that does is its own
+  // `v<version>-phases`: a workstream archive carries no version, so it matches no named milestone.
+  const milestone = opts.milestone ?? null;
+  const inScope = (version: string | null | undefined): boolean =>
+    milestone === null || (version != null && sameMilestoneVersion(version, milestone));
+  const activeInScope = milestone === null || inScope(getMilestoneInfo(ctx).value?.version);
+  const archivesInScope = (): ArchiveVersionDir[] => listArchiveVersionDirs(ctx)
+    .filter(({ version, layout }) => milestone === null || (layout === 'flat' && inScope(version)));
 
   let selected: PhaseSearchResult | null = null;
   let candidates: string[] = [];
@@ -785,7 +818,9 @@ function resolvePhaseRecord(
   let foreignRejected = false;
 
   // #4801: convention threaded through to the matcher (see searchPhaseInDir).
-  const active = searchPhaseInDir(phasesDir, relPhasesDir, normalized, lookupConvention, bracketContext, legacyNormalized, context);
+  const active = activeInScope
+    ? searchPhaseInDir(phasesDir, relPhasesDir, normalized, lookupConvention, bracketContext, legacyNormalized, context)
+    : null;
   if (active && !passesPrefixGuard(active)) {
     foreignRejected = true;
   } else if (active) {
@@ -798,7 +833,7 @@ function resolvePhaseRecord(
     // and ws-*/phases, shared with getArchivedPhaseDirs via listArchiveVersionDirs)
     // is searched, and the set is resolved together; newest never wins.
     const hits: Array<{ version: string; relBase: string; result: PhaseSearchResult }> = [];
-    for (const { version, archivePath } of listArchiveVersionDirs(ctx)) {
+    for (const { version, archivePath } of archivesInScope()) {
       const relBase = toPosixPath(path.relative(cwd, archivePath));
       const result = searchPhaseInDir(archivePath, relBase, normalized, lookupConvention, null, legacyNormalized, context);
       if (result) hits.push({ version, relBase, result });
@@ -822,7 +857,7 @@ function resolvePhaseRecord(
   // Rule 5 (resolvePhase only, owner ruling 2026-12-17): the ROADMAP fallback.
   // findPhaseInternal resolves under rules 1-4, so an archived directory the
   // current ROADMAP lists still resolves for its callers (#4801).
-  const roadmap = readRoadmap ? guardedRoadmapPhase(ctx, phase, ref, foreign) : null;
+  const roadmap = readRoadmap && activeInScope ? guardedRoadmapPhase(ctx, phase, ref, foreign) : null;
 
   let status: PhaseResolutionStatus;
   let record: PhaseSearchResult | NotYetCreatedPhase | null = null;
@@ -851,21 +886,31 @@ function resolvePhaseRecord(
     diskName,
     slug: record ? record.phase_slug : null,
     candidates: status === 'ambiguous' ? candidates : [],
+    normalized,
+    searched: status === 'directory' ? [] : [
+      ...(activeInScope && fs.existsSync(phasesDir) ? [relPhasesDir] : []),
+      ...archivesInScope()
+        .filter(({ archivePath }) => fs.existsSync(archivePath))
+        .map(({ archivePath }) => toPosixPath(path.relative(cwd, archivePath)))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+    ],
   };
 }
 
-/**
- * ADR-7241 §1: resolve one phase reference to its phase resolution record.
- * `opts.convention` overrides the configured phase-id convention; `opts.context`
- * reuses a caller's directory context (config naming, project code, ids).
- */
-function resolvePhase(
-  ctx: ProjectContext,
-  phase: unknown,
-  opts: { convention?: string | null; context?: PhaseDirectoryContext } = {},
-): PhaseResolution {
+/** ADR-7241 §1: resolve one phase reference to its phase resolution record (rules 1-6). */
+function resolvePhase(ctx: ProjectContext, phase: unknown, opts: PhaseResolutionOptions = {}): PhaseResolution {
   requireProjectContext(ctx, 'resolvePhase');
-  return resolvePhaseRecord(ctx, phase, opts.convention, opts.context, true);
+  return resolvePhaseRecord(ctx, phase, opts, true);
+}
+
+/**
+ * ADR-7241 §2: the same record without rule 5. The ROADMAP is not read, so `status` is never 'roadmap_only' and a
+ * directory is named whenever exactly one exists. This is what a caller asking "does a directory exist" needs:
+ * findPhaseInternal, and `find-phase`, whose `found` means that (ADR-7241 §3).
+ */
+function resolvePhaseDirectory(ctx: ProjectContext, phase: unknown, opts: PhaseResolutionOptions = {}): PhaseResolution {
+  requireProjectContext(ctx, 'resolvePhaseDirectory');
+  return resolvePhaseRecord(ctx, phase, opts, false);
 }
 
 /**
@@ -878,7 +923,7 @@ function resolvePhase(
  */
 function findPhaseInternal(ctx: ProjectContext, phase: unknown, convention?: string | null, context?: PhaseDirectoryContext): PhaseSearchResult | null {
   requireProjectContext(ctx, 'findPhaseInternal');
-  const resolution = resolvePhaseRecord(ctx, phase, convention, context, false);
+  const resolution = resolvePhaseDirectory(ctx, phase, { convention, context });
   return resolution.status === 'directory' ? resolution.phase as PhaseSearchResult : null;
 }
 
@@ -1039,7 +1084,9 @@ function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null): 
   // archive either.
   const results: ArchivedPhaseDir[] = [];
 
-  for (const { version, archivePath } of listArchiveVersionDirs(ctx, wsOverride)) {
+  for (const { version, archivePath, layout } of listArchiveVersionDirs(ctx, wsOverride)) {
+    // #7253 widened the flat grammar for resolution only; this enumeration keeps the numeric versions it always listed.
+    if (layout === 'flat' && !/^v[\d.]+$/.test(version)) continue;
     const dirs = readSubdirectories(archivePath, true);
 
     for (const dir of dirs) {
@@ -1104,6 +1151,7 @@ export = {
   resolvePhaseDirectoryLookup,
   matchPhaseDirsForLookup,
   resolvePhase,
+  resolvePhaseDirectory,
   findPhaseInternal,
   getArchivedPhaseDirs,
   getAllArchivedPhaseDirs,

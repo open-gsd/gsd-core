@@ -150,6 +150,34 @@ test('records a first-time baseline while preserving user-owned artifacts', () =
   }
 });
 
+// #6747: the install engine and the first-time baseline each keep a list of user-owned files
+// under gsd-core/; a file the engine preserves across a reinstall must not be classified as
+// anything else by the baseline.
+test('every USER_OWNED_ARTIFACTS file is a known user-owned path of the first-time baseline (#6747)', () => {
+  const { USER_OWNED_ARTIFACTS } = require('../gsd-core/bin/lib/install-engine.cjs');
+  assert.ok(USER_OWNED_ARTIFACTS.length >= 2, 'the profile and its backup are user-owned');
+  const configDir = createTempInstall();
+  try {
+    for (const name of USER_OWNED_ARTIFACTS) writeFile(configDir, `gsd-core/${name}`, 'user bytes\n');
+    const actions = firstTimeBaselineMigration.plan({
+      configDir,
+      runtime: 'claude',
+      baselineScan: true,
+      classifyArtifact: () => ({ classification: 'unknown' }),
+    });
+    assert.deepEqual(
+      actions.map((action) => ({ type: action.type, relPath: action.relPath, classification: action.classification })),
+      USER_OWNED_ARTIFACTS.map((name) => ({
+        type: 'baseline-preserve-user',
+        relPath: `gsd-core/${name}`,
+        classification: 'user-owned',
+      })).sort((a, b) => a.relPath.localeCompare(b.relPath)),
+    );
+  } finally {
+    cleanup(configDir);
+  }
+});
+
 test('preserves unknown files discovered in known install surfaces by default', () => {
   const configDir = createTempInstall();
   try {

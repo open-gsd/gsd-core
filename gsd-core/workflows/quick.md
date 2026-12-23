@@ -396,8 +396,8 @@ If `section_manifest` is `null` or `"worktree-pre-dispatch-commit"` is in its `i
 
 Auto-degrade to sequential if HEAD has diverged from the worktree fork base (#1941, mirrors
 execute-phase's #683/#1369 guard). Claude Code's `isolation="worktree"` forks new worktrees from
-`origin/HEAD`, not the live local HEAD. If a prior quick task in this session (or the Step 5.6
-pre-dispatch plan commit above) advanced local HEAD without an intervening `git push`,
+`origin/HEAD`, not the live local HEAD. If a prior quick task in this session
+advanced local HEAD without an intervening `git push`,
 `origin/HEAD` stays pinned to a stale ancestor and the executor's `worktree_branch_check` guard
 halts with a base-mismatch fatal — potentially many commits behind, not just one. Run this check
 immediately before capturing `EXPECTED_BASE` so it reflects the most current local state.
@@ -427,7 +427,10 @@ fi
 # (`none` also clears the stored harnessFlag, since none applies to sequential
 # dispatch). Best-effort: a write failure here must never fail the task — the
 # guards' own sentinel-absent fallback is safe, just less precise.
-gsd_run query dispatch-isolation --raw --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} >/dev/null 2>&1 || true
+# `--phase "quick-${quick_id}"` keys the record to this quick run (#6596); the executor
+# prompt below opens with the matching `[gsd:dispatch phase="quick-${quick_id}"]` marker,
+# so a recorded `none` still governs the run's later executors after the trust window.
+gsd_run query dispatch-isolation --raw ${quick_id:+--phase} ${quick_id:+"quick-${quick_id}"} --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} >/dev/null 2>&1 || true
 ```
 
 **Sequential-dispatch check (#6594):** when `ISOLATION=none` (including the auto-degrade above),
@@ -453,6 +456,7 @@ Spawn gsd-executor with plan reference:
 ```
 Agent(
   prompt="
+[gsd:dispatch phase="quick-${quick_id}"]
 Execute quick task ${quick_id}.
 <workstream>GSD_WS="{GSD_WS}"</workstream>
 ${RESUME_STAGE === 'execute' ? 'This run resumes the task: a plan task that a commit on this branch already implements (its message names ' + quick_id + ' and that task; another task can share the id) is done; check it, do not redo it.' : ''}

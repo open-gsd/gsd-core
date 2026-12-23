@@ -56,6 +56,10 @@ const PATH_RETURNING_FNS = [
   // in the test corpus because these are module-level exports, not methods.
   'resolveAgentDir',
   'getGlobalConfigDir',
+  // #6747: the runtime's default global config dir with every config-dir env var ignored.
+  'getDefaultGlobalConfigDir',
+  // #6747: the on-disk path of a manifest key, redirected to the out-of-root skills/agents homes.
+  'resolveManifestKeyDiskPath',
   'getGlobalSkillsBase',
   // #5017: GSD_HOME when set and non-blank, else the home directory (the defaults-store root).
   'resolveGsdHome',

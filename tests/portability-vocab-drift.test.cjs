@@ -52,6 +52,9 @@ const INSTALL_JS_PATH_HELPERS = [
   '_resolveSkillsRootDir',
   // #3664: shared kind-destination resolver (skills/agents/kimi-agents kinds).
   '_kindDestDir',
+  // #6747: resolves a manifest key to its on-disk path under the install root
+  // (and any out-of-root roots).
+  'resolveManifestKeyDiskPath',
 ];
 
 describe('portability-vocab drift guard', () => {

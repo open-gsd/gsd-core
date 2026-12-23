@@ -412,6 +412,7 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
     'hooks/lib/git-probe.js',
     'hooks/lib/hook-exit.js',
     'hooks/lib/injection-patterns.js',
+    'hooks/lib/invisible-chars.js',
     'hooks/lib/isolation-deny-reason.js',
     'hooks/lib/isolation-sentinel.js',
     'hooks/lib/secret-read-exemptions.js',

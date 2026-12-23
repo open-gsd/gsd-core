@@ -67,7 +67,7 @@ The rules that make an answer correct live in `init.cts`, a consumer, so they re
 3. **Foreign-prefix guard.** A prefixed reference whose code is not the configured `project_code` must match exactly (`isForeignPrefixedPhaseQuery`, `src/phase-id.cts`), as #2056 requires.
 4. **Both archive layouts.** Unscoped lookups search flat `milestones/vX.Y-phases/` and workstream `milestones/ws-*/phases/` archives, in the current workspace scope (#2855).
 5. **ROADMAP fallback.** A phase the current ROADMAP lists but no directory holds gets the synthetic not-yet-created record `init` builds today. An archived match that the current ROADMAP also lists is treated as not yet created, whether one archive or several match: rule 2's archive ambiguity applies only to a phase the current ROADMAP does not list. Rule 5 governs the record the `init` phase verbs read. `findPhaseInternal`'s directory projection resolves under rules 1–4 only, so its callers keep an archived directory the ROADMAP lists (#4801).
-6. **A named milestone is an exact scope.** For the current milestone: the active directory and the current ROADMAP window. For any other milestone: only `milestones/vX-phases/`. There is no fallback to other archives. Workstream archives carry no version and never match a named milestone.
+6. **A named milestone is an exact scope.** For the current milestone: the active directory, the current ROADMAP window, then its own `milestones/vX-phases/` when part of it is already archived (#6978). For any other milestone: only `milestones/vX-phases/`. There is no fallback to other archives. Workstream archives carry no version and never match a named milestone.
 
 ### 3. Output contract
 

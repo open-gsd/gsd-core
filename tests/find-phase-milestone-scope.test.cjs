@@ -4,7 +4,8 @@
  * #6978: `find-phase <N> --milestone <version>` searches only that milestone's phases: its archive
  * `milestones/v<version>-phases/`, plus the active `phases/` only when `<version>` is the current milestone. The
  * version is written `1.0` or `v1.0`. `ambiguous_matches` and `searched_directories` cover that scope only. Without
- * the flag the lookup is unchanged, and so is its argument handling: tokens past the phase are still ignored. An
+ * the flag every archive is searched and a number that several hold is refused (ADR-7241, #7253). Tokens past the phase
+ * are ignored, with or without the flag. An
  * invalid `--milestone`, or a second one, is a usage error that searches nothing. The result depends on the active
  * workstream, so the registry declares the verb workstream scoped.
  *
@@ -87,7 +88,7 @@ describe('find-phase --milestone scopes the lookup to one milestone (#6978)', ()
       const dir = project(t, ['.planning/milestones/v2.0-phases/01-a', '.planning/milestones/v2.0-phases/01-b', OLD], { current: 'v3.0' });
       const out = find(dir, '01', '--milestone', 'v2.0');
       assert.equal(out.found, false);
-      assert.deepEqual([...out.ambiguous_matches].sort(), ['01-a', '01-b']);
+      assert.deepEqual([...out.ambiguous_matches].sort(), ['.planning/milestones/v2.0-phases/01-a', '.planning/milestones/v2.0-phases/01-b']);
       assert.deepEqual(norm(out.searched_directories), ['.planning/milestones/v2.0-phases']);
     });
   });
@@ -121,10 +122,12 @@ describe('find-phase --milestone scopes the lookup to one milestone (#6978)', ()
     });
   });
 
-  describe('without --milestone the lookup is unchanged', () => {
-    test('the active phases first, then each archive, oldest first', (t) => {
+  describe('without --milestone every archive is searched and none is preferred', () => {
+    test('the active phase wins; a number two archives hold is refused, never the oldest or the newest', (t) => {
       const dir = project(t, [OLD, NEW]);
-      assert.equal(find(dir, '01').directory, OLD);
+      const refused = find(dir, '01');
+      assert.equal(refused.found, false);
+      assert.deepEqual([...refused.ambiguous_matches].sort(), [OLD, NEW]);
       const withActive = project(t, [ARCHIVED, ACTIVE]);
       assert.equal(find(withActive, '01').directory, ACTIVE);
     });
@@ -147,7 +150,7 @@ describe('find-phase --milestone scopes the lookup to one milestone (#6978)', ()
     test("an older archive's ambiguity still answers ambiguous_matches, and every place is searched", (t) => {
       const dir = project(t, ['.planning/milestones/v1.0-phases/01-old', '.planning/milestones/v1.0-phases/01-dup', '.planning/milestones/v2.0-phases/02-other', '.planning/phases/03-x']);
       const out = find(dir, '01');
-      assert.deepEqual([...out.ambiguous_matches].sort(), ['01-dup', '01-old']);
+      assert.deepEqual([...out.ambiguous_matches].sort(), ['.planning/milestones/v1.0-phases/01-dup', '.planning/milestones/v1.0-phases/01-old']);
       assert.deepEqual(norm(out.searched_directories), ['.planning/phases', '.planning/milestones/v1.0-phases', '.planning/milestones/v2.0-phases']);
     });
   });

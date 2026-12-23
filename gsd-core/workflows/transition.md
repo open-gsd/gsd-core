@@ -646,6 +646,8 @@ Do NOT auto-invoke any further slash commands.
 
 ```bash
 gsd_run query config-set workflow._auto_chain_active false
+GSD_WS="${GSD_WS:-}"
+MILESTONE_VERSION=$(gsd_run query init.milestone-op ${GSD_WS:+--ws=${GSD_WS##* }} --pick milestone_version)
 ```
 
 <if mode="yolo">
@@ -655,10 +657,10 @@ Phase {X} marked complete.
 
 🎉 Milestone {version} is 100% complete — all {N} phases finished!
 
-⚡ Auto-continuing: Complete milestone and archive
+⚡ Auto-continuing: next milestone step
 ```
 
-Exit skill and invoke SlashCommand("/gsd:complete-milestone {version} ${GSD_WS}")
+The milestone-end step comes from one query (#6724): `gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick route` is `audit` (no audit yet, or the audit is stale), `gap-closure` (the audit found gaps) or `close`. If `gap-closure`: show `--pick next_action` and STOP. Otherwise exit skill and invoke SlashCommand("`gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_command` ${GSD_WS}")
 
 </if>
 
@@ -673,11 +675,11 @@ Exit skill and invoke SlashCommand("/gsd:complete-milestone {version} ${GSD_WS}"
 
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
 
-**Complete Milestone {version}** — archive and prepare for next
+**Milestone {version} next step** — `gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_action`
 
 `/clear` then:
 
-`/gsd:complete-milestone {version} ${GSD_WS}`
+`gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_command` (its output, then `${GSD_WS}`; on a `gap-closure` route show the `--pick next_action` line above instead)
 
 ---
 

@@ -245,8 +245,8 @@ Check code says:  hooksDir = path.join(configDir, 'hooks')
                   → checks ~/.claude/hooks/
 
 Installer says:   hooksDest = path.join(targetDir, 'hooks')
-                  targetDir = ~/.claude/gsd-core
-                  → writes to ~/.claude/gsd-core/hooks/
+                  targetDir = ~/.claude/<payload-dir>
+                  → writes to ~/.claude/<payload-dir>/hooks/
 
 MISMATCH: Checker looks in wrong directory → hooks "not found" → reported as stale
 ```

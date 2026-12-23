@@ -3573,7 +3573,7 @@ describe('#4904: a renewed hold lapses ten minutes after the degrade was decided
   // following a held none, and one that restarts the hold keeps the chain
   // alive on its own. The scan covers every forced re-record, not only the
   // `$ISOLATION` ones: the per-plan gate forces a literal `none` when it
-  // inherits a held USE_WORKTREES=false. Three
+  // inherits a held USE_WORKTREES=false. Four
   // sites are new decisions by construction, each named with why.
   const FRESH_DECISION_SITES = {
     // only on an orchestrator-worktree host, which a held answer never is
@@ -3582,6 +3582,8 @@ describe('#4904: a renewed hold lapses ten minutes after the degrade was decided
     'gsd-core/workflows/execute-plan.md': /--force-isolation none >\/dev\/null/,
     // the `true` branch forces a worktree mode, never a `none`, so it follows no hold
     'gsd-core/workflows/execute-phase/steps/per-plan-worktree-gate.md': /--force-isolation "\$_PLAN_CAPABILITY"/,
+    // only under ISOLATION=harness-worktree, which a held answer never is
+    'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md': /--force-isolation "\$ISOLATION" >\/dev\/null/,
   };
   test('every shipped forced re-record that can follow a held answer passes back its decidedAt', () => {
     const roots = [path.join(__dirname, '..', 'gsd-core', 'workflows'), path.join(__dirname, '..', 'gsd-core', 'references')];
