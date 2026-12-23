@@ -87,11 +87,8 @@ export function excludeFromGit(projectRoot: string, dir: string, filename: strin
   try {
     // gitignore cannot express a newline in a pattern, and git's line output could not be split.
     if (/[\r\n]/.test(dir)) return false;
-    // The prefix goes last: stdout is trimmed, and a non-empty prefix ends in `/`, so only an
-    // empty prefix (dir is the git root) loses its line; a leading space survives.
     const revParse = probeGitTopLevel(dir, execGit, { timeout: GIT_PROBE_TIMEOUT_MS, queries: ['--git-path', 'info/exclude', '--show-prefix'] });
-    // LF only: an empty prefix is an empty line between the two paths, which a line splitter would drop
-    const [excludeRel, prefix = '', toplevel] = String(revParse.stdout).split('\n');
+    const [excludeRel, prefix = '', toplevel] = splitLines(String(revParse.stdout));
     if (revParse.exitCode !== 0 || !excludeRel || !toplevel) return false;
     if (!repoOwnsProject(projectRoot, toplevel)) return false;
     // git resolves the path (a linked worktree uses the shared file); nothing here builds a `.git/...` path by hand.
