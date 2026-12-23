@@ -55,7 +55,9 @@ Before this dispatch, read `gsd-core/references/worktree-path-safety.md` step 0p
 `$ORCHESTRATOR_WT` resolved at execute_waves entry, shell-single-quoted per that section's
 composition contract — the dispatched prompt must carry the bound, runnable guard verbatim
 (or, under `workflow.dispatch_embed: path`, the one line below that runs it from a file);
-do not pass this instruction through in its place.
+do not pass this instruction through in its place. The template has no quotes of its own, so the
+substituted value must carry its own `'...'` (`/tmp/my repo` goes in as `'/tmp/my repo'`); never
+insert the raw path.
 
 **By path (#5080):** when `gsd_run query config-get workflow.dispatch_embed --raw` prints
 `path`, deliver the same bound guard by file instead of copying it into every prompt. Once per

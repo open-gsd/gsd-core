@@ -64,7 +64,7 @@ function extractPinGuard() {
 
 /** The guard bound per the composition contract (single-quoted literal). */
 function bindGuard(pin) {
-  return extractPinGuard().replace("PINNED_ROOT='{PINNED_ROOT}'", `PINNED_ROOT=${shellQuote(pin)}`);
+  return extractPinGuard().split('{PINNED_ROOT}').join(shellQuote(pin));
 }
 
 /** The by-path block line a document ships: its one ```bash block that starts `if ! GSD_PIN_OUT=$(`. */
