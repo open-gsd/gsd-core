@@ -878,9 +878,10 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     setupCarry(t, ISSUE_CONFIG, 'sess-noload');
     const Module = require('node:module');
     const load = Module._load;
-    t.mock.method(Module, '_load', function (request, ...rest) {
-      if (request.endsWith('model-escalation.cjs')) throw new Error('unloadable');
-      return load.call(this, request, ...rest);
+    // Only the router's own require fails: other modules require the guard module at load time.
+    t.mock.method(Module, '_load', function (request, parent, ...rest) {
+      if (request.endsWith('model-escalation.cjs') && parent.filename.endsWith('gsd-tools.cjs')) throw new Error('unloadable');
+      return load.call(this, request, parent, ...rest);
     });
     succeeded(initQuick('sess-noload'));
     assert.equal(carryStore().peekInitWorkstream(ctxAt(project), 'sess-noload', PIN), null, 'the guard module never loaded, so no carry');
