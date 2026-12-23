@@ -48,7 +48,7 @@ const { renderBracketPhaseDisplay } = phaseIdDisplayMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserMod = require('./roadmap-parser.cjs');
 // #3642: hasMilestoneSectioning no longer consumed here — its >=2 semantics answered sibling conflation, but this branch asks asserted-vs-section (>=1). It stays exported from roadmap-parser.cjs for its unit pins.
-const { getMilestoneInfo, extractCurrentMilestone, isMilestoneBoundedInRoadmap, hasAnyMilestoneSection, classifyMilestoneScalar, describeUnscopedMilestone } = roadmapParserMod;
+const { getMilestoneInfo, extractCurrentMilestoneScoped, isMilestoneBoundedInRoadmap, hasAnyMilestoneSection, classifyMilestoneScalar, describeUnscopedMilestone } = roadmapParserMod;
 import { platformWriteSync, platformReadSync, platformEnsureDir, retryRenameSync, toPosixPath, execGit, normalizeContent, platformRestoreFileSync, platformReadBytesSync, type FileIdentity } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
@@ -128,7 +128,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
-const { phaseDirectoryOptions, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
+const { phaseDirectoryOptions, listAllPhaseDirs, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateTransitionMod = require('./state-transition.cjs');
 // #3873 (ADR-3473 §8.8): FRONTMATTER_KEY_TO_BODY_LABEL below is now a
@@ -3284,54 +3284,103 @@ function countRoadmapPhaseHeadings(
   retiredPhaseNums: Set<string>,
   applyConventionTokenSentinelRules: boolean,
   directoryContext?: PhaseDirectoryContext,
+  // #6785: the whole document and its window scope. State and `roadmap analyze` share
+  // `selectDeclarationScan`'s window-or-fallback rule, but each caller's own `declared`
+  // reading decides whether the fallback replaces the window (state: headingDeclared;
+  // analyze: phases.length > 0), so the two can scan different text. Omitted by a caller
+  // that has only the window text.
+  declarationSource?: { raw: string; scope: Scope; hasPhaseDirs: boolean },
 ): number {
-  let count = 0;
-  if (convention === 'bracket') {
-    const introSrc = phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, true);
-    const phaseHeadingPattern = new RegExp(`^${introSrc}([\\w][\\w.-]*)(?:\\s*\\([^)\\n]{0,200}\\))?\\s*:`, 'i');
-    for (const h of tokenizeHeadings(scope)) {
+  // The heading reading of one text: the count, and whether any non-sentinel heading declared (#6785).
+  const scanHeadings = (text: string): { count: number; headingDeclared: boolean } => {
+    let count = 0;
+    let headingDeclared = false;
+    if (convention === 'bracket') {
+      const introSrc = phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, true);
+      const phaseHeadingPattern = new RegExp(`^${introSrc}([\\w][\\w.-]*)(?:\\s*\\([^)\\n]{0,200}\\))?\\s*:`, 'i');
+      for (const h of tokenizeHeadings(text)) {
+        if (h.level < 2 || h.level > 4) continue;
+        const m = phaseHeadingPattern.exec(h.text);
+        if (!m) continue;
+        const bracketId = m[1];
+        const token = m[2];
+        // Only count tokens that contain at least one digit — excludes
+        // pure-word section headings (Overview, Details) while keeping
+        // numeric phases (01, 05.1) and project-code IDs (PROJ-42).
+        if (!/\d/.test(token)) continue;
+        // A sentinel heading declares nothing, as in `roadmap analyze`: the
+        // bullets below an icebox heading are the window's declarations.
+        if (!roadmapParserMod.isSentinelPhase(token, bracketId)) headingDeclared = true;
+        // #612 READING-B: a bracket heading carries its sentinel in the
+        // bracket, so `### [GSD.999] 01:` is an icebox item even though its
+        // token is `01`.
+        if (bracketId && isSentinelPhaseId(`${bracketId}-${token}`, 'bracket')) continue;
+        // #612: under bracket the token rule composes with the bracket-id
+        // check as the engine's {0, 999} sentinel set.
+        if (bracketId && /^0\b/.test(token)) continue;
+        if (applyConventionTokenSentinelRules && /^999\b/.test(token)) continue;
+        // #1514: retired/folded phases are struck through in the ROADMAP;
+        // exclude them from the denominator (they can never be completed).
+        if (retiredPhaseNums.has(phaseKeyFromToken(token, directoryContext))) continue;
+        count++;
+      }
+      return { count, headingDeclared };
+    }
+    // LEGACY keeps its own sentinel rules (#3185 owns the read-path sentinel
+    // predicate; sync deliberately preserves its prior behavior). #5880: the
+    // headings themselves come from the one tokenizer the bracket branch uses, so
+    // only real ATX headings (levels 2-4, outside fences, at line start) count.
+    // A raw scan over the scope text also counted a heading quoted in a code span,
+    // a blockquote, a sentence, or the tail of a `#####` line.
+    const phaseHeadingPattern = new RegExp(`^${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, true)}([\\w][\\w.-]*)(?:\\s*\\([^)\\n]{0,200}\\))?\\s*:`, 'i');
+    for (const h of tokenizeHeadings(text)) {
       if (h.level < 2 || h.level > 4) continue;
       const m = phaseHeadingPattern.exec(h.text);
       if (!m) continue;
-      const bracketId = m[1];
-      const token = m[2];
-      // Only count tokens that contain at least one digit — excludes
-      // pure-word section headings (Overview, Details) while keeping
-      // numeric phases (01, 05.1) and project-code IDs (PROJ-42).
+      const token = m[1];
       if (!/\d/.test(token)) continue;
-      // #612 READING-B: a bracket heading carries its sentinel in the
-      // bracket, so `### [GSD.999] 01:` is an icebox item even though its
-      // token is `01`.
-      if (bracketId && isSentinelPhaseId(`${bracketId}-${token}`, 'bracket')) continue;
-      // #612: under bracket the token rule composes with the bracket-id
-      // check as the engine's {0, 999} sentinel set.
-      if (bracketId && /^0\b/.test(token)) continue;
-      if (applyConventionTokenSentinelRules && /^999\b/.test(token)) continue;
-      // #1514: retired/folded phases are struck through in the ROADMAP;
-      // exclude them from the denominator (they can never be completed).
+      // Same rule on read and sync: the heading declares only when it is not a
+      // sentinel; only the count keeps its legacy read/sync asymmetry.
+      const sentinel = roadmapParserMod.isSentinelPhase(token);
+      if (!sentinel) headingDeclared = true;
+      if (applyConventionTokenSentinelRules && sentinel) continue;
       if (retiredPhaseNums.has(phaseKeyFromToken(token, directoryContext))) continue;
       count++;
     }
-    return count;
-  }
-  // LEGACY keeps its own sentinel rules (#3185 owns the read-path sentinel
-  // predicate; sync deliberately preserves its prior behavior). #5880: the
-  // headings themselves come from the one tokenizer the bracket branch uses, so
-  // only real ATX headings (levels 2-4, outside fences, at line start) count.
-  // A raw scan over the scope text also counted a heading quoted in a code span,
-  // a blockquote, a sentence, or the tail of a `#####` line.
-  const phaseHeadingPattern = new RegExp(`^${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, true)}([\\w][\\w.-]*)(?:\\s*\\([^)\\n]{0,200}\\))?\\s*:`, 'i');
-  for (const h of tokenizeHeadings(scope)) {
-    if (h.level < 2 || h.level > 4) continue;
-    const m = phaseHeadingPattern.exec(h.text);
-    if (!m) continue;
-    const token = m[1];
-    if (!/\d/.test(token)) continue;
-    if (applyConventionTokenSentinelRules && isSentinelPhaseId(token)) continue;
+    return { count, headingDeclared };
+  };
+  const selected = declarationSource === undefined
+    ? { result: scanHeadings(scope), content: scope }
+    : roadmapParserMod.selectDeclarationScan({
+      rawContent: declarationSource.raw,
+      window: scope,
+      scope: declarationSource.scope,
+      hasPhaseDirs: declarationSource.hasPhaseDirs,
+      scan: scanHeadings,
+      declared: (reading) => reading.headingDeclared,
+    });
+  // #6785: only when the heading scan declared nothing does the declaration come
+  // from checklist bullets or a table, with `roadmap analyze`'s precedence
+  // (`scanMilestoneNonHeadingPhaseDecls`). A window that declares headings keeps
+  // its heading total, so a sibling milestone's deferred bullet or a Progress-table
+  // row never joins it and `state` agrees with `roadmap analyze`. The window's
+  // detail headings can sit after the next milestone heading, which is why a
+  // bullet- or table-declared milestone has no heading in its window.
+  if (selected.result.headingDeclared) return selected.result.count;
+  let declared = 0;
+  const customIds = directoryContext?.phaseNaming === 'custom' && convention !== 'bracket';
+  for (const { token, bracketId } of roadmapParserMod.scanMilestoneNonHeadingPhaseDecls(selected.content, convention, customIds)) {
+    // New declarations have no legacy sync total to preserve, so the sentinel
+    // predicate `roadmap analyze` uses applies on both paths and read and sync
+    // cannot disagree on them.
+    if (roadmapParserMod.isSentinelPhase(token, bracketId)) continue;
     if (retiredPhaseNums.has(phaseKeyFromToken(token, directoryContext))) continue;
-    count++;
+    declared++;
   }
-  return count;
+  // A window whose headings are all sentinels declares through its bullets; with
+  // none of those either, the heading count keeps its legacy value (the sync
+  // path still counts a sentinel-only window's headings).
+  return declared > 0 ? declared : selected.result.count;
 }
 
 /**
@@ -3357,6 +3406,7 @@ function scanStatePhaseDirs(
   phaseDirs: string[];
   phaseDirScope: Scope;
   roadmapScope: string | null;
+  roadmapScopeKind: Scope;
   roadmapRaw: string | null;
   retiredPhaseNums: Set<string>;
   directoryContext: PhaseDirectoryContext;
@@ -3366,6 +3416,7 @@ function scanStatePhaseDirs(
   // exclusion (#1514). Computed before the disk scan so retired phases
   // can be dropped from the dir set too.
   let roadmapScope: string | null = null;
+  let roadmapScopeKind: Scope = SCOPE.COMPLETE;
   let roadmapRaw: string | null = null;
   let retiredPhaseNums = new Set<string>();
   let directoryContext = phaseDirectoryOptions(ctx, undefined, '');
@@ -3373,7 +3424,9 @@ function scanStatePhaseDirs(
     const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
     roadmapRaw = platformReadSync(roadmapPath);
     if (roadmapRaw !== null) {
-      roadmapScope = extractCurrentMilestone(roadmapRaw, ctx);
+      const scoped = extractCurrentMilestoneScoped(roadmapRaw, ctx);
+      roadmapScope = scoped.value;
+      roadmapScopeKind = scoped.scope;
       directoryContext = {...directoryContext, roadmap: roadmapRaw};
       retiredPhaseNums = extractRetiredPhaseNumbers(roadmapScope, phaseConvention, directoryContext);
     }
@@ -3440,10 +3493,25 @@ function scanStatePhaseDirs(
     phaseDirs: [...seenPhaseNums.values()],
     phaseDirScope,
     roadmapScope,
+    roadmapScopeKind,
     roadmapRaw,
     retiredPhaseNums,
     directoryContext,
   };
+}
+
+/**
+ * #6785: the whole-document half of `countRoadmapPhaseHeadings`' input: the raw ROADMAP, its
+ * window scope, and whether any phase directory exists (the physical set, sentinels included,
+ * exactly what `roadmap analyze` tests before its whole-document fallback).
+ */
+function roadmapDeclarationSource(
+  raw: string | null,
+  scope: Scope,
+  phasesDir: string,
+): { raw: string; scope: Scope; hasPhaseDirs: boolean } | undefined {
+  if (raw === null) return undefined;
+  return { raw, scope, hasPhaseDirs: listAllPhaseDirs(phasesDir, { includeSentinels: true }).value.length > 0 };
 }
 
 /**
@@ -3597,6 +3665,7 @@ function buildStateFrontmatter(
             phaseDirs,
             phaseDirScope,
             roadmapScope,
+            roadmapScopeKind,
             roadmapRaw,
             retiredPhaseNums,
             directoryContext,
@@ -3638,7 +3707,7 @@ function buildStateFrontmatter(
           // fence-aware bracket strategy with #3185's canonical legacy
           // sentinel predicate for this read-path call.
           const roadmapPhaseCount = roadmapScope !== null
-            ? countRoadmapPhaseHeadings(roadmapScope, phaseConvention, retiredPhaseNums, true, directoryContext)
+            ? countRoadmapPhaseHeadings(roadmapScope, phaseConvention, retiredPhaseNums, true, directoryContext, roadmapDeclarationSource(roadmapRaw, roadmapScopeKind, phasesDir))
             : 0;
 
           cached = (() => {
@@ -7349,6 +7418,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   // exactly as buildStateFrontmatter does — otherwise `state sync --verify`
   // would keep re-deriving the inflated denominator and report "no drift".
   let syncRoadmapScope: string | null = null;
+  let syncRoadmapScopeKind: Scope = SCOPE.COMPLETE;
   let syncRoadmapRaw: string | null = null;
   let syncRetiredPhaseNums = new Set<string>();
   const syncConvention = resolvePhaseIdConvention(ctx);
@@ -7357,7 +7427,9 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
     if (roadmapRaw !== null) {
       syncRoadmapRaw = roadmapRaw;
       directoryContext = {...directoryContext, roadmap: roadmapRaw};
-      syncRoadmapScope = extractCurrentMilestone(roadmapRaw, ctx);
+      const syncScoped = extractCurrentMilestoneScoped(roadmapRaw, ctx);
+      syncRoadmapScope = syncScoped.value;
+      syncRoadmapScopeKind = syncScoped.scope;
       syncRetiredPhaseNums = extractRetiredPhaseNumbers(syncRoadmapScope, syncConvention, directoryContext);
     }
   } catch { /* fall through: no roadmap scope → no retired exclusion */ }
@@ -7464,7 +7536,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   // pre-existing legacy sync behavior while #3185 remains the read-path owner.
   let syncTotalPhases: number | null = null;
   const roadmapPhaseCount = syncRoadmapScope !== null
-    ? countRoadmapPhaseHeadings(syncRoadmapScope, syncConvention, syncRetiredPhaseNums, syncConvention === 'bracket', directoryContext)
+    ? countRoadmapPhaseHeadings(syncRoadmapScope, syncConvention, syncRetiredPhaseNums, syncConvention === 'bracket', directoryContext, roadmapDeclarationSource(syncRoadmapRaw, syncRoadmapScopeKind, phasesDir))
     : 0;
   if (roadmapPhaseCount > 0) {
     syncTotalPhases = Math.max(entries.length, roadmapPhaseCount);
@@ -8673,6 +8745,10 @@ export = {
   // Test seam (#1514): the pure retired/folded-phase parser, exposed so its
   // strikethrough-detection logic can be property-tested directly.
   _extractRetiredPhaseNumbers: extractRetiredPhaseNumbers,
+  // Test seam (#6785): the declared-phase counter behind progress.total_phases,
+  // so the declaring-form property runs over the window text in-process instead
+  // of spawning the CLI per generated roadmap.
+  _countRoadmapPhaseHeadings: countRoadmapPhaseHeadings,
   // Test seam (#3471 review): the second hand-maintained table beside
   // FIELD_CLASSIFICATION, exposed so a parity test can pin that every
   // `preserve-when-unchanged` row has a label here.

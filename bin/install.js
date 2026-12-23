@@ -981,6 +981,30 @@ function preflightInstallSymlinkDestinations(runtime, configDir, scope, installM
     // The layout agents pass prunes gsd-* entries (including TOML symlinks)
     // before installCodexConfig. Its leaf guard sees the replacement state,
     // so front-running that guard here would introduce a new refusal.
+  } else if (behaviors.tomlConfigInstall) {
+    // #5716: with no agent roles this install strips GSD content from config.toml and the
+    // validated rewrite after it always writes the file, so without GSD_ALLOW_SYMLINKED_DEST a
+    // symlinked config.toml is refused even when the strip has nothing to change. Refuse here,
+    // before the install's first write, so a refused run changes nothing instead of depending on
+    // the best-effort pre-config rollback.
+    // #5951: a link that does not resolve (dangling, a loop) is also refused, in both opt-in states, with the refusal
+    // installCodexConfig gives it when roles are registered: the strip skips it (existsSync
+    // follows it) but the rewrite would replace it with a regular file.
+    const configPath = assertDestWithinConfigHome(configDir, 'config.toml');
+    let isLink = false;
+    try {
+      isLink = fs.lstatSync(configPath).isSymbolicLink();
+    } catch (err) {
+      // No config.toml at all: the rewrite creates it fresh.
+      if (err.code !== 'ENOENT' && err.code !== 'ENOTDIR') throw err;
+    }
+    if (isLink) {
+      if (!fs.existsSync(configPath)) {
+        check(configDir, configPath, installCodexConfigSymlinkRefusalMessage(configDir));
+      } else {
+        assertCodexConfigLinkAllowed(configPath);
+      }
+    }
   }
 
   if (resolveInstallPlan(runtime).installSurface === 'codex-toml') {
@@ -4822,13 +4846,16 @@ function generateCodexConfigBlock(_agents, _targetDir) {
 
 /**
  * Extract a user's pre-existing AgentsToml scalar assignments from a bare
- * `[agents]` table — every known scalar EXCEPT `max_depth` (which GSD manages
- * and always re-emits as 1). Returned as raw `key = value` line strings so
- * mergeCodexConfig can PRESERVE them in the managed block instead of silently
- * dropping the user's tuning when the bare `[agents]` table is purged (#2088
- * review finding: the loosened validator declares such a table legitimate, so
- * install must not destroy it). Only the first bare `[agents]` section is read;
+ * `[agents]` table — every known scalar EXCEPT `max_depth` (GSD-managed, always
+ * re-emitted as 1) — as raw lines so mergeCodexConfig and cleanup PRESERVE the
+ * user's tuning (#2088). Only the first bare `[agents]` section is read;
  * `[agents.<name>]` role tables are ignored. Fail-open → [].
+ * Own-line comments (#5992): every `#` line above a preserved scalar, back to
+ * the previous assignment or table header, is returned immediately before it,
+ * in order and uncapped. Blank lines are skipped without ending the run and
+ * are not returned. A table header or multiline-string interior ends the run;
+ * a run above a dropped key (`max_depth`, unknown, multiline-string start)
+ * goes with that key; a run with no following preserved scalar is not returned.
  * @returns {string[]}
  */
 function extractCodexUserAgentsScalars(content) {
@@ -4841,15 +4868,20 @@ function extractCodexUserAgentsScalars(content) {
   }
   if (!section) return preserved;
   const body = content.slice(section.headerEnd, section.end);
+  let commentRun = [];
   for (const record of getTomlLineRecords(body)) {
-    if (record.startsInMultilineString || record.tableHeader) continue;
+    if (record.startsInMultilineString || record.tableHeader) { commentRun = []; continue; }
     const trimmed = record.text.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (!trimmed) continue;
+    if (trimmed.startsWith('#')) { commentRun.push(trimmed); continue; }
+    const run = commentRun;
+    commentRun = [];
     if (!record.keySegments || record.keySegments.length !== 1) continue;
     const key = record.keySegments[0];
     if (key === 'max_depth') continue; // GSD-managed — GSD's value wins.
     if (!CODEX_AGENTS_TOML_SCALAR_KEYS.has(key)) continue;
     if (tomlAssignmentStartsMultilineString(record.text)) continue; // only its first line would be kept
+    for (const comment of run) preserved.push(comment); // no spread: a very long run would throw RangeError
     preserved.push(trimmed);
   }
   return preserved;
@@ -4864,7 +4896,8 @@ function extractCodexUserAgentsScalars(content) {
  */
 function spliceCodexAgentsScalars(block, scalarLines) {
   if (!scalarLines || scalarLines.length === 0) return block;
-  return block.replace(/(\n\[agents\]\n)(max_depth = )/, `$1${scalarLines.join('\n')}\n$2`);
+  // Replacer function: user comment/scalar text must never be read as `$&`, `$'`, `$$`, `$1` patterns.
+  return block.replace(/(\n\[agents\]\n)(max_depth = )/, (_m, head, tail) => `${head}${scalarLines.join('\n')}\n${tail}`);
 }
 
 /**
@@ -5811,10 +5844,21 @@ function stripLeakedGsdCodexSections(content) {
 
   for (const section of leakedSections) {
     cleaned += content.slice(cursor, section.start);
-    cursor = section.end;
+    // #5992: own-line comments closing the bare `[agents]` body (after its last
+    // setting, or above the next table) are the user's documentation; keep them
+    // in place exactly as uninstall does. Scalars are re-emitted by the merge.
+    cursor = !section.array && section.path === 'agents'
+      ? managedTomlSectionRemovalEnd(content, section)
+      : section.end;
   }
 
   cleaned += content.slice(cursor);
+  // A section removed from offset 0 must not leave the blank separator that
+  // followed it as a leading blank line (the next install would drop it, so
+  // consecutive installs would differ).
+  if (leakedSections[0].start === 0) {
+    cleaned = cleaned.replace(/^(?:[ \t]*\r?\n)+/, '');
+  }
   return collapseTomlBlankLines(cleaned);
 }
 
@@ -6939,13 +6983,38 @@ const __atomicWrittenTmps = hooksSurface.__atomicWrittenTmps;
  *
  * Table headers inside multiline strings do not start the "rest" region (the
  * record parser already excludes them via startsInMultilineString).
+ * `attachAcrossBlank: false` (region above the marker): a file banner above a
+ * blank line is not the first table's comment, so only a touching run moves (#5992).
  */
-function splitTopLevelKeys(content) {
-  for (const record of getTomlLineRecords(content)) {
+function splitTopLevelKeys(content, { attachAcrossBlank = true } = {}) {
+  const records = getTomlLineRecords(content);
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i];
     if (record.tableHeader && !record.startsInMultilineString) {
+      // #5992: an own-line comment run above the first header documents that
+      // table, so it stays with the table, with any blank lines between kept
+      // (unless attachAcrossBlank is false: then a blank line detaches it).
+      const isPlain = (r) => !r.startsInMultilineString;
+      let commentEnd = i;
+      while (
+        attachAcrossBlank && commentEnd > 0 && isPlain(records[commentEnd - 1]) &&
+        records[commentEnd - 1].text.trim() === ''
+      ) commentEnd--;
+      let splitAt = i;
+      if (
+        commentEnd > 0 && isPlain(records[commentEnd - 1]) &&
+        records[commentEnd - 1].text.trimStart().startsWith('#')
+      ) {
+        splitAt = commentEnd;
+        while (
+          splitAt > 0 && isPlain(records[splitAt - 1]) &&
+          records[splitAt - 1].text.trimStart().startsWith('#')
+        ) splitAt--;
+      }
+      const start = records[splitAt].start;
       return {
-        topLevel: content.slice(0, record.start).trim(),
-        rest: content.slice(record.start).trim(),
+        topLevel: content.slice(0, start).trim(),
+        rest: content.slice(start).trim(),
       };
     }
   }
@@ -7167,7 +7236,7 @@ function mergeCodexConfigContent(existing, gsdBlock) {
     // default real-world layout: user tables precede the marker) would merely
     // capture them into THAT table instead of [agents], and the schema
     // validator is blind to non-agents tables.
-    const beforeSplit = before ? splitTopLevelKeys(before) : { topLevel: '', rest: '' };
+    const beforeSplit = before ? splitTopLevelKeys(before, { attachAcrossBlank: false }) : { topLevel: '', rest: '' };
     const { topLevel: afterTopLevel, rest: afterTables } = splitTopLevelKeys(afterUser);
 
     const parts = [];
@@ -12210,22 +12279,6 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     ].filter(isRefusedSymlinkedDest);
     if (linked.length > 0) {
       throw new Error(linked.map(symlinkedDestRefusal).join('\n'));
-    }
-  }
-
-  // #5716: when the profile registers no Codex agent roles, this install strips GSD content
-  // from config.toml and the validated rewrite after it always writes the file, so without
-  // GSD_ALLOW_SYMLINKED_DEST a symlinked config.toml is refused even when the strip has
-  // nothing to change. Refuse here, with the other destination preflights and before the
-  // install's first write (the orphan recovery below), so a refused run changes nothing
-  // instead of depending on the best-effort pre-config rollback, which leaves
-  // saveLocalPatches's gsd-local-patches/ backup behind. The roles follow the profile
-  // resolved from a committed Runtime Surface above. A dangling link is skipped, as the
-  // strip skips it.
-  if (hostBehaviorsFor(runtime).tomlConfigInstall) {
-    const codexConfigPath = path.join(targetDir, 'config.toml');
-    if (!_codexAgentRolesEnabled() && fs.existsSync(codexConfigPath)) {
-      assertCodexConfigLinkAllowed(codexConfigPath);
     }
   }
 
