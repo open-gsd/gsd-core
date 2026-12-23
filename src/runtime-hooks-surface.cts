@@ -2743,7 +2743,9 @@ function windsurfHooksJsonRemovalRefusal(targetDir: string): string | null {
  * null. The strip runs after skills, agent .toml files and config.toml are already removed, so the
  * uninstall runs this before its first removal. Mirrors the strip's own steps: resolve the
  * destination through the one resolver, read and parse it, then, only if the strip's own plan would
- * rewrite it, check that the directory can take atomicWriteFileSync's temp file.
+ * rewrite it, check that the directory can take atomicWriteFileSync's temp file. As in
+ * kimiHooksTomlRemovalRefusal, the check is on the directory, not on whether the file itself can be
+ * replaced (an immutable file, a sticky directory with another owner).
  */
 function codexHooksJsonRemovalRefusal(targetDir: string, eventNames: readonly string[]): string | null {
   const hooksJsonPath = path.join(targetDir, 'hooks.json');

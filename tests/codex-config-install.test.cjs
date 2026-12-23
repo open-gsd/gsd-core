@@ -2937,6 +2937,8 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
       const missing = plantDanglingHooksJson(t);
       if (missing === null) return;
       const previousExitCode = process.exitCode;
+      const errors = [];
+      t.mock.method(console, 'error', (...args) => { errors.push(args.join(' ')); });
       try {
         process.exitCode = undefined;
         assert.doesNotThrow(() => runCodexUninstall(codexHome));
@@ -2944,6 +2946,8 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
       } finally {
         process.exitCode = previousExitCode;
       }
+      const printed = errors.join('\n');
+      assert.ok(printed.includes('does not exist'), `the refusal must say the target is missing:\n${printed}`);
       assertLinkUntouched(missing);
     });
 
