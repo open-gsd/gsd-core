@@ -194,6 +194,12 @@ function extractStallHelpersBash() {
   return body;
 }
 
+// MSYS bash prints this at startup when a parallel shell has /tmp momentarily unmapped (the
+// per-user mount table is shared, in memory). It is not output of the script under test.
+function stripBashStartupWarning(stderr) {
+  return stderr.replace(/(?<![^\n])(?:(?:[A-Za-z]:)?[\\/](?:[^:\r\n]*[\\/])?)?bash(?:\.exe)?: warning: could not find \/tmp, please create!\r?\n/g, '');
+}
+
 /**
  * Write `script` to a fresh temp file and run it as `bash <file> <args...>`
  * rather than `bash -c <script> <args...>` (#2650 Windows CI — see
@@ -254,11 +260,50 @@ function runBashScript(script, args = [], opts = {}) {
     // `status` is aliased from `exitCode` by toLegacyResult so the existing assertions in
     // this file keep reading the shape they were written against; `outcome`/`timedOut`
     // are additive, and are what make a bound failure self-describing.
-    return { ...toLegacyResult(result), outcome: result.outcome, timedOut: result.timedOut };
+    const legacy = toLegacyResult(result);
+    return { ...legacy, stderr: stripBashStartupWarning(legacy.stderr), outcome: result.outcome, timedOut: result.timedOut };
   } finally {
     cleanup(scriptDir);
   }
 }
+
+describe('stripBashStartupWarning', () => {
+  const warning = 'bash.exe: warning: could not find /tmp, please create!';
+  const refusal = 'gsd_receipt_path: refusing an unsafe phase directory';
+
+  test('the warning alone is removed, with or without a path or .exe', () => {
+    for (const prefix of ['bash', 'bash.exe', '/usr/bin/bash', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe']) {
+      assert.equal(stripBashStartupWarning(`${prefix}: warning: could not find /tmp, please create!\n`), '', prefix);
+    }
+  });
+
+  test('the warning before a refusal line leaves only the refusal', () => {
+    assert.equal(stripBashStartupWarning(`${warning}\n${refusal}\n`), `${refusal}\n`);
+  });
+
+  test('a refusal line alone is unchanged', () => {
+    assert.equal(stripBashStartupWarning(`${refusal}\n`), `${refusal}\n`);
+  });
+
+  test('a similar line from another program is kept', () => {
+    for (const line of [
+      'sh.exe: warning: could not find /tmp, please create!',
+      'rbash: warning: could not find /tmp, please create!',
+      `tool: /usr/bin/${warning}`,
+      `${warning} (again)`,
+    ]) {
+      assert.equal(stripBashStartupWarning(`${line}\n`), `${line}\n`, line);
+    }
+  });
+
+  test('two real lines stay two', () => {
+    assert.equal(stripBashStartupWarning(`${refusal}\n${warning}\nsecond line\n`), `${refusal}\nsecond line\n`);
+  });
+
+  test('CRLF: the warning is removed and the other bytes are kept', () => {
+    assert.equal(stripBashStartupWarning(`${warning}\r\n${refusal}\r\n`), `${refusal}\r\n`);
+  });
+});
 
 /**
  * Run gsd_stall_should_recover with the given args inside the extracted
