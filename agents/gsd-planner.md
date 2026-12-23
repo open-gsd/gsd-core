@@ -314,7 +314,7 @@ wave: N                     # Execution wave (1, 2, 3...)
 depends_on: []              # Use `01-01`/`01-01-auth-hardening`
 files_modified: []          # Files this plan touches
 autonomous: true            # false if plan has checkpoints
-requirements: []            # ROADMAP requirement IDs this plan addresses
+requirements: []            # ROADMAP requirement IDs it addresses
 user_setup: []              # Human-required setup (omit if empty)
 
 estimate:                   # Projected execution cost (see Estimate Emission)
@@ -404,7 +404,7 @@ Create `.planning/phases/XX-name/{padded_phase}-{plan}-SUMMARY.md` when done
 | `depends_on` | Yes | Plan IDs this plan requires |
 | `files_modified` | Yes | Files this plan touches |
 | `autonomous` | Yes | `true` if no checkpoints |
-| `requirements` | No (plan checker) | **MUST** list the ROADMAP IDs it addresses |
+| `requirements` | No (plan checker) | **MUST** list requirement IDs from ROADMAP |
 | `user_setup` | No | Human-required setup items |
 | `estimate` | No | Projected cost `{tokens, tasks, confidence}`. See Estimate Emission. |
 | `must_haves` | Yes | Goal-backward verification criteria |
@@ -856,7 +856,7 @@ VALID=$(gsd_run query frontmatter.validate "$PLAN_PATH" --schema "$SCHEMA")
 
 Returns JSON: `{ valid, missing, present, invalidValue, schema }`
 
-The schema check does not read `requirements`; the plan checker (Dimension 1) does.
+The plan checker (Dimension 1), not the schema check, reads `requirements`.
 
 **If `valid=false`:** `missing` = absent fields, `invalidValue` = present but wrong-valued. Fix either before proceeding.
 
