@@ -1498,7 +1498,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'the stop footer re-runs the plain command, never a --wave form, and keeps --gaps-only');
     assert.match(text, /Write `--gaps-only` in place of `\{gaps_flag\}` when this run had it, and nothing otherwise/,
       'a gap-closure run must not be widened by its own footer');
-    assert.match(text, /For each failed plan that wrote a `SUMMARY\.md` \(look for the file: a stop at step 2 comes before the re-read, so the index in hand can be older\), say in the report that the next run skips it and, unless its SUMMARY says `status: halted`, dispatches the dependents this stop held back, or with `--wave` only those in the wave it names \(a `status: blocked` SUMMARY reads as none, so that plan runs again\)/,
+    assert.match(text, /For each failed plan that wrote a `SUMMARY\.md` \(look for the file: a stop at step 2 comes before the re-read, so the index in hand can be older\), say in the report that the next run skips it and, unless its SUMMARY says `status: halted`, dispatches the dependents this stop held back that nothing else blocks, or with `--wave` only those in the wave it names \(a `status: blocked` SUMMARY reads as none, so that plan runs again\)/,
       'the re-run the footer names builds on the failed plan, so the report must say so');
     assert.match(text, /To execute the plan again first, the user deletes its `SUMMARY\.md` \(and commits the deletion when `\.planning\/` is tracked\) before re-running/);
     assert.match(text, /Present the footer below, then exit: skip the rest of `execute-phase\.md`/,
@@ -1624,7 +1624,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const doc = flat(read(COMMANDS_DOC_PATH));
     assert.match(doc, /\*\*Waves \(#5966\):\*\* without `--wave` or `--interactive`, the run re-reads the plan index after each wave/);
     assert.match(doc, /On Copilot, which runs plans inline, a run does not re-read to dispatch further waves/);
-    assert.match(doc, /If a failed plan wrote a `SUMMARY\.md`, that next run skips the plan and dispatches the plans that depend on it, except that `status: halted` in the file holds those dependents back and `status: blocked` makes the plan run again\. To execute a skipped plan again, delete its `SUMMARY\.md` before re-running/,
+    assert.match(doc, /If a failed plan wrote a `SUMMARY\.md`, that next run skips the plan and dispatches the plans that depend on it once nothing else holds them back, except that `status: halted` in the file holds those dependents back and `status: blocked` makes the plan run again\. To execute a skipped plan again, delete its `SUMMARY\.md` before re-running/,
       '"re-running continues" alone hides that it builds on the failed plan');
   });
 

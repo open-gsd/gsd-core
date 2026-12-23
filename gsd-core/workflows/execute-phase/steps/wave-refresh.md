@@ -163,7 +163,7 @@ for them. Then:
   after this run started.
 - For each failed plan that wrote a `SUMMARY.md` (look for the file: a stop at step 2 comes before the re-read,
   so the index in hand can be older), say in the report that the next run skips it and, unless its SUMMARY
-  says `status: halted`, dispatches the dependents this stop held back, or with `--wave` only those in the
+  says `status: halted`, dispatches the dependents this stop held back that nothing else blocks, or with `--wave` only those in the
   wave it names (a `status: blocked` SUMMARY reads as none, so that plan runs again). To execute the plan again first, the
   user deletes its `SUMMARY.md` (and commits the deletion when `.planning/` is tracked) before re-running;
   if the plan has commits, `safe_resume_gate` then offers `re-execute from scratch`.
