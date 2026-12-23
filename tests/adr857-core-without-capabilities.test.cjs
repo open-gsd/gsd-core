@@ -476,7 +476,7 @@ describe('B4 — empty registry (byLoopPoint:{}) at all points → activeHooks:[
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// B5. [BVA] One capability ON (tdd_mode) → its 2 points non-empty, 10 others empty
+// B5. [BVA] One capability ON (tdd_mode) → its 2 points non-empty, all others empty
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('B5 — BVA: tdd_mode ON, all other caps OFF → additive: only tdd points active', () => {
@@ -523,7 +523,7 @@ describe('B5 — BVA: tdd_mode ON, all other caps OFF → additive: only tdd poi
     );
   });
 
-  test('all 10 non-tdd points return activeHooks:[] even with tdd_mode ON', () => {
+  test('all non-tdd points return activeHooks:[] even with tdd_mode ON', () => {
     const failures = [];
     for (const point of TDD_INACTIVE_POINTS) {
       const result = resolveLoopHooks({
@@ -543,7 +543,7 @@ describe('B5 — BVA: tdd_mode ON, all other caps OFF → additive: only tdd poi
     assert.deepStrictEqual(
       failures,
       [],
-      `Expected 10 non-tdd points to be empty with tdd_mode ON, got non-zero at: ${JSON.stringify(failures)}`,
+      `Expected the non-tdd points to be empty with tdd_mode ON, got non-zero at: ${JSON.stringify(failures)}`,
     );
   });
 
