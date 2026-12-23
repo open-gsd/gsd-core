@@ -84,6 +84,8 @@ function buildFixture(prefix, { branchChange, primaryCommit, primaryDirt, baseFi
   git(['config', 'user.email', 'test@test.com'], repoDir);
   git(['config', 'user.name', 'Test'], repoDir);
   git(['config', 'commit.gpgsign', 'false'], repoDir);
+  // git for Windows defaults to autocrlf=true; rows compare the bytes git writes.
+  git(['config', 'core.autocrlf', 'false'], repoDir);
   for (const [rel, content] of Object.entries({ ...BASE_FILES, ...(baseFiles || {}) })) write(repoDir, rel, content);
   if (baseSetup) baseSetup(repoDir);
   git(['add', '-A'], repoDir);
@@ -628,6 +630,7 @@ describe('#6917 shapes git merges are not blocked', () => {
     git(['config', 'user.email', 'test@test.com'], sub);
     git(['config', 'user.name', 'Test'], sub);
     git(['config', 'commit.gpgsign', 'false'], sub);
+    git(['config', 'core.autocrlf', 'false'], sub);
     write(sub, 's.txt', 'sub base\n');
     git(['add', '-A'], sub);
     git(['commit', '-m', 'sub initial'], sub);
@@ -903,6 +906,7 @@ describe('#6917 the current branch\'s merge options are read exactly', () => {
         git(['config', 'user.email', 'test@test.com'], nested);
         git(['config', 'user.name', 'Test'], nested);
         git(['config', 'commit.gpgsign', 'false'], nested);
+        git(['config', 'core.autocrlf', 'false'], nested);
         write(nested, 'k', 'k\n');
         git(['add', '-A'], nested);
         git(['commit', '-m', 'nested'], nested);
