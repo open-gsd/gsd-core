@@ -1408,6 +1408,8 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'the rule keeps its strictness, scoped to the read that finds the dependencies complete');
     assert.match(text, /the run stops at the waiting condition when nothing is ready, at step 1 or at a refresh/,
       'the fail-closed paragraph must not read as "a not-ready plan ends the run"');
+    assert.match(text, /A run that executes its plans inline \(`--interactive`, or Copilot's `COPILOT_SEQUENTIAL`\) makes no later read, so there a not-ready plan waits for the next run/,
+      'an inline run never reads wave-refresh.md, so the gate must not promise it that read');
   });
 
   test('#5966 row 2: step 9 reads the refresh fragment when no wave filter is set', () => {
@@ -1520,7 +1522,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
 
   test('#5966 row 8: 2b names the refresh as what adds newly ready plans, and its stop', () => {
     const text = gate().replace(/>\s*/g, '').replace(/\s+/g, ' ');
-    assert.match(text, /the executor wave loop dispatches every ready plan of the earliest ready wave, and the wave-boundary refresh dispatches each later wave, adding each plan whose dependencies complete during the run/,
+    assert.match(text, /the executor wave loop dispatches every ready plan of the earliest ready wave, and the wave-boundary refresh dispatches each later wave, adding each plan whose dependencies complete during the run; an inline run has no refresh\./,
       'the wave loop runs one wave per entry; "onward" told it to run step 1\'s later waves itself');
     assert.ok(!/earliest ready wave onward/.test(text), 'no wording that has the wave loop run later waves itself');
     assert.match(text, /A refresh that finds nothing ready stops by `wave-refresh\.md`'s rule, naming these plans in this report's form/,
