@@ -357,6 +357,16 @@ const TEMPLATE_FLAT_SETTINGS: Readonly<Record<string, unknown>> = Object.freeze(
 const TEMPLATE_FLAT_TWINS = NESTED_TWINS.filter(({ key }) => FLAT_WRITTEN_TWIN_KEYS.includes(key));
 
 /**
+ * The executor isolation `runtime` negotiates, as the installer computes it.
+ * The converter module that owns it is loaded only when a stored value needs it.
+ */
+function runtimeIsolation(runtime: string): string {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy (#5681): no other config command needs this module
+  const conversion = require('./runtime-artifact-conversion.cjs') as typeof import('./runtime-artifact-conversion.cjs');
+  return conversion._negotiatedDispatchIsolation(runtime);
+}
+
+/**
  * Plan a fully-materialized config object for a new project. Writes nothing:
  * the user defaults rewrite comes back as data, for the caller to persist once
  * it has decided to write at all (#5268: a `--dry-run` never does, and a
@@ -495,6 +505,17 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
     delete safeDefaults['resolve_model_ids'];
   }
 
+  // #5681: the store is shared by every runtime on the machine, and a
+  // `use_worktrees` saved from one that can isolate executors must not reach a
+  // project created on one that cannot: there the dispatch isolation gate stops
+  // on anything but `false`. Left out, the key takes that runtime's default, and
+  // an explicit choice below still sets it.
+  const defaultsWorkflow: Record<string, unknown> = { ...(ud['workflow'] || {}) };
+  const storedWorktrees = defaultsWorkflow['use_worktrees'];
+  if (storedWorktrees !== undefined && storedWorktrees !== false && runtimeIsolation(activeRuntime) === 'none') {
+    delete defaultsWorkflow['use_worktrees'];
+  }
+
   // Three-level deep merge: hardcoded <- userDefaults <- choices
   const config: Record<string, unknown> = {
     ...hardcoded,
@@ -507,7 +528,7 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
     },
     workflow: {
       ...hd['workflow'],
-      ...(ud['workflow'] || {}),
+      ...defaultsWorkflow,
       ...(ch['workflow'] || {}),
     },
     ship: {

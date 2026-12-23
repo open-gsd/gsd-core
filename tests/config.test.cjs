@@ -5199,6 +5199,66 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     assert.deepStrictEqual(store, { workflow: { use_worktrees: false, research: false } });
   });
 
+  // A runtime with no executor isolation takes only `false` for this key, and the
+  // store it saves to is read by every runtime on the machine, so its answer is
+  // never saved, whichever it is.
+  test('the save step drops the use_worktrees answer on a runtime without isolation', () => {
+    const settingsMd = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'settings.md'), 'utf-8');
+    const rule = settingsMd.split(/\r?\n/).find((line) => line.startsWith('If "Yes": `config-save-defaults`'));
+    assert.ok(rule, 'settings.md must describe how the save step fills its settings');
+    const sentence = rule.slice(rule.indexOf('`use_worktrees` comes only from its answer'));
+    assert.strictEqual(
+      sentence,
+      '`use_worktrees` comes only from its answer: drop it if unanswered, "Leave unchanged", or `INSPECTED_ISOLATION` is `none`.',
+    );
+  });
+
+  // The same store seeds projects of every runtime. Where executors cannot be
+  // isolated, the dispatch gate stops on any use_worktrees but `false`, so only
+  // `false` is copied there. Each command that creates config.json is a row.
+  const CREATORS = [
+    ['config-new-project', ['config-new-project', '{}']],
+    ['config-ensure-section', ['config-ensure-section']],
+    ['config-set-model-profile', ['config-set-model-profile', 'quality']],
+  ];
+  const STORED_WORKTREES = [
+    { runtime: 'claude', stored: true, copied: true },
+    { runtime: 'codex', stored: true, copied: true },
+    { runtime: 'cline', stored: true, copied: false },
+    { runtime: 'cline', stored: 'true', copied: false },
+    { runtime: 'cline', stored: null, copied: false },
+    { runtime: 'cline', stored: false, copied: true },
+  ];
+  for (const [command, args] of CREATORS) {
+    for (const { runtime, stored, copied } of STORED_WORKTREES) {
+      test(`${command} on ${runtime} ${copied ? 'copies' : 'leaves out'} a stored use_worktrees: ${JSON.stringify(stored)}`, (t) => {
+        const contents = { workflow: { use_worktrees: stored, research: false } };
+        const home = defaultsHome(t, contents);
+        const projectDir = tempProject(t);
+        const created = runGsdTools(args, projectDir, { ...home.env, GSD_RUNTIME: runtime });
+        assert.ok(created.success, created.error);
+        const { workflow } = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+        assert.strictEqual(workflow.research, false, 'the rest of the stored workflow is copied');
+        assert.strictEqual(Object.hasOwn(workflow, 'use_worktrees'), copied);
+        if (copied) assert.strictEqual(workflow.use_worktrees, stored);
+        assert.deepStrictEqual(home.read(), contents, 'the shared store is unchanged');
+      });
+    }
+  }
+
+  test('an explicit use_worktrees choice is kept on a runtime without isolation', (t) => {
+    const home = defaultsHome(t, { workflow: { use_worktrees: true } });
+    const projectDir = tempProject(t);
+    const created = runGsdTools(
+      ['config-new-project', JSON.stringify({ workflow: { use_worktrees: true } })],
+      projectDir,
+      { ...home.env, GSD_RUNTIME: 'cline' },
+    );
+    assert.ok(created.success, created.error);
+    const config = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+    assert.strictEqual(valueAt(config, 'workflow.use_worktrees'), true);
+  });
+
   // Every key the /gsd-settings template saves, each set to a value that is not
   // its default, over a store holding the stale legacy spellings. The saved
   // values are what the new project's config.json holds. The keys are checked

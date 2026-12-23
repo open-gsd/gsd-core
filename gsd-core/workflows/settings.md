@@ -579,7 +579,7 @@ AskUserQuestion([
 ])
 ```
 
-If "Yes": `config-save-defaults` merges into `${GSD_HOME:-$HOME}/.gsd/defaults.json`; never write it. Fill `<current>` as JSON from the answer, else `read_current`'s value or listed default. With neither, drop the line and any comma before `}`, but save `quick_branch_template` as `null`, which deletes it; no other `null`. `use_worktrees` comes only from its answer: drop it if unanswered or "Leave unchanged"; never save `true` when `INSPECTED_ISOLATION` is `none`.
+If "Yes": `config-save-defaults` merges into `${GSD_HOME:-$HOME}/.gsd/defaults.json`; never write it. Fill `<current>` as JSON from the answer, else `read_current`'s value or listed default. With neither, drop the line and any comma before `}`, but save `quick_branch_template` as `null`, which deletes it; no other `null`. `use_worktrees` comes only from its answer: drop it if unanswered, "Leave unchanged", or `INSPECTED_ISOLATION` is `none`.
 
 ```bash
 DEFAULTS_JSON=$(cat <<'JSON'
