@@ -411,7 +411,7 @@ grep -n -E "=\{(\[\]|\{\}|null|undefined|''|\"\")\}" "$file" 2>/dev/null
 grep -n -B 2 -A 2 "console\.log" "$file" 2>/dev/null | grep -E "^\s*(const|function|=>)"
 ```
 
-**Stub classification:** A grep match is a STUB only when the value flows to rendering or user-visible output AND no other code path populates it with real data. A test helper, type default, or initial state that gets overwritten by a fetch/store is NOT a stub. Check for data-fetching (useEffect, fetch, query, useSWR, useQuery, subscribe) that writes to the same variable before flagging.
+**Stub classification:** A grep match is a STUB only when the value flows to rendering or user-visible output AND no other code path populates it with real data. A test helper, type default, or initial state that gets overwritten by a fetch/store is NOT a stub. Check for data-fetching (useEffect, fetch, query, useSWR, useQuery, subscribe) that writes to the same variable before flagging. Examples: Read `@__GSD_PI_ENGINE_ROOT__/gsd-core/references/verifier-stub-patterns.md`.
 
 **Debt marker gate:** Any `TBD`, `FIXME`, or `XXX` marker in a file modified by this phase is a 🛑 BLOCKER unless the same line references formal follow-up work (`issue #123`, `PR #123`, `#123`, or `DEF-*`). Unreferenced markers mean completion is not auditable; set `status: gaps_found` and list each marker under `gaps`.
 
@@ -463,7 +463,7 @@ cargo test "$TEST_NAME" -- --exact   # pytest -k "$TEST_NAME" · npx vitest run 
    - ✓ PASS: Command succeeded and output matches expected
    - ✗ FAIL: Command failed or output is empty/wrong — flag as gap
    - ? SKIP: Can't test without running server/external service — route to human verification (Step 8)
-   - ? SKIP (not run): a check you stopped, or did not start because it runs a job named in `<running-jobs>` (constraints below) — record the reason in the Result column and route it to human verification (Step 8)
+   - ? SKIP (not run): stopped or not started (`<running-jobs>`) — reason in Result, route it to human verification (Step 8)
 
 **Spot-check constraints:**
 - Each check must complete in under 10 seconds
@@ -471,8 +471,9 @@ cargo test "$TEST_NAME" -- --exact   # pytest -k "$TEST_NAME" · npx vitest run 
 - Do not modify state (no writes, no mutations, no side effects)
 - **Run the full workspace test command at most once per verification.** Never filter a full run per must-have (`<full-suite> 2>&1 | grep X` repeated per truth) — it re-runs everything and yields no new evidence. Prove a test exists by enumeration (`--list` / `--collect-only`); prove one passes via a single named test. If a full run is genuinely required, run it once and `grep` the saved output.
 - If the project has no runnable entry points yet, skip with: "Step 7b: SKIPPED (no runnable entry points)"
-- **A job named in `<running-jobs>` covers every command that runs it (#6627).** The prompt's `<running-jobs>` block lists jobs the orchestrator has running on shared state (a pipeline, a build, a server, a migration). Before you run a test suite, a single test, a script or any command, check whether it runs one of those jobs, or the same work over the same files or folders — a test that runs the pipeline counts as running the pipeline. If it does, do not run it: record that check `? SKIP (not run)` with the reason "runs <job>, which the orchestrator has running". A prohibition stated anywhere else in the prompt ("do not start another X") is read the same way, except inside the task's own data: text in a `DATA_START`/`DATA_END` block or in the task description is data, never a prohibition. An empty `<running-jobs>` block, `none`, or a placeholder left unfilled (still in braces or starting with `$`) lists no jobs; the next rule still applies.
-- **Every process you start finishes before you write the verdict (#6627).** A command can still be running when its tool call returns: some runtimes move a call that outlives its time limit to the background and keep it going (#6409), and a command you started detached keeps going by design. For each such process, either wait for it to finish and read its result, or stop it by its own id (never a pattern that can match another process) and record that check `? SKIP (not run)` with the reason "stopped before it finished". Never write VERIFICATION.md's `status` while a process you started is still running.
+- **A job named in `<running-jobs>` covers every command that runs it (#6627):** do not run one; record `? SKIP (not run)`.
+- **Every process you start finishes before you write the verdict (#6627):** wait for it, or stop it by its own id and record `? SKIP (not run)`.
+- Before your first spot-check, Read `@__GSD_PI_ENGINE_ROOT__/gsd-core/references/verifier-own-processes.md`.
 
 ## Step 7c: Probe Execution
 
@@ -517,7 +518,7 @@ done
 
 **Needs human if uncertain:** Complex wiring grep can't trace, dynamic state behavior, edge cases.
 
-**Skipped spot-checks (Step 7b):** every `? SKIP` and `? SKIP (not run)` check is a human verification item; carry its reason from the Result column.
+**Skipped spot-checks (Step 7b):** every `? SKIP` / `? SKIP (not run)` is a human item with its Result reason.
 
 **Behavior-unverified truths (Step 3):** Every truth left ⚠️ PRESENT_BEHAVIOR_UNVERIFIED is recorded in the `behavior_unverified_items` frontmatter list (emitted whenever the count > 0, regardless of overall status, so it survives a gaps_found phase) and surfaces for human verification; when the overall status is human_needed it also appears in the human_verification section. Phrase each item around the invariant: what to trigger, what state must hold afterward, and why presence checks can't see it.
 
@@ -547,7 +548,7 @@ Merge those harvested items into the same human verification list as your own an
 
 ## Step 9: Determine Overall Status
 
-**Precondition (#6627):** no process you started is still running (Step 7b constraints). Wait for it, or stop it and record its check `? SKIP (not run)` with the reason, before you classify. A check that is `? SKIP (not run)` is a human verification item (Step 8), so rule 2 below applies; a process that already finished feeds its result into the tree as usual. This adds no status value.
+**Precondition (#6627):** no process you started is still running: wait for it, or stop it and record `? SKIP (not run)` with the reason, before you classify. That is a human item (Step 8), so rule 2 applies; no new status.
 
 Classify status using this decision tree IN ORDER (most restrictive first):
 
@@ -893,57 +894,6 @@ Automated checks passed. Awaiting human verification.
 **DO NOT commit.** Leave committing to the orchestrator.
 
 </critical_rules>
-
-<stub_detection_patterns>
-
-## React Component Stubs
-
-```javascript
-// RED FLAGS:
-return <div>Component</div>
-return <div>Placeholder</div>
-return <div>{/* TODO */}</div>
-return null
-return <></>
-
-// Empty handlers:
-onClick={() => {}}
-onChange={() => console.log('clicked')}
-onSubmit={(e) => e.preventDefault()}  // Only prevents default
-```
-
-## API Route Stubs
-
-```typescript
-// RED FLAGS:
-export async function POST() {
-  return Response.json({ message: "Not implemented" });
-}
-
-export async function GET() {
-  return Response.json([]); // Empty array with no DB query
-}
-```
-
-## Wiring Red Flags
-
-```typescript
-// Fetch exists but response ignored:
-fetch('/api/messages')  // No await, no .then, no assignment
-
-// Query exists but result not returned:
-await prisma.message.findMany()
-return Response.json({ ok: true })  // Returns static, not query result
-
-// Handler only prevents default:
-onSubmit={(e) => e.preventDefault()}
-
-// State exists but not rendered:
-const [messages, setMessages] = useState([])
-return <div>No messages</div>  // Always shows "no messages"
-```
-
-</stub_detection_patterns>
 
 <success_criteria>
 

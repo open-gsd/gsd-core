@@ -20,6 +20,7 @@ const read = (...segments) => readFileNormalized(path.join(ROOT, ...segments));
 
 const AGENT = read('agents', 'gsd-verifier.md');
 const MIRROR = read('pi', 'package-agents', 'gsd-verifier.md');
+const REFERENCE = read('gsd-core', 'references', 'verifier-own-processes.md');
 const STEP_FILES = {
   'verify-phase-goal.md': read('gsd-core', 'workflows', 'execute-phase', 'steps', 'verify-phase-goal.md'),
   'quick-verification.md': read('gsd-core', 'workflows', 'quick', 'steps', 'quick-verification.md'),
@@ -127,10 +128,30 @@ function orchestratorParagraph(text) {
 }
 
 // ─── Rows 1, 2, 5: Step 7b constraints ───────────────────────────────────
+// The agent states each rule in one line (size cap); the full text is in the
+// lazily read reference. Both copies are pinned.
+
+// The one `- ` item with this title, in the agent's constraints list or in the reference.
+function agentRule(title) {
+  const rule = constraintItems(AGENT).find((item) => title.test(item));
+  assert.ok(rule, `Step 7b constraints must carry ${title}`);
+  return rule;
+}
+function referenceRule(title) {
+  const rule = REFERENCE.split('\n').find((line) => line.startsWith('- ') && title.test(line));
+  assert.ok(rule, `verifier-own-processes.md must carry ${title}`);
+  return rule;
+}
+const PROCESS_TITLE = /Every process you start finishes before you write the verdict/;
+const JOBS_TITLE = /A job named in `<running-jobs>` covers every command that runs it/;
+
+test('the agent reads the reference before its first spot-check (#6627)', () => {
+  agentRule(/Before your first spot-check, Read `@~\/\.claude\/gsd-core\/references\/verifier-own-processes\.md`/);
+});
 
 test('row 1: a process still running when its call returns is waited for or stopped by its own id (#6627)', () => {
-  const rule = constraintItems(AGENT).find((item) => /Every process you start finishes before you write the verdict/.test(item));
-  assert.ok(rule, 'Step 7b constraints must carry the "process finishes before the verdict" rule');
+  assert.match(agentRule(PROCESS_TITLE), /wait for it, or stop it by its own id/);
+  const rule = referenceRule(PROCESS_TITLE);
   assert.match(rule, /wait for it to finish and read its result/);
   assert.match(rule, /stop it by its own id/);
   assert.match(rule, /never a pattern that can match another process/);
@@ -138,17 +159,16 @@ test('row 1: a process still running when its call returns is waited for or stop
 });
 
 test('row 2: a stopped process is recorded as ? SKIP (not run) with a reason (#6627)', () => {
-  const rule = constraintItems(AGENT).find((item) => /Every process you start finishes/.test(item));
-  assert.ok(rule);
-  assert.match(rule, /record that check `\? SKIP \(not run\)` with the reason "stopped before it finished"/);
+  assert.match(agentRule(PROCESS_TITLE), /record `\? SKIP \(not run\)`/);
+  assert.match(referenceRule(PROCESS_TITLE), /record that check `\? SKIP \(not run\)` with the reason "stopped before it finished"/);
   const bullet = classificationBullets(AGENT).find((line) => /\? SKIP \(not run\)/.test(line));
   assert.ok(bullet, 'Step 7b result classification must define "? SKIP (not run)"');
   assert.match(bullet, /route it to human verification \(Step 8\)/);
 });
 
 test('row 5: a job named in <running-jobs> covers every command that runs it (#6627)', () => {
-  const rule = constraintItems(AGENT).find((item) => /A job named in `<running-jobs>` covers every command that runs it/.test(item));
-  assert.ok(rule, 'Step 7b constraints must carry the running-jobs coverage rule');
+  assert.match(agentRule(JOBS_TITLE), /do not run one; record `\? SKIP \(not run\)`/);
+  const rule = referenceRule(JOBS_TITLE);
   assert.match(rule, /a test suite, a single test, a script or any command/);
   assert.match(rule, /the same work over the same files or folders/);
   assert.match(rule, /a test that runs the pipeline counts as running the pipeline/);
@@ -162,8 +182,9 @@ test('row 5: a job named in <running-jobs> covers every command that runs it (#6
 test('row 3: Step 9 precondition forbids a status while a started process runs, ahead of rule 1 (#6627)', () => {
   const preamble = step9Preamble(AGENT);
   assert.match(preamble, /\*\*Precondition \(#6627\):\*\* no process you started is still running/);
-  assert.match(preamble, /Wait for it, or stop it and record its check `\? SKIP \(not run\)` with the reason, before you classify/);
-  assert.match(preamble, /is a human verification item \(Step 8\), so rule 2 below applies/);
+  assert.match(preamble, /wait for it, or stop it and record `\? SKIP \(not run\)` with the reason, before you classify/);
+  assert.match(preamble, /is a human item \(Step 8\), so rule 2 applies/);
+  assert.match(section(AGENT, 'Step 8'), /every `\? SKIP` \/ `\? SKIP \(not run\)` is a human item with its Result reason/);
   const body = section(AGENT, 'Step 9: Determine Overall Status');
   assert.ok(body.indexOf('**Precondition (#6627):**') < body.indexOf('\n1. IF '), 'precondition precedes decision-tree rule 1');
 });
@@ -175,7 +196,7 @@ test('row 4: an exited process follows the unchanged decision tree, rule order 1
     { n: 2, status: 'human_needed' },
     { n: 3, status: 'passed' },
   ]);
-  assert.match(step9Preamble(AGENT), /a process that already finished feeds its result into the tree as usual/);
+  assert.match(REFERENCE, /a process that already finished feeds its result into the decision tree as usual/);
 });
 
 test('row 6: status vocabulary is exactly the writer subset of VERIFICATION_STATUS, adding no value (#6627)', () => {
@@ -184,7 +205,7 @@ test('row 6: status vocabulary is exactly the writer subset of VERIFICATION_STAT
   assert.deepEqual(writer, [VERIFICATION_STATUS.GAPS_FOUND, VERIFICATION_STATUS.HUMAN_NEEDED, VERIFICATION_STATUS.PASSED].sort());
   assert.deepEqual([...templateStatusTokens(AGENT)].sort(), writer, 'agent <output> frontmatter template');
   assert.deepEqual(step9RuleStatuses(AGENT).map((r) => r.status).sort(), writer, 'Step 9 decision-tree statuses');
-  assert.match(step9Preamble(AGENT), /This adds no status value\./);
+  assert.match(step9Preamble(AGENT), /no new status\./);
 });
 
 // ─── Rows 7, 8: the three orchestrator spawn steps ───────────────────────
