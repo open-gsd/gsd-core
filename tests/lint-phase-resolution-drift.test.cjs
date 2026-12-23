@@ -36,6 +36,101 @@ function resolver(body, name = 'locate') {
 
 const FIND = 'return dirs.find((d) => d.startsWith(`${wanted}-`)) ?? null;';
 
+const src = (...lines) => lines.join('\n');
+const hit = (kind, line = 3, symbol = 'locate') => ({ line, symbol, kind });
+
+/** Other ways to pick one phase. Each row is `[source, ...expected]`. */
+const OTHER_PICKS = [
+  [resolver(['const [first] = dirs.filter((d) => d.startsWith(wanted));', 'return first ?? null;']), hit('pick')],
+  [resolver(['let first;', '[first] = dirs.filter((d) => d.startsWith(wanted));', 'return first;']), hit('pick', 4)],
+  [
+    src(
+      'function locate(dir: string, wanted: string) {',
+      '  const [first] = listAllPhaseDirs(dir).value.filter((d) => d.startsWith(wanted));',
+      '  return first;',
+      '}',
+    ),
+    hit('pick', 2),
+  ],
+  [resolver(['let found = null;', 'for (const d of dirs) if (!found && d.startsWith(wanted)) found = d;']), hit('loop-assign', 4)],
+  [resolver(['let found = null;', 'for (const d of dirs) if (d.name === wanted) found = d.name;']), hit('loop-assign', 4)],
+  [resolver(['let found = null;', 'for (const d of dirs) { const full = path.join(phasesDir, d); if (d === wanted) found = full; }']), hit('loop-assign', 4)],
+  [resolver(['let found = null;', 'for (const d of dirs) if (d === wanted) found = `${phasesDir}/${d}`;']), hit('loop-assign', 4)],
+  [resolver(['let found = null;', 'dirs.forEach((d) => { if (d.startsWith(wanted)) found = d; });']), hit('loop-assign', 4)],
+  [resolver(['let found = null;', 'dirs.some((d) => { if (d === wanted) { found = d; return true; } return false; });']), hit('loop-assign', 4)],
+  [resolver(['let found = null;', 'dirs.every((d) => { if (d === wanted) found = d; return !found; });']), hit('loop-assign', 4)],
+  [resolver(['const hits = [];', 'for (const d of dirs) if (d.startsWith(wanted)) hits.push(d);', 'return hits[0] ?? null;']), hit('index', 5)],
+  [resolver(['const hits = [];', 'dirs.forEach((d) => { if (d.startsWith(wanted)) hits.push({ name: d }); });', 'return hits.at(0);']), hit('pick', 5)],
+  [resolver(['const hits = [];', 'for (const d of dirs) hits.push(path.join(phasesDir, d));', 'return hits.find((h) => h.endsWith(wanted));']), hit('pick', 5)],
+  [resolver(['const byKey = new Map(dirs.map((d) => [phaseKeyFromDir(d), d]));', 'return byKey.get(wanted) ?? null;']), hit('pick', 4)],
+  [resolver(['const byKey = Object.fromEntries(dirs.map((d) => [phaseKeyFromDir(d), d]));', 'return byKey[wanted];']), hit('index', 4)],
+  [resolver(['for (const [, d] of dirs.entries()) if (d.startsWith(wanted)) return d;']), hit('loop-return')],
+  [resolver(['for (let i = 0; i < dirs.length; i++) if (dirs[i] === wanted) return dirs[i];']), hit('loop-return')],
+  [src('function locate(root, wanted) {', '  return fs.readdirSync(`${root}/.planning/phases`).find((d) => d === wanted);', '}'), hit('pick', 2)],
+  [src('function locate(planning, wanted) {', "  return fs.readdirSync(planning + '/phases').find((d) => d === wanted);", '}'), hit('pick', 2)],
+  [src('function locate(planning, v, wanted) {', "  return fs.readdirSync(planning + '/' + v + '-phases').find((d) => d === wanted);", '}'), hit('pick', 2)],
+  [src('function locate(planning, wanted) {', "  return fs.readdirSync(path.join(planning, 'phases/')).find((d) => d === wanted);", '}'), hit('pick', 2)],
+  [src('function locate(ctx, wanted) {', '  const { phases } = planningPaths(ctx);', '  return fs.readdirSync(phases).find((d) => d === wanted);', '}'), hit('pick')],
+  [src('function locate(ctx, wanted) {', '  const { phases: where } = planningPaths(ctx);', '  return fs.readdirSync(where).find((d) => d === wanted);', '}'), hit('pick')],
+  [
+    src(
+      "const ROOT_DIR = path.join(process.cwd(), '.planning', 'phases');",
+      'function locate(wanted) {',
+      '  return fs.readdirSync(ROOT_DIR).find((d) => d === wanted);',
+      '}',
+    ),
+    hit('pick'),
+  ],
+  [
+    src(
+      "const ALL = fs.readdirSync(path.join(process.cwd(), '.planning', 'phases'));",
+      'function locate(wanted) {',
+      '  return ALL.find((d) => d === wanted);',
+      '}',
+    ),
+    hit('pick'),
+  ],
+  [src('const m = phaseId.matchPhaseDirs;', 'function locate(dirs, wanted) {', '  return m(dirs, wanted);', '}'), hit('matcher')],
+];
+
+/** Shapes that pick no phase. */
+const NO_PICKS = [
+  // a file inside each directory is collected, not the directory
+  resolver([
+    'const found = [];',
+    'for (const d of dirs) for (const file of plansIn(d)) if (file === wanted) found.push(path.join(phasesDir, d, file));',
+    'if (found.length !== 1) return null;',
+    'return found[0];',
+  ]),
+  resolver(['const found = [];', 'for (const d of dirs) found.push(`${d}/PLAN.md`);', 'return found[0];']),
+  resolver(['let last = null;', "for (const d of dirs) last = path.join(phasesDir, d, 'PLAN.md');"]),
+  // headings are matched against each directory, then one heading is taken
+  resolver([
+    'for (const d of dirs) {',
+    '  const matched = [];',
+    '  for (const heading of headings) { const match = matchSource(d, heading); if (match) matched.push({ heading, match }); }',
+    '  const tied = matched.filter((entry) => !entry.heading.used);',
+    '  claim(d, tied[0]);',
+    '}',
+  ]),
+  src('function latestArchive(milestonesDir) {', "  return fs.readdirSync(milestonesDir).filter((d) => d.endsWith('-phases')).sort().pop();", '}'),
+  src('function latestArchive(planning) {', "  return fs.readdirSync(path.join(planning, 'milestones')).sort().at(-1);", '}'),
+  resolver(['for (let i = 0; i < dirs.length; i++) fs.rmSync(path.join(phasesDir, dirs[i]), { recursive: true });']),
+  resolver(['let total = 0;', 'for (const d of dirs) { total += count(d); if (total > 100) break; }']),
+  resolver(['let seen = 0;', 'for (const d of dirs) { seen = seen + 1; if (seen > 100) break; }']),
+  resolver(['let max = 0;', 'for (const d of dirs) max = Math.max(max, parseInt(d, 10));']),
+  resolver(["let text = '';", 'dirs.forEach((d) => { text = `${text}, ${d}`; });']),
+  resolver(['for (const d of dirs) { let current; current = d; visit(current); }']),
+  src('function firstLink(phasesDir) {', '  return fs.readdirSync(phasesDir, { withFileTypes: true }).find((e) => e.isSymbolicLink());', '}'),
+  src(
+    "const ROOT_DIR = path.join(process.cwd(), '.planning', 'phases');",
+    'function locate(ROOT_DIR, wanted) {',
+    '  return fs.readdirSync(ROOT_DIR).find((d) => d === wanted);',
+    '}',
+  ),
+];
+// rows:end
+
 /** `found` is free text, so it is checked for presence and then dropped. */
 function shape(records) {
   return records.map(({ found, ...rest }) => {
@@ -111,7 +206,7 @@ describe('#7254 phase-resolution drift lint: what is reported', () => {
       { source: resolver(['return dirs.filter((d) => d.includes(wanted)).pop() ?? null;']), expected: one('pick') },
       { source: resolver(['return dirs.findLast((d) => d.includes(wanted)) ?? null;']), expected: one('pick') },
       { source: resolver(['const at = dirs.findIndex((d) => d.includes(wanted));', 'return at < 0 ? null : dirs[at];']), expected: [...one('pick'), ...one('index', 4)] },
-      { source: resolver(['for (let i = 0; i < dirs.length; i++) if (dirs[i] === wanted) return "found";', 'return null;']), expected: one('index') },
+      { source: resolver(['for (let i = 0; i < dirs.length; i++) if (dirs[i] === wanted) return dirs[i];', 'return null;']), expected: one('loop-return') },
       {
         source: resolver(['for (const d of dirs) if (d.split("-")[0] === wanted) return d;', 'return null;']),
         expected: one('loop-return'),
@@ -159,6 +254,12 @@ describe('#7254 phase-resolution drift lint: what is reported', () => {
       },
     ];
     for (const { source, expected } of cases) {
+      assert.deepEqual(scanSource(source), expected, source);
+    }
+  });
+
+  test('a pick written another way is reported', () => {
+    for (const [source, ...expected] of OTHER_PICKS) {
       assert.deepEqual(scanSource(source), expected, source);
     }
   });
@@ -227,6 +328,12 @@ describe('#7254 phase-resolution drift lint: what is reported', () => {
 });
 
 describe('#7254 phase-resolution drift lint: what is not reported', () => {
+  test('shapes that pick no phase are not reported', () => {
+    for (const source of NO_PICKS) {
+      assert.deepEqual(scanSource(source), [], source);
+    }
+  });
+
   test('enumerations and sweeps are not reported', () => {
     const cases = [
       [
@@ -301,7 +408,7 @@ describe('#7254 phase-resolution drift lint: what is not reported', () => {
 describe('#7254 phase-resolution drift lint: owners and exemptions', () => {
   test('an exemption covers one function only', () => {
     const source = [resolver([FIND], 'dirsForPhase'), resolver([FIND], 'neighbour')].join('\n');
-    const exemptions = [{ file: 'src/alpha.cts', symbol: 'dirsForPhase', reason: 'pairs every declared phase' }];
+    const exemptions = [{ file: 'src/alpha.cts', symbol: 'dirsForPhase', kind: 'pick', reason: 'pairs every declared phase' }];
 
     for (const owner of ['src/phase-locator.cts', 'src/phase-id.cts']) {
       assert.deepEqual(scanSource(source, owner), [], owner);
@@ -315,10 +422,19 @@ describe('#7254 phase-resolution drift lint: owners and exemptions', () => {
     ]);
   });
 
+  test('an exemption covers one kind of hit only', () => {
+    const source = resolver(['matchPhaseDirs(dirs, wanted);', FIND], 'dirsForPhase');
+    const exemptions = [{ file: 'src/alpha.cts', symbol: 'dirsForPhase', kind: 'matcher', reason: 'pairs every declared phase' }];
+
+    assert.deepEqual(scanSource(source, 'src/alpha.cts', { exemptions }), [
+      { line: 4, symbol: 'dirsForPhase', kind: 'pick' },
+    ]);
+  });
+
   test('an unused exemption fails the lint', (t) => {
     const dir = plantRepo(t, { 'src/alpha.cts': resolver([FIND], 'dirsForPhase') });
-    const used = { file: 'src/alpha.cts', symbol: 'dirsForPhase', reason: 'pairs every declared phase' };
-    const unused = { file: 'src/alpha.cts', symbol: 'gone', reason: 'was removed' };
+    const used = { file: 'src/alpha.cts', symbol: 'dirsForPhase', kind: 'pick', reason: 'pairs every declared phase' };
+    const unused = { file: 'src/alpha.cts', symbol: 'gone', kind: 'pick', reason: 'was removed' };
 
     assert.deepEqual(shape(lint().scanRepo(dir, { exemptions: [used] })), []);
     assert.deepEqual(shape(lint().scanRepo(dir, { exemptions: [used, unused] })), [
@@ -345,7 +461,7 @@ describe('#7254 phase-resolution drift lint: failure and repository scans', () =
   test('the repository is at a zero baseline', () => {
     const { scanRepo, EXEMPTIONS } = lint();
     for (const entry of EXEMPTIONS) {
-      for (const key of ['file', 'symbol', 'reason']) {
+      for (const key of ['file', 'symbol', 'kind', 'reason']) {
         assert.equal(typeof entry[key], 'string', `${key} of ${JSON.stringify(entry)}`);
         assert.notEqual(entry[key].trim(), '', `${key} of ${JSON.stringify(entry)}`);
       }
