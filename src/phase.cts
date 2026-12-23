@@ -3125,11 +3125,7 @@ function cmdPhaseInsert(
     platformEnsureDir(dirPath);
     platformWriteSync(path.join(dirPath, '.gitkeep'), '');
 
-    platformWriteSync(
-      roadmapPath,
-      updatedContent,
-      bracketContext ? { preserveFencedMarkdownStructure: true } : undefined,
-    );
+    platformWriteSync(roadmapPath, updatedContent);
     return { decimalPhase: _decimalPhase, dirName: _dirName, roadmapEntry, progressTable, executionOrder };
   });
 
@@ -5253,8 +5249,7 @@ function updateRoadmapAfterBracketPhaseRemoval(
       ctx,
     );
 
-    const bracketNormalization = { preserveFencedMarkdownStructure: true } as const;
-    platformWriteSync(roadmapPath, content, bracketNormalization);
+    platformWriteSync(roadmapPath, content);
     // platformWriteSync's own markdown normalization (_normalizeMd) inserts
     // blank lines around headings/fences/lists and collapses runs of 3+
     // blank lines, so a KEPT line's position here can shift from its
@@ -5280,7 +5275,7 @@ function updateRoadmapAfterBracketPhaseRemoval(
       }
     }
     return {
-      updated: contentChangedAfterNormalize(roadmapPath, originalContent, content, bracketNormalization),
+      updated: contentChangedAfterNormalize(roadmapPath, originalContent, content),
       roadmapLinesRewritten,
       referencesLeftUntouched,
     };

@@ -54,6 +54,6 @@ and record the result: `planner-verify-command-validation.md`. The contract abov
 ## Where the failing direction comes from
 
 Prefer the signal the tool actually emits over one you imagine. When
-`prior_verify_commands` supplies a command a prior phase already proved, the failure signal that
-command produces is the one to state — you have seen its output. When you author a new command,
+`prior_verify_commands` supplies a command with `ran: true`, state the failure signal that
+command produces. When you author a new command,
 name the signal from the tool's documented output shape, not from a guess about it.

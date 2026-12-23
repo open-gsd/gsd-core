@@ -105,7 +105,7 @@ When `CONTEXT_WINDOW >= 500000`, the planner prompt includes the 3 most recent p
 
 **#2401:** `prior_verify_commands` is never gated on `CONTEXT_WINDOW`; surface it at every context window. Rationale: `gsd-core/workflows/plan-phase/detail/elaboration.md` § 2401.
 
-Parse JSON for: `researcher_model`, `planner_model`, `checker_model`, `research_enabled`, `plan_checker_enabled`, `nyquist_validation_enabled`, `commit_docs`, `text_mode`, `phase_found`, `phase_dir`, `project_root` (`PROJECT_ROOT`), `phase_number`, `phase_name`, `phase_slug`, `padded_phase`, `has_research`, `has_context`, `has_reviews`, `has_plans`, `plan_count`, `phase_status` (#3569), `planning_exists`, `roadmap_exists`, `phase_req_ids`, `response_language`, `granularity`, `prior_verify_commands` (#2401 — array of `{phase, plan, task, command}`, possibly empty; emitted at every context window), `threat_id_duplicates` + `threat_id_duplicate_count` (#4683 — cross-plan threat-ID collisions; consumed at step 5.55), `advisor_notice` (print verbatim if set).
+Parse JSON for: `researcher_model`, `planner_model`, `checker_model`, `research_enabled`, `plan_checker_enabled`, `nyquist_validation_enabled`, `commit_docs`, `text_mode`, `phase_found`, `phase_dir`, `project_root` (`PROJECT_ROOT`), `phase_number`, `phase_name`, `phase_slug`, `padded_phase`, `has_research`, `has_context`, `has_reviews`, `has_plans`, `plan_count`, `phase_status` (#3569), `planning_exists`, `roadmap_exists`, `phase_req_ids`, `response_language`, `granularity`, `prior_verify_commands` (#2401 — array of `{phase, plan, task, command, ran}`, possibly empty; emitted at every context window), `threat_id_duplicates` + `threat_id_duplicate_count` (#4683 — cross-plan threat-ID collisions; consumed at step 5.55), `advisor_notice` (print verbatim if set).
 
 **#2517:** omit the `model=` param from an `Agent()` call when its `researcher`/`planner`/`checker`_model is `"inherit"` or empty — passing `model=""` 404s on non-Claude runtimes; omitting inherits the orchestrator model (mirrors execute-phase).
 
@@ -786,15 +786,14 @@ ${CONTEXT_WINDOW >= 500000 ? `
 ` : ''}
 </required_reading>
 ${prior_verify_commands.length > 0 ? `
-<proven_verify_commands>
-**Verify commands the previous phase actually ran (#2401) — reuse before re-deriving.** These
-are the `<automated>` commands from the nearest prior phase that had any. They resolved from
-the executor's cwd in a real run, so a path here is grounded evidence, not a guess. When this
-phase's build/test story is the same, **copy the command verbatim**; do not re-derive a
-directory.
+<prior_verify_commands>
+**Verify commands from the nearest prior phase that had any (#2401).** `[ran]` (`ran: true`): its
+plan completed; reuse it when the build/test story is the same.
+`[not run]` (`ran: false`): no run on record, an unverified example to check and adapt. Either way,
+re-root an absolute path; never copy it.
 
-{For each entry in \`prior_verify_commands\`: \`- Phase {phase} · {task}: \\\`{command}\\\`\`}
-</proven_verify_commands>
+{For each entry in \`prior_verify_commands\`: \`- [ran|not run] Phase {phase} · {task}: \\\`{command}\\\`\`}
+</prior_verify_commands>
 ` : ''}
 ${API_SURFACE_PATH ? `
 <intel_surface_hint>

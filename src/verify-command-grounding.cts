@@ -33,6 +33,14 @@ import { tryWithinRootLexical } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-id.cjs is an export= CommonJS module
 import phaseIdMod = require('./phase-id.cjs');
 const { stripProjectCodePrefix, extractPhaseToken, comparePhaseNum } = phaseIdMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7131: plan-scan.cjs is an export= CommonJS module
+import scanPhasePlans = require('./plan-scan.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7131: core-utils.cjs is an export= CommonJS module
+import coreUtilsMod = require('./core-utils.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7131: plan-dependency-graph.cjs is an export= CommonJS module
+import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
+const { countMatchedSummaries } = coreUtilsMod;
+const { isSummaryFileCompleted } = planDependencyGraphMod;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -108,6 +116,8 @@ interface HarvestedCommand {
   plan: string;
   task: string;
   command: string;
+  /** #7131: the plan completed (`isSummaryFileCompleted`); not that the command passed. */
+  ran: boolean;
 }
 
 interface HarvestResult {
@@ -1058,7 +1068,10 @@ function harvestPriorVerifyCommands(options: HarvestOptions): HarvestResult {
       continue;
     }
 
-    const seen = new Set<string>();
+    const runSummaries = scanPhasePlans(phaseDirPath).summaryFiles.filter((f) =>
+      isSummaryFileCompleted(path.join(phaseDirPath, f)),
+    );
+    const seen = new Map<string, number>();
     const found: HarvestedCommand[] = [];
     for (const file of planFiles) {
       let text: string;
@@ -1068,15 +1081,20 @@ function harvestPriorVerifyCommands(options: HarvestOptions): HarvestResult {
         readErrors.push(toMessage(err));
         continue;
       }
+      const ran = countMatchedSummaries([file], runSummaries) > 0;
       for (const cmd of extractAutomatedCommands(text)) {
-        if (seen.has(cmd.command)) continue;
-        seen.add(cmd.command);
-        found.push({
+        const at = seen.get(cmd.command);
+        // Deduped in first-seen order; a later run plan's record replaces an unrun one.
+        if (at !== undefined && (found[at].ran || !ran)) continue;
+        const entry = {
           phase: candidate.token,
           plan: path.join(phaseDirPath, file),
           task: cmd.task,
           command: cmd.command,
-        });
+          ran,
+        };
+        if (at !== undefined) found[at] = entry;
+        else seen.set(cmd.command, found.push(entry) - 1);
       }
     }
 
