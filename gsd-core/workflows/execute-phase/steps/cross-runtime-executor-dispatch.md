@@ -12,7 +12,7 @@ answer, taken in `per-plan-worktree-gate.md` Part 2 (the `PLAN_DISPATCH=` line):
 
 When the plan's answer is `orchestrator-worktree` and the phase-level `ISOLATION` is not, dispatch THIS
 plan through the `orchestrator-worktree` block of `executor-isolation-dispatch.md` (create the worktree,
-call `dispatch-isolation --phase --plan --cwd-target --prompt` for the exec, spawn, record, reconcile).
+call `dispatch-isolation --phase --plan --cwd-target --prompt-file` for the exec, spawn (with `exec.stdinFile` as stdin when set), record, reconcile).
 Other plans in the wave keep the phase-level dispatch. When `fallback` is non-null the route has printed
 one advisory line and the plan takes the host's own dispatch: follow the phase-level dispatch unchanged.
 Read only `executorRuntime` and `fallback` from the plan's answer; its `isolation` can be a held `none`
