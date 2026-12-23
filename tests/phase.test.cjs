@@ -19951,6 +19951,59 @@ ${HEADER}
     assert.equal(result.has_warnings, true);
   });
 
+  // The milestone-grouped layout: the `## Progress` section sits outside every milestone window.
+  const OLD_ROWS = [['1. A', 'v4.0'], ['9. Nine', 'v5.0']];
+  const groupedRoadmap = (withColumn, rows) => {
+    write(`# Roadmap\n\n## v4.0 Current (In Progress)\n\n${BASE_LIST.join('\n')}\n\n### Phase 3: C\n**Goal**: c\n**Plans**: 1 plans\n\n`
+      + '## v5.0 Later (Planned)\n\n- [ ] **Phase 9: Nine**\n\n### Phase 9: Nine\n\n## Progress\n\n'
+      + `| Phase |${withColumn ? ' Milestone |' : ''} Plans Complete | Status | Completed |\n|---|${withColumn ? '---|' : ''}---|---|---|\n`
+      + `${rows.map(([p, m]) => `| ${p} |${withColumn ? ` ${m} |` : ''} 1/1 | Complete | 2026-01-01 |`).join('\n')}\n`);
+    fs.writeFileSync(planning('STATE.md'), '---\nmilestone: v4.0\n---\n# State\n\n**Current Phase:** 03\n**Status:** Executing\nProgress: [----------] 0%\n');
+  };
+  const phaseColumn = () => tableRows().map((l) => cells(l)[0]);
+  const run = (command) => {
+    const r = runGsdTools(command, dir);
+    assert.ok(r.success, r.error);
+    return JSON.parse(r.output);
+  };
+
+  for (const withColumn of [true, false]) {
+    const layout = withColumn ? 'with a Milestone column' : 'without a Milestone column';
+    const newRow = (name, ...rest) => [name, ...(withColumn ? ['v4.0'] : []), ...rest];
+
+    test(`[grouped] complete, table ${layout}: the missing row is appended and the old rows are unchanged`, () => {
+      groupedRoadmap(withColumn, OLD_ROWS);
+      const oldRows = tableRows();
+      assert.equal(complete('3').result.progress_table, 'updated');
+      assert.deepEqual(phaseColumn(), ['1. A', '3. C', '9. Nine']);
+      assert.deepEqual(cells(tableRows()[1]), newRow('3. C', '1/1', 'Complete', TODAY));
+      assert.deepEqual([tableRows()[0], tableRows()[2]], oldRows);
+    });
+
+    test(`[grouped] insert and add, table ${layout}: each new phase gets a row`, () => {
+      groupedRoadmap(withColumn, OLD_ROWS);
+      assert.equal(run('phase insert 3 Gate').progress_table, 'updated');
+      assert.equal(run('phase add Extra').progress_table, 'updated');
+      assert.deepEqual(phaseColumn(), ['1. A', '3.1. Gate', '4. Extra', '9. Nine']);
+      assert.deepEqual(cells(tableRows()[1]), newRow('3.1. Gate', '0/0', 'Not started', '-'));
+    });
+  }
+
+  test('[grouped] an older milestone\'s row with the same number is not the phase\'s row and is not rewritten', () => {
+    groupedRoadmap(true, [['3. Old', 'v3.0'], ...OLD_ROWS]);
+    const older = tableRows()[0];
+    assert.equal(complete('3').result.progress_table, 'updated');
+    assert.equal(tableRows()[0], older);
+    assert.deepEqual(phaseColumn(), ['3. Old', '1. A', '3. C', '9. Nine']);
+  });
+
+  test('[grouped] control: a phase whose row exists outside the milestone window is left as written', () => {
+    groupedRoadmap(true, [...OLD_ROWS, ['3. C', 'v4.0']]);
+    const before = tableRows();
+    assert.ok(!('progress_table' in complete('3').result));
+    assert.deepEqual(tableRows(), before);
+  });
+
   // The readers count `3-01. C` as phase 3 under the default convention (`leadingInteger`); the writers' row finder does not
   // find it. The phase has its row, so none is appended: a second row would list phase 3 twice.
   test('[negative] a row the readers count as the phase but the writers cannot find is not duplicated; the row is reported as not updated', () => {

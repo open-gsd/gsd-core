@@ -271,7 +271,7 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # roadmap_entry says which ("checklist" | "progress_table" | "none")
 # (#6506) beside a checklist entry they also add the phase's Progress table row and its execution-order
 # entry; `progress_table` and `execution_order` each report "updated" or "not updated" (a milestone-grouped
-# table, no table, an order line that is not a plain id list); the new row is indented like the row
+# table that cannot name the milestone (see `phase complete` below), no table, an order line that is not a plain id list); the new row is indented like the row
 # above it, and padded to the cell widths when the table is column-aligned
 
 # Remove phase, renumber subsequent
@@ -294,8 +294,12 @@ node gsd-tools.cjs phase remove <phase> [--force]
 # (#6643) A phase with no Progress table row (an insert from before #6506, a hand-edited ROADMAP.md) gets one,
 # in phase order and in the table's own id spelling, named from the phase's checklist entry (else its `### Phase N:`
 # heading, with tags such as `(INSERTED)` stripped, else its directory slug), with its plan count (under `Plans
-# Complete`, or a bare `Plans` column when the header has no `Plans Complete`), `Complete` and today's date, padded to the cell widths of a column-aligned table (a name wider than its column widens the column: the header, the delimiter row and every row are re-padded to match); `progress_table` is "updated" then. When the table cannot take a row (milestone-grouped,
-# malformed) `progress_table` is "not updated" and `warnings[]` names the phase. `progress_table` is absent when the
+# Complete`, or a bare `Plans` column when the header has no `Plans Complete`), `Complete` and today's date, padded to the cell widths of a column-aligned table (a name wider than its column widens the column: the header, the delimiter row and every row are re-padded to match); `progress_table` is "updated" then. A milestone-grouped table (a `Milestone` column), also under a `## Progress` section outside every milestone section,
+# takes the row with the current milestone in that column, ordered among that milestone's rows; rows of other milestones are
+# neither matched nor rewritten. An existing row in a section outside every milestone section is left as written.
+# When the table cannot take a row (milestone-grouped where ROADMAP.md has no section for the current milestone, the
+# phase is not in it, or `Phase` is not the first column;
+# or malformed) `progress_table` is "not updated" and `warnings[]` names the phase. `progress_table` is absent when the
 # phase's row already existed (and the writers found it) or the ROADMAP.md has no Progress table. A row counts as the phase's row in any of the
 # spellings the readers count: `N`, `N.`, `N:`, `Phase N`, `Phase N.`, `Phase N:`, each optionally followed by a name
 # (`roadmap update-plan-progress` finds the row by the same spellings). The readers also count a `N-NN` cell under a convention without `-NN` ids as phase `N` (`3-01. C` is phase 3 under the default convention, `leadingInteger`); the writers cannot find such a cell, so `phase complete 3` appends no second row, leaves the row as written, reports `progress_table` "not updated" and `warnings[]` names the row. The row is ordered by phase id under the
