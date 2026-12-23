@@ -33,6 +33,7 @@ const {
   phaseNumberTokenSource,
   phaseKeyFromToken,
   phaseKeyFromDir,
+  phaseKeyFromProse,
   phaseHeadingPrefixSrcFor,
   PHASE_HEADING_BASELINE,
   isSentinelPhaseId,
@@ -7483,10 +7484,17 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   let _highestIncompletePhaseNum: string | null = null;
   let highestIncompletePhaseplanCount = 0;
   let _highestIncompletePhaseSummaryCount = 0;
+  // #7205: the phase STATE.md names owns Total Plans in Phase; body first, as sync lets the body win.
+  const body = stripFrontmatter(content);
+  const namedPhase = resolveCurrentPhaseId({}, body, syncConvention, directoryContext)
+    ?? resolveCurrentPhaseId(existingSyncFm, body, syncConvention, directoryContext);
+  const currentKey = phaseKeyFromProse(namedPhase, directoryContext, syncConvention);
+  let currentPhasePlanCount: number | null = null;
 
   for (const dir of entries) {
     const dirPath = path.join(phasesDir, dir);
     const { planCount: plans, summaryCount: summaries } = scanPhasePlans(dirPath);
+    if (plans > 0 && phaseKeyFromDir(dir, syncConvention, directoryContext) === currentKey) currentPhasePlanCount = plans;
     totalDiskPlans += plans;
     totalDiskSummaries += summaries;
     // ADR-3180 §7.4 (#3186, #2957 disk-strict): route through the single
@@ -7608,7 +7616,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
 
   const syncResult = transitionCore(
     modified,
-    { kind: 'sync', totalPlansInPhase: highestIncompletePhase ? highestIncompletePhaseplanCount : null, percent },
+    { kind: 'sync', totalPlansInPhase: currentPhasePlanCount ?? (highestIncompletePhase ? highestIncompletePhaseplanCount : null), percent },
     { clock: realClock },
   );
   modified = syncResult.content;
