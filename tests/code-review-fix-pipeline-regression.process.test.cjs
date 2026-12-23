@@ -73,7 +73,8 @@ function stepFence(src, name) {
   assert.fail(`step "${name}" carries no bash fence`);
 }
 const laneSandbox = require('./helpers/lane-sandbox.cjs');
-// The helper loads lane-evidence.cjs (new in this PR) so a tree without it still loads this file.
+// The helper loads lane-evidence.cjs only if it exists, so a tree without that module still loads
+// this file and fails case by case, not at require.
 const { persistLaneEvidence, readLaneEvidence } = laneSandbox.laneEvidence;
 const {
   createTempDir, createTempGitProject, cleanup, TOOLS_PATH, runGsdTools,
@@ -177,7 +178,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
   });
 
   test(
-    'T6b — the cleanup fence, EXECUTED: removes on clean, retains on anything else (real bash)',
+    'T6b — the cleanup fence, EXECUTED: removes on clean, retains on anything else (real bash, node)',
     { skip: BASH_SKIP }, () => {
     // The behavioural half of T6, and the one that survives a branch inversion. Drives the shipped
     // fence in both directions against real files, so an inverted condition fails here rather than
@@ -307,7 +308,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     fail: ' return 1; }',
   };
 
-  test('T6c — #5506: retained backups are COMMITTED when COMMIT_DOCS=true, left alone when false (real bash, git)',
+  test('T6c — #5506: retained backups are COMMITTED when COMMIT_DOCS=true, left alone when false (real bash, git, node)',
     { skip: BASH_SKIP }, (t) => {
     // A non-clean --auto run retains <NN>-REVIEW(-FIX).iterN.md. Untracked, they leave a dirty tree
     // that /gsd-ship's clean-tree preflight refuses. Execute the shipped fence against a real repo.
@@ -408,7 +409,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
 
   test(
     'T6d — #5506: a converged run removes every backup; with COMMIT_DOCS=true it commits the '
-      + 'removal of tracked ones, and nothing else (real bash, git)',
+      + 'removal of tracked ones, and nothing else (real bash, git, node)',
     { skip: BASH_SKIP }, (t) => {
     // A degraded run commits its backups, so a later converged run may find them tracked. Deleting
     // them without a commit leaves ` D` entries that /gsd-ship refuses (maintainer ruling, 11-11).
@@ -477,7 +478,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
   });
 
   test(
-    'T6e — #5506: only .iter<digits>.md files are backups (.iter2x.md, .iter2-notes.md are not) (real bash, git)',
+    'T6e — #5506: only .iter<digits>.md files are backups (.iter2x.md, .iter2-notes.md are not) (real bash, git, node)',
     { skip: BASH_SKIP }, (t) => {
     const notes = ['01-REVIEW.iter2x.md', '01-REVIEW.iter2-notes.md'];
     const degraded = seedBackupRepo(t, 'gsd-5506-glob-d-', 'issues_found', false);
@@ -496,7 +497,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     );
   });
 
-  test('T6f — #5506: nullglob is restored to the caller state (real bash, git)', { skip: BASH_SKIP }, (t) => {
+  test('T6f — #5506: nullglob is restored to the caller state (real bash, git, node)', { skip: BASH_SKIP }, (t) => {
     // The probe reports the state as its exit code: 3 = on, 4 = off.
     const post = 'if shopt -q nullglob; then exit 3; else exit 4; fi';
     const dir = seedBackupRepo(t, 'gsd-5506-shopt-', 'clean', true);
@@ -508,7 +509,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
   // Skips where zsh is absent: the lane that provides it is the macOS runner. The fence is run by
   // whatever shell the agent host has; the maintainer's zsh reproduction is a
   // bare `shopt` (rc 127 under set -e) and, with no backup, `no matches found`.
-  test('T6g — #5506: the cleanup fence runs under zsh (real zsh, git)',
+  test('T6g — #5506: the cleanup fence runs under zsh (real zsh, git, node)',
     { skip: ZSH_SKIP }, (t) => {
     const zsh = { interpreter: 'zsh', body: ' return 1; }' };
     const backups = ['01-REVIEW.iter2.md', '01-REVIEW-FIX.iter2.md'];
@@ -536,7 +537,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
 
   // The fence builds its paths from REVIEW_PATH: a space, a non-ASCII byte and a newline must
   // survive each quoted expansion (CONTRIBUTING.md: paths with spaces, Unicode or newlines).
-  test('T6k — #5506: the cleanup fence handles a directory with a space, non-ASCII or newline (real bash, git)',
+  test('T6k — #5506: the cleanup fence handles a directory with a space, non-ASCII or newline (real bash, git, node)',
     { skip: BASH_SKIP }, (t) => {
     const backup = '01-REVIEW.iter2.md';
     const degraded = seedBackupRepo(t, 'gsd 5506 späce-d-', 'issues_found', false);
@@ -620,7 +621,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
 
   // The stub is only worth its place if cmdCommit does what it does: run both over the same
   // scenarios and compare the printed token, the files in HEAD and the working-tree status.
-  test('T6i — #5506: the commit stub behaves like the real `query commit` CLI (real bash, git)',
+  test('T6i — #5506: the commit stub behaves like the real `query commit` CLI (real bash, git, node)',
     { skip: BASH_SKIP }, (t) => {
     const A = '01-REVIEW.iter2.md';
     const B = '01-REVIEW-FIX.iter2.md';
@@ -732,7 +733,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
   // missing, else a tracked rewritten REVIEW.md stays dirty and /gsd-ship asks to commit or
   // stash. The fence is EXECUTED with a stub gsd_run that records its argv.
   test('T7 — commit_fix_report EXECUTED: --auto REVIEW.md committed ' +
-    'when fix report is invalid/missing/valid (real bash, node)', { skip: BASH_SKIP }, (t) => {
+    'when fix report is invalid/missing/valid (real bash, git, node)', { skip: BASH_SKIP }, (t) => {
     const src = fs.readFileSync(WORKFLOW_PATH, 'utf8');
     const fence = stepFence(src, 'commit_fix_report');
 
@@ -1207,7 +1208,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
     ['---', 'status: all_fixed', `findings_in_scope: ${value}`, 'fixed: 0', 'skipped: 0', '---', '', 'body'].join(eol);
 
   test(
-    'boundary: 0 proves zero scope, 1 and -1 do not, 00 is zero, CRLF is honored (real bash)',
+    'boundary: 0 proves zero scope, 1 and -1 do not, 00 is zero, CRLF is honored (real bash, node)',
     { skip: BASH_SKIP }, () => {
     assert.strictEqual(probe(report('0')).verdict, 'yes', 'limit: 0 in scope');
     assert.strictEqual(probe(report('1')).verdict, 'no', 'limit+1: 1 in scope');
@@ -1216,7 +1217,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
     assert.strictEqual(probe(report('0', '\r\n')).verdict, 'yes', 'a CRLF report is read the same');
   });
 
-  test('never proves zero from unusable input (real bash)', { skip: BASH_SKIP }, () => {
+  test('never proves zero from unusable input (real bash, node)', { skip: BASH_SKIP }, () => {
     assert.strictEqual(probe(report('')).verdict, 'no', 'blank value');
     assert.strictEqual(probe(report('none')).verdict, 'no', 'non-numeric value');
     assert.strictEqual(probe(['---', 'status: all_fixed', '---'].join('\n')).verdict, 'no', 'absent key');
@@ -1229,7 +1230,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
     assert.strictEqual(hostile.pwned, false, 'and is never executed');
   });
 
-  test('property: zero scope iff findings_in_scope is zero (real bash)', { skip: BASH_SKIP }, () => {
+  test('property: zero scope iff findings_in_scope is zero (real bash, node)', { skip: BASH_SKIP }, () => {
     fc.assert(
       fc.property(fc.nat({ max: 5000 }), (n) => probe(report(String(n))).verdict === (n === 0 ? 'yes' : 'no')),
       { numRuns: 25 },
@@ -1237,7 +1238,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
   });
 
   test(
-    'the fix summary does not claim resolution when nothing was in scope (real bash)',
+    'the fix summary does not claim resolution when nothing was in scope (real bash, node)',
     { skip: BASH_SKIP }, () => {
     const region = stepRegion(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'present_results').replace(/\r\n/g, '\n');
     const lines = region.split('\n');
@@ -1337,7 +1338,7 @@ describe('#5876 — gsd-code-fixer cleanup fast-forwards the worktree that owns 
 
   for (const rel of FIXER_COPIES) {
     describe(rel, { skip: BASH_SKIP }, () => {
-      test('from a linked worktree, the fixes land on $branch and the main checkout is untouched (real bash, git)', () => {
+      test('from a linked worktree, the fixes land on $branch and the main checkout is untouched (real bash, git, node)', () => {
         const f = fixture();
         try {
           const r = run(rel, f.featureWt, f.phaseDir, f.featureWt);
@@ -1348,7 +1349,7 @@ describe('#5876 — gsd-code-fixer cleanup fast-forwards the worktree that owns 
         } finally { cleanup(f.base); }
       });
 
-      test('the fixer worktree is placed inside the session checkout, also when started from a subdirectory (real bash, git)', () => {
+      test('the fixer worktree is placed inside the session checkout, also when started from a subdirectory (real bash, git, node)', () => {
         const f = fixture();
         try {
           const sub = path.join(f.featureWt, 'src', 'deep');
@@ -1363,7 +1364,7 @@ describe('#5876 — gsd-code-fixer cleanup fast-forwards the worktree that owns 
         } finally { cleanup(f.base); }
       });
 
-      test('with no worktree holding $branch, nothing is merged, the temp branch is preserved and the warning says so (real bash, git)', () => {
+      test('with no worktree holding $branch, nothing is merged, the temp branch is preserved and the warning says so (real bash, git, node)', () => {
         const f = fixture();
         try {
           const r = run(rel, f.featureWt, f.phaseDir, f.featureWt, 'git -C "$FEATURE_WT" checkout -q --detach');
@@ -1375,7 +1376,7 @@ describe('#5876 — gsd-code-fixer cleanup fast-forwards the worktree that owns 
         } finally { cleanup(f.base); }
       });
 
-      test('from the primary checkout, the outcome is unchanged (real bash, git)', () => {
+      test('from the primary checkout, the outcome is unchanged (real bash, git, node)', () => {
         const f = fixture();
         try {
           const r = run(rel, f.repo, f.phaseDir, f.featureWt);
@@ -1386,7 +1387,7 @@ describe('#5876 — gsd-code-fixer cleanup fast-forwards the worktree that owns 
         } finally { cleanup(f.base); }
       });
 
-      test('a diverged $branch preserves the temp branch and the warning names the branch and its worktree (real bash, git)', () => {
+      test('a diverged $branch preserves the temp branch and the warning names the branch and its worktree (real bash, git, node)', () => {
         const f = fixture();
         try {
           const r = run(rel, f.featureWt, f.phaseDir, f.featureWt, 'git -C "$FEATURE_WT" commit -q --allow-empty -m concurrent');

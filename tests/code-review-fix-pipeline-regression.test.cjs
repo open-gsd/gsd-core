@@ -12,7 +12,8 @@ const path = require('node:path');
 const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { stepRegion } = require('./helpers/workflow-step.cjs');
 const laneSandbox = require('./helpers/lane-sandbox.cjs');
-// The helper loads lane-evidence.cjs (new in this PR) so a tree without it still loads this file.
+// The helper loads lane-evidence.cjs only if it exists, so a tree without that module still loads
+// this file and fails case by case, not at require.
 const { persistLaneEvidence, readLaneEvidence, laneStatePath } = laneSandbox.laneEvidence;
 const { createTempDir, cleanup, runGsdToolsCaptured } = require('./helpers.cjs');
 
@@ -118,11 +119,16 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
 
 describe('#5019 — --auto re-review keeps the external reviewer lane evidence', () => {
   // The child env of a verb run: HOME and every temp dir inside `dir`. The in-process verb run
-  // still merges ambient GSD_* keys back in (tests/helpers.cjs runGsdToolsCaptured). An ambient
-  // GIT_CEILING_DIRECTORIES sends the verb's project lookup to `git rev-parse`, so it is unset for
-  // the test and restored after it.
+  // still merges ambient GSD_* keys back in (tests/helpers.cjs runGsdToolsCaptured). Any one of
+  // the git discovery variables (GIT_DISCOVERY_ENV in src/project-context.cts, not exported) sends
+  // the verb's project lookup to `git rev-parse`, so all are unset for the test and restored after.
   const hermeticTmp = (t, dir) => {
-    setEnvForTest(t, { GIT_CEILING_DIRECTORIES: undefined });
+    setEnvForTest(t, {
+      GIT_CEILING_DIRECTORIES: undefined,
+      GIT_DISCOVERY_ACROSS_FILESYSTEM: undefined,
+      GIT_CONFIG_COUNT: undefined,
+      GIT_CONFIG_PARAMETERS: undefined,
+    });
     return isolatedEnv({ home: dir, override: { TMPDIR: dir, TEMP: dir, TMP: dir } });
   };
   // The typed `reason` of a verb's JSON error; a non-JSON stderr fails with the argv and raw text.
