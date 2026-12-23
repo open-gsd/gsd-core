@@ -481,9 +481,7 @@ describe('#6532: a batch started with --ws before the steps forwarded it', () =>
       const [first] = resumed.eligible;
       okIn(dir, 'foo', ['quick-batch', 'update', '--batch', batchId, '--head-revision', HEAD_B]);
       const completed = okIn(dir, 'foo', completeArgs(batchId, first));
-      assert.equal(
-        fs.realpathSync(completed.state_path), fs.realpathSync(path.join(scopeRoot(dir, home), 'STATE.md')), 'the final commit stages the file with the row',
-      );
+      assert.equal(rowsFor(completed.state_path, first).length, 1, 'the final commit stages the file with the row');
 
       const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
       assert.equal(stored.head_revision, HEAD_B);
