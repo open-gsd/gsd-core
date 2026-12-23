@@ -76,8 +76,8 @@ interface RouteStateCommandOptions {
 function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateCommandOptions): void {
   const parsePlans = (plans: string | null | undefined): number | null => {
     const parsedPlans = plans == null ? null : Number.parseInt(plans, 10);
-    if (plans != null && Number.isNaN(parsedPlans)) {
-      error('Invalid --plans value. Expected an integer.');
+    if (parsedPlans !== null && (Number.isNaN(parsedPlans) || parsedPlans < 0)) {
+      error('Invalid --plans value. Expected a non-negative integer.');
       return null;
     }
     return parsedPlans;
