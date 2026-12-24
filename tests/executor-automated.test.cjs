@@ -484,6 +484,74 @@ describe('#6216: what reading the command as shell adds', POSIX_ONLY, () => {
   ], /^cannot be read as shell: nested more than 64 deep/);
 });
 
+describe('#6216: Windows paths, in the spelling Git Bash uses and with a drive letter', { skip: !WINDOWS && 'the rows name Windows paths' }, () => {
+  const drive = (p) => p.split(path.sep).join('/');
+  const gitBash = (p) => drive(p).replace(/^([A-Za-z]):/, (_, letter) => `/${letter.toLowerCase()}`);
+  const upper = (p) => gitBash(p).toUpperCase();
+  const otherDrive = (p) => drive(p).replace(/^[A-Za-z]/, (letter) => (letter.toUpperCase() === 'Q' ? 'R' : 'Q'));
+
+  halts([
+    ['a cd to /c/<main>', () => `cd '${gitBash(fx.main)}' && ls`],
+    ['a file argument under /c/<main>', () => `cat '${gitBash(fx.main)}/secret.txt'`],
+    ['a cd to /c/<main> in another letter case', () => `cd '${upper(fx.main)}' && ls`],
+    ['a file argument under /c/<main> in another letter case', () => `cat '${upper(fx.main)}/SECRET.TXT'`],
+    ['a cd to C:/<main>', () => `cd '${drive(fx.main)}' && ls`],
+    ['a file argument with backslashes', () => `cat '${fx.main}\\secret.txt'`],
+    ['npm --prefix /c/<main>', () => `npm --prefix '${gitBash(fx.main)}' test`],
+    ['a `:` list naming /c/<main>', () => `PYTHONPATH='lib:${gitBash(fx.main)}/lib' pytest`],
+    ['the same behind an entry that ends in one letter', () => `PYTHONPATH='src/a:lib-x:${gitBash(fx.main)}/lib' pytest`],
+    ['a `:` list naming C:/<main> behind an entry of one letter', () => `PYTHONPATH='l:${drive(fx.main)}/lib' pytest`],
+    ['a `;` list naming C:/<main>', () => `PYTHONPATH='lib;${drive(fx.main)}/lib' pytest`],
+    ['a file URL of C:/<main>', () => `curl 'file:///${drive(fx.main)}/secret.txt'`],
+    ['/c/<main> with more slashes ahead of it', () => `cat '//${gitBash(fx.main)}/secret.txt'`],
+    ['the long form of C:\\<main>', () => `cat '\\\\?\\${fx.main}\\secret.txt'`],
+    ['a relative hop out of the worktree', 'cd ../main && ls'],
+    ['a cd to a network share', 'cd //gsd-test.invalid/share && ls'],
+  ], LEAVES);
+
+  passes([
+    ['a cd to /c/<worktree>', () => `cd '${gitBash(fx.wt)}/scripts' && ls`],
+    ['a file argument under /c/<worktree>', () => `cat '${gitBash(fx.wt)}/README.md'`],
+    ['a cd to /c/<worktree> in another letter case', () => `cd '${upper(fx.wt)}/SCRIPTS' && ls`],
+    ['a cd to C:/<worktree>', () => `cd '${drive(fx.wt)}/scripts' && ls`],
+    ['a list naming the worktree only', () => `PYTHONPATH='${gitBash(fx.wt)}/lib:${drive(fx.wt)}/scripts' pytest`],
+    ['a file argument outside both checkouts', "cat '/c/srv/other/plain'"],
+    ['a path of the same name on another drive', () => `PYTHONPATH='${otherDrive(fx.main)}/lib' pytest`],
+    ['the same behind a short and a long option', () => `cc '-L${otherDrive(fx.main)}/lib' '--out=${otherDrive(fx.main)}/lib' x.c`],
+  ]);
+
+  test('looks up no path of a network share, which a URL leaves behind its `:`', (t) => {
+    const looked = [];
+    const { native } = fs.realpathSync;
+    t.mock.method(fs.realpathSync, 'native', (p) => { looked.push(String(p)); return native(p); });
+    for (const command of [
+      'curl https://gsd-test.invalid/share/file', 'BASE_URL=https://gsd-test.invalid/share/x npm test',
+      'cat //gsd-test.invalid/share/x', "cat '\\\\?\\UNC\\gsd-test.invalid\\share\\x'", "node -e 'fetch(\"//gsd-test.invalid/share/x\")'",
+    ]) assert.equal(scanCommand(command, roots()), null, command);
+    for (const flag of ['', '-P ']) assert.match(String(scanCommand(`cd ${flag}//gsd-test.invalid/share && ls`, roots())), LEAVES);
+    scanCommand('ls && cd scripts', roots());
+    assert.ok(looked.length > 0, 'the lookups are seen');
+    assert.deepEqual(looked.filter((p) => p.includes('gsd-test.invalid')), []);
+  });
+
+  test('judges the checkouts’ own shares, in any letter case', (t) => {
+    const [main, worktree] = ['\\\\gsd-test.invalid\\m\\main', '\\\\gsd-test.invalid\\w\\wt'];
+    // The network answers from here: a link in the worktree to the main checkout, and nothing else.
+    t.mock.method(fs.realpathSync, 'native', (p) => {
+      if (path.normalize(p) === `${worktree}\\link`) return main;
+      throw new Error('ENOENT');
+    });
+    t.mock.method(fs, 'readlinkSync', () => { throw new Error('ENOENT'); });
+    const judged = (command) => scanCommand(command, { main, worktree });
+    for (const host of ['//gsd-test.invalid', '//GSD-TEST.INVALID', '\\\\?\\UNC\\gsd-test.invalid']) {
+      assert.match(String(judged(`cat '${host}/m/main/x'`)), LEAVES, host);
+      assert.match(String(judged(`cd '${host}/w/wt/link' && ls`)), LEAVES, host);
+      assert.equal(judged(`cd '${host}/w/wt/scripts' && ls`), null, host);
+      assert.equal(judged(`cat '${host}/other/main/x'`), null, host);
+    }
+  });
+});
+
 describe('#4785: the boundary section’s interpreter lists say what the guard does', POSIX_ONLY, () => {
   const reference = fs.readFileSync(REFERENCE, 'utf8');
   const names = (from, to) => {

@@ -41,6 +41,9 @@ export const READ_MAX_CHARS = 32 * 1024 * 1024;
 
 const WIN = process.platform === 'win32';
 
+/** What separates a path list. On Windows, `;`, and the `:` of a Git Bash list, but not a drive's: one letter at the start of a path, ahead of `:/` or `:\`. */
+const PATH_LIST_RE = WIN ? /;|:(?![\\/])|(?<!(?:^|[^\w.\-\\/])[\\/]*[A-Za-z]):/ : /:/;
+
 /** The two checkouts a command is judged against, both resolved. */
 export interface CommandRoots {
   worktree: string;
@@ -526,10 +529,12 @@ class ShellReader {
 
 // ─── Resolving: where a path lands ──────────────────────────────────────────────────────────────
 
-/** Git Bash spells a drive as `/c/…`. */
+/** Git Bash spells a drive as `/c/…`; a file URL puts slashes ahead of one (`///C:/…`). Three slashes or more are one. `\\?\UNC\host` is `\\host`. */
 function native(p: string): string {
-  const drive = WIN ? /^\/([A-Za-z])(?=\/|$)/.exec(p) : null;
-  return drive ? `${drive[1]}:\\${p.slice(3)}` : p;
+  if (!WIN) return p;
+  const plain = p.replace(/^[\\/]{2}[.?][\\/]UNC(?=[\\/])/i, '/').replace(/^[\\/]+(?=[A-Za-z]:[\\/])/, '').replace(/^[\\/]{3,}/, '/');
+  const drive = /^\/([A-Za-z])(?=\/|$)/.exec(plain);
+  return drive ? `${drive[1]}:\\${plain.slice(3)}` : plain;
 }
 
 function real(p: string): string | null {
@@ -859,6 +864,7 @@ class CommandScan {
   /** `cd` without `-P` folds `..` in the path as spelled, then follows its links. */
   private changeDirectory(target: string, from: string): string {
     const wanted = native(target);
+    if (this.elsewhere(wanted)) this.inWorktree(wanted, target);
     const spelled = path.normalize(path.isAbsolute(wanted) ? wanted : from + path.sep + wanted);
     const landing = real(spelled);
     if (landing === null) {
@@ -872,9 +878,21 @@ class CommandScan {
 
   /** A directory a tool, or `cd -P`, moves to: each link is followed before the `..` after it. */
   private relocate(target: string, from: string): string {
-    const landing = follow(native(target), real(from) ?? follow(from, ''));
+    const wanted = native(target);
+    if (this.elsewhere(wanted)) this.inWorktree(wanted, target);
+    const landing = follow(wanted, real(from) ?? follow(from, ''));
     this.inWorktree(landing, target);
     return landing;
+  }
+
+  /**
+   * Whether `p` names a Windows network share (`//host/share`, which is also what a URL leaves behind its `:`) that holds neither checkout.
+   * It is not looked up, because that would contact the host.
+   */
+  private elsewhere(p: string): boolean {
+    if (!WIN || !/^[\\/]{2}(?![.?][\\/])/.test(p)) return false;
+    const share = (s: string): string => path.parse(path.normalize(s)).root.toLowerCase();
+    return share(p) !== share(this.roots.main) && share(p) !== share(this.roots.worktree);
   }
 
   private inWorktree(landing: string, target: string): void {
@@ -885,14 +903,13 @@ class CommandScan {
   /** A word that is, or whose value after `=`, `:` or a short option is, a path inside the main checkout. */
   private names(word: string): void {
     const value = /^(?:[A-Za-z_]\w*\+?|--?[\w-]+)=([\s\S]*)$/.exec(word)?.[1] ?? /^-[A-Za-z]([\s\S]+)$/.exec(word)?.[1];
-    for (const text of value === undefined ? [word] : [word, value]) {
-      for (const candidate of [text, ...text.split(WIN ? ';' : ':')]) this.refuseMain(candidate);
-    }
+    const text = value ?? word;
+    for (const candidate of [text, ...text.split(PATH_LIST_RE)]) this.refuseMain(candidate);
   }
 
   private refuseMain(candidate: string): void {
     const p = native(candidate);
-    if (!path.isAbsolute(p) || p.includes('\0')) return;
+    if (!path.isAbsolute(p) || p.includes('\0') || this.elsewhere(p)) return;
     const landing = follow(p, '');
     if (!within(landing, this.roots.worktree) && within(landing, this.roots.main)) {
       throw new Refused(`names ${candidate} (-> ${landing}) inside the main checkout, outside the worktree (${this.roots.worktree})`);
