@@ -36,8 +36,8 @@ PHASE_DIR="${PROJECT_ROOT}/${PHASE_REL}"
 PRIOR_VERIFICATIONS=$(find -H "${PLANNING_ROOT}/phases" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | while IFS= read -rd '' _d; do
   if [ ! -d "$_d" ] || [ "$_d" -ef "$PHASE_DIR" ]; then continue; fi
   _v=$(gsd_run query verification.resolve-file "$_d" --raw </dev/null) || _v=""
-  _v=${_v##*/}; _v=${_v##*\\}  # its file name, whichever separator the platform printed
-  if [ -n "$_v" ]; then printf '%s\n' "$_d/$_v"; fi
+  # Listed under "$_d" by file identity: the owner prints the platform's own separators.
+  if [ -n "$_v" ]; then for _f in "$_d"/*VERIFICATION.md; do if [ "$_f" -ef "$_v" ]; then printf '%s\n' "$_f"; fi; done; fi
   if [ -e "$_d/GATES.json" ] || [ -L "$_d/GATES.json" ]; then printf '%s\n' "$_d/GATES.json"; fi
 done || :)
 ```
