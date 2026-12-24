@@ -1181,6 +1181,116 @@ function scanFileWideNegativeGateConflict(content: string): { warnings: string[]
   return { warnings, valid: true as const };
 }
 
+// ─── #7276: a per-file `grep -c` compared with a number ──────────────────────
+
+const GREP_WORD_RE = /(?<![\w-])[ef]?grep(?=\s)/g;
+/** One shell word; an unquoted operator, parenthesis or backtick ends it. */
+const SHELL_WORD_RE = /(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s'"\\|;&()<>\u0060])+/y;
+const NUMBER_COMPARISON_RE = /(?:[=!]=|[<>]=?|=)\s*["']?\d+(?![\w.-])|-(?:eq|ne|gt|ge|lt|le)\s+["']?(?:\d+|\$)/y;
+/**
+ * A comparison after a closing backtick, which may be a shell substitution or
+ * inline code in prose. The number must end the clause: "returns 0 for every
+ * file" and "returns 3 lines" state something else.
+ */
+const SPAN_COMPARISON_RE =
+  /(?:(?:(?:must|should)\s+)?(?:returns?|prints?|outputs?|equals|is|be)\s+(?:exactly\s+)?)?\u0060?(?:(?:[=!]=|[<>]=?|=)\s*["']?|-(?:eq|ne|gt|ge|lt|le)\s+["']?|(?<=[a-z]\s+\u0060?))\d+["']?\u0060?\s*(?:$|[.;](?:\s|$)|[\])[#&|}<])/y;
+const REDIRECT_RE = /(?:\d*|&)(?:>>?|<)&?\s*(?=[^\s()<>])/y;
+/** The end of a command substitution or inline-code span, after an optional `|| true`. */
+const COUNT_CLOSE_RE = /(?:\|\|\s*(?:true|:|echo\s+["']?0["']?)\s*)?([)\u0060])["']?\s*/y;
+const REVERSED_COMPARISON_RE = /\d["']?\s+(?:=\s+["']?\$\(|(?:[=!]=|-(?:eq|ne|gt|ge|lt|le))\s+["']?(?:\$\(|\u0060))\s*$/;
+const GREP_LONG_WITH_VALUE: ReadonlySet<string> = new Set([
+  '--regexp', '--file', '--include', '--exclude', '--exclude-dir', '--exclude-from', '--max-count',
+  '--after-context', '--before-context', '--context', '--binary-files', '--directories', '--devices', '--label',
+]);
+
+/** The arguments of one `grep`, read from `start` up to a comparison or the first operator. */
+interface GrepArguments {
+  end: number;
+  count: boolean;
+  recursive: boolean;
+  noFilename: boolean;
+  files: string[];
+  compared: boolean;
+}
+
+function readGrepArguments(line: string, start: number): GrepArguments {
+  const args: GrepArguments = { end: start, count: false, recursive: false, noFilename: false, files: [], compared: false };
+  const matchAt = (re: RegExp, at: number): string => {
+    re.lastIndex = at;
+    return re.exec(line)?.[0] ?? '';
+  };
+  let patternSeen = false;
+  let optionsDone = false;
+  let skipValue = false;
+  for (;;) {
+    while (/\s/.test(line[args.end] ?? '')) args.end++;
+    if (!skipValue && matchAt(NUMBER_COMPARISON_RE, args.end) !== '') {
+      args.compared = true;
+      return args;
+    }
+    const redirect = matchAt(REDIRECT_RE, args.end);
+    const word = matchAt(SHELL_WORD_RE, args.end + redirect.length);
+    if (word === '') return args;
+    args.end += redirect.length + word.length;
+    if (redirect !== '') continue;
+    if (skipValue) {
+      skipValue = false;
+    } else if (!optionsDone && word === '--') {
+      optionsDone = true;
+    } else if (!optionsDone && word.startsWith('--')) {
+      const name = word.split('=')[0];
+      if (name === '--count') args.count = true;
+      if (name === '--recursive' || name === '--dereference-recursive') args.recursive = true;
+      if (name === '--no-filename') args.noFilename = true;
+      if (name === '--regexp' || name === '--file') patternSeen = true;
+      skipValue = name === word && GREP_LONG_WITH_VALUE.has(name);
+    } else if (!optionsDone && /^-[A-Za-z]/.test(word)) {
+      // A flag that takes a value ends the cluster: the rest of the word, or the next word, is its value.
+      const [, flags, valueFlag, value] = /^-([^efmABCdD]*)([efmABCdD]?)(.*)$/s.exec(word) as RegExpExecArray;
+      if (flags.includes('c')) args.count = true;
+      if (/[rR]/.test(flags)) args.recursive = true;
+      if (flags.includes('h')) args.noFilename = true;
+      if (valueFlag === 'e' || valueFlag === 'f') patternSeen = true;
+      skipValue = valueFlag !== '' && value === '';
+    } else if (!patternSeen) {
+      patternSeen = true;
+    } else {
+      args.files.push(word);
+    }
+  }
+}
+
+/**
+ * Whether a line compares the raw output of `grep -c` with a number although
+ * the grep is recursive or names several files (#7276). Quiet by design: a
+ * count reduced to one number first (`grep -rc … | awk …`), a glob (how many
+ * files it matches is not in the text), `-h` on one named file, and a count
+ * captured in a variable that a later command compares.
+ */
+function comparesPerFileCount(line: string): boolean {
+  GREP_WORD_RE.lastIndex = 0;
+  let grep: RegExpExecArray | null;
+  while ((grep = GREP_WORD_RE.exec(line)) !== null) {
+    const { end, count, recursive, noFilename, files, compared } = readGrepArguments(line, grep.index + grep[0].length);
+    GREP_WORD_RE.lastIndex = end;
+    if (!count || !(recursive || files.length > 1)) continue;
+    if (noFilename && files.length === 1 && /\.\w+["']?$/.test(files[0])) continue;
+    if (compared) {
+      // Not closed by `)` or a backtick, so the "files" may be prose ("grep -c x a.ts and it is == 0").
+      if (files.length < 2 || files.every((file) => /[./$~]/.test(file))) return true;
+      continue;
+    }
+    COUNT_CLOSE_RE.lastIndex = end;
+    const close = COUNT_CLOSE_RE.exec(line);
+    if (close === null) continue;
+    const comparison = close[1] === ')' ? NUMBER_COMPARISON_RE : SPAN_COMPARISON_RE;
+    comparison.lastIndex = end + close[0].length;
+    if (comparison.test(line)) return true;
+    if (REVERSED_COMPARISON_RE.test(line.slice(Math.max(0, grep.index - 40), grep.index))) return true;
+  }
+  return false;
+}
+
 /**
  * Issue #4024 — quantitative-criteria trap-shape scanner, the third plan-discipline
  * gate in this family (after #429's comment-echo gate and #968's file-wide
@@ -1199,6 +1309,9 @@ function scanFileWideNegativeGateConflict(content: string): { warnings: string[]
  *   R1 (error) exact count out of `grep -c` with N ≥ 2 — `grep -c` counts LINES,
  *       not matches. Hedged counts (`>=`, "at least"), `== 0` (the #429/#968
  *       family) and the `== 1` presence idiom stay clean.
+ *       #7276: also any number compared with a `grep -c` that is recursive or
+ *       names several files (comparesPerFileCount) — it prints one
+ *       `file:count` line per file, so the comparison does not test the count.
  *   R2 (error) bulk observed-failing claims — "all N tests … observed failing" /
  *       "tests N through M … each … observed failing". A test asserting a
  *       non-change cannot go red before the change exists. Per-test
@@ -1303,7 +1416,7 @@ function scanQuantitativeCriteria(content: string): { errors: string[]; warnings
       // R1 — exact count out of `grep -c` (N ≥ 2). Spaced `==`/`-eq` (the
       // #429 zeroCmp idiom, excluding assignments and >=/<=/!=), or the prose
       // "returns exactly N".
-      if (hasCountGrep(seg)) {
+      if (hasCountGrep(seg) && !comparesPerFileCount(seg)) {
         const exact: number[] = [];
         let m: RegExpExecArray | null;
         const shellCmp = /\s==?\s*(\d+)\b/g;
@@ -1386,6 +1499,21 @@ function scanQuantitativeCriteria(content: string): { errors: string[]; warnings
           }
         }
       }
+    }
+
+    // R1 (#7276) — a per-file count compared with a number. Judged by line:
+    // splitShellSegments cuts at the `||` of `$(grep -rc … || true)`.
+    if (text.split('\n').some(comparesPerFileCount)) {
+      record(
+        errors,
+        'R1',
+        '[plan-criteria R1] `grep -c` with `-r` or several files prints one `file:count` line per file, not a ' +
+          'number, so comparing its output with a number does not test the count. For "absent under this ' +
+          'path" use `test -e path && ! grep -rq \'PATTERN\' path`; for "count under this path" use ' +
+          '`test -e path && test "$(grep -r \'PATTERN\' path | wc -l)" -ge N`. Without the `test -e`, a path that ' +
+          'does not exist reads as no match.',
+        seenErr,
+      );
     }
 
     // R4 — a pipeline reports its LAST stage's status, so an earlier `git` failure is swallowed.

@@ -158,6 +158,18 @@ describe('#6464 planner-guidance.md names every rule the validator can emit', ()
     });
   }
 
+  test('the R1 contract line names the per-file count shape and its corrected forms (#7276)', () => {
+    const line = GUIDANCE.split('\n').find((l) => l.includes('**R1**'));
+    assert.ok(line, 'no **R1** line in planner-guidance.md');
+    const perFile = scanQuantitativeCriteria(plan('  - see below.', "test $(grep -rc 'x' src) -eq 0"));
+    const message = perFile.errors.find((msg) => msg.includes('[plan-criteria R1]'));
+    assert.ok(message, `the shape the line names must be the shape the validator flags: ${JSON.stringify(perFile)}`);
+    for (const term of ['`file:count`', "test -e path && ! grep -rq 'PATTERN' path", `test "$(grep -r 'PATTERN' path | wc -l)" -ge N`]) {
+      assert.ok(line.includes(term), `the R1 line must name ${term}: ${line}`);
+      assert.ok(message.includes(term), `the R1 message must name ${term}: ${message}`);
+    }
+  });
+
   test('the R4 contract line names the piped-gate shape and its corrected forms (#6602)', () => {
     const line = GUIDANCE.split('\n').find((l) => l.includes('**R4**'));
     assert.ok(line, 'no **R4** line in planner-guidance.md');
