@@ -6,12 +6,15 @@ tests/5100-win32-bare-bash-sentinel.property.test.cjs	baseline (#6551)
 tests/6451-tdd-deviation-acceptance.test.cjs	#6451: joins the tier
 tests/6503-api-coverage-probe-install-lookup.test.cjs	#6503: joins the tier: spawns POSIX sh through the process seam, carries the win32 skip
 tests/6811-moved-phase-verification.test.cjs	#6811: joins the tier: its `.planning` store is a junction on Windows, and its file-symlink cases skip themselves there (symlink creation needs privilege)
+tests/6906-antigravity-resolved-config-dir.test.cjs	#6906: joins the tier: config-dir paths are written into installed hooks
 tests/7111-complete-milestone-quick-root.test.cjs	#7111: joins the tier: runs the shipped complete-milestone shell fences against real workstream paths
+tests/add-remove-phase-workstream.test.cjs	#7117: runs the shipped add-phase and remove-phase shell fences against real git and workstream paths
 tests/adr-612-bracket-phase-remove.test.cjs	baseline (#6551)
 tests/adr-612-bracket-write-path.test.cjs	baseline (#6551)
 tests/adr-index-gate.test.cjs	baseline (#6551)
 tests/agent-install-check.test.cjs	baseline (#6551)
 tests/agent-skills.test.cjs	baseline (#6551)
+tests/antigravity-hooks-json-6648.test.cjs	#6648: joins the tier: runs the real installer and hook adapter as child processes, so command quoting and home paths are real OS signal
 tests/args-terminator-nonce.test.cjs	baseline (#6551)
 tests/autopause-cli.test.cjs	baseline (#6551)
 tests/blocking-guard-budget-parity.test.cjs	baseline (#6551)
@@ -52,7 +55,7 @@ tests/cline-install.test.cjs	baseline (#6551)
 tests/cline-uninstall-symlinked-agents-md.test.cjs	baseline (#6551)
 tests/close-phase-todos-padded-resolves.test.cjs	baseline (#6551)
 tests/code-review-cicd.test.cjs	baseline (#6551)
-tests/code-review-fix-pipeline-regression.test.cjs	baseline (#6551)
+tests/code-review-fix-pipeline-regression.process.test.cjs	#6991: bash, zsh and git fences of the code-review-fix pipeline, moved from the unit file
 tests/code-review-flags.test.cjs	#6237: joins the tier: it runs the shipped code-review flag-capture block under a real `bash` (execFileSync interpreter), the signal the tier exists for
 tests/code-review-necessity.test.cjs	baseline (#6551)
 tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows need symlink creation (privileged on Windows, so those rows skip without it), its read-only phase directory row is a POSIX chmod case that carries the win32 skip, and the shipped workflow fences run under bash (Git Bash on win32) through the process seam
@@ -212,6 +215,7 @@ tests/lint-workflow-shellcheck-fetch.test.cjs	baseline (#6551)
 tests/live-config-guard.test.cjs	checks which OpenCode folder the guard watches, a path rule that differs by OS (#7019)
 tests/lockfile-cve-audit.test.cjs	baseline (#6551)
 tests/locking-bugs-1909-1916-1925-1927.test.cjs	baseline (#6551)
+tests/map-codebase-instruction-refresh.test.cjs	#7107: runs the shipped map-codebase refresh fences under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/mcp-catalog.test.cjs	baseline (#6551)
 tests/mempalace-capture-headless-invocation.test.cjs	baseline (#6551)
 tests/milestone-archive.test.cjs	baseline (#6551)
@@ -256,6 +260,7 @@ tests/pause-work-autopause-arm.test.cjs	baseline (#6551)
 tests/pause-work-context-detection.test.cjs	baseline (#6551)
 tests/pause-work-improvements.test.cjs	baseline (#6551)
 tests/perf-317-context-monitor-fs.test.cjs	baseline (#6551)
+tests/phase-locator.platform.test.cjs	#6746: joins the tier: it symlinks `phases/` and phase entries outside `.planning/`, and symlink creation needs privilege on Windows (every describe in it skips on win32)
 tests/phase.platform.test.cjs	baseline (#6551)
 tests/phase.process.test.cjs	#5995: executes the shipped threat-ID gate through the real shell
 tests/phase6-capstone-conformance.test.cjs	baseline (#6551)
@@ -355,6 +360,7 @@ tests/session-workflow-fences.test.cjs	#6798: runs the shipped pause and resume 
 tests/settings-json-symlink.test.cjs	#5037: joins the tier: its symlinked-settings cases are real Windows signal for the refuse-or-write-through policy
 tests/settings-jsonc.test.cjs	baseline (#6551)
 tests/sh-hook-paths.test.cjs	baseline (#6551)
+tests/sh-hooks-no-node.test.cjs	#6810: joins the tier: its node-present rows run the community .sh hooks under Git Bash with the inherited PATH, the signal the bug was reported on; only the symlinked node-less PATH rows skip themselves on win32
 tests/shared-hooks-dir-resolution.test.cjs	baseline (#6551)
 tests/shared-install-fixture.test.cjs	baseline (#6551)
 tests/shell-command-projection-dispatch.test.cjs	baseline (#6551)
@@ -407,6 +413,7 @@ tests/workstream-inventory.test.cjs	baseline (#6551)
 tests/workstream-scoped-paths.test.cjs	baseline (#6551)
 tests/workstream.test.cjs	baseline (#6551)
 tests/worktree-baseref-layer.test.cjs	baseline (#6551)
+tests/worktree-cleanup-wave-half-removed-6512.test.cjs	#6512: joins the tier: it drives real git worktrees, a junction and folder renames, whose behaviour differs per OS
 tests/worktree-cleanup.test.cjs	baseline (#6551)
 tests/worktree-safety-reap.test.cjs	baseline (#6551)
 tests/worktree-safety.test.cjs	baseline (#6551)
