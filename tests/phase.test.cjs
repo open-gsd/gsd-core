@@ -16557,7 +16557,7 @@ describe('phase complete — Status/Current Plan/Stopped at follow the next phas
 
   test('a partly executed next phase points Current Plan at the first unexecuted plan', () => {
     const state = setup({ plans: 3, summaries: 1 });
-    assert.strictEqual(field(state, 'Status'), 'Ready to execute');
+    assert.strictEqual(field(state, 'Status'), 'In progress');
     assert.strictEqual(field(state, 'Current Plan'), '2');
     assert.match(field(state, 'Stopped at'), /ready to execute Phase 1/);
   });
