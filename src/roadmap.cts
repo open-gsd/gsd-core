@@ -1018,7 +1018,7 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   editProgressTableSlice(archivedForRecord.visible, (scoped) => {
     // Same table the writer picks (findPhaseTableHeader); a slice without a Plans column keeps the whole-slice Phase + Status scan.
     const planned = findPhaseTableHeader(scoped);
-    const header = planned !== -1 ? planned : scoped.search(/^[ \t]*(?=.*\|[ \t]*Phase[ \t]*\|)(?=.*\|[ \t]*Status[ \t]*\|)\|.*$/m);
+    const header = planned !== -1 ? planned : blankFencedCode(scoped).search(/^[ \t]*(?=.*\|[ \t]*Phase[ \t]*\|)(?=.*\|[ \t]*Status[ \t]*\|)\|.*$/m);
     if (header === -1) return scoped;
     const table = parseMarkdownTable(scoped.slice(header));
     // A phase table whose Phase/Status headers are not recognised (other case or wording) is unknown: null, so ship stops.
