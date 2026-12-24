@@ -370,6 +370,8 @@ Full roster at `gsd-core/references/*.md`. References are shared knowledge docum
 | `debugger-semantic-recall.md` | Semantic knowledge-base recall via MemPalace (keyword-fallback) loaded by `gsd-debugger`. |
 | `debugger-techniques.md` | Full step-by-step bodies for the 10 debugging techniques (binary search, delta debugging, git bisect, …) routed by `gsd-debugger`'s technique-selection table. |
 | `verifier-wiring-patterns.md` | Data-flow trace procedure and the four wiring patterns (Component→API, API→Database, Form→Handler, State→Render) loaded by `gsd-verifier`. |
+| `verifier-own-processes.md` | The full running-jobs and finish-your-own-processes rules for spot-checks and probes (#6627), read by `gsd-verifier` before its first spot-check or probe. |
+| `verifier-stub-patterns.md` | Stub red-flag examples (React components, API routes, wiring) read by `gsd-verifier` at its Step 7 stub classification. |
 | `mandatory-initial-read.md` | Shared required-reading boilerplate injected into agent prompts. |
 | `gsd-run-resolver.md` | Canonical `gsd_run` bootstrap resolver block; workflows reference this file instead of copying the shell probe. |
 | `executor-ready-ids-gate.md` | Shared ready-ids gate the executor loads: resolve the plan, then mark only requirement IDs that are ready. Extracted so the executor prompt stays within its size cap. |

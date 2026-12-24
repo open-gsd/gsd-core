@@ -11,6 +11,8 @@ Display banner:
 ◆ Spawning verifier... (runs in a subagent — no output until it returns, ~1–5 min)
 ```
 
+**Jobs running on shared state (#6627).** Before this dispatch, finish or stop every long job you started that writes shared state (a pipeline, a build, a server, a migration over the project's files). Name any that must keep running in `<running-jobs>`, one per line with its command and the files or folders it writes; otherwise write `none`. The verifier does not run any check that runs a listed job, and returns only after every process it started has finished.
+
 ```
 Agent(
   prompt="<security_context>
@@ -28,6 +30,10 @@ Item goal:
 DATA_START
 ${description}
 DATA_END
+
+<running-jobs>
+${RUNNING_JOBS}
+</running-jobs>
 
 <required_reading>
 - ${ITEM_DIR}/${quick_id}-PLAN.md (Plan)
