@@ -72,13 +72,17 @@
  *   type checker). It is outside `lib/` because the installer copies `lib/` into
  *   users' installs, which have no `typescript`.
  *
- *   A call by name is matched however it is spelled or aliased; a name imported
- *   or required from a relative path is a function of the project, not one of
- *   them. A member call (`md.link(...)`, `editor.open(...)`) is matched by its
+ *   A call by name is matched however it is spelled, aliased or chosen; a name
+ *   imported or required from a relative path is a function of the project, not
+ *   one of them. `path`, `fs` and `require` are what their values make them,
+ *   through `?:`, `??`, aliases, members and destructuring, and go by their
+ *   names where a value is unknown. A member call (`md.link(...)`, `editor.open(...)`) is matched by its
  *   method name whatever the object is. The target is followed through the
  *   variables, containers, `path` helpers and functions of that file, and asked
  *   which name it ends in as a path. Unknown text is taken to hold no
- *   separator, so `${statePath}.tmp-${pid}` does not end in STATE.md. A value
+ *   separator, so `${statePath}.tmp-${pid}` does not end in STATE.md; the same
+ *   rule clears `'/repo' + toRel(statePath)` and `'.' + statePath.slice(n)`,
+ *   which are not followed. A value
  *   that is known decides; where some value is unknown and the call, as written,
  *   names the state path (`statePath`, or a string that can end in STATE.md), it
  *   is a finding. The condition of `?:` is no part of the target. The result of
@@ -893,7 +897,7 @@ const GOODHART_NOTE =
 // For the findings that do not say what is wrong with the line.
 const REASON_NOTES = new Map([
   [REASON.RAW_STATE_WRITE_UNPARSED, 'The file was not read, because of a syntax error or nesting too deep to follow: fix or split it, then run the guard again.'],
-  [REASON.RAW_STATE_WRITE_UNRESOLVED, 'The target of this write was not judged, because the file holds more assignments or values than the guard follows: write STATE.md through the state document seam, or make this target simpler.'],
+  [REASON.RAW_STATE_WRITE_UNRESOLVED, 'The file holds more assignments or values than the guard follows, so this write, and it may be the rest of the file from here on, was not judged: write STATE.md through the state document seam, or make the file simpler.'],
 ]);
 
 function printFindings(findings) {
