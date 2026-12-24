@@ -862,7 +862,7 @@ Full listing: `hooks/`.
 | `gsd-phase-boundary.sh` | `PostToolUse` | Phase-boundary detection for workflow transitions; opt-in, a no-op unless `hooks.community` is `true` |
 | `gsd-graphify-update.sh` | `PostToolUse` | Auto-rebuild knowledge graph after main HEAD advances (opt-in, default off — #3347) |
 | `managed-hooks-registry.cjs` | (helper) | Exports `MANAGED_HOOKS`, the authoritative list of hook files GSD ships and checks for staleness after an update; required by `gsd-check-update-worker.js`. Not registered to a runtime event. Files of removed features must not be listed, or users who have not cleaned them up get permanent stale warnings (#1750) |
-| `gsd-node-runner.sh` | (helper) | Portable node resolver managed JS hook commands route through under `--portable-hooks`: install-time node path first, then `command -v node`, then well-known layouts — resolves at hook-fire time so a shared config root works in every environment (#3662) |
+| `gsd-node-runner.sh` | (helper) | Portable node resolver managed JS hook commands route through under `--portable-hooks`: install-time node path first, then the absolute `PATH` entries, then well-known layouts — resolves at hook-fire time so a shared config root works in every environment (#3662). `--resolve-only` prints the resolved node path (exit 127 when none) for the community `.sh` hooks, which are a silent no-op without a runtime (#6810) |
 
 ### Hook Library (`hooks/lib/`)
 
