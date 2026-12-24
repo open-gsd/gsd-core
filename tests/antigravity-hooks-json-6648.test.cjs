@@ -1,7 +1,7 @@
 // #6648: Antigravity never loads settings.json hooks; GSD must register them in the native hooks.json
 // (global ~/.gemini/config/hooks.json, local <project>/.agents/hooks.json) behind a protocol adapter.
 // Real installer and adapter run as child processes in an isolated HOME; stdin is closed or written once.
-// Rows follow .gsd/bug/fix-6648-antigravity-hooks-json/50-test-matrix.md (7 migration and 21 parity: later task).
+// Rows follow .gsd/bug/fix-6648-antigravity-hooks-json/50-test-matrix.md.
 'use strict';
 
 const { describe, test, before, after } = require('node:test');
@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const fc = require('fast-check');
 
-const { runNode } = require('./helpers/process-seam.cjs');
+const { runNode, runSeamAsync } = require('./helpers/process-seam.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
@@ -641,11 +641,14 @@ describe('#6648 antigravity adapter verdicts and Windows registration', () => {
     script('unread0.js', 'process.exit(0);');
     script('unread2.js', 'process.exit(2);');
     script('echo.js', `${read}process.stdout.write(JSON.stringify({decision:"block",reason:d})));`);
+    script('stdin-kind.js', 'const fs=require("fs");const file=fs.fstatSync(0).isFile();const content=JSON.parse(fs.readFileSync(0,"utf8")).tool_input.content.length;'
+      + 'process.stdout.write(JSON.stringify({decision:"block",reason:JSON.stringify({file,content})}));');
     script('notes.js', 'process.stdout.write(JSON.stringify({systemMessage:"sys",hookSpecificOutput:{additionalContext:"ctx"}}));');
     script('json2err.js', 'process.stderr.write(JSON.stringify({decision:"block",reason:"why"}));process.exit(2);');
     script('json2out.js', 'process.stdout.write(JSON.stringify({hookSpecificOutput:{permissionDecisionReason:"because"}}));process.exit(2);');
     script('sub.js', `${read}{if(JSON.parse(d).tool_input.subagent_type==="bad")process.stdout.write(JSON.stringify({decision:"block",reason:"bad one"}));});`);
     script('deny.sh', 'exit 2');
+    script('count.sh', 'printf \'{"decision":"block","reason":"%s"}\' "$(cat | wc -c | tr -d " ")"');
   });
 
   function verdict(script, name, args, extra = []) {
@@ -655,12 +658,45 @@ describe('#6648 antigravity adapter verdicts and Windows registration', () => {
     return JSON.parse(r.stdout);
   }
 
-  test('a script that never reads stdin is judged by its exit status, at 60,000 and 200,000 characters', () => {
+  // Large payloads go in through the async runner: spawnSync can lose the end of a large stdin pipe on macOS.
+  const writeCall = (size) => ({ hookEventName: 'PreToolUse', cwd: dir, toolCall: { name: 'write_file', args: { Path: '/a', Content: 'x'.repeat(size) } } });
+  const payloadBytes = (size) => Buffer.byteLength(JSON.stringify(require('../hooks/gsd-antigravity-adapter.js').toClaudePayload('PreToolUse', writeCall(size))));
+  async function verdictOfLarge(script, size, env, extra = []) {
+    const input = JSON.stringify(writeCall(size));
+    const r = await runSeamAsync(process.execPath, [path.join(dir, 'gsd-antigravity-adapter.js'), 'PreToolUse', script, '--blocking', ...extra], { input, cwd: dir, env });
+    assert.equal(r.exitCode, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  }
+
+  test('a script that never reads stdin is judged by its exit status, at 60,000 and 200,000 characters', async () => {
     for (const size of [60000, 200000]) {
-      const args = { Path: '/a', Content: 'x'.repeat(size) };
-      assert.deepEqual(verdict('unread0.js', 'write_file', args), {}, `exit 0 at ${size}`);
-      assert.equal(verdict('unread2.js', 'write_file', args).decision, 'deny', `exit 2 at ${size}`);
+      assert.deepEqual(await verdictOfLarge('unread0.js', size), {}, `exit 0 at ${size}`);
+      assert.equal((await verdictOfLarge('unread2.js', size)).decision, 'deny', `exit 2 at ${size}`);
     }
+  });
+
+  test('a script reads its payload from a file that is gone afterwards, not from a pipe that can lose its end', async () => {
+    const tmp = mkTmp('payload');
+    const env = { ...process.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp };
+    assert.deepEqual(JSON.parse((await verdictOfLarge('stdin-kind.js', 200000, env)).reason), { file: true, content: 200000 });
+    assert.deepEqual(fs.readdirSync(tmp), []);
+  });
+
+  test('a shell hook reads a large payload to its end', async () => {
+    const got = await verdictOfLarge('count.sh', 200000, process.env, [`--bash=${hooksSurface.resolveBashExecutable() || 'bash'}`]);
+    assert.equal(got.reason, String(payloadBytes(200000)));
+  });
+
+  test('without a usable temp directory a payload up to 60,000 bytes is piped and a larger one is denied', async () => {
+    const gone = path.join(dir, 'no-such-temp');
+    const env = { ...process.env, TMPDIR: gone, TEMP: gone, TMP: gone };
+    const atLimit = 60000 - payloadBytes(0);
+    for (const content of [atLimit - 1, atLimit]) {
+      assert.deepEqual(JSON.parse((await verdictOfLarge('stdin-kind.js', content, env)).reason), { file: false, content });
+    }
+    const over = await verdictOfLarge('unread0.js', atLimit + 1, env);
+    assert.equal(over.decision, 'deny');
+    assert.ok(over.reason.includes(gone), over.reason);
   });
 
   test('an unread pipe (EPIPE on POSIX, EOF on Windows) is judged by the exit status', () => {
