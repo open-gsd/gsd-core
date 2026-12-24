@@ -24969,3 +24969,163 @@ describe('#6922: a date-only Last Activity update keeps the description', () => 
     });
   }
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #7266: on an incomplete scope a write that changes none of the four progress
+// counters keeps the stored percent. No percent is computed there.
+// Matrix: .gsd/bug/fix-7266-keep-stored-percent/50-test-matrix.md
+// ─────────────────────────────────────────────────────────────────────────────
+describe('#7266: stored progress.percent on an incomplete scope', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const frontmatterLib = require('../gsd-core/bin/lib/frontmatter.cjs');
+
+  // No ROADMAP.md and one plan on disk: the scope is incomplete, so the four
+  // counters are taken from their stored values.
+  function seed(t, { milestone = 'v1.0', percent = 61, counters = [18, 11, 150, 150], roadmap = null } = {}) {
+    const cwd = createTempProject('gsd-7266-');
+    t.after(() => cleanup(cwd));
+    const [totalPhases, completedPhases, totalPlans, completedPlans] = counters;
+    fs.writeFileSync(path.join(cwd, '.planning', 'STATE.md'), [
+      '---', `milestone: ${milestone}`, 'status: planning', 'progress:',
+      `  total_phases: ${totalPhases}`, `  completed_phases: ${completedPhases}`,
+      `  total_plans: ${totalPlans}`, `  completed_plans: ${completedPlans}`,
+      ...(percent === null ? [] : [`  percent: ${percent}`]),
+      '---', '', '# Project State', '', '**Status:** Planning', 'Progress: 61%', '',
+      '### Decisions', '', 'None yet.', '', '## Session', '',
+      '**Last session:** x', '**Stopped at:** y', '**Resume file:** None', '',
+    ].join('\n'));
+    const phaseDir = path.join(cwd, '.planning', 'phases', '12-topic');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(phaseDir, '12-01-PLAN.md'), '# Plan\n');
+    if (roadmap !== null) fs.writeFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), roadmap);
+    return cwd;
+  }
+
+  function run(cwd, args) {
+    const result = runGsdTools(args, cwd);
+    assert.ok(result.success, `${args.join(' ')} failed: ${result.error}`);
+    return JSON.parse(result.output);
+  }
+
+  function progressOf(cwd) {
+    const content = fs.readFileSync(path.join(cwd, '.planning', 'STATE.md'), 'utf-8');
+    const progress = frontmatterLib.extractFrontmatter(content).progress;
+    return Object.fromEntries(Object.entries(progress).map(([key, value]) => [key, Number(value)]));
+  }
+
+  const STORED = { total_phases: 18, completed_phases: 11, total_plans: 150, completed_plans: 150, percent: 61 };
+  const COUNTERS_ONLY = { total_phases: 18, completed_phases: 11, total_plans: 150, completed_plans: 150 };
+
+  const RECORD_SESSION = ['state', 'record-session', '--stopped-at', 'probe', '--session', 'fixture'];
+  const SYNC = ['state', 'sync'];
+  const WRITERS = [
+    ['record-session', RECORD_SESSION],
+    ['session-resume', ['state', 'session-resume', '--keep-handoff', '--session', 'fixture']],
+    ['add-decision', ['state', 'add-decision', '--summary', 'probe']],
+    ['add-blocker', ['state', 'add-blocker', '--text', 'probe']],
+    ['record-metric', ['state', 'record-metric', '--phase', '12', '--plan', '01', '--duration', '5min']],
+    ['add-roadmap-evolution', ['state', 'add-roadmap-evolution', '--phase', '12', '--action', 'added', '--note', 'probe']],
+    ['sync', SYNC],
+    ['planned-phase with the stored plan count', ['state', 'planned-phase', '--phase', '12', '--name', 'Topic', '--plans', '150']],
+  ];
+
+  for (const [name, args] of WRITERS) {
+    test(`${name} keeps the counters and the stored percent`, (t) => {
+      const cwd = seed(t);
+      run(cwd, args);
+      assert.deepStrictEqual(progressOf(cwd), STORED);
+    });
+  }
+
+  test('record-session does not report progress.percent as updated', (t) => {
+    const cwd = seed(t);
+    const output = run(cwd, RECORD_SESSION);
+    assert.ok(!(output.updated || []).includes('progress.percent'), JSON.stringify(output));
+  });
+
+  test('planned-phase with another plan count removes the percent', (t) => {
+    const cwd = seed(t);
+    run(cwd, ['state', 'planned-phase', '--phase', '12', '--name', 'Topic', '--plans', '1']);
+    const progress = progressOf(cwd);
+    assert.strictEqual(progress.total_plans, 1);
+    assert.ok(!('percent' in progress), JSON.stringify(progress));
+  });
+
+  for (const [name, args] of [['record-session', RECORD_SESSION], ['sync', SYNC]]) {
+    test(`${name} adds no percent when none is stored`, (t) => {
+      const cwd = seed(t, { percent: null });
+      run(cwd, args);
+      assert.deepStrictEqual(progressOf(cwd), COUNTERS_ONLY);
+    });
+
+    test(`${name} keeps a stored percent that does not match its counters`, (t) => {
+      const cwd = seed(t, { percent: 50 });
+      run(cwd, args);
+      assert.deepStrictEqual(progressOf(cwd), { ...STORED, percent: 50 });
+    });
+  }
+
+  const SECTIONED_ROADMAP = [
+    '# Roadmap', '', '## Milestone v2.0 — Alpha', '', '### Phase 1: a', '',
+    '## Milestone v3.0 — Beta', '', '### Phase 2: b', '',
+  ].join('\n');
+
+  for (const [name, options] of [
+    ['a ROADMAP with no section for the stored milestone', { roadmap: SECTIONED_ROADMAP }],
+    ['milestone: null', { milestone: 'null', roadmap: SECTIONED_ROADMAP }],
+  ]) {
+    for (const [writer, args] of [['record-session', RECORD_SESSION], ['sync', SYNC]]) {
+      test(`${writer} keeps the percent with ${name}`, (t) => {
+        const cwd = seed(t, options);
+        run(cwd, args);
+        assert.deepStrictEqual(progressOf(cwd), STORED);
+      });
+    }
+  }
+
+  const cannotDenyRead = process.platform === 'win32' || (process.getuid && process.getuid() === 0);
+  for (const [writer, args] of [['record-session', RECORD_SESSION], ['sync', SYNC]]) {
+    test(`${writer} keeps the percent with an unreadable phases directory`, { skip: cannotDenyRead }, (t) => {
+      const cwd = createTempProject('gsd-7266-unreadable-');
+      const phasesDir = path.join(cwd, '.planning', 'phases');
+      // One hook, so the mode is restored before the tree is removed.
+      t.after(() => {
+        fs.chmodSync(phasesDir, 0o755);
+        cleanup(cwd);
+      });
+      const source = seed(t);
+      fs.copyFileSync(path.join(source, '.planning', 'STATE.md'), path.join(cwd, '.planning', 'STATE.md'));
+      fs.mkdirSync(phasesDir, { recursive: true });
+      fs.chmodSync(phasesDir, 0o000);
+      run(cwd, args);
+      assert.deepStrictEqual(progressOf(cwd), STORED);
+    });
+  }
+
+  test('a complete scope computes the percent over the stored one', (t) => {
+    const cwd = seed(t, {
+      counters: [1, 0, 1, 0],
+      roadmap: ['# Roadmap', '', '## v1.0', '', '### Phase 12: Topic', ''].join('\n'),
+    });
+    run(cwd, RECORD_SESSION);
+    assert.strictEqual(progressOf(cwd).percent, 0);
+  });
+
+  test('state update Progress still removes the percent', (t) => {
+    const cwd = seed(t);
+    run(cwd, ['state', 'update', 'Progress', '70%']);
+    assert.deepStrictEqual(progressOf(cwd), COUNTERS_ONLY);
+  });
+
+  test('state update-progress still declines and leaves the block', (t) => {
+    const cwd = seed(t);
+    assert.strictEqual(run(cwd, ['state', 'update-progress']).updated, false);
+    assert.deepStrictEqual(progressOf(cwd), STORED);
+  });
+
+  test('state json still leaves the percent out', (t) => {
+    const cwd = seed(t);
+    assert.ok(!('percent' in run(cwd, ['state', 'json', '--raw']).progress));
+  });
+});

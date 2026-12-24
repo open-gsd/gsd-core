@@ -5969,3 +5969,39 @@ describe('#7010: YAML null spellings and blank current_phase in state-transition
     assert.match(result.content, /\*\*Current Phase:\*\* 5\b/);
   });
 });
+
+// #7266: a derivation without a percent leaves the stored one in place when the
+// four counters are unchanged, in both merge arms of the progress preservation.
+describe('#7266: stored percent survives a derivation that withheld one', () => {
+  const stored = { total_phases: 18, completed_phases: 11, total_plans: 150, completed_plans: 150, percent: 61 };
+  const derived = { total_phases: 18, completed_phases: 11, total_plans: 150, completed_plans: 150 };
+
+  const ARMS = [
+    ['resync', { resync: true }],
+    ['deriveProgressKeys', { resync: false, deriveProgressKeys: true }],
+  ];
+
+  function merge(extra, derivedBlock) {
+    const transaction = openStateTransaction({
+      snapshot: { progress: { ...stored } },
+      bodyDeltas: neutralBodyDeltasForMatrix(),
+      ...extra,
+    });
+    return applyStatePreservation({ transaction, postFm: { progress: { ...derivedBlock } } }).postFm.progress;
+  }
+
+  for (const [arm, extra] of ARMS) {
+    test(`${arm}: unchanged counters keep the stored percent`, () => {
+      assert.strictEqual(merge(extra, derived).percent, 61);
+    });
+
+    // A total takes any new value; a completed counter only ever ratchets up.
+    for (const [key, value] of [['total_phases', 19], ['completed_phases', 12], ['total_plans', 151], ['completed_plans', 151]]) {
+      test(`${arm}: a changed ${key} leaves no percent`, () => {
+        const block = merge(extra, { ...derived, [key]: value });
+        assert.strictEqual(block[key], value);
+        assert.ok(!('percent' in block), JSON.stringify(block));
+      });
+    }
+  }
+});
