@@ -145,7 +145,7 @@ module.exports = {
       if (!(step6 !== -1 && merge !== -1 && summary !== -1 && merge < at && summary < at && at < step625)) return 'not after the merge-back and summary check, before Step 6.25';
       if (/FULL_MODE/.test(text.slice(summary, at))) return 'gated on $FULL_MODE';
       const intro = squash(text.slice(summary, at));
-      if (!/whatever the flags/.test(intro) || !/When the executor or the merge-back failed, dispatch nothing/.test(intro)) return 'no success condition';
+      if (!/whatever the flags: the executor returned success, the summary exists and, when the run was isolated, item 1's merge-back succeeded/.test(intro) || !/When the executor or the merge-back failed, dispatch nothing/.test(intro)) return 'no success condition';
       const block = squash(dispatchText(text, annotated[0]));
       return (/`kind == "step"`/.test(block) && /`kind == "gate"`/.test(block)) || 'steps and gates are not dispatched';
     }, 'the annotated execute:post call must run after every successful Step 6 run, whatever the flags, before Step 6.25');

@@ -616,7 +616,7 @@ If summary not found, error: "Executor failed to create ${quick_id}-SUMMARY.md"
 
 Note: For quick tasks producing multiple plans (rare), spawn executors in parallel waves per execute-phase patterns.
 
-**Annotated `execute:post` (ADR-6178 D2):** runs after every successful executor run, whatever the flags: the summary exists and, when the run was isolated, item 1's merge-back succeeded. When the executor or the merge-back failed, dispatch nothing. Skipped on a resumed run.
+**Annotated `execute:post` (ADR-6178 D2):** runs after every successful executor run, whatever the flags: the executor returned success, the summary exists and, when the run was isolated, item 1's merge-back succeeded. When the executor or the merge-back failed, dispatch nothing. Skipped on a resumed run.
 <!-- gsd:quick-cell host=quick point=execute:post kinds=step,gate mode=always -->
 ```bash
 QUICK_EXECUTE_POST_JSON=""; [ -n "$QUICK_RESUMED" ] || QUICK_EXECUTE_POST_JSON=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --context quick --quick "${quick_id}" --quick-modes "$QUICK_MODES" --raw) || { echo "ERROR: annotated execute:post hooks cannot be given task ${quick_id}; stop per Gate stop (ADR-6178 D3)." >&2; exit 1; }
