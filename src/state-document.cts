@@ -41,8 +41,8 @@ export interface OpenPhases {
   completed: number;
   /** Plan fraction of every folder whose phase is not among them. */
   openFractions: readonly number[];
-  /** The same for the folders whose verification is stale; not in `openFractions`. */
-  staleFractions?: readonly number[];
+  /** Folders finished and then reopened, not counted in `completed`: they give no fraction. */
+  reopened: number;
   /** How many phase folders the scan saw; 0 or absent: none. */
   phaseFolders?: number;
 }
@@ -55,7 +55,7 @@ export interface OpenPhases {
  * does not; with no declared phases named, only a folder's key counts.
  */
 export function collectOpenPhases(
-  folders: readonly { key: string; complete: boolean; stale?: boolean; fraction: number }[],
+  folders: readonly { key: string; complete: boolean; reopened?: boolean; fraction: number }[],
   roadmapCompleteKeys: Iterable<string>,
   declaredKeys: ReadonlySet<string> | null = null
 ): OpenPhases {
@@ -66,8 +66,8 @@ export function collectOpenPhases(
   const open = folders.filter((f) => !completed.has(f.key));
   return {
     completed: completed.size,
-    openFractions: open.filter((f) => !f.stale).map((f) => f.fraction),
-    staleFractions: open.filter((f) => f.stale).map((f) => f.fraction),
+    openFractions: open.filter((f) => !f.reopened).map((f) => f.fraction),
+    reopened: open.filter((f) => f.reopened).length,
     phaseFolders: folders.length,
   };
 }
@@ -1268,10 +1268,13 @@ export function normalizeStateStatus(status: string | null | undefined, pausedAt
  * the "no data" case below. `scope` is REQUIRED (no default) so a caller
  * cannot silently opt out of rule 4 by omission.
  *
- * ADR-4629 §8.5 (#7455): every phase counts equally. `openPhases` is the disk
- * scan's evidence about the phases it did not find complete; without it they
- * add 0. At most 99 until every phase is complete. Without phase data the plan
- * fraction is used. This is the only place that composes the percentage.
+ * ADR-4629 §8.5 (#7455): every phase counts equally. `openPhases` is what disk
+ * and ROADMAP show about each phase; where they show anything, the percent comes
+ * from that alone and `completedPhases` gives no credit (a phase finished and
+ * then reopened counts as finished). Where they show nothing, the stored count
+ * decides. At most 99 while `completedPhases` is below the total or a phase is
+ * open. Without phase data the plan fraction is used. This is the only place
+ * that composes the percentage.
  */
 export function computeProgressPercent(
   completedPlans: number | null,
@@ -1291,27 +1294,14 @@ export function computeProgressPercent(
   if (!hasPhaseData) return clampPercentFromFraction((completedPlans ?? 0) / (totalPlans ?? 1));
   const done = completedPhases ?? 0;
   const total = totalPhases ?? 1;
-  const percent = clampPercentFromFraction((done + openCredit(done, total, openPhases)) / total);
-  return done < total ? Math.min(99, percent) : percent;
-}
-
-/**
- * The credit the open phases add to `completedPhases`. A counted completion
- * above what the folders and the ROADMAP show is a kept (or hand-raised)
- * counter. It means a phase whose verification became stale, so those are
- * dropped first: smallest first, as only that order keeps a finished plan from
- * lowering the result when there are more stale phases than kept completions.
- * A completion beyond them could be any open phase, so the largest go.
- */
-function openCredit(completedPhases: number, totalPhases: number, openPhases: OpenPhases | undefined): number {
-  if (!openPhases) return 0;
-  const ascending = (list: readonly number[]): number[] => list.map((f) => Math.min(1, Math.max(0, f))).sort((a, b) => a - b);
-  const stale = ascending(openPhases.staleFractions ?? []);
-  const open = ascending(openPhases.openFractions);
-  const extra = Math.max(0, completedPhases - openPhases.completed);
-  const kept = [...stale.slice(extra), ...open.slice(0, Math.max(0, open.length - Math.max(0, extra - stale.length)))];
-  const credit = kept.reduce((sum, f) => sum + f, 0);
-  return Math.min(credit, Math.max(0, totalPhases - completedPhases));
+  const fractions = openPhases?.openFractions ?? [];
+  const finished = openPhases ? openPhases.completed + (openPhases.reopened ?? 0) : 0;
+  // With no folder and no counted mark there is no evidence, only the counter.
+  const earned = finished + fractions.length > 0
+    ? finished + fractions.reduce((sum, f) => sum + Math.min(1, Math.max(0, f)), 0)
+    : done;
+  const percent = clampPercentFromFraction(earned / total);
+  return done < total || fractions.length > 0 ? Math.min(99, percent) : percent;
 }
 
 export function shouldPreserveExistingProgress(existingProgress: unknown, derivedProgress: unknown): boolean {

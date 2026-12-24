@@ -966,8 +966,9 @@ function persistedHoldsWritten(statePath: string, field: string, written: string
 /** #7455: the percent a write names on the `Progress` field, if it names one. */
 function namedProgressPercent(patches: Record<string, unknown>): number | undefined {
   const entry = Object.entries(patches).find(([field]) => field.toLowerCase() === 'progress');
-  const match = entry ? /(-?\d+)%/.exec(String(entry[1])) : null;
-  return match ? Math.max(0, clampPercentFromFraction(parseInt(match[1], 10) / 100)) : undefined;
+  // A hyphen is a minus only at the start or after a space: `70-80%` names 80.
+  const match = entry ? /((?:(?<!\S)-)?\d+(?:\.\d+)?)%/.exec(String(entry[1])) : null;
+  return match ? Math.max(0, clampPercentFromFraction(Number(match[1]) / 100)) : undefined;
 }
 
 /**
@@ -3812,7 +3813,7 @@ function buildStateFrontmatter(
 
           let diskTotalPlans = 0;
           let diskTotalSummaries = 0;
-          const folders: { key: string; complete: boolean; stale: boolean; fraction: number }[] = [];
+          const folders: { key: string; complete: boolean; reopened: boolean; fraction: number }[] = [];
 
           for (const dir of phaseDirs) {
             const phaseDir = path.join(phasesDir, dir);
@@ -3840,7 +3841,8 @@ function buildStateFrontmatter(
             folders.push({
               key: phaseKeyFromDir(dir, phaseConvention, directoryContext),
               complete: completion.value.complete,
-              stale: completion.value.verification.status === verificationMod.VERIFICATION_STATUS.STALE,
+              reopened: completion.value.verification.status === verificationMod.VERIFICATION_STATUS.STALE
+                && verificationMod.phaseReportSaysPassed(phaseDir, phaseConvention),
               fraction: planCount > 0 ? Math.min(1, summaryCount / planCount) : 0,
             });
           }
@@ -4022,9 +4024,9 @@ function buildStateFrontmatter(
               completedPlans: diskCountsWithheld ? null : diskTotalSummaries,
               plansMeasured: phaseDirs.length > 0 || !archivedPhasesExist,
               phaseDirScope,
-              // Withheld counts give no open credit, but the folders were still seen.
+              // Withheld counts are no evidence, but the folders were still seen.
               openPhases: diskCountsWithheld
-                ? { completed: 0, openFractions: [], phaseFolders: folders.length }
+                ? { completed: 0, openFractions: [], reopened: 0, phaseFolders: folders.length }
                 : evidence,
               declaredNamed: floorApplies,
             };

@@ -42,11 +42,17 @@ type ProgressRows = ReturnType<typeof locateRoadmapProgress>['rows'];
  * The phase rows of a Progress table slice, each with its parsed id. Sentinel
  * phases 0 and 999.x are excluded through the canonical predicate (#3185). The
  * cell grammar is the Progress owner's (#6643), so a `Phase 3: C` row counts like
- * `3. C`, read under the project's `phase_id_convention`.
+ * `3. C`, read under the project's `phase_id_convention`. `leadingInteger`
+ * false reads only rows that name a phase itself: a `1-01` plan row, which is
+ * otherwise read as phase 1, is then left out.
  */
-function phaseRows(rows: ProgressRows, convention?: string | null): { row: ProgressRows[number]; id: string }[] {
+function phaseRows(
+  rows: ProgressRows,
+  convention?: string | null,
+  leadingInteger = true,
+): { row: ProgressRows[number]; id: string }[] {
   return rows.flatMap((row) => {
-    const parsed = parseProgressPhaseCell(row['Phase'] ?? '', { convention, leadingInteger: true });
+    const parsed = parseProgressPhaseCell(row['Phase'] ?? '', { convention, leadingInteger });
     return parsed !== null && !isSentinelPhaseId(parsed.id) ? [{ row, id: parsed.id }] : [];
   });
 }
@@ -57,14 +63,18 @@ function phaseRows(rows: ProgressRows, convention?: string | null): { row: Progr
  */
 function completeIds(rows: ProgressRows, convention?: string | null): string[] {
   return phaseRows(rows, convention)
-    .filter(({ row }) => parseRoadmapStatusCell(row['Status']) === WIRE_STATUS.COMPLETE)
+    .filter(({ row }) => isCompleteRow(row))
     .map(({ id }) => id);
+}
+
+function isCompleteRow(row: ProgressRows[number]): boolean {
+  return parseRoadmapStatusCell(row['Status']) === WIRE_STATUS.COMPLETE;
 }
 
 /**
  * #7455: the ids of the phases the Progress table marks complete. A phase with
- * more than one row (numbering restarted in a new milestone) is complete only
- * when all of its rows are; `keyOf` says which ids name the same phase.
+ * more than one row naming it (numbering restarted in a new milestone) is
+ * complete only when all of them are; `keyOf` says which ids name the same phase.
  */
 export function completedRoadmapPhaseIds(
   roadmapContent: string,
@@ -74,12 +84,13 @@ export function completedRoadmapPhaseIds(
 ): string[] {
   const { table, rows } = locateRoadmapProgress(roadmapContent, { milestone: milestoneFilter });
   if (!table) return [];
-  const done = completeIds(rows, convention);
-  const perKey = (ids: string[]): Map<string, number> =>
-    ids.map(keyOf).reduce((counts, key) => counts.set(key, (counts.get(key) ?? 0) + 1), new Map<string, number>());
-  const doneRows = perKey(done);
-  const allRows = perKey(phaseRows(rows, convention).map((row) => row.id));
-  return done.filter((id) => doneRows.get(keyOf(id)) === allRows.get(keyOf(id)));
+  // The rows that name a phase judge it; only a phase with none is judged by
+  // the rows read by their leading number.
+  const named = phaseRows(rows, convention, false);
+  const namedKeys = new Set(named.map(({ id }) => keyOf(id)));
+  const judged = [...named, ...phaseRows(rows, convention).filter(({ id }) => !namedKeys.has(keyOf(id)))];
+  const unfinished = new Set(judged.filter(({ row }) => !isCompleteRow(row)).map(({ id }) => keyOf(id)));
+  return judged.filter(({ id }) => !unfinished.has(keyOf(id))).map(({ id }) => id);
 }
 
 /**
