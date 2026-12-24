@@ -7871,18 +7871,3 @@ describe('extractManifests helper unit tests', () => {
 });
   });
 }
-
-describe('#4030: a first-party ref.skill step accepts the phase the dispatch contract passes', () => {
-  test('every such command names the phase in its argument-hint', () => {
-    const { extractFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
-    const caps = path.join(__dirname, '..', 'capabilities');
-    const skills = new Set(fs.readdirSync(caps, { withFileTypes: true }).filter((e) => e.isDirectory())
-      .flatMap((e) => JSON.parse(fs.readFileSync(path.join(caps, e.name, 'capability.json'), 'utf8')).steps || [])
-      .map((step) => step.ref.skill).filter(Boolean));
-    assert.ok(skills.has('mempalace-capture'), [...skills].join());
-    for (const skill of skills) {
-      const source = fs.readFileSync(path.join(__dirname, '..', 'commands', 'gsd', `${skill}.md`), 'utf8');
-      assert.match(String(extractFrontmatter(source)['argument-hint']), /\bphase\b/, skill);
-    }
-  });
-});

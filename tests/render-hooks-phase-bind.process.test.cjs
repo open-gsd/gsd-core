@@ -37,26 +37,7 @@ let dispatchMdCache;
 const dispatchMdOnce = () => (dispatchMdCache ??= fs.readFileSync(path.join(ROOT, 'gsd-core/references/loop-hook-dispatch.md'), 'utf8'));
 
 // The in-context phase-token check the contract tells the agent to make, between ^ and $.
-const TOKEN_CHECK_RE = /in-context against\s+`\^([^`]{1,100})\$`/;
-function tokenCheckSource(dispatchMd) {
-  const m = dispatchMd.match(TOKEN_CHECK_RE);
-  assert.ok(m, `loop-hook-dispatch.md lost the in-context token-check sentence ${TOKEN_CHECK_RE}`);
-  return `^${m[1]}$`;
-}
-
-// The phase-argument table of the dispatch contract (loop-hook-dispatch.md, ref.command):
-// one row per envelope shape, naming the phaseDrop codes it covers and the template to fill.
-function dispatchTable(dispatchMd) {
-  const lines = splitLines(dispatchMd).map((l) => l.trim());
-  const head = lines.findIndex((l) => l.startsWith('| Envelope |'));
-  assert.notStrictEqual(head, -1, 'dispatch contract lost its phase-argument table');
-  const rows = [];
-  for (let i = head + 2; i < lines.length && lines[i].startsWith('|'); i++) {
-    const [env, arg, tpl] = lines[i].split('|').slice(1, -1).map((c) => c.trim());
-    rows.push({ env, arg, template: tpl.replace(/`/g, ''), codes: [...env.matchAll(/`([A-Z_]+)`/g)].map((m) => m[1]) });
-  }
-  return rows;
-}
+const { dispatchTable, tokenCheckSource } = require('../scripts/static-checks/phase-dispatch-contract.cjs');
 
 // Run a bash script against a gsd_run that records its argv, one per line, and return that argv.
 function recordedArgv(script, hostEnv = {}) {
@@ -74,12 +55,15 @@ function recordedArgv(script, hostEnv = {}) {
 // and run it with bash against a recording gsd_run (a synthetic third-party handler).
 function runHandler(dispatchMd, envelope, hook, phaseNumber, hostEnv = {}) {
   const rows = dispatchTable(dispatchMd);
+  assert.ok(rows.length > 0, 'dispatch contract lost its phase-argument table');
   const row = envelope.context ? rows.find((x) => x.env.startsWith('`context` present'))
     : envelope.phaseDrop ? rows.find((x) => x.codes.includes(envelope.phaseDrop))
       : rows.find((x) => x.env.startsWith('no `context`'));
   assert.ok(row, `dispatch table has no row for ${JSON.stringify(envelope.phaseDrop)}`);
   const value = envelope.context ? envelope.context.phase : row.arg.includes('PHASE_NUMBER') ? phaseNumber : undefined;
-  const tokenRe = new RegExp(tokenCheckSource(dispatchMd));
+  const source = tokenCheckSource(dispatchMd);
+  assert.ok(source, 'dispatch contract lost its in-context token check');
+  const tokenRe = new RegExp(source);
   const template = value !== undefined && value !== '' && tokenRe.test(value) ? row.template : 'context absent, no PHASE_NUMBER';
   const lines = splitLines(dispatchMd).map((l) => l.trim());
   const at = lines.indexOf(`# ${template}`);
@@ -109,19 +93,6 @@ const HANDLERS = [
   ['no context and a host phase outside the grammar gives none', {}, 'ab+cd', undefined],
   ['UNRESOLVED and a host phase outside the grammar gives none', { phaseDrop: 'UNRESOLVED' }, 'ab+cd', undefined],
 ];
-
-describe('[4030] dispatch contract parity with the resolver', () => {
-  test('[phaseDrop] dispatch table codes equal PHASE_DROP', () => {
-    const codes = Object.keys(require('../gsd-core/bin/lib/loop-resolver.cjs').PHASE_DROP).sort();
-    // sorted with duplicates kept: every code appears in exactly one row, hence maps to exactly one argument
-    assert.deepStrictEqual(dispatchTable(dispatchMdOnce()).flatMap((x) => x.codes).sort(), codes);
-    assert.deepStrictEqual([...HOST_PHASE_DROPS, ...NO_PHASE_DROPS].sort(), codes, 'HANDLERS has a row for every code');
-  });
-
-  test('[phase token] dispatch contract regex equals PHASE_TOKEN_RE.source', () => {
-    assert.strictEqual(tokenCheckSource(dispatchMdOnce()), require('../gsd-core/bin/lib/phase-id.cjs').PHASE_TOKEN_RE.source);
-  });
-});
 
 describe('[4030] positional-token extractor under a real bash, because the bind is shell code', { skip: bashSkip }, () => {
   const flag = fc.oneof(

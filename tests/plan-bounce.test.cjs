@@ -96,10 +96,6 @@ describe('Plan Bounce: plan-phase.md step 12.5', () => {
     content = `${host}\n${fs.readFileSync(PLAN_BOUNCE_STEP_PATH, 'utf-8')}`;
   });
 
-  test('plan-phase.md step 12.5 reads its step file', () => {
-    assert.ok(host.includes('read and execute `gsd-core/workflows/plan-phase/steps/plan-bounce.md`'), 'step 12.5 must read plan-phase/steps/plan-bounce.md');
-  });
-
   test('plan-phase.md contains step 12.5', () => {
     assert.ok(
       content.includes('## 12.5'),

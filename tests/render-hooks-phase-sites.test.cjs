@@ -452,3 +452,17 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     for (const count of [1, 3]) assert.deepStrictEqual(scan(raw(...shipped), count), ['PROBE_COUNT']);
   });
 });
+
+describe('phase dispatch contract static check: ref.skill argument hints', () => {
+  const { scanSkillHints } = require('../scripts/static-checks/phase-dispatch-contract.cjs');
+  const command = (hint) => `---\nargument-hint: "${hint}"\n---\n`;
+
+  test('a ref.skill command whose argument-hint names no phase is a finding', (t) => {
+    const root = fixture(t, {
+      'capabilities/x/capability.json': JSON.stringify({ steps: [{ ref: { skill: 'good' } }, { ref: { skill: 'bad' } }] }),
+      'commands/gsd/good.md': command('[phase]'),
+      'commands/gsd/bad.md': command('[CONTEXT.md]'),
+    });
+    assert.deepStrictEqual(codes(scanSkillHints(root)), [['commands/gsd/bad.md', 'hint']]);
+  });
+});
