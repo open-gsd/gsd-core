@@ -521,6 +521,30 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     assert.equal(inv.progress_percent, 50);
   });
 
+  // #7205: the emphasis strip also removed `_`, so a custom `CORE_API` row was dropped and the
+  // workstream reported 1 of 1 (100%) with that phase still open.
+  test('#7205: a custom id with an underscore keeps its Progress row', () => {
+    const wsDir = seedWorkstream(tmpDir, { name: 'ws-custom-underscore' });
+    fs.writeFileSync(path.join(wsDir, 'config.json'), JSON.stringify({ phase_naming: 'custom' }));
+    fs.writeFileSync(path.join(wsDir, 'STATE.md'), V2_STATE);
+    fs.writeFileSync(path.join(wsDir, 'ROADMAP.md'), [
+      '# Roadmap', '', '## Phases', '',
+      '### Phase CORE_API: Api', '**Goal:** g', '', '### Phase AUTH: Login', '**Goal:** g', '',
+      '## Progress', '',
+      '| Phase | Milestone | Plans Complete | Status | Completed |',
+      '|---|---|---|---|---|',
+      '| CORE_API | v2.0 | 0/1 | In Progress | - |',
+      '| AUTH | v2.0 | 1/1 | Complete | - |', '',
+    ].join('\n'));
+    writePhase(wsDir, 'AUTH-login', { plans: 1, summaries: 1, verification: 'passed' });
+    writePhase(wsDir, 'CORE_API-x', { plans: 1, summaries: 0 });
+
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-custom-underscore', { active: null });
+    assert.ok(inv);
+    assert.equal(inv.roadmap_phase_count, 2);
+    assert.equal(inv.progress_percent, 50);
+  });
+
   // A blank Milestone cell must not silently delete the phase from BOTH sides of
   // the calculation — that is how an unstarted phase vanished and the remaining
   // completed one rounded the workstream to 100%.
