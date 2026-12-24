@@ -1428,6 +1428,12 @@ user chose explicitly.
   a Windows junction (the symlink cases skip themselves where links cannot be created). The roadmap mark was considered and rejected as the evidence: nothing
   unticks it when a plan is added, and execute-phase skips `update-plan-progress` when post-merge tests
   fail, so a new summary can land under an intact mark.
+- **A halted plan is refused (maintainer ruling on #7070).** A summary with `status: halted` counts as
+  summarized (#2830), so a phase with a halted plan would read `skipped` and be marked done while no verifier
+  looks at the unfinished work. With the verifier off, `record-gates` answers `plan_halted` and writes nothing,
+  and the owner reads `missing` even when a record matches. Only the summary of a live plan counts: one of a
+  superseded plan, or of no plan, does not. The accepted cost: a spike halted on purpose cannot complete while
+  the verifier is off. The ways out are to finish or supersede the plan, or to turn the verifier on.
 - **Why not reuse `missing` or `passed`.** `missing` is a verdict nobody produced; `skipped` is a verdict
   the user chose not to produce. Folding it into `passed` would let every "verified" surface claim a check
   that never ran. A distinct status lets each consumer decide, and lets the user see it.
