@@ -659,7 +659,7 @@ If `valid != true`, refuse to verify. Surface the discrepancy and ask the user t
 
 **ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation.
 
-**#7233: take back the compliance mark.** Run this only when the final status (Step 9, after 9b) is `gaps_found`, with the resolver and `PHASE_DIR` in the same call; on `passed` or `human_needed`, never touch VALIDATION.md. It precedes the fingerprint: VALIDATION.md can be a covered file, and a later write reads `stale`. On `ERROR`, correct that line by hand before the fingerprint.
+**#7233: compliance mark.** Run this only when the final status (Step 9, after 9b) is `gaps_found` (never on `passed` or `human_needed`), with the resolver and `PHASE_DIR` in the same call. It precedes the fingerprint, or a covered VALIDATION.md reads `stale`. On `ERROR`, correct that line by hand before the fingerprint.
 
 ```bash
 [ -d "$PHASE_DIR" ] || { echo "ERROR: PHASE_DIR is not a directory" >&2; exit 1; }
