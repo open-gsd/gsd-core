@@ -288,3 +288,85 @@ describe('#5762 one Traceability slice for REQUIREMENTS.md', () => {
     assert.equal(res.ok, false);
   });
 });
+
+// #7265: a closed fence is an example. No writer of the Progress table removes, renumbers or writes a row in one.
+describe('#7265 CLI writers leave fenced examples as they are', () => {
+  let dir;
+  const roadmapFile = () => path.join(dir, '.planning', 'ROADMAP.md');
+  beforeEach(() => {
+    dir = createFixture();
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), '{}');
+    fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), '---\nmilestone: v1.1\n---\n\n# State\n\n**Current Phase:** 03\n');
+  });
+  afterEach(() => cleanup(dir));
+
+  const fence = (body) => `\`\`\`markdown\n${body}\`\`\`\n`;
+  const roadmap = (ids, { example, heading = '## Progress\n\n', above = '' }) => [
+    '# Roadmap',
+    '',
+    '## v1.1 Now',
+    '',
+    ...ids.map((i) => `- [ ] **Phase ${i}: P${i}**`),
+    '',
+    ...ids.map((i) => `### Phase ${i}: P${i}\n**Goal**: g\n`),
+    `${heading}${above}${example}`,
+    table(rowsOf(...ids.map((i) => [i, `P${i}`]))),
+  ].join('\n');
+  const phaseRows = (text) => text.slice(text.lastIndexOf('| Phase |')).split(/\r?\n/).filter((l) => /^\| \d/.test(l)).map((l) => l.split('|')[1].trim());
+  const fenceOf = (text) => text.slice(text.indexOf('```markdown'), text.indexOf('```', text.indexOf('```markdown') + 3));
+
+  function write(content, command, eol) {
+    const before = content.replace(/\n/g, eol);
+    fs.writeFileSync(roadmapFile(), before);
+    const result = runGsdTools(command, dir);
+    assert.ok(result.success, result.error);
+    return { before, after: fs.readFileSync(roadmapFile(), 'utf-8'), output: JSON.parse(result.output) };
+  }
+
+  const CASES = [
+    { command: 'phase remove 4', ids: [3, 4, 5], rows: ['3. P3', '4. P5'] },
+    { command: 'phase remove 3.1', ids: [3, 3.1, 3.2], rows: ['3. P3', '3.1. P3.2'] },
+    { command: 'phase add Gamma', ids: [3, 4], rows: ['3. P3', '4. P4', '5. Gamma'] },
+    { command: 'phase insert 3 Hotfix', ids: [3, 4], rows: ['3. P3', '3.1. Hotfix', '4. P4'] },
+  ];
+  for (const { command, ids, rows } of CASES) {
+    for (const eol of ['\n', '\r\n']) {
+      test(`${command} (${eol === '\n' ? 'LF' : 'CRLF'}): the fenced table is unchanged, the real one is written`, () => {
+        const example = fence(table(rowsOf(...ids.map((i) => [i, 'Example']))));
+        const { before, after } = write(roadmap(ids, { example }), command, eol);
+        assert.equal(fenceOf(after), fenceOf(before));
+        assert.deepEqual(phaseRows(after), rows);
+      });
+    }
+  }
+
+  test('phase remove leaves fenced checklist entries and plan references as they are', () => {
+    const example = fence(`- [ ] **Phase 4: Example**\n- [ ] **Phase 5: Example**\n- [ ] 05-01-PLAN.md\n${table(rowsOf([4, 'Example'], [5, 'Example']))}`);
+    const { before, after } = write(roadmap([3, 4, 5], { example }), 'phase remove 4', '\n');
+    assert.equal(fenceOf(after), fenceOf(before));
+    assert.deepEqual(phaseRows(after), ['3. P3', '4. P5']);
+  });
+
+  for (const command of ['phase add Gamma', 'phase insert 3 Hotfix']) {
+    test(`${command} writes the real table below a fenced one when there is no Progress heading`, () => {
+      const example = fence(table(rowsOf([3, 'Example'])));
+      const { before, after, output } = write(roadmap([3, 4], { example, heading: '' }), command, '\n');
+      assert.equal(output.progress_table, 'updated');
+      assert.equal(fenceOf(after), fenceOf(before));
+      assert.equal(phaseRows(after).length, 3);
+    });
+  }
+
+  for (const command of ['phase remove 4', 'phase add Gamma']) {
+    test(`${command} still writes a table below a fence that is never closed`, () => {
+      const { after } = write(roadmap([3, 4], { example: '```\n\n' }), command, '\n');
+      assert.equal(phaseRows(after).length, command === 'phase remove 4' ? 1 : 3);
+    });
+
+    test(`${command}: a fence line inside a comment does not hide the table below it`, () => {
+      const content = `${roadmap([3, 4], { example: '', above: '<!--\n```\n-->\n\n' })}\n\`\`\`sh\nnpm test\n\`\`\`\n`;
+      const { after } = write(content, command, '\n');
+      assert.equal(phaseRows(after).length, command === 'phase remove 4' ? 1 : 3);
+    });
+  }
+});
