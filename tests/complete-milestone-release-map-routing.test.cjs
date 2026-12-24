@@ -22,6 +22,10 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const fc = require('fast-check');
 const { cleanup } = require('./helpers.cjs');
 const { GIT_FIXTURE_TIMEOUT_MS, GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runBash } = require('./helpers/doc-bash-span.cjs');
+const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const {
   RELEASE_MAP_STATUSES,
   RELEASE_MAP_TAG_STATES,
@@ -427,5 +431,112 @@ describe('documentation and reference rule', () => {
     const init = JSON.parse(res.stdout);
     assert.equal(init.repo_tagging, 'per_repo');
     assert.deepEqual(init.sub_repos, []);
+  });
+});
+
+// ─── workstream forwarding (#7112) ──────────────────────────
+
+describe('the release map fences run in the requested workstream (#7112)', { skip: posixBashSkip() }, () => {
+  // Each fence is its own shell. The shim line is dropped so the test's gsd_run stays in force.
+  const stepLines = splitLines(read(RELEASE_MAP_STEP));
+  const fences = scanFencedBlocks(stepLines)
+    .filter((b) => b.infoString === 'bash')
+    .map((b) => stepLines.slice(b.openLineIdx + 1, b.closeLineIdx).filter((l) => !l.trim().startsWith('_GSD_SHIM_NAME=')))
+    .filter((lines) => lines.some((l) => l.includes('gsd_run ')))
+    .map((lines) => lines.map((l) => l.replaceAll('[X.Y]', '1.0')));
+
+  // Write the typed text into the heredoc body of the shipped fence, as the agent does.
+  const typed = (lines, args) => {
+    const at = lines.indexOf('$ARGUMENTS');
+    assert.match(lines[at - 1] ?? '', /<<'GSD_ARGS_END'/, 'the fence must capture the typed text in a quoted heredoc');
+    return [...lines.slice(0, at), args, ...lines.slice(at + 1)];
+  };
+
+  const runFence = (lines, gsdRun, args, env) => {
+    const base = { ...process.env, ...env };
+    delete base.GSD_ARGS;
+    delete base.GSD_WORKSTREAM;
+    delete base.GSD_PROJECT;
+    return runBash(typed(lines, args), { stdout: '', rc: 0 }, {
+      setE: false,
+      preamble: [gsdRun],
+      env: base,
+      timeoutMs: GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS,
+    }).stdout;
+  };
+
+  const calls = (args) =>
+    fences.flatMap((lines) =>
+      runFence(lines, `gsd_run() { printf '%s\\n' "$*"; }`, args, { RELEASE_MAP_DIR: '/d' })
+        .split('\n')
+        .filter(Boolean),
+    );
+
+  const todays = [
+    'query milestone release-tags --map /d/tags.json --dry-run',
+    'query milestone.complete v1.0 --dry-run --release-map /d/release-map.json',
+    'query milestone release-tags --map /d/tags.json',
+  ];
+
+  test('every tag and archive call carries --ws', () => {
+    const got = calls('--ws alpha');
+    assert.equal(got.length, todays.length, got.join('\n'));
+    for (const line of got) assert.match(line, / --ws=alpha( |$)/);
+    assert.deepEqual(got.map((l) => l.replace(' --ws=alpha', '')), todays);
+  });
+
+  test('without --ws the calls are unchanged', () => {
+    assert.deepEqual(calls(''), todays);
+    assert.deepEqual(calls('v1.0'), todays);
+  });
+
+  /** Root and workstream `alpha` configs with their own `sub_repos`; returns the validate fence's tag dry run. */
+  function tagDryRun(t, args, { rootRepos, wsRepos }) {
+    const { root } = makeProject(t, [...rootRepos, ...wsRepos]);
+    const config = (repos) => JSON.stringify({ sub_repos: repos, git: { repo_tagging: 'per_repo' } });
+    fs.writeFileSync(path.join(root, '.planning', 'config.json'), config(rootRepos));
+    const wsDir = path.join(root, '.planning', 'workstreams', 'alpha');
+    fs.mkdirSync(wsDir, { recursive: true });
+    fs.writeFileSync(path.join(wsDir, 'config.json'), config(wsRepos));
+    writeJson(root, 'tags.json', wsRepos.map((repo) => ({ repo, tag: 'v1.0.0' })));
+    writeJson(root, 'release-map.json', []);
+    const validate = fences[0].filter((l) => !l.includes('milestone.complete'));
+    return runFence(
+      [`cd "$PROJECT"`, ...validate],
+      'gsd_run() { node "$TOOLS" "$@"; }',
+      args,
+      { RELEASE_MAP_DIR: root, PROJECT: root, TOOLS: TOOLS_PATH },
+    );
+  }
+
+  test('sub_repos set only in the workstream config are found with --ws', (t) => {
+    const result = JSON.parse(tagDryRun(t, '--ws alpha', { rootRepos: [], wsRepos: ['svc'] }));
+    assert.equal(result.ok, true);
+    assert.deepEqual(Object.keys(result.repos), ['svc']);
+  });
+
+  test('without --ws the same project reports no_sub_repos', (t) => {
+    assert.match(tagDryRun(t, '', { rootRepos: [], wsRepos: ['svc'] }), /no_sub_repos/);
+  });
+
+  test('shell syntax in the typed text is data, not commands', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-relmap-canary-'));
+    t.after(() => cleanup(dir));
+    const canary = (name) => path.join(dir, name).replaceAll('\\', '/');
+    const args = `--ws alpha "quoted $(touch ${canary('dollar')}) \`touch ${canary('backtick')}\``;
+
+    const got = calls(args);
+    assert.equal(got.length, todays.length, got.join('\n'));
+    for (const line of got) assert.match(line, / --ws=alpha( |$)/);
+    const result = JSON.parse(tagDryRun(t, args, { rootRepos: [], wsRepos: ['svc'] }));
+    assert.deepEqual(Object.keys(result.repos), ['svc']);
+    assert.deepEqual(fs.readdirSync(dir), [], 'no canary file');
+  });
+
+  // Nested paths: loadConfig rewrites a non-empty list to the top-level repos it finds on disk.
+  test("the workstream's sub_repos win over the root's", (t) => {
+    const result = JSON.parse(tagDryRun(t, '--ws alpha', { rootRepos: ['pkgs/api'], wsRepos: ['pkgs/svc'] }));
+    assert.equal(result.ok, true);
+    assert.deepEqual(Object.keys(result.repos), ['pkgs/svc']);
   });
 });

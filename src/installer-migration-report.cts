@@ -28,6 +28,8 @@ const VALID_CHOICES: ReadonlyArray<string> = ['keep', 'remove'];
 // AND shipped-but-not-whitelisted both fail CI.
 export const BUNDLED_GSD_HOOK_FILES: ReadonlySet<string> = Object.freeze(new Set([
   'hooks/gsd-agent-isolation-guard.js',
+  // Antigravity hooks.json protocol adapter (#6648).
+  'hooks/gsd-antigravity-adapter.js',
   'hooks/gsd-check-update-worker.js',
   'hooks/gsd-check-update.js',
   'hooks/gsd-config-reload.js',

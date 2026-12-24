@@ -353,7 +353,7 @@ Check for hand-written docs in the queue and gather user decisions before dispat
 
 **Skip conditions (check in order):**
 
-1. If `--force` is present in `$ARGUMENTS`: treat all docs as mode: regenerate, skip to detect_runtime_capabilities.
+1. If `--force` is present in `$ARGUMENTS`: treat all docs as mode: create, skip to detect_runtime_capabilities.
 2. If `--verify-only` is present in `$ARGUMENTS`: skip to verify_only_report (do not continue to detect_runtime_capabilities).
 3. If no docs in the queue have `has_gsd_marker: false` in the `existing_docs` array: skip to detect_runtime_capabilities.
 
