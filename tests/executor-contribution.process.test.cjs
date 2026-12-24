@@ -150,10 +150,16 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
     assert.ok(manifest.submit_command.endsWith('--output=Artifacts/jobs/%j/out.log ./run.sh'), manifest.submit_command);
   });
 
+  // `--json-errors` sits before any `--`: what follows `--` belongs to sbatch.
   test('refuses an unknown subcommand and a submit with a missing part', (t) => {
     const cwd = project(t);
-    for (const args of ['bogus', 'submit --plan 3.1 --phase 3', 'submit --plan 3.1 --phase 3 --verify true -- sbatch', 'submit --plan 3.1 --phase 3 --expected a -- sbatch', 'poll', 'show']) {
-      assert.equal(run(cwd, `gsd_run external-job ${args}`).exitCode, 1, args);
+    const bogus = run(cwd, 'gsd_run external-job bogus --json-errors');
+    assert.equal(bogus.exitCode, 1);
+    assert.equal(JSON.parse(bogus.stderr).reason, 'sdk_unknown_command');
+    for (const args of ['submit --plan 3.1 --phase 3', 'submit --plan 3.1 --phase 3 --verify true -- sbatch', 'submit --plan 3.1 --phase 3 --expected a -- sbatch', 'poll', 'show']) {
+      const r = run(cwd, `gsd_run external-job ${args.replace(/^(\w+)/, '$1 --json-errors')}`);
+      assert.equal(r.exitCode, 1, args);
+      assert.equal(JSON.parse(r.stderr).reason, 'usage', args);
     }
     assert.equal(fs.existsSync(path.join(cwd, '.planning', 'async-jobs')), false);
   });
@@ -167,7 +173,9 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
       `submit --plan --phase 3 ${tail}`, `submit --plan 3.1 --phase 3 --bogus x ${tail}`,
       'poll --job ""', 'show --job 1 --job 2',
     ]) {
-      assert.equal(run(cwd, `gsd_run external-job ${args}`).exitCode, 1, args);
+      const r = run(cwd, `gsd_run external-job ${args.replace(/^(\w+)/, '$1 --json-errors')}`);
+      assert.equal(r.exitCode, 1, args);
+      assert.equal(JSON.parse(r.stderr).reason, 'usage', args);
     }
     assert.equal(fs.existsSync(path.join(cwd, '.planning', 'async-jobs')), false);
   });
@@ -185,6 +193,6 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
     const cwd = project(t);
     const r = run(cwd, 'gsd_run external-job show --job 999 --json-errors');
     assert.equal(r.exitCode, 1, r.stdout);
-    assert.equal(JSON.parse(r.stderr).reason, 'usage');
+    assert.equal(JSON.parse(r.stderr).reason, 'unknown');
   });
 });
