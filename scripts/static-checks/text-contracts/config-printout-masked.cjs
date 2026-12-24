@@ -1,10 +1,13 @@
 'use strict';
 
-// The listed files do not put a whole config.json on screen (#7417): it holds the search API keys. The workflows that
-// read the whole config use `config-get --all`, which masks them; the command gates and the mempalace fragments neither
-// open the file nor print it; forensics, whose report can become a GitHub issue, also removes keys from all of it.
-// The settings pages also carry the workstream argument on every command to copy, so they read and write one file.
-// Only the files listed here are checked.
+// The config files hold the search API keys (#7417). What is checked, in the files listed below and no others:
+// - WORKFLOWS read through `config-get --all`, which masks keys, and no line is a bare `cat` of the config path.
+// - COMMANDS read through `config-get --all` and do not tell the model to Read `{planning_root}/config.json`.
+// - FRAGMENTS read `mempalace.*` keys through `config-get` and do not say to read `.planning/config.json`.
+// - FORENSICS reads through `config-get --all`, removes keys from the whole report, which can become a GitHub issue,
+//   and does not list the config file as a file to read.
+// - SETTINGS_PAGES and FRAGMENTS carry the workstream argument on every `gsd_run` config-get, config-set,
+//   config-ensure-section, config-path and capability set command to copy, so reads and writes use one file.
 
 const WORKFLOWS = ['settings', 'settings-advanced', 'complete-milestone', 'transition'];
 const COMMANDS = ['graphify', 'mempalace-capture', 'mempalace-recall'];
@@ -31,7 +34,7 @@ function everyCommandCarriesWs(text) {
       continue;
     }
     if (fenced && line.trim() === WS_DEFINITION) defined = true;
-    for (const match of line.matchAll(/gsd_run query config-(?:get|set|ensure-section)\b(?!`)/g)) {
+    for (const match of line.matchAll(/gsd_run (?:query )?(?:config-(?:get|set|ensure-section|path)|capability set)\b(?!`)/g)) {
       const command = line.slice(match.index).split('`')[0];
       if (!command.includes(WS_ARG) && !(defined && WS_USE.test(command))) return false;
     }
@@ -56,7 +59,8 @@ module.exports = {
     for (const name of FRAGMENTS) {
       ctx.doc(`capabilities/mempalace/fragments/${name}.md`)
         .has(/gsd_run query config-get "mempalace\./, 'the config gate must read each setting through config-get, which merges root and workstream')
-        .satisfies((text) => !/Read `\.planning\/config\.json`/.test(text), 'the config file must not be opened to read the gate');
+        .satisfies((text) => !/Read `\.planning\/config\.json`/.test(text), 'the config file must not be opened to read the gate')
+        .satisfies(everyCommandCarriesWs, 'every config read must carry the workstream argument');
     }
     for (const name of SETTINGS_PAGES) {
       ctx.doc(`gsd-core/workflows/${name}.md`)
