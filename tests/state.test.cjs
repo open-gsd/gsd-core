@@ -5713,8 +5713,8 @@ describe('state planned-phase command', () => {
     assert.strictEqual(fieldAt('Status', after), 'Ready to execute', `body Status line; STATE.md was:\n${after}`);
     const fm = frontmatterLib.extractFrontmatter(after);
     assert.strictEqual(Number(fm.progress && fm.progress.total_plans), 3, `frontmatter progress.total_plans; fm was ${JSON.stringify(fm)}`);
-    // Same value the labeled `Total Plans in Phase` path yields: frontmatter status is derived, not copied from the body.
-    assert.strictEqual(fm.status, 'executing');
+    // #7130: `Ready to execute` derives `planned`, the value the labeled `Total Plans in Phase` path yields too.
+    assert.strictEqual(fm.status, 'planned');
     assert.strictEqual(Number(fm.current_phase), 19);
     assert.strictEqual(fieldAt('Phase', after), '19 (Tbd) — READY TO EXECUTE');
     // #5320 acceptance: frontmatter stopped_at stays in sync and the document stays strict-valid.
