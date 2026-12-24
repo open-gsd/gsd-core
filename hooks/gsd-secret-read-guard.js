@@ -1791,6 +1791,7 @@ function readFunsubClose(str, i, ctx) {
   const known = ctx.funsubs.get(i);
   if (known !== -1) return known;
   descend(ctx);
+  spanStep(ctx.orphans.length);
   const orphans = [...ctx.orphans];
   let at = scanCommandParenClose(str, i, ctx, true);
   if (at === -1) {
@@ -3301,6 +3302,9 @@ function funsubsAsSubstitutions(str, isBody) {
     if (escapedAt(str, run) ? odd && !isBody : !odd) continue;
     const last = m.index + m[0].length - 1;
     const brace = last - m[1].length - 1;
+    // A backslash-newline after the `$` goes in front of it here: the readers know `$(` only as two characters in a row.
+    for (let i = m.index; i < brace - 1; i++) marked[i] = str[i + 1];
+    marked[brace - 1] = '$';
     marked[brace] = '(';
     if (str[last] === '|') marked[last] = ' ';
     ctx.funsubs.set(brace + 1, -1);
