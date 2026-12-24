@@ -719,7 +719,7 @@ function evaluateUatPassed(
     if (verificationStatus === VERIFICATION_STATUS.STALE) {
       blockers.push(`policy: verification status=${VERIFICATION_STATUS.STALE}`);
     } else if (
-      // #6943 / ADR-3180 Amendment 11: `skipped` (workflow.verifier is false and no report
+      // #6943 / ADR-3180 Amendment 12: `skipped` (workflow.verifier is false and no report
       // exists, by the user's choice) owes no verdict, so it adds no blocker.
       !verificationCompletesPhase(verificationStatus)
       || (verificationStatus === VERIFICATION_STATUS.PASSED && !hasPassingVerification)

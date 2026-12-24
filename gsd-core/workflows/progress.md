@@ -332,7 +332,7 @@ VERIFICATION_NEXT_ACTION=$(printf '%s' "$VERIFICATION" | jq -r '.next_action')
 VERIFICATION_NEXT_COMMAND=$(printf '%s' "$VERIFICATION" | jq -r '.next_command')
 ```
 
-Track: `verification_status` — the `.status` field of the closed set (#5118); the query projects stale verification (`stale`, covered source changed after the verifier ran) and a missing report (`missing`) itself. A non-zero exit is a hard error (a report `status` outside `passed | gaps_found | human_needed`): surface it, never read it as "no status". Only `passed` and `skipped` route as phase complete (Step 3); `skipped` means `workflow.verifier` is `false` and the phase has no report (#6943, ADR-3180 Amendment 11), so say `verification skipped (workflow.verifier: false)` where the phase is reported complete. Every other status routes back to close verification debt (Step 2) with the owner's `next_action` / `next_command`.
+Track: `verification_status` — the `.status` field of the closed set (#5118); the query projects stale verification (`stale`, covered source changed after the verifier ran) and a missing report (`missing`) itself. A non-zero exit is a hard error (a report `status` outside `passed | gaps_found | human_needed`): surface it, never read it as "no status". Only `passed` and `skipped` route as phase complete (Step 3); `skipped` means `workflow.verifier` is `false` and the phase has no report (#6943, ADR-3180 Amendment 12), so say `verification skipped (workflow.verifier: false)` where the phase is reported complete. Every other status routes back to close verification debt (Step 2) with the owner's `next_action` / `next_command`.
 
 **Step 2: Route based on counts**
 

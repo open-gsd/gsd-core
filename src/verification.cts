@@ -98,7 +98,7 @@ type Scope = planningScopeMod.Scope;
  *                           gates before the verifier are recorded for the
  *                           current plan set (`GATES.json`): the user turned
  *                           the verifier off. No report claims it and no agent
- *                           writes it (ADR-3180 Amendment 11)
+ *                           writes it (ADR-3180 Amendment 12)
  *
  * An out-of-set report status is NOT a member either: the reader throws, and
  * `isPhaseComplete`'s no-throw projection of it is `status: null` with scope
@@ -118,7 +118,7 @@ const VERIFICATION_STATUS = Object.freeze({
 type VerificationStatus = typeof VERIFICATION_STATUS[keyof typeof VERIFICATION_STATUS];
 
 /**
- * #6943 / ADR-3180 Amendment 11: the statuses that let a phase count as complete.
+ * #6943 / ADR-3180 Amendment 12: the statuses that let a phase count as complete.
  * `passed` is a verdict; `skipped` is the user's explicit `workflow.verifier: false`
  * on an executed phase. Every completion gate reads this, so the two cannot drift.
  */
@@ -2812,7 +2812,7 @@ interface PhaseCompletionValue {
  *
  * `complete` is exactly `verificationCompletesPhase(verification.status)`:
  * `passed`, or `skipped` (the user's `workflow.verifier: false`, #6943 —
- * ADR-3180 Amendment 11; `verification.status` keeps the two apart).
+ * ADR-3180 Amendment 12; `verification.status` keeps the two apart).
  * `verification` carries the FULL routing result
  * (status/next_action/next_command/route), so a caller can distinguish a
  * failing verdict (`gaps_found`/`human_needed`/`stale`) from an absent one

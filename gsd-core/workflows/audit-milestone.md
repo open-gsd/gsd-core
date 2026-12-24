@@ -84,7 +84,7 @@ NEXT_COMMAND=$(_gsd_field "$VERIFICATION" next_command) || { echo "verification.
 - `stale`: the report predates a change to its covered files; the phase must be re-verified (#4682).
 - `missing`: no report, or a report without a status. Flag it as "unverified phase"; this is a blocker.
 - `unparseable`: the report's frontmatter is not YAML. This is a blocker.
-- `skipped` (#6943: `workflow.verifier` is `false`, ADR-3180 Amendment 11): the user turned verification off. List the phase under `tech_debt` as "verification skipped (workflow.verifier: false)" with `NEXT_ACTION`; visible, not a blocker.
+- `skipped` (#6943: `workflow.verifier` is `false`, ADR-3180 Amendment 12): the user turned verification off. List the phase under `tech_debt` as "verification skipped (workflow.verifier: false)" with `NEXT_ACTION`; visible, not a blocker.
 - `phase_dir_not_found`: the phase has no directory in this milestone. This is a blocker.
 
 For `gaps_found`, `human_needed`, `stale`, `missing` and `unparseable`, list `NEXT_ACTION` with the phase's gaps and, when `NEXT_COMMAND` is non-empty, `NEXT_COMMAND` as the command to run next.

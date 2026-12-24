@@ -3002,6 +3002,7 @@ With `features.global_learnings: true`, phase completion runs the extraction for
 - REQ-CMDPATH-02: Profile generation commands read the path from config and write to the specified location
 - REQ-CMDPATH-03: Relative paths are resolved from the project root
 - REQ-CMDPATH-04: `generate-claude-md` never overwrites an existing instruction file that lacks GSD section markers (a hand-crafted file) unless `--force` is passed
+- REQ-CMDPATH-05: The generated file states that the text between its `GSD:` start and end marker comments is generated and gets replaced, so project text goes outside them
 
 **Configuration:** `claude_md_path`
 
@@ -3637,7 +3638,7 @@ explicit reviewer flags -> --all -> review.default_reviewers -> all detected rev
 **Requirements:**
 - REQ-UAT-PRED-01: The predicate MUST ignore result lines inside YAML frontmatter, fenced code blocks, HTML comments, and blockquotes.
 - REQ-UAT-PRED-02: `passed: true` MUST require at least one check AND all checks passing AND no blockers (fail-closed, no vacuous pass).
-- REQ-UAT-PRED-03: `--require-verification` MUST cause the command to fail when no `*-VERIFICATION.md` file with an allowlisted passing status is found, except when the phase's verification status is `skipped` (#6943, ADR-3180 Amendment 11): `workflow.verifier` is `false`, the phase has no `*-VERIFICATION.md` file, and its gates record (`GATES.json`) holds the plan-set digest of its current plans and summaries. Such a phase owes no verdict, so the flag adds no blocker.
+- REQ-UAT-PRED-03: `--require-verification` MUST cause the command to fail when no `*-VERIFICATION.md` file with an allowlisted passing status is found, except when the phase's verification status is `skipped` (#6943, ADR-3180 Amendment 12): `workflow.verifier` is `false`, the phase has no `*-VERIFICATION.md` file, and its gates record (`GATES.json`) holds the plan-set digest of its current plans and summaries. Such a phase owes no verdict, so the flag adds no blocker.
 - REQ-UAT-PRED-04: `blockers[]` contains all human-readable failure reasons including frontmatter issues, policy violations, and malformed markdown — NOT limited to a subset of `checks[]`.
 - REQ-UAT-PRED-05: The module MUST be runtime-neutral (no runtime-specific env checks or exit shortcuts).
 - REQ-UAT-PRED-06: A heading block with no column-0 `result:` line emits `result:'missing'` (blocker); test items are never silently dropped.

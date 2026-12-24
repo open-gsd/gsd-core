@@ -124,7 +124,7 @@ VERIFY_STATUS=$(gsd_run query verification.status "${PLANNING_ROOT}/phases/XX-cu
 **If VERIFY_STATUS is `skipped`:** `workflow.verifier` is `false` (#6943), so no
 verifier checked this phase. Note `Verification skipped (workflow.verifier: false)`
 and continue; this is the user's explicit choice, not verification debt
-(ADR-3180 Amendment 11).
+(ADR-3180 Amendment 12).
 
 **If VERIFY_STATUS is neither `passed` nor `skipped`:**
 

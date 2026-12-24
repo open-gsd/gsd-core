@@ -89,6 +89,7 @@ module.exports = {
   "tests/config-schema.property.test.cjs",
   "tests/config-value-resolver.test.cjs",
   "tests/config.platform.test.cjs",
+  "tests/config.process.test.cjs",
   "tests/configured-entrypoint-validation.test.cjs",
   "tests/context-monitor-host-contract.test.cjs",
   "tests/copilot-install.test.cjs",

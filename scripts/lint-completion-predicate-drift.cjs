@@ -850,7 +850,7 @@ const OWNER_FILE = path.join('src', 'verification.cts');
 // change legitimately needs a NEW shape-(d) exemption, add it here with its
 // own written reason — do not silently extend an existing entry's Set.
 //
-//   - `verifierTurnedOff` (src/verification.cts, #6943 / ADR-3180 Amendment 11)
+//   - `verifierTurnedOff` (src/verification.cts, #6943 / ADR-3180 Amendment 12)
 //     — a shape-(d) read that is NOT a completion verdict. It is the owner's
 //     own precondition for the reader-side `skipped` status: with
 //     `workflow.verifier: false`, a phase whose plans are not all summarized

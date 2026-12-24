@@ -66,7 +66,7 @@ Verify the work is ready to ship:
    # #5118: stderr is kept; a failed read stops shipping — it is never "no status".
    STATUS=$(gsd_run query verification.status "${PHASE_DIR}" --pick status) || { echo "verification.status refused this phase's report — see the error above. Fix it before shipping." >&2; exit 1; }
    ```
-   Only `passed` or `skipped` may ship. If `$STATUS` is `passed`, verification is complete — continue to the next preflight check; do not read any further verification field. If `$STATUS` is `skipped` (#6943: `workflow.verifier` is `false` and the phase has no report, ADR-3180 Amendment 11), the user turned verification off: continue, set `VERIFICATION_SKIPPED=1`, and say so in the PR body (Summary step below). A non-zero exit above is a hard error (a report `status` outside `passed | gaps_found | human_needed`): present the error and stop.
+   Only `passed` or `skipped` may ship. If `$STATUS` is `passed`, verification is complete — continue to the next preflight check; do not read any further verification field. If `$STATUS` is `skipped` (#6943: `workflow.verifier` is `false` and the phase has no report, ADR-3180 Amendment 12), the user turned verification off: continue, set `VERIFICATION_SKIPPED=1`, and say so in the PR body (Summary step below). A non-zero exit above is a hard error (a report `status` outside `passed | gaps_found | human_needed`): present the error and stop.
 
    Any other value (including `gaps_found`, `human_needed`, `stale`, `missing`, and `phase_dir_not_found`) blocks with `PHASE_VERIFICATION_INCOMPLETE`. Only then, read the two message fields:
    ```bash

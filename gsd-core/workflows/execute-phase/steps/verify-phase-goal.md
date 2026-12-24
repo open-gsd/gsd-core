@@ -152,7 +152,7 @@ help: say so, and name the ways out (finish or supersede the plan, or set `workf
 governs: a `stale`, `unparseable` or status-less one stops below, and its next action names the
 remedy (delete it and `GATES.json`, or set `workflow.verifier` back to `true`). On `skipped`, the caller reports
 `Verification skipped (workflow.verifier: false)` and treats the phase as complete (ADR-3180
-Amendment 11).
+Amendment 12).
 
 **Dispatch the verifier.** Verify the phase achieved its GOAL, not just completed tasks.
 

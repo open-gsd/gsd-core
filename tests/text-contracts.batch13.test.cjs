@@ -262,7 +262,7 @@ describe('audit-milestone-verification-owner (#6812)', () => {
     ['the unparseable row gives partial', verdictIn('unparseable', 'partial'), MATRIX],
     ['the phase_dir_not_found row gives partial', verdictIn('phase_dir_not_found', 'partial'), MATRIX],
     ['a missing row gives satisfied', verdictIn('missing', 'satisfied'), MATRIX],
-    // #6943 (ADR-3180 Amendment 11): a skipped phase has no report, so its SUMMARY is the only evidence for a requirement.
+    // #6943 (ADR-3180 Amendment 12): a skipped phase has no report, so its SUMMARY is the only evidence for a requirement.
     ['the skipped row for a missing SUMMARY gives satisfied', replaceLine(/^(\| skipped +\| any +\| missing +\|.*)\*\*[a-z]+\*\*/m, '$1**satisfied**'), MATRIX],
     ['a matrix row is keyed on a status outside the set', replaceLine(/^(\| phase_dir_not_found .*\n)/m, '$1| verified | any | any | any | **satisfied** |\n'), MATRIX],
     ['the ? NEEDS HUMAN row is removed', replaceLine(/^\| passed +\| `\? NEEDS HUMAN`.*\n/m, ''), MATRIX],

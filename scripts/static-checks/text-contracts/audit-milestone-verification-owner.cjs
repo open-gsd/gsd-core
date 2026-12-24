@@ -7,7 +7,7 @@
 // (a `Status: passed` bullet or a `frontmatter.get --field status`). The step 5d matrix keys every row on a member of
 // that set and has a row for each, with the verdict the matrix fixes for the members whose verdict depends on nothing
 // else, and only a member that completes the phase (`verificationCompletesPhase`) gives satisfied: `passed`, and
-// #6943's `skipped` (ADR-3180 Amendment 11), which has no report, so only where its SUMMARY lists the requirement; under
+// #6943's `skipped` (ADR-3180 Amendment 12), which has no report, so only where its SUMMARY lists the requirement; under
 // `passed`, a `? NEEDS HUMAN` requirement row gives partial, with no catch-all `passed` row above it. The output schema's
 // `verification_status` lists the same set plus the audit's own `orphaned`. The set is read from the owner, so a member
 // it gains or loses is a finding here until the workflow follows. #6978: step 2 resolves each phase with

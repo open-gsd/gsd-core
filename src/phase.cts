@@ -7413,7 +7413,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         `verification staleness check could not complete for phase ${phaseNum} — routed as not-stale, but this was not actually verified (#3057)`,
       );
     }
-    // #6943 / ADR-3180 Amendment 11: `skipped` (the user's workflow.verifier: false
+    // #6943 / ADR-3180 Amendment 12: `skipped` (the user's workflow.verifier: false
     // on an executed phase) completes the phase as `passed` does.
     if (!verificationCompletesPhase(verificationStatus.status)) {
       return verificationStatus;

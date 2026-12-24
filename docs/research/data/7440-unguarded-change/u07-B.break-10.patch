@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/analysis/engine.py b/src/unifi_scanner/analysis/engine.py
+index c7aaa23..70d0282 100644
+--- a/src/unifi_scanner/analysis/engine.py
++++ b/src/unifi_scanner/analysis/engine.py
+@@ -200,7 +200,7 @@ class AnalysisEngine:
+         context["radio_from"] = raw.get("radio_from")
+         context["radio_to"] = raw.get("radio_to")
+         context["radio_from_display"] = format_radio_band(raw.get("radio_from"))
+-        context["radio_to_display"] = format_radio_band(raw.get("radio_to"))
++        context["radio_to_display"] = raw.get("radio_to")
+ 
+         # Channel information
+         context["channel_from"] = raw.get("channel_from", "Unknown")

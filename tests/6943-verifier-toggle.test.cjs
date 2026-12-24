@@ -6,7 +6,7 @@
  * The verification owner reads a reader-side `skipped` for an executed phase with no
  * report when the toggle is explicitly `false` and the gates before the verifier are
  * recorded for the phase's current plans and summaries (`verification record-gates`,
- * #7070 review); `skipped` completes the phase for the consumers ADR-3180 Amendment 11
+ * #7070 review); `skipped` completes the phase for the consumers ADR-3180 Amendment 12
  * rules on. A null `workflow` section is not that choice. The workflow text cases pin
  * the dispatch step, whose prose is the product.
  */
@@ -593,10 +593,10 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
   });
 
   // Only an O_NOFOLLOW open closes this window; without it (Windows) the lstat before the open is the only link
-  // check, the limit ADR-3180 Amendment 11 states.
+  // check, the limit ADR-3180 Amendment 12 states.
   const NO_NOFOLLOW = {
     skip: (process.platform === 'win32' || fs.constants.O_NOFOLLOW === undefined)
-      && platformSkip('no O_NOFOLLOW here: the documented limit (ADR-3180 Amendment 11)'),
+      && platformSkip('no O_NOFOLLOW here: the documented limit (ADR-3180 Amendment 12)'),
   };
 
   test('verification status: a record swapped for a link after its check is not read (Codex on #7070)', NO_NOFOLLOW, (t) => {
@@ -829,7 +829,7 @@ describe('#6943: planSetDigest is keyed on names and LF-folded contents', () => 
   });
 });
 
-describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', () => {
+describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 12)', () => {
   test('roadmap analyze and init manager report the skipped phase complete, never passed', (t) => {
     const { root, phaseDir } = project(t, OFF);
     recordGates(root, phaseDir);

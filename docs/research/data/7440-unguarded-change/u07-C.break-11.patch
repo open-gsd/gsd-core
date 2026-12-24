@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/analysis/engine.py b/src/unifi_scanner/analysis/engine.py
+index c7aaa23..beead8e 100644
+--- a/src/unifi_scanner/analysis/engine.py
++++ b/src/unifi_scanner/analysis/engine.py
+@@ -203,7 +203,7 @@ class AnalysisEngine:
+         context["radio_to_display"] = format_radio_band(raw.get("radio_to"))
+ 
+         # Channel information
+-        context["channel_from"] = raw.get("channel_from", "Unknown")
++        context["channel_from"] = "Unknown"
+         context["channel_to"] = raw.get("channel_to", raw.get("channel", "Unknown"))
+ 
+         # AP roaming fields

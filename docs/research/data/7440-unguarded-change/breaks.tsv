@@ -1,0 +1,143 @@
+id	file:line	behavior	result	production_caller	verdict
+s07-01	plex/matcher.py:52	A cached item is matched by the file paths stored with it.	noticed		
+s07-02	plex/matcher.py:55	Every file of a multi-file cached item is checked, not only the first.	noticed		
+s07-03	plex/matcher.py:56	A cached item is matched on the file name, not the full stored path.	noticed		
+s07-04	plex/matcher.py:58	A cached file name is compared without regard to case.	noticed		
+s07-05	plex/matcher.py:59	Only a cached item whose file name matches is accepted.	noticed		
+s07-06	plex/matcher.py:60	A matching cached item is reported as a match.	noticed		
+s07-07	plex/matcher.py:61	A cached item with no matching file is rejected.	noticed		
+s07-08	plex/matcher.py:226	Cache entries are keyed by library name.	noticed		
+s07-09	plex/matcher.py:229	A remembered path-to-item match is looked up before searching.	noticed		
+s07-10	plex/matcher.py:230	The remembered match is read under the same library it was stored for.	noticed		
+s07-11	plex/matcher.py:231	A remembered key is used to fetch the item.	noticed		
+s07-12	plex/matcher.py:235	The remembered key is fetched directly.	noticed		
+s07-13	plex/matcher.py:236	A fetch that returns nothing falls through to a normal search.	unnoticed	worker/processor.py:473	no real caller
+s07-14	plex/matcher.py:238	A cache hit reports the item as its only candidate.	unnoticed	worker/processor.py:473	correct
+s07-15	plex/matcher.py:239	A stale remembered key does not fail the lookup.	noticed		
+s07-16	plex/matcher.py:242	A stale remembered key is removed from the cache.	unnoticed	worker/processor.py:473	correct
+s07-17	plex/matcher.py:265	Cached title-search results are consulted.	unnoticed	worker/processor.py:473	unsure
+s07-18	plex/matcher.py:266	Cached search results are read for the searched library.	unnoticed	worker/processor.py:473	unsure
+s07-19	plex/matcher.py:268	A cached empty search result is honored without searching again.	unnoticed	worker/processor.py:473	wrong
+s07-20	plex/matcher.py:271	All cached search results are examined.	unnoticed	worker/processor.py:473	correct
+s07-21	plex/matcher.py:272	Only cached search results with the wanted file become candidates.	unnoticed	worker/processor.py:473	correct
+s07-22	plex/matcher.py:275	A matching cached result is fetched from Plex.	unnoticed	worker/processor.py:473	correct
+s07-23	plex/matcher.py:276	A cached result that no longer exists is not made a candidate.	unnoticed	worker/processor.py:473	no real caller
+s07-24	plex/matcher.py:277	The fetched cached result becomes a candidate.	unnoticed	worker/processor.py:473	correct
+s07-25	plex/matcher.py:279	One cached result failing to fetch does not abort the rest.	unnoticed	worker/processor.py:473	correct
+s17-01	worker/circuit_breaker.py:69	The breaker keeps the state file path it was given, so state is persisted.	noticed		
+s17-02	worker/circuit_breaker.py:78	Saved breaker state is loaded when a new process creates the breaker.	noticed		
+s17-03	worker/circuit_breaker.py:79	Construction calls the loader.	noticed		
+s17-04	worker/circuit_breaker.py:86	A missing state file (first run) is not an error.	noticed		
+s17-05	worker/circuit_breaker.py:87	A missing state file leaves the defaults.	noticed		
+s17-06	worker/circuit_breaker.py:91	The saved JSON is what gets restored.	noticed		
+s17-07	worker/circuit_breaker.py:99	A saved OPEN or HALF_OPEN state survives a restart.	noticed		
+s17-08	worker/circuit_breaker.py:100	The consecutive failure count survives a restart.	noticed		
+s17-09	worker/circuit_breaker.py:101	The half-open success count survives a restart.	noticed		
+s17-10	worker/circuit_breaker.py:102	The time the circuit opened survives a restart, so the recovery timeout keeps running.	unnoticed	worker/processor.py:109	correct
+s17-11	worker/circuit_breaker.py:106	An unknown state value in the file falls back to defaults instead of crashing.	noticed		
+s17-12	worker/circuit_breaker.py:120	The current state is written to the file.	noticed		
+s17-13	worker/circuit_breaker.py:121	The failure count is written to the file.	noticed		
+s17-14	worker/circuit_breaker.py:122	The success count is written to the file.	noticed		
+s17-15	worker/circuit_breaker.py:123	The opening time is written to the file.	noticed		
+s17-16	worker/circuit_breaker.py:126	The state file is written through a temporary file (atomic replace).	unnoticed	worker/processor.py:345	correct
+s17-17	worker/circuit_breaker.py:130	The written temporary file becomes the state file.	noticed		
+s17-18	worker/circuit_breaker.py:131	A failed state write does not raise into job processing.	unnoticed	worker/processor.py:345	correct
+s17-19	worker/circuit_breaker.py:145	A save that finds the lock held is skipped rather than waited for.	noticed		
+s17-20	worker/circuit_breaker.py:146	The locked save actually writes the state.	noticed		
+s17-21	worker/circuit_breaker.py:154	A lock file that cannot be opened does not raise into job processing.	noticed		
+s17-22	worker/circuit_breaker.py:165	The OPEN to HALF_OPEN transition is persisted.	noticed		
+s17-23	worker/circuit_breaker.py:195	A success in CLOSED persists the reset failure count.	unnoticed	worker/processor.py:345	correct
+s17-24	worker/circuit_breaker.py:214	A failure below the threshold persists the new count.	noticed		
+s17-25	worker/circuit_breaker.py:232	Opening the circuit is persisted.	noticed		
+u06-01	src/unifi_scanner/__main__.py:180	The state file is kept in the configured report directory.	unnoticed	__main__.py:365/395 (run_report_job)	unsure
+u06-02	src/unifi_scanner/__main__.py:181	The state manager uses the chosen directory.	unnoticed	__main__.py:365/395 (run_report_job)	unsure
+u06-03	src/unifi_scanner/__main__.py:184	The last successful run time is read.	unnoticed	__main__.py:365/395 (run_report_job)	wrong
+u06-04	src/unifi_scanner/__main__.py:185	A stored last-run time is used instead of the first-run lookback.	unnoticed	__main__.py:365/395 (run_report_job)	wrong
+u06-05	src/unifi_scanner/__main__.py:187	Collection resumes from the stored last-run time.	unnoticed	__main__.py:365/395 (run_report_job)	wrong
+u06-06	src/unifi_scanner/__main__.py:190	The first run looks back into the past.	unnoticed	__main__.py:365/395 (run_report_job)	correct
+u06-07	src/unifi_scanner/__main__.py:191	The first-run lookback follows the configured initial_lookback_hours.	unnoticed	__main__.py:365/395 (run_report_job)	correct
+u06-08	src/unifi_scanner/__main__.py:206	The report job collects only events since the cutoff.	unnoticed	__main__.py:365/395 (run_report_job)	correct
+u06-09	src/unifi_scanner/__main__.py:226	The report period starts at the real cutoff.	unnoticed	__main__.py:365/395 (run_report_job)	correct
+u06-10	src/unifi_scanner/__main__.py:280	A successful delivery records the run.	unnoticed	__main__.py:365/395 (run_report_job)	unsure
+u06-11	src/unifi_scanner/__main__.py:281	The recorded run time is the report's generation time.	unnoticed	__main__.py:365/395 (run_report_job)	wrong
+u06-12	src/unifi_scanner/__main__.py:282	The recorded state carries the report's finding count.	unnoticed	__main__.py:365/395 (run_report_job)	no consumer
+u06-13	src/unifi_scanner/config/settings.py:219	The default first-run lookback is 24 hours.	unnoticed	__main__.py:317 (load_config)	correct
+u06-14	src/unifi_scanner/config/settings.py:221	A zero-hour lookback is rejected.	unnoticed	__main__.py:317 (load_config)	correct
+u06-15	src/unifi_scanner/config/settings.py:222	A lookback over 720 hours is rejected.	unnoticed	__main__.py:317 (load_config)	correct
+u06-16	src/unifi_scanner/logs/api_collector.py:66	The API collector keeps the cutoff it was given.	unnoticed	logs/collector.py:116	correct
+u06-17	src/unifi_scanner/logs/api_collector.py:130	API events older than the cutoff are filtered out.	unnoticed	logs/collector.py:116	correct
+u06-18	src/unifi_scanner/logs/api_collector.py:133	API events up to 5 minutes before the cutoff are kept (clock skew).	unnoticed	logs/collector.py:116	correct
+u06-19	src/unifi_scanner/logs/api_collector.py:134	Only API events newer than the cutoff are kept.	unnoticed	logs/collector.py:116	correct
+u06-20	src/unifi_scanner/logs/collector.py:114	LogCollector passes the cutoff to the API collector.	unnoticed	__main__.py:206	correct
+u06-21	src/unifi_scanner/logs/collector.py:153	SSH fallback events older than the cutoff are filtered out.	unnoticed	__main__.py:206	correct
+u06-22	src/unifi_scanner/logs/collector.py:155	SSH events up to 5 minutes before the cutoff are kept.	unnoticed	__main__.py:206	correct
+u06-23	src/unifi_scanner/logs/collector.py:157	Only SSH events newer than the cutoff are kept.	unnoticed	__main__.py:206	correct
+u08-01	src/unifi_scanner/__main__.py:317	A report with no IPS events still renders.	unnoticed	__main__.py:364	correct
+u08-02	src/unifi_scanner/__main__.py:321	The IPS query window end is in milliseconds.	unnoticed	__main__.py:325-335	correct
+u08-03	src/unifi_scanner/__main__.py:322	The IPS window is padded by an hour so partial hours are covered.	unnoticed	__main__.py:325	unsure
+u08-04	src/unifi_scanner/__main__.py:323	The IPS window starts at the last-run cutoff.	unnoticed	__main__.py:325-335	correct
+u08-05	src/unifi_scanner/__main__.py:326	IPS events are fetched for the selected site.	unnoticed	__main__.py:325-335	correct
+u08-06	src/unifi_scanner/__main__.py:327	The computed window start is sent.	unnoticed	__main__.py:325-335	correct
+u08-07	src/unifi_scanner/__main__.py:328	The computed window end is sent.	unnoticed	__main__.py:325	correct
+u08-08	src/unifi_scanner/__main__.py:331	Fetched IPS events are analyzed.	unnoticed	__main__.py:325-335	correct
+u08-09	src/unifi_scanner/__main__.py:333	Every fetched IPS event is analyzed.	unnoticed	__main__.py:325-335	correct
+u08-10	src/unifi_scanner/__main__.py:334	A source needs 10 events to get a detailed threat summary.	unnoticed	__main__.py:335	correct
+u08-11	src/unifi_scanner/__main__.py:335	The analysis result is kept for the report.	unnoticed	__main__.py:397 (deliver)	correct
+u08-12	src/unifi_scanner/__main__.py:345	An IPS failure does not abort the report.	unnoticed	__main__.py:325	correct
+u08-13	src/unifi_scanner/__main__.py:364	The emailed HTML report includes the IPS analysis.	unnoticed	__main__.py:397 (deliver)	correct
+u08-14	src/unifi_scanner/__main__.py:365	The plain-text report includes the IPS analysis.	unnoticed	__main__.py:397 (deliver)	correct
+u08-15	src/unifi_scanner/reports/generator.py:95	The template context carries the IPS analysis.	noticed		
+u08-16	src/unifi_scanner/reports/generator.py:117	generate_html passes the IPS analysis on.	noticed		
+u08-17	src/unifi_scanner/reports/generator.py:140	generate_text passes the IPS analysis on.	noticed		
+u08-18	src/unifi_scanner/reports/templates/report.html:67	The HTML report shows the threat section.	noticed		
+u08-19	src/unifi_scanner/reports/templates/report.txt:69	The text report shows the threat section.	noticed		
+u07-01	src/unifi_scanner/analysis/engine.py:116	Both user and guest roam events are tracked for flapping.	unnoticed	__main__.py:220	correct
+u07-02	src/unifi_scanner/analysis/engine.py:117	Roams are grouped by the client MAC in the event's user field.	noticed		
+u07-03	src/unifi_scanner/analysis/engine.py:118	Roam events accumulate per client.	noticed		
+u07-04	src/unifi_scanner/analysis/engine.py:120	Each roam event is added to its client's list.	noticed		
+u07-05	src/unifi_scanner/analysis/engine.py:123	Five roams in the window count as flapping.	noticed		
+u07-06	src/unifi_scanner/analysis/engine.py:124	Flapping findings are returned with the rule findings.	noticed		
+u07-07	src/unifi_scanner/analysis/engine.py:200	The source radio is available to templates.	unnoticed	__main__.py:220 -> engine.py:146	no consumer
+u07-08	src/unifi_scanner/analysis/engine.py:201	The target radio is available to templates.	unnoticed	__main__.py:220 -> engine.py:146	no consumer
+u07-09	src/unifi_scanner/analysis/engine.py:202	The source radio band is shown as 2.4GHz/5GHz.	unnoticed	__main__.py:220 -> engine.py:146	correct
+u07-10	src/unifi_scanner/analysis/engine.py:203	The target radio band is shown as 2.4GHz/5GHz.	unnoticed	__main__.py:220 -> engine.py:146	correct
+u07-11	src/unifi_scanner/analysis/engine.py:206	The previous channel is shown.	unnoticed	__main__.py:220 -> engine.py:146	correct
+u07-12	src/unifi_scanner/analysis/engine.py:207	The new channel falls back to the event's channel field.	unnoticed	__main__.py:220 -> engine.py:146	correct
+u07-13	src/unifi_scanner/analysis/engine.py:210	The source AP is available.	unnoticed	__main__.py:220 -> engine.py:146	no consumer
+u07-14	src/unifi_scanner/analysis/engine.py:211	The target AP is available.	unnoticed	__main__.py:220 -> engine.py:146	no consumer
+u07-15	src/unifi_scanner/analysis/engine.py:213	The source AP name falls back to the AP id.	unnoticed	__main__.py:220 -> engine.py:146	correct
+u07-16	src/unifi_scanner/analysis/engine.py:214	The target AP name falls back to the AP id.	unnoticed	__main__.py:220 -> engine.py:146	correct
+u07-17	src/unifi_scanner/analysis/engine.py:217	Signal strength falls back to the signal field.	unnoticed	__main__.py:220 -> engine.py:146	correct
+u07-18	src/unifi_scanner/analysis/engine.py:218	A fractional RSSI is accepted.	unnoticed	__main__.py:220 -> engine.py:146	correct
+u07-19	src/unifi_scanner/analysis/engine.py:219	The RSSI value is exposed.	unnoticed	__main__.py:220 -> engine.py:146	correct
+u07-20	src/unifi_scanner/analysis/engine.py:220	RSSI is translated to a quality word.	unnoticed	__main__.py:220 -> engine.py:146	correct
+u07-21	src/unifi_scanner/analysis/engine.py:222	A missing RSSI is reported as no value, not zero.	unnoticed	__main__.py:220 -> engine.py:146	unsure
+u07-22	src/unifi_scanner/analysis/engine.py:223	A missing RSSI has quality Unknown.	unnoticed	__main__.py:220 -> engine.py:146	correct
+u07-23	src/unifi_scanner/analysis/engine.py:226	The client MAC falls back to the client field.	unnoticed	__main__.py:220 -> engine.py:146	no consumer
+u07-24	src/unifi_scanner/analysis/engine.py:227	The SSID is shown.	unnoticed	__main__.py:220 -> engine.py:146	no consumer
+u07-25	src/unifi_scanner/analysis/engine.py:280	A client with exactly the threshold number of roams is reported.	noticed		
+g04-01	src/config/schema.ts:68	Bluesky is enabled by default when configured.	unnoticed	actions/process-approval.ts:42 (loadConfig)	unsure
+g04-02	src/config/schema.ts:69	Bluesky default language is en.	unnoticed	actions/process-approval.ts:42 (loadConfig)	unsure
+g04-03	src/config/schema.ts:75	Mastodon is enabled by default when configured.	unnoticed	actions/process-approval.ts:42 (loadConfig)	unsure
+g04-04	src/config/schema.ts:76	A Mastodon instance URL must be a valid URL.	unnoticed	actions/process-approval.ts:42 (loadConfig)	unsure
+g04-05	src/config/schema.ts:77	Mastodon posts default to public visibility.	unnoticed	actions/process-approval.ts:42 (loadConfig)	unsure
+g04-06	src/config/schema.ts:83	A bluesky config section is kept by config loading.	unnoticed	actions/process-approval.ts:42 (loadConfig)	unsure
+g04-07	src/config/schema.ts:84	A mastodon config section is kept by config loading.	unnoticed	actions/process-approval.ts:42 (loadConfig)	unsure
+g04-08	src/platforms/executor.ts:62	Ghost is posted first, before the social platforms.	noticed		
+g04-09	src/platforms/executor.ts:63	Ghost is not posted a second time with the social platforms.	noticed		
+g04-10	src/platforms/executor.ts:68	A configured Ghost plugin is posted to.	noticed		
+g04-11	src/platforms/executor.ts:70	Ghost receives the post's digest.	unnoticed	actions/process-approval.ts:158	correct
+g04-12	src/platforms/executor.ts:72	The Ghost result is reported under the name ghost.	noticed		
+g04-13	src/platforms/executor.ts:73	A Ghost failure is reported as a failure.	noticed		
+g04-14	src/platforms/executor.ts:74	The Ghost post id is returned.	unnoticed	actions/process-approval.ts:161	correct
+g04-15	src/platforms/executor.ts:75	The Ghost post URL is returned.	unnoticed	actions/process-approval.ts:161	correct
+g04-16	src/platforms/executor.ts:76	The Ghost error message is returned.	unnoticed	actions/process-approval.ts:161	correct
+g04-17	src/platforms/executor.ts:80	A successful Ghost post is recorded in state before social posts are composed.	noticed		
+g04-18	src/platforms/executor.ts:82	Ghost success state enables the Ghost link in social posts.	noticed		
+g04-19	src/platforms/executor.ts:83	The Ghost post id is recorded in state.	unnoticed	actions/process-approval.ts:158	no consumer
+g04-20	src/platforms/executor.ts:84	Social posts link to the new Ghost post URL.	noticed		
+g04-21	src/platforms/executor.ts:85	The Ghost attempt time is recorded.	unnoticed	actions/process-approval.ts:158	no consumer
+g04-22	src/platforms/executor.ts:89	A failed Ghost post is recorded as failed.	unnoticed	actions/process-approval.ts:158	no consumer
+g04-23	src/platforms/executor.ts:90	The Ghost error is recorded in state.	unnoticed	actions/process-approval.ts:158	no consumer
+g04-24	src/platforms/executor.ts:91	The failed Ghost attempt time is recorded.	unnoticed	actions/process-approval.ts:158	no consumer
+g04-25	src/platforms/executor.ts:97	A thrown Ghost error is reported under the name ghost.	unnoticed	actions/process-approval.ts:161,189	correct

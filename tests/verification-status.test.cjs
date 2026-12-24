@@ -4643,7 +4643,7 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
 const { createTempProject } = require('./helpers.cjs');
 
 const WRITER_5118 = ['passed', 'gaps_found', 'human_needed'];
-// #6943 (ADR-3180 Amendment 11) adds the reader-only `skipped`: workflow.verifier is false and no report exists.
+// #6943 (ADR-3180 Amendment 12) adds the reader-only `skipped`: workflow.verifier is false and no report exists.
 const MEMBERS_5118 = ['passed', 'gaps_found', 'human_needed', 'stale', 'missing', 'unparseable', 'phase_dir_not_found', 'skipped'];
 
 /** Late-bound read of the owner module so a not-yet-exported name reads as undefined, not a load-time crash. */

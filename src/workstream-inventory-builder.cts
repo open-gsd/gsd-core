@@ -37,7 +37,7 @@ function toPosixPath(p: string): string {
 // `*-VERIFICATION.md` (`missing`) is no longer treated as complete just
 // because its summaries meet its plan count. The one exception is the explicit
 // `workflow.verifier: false`, for which the owner reads `skipped` (#6943,
-// ADR-3180 Amendment 11).
+// ADR-3180 Amendment 12).
 
 /**
  * #2562 / Bug #2445 / #2645 review: pick ONE winning item per key from a

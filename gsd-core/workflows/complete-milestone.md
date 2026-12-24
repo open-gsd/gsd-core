@@ -88,7 +88,7 @@ if [[ "$INIT_MANAGER" == @file:* ]]; then INIT_MANAGER=$(cat "${INIT_MANAGER#@fi
 
 This returns all phases with implementation and verification projection. Use this to verify:
 - Which phases belong to this milestone?
-- `all_phases_verified`: all milestone phases have `phase_complete === true`, the verification owner's own verdict: a fresh passed report, or `skipped` under an explicit `workflow.verifier: false` (#6943, ADR-3180 Amendment 11).
+- `all_phases_verified`: all milestone phases have `phase_complete === true`, the verification owner's own verdict: a fresh passed report, or `skipped` under an explicit `workflow.verifier: false` (#6943, ADR-3180 Amendment 12).
 - `progress_percent` should be 100%.
 
 Compute readiness from `INIT_MANAGER`, not from roadmap counts:

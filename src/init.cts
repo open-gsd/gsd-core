@@ -299,7 +299,7 @@ function buildPhaseCompletionProjection(
   const verificationStatus = completionResult.value.verification as VerificationStatusResult;
   const projectedVerificationStatus = verificationStatus.status;
   const projectedVerificationAction = verificationStatus.next_action;
-  // #6943 / ADR-3180 Amendment 11: a verdict only — `skipped` completes the phase
+  // #6943 / ADR-3180 Amendment 12: a verdict only — `skipped` completes the phase
   // (`phase_complete`) but never reads as passed.
   const verificationPassed = projectedVerificationStatus === VERIFICATION_STATUS.PASSED;
   const phaseComplete = completionResult.value.complete;
