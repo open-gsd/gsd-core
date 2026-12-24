@@ -725,7 +725,8 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
         args: ['--predicate', JSON.stringify(gatePredicate), '--phase-dir', phaseDirPath, '--phase-number', phase],
       }, deps);
       // A timeout the budget forced says nothing about the gate, so `onError` decides it like any unevaluable run.
-      const budgetCut = (gatePredicate as { timeout?: number }).timeout !== (gatePredicateEvaluator.capCommandTimeout(predicate, Infinity) as { timeout?: number }).timeout;
+      // A `"predicate": null` manifest loads, so both reads are optional.
+      const budgetCut = (gatePredicate as { timeout?: number } | null)?.timeout !== (gatePredicateEvaluator.capCommandTimeout(predicate, Infinity) as { timeout?: number } | null)?.timeout;
       if (isGateUsageFailure(result)) {
         failGate(result.failure.message);
       } else if (budgetCut && (result.payload['details'] as { timedOut?: boolean } | undefined)?.timedOut === true) {

@@ -96,6 +96,15 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     assert.equal(archived(), false);
   });
 
+  test('G3b a null predicate is unevaluable: halt refuses, skip warns and closes', () => {
+    writeGateCap(home, { predicate: null });
+    refusal(complete());
+    assert.equal(archived(), false);
+    writeGateCap(home, { predicate: null, onError: 'skip' });
+    assert.equal(complete().success, true);
+    assert.equal(archived(), true);
+  });
+
   test('G4 --dry-run with failing gate exits 0 and mutates nothing', () => {
     writeGateCap(home, { command: 'exit 3' });
     const before = snapshot();
