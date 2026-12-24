@@ -1341,6 +1341,12 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       'echo $(echo `echo "\\\\\\\n\\\\$(cat .env)"`)',
       'echo "${x:-`echo "\\\\\\\n\\\\$(cat .env)"`}"',
       'echo "`echo \\"\\\\\\\n\\\\$(cat .env)\\"`"',
+      'echo ${x:-`echo "\\\\\\\n\\\\$(cat .env)"`}',
+      // In backquotes the shell drops a continuation inside single quotes too.
+      "echo `cat '.e\\\nnv'`",
+      "echo \"`cat '.e\\\nnv'`\"",
+      "echo ${x:-`cat '.e\\\nnv'`}",
+      "echo `cat $'.e\\\nnv'`",
       // Denied before #7444: controls that zsh runs, seen only with the backslashes dropped first.
       'echo `echo $\\\\\\\n\\`cat .env\\``',
       'echo "`echo $\\\\\\\n\\`cat .env\\``"',
@@ -1354,6 +1360,7 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     const allows = [
       'echo `echo "\\\\\\\n\\\\$(cat README.md)"`',
       'echo `ls \\\n  -l`',
+      "echo $(cat '.e\\\nnv')",
       'echo `echo "\\\\\\$(cat .env)"`',
       'echo `echo "a\\\nb \\\\\\$(cat .env)"`',
     ];
