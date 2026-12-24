@@ -200,6 +200,36 @@ function isSummaryFileBlocked(summaryPath: string): boolean {
   return isBlockedStatus(extractFrontmatter(content, summaryPath)['status']);
 }
 
+// The heading the executor appends to a SUMMARY whose self-check failed
+// (agents/gsd-executor.md, "Append result to SUMMARY.md").
+const FAILED_SELF_CHECK_RE = /^##[ \t]+Self-Check:[ \t]*FAILED\b/m;
+
+/**
+ * #7131: true only when the SUMMARY is positive evidence that its plan completed:
+ * a readable, non-empty regular file whose frontmatter `status` is not `blocked`,
+ * `halted` or `failed` and that carries no failed self-check. Unlike the two
+ * predicates above this one fails closed. The self-check is appended at the end
+ * of the file, so a SUMMARY that fills the read cap is not counted either.
+ */
+function isSummaryFileCompleted(summaryPath: string): boolean {
+  const content = readSummaryFrontmatterPrefix(summaryPath);
+  if (content === null || content.length === 0) return false;
+  if (Buffer.byteLength(content, 'utf8') >= SUMMARY_FRONTMATTER_READ_CAP) return false;
+  if (FAILED_SELF_CHECK_RE.test(content)) return false;
+  try {
+    const status = extractFrontmatter(content, summaryPath)['status'];
+    return !isBlockedStatus(status) && !isHaltedStatus(status) && !isFailedStatus(status);
+  } catch {
+    return false;
+  }
+}
+
+/** Same trailing-comment, trim and case rule as `isBlockedStatus`. */
+function isFailedStatus(status: unknown): boolean {
+  if (typeof status !== 'string') return false;
+  return status.replace(/\s+#.*$/, '').trim().toLowerCase() === 'failed';
+}
+
 interface PlanHaltNode {
   /** Canonical plan id, already resolved — matches another node's `id` for a dependency edge to count. */
   id: string;
@@ -347,4 +377,5 @@ export = {
   // and the read side (phase-plan-index) so the two cannot diverge.
   isBlockedStatus,
   isSummaryFileBlocked,
+  isSummaryFileCompleted,
 };
