@@ -640,36 +640,36 @@ const TESTS_HEADING: HeadingPredicate = (h) => /^tests$/i.test(h.text) && h.leve
 const CURRENT_TEST_HEADING: HeadingPredicate = (h) => /^current\s+test$/i.test(h.text) && h.level === 2;
 
 /**
- * #6390: a level-2 section of a UAT file whose text may hold indented `# ` lines: an `expected: |` value
- * (`## Tests`, `## Current Test`) or a note (`## Summary`). Column 0 is structure, indentation is content
- * (isColumnZeroHeading): such a line neither starts nor ends the section. The section is located in a copy
- * with the `#`s of those lines overwritten (same length, so the offsets hold); its body is the document's own
- * text. A section that has only an indented heading is still found (indentedSection).
+ * #6390: where the section starts: the first such heading that is not a line of a `|`/`>` block value (an
+ * `expected: |` text may read `  ## Gaps`). CommonMark allows a heading up to three leading spaces.
  */
-function columnZeroSection(content: string, heading: HeadingPredicate): ReturnType<typeof collectSection> {
-  const view = content.replace(/^( {1,3})(#{1,6})(?=[ \t\r]|$)/gm, (_line, indent: string, hashes: string) => indent + 'x'.repeat(hashes.length));
-  const found = collectSection(view, heading, { levelBounded: true });
-  if (!found) return indentedSection(content, heading);
-  return { ...found, body: content.slice(found.bodyStart, found.bodyEnd) };
-}
-
-/**
- * #6390: a level-2 section of entries (`## Gaps`, `## Deferred Follow-Ups`). It starts at the first such heading
- * at column 0, as `phase uat-passed` finds it (an indented `## Gaps` line in an `expected: |` value is text), or
- * at an indented one when there is no other (indentedSection). It ends at the next heading, an indented one included.
- */
-function entrySection(content: string, heading: HeadingPredicate): ReturnType<typeof collectSection> {
-  return collectSection(content, (h) => heading(h) && isColumnZeroHeading(content, h), { levelBounded: true })
-    ?? indentedSection(content, heading);
-}
-
-/** The section of a file that has its heading only indented, as CommonMark reads it; a line of a `|`/`>` block value is no heading. */
-function indentedSection(content: string, heading: HeadingPredicate): ReturnType<typeof collectSection> {
+function sectionStart(content: string, heading: HeadingPredicate): { offset: number } | undefined {
   const inBlockValue = (offset: number): boolean => {
     const above = content.slice(0, offset).split('\n').filter((line) => /^\S/.test(line)).at(-1);
     return above !== undefined && ANY_KEY_SCALAR_HEADER_LINE_RE.test(above.replace(/\r$/, ''));
   };
-  return collectSection(content, (h) => heading(h) && !inBlockValue(h.offset), { levelBounded: true });
+  return tokenizeHeadings(content).find((h) => heading(h) && (isColumnZeroHeading(content, h) || !inBlockValue(h.offset)));
+}
+
+/** #6390: a level-2 section of entries (`## Gaps`, `## Deferred Follow-Ups`). It ends at the next heading, an indented one included. */
+function entrySection(content: string, heading: HeadingPredicate): ReturnType<typeof collectSection> {
+  const start = sectionStart(content, heading);
+  return start ? collectSection(content, (h) => h.offset === start.offset, { levelBounded: true }) : null;
+}
+
+/**
+ * #6390: a level-2 section whose text may hold indented `# ` lines: an `expected: |` value (`## Tests`,
+ * `## Current Test`) or a note (`## Summary`). Column 0 is structure, indentation is content
+ * (isColumnZeroHeading), so such a line does not end the section, unless the section's own heading is
+ * indented too. The end is found in a copy with the `#`s of those lines overwritten (same length, so the
+ * offsets hold); the body is the document's own text.
+ */
+function columnZeroSection(content: string, heading: HeadingPredicate): ReturnType<typeof collectSection> {
+  const start = sectionStart(content, heading);
+  if (!start || !isColumnZeroHeading(content, start)) return entrySection(content, heading);
+  const view = content.replace(/^( {1,3})(#{1,6})(?=[ \t\r]|$)/gm, (_line, indent: string, hashes: string) => indent + 'x'.repeat(hashes.length));
+  const found = collectSection(view, (h) => h.offset === start.offset, { levelBounded: true })!;
+  return { ...found, body: content.slice(found.bodyStart, found.bodyEnd) };
 }
 
 /** #6390: the first `## Tests` section's parse `completeUatSession` decides on, shared with uat.record-result's check. */
