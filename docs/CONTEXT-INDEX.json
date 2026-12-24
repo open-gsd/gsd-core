@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 334,
+  "count": 338,
   "classes": {
     "ARCH": 1,
     "CI": 2,
@@ -19,7 +19,7 @@
     "PROHIB": 10,
     "RELEASE-NOTES": 31,
     "RULESET": 62,
-    "SEAM": 58,
+    "SEAM": 62,
     "SESSION": 9,
     "WAVE": 5,
     "WORKSTREAM": 5,
@@ -234,7 +234,7 @@
     {
       "id": "PHASE.RESOLUTION.status",
       "klass": "PHASE",
-      "value": "implemented (ADR-7241 PR 1 #7252, PR 2 #7253): resolvePhase in phase-locator.cts owns the record; findPhaseInternal, the init phase verbs and find-phase (cmdFindPhase, phase.cts) project from it. The drift lint that keeps it the only owner is PR 3 (#7254)"
+      "value": "implemented (ADR-7241 PR 1 #7252, PR 2 #7253): resolvePhase in phase-locator.cts owns the record; findPhaseInternal, the init phase verbs and find-phase (cmdFindPhase, phase.cts) project from it. PR 3 (#7254) moved the nine remaining single-phase lookups behind the locator and added the drift lint that keeps it the only owner (scripts/lint-phase-resolution-drift.cjs, zero baseline)"
     },
     {
       "id": "PHASE.RESOLUTION.term",
@@ -1422,6 +1422,16 @@
       "value": "listMilestonePhaseDirs(phasesDir, opts) is the single canonical owner of milestone-scoped phase-directory enumeration (ADR-3180 Decision 1, Phase 3, #3185)"
     },
     {
+      "id": "SEAM.phase-locator-symlinked-phase-enum.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/phase-locator.platform.test.cjs"
+    },
+    {
+      "id": "SEAM.phase-locator-symlinked-phase-enum.owns",
+      "klass": "SEAM",
+      "value": "listMilestoneSymlinkedPhaseDirs(phasesDir, opts) is the single owner of the phase directories that are themselves symbolic links directly under phases/ (every such link whose name matches, whatever its target: a directory or a file in or outside the planning root, or a dangling or looping link; decided by the Dirent alone, the target is never stat'd), which listMilestonePhaseDirs omits because Dirent.isDirectory() is false for a link; same opts, window, sort and absent/unreadable answers as listMilestonePhaseDirs, sentinels refused unless includeSentinels is true (the orphan enumeration passes it, as listAllPhaseDirs does), and the two results are disjoint (#6746)"
+    },
+    {
       "id": "SEAM.phase-next-decimal-inventory.enforced-by",
       "klass": "SEAM",
       "value": "test:tests/adr-612-bracket-write-path.test.cjs"
@@ -1450,6 +1460,16 @@
       "id": "SEAM.phase-remove-window-guard-fences.owns",
       "klass": "SEAM",
       "value": "fencedRoadmapLineNumbers is the shared CommonMark fence exclusion for computeBracketRenumberMapping, bracketPhaseOwnSubphases, bracketOwnedLineOutsideActiveWindow, and updateRoadmapAfterBracketPhaseRemoval; fenced headings, checklists, tables, and references are documentation, never live phase inventory, mutation targets, or outside-window ownership evidence, and an unclosed fence owns through EOF (#4304)"
+    },
+    {
+      "id": "SEAM.phase-resolution-lookups.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/lint-phase-resolution-drift.test.cjs"
+    },
+    {
+      "id": "SEAM.phase-resolution-lookups.owns",
+      "klass": "SEAM",
+      "value": "no code under src/ outside phase-locator.cts resolves a single phase from a directory listing (ADR-7241 §5, #7254). A caller limited to one phases directory uses lookupPhaseInDir (it chooses which listed names may answer and in what order, and states its own policy for several matches and for an unreadable directory), lookupPhaseInMilestone (current-milestone window first, then the whole directory) or selectPhaseTarget (one audit target). scripts/lint-phase-resolution-drift.cjs fails on a second resolver in any shape its header lists, and the header states its limits; pairings, sweeps and picks by status are exempt per function and kind with a reason, and an unused exemption fails"
     },
     {
       "id": "SEAM.phase-resolution.enforced-by",

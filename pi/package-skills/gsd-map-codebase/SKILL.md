@@ -73,7 +73,8 @@ Check for {planning_root}/STATE.md - loads context if project already initialize
 4. Wait for agents to complete, collect confirmations (NOT document contents)
 5. Verify all 7 documents exist with line counts
 6. Commit codebase map
-7. Offer next steps (typically: /skill:gsd-onboard, /skill:gsd-new-project, or /skill:gsd-plan-phase)
+7. If a Stack, Conventions or Architecture section of the project instruction file holds nothing but its placeholder and the matching map document has content: ask whether to fill it (other unedited sections are refreshed too, hand edits are kept, uncommitted edits in the file are committed with it); on yes refresh and commit, and report the commit result if nothing was committed
+8. Offer next steps (typically: /skill:gsd-onboard, /skill:gsd-new-project, or /skill:gsd-plan-phase)
 </process>
 
 <success_criteria>
