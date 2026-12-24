@@ -11461,14 +11461,14 @@ function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, instal
     ? runtimeArtifactConversion._computePathPrefix({
       isGlobal: true,
       isOpencode: false,
-      resolvedTarget: installRoot,
+      resolvedTarget: path.resolve(installRoot), // a trailing slash must not make the default dir look custom
       homeDir: os.homedir(),
     })
     : null;
   if (behaviors.rewriteClaudeAtIncludes) {
     // #6903: the Codex converter has already turned some `~/.claude` includes into `~/.codex`, so both
     // are sources here. They go to the config dir in use; the default dir (and a local install) keeps
-    // the `~` or `$HOME` the source had. The lookahead stops a second pass for `$HOME/.codex/gsd-core`.
+    // the `~` or `$HOME` the source had. An include that already names the config dir stays (`--config-dir ~/.codex/gsd-core/x`).
     const customPrefix = includePrefix !== null && includePrefix !== '$HOME/.codex/' ? includePrefix : null;
     for (const relPath of textTargets) {
       const rewritePath = resolveManifestKeyDiskPath(rootDir, relPath, outOfRootRoots);
@@ -11479,8 +11479,12 @@ function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, instal
         continue; // inaccessible or missing — the leak scan reports or skips it
       }
       const rewritten = rewriteContent.replace(
-        /@(~|\$HOME)\/\.(?:claude|codex)\/gsd-core\/(?!gsd-core\/)/g,
-        (_match, home) => `@${customPrefix ?? `${home}/.codex/`}gsd-core/`,
+        /@(~|\$HOME)\/\.(?:claude|codex)\/gsd-core\//g,
+        (match, home, offset, text) => {
+          // The config dir lies below the matched default payload, and this include already names it.
+          if (customPrefix?.startsWith(match.slice(1)) && text.startsWith(`@${customPrefix}`, offset)) return match;
+          return `@${customPrefix ?? `${home}/.codex/`}gsd-core/`;
+        },
       );
       if (rewritten !== rewriteContent) {
         try {

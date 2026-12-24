@@ -79,14 +79,14 @@ describe('codex --global --config-dir: includes follow the config dir in every h
       assertIncludesFollowConfigDir(home, configDir);
     });
 
-    test('a reinstall heals a stale include in the skills home and records the healed bytes', () => {
+    test('a reinstall leaves no stale include in the skills home and records the bytes on disk', () => {
       const skill = diskPathOf(home, configDir, SKILL_KEY);
       fs.appendFileSync(skill, '\n@$HOME/.codex/gsd-core/references/gates.md\n');
       installCodex(home, ['--config-dir', configDir]);
-      const healed = fs.readFileSync(skill);
-      assert.ok(healed.toString('utf8').includes('@$HOME/cfg/gsd-core/references/gates.md'));
+      const written = fs.readFileSync(skill);
+      assert.ok(!DEFAULT_HOME_INCLUDE_RE.test(written.toString('utf8')));
       assertIncludesFollowConfigDir(home, configDir);
-      assert.equal(manifestFilesOf(configDir)[SKILL_KEY], crypto.createHash('sha256').update(healed).digest('hex'));
+      assert.equal(manifestFilesOf(configDir)[SKILL_KEY], crypto.createHash('sha256').update(written).digest('hex'));
     });
   });
 
@@ -133,7 +133,7 @@ describe('rewriteInstalledIncludes: codex include targets (#6903)', () => {
     rootDir: path.join(home, dir), installRoot: path.join(home, dir), relPaths: [KEY, 'skills/gsd-gone/SKILL.md'], runtime: 'codex', isGlobal,
   });
 
-  for (const dir of ['cfg', '.codex/nested', '.codex/gsd-core', '.claude', 'a$&b']) {
+  for (const dir of ['cfg', '.codex/nested', '.codex/gsd-core', '.claude', 'a$&b', '.codex/gsd-core/x', '.claude/gsd-core/x']) {
     test(`every source form goes to ${dir}, a second pass changes nothing, plain paths stay`, (t) => {
       const home = tempHome(t, { [`.agents/${KEY}`]: SOURCE + PLAIN });
       const file = path.join(home, '.agents', KEY);
@@ -145,13 +145,28 @@ describe('rewriteInstalledIncludes: codex include targets (#6903)', () => {
     });
   }
 
-  test('the default config dir keeps the spelling of the home', (t) => {
-    const home = tempHome(t, { [`.agents/${KEY}`]: SOURCE + PLAIN });
-    assert.equal(rewrite(home, '.codex'), true);
-    assert.equal(
-      fs.readFileSync(path.join(home, '.agents', KEY), 'utf8'),
-      '@~/.codex/gsd-core/a.md\n@$HOME/.codex/gsd-core/a.md\n'.repeat(2) + PLAIN,
-    );
+  for (const dir of ['.codex', '.codex/']) {
+    test(`the default config dir ${dir} keeps the spelling of the home`, (t) => {
+      const home = tempHome(t, { [`.agents/${KEY}`]: SOURCE + PLAIN });
+      assert.equal(rewrite(home, dir), true);
+      assert.equal(
+        fs.readFileSync(path.join(home, '.agents', KEY), 'utf8'),
+        '@~/.codex/gsd-core/a.md\n@$HOME/.codex/gsd-core/a.md\n'.repeat(2) + PLAIN,
+      );
+    });
+  }
+
+  test('an include that names a config dir below the default payload stays, also outside gsd-core/', (t) => {
+    const include = '@$HOME/.codex/gsd-core/x/agents/gsd-user-profiler.md\n';
+    const home = tempHome(t, { [`.agents/${KEY}`]: include });
+    assert.equal(rewrite(home, '.codex/gsd-core/x'), false);
+    assert.equal(fs.readFileSync(path.join(home, '.agents', KEY), 'utf8'), include);
+  });
+
+  test('the home itself as config dir still rewrites a stale include', (t) => {
+    const home = tempHome(t, { [`.agents/${KEY}`]: '@~/.codex/gsd-core/a.md\n' });
+    assert.equal(rewrite(home, '.'), true);
+    assert.equal(fs.readFileSync(path.join(home, '.agents', KEY), 'utf8'), '@$HOME/gsd-core/a.md\n');
   });
 
   test('a local install rewrites its own files only', (t) => {
