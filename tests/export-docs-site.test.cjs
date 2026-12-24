@@ -421,6 +421,19 @@ describe('headings on the site', () => {
     }));
   });
 
+  test('a heading the site could cut in the wrong place is refused', () => {
+    // The site takes the first `{#` of a heading line for the start of its id.
+    for (const markdown of ['## `{alert(1)} {#b`', '## `{alert(1)} { # b` c', '## `<Zq/> {#b`', '## `{ x {#b`', '## <b title="x {#b">y</b>']) {
+      assert.deepEqual(reasons(convert(markdown).violations), ['unsafe_output'], markdown);
+    }
+  });
+
+  test('emphasis after a brace and a slash opens no comment', () => {
+    for (const markdown of ['*{/*\n\n## b', '*a {/* b*\n\n## c', '**{/**\n\n## b']) {
+      assert.deepEqual(convert(markdown).violations, [], markdown);
+    }
+  });
+
   test('a heading in a container has no id and no link can name it', () => {
     for (const markdown of ['> ## In', '- ## In', '1. ## In', '<div>\n\n## In\n\n</div>', '> [!NOTE]\n> ## In', 'a[^1]\n\n[^1]:\n    ## In']) {
       const result = convert(markdown);
@@ -437,23 +450,25 @@ describe('the limits', () => {
   const long = '*a_ '.repeat(100);
   const lines = (first) => `${first}\n${Array(30).fill(long).join('\n')}`;
 
-  test('only real table rows and fences are read line by line', () => {
+  test('every block is limited, tables and fences too', () => {
     for (const markdown of [
       Array(30).fill(`|${long}`).join('\n'),
       lines('text\n2. ~~~'),
       lines('text\n```a`b'),
-      // A fence with an info string does not close a fence.
-      `\`\`\`\n\`\`\`js\n${Array(30).fill(`|${long}`).join('\n')}\n\`\`\``,
+      lines('| a |\n|-|'),
+      lines('|a|\n    |-|'),
+      lines(`| a | b |\n|---|---|`),
+      // 60,000 characters and no marker.
+      Array(7).fill('b '.repeat(5000)).join('\n'),
     ]) assert.deepEqual([...new Set(reasons(convert(markdown).violations))], ['text_too_long'], markdown.slice(0, 80));
 
-    const table = `| a | b |\n|---|---|\n${Array(30).fill(`| ${long} | x |`).join('\n')}`;
-    assert.deepEqual(convert(table).violations, []);
+    assert.deepEqual(convert(Array(5).fill('b '.repeat(5000)).join('\n')).violations, []);
   });
 
   test('deep nesting is refused', () => {
-    assert.deepEqual(reasons(convert(`${'- '.repeat(31)}a`).violations), ['text_too_long']);
-    assert.deepEqual(reasons(convert(`${'> '.repeat(31)}a`).violations), ['text_too_long']);
-    assert.deepEqual(convert(`${'> '.repeat(30)}a`).violations, []);
+    assert.deepEqual(reasons(convert(`${'- '.repeat(11)}a`).violations), ['text_too_long']);
+    assert.deepEqual(reasons(convert(`${'> '.repeat(11)}a`).violations), ['text_too_long']);
+    assert.deepEqual(convert(`${'> '.repeat(10)}a`).violations, []);
   });
 
   test('an index description has the limits of a page', () => {
@@ -554,7 +569,7 @@ describe('one reading for GitHub and MDX', () => {
     ['a protocol-relative address', '[h](//a.test/x)', '[h](//a.test/x)', []],
     ['a comment between a bracket and a parenthesis', '[a]<!-- c -->(javascript:x)', '\\[a]\\(javascript:x)', []],
     ['a long line', `a ${'b'.repeat(20001)}`, null, ['text_too_long']],
-    ['a long paragraph', `${'b '.repeat(6000)}\n${'b '.repeat(6000)}`, null, ['text_too_long']],
+    ['a long paragraph', Array(4).fill('b '.repeat(8000)).join('\n'), null, ['text_too_long']],
     ['a paragraph of addresses', 'www.a '.repeat(2001), null, ['text_too_long']],
     ['a long run of blanks', `<b title="${' '.repeat(2002)}">x</b>`, null, ['text_too_long']],
     ['a long page', 'a\n\n'.repeat(140000), null, ['text_too_long', 'title_missing']],

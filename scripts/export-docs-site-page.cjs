@@ -45,14 +45,15 @@ const SAFE_ATTRIBUTES = new Set('id|name|href|src|alt|title|width|height|align|c
 const URL_ATTRIBUTES = new Set(['href', 'src']);
 const SAFE_SCHEMES = new Set(['http', 'https', 'mailto']);
 
-/** The longest line or block of prose read. Parse time grows faster than the text. */
+/** The longest line read, and the longest block: parse time grows faster than the text. */
 const MAX_TEXT = 20000;
+const MAX_BLOCK = 60000;
 /** More markers than this in one block make the parser slow; no page comes near. */
 const MAX_MARKS = 2000;
 /** The longest page read. The longest page of the docs is below 330,000. */
 const MAX_PAGE = 400000;
 /** Quote and list markers on one line. Every level makes each line below it dearer to parse. */
-const MAX_DEPTH = 30;
+const MAX_DEPTH = 10;
 /** What an `id` or `name` may hold. */
 const ID_RE = /^[\p{L}\p{N}_.:-]+$/u;
 const HEADING_ID_RE = /^(?:(?![\uFE00-\uFE0F])[\p{L}\p{M}\p{N}_-])+$/u;
@@ -85,6 +86,12 @@ function writeHeading(node, _, state, info) {
   return [marks, text, node.id && text ? `{#${node.id}}${WRITTEN_ID}` : ''].filter(Boolean).join(' ');
 }
 
+/** A `{/` at the end of emphasis would open a comment with the `*` that closes it. */
+function writeText(node, _, state, info) {
+  const text = state.safe(node.value, info);
+  return info.after.startsWith('*') ? text.replace(/\{\/$/, '{\\/') : text;
+}
+
 const writer = unified()
   .use(remarkGfm, { tablePipeAlign: false })
   // For its escapes: `$` must not start math on the site.
@@ -97,7 +104,7 @@ const writer = unified()
     fences: true,
     listItemIndent: 'one',
     resourceLink: true,
-    handlers: { heading: writeHeading },
+    handlers: { heading: writeHeading, text: writeText },
     // The empty node that `ownLine` puts before code takes no blank line.
     join: [(left) => (left.type === 'html' && !left.value ? 0 : undefined)],
     // MDX reads a line that starts like this as module code.
@@ -529,20 +536,22 @@ function relink(node, page, hasElement = false, above = 1) {
 /**
  * A written page in the two forms the site may parse: without the heading ids,
  * and with each such heading as the site's tools rewrite it, before they parse,
- * into `<h2 id>`, its text and `</h2>`. `unread` is the line of a heading those
- * tools would pass over, because they count it as code or as a comment.
+ * into `<h2 id>`, its text and `</h2>`. `refused` is a heading those tools
+ * would not rewrite that way: one they count as code or as a comment, or one
+ * whose text holds `{#`, where they take the id to start.
  */
 function siteForms(written) {
   const bare = [];
   const tagged = [];
-  let unread = null;
+  let refused = null;
   let fence = null;
   let comment = false;
   written.split('\n').forEach((line, i) => {
     const heading = line.endsWith(WRITTEN_ID) ? /^(#{1,6}) (.*) \{#([^{}]*)\}\0$/.exec(line) : null;
     if (heading) {
       const [, marks, text, id] = heading;
-      if (fence || comment) unread ??= i + 1;
+      if (fence || comment) refused ??= { line: i + 1, target: 'heading the site would not read' };
+      if (/\{\s*#/.test(text)) refused ??= { line: i + 1, target: 'heading text with "{#", which the site takes for the id' };
       bare.push(`${marks} ${text}`);
       tagged.push(`<h${marks.length} id="${id}">`, text, `</h${marks.length}>`);
       return;
@@ -559,7 +568,7 @@ function siteForms(written) {
       for (const [mark] of visible.matchAll(/\{\/\*|\*\//g)) comment = mark === '{/*';
     }
   });
-  return { bare: bare.join('\n'), tagged: tagged.join('\n'), unread };
+  return { bare: bare.join('\n'), tagged: tagged.join('\n'), refused };
 }
 
 /** Why the site would not show `body` as plain content, or null. */
@@ -595,32 +604,10 @@ function unsafeContent(body, comment) {
 /* One page                                                            */
 /* ------------------------------------------------------------------ */
 
-/** A line that separates the cells of a table's first row from the rest. */
-const DELIMITER_RE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
-const cells = (line) => line.trim().replace(/\\[\\|]/g, '').replace(/^\||\|$/g, '').split('|').length;
-
-/**
- * Which lines are rows of a table: a run that starts with `|` after a blank
- * line and has a delimiter row, with as many cells, in second place.
- */
-function tableRows(lines) {
-  const rows = new Set();
-  const row = (line) => /^[ \t]*\|/.test(line ?? '');
-  for (let i = 0; i < lines.length; i++) {
-    const header = lines[i];
-    const second = lines[i + 1];
-    if (!row(header) || (i > 0 && !/^[ \t]*$/.test(lines[i - 1]))) continue;
-    if (header.length > MAX_TEXT || !row(second) || second.length > MAX_TEXT) continue;
-    if (!DELIMITER_RE.test(second) || cells(header) !== cells(second)) continue;
-    for (; row(lines[i]); i++) rows.add(i);
-  }
-  return rows;
-}
-
 /**
  * Lines the parser would be slow on are taken out before it runs, each with a
  * violation: a long line, deep nesting, or a block that is long or full of
- * markers. A block is what stands between blank lines; table rows do not add up.
+ * markers. A block is what stands between blank lines, whatever it holds.
  */
 function readable(source, violations) {
   if (source.length > MAX_PAGE) {
@@ -628,26 +615,22 @@ function readable(source, violations) {
     return '';
   }
   const lines = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\0/g, '\uFFFD').split('\n');
-  const rows = tableRows(lines);
   let length = 0;
   let marks = 0;
   return lines.map((text, i) => {
     const line = i + 1;
     if (/[\u2028\u2029]/.test(text)) violations.push({ reason: REASON.LINE_SEPARATOR, line });
-    if (/^[ \t]*$/.test(text) || rows.has(i)) {
+    if (/^[ \t]*$/.test(text)) {
       length = 0;
       marks = 0;
     }
-    const own = text.match(/[[\]*_~<!]|:\/\/|www\./g)?.length ?? 0;
-    if (!rows.has(i)) {
-      length += text.length;
-      marks += own;
-    }
+    length += text.length;
+    marks += text.match(/[[\]*_~<!]|:\/\/|www\./g)?.length ?? 0;
     // Long runs of blanks are slow too.
     const blanks = text.length - text.replace(/[ \t]+/g, ' ').length;
     const depth = /^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$)))*/.exec(text.slice(0, MAX_TEXT))[0].match(/>|[-*+]|[.)]/g)?.length ?? 0;
     marks += depth;
-    if (text.length <= MAX_TEXT && length <= MAX_TEXT && marks <= MAX_MARKS && own <= MAX_MARKS && blanks <= MAX_MARKS && depth <= MAX_DEPTH) return text;
+    if (text.length <= MAX_TEXT && length <= MAX_BLOCK && marks <= MAX_MARKS && blanks <= MAX_MARKS && depth <= MAX_DEPTH) return text;
     violations.push({ reason: REASON.TEXT_TOO_LONG, line });
     length = 0;
     marks = 0;
@@ -686,8 +669,7 @@ function convertPage(input, { docPath, resolveLink = (link) => link.target, desc
     const forms = siteForms(body ? `${marker}\n\n${body}\n` : `${marker}\n`);
     body = body.replaceAll(WRITTEN_ID, '');
     if (prove) {
-      let unsafe = forms.unread === null ? null : { line: forms.unread, target: 'heading the site would not read' };
-      unsafe ??= unsafeContent(forms.bare, comment) ?? (forms.tagged === forms.bare ? null : unsafeContent(forms.tagged, comment));
+      const unsafe = forms.refused ?? unsafeContent(forms.bare, comment) ?? (forms.tagged === forms.bare ? null : unsafeContent(forms.tagged, comment));
       if (unsafe) page.violations.push({ reason: REASON.UNSAFE_OUTPUT, ...unsafe });
     }
   } catch (error) {
