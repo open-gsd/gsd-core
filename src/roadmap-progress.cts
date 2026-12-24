@@ -37,9 +37,9 @@
  * owner deliberately does not share.
  */
 
-import { hiddenLineStarts, findTableWithColumns, splitTableRow, updateTableCell } from './markdown-table.cjs';
+import { hiddenLineStarts, closedFencesOutsideComments, findTableWithColumns, splitTableRow, updateTableCell } from './markdown-table.cjs';
 import type { MarkdownTable } from './markdown-table.cjs';
-import { tokenizeHeadings, headingSliceRange, editHeadingSlice } from './markdown-sectionizer.cjs';
+import { tokenizeHeadings, headingSliceRange, editHeadingSlice, maskFences } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6643: phase-id.cjs is an export= CommonJS module
 import phaseIdMod = require('./phase-id.cjs');
@@ -443,15 +443,23 @@ export function findProgressSection(content: string, options: FindProgressSectio
  * `headingless: 'whole'` (default) gives `edit` that same whole document,
  * `'skip'` leaves it untouched (a destructive writer that must not guess a
  * table by column names alone).
+ *
+ * #7265: a closed fence is an example, so `edit` sees one placeholder line in its
+ * place and no writer can remove, renumber or write a row in it. A fence that is
+ * never closed hides nothing, so a table below one is still found.
  */
 export function editRoadmapProgress(
   content: string,
   edit: (scoped: string) => string,
   options: EditRoadmapProgressOptions = {},
 ): string {
+  const outsideFences = (slice: string): string => {
+    const mask = maskFences(slice, { blocks: closedFencesOutsideComments });
+    return mask.restore(edit(mask.masked)) ?? slice;
+  };
   const section = findProgressSection(content, { active: options.active });
-  if (!section) return options.headingless === 'skip' ? content : edit(content);
-  return editHeadingSlice(content, section, edit);
+  if (!section) return options.headingless === 'skip' ? content : outsideFences(content);
+  return editHeadingSlice(content, section, outsideFences);
 }
 
 /** Each level-2 Progress section of `roadmap` in document order; `at` is its heading's offset. */

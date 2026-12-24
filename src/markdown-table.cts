@@ -1232,25 +1232,40 @@ function scanCommentLine(line: string, inComment: boolean): { commentLine: boole
  */
 export function hiddenLineStarts(text: string): Set<number> {
   const lines = splitLinesWithOffsets(text);
-  const hidden = new Set<number>();
+  return new Set(scanHiddenLines(lines.map((l) => l.line)).hidden.map((i) => lines[i].start));
+}
+
+/**
+ * #7265: the closed code fences of `lines` that `hiddenLineStarts` sees: a delimiter inside an HTML comment
+ * opens nothing, and a fence that is never closed is not one of them. The `blocks` of a `maskFences` write.
+ */
+export function closedFencesOutsideComments(lines: string[]): Array<{ openLineIdx: number; closeLineIdx: number }> {
+  return scanHiddenLines(lines).fences;
+}
+
+/** The one pass behind the two readings above: hidden line indexes, and the closed fences among them. */
+function scanHiddenLines(lines: string[]): { hidden: number[]; fences: Array<{ openLineIdx: number; closeLineIdx: number }> } {
+  const hidden: number[] = [];
+  const fences: Array<{ openLineIdx: number; closeLineIdx: number }> = [];
   let inComment = false;
-  const lastCommentEnd = lines.reduce((last, { line }, i) => (line.includes('-->') ? i : last), -1);
+  const lastCommentEnd = lines.reduce((last, line, i) => (line.includes('-->') ? i : last), -1);
   for (let i = 0; i < lines.length; i++) {
-    const step = scanCommentLine(lines[i].line, inComment);
+    const step = scanCommentLine(lines[i], inComment);
     inComment = step.inComment && i < lastCommentEnd;
     if (step.commentLine) {
-      hidden.add(lines[i].start);
+      hidden.push(i);
       continue;
     }
-    const opener = matchFenceDelimiter(lines[i].line);
+    const opener = matchFenceDelimiter(lines[i]);
     if (opener === null || !opener.canOpen) continue;
     let close = i + 1;
-    while (close < lines.length && !matchFenceDelimiter(lines[close].line)?.closes(opener)) close++;
+    while (close < lines.length && !matchFenceDelimiter(lines[close])?.closes(opener)) close++;
     if (close === lines.length) break;
-    for (; i < close; i++) hidden.add(lines[i].start);
-    hidden.add(lines[close].start);
+    fences.push({ openLineIdx: i, closeLineIdx: close });
+    for (; i < close; i++) hidden.push(i);
+    hidden.push(close);
   }
-  return hidden;
+  return { hidden, fences };
 }
 
 /** A requirement ID cell: one token with a digit (`REQ-02`, `AUTH-1`, `R2.1`), never a sentence. */

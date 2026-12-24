@@ -1170,13 +1170,17 @@ export interface FenceMask {
  * `restore` splices the blocks back byte-for-byte (CRLF included — the original line text is kept).
  * The fence grammar is `scanFencedBlocks`' (the one every reader here uses), and an unterminated
  * fence masks to the end of the content, as `stripFencedCode` treats it.
- * With `closedOnly` (#7265), a fence that is never closed stays visible.
+ * `blocks` (#7265) names the blocks to mask from the content's lines, for a caller with a narrower
+ * reading than `scanFencedBlocks`' (the Progress writers mask closed fences outside comments only).
  */
-export function maskFences(content: string, { closedOnly = false }: { closedOnly?: boolean } = {}): FenceMask {
+export function maskFences(
+  content: string,
+  { blocks: blocksOf = scanFencedBlocks }: { blocks?: (lines: string[]) => Array<{ openLineIdx: number; closeLineIdx: number }> } = {},
+): FenceMask {
   const identity: FenceMask = { masked: content, restore: (edited) => edited };
   if (typeof content !== 'string' || content.length === 0) return identity;
   const lines = content.split('\n');
-  const blocks = scanFencedBlocks(lines).filter((block) => !closedOnly || block.closeLineIdx !== -1);
+  const blocks = blocksOf(lines);
   if (blocks.length === 0) return identity;
   let nonce = 0;
   while (content.includes(`<!-- gsd-masked-fence-${nonce}-`)) nonce += 1;

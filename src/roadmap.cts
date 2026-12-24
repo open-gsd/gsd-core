@@ -39,8 +39,8 @@ const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestone
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
-import { tokenizeHeadings, iterateBullets, stripFencedCode, blankFencedCode, maskFences, updateBullet } from './markdown-sectionizer.cjs';
-import { findTableWithColumns, parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
+import { tokenizeHeadings, iterateBullets, stripFencedCode, blankFencedCode, updateBullet } from './markdown-sectionizer.cjs';
+import { closedFencesOutsideComments, findTableWithColumns, parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
 import { clampPercent } from './phase-lifecycle.cjs';
 import { normalizeMilestoneToken, editRoadmapProgress, parseProgressPhaseCell, progressPhaseCellRe, milestoneRowMatch } from './roadmap-progress.cjs';
 import { platformWriteSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
@@ -1232,12 +1232,15 @@ function insideOpenDetails(text: string, idx: number): boolean {
  * name `Phase` and `Plans Complete` (or `Plans`), compared case-insensitively. The one
  * predicate `editFromPhaseTable` (writer) and `roadmap analyze`'s `roadmap_record` (reader)
  * both pick the table by, so they never disagree on which table is the phase table. -1: none.
- * Both callers pass text whose closed fences `editFromPhaseTable` has masked (#7265).
+ * #7265: a row inside a closed fence is an example and is passed over.
  */
 function findPhaseTableHeader(text: string): number {
+  const fences = closedFencesOutsideComments(text.split('\n'));
   for (const m of text.matchAll(/^[ \t]*\|.*$/gm)) {
     const cells = m[0].split('|').map((c) => c.trim().toLowerCase());
-    if (cells.includes('phase') && (cells.includes('plans complete') || cells.includes('plans'))) return m.index;
+    if (!cells.includes('phase') || !(cells.includes('plans complete') || cells.includes('plans'))) continue;
+    const line = text.slice(0, m.index).split('\n').length - 1;
+    if (!fences.some((f) => line > f.openLineIdx && line < f.closeLineIdx)) return m.index;
   }
   return -1;
 }
@@ -1246,11 +1249,8 @@ function editFromPhaseTable(scoped: string, edit: (scoped: string) => string): s
   // #5221: Status/Completed bind to the first table carrying that column; start
   // at the phase table so an earlier versions table is never the target. A Progress
   // slice with no Plans column at all keeps the whole-slice scan.
-  // #7265: a closed fence is an example, so `edit` never sees its rows; a fence never closed
-  // hides nothing, so a table below one is still found.
-  const mask = maskFences(scoped, { closedOnly: true });
-  const at = Math.max(findPhaseTableHeader(mask.masked), 0);
-  return mask.restore(mask.masked.slice(0, at) + edit(mask.masked.slice(at))) ?? scoped;
+  const at = Math.max(findPhaseTableHeader(scoped), 0);
+  return scoped.slice(0, at) + edit(scoped.slice(at));
 }
 
 // ─── #6270: plan rows versus PLAN files ──────────────────────────────────────────────────────────────────────────

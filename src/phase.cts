@@ -154,8 +154,8 @@ import { parsePlanningDoc, findField, readNode, setFieldValue, serialize } from 
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
 import { transitionCore, isStatePastPhase } from './state-transition.cjs';
-import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts } from './markdown-table.cjs';
-import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, type HeadingToken } from './markdown-sectionizer.cjs';
+import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts, closedFencesOutsideComments } from './markdown-table.cjs';
+import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, maskFences, type HeadingToken } from './markdown-sectionizer.cjs';
 import { PathAcceptance, tryWithinRoot } from './security.cjs';
 // #5060: the Phase Status Module owns the ROADMAP Status-cell token vocabulary.
 import { PHASE_STATUS, WIRE_STATUS, parseRoadmapStatusCell, rewriteRoadmapStatusCell, toRoadmapStatusCell, phaseStatus } from './phase-status.cjs';
@@ -1697,7 +1697,7 @@ function currentMilestoneName(raw: string, ctx: ProjectContext): string | null {
   return getMilestoneInfo(ctx).value?.version ?? null;
 }
 
-/** #6643: with no Progress section a writer takes the first phase table of `text`; one inside an HTML comment or a closed code fence is never written. */
+/** #6643: with no Progress section a writer takes the first phase table of `text` outside closed code fences (#7265); one inside an HTML comment is never written. */
 function writesHiddenTable(text: string): boolean {
   return findProgressSection(text) === null && hiddenLineStarts(text).has(findPhaseTableHeader(text));
 }
@@ -3684,6 +3684,10 @@ function updateRoadmapAfterPhaseRemoval(
       content,
       (h) => h.level >= 2 && h.level <= 4 && phaseHeadingRe.test(h.text),
     );
+    // #7265: the passes below never see a closed fence: an example is not removed or renumbered. Masked after the
+    // section delete, which is fence-aware and takes the removed section's own fences with it.
+    const fences = maskFences(content, { blocks: closedFencesOutsideComments });
+    content = fences.masked;
     content = content.replace(
       // The entry prefix is the phase-entry grammar's (#5764): line-anchored, so a
       // mid-line mention of the phase is not deleted. `decorated` keeps the tolerance this
@@ -3949,6 +3953,7 @@ function updateRoadmapAfterPhaseRemoval(
       }
     }
 
+    content = fences.restore(content) ?? originalContent;
     platformWriteSync(roadmapPath, content);
     // #3685 / #3691: compare NORMALIZED bytes (what platformWriteSync actually
     // persists), not the raw pre-normalize `content` string, against the raw
