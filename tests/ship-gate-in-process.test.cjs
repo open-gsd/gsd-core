@@ -377,7 +377,11 @@ describe('milestone complete writes stderr only when a ship:pre gate warns (#548
   };
 
   // A workstream with phase dirs but no ROADMAP of its own: the window scope is unreadable (#3597).
-  const seedUnreadable = () => seedUnreadableAlphaWorkstream(project.tmpDir, ['01-a', '02-b']);
+  // The STATE overwrite drops the asserted milestone: it would draw the base's own progress warning (#3573).
+  const seedUnreadable = () => {
+    seedUnreadableAlphaWorkstream(project.tmpDir, ['01-a', '02-b']);
+    fs.writeFileSync(path.join(project.tmpDir, '.planning', 'workstreams', 'alpha', 'STATE.md'), '# GSD State\n');
+  };
 
   before(() => { project = buildGateProject(); });
   beforeEach(() => restoreGateProject(project));
@@ -403,8 +407,6 @@ describe('milestone complete writes stderr only when a ship:pre gate warns (#548
 
   test('an unreadable window scope without a gate-declaring capability does not warn (control: the base closes silently too)', () => {
     seedUnreadable();
-    // A STATE that asserts a milestone over a missing ROADMAP draws the base's own progress warning (#3573).
-    fs.writeFileSync(path.join(project.tmpDir, '.planning', 'workstreams', 'alpha', 'STATE.md'), '# GSD State\n');
     closesWithWarnings(false);
   });
 
