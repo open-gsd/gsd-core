@@ -72,24 +72,26 @@
  *   type checker). It is outside `lib/` because the installer copies `lib/` into
  *   users' installs, which have no `typescript`.
  *
- *   A call by name is matched however it is spelled, aliased or chosen; a name
- *   imported or required from a relative path is a function of the project, not
- *   one of them. `path`, `fs` and `require` are what their values make them,
- *   through `?:`, `??`, aliases, members and destructuring, and go by their
- *   names where a value is unknown. A member call (`md.link(...)`, `editor.open(...)`) is matched by its
- *   method name whatever the object is. The target is followed through the
- *   variables, containers, `path` helpers and functions of that file, and asked
- *   which name it ends in as a path. Unknown text is taken to hold no
- *   separator, so `${statePath}.tmp-${pid}` does not end in STATE.md; the same
- *   rule clears `'/repo' + toRel(statePath)` and `'.' + statePath.slice(n)`,
- *   which are not followed. A value
- *   that is known decides; where some value is unknown and the call, as written,
- *   names the state path (`statePath`, or a string that can end in STATE.md), it
- *   is a finding. The condition of `?:` is no part of the target. The result of
- *   `path.dirname`, an `fs` read, `JSON.parse`, a function of the file whose
- *   every return is known, and a `path` join known to end elsewhere does not
- *   count as naming it. A file that cannot be parsed, or that exhausts the work
- *   limit, is a finding of its own, never a pass.
+ *   A call by name is matched however it is spelled, aliased or chosen. A bare
+ *   name imported or required from a relative path, or destructured from such a
+ *   module, is a function of the project, not one of them; one called `path`,
+ *   `fs` or `require` is taken for that. `path`, `fs` and `require` are what
+ *   their values make them, through `?:`, `??`, aliases, members of object
+ *   literals and destructuring, and go by their names where a value is unknown.
+ *   A member call (`md.link(...)`, `editor.open(...)`) is matched by its method
+ *   name whatever the object is. The target is followed through the variables,
+ *   containers, `path` helpers and functions of that file, and asked which name
+ *   it ends in as a path. Unknown text is taken to hold no separator, so
+ *   `${statePath}.tmp-${pid}` does not end in STATE.md; the same rule clears
+ *   `'/repo' + toRel(statePath)` and `'.' + statePath.slice(n)`, which are not
+ *   followed. A value that is known decides; where some value is unknown and the
+ *   call, as written, names the state path (`statePath`, or a string that can
+ *   end in STATE.md), it is a finding. The condition of `?:` is no part of the
+ *   target. The result of `path.dirname`, an `fs` read, `JSON.parse`, a `path`
+ *   join known to end elsewhere, and a call that can only be functions of this
+ *   file whose every return is known, does not count as naming it. A file that
+ *   cannot be parsed, or that exhausts the work limit, is a finding of its own,
+ *   never a pass.
  *
  *   NOT FOLLOWED: a value that comes out of any call or operation not named
  *   above is unknown, and once it is in a variable a write to that variable is
@@ -102,8 +104,10 @@
  *   on a container, `m.keys()`, `Object.keys(o)`, a nested member assignment or
  *   put (`a.b.c = x`, `o.list.push(x)`), a put through an alias of a container,
  *   `fn.call/apply/bind`, `Reflect`, a write function stored under another
- *   property name, or `new fs.WriteStream`. The test-time check of #5120 is the
- *   backstop for the writes a test runs.
+ *   property name, or `new fs.WriteStream`. A module or write function that comes
+ *   out of a call, a container or a parameter under another name is not
+ *   followed. The test-time check of #5120 is the backstop for the writes a test
+ *   runs.
  *
  *   AXIS 3 — FRONTMATTER-SHAPED WRITE (§8.3(b), closed Phase 2 / #3469).
  *   `findUnstrippedContentWrites` below flags a `stateReplaceField(` call
