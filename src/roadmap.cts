@@ -536,12 +536,29 @@ function collectAnalyzePhases(
       const next = rest.search(nextPhaseHeading);
       return next === -1 ? rest : rest.slice(0, next);
     };
-    // #7265: a user may keep a field in a code block of the phase's own section,
-    // so a field is read from the original section first; only a field that
-    // gives nothing there is read from the view, past a fenced example.
-    const section = sectionOf(content);
-    const visibleSection = sectionOf(visible);
-    const field = (read: (text: string) => string | null): string | null => read(section) ?? read(visibleSection);
+    // #7265: a field is read from original text only (a user may keep one in a
+    // code block of the phase's own section); the view decides where to read.
+    // The first piece is the section as cut in `content`. A heading inside an
+    // example cuts it short of the view's section; each further piece starts at
+    // the view's next text and ends at the next heading in `content`.
+    const pieces = [sectionOf(content)];
+    const visibleEnd = sectionStart + sectionOf(visible).length;
+    for (let cut = sectionStart + pieces[0].length; cut < visibleEnd;) {
+      const gap = visible.slice(cut, visibleEnd).search(/\S/);
+      if (gap === -1) break;
+      const rest = content.slice(cut + gap, visibleEnd);
+      const next = rest.search(nextPhaseHeading);
+      const piece = next === -1 ? rest : rest.slice(0, next);
+      pieces.push(piece);
+      cut += gap + piece.length;
+    }
+    const field = (read: (text: string) => string | null): string | null => {
+      for (const piece of pieces) {
+        const value = read(piece);
+        if (value !== null) return value;
+      }
+      return null;
+    };
 
     const goal = field((text) => roadmapParserModule.extractPhaseFieldMultiline(text, 'Goal'));
     const mode = field((text) => text.match(/\*\*Mode(?::\*\*|\*\*:)\s*([^\n]+)/i)?.[1].trim().toLowerCase() ?? null);
@@ -1016,9 +1033,8 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   let tableUnreadable = false;
   const archivedForRecord = roadmapParserModule.maskArchivedDetails(rawContent, ctx);
   editProgressTableSlice(archivedForRecord.visible, (scoped) => {
-    // Same table the writer picks (findPhaseTableHeader); a slice without a Plans column keeps the whole-slice Phase + Status scan.
-    const planned = findPhaseTableHeader(scoped);
-    const header = planned !== -1 ? planned : blankFencedCode(scoped).search(/^[ \t]*(?=.*\|[ \t]*Phase[ \t]*\|)(?=.*\|[ \t]*Status[ \t]*\|)\|.*$/m);
+    // Same table the writer starts at (phaseTableStart).
+    const { at: header } = phaseTableStart(blankFencedCode(scoped));
     if (header === -1) return scoped;
     const table = parseMarkdownTable(scoped.slice(header));
     // A phase table whose Phase/Status headers are not recognised (other case or wording) is unknown: null, so ship stops.
@@ -1222,26 +1238,41 @@ function insideOpenDetails(text: string, idx: number): boolean {
 }
 
 /**
- * #5221: offset of the phase table's header row — the first table row whose cells
- * name `Phase` and `Plans Complete` (or `Plans`), compared case-insensitively. The one
- * predicate `editFromPhaseTable` (writer) and `roadmap analyze`'s `roadmap_record` (reader)
- * both pick the table by, so they never disagree on which table is the phase table. -1: none.
- * #7265: found on the view, so a table in a fenced example is passed over.
+ * #5221: offset of the phase table's header row. That is the first table row whose cells
+ * name `Phase` and `Plans Complete` (or `Plans`), compared case-insensitively (`plans` is
+ * true); else the first with a cell `Phase` and a cell `Status`, spelled so. -1: none.
+ * The one choice of `editFromPhaseTable` (writer) and `roadmap analyze`'s `roadmap_record`
+ * (reader). #7265: both pass the view, so a table in a fenced example is passed over.
  */
-function findPhaseTableHeader(text: string): number {
-  for (const m of blankFencedCode(text).matchAll(/^[ \t]*\|.*$/gm)) {
-    const cells = m[0].split('|').map((c) => c.trim().toLowerCase());
-    if (cells.includes('phase') && (cells.includes('plans complete') || cells.includes('plans'))) return m.index;
+function phaseTableStart(text: string): { at: number; plans: boolean } {
+  let statusAt = -1;
+  for (const m of text.matchAll(/^[ \t]*\|.*$/gm)) {
+    const parts = m[0].split('|');
+    const cells = parts.map((c) => c.trim().toLowerCase());
+    if (cells.includes('phase') && (cells.includes('plans complete') || cells.includes('plans'))) return { at: m.index, plans: true };
+    // A cell here stands between two pipes.
+    const inner = parts.slice(1, -1);
+    if (statusAt === -1 && inner.some((c) => /^[ \t]*Phase[ \t]*$/.test(c)) && inner.some((c) => /^[ \t]*Status[ \t]*$/.test(c))) statusAt = m.index;
   }
-  return -1;
+  return { at: statusAt, plans: false };
+}
+
+/** The header of the phase table with a Plans column, outside fenced examples; -1: none. `phase.cts` writes rows by it. */
+function findPhaseTableHeader(text: string): number {
+  const { at, plans } = phaseTableStart(blankFencedCode(text));
+  return plans ? at : -1;
 }
 
 function editFromPhaseTable(scoped: string, edit: (scoped: string) => string): string {
   // #5221: Status/Completed bind to the first table carrying that column; start
-  // at the phase table so an earlier versions table is never the target. A Progress
-  // slice with no Plans column at all keeps the whole-slice scan.
-  const at = Math.max(findPhaseTableHeader(scoped), 0);
-  return scoped.slice(0, at) + edit(scoped.slice(at));
+  // at the phase table so an earlier versions table is never the target.
+  const view = blankFencedCode(scoped);
+  const { at, plans } = phaseTableStart(view);
+  // #7265: the only phase table is in a fenced example, so there is nothing to write.
+  if (at === -1 && phaseTableStart(scoped).at !== -1) return scoped;
+  // A slice with no fence and no Plans column keeps the whole-slice scan.
+  const from = plans || view !== scoped ? Math.max(at, 0) : 0;
+  return scoped.slice(0, from) + edit(scoped.slice(from));
 }
 
 // ─── #6270: plan rows versus PLAN files ──────────────────────────────────────────────────────────────────────────

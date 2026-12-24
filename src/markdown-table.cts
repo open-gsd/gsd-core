@@ -1254,7 +1254,8 @@ export function hiddenLineStarts(text: string): Set<number> {
 }
 
 /**
- * #7265: the view `roadmap analyze` reads. A copy of `content` of the same length in which the lines of each
+ * #7265: the view that `roadmap analyze` and the phase-table writers (`roadmap update-plan-progress`,
+ * `phase complete`) read. A copy of `content` of the same length in which the lines of each
  * example (see `exampleCloser`), and every other fence delimiter run, are spaces; `\r` and `\n` stay, so an offset
  * in the view is an offset in `content`. No delimiter is left, so the heading reader hides nothing on the view.
  * Only the run of a stray delimiter is blanked, so a `-->` or `<!--` beside it stays.
@@ -1264,13 +1265,31 @@ export function blankFencedCode(content: string): string {
   const lines = content.split('\n');
   const blank = (text: string): string => text.replace(/[^\r]/g, ' ');
   const lastCommentEnd = lines.reduce((last, line, i) => (line.includes('-->') ? i : last), -1);
+  const fences: FenceLine[] = lines.flatMap((text, line) => {
+    const delimiter = matchFenceDelimiter(text);
+    return delimiter === null ? [] : [{ line, indent: text.search(/\S/), delimiter }];
+  });
+  const commentEndAfter = firstLineAfter(lines, (line) => line.includes('-->'));
+  // One finder per indent an opener has: the next line that starts left of it.
+  const dedentAfter = new Map<number, (at: number) => number>();
   let inComment = false;
+  let k = 0;
   for (let i = 0; i < lines.length; i++) {
-    const delimiter = matchFenceDelimiter(lines[i]);
-    const close = delimiter?.canOpen ? exampleCloser(lines, i, delimiter, inComment) : -1;
+    while (k < fences.length && fences[k].line < i) k++;
+    const fence = fences[k]?.line === i ? fences[k] : null;
+    let close = -1;
+    if (fence?.delimiter.canOpen && !(inComment && lines[i].includes('-->'))) {
+      const { indent } = fence;
+      let dedent = dedentAfter.get(indent);
+      if (dedent === undefined) {
+        dedent = firstLineAfter(lines, (line) => { const left = line.search(/\S/); return left !== -1 && left < indent; });
+        dedentAfter.set(indent, dedent);
+      }
+      close = exampleCloser(fences, k, Math.min(dedent(i), inComment ? commentEndAfter(i) : lines.length));
+    }
     if (close === -1) {
       inComment = scanCommentLine(lines[i], inComment).inComment && i < lastCommentEnd;
-      if (delimiter !== null) lines[i] = lines[i].replace(/`{3,}|~{3,}/, blank);
+      if (fence !== null) lines[i] = lines[i].replace(/`{3,}|~{3,}/, blank);
       continue;
     }
     // Comment markers inside an example mean nothing, so `inComment` stands.
@@ -1286,19 +1305,30 @@ export function blankFencedCode(content: string): string {
  * left of that indent, and none is an opener with an info string of the same character and at least the same
  * length. Both are outside HTML comments, or both inside the same one. In doubt (-1) the opener is no opener.
  */
-function exampleCloser(lines: string[], at: number, opener: FenceDelimiter, commented: boolean): number {
-  if (commented && lines[at].includes('-->')) return -1;
-  const indent = lines[at].search(/\S/);
-  for (let i = at + 1; i < lines.length; i++) {
-    const left = lines[i].search(/\S/);
-    if (left === -1) continue;
-    if (left < indent || (commented && lines[i].includes('-->'))) return -1;
-    const delimiter = matchFenceDelimiter(lines[i]);
-    if (delimiter === null) continue;
-    if (left === indent && delimiter.closes(opener)) return i;
+function exampleCloser(fences: FenceLine[], k: number, stop: number): number {
+  const { indent, delimiter: opener } = fences[k];
+  // Only delimiter lines are looked at; `stop` is the first line left of the indent or, in a comment, ending it.
+  for (let j = k + 1; j < fences.length && fences[j].line < stop; j++) {
+    const { line, indent: left, delimiter } = fences[j];
+    if (left === indent && delimiter.closes(opener)) return line;
     if (delimiter.canOpen && delimiter.trailing.trim() !== '' && delimiter.char === opener.char && delimiter.len >= opener.len) return -1;
   }
   return -1;
+}
+
+/** A delimiter line of a fence: its index, the column it starts at, and the delimiter. */
+interface FenceLine { line: number; indent: number; delimiter: FenceDelimiter }
+
+/** The first index after `at` whose line `matches`, else the line count. `at` must not decrease between calls. */
+function firstLineAfter(lines: string[], matches: (line: string) => boolean): (at: number) => number {
+  let found = -1;
+  return (at) => {
+    if (found <= at) {
+      found = at + 1;
+      while (found < lines.length && !matches(lines[found])) found++;
+    }
+    return found;
+  };
 }
 
 /** A requirement ID cell: one token with a digit (`REQ-02`, `AUTH-1`, `R2.1`), never a sentence. */
