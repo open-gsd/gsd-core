@@ -30,7 +30,7 @@ The sweep deletes a directory under `.claude/worktrees` only on positive evidenc
 The directory must match the tip of one harness branch, compared in a throwaway index (`GIT_INDEX_FILE` in a temporary directory) so neither the checkout's index nor the directory is touched. To match, it must hold:
 
 - no modified, deleted, or untracked-and-unignored file;
-- no untracked `.gitignore`, at any depth: one holding `*` would hide everything, itself included;
+- no untracked `.gitignore`, at any depth: one holding `*` would hide everything, itself included. The one exception is the executor ledger's own ([ADR-6216](6216-executor-guard-verbs.md) §2): `.gsd/executor-ledger/.gitignore` holding exactly `*`, in a directory where every other file is, by its content, a ledger record, or the temporary file of one or of that `.gitignore` (`isLedgerIgnoreFile`). They are of no use once the plan is over;
 - no content at a submodule (gitlink) path, which git does not look into without the submodule's `.git`.
 
 This is the standard `git worktree remove` applies without `--force` (`residueHoldsWork`, `residue_has_work`). A registration is **not** what protects work. Any `git worktree prune` ends one: the sweep's own prune, `/gsd-progress`, wave cleanup, execute-phase step 5.5, or `git gc` (review 5691418415, Blocker 1). If git cannot compare against any branch, the directory is kept as `residue_unverified`.

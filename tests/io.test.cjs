@@ -706,6 +706,10 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   review_scope_unreadable: 'UNAVAILABLE',
   review_scope_append_refused: 'UNAVAILABLE',
   review_scope_write_failed: 'FAIL',
+  ledger_no_record: 'NO_INPUT',
+  ledger_record_invalid: 'UNAVAILABLE',
+  ledger_path_unsafe: 'FAIL',
+  ledger_io_failed: 'UNAVAILABLE',
   security_scan_failed: 'INTERNAL',
   pick_field_absent: 'UNAVAILABLE',
   pick_output_not_json: 'UNAVAILABLE',
@@ -723,7 +727,7 @@ function expectedErrorCode3912(reasonValue, version) {
   return CODE_FOR_3912.get(outcome);
 }
 
-describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 42-member enum', () => {
+describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 46-member enum', () => {
   afterEach(() => {
     resolveContractVersion({ argv: ['node', 'x'], env: {} }); // restore v1 default
   });

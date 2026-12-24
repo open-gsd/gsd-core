@@ -1188,6 +1188,39 @@ The isolation guards treat a dispatch as an executor when (a) it is `gsd-executo
 
 ---
 
+## Executor Guards and Plan Ledger
+
+Used by `gsd-executor` and the `worktree_branch_check` block (#6216, [ADR-6216](adr/6216-executor-guard-verbs.md)). Each is one plain command.
+
+```bash
+# Spawn-time check: the orchestrator's captured base (and an optional docs-only alternate)
+node gsd-tools.cjs query executor.guard --expected-base <sha> --expected-base-alternate <sha-or-empty>
+
+# Pre-commit check: stay in the worktree the first run reported
+node gsd-tools.cjs query executor.guard --toplevel <worktree-root> [--sequential]
+
+# Before an Edit or Write with an absolute path
+node gsd-tools.cjs query executor.guard --path <path>
+
+# Before a plan's first <automated> command
+node gsd-tools.cjs query executor.automated --plan-file <PLAN.md>
+
+# Plan commit ledger: record the base once, read it back at SUMMARY time, clear it after the SUMMARY commit
+node gsd-tools.cjs query executor.ledger record --phase <phase> --plan <plan>
+node gsd-tools.cjs query executor.ledger read --phase <phase> --plan <plan> [--pick commits]
+node gsd-tools.cjs query executor.ledger clear --phase <phase> --plan <plan>
+```
+
+| Verb | Behavior |
+|---|---|
+| `executor.guard` | Verify-only, on the worktree of the directory it runs in. Checks that HEAD is attached; that the branch is not protected (with `--expected-base`: not `main`, `master`, `develop`, `trunk` or `release/*`; otherwise the resolved protected/default branch, an unverifiable base branch counting as protected); and the `agent-*` / `worktree-agent-*` / `worktree-wf_*` namespace whenever `--expected-base` is given, and otherwise unless `--sequential` in a worktree whose `.git` is a file or whose git dir is not the common dir, or whose layout cannot be read. `--expected-base` (with an optional non-empty `--expected-base-alternate`), `--toplevel` and `--path` each add their check; `--path` given with none of `--toplevel`, `--expected-base` and `--expected-base-alternate` runs the path check alone, and `--sequential` beside it is refused as a usage error. Prints `{ok, branch, head, worktree_root, isolated_layout, checks}`; on any failed check it prints a `FATAL:` line per check on stderr and exits 42. |
+| `executor.automated` | Verify-only: reads the plan and runs none of its commands. Checks every `<automated>` command from the worktree root and refuses one that moves to a directory outside the worktree, names an absolute path inside the main checkout, or cannot be read as shell. Prints `{ok, plan_file, worktree_root, main_checkout, commands: [{task, command, ok, detail}]}` and a `FATAL:` line for each refusal; exits 42 when a command is refused, when the plan holds an `<automated>` tag it cannot read a command from, or when the plan, the worktree or its git layout cannot be read. Its stated limits: `gsd-core/references/worktree-path-safety.md` step 0c. |
+| `executor.ledger record` | Writes `<worktree root>/.gsd/executor-ledger/<phase>+<plan>.json` with HEAD as `plan_head_before`, once: a later call keeps the first record. The directory carries its own `.gitignore`; a linked `.gsd` or `executor-ledger` is refused. Prints `{recorded, path, plan_head_before}`. `--phase` and `--plan` must be plain ids (a letter or digit, then letters, digits, `.`, `_`, `-`; at most 64 characters). |
+| `executor.ledger read` | Prints `{plan_head_before, plan_head_after, commits, path}`, where `commits` is `git rev-list --count` from the recorded base to HEAD. Exits non-zero (1 under the default v1 exit contract) when the record is missing, unreadable or not this plan's, or its base is not a commit or not an ancestor of HEAD. Its refusals carry a typed reason under `--json-errors` (`ledger_no_record`, `ledger_record_invalid`, `ledger_path_unsafe`, `ledger_io_failed`, `not_git_repo`, and `usage` for an unknown action or a malformed id; [json-errors.md](json-errors.md)). |
+| `executor.ledger clear` | Removes the plan's record, so a later run of the same phase and plan id records its own base. Prints `{cleared, path}`; `cleared` is `false`, with exit 0, when there is no record. Refuses, removing nothing, when the file there is not this plan's record (`ledger_record_invalid`) or the ledger directory is unsafe (`ledger_path_unsafe`). |
+
+---
+
 ## Verification Commands
 
 Validate plans, phases, references, and commits.

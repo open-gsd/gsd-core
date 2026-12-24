@@ -144,7 +144,7 @@ Otherwise: Apply checkpoint-based routing below.
   gsd_run query dispatch-isolation --raw --force-isolation none >/dev/null 2>&1 || true
   ```
 
-  Segment dispatches therefore carry no `{harnessFlag}` and DO carry a `<sequential_execution>` block (`You are running as a SEQUENTIAL executor agent on the main working tree (set SEQUENTIAL=true in your Step 0 commit guard, #4799).`) so the segment executor's commit guard does not apply the per-agent branch allow-list in a linked phase worktree.
+  Segment dispatches therefore carry no `{harnessFlag}` and DO carry a `<sequential_execution>` block (`You are running as a SEQUENTIAL executor agent on the main working tree (add --sequential to your Step 0 commit guard, #4799).`) so the segment executor's commit guard does not apply the per-agent branch allow-list in a linked phase worktree.
 
 <!-- #2508 runtime-aware-dispatch -->
 
@@ -558,6 +558,14 @@ if [ "$IS_WORKTREE" = "true" ]; then
 else
   gsd_run query commit "docs({phase}-{plan}): complete [plan-name] plan" --files "{phase_dir}/{phase}-{plan}-SUMMARY.md" "{state_path}" "{roadmap_path}" "{requirements_path}"
 fi
+```
+
+Single-repo: remove the plan's ledger record (ADR-6216; surface any `Error:`) only once this
+run's SUMMARY is committed (not after a failure, nor when `skipped_files` lists it) or its commit
+returned `skipped: true`:
+
+```bash
+gsd_run query executor.ledger clear --phase {phase} --plan {plan}
 ```
 </step>
 

@@ -4,7 +4,7 @@
  *
  * Behavioral: the "Sequential-dispatch check" bash block is lifted from
  * execute-phase/steps/sequential-root-pin.md and run against a fixture repo (rows 1-8,
- * incl. parity with the executor's own IS_PROTECTED lines). Structural: fenced
+ * incl. parity with the executor's own step-0 guard, `executor.guard`). Structural: fenced
  * blocks and heading-scoped lines of the workflow Markdown (rows 9-11); no
  * source-text grepping of .cjs/.ts files.
  */
@@ -150,20 +150,20 @@ function halts(r) {
   return r.exitCode !== 0 && r.stderr.split('\n').some((l) => l.startsWith(`${MARKER}:`));
 }
 
-/** The executor's step-0 IS_PROTECTED lines (query + fallback), as an executable fragment. */
-function executorProtectedFragment() {
-  const all = lines(EXECUTOR_MD);
-  const from = all.findIndex((l) => l.startsWith('IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$ACTUAL_BRANCH"'));
-  const to = all.findIndex((l, i) => i > from && l.startsWith('if [ "$IS_PROTECTED" != "false" ]'));
-  assert.ok(from !== -1 && to > from, 'executor step 0 carries the IS_PROTECTED query and fallback');
-  return all.slice(from, to).join('\n');
-}
-
-function executorAnswer(repo, branch, stub) {
-  const fn = stub || `gsd_run() { node "${GSD_TOOLS}" "$@"; }`;
-  const r = runBash(`${fn}\nACTUAL_BRANCH="${branch}"\n${executorProtectedFragment()}\nprintf '%s' "$IS_PROTECTED"`, repo);
-  assert.equal(r.exitCode, 0, r.stderr);
-  return r.stdout.trim();
+/**
+ * Executor step 0's guard as a sequential executor runs it (`gsd_run query executor.guard
+ * --sequential`, #6216), from `repo`. Step 0 halts on any non-zero exit; on a refusal the
+ * `not-protected` check is the one that failed.
+ */
+function executorRefuses(repo) {
+  const step0 = lines(EXECUTOR_MD).join('\n');
+  assert.ok(/^gsd_run query executor\.guard\b/m.test(step0), 'executor step 0 runs gsd_run query executor.guard');
+  const r = runBash(`gsd_run() { node "${GSD_TOOLS}" "$@"; }\ngsd_run query executor.guard --sequential`, repo);
+  const checks = JSON.parse(r.stdout).checks;
+  const notProtected = checks.find((c) => c.name === 'not-protected');
+  assert.ok(notProtected, `the guard ran its not-protected check: ${r.stdout}`);
+  assert.equal(r.exitCode !== 0, !notProtected.ok, `exit ${r.exitCode} follows not-protected: ${r.stderr}`);
+  return r.exitCode !== 0;
 }
 
 describe('#6594 sequential-dispatch check: behavior (matrix rows 1-8)', { skip: process.platform === 'win32' && 'POSIX bash fixture' }, () => {
@@ -211,7 +211,7 @@ describe('#6594 sequential-dispatch check: behavior (matrix rows 1-8)', { skip: 
     } finally { cleanup(protectedRepo); cleanup(overrideRepo); }
   });
 
-  test('row 7: orchestrator halts exactly when the executor step-0 answer is not "false"', () => {
+  test('row 7: orchestrator halts exactly when the executor step-0 guard refuses', () => {
     const cases = [
       { branch: 'master', override: false },
       { branch: 'master', override: true },
@@ -221,19 +221,23 @@ describe('#6594 sequential-dispatch check: behavior (matrix rows 1-8)', { skip: 
       const repo = makeRepo(c);
       try {
         const orchestratorHalts = halts(runCheck(block, repo));
-        const executorRefuses = executorAnswer(repo, c.branch) !== 'false';
-        assert.equal(orchestratorHalts, executorRefuses, `parity for ${JSON.stringify(c)}`);
+        assert.equal(orchestratorHalts, executorRefuses(repo), `parity for ${JSON.stringify(c)}`);
       } finally { cleanup(repo); }
     }
   });
 
-  test('row 7b: garbage query output (not "false") halts and the executor refuses too', () => {
+  test('row 7b: garbage query output (not "false") halts, and the executor guard refuses an unverified answer', () => {
     const repo = makeRepo({ branch: 'feat/6594-x' });
     const stub = `gsd_run() { printf '%s' '{"error":"x"}'; }`;
     try {
       const r = runBash(`${stub}\n${blockBody(block).join('\n')}`, repo);
       assert.ok(halts(r), `expected halt, got exit ${r.exitCode}: ${r.stderr}`);
-      assert.notEqual(executorAnswer(repo, 'feat/6594-x', stub), 'false');
+      // The query prints "true" for an unverified answer as it does for a protected branch; the
+      // guard reads the same status in-process and refuses on both.
+      const { evaluateGuard } = require('../gsd-core/bin/lib/executor-guard.cjs');
+      const result = evaluateGuard({ projectRoot: repo }, { sequential: true, invokedFrom: repo },
+        { protectedStatus: () => ({ isProtected: false, verified: false }) });
+      assert.equal(result.checks.find((c) => c.name === 'not-protected').ok, false);
     } finally { cleanup(repo); }
   });
 
