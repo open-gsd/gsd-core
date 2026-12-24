@@ -25403,9 +25403,12 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
     ['planned-phase with the stored plan count', ['state', 'planned-phase', '--phase', '12', '--name', 'Topic', '--plans', '150']],
   ];
 
+  // #5320: planned-phase refuses a --plans count that has no line to land on.
+  const WITH_PLAN_LINE = { body: ['Progress: 61%', '**Total Plans in Phase:** 0'] };
+
   for (const [name, args] of WRITERS) {
     test(`${name} keeps the counters and the stored percent`, (t) => {
-      const cwd = seed(t);
+      const cwd = seed(t, args.includes('planned-phase') ? WITH_PLAN_LINE : {});
       run(cwd, args);
       assert.deepStrictEqual(progressOf(cwd), STORED);
     });
@@ -25418,7 +25421,7 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
   });
 
   test('planned-phase with another plan count removes the percent', (t) => {
-    const cwd = seed(t);
+    const cwd = seed(t, WITH_PLAN_LINE);
     run(cwd, ['state', 'planned-phase', '--phase', '12', '--name', 'Topic', '--plans', '1']);
     const progress = progressOf(cwd);
     assert.strictEqual(progress.total_plans, 1);
