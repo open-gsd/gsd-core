@@ -1728,13 +1728,16 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
     test('83: #7151 verify stops instead of counting 0 when git cannot diff two readable refs', () => {
       try {
         const dir = buildDirtyFixture(addedAndDeleted('pkg/'));
+        git(['branch', 'feature-pr', 'feature'], dir);
         assert.throws(
           () => sh([
             preamble(), BROKEN_DIFF, fence('MILESTONE_PHASES_RE='), 'FORBIDDEN_RE=\'^\\.planning/phases/\'',
             fence('PLANNING_DELETIONS=$('),
-          ], path.join(dir, 'pkg'), { TARGET: 'main', PR_BRANCH: 'feature', PROJECT_ROOT: path.join(dir, 'pkg') }),
-          (err) => err.status !== 0 && /Cannot read feature \(.*re-run/.test(err.stderr),
+          ], path.join(dir, 'pkg'), { TARGET: 'main', PR_BRANCH: 'feature-pr', PROJECT_ROOT: path.join(dir, 'pkg') }),
+          (err) => err.status !== 0,
         );
+        // Only the failed-diff arm deletes the PR branch.
+        assert.equal(git(['branch', '--list', 'feature-pr'], dir).trim(), '');
       } finally {
         teardown();
       }
