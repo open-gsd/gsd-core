@@ -27,7 +27,7 @@ Then proceed to Step 1.
 
 ## Step 1 -- Config Gate
 
-Check whether the MemPalace capability is enabled by reading `{planning_root}/config.json` directly with the Read tool. (`{planning_root}`: the active scope's root, from `planning.inspect`)
+Check whether the MemPalace capability is enabled by reading `{planning_root}/config.json` directly with the Read tool. (`{planning_root}`: the active scope's root, from `planning.inspect`; `--ws <name>` in `<arguments>` is the workstream: pass `--ws=<name>` to it)
 
 1. Read `{planning_root}/config.json` with the Read tool.
 2. If the file does not exist, or `config.mempalace` is absent, or `config.mempalace.enabled !== true`, or `config.mempalace.capture_artifacts === false`: display the disabled message and **STOP**.
@@ -46,7 +46,7 @@ This step is `onError: skip` at `discuss:post` / `plan:post` / `verify:post` -- 
 
 ## Step 2 -- Resolve target
 
-1. **Artifact.** Take the artifact from the `<arguments>` block. If absent, infer from the loop point: `discuss:post` → `CONTEXT.md`, `plan:post` → `PLAN.md`, `verify:post` → `SUMMARY.md`.
+1. **Artifact.** Take the artifact from the `<arguments>` block; `--ws <name>` is never the artifact. If none is given (empty, or only `--ws <name>`), infer from the loop point: `discuss:post` → `CONTEXT.md`, `plan:post` → `PLAN.md`, `verify:post` → `SUMMARY.md`.
 2. **Room.** Map artifact → room:
    - `CONTEXT.md` → `decisions`
    - `PLAN.md` → `planning`

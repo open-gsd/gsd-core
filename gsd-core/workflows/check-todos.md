@@ -166,10 +166,10 @@ If `{planning_root}/STATE.md` exists (`{planning_root}`: the active scope's root
 If todo was moved to completed/, commit the change:
 
 ```bash
-git rm --cached .planning/todos/pending/[filename] 2>/dev/null || true
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-gsd_run query commit "docs: start work on todo - [title]" --files .planning/todos/completed/[filename] "${PLANNING_ROOT}/STATE.md"
+git rm --cached --quiet --ignore-unmatch ".planning/todos/pending/[filename]" 2>/dev/null || true
+gsd_run query commit "docs: start work on todo - [title]" --files ".planning/todos/completed/[filename]" "${PLANNING_ROOT}/STATE.md" --files-removed ".planning/todos/pending/[filename]"
 ```
 
 Tool respects `commit_docs` config and gitignore automatically.

@@ -138,6 +138,24 @@ describe('generate-claude-md', () => {
     assert.ok(!fs.existsSync(path.join(tmpDir, 'CLAUDE.md')), 'must NOT create a repo-root CLAUDE.md');
     assert.ok(fs.existsSync(path.join(tmpDir, '.claude', 'CLAUDE.md')), 'must create .claude/CLAUDE.md');
   });
+
+  test('copies fenced blocks of PROJECT.md unchanged (#7119)', () => {
+    const blocks = [
+      '```bash\n# build the service\n./gradlew build\n# run the tests\n./gradlew test\n```',
+      '```yaml\nnode:\n  - 22\n  - 24\nos: linux\n```',
+    ];
+    fs.writeFileSync(
+      path.join(tmpDir, '.planning', 'PROJECT.md'),
+      `# Demo Project\n\n## What This Is\n\nA demo service.\n\n## Constraints\n\nBuild and test with:\n\n${blocks[0]}\n\nCI matrix:\n\n${blocks[1]}\n`
+    );
+    const claudePath = path.join(tmpDir, '.claude', 'CLAUDE.md');
+    for (const run of ['first write', 'rewrite over the prior document']) {
+      const result = runGsdTools('generate-claude-md', tmpDir);
+      assert.ok(result.success, `Command failed: ${result.error}`);
+      const content = fs.readFileSync(claudePath, 'utf-8');
+      for (const block of blocks) assert.ok(content.includes(block), `${run}: block changed in\n${content}`);
+    }
+  });
 });
 
 describe('new-project workflow includes CLAUDE.md generation', () => {
