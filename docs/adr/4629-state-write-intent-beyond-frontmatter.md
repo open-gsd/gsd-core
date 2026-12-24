@@ -67,8 +67,10 @@ same helper.
 (`writeStateMd` requiring a `StateTransaction`) plus the existing terminal Axis-2 guard
 (`findRawStateWrites` / `targetsStatePath`, `scripts/lint-state-write-path-drift.cjs`),
 extended. Its scan surface is declared (§ Scan surface). Axis 2 reads the syntax tree (#5279,
-`scripts/lib/raw-state-write.cjs`): what it cannot parse or judge is reported, and what it does not follow
-(values passed between functions or files among them) is listed in the guard's header.
+`scripts/lib/raw-state-write.cjs`): a target whose value is known is judged by that value, a target that is
+unknown on some path is reported when the call as written names the state path, a file it cannot parse or finish
+is reported, and what it does not follow (class members and values passed between functions or files among
+them) is listed in the guard's header.
 
 **6. The completion-ratio composition + the write-side aggregates get an owner — scoped, not wholesale.**
 `progress.*` is NOT claimed wholesale: ADR-3180 §7.6 already owns the rounding kernel and scope discriminator,

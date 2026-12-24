@@ -70,15 +70,25 @@
  *
  *   `./lib/raw-state-write.cjs` reads each file with the TypeScript parser (no
  *   type checker). Calls are matched by method name, however they are spelled
- *   or aliased; the target is followed through the variables, containers,
- *   `path` helpers and functions of that file. A file that cannot be parsed, or
- *   that exhausts the work limit, is a finding of its own, never a pass.
+ *   or aliased; a name imported or required from a module that is not `fs` is
+ *   not one. The target is followed through the variables, containers, `path`
+ *   helpers and functions of that file. A value that is known decides; where
+ *   some value is unknown and the call, as written, names the state path
+ *   (`statePath`, or a string that can end in STATE.md), it is a finding. The
+ *   result of `path.dirname`, an `fs` read, `JSON.parse`, a function of the
+ *   file and a join ending in `..` does not count as naming it. A file that
+ *   cannot be parsed, or that exhausts the work limit, is a finding of its own,
+ *   never a pass.
  *
  *   NOT FOLLOWED: a value passed into a function or read from another file,
- *   class fields, callback parameters, `fn.call/apply/bind`, `Reflect`, a write
- *   function stored under another property name, and string methods such as
- *   `join`/`concat`/`replace` on the target. The test-time check of #5120 is
- *   the backstop for the writes a test runs.
+ *   class members (fields and `this.x`), enum members, callback parameters,
+ *   immediately invoked functions, `.filter/.slice/.map` on a container,
+ *   `m.keys()`, `Object.keys(o)`, nested member assignment (`a.b.c = x`) and a
+ *   put through an alias of a container, `fn.call/apply/bind`, `Reflect`, a
+ *   write function stored under another property name, and
+ *   `new fs.WriteStream`. A target whose only mention of the state path is in
+ *   one of these is not reported. The test-time check of #5120 is the backstop
+ *   for the writes a test runs.
  *
  *   AXIS 3 — FRONTMATTER-SHAPED WRITE (§8.3(b), closed Phase 2 / #3469).
  *   `findUnstrippedContentWrites` below flags a `stateReplaceField(` call
