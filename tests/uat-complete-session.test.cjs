@@ -2555,6 +2555,15 @@ describe('#6390 an indented `# ` line in a value is text, never a heading', () =
     assert.equal(auditItem(out, 1), undefined);
   });
 
+  test('of two sections with one name the first is read, also when its heading is indented', () => {
+    const { parseUatItems, completeUatSession } = lib();
+    const gaps = (n) => gapEntry({ id: `G-05-${n}`, test: n, reason: 'Old' });
+    const two = doc({ ...OPEN, gaps: [' ## Gaps', '', ...gaps(3)], tail: ['', '## Notes', '', 'text', '## Gaps', '', ...gaps(2)] });
+    assert.deepEqual(parseUatItems(two).filter((i) => i.result === 'failed').map((i) => i.test), [3]);
+    const tests = doc(OPEN).replace('\n## Tests\n', '\n ## Tests\n').replace('\n## Gaps\n', '\n## Tests\n\n## Gaps\n');
+    assert.equal(completeUatSession(tests).status, 'partial');
+  });
+
   test('an inline `expected:` that starts with `# ` is shown whole, and recording on leaves nothing of it behind', (t) => {
     const text = '# of unread items is shown';
     const s = setup(t, expecting(doc(OPEN), 2, [`expected: ${text}`]));
