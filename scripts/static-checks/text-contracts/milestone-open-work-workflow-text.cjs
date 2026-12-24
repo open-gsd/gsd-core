@@ -15,6 +15,8 @@ const WOULD_REFUSE_FIELDS = ['cap_id', 'phase', 'reason', 'details', 'gate_messa
 // The keys of a skipped_phase gate_warnings entry that the audit maps to open_work keys, as one run of code spans of step 5.6.
 const WARNING_KEYS = ['cap_id', 'detail', 'kind', 'phase'];
 const MAPPING_SPANS = ['reason', 'kind', 'gate_message', 'detail', 'kind', 'details', 'null'];
+// A result over 50,000 characters arrives as `@file:<path>` (src/io.cts output()), so both previews unwrap it.
+const UNWRAP = 'if [[ "$PREVIEW" == @file:* ]]; then PREVIEW=$(cat "${PREVIEW#@file:}"); fi';
 const PREFLIGHT = /milestone\.complete "v\[X\.Y\]" --dry-run --check-gates(?!.{0,200}--release-map)/;
 
 function closePreflight(text) {
@@ -26,6 +28,7 @@ function closePreflight(text) {
   if (!(pre < at('If user chooses [A]'))) return 'the preflight must precede the acknowledge and Known Gaps writes';
   if (!(pre < review)) return 'the preflight must precede the PROJECT.md review';
   if (!(pre < at('complete-milestone/steps/release-map.md'))) return 'the preflight must precede the release-map tags';
+  if (lines[pre + 1] !== UNWRAP) return 'the preflight must unwrap an @file: result';
   return lines.slice(pre, review).some((l) => l.includes('would_refuse')) || 'the preflight must read would_refuse';
 }
 
@@ -54,7 +57,7 @@ function auditStep(md) {
   if (!isDeepStrictEqual(fields, WOULD_REFUSE_FIELDS)) return `the open_work item of the step-6 YAML has ${fields.join(', ')}`;
   // The block recomputes GSD_WS (shell state does not persist), so the preview gates the audited workstream.
   const run = splitLines(String(extractFencedBlock(step, 'bash')));
-  if (!run[0].endsWith("<<'GSD_ARGS_END' || true") || run[1] !== '$ARGUMENTS' || !run[4]?.startsWith('GSD_WS=') || run[5] !== 'gsd_run query milestone complete {version} --dry-run --check-gates ${GSD_WS:+--ws=${GSD_WS##* }}') return 'step 5.6 must run the close dry-run with --check-gates and the audited workstream';
+  if (!run[0].endsWith("<<'GSD_ARGS_END' || true") || run[1] !== '$ARGUMENTS' || !run[4]?.startsWith('GSD_WS=') || run[5] !== 'PREVIEW=$(gsd_run query milestone complete {version} --dry-run --check-gates ${GSD_WS:+--ws=${GSD_WS##* }})' || run[6] !== UNWRAP) return 'step 5.6 must run the close dry-run with --check-gates and the audited workstream';
   const start = spans.indexOf('reason');
   if (!isDeepStrictEqual(spans.slice(start, start + MAPPING_SPANS.length), MAPPING_SPANS)) return `the mapping of a gate_warnings entry to open_work is not ${MAPPING_SPANS.join(', ')}`;
   return true;
