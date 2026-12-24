@@ -982,10 +982,8 @@ describe('G9: a file that cannot be judged is reported, never passed', () => {
     }
     assert.deepStrictEqual(verdicts(costly(judged)), [first]);
     assert.deepStrictEqual(verdicts(costly(over)), [first, [lineOfWrite(over), REASON.RAW_STATE_WRITE_UNRESOLVED]]);
-    assert.deepStrictEqual(verdicts(costly(over + 2)), [
-      first,
-      ...[0, 1, 2].map((k) => [lineOfWrite(over + k), REASON.RAW_STATE_WRITE_UNRESOLVED]),
-    ]);
+    // The file is reported once, where the limit was reached.
+    assert.deepStrictEqual(verdicts(costly(over + 2)), [first, [lineOfWrite(over), REASON.RAW_STATE_WRITE_UNRESOLVED]]);
   });
 });
 
@@ -1253,3 +1251,54 @@ lineRows('H10: `..` cancels the segment before it', [
   ["path.join(statePath, '..')", []],
   ["path.join(d, 'STATE.md', 'x', '..', '..')", []],
 ].map(([target, expected]) => [target, call(target), expected]));
+
+lineRows('H11: a path is its segments, whatever spelled it', [
+  ...[
+    "path.join(d, 'STATE.md/.')",
+    "path.resolve(d, './STATE.md/./')",
+    "path.normalize(d + '/STATE.md/x/..')",
+    "path.join(statePath, name, '..')",
+    "path.join(d, 'STATE.md', sub, '..')",
+    "path.join(d, 'a/STATE.md', 'STATE.md', '..')",
+  ].map((target) => [target, call(target), [1]]),
+  ...[
+    '`${statePath}.${process.pid}`',
+    "statePath + '.tmp-' + process.pid",
+    "path.join(d, 'STATE.md.' + ext)",
+  ].map((target) => [target, call(target), []]),
+  ['a temp name through a variable', lf("const tmp = statePath + '.tmp-' + process.pid;", call('tmp')), []],
+]);
+
+lineRows('H12: every function a name can be is judged', [
+  ['a local function or an fs write', lf('let w = () => {};', 'if (c) w = fs.writeFileSync;', 'w(statePath, c);'), [3]],
+  ['a project function or an fs rename', lf("let r = require('./x.cjs').rename;", 'r = fs.renameSync;', 'r(t, statePath);'), [3]],
+  ['a project module or an fs write', lf("let w = require('./x.cjs');", 'w = fs.writeFileSync;', 'w(statePath, c);'), [3]],
+  ['a local function or an unknown one', lf("let f = () => 'x';", 'if (c) f = deps.norm;', call('f(statePath)')), [3]],
+  ['a local function reassigned', lf("let f = (p) => 'x';", 'f = imported;', call('f(statePath)')), [3]],
+]);
+
+lineRows('H13: a read or a join by name alone does not clear', [
+  ['a read on another receiver', call('cache.read(statePath)'), [1]],
+  ['path bound to an array', lf('const path = [d];', call("path.join(statePath, '..')")), [2]],
+  ['a bare join', call("join(statePath, '..')"), [1]],
+  ['the condition of ?:', call('statePath ? outA : outB'), []],
+  ["a comparison in the condition of ?:", call("name === 'STATE.md' ? outA : outB"), []],
+]);
+
+describe('H14: the work limit', () => {
+  const burn = ["let k = 'writeFileSync';", ...Array(1500).fill("if (c) k = k + '';")];
+
+  test('reached while finding a computed name: one finding of the file', () => {
+    assert.deepStrictEqual(reasons(lf(...burn, 'fs[k](statePath, c);', 'fs[k](statePath, c);')), [REASON.RAW_STATE_WRITE_UNRESOLVED]);
+  });
+
+  test('a sum of 20000 names is judged clear or left as one finding', () => {
+    const found = reasons(lf("const v = 'a';", call(Array(20000).fill('v').join(' + '))));
+    assert.ok(found.length === 0 || (found.length === 1 && found[0] === REASON.RAW_STATE_WRITE_UNRESOLVED), String(found));
+  });
+
+  test('3000 declarations with 3000 writes are judged', () => {
+    const lines = Array.from({ length: 3000 }, (_, i) => `const p${i} = path.join(d, 'f${i}'); fs.writeFileSync(p${i}, c);`);
+    assert.deepStrictEqual(reasons(lf(...lines)), []);
+  });
+});
