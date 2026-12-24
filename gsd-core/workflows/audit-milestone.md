@@ -315,6 +315,9 @@ Output this markdown directly (not as a code block). Route based on status:
 
 All requirements covered. Cross-phase integration verified. E2E flows complete.
 
+{For each `not_check_predicate` item of `gaps.open_work`:}
+- Warning: gate of `{cap_id}` not checked at audit (`not_check_predicate`)
+
 ---
 
 ## ▶ Next Up — [${PROJECT_CODE}] ${PROJECT_TITLE}
@@ -410,6 +413,9 @@ they may close the gap retroactively without a new phase.
 **Report:** ${PLANNING_ROOT}/v{version}-MILESTONE-AUDIT.md
 
 All requirements met. No critical blockers. Accumulated tech debt needs review.
+
+{For each `not_check_predicate` item of `gaps.open_work`:}
+- Warning: gate of `{cap_id}` not checked at audit (`not_check_predicate`)
 
 ### Tech Debt by Phase
 
