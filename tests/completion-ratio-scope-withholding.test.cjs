@@ -893,7 +893,7 @@ describe('I. workstream scoping (#3597) — --ws <name> progress reads the WORKS
 /** `openPhases` as the disk scan reports it for these phases. */
 function scanOf(phases) {
   return {
-    completedOnDisk: phases.filter((p) => p.complete).length,
+    completed: phases.filter((p) => p.complete).length,
     openFractions: phases.filter((p) => !p.complete).map((p) => (p.plans > 0 ? p.summaries / p.plans : 0)),
   };
 }
@@ -917,22 +917,40 @@ const MIXED_ARB = fc.array(fc.record({
   fraction: fc.integer({ min: 0, max: 13 }).map((n) => n / 13),
 }), { minLength: 1, maxLength: 8 });
 
+/** The evidence a scan and a ROADMAP give for these phases. */
+function evidenceOf(phases) {
+  const disk = phases.flatMap((p, i) => (['roadmapNoFolder', 'notStarted'].includes(p.kind) ? [] : [{
+    key: `${i + 1}`, complete: p.kind.startsWith('disk'), fraction: p.fraction,
+  }]));
+  const roadmap = phases.flatMap((p, i) => (
+    ['diskAndRoadmap', 'roadmapOpenFolder', 'roadmapNoFolder'].includes(p.kind) ? [`${i + 1}`] : []));
+  return collectOpenPhases(disk, roadmap);
+}
+
+function percentOf(phases) {
+  const evidence = evidenceOf(phases);
+  return computeProgressPercent(1, 2, evidence.completed, phases.length, SCOPE.COMPLETE, evidence);
+}
+
 describe('J. #7455 — computeProgressPercent composes from per-phase fractions', () => {
-  test('property: ROADMAP completions are accounted phase by phase', () => {
+  test('property: a phase is complete when the disk or the ROADMAP says so', () => {
     fc.assert(fc.property(MIXED_ARB, (phases) => {
-      const of = (...kinds) => phases.filter((p) => kinds.includes(p.kind));
-      const disk = phases.flatMap((p, i) => (['roadmapNoFolder', 'notStarted'].includes(p.kind) ? [] : [{
-        key: `${i + 1}`, complete: p.kind.startsWith('disk'), fraction: p.fraction,
-      }]));
-      const roadmap = phases.flatMap((p, i) => (
-        ['diskAndRoadmap', 'roadmapOpenFolder', 'roadmapNoFolder'].includes(p.kind) ? [`${i + 1}`] : []));
-      const done = Math.max(of('disk', 'diskAndRoadmap').length, roadmap.length);
-      const credit = Math.min(of('open').reduce((n, p) => n + p.fraction, 0), phases.length - done);
+      const open = phases.filter((p) => p.kind === 'open');
+      const done = phases.filter((p) => !['open', 'notStarted'].includes(p.kind)).length;
+      const credit = open.reduce((n, p) => n + p.fraction, 0);
       const whole = Math.round((100 * (done + credit)) / phases.length);
-      assert.strictEqual(
-        computeProgressPercent(1, 2, done, phases.length, SCOPE.COMPLETE, collectOpenPhases(disk, roadmap)),
-        done < phases.length ? Math.min(99, whole) : 100,
-      );
+      assert.strictEqual(evidenceOf(phases).completed, done);
+      assert.strictEqual(percentOf(phases), done < phases.length ? Math.min(99, whole) : 100);
+    }));
+  });
+
+  test('property: finishing or ticking a phase never lowers the percent', () => {
+    fc.assert(fc.property(MIXED_ARB, (phases) => {
+      const before = percentOf(phases);
+      phases.forEach((phase, i) => {
+        const kind = { open: 'disk', disk: 'diskAndRoadmap' }[phase.kind];
+        if (kind) assert.ok(percentOf(phases.with(i, { ...phase, kind })) >= before);
+      });
     }));
   });
 
@@ -955,19 +973,19 @@ describe('J. #7455 — computeProgressPercent composes from per-phase fractions'
   });
 
   test('a phase with more summaries than plans counts once', () => {
-    assert.strictEqual(computeProgressPercent(3, 1, 0, 2, SCOPE.COMPLETE, { completedOnDisk: 0, openFractions: [3] }), 50);
+    assert.strictEqual(computeProgressPercent(3, 1, 0, 2, SCOPE.COMPLETE, { completed: 0, openFractions: [3] }), 50);
   });
 
   test('phases without plans add nothing, and no data gives null', () => {
-    assert.strictEqual(computeProgressPercent(0, 0, 0, 2, SCOPE.COMPLETE, { completedOnDisk: 0, openFractions: [0, 0] }), 0);
-    assert.strictEqual(computeProgressPercent(null, null, null, null, SCOPE.COMPLETE, { completedOnDisk: 0, openFractions: [] }), null);
-    assert.strictEqual(computeProgressPercent(1, 2, null, null, SCOPE.COMPLETE, { completedOnDisk: 0, openFractions: [] }), 50);
+    assert.strictEqual(computeProgressPercent(0, 0, 0, 2, SCOPE.COMPLETE, { completed: 0, openFractions: [0, 0] }), 0);
+    assert.strictEqual(computeProgressPercent(null, null, null, null, SCOPE.COMPLETE, { completed: 0, openFractions: [] }), null);
+    assert.strictEqual(computeProgressPercent(1, 2, null, null, SCOPE.COMPLETE, { completed: 0, openFractions: [] }), 50);
     assert.strictEqual(computeProgressPercent(1, 1, 3, 2, SCOPE.COMPLETE), 100);
-    assert.strictEqual(computeProgressPercent(1, 2, 0, 1, SCOPE.TRUNCATED, { completedOnDisk: 0, openFractions: [0.5] }), null);
+    assert.strictEqual(computeProgressPercent(1, 2, 0, 1, SCOPE.TRUNCATED, { completed: 0, openFractions: [0.5] }), null);
   });
 
   test('extra completions drop the largest open fractions first', () => {
-    const scan = { completedOnDisk: 1, openFractions: [0.2, 0.5] };
+    const scan = { completed: 1, openFractions: [0.2, 0.5] };
     assert.strictEqual(computeProgressPercent(17, 30, 2, 3, SCOPE.COMPLETE, scan), 73);
   });
 
@@ -1287,6 +1305,51 @@ describe('J. #7455 — commands write the composed percent', () => {
       assert.deepStrictEqual(seen, [67, 69, 85, 97, 99]);
     });
   }
+
+  for (const verb of [['state', 'add-decision', '--summary', 'x'], ['state', 'sync']]) {
+    test(`a phase finished on disk before its ROADMAP row never lowers the percent: ${verb[1]}`, (t) => {
+      const cwd = makeProject(t, { phases: [null, null, ph(13, 13)], declared: 4, roadmapComplete: [1, 2] });
+      const read = () => {
+        const { progress } = readState(cwd);
+        return [progress.completed_phases, progress.percent];
+      };
+      addDecision(cwd);
+      const open = read();
+      writeFile(cwd, '.planning/phases/03-p3/03-VERIFICATION.md', '---\nstatus: passed\n---\n\n# Verification\n');
+      run(cwd, verb);
+      const verified = read();
+      fs.appendFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), '| 3. p3 | 13/13 | Complete | 2026-01-02 |\n');
+      run(cwd, verb);
+      assert.deepStrictEqual([open, verified, read()], [[2, 75], [3, 75], [3, 75]]);
+    });
+  }
+
+  test('a decimal phase id counts once on both sides', (t) => {
+    const cwd = makeProject(t, { declared: 3 });
+    fs.appendFileSync(path.join(cwd, '.planning', 'ROADMAP.md'),
+      '### Phase 2.1: hot\n\n## Progress\n\n| Phase | Plans Complete | Status | Completed |\n|---|---|---|---|\n'
+      + '| 2.1. hot | 1/1 | Complete | 2026-01-01 |\n');
+    const dir = '.planning/phases/02.1-hot';
+    fs.mkdirSync(path.join(cwd, dir), { recursive: true });
+    writeFile(cwd, `${dir}/02.1-01-PLAN.md`, '# Plan\n');
+    writeFile(cwd, `${dir}/02.1-01-SUMMARY.md`, '# Summary\n');
+    writeFile(cwd, `${dir}/02.1-VERIFICATION.md`, '---\nstatus: passed\n---\n\n# Verification\n');
+    addDecision(cwd);
+    const { progress } = readState(cwd);
+    assert.deepStrictEqual([progress.completed_phases, progress.percent], [1, 25]);
+  });
+
+  test('phase complete counts the phases the disk and the ROADMAP each know', (t) => {
+    const cwd = makeProject(t, { phases: [null, null, ph(10, 10, true), ph(10, 10, true)], declared: 4, roadmapComplete: [1, 2] });
+    fs.appendFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), '| 4. p4 | 0/10 | Planned | |\n');
+    fs.appendFileSync(path.join(cwd, '.planning', 'STATE.md'), '\n**Total Phases:** 4\n**Completed Phases:** 2\n**Progress:** [] 50%\n');
+    run(cwd, ['phase', 'complete', '4']);
+    const { progress } = readState(cwd);
+    assert.deepStrictEqual([progress.completed_phases, progress.percent], [4, 100]);
+    const body = fs.readFileSync(path.join(cwd, '.planning', 'STATE.md'), 'utf8');
+    assert.match(body, /\*\*Completed Phases:\*\* 4\b/);
+    assert.match(body, /\*\*Progress:\*\*.* 100%/);
+  });
 
   test('a ROADMAP-complete phase with an open folder leaves out its own fraction', (t) => {
     const cwd = makeProject(t, { phases: FIXTURE_ROW11, roadmapComplete: [1, 3] });
