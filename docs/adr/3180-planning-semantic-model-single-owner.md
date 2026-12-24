@@ -1388,11 +1388,11 @@ user chose explicitly.
 - **The status.** `VERIFICATION_STATUS.SKIPPED` (`skipped`) is reader-only, like `missing` and `stale`.
   No report claims it and no agent writes it: it stays out of `VERIFIER_STATUSES`, so a report carrying
   `status: skipped` is refused as out-of-set (#5118).
-- **When the owner reads it.** `readVerificationStatus` returns `skipped` only when all five hold: the
+- **When the owner reads it.** `readVerificationStatus` returns `skipped` only when all six hold: the
   directory is a phase directory of this project (its parent is `phases/` or a milestone archive's
   `<v>-phases/`, inside the planning tree; a quick task directory, or a `phases/` directory elsewhere,
   keeps `missing`), it has no `*-VERIFICATION.md` at all, every plan has a summary
-  (`scanPhasePlans().completed`), the resolved `workflow.verifier` is exactly `false`
+  (`scanPhasePlans().completed`), no live plan is halted (below), the resolved `workflow.verifier` is exactly `false`
   (`workflowVerifierOff`, which init's `verifier_enabled` shares), and the gates are recorded for the
   phase's current plan set (below). A report file of any kind wins over the toggle — a report without a
   `status` still reads `missing`, a stale one still reads `stale`. A null or non-object `workflow` section
