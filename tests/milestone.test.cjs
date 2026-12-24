@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const { runGsdTools, createTempProject, cleanup, parseFrontmatter, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
 const { runNode, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
@@ -5345,4 +5346,292 @@ describe('#5038 explicit `milestone: null` — no false warning, counters withhe
       assert.strictEqual(parsed.progress.total_phases, STORED_TOTAL_PHASES);
     });
   }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #6175 — MILESTONES.md "Key accomplishments" holds a curated list when the
+// workflow supplies one, and de-duplicated entries otherwise.
+//
+// `milestone complete` pushed every SUMMARY one-liner into the entry with no
+// filtering, so a milestone whose plans shared a one-liner listed it N times,
+// and the workflow's curated 4-6 list (complete-milestone.md) had no input to
+// reach the file through. The fix adds `--accomplishments-file` (modeled on
+// `--release-map`: size-capped, validated before anything is mutated) and
+// drops exact repeats when no curated list is passed. The raw list stays in
+// the JSON result: it is the evidence the curated list was chosen from.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('#6175: milestone complete accomplishments', () => {
+  const fc = require('fast-check');
+  const milestoneMod = require('../gsd-core/bin/lib/milestone.cjs');
+  const A = 'Added the retry helper';
+  const B = 'Wired retry helper into the client';
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject('gsd-6175-');
+    writeRoadmap(tmpDir, '# Roadmap v1.3 Example\n\n### Phase 1: Alpha\n**Goal:** a\n\n### Phase 2: Beta\n**Goal:** b\n');
+    writeState(tmpDir);
+    const p1 = mkPhaseDir(tmpDir, '01-alpha', { plan: true, oneLiner: A });
+    fs.writeFileSync(path.join(p1, '01-02-SUMMARY.md'), `---\none-liner: ${B}\n---\n# Summary\n`);
+    mkPhaseDir(tmpDir, '02-beta', { plan: true, oneLiner: B });
+  });
+  afterEach(() => { cleanup(tmpDir); });
+
+  const milestonesText = () => fs.readFileSync(path.join(tmpDir, '.planning', 'MILESTONES.md'), 'utf-8');
+  const bulletsOf = (text) => {
+    const section = text.split('**Key accomplishments:**\n')[1].split('\n\n')[0];
+    return section.split('\n');
+  };
+  const writeFile = (name, content) => {
+    const file = path.join(tmpDir, name);
+    fs.writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content));
+    return file;
+  };
+  const snapshot = () => {
+    const out = {};
+    const walk = (dir) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) walk(full);
+        else out[path.relative(tmpDir, full)] = fs.readFileSync(full, 'utf-8');
+      }
+    };
+    walk(path.join(tmpDir, '.planning'));
+    return out;
+  };
+  const complete = (...extra) => runGsdTools(['milestone', 'complete', 'v1.3', '--name', 'Example', '--confirm', ...extra], tmpDir);
+  // A refused call's `--json-errors` envelope: the last stderr line that parses as `{ ok: false }`.
+  const refusal = (args) => {
+    const r = runGsdTools(['--json-errors', ...args], tmpDir);
+    assert.equal(r.success, false, 'must exit non-zero');
+    const lines = String(r.error || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      try {
+        const parsed = JSON.parse(lines[i]);
+        if (parsed && parsed.ok === false) return parsed;
+      } catch {
+        // not the envelope line
+      }
+    }
+    return assert.fail(`expected a --json-errors envelope on stderr, got: ${r.error}`);
+  };
+  const COMPLETE = ['milestone', 'complete', 'v1.3', '--name', 'Example', '--confirm'];
+  // The typed refusal: the reason, and one or more listed problems.
+  const assertRefused = (envelope) => {
+    assert.equal(envelope.reason, 'accomplishments_file_invalid');
+    assert.ok(Array.isArray(envelope.errors) && envelope.errors.length > 0, 'errors lists the problems');
+  };
+
+  test('no flag: repeats are dropped (first kept, order preserved) and the JSON keeps all three', () => {
+    const r = complete();
+    assert.ok(r.success, r.error);
+    assert.deepEqual(bulletsOf(milestonesText()), [`- ${A}`, `- ${B}`]);
+    assert.deepEqual(JSON.parse(r.output).accomplishments, [A, B, B]);
+  });
+
+  test('--accomplishments-file: the entry lists exactly the supplied lines; the JSON keeps the raw list', () => {
+    const file = writeFile('curated.json', ['Curated one', 'Curated two']);
+    const r = complete('--accomplishments-file', file);
+    assert.ok(r.success, r.error);
+    assert.deepEqual(bulletsOf(milestonesText()), ['- Curated one', '- Curated two']);
+    assert.deepEqual(JSON.parse(r.output).accomplishments, [A, B, B]);
+  });
+
+  test('--accomplishments-file: leading and trailing spaces are dropped, inner ones and U+00A0 are kept', () => {
+    const r = complete('--accomplishments-file', writeFile('curated.json', ['  Curated  one  ', 'Curated\u00a0two']));
+    assert.ok(r.success, r.error);
+    assert.deepEqual(bulletsOf(milestonesText()), ['- Curated  one', '- Curated\u00a0two']);
+  });
+
+  test('no flag and no SUMMARY one-liner: the entry says `(none recorded)`', () => {
+    cleanup(path.join(tmpDir, '.planning', 'phases'));
+    mkPhaseDir(tmpDir, '01-alpha', { plan: true });
+    const r = complete('--force');
+    assert.ok(r.success, r.error);
+    assert.deepEqual(bulletsOf(milestonesText()), ['- (none recorded)']);
+  });
+
+  test('--dry-run validates the file too (a bad file is refused, a good one changes nothing)', () => {
+    const bad = writeFile('bad.json', '{ nope');
+    const before = snapshot();
+    assertRefused(refusal(['milestone', 'complete', 'v1.3', '--dry-run', '--accomplishments-file', bad]));
+    const good = writeFile('good.json', ['x']);
+    const ok = runGsdTools(['milestone', 'complete', 'v1.3', '--dry-run', '--accomplishments-file', good], tmpDir);
+    assert.ok(ok.success, ok.error);
+    assert.deepEqual(snapshot(), before);
+  });
+
+  const badInputs = {
+    'missing file': () => path.join(tmpDir, 'does-not-exist.json'),
+    'a directory': () => tmpDir,
+    'not JSON': () => writeFile('a.json', 'not json'),
+    'not an array': () => writeFile('a.json', { lines: ['x'] }),
+    'empty array': () => writeFile('a.json', []),
+    'non-string entry': () => writeFile('a.json', ['ok', 7]),
+    'blank entry': () => writeFile('a.json', ['ok', '   ']),
+    'multi-line entry': () => writeFile('a.json', ['two\nlines']),
+    'entry with NEL (U+0085)': () => writeFile('a.json', ['two\u0085lines']),
+    'entry with LINE SEPARATOR (U+2028)': () => writeFile('a.json', ['two\u2028lines']),
+    'entry with PARAGRAPH SEPARATOR (U+2029)': () => writeFile('a.json', ['two\u2029lines']),
+    'entry with a C1 control (U+009B)': () => writeFile('a.json', ['a\u009b31mb']),
+    'entry with a trailing tab': () => writeFile('a.json', ['line\t']),
+    'entry with a leading line break': () => writeFile('a.json', ['\nline']),
+    'over-long entry': () => writeFile('a.json', ['x'.repeat(milestoneMod.MAX_ACCOMPLISHMENT_LENGTH + 1)]),
+    'oversized file': () => writeFile('a.json', JSON.stringify(['x']) + ' '.repeat(milestoneMod.MAX_ACCOMPLISHMENTS_FILE_BYTES)),
+  };
+  for (const [label, makeFile] of Object.entries(badInputs)) {
+    test(`${label}: refused with accomplishments_file_invalid before any file is changed`, () => {
+      const file = makeFile();
+      const before = snapshot();
+      assertRefused(refusal([...COMPLETE, '--accomplishments-file', file]));
+      assert.deepEqual(snapshot(), before, 'no file may be created, moved or edited');
+    });
+  }
+
+  test('a FIFO is refused without blocking', { skip: process.platform === 'win32' }, () => {
+    const fifo = path.join(tmpDir, 'fifo');
+    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo' }), 'mkfifo');
+    assertRefused(refusal([...COMPLETE, '--accomplishments-file', fifo]));
+  });
+
+  test('every problem is listed: too many entries, a blank one, and one both over-long and multi-line', () => {
+    const list = Array.from({ length: milestoneMod.MAX_ACCOMPLISHMENTS_ENTRIES + 1 }, (_, i) => `Entry ${i}`);
+    list[0] = ' ';
+    list[1] = `${'x'.repeat(milestoneMod.MAX_ACCOMPLISHMENT_LENGTH)}\ny`;
+    const { errors } = refusal([...COMPLETE, '--accomplishments-file', writeFile('a.json', list)]);
+    assert.equal(errors.length, 4, JSON.stringify(errors));
+  });
+
+  test('together with --release-map: both reach the entry, and a bad list writes neither', () => {
+    const map = writeFile('map.json', [{ repo: 'api', release: 'v2.0.0', reference: 'abc1234', environment: 'production', status: 'released', tag: 'created' }]);
+    const before = snapshot();
+    assertRefused(refusal([...COMPLETE, '--release-map', map, '--accomplishments-file', writeFile('bad.json', [])]));
+    assert.deepEqual(snapshot(), before);
+    const r = complete('--release-map', map, '--accomplishments-file', writeFile('good.json', ['Curated one']));
+    assert.ok(r.success, r.error);
+    assert.deepEqual(bulletsOf(milestonesText()), ['- Curated one']);
+    assert.equal(JSON.parse(r.output).release_map.entries, 1);
+  });
+
+  test('an empty path fails before any file is changed', () => {
+    const before = snapshot();
+    const envelope = refusal([...COMPLETE, '--accomplishments-file', '']);
+    assert.equal(envelope.reason, 'usage', 'a flag without a path is a usage refusal');
+    assert.match(envelope.message, /nothing has been changed/);
+    assert.deepEqual(snapshot(), before);
+  });
+
+  test('a bare --accomplishments-file (no value) fails before any file is changed', () => {
+    const before = snapshot();
+    const envelope = refusal([...COMPLETE, '--accomplishments-file']);
+    assert.equal(envelope.reason, 'usage', 'a flag without a path is a usage refusal');
+    assert.match(envelope.message, /nothing has been changed/);
+    assert.deepEqual(snapshot(), before);
+  });
+
+  test('the refusal message carries the "nothing has been changed" wording --release-map uses', () => {
+    const envelope = refusal([...COMPLETE, '--accomplishments-file', writeFile('a.json', 'not json')]);
+    assertRefused(envelope);
+    assert.match(envelope.message, /^milestone complete: invalid --accomplishments-file — nothing has been changed\./);
+  });
+
+  // Writes `content` to a fresh temp file, runs the loader on it, and cleans up.
+  const loadText = (content) => {
+    const t = createTempProject('gsd-6175-bound-');
+    try {
+      const f = path.join(t, 'a.json');
+      fs.writeFileSync(f, content);
+      return milestoneMod.loadAccomplishmentsFile(f);
+    } finally { cleanup(t); }
+  };
+
+  test('boundary: MAX-1 and MAX entries are accepted, MAX+1 is refused', () => {
+    const max = milestoneMod.MAX_ACCOMPLISHMENTS_ENTRIES;
+    const entries = (n) => JSON.stringify(Array.from({ length: n }, (_, i) => `Accomplishment ${i + 1}`));
+    for (const n of [max - 1, max]) assert.equal(loadText(entries(n)).accomplishments?.length, n, `${n} entries must be accepted`);
+    assert.equal(loadText(entries(max + 1)).ok, false, `${max + 1} entries must be refused`);
+  });
+
+  test('boundary: an entry of MAX-1 and MAX characters is accepted, MAX+1 is refused', () => {
+    const max = milestoneMod.MAX_ACCOMPLISHMENT_LENGTH;
+    for (const n of [max - 1, max]) {
+      const r = loadText(JSON.stringify(['a'.repeat(n)]));
+      assert.equal(r.ok, true, `${n} characters must be accepted`);
+      assert.equal(r.accomplishments[0].length, n);
+    }
+    const r = loadText(JSON.stringify(['a'.repeat(max + 1)]));
+    assert.equal(r.ok, false, `${max + 1} characters must be refused`);
+    assert.match(r.errors[0], new RegExp(`is ${max + 1} characters; the maximum is ${max}`));
+  });
+
+  test('boundary: a file of MAX-1 and MAX bytes is accepted, MAX+1 is refused', () => {
+    const max = milestoneMod.MAX_ACCOMPLISHMENTS_FILE_BYTES;
+    // A valid JSON array padded with trailing whitespace to exactly `n` bytes.
+    const fileOf = (n) => {
+      const body = JSON.stringify(['Shipped the thing']);
+      return body + ' '.repeat(n - Buffer.byteLength(body));
+    };
+    for (const n of [max - 1, max]) {
+      assert.equal(Buffer.byteLength(fileOf(n)), n);
+      const r = loadText(fileOf(n));
+      assert.equal(r.ok, true, `${n} bytes must be accepted: ${JSON.stringify(r.errors)}`);
+    }
+    const r = loadText(fileOf(max + 1));
+    assert.equal(r.ok, false, `${max + 1} bytes must be refused`);
+    assert.match(r.errors[0], new RegExp(`over the size limit; the maximum is ${max} bytes`));
+  });
+
+  test('property: dedupe is idempotent, order-preserving, drops only exact repeats', () => {
+    fc.assert(fc.property(fc.array(fc.string({ maxLength: 6 }), { maxLength: 30 }), (list) => {
+      const once = milestoneMod.dedupeAccomplishments(list);
+      assert.deepEqual(milestoneMod.dedupeAccomplishments(once), once, 'idempotent');
+      assert.equal(new Set(once).size, once.length, 'no repeats left');
+      assert.deepEqual([...new Set(list)].sort(), [...once].sort(), 'same members');
+      // order-preserving: each kept entry sits at its first-occurrence position
+      assert.deepEqual(once, list.filter((v, i) => list.indexOf(v) === i));
+    }));
+  });
+});
+
+describe('#6175: the complete-milestone workflow passes the curated list on every milestone complete call', () => {
+  const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+  const wf = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'complete-milestone.md'), 'utf-8');
+
+  test('the workflow names --accomplishments-file and applies it to the --no-archive-phases form', () => {
+    assert.match(wf, /--accomplishments-file/);
+    const noArchiveForm = splitLines(wf).filter((l) => /^gsd_run query milestone complete /.test(l) && l.includes('--no-archive-phases'));
+    assert.ok(noArchiveForm.length > 0, 'the --no-archive-phases form must exist in the workflow');
+    for (const l of noArchiveForm) assert.match(l, /--accomplishments-file/);
+  });
+
+  test('the extract block reads the --ws workstream and prints a new scratch path on every run', (t) => {
+    const skipReason = skipUnless('bash'); if (skipReason) return t.skip(skipReason);
+    const tmpDir = createTempProject('gsd-6175-extract-');
+    t.after(() => cleanup(tmpDir));
+    mkPhaseDir(tmpDir, '01-root', { plan: true, oneLiner: 'Root work' });
+    const wsPhase = path.join(tmpDir, '.planning', 'workstreams', 'alpha', 'phases', '01-ws');
+    fs.mkdirSync(wsPhase, { recursive: true });
+    fs.writeFileSync(path.join(wsPhase, '01-01-SUMMARY.md'), '---\none-liner: Workstream work\n---\n# Summary\n');
+    const block = extractFencedBash(wf, '<step name="extract_accomplishments">').replace('$ARGUMENTS', () => 'v1.3 --ws alpha');
+    const run = () => {
+      const r = runHook('-c', [`gsd_run() { node "${TOOLS_PATH}" "$@"; }\n${block}`], {
+        interpreter: 'bash', cwd: tmpDir, env: { ...process.env, ...TEST_ENV_BASE, TMPDIR: tmpDir },
+      });
+      assertShellExit(r, r.stderr);
+      return splitLines(r.stdout).filter(Boolean);
+    };
+    const first = run();
+    const second = run();
+    assert.deepEqual(first.slice(0, -1).map((l) => l.replace(/"/g, '')), ['Workstream work']);
+    const scratch = (lines) => lines.at(-1).replace(/^ACCOMPLISHMENTS_FILE=/, '');
+    assert.notEqual(scratch(first), scratch(second), 'two closings never share a scratch file');
+    assert.ok(fs.statSync(path.dirname(scratch(first))).isDirectory(), 'the directory exists for the Write tool');
+  });
+
+  test('every mutating `milestone complete` invocation in the workflow carries --accomplishments-file', () => {
+    const invocations = splitLines(wf).filter((l) => /^(ARCHIVE=\$\()?gsd_run query milestone[. ]complete /.test(l) && !l.includes('--dry-run'));
+    assert.ok(invocations.length >= 2, `expected the default and --no-archive-phases forms; found ${invocations.length}`);
+    for (const l of invocations) assert.match(l, /--accomplishments-file/, `invocation without the flag: ${l}`);
+  });
 });

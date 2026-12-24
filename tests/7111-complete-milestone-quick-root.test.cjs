@@ -46,11 +46,14 @@ function answerYes(body) {
 
 /** Run one fence in its own shell, with the typed arguments put where the runtime puts them. */
 function runFence(cwd, body, typed) {
+  // The curated list the extract_accomplishments step writes before this one (#6175).
+  fs.writeFileSync(path.join(cwd, 'accomplishments.json'), '["Shipped a"]');
   const script = [
     'gsd_run() { node "$GSD_TOOLS" "$@"; }',
     body
       .replace('\n$ARGUMENTS\nGSD_ARGS_END', () => `\n${typed}\nGSD_ARGS_END`)
-      .replaceAll('v[X.Y]', 'v1.0'),
+      .replaceAll('v[X.Y]', 'v1.0')
+      .replaceAll('[ACCOMPLISHMENTS_FILE]', 'accomplishments.json'),
   ].join('\n');
   const r = runHook('-c', [script], {
     interpreter: 'bash',
