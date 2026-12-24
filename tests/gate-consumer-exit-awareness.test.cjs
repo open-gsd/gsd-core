@@ -347,8 +347,8 @@ describe('capture-and-continue consumers: a verdict is read under set -e, the st
     // The status variable is `GATE_RC`: the §3a.5 step is pinned to carry no exit/halt vocabulary (autonomous-ui-steps).
     ['autonomous UI gate (ui-plan-gate)', 'gsd-core/references/autonomous-ui-design-contract.md', 'GATE=$(gsd_run check ui-plan-gate', 'GATE', 'GATE_RC'],
     ['plan-phase UI gate (ui-plan-gate)', 'gsd-core/workflows/plan-phase.md', 'GATE=$(gsd_run check ui-plan-gate', 'GATE', 'GATE_EXIT'],
-    ['plan-phase verify-command-paths', 'gsd-core/workflows/plan-phase.md', 'VERIFY_PATHS=$(gsd_run check verify-command-paths', 'VERIFY_PATHS', 'VERIFY_PATHS_EXIT'],
-    ['plan-phase verify-failure-directions', 'gsd-core/workflows/plan-phase.md', 'FAILING_DIRECTIONS=$(gsd_run check verify-failure-directions', 'FAILING_DIRECTIONS', 'FAILING_DIRECTIONS_EXIT'],
+    ['plan-phase verify-command-paths', 'gsd-core/workflows/plan-phase/steps/verify-command-probes.md', 'VERIFY_PATHS=$(gsd_run check verify-command-paths', 'VERIFY_PATHS', 'VERIFY_PATHS_EXIT'],
+    ['plan-phase verify-failure-directions', 'gsd-core/workflows/plan-phase/steps/verify-command-probes.md','FAILING_DIRECTIONS=$(gsd_run check verify-failure-directions', 'FAILING_DIRECTIONS', 'FAILING_DIRECTIONS_EXIT'],
     ['quick plan-checker-loop verify-command-paths', 'gsd-core/workflows/quick/steps/plan-checker-loop.md', 'VERIFY_PATHS=$(gsd_run check verify-command-paths', 'VERIFY_PATHS', 'VERIFY_PATHS_EXIT'],
     ['verify-work gate dispatch', 'gsd-core/workflows/verify-work.md', 'GATE_RESULT=$(gsd_run check "${hook_check_query}"', 'GATE_RESULT', 'CHECK_EXIT'],
     ['execute-phase wave-post gate dispatch', 'gsd-core/workflows/execute-phase/steps/wave-post-gate-hooks.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],

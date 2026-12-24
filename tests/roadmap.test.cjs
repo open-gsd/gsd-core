@@ -4249,9 +4249,14 @@ Plans:
     const planPhase = fs.readFileSync(
       path.join(__dirname, '../gsd-core/workflows/plan-phase.md'), 'utf-8'
     );
-    assert.ok(planPhase.includes('annotate-dependencies'), 'plan-phase.md references annotate-dependencies command');
+    // Steps 13b and 13c live in a step file that plan-phase.md loads (#7290).
+    assert.ok(planPhase.includes('plan-phase/steps/record-planning.md'), 'plan-phase.md loads step 13c');
+    const step = fs.readFileSync(
+      path.join(__dirname, '../gsd-core/workflows/plan-phase/steps/record-planning.md'), 'utf-8'
+    );
+    assert.ok(step.includes('annotate-dependencies'), 'step 13c references annotate-dependencies command');
     assert.ok(planPhase.includes('13d'), 'plan-phase.md has step 13d');
-    assert.ok(planPhase.includes('Cross-cutting constraints'), 'plan-phase.md documents cross-cutting constraints');
+    assert.ok(step.includes('Cross-cutting constraints'), 'step 13c documents cross-cutting constraints');
   });
 });
   });

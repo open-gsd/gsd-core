@@ -13,6 +13,8 @@
 // plan path printed to stderr when frontmatter.get answers with an error, and the exact-match rule of step 2.
 
 const PLAN = 'gsd-core/workflows/plan-phase.md';
+// #7290: the gate lives in a step file that plan-phase.md loads at step 13.
+const STEP = 'gsd-core/workflows/plan-phase/steps/requirements-coverage-gate.md';
 
 module.exports = {
   id: 'plan-phase-coverage-gate',
@@ -20,6 +22,9 @@ module.exports = {
   check(ctx) {
     ctx.doc(PLAN)
       .slice('## 13. Requirements Coverage Gate', '## 13a.')
+      .has('plan-phase/steps/requirements-coverage-gate.md` (sets `PLAN_REQS`); if it exits 1, surface the error and stop', 'step 13 must load the gate and stop when it could not read the plans');
+    ctx.doc(STEP)
+      .slice('## 13. Requirements Coverage Gate')
       .has('**Skip if:** `phase_req_ids` is null or TBD', 'step 13 must still skip a phase with no mapped requirements')
       .has('gsd_run query phase.list-plans', 'step 13 must read the live plan set from phase.list-plans (scanPhasePlans owns it)')
       .has(/gsd_run query frontmatter\.get "[^"\n]{1,80}" --field requirements/, "step 13 must read each plan's `requirements` field through frontmatter.get")

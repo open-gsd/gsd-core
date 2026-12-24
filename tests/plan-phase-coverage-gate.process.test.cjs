@@ -28,7 +28,8 @@ const processSeam = require('./helpers/process-seam.cjs');
 const SKIP = skipUnless('bash', 'node');
 // skipUnless, not have(): under CI the real-jq cross-check must run, never skip (#6677).
 const JQ_SKIP = skipUnless('jq');
-const PLAN_PHASE = 'gsd-core/workflows/plan-phase.md';
+// Step 13 lives in a step file that plan-phase.md loads (#7290).
+const PLAN_PHASE = 'gsd-core/workflows/plan-phase/steps/requirements-coverage-gate.md';
 const STUB = path.join(__dirname, 'helpers', 'jq-subset-stub.cjs');
 const LIST_PLANS = '.plans[]';
 const NORMALIZE = '(arrays|.[]),.|strings|splits("[,[:space:]]+")|select(.!="")';
