@@ -144,9 +144,9 @@
 //   an `env -S` string in the sub-command of `xargs`, a `find -exec` action or
 //   `watch -x` (`xargs env -S 'cat .env'`, `find . -exec env -S 'cat .env' \;`,
 //   `watch -x env -S 'cat .env'`), though the secret-read scan does read a
-//   shell script there (#6114; the debugger-spawn check reads none of these
-//   sub-commands, #6147); the sub-command's own words are still checked as
-//   operands. `env -S`
+//   shell script there (#6114; the debugger-spawn check reads the `xargs` and
+//   `find` sub-commands, #6147, not the `watch -x` one); the sub-command's own
+//   words are still checked as operands. `env -S`
 //   strings are
 //   split by GNU coreutils env's rules, and also by FreeBSD/macOS env's (a
 //   backslash before a blank is that blank) and uutils env's (a
@@ -7665,7 +7665,10 @@ function findDebuggerCliSpawnUnder(command, depth, reading) {
     bySeg.get(t.seg).push(t);
   }
 
-  for (const segTokens of bySeg.values()) {
+  // What `xargs` or a `find` action runs is appended and read as one more command (#6147). Its words are
+  // already split, so it uses no nesting level: only an eval or a shell script inside it does.
+  const runs = [...bySeg.values()];
+  for (const segTokens of runs) {
     const words = [];
     for (let k = 0; k < segTokens.length; k++) {
       const t = segTokens[k];
@@ -7681,6 +7684,17 @@ function findDebuggerCliSpawnUnder(command, depth, reading) {
     const cmd = resolveCommand(words);
     if (!cmd) continue;
     const { base, operands } = cmd;
+
+    if (base === 'xargs' || base === 'find') {
+      const at = base === 'xargs' ? xargsCommandIndex(operands, 0, operands.length) : -1;
+      const launched = base === 'find' ? findActionCommands(operands) : at === -1 ? [] : [operands.slice(at)];
+      // Charged as read, so a long `xargs xargs …` or `find -exec find …` chain ends at the work budget.
+      for (const run of launched) {
+        chargeReader(run.length);
+        runs.push(run);
+      }
+      continue;
+    }
 
     if (base === 'eval') {
       if (depth < MAX_NESTING_DEPTH) {
@@ -9349,13 +9363,21 @@ function findXargsShellScriptRead(script, replaceStr, upstream, depth) {
 // scanShellInterpreter, so `find . -exec sh -c 'cat .env' \;` reads its script. An action whose command is not a
 // shell needs nothing more: its operands are already find's operands, which the ordinary check reads.
 const FIND_ACTIONS = new Set(['-exec', '-execdir', '-ok', '-okdir']);
-function scanFindActions(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading) {
+// The words of each action's command, up to its `;` or `{} +`; the debugger check reads them too (#6147).
+function findActionCommands(operands) {
+  const actions = [];
   for (let i = 0; i < operands.length; i++) {
     if (!FIND_ACTIONS.has(operands[i].text)) continue;
     const action = [];
     let j = i + 1;
-    while (j < operands.length && operands[j].text !== ';' && operands[j].text !== '+') action.push(operands[j++]);
+    while (j < operands.length && operands[j].text !== ';' && !(operands[j].text === '+' && operands[j - 1].text === '{}')) action.push(operands[j++]);
     i = j;
+    actions.push(action);
+  }
+  return actions;
+}
+function scanFindActions(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading) {
+  for (const action of findActionCommands(operands)) {
     const hit = scanLaunchedCommand(action, s, bySeg, sepAfter, depth, reading);
     if (hit) return hit;
     const unseen = withUnseenWords(action, '{}');
