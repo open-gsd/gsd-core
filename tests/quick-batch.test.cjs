@@ -1116,6 +1116,15 @@ describe('quick-batch: hasQuickTaskRow idempotency primitive', () => {
     }
   });
 
+  test('a stray <!-- or code fence that never closes above the table does not hide its rows (#6389)', () => {
+    for (const open of ['<!-- newest last', '```', '~~~md']) {
+      const state = ['# STATE', '', '### Quick Tasks Completed', '', open, '', '| # | Description | Date | Commit | Directory |', '|---|---|---|---|---|',
+        '| 260102-def | real | d | c | — |', ''].join('\n');
+      assert.equal(hasQuickTaskRow(state, '260102-def'), true, open);
+      assert.equal(hasQuickTaskRow(state, '260101-abc'), false, open);
+    }
+  });
+
   test('returns false when no Quick Tasks Completed section exists', () => {
     assert.equal(hasQuickTaskRow('# STATE\n\nnothing here\n', '260101-abc'), false);
   });

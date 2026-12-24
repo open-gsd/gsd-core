@@ -2520,6 +2520,36 @@ describe('an example table above the Quick Tasks table (#6389)', () => {
     }
   }
 
+  // A stray opener hides nothing: a STATE.md that took quick tasks before keeps taking them (as `hiddenLineStarts` rules).
+  const STRAY = [
+    ['an unclosed <!-- line', ['<!-- newest last', '']],
+    ['an unclosed ``` fence', ['```', '']],
+    ['an unclosed ~~~ fence with an info string', ['~~~md', '']],
+    ['an unclosed <!-- line below a closed example', ['<!--', ...example, '-->', '', '<!-- newest last', '']],
+    ['an unclosed ``` fence below a closed example', ['```', ...example, '```', '', '````', '']],
+  ];
+  for (const [label, above] of STRAY) {
+    for (const eol of ['\n', '\r\n']) {
+      test(`${label} above the table (${eol === '\n' ? 'LF' : 'CRLF'}): the append, the prune, the reset and the migration still work on it`, () => {
+        const row = '| 8 | x | d | c | — |';
+        const appended = appendQuickTaskRow(doc(above, [HEADER, DELIM, old(7)], eol), { description: 'x', date: 'd', commit: 'c' });
+        assert.equal(appended.ok, true, appended.reason);
+        assert.equal(appended.value.content, doc(above, [HEADER, DELIM, old(7), row], eol));
+
+        const pruned = pruneQuickTaskRows(doc(above, [HEADER, DELIM, old(1), old(2), old(3)], eol), 1);
+        assert.equal(pruned.ok, true, pruned.reason);
+        assert.equal(pruned.value.content, doc(above, [HEADER, DELIM, old(3)], eol));
+
+        assert.deepEqual(resetQuickTaskRows(doc(above, [HEADER, DELIM, old(1), old(2)], eol)),
+          { ok: true, value: { content: doc(above, [HEADER, DELIM], eol), cleared: 2, variant: 'no-status' } });
+
+        const migrated = migrateQuickTasksTable(doc(above, [...LEGACY, '| 2026-04-17 | 260417-abc | bootstrap | roles/x |'], eol));
+        assert.equal(migrated.ok, true, migrated.reason);
+        assert.equal(migrated.value.rows, 1);
+      });
+    }
+  }
+
   for (const [label, above] of HIDDEN.slice(0, 3)) {
     test(`CLI: quick-tasks-append and state prune work on the real table below an example ${label}`, (t) => {
       const tmpDir = createTempProject('gsd-6389-example-');
