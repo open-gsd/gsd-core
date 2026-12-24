@@ -1,0 +1,13 @@
+diff --git a/src/platforms/executor.ts b/src/platforms/executor.ts
+index 5ccbfcd..b7a0a31 100644
+--- a/src/platforms/executor.ts
++++ b/src/platforms/executor.ts
+@@ -67,7 +67,7 @@ export async function postToAllPlatforms(
+   // Step 1: Post to Ghost first (if configured)
+   if (ghostPlugin) {
+     try {
+-      const ghostResult = await ghostPlugin.post(state);
++      const ghostResult = await ghostPlugin.post({ ...state, digest: undefined });
+       results.push({
+         platform: ghostPlugin.name,
+         success: ghostResult.success,
