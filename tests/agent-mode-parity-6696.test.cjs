@@ -1407,8 +1407,7 @@ describe('#6696 delegation parser', () => {
     const filler = fc.stringMatching(/^[A-Za-z0-9 .,{}()[\]"'`]{0,30}$/);
     fc.assert(
       fc.property(modeName, filler, filler, (mode, before, after) => {
-        const escape = (s) => s.replace(/"/g, '\\"');
-        const prompt = `${escape(before)}\nMode: ${mode}\n${escape(after)}`.replace(/\n/g, '\\n');
+        const prompt = JSON.stringify(`${before}\nMode: ${mode}\n${after}`).slice(1, -1);
         const objectForm = `Agent({ subagent_type: "gsd-x", prompt: "${prompt}" })`;
         const kwargForm = `Task(prompt="${prompt}", subagent_type="gsd-x")`;
         assert.deepEqual(parseModeUses(objectForm), [{ agent: 'gsd-x', mode }]);
