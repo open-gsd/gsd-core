@@ -999,7 +999,8 @@ D1, D3 and D5 use them:
 stay open until increment 3 (#6535).
 
 **2. Departures 1, 8, 9 and 10 are accepted** as written above. Departures 1 and 8 take effect with
-increment 2 (#6534), Departures 9 and 10 with increment 1. The other departures are not ruled here.
+whichever of increments 2 (#6534) and 3 (#6535) first adds a `verify:*` cell, Departures 9 and 10
+with increment 1. The other departures are not ruled here.
 
 **3. `quick-tasks-task-json` looks at the task directory only when a hook is scheduled.** D3 says the
 verb refuses a task directory that does not exist. It does so only when at least one annotated hook
@@ -1015,10 +1016,12 @@ and follows its `onError`; under `halt` it stops every quick task. The validator
 because the contract allows it and a later core check can answer it, and it warns about it.
 
 **5. A `predicate` gate gets no task context.** D3 says gates receive the quick context object. A
-`predicate` gate gets neither that object nor the `--quick` and `--quick-modes` arguments. Its check
-is a declarative condition or a shell command, and D3 passes nothing through the environment, so
-there is no channel for them. It runs and may block, but it can check only the whole checkout, not
-the task. An `agentVerdict` gate gets the object as D3 says.
+`predicate` gate gets neither that object nor the `--quick` and `--quick-modes` arguments.
+`check predicate` can take a phase context: it hands `--phase-dir` to a command predicate as
+environment data and searches that directory for an artifact predicate
+([ADR-2008](2008-command-exit-zero-gate.md)). The quick host passes it no context for the task. The gate
+runs and may block, but it can check only the whole checkout, not the task. An `agentVerdict` gate
+gets the object as D3 says.
 
 **6. A quick host's own artifacts count by the mode that writes them.** D5 checks `produces` and
 `consumes` against the points a host schedules and the modes that gate them. That covers the
@@ -1026,5 +1029,6 @@ artifacts the host writes itself: `/gsd-quick` writes `CONTEXT.md` only with `--
 `RESEARCH.md` only with `--research`, always writes `PLAN.md` and `SUMMARY.md`, and never writes
 `UAT.md`. An artifact, from the host or from a capability, satisfies a consumer only when its mode
 is `always` or the consumer's own. So a step at an `always` cell that consumes `CONTEXT.md` is a
-validation error in quick. D5's rule that a consumer must degrade gracefully applies to a producer
-whose own `when` is false, not to one gated on another mode.
+validation error in quick, unless an `always` step before it produces it. This replaces D5's sentence
+that a consumer whose producer only runs under an optional mode must degrade gracefully. That duty
+remains only for a producer whose own `when` is false.
