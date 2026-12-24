@@ -62,7 +62,9 @@ function baselineFor(store, root, type, session, args) {
     if (!expected || expected === 'inherit') return null;
     if (type !== 'gsd-executor') return [expected];
     const config = require('../../gsd-core/bin/lib/config-loader.cjs').loadConfig(ctx, options);
-    return [expected, ...TDD_GATES.map((gate) => resolver.resolveModelOverride(config, `${type}:${gate}`)).filter(Boolean)];
+    return [expected, ...TDD_GATES.map((gate) => resolver.resolveModelOverride(config, `${type}:${gate}`))
+      // As the workflow's resolve step: a blank or non-string entry is no entry.
+      .filter((m) => typeof m === 'string' && m.trim() !== '')];
   } finally {
     if (saved === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
     else process.env.CLAUDE_CODE_SESSION_ID = saved;
@@ -132,4 +134,4 @@ function checkAgentModel(data, { clock } = {}) {
   }
 }
 
-module.exports = { checkAgentModel, GUARDED_TYPES };
+module.exports = { checkAgentModel, GUARDED_TYPES, TDD_GATES };

@@ -112,6 +112,23 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     });
   }
 
+  test('a blank or non-string gate value is no entry, so deny still blocks', (t) => {
+    for (const value of [5, true, '  ']) {
+      setup(t, { ...ISSUE_CONFIG, hooks: { agent_model_guard: 'deny' }, model_overrides: { 'gsd-executor:tdd-red': value } });
+      const v = evaluate(dispatch('gsd-executor', 'haiku', WORKTREE));
+      assert.equal(v.action, 'block', JSON.stringify(value));
+      assert.deepEqual(v.expected, ['sonnet'], JSON.stringify(value));
+    }
+  });
+
+  // allow-test-rule: source-text-is-the-product see #5328
+  test('the guard accepts exactly the gate keys the TDD gate split dispatches on', () => {
+    const { TDD_GATES } = require('../hooks/lib/agent-model-check.js');
+    const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'tdd-gate-split-dispatch.md'), 'utf8');
+    const keys = [...workflow.matchAll(/\$\{TDD_EXECUTOR_TYPE\}:([a-z-]{1,40})/g)].map((m) => m[1]);
+    assert.deepEqual([...new Set(keys)].sort(), [...TDD_GATES].sort());
+  });
+
   test('omitted model warns; unguarded tools are untouched', (t) => {
     setup(t);
     assert.equal(evaluate(dispatch('gsd-executor', null, WORKTREE)).action, 'warn');
