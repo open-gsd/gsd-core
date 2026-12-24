@@ -391,7 +391,7 @@ For browser-backed UAT, use a configured browser MCP server. The current Open GS
 
 #### SUMMARY `coverage:` block
 
-A SUMMARY.md may carry an optional `coverage:` frontmatter block — a list of per-deliverable entries that joins requirements → tests → verification status:
+A phase SUMMARY that lists deliverables carries a `coverage:` frontmatter block (a quick task needs none) — a list of per-deliverable entries that joins requirements → tests → verification status:
 
 | Field | Description |
 |-------|-------------|
@@ -409,6 +409,8 @@ A deliverable is auto-passed **only** when `human_judgment: false`, its `verific
 ```bash
 node gsd-tools.cjs uat classify-coverage --summary .planning/phases/01-foundation/01-01-SUMMARY.md
 ```
+
+The JSON result also carries `missing_block`. It is `true` when the SUMMARY has no `coverage:` block and `## Accomplishments` lists at least one item outside code and comments.
 
 The SUMMARY path is required: `--summary <path>`, or `--file <path>` as an alias. When both are given `--summary` wins. The path must be inside the project root.
 
@@ -1711,6 +1713,8 @@ Analyze existing codebase with parallel mapper agents. Use `--fast` for a quick 
 
 **Produces:** `.planning/codebase/` analysis documents (full mode); targeted document(s) in `.planning/codebase/` (`--fast`); intel query results (`--query`)
 
+**Instruction file (full mode):** after the map is committed, if the Stack, Conventions or Architecture section of the project instruction file holds nothing but its placeholder text and the matching map document has content, the command asks whether to fill it. On yes it runs `generate-claude-md --auto`, which also refreshes the other sections you have not edited and keeps sections you edited by hand, and commits the file together with any uncommitted edits already in it. If nothing is committed (`commit_docs` off, ignored file, nothing to commit), it tells you the result. It does not create a file or touch one without those sections.
+
 ```bash
 /gsd-map-codebase                   # Full codebase analysis (4 parallel agents)
 /gsd-map-codebase auth              # Focus on auth area
@@ -2520,8 +2524,8 @@ Each `warnings` entry is a coded diagnostic object (`{code, severity, message, r
 | `S003` | warning | STATE.md's phase sources (frontmatter vs. body) disagree on the current phase |
 | `S004` | warning | The phases directory, or a directory matching the current phase, is missing or unreadable |
 | `S005` | warning | STATE.md's plan count disagrees with the plan count on disk |
-| `S006` | warning | STATE.md still says "executing" but a `*-VERIFICATION.md` in the phase shows verification passed |
-| `S007` | warning | Every plan in the phase has a summary, but STATE.md still says "executing" |
+| `S006` | warning | STATE.md still says "executing" or "planned" but a `*-VERIFICATION.md` in the phase shows verification passed |
+| `S007` | warning | Every plan in the phase has a summary, but STATE.md still says "executing" or "planned" |
 | `S008` | warning | STATE.md's `Last activity` value does not begin with a real calendar date, so no reader can date the project's activity |
 | `S009` | warning | The `Last activity` description wrapped onto a second line, and every reader silently drops the remainder |
 
@@ -2574,7 +2578,7 @@ Record state transition after plan-phase completes (Planned/Ready to execute).
 | Flag | Description |
 |------|-------------|
 | `--phase N` | Phase number that was planned |
-| `--plans N` | Number of plans generated |
+| `--plans N` | Number of plans generated: one whole number, 0 or more, given once. Any other value, a missing value or a repeated flag is a usage error and nothing is written |
 
 **Prerequisites:** Phase has been planned
 **Produces:** Updated `STATE.md` with post-planning state. When a different phase is executing (its `Phase:` line ends `— EXECUTING`), the executing phase's current phase, name, Phase/Plan/Status lines and Total Plans in Phase stay as they are (#6509): the planned phase is recorded on an `Also planned: Phase 3 (Name) — 2 plans` line in `## Current Position`, and the response carries `current_phase_kept` with the executing phase.

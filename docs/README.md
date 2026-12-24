@@ -244,6 +244,7 @@ Language versions: [English](README.md) · [Português (pt-BR)](pt-BR/README.md)
 - [User guide](USER-GUIDE.md) — a narrative companion that orients you, then links into the dedicated docs
 - [Branch protection rollout](branch-protection.md) — the four ruleset specs under `.github/rulesets/`
 - [Contributor standards](contributor-standards.md) — standards for `CONTEXT.md`, `docs/adr/` and AI-agent-assisted contributions
+- [Unguarded-change trial set](research/2026-12-24-unguarded-change-trial-set.md) — maintainer record for #7410: the phases and test gaps the trial reviews, how to rebuild them, and the pass bar
 - [Legacy release notes](RELEASE-NOTES-LEGACY.md) — frozen history of the earlier package names, `1.0.0` to `1.42.x`
 - [Root README](../README.md) — landing page, quickstart, and documentation overview
 - [Changelog](../CHANGELOG.md) — release history
