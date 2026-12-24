@@ -33,7 +33,7 @@ const path = require('node:path');
 const { createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 const drift = require('../scripts/lint-completion-ratio-drift.cjs');
 const { clampPercent } = require('../gsd-core/bin/lib/phase-lifecycle.cjs');
-const { computeProgressPercent, stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
+const { collectOpenPhases, computeProgressPercent, stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
 const { extractFrontmatter, stripFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
 const { formatProgressMachineSegment } = require('../gsd-core/bin/lib/state-transition.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
@@ -911,7 +911,31 @@ const PHASE_ARB = fc.record({
 });
 const PHASES_ARB = fc.array(PHASE_ARB, { minLength: 1, maxLength: 6 });
 
+/** Every way a declared phase can show up to the scan and to the ROADMAP. */
+const MIXED_ARB = fc.array(fc.record({
+  kind: fc.constantFrom('disk', 'diskAndRoadmap', 'open', 'roadmapOpenFolder', 'roadmapNoFolder', 'notStarted'),
+  fraction: fc.integer({ min: 0, max: 13 }).map((n) => n / 13),
+}), { minLength: 1, maxLength: 8 });
+
 describe('J. #7455 — computeProgressPercent composes from per-phase fractions', () => {
+  test('property: ROADMAP completions are accounted phase by phase', () => {
+    fc.assert(fc.property(MIXED_ARB, (phases) => {
+      const of = (...kinds) => phases.filter((p) => kinds.includes(p.kind));
+      const disk = phases.flatMap((p, i) => (['roadmapNoFolder', 'notStarted'].includes(p.kind) ? [] : [{
+        key: `${i + 1}`, complete: p.kind.startsWith('disk'), fraction: p.fraction,
+      }]));
+      const roadmap = phases.flatMap((p, i) => (
+        ['diskAndRoadmap', 'roadmapOpenFolder', 'roadmapNoFolder'].includes(p.kind) ? [`${i + 1}`] : []));
+      const done = Math.max(of('disk', 'diskAndRoadmap').length, roadmap.length);
+      const credit = Math.min(of('open').reduce((n, p) => n + p.fraction, 0), phases.length - done);
+      const whole = Math.round((100 * (done + credit)) / phases.length);
+      assert.strictEqual(
+        computeProgressPercent(1, 2, done, phases.length, SCOPE.COMPLETE, collectOpenPhases(disk, roadmap)),
+        done < phases.length ? Math.min(99, whole) : 100,
+      );
+    }));
+  });
+
   test('pinned control (11, 11, 1, 3) is 33 (ADR-4629 §8.5)', () => {
     assert.strictEqual(computeProgressPercent(11, 11, 1, 3, SCOPE.COMPLETE), 33);
   });
@@ -1199,14 +1223,75 @@ describe('J. #7455 — commands write the composed percent', () => {
     assert.deepStrictEqual(readState(cwd).progress, { ...AHEAD, percent: 80 });
   });
 
-  test('state update separates restored from changed fields', (t) => {
+  test('preserved names the unchanged fields, also_updated the changed ones', (t) => {
     const cwd = makeProject(t, { phases: FIXTURE_ROW11, progress: AHEAD });
     const out = run(cwd, ['state', 'update', 'Total Phases', '9']);
-    assert.deepStrictEqual(out.preserved, ['progress.percent']);
-    assert.deepStrictEqual(out.also_updated, ['progress.total_plans']);
+    assert.deepStrictEqual([...out.preserved].sort(), ['progress.completed_phases', 'progress.completed_plans']);
+    assert.deepStrictEqual([...out.also_updated].sort(), ['progress.percent', 'progress.total_plans']);
     const quiet = run(cwd, ['state', 'update', 'Status', 'Verifying']);
-    assert.deepStrictEqual(quiet.preserved, []);
+    assert.deepStrictEqual([...quiet.preserved].sort(),
+      ['progress.completed_phases', 'progress.completed_plans', 'progress.percent']);
     assert.strictEqual('also_updated' in quiet, false);
+  });
+
+  test('planned-phase then add-decision keeps the stored plan total (empty phases folder)', (t) => {
+    const stored = { total_phases: 2, completed_phases: 1, total_plans: 412, completed_plans: 4, percent: 50 };
+    const cwd = makeProject(t, { declared: 2, progress: stored });
+    run(cwd, ['state', 'planned-phase', '--phase', '2', '--plans', '9']);
+    assert.strictEqual(readState(cwd).progress.total_plans, 412);
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.total_plans, 412);
+  });
+
+  const HIGH = { total_phases: 3, completed_phases: 2, total_plans: 5, completed_plans: 25, percent: 67 };
+  for (const folder of ['empty', 'missing']) {
+    const project = (t, options) => {
+      const cwd = makeProject(t, options);
+      if (folder === 'missing') fs.rmdirSync(path.join(cwd, '.planning', 'phases'));
+      return cwd;
+    };
+
+    test(`a named percent stands when no phase folder was seen: ${folder} phases folder`, (t) => {
+      const cwd = project(t, { declared: 3, progress: HIGH });
+      const out = run(cwd, ['state', 'update', 'Progress', '[████████░░] 80%']);
+      assert.strictEqual(out.updated, true);
+      assert.deepStrictEqual(readState(cwd).progress, { ...HIGH, percent: 80 });
+    });
+
+    for (const [field, value] of [['Total Phases', '9'], ['Total Plans in Phase', '7']]) {
+      test(`naming ${field} does not write the stale body percent: ${folder} phases folder`, (t) => {
+        for (const progress of [HIGH, { percent: 67 }]) {
+          const cwd = project(t, { declared: 0, progress });
+          run(cwd, ['state', 'update', field, value]);
+          assert.strictEqual(readState(cwd).progress.percent, 67);
+        }
+      });
+    }
+
+    test(`planned-phase never writes --plans as the project total: ${folder} phases folder`, (t) => {
+      const cwd = project(t, { declared: 2 });
+      run(cwd, ['state', 'planned-phase', '--phase', '2', '--plans', '9']);
+      assert.notStrictEqual(readState(cwd).progress.total_plans, 9);
+      addDecision(cwd);
+      assert.notStrictEqual(readState(cwd).progress.total_plans, 9);
+    });
+  }
+
+  for (const verb of [['state', 'add-decision', '--summary', 'x'], ['state', 'sync']]) {
+    test(`completed phases without a folder leave the open phase its credit: ${verb[1]}`, (t) => {
+      const seen = [0, 1, 7, 12, 13].map((summaries) => {
+        const cwd = makeProject(t, { phases: [null, null, ph(13, summaries)], roadmapComplete: [1, 2] });
+        run(cwd, verb);
+        return readState(cwd).progress.percent;
+      });
+      assert.deepStrictEqual(seen, [67, 69, 85, 97, 99]);
+    });
+  }
+
+  test('a ROADMAP-complete phase with an open folder leaves out its own fraction', (t) => {
+    const cwd = makeProject(t, { phases: FIXTURE_ROW11, roadmapComplete: [1, 3] });
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 83);
   });
 
   test('phase complete composes by the same rule', (t) => {

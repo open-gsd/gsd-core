@@ -4714,7 +4714,7 @@ describe('#4129: resyncing measured write ratchets the progress block', () => {
     const r = resyncMerge(
       { total_phases: 18, completed_phases: 3, percent: 17 },
       { percent: 80 },
-      { explicitProgressField: true },
+      { explicitProgressField: true, namedPercent: 80 },
     );
     assert.deepStrictEqual(r.postFm.progress, { total_phases: 18, completed_phases: 3, percent: 80 });
   });
