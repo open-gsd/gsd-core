@@ -150,13 +150,9 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
     const words = command.split(/\s/).filter(Boolean);
     let next = seen;
     const written = words.map((word) => word.replaceAll(CUT, () => quoted[next++]));
-    // `for NAME` and `select NAME` assign the name, and each word after `in` can be its value; bash allows `time` and `coproc` before the loop.
-    const head = words.findIndex((word) => !KEYWORDS.includes(word) && !LOOP_PREFIXES.includes(word));
-    if ((words[head] === 'for' || words[head] === 'select') && (!VALUE_ASSIGNMENT.test(`${words[head + 1]}=`) || words.some((word) => HOLDER.test(word)))) return cuts[0];
     for (const [i, word] of words.entries()) {
       if (!SHELL_WORD.test(word)) return cuts[seen] ?? holds;
       assigned ||= word.includes(CUT) && VALUE_ASSIGNMENT.test(word);
-      if (ASSIGNMENT.test(word) && HOLDER.test(word.slice(word.indexOf('=') + 1))) return cuts[0];
       otherAssigned ||= ASSIGNMENT.test(word) && !VALUE_ASSIGNMENT.test(word);
       if (word.includes(CUT) && !allowedPosition(words.slice(0, i), word, written.slice(0, i + 1), words.slice(i + 1))) return cuts[seen];
       seen += word.split(CUT).length - 1;
@@ -170,12 +166,13 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
  * A shell splits at any other (`eval>./cat`, `>& cat`).
  */
 const SHELL_WORD = /^(?:\d{0,9}[<>]&(?:\d{1,9}|-)|(?:\d{0,9}(?:>>|<>|>|<))?[^<>&]{0,4096})$/;
-/** Where bash reads a name as arithmetic and runs code from the variable's value (`_` and `PWD` hold it without an assignment): `[[`, `let`, `declare`, `typeset`, `local`, `printf -v` and a subscript (`a[d]`). An assignment to an integer variable of bash (`OPTIND=d`) does too. */
-const ARITHMETIC = /\[\[|(?<![\w./-])(?:(?:let|declare|typeset|local)(?![\w./-])|printf[ \t]+-v)|\w\[/;
-/** The names that hold the last argument or a directory without an assignment: an assignment or loop that names one reads the value. */
-const HOLDER = /(?<!\w)(?:_|PWD|OLDPWD)(?!\w)/;
-/** The words bash allows before a loop word besides `KEYWORDS`. */
-const LOOP_PREFIXES: readonly string[] = ['time', '-p', 'coproc'];
+/**
+ * Bash variables that evaluate an assigned value as arithmetic. Any assignment reaches them (`=`, `for`, `select`, `getopts`, `read`),
+ * through a variable that holds the value or names `_`; no quote, escape or `$` can spell the name another way, so the name itself is refused.
+ */
+export const INTEGER_VARIABLES: readonly string[] = ['BASHPID', 'EPOCHSECONDS', 'HISTCMD', 'LINENO', 'MAILCHECK', 'OPTIND', 'RANDOM', 'SECONDS', 'SRANDOM'];
+/** Where bash reads a name as arithmetic and runs code from the variable's value (`_` and `PWD` hold it without an assignment): `[[`, `let`, `declare`, `typeset`, `local`, `printf -v`, a subscript (`a[d]`) and an integer variable. */
+const ARITHMETIC = new RegExp(String.raw`\[\[|(?<![\w./-])(?:(?:let|declare|typeset|local)(?![\w./-])|printf[ \t]+-v)|\w\[|(?<!\w)(?:${INTEGER_VARIABLES.join('|')})(?!\w)`);
 /** A redirection word (`2>&1`, `>out`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
 const REDIRECTION_WORD = /^\d{0,9}[<>]/;
 /** True when a redirection word ends in its operator (`>`, `2>`): the next word is its target. A `>|` holds a lone pipe, which the byte check refuses first. */
