@@ -1311,6 +1311,12 @@ describe('H14: the work limit', () => {
     test(`${name} gives a verdict`, () => assert.deepStrictEqual(reasons(text), []));
   }
 
+  test('5000 calls of a name with 5000 values end as a finding', () => {
+    const values = Array.from({ length: 5000 }, (_, i) => `w = q.f${i};`);
+    const found = reasons(lf('let w;', ...values, 'w = fs.writeFileSync;', ...Array(5000).fill('w(statePath, c);')));
+    assert.ok(found.includes(REASON.RAW_STATE_WRITE) || found.includes(REASON.RAW_STATE_WRITE_UNRESOLVED), String(found.slice(0, 5)));
+  });
+
   test('1000 choices among 100 names are judged', () => {
     const choice = `(${Array.from({ length: 100 }, (_, i) => `q${i}`).join(' || ')})(x, c);`;
     assert.deepStrictEqual(reasons(lf(...Array(1000).fill(choice), call('statePath'))), [REASON.RAW_STATE_WRITE]);
@@ -1349,6 +1355,11 @@ lineRows('H15: what a name can be, however it is bound', BINDINGS.flatMap(([name
   [`${name}: content read from it is clear`, lf(...head, `${f}.writeFileSync(${f}.readFileSync(statePath, 'utf8').trim(), c);`, ...tail), []],
   [`${name}: beside it is clear`, lf(...head, `${f}.writeFileSync(${join}(${p}.dirname(statePath), 'ROADMAP.md'), c);`, ...tail), []],
 ]).concat(
+  [[
+    'a getter of a local object: STATE.md is reported',
+    lf("const deps = { get path() { return require('path'); } };", "const p = deps.path.join(d, 'STATE.md');", 'fs.writeFileSync(p, c);'),
+    [3],
+  ]],
   [['asked alone', [], []], ['the module asked before', ['md();'], []], ['the module asked after', [], ['md();']]].map(
     ([name, before, after]) => [
       `a function of a project module, ${name}`,
