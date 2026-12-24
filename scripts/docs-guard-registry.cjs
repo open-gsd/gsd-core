@@ -469,6 +469,8 @@ const DOCS_GUARD_TESTS = {
     'docs/zh-CN/FEATURES.md',
   ],
   'tests/runtime-converters.test.cjs': ['docs/CONFIGURATION.md'],
+  // #7417: the "Search API keys" table and the masked key list are the same set.
+  'tests/secrets.test.cjs': ['docs/CONFIGURATION.md'],
   'tests/secure-phase.test.cjs': ['docs/CONFIGURATION.md'],
   'tests/security-dead-exports.regression.test.cjs': ['docs/FEATURES.md'],
   'tests/security.test.cjs': ['docs/INVENTORY-MANIFEST.json'],
