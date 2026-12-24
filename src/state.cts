@@ -4527,14 +4527,21 @@ function syncStateFrontmatter(
     if (!derivedFm['current_plan'] && existingFm['current_plan']) {
       derivedFm['current_plan'] = existingFm['current_plan'];
     }
-    // progress is a sub-object: fall back to existing only when the
+    // progress is a sub-object: the existing block is used only when the
     // body+disk scan produced NO progress block at all. When
     // buildStateFrontmatter did derive a progress block (even a lower one),
     // that derived value wins — the shouldPreserveExistingProgress
     // cross-milestone logic is applied later in cmdStateJson on the read
-    // path where it is appropriate.
+    // path where it is appropriate. One exception (#7266): a derived block
+    // without a percent keeps the stored one while all four counters are
+    // unchanged.
     if (!derivedFm['progress'] && existingFm['progress']) {
       derivedFm['progress'] = normalizeProgressNumbers(existingFm['progress']);
+    } else if (derivedFm['progress'] && existingFm['progress']) {
+      stateTransitionMod.keepStoredPercentOnUnchangedCounters(
+        derivedFm['progress'] as Record<string, unknown>,
+        existingFm['progress'] as Record<string, unknown>,
+      );
     }
   }
 

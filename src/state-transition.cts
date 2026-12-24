@@ -880,9 +880,10 @@ function preservedValuesEqual(a: unknown, b: unknown): boolean {
  *   (`computeProgressPercent`), because either side's stored percent was
  *   computed against that side's counters and the merged block may mix them
  *   (curated completed, derived totals). Recomputation runs ONLY when the
- *   derived block itself carried a percent — an upstream withhold
- *   (#1761 milestone-unbounded, #3217 scope) nulled percent deliberately and
- *   this merge must not resurrect it.
+ *   derived block itself carried a percent. When it carried none (an upstream
+ *   withhold, #1761 milestone-unbounded, #3217 scope) no percent is computed;
+ *   the stored one stays only while all four counters are unchanged
+ *   (`keepStoredPercentOnUnchangedCounters`, #7266).
  *
  * Frontmatter scalars arrive as STRINGS ("2", not 2), so every comparison
  * coerces through `toFiniteNumber` — never a `typeof === 'number'` test
@@ -915,13 +916,39 @@ function mergeResyncProgressRatchet(
     }
   }
   recomputeMergedProgressPercent(merged, derivedRecord);
+  keepStoredPercentOnUnchangedCounters(merged, curatedRecord);
   return merged;
+}
+
+/** True when a frontmatter scalar carries no value. `Number()` reads both `null` and `''` as 0. */
+function isAbsentScalar(value: unknown): boolean {
+  return value === undefined || value === null || value === '';
+}
+
+/**
+ * #7266 (maintainer decision 2026-12-22): a derivation that withheld the percent (an incomplete
+ * scope) says nothing about it, so `block` keeps the stored percent, as spelled, while all four
+ * counters are numerically equal in `block` and `stored` (absent on both sides counts as equal).
+ * In every other case `block` is left as it is. Never computes a percent.
+ */
+export function keepStoredPercentOnUnchangedCounters(
+  block: Record<string, unknown>,
+  stored: Record<string, unknown>,
+): void {
+  const isNumeric = (value: unknown): boolean => !isAbsentScalar(value) && toFiniteNumber(value) !== null;
+  if (isNumeric(block.percent) || !isNumeric(stored.percent)) return;
+  const unchanged = ['total_phases', 'completed_phases', 'total_plans', 'completed_plans'].every((key) => (
+    isAbsentScalar(block[key]) || isAbsentScalar(stored[key])
+      ? isAbsentScalar(block[key]) && isAbsentScalar(stored[key])
+      : isNumeric(block[key]) && toFiniteNumber(block[key]) === toFiniteNumber(stored[key])
+  ));
+  if (unchanged) block.percent = stored.percent;
 }
 
 /**
  * Make `merged.percent` the progress computation over the counters `merged` actually carries (#5619,
  * #4129). Only when the derived side measured a percent: a derivation that withheld one (an incomplete
- * scope, #1761/#3217) stays withheld, never invented. Same verbatim rule as the counters: assign only
+ * scope, #1761/#3217) gets none computed (see `keepStoredPercentOnUnchangedCounters`). Same verbatim rule as the counters: assign only
  * when the recomputed value numerically differs, so a string-spelled derived percent ("67") is not
  * churned into a number-spelled 67 (phantom-divergence noise, not a change).
  */
@@ -1028,6 +1055,7 @@ function applyPreserveAlways(field: string, cls: FieldClassification, ctx: Prese
       }
     }
     recomputeMergedProgressPercent(merged, derivedRecord);
+    if (curatedRecord) keepStoredPercentOnUnchangedCounters(merged, curatedRecord);
     next = merged;
   } else {
     next = cloneCurated(curated);
