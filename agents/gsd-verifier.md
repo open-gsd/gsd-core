@@ -664,7 +664,7 @@ If `valid != true`, refuse to verify. Surface the discrepancy and ask the user t
 
 **ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation.
 
-**#7233: compliance mark.** Run this only when the final status (Step 9, after 9b) is `gaps_found` (never on `passed` or `human_needed`), with the resolver and `PHASE_DIR` in the same call. It precedes the fingerprint, or a covered VALIDATION.md reads `stale`. On `ERROR`, correct that line by hand before the fingerprint.
+**#7233:** Run only when the final status (Step 9, after 9b) is `gaps_found` (not `passed`/`human_needed`), before the fingerprint, with the resolver and `PHASE_DIR` in the same call: a later write to a covered VALIDATION.md makes the report `stale`. On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun the block; else correct the mark by hand before the fingerprint.
 
 ```bash
 [ -d "$PHASE_DIR" ] || { echo "ERROR: PHASE_DIR is not a directory" >&2; exit 1; }
@@ -909,7 +909,7 @@ Automated checks passed. Awaiting human verification.
 - [ ] Gaps structured in YAML frontmatter (if gaps_found)
 - [ ] Deferred items structured in YAML frontmatter (if deferred items exist)
 - [ ] Re-verification metadata included (if previous existed)
-- [ ] If gaps_found: compliance mark taken back before the fingerprint (#7233)
+- [ ] gaps_found: mark taken back (#7233)
 - [ ] fingerprint fields written via verification.fingerprint (#4155)
 - [ ] VERIFICATION.md created with complete report
 - [ ] Results returned to orchestrator (NOT committed)
