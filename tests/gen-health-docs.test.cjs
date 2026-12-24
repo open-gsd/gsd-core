@@ -163,6 +163,7 @@ describe('gen-health-docs.cjs row content (representative codes)', () => {
     assert.ok(rows.some((r) => r.code === 'W031'), 'W031 has a generated row');
     assert.ok(rows.some((r) => r.code === 'W032'), 'W032 has a generated row');
     assert.ok(rows.some((r) => r.code === 'W033'), 'W033 has a generated row');
+    assert.ok(rows.some((r) => r.code === 'W034'), 'W034 has a generated row');
     const codes = rows.map((r) => r.code);
     for (const precheck of PRECHECK_CODES) {
       assert.ok(codes.includes(precheck.code), `missing pre-check code ${precheck.code}`);
