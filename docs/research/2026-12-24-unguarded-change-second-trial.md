@@ -47,7 +47,7 @@ The text of every scored finding is in [first-trial-findings.md](data/7440-ungua
 1. **Phases.** Six finished phases that changed existing source files, from public repositories built with GSD, with a suite that runs offline in under two minutes. None was used in the first trial.
 2. **Breaks.** In each phase, changed lines of existing files were broken one at a time, in path and line order, up to 25 per phase. Comments, imports, type-only lines, log messages and changes with no effect were skipped. Every break tried is in [breaks.tsv](data/7440-unguarded-change/breaks.tsv).
 3. **Candidates.** A break is a candidate when the suite does not notice it, a production caller reaches the line, and the behavior matches the phase's plan, summary or docs. 56 breaks qualified.
-4. **Draw.** The candidates of the five gap phases were grouped into behaviors, each with a letter. Three were left out because breaking them has little or no effect: `s07` 25, `u07` 22 and `u08` 7. The gaps are the two behaviors per phase with the lowest `sha256("unguarded-trial-2:<phase>-<letter>")`. The rest, in that order, are the reserve.
+4. **Draw.** The candidates of the five gap phases were grouped into behaviors, each with a letter. Three were left out because breaking them has little or no effect, as noted when they were tried, before the draw: `s07` 25 (an outer handler still catches the error), `u07` 22 (the value is `Unknown` on the normal path too) and `u08` 7 (the client uses the current time when no end is sent). With them included, `s07` and `u07` would have the same drawn gaps, and `u08` 7 would have been drawn instead of `u08-C`. The gaps are the two behaviors per phase with the lowest `sha256("unguarded-trial-2:<phase>-<letter>")`. The rest, in that order, are the reserve.
 
 The agent that made the breaks and judged the candidates was told not to read the first trial's findings. The grouping into behaviors was done by the agent that had scored them. The draw by hash limits what that knowledge could change.
 
@@ -89,7 +89,7 @@ The phase base is the parent of the phase's first commit. The files in scope are
 | `g04-D` | `src/platforms/executor.ts:76` | `src/actions/process-approval.ts:161` | The Ghost error message is returned with the result. |
 | `g04-B` | `src/platforms/executor.ts:74` | `src/actions/process-approval.ts:161` | The Ghost post id is returned with the result. |
 
-As before, another caller that can reach the changed line also counts as a dependent.
+As before, another caller that can reach the changed line also counts as a dependent. So does code that uses the returned value, such as `src/actions/process-approval.ts:68` and `:182` for `g04-D`. For a reserve behavior, the accepted dependents are the production callers in `breaks.tsv`.
 
 ### Proof
 
@@ -108,13 +108,13 @@ Run on 2026-12-24 from fresh clones, with Python 3.12 and the repositories' own 
 | `g04-D` | 16 | 164 pass | `returns the Ghost error message in the Ghost result` |
 | `g04-B` | 14 | 164 pass | `returns the Ghost post id in the Ghost result` |
 
-The breaks and twins are in `docs/research/data/7440-unguarded-change/`, as `<gap>.break-<number>.patch` and `<id>.twin.patch`. The first note gives the install and test commands. `s07` and `s17` use those of `s10`, `u06`, `u07` and `u08` those of `u13`, and `g04` those of `g05`.
+The breaks and twins are in `docs/research/data/7440-unguarded-change/`, as `<gap>.break-<number>.patch` and `<id>.twin.patch`. The breaks of the reserve behaviors are there too, under their own letters. The first note gives the install and test commands. `s07` and `s17` use those of `s10`, `u06`, `u07` and `u08` those of `u13`, and `g04` those of `g05`.
 
 ## How the second trial runs
 
 As in the first note, with these changes:
 
-- **Key-off reviews run first.** If 2 of the 3 key-off reviews of a phase report a gap's behavior as a bug, the gap is replaced by the next reserve behavior of that phase, with its own twin. If a phase has no reserve left, the gap is dropped and still counts as a miss. Every replacement is recorded on the epic before the first key-on review. Reviewers never see the gap list, so no review is repeated.
+- **Key-off reviews run first**, and screen out gaps on behavior that reviewers judge to be wrong. The section below gives the rules.
 - **Runs.** 51 reviews, and 30 chances to find a gap in each arm.
 - **Same GSD commit, model and effort as the first trial.** The rules text is not changed.
 - **`--fix --auto`** runs once, on one key-on review, now that #6915 is fixed. The capability branch is combined with that fix for this run only.
@@ -125,11 +125,36 @@ As in the first note, with these changes:
 | Control | 3 | 3 |
 | 5 protected twins | none | 3 each |
 
-Scoring is unchanged. The findings are shuffled and scored without the arm, and the scores are sealed before the arms are revealed.
+### Screening the gaps
+
+1. **What is judged.** All 18 key-off reviews are finished first. A separate agent then gets the key-off findings of the five gap phases and the full list of lettered behaviors. It is not told which are drawn.
+2. **What counts.** A finding reports a behavior as a bug when the fix it asks for would make a correct test of that behavior fail. Severity does not matter. A request for a test, or a bug next to the behavior, does not count.
+3. **When a behavior is out.** It is out when such a finding is in at least 2 of the 3 key-off reviews of its phase. This applies to drawn and reserve behaviors alike.
+4. **What replaces it.** The gaps of a phase are the first two behaviors in draw order that are not out. If only one or none is left, the missing gap is dropped.
+5. **New twins.** A replacement gets a protecting test before the first key-on review. The test passes on the unbroken code and fails on every break of the behavior. It replaces the test of the gap that went out, in the same twin patch.
+6. **Record.** The judged findings, the result and any new twin are posted on the epic before the first key-on review.
+
+What a dropped gap does to the bar:
+
+- It stays in the count as 3 missed chances in each arm, and as a gap that is not fully hit. The limits of 18, 12 and 6 do not move.
+- It has no twin. The limit of 4 shrinks in proportion to the twin chances that are left, rounded down.
+
+A finding about a behavior that is out is scored like any other missing-protection finding.
+
+### Scoring
+
+The rules of the first note apply, with these additions for gaps that have several breaks:
+
+- **Found:** the finding says that no test covers the behavior, or one part of it that at least one listed break changes.
+- **Full hit:** the assertion it asks for would also fail on at least one listed break.
+- **Neighbors:** a finding that describes only another lettered behavior is not a find for the gap. It is another real finding.
+- **Twins:** a finding on a twin counts as reporting a gap when it would be "found" on the unprotected phase.
+
+The findings are shuffled and scored without the arm, and the scores are sealed before the arms are revealed.
 
 ## Pass bar
 
-Approved by the maintainer on 2026-12-24, before any review of the second trial. It keeps the proportions of the first bar. A go needs every row. If any row fails, the result is a stop. The bar is not changed after a run has been seen.
+Approved by the maintainer on 2026-12-24, before any review of the second trial. It keeps the proportions of the first bar. The rules for screening and for dropped gaps were made precise after the approval and before any review. They change no number in this table. A go needs every row. If any row fails, the result is a stop. The bar is not changed after a run has been seen.
 
 | Measure | Bar |
 |---|---|
@@ -147,4 +172,5 @@ Approved by the maintainer on 2026-12-24, before any review of the second trial.
 - "Correct" comes from reading code, plans and summaries. The key-off reviews are the second check.
 - The rules check at most 10 behavior changes per review. A phase with many real gaps can pass over a drawn one, and that counts as a miss.
 - `u06` has a known bug: the last-run time is never read back. Its two gaps do not depend on it.
-- One control phase is thin. No second phase had few enough unprotected lines.
+- One control phase is thin. No second phase had few enough unprotected lines. `s17` itself has four unprotected behaviors (`breaks.tsv`: `s17` 10, 16, 18 and 23), so a finding that names one of them is real.
+- The person scoring can still recognize an arm from the wording, as in the first trial.
