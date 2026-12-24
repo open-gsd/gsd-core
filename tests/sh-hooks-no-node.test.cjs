@@ -315,7 +315,8 @@ describe('#6810 community .sh hooks without node on PATH', () => {
 
       test(`18c ${hook}: a relative hook path from another cwd resolves the sibling runner`, { skip: SKIP_WIN }, () => {
         const project = makeProject(`rel-${hook}`, CFG_ON, { state: true });
-        const target = path.join(path.relative(project, HOOKS_DIR), hook);
+        // `..` climbs the physical cwd: macOS's /var temp dir is a link to /private/var, one level deeper.
+        const target = path.join(path.relative(fs.realpathSync(project), fs.realpathSync(HOOKS_DIR)), hook);
         const r = runTarget(target, project, inputFor(hook));
         assert.equal(r.status, 0, r.stderr);
         assert.notEqual(r.stdout, '', 'the sibling runner must resolve node and emit an envelope');
