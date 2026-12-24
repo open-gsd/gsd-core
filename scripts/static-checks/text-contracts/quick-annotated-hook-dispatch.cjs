@@ -166,11 +166,11 @@ module.exports = {
       const at = text.indexOf(`${STOP} A failing`);
       if (at === -1) return 'no stop report';
       const paragraph = squash(text.slice(at, text.indexOf('\n\n', at) === -1 ? text.length : text.indexOf('\n\n', at)));
-      for (const part of ['a failed annotated render', 'names the gate', 'its message', 'the render error', '`${QUICK_DIR}`', 'the commits left behind', 'not recorded', 'does not offer `/gsd:quick resume', 'Skip Steps 6.25, 6.5, 7 and 8']) {
+      for (const part of ['a failed annotated render', 'names the gate', 'its message', 'the render error', '`${QUICK_DIR}`', 'the commits left behind', 'not recorded', 'does not offer `/gsd:quick resume', 'Skip every later step', 'after a stop at `plan:pre`, the rest of Step 5 and Step 6 too']) {
         if (!paragraph.includes(part)) return `missing: ${part}`;
       }
       return true;
-    }, 'a gate stop or a failed annotated render must report the gate or the render error, the task directory and commits, say the task was not recorded, offer no resume and skip Steps 6.25 to 8');
+    }, 'a gate stop or a failed annotated render must report the gate or the render error, the task directory and commits, say the task was not recorded, offer no resume and skip every later step');
 
     // D2: resume dispatches no annotated hook, so `status` and Step 4 of a resumed run say so when `<quick_id>-TASK.json` exists.
     const NOT_AGAIN = 'does not evaluate its annotated hooks and gates again';

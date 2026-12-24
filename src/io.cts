@@ -472,6 +472,13 @@ const ERROR_REASON = Object.freeze({
   // `YYYYMMDD-<slug>` / `NNN-<slug>`), or more than one is; the ambiguity carries the candidates in `matches`.
   QUICK_RESUME_NOT_FOUND: 'quick_resume_not_found',
   QUICK_RESUME_AMBIGUOUS: 'quick_resume_ambiguous',
+  // loop render-hooks --context quick and quick-tasks-task-json (#6533): no task directory for the quick id, or more
+  // than one; the directory, TASK.json or the description on stdin cannot be read; TASK.json is already there; a write failed.
+  QUICK_TASK_DIR_NOT_FOUND: 'quick_task_dir_not_found',
+  QUICK_TASK_DIR_AMBIGUOUS: 'quick_task_dir_ambiguous',
+  QUICK_TASK_UNREADABLE: 'quick_task_unreadable',
+  QUICK_TASK_FILE_EXISTS: 'quick_task_file_exists',
+  QUICK_TASK_WRITE_FAILED: 'quick_task_write_failed',
   // review-scope select|carry (#4863): a named plan id no plan has, a short id two plans share, an empty derived selection, a phase dir or REVIEWS.md that cannot be read, two plan files whose ids are the same after Unicode normalization.
   REVIEW_SCOPE_PLAN_NOT_FOUND: 'review_scope_plan_not_found',
   REVIEW_SCOPE_PLAN_AMBIGUOUS: 'review_scope_plan_ambiguous',
@@ -602,6 +609,8 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.CONFIG_KEY_NOT_FOUND]: 'NO_INPUT',
   // #6530: no quick task has that slug — a named thing that does not exist.
   [ERROR_REASON.QUICK_RESUME_NOT_FOUND]: 'NO_INPUT',
+  // #6533: the quick id has no task directory.
+  [ERROR_REASON.QUICK_TASK_DIR_NOT_FOUND]: 'NO_INPUT',
   // #4863: a named plan id no plan has, or a scope filter that selects no plan.
   [ERROR_REASON.REVIEW_SCOPE_PLAN_NOT_FOUND]: 'NO_INPUT',
   [ERROR_REASON.REVIEW_SCOPE_EMPTY]: 'NO_INPUT',
@@ -642,12 +651,18 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.VERIFICATION_STATUS_INVALID]: 'UNAVAILABLE',
   // #4863: the phase directory or REVIEWS.md could not be read — a broken prerequisite.
   [ERROR_REASON.REVIEW_SCOPE_UNREADABLE]: 'UNAVAILABLE',
+  // #6533: two directories hold the quick id, or the task's directory or files cannot be read. The argv is right; the project is not.
+  [ERROR_REASON.QUICK_TASK_DIR_AMBIGUOUS]: 'UNAVAILABLE',
+  [ERROR_REASON.QUICK_TASK_UNREADABLE]: 'UNAVAILABLE',
   // #4863: two plan files whose ids are the same after Unicode normalization. It involves no argv, so it is not USAGE: the phase directory is the broken prerequisite, as for REVIEW_SCOPE_UNREADABLE.
   [ERROR_REASON.REVIEW_SCOPE_PLAN_NAME_CLASH]: 'UNAVAILABLE',
   // #4863: an input document the command cannot accept, the same shape as VERIFICATION_STATUS_INVALID above.
   [ERROR_REASON.REVIEW_SCOPE_APPEND_REFUSED]: 'UNAVAILABLE',
   // #4863: the write itself failed; no other write failure here has a closer fit than the honest FAIL default.
   [ERROR_REASON.REVIEW_SCOPE_WRITE_FAILED]: 'FAIL',
+  // #6533: the task file is written once, and its write can fail.
+  [ERROR_REASON.QUICK_TASK_FILE_EXISTS]: 'FAIL',
+  [ERROR_REASON.QUICK_TASK_WRITE_FAILED]: 'FAIL',
 
   // Self-failure: the run itself broke, not its inputs.
   [ERROR_REASON.SDK_FAIL_FAST]: 'INTERNAL',

@@ -624,7 +624,7 @@ QUICK_EXECUTE_POST_JSON=""; [ -n "$QUICK_RESUMED" ] || QUICK_EXECUTE_POST_JSON=$
 
 In registry order, dispatch every `kind == "step"` hook and evaluate every `kind == "gate"` hook from `QUICK_EXECUTE_POST_JSON` per @gsd-core/references/loop-hook-dispatch.md "Quick tasks", giving a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`, and a skill, agent or agent-verdict gate the envelope's `quickContext`. A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** below.
 
-**Gate stop (ADR-6178 D2):** A failing `blocking: true` gate, a gate erroring under `onError: halt`, or a failed annotated render (no single task directory, D3), at `plan:pre` or here, stops the task where it is; nothing is reverted. Print a stop report that names the gate and its message (or the render error), `${QUICK_DIR}` and the commits left behind (`check evaluation-scope --quick "${quick_id}"`), and says the task was not recorded in STATE.md. The report does not offer `/gsd:quick resume <slug>`: a resumed run would skip the gate. Skip Steps 6.25, 6.5, 7 and 8.
+**Gate stop (ADR-6178 D2):** A failing `blocking: true` gate, a gate erroring under `onError: halt`, or a failed annotated render (no single task directory, D3), at `plan:pre` or here, stops the task where it is; nothing is reverted. Print a stop report that names the gate and its message (or the render error), `${QUICK_DIR}` and the commits left behind (`check evaluation-scope --quick "${quick_id}"`), and says the task was not recorded in STATE.md. The report does not offer `/gsd:quick resume <slug>`: a resumed run would skip the gate. Skip every later step: after a stop at `plan:pre`, the rest of Step 5 and Step 6 too.
 
 ---
 

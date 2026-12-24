@@ -177,7 +177,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `resolve-package-manager` | [CLI-TOOLS.md#resolve-package-manager-script](../CLI-TOOLS.md#resolve-package-manager-script) | Reference | n/a | — |
 | `restore-custom-files` | [CLI-TOOLS.md#update-backup-and-restore](../CLI-TOOLS.md#update-backup-and-restore) | Reference | 2/2 | — |
 | `review-lane.availability` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 3/3 | — |
-| `review-lane.dispatch-step` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 8/8 | — |
+| `review-lane.dispatch-step` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 9/9 | — |
 | `review-lane.explicit-from-argv` | [CLI-TOOLS.md#review-lane-explicit-from-argv---selected-ab---run-dir-dir---repo-root-dir----argument](../CLI-TOOLS.md#review-lane-explicit-from-argv---selected-ab---run-dir-dir---repo-root-dir----argument) | Reference | 3/3 | — |
 | `review-lane.flags` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 3/3 | — |
 | `review-lane.invoke` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 10/10 | — |

@@ -400,7 +400,10 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   'review-lane.availability': { positionals: 2, valueFlags: RUN_LANE_COMMON },
   'review-lane.dispatch-step': {
     positionals: 2,
-    valueFlags: [...RUN_LANE_COMMON, 'base-sha', 'cap-id', 'depth', 'explicit', 'point'],
+    valueFlags: [...RUN_LANE_COMMON, 'base-sha', 'cap-id', 'context', 'depth', 'explicit', 'point'],
+    eqFlags: ['context'],
+    // An empty context is a caller bug, never the phase loop's default.
+    nonEmptyFlags: ['context'],
   },
   // Tokens after a literal `--` are candidate flags, matched against lane descriptors.
   'review-lane.explicit-from-argv': {

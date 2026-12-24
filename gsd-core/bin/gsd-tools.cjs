@@ -2188,11 +2188,17 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // rendered-string envelope this path never touches).
       const capId = parsedFlags['cap-id'] || '';
       const point = parsedFlags.point || '';
+      // The context the step runs in, as `loop render-hooks --context` takes it; without the flag, the phase loop.
+      const { context } = parsedFlags;
+      if (typeof context === 'string' && !loopResolver.RENDER_CONTEXT_VALUES.includes(context)) {
+        error(`--context must be one of ${loopResolver.RENDER_CONTEXT_VALUES.join(', ')} (got ${JSON.stringify(context)}); the phase context is the absence of --context`, ERROR_REASON.USAGE);
+        return;
+      }
       let trait = false;
       if (capId && point) {
         try {
           const { resolveActiveHooksForPoint } = loopResolver;
-          const { activeHooks } = resolveActiveHooksForPoint(ctx, point);
+          const { activeHooks } = resolveActiveHooksForPoint(ctx, point, typeof context === 'string' ? { context } : {});
           trait = activeHooks.some((h) => h && h.capId === capId && h.supportsReviewerLanes === true);
         } catch (e) {
           process.stderr.write(`Warning: reviewer-lane trait resolution failed for --cap-id ${capId} --point ${point}: ${e && e.message ? e.message : String(e)} — treating as not enabled.\n`);

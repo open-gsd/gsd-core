@@ -534,12 +534,10 @@ describe('#6533 quick-tasks-task-json (ADR-6178 D3)', () => {
     t.after(clear);
     for (const stdin of ['', ' \n\t']) assert.equal(refusal(taskJson(), { stdin }).reason, 'usage', JSON.stringify(stdin));
     assert.deepEqual(taskFiles(), []);
-    const read = fs.readFileSync;
-    const mocked = t.mock.method(fs, 'readFileSync', function (file, ...rest) {
-      if (file === 0) throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
-      return read.call(fs, file, ...rest);
-    });
-    const { reason, code } = refusal(taskJson(), {});
+    const verb = loopResolver.cmdQuickTasksTaskJson;
+    const unreadable = () => { throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' }); };
+    const mocked = t.mock.method(loopResolver, 'cmdQuickTasksTaskJson', (ctx, options, raw) => verb(ctx, { ...options, readDescription: unreadable }, raw));
+    const { reason, code } = refusal(taskJson());
     mocked.mock.restore();
     assert.deepEqual({ reason, code }, { reason: 'quick_task_unreadable', code: 'EIO' });
     assert.deepEqual(taskFiles(), []);

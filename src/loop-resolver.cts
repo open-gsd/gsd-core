@@ -751,13 +751,21 @@ interface QuickContext {
   items: null;
 }
 
+type ErrorReason = NonNullable<Parameters<typeof coreError>[1]>;
+const { ERROR_REASON } = ioMod;
+
+/** An error that carries its typed `reason`, and a filesystem `code` when it has one, for `quickError`. */
+function quickRefusal(reason: ErrorReason, message: string, code?: string): Error {
+  return Object.assign(new Error(message), { reason }, code === undefined ? {} : { code });
+}
+
 /** Throw unless `quickId` and `modes` follow the D3 grammars (validated before any use). */
 function validateQuickArgs(quickId: unknown, modes: unknown): void {
   if (typeof quickId !== 'string' || !QUICK_ID_RE.test(quickId)) {
-    throw new Error(`invalid quick id ${JSON.stringify(quickId)}: expected ${QUICK_ID_RE.source}`);
+    throw quickRefusal(ERROR_REASON.USAGE, `invalid quick id ${JSON.stringify(quickId)}: expected ${QUICK_ID_RE.source}`);
   }
   if (typeof modes !== 'string' || !QUICK_MODES_RE.test(modes)) {
-    throw new Error(`invalid quick mode set ${JSON.stringify(modes)}: expected discuss, research and validate in that order, comma-separated, or none`);
+    throw quickRefusal(ERROR_REASON.USAGE, `invalid quick mode set ${JSON.stringify(modes)}: expected discuss, research and validate in that order, comma-separated, or none`);
   }
 }
 
@@ -770,14 +778,14 @@ function readUnlessAbsent<T>(what: string, absent: T, read: () => T): T {
   } catch (err: unknown) {
     const code = (err as NodeJS.ErrnoException).code ?? 'UNKNOWN';
     if (code === 'ENOENT') return absent;
-    throw Object.assign(new Error(`cannot read ${toPosixPath(what)} (${code})`), { code });
+    throw quickRefusal(ERROR_REASON.QUICK_TASK_UNREADABLE, `cannot read ${toPosixPath(what)} (${code})`, code);
   }
 }
 
-/** Fail with `err`'s message under `verb`; a filesystem error's code is also the payload's `code` (--json-errors). */
+/** Fail with `err`'s message under `verb` and its typed reason; a filesystem error's code is also the payload's `code` (--json-errors). */
 function quickError(verb: string, err: unknown): void {
-  const code = (err as NodeJS.ErrnoException | null)?.code;
-  coreError(`${verb}: ${err instanceof Error ? err.message : String(err)}`, ioMod.ERROR_REASON.UNKNOWN, code === undefined ? undefined : { code });
+  const { code, reason } = (err ?? {}) as { code?: string; reason?: ErrorReason };
+  coreError(`${verb}: ${err instanceof Error ? err.message : String(err)}`, reason ?? ERROR_REASON.UNKNOWN, code === undefined ? undefined : { code });
 }
 
 /**
@@ -790,7 +798,8 @@ function findQuickTaskDir(ctx: ProjectContext, quickId: string): { dir: string; 
   const prefix = `${quickId}-`;
   const matches = entries.filter((e) => e.isDirectory() && e.name.startsWith(prefix) && e.name.length > prefix.length);
   if (matches.length !== 1) {
-    throw new Error(`quick task ${quickId}: expected exactly one directory ${toPosixPath(path.join(quickRoot, prefix))}*/, found ${matches.length}`);
+    throw quickRefusal(matches.length === 0 ? ERROR_REASON.QUICK_TASK_DIR_NOT_FOUND : ERROR_REASON.QUICK_TASK_DIR_AMBIGUOUS,
+      `quick task ${quickId}: expected exactly one directory ${toPosixPath(path.join(quickRoot, prefix))}*/, found ${matches.length}`);
   }
   return { dir: fs.realpathSync(path.join(quickRoot, matches[0].name)), slug: matches[0].name.slice(prefix.length) };
 }
@@ -875,18 +884,19 @@ function cmdQuickTasksTaskJson(
   const taskFile = path.join(taskDir.dir, `${quickId}-TASK.json`);
   // ADR-6178 D3: no field changes after the write, so a second call never rewrites the file.
   if (fs.existsSync(taskFile)) {
-    coreError(`quick-tasks-task-json: ${toPosixPath(taskFile)} already exists; the task file is written once`);
+    coreError(`quick-tasks-task-json: ${toPosixPath(taskFile)} already exists; the task file is written once`, ERROR_REASON.QUICK_TASK_FILE_EXISTS);
     return;
   }
   let description: string;
   try {
     description = options.readDescription();
   } catch (err: unknown) {
-    coreError(`quick-tasks-task-json: could not read the description from stdin: ${err instanceof Error ? err.message : String(err)}`);
+    quickError('quick-tasks-task-json', quickRefusal(ERROR_REASON.QUICK_TASK_UNREADABLE,
+      `could not read the description from stdin: ${err instanceof Error ? err.message : String(err)}`, (err as NodeJS.ErrnoException | null)?.code));
     return;
   }
   if (description.trim() === '') {
-    coreError('quick-tasks-task-json: the description on stdin is empty');
+    coreError('quick-tasks-task-json: the description on stdin is empty', ERROR_REASON.USAGE);
     return;
   }
   const kept = truncateUtf8(description, TASK_DESCRIPTION_MAX_BYTES);
@@ -904,7 +914,8 @@ function cmdQuickTasksTaskJson(
     };
     platformWriteSync(taskFile, JSON.stringify(body, null, 2) + '\n', { atomic: true });
   } catch (err: unknown) {
-    coreError(`quick-tasks-task-json: could not write ${toPosixPath(taskFile)}: ${err instanceof Error ? err.message : String(err)}`);
+    quickError('quick-tasks-task-json', quickRefusal(ERROR_REASON.QUICK_TASK_WRITE_FAILED,
+      `could not write ${toPosixPath(taskFile)}: ${err instanceof Error ? err.message : String(err)}`, (err as NodeJS.ErrnoException | null)?.code));
     return;
   }
   coreOutput({ written: true, task_file: toPosixPath(taskFile), scheduled }, raw);
@@ -929,22 +940,22 @@ function cmdLoopRenderHooks(
   const quickId = typeof options['quick'] === 'string' ? options['quick'] : undefined;
   const quickModes = typeof options['quickModes'] === 'string' ? options['quickModes'] : undefined;
   if (renderContext !== undefined && !RENDER_CONTEXT_VALUES.includes(renderContext)) {
-    coreError(`--context must be one of ${RENDER_CONTEXT_VALUES.join(', ')} (got ${JSON.stringify(renderContext)}); the phase context is the absence of --context`);
+    coreError(`--context must be one of ${RENDER_CONTEXT_VALUES.join(', ')} (got ${JSON.stringify(renderContext)}); the phase context is the absence of --context`, ERROR_REASON.USAGE);
     return;
   }
   if (renderContext !== 'quick' && (quickId !== undefined || quickModes !== undefined)) {
-    coreError('--quick and --quick-modes are accepted only with --context quick');
+    coreError('--quick and --quick-modes are accepted only with --context quick', ERROR_REASON.USAGE);
     return;
   }
   if (renderContext === 'quick') {
     if (quickId === undefined || quickModes === undefined) {
-      coreError('--context quick requires --quick <quick_id> and --quick-modes <set>');
+      coreError('--context quick requires --quick <quick_id> and --quick-modes <set>', ERROR_REASON.USAGE);
       return;
     }
     try {
       validateQuickArgs(quickId, quickModes);
     } catch (err: unknown) {
-      coreError(err instanceof Error ? err.message : String(err));
+      coreError(err instanceof Error ? err.message : String(err), ERROR_REASON.USAGE);
       return;
     }
   }

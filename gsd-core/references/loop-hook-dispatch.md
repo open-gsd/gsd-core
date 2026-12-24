@@ -93,7 +93,10 @@ same scope. Absent or `false` is inert: `dispatch-step` itself is a no-op (a non
 rejected by `capability-validator.cjs` at load time, so it never reaches `dispatch-step` at all).
 This is the only place a step opts into reviewer-lane support: a capability beyond `code-review`
 reuses it by declaring the same trait on its own step and calling `dispatch-step` with
-`--cap-id`/`--point`, with zero bespoke TRAIT-RESOLUTION code of its own. The workflow still owns
+`--cap-id`/`--point`, with zero bespoke TRAIT-RESOLUTION code of its own. `--context` names the
+render the step came from, as for `loop render-hooks` (absent: the phase loop). A step dispatched
+for a quick task passes `--context quick`; without it a step that lists only `"quick"` is not found
+and no lane runs. The workflow still owns
 matching its own CLI flags against the reviewer-lane roster and assembling the evidence block
 handed to its consolidator — those are NOT part of what this trait makes reusable.
 

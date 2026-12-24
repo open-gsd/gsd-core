@@ -924,6 +924,7 @@
       "flags": {
         "base-sha": "value",
         "cap-id": "value",
+        "context": "value",
         "depth": "value",
         "explicit": "value",
         "point": "value",
@@ -932,7 +933,13 @@
         "selected": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "eq": [
+        "context"
+      ],
+      "nonEmpty": [
+        "context"
+      ]
     },
     {
       "verb": "review-lane.explicit-from-argv",
