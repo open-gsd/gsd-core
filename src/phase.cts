@@ -1699,9 +1699,8 @@ function currentMilestoneName(raw: string, ctx: ProjectContext): string | null {
 
 /** #6643: with no Progress section a writer takes the first phase table of `text`; one inside an HTML comment or a closed code fence is never written. */
 function writesHiddenTable(text: string): boolean {
-  // #7265: `text` is whole here, so the header outside examples decides; with none there, the header in the example does.
-  const outside = findPhaseTableHeader(blankFencedCode(text));
-  return findProgressSection(text) === null && hiddenLineStarts(text).has(outside !== -1 ? outside : findPhaseTableHeader(text));
+  // #7265: `text` is whole here, so the header is looked for on the view: a table in an example is not the one written.
+  return findProgressSection(text) === null && hiddenLineStarts(text).has(findPhaseTableHeader(blankFencedCode(text)));
 }
 
 function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, description: string): { content: string; progress: ProgressWrite; order: ProgressWrite } {
@@ -1769,7 +1768,9 @@ function recordNewPhaseEntry(raw: string, ctx: ProjectContext, id: string | numb
   try { custom = loadConfig(ctx).phase_naming === 'custom'; } catch { /* unreadable config: numeric ids only */ }
   const entrySrc = checklistEntrySrc(resolvePhaseIdConvention(ctx), false, custom);
   const entryRe = new RegExp(`^[ \\t]*${entrySrc}[^\\r\\n]*`, 'gim');
-  const bullets = [...scope.matchAll(entryRe)].filter((m) => !insideOpenDetails(scope, m.index));
+  // #7265: found on the view (same offsets), so an entry in a fenced example is not the checklist.
+  const visible = blankFencedCode(raw).slice(start, start + scope.length);
+  const bullets = [...visible.matchAll(entryRe)].filter((m) => !insideOpenDetails(scope, m.index));
   const eol = raw.includes('\r\n') ? '\r\n' : '\n';
   // A bracket writer records its entry in the bracket spelling it used for the heading (`[CK.02] 02`).
   const entry = `- [ ] **${label ?? `Phase ${id}`}: ${description}**`;
