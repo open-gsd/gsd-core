@@ -72,6 +72,43 @@ function writePhase(tmpDir, phaseDir, { estTokens, actTokens, tasks = 3, commits
   return dir;
 }
 
+/**
+ * Write the #7208 fixture: one `<NN>-01` PLAN/SUMMARY pair in
+ * `.planning/<root>/<phaseDir>/`, where `root` is `phases` or an archive root
+ * such as `milestones/v1.0-phases` or `milestones/ws-<slug>-<date>/phases`.
+ */
+function writePair(tmpDir, root, phaseDir, { estTokens, actTokens }) {
+  const dir = path.join(tmpDir, '.planning', ...root.split('/'), phaseDir);
+  fs.mkdirSync(dir, { recursive: true });
+  const nn = phaseDir.split('-')[0];
+  fs.writeFileSync(path.join(dir, `${nn}-01-PLAN.md`), [
+    '---',
+    `phase: ${phaseDir}`,
+    'plan: 01',
+    'estimate:',
+    `  tokens: ${estTokens}`,
+    '  tasks: 1',
+    '  confidence: high',
+    '---',
+    'x',
+    '',
+  ].join('\n'));
+  fs.writeFileSync(path.join(dir, `${nn}-01-SUMMARY.md`), [
+    '---',
+    `phase: ${phaseDir}`,
+    'plan: 01',
+    'actuals:',
+    `  tokens: ${actTokens}`,
+    '  tasks: 1',
+    '  commits: 1',
+    '  basis: touched',
+    '---',
+    'x',
+    '',
+  ].join('\n'));
+  return dir;
+}
+
 describe('estimate-calibrate', () => {
   test('AC4: a consistently-underestimated project produces an upward correction', (t) => {
     const tmpDir = createTempProject();
@@ -732,5 +769,157 @@ describe('unreadable phases directory refuses calibration (#3882, ADR-3473 §8.5
     const out = JSON.parse(r.output);
     assert.equal(out.sample_count, 3);
     assert.equal(out.applied, true);
+  });
+
+  // #7208: archived phases are part of the history the rebuild reads, so an
+  // archive root that exists but cannot be read is the same non-answer as an
+  // unreadable phases directory. The previous document must survive untouched.
+  for (const unreadable of ['milestones', 'milestones/v1.0-phases', 'milestones/ws-auth-20261201/phases']) {
+    test(`H4 (#7208): an unreadable ${unreadable} refuses and leaves the previous calibration byte-identical`, (t) => {
+      const tmpDir = createTempProject();
+      t.after(() => cleanup(tmpDir));
+      writePair(tmpDir, 'phases', '03-c', { estTokens: 100, actTokens: 200 });
+      writePair(tmpDir, 'milestones/v1.0-phases', '01-a', { estTokens: 100, actTokens: 200 });
+      writePair(tmpDir, 'milestones/ws-auth-20261201/phases', '02-b', { estTokens: 100, actTokens: 200 });
+      const before = runGsdTools('query estimate-calibrate', tmpDir);
+      assert.ok(before.success, `the readable rebuild must succeed: ${before.error}`);
+      const docPath = path.join(tmpDir, '.planning', 'estimation-calibration.json');
+      const previous = fs.readFileSync(docPath);
+
+      const unreadableDir = path.join(tmpDir, '.planning', ...unreadable.split('/'));
+      const originalReaddirSync = fs.readdirSync;
+      fs.readdirSync = (...args) => {
+        if (args[0] === unreadableDir) {
+          const err = new Error('EACCES: permission denied, scandir');
+          err.code = 'EACCES';
+          throw err;
+        }
+        return originalReaddirSync.apply(fs, args);
+      };
+      let result;
+      try {
+        result = runCalibrateExpectError(tmpDir);
+      } finally {
+        fs.readdirSync = originalReaddirSync;
+      }
+
+      assert.equal(result.status, 1);
+      assert.equal(result.reason, io.ERROR_REASON.ESTIMATE_PHASES_UNREADABLE);
+      assert.deepEqual(fs.readFileSync(docPath), previous,
+        'a refused rebuild must leave the previous calibration document byte-identical');
+    });
+  }
+});
+
+// ─── archived phases keep their samples (#7208) ────────────────────────────
+//
+// Milestone completion MOVES each phase directory into
+// `.planning/milestones/vX.Y-phases/` (a completed workstream lands under
+// `.planning/milestones/ws-<slug>-<date>/phases/`). The rebuild read only
+// `.planning/phases/` and then replaced the saved document, so archiving a
+// milestone erased its calibration history.
+describe('archived phases keep their calibration samples (#7208)', () => {
+  const docPathOf = (tmpDir) => path.join(tmpDir, '.planning', 'estimation-calibration.json');
+
+  function calibrate(tmpDir) {
+    const r = runGsdTools('query estimate-calibrate', tmpDir);
+    assert.ok(r.success, `estimate-calibrate should succeed: ${r.error}`);
+    return JSON.parse(r.output);
+  }
+
+  function persisted(tmpDir) {
+    return est.parseCalibrationDocument(fs.readFileSync(docPathOf(tmpDir), 'utf8'));
+  }
+
+  test('a pair counts the same before and after its phase moves into a milestone archive', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    const active = writePair(tmpDir, 'phases', '01-control', { estTokens: 9000, actTokens: 8000 });
+
+    assert.equal(calibrate(tmpDir).sample_count, 1);
+
+    const archive = path.join(tmpDir, '.planning', 'milestones', 'v1.0-phases');
+    fs.mkdirSync(archive, { recursive: true });
+    fs.renameSync(active, path.join(archive, '01-control'));
+
+    const out = calibrate(tmpDir);
+    assert.equal(out.sample_count, 1, `the archived pair must still count; got ${JSON.stringify(out)}`);
+    assert.equal(out.written, true);
+    assert.deepEqual(persisted(tmpDir), [{ estimateTokens: 9000, actualTokens: 8000 }],
+      'the rebuilt document must keep the archived sample');
+  });
+
+  test('a workstream-archived phase is counted', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    writePair(tmpDir, 'milestones/ws-auth-20261201/phases', '01-control', { estTokens: 9000, actTokens: 8000 });
+
+    assert.equal(calibrate(tmpDir).sample_count, 1);
+    assert.deepEqual(persisted(tmpDir), [{ estimateTokens: 9000, actualTokens: 8000 }]);
+  });
+
+  test('active phases and every archive are summed', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    writePair(tmpDir, 'milestones/v1.9-phases', '01-a', { estTokens: 100, actTokens: 200 });
+    writePair(tmpDir, 'milestones/v1.10-phases', '02.1-hotfix', { estTokens: 300, actTokens: 600 });
+    writePair(tmpDir, 'milestones/ws-auth-20261201/phases', '03-c', { estTokens: 400, actTokens: 800 });
+    writePair(tmpDir, 'phases', '04-d', { estTokens: 500, actTokens: 1000 });
+
+    const out = calibrate(tmpDir);
+    assert.equal(out.sample_count, 4, `one sample per root; got ${JSON.stringify(out)}`);
+    assert.equal(out.applied, true);
+    assert.equal(out.factor, 2);
+    assert.deepEqual(
+      persisted(tmpDir).sort((a, b) => a.estimateTokens - b.estimateTokens),
+      [
+        { estimateTokens: 100, actualTokens: 200 },
+        { estimateTokens: 300, actualTokens: 600 },
+        { estimateTokens: 400, actualTokens: 800 },
+        { estimateTokens: 500, actualTokens: 1000 },
+      ],
+    );
+  });
+
+  test('a pair present in both the active tree and an archive counts once', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    writePair(tmpDir, 'phases', '01-control', { estTokens: 9000, actTokens: 8000 });
+    writePair(tmpDir, 'milestones/v1.0-phases', '01-control', { estTokens: 9000, actTokens: 8000 });
+
+    assert.equal(calibrate(tmpDir).sample_count, 1);
+    assert.deepEqual(persisted(tmpDir), [{ estimateTokens: 9000, actualTokens: 8000 }]);
+  });
+
+  test('a phase name reused by a later milestone is a different pair and counts again', (t) => {
+    // --reset-phase-numbers lets a new milestone reuse an archived directory
+    // name; only the figures tell the two plans apart.
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    writePair(tmpDir, 'milestones/v1.0-phases', '01-setup', { estTokens: 100, actTokens: 200 });
+    writePair(tmpDir, 'phases', '01-setup', { estTokens: 300, actTokens: 900 });
+
+    assert.equal(calibrate(tmpDir).sample_count, 2);
+  });
+
+  test('a sentinel phase inside an archive contributes nothing', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    writePair(tmpDir, 'milestones/v1.0-phases', '01-a', { estTokens: 100, actTokens: 200 });
+    writePair(tmpDir, 'milestones/v1.0-phases', '999-icebox', { estTokens: 1000, actTokens: 50000 });
+    writePair(tmpDir, 'milestones/ws-auth-20261201/phases', '0-backlog', { estTokens: 1000, actTokens: 50000 });
+
+    assert.equal(calibrate(tmpDir).sample_count, 1);
+    assert.deepEqual(persisted(tmpDir), [{ estimateTokens: 100, actualTokens: 200 }]);
+  });
+
+  test('a project with no phases and no archive still writes an empty document', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+
+    const out = calibrate(tmpDir);
+    assert.equal(out.sample_count, 0);
+    assert.equal(out.written, true);
+    assert.deepEqual(persisted(tmpDir), []);
   });
 });
