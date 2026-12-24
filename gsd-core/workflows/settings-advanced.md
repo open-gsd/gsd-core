@@ -30,8 +30,7 @@ if [[ -z "${GSD_CONFIG_PATH:-}" ]]; then
 fi
 ```
 
-Every later `config-get`/`config-set` takes `${GSD_WS:+--ws=${GSD_WS##* }}`,
-so reads and writes use `$GSD_CONFIG_PATH`. Never hardcode
+Every `config-get`/`config-set` keeps its `--ws` argument, so reads and writes use `$GSD_CONFIG_PATH`. Never hardcode
 `.planning/config.json` — workstream installs must route to their own config file.
 </step>
 
@@ -486,7 +485,7 @@ AskUserQuestion([
 
 If "Other (Group B or custom)" is selected, prompt the user to enter the runtime name as a free-text string.
 If the selected runtime differs from the stored `runtime` key, update `runtime` via
-`gsd_run query config-set runtime <value>` before proceeding to Step C.
+`gsd_run query config-set runtime <value> ${GSD_WS:+--ws=${GSD_WS##* }}` before proceeding to Step C.
 
 **Step C — Configure tier overrides for the selected runtime:**
 
@@ -529,12 +528,12 @@ AskUserQuestion([
 
 For each tier where the user chose "Enter model ID":
 ```bash
-gsd_run query config-set model_profile_overrides.<runtime>.<tier> "<model-id>"
+gsd_run query config-set model_profile_overrides.<runtime>.<tier> "<model-id>" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 For each tier where the user chose "Clear override", remove the key by setting it to null:
 ```bash
-gsd_run query config-set model_profile_overrides.<runtime>.<tier> null
+gsd_run query config-set model_profile_overrides.<runtime>.<tier> null ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 "Keep current" selections are skipped entirely. Never write a key the user did not explicitly
@@ -546,22 +545,23 @@ change.
 Merge the new settings into the existing config at `$GSD_CONFIG_PATH`. This merge is the
 core correctness invariant: **preserve every unrelated key** — do not clobber siblings.
 
-Apply each selected value via `gsd_run query config-set <key> <value>` so the central
+Apply each selected value via `gsd_run query config-set <key> <value> ${GSD_WS:+--ws=${GSD_WS##* }}` so the central
 validator (`isValidConfigKey`) accepts the write and the deep-merge preserves unrelated
 keys and sibling sub-objects.
 
 ```bash
 # Example — only write keys the user changed. "Keep current" selections are skipped.
-gsd_run query config-set planner.stall_detection_enabled false
-gsd_run query config-set workflow.plan_bounce_passes 5
-gsd_run query config-set workflow.subagent_timeout 300000
-gsd_run query config-set git.base_branch main
-gsd_run query config-set context_window 1000000
+WS="${GSD_WS:+--ws=${GSD_WS##* }}"
+gsd_run query config-set planner.stall_detection_enabled false ${WS:+$WS}
+gsd_run query config-set workflow.plan_bounce_passes 5 ${WS:+$WS}
+gsd_run query config-set workflow.subagent_timeout 300000 ${WS:+$WS}
+gsd_run query config-set git.base_branch main ${WS:+$WS}
+gsd_run query config-set context_window 1000000 ${WS:+$WS}
 # Runtime model tier examples (antigravity ships no built-in tier defaults, so
 # overrides are how you pin its models):
-gsd_run query config-set runtime antigravity
-gsd_run query config-set model_profile_overrides.antigravity.opus gemini-3.1-pro-preview
-gsd_run query config-set model_profile_overrides.antigravity.haiku null
+gsd_run query config-set runtime antigravity ${WS:+$WS}
+gsd_run query config-set model_profile_overrides.antigravity.opus gemini-3.1-pro-preview ${WS:+$WS}
+gsd_run query config-set model_profile_overrides.antigravity.haiku null ${WS:+$WS}
 ```
 
 Conceptual shape after merge (unchanged top-level keys like `model_profile`,
@@ -646,7 +646,7 @@ of the `runtime` and `model_profile` selections above. Two paths are offered:
 **Step A — Read and display the current model policy:**
 
 ```bash
-cat "$GSD_CONFIG_PATH" | python3 -c "import sys,json; c=json.load(sys.stdin); mp=c.get('model_policy',{}); print(json.dumps(mp,indent=2))" 2>/dev/null || echo "{}"
+gsd_run query config-get model_policy --default '{}' ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Display the current values (or "(unset)" for any absent field) before asking:
@@ -784,19 +784,19 @@ Proceed to Step E.
 
 ```bash
 # Known-provider path — write all four keys atomically:
-gsd_run query config-set model_policy.provider "<provider>"   # e.g., anthropic / anthropic-fable / openai / google / qwen
-gsd_run query config-set model_policy.budget   "<budget>"    # high / medium / low
-gsd_run query config-set model_policy.high     "<high-id>"
-gsd_run query config-set model_policy.medium   "<medium-id>"
-gsd_run query config-set model_policy.low      "<low-id>"
+WS="${GSD_WS:+--ws=${GSD_WS##* }}"
+gsd_run query config-set model_policy.provider "<provider>" ${WS:+$WS} # e.g., anthropic / anthropic-fable / openai / google / qwen
+gsd_run query config-set model_policy.budget "<budget>" ${WS:+$WS} # high / medium / low
+gsd_run query config-set model_policy.high "<high-id>" ${WS:+$WS}
+gsd_run query config-set model_policy.medium "<medium-id>" ${WS:+$WS}
+gsd_run query config-set model_policy.low "<low-id>" ${WS:+$WS}
 
 # Generic-provider path — write only tiers the user changed ("Keep current" skipped):
-gsd_run query config-set model_policy.provider "custom"
-gsd_run query config-set model_policy.budget   null
-# Per-tier writes for each non-"Keep current" answer:
-gsd_run query config-set model_policy.high     "<high-id>"   # omit if user chose "Keep current"
-gsd_run query config-set model_policy.medium   "<medium-id>" # omit if user chose "Keep current"
-gsd_run query config-set model_policy.low      "<low-id>"    # omit if user chose "Keep current"
+gsd_run query config-set model_policy.provider "custom" ${WS:+$WS}
+gsd_run query config-set model_policy.budget null ${WS:+$WS}
+gsd_run query config-set model_policy.high "<high-id>" ${WS:+$WS}
+gsd_run query config-set model_policy.medium "<medium-id>" ${WS:+$WS}
+gsd_run query config-set model_policy.low "<low-id>" ${WS:+$WS}
 ```
 
 Never write a tier the user explicitly chose to keep; the existing value must survive.

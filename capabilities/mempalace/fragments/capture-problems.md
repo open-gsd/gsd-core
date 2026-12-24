@@ -5,7 +5,15 @@
 -->
 ### Capture problems → fixes (MemPalace)
 
-**Gate first.** Run `gsd_run query config-get mempalace --default '{}'` for the `mempalace.*` settings (never open `config.json`: it holds API keys). If `mempalace.enabled` is not `true`, or `mempalace.capture_artifacts` is `false`, **skip this entire section** and let verification complete unchanged. (This contribution is only injected when the capability is enabled; the `capture_artifacts` check lets you turn capture off without disabling the rest of the capability.)
+**Gate first.** Read the settings one key at a time (never open `config.json`: it holds API keys):
+
+```bash
+for kv in enabled=false capture_artifacts=true wing= memory_mode=augment mirror_kg=true; do
+  echo "mempalace.${kv%%=*}=$(gsd_run query config-get "mempalace.${kv%%=*}" --raw --default "${kv#*=}")"
+done
+```
+
+Each line shows the value in effect; an empty value means the key is not set (step 1 then derives the wing). If `mempalace.enabled` is not `true`, or `mempalace.capture_artifacts` is `false`, **skip this entire section** and let verification complete unchanged. (This contribution is only injected when the capability is enabled; the `capture_artifacts` check lets you turn capture off without disabling the rest of the capability.)
 
 Otherwise — after verifying this phase, persist any *confirmed* problem→fix pairs into the palace so they are recalled in future phases. This is best-effort; if MemPalace is unreachable, skip silently — capture never fails a phase.
 

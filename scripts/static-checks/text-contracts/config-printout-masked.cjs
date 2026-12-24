@@ -3,6 +3,7 @@
 // The listed files do not put a whole config.json on screen (#7417): it holds the search API keys. The workflows that
 // read the whole config use `config-get --all`, which masks them; the command gates and the mempalace fragments neither
 // open the file nor print it; forensics, whose report can become a GitHub issue, also removes keys from all of it.
+// The settings pages also carry the workstream argument on every command to copy, so they read and write one file.
 // Only the files listed here are checked.
 
 const WORKFLOWS = ['settings', 'settings-advanced', 'complete-milestone', 'transition'];
@@ -11,6 +12,32 @@ const FRAGMENTS = ['recall-discuss', 'capture-problems'];
 const FORENSICS = 'gsd-core/workflows/forensics.md';
 // A `cat` of the config path that is not piped into a filter prints the whole file.
 const WHOLE_FILE_CAT = /^[ \t]*cat[ \t]+"\$\{?(?:GSD_)?CONFIG_PATH\}?"[ \t]*(?:2>\/dev\/null[ \t]*)?(?:\|\|.*)?$/m;
+const SETTINGS_PAGES = ['settings', 'settings-advanced', 'settings-integrations'];
+const WS_ARG = '${GSD_WS:+--ws=${GSD_WS##* }}';
+const WS_DEFINITION = `WS="${WS_ARG}"`;
+
+// `$WS`, or `${WS:+$WS}`, which shellcheck accepts unquoted; both add no argument when empty.
+const WS_USE = /\s(?:\$WS(?![A-Za-z0-9_])|\$\{WS:\+\$WS\})/;
+
+// True when every command to copy carries the workstream argument: written out, or through WS in a fence that
+// defines it (each fence is its own shell). A command name closed by a backtick is a mention, not a command.
+function everyCommandCarriesWs(text) {
+  let fenced = false;
+  let defined = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^[ \t]*```/.test(line)) {
+      fenced = !fenced;
+      defined = false;
+      continue;
+    }
+    if (fenced && line.trim() === WS_DEFINITION) defined = true;
+    for (const match of line.matchAll(/gsd_run query config-(?:get|set|ensure-section)\b(?!`)/g)) {
+      const command = line.slice(match.index).split('`')[0];
+      if (!command.includes(WS_ARG) && !(defined && WS_USE.test(command))) return false;
+    }
+  }
+  return true;
+}
 
 module.exports = {
   id: 'config-printout-masked',
@@ -28,8 +55,12 @@ module.exports = {
     }
     for (const name of FRAGMENTS) {
       ctx.doc(`capabilities/mempalace/fragments/${name}.md`)
-        .has(/gsd_run query config-get mempalace\b/, 'the config gate must read the setting through config-get')
+        .has(/gsd_run query config-get "mempalace\./, 'the config gate must read each setting through config-get, which merges root and workstream')
         .satisfies((text) => !/Read `\.planning\/config\.json`/.test(text), 'the config file must not be opened to read the gate');
+    }
+    for (const name of SETTINGS_PAGES) {
+      ctx.doc(`gsd-core/workflows/${name}.md`)
+        .satisfies(everyCommandCarriesWs, 'every config command must carry the workstream argument, or $WS in a fence that defines it');
     }
     ctx.doc(FORENSICS)
       .has(/gsd_run query config-get --all\b/, 'the config must be read through config-get --all, which masks API keys')
