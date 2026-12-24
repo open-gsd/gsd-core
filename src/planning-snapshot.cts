@@ -729,7 +729,8 @@ function listStateJsonPaths(ctx: ProjectContext, args: string[], timeout: number
     const r = execGit([...args, '--', ...STATE_JSON_PATHSPECS], { cwd, timeout, env: STATE_JSON_GIT_ENV });
     if (r.timedOut) return { value: [], scope: SCOPE.UNREADABLE, reason: 'git_timed_out' };
     if (r.exitCode !== 0) return { value: [], scope: SCOPE.UNREADABLE, reason: classifyLsFilesFailure(cwd, timeout) };
-    return { value: r.stdout.split('\0').filter((f) => f && isStateJsonPublishPath(ctx, f)), scope: SCOPE.COMPLETE, reason: 'ok' };
+    // `ls-files` prints an unmerged path once per stage.
+    return { value: [...new Set(r.stdout.split('\0'))].filter((f) => f && isStateJsonPublishPath(ctx, f)), scope: SCOPE.COMPLETE, reason: 'ok' };
   } catch {
     return { value: [], scope: SCOPE.UNREADABLE, reason: 'exception' };
   }
@@ -738,6 +739,11 @@ function listStateJsonPaths(ctx: ProjectContext, args: string[], timeout: number
 /** Tracked copies of the derived state.json (#5505). */
 function buildStateJsonTracked(ctx: ProjectContext, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): { value: string[]; scope: Scope; reason: string } {
   return listStateJsonPaths(ctx, ['ls-files', '-z'], timeout);
+}
+
+/** Copies git neither tracks nor ignores (#5505): the ones that dirty `git status`. */
+function listUntrackedStateJson(ctx: ProjectContext, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): { value: string[]; scope: Scope; reason: string } {
+  return listStateJsonPaths(ctx, ['ls-files', '-z', '--others', '--exclude-standard'], timeout);
 }
 
 /**
@@ -1477,6 +1483,7 @@ function buildPlanningSnapshot(
 export = {
   buildPlanningSnapshot,
   buildStateJsonTracked,
+  listUntrackedStateJson,
   listStagedStateJsonRemovals,
   worstScope,
   countLines,

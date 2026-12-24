@@ -367,7 +367,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
   // The wave merge (`git merge --no-ff`) refuses a changed index, so execute-phase commits the migration its begin-phase staged.
   test('executePhaseCommitsTheStagedMigrationBeforeTheWaveMerge', { skip: skipUnless('bash') }, (t) => {
     const { tmpDir } = boundary(t, { preTracked: true });
-    // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow line is what runs
+    // allow-test-rule: source-text-is-the-product (#5505) the shipped workflow line is what runs
     const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
     const lines = workflow.split(/\r?\n/);
     const commit = lines.find((l) => l.startsWith('gsd_run query commit') && l.includes('--staged-migration'));
@@ -532,7 +532,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
   });
 
   test('newProjectIgnoreRuleUnderAnEnvWorkstreamSitsAtThePlanningRoot', { skip: skipUnless('bash') }, (t) => {
-    // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow line is what runs
+    // allow-test-rule: source-text-is-the-product (#5505) the shipped workflow line is what runs
     const commitLines = ['new-project.md', 'new-project/steps/auto-mode-config.md'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', f), 'utf8')
       .split(/\r?\n/).find((l) => l.startsWith('gsd_run query commit "chore: add project config"')));
     assert.strictEqual(commitLines[1], commitLines[0]);
@@ -615,6 +615,37 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     fs.writeFileSync(path.join(clone, '.planning', 'state.json'), '{}\n');
     fs.writeFileSync(path.join(clone, '.planning', 'workstreams', 'ws1', 'state.json'), '{}\n');
     assert.strictEqual(git(clone, 'status', '--porcelain'), '');
+  });
+
+  test('aBoundaryHidesTheUntrackedCopiesOfTheOtherScopes', (t) => {
+    const { tmpDir } = boundary(t, { wsName: 'a', noBoundary: true });
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams', 'b'), { recursive: true });
+    for (const rel of ['state.json', 'workstreams/b/state.json']) fs.writeFileSync(path.join(tmpDir, '.planning', rel), '{}\n');
+    assert.ok(runGsdTools([...BEGIN, '--ws', 'a'], tmpDir).success);
+    assert.ok(isIgnored(tmpDir, '.planning/state.json'), 'the root copy is hidden');
+    assert.ok(isIgnored(tmpDir, '.planning/workstreams/b/state.json'), 'the sibling copy is hidden');
+  });
+
+  test('anIgnoredRuleFileBlocksNeitherTheProjectCommitNorTheMigration', (t) => {
+    const tmpDir = createTempGitProject();
+    t.after(() => cleanup(tmpDir));
+    fs.writeFileSync(path.join(tmpDir, '.gitignore'), '.*\n!.planning/\n');
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), STATE_MD);
+    fs.writeFileSync(statePathOf(tmpDir), '{}\n');
+    git(tmpDir, 'add', '-f', '.gitignore', '.planning');
+    git(tmpDir, 'commit', '-q', '-m', 'seed');
+    assert.ok(runGsdTools(BEGIN, tmpDir).success);
+    assert.ok(!isTracked(tmpDir), 'the copy migrates');
+    commitDocs(tmpDir, ['--files', '.planning/STATE.md', '.planning/.gitignore']);
+    assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
+  });
+
+  test('w034NamesAnUnmergedStateJsonOnce', (t) => {
+    const { tmpDir } = boundary(t, { preTracked: true, commitDocsOff: true });
+    const blob = git(tmpDir, 'rev-parse', 'HEAD:.planning/state.json').trim();
+    git(tmpDir, 'rm', '-q', '--cached', '.planning/state.json');
+    gitOrThrow(['update-index', '--index-info'], { cwd: tmpDir, input: [1, 2, 3].map((n) => `100644 ${blob} ${n}\t.planning/state.json\n`).join('') });
+    assert.deepStrictEqual(w034Remedy(tmpDir).paths, ['.planning/state.json']);
   });
 
   test('caseBHealthW034NamesATrackedStateJsonABoundaryLeftModifiedAndIsSilentForAnUntrackedExcludedCopy', (t) => {
@@ -1230,8 +1261,8 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
   }
 
   // The exact budget, which the state contract feature doc states
-  // in words and points here for: nine bounded git calls per boundary. A nested project trades the state-head `rev-parse HEAD` for the ownership `ls-files`, so it spends the
-  // same nine. The fixture is clean, has an upstream and keeps commit_docs truthy, so every call the budget lists runs. `projectDir` is the project's
+  // in words and points here for: ten bounded git calls per boundary. A nested project trades the state-head `rev-parse HEAD` for the ownership `ls-files`, so it spends the
+  // same ten. The fixture is clean, has an upstream and keeps commit_docs truthy, so every call the budget lists runs. `projectDir` is the project's
   // directory under the repo ('' for a project at the repo root).
   const countedBoundary = (t, projectDir) => {
     const tmpDir = createTempGitProject();
@@ -1257,7 +1288,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
     return process.platform === 'win32' ? calls.filter(({ args }) => !args.includes('--git-common-dir') && !args.includes('worktree')) : calls;
   };
 
-  for (const [label, projectDir, budget] of [['a project at the repo root', '', 9], ['a project nested in its repo', 'sub', 9]]) {
+  for (const [label, projectDir, budget] of [['a project at the repo root', '', 10], ['a project nested in its repo', 'sub', 10]]) {
     test(`aBoundaryCommandSpawnsExactlyTheBudgetedGitCalls: ${label}`, (t) => {
       const calls = countedBoundary(t, projectDir);
       assert.strictEqual(calls.length, budget, JSON.stringify(calls.map(({ args }) => args.join(' '))));
@@ -1302,8 +1333,8 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
     const probes = [];
     interceptGit(t, (args, opts, fn) => { if (fn === 'spawnSync' && args.includes('ls-files')) probes.push(opts.timeout); });
     publishStateContract(stubProjectContext(sub));
-    // the ownership probe, then the tracked-copy listing of the migration: both on the probe bound
-    assert.deepStrictEqual(probes, [GIT_PROBE_TIMEOUT_MS, GIT_PROBE_TIMEOUT_MS]);
+    // the ownership probe, then the untracked-copy and tracked-copy listings: all on the probe bound
+    assert.deepStrictEqual(probes, [GIT_PROBE_TIMEOUT_MS, GIT_PROBE_TIMEOUT_MS, GIT_PROBE_TIMEOUT_MS]);
   });
 
   test('publishStaysSilentOnStderrWithAMalformedConfig', (t) => {

@@ -142,6 +142,7 @@ interface Owners {
   ruleFileChange: typeof import('./git-info-exclude.cjs')['ruleFileChange'];
   GIT_PROBE_TIMEOUT_MS: number;
   buildStateJsonTracked: typeof import('./planning-snapshot.cjs')['buildStateJsonTracked'];
+  listUntrackedStateJson: typeof import('./planning-snapshot.cjs')['listUntrackedStateJson'];
   listStagedStateJsonRemovals: typeof import('./planning-snapshot.cjs')['listStagedStateJsonRemovals'];
   SCOPE: typeof import('./planning-scope.cjs')['SCOPE'];
   probeGitIgnored: typeof import('./config-loader.cjs')['probeGitIgnored'];
@@ -201,6 +202,7 @@ function owners(): Owners {
     ruleFileChange: gitInfoExcludeMod.ruleFileChange,
     GIT_PROBE_TIMEOUT_MS: gitInfoExcludeMod.GIT_PROBE_TIMEOUT_MS,
     buildStateJsonTracked: planningSnapshotMod.buildStateJsonTracked,
+    listUntrackedStateJson: planningSnapshotMod.listUntrackedStateJson,
     listStagedStateJsonRemovals: planningSnapshotMod.listStagedStateJsonRemovals,
     SCOPE: planningScopeMod.SCOPE,
     probeGitIgnored: configLoaderMod.probeGitIgnored,
@@ -471,7 +473,9 @@ function untrackTrackedStateJson(ctx: ProjectContext): void {
   const dirs = [...new Set(untrack.map((f) => path.dirname(path.resolve(cwd, f))))];
   // One `add` over every rule file keeps the staging all-or-nothing, like the removal above.
   const written = dirs.every((dir) => owners().ignoreInTree(dir, 'state.json'));
-  const staged = written && git(['add', '--', ...dirs.map((dir) => path.join(dir, '.gitignore'))]).exitCode === 0;
+  // A rule file git ignores (a root `.*`) cannot be staged; it still hides the copy here, so the removal does not wait for it.
+  const rules = written ? dirs.map((dir) => path.join(dir, '.gitignore')).filter((file) => owners().execGit(['check-ignore', '-q', '--', file], { cwd, timeout: owners().GIT_PROBE_TIMEOUT_MS }).exitCode !== 0) : [];
+  const staged = written && (rules.length === 0 || git(['add', '--', ...rules]).exitCode === 0);
   if (!staged) git(['reset', '-q', '--', ...untrack]);
 }
 
@@ -507,7 +511,13 @@ function excludeWhenGitOwns(ctx: ProjectContext, stateDir: string): void {
   const commitDocs = owners().loadConfig(ctx, { persist: false, quiet: true })['commit_docs'];
   if (!owners().resolveCommitDocsTiers(undefined, commitDocs, () => owners().probeGitIgnored(ctx, '.planning/', undefined, true) ?? true).resolved) return;
   // A negated active copy still lets its siblings migrate: each copy answers for itself.
-  if (owners().excludeFromGit(cwd, stateDir, 'state.json') || owners().inspectIgnoreRule(stateDir, 'state.json').state === 'negated') untrackTrackedStateJson(ctx);
+  const migrate = owners().excludeFromGit(cwd, stateDir, 'state.json') || owners().inspectIgnoreRule(stateDir, 'state.json').state === 'negated';
+  // An untracked copy of another scope (a finished workstream) has no publish of its own to hide it.
+  for (const f of owners().listUntrackedStateJson(ctx, owners().GIT_PROBE_TIMEOUT_MS).value) {
+    const dir = path.dirname(path.resolve(cwd, f));
+    if (!scopeOptsOutOfCommitDocs(ctx, dir)) owners().excludeFromGit(cwd, dir, 'state.json');
+  }
+  if (migrate) untrackTrackedStateJson(ctx);
 }
 
 /**
