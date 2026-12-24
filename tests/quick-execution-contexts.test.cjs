@@ -119,6 +119,16 @@ const names = (hooks) => ours(hooks).map((h) => `${h.capId}:${h.kind}`).sort();
 const listing = (dir) => fs.readdirSync(dir).sort();
 const posix = (p) => p.split(path.sep).join('/');
 
+/** Point this process's GSD_HOME at `home` until the test ends. */
+function useGsdHome(t, home) {
+  const saved = process.env.GSD_HOME;
+  t.after(() => {
+    if (saved === undefined) delete process.env.GSD_HOME;
+    else process.env.GSD_HOME = saved;
+  });
+  process.env.GSD_HOME = home;
+}
+
 function inProcess(point, options, home = homeAll) {
   const saved = process.env.GSD_HOME;
   process.env.GSD_HOME = home;
@@ -212,16 +222,13 @@ describe('#6533 loop render-hooks --context (ADR-6178 D1, D3)', () => {
     });
   });
 
-  test('task_file names <quick_id>-TASK.json when it exists, and the render never reads it', () => {
+  test('task_file names <quick_id>-TASK.json when it exists, and the render never reads it', (t) => {
     const file = path.join(taskDir, `${QUICK_ID}-TASK.json`);
+    t.after(() => cleanup(file));
     fs.writeFileSync(file, 'not json: the render must not read it');
-    try {
-      const envelope = json(cli(quickArgs('plan:pre')), 'with TASK.json');
-      assert.equal(envelope.quickContext.task_file, posix(fs.realpathSync(file)));
-      assert.deepEqual(envelope.quickContext.modes, []);
-    } finally {
-      cleanup(file);
-    }
+    const envelope = json(cli(quickArgs('plan:pre')), 'with TASK.json');
+    assert.equal(envelope.quickContext.task_file, posix(fs.realpathSync(file)));
+    assert.deepEqual(envelope.quickContext.modes, []);
   });
 
   test('refuses an unknown context, quick flags without --context quick, and --context quick without them', () => {
@@ -247,15 +254,12 @@ describe('#6533 loop render-hooks --context (ADR-6178 D1, D3)', () => {
     }
   });
 
-  test('with an annotated hook, a task with no directory or with two is a render error', () => {
+  test('with an annotated hook, a task with no directory or with two is a render error', (t) => {
     assert.notEqual(cli(quickArgs('plan:pre', '260101-zzz')).exitCode, 0, 'no directory');
     const twin = path.join(project, '.planning', 'quick', `${QUICK_ID}-twin`);
+    t.after(() => cleanup(twin));
     fs.mkdirSync(twin);
-    try {
-      assert.notEqual(cli(quickArgs('plan:pre')).exitCode, 0, 'two directories');
-    } finally {
-      cleanup(twin);
-    }
+    assert.notEqual(cli(quickArgs('plan:pre')).exitCode, 0, 'two directories');
   });
 });
 
@@ -306,14 +310,11 @@ describe('#6533 a quick task directory that cannot be read is an error with its 
   test('a quick directory without read permission is reported with EACCES', {
     skip: process.platform === 'win32' ? 'Windows has no POSIX directory permissions'
       : process.getuid() === 0 ? 'root reads every directory' : false,
-  }, () => {
+  }, (t) => {
     const mode = fs.statSync(quickRoot()).mode;
+    t.after(() => fs.chmodSync(quickRoot(), mode));
     fs.chmodSync(quickRoot(), 0o000);
-    try {
-      for (const argv of [RENDER, VERB]) assert.equal(refusal(argv).code, 'EACCES', argv[0]);
-    } finally {
-      fs.chmodSync(quickRoot(), mode);
-    }
+    for (const argv of [RENDER, VERB]) assert.equal(refusal(argv).code, 'EACCES', argv[0]);
   });
 });
 
@@ -363,46 +364,34 @@ describe('#6533 quick-tasks-task-json (ADR-6178 D3)', () => {
     }
   });
 
-  test('with no annotated hook, two directories for the id do not stop the task; with one, they do', () => {
+  test('with no annotated hook, two directories for the id do not stop the task; with one, they do', (t) => {
     clear();
     const twin = path.join(project, '.planning', 'quick', `${QUICK_ID}-twin`);
+    t.after(() => cleanup(twin));
     fs.mkdirSync(twin);
-    try {
-      const result = json(cli(taskJson(), { home: homeUnannotated, stdin: 'demo task' }), 'id collision, unannotated');
-      assert.deepEqual(result, { written: false, task_file: null, scheduled: 0 });
-      assert.notEqual(cli(taskJson(), { stdin: 'demo task' }).exitCode, 0, 'id collision, annotated');
-      assert.deepEqual([...taskFiles(), ...listing(twin)], []);
-    } finally {
-      cleanup(twin);
-    }
+    const result = json(cli(taskJson(), { home: homeUnannotated, stdin: 'demo task' }), 'id collision, unannotated');
+    assert.deepEqual(result, { written: false, task_file: null, scheduled: 0 });
+    assert.notEqual(cli(taskJson(), { stdin: 'demo task' }).exitCode, 0, 'id collision, annotated');
+    assert.deepEqual([...taskFiles(), ...listing(twin)], []);
   });
 
-  test('a TASK.json already in the directory does not stop a task with no annotated hook, and is left as it was', () => {
+  test('a TASK.json already in the directory does not stop a task with no annotated hook, and is left as it was', (t) => {
     clear();
     const file = path.join(taskDir, `${QUICK_ID}-TASK.json`);
+    t.after(() => cleanup(file));
     fs.writeFileSync(file, 'an earlier write');
-    try {
-      assert.equal(json(cli(taskJson(), { home: homeUnannotated, stdin: 'demo task' }), 'replay').written, false);
-      assert.equal(fs.readFileSync(file, 'utf8'), 'an earlier write');
-    } finally {
-      cleanup(file);
-    }
+    assert.equal(json(cli(taskJson(), { home: homeUnannotated, stdin: 'demo task' }), 'replay').written, false);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'an earlier write');
   });
 
-  test('only the quick host\'s cells whose mode the set enables schedule a hook (cells passed in)', () => {
+  test('only the quick host\'s cells whose mode the set enables schedule a hook (cells passed in)', (t) => {
+    t.after(clear);
+    useGsdHome(t, homeAll);
     const cell = (host, kind, mode) => ({ host, point: 'execute:post', kind, into: null, mode });
     const run = (modes, cells) => {
       clear();
-      const saved = process.env.GSD_HOME;
-      process.env.GSD_HOME = homeAll;
-      try {
-        return JSON.parse(captureStdoutMaybeSync(() => withHost(() => loopResolver.cmdQuickTasksTaskJson(
-          resolveProjectContext(project), { quickId: QUICK_ID, quickModes: modes, readDescription: () => 'demo task' }, true, cells))));
-      } finally {
-        if (saved === undefined) delete process.env.GSD_HOME;
-        else process.env.GSD_HOME = saved;
-        clear();
-      }
+      return JSON.parse(captureStdoutMaybeSync(() => withHost(() => loopResolver.cmdQuickTasksTaskJson(
+        resolveProjectContext(project), { quickId: QUICK_ID, quickModes: modes, readDescription: () => 'demo task' }, true, cells))));
     };
     const none = { written: false, task_file: null, scheduled: 0 };
     // execute:post holds two annotated steps (quick-demo, quick-only) and one annotated gate (quick-demo).
@@ -499,22 +488,19 @@ describe('#6533 quick-tasks-task-json (ADR-6178 D3)', () => {
     }));
   });
 
-  test('--ws selects the task of the named workstream, for the verb and for the render that hands its file on', () => {
+  test('--ws selects the task of the named workstream, for the verb and for the render that hands its file on', (t) => {
     clear();
     const wsTask = path.join(project, '.planning', 'workstreams', 'alpha', 'quick', `${QUICK_ID}-ws-task`);
+    t.after(() => cleanup(path.join(project, '.planning', 'workstreams')));
     fs.mkdirSync(wsTask, { recursive: true });
-    try {
-      const file = path.join(wsTask, `${QUICK_ID}-TASK.json`);
-      const written = json(cli([...taskJson(), '--ws=alpha'], { stdin: 'demo task' }), 'workstream task');
-      assert.equal(written.task_file, posix(path.join(fs.realpathSync(wsTask), path.basename(file))));
-      assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).slug, 'ws-task');
-      assert.deepEqual(taskFiles(), [], 'the root task that shares the id is not touched');
-      const render = ['loop', 'render-hooks', 'plan:pre', '--context', 'quick', '--quick', QUICK_ID, '--quick-modes', 'none', '--raw'];
-      assert.equal(json(cli([...render, '--ws=alpha']), 'workstream render').quickContext.task_file, written.task_file);
-      assert.equal(json(cli(render), 'control: the root render').quickContext.task_file, null);
-    } finally {
-      cleanup(path.join(project, '.planning', 'workstreams'));
-    }
+    const file = path.join(wsTask, `${QUICK_ID}-TASK.json`);
+    const written = json(cli([...taskJson(), '--ws=alpha'], { stdin: 'demo task' }), 'workstream task');
+    assert.equal(written.task_file, posix(path.join(fs.realpathSync(wsTask), path.basename(file))));
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).slug, 'ws-task');
+    assert.deepEqual(taskFiles(), [], 'the root task that shares the id is not touched');
+    const render = ['loop', 'render-hooks', 'plan:pre', '--context', 'quick', '--quick', QUICK_ID, '--quick-modes', 'none', '--raw'];
+    assert.equal(json(cli([...render, '--ws=alpha']), 'workstream render').quickContext.task_file, written.task_file);
+    assert.equal(json(cli(render), 'control: the root render').quickContext.task_file, null);
   });
 
   test('refuses a malformed id or mode set, a missing flag and a missing task directory, writing nothing', () => {
@@ -531,27 +517,21 @@ describe('#6533 quick-tasks-task-json (ADR-6178 D3)', () => {
     assert.deepEqual(taskFiles(), []);
   });
 
-  test('refuses an empty description and an unreadable stdin, writing nothing, and never rewrites a written task file', () => {
+  test('refuses an empty description and an unreadable stdin, writing nothing, and never rewrites a written task file', (t) => {
     clear();
+    t.after(clear);
+    useGsdHome(t, homeAll);
     for (const stdin of ['', ' \n\t']) assert.notEqual(cli(taskJson(), { stdin }).exitCode, 0, JSON.stringify(stdin));
     assert.deepEqual(taskFiles(), []);
-    const saved = process.env.GSD_HOME;
-    process.env.GSD_HOME = homeAll;
-    try {
-      const unreadable = () => { throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' }); };
-      assert.throws(() => withHost(() => loopResolver.cmdQuickTasksTaskJson(resolveProjectContext(project), { quickId: QUICK_ID, quickModes: 'none', readDescription: unreadable }, true)),
-        (err) => err.name === 'ExitError' && err.code !== 0);
-    } finally {
-      if (saved === undefined) delete process.env.GSD_HOME;
-      else process.env.GSD_HOME = saved;
-    }
+    const unreadable = () => { throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' }); };
+    assert.throws(() => withHost(() => loopResolver.cmdQuickTasksTaskJson(resolveProjectContext(project), { quickId: QUICK_ID, quickModes: 'none', readDescription: unreadable }, true)),
+      (err) => err.name === 'ExitError' && err.code !== 0);
     assert.deepEqual(taskFiles(), []);
     json(cli(taskJson(), { stdin: 'first description' }), 'first write');
     const file = path.join(taskDir, `${QUICK_ID}-TASK.json`);
     const first = fs.readFileSync(file, 'utf8');
     assert.notEqual(cli(taskJson('discuss,research,validate'), { stdin: 'second description' }).exitCode, 0);
     assert.equal(fs.readFileSync(file, 'utf8'), first);
-    clear();
   });
 });
 
@@ -655,13 +635,10 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
     t.after(() => cleanup(capDir));
     fs.mkdirSync(path.join(capDir, QUICK_ONLY.id));
     fs.writeFileSync(path.join(capDir, QUICK_ONLY.id, 'capability.json'), JSON.stringify(QUICK_ONLY));
+    t.after(() => { validator.collectQuickCellWarnings = original; });
     validator.collectQuickCellWarnings = withCells;
-    try {
-      const { warnings } = registryGenerator.loadAndValidate(new Set(), capDir, []);
-      assert.equal(warnings.filter((w) => w.startsWith(`${QUICK_ONLY.id}/capability.json: `) && w.includes('quick-batch')).length, 1);
-    } finally {
-      validator.collectQuickCellWarnings = original;
-    }
+    const { warnings } = registryGenerator.loadAndValidate(new Set(), capDir, []);
+    assert.equal(warnings.filter((w) => w.startsWith(`${QUICK_ONLY.id}/capability.json: `) && w.includes('quick-batch')).length, 1);
   });
 
   const CHECKS = {
@@ -806,7 +783,7 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
     assert.deepEqual(poolErrors(producerAt('plan:pre', undefined), consumerAt('execute:post'), gateOnly), []);
   });
 
-  test('installed-overlay composition: an overlay is accepted exactly when the base-manifest validation passes', () => {
+  test('installed-overlay composition: an overlay is accepted exactly when the base-manifest validation passes', (t) => {
     const candidates = [
       ANNOTATED,
       manifest('overlay-bad-shape', { engines: { gsd: '>=1.26.0' }, contributions: [contribution('execute:post', 'verifier', 'X', ['quick'])] }),
@@ -815,13 +792,10 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
     ];
     for (const cap of candidates) {
       const home = installHome('gsd-6533-overlay-', [cap]);
-      try {
-        const rendered = json(cli(['loop', 'render-hooks', 'execute:post', '--context', 'quick', '--quick', QUICK_ID, '--quick-modes', 'none', '--raw'], { home }), cap.id);
-        const accepted = rendered.activeHooks.some((h) => h.capId === cap.id);
-        assert.equal(accepted, errorsOf(cap).length === 0, cap.id);
-      } finally {
-        cleanup(home);
-      }
+      t.after(() => cleanup(home));
+      const rendered = json(cli(['loop', 'render-hooks', 'execute:post', '--context', 'quick', '--quick', QUICK_ID, '--quick-modes', 'none', '--raw'], { home }), cap.id);
+      const accepted = rendered.activeHooks.some((h) => h.capId === cap.id);
+      assert.equal(accepted, errorsOf(cap).length === 0, cap.id);
     }
   });
 });
@@ -923,30 +897,27 @@ describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178
 });
 
 describe('#6533 the commit-subject rule resolves through the evaluation-scope resolver (ADR-6178 D3)', () => {
-  test('commits whose subject is <type>(quick-<quick_id>): … are the task\'s scope; another task\'s are not', () => {
+  test('commits whose subject is <type>(quick-<quick_id>): … are the task\'s scope; another task\'s are not', (t) => {
     const repo = createTempDir('gsd-6533-scope-');
-    try {
-      const git = (...args) => gitOrThrow(args, { cwd: repo });
-      git('init', '-q');
-      git('config', 'user.email', 't@example.com');
-      git('config', 'user.name', 'T');
-      git('config', 'commit.gpgsign', 'false');
-      const commit = (file, subject) => {
-        fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
-        fs.writeFileSync(path.join(repo, file), `${subject}\n`);
-        git('add', '--', file);
-        git('commit', '-q', '-m', subject);
-      };
-      commit('README.md', 'chore: init');
-      commit('src/a.js', `feat(quick-${QUICK_ID}): add a`);
-      commit('src/other.js', 'feat(quick-260101-xyz): another task');
-      commit('tests/a.test.js', `test(quick-${QUICK_ID}): cover a`);
-      const scope = json(cli(['check', 'evaluation-scope', '--quick', QUICK_ID, '--include-files', '--raw'], { cwd: repo }), 'scope');
-      assert.equal(scope.status, 'resolved');
-      assert.equal(scope.commits.length, 2);
-      assert.deepEqual([...scope.files].sort(), ['src/a.js', 'tests/a.test.js']);
-    } finally {
-      cleanup(repo);
-    }
+    t.after(() => cleanup(repo));
+    const git = (...args) => gitOrThrow(args, { cwd: repo });
+    git('init', '-q');
+    git('config', 'user.email', 't@example.com');
+    git('config', 'user.name', 'T');
+    git('config', 'commit.gpgsign', 'false');
+    const commit = (file, subject) => {
+      fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+      fs.writeFileSync(path.join(repo, file), `${subject}\n`);
+      git('add', '--', file);
+      git('commit', '-q', '-m', subject);
+    };
+    commit('README.md', 'chore: init');
+    commit('src/a.js', `feat(quick-${QUICK_ID}): add a`);
+    commit('src/other.js', 'feat(quick-260101-xyz): another task');
+    commit('tests/a.test.js', `test(quick-${QUICK_ID}): cover a`);
+    const scope = json(cli(['check', 'evaluation-scope', '--quick', QUICK_ID, '--include-files', '--raw'], { cwd: repo }), 'scope');
+    assert.equal(scope.status, 'resolved');
+    assert.equal(scope.commits.length, 2);
+    assert.deepEqual([...scope.files].sort(), ['src/a.js', 'tests/a.test.js']);
   });
 });

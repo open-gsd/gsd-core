@@ -900,8 +900,6 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
     });
   });
 
-  // An agent substitutes `${DESCRIPTION}` into the shell text it runs. The plan file is artifact
-  // text: a title read from it must never become that value (quick.md security_notes).
   for (const shell of ['bash', 'zsh']) {
     test(`Step 4 (${shell}): a resumed run of a task that scheduled annotated hooks says they are not evaluated again (#6533)`, (t) => {
       if (runHook('-c', ['exit 0'], { interpreter: shell }).exitCode !== 0) return t.skip(`${shell} is not available`);
@@ -924,6 +922,8 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
     });
   }
 
+  // An agent substitutes `${DESCRIPTION}` into the shell text it runs. The plan file is artifact
+  // text: a title read from it must never become that value (quick.md security_notes).
   test('a hostile plan title never reaches a shell line: on resume $DESCRIPTION is the slug', () => {
     const hostile = 'Fix "login" $(touch pwned-sub) `touch pwned-bt` x"; touch pwned-dq; echo "\ntouch pwned-nl';
     const r = run(step2(), {
