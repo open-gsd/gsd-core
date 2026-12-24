@@ -1,6 +1,6 @@
 # plan:post gate dispatch (plan-phase step 13e)
 
-This file is Read, not textually substituted: wherever a snippet below shows `$ARGUMENTS`, write the parent command's original argument string there (#4772). `{phase_dir}` and `{phase_req_ids}` are the init JSON values (`TBD` for empty requirement ids). `gsd_run` comes from the launcher line that opens the first fence: run that line first in the same Bash call whenever `gsd_run` is not defined.
+This file is Read, not textually substituted: wherever a snippet below shows `$ARGUMENTS`, write the parent command's original argument string there (#4772). `{phase_dir}` is the phase directory in use: init's `phase_dir`, or `expected_phase_dir` when step 2 created it. `{phase_req_ids}` is the init JSON value (`TBD` for empty requirement ids). `gsd_run` comes from the launcher line that opens the first fence: run that line first in the same Bash call whenever `gsd_run` is not defined.
 
 ⚠ **Validate `check` before shell use** (third-party manifest input; wherever `${hook.check.query}` appears, write the dot-normalized query, each `.` as `-`, and validate and pass that same value) — `loop-hook-dispatch.md` § `gate`. Serialize `check.predicate` to compact one-line JSON and pass it through the quoted heredoc below, never re-quoted into a shell string.
 
