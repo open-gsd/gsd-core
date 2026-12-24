@@ -148,6 +148,7 @@ node gsd-tools.cjs state update-progress
 node gsd-tools.cjs state add-decision --summary "..." [--phase N] [--rationale "..."]
 # Or from files:
 node gsd-tools.cjs state add-decision --summary-file path [--rationale-file path]
+# add-decision and add-blocker write one line: line breaks in the text become spaces.
 # Text-file inputs (--summary-file, --rationale-file, --text-file, --note-file) are
 # read once and copied into STATE.md, so any readable regular file of up to 256 KiB is
 # accepted, including one in a temp/scratch directory outside the project; a relative
@@ -236,9 +237,9 @@ node gsd-tools.cjs state-snapshot
 
 Returns JSON with: current position, phase, plan, status, progress, last activity, decisions, blockers, paused-at, and session continuity.
 
-`decisions` is a list of `{ phase, summary, rationale }` strings and `blockers` a list of strings. They are read from every matching section, in document order: level 2 or 3 headings `Decisions` or `Accumulated … Decisions` and `Decisions Made` at any level (decisions), and level 2 or 3 headings `Blockers`, `Blockers/Concerns` or `Concerns` (blockers), in any case. A section ends at the next level 1, 2 or 3 heading (a level 4 to 6 `Decisions Made` section also ends at a heading of its own level or higher); a blockers section also ends at a `Decisions Made` heading of any level.
+`decisions` is a list of `{ phase, summary, rationale }` strings and `blockers` a list of strings. They are read from every matching section, in document order: level 2 or 3 headings `Decisions` or `Accumulated … Decisions` and `Decisions Made` at any level (decisions), and level 2 or 3 headings `Blockers`, `Blockers/Concerns` or `Concerns` (blockers), in any case. A section ends at the next level 1, 2 or 3 heading (a level 4 to 6 `Decisions Made` section also ends at a heading of its own level or higher); a blockers section also ends at a `Decisions Made` heading of any level. So entries under a level 3 subheading inside a level 2 section are not read, unless that subheading is itself one of the headings above.
 
-An entry is a `-`, `*` or `+` list item. A following line that is not a list item, heading, table row or rule belongs to it, as does an indented paragraph after a blank line; so does, for a `[Phase N]:` decision that has no rationale yet, an unindented paragraph that carries one, which is how a multi-line `add-decision` summary is stored. A decisions section may also hold table rows with at least three filled cells (phase, decision, rationale). A decision is written `[Phase N]: summary — rationale`; the label and the rationale are optional.
+An entry is a `-`, `*` or `+` list item. A following line that is not a list item, heading, table row or rule belongs to it, as does an indented paragraph after a blank line. A decisions section may also hold table rows with at least three filled cells (phase, decision, rationale). A decision is written `[Phase N]: summary — rationale`; the label and the rationale are optional.
 
 These are not entries: `None`, `None yet`, `None active`, `N/A`, `Nothing`, `No blockers`, `No blockers yet`, `No decisions` and `No decisions yet` (any case, with an optional period and surrounding `()`, `_` or `*`); the instructions that the STATE.md template and the GSD-2 importer put there; table rows made only of those, `-` or `—`; fenced examples; and closed HTML comments. Lines end at LF or CRLF only.
 
