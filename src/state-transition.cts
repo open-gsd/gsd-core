@@ -17,7 +17,7 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
 import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate } from './state-document.cjs';
-import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd } from './state-document.cjs';
+import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { deriveProgressFromRoadmap, clampPercent, clampPercentFromFraction, renderProgressBar } from './phase-lifecycle.cjs';
@@ -2331,11 +2331,12 @@ function advancePlanCore(content: string, deps: StateTransitionDeps): StateTrans
   if (planField !== null && planDisplayValue !== undefined) {
     body = stateReplaceField(body, 'Plan', planDisplayValue) || body;
   }
-  body = stateReplaceFieldIfTemplate(body, 'Status', statusDefaults, 'Ready to execute') || body;
+  // #7130: a plan of this phase is done, so the phase is executing; `Ready to execute` means no plan has started.
+  body = stateReplaceFieldIfTemplate(body, 'Status', statusDefaults, 'In progress') || body;
   body = stateReplaceFieldIfTemplate(body, 'Last Activity', lastActivityDefaults, today) || body;
   body = stateReplaceFieldIfTemplate(body, 'Last activity', lastActivityDefaults, today) || body;
   body = mutateCurrentPositionForAdvance(body, {
-    status: 'Ready to execute',
+    status: 'In progress',
     lastActivity: today,
     // Both spellings, each with its own value. The section writes whichever
     // name it actually carries; passing only the header's name is what left
@@ -2383,7 +2384,7 @@ function nextPhaseWording(disk: NextPhaseDisk | null): { status: string; current
     case 'PLANNED':
       return { status: 'Ready to execute', currentPlan: 'Not started', stoppedAt: 'ready to execute' };
     case 'IN_PROGRESS':
-      return { status: 'Ready to execute', currentPlan: String(disk.summaryCount + 1), stoppedAt: 'ready to execute' };
+      return { status: 'In progress', currentPlan: String(disk.summaryCount + 1), stoppedAt: 'ready to execute' };
     case 'EXECUTED':
     case 'NEEDS_REVIEW':
       return {
@@ -2689,6 +2690,28 @@ function completePhaseCore(
 // ----------------------------------------------------------------------------
 
 /**
+ * #7130: does the document say work on `phase` has begun? A Status of `Executing Phase <id>` alone decides, with
+ * both ids compared as written (`3-01` is not `3-02`). Otherwise the Current Position `Phase:` line names the phase
+ * and either the Status is an executing or verifying one, or the line still carries `begin-phase`'s `— EXECUTING`
+ * marker and the `Plan:` line is past the first plan.
+ */
+function phaseWorkHasBegun(body: string, phase: string | number): boolean {
+  const status = stateExtractField(body, 'Status')?.trim() ?? '';
+  const executingId = /^Executing Phase\s+(\S+)/i.exec(status)?.[1];
+  if (executingId !== undefined) return samePhaseToken(executingId, phase);
+  const plannedId = phaseIdMod.parsePhaseFromProse(String(phase)).phase ?? String(phase);
+  const section = sliceCurrentPositionSection(body);
+  const line = section === null ? undefined : /^Phase:[ \t]*([^\r\n]*)/im.exec(section)?.[1];
+  if (section === null || line === undefined) return false;
+  const id = phaseIdMod.parsePhaseFromProse(line).phase;
+  if (id === null || !samePhaseToken(id, plannedId)) return false;
+  const token = normalizeStateStatus(status, null);
+  if (token === 'executing' || token === 'verifying') return true;
+  const plan = stateExtractField(section, 'Plan') ?? stateExtractField(section, 'Current Plan') ?? '';
+  return /—\s*EXECUTING\b/i.test(line) && parseInt(plan, 10) > 1;
+}
+
+/**
  * Apply a `plannedPhase` transition to STATE.md content.
  *
  * Migrates `cmdStatePlannedPhase` (state.cts) onto the substrate. Updates the
@@ -2740,8 +2763,10 @@ function plannedPhaseCore(
   const statusDefaults = KNOWN_TEMPLATE_DEFAULTS['Status'];
   const lastActivityDefaults = KNOWN_TEMPLATE_DEFAULTS['Last Activity'];
 
-  // Status — template-aware (preserve executor-authored values).
-  const statusAfter = stateReplaceFieldIfTemplate(body, 'Status', statusDefaults, 'Ready to execute');
+  // Status — template-aware (preserve executor-authored values). #7130: re-planning a phase whose work has begun
+  // must not record it as only planned. Read before any write below.
+  const plannedStatus = phaseWorkHasBegun(body, intent.phaseNumber) ? 'In progress' : 'Ready to execute';
+  const statusAfter = stateReplaceFieldIfTemplate(body, 'Status', statusDefaults, plannedStatus);
   if (statusAfter !== null && statusAfter !== body) {
     body = statusAfter;
     updated.push('Status');
@@ -2798,7 +2823,7 @@ function plannedPhaseCore(
     body,
     {
       phase: `${intent.phaseNumber}${labelName ? ` (${labelName})` : ''} — READY TO EXECUTE`,
-      status: 'Ready to execute',
+      status: plannedStatus,
       lastActivity: `${today} — Phase ${intent.phaseNumber} planning complete`,
     },
     statusDefaults,
