@@ -362,12 +362,12 @@ grep -q '<required_reading>' <<<"$EXECUTOR_PROMPT" || {
   echo "FATAL: executor prompt for plan {plan_number} is missing the required-reading contract — the template is truncated. Halting rather than spawning a generic process." >&2
   exit 1
 }
-grep -q 'skipped_gitignored' <<<"$EXECUTOR_PROMPT" || {
+# Advisory capability text is not template text: the marker guards below skip its block (#7143).
+_PROMPT_TEMPLATE=$(LC_ALL=C sed '/^<capability_executor_rules>/,/^<\/capability_executor_rules>/d' <<<"$EXECUTOR_PROMPT") || _PROMPT_TEMPLATE=$EXECUTOR_PROMPT
+grep -q 'skipped_gitignored' <<<"$_PROMPT_TEMPLATE" || {
   echo "FATAL: executor prompt for plan {plan_number} is missing the gitignored-planning skip semantics — executors without them force-stage planning artifacts (#3637). Halting." >&2
   exit 1
 }
-# Advisory capability text is not template text: the marker guards below skip its block (#7143).
-_PROMPT_TEMPLATE=$(LC_ALL=C sed '/^<capability_executor_rules>/,/^<\/capability_executor_rules>/d' <<<"$EXECUTOR_PROMPT") || _PROMPT_TEMPLATE=$EXECUTOR_PROMPT
 grep -q 'Inline the actual contents' <<<"$_PROMPT_TEMPLATE" && {
   echo "FATAL: executor prompt for plan {plan_number} still contains its compose-time placeholder — the build-time embeds were not performed. Halting rather than dispatching instructions-about-instructions (#3637)." >&2
   exit 1
