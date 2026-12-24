@@ -11,8 +11,8 @@
 //
 //   node gsd-antigravity-adapter.js <SessionStart|PreToolUse|PostToolUse> <hook-script> [--blocking] [--bash=<path>]
 //
-// It maps the payload to the Claude shape, runs the sibling hook script with it on stdin (stdin is
-// written then closed; no timeout of its own, the host's hooks.json timeout bounds it), and
+// It maps the payload to the Claude shape, runs the sibling hook script with it on stdin (from a
+// temp file; no timeout of its own, the host's hooks.json timeout bounds it), and
 // translates the result back. On a `--blocking` row every adapter-side failure (malformed stdin,
 // missing script, script crash) is a deny, so a guard keeps failing closed under the host's
 // fail-open contract. Non-blocking rows fail open with `{}`. The adapter always exits 0.
@@ -20,6 +20,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
@@ -28,6 +29,9 @@ const EVENTS = new Set(['SessionStart', 'PreToolUse', 'PostToolUse']);
 // Each subagent is one script run in series. Past this many the runs could pass the host's timeout,
 // which allows the call, so a blocking row denies up front.
 const MAX_SUBAGENTS = 100;
+
+// The largest payload trusted to a stdin pipe when no temp file can be made (see runScript).
+const MAX_PIPED_BYTES = 60000;
 
 // What spawnSync reports when a script exits while its stdin is still being written.
 const UNREAD_PIPE_CODES = new Set(['EPIPE', 'EOF']);
@@ -217,10 +221,51 @@ function readStdin() {
   }
 }
 
+function removeDir(dir) {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch { /* Windows keeps an open file until it is closed */ }
+}
+
+/** The payload as an open, private temp file, removed before it is filled; null when that fails. */
+function openPayload(bytes) {
+  let dir = null;
+  let fd = null;
+  try {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-antigravity-'));
+    fd = fs.openSync(path.join(dir, 'payload.json'), 'wx+', 0o600);
+    removeDir(dir);
+    // Written at explicit offsets, so the script starts reading at the first byte.
+    for (let at = 0; at < bytes.length;) at += fs.writeSync(fd, bytes, at, bytes.length - at, at);
+    return { fd, dir };
+  } catch {
+    if (fd !== null) fs.closeSync(fd);
+    if (dir !== null) removeDir(dir);
+    return null;
+  }
+}
+
+// On macOS spawnSync can lose the end of a large stdin pipe, and the script then waits forever
+// (nodejs/node#67280). A file has no such end to lose; the pipe is only the fallback for a small payload.
 function runScript(scriptPath, payload, cwd, bash) {
+  const bytes = Buffer.from(JSON.stringify(payload));
+  const file = openPayload(bytes);
+  if (!file) {
+    if (bytes.length > MAX_PIPED_BYTES) throw new Error(`no temp file for a large tool call could be made in ${os.tmpdir()}`);
+    return spawnScript(scriptPath, { input: bytes }, cwd, bash);
+  }
+  try {
+    return spawnScript(scriptPath, { stdio: [file.fd, 'pipe', 'pipe'] }, cwd, bash);
+  } finally {
+    fs.closeSync(file.fd);
+    removeDir(file.dir);
+  }
+}
+
+function spawnScript(scriptPath, stdin, cwd, bash) {
   const isShell = scriptPath.endsWith('.sh');
   const options = {
-    input: JSON.stringify(payload),
+    ...stdin,
     encoding: 'utf8',
     env: process.env,
     maxBuffer: 64 * 1024 * 1024,
