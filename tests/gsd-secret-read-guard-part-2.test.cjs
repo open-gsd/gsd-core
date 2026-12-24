@@ -1347,6 +1347,12 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       "echo \"`cat '.e\\\nnv'`\"",
       "echo ${x:-`cat '.e\\\nnv'`}",
       "echo `cat $'.e\\\nnv'`",
+      // One in a comment, where the quote or the heredoc on the next line is still part of the comment, or in a heredoc tag.
+      "echo `echo a # \\\n'\ncat .env`",
+      'echo `echo a # \\\n"\ncat .env`',
+      "echo \"`echo a # \\\n'\ncat .env`\"",
+      'echo `: # \\\n<<E\ncat .env\nE`',
+      "echo `cat <<'E\\\nF'\nx\nEF\ncat .env`",
       // Denied before #7444: controls that zsh runs, seen only with the backslashes dropped first.
       'echo `echo $\\\\\\\n\\`cat .env\\``',
       'echo "`echo $\\\\\\\n\\`cat .env\\``"',
