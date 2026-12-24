@@ -2009,9 +2009,9 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean)
       } };
     }
   }
-  // A new phase starts at plan 0, so only a negative count is below it.
-  const position = samePhase ? Math.max(0, legacy?.n ?? 0, planPos?.n ?? 0) : 0;
-  if (position > count) {
+  // A new phase discards the recorded position; the router already refuses a negative count.
+  const position = Math.max(0, legacy?.n ?? 0, planPos?.n ?? 0);
+  if (samePhase && position > count) {
     return { error: {
       reason: ERROR_REASON.PLANS_BELOW_POSITION,
       message: `state planned-phase: --plans ${count} is below the recorded plan position ${position}. ` +
