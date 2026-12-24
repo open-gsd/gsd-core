@@ -9134,6 +9134,25 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
           assert.ok(out.after.includes(below.join('\n')), out.after);
         });
       }
+
+      // A comment opener in a closed code block opens no comment (#6643), so a later `-->` hides nothing.
+      const openerBlock = ['  ```text', '<!-- x', '```', ''];
+      const note = ['<!-- note -->', ''];
+      const planned = plansStatus('| 3. P3 | 0/1 | Planned |');
+      const hiddenTable = ['<!--', '```', ...plansStatus('| 3. P3 | 0/1 | Old |'), '-->', ''];
+      for (const [shape, ticked, eol, blocks, untouched] of [
+        ['below a block that holds a comment opener, LF', true, '\n', [versionExample, openerBlock, planned, note], [versionExample, openerBlock, note]],
+        ['below a block that holds a comment opener, CRLF', true, '\r\n', [versionExample, openerBlock, planned, note], [versionExample, openerBlock, note]],
+        ['above a block that holds a comment opener', true, '\n', [versionExample, planned, openerBlock, note], [versionExample, openerBlock, note]],
+        ['below a comment that holds a fence line and a table', false, '\n', [versionExample, hiddenTable, planned], [versionExample, hiddenTable]],
+      ]) {
+        test(`${name} reads and writes the table ${shape}, beside an example`, () => {
+          const out = outcome(phaseDoc(true, ticked, ...blocks).replace(/\n/g, eol), command);
+          assert.deepEqual(out.record, { 3: false });
+          assert.match(out.after, /^\| (4\. New \||3\. P3 \| 1\/1 )/m);
+          for (const block of untouched) assert.ok(out.after.includes(block.join(eol)), out.after);
+        });
+      }
     }
 
     // The chosen table ends after the line break of its last row, so a row moved into it keeps the file's line ends.
@@ -9155,23 +9174,24 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
     test('property: beside an example the first header of a shape names the table, or nothing is read and written', () => {
       const fc = require('./helpers/fast-check-setup.cjs');
       const { editProgressTableSlice } = require('../gsd-core/bin/lib/roadmap.cjs');
-      const block = fc.record({ plans: fc.boolean(), kind: fc.constantFrom('complete', 'broken', 'fenced', 'commented') });
+      const block = fc.record({ plans: fc.boolean(), kind: fc.constantFrom('complete', 'broken', 'fenced', 'commented', 'opener') });
       fc.assert(fc.property(fc.array(block, { maxLength: 3 }), (blocks) => {
         const lines = blocks.map(({ plans, kind }, i) => {
           const rows = table(plans ? '| Phase | Plans Complete | Status |' : '| Phase | Status |', plans ? `| 3. P3 | ${i}/9 | Planned |` : `| 3. P3 | Planned ${i} |`, kind !== 'broken');
           if (kind === 'fenced') return ['  ```text', ...rows.slice(0, -1), '```', ''];
+          if (kind === 'opener') return ['  ```text', '<!-- x', '```', ''];
           return kind === 'commented' ? commented(rows) : rows;
         });
         // The model: the first header of the Plans shape outside comments, else the first of the other shape.
-        const seen = blocks.map((b, i) => ({ ...b, i })).filter((b) => b.kind !== 'commented');
+        const seen = blocks.map((b, i) => ({ ...b, i })).filter((b) => b.kind !== 'commented' && b.kind !== 'opener');
         const first = seen.find((b) => b.plans) ?? seen[0];
         const chosen = first?.kind === 'complete' ? first.i : -1;
         const unknown = first !== undefined && chosen === -1;
-        const roadmap = phaseDoc(true, false, plansExample, ...lines);
+        const roadmap = phaseDoc(true, false, plansExample, ...lines, ['<!-- note -->', '']);
         assert.deepEqual(analyze({ roadmap }, { completeFirst: true }).roadmap_record ?? null, unknown ? null : first === undefined ? {} : { 3: false });
         const written = editProgressTableSlice(roadmap, (scoped) => scoped.replace(/3\. P3/g, '3. Done'));
         const expected = lines.map((l, i) => (i === chosen ? l.map((line) => line.replace('3. P3', '3. Done')) : l));
-        assert.equal(written, phaseDoc(true, false, plansExample, ...expected), roadmap);
+        assert.equal(written, phaseDoc(true, false, plansExample, ...expected, ['<!-- note -->', '']), roadmap);
       }), { numRuns: 20 });
     });
 
