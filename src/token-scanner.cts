@@ -145,6 +145,7 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
   if (named !== undefined || !ALLOWED_TEXT.test(text) || REFUSED_OPERATOR.test(text)) return firstHeld(text) ?? named ?? cuts[0] ?? holds;
   let seen = 0;
   let assigned = false;
+  let otherAssigned = false;
   for (const command of text.split(COMMAND_END)) {
     const words = command.split(/\s/).filter(Boolean);
     let next = seen;
@@ -152,11 +153,12 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
     for (const [i, word] of words.entries()) {
       if (!SHELL_WORD.test(word)) return cuts[seen] ?? holds;
       assigned ||= word.includes(CUT) && VALUE_ASSIGNMENT.test(word);
+      otherAssigned ||= ASSIGNMENT.test(word) && !VALUE_ASSIGNMENT.test(word);
       if (word.includes(CUT) && !allowedPosition(words.slice(0, i), word, written.slice(0, i + 1), words.slice(i + 1))) return cuts[seen];
       seen += word.split(CUT).length - 1;
     }
   }
-  return assigned && ARITHMETIC.test(text) ? cuts[0] : undefined;
+  return ARITHMETIC.test(text) || (assigned && otherAssigned) ? cuts[0] : undefined;
 }
 
 /**
@@ -164,8 +166,8 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
  * A shell splits at any other (`eval>./cat`, `>& cat`).
  */
 const SHELL_WORD = /^(?:\d{0,9}[<>]&(?:\d{1,9}|-)|(?:\d{0,9}(?:>>|<>|>|<))?[^<>&]{0,4096})$/;
-/** Where bash reads a name as arithmetic and runs code from the variable's value: `[[`, `let`, `declare`, `typeset`, `local` and a subscript (`a[d]`). */
-const ARITHMETIC = /\[\[|(?<![\w./-])(?:let|declare|typeset|local)(?![\w./-])|\w\[/;
+/** Where bash reads a name as arithmetic and runs code from the variable's value (`_` and `PWD` hold it without an assignment): `[[`, `let`, `declare`, `typeset`, `local`, `printf -v` and a subscript (`a[d]`). An assignment to an integer variable of bash (`OPTIND=d`) does too. */
+const ARITHMETIC = /\[\[|(?<![\w./-])(?:let|declare|typeset|local|printf[ \t]+-v)(?![\w./-])|\w\[/;
 /** A redirection word (`2>&1`, `>out`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
 const REDIRECTION_WORD = /^\d{0,9}[<>]/;
 /** True when a redirection word ends in its operator (`>`, `2>`): the next word is its target. A `>|` holds a lone pipe, which the byte check refuses first. */

@@ -100,6 +100,7 @@ describe('firstUnprovenMarker against the real shell', () => {
     const RUNS = [
       'eval>./cat "@"', 'sh>./cat -c "@"', 'd=1> cat eval "@"', '>& cat eval "@"',
       'test $((GSD_MARK)) -gt 3', 'n="@"; [[ n -gt 3 ]]', 'n="@"; let n', 'n="@"; declare -i m=n',
+      'd="@"; OPTIND=d', 'd="@"; RANDOM=d', 'd="@"; printf -v RANDOM d', 'echo "@"; [[ _ -gt 0 ]]', 'echo "@"; let _',
     ];
     test('each glued-redirection and by-name row runs the value in the shell and is refused', (t) => {
       const cwd = createTempDir('gsd-oracle-');

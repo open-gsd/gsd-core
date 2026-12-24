@@ -168,7 +168,7 @@ describe('firstUnprovenMarker', () => {
   test('a double-quoted placeholder is accepted in each allowed position', () => {
     for (const ok of [
       // An assignment value, a redirection target.
-      'd="@"', 'A=1 b="@"', 'x+="@"', 'body="@"', 'cat < "@"', 'echo x > "@"', 'echo x >"@"', 'echo x 2> "@"',
+      'd="@"', 'a=1 b="@"', 'x+="@"', 'body="@"', 'cat < "@"', 'echo x > "@"', 'echo x >"@"', 'echo x 2> "@"',
       // An argument of a data command, behind the reserved words that start a command; a path beside the placeholder in its quotes.
       'test -d "@"', '[ "@" = x ]', '[ -n "@" ]', 'echo "@"', 'printf %s "@"', 'cat "@"', 'ls -A "@"', 'grep -q x "@"', 'cd "@" && ls', 'FOO=1 echo "@"', 'echo "@" "@"', 'test -f "@/marker.txt"', 'echo "a@b"',
       'if test -d "@"; then echo y; fi', '! test -d "@"', 'while test -d "@"; do :; done', 'test -d "@" -a -c "@"',
@@ -229,6 +229,12 @@ describe('firstUnprovenMarker', () => {
       assert.equal(first(`curl ${'1'.repeat(digits)}>"@"`), expected, `${digits} digits`);
     }
   });
+  test('a `>&` descriptor and target of 9 digits are a redirection, of 10 digits are not', () => {
+    for (const [digits, expected] of [[8, undefined], [9, undefined], [10, 'GSD_MARK']]) {
+      const number = '1'.repeat(digits);
+      for (const form of [`echo "@" ${number}>&2`, `echo "@" 2>&${number}`]) assert.equal(first(form), expected, `${digits} digits in ${form}`);
+    }
+  });
   test('a quoted placeholder name of 127 and 128 characters is cut, one of 129 is not', () => {
     const long = 'N'.repeat(129);
     const names = [long, long.slice(0, 128)];
@@ -260,6 +266,8 @@ describe('firstUnprovenMarker', () => {
       'eval>./cat "@"', 'sh>./cat -c "@"', 'd=1> cat eval "@"', '>& cat eval "@"', 'echo "@">out', 'echo "@" >&out', 'cat <& f "@"',
       // Bash reads a name as arithmetic, with no `$`.
       'test $((GSD_MARK)) -gt 3', 'echo GSD_MARK', 'n="@"; [[ n -gt 3 ]]', 'n="@"; let n', 'n="@"; declare -i m=n', 'n="@"; typeset -i m=n', 'n="@"; local m=n', 'n="@"; a[n]=1',
+      // An integer variable of bash (`OPTIND`, `RANDOM`) evaluates its value, and `_` holds the last argument.
+      'd="@"; OPTIND=d', 'd="@"; RANDOM=d', 'd="@"; RANDOM+=d', 'd="@"; printf -v RANDOM d', 'echo "@"; [[ _ -gt 0 ]]', 'echo "@"; let _',
       // The command word itself, and a word of a command after a separator.
       '"@"', '"@" arg', 'echo ok; eval "@"', 'echo ok\neval "@"', 'FOO=1 eval "@"', 'echo ok && node -e "@"', 'echo a 2>&1; eval "@"', 'echo x & eval "@"',
     ]) assert.equal(first(bad), 'GSD_MARK', bad);
@@ -308,8 +316,8 @@ describe('firstUnprovenMarker', () => {
           // A listed byte can still end the position (`;`, `&`, `<`, `>` after the word): only the unlisted byte must refuse.
           if (!LISTED.has(byte)) assert.equal(refused, true, JSON.stringify(text));
         }
-        // `<` and `>` must start their word, so one inside `a?b` refuses.
-        if (LISTED.has(byte)) assert.equal(first(`echo "@" a${byte}b`), '<>'.includes(byte) ? 'GSD_MARK' : undefined, JSON.stringify(byte));
+        // `<` and `>` must start their word, so one inside `a?b` refuses; `a[b` is a subscript.
+        if (LISTED.has(byte)) assert.equal(first(`echo "@" a${byte}b`), '<>['.includes(byte) ? 'GSD_MARK' : undefined, JSON.stringify(byte));
       }
       assert.equal(first('echo "@" <<x'), 'GSD_MARK');
       assert.equal(first('echo "@" || a'), undefined);
