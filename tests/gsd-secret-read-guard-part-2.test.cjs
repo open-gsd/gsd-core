@@ -1194,6 +1194,18 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       'echo "${ ((1+1)); cat .env; }"',
       // A quote before it.
       "echo '${ it'; echo ${ cat .env; }; echo 'y'",
+      // A comment, a quote or a quoted heredoc's body may hold such text: it opens nothing.
+      'echo ${ cat .env # ${ x;\n}',
+      'echo ${ { cat .env; # see ${ name\n}; }',
+      "echo ${ if :; then { cat .env; cat <<'E'\n${ a }\nE\n}; fi; }",
+      "echo ${ { cat .env; echo '${ a'; echo 'b'; }; }",
+      "# ${ a;'\necho ${ cat .env #'\n}",
+      // Heredoc bodies, arithmetic and an unclosed one; ksh93 runs the last.
+      "cat <<E\nit's ${ cat .env; }\nE",
+      'bash <<E\necho \\${ cat .env; }\nE',
+      '(( ${ cat .env; } ))',
+      'echo "${ cat .env; echo $((x=1 && echo a # "\n:)); }"',
+      'echo "${ cat .env }"',
       // Already denied before #5518: controls.
       'echo ${ echo \'}\'; }; cat .env',
       'echo ${ :; }; cat .env',
@@ -1213,9 +1225,12 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       'x="${ date; }"; echo "do not cat .env"',
       "echo '${ cat .env; }'",
       "git commit -m \"$(cat <<'EOF'\nblock \\`\\${ cat .env; }\\`\nEOF\n)\"",
-      'echo "${ cat .env }"', // no `;` before the `}`: bash 5.3 finds no end and runs nothing
       'echo \\${ cat README.md; }',
       'ls ${dir} { a; }',
+      'echo $${ cat .env; }',
+      'ls # ${ cat .env; }',
+      "cat <<'E'\n${ cat .env; }\nE",
+      "node <<'EOF'\nconst p = `it's ${ dir }/.env`;\nEOF",
     ];
     for (const cmd of allows) {
       test(`allows ${JSON.stringify(cmd)}`, () => {
@@ -1253,17 +1268,17 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       };
       const once = work(300);
       const twice = work(600);
-      assert.ok(twice <= once * 3, `${once} then ${twice}`);
+      assert.ok(twice <= once * 2.2, `${once} then ${twice}`);
     });
 
     test('openers that never close end in a verdict soon', () => {
       const commands = [
-        `: ${'${ <<E\n'.repeat(20000)}`,
-        `: ${'${ $(<<E\n'.repeat(20000)}`,
-        `: ${'${ # '.repeat(100000)}}`,
+        [`: ${'${ <<E\n'.repeat(20000)}`, 'command-too-complex'],
+        [`: ${'${ $(<<E\n'.repeat(20000)}`, 'nesting-too-deep'],
+        [`: ${'${ # '.repeat(100000)}}`, 'command-too-complex'],
       ];
-      for (const cmd of commands) {
-        assert.equal(checkBashCommand(cmd)?.code, 'command-too-complex', cmd.slice(0, 20));
+      for (const [cmd, code] of commands) {
+        assert.equal(checkBashCommand(cmd)?.code, code, cmd.slice(0, 20));
       }
     });
   });
