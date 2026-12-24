@@ -1362,7 +1362,7 @@ lineRows('H16: a write function, however it is bound', [
   ['taken off an injected fs', lf('const { fs: { writeFileSync: w } } = deps;', 'w(statePath, c);'), [2]],
   ['an assignment to a wrapped name', lf("let p = 'x';", '(p as any) = statePath;', call('p')), [3]],
   ['an assignment to a name in parentheses', lf("let p = 'x';", '(p) = statePath;', call('p')), [3]],
-  ['an array named path', lf('const path = [d];', call("path.join(d, 'STATE.md')")), [2]],
+  ['an array named path, whose join is not followed', lf('const path = [d];', "const p = path.join(d, 'STATE.md');", call('p')), []],
   ['path bound to a name with no value here', lf('const path = someGlobal;', "const p = path.join(d, 'STATE.md');", call('p')), [3]],
   ['path bound to undefined', lf('let path = undefined;', "const p = path.join(d, 'STATE.md');", call('p')), [3]],
   ['a literal, then a function that returns its argument', lf('function g(p) { return p; }', "let f = () => 'x';", 'f = g;', call('f(statePath)')), [4]],
