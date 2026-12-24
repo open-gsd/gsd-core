@@ -28,6 +28,10 @@ curl is required under GSD_REQUIRE_BASH_TOOLS: a bash-block behavior test must r
 
 An empty value does not count: `GSD_REQUIRE_BASH_TOOLS=` leaves the skip in place. Any other value turns the switch on, including `0` and `false`: unset the variable to turn it off.
 
+## Optional shells are not covered by the switch
+
+A shell a test file does not require, such as zsh, ksh or dash, is not gated by `skipUnless`: some CI images lack it, and a missing optional shell must not fail the file. Those tests skip themselves with an announced `t.skip('<shell> is not installed')` through `skipIfNoShell` in `tests/helpers/bash-probe.cjs`, with or without `CI` or `GSD_REQUIRE_BASH_TOOLS`.
+
 ## Fix the host instead
 
 The switch makes the gap loud; it does not close it. Install the tools the error names (`curl`, `jq`), or accept the announced skip and leave the switch unset.

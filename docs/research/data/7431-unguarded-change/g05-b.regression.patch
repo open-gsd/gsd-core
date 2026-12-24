@@ -1,0 +1,13 @@
+diff --git a/src/email/templates.ts b/src/email/templates.ts
+index 5f522e3..7d494e5 100644
+--- a/src/email/templates.ts
++++ b/src/email/templates.ts
+@@ -58,7 +58,7 @@ export function renderApprovalEmail(data: ApprovalEmailData): EmailTemplate {
+ }
+ 
+ function renderHTMLEmail(data: ApprovalEmailData): string {
+-  const isRelease = data.periodType === 'release';
++  const isRelease = data.periodType === 'release' && Boolean(data.releaseTag);
+ 
+   // Release-specific styling
+   const headerBgColor = isRelease ? '#1a7f37' : '#ffffff';
