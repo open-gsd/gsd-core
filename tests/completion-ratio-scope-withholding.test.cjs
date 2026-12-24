@@ -1497,8 +1497,9 @@ describe('J. #7455 — commands write the composed percent', () => {
   });
 
   test('bracket headings over legacy folder names never give body and frontmatter two percents', (t) => {
-    const cwd = makeProject(t, { declared: 0, phases: [null, null, ph(1, 1, true)] });
-    writeRoadmap(cwd, '# Roadmap\n\n## v1.0 Current\n\n### [GSD.01] 03: a\n\n### [GSD.01] 04: b\n');
+    const cwd = makeProject(t, { declared: 0, phases: [ph(1, 1, true), ph(1, 1, true), ph(1, 1, true)] });
+    writeRoadmap(cwd, '# Roadmap\n\n## v0.9 Old\n\n### Phase 1: o\n\n### Phase 2: p\n\n## v1.0 Current\n\n'
+      + '### [GSD.01] 03: a\n\n### [GSD.01] 04: b\n');
     writeFile(cwd, '.planning/config.json', JSON.stringify({ phase_id_convention: 'bracket' }));
     run(cwd, ['state', 'sync']);
     const { progress, bodyPercent } = readState(cwd);
