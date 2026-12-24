@@ -1278,6 +1278,8 @@ function namesPhaseColumn(example: string): boolean {
  * #7265: `scoped` with each fenced example as one marker line, and the way to put the examples back. The marker keeps
  * the opener's indent, so a list entry's nested lines stay nested. `shown`: `laid` (a text of the same length as
  * `scoped`) with the same ranges replaced, so an offset in it is an offset in `text`.
+ * With an example taken out, two stray fence lines it kept apart can look like a pair. Their runs are replaced by
+ * markers too, until `exampleRanges` finds none; a single unclosed fence forms no range and stays.
  */
 function withoutExamples(scoped: string, laid: string = scoped): { text: string; shown: string; restore: (edited: string) => string } {
   // Unguessable per call, as in `maskArchivedDetails`: a phase name or other edited-in text cannot forge a marker.
@@ -1296,6 +1298,19 @@ function withoutExamples(scoped: string, laid: string = scoped): { text: string;
   }
   text += scoped.slice(taken);
   shown += laid.slice(taken);
+  for (let found = examples.length > 0 ? exampleRanges(text) : []; found.length > 0; found = exampleRanges(text)) {
+    // From the end, and each closer before its opener, so the offsets still to be used hold.
+    for (const { start, end } of found.reverse()) {
+      for (const line of [text.lastIndexOf('\n', end - 1) + 1, start]) {
+        const run = /`{3,}|~{3,}/.exec(text.slice(line, end))!;
+        const at = line + run.index;
+        const marker = `gsd-example-${nonce}-${examples.length}-end`;
+        examples.push(run[0]);
+        text = text.slice(0, at) + marker + text.slice(at + run[0].length);
+        shown = shown.slice(0, at) + marker + shown.slice(at + run[0].length);
+      }
+    }
+  }
   const markers = new RegExp(`gsd-example-${nonce}-(\\d+)-end`, 'g');
   return { text, shown, restore: (edited) => edited.replace(markers, (_marker, i: string) => examples[Number(i)]) };
 }
@@ -1337,7 +1352,8 @@ function phaseStatusTableRange(text: string): { from: number; to: number; readOn
  * - No example names a phase table column: the slice is treated as one without a fence. The writers start at the
  *   Plans header, else at the start of the slice; the reader takes the Plans table, else `status` of phaseTableStarts.
  * - Else one table that is not in an HTML comment: the first with a Plans column, else that of phaseStatusTableRange.
- *   It is written from its header to its last row, unless `readOnly`; `around` is then the whole `text`. null: none.
+ *   It is written from its header to its last row, unless `readOnly`. null: none. `around` says what surrounds the
+ *   table: for the Plans choice `text` from its header on, as without an example; for the other the whole `text`.
  */
 function phaseTableFor(slice: string): { text: string; restore: (edited: string) => string; header: number; from: number; to: number; around?: string; readOnly?: boolean } | null {
   if (!exampleRanges(slice).some(({ start, end }) => namesPhaseColumn(slice.slice(start, end)))) {
@@ -1352,7 +1368,7 @@ function phaseTableFor(slice: string): { text: string; restore: (edited: string)
   const { text, shown, restore } = withoutExamples(slice, visible);
   const { plans } = phaseTableStarts(shown);
   const table = plans !== -1 ? { from: plans, to: tableEnd(shown, plans), readOnly: false } : phaseStatusTableRange(shown);
-  return table === null ? null : { text, restore, header: table.from, ...table, around: text };
+  return table === null ? null : { text, restore, header: table.from, ...table, around: plans !== -1 ? text.slice(plans) : text };
 }
 
 /** `around`: passed to `edit` when `scoped` is one table only, so it can still tell what surrounds it. */
