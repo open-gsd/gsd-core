@@ -936,7 +936,7 @@ node gsd-tools.cjs capability set code-review --gate workflow.code_review=false
 
 ```bash
 node gsd-tools.cjs external-job submit --plan <id> --phase <n> --expected <p1,p2> --verify <cmd> [--resume <cmd>] -- sbatch --parsable ...
-node gsd-tools.cjs external-job poll --job <job_id>
+node gsd-tools.cjs external-job poll --job <job_id> [--plan <plan_id>]
 node gsd-tools.cjs external-job show --job <job_id>
 ```
 
