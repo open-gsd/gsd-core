@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/analysis/engine.py b/src/unifi_scanner/analysis/engine.py
+index c7aaa23..2f993dc 100644
+--- a/src/unifi_scanner/analysis/engine.py
++++ b/src/unifi_scanner/analysis/engine.py
+@@ -113,7 +113,7 @@ class AnalysisEngine:
+                 findings.append(finding)
+ 
+             # Track roaming events for flapping detection (WIFI-06)
+-            if entry.event_type in ("EVT_WU_Roam", "EVT_WG_Roam"):
++            if entry.event_type in ("EVT_WU_Roam",):
+                 client_mac = (entry.raw_data or {}).get("user", "unknown")
+                 if client_mac not in roam_events_by_client:
+                     roam_events_by_client[client_mac] = []
