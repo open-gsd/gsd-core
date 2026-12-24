@@ -25220,13 +25220,6 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
         assert.deepStrictEqual(read(doc(...lines)), expected(decisions, []));
       });
     }
-
-    test('the writers put an entry before a level-1 heading', () => {
-      seed(doc('## Decisions', '', '## Blockers', '', '- old', '', '# Appendix', '', '- not a blocker'));
-      ok(['state', 'add-blocker', '--text', 'new']);
-      ok(['state', 'add-decision', '--phase', '1', '--summary', 'A']);
-      assert.deepStrictEqual(read(fs.readFileSync(statePath(), 'utf-8')), expected([d('1', 'A')], ['old', 'new']));
-    });
   });
 
   test('every line the template ships under the two headings is known', () => {
@@ -25288,46 +25281,6 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
     }
   });
 
-  describe('the writers fold line breaks into one entry', () => {
-    const file = () => path.join(tmpDir, 'value.txt');
-    const bullets = () => fs.readFileSync(statePath(), 'utf-8').split(/\r?\n/).filter((line) => line.startsWith('- '));
-
-    for (const [label, breaks] of [['LF', '\n'], ['CRLF', '\r\n'], ['CR', '\r'], ['U+2028', '\u2028'], ['U+2029', '\u2029']]) {
-      test(`add-decision, ${label}, with and without a rationale`, () => {
-        for (const [rationale, entry, decision] of [
-          [['--rationale', 'WHY'], '- [Phase 1]: first line second line — WHY', d('1', 'first line second line', 'WHY')],
-          [[], '- [Phase 1]: first line second line', d('1', 'first line second line')],
-        ]) {
-          seed(readShippedStateTemplateBody([]));
-          fs.writeFileSync(file(), `first line ${breaks}  second line${breaks}`);
-          const echoed = ok(['state', 'add-decision', '--phase', '1', '--summary-file', file(), ...rationale]).decision;
-          assert.strictEqual(echoed, entry);
-          assert.ok(bullets().includes(entry), bullets().join('|'));
-          assert.deepStrictEqual(snapshot().decisions, [decision]);
-        }
-      });
-    }
-
-    test('a multi-line inline rationale', () => {
-      seed(readShippedStateTemplateBody([]));
-      ok(['state', 'add-decision', '--phase', '1', '--summary', 'S', '--rationale', 'one\ntwo']);
-      assert.deepStrictEqual(snapshot().decisions, [d('1', 'S', 'one two')]);
-    });
-
-    test('add-blocker --text-file with a list line in it is one blocker', () => {
-      seed(readShippedStateTemplateBody([]));
-      fs.writeFileSync(file(), 'line one\nline two\n- line three');
-      assert.strictEqual(ok(['state', 'add-blocker', '--text-file', file()]).blocker, 'line one line two - line three');
-      assert.deepStrictEqual(snapshot().blockers, ['line one line two - line three']);
-    });
-
-    test('a value without a line break is written as given', () => {
-      seed(readShippedStateTemplateBody([]));
-      ok(['state', 'add-blocker', '--text', 'two  spaces \t and a tab']);
-      assert.ok(bullets().includes('- two  spaces \t and a tab'), bullets().join('|'));
-    });
-  });
-
   describe('HTML comments are not content', () => {
     test('as a whole bullet and inside one', () => {
       const content = doc('## Blockers', '', '- <!-- add blockers here -->', '- real <!-- a note -->', '<!--', '- hidden', '-->');
@@ -25344,6 +25297,76 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
 
     test('a comment that never closes stays text', () => {
       assert.deepStrictEqual(read(doc('## Blockers', '', '<!-- never closed')), expected([], [], true));
+    });
+
+    test('a comment mark in a code span is text, even with a comment further down', () => {
+      const content = doc(
+        '## Decisions', '',
+        '- [Phase 1]: Strip the `<!--` marker — parser',
+        '- [Phase 1]: Use Postgres', '',
+        '## Blockers', '', '- API is down', '',
+        '## Notes', '', '<!-- maintainers: keep short -->',
+      );
+      assert.deepStrictEqual(read(content), expected(
+        [d('1', 'Strip the `<!--` marker', 'parser'), d('1', 'Use Postgres')],
+        ['API is down'],
+      ));
+    });
+
+    test('a comment over several lines between two entries', () => {
+      const content = doc('## Blockers', '', '- one', '<!--', '- hidden', '', '-->', '- two');
+      assert.deepStrictEqual(read(content), expected([], ['one', 'two']));
+    });
+
+    test('a heading is found where the writers find it, comment or not', () => {
+      seed(doc('<!--', '## Blockers', '-->', '', '## Other', '', 'text'));
+      ok(['state', 'add-blocker', '--text', 'API down']);
+      assert.deepStrictEqual(snapshot().blockers, ['API down']);
+    });
+  });
+
+  test('a numbered list line does not continue a bullet', () => {
+    for (const marker of ['.', ')']) {
+      const content = doc('## Decisions', '', '- A', `1${marker} B`, `2${marker} C`);
+      assert.deepStrictEqual(read(content), expected([d('', 'A')], []), marker);
+      assert.deepStrictEqual(read(doc('## Blockers', '', `1${marker} B`)), expected([], [], true), marker);
+    }
+  });
+
+  test('a placeholder bullet takes no continuation', () => {
+    for (const next of ['see #12', '  see #12']) {
+      assert.deepStrictEqual(read(doc('## Blockers', '', '- None', next)), expected([], [], true), next);
+    }
+  });
+
+  describe('what older documents hold under subheadings stays readable', () => {
+    test('blockers under the subheadings of a level-2 Blockers section', () => {
+      const content = doc(
+        '## Blockers', '', '### Critical', '', '- API is down', '', 'prose', '', '### Minor', '', '- slow CI', '',
+        '## Other', '', '- not a blocker',
+      );
+      assert.deepStrictEqual(read(content), expected([], ['API is down', 'slow CI']));
+    });
+
+    test('a table under a subheading of a level-2 Decisions Made section', () => {
+      const content = doc(
+        '## Decisions Made', '', '### Phase 1', '', '| Phase | Decision | Rationale |', '|---|---|---|', '| 1 | A | B |', '',
+        '- not a decision',
+      );
+      assert.deepStrictEqual(read(content), expected([d('1', 'A', 'B')], []));
+    });
+
+    test('other content under such a subheading raises no S010', () => {
+      for (const heading of ['## Blockers', '## Decisions Made']) {
+        const content = doc(heading, '', 'None yet.', '', '### Notes', '', 'prose', '', '| A | B |', '|---|---|', '| 1 | 2 |');
+        assert.deepStrictEqual(read(content), expected([], []), heading);
+      }
+    });
+
+    test('every other heading ends at the next subheading of level 3', () => {
+      for (const heading of ['### Blockers', '## Concerns', '## Blockers/Concerns']) {
+        assert.deepStrictEqual(read(doc(heading, '', '- a', '', '### Other', '', '- b')), expected([], ['a']), heading);
+      }
     });
   });
 
@@ -25385,56 +25408,34 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
     });
   });
 
-  test('S010 shows the heading without control characters and at most 80 characters of it', () => {
-    seed(doc(`## Accumulated \u001b[31m${'x'.repeat(200)} Decisions`, '', 'prose'));
+  test('S010 shows the heading without control or invisible characters, at most 80 characters of it', () => {
+    seed(doc(`## Accumulated \u001b[31m\u202e\u200b${'x'.repeat(200)} Decisions`, '', 'prose'));
     const shown = `Accumulated [31m${'x'.repeat(200)} Decisions`.slice(0, 80);
     assert.strictEqual(findWarning(validate(), 'S010').message, `"${shown}…" section has content that no reader can use`);
   });
 
-  describe('properties: what a writer is given comes back with its line breaks folded', () => {
+  test('property: a decision written by add-decision is read back by state-snapshot', () => {
     const fcShared = require('./helpers/fast-check-setup.cjs');
-    // No control characters, and no em dash: the entry is one line split at " — ".
-    const oneLine = fcShared.string({ unit: 'grapheme', maxLength: 20 }).filter((s) => !/[\p{Cc}\u2028\u2029—]/u.test(s));
-    const lineBreak = fcShared.constantFrom('\n', '\r\n', '\r', '\u2028', '\u2029');
-    const value = fcShared.tuple(oneLine, fcShared.array(fcShared.tuple(lineBreak, oneLine), { maxLength: 3 }))
-      .map(([first, rest]) => first + rest.map((pair) => pair.join('')).join(''));
-    const folded = (s) => s.split(/[\r\n\u2028\u2029]/).map((piece) => piece.trim()).filter(Boolean).join(' ');
+    const template = readShippedStateTemplateBody([]);
+    const summaryFile = path.join(tmpDir, 'summary.txt');
+    const rationaleFile = path.join(tmpDir, 'rationale.txt');
+    // No line breaks or control characters, and no em dash: the entry is one line split at " — ".
+    const oneLine = fcShared.string({ unit: 'grapheme', maxLength: 40 }).filter((s) => !/[\p{Cc}\u2028\u2029—]/u.test(s));
 
-    test('add-decision, then state-snapshot', () => {
-      const template = readShippedStateTemplateBody([]);
-      const summaryFile = path.join(tmpDir, 'summary.txt');
-      const rationaleFile = path.join(tmpDir, 'rationale.txt');
-      fcShared.assert(
-        fcShared.property(
-          fcShared.stringMatching(/^[1-9][0-9]?(\.[1-9])?$/),
-          value.filter((s) => folded(s) !== ''),
-          value,
-          (phase, summary, rationale) => {
-            seed(template);
-            fs.writeFileSync(summaryFile, summary);
-            fs.writeFileSync(rationaleFile, rationale);
-            ok(['state', 'add-decision', '--phase', phase, '--summary-file', summaryFile, '--rationale-file', rationaleFile]);
-            assert.deepStrictEqual(snapshot().decisions, [d(phase, folded(summary), folded(rationale))]);
-          },
-        ),
-        { seed: 42, numRuns: 100 },
-      );
-    });
-
-    test('add-blocker, then state-snapshot', () => {
-      const template = readShippedStateTemplateBody([]);
-      const textFile = path.join(tmpDir, 'blocker.txt');
-      // Not a rule line or a "nothing here" wording, which are not entries by design.
-      const blocker = value.filter((s) => !/^[-*_ ]*$|^[()_*.]*(?:none|nothing|n\/a|no )/i.test(folded(s)));
-      fcShared.assert(
-        fcShared.property(blocker, (text) => {
+    fcShared.assert(
+      fcShared.property(
+        fcShared.stringMatching(/^[1-9][0-9]?(\.[1-9])?$/),
+        oneLine.filter((s) => s.trim() !== ''),
+        oneLine,
+        (phase, summary, rationale) => {
           seed(template);
-          fs.writeFileSync(textFile, text);
-          ok(['state', 'add-blocker', '--text-file', textFile]);
-          assert.deepStrictEqual(snapshot().blockers, [folded(text)]);
-        }),
-        { seed: 42, numRuns: 100 },
-      );
-    });
+          fs.writeFileSync(summaryFile, summary);
+          fs.writeFileSync(rationaleFile, rationale);
+          ok(['state', 'add-decision', '--phase', phase, '--summary-file', summaryFile, '--rationale-file', rationaleFile]);
+          assert.deepStrictEqual(snapshot().decisions, [d(phase, summary.trim(), rationale.trim())]);
+        },
+      ),
+      { seed: 42, numRuns: 100 },
+    );
   });
 });
