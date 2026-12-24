@@ -2315,7 +2315,7 @@ ${sweep}
     assert.notEqual(resA.status, 0, 'Case A: cleanup-wave must block unmarked missing entry');
     const jsonA = JSON.parse(resA.stdout);
     assert.equal(jsonA.ok, false);
-    assert.equal(jsonA.entries[0].reason, 'branch_mismatch');
+    assert.equal(jsonA.result.entries[0].reason, 'branch_mismatch');
     assert.ok(fs.existsSync(manifestA), 'Case A: manifest must be preserved');
     assert.ok(gitOrThrow(['branch', '--list', 'worktree-agent-real'], { cwd: repo }).trim(), 'Case A: real branch untouched');
 
@@ -2346,7 +2346,7 @@ ${sweep}
     assert.notEqual(resB.status, 0, 'Case B: cleanup-wave must block manually deleted unmerged branch');
     const jsonB = JSON.parse(resB.stdout);
     assert.equal(jsonB.ok, false);
-    assert.equal(jsonB.entries[0].reason, 'branch_mismatch');
+    assert.equal(jsonB.result.entries[0].reason, 'branch_mismatch');
     assert.ok(fs.existsSync(manifestB), 'Case B: manifest must be preserved');
 
     const tailB = runCleanupTail(root, repo, manifestB, cleanupTailBash);
@@ -2384,9 +2384,9 @@ ${sweep}
     assert.equal(secondPass.status, 0, `retry must succeed: ${secondPass.stderr}`);
     const retryJson = JSON.parse(secondPass.stdout);
     assert.equal(retryJson.ok, true);
-    assert.equal(retryJson.entries[0].status, 'merged_removed');
-    assert.equal(retryJson.entries[0].reason, 'already_clean');
-    assert.equal(retryJson.entries[1].status, 'merged_removed');
+    assert.equal(retryJson.result.entries[0].status, 'merged_removed');
+    assert.equal(retryJson.result.entries[0].reason, 'already_clean');
+    assert.equal(retryJson.result.entries[1].status, 'merged_removed');
     assert.equal(retryJson.manifest_unlinked, true);
     assert.equal(fs.existsSync(manifestRetry), false);
   });

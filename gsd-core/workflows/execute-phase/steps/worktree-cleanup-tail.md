@@ -131,7 +131,7 @@ try {
     }
   }
   if (!changed) process.exit(0);
-  const tmp = path.join(path.dirname(p), `.wave-manifest-merge-${process.pid}-${crypto.randomBytes(6).toString("hex")}.tmp`);
+  const tmp = path.join(path.dirname(p), ".wave-manifest-merge-" + process.pid + "-" + crypto.randomBytes(6).toString("hex") + ".tmp");
   try {
     fs.writeFileSync(tmp, JSON.stringify(j, null, 2) + "\n", { encoding: "utf8", flag: "wx" });
     fs.renameSync(tmp, p);
