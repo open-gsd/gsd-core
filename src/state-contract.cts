@@ -363,7 +363,7 @@ function buildPhases(ctx: ProjectContext, paths: { roadmap: string; state: strin
     const tables = roadmapProgressTables(content);
     if (tables.length > 0) {
       let phaseNaming: unknown = null;
-      try { phaseNaming = owners().loadConfig(ctx).phase_naming; } catch { /* unreadable config: declared ids only */ }
+      try { phaseNaming = owners().loadConfig(ctx, { persist: false, quiet: true }).phase_naming; } catch { /* unreadable config: declared ids only */ }
       return phasesFromProgressTable(tables.flatMap((t) => t.rows), convention, owners().customPhaseIdTest(content, phaseNaming));
     }
     return phasesFromChecklist(content, ctx, paths.state, convention);

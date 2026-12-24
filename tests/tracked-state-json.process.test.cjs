@@ -1350,6 +1350,18 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
     }
   });
 
+  test('publishReadsTheConfigWithoutRewritingIt', (t) => {
+    const tmpDir = createTempGitProject();
+    t.after(() => cleanup(tmpDir));
+    const planning = path.join(tmpDir, '.planning');
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '## Progress\n\n| Phase | Plans Complete | Status | Completed |\n|---|---|---|---|\n| 1. A | 0/1 | Planned | - |\n');
+    // A legacy key: a persisting read normalizes it and writes the file back.
+    const config = JSON.stringify({ branching_strategy: 'phase' });
+    fs.writeFileSync(path.join(planning, 'config.json'), config);
+    publishStateContract(stubProjectContext(tmpDir));
+    assert.strictEqual(fs.readFileSync(path.join(planning, 'config.json'), 'utf8'), config);
+  });
+
   test('preTrackedCopyIsMigratedOnceAndStaged', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
