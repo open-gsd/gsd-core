@@ -74,7 +74,7 @@ function auditReport(md) {
   const unfenced = collectSection(md, (h) => h.text === 'Open Work', { stripFences: true }).body;
   const exposed = ['gate_message', 'details'].filter((f) => unfenced.includes(`{${f}}`));
   if (exposed.length > 0) return `${exposed.join(', ')} sit outside a code fence in the Open Work section`;
-  return successCriteria(md).some((l) => ['ship:pre', 'gaps_found'].every((token) => codeSpans(l).includes(token))) || 'a success criterion must tie the ship:pre listing to gaps_found';
+  return successCriteria(md).some((l) => ['ship:pre', 'gaps_found', 'not_check_predicate'].every((token) => codeSpans(l).includes(token))) || 'a success criterion must tie the ship:pre listing to gaps_found and exempt not_check_predicate';
 }
 
 module.exports = {

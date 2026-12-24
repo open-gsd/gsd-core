@@ -505,7 +505,7 @@ Cross-phase audit of all outstanding UAT and verification items.
 
 ### `/gsd-audit-milestone`
 
-Verify milestone met its definition of done. Its open-work step runs `milestone complete --dry-run --check-gates`, which executes each active capability's blocking `ship:pre` gate command once per milestone phase when the phases are readable; a gate it refuses on (`would_refuse`) or skipped (`gate_warnings`) keeps the audit from `passed`.
+Verify milestone met its definition of done. Its open-work step runs `milestone complete --dry-run --check-gates`, which executes each active capability's blocking `ship:pre` gate command once per milestone phase when the phases are readable; a gate it refuses on (`would_refuse`) or skipped (`gate_warnings`) keeps the audit from `passed`. A `check.query` gate (`not_check_predicate`) is only a warning: the audit lists it, and it alone does not keep the audit from `passed`.
 
 **Prerequisites:** All phases executed
 **Produces:** Audit report with gap analysis
