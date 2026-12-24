@@ -164,7 +164,7 @@ A valid point is necessary but not sufficient: each host workflow decides, per p
 | `execute:post` | Execute | After the execute phase completes |
 | `verify:pre` | Verify | Before the verify step executes |
 | `verify:post` | Verify | After the verify step completes |
-| `code-review:post` | Verify | Once per write of the code-review disposition ledger, after `<NN>-REVIEW-DISPOSITION.md` is written |
+| `code-review:post` | Code review | Once per write of the code-review disposition ledger, after `<NN>-REVIEW-DISPOSITION.md` is written |
 | `ship:pre` | Ship | Before the ship step executes |
 | `ship:post` | Ship | After the ship step completes |
 | `review:pre` | Review | While `/gsd-review` assembles the one prompt every external reviewer lane reads |
