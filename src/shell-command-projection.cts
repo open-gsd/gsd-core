@@ -732,6 +732,8 @@ export function execGit(args: string[], opts: { cwd?: string; env?: Record<strin
     ...readOnlyGitEnv(),
     GIT_TERMINAL_PROMPT: '0',
     GCM_INTERACTIVE: 'never',
+    // `check-ignore` exits 128 under an inherited GIT_LITERAL_PATHSPECS=1 (#5505), and it takes no pathspec magic to protect.
+    ...(args[0] === 'check-ignore' ? { GIT_LITERAL_PATHSPECS: '0' } : {}),
     ...(opts.env || {}),
   };
   const result = childProcess.spawnSync('git', args, {

@@ -617,13 +617,22 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     assert.strictEqual(git(clone, 'status', '--porcelain'), '');
   });
 
+  test('aParentsLiteralPathspecsSettingStillHidesTheCopy', (t) => {
+    const { tmpDir } = boundary(t, { noBoundary: true });
+    setEnvForTest(t, { GIT_LITERAL_PATHSPECS: '1' });
+    assert.ok(runGsdTools(BEGIN, tmpDir).success);
+    assert.ok(readExclude(tmpDir).includes('/.planning/state.json'), 'the copy is hidden');
+  });
+
   test('aBoundaryHidesTheUntrackedCopiesOfTheOtherScopes', (t) => {
     const { tmpDir } = boundary(t, { wsName: 'a', noBoundary: true });
-    fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams', 'b'), { recursive: true });
-    for (const rel of ['state.json', 'workstreams/b/state.json']) fs.writeFileSync(path.join(tmpDir, '.planning', rel), '{}\n');
+    for (const ws of ['b', 'c']) fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams', ws), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'workstreams', 'c', 'config.json'), '{"commit_docs": false}\n');
+    for (const rel of ['state.json', 'workstreams/b/state.json', 'workstreams/c/state.json']) fs.writeFileSync(path.join(tmpDir, '.planning', rel), '{}\n');
     assert.ok(runGsdTools([...BEGIN, '--ws', 'a'], tmpDir).success);
     assert.ok(isIgnored(tmpDir, '.planning/state.json'), 'the root copy is hidden');
     assert.ok(isIgnored(tmpDir, '.planning/workstreams/b/state.json'), 'the sibling copy is hidden');
+    assert.ok(!isIgnored(tmpDir, '.planning/workstreams/c/state.json'), 'the opted-out copy is left alone');
   });
 
   test('anIgnoredRuleFileBlocksNeitherTheProjectCommitNorTheMigration', (t) => {
