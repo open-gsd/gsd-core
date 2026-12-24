@@ -2258,13 +2258,18 @@ describe('blankFencedCode', () => {
     }));
   });
 
-  test('closedOnly leaves a fence that is never closed visible', () => {
-    const content = ['a', '```', 'b', '```', '```', 'c'].join('\n');
-    assert.equal(blankFencedCode(content, { closedOnly: true }), ['a', '   ', ' ', '   ', '```', 'c'].join('\n'));
-    assert.equal(blankFencedCode(content), ['a', '   ', ' ', '   ', '   ', ' '].join('\n'));
-  });
-
   test('a non-string input gives an empty string', () => {
     assert.equal(blankFencedCode(undefined), '');
+  });
+});
+
+// #7265: the progress-table writer edits around closed fences only.
+describe('maskFences closedOnly', () => {
+  test('masks a closed fence and leaves one that is never closed visible', () => {
+    const content = ['a', '```', 'in-fence', '```', '```', 'below'].join('\n');
+    const mask = maskFences(content, { closedOnly: true });
+    assert.ok(!mask.masked.includes('in-fence'));
+    assert.ok(mask.masked.endsWith('```\nbelow'));
+    assert.equal(mask.restore(mask.masked), content);
   });
 });

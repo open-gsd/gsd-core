@@ -214,13 +214,11 @@ export function stripFencedCode(content: string): StripFencedResult {
  * delimiter lines included, is spaces; `\r` and `\n` stay. A reader that scans
  * the copy gets offsets that are valid in the original. It hides the lines
  * `stripFencedCode` removes: an unclosed fence hides everything to the end.
- * With `closedOnly`, an unclosed fence hides nothing.
  */
-export function blankFencedCode(content: string, { closedOnly = false }: { closedOnly?: boolean } = {}): string {
+export function blankFencedCode(content: string): string {
   if (typeof content !== 'string') return '';
   const lines = content.split('\n');
   for (const block of scanFencedBlocks(lines)) {
-    if (closedOnly && block.closeLineIdx === -1) continue;
     const end = block.closeLineIdx === -1 ? lines.length - 1 : block.closeLineIdx;
     for (let i = block.openLineIdx; i <= end; i++) lines[i] = lines[i].replace(/[^\r]/g, ' ');
   }
@@ -1172,12 +1170,13 @@ export interface FenceMask {
  * `restore` splices the blocks back byte-for-byte (CRLF included — the original line text is kept).
  * The fence grammar is `scanFencedBlocks`' (the one every reader here uses), and an unterminated
  * fence masks to the end of the content, as `stripFencedCode` treats it.
+ * With `closedOnly` (#7265), a fence that is never closed stays visible.
  */
-export function maskFences(content: string): FenceMask {
+export function maskFences(content: string, { closedOnly = false }: { closedOnly?: boolean } = {}): FenceMask {
   const identity: FenceMask = { masked: content, restore: (edited) => edited };
   if (typeof content !== 'string' || content.length === 0) return identity;
   const lines = content.split('\n');
-  const blocks = scanFencedBlocks(lines);
+  const blocks = scanFencedBlocks(lines).filter((block) => !closedOnly || block.closeLineIdx !== -1);
   if (blocks.length === 0) return identity;
   let nonce = 0;
   while (content.includes(`<!-- gsd-masked-fence-${nonce}-`)) nonce += 1;
