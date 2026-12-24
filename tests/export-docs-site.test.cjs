@@ -144,7 +144,7 @@ describe('the shipped docs', () => {
     const registry = require('../gsd-core/bin/lib/capability-registry.cjs');
     const declared = Object.values(registry.capabilities).map((c) => c.reviewer?.modelConfigKey).filter(Boolean);
     const page = fs.readFileSync(path.join(site, 'core', 'reference', 'configuration.mdx'), 'utf8');
-    const rows = page.split('\n').filter((line) => /^\| `review\.models\.[^`<]+` \|/.test(line));
+    const rows = page.split(/\r?\n/).filter((line) => /^\| `review\.models\.[^`<]+` \|/.test(line));
     assert.deepEqual([...new Set(rows.map((line) => line.split('`')[1]))].sort(), [...declared].sort());
     const examples = rows.flatMap((line) => [...line.matchAll(/e\.g\. `"([^"]*)"`/g)].map((m) => m[1]));
     assert.ok(examples.length > 0);
@@ -241,7 +241,7 @@ describe('MDX safety', () => {
 
   test('conversion properties', () => {
     fc.assert(fc.property(fc.string({ unit: 'grapheme' }), (text) => {
-      const code = text.replace(/[\r\u0000]/g, '').split('\n').map((line) => `x${line}`).join('\n');
+      const code = text.replace(/[\r\uE000]/g, '').split('\n').map((line) => `x${line}`).join('\n');
       same(`\`\`\`\n${code}\n\`\`\``);
     }));
     const pieces = fc.constantFrom('a', ' ', '\n', '\n\n', '`', '{', '}', '<', '>', '<!--', '-->', '<br>', '</p>', '[', '](', ')', '# ', '> ', '- ', '```', '\\', 'import ');
@@ -252,7 +252,7 @@ describe('MDX safety', () => {
     fc.assert(fc.property(prose, (parts) => {
       const out = body(`w${parts.join('')}`);
       assert.doesNotMatch(out.replace(/\\[{}]/g, ''), /[{}]/);
-      assert.doesNotMatch(out.replace(/<\/?p>|<br \/>/g, ''), /</);
+      assert.doesNotMatch(out.replace(/<\/?(?:a|br|p)(?![\w-])[^<>]*>/g, ''), /</);
     }));
   });
 

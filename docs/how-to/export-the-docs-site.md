@@ -1,0 +1,52 @@
+# How to export the docs to the published site
+
+This page is for maintainers. `scripts/export-docs-site.cjs` turns the user-facing pages in `docs/` into the GSD Core pages of docs.opengsd.net. The site keeps its own `introduction` and `quickstart` pages; every other GSD Core page comes from here. Running the export from the site repository automatically is tracked in [#3655](https://github.com/open-gsd/gsd-core/issues/3655) and is not live yet.
+
+## Check that the docs can be exported
+
+```bash
+node scripts/export-docs-site.cjs --check
+```
+
+It converts every page and writes nothing. Exit 0 means the docs can be exported, exit 1 lists the violations, and exit 2 means the command was used wrongly. Add `--json` to get the violations as data. `npm run lint:ci` runs this check.
+
+## Export into a site checkout
+
+Export the docs of the latest release, not of `next`:
+
+```bash
+node scripts/export-docs-site.cjs --docs <gsd-core release checkout>/docs --out <site checkout>
+```
+
+`--out` must hold a `docs.json`. The export owns `core/navigation.json`, `core/redirects.json` and the pages under `core/` that carry the "Generated from" comment. It deletes a generated page whose source is gone, and it never touches a file without that comment. `--ref <name>` sets the branch or tag that links to unexported files point at; the default is `main`.
+
+If there is any violation, nothing is written.
+
+## Read a violation
+
+Each line names the file, the line number when there is one, and the kind:
+
+| Kind | What it means | What to do |
+|------|---------------|------------|
+| `link_target_missing` | A relative link names a file that does not exist | Fix the path |
+| `link_anchor_missing` | A link names a heading that does not exist | Point it at the current heading, or drop the anchor |
+| `fence_unclosed` | A code fence is never closed | Close it |
+| `title_missing` | The page has no `# ` heading | Add one |
+| `title_duplicate` | The page has two `# ` headings | Make the second a `## ` heading |
+| `indented_code` | A block is indented by four spaces, which the site shows as prose | Use a code fence |
+| `config_entry_stale` | The exclude or redirect list names a page that is gone (`--check` only) | Edit `scripts/export-docs-site.config.json` |
+| `not_regular_file` | A symlink or other special file is where a page should be | Replace it with a real file |
+| `route_collision` | Two pages would get the same address | Rename one |
+| `target_not_generated` | The site has a hand-made file where a page would be written | Move or delete the file in the site repository |
+
+## Leave a page out
+
+A new page is exported without registration. To keep a contributor-only page off the site, add it to `exclude` in `scripts/export-docs-site.config.json`, with its path under `docs/` and a one-line reason. Links to it then go to GitHub.
+
+## Allow broken links
+
+```bash
+node scripts/export-docs-site.cjs --docs <dir> --out <site> --allow-broken-links
+```
+
+This reports missing targets and anchors without failing: a dead link becomes plain text, and a dead anchor is dropped from the link. Use it only to export a release that predates this check. When the released docs pass, stop using it.
