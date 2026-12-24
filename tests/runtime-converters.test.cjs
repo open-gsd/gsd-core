@@ -1793,6 +1793,11 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
       }
     });
 
+    // settings.md's current-value read: bare (no --default, no fallback, so absence is
+    // empty output) and aimed at the active workstream's config (#7417).
+    const SETTINGS_WT_READ =
+      'USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)';
+
     test('the isolation read is runtime-neutral — no per-runtime stamping rewrites it', () => {
       // inspect-dispatch-isolation resolves the runtime internally and fail-closes,
       // so unlike the #1521 runtime read it must survive every emit byte-identical.
@@ -1813,7 +1818,7 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
         // pre-selection rule would go dead on that runtime.
         const settingsOut = conversion._applyRuntimeRewrites(readWorkflow('settings.md'), rt, `$HOME/.${rt}/`, true, undefined);
         assert.ok(
-          settingsOut.includes('USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null)'),
+          settingsOut.includes(SETTINGS_WT_READ),
           `${rt}/settings.md: the bare tri-state worktrees read must survive per-runtime stamping byte-identical`,
         );
       }
@@ -1840,7 +1845,7 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
       // "pre-select Leave unchanged only when absent" rule dead there. The bare
       // read signals absence as empty output and matches no stamp pattern.
       assert.ok(
-        src.includes('USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null)'),
+        src.includes(SETTINGS_WT_READ),
         'settings.md: current worktrees value must use the bare tri-state read (empty = absent)',
       );
       assert.ok(

@@ -1088,14 +1088,14 @@ describe('config-new-project — refuses what config-set refuses (#5268)', () =>
       assert.strictEqual(out.config.mode, 'yolo');
       assert.strictEqual(out.config.workflow.research, false);
 
-      // The preview is the config a real run then writes. Secret keys are
-      // masked in CLI output, so they are compared as masked.
+      // The preview is the config a real run then writes. A key field with no
+      // key in it is a boolean switch and prints as it is (#7417): a mask would
+      // make it look set. The secret-choice test below covers a field holding a key.
       const created = newProject([choices], dir);
       assert.ok(created.success, `Command failed: ${created.error}`);
       const written = readProjectConfig(dir);
       for (const secretKey of ['brave_search', 'firecrawl', 'exa_search']) {
-        assert.strictEqual(out.config[secretKey], '****');
-        written[secretKey] = '****';
+        assert.strictEqual(typeof written[secretKey], 'boolean');
       }
       assert.deepStrictEqual(out.config, written);
     });
