@@ -1167,7 +1167,9 @@ function readStateSectionEntries<T>(
   // Headings come from the raw text, as in the writers. Fences are masked first, so a comment
   // mark in one is text; both keep the line numbers.
   const headings = new Map(tokenizeHeadings(body).map((h) => [h.line, h]));
-  const visible = blankBlockComments(maskFencedLines(body).split('\n'), headings);
+  const masked = maskFencedLines(body).split('\n');
+  const lastClose = masked.map((line) => line.includes('-->')).lastIndexOf(true);
+  const visible = blankBlockComments(masked, headings);
   const otherKind: StateEntryKind = kind === 'decisions' ? 'blockers' : 'decisions';
   const entries: T[] = [];
   let unreadable: string | null = null;
@@ -1248,8 +1250,8 @@ function readStateSectionEntries<T>(
       if (item !== null) item.gap = true;
       return;
     }
-    // A thematic break, or what is left of a comment that closes after a heading.
-    if (text === '-->' || /^([-*_])(?:[ \t]*\1){2,}$/.test(text)) {
+    // A thematic break, or a mark of a comment that closes after a heading.
+    if (text === '-->' || (text === '<!--' && index < lastClose) || /^([-*_])(?:[ \t]*\1){2,}$/.test(text)) {
       flush();
       return;
     }
