@@ -1275,6 +1275,32 @@ function unsummarizedPlansForPositionPhase(
   return scanOutstanding(phasesDir, retry.matches[0]);
 }
 
+/**
+ * The phase id `## Current Position` names; the milestone-lock checks compare the claim against it.
+ * `executingOnly` (#6996): null unless the `Phase:` line carries the `— EXECUTING` marker, which
+ * begin-phase writes and advance-plan keeps. Phase completion rewrites the line without it, except when
+ * a `**Current Phase:**` field takes that write: the line then keeps the marker of a finished phase. So the
+ * marker is stale (null) when that field exists and names another phase. Under custom naming an id is returned
+ * as it is spelled (`pay-01`), not the digits the prose parser would pick out of an unlisted spelling.
+ */
+function readPositionPhase(ctx: ProjectContext, content: string, executingOnly = false): string | null {
+  const body = stripFrontmatter(content);
+  const scope = matchCurrentPositionSection(body) ?? body;
+  const line = stateExtractField(scope, 'Phase');
+  if (executingOnly && !stateTransitionMod.hasExecutingMarker(line ?? '')) return null;
+  const directoryContext = phaseDirectoryOptions(ctx);
+  const idOf = (value: string | null): string | null => {
+    const { phase } = parseProsePhaseField(value, resolvePhaseIdConvention(ctx), directoryContext);
+    if (!executingOnly || phase === null) return phase;
+    const token = String(value).trim().replace(/^Phase[ \t]+/i, '').split(/[ \t:]/, 1)[0];
+    return phaseIdMod.customPhaseQuery(token, directoryContext) ? token : phase;
+  };
+  const id = idOf(line);
+  if (!executingOnly || id === null) return id;
+  const current = idOf(stateExtractField(body, 'Current Phase'));
+  return current !== null && phaseIdMod.comparePhaseNum(current, id, directoryContext) !== 0 ? null : id;
+}
+
 function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStateAdvancePlan');
   const statePath = planningPaths(ctx).state;
@@ -1317,9 +1343,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     // claim: a mismatch means another session moved the single-slot position
     // away from the claimed phase (the #3311 flip) and must be surfaced, not
     // silently absorbed.
-    const body = stripFrontmatter(content);
-    const positionScope = matchCurrentPositionSection(body) ?? body;
-    const positionPhase = parseProsePhaseField(stateExtractField(positionScope, 'Phase'), resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx)).phase;
+    const positionPhase = readPositionPhase(ctx, content);
     // #4093: a Current Position section with ZERO labeled fields has no
     // `Phase:` line either; frontmatter `current_phase` is the documented
     // survivor of body drift (the reporter's document still carried it, and
@@ -1332,7 +1356,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     }
     positionPhaseRef.value = positionPhase ?? fmPhase;
     if (positionPhase !== null) {
-      milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase);
+      milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase, undefined, phaseDirectoryOptions(ctx));
       if (milestoneConflict) {
         milestoneLockMod.warnMilestoneConflict(milestoneConflict, 'state.advance-plan');
       }
@@ -6508,7 +6532,7 @@ function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | 
     } catch (err) {
       return refusePlansNoLine(err);
     }
-    milestoneConflict = milestoneLockMod.claimMilestonePhase(ctx, String(phaseNumber));
+    milestoneConflict = milestoneLockMod.claimMilestonePhase(ctx, String(phaseNumber), undefined, phaseDirectoryOptions(ctx));
     if (milestoneConflict) {
       milestoneLockMod.warnMilestoneConflict(milestoneConflict, `state.begin-phase ${phaseNumber}`);
     }
@@ -8780,6 +8804,7 @@ export = {
   // FIELD_CLASSIFICATION, exposed so a parity test can pin that every
   // `preserve-when-unchanged` row has a label here.
   _FRONTMATTER_KEY_TO_BODY_LABEL: FRONTMATTER_KEY_TO_BODY_LABEL,
+  readPositionPhase,
   // Test seam (ADR-3473 §8.7, #3872): the transaction diff and its pure
   // building blocks, exposed so the ~15 boundary/hostile/property rows in
   // the test matrix (dotted-path resolution, prototype-pollution safety,
