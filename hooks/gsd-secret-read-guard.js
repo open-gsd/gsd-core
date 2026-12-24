@@ -2152,14 +2152,23 @@ function ansiCTagWord(str, i, shell) {
 // list (a comment, an array literal, arithmetic, an extended-glob group,
 // `[[ ]]`) is passed over without reading keywords in it: a phantom `case`
 // there would swallow the real `)` and hide what follows.
-function scanCommandParenClose(str, i, ctx) {
+// With `known`, a Map, the span is bash 5.3's `${ cmd; }` (#5518): it ends at the first `}` where a command can start that
+// closes no group, and -1 is returned when none does. `known` holds that end for each state an earlier call on the text
+// passed outside any paren, group or heredoc, so many openers cost one walk, not one each.
+function scanCommandParenClose(str, i, ctx, known = null) {
   let depth = 1;
   // Heredocs this span's own commands opened. Their bodies start at this
   // span's next newline; a span nested here never reads them, and any still
   // waiting when the span closes become orphans (see afterNewline).
   const heredocTags = [];
   const frames = [];
-  const close = (at) => {
+  const passed = [];
+  const close = (at, isBrace = false) => {
+    if (known !== null) {
+      const end = isBrace ? at : -1;
+      for (const state of passed) known.set(state, end);
+      return end;
+    }
     for (const tag of heredocTags) ctx.orphans.push(tag);
     return at;
   };
@@ -2242,6 +2251,15 @@ function scanCommandParenClose(str, i, ctx) {
   while (i < str.length) {
     spanStep(1);
     const ch = str[i];
+    if (known !== null && depth === 1 && braces === 0 && !cond && !frames.length) {
+      if (ch === '}' && word === null && reservedOk('}')) return close(i, true);
+      if (!heredocTags.length && !ctx.orphans.length && (word === null || (word.quoted && !word.lit))) {
+        const state = `${i} ${last} ${prev} ${word === null}`;
+        const end = known.get(state);
+        if (end !== undefined) return close(end, end !== -1);
+        passed.push(state);
+      }
+    }
     // bash deletes a backslash-newline before it reads a token, so it is no
     // word and leaves the word around it whole.
     if (ch === '\\' && str[i + 1] === '\n') { i += 2; continue; }
@@ -3254,78 +3272,36 @@ function braceSequenceValues({ letters, quote, from, to, by, width, count }) {
   return values;
 }
 
-// #5518: bash 5.3 runs the command of `${ cmd; }` and `${| cmd; }` in the current shell; every other shell refuses the text.
+// #5518: bash 5.3 runs the command of `${ cmd; }` and `${| cmd; }` in the current shell, as ksh93 does the first.
 // The scans run once more with `funsubs` set when one met such an opener (funsubSeen), and tokenize then reads each as the
 // `$( )` it is to this guard. The scans before that read the text as they always did, so nothing they deny is allowed.
 const FUNSUB_RE = /\$(?:\\\n)*\{(?:\\\n)*[ \t\n|]/;
-let funsubs = false;
+let funsubs = null; // while that scan runs, the texts already rewritten: each is met by several readings
 let funsubSeen = false;
 
 // `str` with each function substitution written as `$( )`, last one first, so one inside another is a `$( )` by the time
-// funsubClose steps over it. A `$` that is escaped, or paired as `$$` (the PID), opens none.
+// the reader steps over it. A `$` that is escaped, or paired as `$$` (the PID), opens none.
 function funsubsAsSubstitutions(str) {
-  let out = str;
+  let out = funsubs.get(str);
+  if (out !== undefined) return out;
+  out = str;
+  const known = new Map();
   for (let i = str.lastIndexOf('{'); i > 0; i = str.lastIndexOf('{', i - 1)) {
     let end = i;
     while (str[end - 1] === '\n' && str[end - 2] === '\\') end -= 2;
     let dollars = 0;
     while (str[end - 1 - dollars] === '$') dollars++;
-    let slashes = 0;
-    while (str[end - 1 - dollars - slashes] === '\\') slashes++;
-    if ((dollars - (slashes % 2)) % 2 !== 1) continue;
+    if (dollars === 0 || (dollars - (escapedAt(str, end - dollars) ? 1 : 0)) % 2 !== 1) continue;
     const first = afterContinuations(str, i + 1);
     if (!' \t\n|'.includes(str[first] ?? '}')) continue;
-    const close = funsubClose(out, str[first] === '|' ? first + 1 : first);
+    chargeReader(str.length >> 6); // the copy below, and any jump to the end of the text the reader does not count
+    const close = scanCommandParenClose(out, str[first] === '|' ? first + 1 : first, { orphans: [], depth: 0, reading: 'bash' }, known);
     if (close === -1) continue;
-    chargeReader(out.length);
     const gap = str[first] === '|' ? ' ' : str[first];
     out = `${out.slice(0, i)}(${out.slice(i + 1, first)}${gap}${out.slice(first + 1, close)})${out.slice(close + 1)}`;
   }
+  funsubs.set(str, out);
   return out;
-}
-
-// Words after which bash still reads a reserved word, so a `{` opens a group and a `}` closes one.
-const FUNSUB_KEEPS_START = new Set(['{', 'if', 'then', 'elif', 'else', 'fi', 'while', 'until', 'do', 'done', 'esac', 'time', '!', 'function', ']]']);
-
-// Index of the `}` that ends the function substitution whose command starts at `i`: the first at a command's start that
-// closes no `{` group of its own. -1 when there is none, and bash then runs nothing. A heredoc body in it is read as commands.
-function funsubClose(str, i) {
-  const ctx = { orphans: [], depth: 0, reading: 'bash' };
-  let groups = 0;
-  let atStart = true;
-  while (i < str.length) {
-    spanStep(1);
-    const ch = str[i];
-    if (';&|()\n'.includes(ch)) { atStart = true; i++; continue; }
-    if (ch === ' ' || ch === '\t') { i++; continue; }
-    if (ch === '#') {
-      const newline = str.indexOf('\n', i);
-      if (newline === -1) return -1;
-      spanStep(newline - i);
-      i = newline;
-      continue;
-    }
-    if (ch === '}' && atStart) {
-      if (groups === 0) return i;
-      groups--;
-      i++;
-      continue;
-    }
-    const from = i;
-    while (i < str.length && !' \t\n;&|()'.includes(str[i])) {
-      spanStep(1);
-      const open = dollarParenAt(str, i, 'bash', false);
-      if (open !== -1) { i = readParenClose(str, open + 1, ctx) + 1; continue; }
-      if (str[i] === '$' && str[i + 1] === '{') { i = findBraceClose(str, i + 2, ctx) + 1; continue; }
-      const past = skipQuoted(str, i, ctx);
-      i = past === -1 ? i + 1 : past;
-    }
-    const word = str.slice(from, i);
-    if (atStart && word === '{') groups++;
-    // The word after `function` is a name, and the `{` after it opens the body.
-    atStart = atStart && (FUNSUB_KEEPS_START.has(word) || /(?:^|[\s;&|(){}])function[ \t]+$/.test(str.slice(Math.max(0, from - 40), from)));
-  }
-  return -1;
 }
 
 // Tokens: { kind: 'word'|'op'|'sep', text, quoted: 'none'|'single'|'double', seg }.
@@ -3336,7 +3312,7 @@ function funsubClose(str, i) {
 function tokenize(str, reading) {
   if (FUNSUB_RE.test(str)) {
     funsubSeen = true;
-    if (funsubs) str = funsubsAsSubstitutions(str);
+    if (funsubs !== null) str = funsubsAsSubstitutions(str);
   }
   const tokens = [];
   const nested = [];
@@ -7109,11 +7085,11 @@ function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudg
   funsubSeen = false;
   const hit = readFurther(command);
   if (hit !== null || !funsubSeen) return hit;
-  funsubs = true;
+  funsubs = new Map();
   try {
     return readFurther(command);
   } finally {
-    funsubs = false;
+    funsubs = null;
   }
 }
 
@@ -10193,12 +10169,12 @@ function scanBashReadings(command, budget = MAX_SCAN_CHARACTERS, separatorBudget
   funsubSeen = false;
   const plain = readBashReadings(command, spawnCheck);
   if (plain.block !== null || !funsubSeen) return plain;
-  funsubs = true;
+  funsubs = new Map();
   try {
     const again = readBashReadings(command, spawnCheck);
     return { block: again.block, threw: plain.threw || again.threw };
   } finally {
-    funsubs = false;
+    funsubs = null;
   }
 }
 
