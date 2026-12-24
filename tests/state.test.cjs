@@ -4713,11 +4713,9 @@ describe('#4243: begin-phase leaves prose lookalikes untouched, preserves unknow
     // the contract, not the YAML scalar shape.
     assert.equal(Number(progress['custom_subkey']), 77, 'custom progress subkey must survive');
     // With ROADMAP.md absent and a milestone asserted, the #3573/#4094 withhold
-    // keeps all four counters at their STORED values (pinned below) and omits
-    // percent (an unmeasured scan must not assert one, #3233). `percent` is a
-    // DECLARED derived subkey governed by that recorded semantics — unlike the
-    // custom subkey above, its absence here is the documented behavior, so this
-    // row deliberately does not pin its value in either arm.
+    // keeps all four counters at their STORED values (pinned below). No percent is
+    // computed (#3233); with all four counters unchanged the stored one stays (#7266).
+    assert.equal(Number(progress['percent']), 40, 'stored percent kept while the four counters are unchanged');
     assert.equal(Number(progress['total_phases']), 9, 'stored total_phases kept under the #3573 withhold');
     assert.equal(Number(progress['completed_phases']), 4, 'stored completed_phases kept under the #3573 withhold');
     assert.equal(Number(progress['total_plans']), 30, 'stored total_plans kept under the #3573 withhold');

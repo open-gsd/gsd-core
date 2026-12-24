@@ -4684,19 +4684,21 @@ describe('#4129: resyncing measured write ratchets the progress block', () => {
     assert.deepStrictEqual(r.postFm.progress, block);
   });
 
-  test('resyncRatchetDoesNotResurrectAWithheldPercent', () => {
-    // Derived percent ABSENT (an upstream #1761/#3217 withhold nulled it) —
-    // the merge must not recompute one over counters it was withheld for.
-    // Percent follows the derived side (the deriveProgressKeys branch's own
-    // convention) and recomputation is gated on the derived block HAVING
-    // carried one — an absent percent stays absent, exactly as the
-    // pre-#4129 wholesale replace left it.
-    const r = resyncMerge(
-      { total_phases: 5, completed_phases: 5, percent: 100 },
+  test('resyncRatchetDoesNotRecomputeAWithheldPercent', () => {
+    // Derived percent ABSENT (an upstream #1761/#3217 withhold): the merge never computes one.
+    // #7266: the STORED one stays only when all four merged counters equal the stored ones.
+    const unchanged = resyncMerge(
+      { total_phases: 5, completed_phases: 5, percent: 7 },
       { total_phases: 5, completed_phases: 2 },
     );
-    assert.strictEqual(r.postFm.progress.completed_phases, 5, 'curated completed counter survives');
-    assert.ok(!('percent' in r.postFm.progress), 'no recomputed percent may appear when the derived block carried none');
+    assert.strictEqual(unchanged.postFm.progress.completed_phases, 5, 'curated completed counter survives');
+    assert.strictEqual(unchanged.postFm.progress.percent, 7, 'the stored percent stays as stored, not recomputed');
+
+    const changed = resyncMerge(
+      { total_phases: 5, completed_phases: 5, percent: 100 },
+      { total_phases: 6, completed_phases: 2 },
+    );
+    assert.ok(!('percent' in changed.postFm.progress), 'a changed counter removes the percent');
   });
 
   test('explicitProgressFieldStillWholesaleReplacesOnMeasuredScan', () => {
@@ -5214,12 +5216,12 @@ describe('state.planned-phase progress merge on string-valued frontmatter (#5619
     }
   });
 
-  test('a withheld derived percent stays withheld (#5619)', () => {
-    const written = plannedPhaseMerge(
-      { total_plans: '2', completed_plans: '1', total_phases: '2', completed_phases: '1', percent: '50' },
-      { total_plans: '2', completed_plans: '0', total_phases: '2', completed_phases: '0' },
-    );
-    assert.equal('percent' in written, false, 'no percent is invented when the derivation withheld one');
+  test('a withheld derived percent is never computed (#5619, #7266)', () => {
+    const stored = { total_plans: '2', completed_plans: '1', total_phases: '2', completed_phases: '1', percent: '7' };
+    const unchanged = plannedPhaseMerge(stored, { total_plans: '2', completed_plans: '0', total_phases: '2', completed_phases: '0' });
+    assert.strictEqual(unchanged.percent, '7', 'counters unchanged: the stored percent stays, as spelled');
+    const changed = plannedPhaseMerge(stored, { total_plans: '3', completed_plans: '0', total_phases: '2', completed_phases: '0' });
+    assert.equal('percent' in changed, false, 'a changed counter: no percent, stored or computed');
   });
 
   test('numeric and string scalars give the same merge (#5619)', () => {
