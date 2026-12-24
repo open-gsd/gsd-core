@@ -3843,7 +3843,7 @@ function buildStateFrontmatter(
 
           let diskTotalPlans = 0;
           let diskTotalSummaries = 0;
-          const folders: { key: string; complete: boolean; reopened: boolean; fraction: number }[] = [];
+          const folders: { key: string; complete: boolean; reopened: boolean; fraction: number | null }[] = [];
 
           for (const dir of phaseDirs) {
             const phaseDir = path.join(phasesDir, dir);
@@ -3873,7 +3873,7 @@ function buildStateFrontmatter(
               complete: completion.value.complete,
               reopened: completion.value.verification.status === verificationMod.VERIFICATION_STATUS.STALE
                 && verificationMod.phaseReportSaysPassed(phaseDir, phaseConvention),
-              fraction: planCount > 0 ? Math.min(1, summaryCount / planCount) : 0,
+              fraction: planCount > 0 ? Math.min(1, summaryCount / planCount) : null,
             });
           }
           // Count phase headings from ROADMAP — single source of truth for
@@ -7732,7 +7732,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
 
   let totalDiskPlans = 0;
   let totalDiskSummaries = 0;
-  const syncFolders: { key: string; complete: boolean; reopened: boolean; fraction: number }[] = [];
+  const syncFolders: { key: string; complete: boolean; reopened: boolean; fraction: number | null }[] = [];
   let highestIncompletePhase: string | null = null;
   let _highestIncompletePhaseNum: string | null = null;
   let highestIncompletePhaseplanCount = 0;
@@ -7783,7 +7783,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
       complete: completion.value.complete,
       reopened: completion.value.verification.status === verificationMod.VERIFICATION_STATUS.STALE
         && verificationMod.phaseReportSaysPassed(dirPath, syncConvention),
-      fraction: plans > 0 ? Math.min(1, summaries / plans) : 0,
+      fraction: plans > 0 ? Math.min(1, summaries / plans) : null,
     });
 
     // Track the highest phase with incomplete plans (or any plans)

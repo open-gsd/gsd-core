@@ -138,9 +138,11 @@ and measured-`updated[]` already catch them.
   mark counts only for a phase that the text giving the declared total declares, or that has a scanned folder
   of this milestone; a phase with more than one row naming it is complete only when all of them are. A
   reopened phase is one not complete whose own report says `passed` and is only stale. Every other scanned
-  phase adds `min(1, summaries / plans)` (0 with no plans). The stored `completed_phases` gives no credit
-  beside this evidence; with no scanned folder and no counted mark, or withheld counts, the percent is
-  `completed_phases / total_phases`. The value is capped at 99 while the stored `completed_phases` is below
+  phase adds `min(1, summaries / plans)`; a folder with no plan and no `passed` report is no evidence.
+  The stored `completed_phases` gives no credit beside this evidence; with no folder or mark that counts,
+  or withheld counts, the percent is `completed_phases / total_phases`. A finished phase whose folder is
+  gone and that has no ROADMAP mark gives no credit once the disk or the ROADMAP shows anything about
+  another phase. The value is capped at 99 while the stored `completed_phases` is below
   `total_phases` or a phase with a folder is still open, and is never above 100. The percent then falls only
   when plans are added to an open phase, a report finds gaps, a ROADMAP mark or folder is taken away, or the
   milestone gets more phases. `completed_phases` itself is written as before and a reopened phase is not

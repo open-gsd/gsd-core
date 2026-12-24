@@ -2773,7 +2773,10 @@ function completePhaseCore(
     // #7455: a phase the disk calls complete counts too, ROADMAP row or not.
     ({ completed: newCompleted, total: derivedTotalPhases } = raiseToRecord(newCompleted, derivedTotalPhases, deps.phasesOnRecord));
     // #7455: a raise never lifts the count above the total; a stored one stays.
-    const writtenTotal = derivedTotalPhases || parseInt(stateExtractField(body, 'Total Phases') ?? '', 10);
+    // The total is the one the body shows (this write does not change that line),
+    // or the record's when it declares more.
+    const shownTotal = parseInt(stateExtractField(body, 'Total Phases') ?? '', 10);
+    const writtenTotal = shownTotal > 0 ? Math.max(shownTotal, deps.phasesOnRecord?.total ?? 0) : derivedTotalPhases ?? 0;
     if (writtenTotal > 0 && newCompleted > writtenTotal) newCompleted = Math.max(recordedCompleted || 0, writtenTotal);
     // #3057 B9: only mark 'Completed Phases' updated when the text actually
     // changed. `stateReplaceField` returns the full (re-)substituted content

@@ -53,9 +53,10 @@ export interface OpenPhases {
  * the same key. A complete phase gives no fraction. A ROADMAP key counts when
  * the milestone declares it or has a folder for it, so a shipped milestone's row
  * does not; with no declared phases named, only a folder's key counts.
+ * An open folder without a plan (`fraction` null) is no evidence.
  */
 export function collectOpenPhases(
-  folders: readonly { key: string; complete: boolean; reopened?: boolean; fraction: number }[],
+  folders: readonly { key: string; complete: boolean; reopened?: boolean; fraction: number | null }[],
   roadmapCompleteKeys: Iterable<string>,
   declaredKeys: ReadonlySet<string> | null = null
 ): OpenPhases {
@@ -66,7 +67,7 @@ export function collectOpenPhases(
   const open = folders.filter((f) => !completed.has(f.key));
   return {
     completed: completed.size,
-    openFractions: open.filter((f) => !f.reopened).map((f) => f.fraction),
+    openFractions: open.flatMap((f) => (f.reopened || f.fraction === null ? [] : [f.fraction])),
     reopened: open.filter((f) => f.reopened).length,
     phaseFolders: folders.length,
   };
