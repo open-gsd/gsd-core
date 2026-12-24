@@ -117,18 +117,26 @@ function findPlanningDir(start) {
   throw new ExitError(1, 'could not locate a .planning directory (walked up 10 levels)');
 }
 
+/** Why `submit` cannot run with these flags, or null. `gsd-tools` asks before it calls `run`. */
+function submitRefusal(flags) {
+  const sbatchCmd = flags['--'];
+  if (!flags.plan || flags.phase === undefined || !Array.isArray(sbatchCmd) || sbatchCmd.length === 0) {
+    return 'submit requires --plan, --phase, and an sbatch command after --\n' + usage();
+  }
+  if (!/[^,\s]/.test(flags.expected || '')) return 'submit requires --expected (comma-separated artifact paths)';
+  if (!flags.verify) return 'submit requires --verify (the command that verifies job output)';
+  return null;
+}
+
 function cmdSubmit(flags, cwd) {
+  const refusal = submitRefusal(flags);
+  if (refusal) throw new ExitError(1, refusal);
   const plan = flags.plan;
   const phase = flags.phase;
   const sbatchCmd = flags['--'];
-  if (!plan || phase === undefined || !Array.isArray(sbatchCmd) || sbatchCmd.length === 0) {
-    throw new ExitError(1, 'submit requires --plan, --phase, and an sbatch command after --\n' + usage());
-  }
-  const expected = (flags.expected || '').split(',').map((s) => s.trim()).filter(Boolean);
-  if (expected.length === 0) throw new ExitError(1, 'submit requires --expected (comma-separated artifact paths)');
+  const expected = flags.expected.split(',').map((s) => s.trim()).filter(Boolean);
   const verify = flags.verify;
   const resume = flags.resume || ('/gsd:execute-phase ' + phase);
-  if (!verify) throw new ExitError(1, 'submit requires --verify (the command that verifies job output)');
 
   // Resolve settings from config/env before any subprocess (env > config > default).
   const planningDir = findPlanningDir(cwd);
@@ -269,6 +277,7 @@ if (require.main === module) {
 module.exports = {
   main,
   run,
+  submitRefusal,
   parseFlags,
   findPlanningDir,
   resolveExternalJobSettings,
