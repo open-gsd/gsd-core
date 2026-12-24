@@ -310,4 +310,4 @@ one UAT check passed, with no row pending, blocked, failed, or skipped without a
 
 ## § 7 — complete_session's secure-phase step hook (#5105)
 
-The secure-phase handling specializes one `kind == "step"` hook of the generic step dispatch; it does not replace that dispatch. A secure-phase hook that `--after-fingerprint` skipped because `SECURITY.md` exists is still enabled, only its re-dispatch is skipped (#5105). Each `skippedHooks` entry carries `capId`, `kind`, and `ref.skill` for exactly this resolution.
+The secure-phase handling specializes one `kind == "step"` hook of the generic step dispatch; it does not replace that dispatch. Each `skippedHooks` entry carries `capId`, `kind`, and `ref.skill`, so enablement resolves from either list (#5105).

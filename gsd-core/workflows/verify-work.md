@@ -632,7 +632,7 @@ SECURITY_FILE=$(ls "${PHASE_DIR}"/*-SECURITY.md 2>/dev/null | head -1)
 
 **Generic step dispatch:** dispatch every `kind == "step"` hook from `VERIFY_POST_HOOKS_JSON` per @gsd-core/references/loop-hook-dispatch.md (skip silently when none). Each step is advisory and best-effort — honor `onError` and continue. `--after-fingerprint "$PHASE_DIR"` (#5105) moves a step whose declared artifact already exists in `$PHASE_DIR` into `skippedHooks` — execute-phase already dispatched it before its own fingerprint (`execute-phase/steps/verify-phase-goal.md`).
 
-The secure-phase step hook is enabled when `activeHooks` OR `skippedHooks` of `VERIFY_POST_HOOKS_JSON` has a `kind == "step"` entry with `ref.skill == "secure-phase"` (`detail/elaboration.md` § 7).
+Secure-phase is enabled when `activeHooks` OR `skippedHooks` of `VERIFY_POST_HOOKS_JSON` has a `kind == "step"` entry with `ref.skill == "secure-phase"` (`gsd-core/workflows/verify-work/detail/elaboration.md` § 7).
 
 If the secure-phase step hook is enabled AND `SECURITY_FILE` is empty, dispatch the registry-provided skill stem:
 
