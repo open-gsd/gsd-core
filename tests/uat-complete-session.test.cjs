@@ -1655,7 +1655,6 @@ describe('#6390 an issue on a test that still has a failed gap reaches that gap'
     const written = recordUatResult(start, input).content;
     assert.equal(refusal(start, written), null);
     const entry = updated({ severity: 'blocker  # by Ann' }).join('\n');
-    assert.ok(written.includes(entry));
     for (const [label, candidate] of [
       ['the old reason', entry.replace('User reported: second', 'User reported: first')],
       ['the old severity', entry.replace('severity: blocker', 'severity: major')],
@@ -1839,6 +1838,40 @@ describe('#6390 the rest of the write', () => {
 // ─── Refusals: every unlisted combination, and bad input ────────────────────
 
 describe('#6390 refusals leave the file untouched', () => {
+  test('the refusal codes and their causes are two closed, frozen sets', () => {
+    const { UAT_RECORD_REFUSAL, UAT_RECORD_CAUSE } = lib();
+    for (const set of [UAT_RECORD_REFUSAL, UAT_RECORD_CAUSE]) {
+      assert.ok(Object.isFrozen(set));
+      for (const [key, value] of Object.entries(set)) assert.equal(value, key.toLowerCase());
+    }
+    assert.deepEqual(Object.keys(UAT_RECORD_REFUSAL).sort(), [
+      'DUPLICATE_TEST', 'DUPLICATE_TESTS_SECTION', 'FRONTMATTER_UNPARSEABLE', 'GAP_NOT_REMOVABLE', 'INVALID_FLAGS',
+      'INVALID_TEST_NUMBER', 'INVALID_UAT_PATH', 'MALFORMED_ROW', 'MALFORMED_SECTION', 'MISSING_TESTS_SECTION', 'NOT_PENDING',
+      'NO_PHASE_NUMBER', 'UAT_FILE_NOT_FOUND', 'UNKNOWN_TEST', 'UNTERMINATED_COMMENT', 'WRITE_CHECK_FAILED', 'WRITE_FAILED',
+    ]);
+    assert.deepEqual(Object.keys(UAT_RECORD_CAUSE).sort(), [
+      'COMMENT', 'DUPLICATE_FIELD', 'EXTRA_TEXT', 'FENCED_BLOCK', 'INDENTED_HEADING', 'INDENTED_TEXT', 'LINE_SEPARATOR',
+      'MISSING_RESULT', 'MISSING_VALUE', 'NO_MATCHING_ENTRY', 'READERS_DISAGREE', 'REASON_FILE_EMPTY', 'REASON_FILE_NOT_FOUND',
+      'REASON_FILE_NOT_REGULAR', 'REASON_FILE_NOT_TEXT', 'REASON_FILE_TOO_LARGE', 'REASON_FILE_UNREADABLE', 'REPEATED_FLAG',
+      'SEVERAL_GAPS', 'UNREADABLE_GAP',
+    ]);
+  });
+
+  for (const [label, rowLines, cause] of [
+    ['a fenced block at the first column', ['```', 'log', '```', 'result: [pending]'], 'FENCED_BLOCK'],
+    ['no `result:` line', ['source: automated'], 'MISSING_RESULT'],
+    ['an empty `result:` line', ['result:'], 'MISSING_RESULT'],
+  ]) {
+    test(`a row with ${label} is refused with its cause`, (t) => {
+      const start = doc({ rows: { 1: rowLines } });
+      const s = setup(t, start);
+      const r = record(s.dir, [REL, '1', '--result', 'pass']);
+      assert.equal(refusalOf(r), lib().UAT_RECORD_REFUSAL.MALFORMED_ROW);
+      assertCause(r, cause);
+      assert.equal(s.read(), start);
+    });
+  }
+
   const R = () => lib().UAT_RECORD_REFUSAL;
   const cases = [
     ['pass --reason', ['1', '--result', 'pass', '--reason', 'x'], 'INVALID_FLAGS'],
@@ -2174,7 +2207,9 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
       const start = BASE.replace(new RegExp(`^${line.split(':')[0].replace('- ', '')}: \\d+$`, 'im'), line);
       assert.ok(start.includes(line));
       const s = setup(t, start);
-      assert.equal(refusalOf(record(s.dir, [REL, '2', '--result', 'pass'])), R().MALFORMED_SECTION);
+      const r = record(s.dir, [REL, '2', '--result', 'pass']);
+      assert.equal(refusalOf(r), R().MALFORMED_SECTION);
+      assertCause(r, line.includes('\n') ? 'INDENTED_TEXT' : 'EXTRA_TEXT');
       assert.equal(s.read(), start);
       const { checkRecordCandidate } = lib();
       assert.throws(() => checkRecordCandidate(start, doc({ rows: { 2: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0] }), { test: 2, result: 'pass', phaseNum: '05' }),
@@ -2288,7 +2323,7 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
       const [one, two, three] = [1, 2, 3].map((k) => doc({ tail: ['', '## Deferred Follow-Ups', ''] }) + copy.repeat(k));
       const out = recordUatResult(two, input).content;
       assert.equal(refusal(two, out, input), null);
-      assert.ok(out.includes(copy + copy));
+      assert.equal(out, doc({ updated: frontmatterOf(out).updated, rows: { 2: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0], tail: ['', '## Deferred Follow-Ups', ''] }) + copy.repeat(2));
       for (const [label, other] of [['lost', one], ['added', three]]) {
         for (const recorded of [input, { ...input, result: 'skipped', deferred: true, reason: 'later' }]) {
           assert.equal(refusal(two, recordUatResult(other, recorded).content, recorded), R().WRITE_CHECK_FAILED, `${label} copy, test ${n}, ${recorded.result}`);
@@ -2302,7 +2337,6 @@ describe('#6390 text the verb does not own is kept or the write is refused, neve
     assert.equal(refusal(both, replaced, deferral), null);
     assert.equal(refusal(both, replaced.replace(followUp(9, 'other').join('\n'), followUp(2, 'later').join('\n')), deferral), R().WRITE_CHECK_FAILED);
     for (const lost of ['  Tester note\n', 'notes: keep\n', `${PROSE}\n`, 'Owner comment\n', `${followUp(9, 'other').join('\n')}\n`]) {
-      assert.ok(written.includes(lost), lost);
       assert.equal(refusal(start, written.replace(lost, ''), input), R().WRITE_CHECK_FAILED, lost);
     }
   });
@@ -2441,7 +2475,6 @@ describe('#6390 the verb records what the readers can read', () => {
     const start = BASE.replace('total: 3\n', `${FENCE.join('\n')}\nBy Ann\ntotal: 3\n`);
     const written = recordUatResult(start, input).content;
     for (const lost of ['- total: 99\n', 'Passed: 98\n', 'By Ann\n']) {
-      assert.ok(written.includes(lost), lost);
       assert.throws(() => checkRecordCandidate(start, written.replace(lost, ''), input), (err) => err.refusal === R().WRITE_CHECK_FAILED, lost);
     }
   });
@@ -2453,6 +2486,115 @@ describe('#6390 the verb records what the readers can read', () => {
     const out = s.read();
     assert.equal(out, doc({ updated: frontmatterOf(out).updated, current: 2, rows: { 1: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0] })
       .replace('blocked: 0\n', 'blocked: 0\n- Pending: see the notes\n'));
+  });
+});
+
+describe('#6390 an indented `# ` line in a value is text, never a heading', () => {
+  const R = () => lib().UAT_RECORD_REFUSAL;
+  const OPEN = { rows: { 3: PENDING }, sum: [3, 0, 0, 3, 0, 0] };
+  /** `content` with test `n`'s `expected:` line replaced by `lines`. */
+  const expecting = (content, n, lines) => content.replace(`\nexpected: ${EXPECTED[n]}\n`, `\n${lines.join('\n')}\n`);
+  /** `content`, whose Current Test is test `n`, showing `lines` as its expected text. */
+  const showing = (content, n, lines) => content.replace(`expected: |\n  ${EXPECTED[n]}\n`, `expected: |\n${lines.join('\n')}\n`);
+
+  for (const heading of ['  # Report', ' # Report', '   ## Notes', '  ## Tests', '  ## Summary', '  ## Current Test', '  #']) {
+    const BLOCK = ['  The file starts with:', heading, '  and a table'];
+    const EXPECTED_BLOCK = ['expected: |', ...BLOCK];
+    for (const eol of ['\n', '\r\n']) {
+      const start = expecting(doc(OPEN), 2, EXPECTED_BLOCK).replace(/\n/g, eol);
+      const label = `${JSON.stringify(heading)}, ${eol === '\n' ? 'LF' : 'CRLF'}`;
+
+      test(`each of the three tests can be recorded (${label})`, (t) => {
+        for (const n of [1, 2, 3]) {
+          const s = setup(t, start);
+          const r = record(s.dir, [REL, String(n), '--result', 'pass']);
+          assert.ok(r.success, `test ${n}: ${r.error}`);
+          const out = s.read();
+          const next = n === 1 ? 2 : 1;
+          const plain = doc({ updated: stampedUpdated(out), current: next, rows: { 3: PENDING, [n]: ['result: pass'] }, sum: [3, 1, 0, 2, 0, 0] });
+          const shown = next === 2 ? showing(plain, 2, BLOCK.map((l) => `  ${l.replace(/^ {1,2}/, '')}`)) : plain;
+          assert.equal(out, expecting(shown, 2, EXPECTED_BLOCK).replace(/\n/g, eol), `test ${n}`);
+        }
+      });
+
+      test(`uat complete-session sees the tests after it (${label})`, () => {
+        const { completeUatSession } = lib();
+        const rows = { 1: ['result: pass'], 2: ['result: pass'] };
+        const done = expecting(doc({ rows, sum: [3, 3, 0, 0, 0, 0] }), 2, EXPECTED_BLOCK).replace(/\n/g, eol);
+        const open = expecting(doc({ rows: { ...rows, 3: PENDING }, sum: [3, 2, 0, 1, 0, 0] }), 2, EXPECTED_BLOCK).replace(/\n/g, eol);
+        assert.deepEqual([completeUatSession(done).status, completeUatSession(open).status], ['complete', 'partial']);
+      });
+    }
+  }
+
+  test('an inline `expected:` that starts with `# ` is shown whole, and recording on leaves nothing of it behind', (t) => {
+    const text = '# of unread items is shown';
+    const s = setup(t, expecting(doc(OPEN), 2, [`expected: ${text}`]));
+    assert.ok(record(s.dir, [REL, '1', '--result', 'pass']).success);
+    assert.deepEqual(lib().parseCurrentTest(s.read()), { complete: false, number: 2, name: NAMES[2], expected: text });
+    const checkpoint = runGsdTools(['uat', 'render-checkpoint', '--file', REL], s.dir);
+    assert.ok(checkpoint.success, checkpoint.error);
+    assert.equal(JSON.parse(checkpoint.output).test_number, 2);
+    assert.ok(record(s.dir, [REL, '2', '--result', 'pass']).success);
+    const out = s.read();
+    assert.equal(out, expecting(doc({
+      updated: stampedUpdated(out), current: 3, rows: { 1: ['result: pass'], 2: ['result: pass'], 3: PENDING }, sum: [3, 2, 0, 1, 0, 0],
+    }), 2, [`expected: ${text}`]));
+  });
+
+  test('uat complete-session replaces a Current Test whose expected text holds a `# ` line, whole', () => {
+    const rows = { 1: ['result: pass'], 2: ['result: pass'] };
+    const start = showing(doc({ current: 2, rows, sum: [3, 3, 0, 0, 0, 0] }), 2, ['  Shows:', '  # Report']);
+    const out = lib().completeUatSession(start).content;
+    assert.equal(out, doc({ status: 'complete', updated: frontmatterOf(out).updated, current: null, rows, sum: [3, 3, 0, 0, 0, 0] }));
+  });
+
+  test('a `# ` note indented in `## Summary` is kept, and the counts below it are still counts', (t) => {
+    const note = (content) => content.replace('total: 3\n', 'total: 3\n\n  # counted by Ann\n');
+    const s = setup(t, note(BASE));
+    const r = record(s.dir, [REL, '2', '--result', 'pass']);
+    assert.ok(r.success, r.error);
+    const out = s.read();
+    const summaryOf = (text) => text.slice(text.indexOf('## Summary'), text.indexOf('## Gaps')).split('\n').filter((l) => l !== '');
+    assert.deepEqual(summaryOf(out).sort(), ['## Summary', '  # counted by Ann', ...summary(3, 2, 0, 1, 0, 0).filter((l) => /^\w+: \d+$/.test(l))].sort());
+  });
+
+  test('the next test is shown as its row reads, whatever text its block holds', () => {
+    const { recordUatResult, parseCurrentTest } = lib();
+    const line = fc.oneof(
+      fc.constantFrom('# Report', '## Tests', '## Gaps', '### 9. Fake', '[testing complete]', 'number: 9', 'name: other', 'awaiting: x', 'result: pass', '', '  deeper', '- item', '#tag'),
+      fc.string({ maxLength: 12 }).filter((l) => /^[ -~]*$/.test(l) && !/[`~<>&]|-->/.test(l)).map((l) => l.trimEnd()),
+    );
+    fc.assert(fc.property(fc.constantFrom('Shows', '# Report', '[testing complete]'), fc.array(line, { maxLength: 5 }), (first, rest) => {
+      const lines = [first, ...rest];
+      const start = expecting(doc(OPEN), 2, ['expected: |', ...lines.map((l) => (l === '' ? '' : `  ${l}`))]);
+      const out = recordUatResult(start, { test: 1, result: 'pass', phaseNum: '05' }).content;
+      assert.deepEqual(parseCurrentTest(out), { complete: false, number: 2, name: NAMES[2], expected: lines.map((l) => (l.trim() === '' ? '' : l)).join('\n').trim() });
+    }), { numRuns: 200 });
+  });
+
+  test('a next test without a name says so, in place of a broken Current Test', () => {
+    const { recordUatResult, parseCurrentTest } = lib();
+    const start = doc(OPEN).replace(`### 2. ${NAMES[2]}`, '### 2.');
+    const shown = parseCurrentTest(recordUatResult(start, { test: 1, result: 'pass', phaseNum: '05' }).content);
+    assert.deepEqual([shown.number, shown.name, shown.expected], [2, '(this test has no name)', EXPECTED[2]]);
+  });
+
+  test('the write check refuses a candidate whose `## Current Test` is not the next pending test', () => {
+    const { checkRecordCandidate, recordUatResult } = lib();
+    const input = { test: 1, result: 'pass', phaseNum: '05' };
+    const refusal = (candidate) => { try { checkRecordCandidate(doc(OPEN), candidate, input); return null; } catch (err) { return err.refusal; } };
+    const written = recordUatResult(doc(OPEN), input).content;
+    assert.equal(refusal(written), null);
+    for (const [label, from, to] of [
+      ['number', '\nnumber: 2\n', '\nnumber: 3\n'],
+      ['name', `\nname: ${NAMES[2]}\n`, `\nname: ${NAMES[3]}\n`],
+      ['expected text', `\n  ${EXPECTED[2]}\n`, '\n  something else\n'],
+      ['no number', '\nnumber: 2\n', '\n'],
+      ['an empty section', written.slice(written.indexOf('<!-- OVERWRITE'), written.indexOf('## Tests')), '\n'],
+    ]) {
+      assert.equal(refusal(written.replace(from, to)), R().WRITE_CHECK_FAILED, label);
+    }
   });
 });
 
@@ -2856,6 +2998,8 @@ describe('#6390 --reason-file carries the reply as data', () => {
     ['bytes that are not UTF-8', (f, s) => ['--reason-file', replyFile(s, Buffer.from([0x69, 0x74, 0xff, 0x0a]))], 'REASON_FILE_NOT_TEXT'],
     ['UTF-16 text', (f, s) => ['--reason-file', replyFile(s, Buffer.from('\uFEFFit broke', 'utf16le'))], 'REASON_FILE_NOT_TEXT'],
     ['a NUL byte', (f, s) => ['--reason-file', replyFile(s, 'it\0broke')], 'REASON_FILE_NOT_TEXT'],
+    // Windows answers ENOENT for a path below a file, which reads as a missing file.
+    ...(process.platform === 'win32' ? [] : [['a path that cannot be opened', (f) => ['--reason-file', path.join(f, 'below-a-file')], 'REASON_FILE_UNREADABLE']]),
   ]) {
     test(`${label} is refused`, (t) => {
       const s = setup(t, BASE);
@@ -3081,6 +3225,47 @@ describe('#6390 verify-work records each result through the verb', () => {
     assert.ok(start !== -1, `verify-work.md has <${name}>`);
     return verifyWork.slice(start, verifyWork.indexOf(`</${name}>`, start));
   }
+
+  /** The backticked or `|`-separated values of `text`, sorted. */
+  const listed = (text) => (text.match(/[a-z]+(?:-[a-z]+)*/g) || []).sort();
+  const ticked = (text) => [...new Set([...text.matchAll(/`([a-z-]+)`/g)].map((m) => m[1]))].sort();
+  const lineOf = (text, start) => {
+    const line = text.split('\n').find((l) => l.startsWith(start));
+    assert.ok(line, `a line starting with ${start}`);
+    return line;
+  };
+
+  test('verify-work, the UAT template and the CLI reference list the verb\'s blocked-by tags and severities', () => {
+    const { BLOCKED_BY_TAGS, SEVERITIES } = lib();
+    const [tags, severities] = [[...BLOCKED_BY_TAGS].sort(), [...SEVERITIES].sort()];
+    const block = step('process_response');
+    const template = read('gsd-core/templates/UAT.md');
+    const cli = read('docs/CLI-TOOLS.md');
+    const after = (line, from) => line.slice(line.indexOf(from) + from.length);
+    assert.deepEqual(ticked(after(lineOf(block, '- **Blocked**'), 'Tag: ')).filter((v) => v !== 'blocked'), tags);
+    assert.deepEqual(listed(after(lineOf(template, 'blocked_by: server'), 'blocked_by: ')), tags);
+    assert.deepEqual(ticked(after(lineOf(cli, '| `blocked` | `result: blocked`'), '`--blocked-by`: ')), tags);
+    assert.deepEqual([...after(lineOf(block, '- **Anything else**'), 'Severity: ').matchAll(/→ `([a-z]+)`/g)].map((m) => m[1]).filter((v, i, all) => all.indexOf(v) === i).sort(), severities);
+    assert.deepEqual(listed(after(lineOf(template, '  severity: blocker |'), 'severity: ')), severities);
+    assert.deepEqual(ticked(after(lineOf(cli, '| `issue` | `result: issue`'), '`--severity`: ')), severities);
+  });
+
+  test('every blocked-by tag and severity is recorded, and the readers read it back', () => {
+    const { BLOCKED_BY_TAGS, SEVERITIES, recordUatResult } = lib();
+    assert.ok(Object.isFrozen(BLOCKED_BY_TAGS) && Object.isFrozen(SEVERITIES));
+    for (const blockedBy of BLOCKED_BY_TAGS) {
+      const out = recordUatResult(BASE, { test: 1, result: 'blocked', blockedBy, reason: 'waits', phaseNum: '05' }).content;
+      assert.equal(out, doc({ updated: frontmatterOf(out).updated, current: 2, rows: { 1: ['result: blocked', `blocked_by: ${blockedBy}`, 'reason: "waits"'] }, sum: [3, 1, 0, 1, 0, 1] }));
+      assert.equal(auditItem(out, 1).blocked_by, blockedBy);
+    }
+    for (const severity of SEVERITIES) {
+      const out = recordUatResult(BASE, { test: 1, result: 'issue', severity, reason: 'Nope', phaseNum: '05' }).content;
+      assert.equal(out, doc({
+        updated: frontmatterOf(out).updated, current: 2, rows: { 1: ['result: issue', 'reported: "Nope"', `severity: ${severity}`] },
+        sum: [3, 1, 1, 1, 0, 0], gaps: ['## Gaps', '', ...gapEntry({ id: 'G-05-1', test: 1, reason: 'Nope', severity })],
+      }));
+    }
+  });
 
   test('process_response calls uat.record-result for every outcome', () => {
     const block = step('process_response');
