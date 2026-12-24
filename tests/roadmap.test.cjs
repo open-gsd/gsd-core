@@ -9117,6 +9117,23 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         assert.ok(out.after.includes(inText.join('\n')), out.after);
         assert.deepEqual(out.record, { 3: false });
       });
+
+      // A fence line in a comment, or one that is never closed, does not hide the table below it (#6643).
+      const tildeExample = ['~~~markdown', ...table('| Version | Status |', '| v1.0 | Shipped |').slice(0, 3), '~~~', ''];
+      for (const [shape, above, below] of [
+        ['a fence line in an HTML comment', [...versionExample, '<!--', '```', '-->', ''], []],
+        ['a fence line that is never closed', [...versionExample, '```', ''], []],
+        ['a fence line that is never closed, above the table and a tilde example', ['```', ''], tildeExample],
+      ]) {
+        test(`${name} reads and writes the table below ${shape} beside an example`, () => {
+          const real = plansStatus('| 3. P3 | 0/1 | Planned |');
+          const out = outcome(phaseDoc(true, false, above, real, below), command);
+          assert.deepEqual(out.record, { 3: false });
+          assert.match(out.after, /^\| (4\. New \||3\. P3 \| 1\/1 )/m);
+          assert.ok(out.after.includes(above.join('\n')), out.after);
+          assert.ok(out.after.includes(below.join('\n')), out.after);
+        });
+      }
     }
 
     // The chosen table ends after the line break of its last row, so a row moved into it keeps the file's line ends.
