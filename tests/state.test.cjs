@@ -24982,7 +24982,10 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
 
   // No ROADMAP.md and one plan on disk: the scope is incomplete, so the four
   // counters are taken from their stored values.
-  function seed(t, { milestone = 'v1.0', percent = 61, counters = [18, 11, 150, 150], roadmap = null } = {}) {
+  function seed(t, {
+    milestone = 'v1.0', percent = 61, counters = [18, 11, 150, 150], roadmap = null,
+    body = ['Progress: 61%'], plan = true,
+  } = {}) {
     const cwd = createTempProject('gsd-7266-');
     t.after(() => cleanup(cwd));
     const [totalPhases, completedPhases, totalPlans, completedPlans] = counters;
@@ -24991,13 +24994,13 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
       `  total_phases: ${totalPhases}`, `  completed_phases: ${completedPhases}`,
       `  total_plans: ${totalPlans}`, `  completed_plans: ${completedPlans}`,
       ...(percent === null ? [] : [`  percent: ${percent}`]),
-      '---', '', '# Project State', '', '**Status:** Planning', 'Progress: 61%', '',
+      '---', '', '# Project State', '', '**Status:** Planning', ...body, '',
       '### Decisions', '', 'None yet.', '', '## Session', '',
       '**Last session:** x', '**Stopped at:** y', '**Resume file:** None', '',
     ].join('\n'));
     const phaseDir = path.join(cwd, '.planning', 'phases', '12-topic');
-    fs.mkdirSync(phaseDir, { recursive: true });
-    fs.writeFileSync(path.join(phaseDir, '12-01-PLAN.md'), '# Plan\n');
+    fs.mkdirSync(plan ? phaseDir : path.dirname(phaseDir), { recursive: true });
+    if (plan) fs.writeFileSync(path.join(phaseDir, '12-01-PLAN.md'), '# Plan\n');
     if (roadmap !== null) fs.writeFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), roadmap);
     return cwd;
   }
@@ -25108,5 +25111,83 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
   test('state json still leaves the percent out', (t) => {
     const cwd = seed(t);
     assert.ok(!('percent' in run(cwd, ['state', 'json', '--raw']).progress));
+  });
+
+  const progressLineOf = (cwd) => fs.readFileSync(path.join(cwd, '.planning', 'STATE.md'), 'utf-8')
+    .split(/\r?\n/).find((line) => line.startsWith('Progress:'));
+
+  for (const line of ['Progress: 61%', 'Progress: blocked on vendor']) {
+    test(`a kept percent leaves the body line ${JSON.stringify(line)} alone`, (t) => {
+      const cwd = seed(t, { percent: 50, body: [line] });
+      run(cwd, RECORD_SESSION);
+      assert.strictEqual(progressOf(cwd).percent, 50);
+      assert.strictEqual(progressLineOf(cwd), line);
+    });
+  }
+
+  test('a complete scope still reconciles the body line', (t) => {
+    const cwd = seed(t, {
+      counters: [1, 0, 1, 0],
+      roadmap: ['# Roadmap', '', '## v1.0', '', '### Phase 12: Topic', ''].join('\n'),
+    });
+    run(cwd, RECORD_SESSION);
+    assert.ok(progressLineOf(cwd).endsWith(' 0%'), progressLineOf(cwd));
+  });
+
+  const NAMED_FIELD_WRITERS = [
+    ['state patch', ['state', 'patch', '--Total Plans in Phase', '5']],
+    ['state update', ['state', 'update', 'Total Plans in Phase', '5']],
+  ];
+  const TRUNCATED_ROADMAP = [
+    '# Roadmap', '', '## v1.0 Planned', '', '### Phase 1: Foo', '', '## v2.0 Current 🚧', '',
+  ].join('\n');
+  const truncated = { milestone: 'v2.0', roadmap: TRUNCATED_ROADMAP };
+
+  for (const [name, args] of NAMED_FIELD_WRITERS) {
+    test(`${name} of another progress field keeps the percent while the counters are unchanged`, (t) => {
+      const cwd = seed(t, { body: ['**Total Plans in Phase:** 1', 'Progress: 61%'] });
+      run(cwd, args);
+      assert.deepStrictEqual(progressOf(cwd), STORED);
+      assert.strictEqual(progressLineOf(cwd), 'Progress: 61%');
+    });
+
+    test(`${name} of another progress field removes the percent when a counter changes`, (t) => {
+      const cwd = seed(t, { ...truncated, body: ['**Total Plans in Phase:** 1', 'Progress: 61%'] });
+      run(cwd, args);
+      const progress = progressOf(cwd);
+      assert.notStrictEqual(progress.completed_plans, 150);
+      assert.ok(!('percent' in progress), JSON.stringify(progress));
+    });
+  }
+
+  test('a TRUNCATED scope keeps the percent while the counters are unchanged', (t) => {
+    const cwd = seed(t, { ...truncated, counters: [1, 0, 1, 0] });
+    run(cwd, RECORD_SESSION);
+    assert.strictEqual(progressOf(cwd).percent, 61);
+    assert.strictEqual(progressLineOf(cwd), 'Progress: 61%');
+  });
+
+  test('stored null plan counters count as absent', (t) => {
+    const cwd = seed(t, { counters: [18, 11, 'null', 'null'] });
+    run(cwd, RECORD_SESSION);
+    assert.strictEqual(progressOf(cwd).percent, 61);
+  });
+
+  // A complete scope with nothing to count renders no percent; that is not a withhold.
+  const EMPTY_COMPLETE = {
+    counters: [0, 0, 0, 0], percent: 100, plan: false, body: ['**Last Activity:** 2000-01-01'],
+    roadmap: ['# Roadmap', '', '## v1.0', ''].join('\n'),
+  };
+
+  test('sync on a complete scope with zero totals does not keep the stored percent', (t) => {
+    const cwd = seed(t, EMPTY_COMPLETE);
+    run(cwd, SYNC);
+    assert.ok(!('percent' in progressOf(cwd)), JSON.stringify(progressOf(cwd)));
+  });
+
+  test('record-session on a complete scope with zero totals restores the block as before', (t) => {
+    const cwd = seed(t, EMPTY_COMPLETE);
+    run(cwd, RECORD_SESSION);
+    assert.strictEqual(progressOf(cwd).percent, 100);
   });
 });

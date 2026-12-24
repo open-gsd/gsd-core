@@ -117,8 +117,9 @@ describe('keepStoredPercentOnUnchangedCounters properties (#7266)', () => {
           : otherValues;
         const stored = { ...block(storedValues), percent: asString ? String(percent) : percent };
         const merged = block(derivedValues);
-        keepStoredPercentOnUnchangedCounters(merged, stored);
+        const kept = keepStoredPercentOnUnchangedCounters(merged, stored);
         const equal = KEYS.every((_, i) => (derivedValues[i] ? derivedValues[i][0] : null) === (storedValues[i] ? storedValues[i][0] : null));
+        assert.strictEqual(kept, equal);
         assert.deepStrictEqual(merged, equal ? { ...block(derivedValues), percent: stored.percent } : block(derivedValues));
       }),
       { seed: 7266, numRuns: 300 },

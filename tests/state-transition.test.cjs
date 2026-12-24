@@ -4690,6 +4690,7 @@ describe('#4129: resyncing measured write ratchets the progress block', () => {
     const unchanged = resyncMerge(
       { total_phases: 5, completed_phases: 5, percent: 7 },
       { total_phases: 5, completed_phases: 2 },
+      { percentWithheld: true },
     );
     assert.strictEqual(unchanged.postFm.progress.completed_phases, 5, 'curated completed counter survives');
     assert.strictEqual(unchanged.postFm.progress.percent, 7, 'the stored percent stays as stored, not recomputed');
@@ -4697,6 +4698,7 @@ describe('#4129: resyncing measured write ratchets the progress block', () => {
     const changed = resyncMerge(
       { total_phases: 5, completed_phases: 5, percent: 100 },
       { total_phases: 6, completed_phases: 2 },
+      { percentWithheld: true },
     );
     assert.ok(!('percent' in changed.postFm.progress), 'a changed counter removes the percent');
   });
@@ -5146,10 +5148,11 @@ describe('#4945 multiline **Current focus:** is replaced whole', () => {
 // uses the string spelling production emits; the numeric spelling is covered above.
 
 /** The progress block `state.planned-phase` leaves: `curated` is the stored block, `derived` the disk scan. */
-function plannedPhaseMerge(curated, derived, { deriveProgressKeys = true } = {}) {
+function plannedPhaseMerge(curated, derived, { deriveProgressKeys = true, percentWithheld = false } = {}) {
   const transaction = openStateTransaction({
     snapshot: { progress: curated },
     resync: false,
+    percentWithheld,
     ...(deriveProgressKeys ? { deriveProgressKeys: true } : {}),
     bodyDeltas: neutralBodyDeltasForMatrix(),
   });
@@ -5218,9 +5221,10 @@ describe('state.planned-phase progress merge on string-valued frontmatter (#5619
 
   test('a withheld derived percent is never computed (#5619, #7266)', () => {
     const stored = { total_plans: '2', completed_plans: '1', total_phases: '2', completed_phases: '1', percent: '7' };
-    const unchanged = plannedPhaseMerge(stored, { total_plans: '2', completed_plans: '0', total_phases: '2', completed_phases: '0' });
+    const withheld = { percentWithheld: true };
+    const unchanged = plannedPhaseMerge(stored, { total_plans: '2', completed_plans: '0', total_phases: '2', completed_phases: '0' }, withheld);
     assert.strictEqual(unchanged.percent, '7', 'counters unchanged: the stored percent stays, as spelled');
-    const changed = plannedPhaseMerge(stored, { total_plans: '3', completed_plans: '0', total_phases: '2', completed_phases: '0' });
+    const changed = plannedPhaseMerge(stored, { total_plans: '3', completed_plans: '0', total_phases: '2', completed_phases: '0' }, withheld);
     assert.equal('percent' in changed, false, 'a changed counter: no percent, stored or computed');
   });
 
@@ -5981,18 +5985,29 @@ describe('#7266: stored percent survives a derivation that withheld one', () => 
     ['deriveProgressKeys', { resync: false, deriveProgressKeys: true }],
   ];
 
-  function merge(extra, derivedBlock) {
+  function preserve(extra, derivedBlock, snapshotBlock = stored) {
     const transaction = openStateTransaction({
-      snapshot: { progress: { ...stored } },
+      snapshot: { progress: { ...snapshotBlock } },
       bodyDeltas: neutralBodyDeltasForMatrix(),
+      percentWithheld: true,
       ...extra,
     });
-    return applyStatePreservation({ transaction, postFm: { progress: { ...derivedBlock } } }).postFm.progress;
+    return applyStatePreservation({ transaction, postFm: { progress: { ...derivedBlock } } });
   }
 
+  const merge = (extra, derivedBlock) => preserve(extra, derivedBlock).postFm.progress;
+
   for (const [arm, extra] of ARMS) {
-    test(`${arm}: unchanged counters keep the stored percent`, () => {
-      assert.strictEqual(merge(extra, derived).percent, 61);
+    test(`${arm}: unchanged counters keep the stored percent and say so`, () => {
+      const result = preserve(extra, derived);
+      assert.strictEqual(result.postFm.progress.percent, 61);
+      assert.strictEqual(result.percentKept, true);
+    });
+
+    test(`${arm}: a percent the derivation did not withhold is not kept`, () => {
+      const result = preserve({ ...extra, percentWithheld: false }, derived);
+      assert.ok(!('percent' in result.postFm.progress), JSON.stringify(result.postFm.progress));
+      assert.strictEqual(result.percentKept, false);
     });
 
     // A total takes any new value; a completed counter only ever ratchets up.
@@ -6003,5 +6018,38 @@ describe('#7266: stored percent survives a derivation that withheld one', () => 
         assert.ok(!('percent' in block), JSON.stringify(block));
       });
     }
+  }
+
+  // A write that named a progress field other than Progress: the derived block stands, plus the stored percent.
+  const namedOtherField = { resync: true, explicitProgressField: true };
+
+  test('a named progress field with unchanged counters keeps the stored percent', () => {
+    const result = preserve(namedOtherField, derived);
+    assert.strictEqual(result.postFm.progress.percent, 61);
+    assert.strictEqual(result.percentKept, true);
+    assert.strictEqual(result.mutated, true);
+  });
+
+  test('a named progress field that lowers a counter leaves no percent', () => {
+    const block = merge(namedOtherField, { ...derived, completed_plans: 1 });
+    assert.strictEqual(block.completed_plans, 1);
+    assert.ok(!('percent' in block), JSON.stringify(block));
+  });
+
+  test('an explicit refresh of Progress keeps withholding', () => {
+    const result = preserve({ ...namedOtherField, explicitPercentRefresh: true }, derived);
+    assert.ok(!('percent' in result.postFm.progress), JSON.stringify(result.postFm.progress));
+    assert.strictEqual(result.percentKept, false);
+  });
+
+  for (const spelling of ['null', 'Null', 'NULL', '~', '']) {
+    test(`a stored counter spelled ${JSON.stringify(spelling)} counts as absent`, () => {
+      const result = preserve(
+        { resync: true },
+        { total_phases: 18, completed_phases: 11 },
+        { total_phases: '18', completed_phases: '11', total_plans: spelling, completed_plans: spelling, percent: '61' },
+      );
+      assert.strictEqual(result.postFm.progress.percent, '61');
+    });
   }
 });
