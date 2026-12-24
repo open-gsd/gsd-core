@@ -427,7 +427,7 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
           requirements: '# Requirements\n\n- [ ] **REQ-1**: one\n',
         });
         const phases = path.join(planning, 'phases');
-        if (!dirAtInit) fs.rmSync(phases, { recursive: true });
+        if (!dirAtInit) cleanup(phases);
         const exec = (source) => {
           const res = sh(source, dir, { TOOLS });
           assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
