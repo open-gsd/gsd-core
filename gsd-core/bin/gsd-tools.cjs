@@ -4427,17 +4427,6 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
   }
 
-  // #7282: installed projects reach the scheduler adapter here, not by a project-relative path.
-  function routeExternalJob({ args, cwd, error }) {
-    const sub = args[1];
-    if (sub !== 'submit' && sub !== 'poll' && sub !== 'show') {
-      error('Usage: external-job <submit|poll|show> ...', sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
-      return;
-    }
-    parseNamedArgsOrExit(args, specFor(`external-job.${sub}`), error);
-    require('../../scripts/slurm-adapter.cjs').main(args.slice(1), cwd);
-  }
-
   function routeWindows({ args, cwd, raw, error, ctx }) {
     // windows status | append | waive | fixed  (issue #1950)
     // All subcommands emit JSON; `--raw` is accepted for forward-compat with
@@ -5712,7 +5701,6 @@ const HOST_COMMAND_ROUTERS = {
     'user-story': routeUserStory,
     'drift-guard': routeDriftGuard,
     'windows': routeWindows,
-    'external-job': routeExternalJob,
     'skills-root': routeSkillsRoot,
 };
 

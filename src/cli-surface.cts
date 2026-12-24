@@ -420,9 +420,9 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
 
   // ─── external-job (#7282) ──────────────────────────────────────────────────
   // Tokens after `--` are the scheduler command the adapter runs.
-  'external-job.submit': { positionals: 2, valueFlags: ['plan', 'phase', 'expected', 'verify', 'resume'], requiredFlags: ['plan', 'phase', 'expected', 'verify'], passthroughAfter: '--' },
-  'external-job.poll': { positionals: 2, valueFlags: ['job', 'plan'], requiredFlags: ['job'] },
-  'external-job.show': { positionals: 2, valueFlags: ['job'], requiredFlags: ['job'] },
+  'external-job.submit': { positionals: 2, valueFlags: ['plan', 'phase', 'expected', 'verify', 'resume'], requiredFlags: ['plan', 'phase', 'expected', 'verify'], singleFlags: ['plan', 'phase', 'expected', 'verify', 'resume'], nonEmptyFlags: ['plan', 'phase', 'expected', 'verify', 'resume'], blankIsMissingFlags: ['plan', 'phase', 'expected', 'verify', 'resume'], passthroughAfter: '--' },
+  'external-job.poll': { positionals: 2, valueFlags: ['job', 'plan'], requiredFlags: ['job'], singleFlags: ['job', 'plan'], nonEmptyFlags: ['job', 'plan'], blankIsMissingFlags: ['job', 'plan'] },
+  'external-job.show': { positionals: 2, valueFlags: ['job'], requiredFlags: ['job'], singleFlags: ['job'], nonEmptyFlags: ['job'], blankIsMissingFlags: ['job'] },
 
   // ─── review pass history (#6699) ───────────────────────────────────────────
   // `--phase <N>` resolves the phase like every phase verb; `--phase-dir <dir>` names the directory outright.

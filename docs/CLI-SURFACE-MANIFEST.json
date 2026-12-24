@@ -321,7 +321,15 @@
       "required": [
         "job"
       ],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "job",
+        "plan"
+      ],
+      "single": [
+        "job",
+        "plan"
+      ]
     },
     {
       "verb": "external-job.show",
@@ -333,7 +341,13 @@
       "required": [
         "job"
       ],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "job"
+      ],
+      "single": [
+        "job"
+      ]
     },
     {
       "verb": "external-job.submit",
@@ -353,6 +367,20 @@
         "verify"
       ],
       "workstreamScoped": false,
+      "nonEmpty": [
+        "expected",
+        "phase",
+        "plan",
+        "resume",
+        "verify"
+      ],
+      "single": [
+        "expected",
+        "phase",
+        "plan",
+        "resume",
+        "verify"
+      ],
       "passthroughAfter": "--"
     },
     {
