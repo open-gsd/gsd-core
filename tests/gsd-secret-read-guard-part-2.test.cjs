@@ -1255,6 +1255,22 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       assertBlocked(runHook(bash(upload)), upload, { code: 'secret-read', tool: 'Bash', path: '.env' });
     });
 
+    test('a command blocked with $( ) is blocked with ${ } in its place', () => {
+      const build = (sub) => {
+        const wrappers = [
+          (s) => s, (s) => `"${s}"`, (s) => `a${s}b`, (s) => sub(`echo ${s}`), (s) => `\`echo ${s}\``,
+          (s) => `<(echo ${s})`, (s) => `$((${s}))`, (s) => `"\${x:-${s}}"`,
+        ];
+        const nest = (inner) => inner.flatMap((s) => wrappers.map((wrap) => wrap(s)));
+        return nest(nest(nest([sub('cat .env')]))).map((s) => `echo ${s}`);
+      };
+      const parens = build((s) => `$(${s})`);
+      const funsubs = build((s) => `\${ ${s}; }`);
+      const blocked = funsubs.filter((_, n) => checkBashCommand(parens[n]) !== null);
+      assert.ok(blocked.length > 400, `${blocked.length} blocked`);
+      assert.deepEqual(blocked.filter((cmd) => checkBashCommand(cmd) === null), []);
+    });
+
     const templateFile = (count) => `cat > f.js <<'EOF'\n${Array.from({ length: count }, (_, n) =>
       `function f${n}(name) {\n  const s = \`hello \${ name } it's ${n}\`;\n  return [s, 'x', name.length].join('-');\n}\n`).join('')}EOF`;
 
