@@ -8683,6 +8683,46 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       assert.equal(lines[last + 2], '```markdown');
     });
 
+    test('phase complete writes the real Plans table below a fenced one, with no Progress section', () => {
+      const header = ['| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|'];
+      const roadmap = build([
+        '### Phase 3: P3', '**Goal**: g', '', ...fenced([...header, '| 9. Ex | 0/1 | Planned | - |']), ...header, '| 3. P3 | 0/1 | Planned | - |', '',
+      ]);
+      assert.match(write(roadmap, 'phase complete 3'), COMPLETED);
+      assert.deepEqual(run('roadmap analyze').roadmap_record, { 3: true });
+    });
+
+    // The example keeps the two stray delimiter lines apart. With it taken out they look like a pair, so neither the
+    // reader nor the writers may look for fences again in the slice they are handed.
+    const example = ['```markdown', 'text', '```'];
+    for (const [columns, table] of [
+      ['Phase and Status', ['| Phase | Status |', '|---|---|', '| 3. P3 | Planned |']],
+      ['Plans', ['| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', '| 3. P3 | 0/1 | Planned | - |']],
+    ]) {
+      const between = ['```', ...table, ...example, '```', ''];
+      // The writers start at the table, so the first stray line is in their slice only when something above it is too.
+      for (const [where, roadmap] of [
+        ['under Progress', () => underProgress(false, between)],
+        ['below a date table', () => underProgress(false, ['| Phase | Completed |', '|---|---|', '| 3. P3 | - |', ''], between)],
+        ['with no Progress section', () => build(['### Phase 3: P3', '**Goal**: g', '', ...between])],
+      ]) {
+        test(`roadmap_record reads a ${columns} table between two stray fences and an example, ${where}`, () => {
+          assert.deepEqual(analyze({ roadmap: roadmap() }, { completeFirst: true }).roadmap_record, { 3: false });
+        });
+
+        for (const command of ['roadmap update-plan-progress 3', 'phase complete 3']) {
+          // With no Progress section `phase complete` leaves a Plans table that CommonMark reads as code, as before.
+          if (where === 'with no Progress section' && columns === 'Plans' && command === 'phase complete 3') continue;
+          test(`${command} writes a ${columns} table between two stray fences and an example, ${where}`, () => {
+            const after = write(roadmap(), command);
+            assert.ok(after.includes(example.join('\n')));
+            assert.match(after, /\| 3\. P3 \|[^\n]*Complete *\|/);
+            assert.deepEqual(run('roadmap analyze').roadmap_record, { 3: true });
+          });
+        }
+      }
+    }
+
     test('property: a write through the Progress slice leaves every fenced example byte-identical', () => {
       const fc = require('./helpers/fast-check-setup.cjs');
       const { editProgressTableSlice } = require('../gsd-core/bin/lib/roadmap.cjs');
