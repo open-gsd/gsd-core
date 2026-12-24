@@ -1,3 +1,4 @@
+// docs-guard-exempt: docs/CONFIGURATION.md is cited only in a comment; this file reads temp-project fixtures, never docs/.
 /**
  * Process-contract cases of the state suite (#6334, ADR-6315 item 16).
  *
@@ -142,6 +143,79 @@ describe('syncStateFrontmatter — state_head commit provenance (#2573)', () => 
   });
 });
 
+// ─── #7407: the freshness stamp asks the config, it does not rewrite it ──────
+
+describe('state_head readers leave .planning/config.json alone (#7407)', () => {
+  const { runGit } = require('./helpers/process-seam.cjs');
+  const { createTempDir, createTempGitProject, runGsdTools, sandboxHome } = require('./helpers.cjs');
+
+  const dirs = [];
+  afterEach(() => { while (dirs.length) cleanup(dirs.pop()); });
+
+  // Each config has something loadConfig normalizes: a legacy key, or a
+  // sub_repos list naming a repository ("web") that is not cloned.
+  const LEGACY_DEPTH = '{\n  "depth": "standard"\n}\n';
+  const PARTIAL_SUB_REPOS = '{\n  "planning": { "sub_repos": ["api", "web"] }\n}\n';
+
+  function project(t, config) {
+    const dir = createTempGitProject('gsd-7407-');
+    // A home apart from the project: `validate health` stops early when the
+    // project IS the home directory, and would never reach the stamp.
+    const home = createTempDir('gsd-7407-home-');
+    dirs.push(dir, home);
+    sandboxHome(t, home);
+    runGit(['init', '-q', 'api'], { cwd: dir });
+    fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'),
+      '# Project State\n\nPhase: 1 of 1 (A)\nStatus: In progress\n');
+    const configPath = path.join(dir, '.planning', 'config.json');
+    fs.writeFileSync(configPath, config);
+    return { dir, readConfig: () => fs.readFileSync(configPath, 'utf8') };
+  }
+
+  function run(args, dir) {
+    const result = runGsdTools(args, dir);
+    assert.ok(result.success, `${args.join(' ')} failed: ${result.error}`);
+    return result.output;
+  }
+
+  for (const [label, config] of [
+    ['a legacy depth key', LEGACY_DEPTH],
+    ['a sub_repos list that differs from the clones on disk', PARTIAL_SUB_REPOS],
+  ]) {
+    for (const args of [['smart-entry'], ['validate', 'health'], ['state', 'json']]) {
+      test(`${args.join(' ')} leaves the config byte-identical with ${label}`, (t) => {
+        const { dir, readConfig } = project(t, config);
+        run(args, dir);
+        assert.strictEqual(readConfig(), config);
+      });
+    }
+
+    // Control: the same config IS rewritten by a command whose own load saves
+    // it, so the cases above cannot pass on a config with nothing to normalize.
+    test(`init progress still normalizes the config on disk with ${label}`, (t) => {
+      const { dir, readConfig } = project(t, config);
+      run(['init', 'progress'], dir);
+      const saved = JSON.parse(readConfig());
+      if (config === LEGACY_DEPTH) {
+        assert.strictEqual(saved.granularity, 'standard');
+        assert.ok(!('depth' in saved));
+      } else {
+        assert.deepStrictEqual(saved.planning.sub_repos, ['api']);
+      }
+    });
+  }
+
+  test('state json still stamps state_head when sub_repos is not set', (t) => {
+    const { dir } = project(t, LEGACY_DEPTH);
+    const head = runGit(['rev-parse', 'HEAD'], { cwd: dir }).stdout.trim();
+    assert.strictEqual(JSON.parse(run(['state', 'json'], dir)).state_head, head);
+  });
+
+  test('state json still omits state_head when sub_repos is set', (t) => {
+    const { dir } = project(t, PARTIAL_SUB_REPOS);
+    assert.ok(!('state_head' in JSON.parse(run(['state', 'json'], dir))));
+  });
+});
 
 // ─── #2573: property invariants for the state_head fence ─────────────────────
 //

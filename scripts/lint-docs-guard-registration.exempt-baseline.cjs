@@ -88,6 +88,7 @@ const DOCS_GUARD_EXEMPT_BASELINE = [
   'runtime-name-policy.test.cjs',
   'security-prompt-injection.security.test.cjs',
   'shipped-reference-cites.test.cjs',
+  'state.process.test.cjs',
   'state.test.cjs',
   'verification-status.test.cjs',
   'worktree-safety.test.cjs',
@@ -241,6 +242,7 @@ const DOCS_GUARD_EXEMPT_DOCS_PATHS = {
   'runtime-name-policy.test.cjs': ['docs/customize/skills'],
   'security-prompt-injection.security.test.cjs': ['docs/notes.md'],
   'shipped-reference-cites.test.cjs': [],
+  'state.process.test.cjs': ['docs/CONFIGURATION.md'],
   // #4186: the record-session usage-contract test cites the documented
   // signature in docs/CLI-TOOLS.md in its explanatory comment.
   'state.test.cjs': ['docs/CLI-TOOLS.md', 'docs/CONFIGURATION.md', 'docs/reference/state-md.md'],
