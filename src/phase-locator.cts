@@ -226,7 +226,9 @@ function resolvePhaseDirectoryLookup(
 
   let bracketContext: BracketPhaseLookupContext | undefined;
   try {
-    const config = loadConfig(ctx);
+    // `persist: false`: only project_code is read here, and read-only commands
+    // reach this lookup, so it must not rewrite the file (#7407).
+    const config = loadConfig(ctx, { persist: false });
     const project = typeof config['project_code'] === 'string' ? config['project_code'].trim() : '';
     const version = getMilestoneInfo(ctx).value?.version ?? '';
     const milestone = milestoneToken(version);

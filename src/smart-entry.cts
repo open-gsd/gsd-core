@@ -380,7 +380,7 @@ function detectVerifyFailed(ctx: ProjectContext, currentPhaseRaw: string | null)
   if (phaseEntries.length === 0) return false;
 
   // The phase lookup is resolved only now: under bracket it loads the config,
-  // which may rewrite config.json.
+  // which a project with no phase directories does not need.
   const phaseToken = phaseTokenFromState(currentPhaseRaw, directoryContext);
   let targetDir: string | undefined;
   if (phaseToken) {

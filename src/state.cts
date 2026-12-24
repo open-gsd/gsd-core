@@ -4222,8 +4222,10 @@ function readGitHeadSha(ctx: ProjectContext | undefined): string | null {
   // Deliberately keyed on the DECLARED config rather than probing the filesystem
   // for nested `.git` entries: the declaration is what the workspace asserts
   // about itself, and a probe would spuriously fire on a vendored dependency.
+  // `persist: false` because this only asks the config a question: read-only
+  // commands reach it, and a question must not rewrite the file (#7407).
   try {
-    const subRepos = (loadConfig(ctx) as { sub_repos?: unknown }).sub_repos;
+    const subRepos = (loadConfig(ctx, { persist: false }) as { sub_repos?: unknown }).sub_repos;
     if (Array.isArray(subRepos) && subRepos.length > 0) return null;
   } catch {
     return null; // cannot read the layout → cannot claim provenance → unknown
