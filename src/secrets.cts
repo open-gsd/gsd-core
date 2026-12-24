@@ -1,17 +1,22 @@
 /**
  * Secrets handling — masking convention for API keys and other
  * credentials managed via /gsd-settings-integrations (ADR-457 build-at-publish:
- * the hand-written bin/lib/secrets.cjs collapsed to a TypeScript source of
- * truth). Behaviour is preserved byte-for-behaviour from the prior hand-written
- * .cjs; only types are added.
+ * bin/lib/secrets.cjs is built from this TypeScript source).
  *
  * This module does not read the filesystem.
  */
 
+/** The config fields that accept a string API key (docs/CONFIGURATION.md, "Search API keys"). */
 export const SECRET_CONFIG_KEYS: ReadonlySet<string> = new Set([
   'brave_search',
   'firecrawl',
   'exa_search',
+  'tavily_search',
+  'ref_search',
+  'perplexity',
+  'jina',
+  'serply_search',
+  'keenable_search',
 ]);
 
 export function isSecretKey(keyPath: string): boolean {
@@ -30,6 +35,14 @@ export function maskSecret(value: MaskableValue): string {
   return '****' + s.slice(-4);
 }
 
+/** `true`/`false` on a secret key are switches, not keys, so they stay readable. */
 export function maskIfSecret(keyPath: string, value: MaskableValue): MaskableValue {
-  return isSecretKey(keyPath) ? maskSecret(value) : value;
+  return isSecretKey(keyPath) && typeof value !== 'boolean' ? maskSecret(value) : value;
+}
+
+/** A shallow copy of a config object, safe to print: each top-level key goes through maskIfSecret. */
+export function maskConfigSecrets(config: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(config).map(([key, value]) => [key, maskIfSecret(key, value as MaskableValue)]),
+  );
 }
