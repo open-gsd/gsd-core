@@ -33,7 +33,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { createTempProject, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
+const { createTempProject, createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { SECRET_CONFIG_KEYS } = require('../gsd-core/bin/lib/secrets.cjs');
+const { readConfigFilesQuiet } = require('../gsd-core/bin/lib/config-loader.cjs');
+const { setCapabilityState } = require('../gsd-core/bin/lib/capability-writer.cjs');
+const { readGsdEffectiveEffortConfig } = require('../gsd-core/bin/lib/install-effort-resolver.cjs');
+const { runGapAnalysis } = require('../gsd-core/bin/lib/gap-checker.cjs');
+const { applyRepairs, REMEDY_ACTION, REMEDY_RISK, SEVERITY } = require('../gsd-core/bin/lib/health-diagnostic.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
   VALID_CONFIG_KEYS,
   isValidConfigKey,
@@ -778,5 +786,190 @@ describe('#7417 search API key masking', () => {
     assert.strictEqual(switched.brave_search, true);
     assert.strictEqual(switched.firecrawl, true);
     assert.strictEqual(switched.exa_search, true);
+  });
+});
+
+// ─── #7417: a JSON syntax error never quotes the file ───────────────────────
+
+describe('#7417 invalid JSON errors hold no part of a key', () => {
+  // An unquoted value: V8 quotes the text around it in its SyntaxError message.
+  const unquoted = dummyKey('tavily_search', '5555');
+
+  function brokenProject(t) {
+    const tmp = createTempProject();
+    t.after(() => cleanup(tmp));
+    fs.writeFileSync(path.join(tmp, '.planning', 'config.json'), `{"tavily_search": ${unquoted}}`);
+    return tmp;
+  }
+
+  function refused(args, tmp) {
+    const r = runGsdTools([...args, '--json-errors'], tmp, homeSandboxEnv(tmp));
+    assert.strictEqual(r.success, false, `${args.join(' ')} must fail`);
+    assert.strictEqual(r.exitCode, 1);
+    const all = `${r.output || ''}\n${r.error || ''}`;
+    assert.ok(!all.includes('FAKE'), all);
+    return JSON.parse(r.error.trim().split('\n').pop());
+  }
+
+  test('config-get and config-set report an unreadable config without its text', (t) => {
+    const tmp = brokenProject(t);
+    for (const args of [['config-get', 'mode'], ['config-set', 'mode', 'yolo']]) {
+      const failure = refused(args, tmp);
+      assert.strictEqual(failure.reason, 'config_parse_failed');
+      assert.strictEqual(failure.message, 'Failed to read config.json: the file is not valid JSON');
+    }
+  });
+
+  test('config-new-project reports an invalid argument without its text', (t) => {
+    const tmp = createTempProject();
+    t.after(() => cleanup(tmp));
+    const failure = refused(['config-new-project', `{"jina":${unquoted}}`], tmp);
+    assert.strictEqual(failure.reason, 'unknown');
+    assert.strictEqual(failure.message, 'Invalid JSON for config-new-project: the argument is not valid JSON');
+  });
+
+  test('the quiet config reader names the broken file without its text', (t) => {
+    const tmp = brokenProject(t);
+    const { configError } = readConfigFilesQuiet(stubProjectContext(tmp), null);
+    assert.strictEqual(configError.message, 'the file is not valid JSON');
+  });
+
+  test('the capability writer reports a malformed config without its text', (t) => {
+    const tmp = brokenProject(t);
+    const configDir = createTempDir();
+    t.after(() => cleanup(configDir));
+    const { errors } = setCapabilityState(resolveProjectContext(tmp), configDir, [
+      { id: 'research', gates: { 'workflow.research': false } },
+    ]);
+    assert.deepStrictEqual(errors, ['config.json is malformed: the file is not valid JSON']);
+  });
+
+  test('the install-time effort reader warns without the text of the file', (t) => {
+    const tmp = brokenProject(t);
+    const previousHome = process.env.GSD_HOME;
+    process.env.GSD_HOME = tmp;
+    t.after(() => {
+      if (previousHome === undefined) delete process.env.GSD_HOME;
+      else process.env.GSD_HOME = previousHome;
+    });
+    const written = [];
+    const write = t.mock.method(process.stderr, 'write', (chunk) => { written.push(String(chunk)); return true; });
+    const effort = readGsdEffectiveEffortConfig(tmp);
+    write.mock.restore();
+
+    assert.strictEqual(effort, null);
+    const warnings = written.join('');
+    assert.ok(warnings.includes('the file is not valid JSON') && !warnings.includes('FAKE'), warnings);
+  });
+
+  test('the gap analysis names an unreadable config without its text', (t) => {
+    const tmp = brokenProject(t);
+    const phaseDir = path.join(tmp, '.planning', 'phases', '01-setup');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    const result = runGapAnalysis(resolveProjectContext(tmp), phaseDir);
+    assert.deepStrictEqual(result.unreadable.map((entry) => entry.reason), ['the file is not valid JSON']);
+  });
+
+  test('the add-key health repair fails without the text of the file', (t) => {
+    const tmp = brokenProject(t);
+    for (const action of [REMEDY_ACTION.ADD_NYQUIST_KEY, REMEDY_ACTION.ADD_AI_INTEGRATION_PHASE_KEY]) {
+      const diagnostic = { code: 'W008', severity: SEVERITY.WARNING, message: 'add the key', remedy: { action, risk: REMEDY_RISK.NONE, args: {} } };
+      const result = applyRepairs(resolveProjectContext(tmp), [diagnostic], true, false);
+      assert.deepStrictEqual(result.applied, [], action);
+      assert.deepStrictEqual(result.details.map((row) => row.error), ['the file is not valid JSON'], action);
+    }
+  });
+});
+
+// ─── #7417: config-get --all ────────────────────────────────────────────────
+
+describe('#7417 config-get --all prints the stored config with search keys masked', () => {
+  const keys = [...SECRET_CONFIG_KEYS];
+  const rest = {
+    mode: 'interactive',
+    project_code: 'A "B": C',
+    search_gitignored: false,
+    workflow: { research: true },
+  };
+  // Each row stores one kind of value in every key field.
+  const kinds = [
+    ['a string', 'FAKE-search-key-7777', '****7777'],
+    ['a short string', 'FAKEkey', '****'],
+    ['a number', 123456789012, '****9012'],
+    ['an array', ['FAKE-search-key-7777'], '****'],
+    ['an object', { value: 'FAKE-search-key-7777' }, '****'],
+    ['an empty string', '', '(unset)'],
+    ['null', null, '(unset)'],
+    ['true', true, true],
+    ['false', false, false],
+  ];
+  const fill = (value) => ({ ...Object.fromEntries(keys.map((key) => [key, value])), ...rest });
+
+  function project(t) {
+    const tmp = createTempProject();
+    t.after(() => cleanup(tmp));
+    const file = path.join(tmp, '.planning', 'config.json');
+    const call = (args) => runGsdTools([...args, '--json-errors'], tmp, homeSandboxEnv(tmp));
+    return { tmp, file, call };
+  }
+
+  const failure = (r) => {
+    assert.strictEqual(r.success, false);
+    return { exitCode: r.exitCode, ...JSON.parse(r.error.trim().split('\n').pop()) };
+  };
+
+  for (const [kind, value, printed] of kinds) {
+    test(`${kind} in every key field`, (t) => {
+      const { file, call } = project(t);
+      const stored = JSON.stringify(fill(value), null, 2);
+      fs.writeFileSync(file, stored);
+
+      const r = call(['config-get', '--all']);
+      assert.ok(r.success, r.error);
+      assert.deepStrictEqual(JSON.parse(r.output), fill(printed));
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), stored, 'the file is not changed');
+    });
+  }
+
+  test('reads the workstream file and inherits nothing from the root', (t) => {
+    const { tmp, file, call } = project(t);
+    fs.writeFileSync(file, JSON.stringify({ mode: 'yolo', jina: 'FAKE-root-key-1111' }));
+    const wsDir = path.join(tmp, '.planning', 'workstreams', 'alpha');
+    fs.mkdirSync(wsDir, { recursive: true });
+    fs.writeFileSync(path.join(wsDir, 'config.json'), JSON.stringify({ tavily_search: 'FAKE-ws-key-2222' }));
+
+    const r = call(['config-get', '--all', '--ws', 'alpha']);
+    assert.ok(r.success, r.error);
+    assert.deepStrictEqual(JSON.parse(r.output), { tavily_search: '****2222' });
+  });
+
+  test('a missing or broken file fails as config-get <key> does', (t) => {
+    const { file, call } = project(t);
+    const missing = failure(call(['config-get', '--all']));
+    assert.strictEqual(missing.reason, 'config_no_file');
+    assert.deepStrictEqual(missing, failure(call(['config-get', 'no.such.key'])));
+
+    fs.writeFileSync(file, '{"tavily_search": FAKE-search-key-5555}');
+    const broken = failure(call(['config-get', '--all']));
+    assert.strictEqual(broken.reason, 'config_parse_failed');
+    assert.deepStrictEqual(broken, failure(call(['config-get', 'no.such.key'])));
+  });
+
+  test('a file that is not a JSON object is not printed', (t) => {
+    const { file, call } = project(t);
+    for (const text of ['"FAKE-search-key-6666"', '["FAKE-search-key-6666"]', 'null']) {
+      fs.writeFileSync(file, text);
+      const r = call(['config-get', '--all']);
+      assert.strictEqual(failure(r).reason, 'config_parse_failed', text);
+      assert.ok(!`${r.output || ''}${r.error}`.includes('FAKE'), text);
+    }
+  });
+
+  test('takes no key and no --default', (t) => {
+    const { file, call } = project(t);
+    fs.writeFileSync(file, JSON.stringify(rest));
+    for (const args of [['config-get', 'mode', '--all'], ['config-get', '--all', 'mode'], ['config-get', '--all', '--default', 'x']]) {
+      assert.strictEqual(failure(call(args)).reason, 'usage', args.join(' '));
+    }
   });
 });
