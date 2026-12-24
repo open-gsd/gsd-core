@@ -16,8 +16,8 @@ incomplete plans of wave {WAVE_FILTER} in step 1's read that the `--gaps-only` f
 
 `RUN_SCOPE` is fixed once, by step 1 of `discover_and_group_plans`: the ids of every incomplete plan in
 that first read that the `--gaps-only` filter (when set) keeps, whatever its `ready` or `blocked_by`
-value, one skipped for its external job included. A refresh never widens it. A plan id that was not in that first read is never dispatched by this
-run, even when it is ready.
+value, one that `ready-wave-gate.md` skipped for its external job or for `mark-and-skip` included. A refresh never
+widens it. A plan id that was not in that first read is never dispatched by this run, even when it is ready.
 
 The run keeps four more sets beside it: the plans it has dispatched (one whose delegation failed is not among them until the normal
 executor runs it), the plans it saw fail at step 6 or
@@ -109,8 +109,8 @@ readiness skip and the `blocked_by` skip included, then:
 
 - keep only plans in `RUN_SCOPE`;
 - drop every plan this run already dispatched (a retry belongs to step 6 or 7, never to a refresh);
-- drop every plan the user chose to `mark-and-skip` at `safe_resume_gate`: it has no SUMMARY, so the index
-  still lists it as ready;
+- drop every plan the user chose to `mark-and-skip` at `safe_resume_gate`, by the rule in `ready-wave-gate.md`: it
+  has no SUMMARY, so the index still lists it as ready;
 - drop every plan that depends, directly or through another dropped plan, on a plan this run saw fail
   at step 6 or 7 and the user continued past. The index counts a written SUMMARY as complete even when
   its spot-check failed, so such a dependent reads `ready: true` with nothing unresolved: find it by its

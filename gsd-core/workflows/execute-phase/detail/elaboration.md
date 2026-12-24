@@ -48,7 +48,7 @@ checkpoints between tasks. The user can review, modify, or redirect work at any 
    e. **After plan complete:** Show results, commit, create SUMMARY.md, then present next plan.
 
 3. After all plans: proceed to verification (same as normal mode), unless step 1 skipped a plan for its
-   external job: that run ends as `gsd-core/workflows/execute-phase/steps/ready-wave-gate.md` says (#5966).
+   external job or for `mark-and-skip`: that run ends as `gsd-core/workflows/execute-phase/steps/ready-wave-gate.md` says (#5966).
 
 (The spine's own condensed text already states the handle_branching hand-off; not repeated here.)
 
@@ -62,7 +62,7 @@ delivery. Plans handled here are removed from the execute_waves plan list so the
 executor skips them.
 
 **Activation logic:** only a plan that step 1's skips left in its selection can be marked, never one with an
-external job (`gsd-core/workflows/execute-phase/steps/ready-wave-gate.md`, #5966).
+external job or one the user chose to `mark-and-skip` (`gsd-core/workflows/execute-phase/steps/ready-wave-gate.md`, #5966).
 
 1. If `CROSS_AI_DISABLED` is true (`--no-cross-ai` flag): skip this step entirely.
 2. If `CROSS_AI_FORCE` is true (`--cross-ai` flag): mark ALL incomplete plans that are `ready` (#4628 — every dependency has completion evidence) for cross-AI execution. A not-ready plan is never delegated: it would dispatch over an incomplete predecessor, the exact failure #4628 reports.
