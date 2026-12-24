@@ -7429,7 +7429,10 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     // releases the lock).
     const preflightStatePath = path.join(planningDir(ctx), 'STATE.md');
     if (fs.existsSync(preflightStatePath)) {
-      assertVerificationReportsReadable(fs.readFileSync(preflightStatePath, 'utf-8'), ctx);
+      // #7455: a folder that cannot be listed leaves the counts as stored; name it, once.
+      for (const dir of assertVerificationReportsReadable(fs.readFileSync(preflightStatePath, 'utf-8'), ctx)) {
+        warnings.push(`phase folder ${dir} cannot be listed: the progress counts are kept as stored`);
+      }
     }
 
     const runPhaseCompleteTransaction = () => {

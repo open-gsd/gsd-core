@@ -888,12 +888,14 @@ function preservedValuesEqual(a: unknown, b: unknown): boolean {
 }
 
 /**
- * #7455: a stored completed counter above the total the derivation just measured counts another
- * scope, so the derived one is taken. On withheld counts the derived counters are the stored ones.
+ * #7455: on a write that names a progress field, a stored completed counter above the total the
+ * derivation just measured counts another scope, so the derived one is taken. It needs the derived
+ * count and a total above 0. Any other write keeps the stored counter, which then gives the percent
+ * no credit (`recomputeMergedProgressPercent`).
  */
 function exceedsMeasuredTotal(key: string, stored: unknown, derived: Record<string, unknown>): boolean {
   const total = toFiniteNumber(derived[key === 'completed_plans' ? 'total_plans' : 'total_phases']);
-  return total !== null && (toFiniteNumber(stored) ?? 0) > total;
+  return total !== null && total > 0 && toFiniteNumber(derived[key]) !== null && (toFiniteNumber(stored) ?? 0) > total;
 }
 
 /**
@@ -928,6 +930,7 @@ function mergeResyncProgressRatchet(
   curatedRecord: Record<string, unknown>,
   derivedRecord: Record<string, unknown>,
   openPhases: OpenPhases | undefined,
+  namesProgressField: boolean,
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...derivedRecord };
   for (const [key, value] of Object.entries(curatedRecord)) {
@@ -936,7 +939,7 @@ function mergeResyncProgressRatchet(
       const derivedNum = toFiniteNumber(derivedRecord[key]) ?? -Infinity;
       const curatedNum = toFiniteNumber(value) ?? -Infinity;
       // Ratchet up only (strictly greater, #2969); else keep curated.
-      if (derivedNum > curatedNum || exceedsMeasuredTotal(key, value, derivedRecord)) continue;
+      if (derivedNum > curatedNum || (namesProgressField && exceedsMeasuredTotal(key, value, derivedRecord))) continue;
       // Numerically EQUAL keeps the derived value VERBATIM. The two sides
       // arrive in different scalar shapes (the re-parsed derived block
       // carries string totals "2" while the curated snapshot carries numbers
@@ -1014,10 +1017,17 @@ function recomputeMergedProgressPercent(
   openPhases: OpenPhases | undefined,
 ): void {
   if (toFiniteNumber(derivedRecord.percent) === null) return;
+  // #7455: a kept counter above the total a scan measured gives no credit; the derived one composes.
+  const credited = (key: string, totalKey: string): number | null => {
+    const count = toFiniteNumber(merged[key]);
+    const derived = toFiniteNumber(derivedRecord[key]);
+    const total = toFiniteNumber(merged[totalKey]);
+    return openPhases !== undefined && derived !== null && total !== null && count !== null && count > total ? derived : count;
+  };
   const percent = computeProgressPercent(
-    toFiniteNumber(merged.completed_plans),
+    credited('completed_plans', 'total_plans'),
     toFiniteNumber(merged.total_plans),
-    toFiniteNumber(merged.completed_phases),
+    credited('completed_phases', 'total_phases'),
     toFiniteNumber(merged.total_phases),
     planningScopeMod.SCOPE.COMPLETE,
     openPhases,
@@ -1117,6 +1127,7 @@ function restoreCuratedProgress(field: string, cls: FieldClassification, ctx: Pr
       curated as Record<string, unknown>,
       (derived ?? {}) as Record<string, unknown>,
       ctx.openPhases,
+      ctx.explicitProgressField === true,
     );
     keepWithheld(next as Record<string, unknown>);
   } else if (cls.mergeStrategy === 'progress-ratchet' && ctx.deriveProgressKeys && derived && derivedMeasured) {
@@ -1138,8 +1149,7 @@ function restoreCuratedProgress(field: string, cls: FieldClassification, ctx: Pr
       // Frontmatter scalars arrive as STRINGS: coerce through `toFiniteNumber`
       // (#5619). A tie keeps the curated value and its spelling.
       if (ratchetUpKeys.has(key)
-        && ((toFiniteNumber(derivedRecord[key]) ?? -Infinity) > (toFiniteNumber(value) ?? -Infinity)
-          || exceedsMeasuredTotal(key, value, derivedRecord))) continue;
+        && (toFiniteNumber(derivedRecord[key]) ?? -Infinity) > (toFiniteNumber(value) ?? -Infinity)) continue;
       merged[key] = value;
     }
     // percent is recomputed over the counters actually written (#5619).
@@ -2792,9 +2802,9 @@ function completePhaseCore(
     // #7455: a raise never lifts the count above the total; a stored one stays.
     // The total is the one the body shows (this write does not change that line),
     // or the record's when it declares more. A shown total the recorded count
-    // already exceeds is stale and does not cap.
+    // already reaches is stale and does not cap; the derived total does.
     const shownTotal = parseInt(stateExtractField(body, 'Total Phases') ?? '', 10);
-    const writtenTotal = shownTotal > 0 && !(recordedCompleted > shownTotal)
+    const writtenTotal = shownTotal > 0 && !(recordedCompleted >= shownTotal)
       ? Math.max(shownTotal, deps.phasesOnRecord?.total ?? 0)
       : derivedTotalPhases ?? 0;
     if (writtenTotal > 0 && newCompleted > writtenTotal) newCompleted = Math.max(recordedCompleted || 0, writtenTotal);

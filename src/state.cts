@@ -396,7 +396,11 @@ type StatePreservationOptions = Omit<ReadModifyWriteOptions, 'resync' | 'onWrite
  * did no disk scan run at all? When a scan ran, also what it saw (#7455): a caller reads the
  * evidence of its own call, never of an earlier one.
  */
-type ScopeReport = { percentWithheld?: boolean; unscanned?: boolean; openPhases?: OpenPhases; declaredNamed?: boolean };
+type ScopeReport = {
+  percentWithheld?: boolean; unscanned?: boolean; openPhases?: OpenPhases; declaredNamed?: boolean;
+  /** #7455: phase folders the walk could not list, and a walk that found only an empty archive. */
+  unreadableDirs?: string[]; archivedEmpty?: boolean;
+};
 
 interface StateRecordMetricOptions {
   phase: string;
@@ -538,6 +542,7 @@ const _diskScanCache = new Map<string, {
   openPhases: OpenPhases | undefined;
   // #7455: the completed count holds only phases this milestone declares.
   declaredNamed: boolean;
+  unreadableDirs: string[];
 }>();
 
 /**
@@ -3845,12 +3850,12 @@ function buildStateFrontmatter(
           const folders: { key: string; complete: boolean; reopened: boolean; fraction: number | null }[] = [];
           // #7455: a folder that cannot be listed is not a folder without a plan: the scan is
           // then no evidence.
-          let unreadable = false;
+          const unreadableDirs: string[] = [];
 
           for (const dir of phaseDirs) {
             const phaseDir = path.join(phasesDir, dir);
             const { planCount, summaryCount, scope: folderScope } = scanPhasePlans(phaseDir);
-            if (folderScope !== SCOPE.COMPLETE) unreadable = true;
+            if (folderScope !== SCOPE.COMPLETE) unreadableDirs.push(dir);
             diskTotalPlans += planCount;
             diskTotalSummaries += summaryCount;
             // ADR-3180 §7.4 (#3186, #2957 disk-strict): "which phases are
@@ -4000,7 +4005,7 @@ function buildStateFrontmatter(
             // under-scoped disk numbers.
             // #5038: silent sibling of milestonedButUnbounded.
             const explicitNullWithheld = milestoneExplicitlyNull && !milestoneBounded && roadmapHasAnyMilestoneSection;
-            const diskCountsWithheld = milestonedButUnbounded || roadmapAbsentWithAssertedMilestone || explicitNullWithheld || unreadable;
+            const diskCountsWithheld = milestonedButUnbounded || roadmapAbsentWithAssertedMilestone || explicitNullWithheld || unreadableDirs.length > 0;
             // #4129/#7455: a phase is completed when the disk or the ROADMAP's
             // milestone Complete rows say so, counted once by phase key. The disk counts ONLY
             // phase dirs whose *-VERIFICATION.md routes `passed` (isPhaseComplete,
@@ -4056,7 +4061,8 @@ function buildStateFrontmatter(
               totalPlans: diskCountsWithheld ? null : diskTotalPlans,
               completedPlans: diskCountsWithheld ? null : diskTotalSummaries,
               plansMeasured: phaseDirs.length > 0 || !archivedPhasesExist,
-              phaseDirScope: unreadable ? SCOPE.UNREADABLE : phaseDirScope,
+              phaseDirScope: unreadableDirs.length > 0 ? SCOPE.UNREADABLE : phaseDirScope,
+              unreadableDirs,
               // Withheld counts are no evidence, but the folders were still seen.
               openPhases: diskCountsWithheld
                 ? { completed: 0, openFractions: [], reopened: 0, phaseFolders: folders.length }
@@ -4117,6 +4123,9 @@ function buildStateFrontmatter(
         if (scopeReport) {
           scopeReport.openPhases = cached.openPhases;
           scopeReport.declaredNamed = cached.declaredNamed;
+          scopeReport.unreadableDirs = cached.unreadableDirs;
+          // The phases are in the archive and the ROADMAP declares none: nothing was measured.
+          scopeReport.archivedEmpty = !cached.plansMeasured && cached.totalPhases === 0;
         }
       }
       /* best-effort (#2245 audit): this is a READ path building STATE.md's
@@ -4173,9 +4182,9 @@ function buildStateFrontmatter(
   // withholds for (this is how the reviewer's UNREADABLE-phases fixture
   // could still surface a number even after the scope threading above).
   if (progressPercent === null && progressRaw && !percentUnmeasured && diskScope === SCOPE.COMPLETE) {
-    const pctMatch = progressRaw.match(/(\d+)%/);
+    const found = findProgressPercent(progressRaw);
     // #7455: a percent the user wrote is held to 0-100.
-    if (pctMatch) progressPercent = clampPercentFromFraction(parseInt(pctMatch[1], 10) / 100);
+    if (found) progressPercent = Math.max(0, clampPercentFromFraction(found.percent / 100));
   }
 
   let normalizedStatus = normalizeStateStatus(status, pausedAt);
@@ -4604,6 +4613,13 @@ function syncStateFrontmatter(
   // (the derived progress sub-block replaces the stored one wholesale below,
   // so an omitted key would otherwise DELETE the stored value).
   const derivedFm = buildStateFrontmatter(body, ctx, storedMilestone, readStoredTotalPhases(existingFm), readStoredCompletedPhases(existingFm), readStoredTotalPlans(existingFm), readStoredCompletedPlans(existingFm), isMilestoneExplicitlyNull(existingFm), scopeReport);
+  // #7455: an ordinary write over an empty archive keeps the stored totals, counts and percent.
+  // `state sync` (the sanctioned rebuild) recounts.
+  if (!sanctionedPermanentEmptyFallback && scopeReport.archivedEmpty && existingFm['progress']) {
+    const stored = { ...(existingFm['progress'] as Record<string, unknown>) };
+    delete stored['percent'];
+    derivedFm['progress'] = stored;
+  }
   // Preserve existing frontmatter status when body-derived status is 'unknown'.
   // This prevents a missing Status: field in the body from overwriting a
   // previously valid status (e.g., 'executing' → 'unknown').
@@ -8982,7 +8998,8 @@ function cmdStateCompletePhase(ctx: ProjectContext, raw: boolean, overridePhase?
  * archive`, `validate health --repair`) refuses for exactly the phases the
  * STATE.md write would refuse for — the set cannot drift from a second copy.
  */
-function assertVerificationReportsReadable(bodyContent: string, ctx: ProjectContext): void {
+function assertVerificationReportsReadable(bodyContent: string, ctx: ProjectContext): string[] {
+  const report: ScopeReport = {};
   requireProjectContext(ctx, 'assertVerificationReportsReadable');
   // The stored values the write will pass (#7266), so this scans the same set and warns once.
   const existingFm = extractFrontmatter(
@@ -8998,7 +9015,10 @@ function assertVerificationReportsReadable(bodyContent: string, ctx: ProjectCont
     readStoredTotalPlans(existingFm),
     readStoredCompletedPlans(existingFm),
     isMilestoneExplicitlyNull(existingFm),
+    report,
   );
+  // #7455: the folders that could not be listed, so the command can name them.
+  return report.unreadableDirs ?? [];
 }
 
 /**

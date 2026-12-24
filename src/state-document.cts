@@ -74,19 +74,64 @@ export function collectOpenPhases(
 }
 
 // #7455: the percent of a line: an optional bar, then the number before `%` (a decimal
-// comma counts). A version run such as `v1.2-` is not part of it. A match starts only at
-// the start of a number run and the bar holds no `[`, which keeps the read linear.
-const PERCENT_SEGMENT_RE = /(?<![-+.\d]|[\d,],)(?<kept>(?<=\p{L})(?:[\d.,]*[-+])+)?(?=[-+[]|\.?\d)(?:[-+.,\d]*\[[^[\]\r\n]*\][ \t]*)?[-+.,\d]*\d%/u;
+// comma counts). A version run such as `v1.2-` is not part of it. The line is scanned once;
+// each character is visited a constant number of times.
 const PERCENT_NUMBER_RE = /(?:(?<![^ \t\]])-)?(?:(?<!\d)\d+(?:[.,]\d+)?|[.,]\d+)(?=%$)/;
+const isDigit = (c: string | undefined): boolean => c !== undefined && c >= '0' && c <= '9';
+const isNumberRun = (c: string | undefined): boolean => isDigit(c) || c === '-' || c === '+' || c === '.' || c === ',';
+
+function runEndFrom(line: string, from: number): number {
+  let i = from;
+  while (isNumberRun(line[i])) i++;
+  return i;
+}
+
+/** The end of the percent that the run ending at `at` leads to, through a `[bar]` if one is there; -1 without. */
+function percentEnd(line: string, from: number, at: number): number {
+  if (line[at] !== '[') return at > from && isDigit(line[at - 1]) && line[at] === '%' ? at + 1 : -1;
+  let close = at + 1;
+  while (close < line.length && !'[]\r\n'.includes(line[close])) close++;
+  if (line[close] !== ']') return -1;
+  let after = close + 1;
+  while (line[after] === ' ' || line[after] === '\t') after++;
+  const end = runEndFrom(line, after);
+  return end > after && isDigit(line[end - 1]) && line[end] === '%' ? end + 1 : -1;
+}
+
+/** Where the replaced span begins within the run `[from, at]`; -1 when none of it can begin one. */
+function percentStart(line: string, from: number, at: number): number {
+  const begins = (i: number): boolean => line[i] === '-' || line[i] === '+' || line[i] === '['
+    || isDigit(line[i]) || (line[i] === '.' && isDigit(line[i + 1]));
+  // After a letter, the signed run is a version: the span begins after its last usable sign.
+  if (/\p{L}$/u.test(line.slice(Math.max(0, from - 2), from))) {
+    for (let i = at; i > from; i--) {
+      if ((line[i - 1] === '-' || line[i - 1] === '+') && begins(i)) return i;
+    }
+  }
+  for (let i = from; i <= at; i++) {
+    const before = line[i - 1];
+    const inside = isDigit(before) || before === '-' || before === '+' || before === '.'
+      || (before === ',' && (isDigit(line[i - 2]) || line[i - 2] === ','));
+    if (!inside && begins(i)) return i;
+  }
+  return -1;
+}
 
 /** The span a progress bar replaces in `line`, and the percent it names; null without one. */
 export function findProgressPercent(line: string): { start: number; end: number; percent: number } | null {
-  const match = PERCENT_SEGMENT_RE.exec(line);
-  if (!match) return null;
-  const start = match.index + (match.groups?.['kept']?.length ?? 0);
-  const end = match.index + match[0].length;
-  const number = PERCENT_NUMBER_RE.exec(line.slice(start, end)) as RegExpExecArray;
-  return { start, end, percent: Number(number[0].replace(',', '.')) };
+  for (let from = 0; from < line.length; from++) {
+    if (line[from] !== '[' && !isNumberRun(line[from])) continue;
+    const at = runEndFrom(line, from);
+    const end = percentEnd(line, from, at);
+    const start = end < 0 ? -1 : percentStart(line, from, at);
+    if (start >= 0) {
+      const number = PERCENT_NUMBER_RE.exec(line.slice(start, end)) as RegExpExecArray;
+      return { start, end, percent: Number(number[0].replace(',', '.')) };
+    }
+    // Go on at the character after the run; a `[` there is read on its own.
+    if (at > from) from = at - 1;
+  }
+  return null;
 }
 
 /** #7455: completed and declared phases as the frontmatter scan counts them. */

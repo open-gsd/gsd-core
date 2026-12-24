@@ -71,9 +71,13 @@ function isCompleteRow(row: ProgressRows[number]): boolean {
   return parseRoadmapStatusCell(row['Status']) === WIRE_STATUS.COMPLETE;
 }
 
-/** A Progress-table cell that names a plan: a phase number, a dash, a plan number (`1-01`). */
+/**
+ * A Progress-table cell that names a plan: a phase number, a dash, a plan number (`1-01`). The
+ * convention's longest id is read first and never given back (the lookahead with its back
+ * reference), so under milestone-prefixed ids `3-01` is a phase and `3-01-02` a plan.
+ */
 function planRowPattern(convention: string | null | undefined): RegExp {
-  return new RegExp(`^[^\\p{L}\\p{N}]*(?:Phase\\s+)?(?:${phaseNumberTokenSource(convention)})\\s*\\p{Pd}\\d`, 'iu');
+  return new RegExp(`^[^\\p{L}\\p{N}]*(?:Phase\\s+)?(?=(?<id>${phaseNumberTokenSource(convention)}))\\k<id>\\s*\\p{Pd}\\d`, 'iu');
 }
 
 /**
