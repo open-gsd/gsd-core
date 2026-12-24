@@ -5,11 +5,11 @@
  * Flags come from the argv seam (ADR-4909); the adapter parses none on this route.
  */
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7282: CommonJS require, as in every router
 import io = require('./io.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7282: CommonJS require, as in every router
 import commandArgProjection = require('./command-arg-projection.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7282: CommonJS require, as in every router
 import cliSurface = require('./cli-surface.cjs');
 
 const { ERROR_REASON } = io;
@@ -34,7 +34,7 @@ function routeExternalJobCommand({ args, cwd, error }: RouteExternalJobCommandOp
     return;
   }
   const flags = parseNamedArgsOrExit(args, specFor(`external-job.${sub}`), error);
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7282: CommonJS require, as in every router
   const adapter = require('../../../scripts/slurm-adapter.cjs') as SlurmAdapter;
   try {
     adapter.run(sub, flags, cwd);
