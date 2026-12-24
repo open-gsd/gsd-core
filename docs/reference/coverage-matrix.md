@@ -14,7 +14,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | [`gsd-tools` verbs](#gsd-tools-verbs) | 111 | 111 | 111 | 0 | 0 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
-| [Hooks](#hooks) | 32 | 32 | 32 | 0 | 0 |
+| [Hooks](#hooks) | 33 | 33 | 33 | 0 | 0 |
 | [Templates](#templates) | 39 | 39 | 39 | 0 | 0 |
 | [Installer flags](#installer-flags) | 37 | 37 | 37 | 0 | 0 |
 
@@ -416,6 +416,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Item | Documented in | Type | Options | Missing |
 |------|---------------|------|--------:|---------|
 | `gsd-agent-isolation-guard.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
+| `gsd-antigravity-adapter.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
 | `gsd-check-update-worker.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
 | `gsd-check-update.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
 | `gsd-config-reload.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |

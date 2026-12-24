@@ -2029,6 +2029,8 @@ describe('regressions: workflows forward the started workstream to agent-skills 
   // quote is not an option: the macOS sed mishandles one against an optional empty group.)
   const WS_NAME = '[A-Za-z0-9][A-Za-z0-9._-]*';
   const CANONICAL_PARSE = String.raw`GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?(${WS_NAME}).*/--ws \1/p' | head -1)`;
+  // #6968: insert-phase.md feeds the same parse with printf, since zsh's echo rewrites backslashes.
+  const PARSE_START_RE = /^GSD_WS=\$\((?:echo|printf '%s\\n') " \$GSD_ARGS"/;
   // The single-token call-site expansion: `--ws=<name>` or nothing. One token
   // is what makes it safe under zsh, which does not word-split `$GSD_WS`.
   const FLAG_EXPANSION = '${GSD_WS:+--ws=${GSD_WS##* }}';
@@ -2108,7 +2110,7 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     let seen = 0;
     for (const file of corpus) {
       const text = fs.readFileSync(file, 'utf-8');
-      if (!splitLines(text).some((l) => l.startsWith('GSD_WS=$(echo " $GSD_ARGS"'))) continue;
+      if (!splitLines(text).some((l) => PARSE_START_RE.test(l))) continue;
       seen += fences(text).flatMap((f) => f.lines).filter((l) => PHASE_WRITE_RE.test(l.text)).length;
       for (const msg of unforwardedCalls(text, PHASE_WRITE_RE)) failures.push(`${path.relative(REPO_ROOT, file)} ${msg}`);
     }
@@ -2151,9 +2153,9 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     const variants = new Map();
     for (const file of corpus) {
       for (const line of splitLines(fs.readFileSync(file, 'utf-8'))) {
-        if (line.startsWith('GSD_WS=$(echo " $GSD_ARGS"')) {
+        if (PARSE_START_RE.test(line)) {
           // A trailing ` # ...` note is allowed (Read-loaded files, and disjointness from their spine).
-          const key = line.replace(/ # .*$/, '');
+          const key = line.replace(/ # .*$/, '').replace(PARSE_START_RE, 'GSD_WS=$$(echo " $$GSD_ARGS"');
           variants.set(key, (variants.get(key) || []).concat(path.relative(REPO_ROOT, file)));
         }
       }

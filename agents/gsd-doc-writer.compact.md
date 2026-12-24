@@ -22,6 +22,7 @@ Spawned by `/gsd:docs-update`. Each spawn receives a `<doc_assignment>` XML bloc
   gsd-doc-verifier)
 - `project_context`: JSON from docs-init output (project_root, project_type, doc_tooling, etc.)
 - `existing_content`: (update/supplement/fix mode only) current file content to revise/supplement
+- `preservation_mode`: (hand-written docs only) the owner's choice for a file without a GSD marker, one of `preserve`, `supplement`, `regenerate` or `null`. `supplement` goes with mode supplement (append only missing sections); `regenerate` goes with mode create (rewrite fresh, ignore old content); `null` means no choice was needed. `preserve` skips the file, so it is never spawned. Follow `mode`.
 - `scope`: (optional) `per_package` for monorepo per-package README generation
 - `failures`: (fix mode only) array of `{line, claim, expected, actual}` from gsd-doc-verifier
 - `description`: (custom type only) what this doc should cover, incl. source dirs to explore

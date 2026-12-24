@@ -16,6 +16,7 @@ tests/adr-parser.unit.test.cjs	baseline (#6551)
 tests/agent-install-check.test.cjs	baseline (#6551)
 tests/agent-install-validation.test.cjs	baseline (#6551)
 tests/agent-skills.test.cjs	baseline (#6551)
+tests/antigravity-hooks-json-6648.test.cjs	#6648: joins the tier: runs the real installer and hook adapter as child processes, so command quoting and home paths are real OS signal
 tests/api-coverage.test.cjs	baseline (#6551)
 tests/args-terminator-nonce.test.cjs	baseline (#6551)
 tests/autopause-cli.test.cjs	baseline (#6551)
@@ -162,6 +163,7 @@ tests/in-process-cli.test.cjs	baseline (#6551)
 tests/ingest-docs-dependency-cycles-6693.test.cjs	#6693: joins the tier: its symlinked classification file is refused on a real filesystem
 tests/init-manager.test.cjs	baseline (#6551)
 tests/init.test.cjs	baseline (#6551)
+tests/insert-phase-init-context.test.cjs	#6968: joins the tier: it runs the shipped insert-phase.md argument fences under real bash and zsh, the macOS default shell, where word splitting and echo's backslash handling differ
 tests/install-fs-adapter-seam.test.cjs	baseline (#6551)
 tests/install-minimal-hooks.test.cjs	baseline (#6551)
 tests/install-path-detection.test.cjs	baseline (#6551)
@@ -228,6 +230,7 @@ tests/pause-work-improvements.test.cjs	baseline (#6551)
 tests/perf-317-context-monitor-fs.test.cjs	baseline (#6551)
 tests/phase-id-drift-guard.test.cjs	baseline (#6551)
 tests/phase-id.test.cjs	baseline (#6551)
+tests/phase-locator.platform.test.cjs	#6746: joins the tier: it symlinks `phases/` and phase entries outside `.planning/`, and symlink creation needs privilege on Windows (every describe in it skips on win32)
 tests/phase-status.test.cjs	baseline (#6551)
 tests/phase.platform.test.cjs	baseline (#6551)
 tests/phase.process.test.cjs	#5995: executes the shipped threat-ID gate through the real shell
@@ -305,6 +308,7 @@ tests/session-store.test.cjs	#6796: joins the tier: its symlink cases are real m
 tests/session-verbs.test.cjs	#6796: joins the tier: its symlink cases are real macOS signal for the non-following reads and the symlink-refusing record write
 tests/settings-json-symlink.test.cjs	#5037: joins the tier: its symlinked-settings cases are real macOS signal for the refuse-or-write-through policy
 tests/settings-jsonc.test.cjs	baseline (#6551)
+tests/sh-hooks-no-node.test.cjs	#6810: joins the tier: it runs the community .sh hooks under macOS bash 3.2 with a symlinked node-less PATH
 tests/shared-hooks-dir-resolution.test.cjs	baseline (#6551)
 tests/shared-install-fixture.test.cjs	baseline (#6551)
 tests/shell-command-projection-dispatch.test.cjs	baseline (#6551)
