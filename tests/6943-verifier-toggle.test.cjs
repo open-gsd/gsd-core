@@ -1160,10 +1160,10 @@ describe('#6943: the regression gate covers a prior phase completed without a re
     .section_manifest.included.includes('regression-gate');
 
   /** What the gate's discovery fence lists for phase 2, relative to phases/. */
-  function discovered(root, shell = 'bash') {
+  function discovered(root, shell = 'bash', asReceived = (fence) => fence) {
     const fence = shippedFence(['execute-phase', 'steps', 'regression-gate.md'], 'PRIOR_VERIFICATIONS=')
       .split('\n').map((l) => (l === '$ARGUMENTS' ? '2' : l)).join('\n').replaceAll('{phase_number}', '2');
-    const res = runFence(shell, root, `${fence}\nprintf '%s\\n' MARK "$PRIOR_VERIFICATIONS"`);
+    const res = runFence(shell, root, `${asReceived(fence)}\nprintf '%s\\n' MARK "$PRIOR_VERIFICATIONS"`);
     assertSeamExit(assert, res, 0, `${shell}: the discovery fence must succeed`);
     const out = splitLines(res.stdout);
     return out.slice(out.indexOf('MARK') + 1).filter(Boolean)
@@ -1179,6 +1179,13 @@ describe('#6943: the regression gate covers a prior phase completed without a re
       assert.deepEqual(discovered(root, shell), ['01-alpha/GATES.json']);
     });
   }
+
+  test('the discovery fence survives Git Bash, which reads two backslashes in a command argument as one', (t) => {
+    // On Windows the fence reaches bash as an argument, so an expansion that ends in two backslashes and `}` never closes.
+    const { root, phaseDir } = twoPhases(t, ON);
+    writeReport(phaseDir, 'status: passed');
+    assert.deepEqual(discovered(root, 'bash', (fence) => fence.replaceAll('\\\\', '\\')), ['01-alpha/01-alpha-VERIFICATION.md']);
+  });
 
   test('turning the verifier back on keeps the skipped phase in the regression set', (t) => {
     const { root, phaseDir } = twoPhases(t, OFF);
