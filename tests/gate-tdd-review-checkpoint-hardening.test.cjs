@@ -281,15 +281,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
   }
 
   test('a sub-repo with no commit does not drop another repo\'s record', { skip: NO_BIRTH_TIME_SKIP }, () => {
-    const root = createTempDir('gate-5354-ws-');
-    dirs.push(root);
-    for (const name of ['app', 'empty']) {
-      fs.mkdirSync(path.join(root, name));
-      git(path.join(root, name), 'init', '-q');
-    }
-    w(root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['empty', 'app'] } }));
-    writeTddPlan(root);
-    w(root, SUMMARY, '# done\n');
+    const root = workspace(['empty', 'app']);
     // After the plan files: an untracked record counts only when it is not older than them.
     git(path.join(root, 'app'), 'commit', '-q', '--allow-empty', '--cleanup=verbatim', '-m', audit([[RED, GREEN]]));
     const { rows, notes } = run(root).payload;
@@ -362,14 +354,8 @@ describe('#5354 tdd review checkpoint after a squash', () => {
   }
 
   test('a record in a planning.sub_repos squash commit passes the plan', { skip: NO_BIRTH_TIME_SKIP }, () => {
-    const root = createTempDir('gate-5354-ws-');
-    dirs.push(root);
+    const root = workspace(['app']);
     const app = path.join(root, 'app');
-    fs.mkdirSync(app);
-    git(app, 'init', '-q');
-    w(root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['app'] } }));
-    writeTddPlan(root);
-    w(root, SUMMARY, '# done\n');
     git(app, 'commit', '-q', '--allow-empty', '--cleanup=verbatim', '-m', audit([[RED, GREEN]]));
     assert.equal(run(root).payload.rows[0].status, TDD_ROW_STATUS.PASS);
   });
@@ -426,15 +412,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
   });
 
   test('a record split across sub-repos is read in commit order', { skip: NO_BIRTH_TIME_SKIP }, () => {
-    const root = createTempDir('gate-5354-ws-');
-    dirs.push(root);
-    for (const name of ['app', 'lib']) {
-      fs.mkdirSync(path.join(root, name));
-      git(path.join(root, name), 'init', '-q');
-    }
-    w(root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['app', 'lib'] } }));
-    writeTddPlan(root);
-    w(root, SUMMARY, '# done\n');
+    const root = workspace(['app', 'lib']);
     const born = Math.floor(fs.statSync(path.join(root, SUMMARY)).birthtimeMs / 1000);
     // `app` is read first and holds the later commit.
     for (const [name, offset, row] of [['app', 20, [null, GREEN]], ['lib', 10, [RED, null]]]) {
@@ -483,15 +461,9 @@ describe('#5354 tdd review checkpoint after a squash', () => {
   });
 
   test('a sub-repo record counts from the time the workspace root added the plan files', () => {
-    const root = createTempDir('gate-5354-ws-');
-    dirs.push(root);
+    const root = workspace(['app']);
     const app = path.join(root, 'app');
-    fs.mkdirSync(app);
-    git(app, 'init', '-q');
     git(root, 'init', '-q');
-    w(root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['app'] } }));
-    writeTddPlan(root);
-    w(root, SUMMARY, '# done\n');
     git(root, 'add', '.planning');
     // Both dates lie before the files on disk, as in a fresh clone.
     commitDated(root, '2000-01-01T00:00:00Z', 'docs: plans');
