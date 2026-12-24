@@ -1034,7 +1034,8 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   const archivedForRecord = roadmapParserModule.maskArchivedDetails(rawContent, ctx);
   editProgressTableSlice(archivedForRecord.visible, (scoped) => {
     // The reader's own choice (phaseTableStarts): the Plans table, else the first with a Phase and a Status cell.
-    const { plans, status } = phaseTableStarts(blankFencedCode(scoped));
+    // `scoped` holds no example; looking for fences again could pair two stray lines an example kept apart.
+    const { plans, status } = phaseTableStarts(scoped);
     const header = plans !== -1 ? plans : status;
     if (header === -1) return scoped;
     const table = parseMarkdownTable(scoped.slice(header));
@@ -1266,8 +1267,8 @@ function phaseTableStarts(text: string): { plans: number; phase: number; status:
 }
 
 /**
- * The header of the phase table with a Plans column; -1: none. `phase.cts` writes rows by it, on the slice
- * `editProgressTableSlice` hands it, which holds no fenced example.
+ * The header of the phase table with a Plans column; -1: none. It does not look for fences: a slice of
+ * `editProgressTableSlice` holds no example and must not be searched again, a caller with whole text passes the view.
  */
 function findPhaseTableHeader(text: string): number {
   return phaseTableStarts(text).plans;
