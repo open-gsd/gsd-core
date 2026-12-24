@@ -213,6 +213,19 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
     assert.deepEqual(installs(), ['npm ci'], 'the second run found no recorded head');
   });
 
+  test('[happy] a delegated wave records the commit it started from, in the place the gate reads it (#5966)', () => {
+    const rule = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'ready-wave-gate.md'), 'utf-8');
+    const record = /wave's first attempt, also run\s{1,8}`([^`]{1,200})`/.exec(rule);
+    assert.ok(record, 'the delegation rule must carry the command');
+    fs.mkdirSync(handoff(), { recursive: true });
+    fs.writeFileSync(path.join(handoff(), 'pre-merge-head'), '');
+    const result = runHook('-c', [record[1]], { interpreter: 'bash', cwd: dir, env: GIT_ENV });
+    assert.equal(result.exitCode, 0, result.stderr);
+    commitChange('package-lock.json');
+    run();
+    assert.deepEqual(installs(), ['npm ci'], 'step 5.5 does not run for such a wave, so without the record nothing is installed');
+  });
+
   test('[happy] step 5.5 records HEAD before the merge, in the place the gate reads it', () => {
     const line = fs.readFileSync(EXECUTE_PHASE, 'utf-8').split(/\r?\n/).find((l) => l.includes('/gsd-handoff/pre-merge-head" 2>/dev/null'));
     assert.ok(line, 'step 5.5 must record the pre-merge HEAD');

@@ -1498,6 +1498,8 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'the stop footer re-runs the plain command, never a --wave form, and keeps --gaps-only');
     assert.match(text, /Write `--gaps-only` in place of `\{gaps_flag\}` when this run had it, and nothing otherwise/,
       'a gap-closure run must not be widened by its own footer');
+    assert.match(text, /Add `--cross-ai` or `--no-cross-ai` after it when this run had one/,
+      'a run kept local must not be continued with the external command');
     assert.match(text, /For each failed plan that wrote a `SUMMARY\.md` \(look for the file: a stop at step 2 comes before the re-read, so the index in hand can be older\), say in the report that the next run skips it and, unless its SUMMARY says `status: halted`, dispatches the dependents this stop held back that nothing else blocks, or with `--wave` only those in the wave it names \(a `status: blocked` SUMMARY reads as none, so that plan runs again\)/,
       'the re-run the footer names builds on the failed plan, so the report must say so');
     assert.match(text, /To execute the plan again first, the user deletes its `SUMMARY\.md` \(and commits the deletion when `\.planning\/` is tracked\) before re-running\. If the plan has commits, they are still there: `safe_resume_gate` checks only the active incomplete plan, once, before step 1, and offers `re-execute from scratch` for that one when it finds production commits of the plan and no external job for it\. For any other plan without an external job, the user reverts its commits first, or it runs on top of them without a prompt\./,
@@ -1520,7 +1522,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const text = partial();
     assert.match(text, /\n\/gsd:execute-phase \{phase\} \{gaps_flag\} \$\{GSD_WS\} +# Continue remaining waves\n\/gsd:execute-phase \{phase\} --wave \{next\} \{gaps_flag\} \$\{GSD_WS\} +# Run the next wave explicitly\n/,
       'the footer still advertises the plain command, and neither command drops --gaps-only');
-    assert.match(text, /with `--gaps-only` in place of `\{gaps_flag\}` when this run had it, and nothing otherwise/);
+    assert.match(text, /with `--gaps-only` in place of `\{gaps_flag\}` when this run had it, and nothing otherwise\.\n {2}Add `--cross-ai` or `--no-cross-ai` after it when this run had one:/);
     assert.match(text, /A plain run re-reads at every wave boundary instead, and stops by the rule in `execute-phase\/steps\/wave-refresh\.md`/,
       'partial-wave must no longer read as the only re-read');
     assert.match(flat(refresh()), /This is the partial-wave rule \(`partial-wave\.md`\) applied to a plain run/);
@@ -1596,7 +1598,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const text = flat(refresh());
     const reconcile = text.substring(text.indexOf('1. **Reconcile first.**'), text.indexOf('2. **Stop instead of refreshing**'));
     assert.match(reconcile, /every wave it handled whole must have been through the post-merge build and test gate, or a build broken in one wave goes unnoticed while later waves run on top of it\./);
-    assert.match(reconcile, /Before anything else here, run step 5\.6 and then step 5\.8 for each such wave that has not had them yet\./,
+    assert.match(reconcile, /With the work committed, and before anything else here, run step 5\.6 and then step 5\.8 for each such wave that has not had them yet\./,
       'inside step 1, so ahead of the stop conditions, the re-read and the next dispatch');
     assert.match(reconcile, /`workflow\.post_merge_gate` still decides whether the gate runs its commands, and a failure gets step 5\.8's choices, as in any other wave\./);
     assert.match(text, /When delegation handles all of them, run this fragment again from step 1, which puts that wave through the build and test gate before the next re-read\./,
@@ -1803,6 +1805,9 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const branches = flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md')));
     assert.match(branches, /- \*\*skip\*\* — fall back to normal executor for this plan \(re-add to execute_waves list\), in whichever wave it runs: a wave-boundary refresh does not delegate it again \(`gsd-core\/workflows\/execute-phase\/steps\/wave-refresh\.md`, #5966\)\. If the failed attempt left a `SUMMARY\.md` for the plan, tell the user and delete it: the index would count the plan complete/,
       'where the choice is made; a refresh drops a plan that reads complete, so nothing would run it');
+    const gateRule = flat(gate()).substring(flat(gate()).indexOf('**Cross-AI delegation (#5966).**'));
+    assert.match(gateRule, /On \*\*skip\*\*, if the failed attempt left a `SUMMARY\.md` for the plan, tell the user and delete it: the index would count the plan complete, and no executor would run it\./,
+      'elaboration.md is not read when workflow.compact_content is on; the gate is');
   });
 
   test('#5966 row 24: an aborted delegation ends the run at the stop report, in the first wave and in a later one', () => {
@@ -1814,6 +1819,33 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const branches = flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md')));
     assert.match(branches, /- \*\*abort\*\* — stop execution entirely, preserve state for resume\. A run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops in `gsd-core\/workflows\/execute-phase\/steps\/wave-refresh\.md`, which prints its report/,
       'the abort choice is read here, so this is where it has to say how the run ends');
+    assert.match(flat(gate()), /On \*\*abort\*\*, a run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops of `wave-refresh\.md`, which prints its report\./,
+      'elaboration.md is not read when workflow.compact_content is on; the gate is');
+  });
+
+  test('#5966 row 30: a delegated plan\'s work is committed before the plan counts as complete', () => {
+    const waves = flat(stepBlock(workflow(), 'execute_waves'));
+    assert.match(waves, /EXPECTED_BASE=\$\(git rev-parse HEAD\)/, 'control: a worktree executor starts from HEAD, so an uncommitted change is not there');
+    const text = flat(gate());
+    const rule = text.substring(text.indexOf('**Cross-AI delegation (#5966).**'), text.indexOf('**Waiting is not done (#4628).**'));
+    assert.match(rule, /`cross_ai_delegation` runs after this read\. Its full text in `execute-phase\/detail\/elaboration\.md` is not read when `workflow\.compact_content` is `true`/);
+    assert.match(rule, /Before a plan's first attempt, `git status --porcelain -uall --ignore-submodules=none -- ':!\.planning'` must list nothing: .*? If it lists something, show it and ask: \*\*go on\*\* \(all of it is committed with this plan's work\), \*\*clean up first\*\* \(the user commits, stashes or ignores it, then check again\), or \*\*skip\*\* or \*\*abort\*\* as below\. Then note the branch, `HEAD` and `git for-each-ref refs\/heads refs\/stash`\./,
+      'a change that was there before cannot be told from the command\'s');
+    assert.match(rule, /After an attempt succeeds, that branch must still be checked out, no other entry of that ref list may be new or changed, and there must be a new commit, or something the check lists now and did not before\. If not, show the user what you found and ask whether all of the plan's work is on this branch\. If some of it is not, it counts as work that cannot be committed\./,
+      'part of the work can be here while another part is on another branch or in a stash');
+    assert.match(rule, /Before writing the plan's `SUMMARY\.md`, commit everything the same check lists now: `git add -A -- ':!\.planning'` \(it exits 1 when `\.planning\/` is ignored, and still adds the rest\), then `git commit -m "\{type\}\(\{phase\}-\{plan\}\): \{description\}" -- ':!\.planning'`, which leaves what the user staged in `\.planning\/` staged, hooks on, on the branch the run is on/,
+      'with the SUMMARY first, a refused commit would leave a plan that reads complete without its work');
+    assert.match(rule, /Generated output goes in `\.gitignore` first, not in the commit\..*? Afterwards the check must list nothing\./);
+    assert.match(rule, /Write the `SUMMARY\.md`, update STATE and ROADMAP, and commit the three with `gsd_run query commit`\. It exits 0 even when a hook refuses, so check: unless the `reason` it gives starts with `skipped_`, or the project root is not a git repository, `git status --porcelain` on the three files must list nothing\. Otherwise show its answer to the user, and start nothing else until the three are committed or the user aborts; the report of an aborted run names the files\. All of this comes before the next delegated plan, the gate and any wave\./);
+    assert.match(rule, /\*\*When the work cannot be committed\*\* \(a hook refuses, or the check still lists something\), the delegation failed\. Write no `SUMMARY\.md`, count the plan complete nowhere, name the files, and offer \*\*retry\*\* \/ \*\*skip\*\* \/ \*\*abort\*\*\./);
+    assert.match(rule, /\*\*With `sub_repos` or git submodules\*\*, make the same checks and the same commit in each of them first \(`git -C \{repo\}`\), then in the project's own repository, if it is one\. New work in any of them counts as work that is here\. In the project's own repository leave the sub-repos' directories out as you do `\.planning\/`, but never a submodule: the commit it now points to is part of the work\./);
+    const reconcile = flat(refresh()).split('2. **Stop instead of refreshing**')[0];
+    assert.match(reconcile, /The \*\*Cross-AI delegation\*\* rule of `ready-wave-gate\.md` must have been followed for each plan it handled, so that the plan's work is in `HEAD`, where the next wave's worktree executors start\. If any of that is still open, do it first\./,
+      'ahead of the gate, the re-read and the next dispatch');
+    const detail = flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md')));
+    assert.match(detail, /git status --porcelain -uall --ignore-submodules=none -- ':!\.planning' ``` If it lists anything before the plan's first attempt, ask as the \*\*Cross-AI delegation\*\* rule of `gsd-core\/workflows\/execute-phase\/steps\/ready-wave-gate\.md` says/);
+    assert.match(detail, /- See that the command's work is on the run's branch and commit it, by the same rule\..*?- Write it as the plan's SUMMARY\.md file - Update STATE\.md plan status to complete - Update ROADMAP\.md progress - Commit SUMMARY\.md, STATE\.md and ROADMAP\.md with `gsd_run query commit`, and check the result as the rule says/);
+    assert.match(stepBlock(workflow(), 'cross_ai_delegation'), /ask on a dirty tree outside `\.planning\/`, then run/, 'the host names the question, whatever workflow.compact_content is');
   });
 
   test('#5966 row 22: both discuss chains show the report of a stopped execution', () => {

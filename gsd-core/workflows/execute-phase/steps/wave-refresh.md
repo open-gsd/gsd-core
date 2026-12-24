@@ -43,10 +43,12 @@ change at a refresh.
 
 1. **Reconcile first.** After an `execute_waves` wave, every plan in it has reached a terminal state and
    steps 5 to 8 have run for it (step 8 is skipped when a failure is unresolved). When `cross_ai_delegation` sent you here instead, no
-   executor ran. Each plan it handled wrote a validated SUMMARY and counts as dispatched, but a SUMMARY does not
+   executor ran. The **Cross-AI delegation** rule of `ready-wave-gate.md` must have been followed for each plan it
+   handled, so that the plan's work is in `HEAD`, where the next wave's worktree executors start. If any of that
+   is still open, do it first. Each plan wrote a validated SUMMARY and counts as dispatched, but a SUMMARY does not
    say the project still builds: every wave it handled whole must have been through the post-merge build and test
-   gate, or a build broken in one wave goes unnoticed while later waves run on top of it. Before anything else here,
-   run step 5.6 and then step 5.8 for each such wave that has not had them yet. `workflow.post_merge_gate` still
+   gate, or a build broken in one wave goes unnoticed while later waves run on top of it. With the work
+   committed, and before anything else here, run step 5.6 and then step 5.8 for each such wave that has not had them yet. `workflow.post_merge_gate` still
    decides whether the gate runs its commands, and a failure gets step 5.8's choices, as in any other wave. Steps 5,
    5.5, 5.7, 5.75 and 6 to 8 stay skipped for such a wave; delegation validated the SUMMARY and updated STATE and
    ROADMAP itself. A failed delegation never reaches this step (retry and skip
@@ -181,7 +183,8 @@ for them. Then:
   reverts it (`execute-phase-requirement-revert.md`).
 - Present the footer below, then exit: skip the rest of `execute-phase.md`. Write `--gaps-only` in place of
   `{gaps_flag}` when this run had it, and nothing otherwise: without the flag, the next run would take in
-  plans this one left out. When this run had `--wave N`, add its command to the footer too:
+  plans this one left out. Add `--cross-ai` or `--no-cross-ai` after it when this run had one: without it, the config
+  decides again which plans go to the external command. When this run had `--wave N`, add its command to the footer too:
   `/gsd:execute-phase {phase} --wave {WAVE_FILTER} {gaps_flag} ${GSD_WS}  # Run only this wave's incomplete plans`.
 
 ```markdown

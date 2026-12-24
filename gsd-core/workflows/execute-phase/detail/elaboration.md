@@ -90,10 +90,11 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --raw 2>/d
 
 2. **Check for dirty working tree before execution:**
    ```bash
-   if ! git diff --quiet HEAD 2>/dev/null; then
-     echo "WARNING: dirty working tree detected — the external AI command may produce uncommitted changes that conflict with existing modifications"
-   fi
+   git status --porcelain -uall --ignore-submodules=none -- ':!.planning'
    ```
+   If it lists anything before the plan's first attempt, ask as the **Cross-AI delegation** rule of
+   `gsd-core/workflows/execute-phase/steps/ready-wave-gate.md` says (#5966): what the external command changes cannot
+   be told from uncommitted changes that are already there. Then note and record what the rule says.
 
 3. **Run the external command** from the project root, writing the prompt to stdin.
    Never shell-interpolate the prompt — always pipe via stdin to prevent injection:
@@ -107,9 +108,12 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --raw 2>/d
    **Success (exit 0 + valid summary):**
    - Read `$CANDIDATE_SUMMARY` and validate it contains meaningful content
      (not empty, has at least a heading and description — a valid SUMMARY.md structure)
+   - See that the command's work is on the run's branch and commit it, by the same rule. If that cannot be done, the delegation failed, as that rule says:
+     write no SUMMARY.md and offer the three choices below
    - Write it as the plan's SUMMARY.md file
    - Update STATE.md plan status to complete
    - Update ROADMAP.md progress
+   - Commit SUMMARY.md, STATE.md and ROADMAP.md with `gsd_run query commit`, and check the result as the rule says
    - Mark plan as handled — skip it in execute_waves
 
    **Failure (non-zero exit or invalid summary):**

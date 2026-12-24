@@ -31,7 +31,7 @@ if [ "$POST_MERGE_GATE_JSON" = '"on_merge"' ] && [ "$GATE_USE_WORKTREES" = "fals
   echo "○ Post-merge build gate skipped (workflow.post_merge_gate=on_merge): workflow.use_worktrees=false (serial mode) and HEAD^2 does not resolve"
 else
 # #6511: the build and tests must see the merged dependencies, not the checkout's pre-merge install. When a lockfile
-# changed between the pre-merge HEAD recorded by step 5.5 and HEAD, install from it first; a failed install is its own
+# changed between the pre-merge HEAD recorded by step 5.5 (for a delegated wave, by ready-wave-gate.md) and HEAD, install from it first; a failed install is its own
 # failure and the build and test gates are skipped, since their results would describe the environment, not the merge.
 # gsd-handoff:begin dependency-reconcile
 _GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "${TMPDIR:-/tmp}/gsd-$(pwd | cksum | cut -d' ' -f1)"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"

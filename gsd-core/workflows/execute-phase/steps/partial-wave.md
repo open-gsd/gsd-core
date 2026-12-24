@@ -40,7 +40,8 @@ case below applies. The run ends by the rule in `gsd-core/workflows/execute-phas
 - STOP here
 - Do NOT run phase verification
 - Do NOT mark the phase complete in ROADMAP/STATE
-- Present the footer below, with `--gaps-only` in place of `{gaps_flag}` when this run had it, and nothing otherwise:
+- Present the footer below, with `--gaps-only` in place of `{gaps_flag}` when this run had it, and nothing otherwise.
+  Add `--cross-ai` or `--no-cross-ai` after it when this run had one:
 
 ```markdown
 ## Wave {WAVE_FILTER} Complete
