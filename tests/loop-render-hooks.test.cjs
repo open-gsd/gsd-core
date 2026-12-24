@@ -1742,7 +1742,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
   test('[#4030] a ROADMAP phase with no directory yet drops as UNRESOLVED with a warning', (t) => {
     const dir = plain('05-widgets').make(t);
     fs.writeFileSync(path.join(dir, '.planning', 'ROADMAP.md'), '## Roadmap\n\n### Phase 6: Gadgets\n**Goal:** g\n');
-    const r = require('../gsd-core/bin/lib/loop-resolver.cjs').resolveActiveHooksForPoint(resolveProjectContext(dir), 'discuss:pre', { phase: '6' });
+    const r = resolveActiveHooksForPoint(resolveProjectContext(dir), 'discuss:pre', { phase: '6' });
     assert.strictEqual(r.phaseDrop, PHASE_DROP.UNRESOLVED);
     assert.strictEqual(r.warnings.length, 1);
   });
