@@ -2317,7 +2317,7 @@ describe('blankFencedCode', () => {
 
     test(`a delimiter inside a comment leaves no fence open over the lines below an example: ${name}`, () => {
       const lines = ['<!--', '```', '-->', '```', 'x', '```', '# below'];
-      assert.equal(view(lines), hidden(lines, 1, 3, 4, 5));
+      assert.equal(view(lines), hidden(lines, 3, 4, 5).replace('```', 'xxx'));
     });
 
     test(`only the run of a commented delimiter line is replaced, so a comment end stays: ${name}`, () => {

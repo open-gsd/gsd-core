@@ -8574,8 +8574,9 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       }), { numRuns: 30 });
     });
 
-    // The reader and the writers of the phase table start at the same table. A table with no Plans column is one with
-    // a Phase and a Status cell.
+    // The reader and the writers of the phase table share the Plans table and pass over fenced examples. Without a
+    // Plans column the reader takes the first Phase and Status table; the writers start at the first table with a
+    // Phase cell inside a Progress section, and else scan the whole slice.
     const statusOnly = (row) => ['| Phase | Status |', '|---|---|', row, ''];
     const realTable = ['| Phase | Status | Completed |', '|---|---|---|', '| 3. P3 | Planned | - |', ''];
     const underProgress = (ticked, ...tables) => build([
@@ -8676,7 +8677,10 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
     test('phase complete appends its row between the table and an example that follows it', () => {
       const real = ['| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', '| 2. P2 | 0/1 | Planned | - |'];
       const after = write(underProgress(false, real, plansExample), 'phase complete 3');
-      assert.match(after, /\| 2\. P2 [^\n]*\n\| 3\. P3 [^\n]*Complete[^\n]*\n```markdown\n/);
+      const lines = splitLines(after);
+      const last = lines.findIndex((l) => l.startsWith('| 2. P2 '));
+      assert.match(lines[last + 1], /^\| 3\. P3 .*Complete/);
+      assert.equal(lines[last + 2], '```markdown');
     });
 
     test('property: a write through the Progress slice leaves every fenced example byte-identical', () => {
