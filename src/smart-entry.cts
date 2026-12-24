@@ -669,9 +669,9 @@ function isComplete(s: SmartEntrySignals): boolean {
   return /\b(milestone\s+complete|all\s+phases\s+complete|complete(d)?)\b/i.test(s.status);
 }
 
-/** #7130: the status is the `planned` token. A caller may pass no status at all; that is not planned. */
+/** #7130: the status reads as the `planned` token, `Ready to execute` included. A missing status does not. */
 function isPlanned(s: SmartEntrySignals): boolean {
-  return statusKey(s.status ?? '') === 'planned';
+  return normalizeStateStatus(s.status, null) === 'planned';
 }
 
 /** Idle-stranded: clean tree, committed work not shipped, optionally stale. */
@@ -728,7 +728,7 @@ export function actionsFor(situation: Situation, s: SmartEntrySignals, runtime =
   const cmd = (name: string): string => formatGsdSlash(name, runtime) as string;
   const phaseN = s.current_phase ?? '';
   // #7130: a `planned` phase takes the execute route, but nothing in it is being continued.
-  const execVerb = isPlanned(s) ?'Execute' : 'Continue executing';
+  const execVerb = isPlanned(s) ? 'Execute' : 'Continue executing';
   const execLabel = phaseN === '' ? execVerb : `${execVerb} phase ${phaseN}`;
   switch (situation) {
     case 'no-project':
@@ -858,7 +858,7 @@ function buildSummary(situation: Situation, s: SmartEntrySignals): string {
     case 'planning':
       return `${phaseSummary(s)} — needs a plan`;
     case 'executing':
-      return progressLine(isPlanned(s) ?'planned' : 'executing', s);
+      return progressLine(isPlanned(s) ? 'planned' : 'executing', s);
     case 'verify-pending':
       return progressLine('ready to verify', s);
     case 'idle-stranded':

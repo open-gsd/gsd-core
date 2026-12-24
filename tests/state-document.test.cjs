@@ -3385,6 +3385,9 @@ describe('#7130 a planned phase is not reported as executing', () => {
     for (const i of [1, 2, 3]) write(`phases/02-beta/02-0${i}-SUMMARY.md`, '# Summary\n');
     const codes = JSON.parse(run('state.validate')).warnings.map((w) => w.code);
     assert.ok(codes.includes('S007'), codes.join(','));
+    write('phases/02-beta/02-VERIFICATION.md', '---\nstatus: passed\n---\n');
+    const verified = JSON.parse(run('state.validate')).warnings.map((w) => w.code);
+    assert.ok(verified.includes('S006'), verified.join(','));
   });
 
   const summary = (plan) => write(`phases/02-beta/${plan}-SUMMARY.md`, '# Summary\n');
@@ -3468,5 +3471,7 @@ describe('#7130 a planned phase is not reported as executing', () => {
     assert.match(entry.summary, / · planned$/);
     assert.strictEqual(entry.actions.find((a) => a.id === 'execute-phase').label, 'Execute phase 2');
     assert.match(entry.actions.find((a) => a.recommended).command, /progress --next$/);
+    write('STATE.md', `${state().replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')}\nTotal Phases: 2\n`);
+    assert.match(JSON.parse(run('smart-entry', '--json')).summary, / · planned$/, 'body-only `Ready to execute`');
   });
 });
