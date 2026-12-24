@@ -1417,7 +1417,7 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
   // The shipped blocks before and after Agent() run in two separate shells, as the host runs them; the stub
   // reviewer writes `stubReview` (nothing when null) between them. FIXER=true marks a loop that went on to
   // spawn the fixer.
-  function runLoop(t, stubReview, staleMarker = false) {
+  function runLoop(t, stubReview, staleMarker = false, dropBackup = false) {
     const dir = createTempDir('gsd-6916-');
     t.after(() => cleanup(dir));
     if (staleMarker) fs.writeFileSync(path.join(dir, '01-REVIEW.unverified'), '');
@@ -1431,6 +1431,7 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
       ...span(WORKFLOW_REL, 'REVIEW_PATH="${PHASE_DIR}', 'FIX_REPORT_PATH='),
       ...span(WORKFLOW_REL, '# Backup previous REVIEW.md', 'fi'),
     ]);
+    if (dropBackup) fs.rmSync(path.join(dir, '01-REVIEW.iter1.md'));
     if (stubReview !== null) fs.writeFileSync(review, stubReview);
     run([
       `PHASE_DIR="${dir}"; PADDED_PHASE=01; ITERATION=1; REVIEW_PATH="${review}"; FIXER=false`,
@@ -1456,6 +1457,11 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
     const r = runLoop(t, '---\n---\nnew\n');
     assert.strictEqual(r.fixer, false);
     assert.strictEqual(r.failed, true);
+  });
+
+  test('a missing backup copy stops the loop before the fixer', { skip: BASH_SKIP }, (t) => {
+    const r = runLoop(t, null, false, true);
+    assert.deepStrictEqual([r.fixer, r.failed], [false, true]);
   });
 
   test('a re-review that writes status clean converges', { skip: BASH_SKIP }, (t) => {
