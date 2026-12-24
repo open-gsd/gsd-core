@@ -313,7 +313,7 @@ Every command below is also a live `/gsd-*` slash command, grouped by purpose.
 
 - **`/gsd:graphify [build|query <term>|status|diff]`** — Builds/queries/inspects the project knowledge graph in `.planning/graphs/`.
 - **`/gsd:mempalace-recall`** — Recalls prior decisions/patterns/surprises from MemPalace before planning.
-- **`/gsd:mempalace-capture [artifact-type]`** — Files a phase artifact into MemPalace, mirrors decisions into its temporal KG.
+- **`/gsd:mempalace-capture [phase] [artifact-type]`** — Files a phase artifact into MemPalace, mirrors decisions into its temporal KG.
 - **`/gsd:thread [list [--open|--resolved] | close <slug> | status <slug> | name | description]`** — Manages persistent context threads across sessions.
 - **`/gsd:profile-user [--questionnaire] [--refresh]`** — Generates a developer behavioral profile + Claude-discoverable artifacts.
 - **`/gsd:stats`** — Project statistics: phases, plans, requirements, git metrics, timeline.
