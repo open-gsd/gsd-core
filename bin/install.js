@@ -11345,16 +11345,18 @@ function claudeLeakPatternsFor(runtime) {
 
 /**
  * Post-install leak scan over the installed manifest files: `[{ file, count }]` for every host-read
- * `.md`/`.toml` that still carries a Claude-only form. Read-only: it reads each listed file under
- * `targetDir` and writes nothing.
+ * `.md`/`.toml` that still carries a Claude-only form. Read-only: it reads each listed file where the
+ * runtime's layout puts it and writes nothing.
  */
-function collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime }) {
+function collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime, isGlobal = false }) {
   const leaked = [];
   const patterns = claudeLeakPatternsFor(runtime);
   // The corpus is scanned when something reads it as converted text: Windsurf's workflow wrappers delegate
   // to it (#1629), and a runtime that rewrites its corpus (rewritesClaudeOnlyForms, #4779) converts it.
   const behaviors = hostBehaviorsFor(runtime);
   const corpusIsConverted = behaviors.installsCommandBodiesForWorkflowDelegation || behaviors.rewritesClaudeOnlyForms === true;
+  // #6903: a global install may write agents/ and skills/ to a home of their own.
+  const outOfRootRoots = isGlobal ? outOfRootManifestRoots(runtime, targetDir, 'global') : [];
   for (const relPath of manifestFiles) {
     const fileName = path.basename(relPath);
     if (!(fileName.endsWith('.md') || fileName.endsWith('.toml'))) continue;
@@ -11370,7 +11372,7 @@ function collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime }) {
     const posixRelPath = relPath.replace(/\\/g, '/');
     if (!corpusIsConverted
       && (posixRelPath.startsWith('gsd-core/commands/') || posixRelPath.startsWith('gsd-core/agents/'))) continue;
-    const fullPath = path.join(targetDir, relPath);
+    const fullPath = resolveManifestKeyDiskPath(targetDir, relPath, outOfRootRoots);
     let content;
     try {
       content = fs.readFileSync(fullPath, 'utf8');
@@ -11433,7 +11435,8 @@ function resolveManifestKeyDiskPath(rootDir, relPath, outOfRootRoots) {
  * Kimi include retarget (#5123, global installs only). Applied to `relPaths` under `rootDir` (the
  * install dir, or the staging dir populatePristineDir builds baselines in, so a regenerated baseline
  * has the bytes the manifest records). `installRoot` is the real install dir the retarget prefix is
- * computed for. Returns true when any file changed.
+ * computed for. Returns true when any file changed. The Codex rewrite targets the config dir in use
+ * (#6903).
  *
  * #5123: Copilot's converter writes its DEFAULT home into `@` includes and
  * Kimi's leaves a prose "GSD core/" path; neither exists when the payload
@@ -11441,10 +11444,10 @@ function resolveManifestKeyDiskPath(rootDir, relPath, outOfRootRoots) {
  * converter already emits the resolved dir (#6906). Global installs only.
  */
 function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, installRoot }) {
-  // #6747: the retarget below must reach the manifest keys that live OUTSIDE the install root
-  // (Antigravity's global agents/ and skills/ in $HOME/.gemini/config), which reference
-  // gsd-core/ at the install root. Only the real install dir has such roots; a staging dir
-  // holds every key under itself.
+  // #6747: both rewrites below must reach the manifest keys that live OUTSIDE the install root
+  // (Antigravity's global agents/ and skills/ in $HOME/.gemini/config, Codex's $HOME/.agents/skills),
+  // which reference gsd-core/ at the install root. Only the real install dir has such roots; a
+  // staging dir holds every key under itself.
   const outOfRootRoots = (isGlobal && path.resolve(rootDir) === path.resolve(installRoot))
     ? outOfRootManifestRoots(runtime, installRoot, 'global')
     : [];
@@ -11454,18 +11457,37 @@ function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, instal
     const fileName = path.basename(relPath);
     return (fileName.endsWith('.md') || fileName.endsWith('.toml')) && fileName !== 'CHANGELOG.md';
   });
+  const includePrefix = isGlobal
+    ? runtimeArtifactConversion._computePathPrefix({
+      isGlobal: true,
+      isOpencode: false,
+      resolvedTarget: path.resolve(installRoot), // a trailing slash must not make the default dir look custom
+      homeDir: os.homedir(),
+    })
+    : null;
   if (behaviors.rewriteClaudeAtIncludes) {
+    // #6903: the Codex converter has already turned some `~/.claude` includes into `~/.codex`, so both
+    // are sources here. They go to the config dir in use; the default dir (and a local install) keeps
+    // the `~` or `$HOME` the source had. An include that already names the config dir stays (`--config-dir ~/.codex/gsd-core/x`).
+    const customPrefix = includePrefix !== null && includePrefix !== '$HOME/.codex/' ? includePrefix : null;
     for (const relPath of textTargets) {
-      const rewritePath = path.join(rootDir, relPath);
+      const rewritePath = resolveManifestKeyDiskPath(rootDir, relPath, outOfRootRoots);
       let rewriteContent;
       try {
         rewriteContent = fs.readFileSync(rewritePath, 'utf8');
       } catch (_rewriteErr) {
         continue; // inaccessible or missing — the leak scan reports or skips it
       }
-      const rewritten = rewriteContent
-        .split('@~/.claude/gsd-core/').join('@~/.codex/gsd-core/')
-        .split('@$HOME/.claude/gsd-core/').join('@$HOME/.codex/gsd-core/');
+      const rewritten = rewriteContent.replace(
+        /@(~|\$HOME)\/\.(?:claude|codex)\/gsd-core\//g,
+        (match, home, offset, text) => {
+          // The config dir is the matched default payload or lies below it, and this include already names it.
+          // When it is that payload, only `gsd-core/gsd-core/` tells a rewritten include from a stale one.
+          const own = `@${customPrefix}` === match ? `${match}gsd-core/` : `@${customPrefix}`;
+          if (own.startsWith(match) && text.startsWith(own, offset)) return match;
+          return `@${customPrefix ?? `${home}/.codex/`}gsd-core/`;
+        },
+      );
       if (rewritten !== rewriteContent) {
         try {
           fs.writeFileSync(rewritePath, rewritten);
@@ -11477,12 +11499,6 @@ function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, instal
     }
   }
   if (isGlobal && (behaviors.defaultHomeIncludeRoot || behaviors.retargetsGsdCoreProsePath === true)) {
-    const includePrefix = runtimeArtifactConversion._computePathPrefix({
-      isGlobal: true,
-      isOpencode: false,
-      resolvedTarget: installRoot,
-      homeDir: os.homedir(),
-    });
     for (const relPath of textTargets) {
       const retargetPath = resolveManifestKeyDiskPath(rootDir, relPath, outOfRootRoots);
       let retargetContent;
@@ -13977,7 +13993,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       // (wrong copy on dual-runtime machines at divergent versions, nothing at
       // all on codex-only ones; #570 cause 2 residue). Every target ships in
       // the codex install, so rewriting the `@~/` include form to the codex
-      // root is mechanical and correct. This runs after all .md emitters
+      // root is mechanical and correct. With `--config-dir` or CODEX_HOME that
+      // root is the config dir in use (#6903). This runs after all .md emitters
       // (several bypass the per-runtime converters — that is how the leak
       // survived the per-emitter fixes; the agent .tomls are generated later
       // and prefix themselves), and before the scan below, which stays as the
@@ -13992,7 +14009,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       if (_includesRewritten) {
         writeManifest(targetDir, runtime, { mode: _effectiveInstallMode, scope: _installScopeId });
       }
-      leakedPaths.push(...collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime }));
+      leakedPaths.push(...collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime, isGlobal }));
     }
     if (leakedPaths.length > 0) {
       const totalLeaks = leakedPaths.reduce((sum, l) => sum + l.count, 0);
@@ -16402,6 +16419,7 @@ module.exports = {
     buildKimiAgentArtifacts,
     convertClaudeToOpencodeFrontmatter,
     collectInstalledClaudeLeaks,
+    rewriteInstalledIncludes,
     convertClaudeToKiloFrontmatter,
     configureOpencodePermissions,
     neutralizeAgentReferences,
