@@ -166,13 +166,16 @@ shq() { case "$1" in ''|*[!A-Za-z0-9._/@%+=:,-]*) printf "'%s'" "$(printf %s "$1
 # _to CMD... — CMD capped at ${TO:-10}s by gsd_run run-with-timeout; walks use TO=60.
 # Lookups get 10s; walks get 60s, over 10x the worst durations in docs/research/data/2026-12-15-pr-branch-timeout-evidence.tsv.
 _to() { gsd_run run-with-timeout "${TO:-10}" -- "$@"; }
+# ahead GIT-ARGS... — bounded git over the commits of $TIP that no $BASE sha and not the target holds.
+ahead() { set -- "$@" "$TIP" --not; for _h in $(printf '%s' "$BASE"); do set -- "$@" "$_h"; done; _to git "$@" "$TARGET_SHA"; }
 # rel — repo-top paths made relative to the project (the cwd is the project root, or the checkout top for a root outside it):
 # inside paths lose the prefix, so they match ^\.planning/ like the filter paths; outside paths get ../ and never match it.
 rel() { P=$(git rev-parse --show-prefix 2>/dev/null) awk 'BEGIN{p=ENVIRON["P"]} p!=""{$0=index($0,p)==1?substr($0,length(p)+1):"../" $0}1'; }
 # picked SHA — rc 0 when the pick step would pick SHA, or its lookup fails.
 picked() { local F; F=$(set -o pipefail; _to git diff-tree --root -z --no-commit-id --name-only -r "$1" | LC_ALL=C tr '\0' '\n' | rel) || return 0; [ -n "$F" ] && { grep -qv '^\.planning/' <<<"$F" || { [ "$PR_STRICT" != true ] && grep -Eq "$STRUCTURAL_RE" <<<"$F"; }; }; }
 
-# BASE bounds every commit range below: the last published tip when still an ancestor, else $TARGET.
+# BASE bounds every commit range below: the last published tip when still an ancestor, else the published copies
+# of a rewritten history (one sha per line of work), else $TARGET. Ranges end at $TIP, the tip that gets recorded.
 BASE="$TARGET_SHA"
 PENDING_TIP=$(git rev-parse -q --verify "$PENDING_REF")
 MARKER_TIP=$(git rev-parse -q --verify "$MARKER_REF")
@@ -221,7 +224,7 @@ if [ -n "$PR_BRANCH_TIP" ] && { [ -z "$PR_BRANCH_MERGED" ] || [ "$PENDING_VERDIC
   exit 1
 fi
 settle_pending
-AHEAD=$(_to git rev-list --count "$CUR" --not "$BASE" "$TARGET_SHA") || { echo "Cannot count the commits; re-run." >&2; exit 1; }
+AHEAD=$(ahead rev-list --count) || { echo "Cannot count the commits; re-run." >&2; exit 1; }
 if [ "$AHEAD" = "0" ]; then
   printf '%s\n' "No commits ahead of the last published tip (or $_T) — nothing to filter."
   exit 0
@@ -402,8 +405,8 @@ Classify commits:
 
 ```bash
 # Get all commits ahead of the base: these are the only candidates to pick
-TO=60 _to git log --oneline --no-merges "$CUR" --not "$BASE" "$TARGET_SHA"
-REVS=$(TO=60 _to git rev-list --reverse --no-merges "$CUR" --not "$BASE" "$TARGET_SHA") || { echo "Cannot list the commits to pick; re-run." >&2; exit 1; }
+TO=60 ahead log --oneline --no-merges
+REVS=$(TO=60 ahead rev-list --reverse --no-merges) || { echo "Cannot list the commits to pick; re-run." >&2; exit 1; }
 INCLUDED_COMMITS=$(for H in $(printf '%s' "$REVS"); do picked "$H" && echo "$H"; done)
 ```
 

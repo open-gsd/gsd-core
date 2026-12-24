@@ -55,7 +55,7 @@ const NAMES = ['P', 'D', 'F', 'L', 'R', `commit ${'a'.repeat(40)}`, 'src/a.txt',
 // A left commit is 'pick' (default), 'unpicked' or 'nopid' (picked, no patch-id); `inD` puts its own file in D,
 // the paths the marker tip and the target differ in (its content is not proven merged).
 const NOT_PICKED = new Set(['empty', 'unpicked']);
-function render({ left, right, dropPid = -1 }) {
+function render({ left, right, target = [], dropPid = -1 }) {
   const lines = { L: [], R: [], F: [], P: [], N: [], D: [] };
   left.forEach((c) => {
     lines.L.push(c.sha);
@@ -65,11 +65,18 @@ function render({ left, right, dropPid = -1 }) {
     if (c.inD) lines.D.push(c.files[0]);
   });
   right.forEach((c, i) => {
-    lines.R.unshift(c.sha); // rev-list prints newest first
+    lines.R.unshift(`${c.sha} ${right[i - 1]?.sha ?? hex('c', 0)}`); // rev-list --parents prints newest first
     if (NOT_PICKED.has(c.kind)) lines.N.push(c.sha);
     if (c.kind === 'empty') return;
-    lines.F.push(`\t${c.sha}`, '', ...c.files);
+    lines.F.push(`\t${c.sha}`, '', ...c.files, ...(c.inD ? [`r${i}.txt`] : []));
     if (i !== dropPid) lines.P.push(`${c.pid} ${c.sha}`);
+    if (c.inD) lines.D.push(`r${i}.txt`);
+  });
+  // Commits the branch took from the target: in the patch walk, in neither rev-list.
+  target.forEach((c, i) => {
+    lines.F.push(`\t${hex('d', i)}`, '', `t${i}.txt`);
+    lines.P.push(`${c.pid} ${hex('d', i)}`);
+    if (c.inD) lines.D.push(`t${i}.txt`);
   });
   const sec = (k, arr) => `\t${k}\n${arr.join('\n')}\n`;
   return ['L', 'R', 'D', 'F', 'P', 'N'].map((k) => sec(k, lines[k])).join('');
@@ -86,13 +93,16 @@ const history = fc.record({
     kind: fc.constantFrom('pub', 'unpub', 'empty', 'unpicked'),
     ref: fc.nat(),
     files: fc.uniqueArray(fc.constantFrom(...NAMES), { minLength: 1, maxLength: 3 }),
+    inD: fc.boolean(),
   }), { maxLength: 6 }),
+  target: fc.array(fc.record({ pidIx: fc.nat(1), inD: fc.boolean() }), { maxLength: 2 }),
   leftFiles: fc.uniqueArray(fc.constantFrom(...NAMES), { minLength: 1, maxLength: 3 }),
-}).map(({ left, right, leftFiles }) => {
+}).map(({ left, right, target, leftFiles }) => {
   const published = left.map((c, i) => ({ ...c, sha: hex('a', i), pid: hex('f', c.pidIx), files: [`l${i}.txt`, ...leftFiles] }));
   const withPid = published.filter((c) => c.kind !== 'nopid');
   return {
     left: published,
+    target: target.map((c) => ({ pid: hex('f', c.pidIx), inD: c.inD })),
     right: right.map((c, i) => ({
       ...c,
       sha: hex('b', i),
@@ -107,14 +117,18 @@ const history = fc.record({
 // when its content is not proven merged (a file in D), or at once when it has no patch-id. The base is the last commit
 // of the leading run of unpicked commits and published copies; each published patch matches one copy per time it was
 // published; a published copy after an unpublished commit warns.
-function expected({ left, right }) {
-  const rightPids = new Set(right.filter((c) => c.kind !== 'empty').map((c) => c.pid));
+function expected({ left, right, target = [] }) {
+  // A patch is still here when a rebased or a target commit carries it.
+  const herePids = new Set([...right.filter((c) => c.kind !== 'empty'), ...target].map((c) => c.pid));
   for (const c of left) {
     if (c.kind === 'unpicked') continue;
-    if (c.kind === 'nopid' || (!rightPids.has(c.pid) && c.inD)) return 'WARN';
+    if (c.kind === 'nopid' || (!herePids.has(c.pid) && c.inD)) return 'WARN';
   }
   const leftN = new Map();
   for (const c of left) if (c.kind !== 'nopid') leftN.set(c.pid, (leftN.get(c.pid) ?? 0) + 1);
+  // A copy on the target whose content the target dropped again uses up its published patch.
+  for (const c of target) if (c.inD) leftN.set(c.pid, (leftN.get(c.pid) ?? 0) - 1);
+  const held = [];
   let tip = '-';
   let stopped = false;
   for (const c of right) {
@@ -122,13 +136,14 @@ function expected({ left, right }) {
     const free = (leftN.get(c.pid) ?? 0) > 0;
     if (!stopped && (np || free)) {
       if (!np) leftN.set(c.pid, leftN.get(c.pid) - 1);
+      if (!np && c.inD) held.push(c.sha);
       tip = c.sha;
       continue;
     }
     stopped = true;
     if (free) return 'WARN';
   }
-  return `OK ${tip}`;
+  return `OK ${tip}${held.length ? `\n ${held.join(' ')}` : ''}`;
 }
 
 describe('pr-branch rewritten-history matcher (property, real bash and awk)', { skip: skipUnless('bash') }, () => {

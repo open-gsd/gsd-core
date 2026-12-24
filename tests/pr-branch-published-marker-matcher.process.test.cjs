@@ -11,7 +11,7 @@ const { skipUnless } = require('./helpers/bash-probe.cjs');
 const assert = require('node:assert/strict');
 const path = require('path');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { MARKER, PENDING, BUILT, git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, builtOf, changed, replayed, ghPrelude, boundsOf, publishedWhileMainMoves, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
+const { MARKER, PENDING, BUILT, git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, builtOf, changed, replayed, ghPrelude, boundsOf, publishedWhileMainMoves, printedCmd, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
 describe('#5469 pr-branch published marker (real git): matcher', { skip: skipUnless('bash') }, () => {
   const repo = useRepos();
@@ -27,7 +27,7 @@ describe('#5469 pr-branch published marker (real git): matcher', { skip: skipUnl
     // A killed checkout would leave the user's tree half switched, so it runs unbounded.
     assert.deepEqual(boundsOf(dir, 'git', 'checkout'), []);
     // Every walk takes the 60 s bound, not the 10 s default.
-    for (const call of ['git patch-id --stable', 'git rev-list --no-merges --left-only', 'git rev-list --no-merges --topo-order --right-only',
+    for (const call of ['git patch-id --stable', 'git rev-list --no-merges --left-only', 'git rev-list --no-merges --parents --topo-order --right-only',
       'git log --oneline', 'git rev-list --reverse', 'git -c diff.relative=false diff -z --name-only', 'git rev-list --count']) {
       assert.ok(boundsOf(dir, ...call.split(' ')).includes(60), `${call} ran with TO=60`);
     }
@@ -76,6 +76,82 @@ describe('#5469 pr-branch published marker (real git): matcher', { skip: skipUnl
       assert.ok(replayed(dir).includes('r1.txt'), 'the published round is replayed from the target');
     });
   }
+
+  // Round 1 is squash-merged, the target reverts it, the branch is rebased (git drops the published commit) and the work lands again.
+  test('work reverted on the target and landed again is picked: the target copy uses up the published patch', () => {
+    const dir = repo();
+    const land = (msg) => { write(dir, 'code.txt', 'v1\n'); write(dir, 'r1.txt', 'round 1\n'); commitAll(dir, msg); };
+    land('feat: r1'); // code only, so the rebase sees its patch on the target and drops it
+    assert.equal(publish(dir).status, 0);
+    const prelude = ghPrelude(repo, builtOf(dir));
+    git(dir, 'checkout', '-q', 'main');
+    git(dir, 'merge', '-q', '--squash', 'feature-pr');
+    git(dir, 'commit', '-q', '-m', 'feat: squashed r1');
+    git(dir, 'revert', '--no-edit', 'HEAD');
+    git(dir, 'checkout', '-q', 'feature');
+    git(dir, 'rebase', '-q', 'main');
+    land('feat: r1 again');
+    const r = publish(dir, 'main', { prelude });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(changed(dir), ['code.txt', 'r1.txt']);
+  });
+
+  // A squash of two commits has its own patch id, so the rebase keeps both and both match: the run must say so.
+  test('a reverted two-commit squash: the run prints a command after which the next run publishes both commits again', () => {
+    const dir = repo();
+    commitRound(dir, 1);
+    commitRound(dir, 2, 'two.txt');
+    assert.equal(publish(dir).status, 0);
+    const prelude = ghPrelude(repo, builtOf(dir));
+    git(dir, 'checkout', '-q', 'main');
+    git(dir, 'merge', '-q', '--squash', 'feature-pr');
+    git(dir, 'commit', '-q', '-m', 'feat: squashed');
+    git(dir, 'revert', '--no-edit', 'HEAD');
+    git(dir, 'checkout', '-q', 'feature');
+    git(dir, 'rebase', '-q', 'main');
+    const r = publish(dir, 'main', { prelude });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(runSh(printedCmd(r.stderr, 're-run after'), dir).status, 0);
+    git(dir, 'branch', '-q', '-D', 'feature-pr');
+    const again = publish(dir, 'main', { prelude });
+    assert.equal(again.status, 0, again.stderr);
+    assert.deepEqual(replayed(dir), ['r1.txt', 'r2.txt']);
+  });
+
+  test('a rebase that keeps merges: both published lines stay out of the next publish', () => {
+    const dir = repo();
+    git(dir, 'checkout', '-q', '-b', 'side');
+    write(dir, 'r1.txt', 'side\n');
+    commitAll(dir, 'feat: side');
+    git(dir, 'checkout', '-q', 'feature');
+    write(dir, 'r2.txt', 'main line\n');
+    commitAll(dir, 'feat: line');
+    git(dir, 'merge', '-q', '--no-ff', '-m', 'merge side', 'side');
+    assert.equal(publish(dir).status, 0);
+    const prelude = ghPrelude(repo, builtOf(dir));
+    git(dir, 'checkout', '-q', 'main');
+    write(dir, 'other.txt', 'x\n');
+    commitAll(dir, 'chore: unrelated');
+    git(dir, 'checkout', '-q', 'feature');
+    git(dir, 'rebase', '-q', '--rebase-merges', 'main');
+    write(dir, 'r3.txt', 'new\n');
+    commitAll(dir, 'feat: r3');
+    const r = publish(dir, 'main', { prelude });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(replayed(dir), ['r3.txt']);
+  });
+
+  test('a commit added while the run waits is left for the next publish, which picks it', () => {
+    const dir = repo();
+    commitRound(dir, 1);
+    const afterPre = "printf 'late\\n' > r2.txt && git add r2.txt && git commit -q -m 'feat: late'";
+    assert.equal(publish(dir, 'main', { afterPre }).status, 0);
+    assert.deepEqual(replayed(dir), ['r1.txt']);
+    mergePr(dir);
+    const r = publish(dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(changed(dir), ['r2.txt']);
+  });
 
   test('a patch walk killed after partial output uses the target as base: the cut commit is not read as unpublished', () => {
     const { dir, prelude } = publishedWhileMainMoves(repo);

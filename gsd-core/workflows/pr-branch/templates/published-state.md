@@ -15,7 +15,7 @@ _lkv() { local _v=$1 _o _r; shift; _o=$(_to "$@"; printf '\nrc=%s' "$?"); _r=${_
 # pr_merged TIP — TIP is in $TARGET: an ancestor, or $TARGET holds TIP's content for each path TIP changed
 # since their fork (squash/rebase), or gh reports $PR_BRANCH merged into it with head TIP.
 pr_merged() {
-  local _sha _fork _g _n _p _eq
+  local _sha _fork _g _l _n _p _eq
   LK_OK=1 _lkv _sha git rev-parse -q --verify "$1" 2>/dev/null || return 1
   LK_OK=1 _lk git merge-base --is-ancestor "$_sha" "$TARGET_SHA" 2>/dev/null && return 0
   LK_OK=1 _lkv _fork git merge-base "$_sha" "$TARGET_SHA" 2>/dev/null
@@ -96,8 +96,10 @@ if [ -n "$MARKER_TIP" ]; then
   else
     # History rewritten: match patch-ids over kept paths, each published patch once. A published commit with no
     # equal patch counts when its files are unchanged from the published tip to $TARGET (squash, then rebase).
-    # BASE ends the leading run of published or unpicked (N) commits. Warn on an unmatched published commit, a
-    # matched one above an unpublished one, a picked one with no patch-id, or a failed lookup.
+    # A copy taken from $TARGET whose files changed since (a revert) uses up its published patch, so work landed
+    # again is picked. BASE is the heads of the leading run of published or unpicked (N) commits. Warn on an
+    # unmatched published commit, a matched one above an unpublished one, a picked one with no patch-id, or a
+    # failed lookup. Name a matched commit whose files $TARGET does not hold as published.
     # rw_git GIT-ARGS... — pinned, bounded git over the kept paths.
     rw_git() {
       set -- "$@" --no-color --no-ext-diff -- ':/'
@@ -109,28 +111,33 @@ RW_PATHS_EOF
     REWRITE=WARN
     # Section and F commit lines start with a TAB; git quotes any path holding one, so none can match.
     if RW_L=$(TO=60 _to git rev-list --no-merges --left-only "$MARKER_TIP...$CUR" 2>/dev/null) &&
-      RW_R=$(TO=60 _to git rev-list --no-merges --topo-order --right-only "$MARKER_TIP...$CUR" --not "$TARGET_SHA" 2>/dev/null) &&
-      RW_N=$(for H in $(printf '%s\n%s' "$RW_L" "$RW_R"); do picked "$H" || echo "$H"; done) &&
+      RW_R=$(TO=60 _to git rev-list --no-merges --parents --topo-order --right-only "$MARKER_TIP...$CUR" --not "$TARGET_SHA" 2>/dev/null) &&
+      RW_N=$(for H in $(printf '%s\n%s' "$RW_L" "$RW_R" | awk '{print $1}'); do picked "$H" || echo "$H"; done) &&
       RW_D=$(rw_git diff --name-only --no-renames "$MARKER_TIP" "$TARGET_SHA" 2>/dev/null) &&
       RW_F=$(rw_git log --full-history --name-only --no-renames --format='%x09%H' "$MARKER_TIP...$CUR" 2>/dev/null) &&
       RW_P=$(set -o pipefail; rw_git log -p --full-history --format='commit %H' "$MARKER_TIP...$CUR" | TO=60 _to git patch-id --stable); then
       REWRITE=$(printf '\tL\n%s\n\tR\n%s\n\tD\n%s\n\tF\n%s\n\tP\n%s\n\tN\n%s\n' "$RW_L" "$RW_R" "$RW_D" "$RW_F" "$RW_P" "$RW_N" |
         awk '/^\t[LRDFPN]$/{s=index("LRDFPN",substr($0,2));next}
-          s==1&&NF{L[$1]=nl++} s==2&&NF{R[++n]=$1} s==3&&$0!=""{dif[$0]=1}
+          s==1&&NF{L[$1]=nl++} s==2&&NF{R[++n]=$1; inR[$1]=1; par[$1]=$0} s==3&&$0!=""{dif[$0]=1}
           s==4&&/^\t/{cur=substr($0,2);next} s==4&&$0!=""{nf[cur]++; if($0 in dif)nd[cur]++}
           s==5&&NF{pid[$2]=$1} s==6&&NF{np[$1]=1}
           END{ if(!nl){print "WARN";exit}
-            for(c in pid){ if(c in L) lp[pid[c]]++; else here[pid[c]]=1 }
+            for(c in pid){ if(c in L) lp[pid[c]]++; else { here[pid[c]]=1; if(!(c in inR)&&nd[c]>0) lp[pid[c]]-- } }
             for(c in L) if(!(c in np)&&((c in pid)?(!(pid[c] in here)&&nd[c]>0):nf[c]>0)){print "WARN";exit}
             for(i=n;i>=1;i--){ c=R[i]
               if(!(c in np)&&!(c in pid)){print "WARN";exit}
-              if(!stop && (c in np || lp[pid[c]]>0)){if(!(c in np))lp[pid[c]]--;tip=c;continue}
+              if(!stop && (c in np || lp[pid[c]]>0)){if(!(c in np)){lp[pid[c]]--; if(nd[c]>0)held=held " " c}
+                run[++k]=c; m=split(par[c],a," "); for(j=2;j<=m;j++)isp[a[j]]=1; continue}
               stop=1; if(lp[pid[c]]>0){print "WARN";exit} }
-            print "OK", (tip==""?"-":tip) }')
+            for(j=1;j<=k;j++) if(!(run[j] in isp)) head=head " " run[j]
+            print "OK" (head==""?" -":head); if(held!="")print held }')
     fi
     case $REWRITE in
       "OK -") ;;
-      OK\ *) BASE=${REWRITE#OK } ;;
+      OK\ *)
+        _nl=$'\n'
+        BASE=${REWRITE%%"$_nl"*}; BASE=${BASE#OK }
+        case $REWRITE in *"$_nl"*) printf '%s\n' "WARNING: treated as already published, but $_T does not hold the same content (reverted there, or changed since the merge):${REWRITE#*"$_nl"}. To publish them again, run this, then re-run after: git update-ref -d $(shq "$MARKER_REF") && $DISCARD_PENDING" >&2 ;; esac ;;
       *) printf '%s\n' "WARNING: $MARKER_REF is not an ancestor of $_B and its patches do not all match a commit here (history rewritten); using $_T as base. Re-anchor: git update-ref $(shq "$MARKER_REF") <rebased commit equivalent to last published tip>" >&2 ;;
     esac
   fi

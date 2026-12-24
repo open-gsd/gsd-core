@@ -12,8 +12,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { refOf } = require('./helpers/pr-branch-filter.cjs');
-const { readWorkflowText, extractBashBlockContaining, extractPickLoop, extractDeclarationLines, PRECONDITIONS_MARKER } = require('./helpers/pr-branch-filter.cjs');
+const { refOf, readWorkflowText, extractBashBlockContaining, extractPickLoop, extractDeclarationLines, PRECONDITIONS_MARKER } = require('./helpers/pr-branch-filter.cjs');
 const { MARKER, printedCmd, lookupHelperLines, git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, replayed, markerOf, pendingOf, builtOf, refsOf, changed, squashMerge, ghPrelude, publishedWhileMainMoves, noRefs, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
 describe('#5469 pr-branch published marker (real git): failures', { skip: skipUnless('bash') }, () => {
@@ -346,7 +345,7 @@ describe('#5469 pr-branch published marker (real git): failures', { skip: skipUn
   test('a failed count of the commits to publish stops the run with exit 1 before the outward steps', () => {
     const dir = repo();
     commitRound(dir, 1);
-    const r = publish(dir, 'main', { arms: '*"rev-list --count refs/heads/feature --not"*) return 1 ;;', afterPre: 'touch OUTWARD' });
+    const r = publish(dir, 'main', { arms: '*"rev-list --count "*" --not"*) return 1 ;;', afterPre: 'touch OUTWARD' });
     assert.ok(!fs.existsSync(path.join(dir, 'OUTWARD')), 'the outward steps did not run');
     assert.equal(r.status, 1);
     noRefs(dir);

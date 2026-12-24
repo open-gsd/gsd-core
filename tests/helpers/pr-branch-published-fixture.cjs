@@ -97,7 +97,7 @@ function publish(dir, target = 'main', { branch = 'feature', mode = 'true', gh =
     `if [ -n "$PUBLISHED_STATE_NEEDED" ] && [ -z "${skipTemplate ? 1 : ''}" ]; then\n${extractBashBlockContaining(readPublishedStateText(), 'pr_merged() {')}\nfi`,
     b('# The filter below removes files from the index'),
     afterPre, // stands in for the outward steps (handle_sub_repos) that run between the preconditions and the build
-    b('git log --oneline'),
+    b('ahead log --oneline'),
     b('# Create PR branch from target'),
     extractPickLoop(text),
     b('git checkout "$CURRENT_BRANCH"'),

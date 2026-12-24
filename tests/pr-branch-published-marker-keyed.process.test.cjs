@@ -13,8 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { refOf } = require('./helpers/pr-branch-filter.cjs');
-const { readWorkflowText, extractDeclarationLines } = require('./helpers/pr-branch-filter.cjs');
+const { refOf, readWorkflowText, extractDeclarationLines } = require('./helpers/pr-branch-filter.cjs');
 const { MARKER, git, refkeyFn, refKeys, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, markerOf, builtOf, replayed, squashMerge, onlyRound2, ghPrelude, boundsOf, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
 describe('#5469 pr-branch published marker (real git): keyed', { skip: skipUnless('bash') }, () => {
@@ -120,7 +119,7 @@ describe('#5469 pr-branch published marker (real git): keyed', { skip: skipUnles
     const r = publish(dir);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(refOf(dir, 'refs/heads/feature-pr'), '', 'no -pr branch was built');
-    assert.ok(boundsOf(dir, 'git', 'rev-list', '--count', 'refs/heads/feature').includes(10), 'the count ran bounded (10 s)');
+    assert.ok(boundsOf(dir, 'git', 'rev-list', '--count', git(dir, 'rev-parse', 'feature')).includes(10), 'the count ran bounded (10 s)');
   });
 
   test('-pr rebased before merge: merged branch tip still promotes the marker', () => {
