@@ -172,6 +172,7 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
       `submit --plan=3.1 --phase 3 ${tail}`, `submit --plan 3.1 --plan 3.2 --phase 3 ${tail}`,
       `submit --plan --phase 3 ${tail}`, `submit --plan 3.1 --phase 3 --bogus x ${tail}`,
       'poll --job ""', 'show --job 1 --job 2',
+      'submit --plan 3.1 --phase 3 --expected a --verify true', 'submit --plan 3.1 --phase 3 --expected a --verify true --',
     ]) {
       const r = run(cwd, `gsd_run external-job ${args.replace(/^(\w+)/, '$1 --json-errors')}`);
       assert.equal(r.exitCode, 1, args);
@@ -194,5 +195,12 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
     const r = run(cwd, 'gsd_run external-job show --job 999 --json-errors');
     assert.equal(r.exitCode, 1, r.stdout);
     assert.equal(JSON.parse(r.stderr).reason, 'unknown');
+  });
+
+  test('the project audit setting applies to a run with --cwd', (t) => {
+    const cwd = project(t);
+    fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), JSON.stringify({ audit: { enabled: true } }));
+    run(tmpDir(t, 'ext-job-elsewhere-'), `gsd_run external-job bogus --cwd "${cwd}"`);
+    assert.ok(fs.existsSync(path.join(cwd, '.planning', '.gsd-trace.jsonl')), 'no audit trail in the project');
   });
 });
