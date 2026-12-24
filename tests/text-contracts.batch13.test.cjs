@@ -395,6 +395,8 @@ describe('config-printout-masked (#7417)', () => {
     [SETTINGS, 'capability set loses the workstream argument', dropArg('capability set <owner> --gate <key>=<value> [--config-dir "$RUNTIME_CONFIG_DIR"]')],
     [SETTINGS, 'config-path loses the workstream argument', dropArg('config-path --raw')],
     [FRAGMENTS[0], 'one fragment read loses the workstream argument', dropArg('config-get project_code --raw --default ""')],
+    [FRAGMENTS[1], 'the phase directory is pasted into a fence',
+      (text) => text.replace('```bash\n', '```bash\nPHASE_DIR="{phase_dir}"\n')],
     [ADVANCED, 'an inline command to copy has no workstream argument', addLine('Run `gsd_run query config-set runtime <value>` first.')],
   );
 
