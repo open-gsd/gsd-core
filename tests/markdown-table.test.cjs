@@ -322,7 +322,7 @@ describe('appendQuickTaskRow (#2133)', () => {
       ['a gap, with a one-pipe note further down', [old(1), '', old(2)], ['', '| see the archive'], 3],
       ['a gap, with a fenced example further down', [old(1), '', old(2)], ['', '~~~', old(90), '~~~'], 3],
       ['a gap, with commented-out rows further down', [old(1), '', old(2)], commented, 3],
-      ['a gap, with rows in a comment that never closes further down', [old(1), '', old(2)], ['', '<!--', old(90)], 3],
+      ['a gap, with a comment that never closes, which hides its own line only', [old(1), '', old(2), '', '<!--', old(3)], [], 4],
       ['a gap, with a second table further down', [old(1), '', old(2)], otherTable, 3],
       // (controls) none of these is a row of the table
       ['no gap, with commented-out rows below (control)', [old(1)], commented, 2],

@@ -11,7 +11,7 @@
  */
 
 import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice, scanFencedBlocks, matchFenceDelimiter } from './markdown-sectionizer.cjs';
-import type { FenceDelimiter, HeadingToken, Section } from './markdown-sectionizer.cjs';
+import type { HeadingToken, Section } from './markdown-sectionizer.cjs';
 import type { Result } from './write-set.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
 export type { Result } from './write-set.cjs';
@@ -742,27 +742,13 @@ const isQuickTasksHeading = (h: HeadingToken): boolean =>
   /^quick tasks completed\b/i.test(h.text.trim());
 
 /**
- * #6389: the lines of `sectionText`, with `''` for each line in fenced code or an HTML comment. A table there is an
- * example, so the Quick Tasks table is the first one in these lines; line numbers are those of `sectionText`.
- * What opens first wins: a fence line in a comment is comment text, and a `<!--` in fenced code is code.
+ * #6389: the lines of `sectionText`, with `''` for each line in fenced code or an HTML comment (`hiddenLineStarts`: an
+ * opener that never closes hides no table below it). A table there is an example, so the Quick Tasks table is the first
+ * one in these lines; line numbers are those of `sectionText`.
  */
 function visibleLines(sectionText: string): string[] {
-  let fence: FenceDelimiter | null = null;
-  let inComment = false;
-  return sectionText.split(/\r?\n/).map((line) => {
-    const delimiter = inComment ? null : matchFenceDelimiter(line);
-    if (fence !== null) {
-      if (delimiter?.closes(fence)) fence = null;
-      return '';
-    }
-    if (delimiter?.canOpen) {
-      fence = delimiter;
-      return '';
-    }
-    const step = scanCommentLine(line, inComment);
-    inComment = step.inComment;
-    return step.commentLine ? '' : line;
-  });
+  const hidden = hiddenLineStarts(sectionText);
+  return splitLinesWithOffsets(sectionText).map(({ line, start }) => (hidden.has(start) ? '' : line));
 }
 
 /**
