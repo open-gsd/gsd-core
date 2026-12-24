@@ -42,14 +42,12 @@ const EXEMPT = [
 ];
 
 // The reference files plan-phase.md names. A call there without the flag is listed here: [file, command, reason].
-// "open" entries are phase-scoped, reported on #7290 and not changed by it.
 const REFERENCE_LISTED = [
-  ['agent-contracts.md', 'query verification.status', 'open'],
+  ['agent-contracts.md', 'query verification.status', 'an example in a table of completion markers; nobody runs it from there'],
   ['compact-content-gate.md', 'query agent-skills', 'names the CLI seam, not a call to run'],
   ['loop-hook-dispatch.md', 'check', 'names the command in prose'],
   ['loop-hook-dispatch.md', 'task resolve-content', 'reads the plan at the path it is given'],
-  ['planner-revision.md', 'query commit', 'open'],
-  ['planner-verify-command-validation.md', 'query init.plan-phase', 'open'],
+  ['planner-verify-command-validation.md', 'query init.plan-phase', '#7291 rewrites this line in its own PR'],
   ['tdd.md', 'check tdd-red-evidence', 'reads the evidence record it is given'],
 ];
 
