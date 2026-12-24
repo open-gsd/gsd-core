@@ -2508,7 +2508,8 @@ describe('#6390 an indented `# ` line in a value is text, never a heading', () =
     const eol = content.includes('\r\n') ? '\r\n' : '\n';
     const from = content.search(/^ ?## Current Test/m) + content.match(/^ ?## Current Test/m)[0].length;
     const to = [...content.matchAll(/^ ?(?:## Tests|# Setup)\r?$/gm)][0].index;
-    return `${content.slice(0, from)}${eol}${eol}[testing complete]${eol}${eol}${content.slice(to)}`
+    const gap = /(?:\r?\n)+$/.exec(content.slice(from, to))[0];
+    return `${content.slice(0, from)}${eol}${eol}[testing complete]${gap}${content.slice(to)}`
       .replace('status: testing', `status: ${status}`).replace(/^updated: [^\r\n]*/m, 'updated: 2026-05-05T00:00:00.000Z');
   };
 
@@ -2606,14 +2607,31 @@ describe('#6390 an indented `# ` line in a value is text, never a heading', () =
     assert.equal(lib().completeUatSession(start, { clock: CLOCK }).content, completed(start, 'partial'));
   });
 
-  test('uat complete-session refuses to delete a result that only the Current Test section holds', (t) => {
-    // An empty `expected: |` takes the indented heading as its text, so `## Tests` is not found.
-    const start = indentTests(noAwaiting(showing(doc(DONE), 1, [''])));
-    const s = setup(t, start);
-    const r = runGsdTools(['query', 'uat.complete-session', REL, '--json-errors'], s.dir);
-    assert.equal(refusalOf(r), R().WRITE_CHECK_FAILED);
-    assert.equal(s.read(), start);
-  });
+  // An empty `expected: |` takes an indented heading below it as its text, so `## Tests` is not found.
+  const swallowed = (content) => indentTests(noAwaiting(showing(content, 1, [''])));
+  for (const [label, start] of [
+    ['a result that only the Current Test section holds', swallowed(doc(DONE))],
+    ['a pending result that only the Current Test section holds', swallowed(doc(OPEN))],
+    ['a file whose only `## Tests` heading reads as text of another section', swallowed(doc(OPEN)).replace('## Current Test\n', '## Current Test\n\nnumber: 1\n\n## Notes\n')],
+  ]) {
+    test(`uat complete-session refuses ${label}, and leaves the file as it is`, (t) => {
+      const s = setup(t, start);
+      const r = runGsdTools(['query', 'uat.complete-session', REL, '--json-errors'], s.dir);
+      assert.equal(refusalOf(r), R().WRITE_CHECK_FAILED);
+      assert.equal(s.read(), start);
+    });
+  }
+
+  for (const eol of ['\n', '\r\n']) {
+    test(`uat complete-session keeps \`## Tests\` on its own line below an empty Current Test (${eol === '\n' ? 'LF' : 'CRLF'})`, () => {
+      const empty = (content) => content.replace(/(## Current Test\n)[^]*?(?=## Tests)/, '$1');
+      const start = empty(doc(DONE)).replace(/\n/g, eol);
+      const out = lib().completeUatSession(start, { clock: CLOCK }).content;
+      const want = empty(doc({ ...DONE, status: 'complete', updated: '2026-05-05T00:00:00.000Z' })).replace('## Current Test\n', '## Current Test\n\n[testing complete]\n');
+      assert.equal(out, want.replace(/\n/g, eol));
+      assert.equal(lib().completeUatSession(out, { clock: CLOCK, baseline: out }).content, out, 'a second run changes nothing');
+    });
+  }
 
   test('an inline `expected:` that starts with `# ` is shown whole, and recording on leaves nothing of it behind', (t) => {
     const text = '# of unread items is shown';
