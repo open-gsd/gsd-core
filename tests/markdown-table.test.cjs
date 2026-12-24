@@ -2501,6 +2501,24 @@ describe('an example table above the Quick Tasks table (#6389)', () => {
     assert.equal(appended.value.content, doc(['<!-- newest last -->'], [HEADER, DELIM, old(7), '| 8 | x | d | c | — |']));
   });
 
+  // What opens first wins: a fence line in a comment is comment text, and a comment marker in a fence is code.
+  for (const [label, above] of [
+    ['a comment that holds an opening ``` line', ['<!--', '```', ...example, '-->', '']],
+    ['a comment that holds an opening ~~~ line and text after its end', ['<!-- draft', '~~~md', '--> end of draft', '']],
+    ['a fence that holds an opening <!-- line', ['```', '<!--', ...example, '```', '']],
+    ['a fence that holds a shorter fence line and a comment', ['````', '```', '<!--', ...example, '````', '']],
+    ['a comment that closes and opens again on one line', ['<!-- a', '--> <!--', '```', ...example, '-->', '']],
+  ]) {
+    for (const eol of ['\n', '\r\n']) {
+      test(`${label} (${eol === '\n' ? 'LF' : 'CRLF'}) does not hide the table below it`, () => {
+        const row = '| 8 | x | d | c | — |';
+        const appended = appendQuickTaskRow(doc(above, [HEADER, DELIM, old(7)], eol), { description: 'x', date: 'd', commit: 'c' });
+        assert.equal(appended.ok, true, appended.reason);
+        assert.equal(appended.value.content, doc(above, [HEADER, DELIM, old(7), row], eol));
+      });
+    }
+  }
+
   for (const [label, above] of HIDDEN.slice(0, 3)) {
     test(`CLI: quick-tasks-append and state prune work on the real table below an example ${label}`, (t) => {
       const tmpDir = createTempProject('gsd-6389-example-');
