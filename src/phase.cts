@@ -161,7 +161,7 @@ import { PathAcceptance, tryWithinRoot } from './security.cjs';
 import { PHASE_STATUS, WIRE_STATUS, parseRoadmapStatusCell, rewriteRoadmapStatusCell, toRoadmapStatusCell, phaseStatus } from './phase-status.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- roadmap.cjs is an export= CommonJS module
 import roadmapMod = require('./roadmap.cjs');
-const { buildPhaseHeadingRegex, findPhaseTableHeader, editProgressTableSlice, foldPhaseId, insideOpenDetails, checklistEntrySrc } = roadmapMod;
+const { buildPhaseHeadingRegex, findPhaseTableHeader, phaseTableFor, editProgressTableSlice, foldPhaseId, insideOpenDetails, checklistEntrySrc } = roadmapMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- uat-predicate.cjs is an export= CommonJS module
 import uatPredicate = require('./uat-predicate.cjs');
 const { evaluateUatPassed } = uatPredicate;
@@ -1699,8 +1699,10 @@ function currentMilestoneName(raw: string, ctx: ProjectContext): string | null {
 
 /** #6643: with no Progress section a writer takes the first phase table of `text`; one inside an HTML comment or a closed code fence is never written. */
 function writesHiddenTable(text: string): boolean {
-  // #7265: `text` is whole here, so the header is looked for on the view: a table in an example is not the one written.
-  return findProgressSection(text) === null && hiddenLineStarts(text).has(findPhaseTableHeader(blankFencedCode(text)));
+  // #7265: without a Progress section the writers are handed `text` whole, so their own choice is asked: beside an
+  // example it binds only a table outside comments. Else the header is looked for on the view, not in an example.
+  if (findProgressSection(text) !== null || phaseTableFor(text)?.around !== undefined) return false;
+  return hiddenLineStarts(text).has(findPhaseTableHeader(blankFencedCode(text)));
 }
 
 function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, description: string): { content: string; progress: ProgressWrite; order: ProgressWrite } {
