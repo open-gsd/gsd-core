@@ -220,6 +220,8 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     { name: "(control) a recorded GREEN beside another plan's test, listed before its RED, fails", dir: () => squashed(audit([['test(01-02): red', GREEN], [RED, null]])), expect: EARLY },
     { name: "(control) another plan's record gives no credit", dir: () => squashed(audit([['test(01-02): red', 'feat(01-02): green']])), expect: NONE },
     { name: '(control) a plan that never had RED still fails', dir: () => { const { dir } = tddProject([GREEN]); dirs.push(dir); return dir; }, expect: { ...FAIL, missing: ['RED'] } },
+    { name: 'a recorded RED with a later live GREEN passes', dir: () => { const d = squashed(audit([[RED, null]])); commit(d, 'later.txt', GREEN); return d; }, expect: PASS },
+    { name: 'a recorded RED alone misses only the GREEN', dir: () => squashed(audit([[RED, null]])), expect: { ...FAIL, missing: ['GREEN'] } },
     { name: 'a later fix on the squash does not discard the record', dir: () => { const d = squashed(audit([[RED, GREEN]])); commit(d, 'later.txt', 'fix(01-01): follow-up'); return d; }, expect: PASS },
   ];
   for (const { name, dir, expect } of SCENARIOS) {
@@ -431,10 +433,79 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     assert.deepEqual(run(dir).payload.rows.map((r) => r.status), [TDD_ROW_STATUS.PASS, TDD_ROW_STATUS.PASS]);
   });
 
+  test('a record outside the plan files\' history is named as skipped', () => {
+    const dir = squashed(audit([[RED, GREEN]]), RG, { touchPhase: false });
+    const { notes } = run(dir).payload;
+    assert.deepEqual(notes.map((n) => [n.input, n.reason]), [[TDD_UNREAD.AUDIT_INPUT, AUDIT_SKIP_REASON.RECORD_OUTSIDE_PLAN_HISTORY]]);
+  });
+
+  test('a failed search for dropped records is a note and keeps the row readable', (t) => {
+    const source = squashed(audit([[RED, GREEN]]), RG, { touchPhase: false });
+    const dir = untrackedHistory(source, '2000-01-01T00:00:00Z');
+    if (Math.floor(fs.statSync(path.join(dir, SUMMARY)).birthtimeMs / 1000) <= 0) return t.skip('no file creation time on this file system');
+    const real = shell.execGit;
+    const execGit = (args, opts) => (args.some((a) => a.startsWith('--until=')) ? CUT : real(args, opts));
+    const read = recordedPlanCommits(resolveProjectContext(dir), ['01-01'], [path.join(dir, SUMMARY)], execGit);
+    assert.deepEqual([read.kind, read.value.skipped], ['found', [{ reason: AUDIT_SKIP_REASON.OTHER_RECORDS_UNCHECKED }]]);
+  });
+
+  test('a sub-repo record counts from the time the workspace root added the plan files', () => {
+    const root = createTempDir('gate-5354-ws-');
+    dirs.push(root);
+    const app = path.join(root, 'app');
+    fs.mkdirSync(app);
+    git(app, 'init', '-q');
+    git(root, 'init', '-q');
+    w(root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['app'] } }));
+    writeTddPlan(root);
+    w(root, SUMMARY, '# done\n');
+    git(root, 'add', '.planning');
+    // Both dates lie before the files on disk, as in a fresh clone.
+    commitDated(root, '2000-01-01T00:00:00Z', 'docs: plans');
+    commitDated(app, '2001-01-01T00:00:00Z', audit([[RED, GREEN]]), '--allow-empty');
+    assert.equal(run(root).payload.rows[0].status, TDD_ROW_STATUS.PASS);
+  });
+
+  test('a plan file that is a copy does not inherit the record of its source', () => {
+    const dir = squashed('feat: squashed');
+    const old = '.planning/phases/00-old/00-01-SUMMARY.md';
+    commit(dir, old, audit([[RED, GREEN]]), '# same text\n');
+    const copy = `${PHASE}/copy-SUMMARY.md`;
+    w(dir, copy, '# same text\n');
+    w(dir, old, '# changed\n');
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', 'docs: copy');
+    const read = recordedPlanCommits(resolveProjectContext(dir), ['01-01'], [path.join(dir, copy)]);
+    assert.deepEqual(read.value.entries, []);
+  });
+
+  // Hand-written Markdown, not the output of `audit()`: the hostile shapes a pasted PR description can take.
+  const HEADING = '## TDD Audit';
+  const HEADER = ['| Test commit | Impl commit |', '| --- | :-: |'];
+  const ROW = '| `0f1e2d3` test(01-01): a \\| b |   —   |';
+  for (const [name, message, expected] of [
+    ['inside a code fence', ['```md', HEADING, ...HEADER, ROW, '```'].join('\n'), []],
+    ['after an unclosed code fence', ['```', 'text', HEADING, ...HEADER, ROW].join('\n'), []],
+    ['with mixed CRLF and LF', `${HEADING}\r\n\n${HEADER[0]}\n${HEADER[1]}\r\n${ROW}\r\n`, ['test']],
+    ['with an escaped pipe in a subject', [HEADING, '', ...HEADER, ROW].join('\n'), ['test']],
+  ]) {
+    test(`a TDD Audit section ${name} gives ${expected.length} entries`, () => {
+      const read = auditEntries(message, pattern);
+      assert.deepEqual([read.entries.map((e) => e.kind), read.unreadCells, read.unreadSections], [expected, 0, 0]);
+    });
+  }
+
+  test('the ship.md example table reads with no unread cell', () => {
+    const doc = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8');
+    const example = /```markdown\r?\n(## TDD Audit[\s\S]*?)```/.exec(doc)[1];
+    const read = auditEntries(example, [{ planId: 'example', anchored: /^[a-z]+:/ }]);
+    assert.deepEqual([read.unreadCells, read.unreadSections], [0, 0]);
+  });
+
   test('the row vocabulary is closed', () => {
     assert.deepEqual(Object.keys(TDD_ROW_STATUS).sort(), ['FAIL', 'PASS']);
     assert.deepEqual(Object.keys(TDD_UNREAD).sort(), ['AUDIT_INPUT', 'AUDIT_RECORD']);
     assert.deepEqual(Object.keys(TDD_ROW_REASON).sort(), ['GREEN_BEFORE_RED']);
-    assert.deepEqual(Object.keys(AUDIT_SKIP_REASON).sort(), ['NO_BIRTH_TIME', 'NO_PLAN_SUBJECT', 'RECORD_OLDER_THAN_PLAN_FILES', 'SHALLOW_HISTORY', 'UNREAD_AUDIT_CELL', 'UNREAD_AUDIT_TABLE']);
+    assert.deepEqual(Object.keys(AUDIT_SKIP_REASON).sort(), ['NO_BIRTH_TIME', 'NO_PLAN_SUBJECT', 'OTHER_RECORDS_UNCHECKED', 'RECORD_OLDER_THAN_PLAN_FILES', 'RECORD_OUTSIDE_PLAN_HISTORY', 'SHALLOW_HISTORY', 'UNREAD_AUDIT_CELL', 'UNREAD_AUDIT_TABLE']);
   });
 });

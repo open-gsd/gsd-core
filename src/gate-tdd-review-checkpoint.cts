@@ -23,8 +23,9 @@
  * required, and a plan nothing depends on is scored on its own commits alone.
  *
  * A squash merge drops the plan's commits (#5354). The gate then reads the `## TDD Audit` table the ship step
- * recorded (`recordedPlanCommits`): a RED followed by a GREEN there passes. With no such record the row is FAIL,
- * whatever the plan's SUMMARY lists (#7115).
+ * recorded (`recordedPlanCommits`): a RED followed by a GREEN there passes, and so does a recorded RED with a live
+ * GREEN that descends from the commit that carries it. With no such record the row is FAIL, whatever the plan's
+ * SUMMARY lists (#7115).
  *
  * Argv after the verb: `<phase>` (a number; an unresolvable phase reports zero plans).
  */
@@ -34,7 +35,7 @@ import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from
 import type { GateResult } from './gate-verdict.cjs';
 import { resolvePhaseDir } from './gate-phase-context.cjs';
 import { readDirEvidence, readPlanSetEvidence, readTextEvidence } from './gate-evidence.cjs';
-import { resolveEvaluationScope, commitIsAncestor, recordedPlanCommits, auditSkipDetail, subjectKind, type RecordedCommit, type GitRunner } from './gate-evaluation-scope.cjs';
+import { resolveEvaluationScope, commitIsAncestor, recordedPlanCommits, auditSkipDetail, subjectKind, type RecordedCommit, type AuditSkip, type GitRunner } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -68,6 +69,8 @@ interface TddNote {
   planId: string;
   input: typeof TDD_UNREAD[keyof typeof TDD_UNREAD];
   detail: string;
+  /** The `AUDIT_SKIP_REASON` code of an `audit_input` note. */
+  reason?: AuditSkip['reason'];
 }
 
 const TDD_UNREAD_WHY: Readonly<Record<TddNote['input'], string>> = Object.freeze({
@@ -355,22 +358,30 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     const read = passed ? null : recordedPlanCommits(ctx, recordIds, [...new Set(recordFiles)], input.execGit);
     const record = read?.kind === 'found' ? recordedEvidence(planId, read.value.entries) : undefined;
     if (read?.kind === 'unreadable') notes.push({ planId, input: TDD_UNREAD.AUDIT_RECORD, detail: read.reason });
-    if (read?.kind === 'found') for (const skipped of read.value.skipped) notes.push({ planId, input: TDD_UNREAD.AUDIT_INPUT, detail: auditSkipDetail(skipped) });
+    if (read?.kind === 'found') for (const skipped of read.value.skipped) notes.push({ planId, input: TDD_UNREAD.AUDIT_INPUT, detail: auditSkipDetail(skipped), reason: skipped.reason });
     const recordPass = record !== undefined && record.greenBy.length > 0;
+    // A recorded RED also counts for a live GREEN that descends from the commit that carries it.
+    const redCarriers = read?.kind === 'found' ? read.value.entries.filter((c) => c.planId === planId && c.kind === 'test').map((c) => c.carrier) : [];
+    const liveAfterRecord = recordPass || redCarriers.length === 0 ? [] : recordIds.filter((id) =>
+      greenShas(planCommits(ctx, id)).some((g) => redCarriers.some((r) => commitIsAncestor(ctx, r, g) === true)));
+    const fromRecord = recordPass || liveAfterRecord.length > 0;
+    const anyRed = red || redCarriers.length > 0;
     // Both commit kinds exist, live or recorded, but no GREEN follows a RED: its own reason. A row that fails
     // for a missing commit keeps the exact shape it always had (`missing` already says why).
-    const early = !recordPass && (record?.early ?? false);
-    const status = passed || recordPass ? TDD_ROW_STATUS.PASS : TDD_ROW_STATUS.FAIL;
-    const reason = status === TDD_ROW_STATUS.FAIL && (early || missing.length === 0) ? TDD_ROW_REASON.GREEN_BEFORE_RED : undefined;
-    const suppliers = recordPass ? (record.greenBy.includes(planId) ? [] : record.greenBy) : greenFrom;
+    const early = !fromRecord && (record?.early ?? false);
+    const status = passed || fromRecord ? TDD_ROW_STATUS.PASS : TDD_ROW_STATUS.FAIL;
+    const stillMissing = fromRecord || early ? [] : missing.filter((m) => m !== 'RED' || !anyRed);
+    const reason = status === TDD_ROW_STATUS.FAIL && stillMissing.length === 0 ? TDD_ROW_REASON.GREEN_BEFORE_RED : undefined;
+    const recordSuppliers = recordPass ? record.greenBy : liveAfterRecord;
+    const suppliers = fromRecord ? (recordSuppliers.includes(planId) ? [] : recordSuppliers) : greenFrom;
 
     rows.push({
       planId,
-      red: recordPass || early || red,
-      green: recordPass || green,
+      red: fromRecord || anyRed,
+      green: fromRecord || green,
       refactor: refactor || (record?.refactor ?? false),
       status,
-      missing: recordPass || early ? [] : missing,
+      missing: stillMissing,
       ...(reason ? { reason } : {}),
       ...(suppliers.length > 0 ? { greenFrom: suppliers } : {}),
       ...(status === TDD_ROW_STATUS.FAIL && acceptedDeviations.has(planId) ? { deviationAccepted: true as const } : {}),

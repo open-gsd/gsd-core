@@ -527,6 +527,8 @@ export const AUDIT_SKIP_REASON = Object.freeze({
   NO_PLAN_SUBJECT: 'NO_PLAN_SUBJECT',
   SHALLOW_HISTORY: 'SHALLOW_HISTORY',
   RECORD_OLDER_THAN_PLAN_FILES: 'RECORD_OLDER_THAN_PLAN_FILES',
+  RECORD_OUTSIDE_PLAN_HISTORY: 'RECORD_OUTSIDE_PLAN_HISTORY',
+  OTHER_RECORDS_UNCHECKED: 'OTHER_RECORDS_UNCHECKED',
 });
 export interface AuditSkip { reason: (typeof AUDIT_SKIP_REASON)[keyof typeof AUDIT_SKIP_REASON]; planId?: string }
 
@@ -536,7 +538,9 @@ const AUDIT_SKIP_DETAIL: Record<AuditSkip['reason'], (skip: AuditSkip) => string
   UNREAD_AUDIT_CELL: () => 'a TDD Audit cell is not a `sha` subject pair',
   NO_PLAN_SUBJECT: (skip) => `plan id ${skip.planId} matches no commit subject`,
   SHALLOW_HISTORY: () => 'the clone is shallow, so older history is missing',
-  RECORD_OLDER_THAN_PLAN_FILES: () => 'a TDD Audit record is older than the untracked plan files',
+  RECORD_OLDER_THAN_PLAN_FILES: () => 'a TDD Audit record is older than the plan files, so it is not counted',
+  RECORD_OUTSIDE_PLAN_HISTORY: () => 'a TDD Audit record is in a commit outside the history of the plan files',
+  OTHER_RECORDS_UNCHECKED: () => 'git could not search the other commit messages for a TDD Audit record',
 };
 
 export const auditSkipDetail = (skip: AuditSkip): string => AUDIT_SKIP_DETAIL[skip.reason](skip);
@@ -575,17 +579,19 @@ export function auditEntries(message: string, patterns: readonly { planId: strin
 
 /**
  * The commits the ship step recorded in the `## TDD Audit` table (ship.md steps 8-9), so a squash merge keeps them
- * (#5354): the entries of the plans in `planIds`, oldest commit first, over every repo of `commitGits`. In a repo
- * that tracks any of `planFiles`, only messages of commits in their history count, followed through exact moves
- * (an archived or migrated phase), so a same-named phase elsewhere, or an earlier milestone with reset phase
- * numbers, earns nothing; a repo that tracks none of them (`commit_docs` false) reads only messages newer than the
- * oldest plan file on disk, and none when the file system gives no creation time. `unreadable` when git could not
- * answer, which is not "no record". `skipped` names each input that was dropped (a plan id no commit subject can
- * match, the fallback with no creation time), so the caller can say the record was not read in full.
+ * (#5354): the entries of the plans in `planIds`, oldest commit first, over every repo of `commitGits`, each with the
+ * `carrier` commit whose message holds it. In a repo that tracks any of `planFiles`, only messages of commits in
+ * their history count, followed through exact moves (an archived or migrated phase), so a same-named phase
+ * elsewhere, or an earlier milestone with reset phase numbers, earns nothing. A repo that tracks none of them reads
+ * only messages not older than the commit that added them in another repo of the workspace, or, when no repo tracks
+ * them (`commit_docs` false), than the oldest plan file on disk, and none when the file system gives no creation
+ * time. That time bound cannot tell workstreams apart: a newer record of the same plan id also counts.
+ * `unreadable` when git could not answer, which is not "no record". `skipped` names each input that was dropped
+ * (`AUDIT_SKIP_REASON`), so the caller can say the record was not read in full.
  */
 export function recordedPlanCommits(
   ctx: ProjectContext, planIds: readonly string[], planFiles: readonly string[], execGit?: GitRunner,
-): Observed<{ entries: RecordedCommit[]; skipped: AuditSkip[] }> {
+): Observed<{ entries: (RecordedCommit & { carrier: string })[]; skipped: AuditSkip[] }> {
   requireProjectContext(ctx, 'recordedPlanCommits');
   const skipped: AuditSkip[] = [];
   const skip = (reason: AuditSkip['reason']): void => { if (!skipped.some((s) => s.reason === reason)) skipped.push({ reason }); };
@@ -596,55 +602,83 @@ export function recordedPlanCommits(
   });
   // `%x1e` opens a record, so the `--name-status` lines of a followed log stay with their commit.
   const format = '--format=%x1e%H%x1f%ct%x1f%B%x1f';
+  const grep = ['--fixed-strings', '--grep=## TDD Audit'];
   // Git reads history by path, so a file that exists but cannot be stat'ed is still asked about.
   const present = planFiles.map((file) => ({ file, stat: statEvidence(file) })).filter(({ stat }) => stat.kind !== 'none');
   const files = present.map(({ file }) => toPosixPath(path.relative(ctx.projectRoot, file)));
   const births = present.map(({ stat }) => (stat.kind === 'found' ? Math.floor(stat.value.birthtimeMs / 1000) : 0));
   const born = births.length > 0 && births.every((b) => b > 0) ? Math.min(...births) : 0;
-  const recorded: RecordedCommit[] = [];
+  type Message = [string, { time: number; message: string }];
   // One map over every repo, so the sort below orders the commits of all of them.
-  const commits = new Map<string, { time: number; message: string }>();
+  const commits = new Map<string, Message[1]>();
+  const read = (git: Git, args: string[]): Message[] => {
+    const records: Message[] = [];
+    for (const record of git(['log', NO_SHOW_SIGNATURE, format, ...args]).split('\x1e').slice(1)) {
+      const [sha, time, message, status = ''] = record.split('\x1f');
+      records.push([sha, { time: Number(time), message }]);
+      // The commit that added or copied this file starts its history: an older one belongs to another file.
+      if (/^[AC]\d*\t/.test(status.trimStart())) break;
+    }
+    // git lists newest first, so each list is read backwards to keep commit order between equal times.
+    return records.reverse();
+  };
+  const holdsPlan = (records: readonly Message[]): boolean => records.some(([, c]) => auditEntries(c.message, patterns).entries.length > 0);
+  const keep = (records: readonly Message[]): void => { for (const [sha, commit] of records) commits.set(sha, commit); };
+  // Only explains a row with no record: a failure here is a note, never the loss of the entries already read.
+  const noteDropped = (git: Git, args: string[], reason: AuditSkip['reason']): void => {
+    try {
+      if (holdsPlan(read(git, [...grep, ...args, 'HEAD']))) skip(reason);
+    } catch (error) {
+      if (!(error instanceof ScopeUnreadable)) throw error;
+      skip(AUDIT_SKIP_REASON.OTHER_RECORDS_UNCHECKED);
+    }
+  };
   try {
+    const untracked: Git[] = [];
+    const added: number[] = [];
     for (const git of commitGits(ctx, execGit ?? execGitSeam)) {
-      const collect = (args: string[]): boolean => {
-        const records: [string, { time: number; message: string }][] = [];
-        for (const record of git(['log', NO_SHOW_SIGNATURE, format, ...args]).split('\x1e').slice(1)) {
-          const [sha, time, message, status = ''] = record.split('\x1f');
-          records.push([sha, { time: Number(time), message }]);
-          // The commit that added this file starts its history: an earlier file at the same path is another phase's.
-          if (status.trimStart().startsWith('A\t')) break;
-        }
-        // git lists newest first, so each list is read backwards to keep commit order between equal times.
-        for (const [sha, commit] of records.reverse()) commits.set(sha, commit);
-        return records.length > 0;
-      };
       // A repo with no commit holds no record; `git log HEAD` there exits 128.
       if (gitOrNo(git, ['rev-parse', '--verify', '--quiet', 'HEAD']) === null) continue;
-      // A shallow boundary shows every file as added, so the walk below stops there.
+      // A shallow boundary shows every file as added, so the walk stops there.
       if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') skip(AUDIT_SKIP_REASON.SHALLOW_HISTORY);
-      // `--follow` takes one path; `-M100%` follows a moved file, never a merely similar one.
-      let tracked = false;
-      for (const file of files) tracked = collect(['--follow', '-M100%', '--name-status', 'HEAD', '--', file]) || tracked;
-      // No plan file has history: the record is in a commit made after the plan files first existed on disk.
-      // Without a birth time nothing proves that, so nothing is read.
-      if (!tracked && born > 0) {
-        const grep = ['--fixed-strings', '--grep=## TDD Audit'];
-        collect([...grep, `--since=${born} +0000`, 'HEAD']);
-        const older = git(['log', NO_SHOW_SIGNATURE, format, ...grep, `--until=${born - 1} +0000`, 'HEAD']).split('\x1e').slice(1);
-        if (older.some((record) => auditEntries(record.split('\x1f')[2], patterns).entries.length > 0)) skip(AUDIT_SKIP_REASON.RECORD_OLDER_THAN_PLAN_FILES);
-      } else if (!tracked) skip(AUDIT_SKIP_REASON.NO_BIRTH_TIME);
+      // `--follow` takes one path; `-M100%` follows an exact move, never a merely similar file.
+      const history: Message[] = [];
+      for (const file of files) {
+        const records = read(git, ['--follow', '-M100%', '--name-status', 'HEAD', '--', file]);
+        if (records.length > 0) added.push(records[0][1].time);
+        history.push(...records);
+      }
+      if (history.length === 0) {
+        untracked.push(git);
+        continue;
+      }
+      keep(history);
+      if (!holdsPlan(history)) noteDropped(git, [], AUDIT_SKIP_REASON.RECORD_OUTSIDE_PLAN_HISTORY);
     }
-    for (const { message } of [...commits.values()].sort((a, b) => a.time - b.time)) {
-      const read = auditEntries(message, patterns);
-      recorded.push(...read.entries);
-      if (read.unreadSections > 0) skip(AUDIT_SKIP_REASON.UNREAD_AUDIT_TABLE);
-      if (read.unreadCells > 0) skip(AUDIT_SKIP_REASON.UNREAD_AUDIT_CELL);
+    // No plan file has history here: the record is in a commit made after the plan files first existed, as the
+    // repo that tracks them says, else as the disk does. With neither, nothing proves that, so nothing is read.
+    const since = added.length > 0 ? Math.min(...added) : born;
+    for (const git of untracked) {
+      if (since <= 0) {
+        skip(AUDIT_SKIP_REASON.NO_BIRTH_TIME);
+        continue;
+      }
+      const records = read(git, [...grep, `--since=${since} +0000`, 'HEAD']);
+      keep(records);
+      if (!holdsPlan(records)) noteDropped(git, [`--until=${since - 1} +0000`], AUDIT_SKIP_REASON.RECORD_OLDER_THAN_PLAN_FILES);
     }
+    const recorded: (RecordedCommit & { carrier: string })[] = [];
+    for (const [carrier, { message }] of [...commits].sort((a, b) => a[1].time - b[1].time)) {
+      const table = auditEntries(message, patterns);
+      recorded.push(...table.entries.map((entry) => ({ ...entry, carrier })));
+      if (table.unreadSections > 0) skip(AUDIT_SKIP_REASON.UNREAD_AUDIT_TABLE);
+      if (table.unreadCells > 0) skip(AUDIT_SKIP_REASON.UNREAD_AUDIT_CELL);
+    }
+    return evidenceFound({ entries: recorded, skipped });
   } catch (error) {
     if (error instanceof ScopeUnreadable) return { kind: 'unreadable', reason: error.reason };
     throw error;
   }
-  return evidenceFound({ entries: recorded, skipped });
 }
 
 /**
