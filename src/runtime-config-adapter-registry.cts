@@ -62,6 +62,7 @@ type HooksSurface =
   | 'copilot-inline'
   | 'kimi-hooks-toml'
   | 'windsurf-hooks-json'
+  | 'antigravity-hooks-json'
   | 'none';
 
 interface RuntimeConfigIntent {

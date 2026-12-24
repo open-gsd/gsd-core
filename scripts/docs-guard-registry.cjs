@@ -253,6 +253,8 @@ const DOCS_GUARD_TESTS = {
     'docs/tutorials/install-your-first-capability.md',
     'docs/reference/capability-manifest.md',
   ],
+  // #6981: the code-paths list must match what scripts/ci-test-scope.cjs classifies.
+  'tests/ci-code-paths-doc-parity.test.cjs': ['docs/branch-protection.md'],
   'tests/claude-md.test.cjs': ['docs/COMMANDS.md'],
   'tests/claude-orchestration-4747.test.cjs': ['docs/how-to/enable-claude-orchestration-workflow-backend.md'],
   'tests/claude-orchestration.test.cjs': ['docs/explanation/claude-orchestration-capability.md'],
@@ -429,6 +431,7 @@ const DOCS_GUARD_TESTS = {
     'docs/FEATURES.md',
     'docs/features/response-language-config.md',
   ],
+  'tests/plan-checker-task-types.test.cjs': ['docs/reference/plan-md.md'],
   // #5438: pins the Research Gate's wording in the feature page, FEATURES.md, the plan-md reference and
   // ARCHITECTURE.md (with their translations), the unattended convergence how-to's research stop, and
   // INVENTORY.md's workflow-steps row.

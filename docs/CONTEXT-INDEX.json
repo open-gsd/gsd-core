@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 333,
+  "count": 335,
   "classes": {
     "ARCH": 1,
     "CI": 2,
@@ -19,7 +19,7 @@
     "PROHIB": 10,
     "RELEASE-NOTES": 31,
     "RULESET": 61,
-    "SEAM": 58,
+    "SEAM": 60,
     "SESSION": 9,
     "WAVE": 5,
     "WORKSTREAM": 5,
@@ -234,7 +234,7 @@
     {
       "id": "PHASE.RESOLUTION.status",
       "klass": "PHASE",
-      "value": "implemented (ADR-7241 PR 1 #7252, PR 2 #7253): resolvePhase in phase-locator.cts owns the record; findPhaseInternal, the init phase verbs and find-phase (cmdFindPhase, phase.cts) project from it. The drift lint that keeps it the only owner is PR 3 (#7254)"
+      "value": "implemented (ADR-7241 PR 1 #7252, PR 2 #7253): resolvePhase in phase-locator.cts owns the record; findPhaseInternal, the init phase verbs and find-phase (cmdFindPhase, phase.cts) project from it. PR 3 (#7254) moved the nine remaining single-phase lookups behind the locator and added the drift lint that keeps it the only owner (scripts/lint-phase-resolution-drift.cjs, zero baseline)"
     },
     {
       "id": "PHASE.RESOLUTION.term",
@@ -1445,6 +1445,16 @@
       "id": "SEAM.phase-remove-window-guard-fences.owns",
       "klass": "SEAM",
       "value": "fencedRoadmapLineNumbers is the shared CommonMark fence exclusion for computeBracketRenumberMapping, bracketPhaseOwnSubphases, bracketOwnedLineOutsideActiveWindow, and updateRoadmapAfterBracketPhaseRemoval; fenced headings, checklists, tables, and references are documentation, never live phase inventory, mutation targets, or outside-window ownership evidence, and an unclosed fence owns through EOF (#4304)"
+    },
+    {
+      "id": "SEAM.phase-resolution-lookups.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/lint-phase-resolution-drift.test.cjs"
+    },
+    {
+      "id": "SEAM.phase-resolution-lookups.owns",
+      "klass": "SEAM",
+      "value": "no code under src/ outside phase-locator.cts resolves a single phase from a directory listing (ADR-7241 §5, #7254). A caller limited to one phases directory uses lookupPhaseInDir (it chooses which listed names may answer and in what order, and states its own policy for several matches and for an unreadable directory), lookupPhaseInMilestone (current-milestone window first, then the whole directory) or selectPhaseTarget (one audit target). scripts/lint-phase-resolution-drift.cjs fails on a second resolver in any shape its header lists, and the header states its limits; pairings, sweeps and picks by status are exempt per function and kind with a reason, and an unused exemption fails"
     },
     {
       "id": "SEAM.phase-resolution.enforced-by",

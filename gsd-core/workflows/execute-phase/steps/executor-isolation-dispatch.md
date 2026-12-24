@@ -412,10 +412,14 @@ CREATE_JSON=$(gsd_run query worktree.create \
 #    (#6303), so a hold reaches it only through a `none` this plan's own
 #    caller recorded, which per-plan-worktree-gate.md replaces for a plan
 #    decided `true` (#4904); a held host answer is exec:null and halts below.
+#    The prompt goes as a file: Linux caps one argument at 131071 bytes (#7147),
+#    and `printf` is a builtin, so writing the file has no such cap.
+WORKER_PROMPT="${WT_PATH}.worker.prompt"
+(umask 077; printf '%s' "$EXECUTOR_PROMPT" > "$WORKER_PROMPT") || { rm -f -- "$WORKER_PROMPT"; echo "FATAL: could not write the worker prompt file $WORKER_PROMPT for plan {plan_number}. Halting." >&2; exit 69; }
 EXEC_JSON=$(gsd_run query dispatch-isolation --json \
   --phase "${PHASE_NUMBER:-}" --plan "{plan_id}" \
   --cwd-target "$WT_PATH" \
-  --prompt "$EXECUTOR_PROMPT")
+  --prompt-file "$WORKER_PROMPT") || EXEC_JSON=''
 # A non-null executorRuntime with a null fallback means the plan declared executor_runtime and the
 # route resolved the TARGET runtime's exec: follow execute-phase/steps/cross-runtime-executor-dispatch.md
 # for the launch record (--executor-runtime) and reconciliation. The prompt above is reused unchanged.
@@ -431,9 +435,12 @@ EXEC_JSON=$(gsd_run query dispatch-isolation --json \
 #    and halt rather than silently running the wave unisolated.
 EXEC_OK=$(printf '%s' "$EXEC_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(j&&j.isolation==="orchestrator-worktree"&&j.exec&&j.exec.command?"true":"false")}catch{process.stdout.write("false")}})')
 if [ "$EXEC_OK" != "true" ]; then
+  rm -f -- "$WORKER_PROMPT"
   echo "FATAL: could not resolve an orchestrator-exec invocation for plan {plan_number} after its worktree was created. The wave is halted rather than run unisolated. Retained for inspection: $WT_PATH (branch $WT_BRANCH, recorded in $WAVE_WORKTREE_MANIFEST) — run 'gsd_run query worktree.cleanup-wave --manifest \"$WAVE_WORKTREE_MANIFEST\"' to merge/clean it." >&2
   exit 1
 fi
+# A host that takes the prompt in `args` has no further use for the file.
+case "$EXEC_JSON" in *'"stdinFile"'*) ;; *) rm -f -- "$WORKER_PROMPT" ;; esac
 ```
 
 `--files` carries the plan's declared `files_modified` (the same `PLAN_FILES` the per-plan worktree gate extracts) so this backend routes through the SAME advisory scope-conformance check the Claude worktree path uses at merge (#2596) — one validation, both backends. It is advisory and never blocks; omitting it just skips the check.
@@ -442,7 +449,7 @@ fi
 
 `worktree create` records the entry in `$WAVE_WORKTREE_MANIFEST` itself, so **do not** call `worktree.record-agent` for these plans — that verb is the harness-path counterpart, used because the harness creates the worktree behind GSD's back. Double-recording is deduped by path+branch, but the create verb is the single writer here.
 
-Spawn `EXEC_JSON`'s `command` + `args` as a background process with its working directory set to `EXEC_JSON.cwd`, capturing the PID (`WORKER_PID=$!`) and redirecting stdout+stderr into a per-worker log placed BESIDE the worktree — `${WT_PATH}.worker.log`, not inside it: cleanup removes the worktree, and the log plus the lifecycle record must survive it. The `cwd` is returned for **every** host, including those whose descriptor has no cwd flag (`cwdFlag: null`) and therefore bind through the process's own working directory — always set it, never assume the flag did the job. Launch from a shell that has `cd`'d into it (`cd "$cwd" && command args &`), not from a process API that only sets the child's working directory: OpenCode 2.x resolves its directory from `$PWD` and ignores a bare cwd change, so a stale inherited `$PWD` would bind the worker to the main checkout.
+Spawn `EXEC_JSON.exec`'s `command` + `args` as a background process with its working directory set to `EXEC_JSON.exec.cwd`, capturing the PID (`WORKER_PID=$!`) and redirecting stdout+stderr into a per-worker log placed BESIDE the worktree — `${WT_PATH}.worker.log`, not inside it: cleanup removes the worktree, and the log plus the lifecycle record must survive it. The `cwd` is returned for **every** host, including those whose descriptor has no cwd flag (`cwdFlag: null`) and therefore bind through the process's own working directory — always set it, never assume the flag did the job. Launch from a shell that has `cd`'d into it (`cd "$cwd" && command args &`), not from a process API that only sets the child's working directory: OpenCode 2.x resolves its directory from `$PWD` and ignores a bare cwd change, so a stale inherited `$PWD` would bind the worker to the main checkout. When `EXEC_JSON.exec.stdinFile` is set, the host reads the prompt from stdin: add `< "<that path>"` to the launch (`cd "$cwd" && command args < "<stdinFile>" &`). Without the redirect the worker has no prompt. Keep that file until the worker is terminal: its shell opens it asynchronously.
 
 **Record the launch before any wait (#4624).** A bare background `wait` left the wave with no durable lifecycle: when the orchestrator's turn ended first, a finished worker sat undiscovered and a blocked one sat unreported, and a resumed session had nothing to recover from. Immediately after the spawn — before waiting on anything — persist the launch identity and result location:
 
@@ -462,6 +469,7 @@ gsd_run query worktree.worker-record \
 **Wait until terminal, reconcile BEFORE recording the outcome (#4217/#4624).** Wait for the wave's executors to reach a terminal process state (`wait` on the captured PIDs, or poll `worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees"` and read `pidAlive`). While a worker's record is `running`, it is a reconciliation candidate the moment its process dies — a crash between classification and recording can never strand it. So the ordering is: run the **existing** artifact reconciliation (`execute-phase/steps/completion-reconciliation.md`) FIRST — SUMMARY + plan-scoped commits + branch state decide the outcome: a worker that exits 0 with no artifacts is not done, and one that exits non-zero with artifacts complete may still merge. Merge artifact-complete workers through the manifest-only gauntlet below; preserve a blocked/failed worktree untouched. Only then record the terminal outcome, carrying the recovery information:
 
 ```bash
+rm -f -- "${WT_PATH}.worker.prompt" # the worker is terminal
 gsd_run query worktree.worker-complete --path "$WT_PATH" --exit-code "$WORKER_EXIT" \
   --note "{worker_note}"
 ```

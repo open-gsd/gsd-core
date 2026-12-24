@@ -465,7 +465,7 @@
 | 钩子 | 事件 | 目的 |
 |------|------|------|
 | `gsd-statusline.js` | `statusLine` | 显示模型、任务、目录、上下文使用情况 |
-| `gsd-context-monitor.js` | `PostToolUse` / `AfterTool` | 在剩余 35%/25% 时注入面向代理的上下文警告 |
+| `gsd-context-monitor.js` | `PostToolUse` | 在剩余 35%/25% 时注入面向代理的上下文警告 |
 | `gsd-check-update.js` | `SessionStart` | 后台检查新的 GSD 版本 |
 | `gsd-check-update-worker.js` | （工作进程） | check-update 的后台工作进程帮助器 |
 | `gsd-update-banner.js` | `SessionStart` | 当未使用 GSD statusline 时选择性地显示更新可用横幅（PR #2795） |

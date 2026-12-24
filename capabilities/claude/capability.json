@@ -117,6 +117,7 @@
       ],
       "ownsClaudePaths": true,
       "nativeModelAliases": true,
+      "embedsAgentReferences": true,
       "skillsGlobalOnboarding": true,
       "legacyCommandsGsdInstallMigration": true,
       "legacyCommandsGsdUninstall": "global",

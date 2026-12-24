@@ -1713,6 +1713,8 @@ Analyze existing codebase with parallel mapper agents. Use `--fast` for a quick 
 
 **Produces:** `.planning/codebase/` analysis documents (full mode); targeted document(s) in `.planning/codebase/` (`--fast`); intel query results (`--query`)
 
+**Instruction file (full mode):** after the map is committed, if the Stack, Conventions or Architecture section of the project instruction file holds nothing but its placeholder text and the matching map document has content, the command asks whether to fill it. On yes it runs `generate-claude-md --auto`, which also refreshes the other sections you have not edited and keeps sections you edited by hand, and commits the file together with any uncommitted edits already in it. If nothing is committed (`commit_docs` off, ignored file, nothing to commit), it tells you the result. It does not create a file or touch one without those sections.
+
 ```bash
 /gsd-map-codebase                   # Full codebase analysis (4 parallel agents)
 /gsd-map-codebase auth              # Focus on auth area
@@ -2576,7 +2578,7 @@ Record state transition after plan-phase completes (Planned/Ready to execute).
 | Flag | Description |
 |------|-------------|
 | `--phase N` | Phase number that was planned |
-| `--plans N` | Number of plans generated |
+| `--plans N` | Number of plans generated: one whole number, 0 or more, given once. Any other value, a missing value or a repeated flag is a usage error and nothing is written |
 
 **Prerequisites:** Phase has been planned
 **Produces:** Updated `STATE.md` with post-planning state. When a different phase is executing (its `Phase:` line ends `— EXECUTING`), the executing phase's current phase, name, Phase/Plan/Status lines and Total Plans in Phase stay as they are (#6509): the planned phase is recorded on an `Also planned: Phase 3 (Name) — 2 plans` line in `## Current Position`, and the response carries `current_phase_kept` with the executing phase.

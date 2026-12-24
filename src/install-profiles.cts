@@ -66,6 +66,14 @@ const { composeWorkflow: _composeWorkflow } = workflowFragmentsModule as {
 };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import installModelOverrideResolver = require('./install-model-override-resolver.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6921
+import markdownSectionizerModule = require('./markdown-sectionizer.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6921
+import frontmatterModule = require('./frontmatter.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6921
+import runtimeNamePolicyModule = require('./runtime-name-policy.cjs');
+const { scanFencedBlocks: _scanFencedBlocks } = markdownSectionizerModule;
+const { stripFrontmatter: _stripFrontmatter } = frontmatterModule;
 
 // ---------------------------------------------------------------------------
 // Profile definitions
@@ -950,6 +958,30 @@ interface AgentCtx {
   projectDir?: string | null;
 }
 
+const AGENT_INCLUDE_LINE = /^[ \t]*@\S*\/gsd-core\/(references\/[\w./-]+\.md)[ \t\r]*$/;
+
+// #6921: Claude Code expands `@` includes in CLAUDE.md, not in an agent body, so a
+// standalone, unfenced reference line is replaced by the referenced file's text.
+function embedAgentReferences(content: string, agentPath: string, refsBase: string, seen = new Set<string>()): string {
+  const lines = content.split('\n');
+  const fenced = _scanFencedBlocks(lines);
+  return lines.map((line, i) => {
+    const rel = AGENT_INCLUDE_LINE.exec(line)?.[1];
+    if (!rel || fenced.some((b) => i > b.openLineIdx && (b.closeLineIdx === -1 || i < b.closeLineIdx))) return line;
+    if (seen.has(rel)) return `(gsd-core/${rel} is included above.)`;
+    seen.add(rel);
+    if (rel.split('/').includes('..')) {
+      throw new Error(`${agentPath}: reference path gsd-core/${rel} contains ".." — refusing to install (#6921)`);
+    }
+    const refPath = path.join(refsBase, rel);
+    if (!installFs().existsSync(refPath)) {
+      throw new Error(`${agentPath}: referenced file gsd-core/${rel} is missing — refusing to install (#6921)`);
+    }
+    const text = _composeWorkflow(_stripFrontmatter(installFs().readFileSync(refPath, 'utf8'), { once: true }), { sourcePath: refPath });
+    return `<!-- gsd-core/${rel} -->\n${embedAgentReferences(text, agentPath, refsBase, seen).trim()}`;
+  }).join('\n');
+}
+
 /**
  * Stage a converted copy of the agents directory for a given runtime.
  *
@@ -1029,6 +1061,10 @@ function stageAgentsForRuntimeWithConverter(
     // Resolve cmdNames once per staging call (not per file) for performance.
     const cmdNames = agentCtx ? _readGsdCommandNames() : [];
     const agentTools = installModelOverrideResolver.readGsdEffectiveAgentTools(agentCtx?.projectDir ?? agentCtx?.targetDir ?? null);
+    // References sit at gsd-core/ beside a package's agents/, and beside the installed corpus's own.
+    const agentsParent = path.dirname(srcAgentsDir);
+    const packaged = path.join(agentsParent, 'gsd-core');
+    const refsBase = installFs().existsSync(path.join(packaged, 'references')) ? packaged : agentsParent;
     for (const entry of entries) {
       if (!entry.isFile()) continue;
       if (!entry.name.endsWith('.md')) continue;
@@ -1047,6 +1083,10 @@ function stageAgentsForRuntimeWithConverter(
       // throws loudly naming the file for a malformed marker, never emitting a
       // half-composed agent.
       content = _composeWorkflow(content, { sourcePath: agentSourcePath });
+      // Before the path rewrites, so embedded text gets the same ones as the agent's own.
+      if (runtimeNamePolicyModule.hostBehaviorsFor(agentCtx?.runtime).embedsAgentReferences) {
+        content = embedAgentReferences(content, agentSourcePath, refsBase);
+      }
       const agentName = _deriveAgentName(entry.name);
       const grants = [
         ...(agentTools?.['*'] || []),
@@ -1414,6 +1454,7 @@ export = {
   stageSkillsForProfile,
   stageAgentsForProfile,
   stageAgentsForRuntimeWithConverter,
+  embedAgentReferences, // #6921: scripts/publish-plugin-ref.cjs uses it too
   stageSkillsForRuntimeAsSkills,
   stageCommandsForRuntimeFlat,
   STAGED_DIRS,

@@ -239,7 +239,7 @@ GSD Core 是一个**元提示框架**，位于用户与 AI 编码 Agent（Claude
 | Hook | 事件 | 用途 |
 |------|-------|---------|
 | `gsd-statusline.js` | `statusLine` | 显示模型、任务、目录及上下文使用量进度条 |
-| `gsd-context-monitor.js` | `PostToolUse` / `AfterTool` | 在剩余上下文为 35%/25% 时向 Agent 注入上下文警告 |
+| `gsd-context-monitor.js` | `PostToolUse` | 在剩余上下文为 35%/25% 时向 Agent 注入上下文警告 |
 | `gsd-check-update.js` | `SessionStart` | 触发后台更新检查的前台触发器 |
 | `gsd-check-update-worker.js` | （辅助程序） | 由 `gsd-check-update.js` 派生的后台工作进程；不直接注册事件 |
 | `gsd-prompt-guard.js` | `PreToolUse` | 扫描 `.planning/` 写入内容中的提示词注入模式（建议性） |
@@ -579,7 +579,7 @@ UI-SPEC.md (per phase) ───────────────────
   - Kilo：复用 OpenCode 转换流水线，使用 Kilo 配置路径
   - Codex：从命令生成 TOML 配置 + 技能
   - Copilot：映射工具名称（Read→read、Bash→execute 等）
-  - Antigravity：以技能为主，使用 Google 模型等效项；调整 hook 事件名称（`AfterTool` 而非 `PostToolUse`）
+  - Antigravity：以技能为主，使用 Google 模型等效项；hook 写入其原生 `hooks.json`（`PreToolUse`/`PostToolUse`）
   - Cursor：以技能为主，带 Cursor 规则引用
   - Windsurf：以技能为主，带 Windsurf 规则引用
   - Trae：以技能为主安装到 `~/.trae` / `./.trae`，不含 `settings.json` 或 hook 集成
@@ -617,7 +617,7 @@ Runtime Engine (Claude Code / Antigravity CLI)
     │   Reads: stdin (session JSON)
     │   Writes: stdout (formatted status), /tmp/claude-ctx-{session}.json (bridge)
     │
-    ├── PostToolUse/AfterTool event ──► gsd-context-monitor.js
+    ├── PostToolUse event ──► gsd-context-monitor.js
     │   Reads: stdin (tool event JSON), /tmp/claude-ctx-{session}.json (bridge)
     │   Writes: stdout (hookSpecificOutput with additionalContext warning)
     │
@@ -703,7 +703,7 @@ GSD 通过统一的命令/工作流架构支持多种 AI 编码运行时：
 | Kilo | `~/.config/kilo` | `./.kilo` | `command/gsd-*.md` | `agents/gsd-*.md` | `kilo.json` 或 `kilo.jsonc`；无 GSD hook |
 | Codex | `~/.codex` | `./.codex` | `skills/gsd-*/SKILL.md` | `agents/` 源 markdown 加每个 Agent 的 TOML | `config.toml` `[agents.gsd-*]`、`[features].hooks`（规范；遗留别名 `codex_hooks` 在重新安装时被识别并迁移到新版本，#3566）以及 hook 表 |
 | GitHub Copilot | `~/.copilot` | `./.github` | `skills/gsd-*/SKILL.md` 和 `copilot-instructions.md` | `.agent.md` 文件 | 无 GSD hook 或 statusline |
-| Antigravity | 自动检测：`~/.gemini/antigravity`、`~/.gemini/antigravity-ide` 或 `~/.gemini/antigravity-cli` | `./.agent` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | GSD 安装时的 Gemini 风格 `settings.json` hook 条目 |
+| Antigravity | 自动检测：`~/.gemini/antigravity`、`~/.gemini/antigravity-ide` 或 `~/.gemini/antigravity-cli` | `./.agents` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | `~/.gemini/config/hooks.json`（全局）或 `.agents/hooks.json`（本地）中的 `gsd-*` 命名 hook |
 | Cursor | `~/.cursor` | `./.cursor` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | `rules/` 下的规则引用；无 GSD hook |
 | Windsurf | `~/.codeium/windsurf` | `./.windsurf` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | `rules/` 下的规则引用；无 GSD hook |
 | Augment Code | `~/.augment` | `./.augment` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | 无 GSD hook 或 statusline |
@@ -727,7 +727,7 @@ GSD 通过统一的命令/工作流架构支持多种 AI 编码运行时：
 ### 抽象点
 
 1. **工具名称映射** — 每个运行时有其自己的工具名称（例如 Claude 的 `Bash` → Copilot 的 `execute`）
-2. **Hook 事件名称** — Claude 使用 `PostToolUse`，Antigravity 使用 `AfterTool`
+2. **Hook 事件名称** — Claude 和 Antigravity 使用 `PreToolUse`/`PostToolUse`；Antigravity 从其自身的 `hooks.json` 读取
 3. **Agent 前置元数据** — 每个运行时有其自己的 Agent 定义格式
 4. **路径约定** — 每个运行时将配置存储在不同的目录中
 5. **模型引用** — `inherit` 配置文件让 GSD 推迟到运行时的模型选择

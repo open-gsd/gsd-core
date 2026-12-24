@@ -144,8 +144,12 @@ function runOne(rt, spec, apply = applySettingsJsonHooks) {
       stdout += sep + res.stdout;
       stderr += sep + res.stderr;
     }
-    const norm = (s) => s.split(targetDir).join('<TARGET>');
-    return { settings: JSON.parse(norm(JSON.stringify(settings))), stdout: norm(stdout), stderr: norm(stderr) };
+    // A Windows path shows up as is, with forward slashes (the installer's commands),
+    // and, in JSON text, with its backslashes escaped.
+    const slashed = targetDir.split('\\').join('/');
+    const norm = (s, native = targetDir) => s.split(native).join('<TARGET>').split(slashed).join('<TARGET>');
+    const inJson = JSON.stringify(targetDir).slice(1, -1);
+    return { settings: JSON.parse(norm(JSON.stringify(settings), inJson)), stdout: norm(stdout), stderr: norm(stderr) };
   } finally {
     fs.rmSync(targetDir, { recursive: true, force: true });
   }
@@ -165,7 +169,7 @@ function scenarioSpecs(rt) {
     specs[`${scope}/null-js-commands`] = { isGlobal, present: ALL_HOOKS, nullJs: true };
     specs[`${scope}/null-sh-commands`] = { isGlobal, present: ALL_HOOKS, nullSh: true };
     specs[`${scope}/config-reload-null`] = { isGlobal, present: ALL_HOOKS, configReloadNull: true };
-    if ((rt.id === 'claude' || rt.id === 'antigravity') && !isGlobal) {
+    if (rt.id === 'claude' && !isGlobal) {
       for (const f of ALL_HOOKS) specs[`${scope}/missing:${f}`] = { isGlobal, present: without(ALL_HOOKS, f) };
     }
   }

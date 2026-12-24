@@ -134,6 +134,8 @@ On `REGRESSION GATE ABORTED`, HALT — do not dispatch the verifier.
 <step name="verifier_dispatch">
 **Dispatch the verifier.** Verify the phase achieved its GOAL, not just completed tasks.
 
+**Jobs running on shared state (#6627).** Before this dispatch, finish or stop every long job you started that writes shared state (a pipeline, a build, a server, a migration over the project's files). Name any that must keep running in `<running-jobs>`, one per line with its command and the files or folders it writes; otherwise write `none`. The verifier does not run any check that runs a listed job, and returns only after every process it started has finished.
+
 ```
 Agent(
   description="Verify phase {phase_number} goal achievement",
@@ -145,6 +147,10 @@ Check must_haves against actual codebase.
 Cross-reference requirement IDs from PLAN frontmatter against REQUIREMENTS.md — every ID MUST be accounted for.
 Create VERIFICATION.md.
 Use response_language {response_language} for all user-facing prose — narration between tool calls, status updates, progress notes, and findings included; preserve code and paths.
+
+<running-jobs>
+{running_jobs}
+</running-jobs>
 
 <required_reading>
 Read these files before verification:

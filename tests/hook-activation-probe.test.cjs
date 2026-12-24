@@ -132,13 +132,13 @@ function censusMismatch(rt, hooksDir, registered) {
  * sentinel carrying the payload — a command that resolves to nothing, exits
  * early, or runs a different script reports false.
  */
-function probeRegistration({ command, file, hooksDir, root }) {
+function probeRegistration({ command, file, hooksDir, root, input = PAYLOAD }) {
   const log = path.join(root, `probe-${process.hrtime.bigint()}.log`);
   const target = path.join(hooksDir, file);
   if (fs.existsSync(target)) fs.writeFileSync(target, file.endsWith('.sh') ? SH_STUB : JS_STUB);
   const res = spawnSync('/bin/sh', ['-c', command], {
     cwd: root,
-    input: PAYLOAD,
+    input,
     encoding: 'utf8',
     timeout: STAGED_HOOK_SCRIPT_TIMEOUT_MS,
     env: isolatedEnv({ home: root, override: { GSD_HOME: root, CLAUDE_PROJECT_DIR: root, GSD_PROBE_LOG: log } }),
@@ -152,7 +152,9 @@ describe('activation probe: every runtime × registered hook executes', () => {
   const runtimes = scenarios.settingsJsonRuntimes();
 
   test('the probe covers every settings-json runtime the registry declares', () => {
-    assert.ok(runtimes.length >= 6);
+    // augment, claude, codebuddy, hermes, qwen. Antigravity left this surface for its own
+    // hooks.json (#6648) and is probed below.
+    assert.ok(runtimes.length >= 5);
   });
 
   for (const rt of runtimes) {
@@ -183,6 +185,53 @@ describe('activation probe: every runtime × registered hook executes', () => {
         }
       });
     }
+  }
+});
+
+// #6648: Antigravity registers in a native hooks.json. Each command runs the protocol adapter,
+// which stays real, and the adapter runs the stubbed script.
+describe('activation probe: antigravity hooks.json × registered hook executes', () => {
+  const rt = { id: 'antigravity', extendedHookEvents: [] };
+  const TABLE_EVENT = { SessionStart: 'SessionStart', PreToolUse: 'pre', PostToolUse: 'post' };
+  const payloadFor = (event, cwd) => JSON.stringify({
+    hookEventName: event,
+    cwd,
+    conversationId: 'gsd-5215',
+    ...(event === 'SessionStart' ? {} : { toolCall: { name: 'write_file', args: { Path: 'probe.txt' } } }),
+  });
+
+  for (const scope of SCOPES) {
+    test(`antigravity ${scope}`, (t) => {
+      if (process.platform === 'win32') {
+        t.skip('the probe executes registered commands through /bin/sh; the win32 command shapes are pinned by tests/antigravity-hooks-json-6648.test.cjs');
+        return;
+      }
+      const install = copyRuntimeFixture({ runtime: rt.id, scope });
+      try {
+        const hooksDir = path.join(install.configDir, 'hooks');
+        const hooksJson = scope === 'global'
+          ? path.join(install.configDir, '..', 'config', 'hooks.json')
+          : path.join(install.configDir, 'hooks.json');
+        const shipped = fs.readdirSync(hooksDir);
+        const registered = [];
+        for (const [key, hook] of Object.entries(JSON.parse(fs.readFileSync(hooksJson, 'utf8')))) {
+          const file = shipped.find((name) => path.parse(name).name === key);
+          for (const [event, entries] of Object.entries(hook)) {
+            for (const h of entries.flatMap((e) => e.hooks || [e])) registered.push({ event, file, command: h.command });
+          }
+        }
+        assert.deepEqual(registered.map((r) => `${TABLE_EVENT[r.event]}:${r.file}`).sort(), expectedPairs(rt));
+
+        const failed = [];
+        for (const r of registered) {
+          const out = probeRegistration({ ...r, hooksDir, root: install.root, input: payloadFor(r.event, install.root) });
+          if (!out.ran) failed.push(`${r.event}:${r.file} (exit ${out.status})\n    ${r.command}`);
+        }
+        assert.deepEqual(failed, [], `antigravity ${scope}: registered hook commands that never reached their script`);
+      } finally {
+        cleanup(install.root);
+      }
+    });
   }
 });
 

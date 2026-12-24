@@ -10,7 +10,7 @@
  * {ok,data|kind}; the two never mix (different modules).
  */
 
-import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice } from './markdown-sectionizer.cjs';
+import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice, scanFencedBlocks, matchFenceDelimiter } from './markdown-sectionizer.cjs';
 import type { HeadingToken, Section } from './markdown-sectionizer.cjs';
 import type { Result } from './write-set.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
@@ -1168,26 +1168,16 @@ const REQUIREMENT_ID_HEADER_RE = /^(?:requirement(?:[-\t ]*id)?|req[-\t ]?id|req
 const WEAK_ID_HEADER_RE = /^(?:#|key)$/i;
 
 /**
- * Per-line "inside fenced code" flags (``` or ~~~ fences; the closer uses the
- * same character and is at least as long as the opener). A table inside a fence
- * is example text, never a document table.
+ * Per-line "inside fenced code" flags, over the sectionizer's one fence grammar
+ * (`scanFencedBlocks`, the one `tokenizeHeadings` applies): a line of inline code
+ * such as ` ```npm test``` ` opens nothing. A table inside a fence is example
+ * text, never a document table. An unclosed fence runs to the end of the text.
+ * Exported for the parity test.
  */
-function fencedLineFlags(lines: LineOffset[]): boolean[] {
-  const flags: boolean[] = [];
-  let open: { ch: string; len: number } | null = null;
-  for (const { line } of lines) {
-    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (open === null) {
-      if (m !== null) {
-        open = { ch: m[1][0], len: m[1].length };
-        flags.push(true);
-      } else {
-        flags.push(false);
-      }
-    } else {
-      flags.push(true);
-      if (m !== null && m[1][0] === open.ch && m[1].length >= open.len && /^ {0,3}[`~]+[ \t]*$/.test(line)) open = null;
-    }
+export function fencedLineFlags(lines: LineOffset[]): boolean[] {
+  const flags = lines.map(() => false);
+  for (const { openLineIdx, closeLineIdx } of scanFencedBlocks(lines.map((l) => l.line))) {
+    flags.fill(true, openLineIdx, closeLineIdx === -1 ? lines.length : closeLineIdx + 1);
   }
   return flags;
 }
@@ -1205,23 +1195,62 @@ function htmlCommentLineFlags(lines: LineOffset[], fenced: boolean[]): boolean[]
   const flags: boolean[] = [];
   let inComment = false;
   for (let i = 0; i < lines.length; i++) {
-    const { line } = lines[i];
     if (fenced[i]) {
       flags.push(false);
       continue;
     }
-    const commentLine = inComment || line.trim().startsWith('<!--');
-    flags.push(commentLine);
-    if (!commentLine) continue;
-    let pos = 0;
-    while (pos < line.length) {
-      const at = line.indexOf(inComment ? '-->' : '<!--', pos);
-      if (at === -1) break;
-      inComment = !inComment;
-      pos = at + (inComment ? 4 : 3);
-    }
+    const step = scanCommentLine(lines[i].line, inComment);
+    flags.push(step.commentLine);
+    inComment = step.inComment;
   }
   return flags;
+}
+
+/**
+ * The comment rule for one line outside a fence: whether it is a comment line, and whether a comment is still open
+ * after it. Shared by `htmlCommentLineFlags` and `hiddenLineStarts`.
+ */
+function scanCommentLine(line: string, inComment: boolean): { commentLine: boolean; inComment: boolean } {
+  const commentLine = inComment || line.trim().startsWith('<!--');
+  if (!commentLine) return { commentLine, inComment };
+  let open = inComment;
+  let pos = 0;
+  while (pos < line.length) {
+    const at = line.indexOf(open ? '-->' : '<!--', pos);
+    if (at === -1) break;
+    open = !open;
+    pos = at + (open ? 4 : 3);
+  }
+  return { commentLine, inComment: open };
+}
+
+/**
+ * #6643: the start offset of every line of `text` that is inside an HTML comment or a CLOSED code fence: example or
+ * removed text. One pass, so a fence delimiter inside a comment and a comment marker inside a fence mean nothing.
+ * A stray opener must not hide a real table below it: an unclosed fence ends the pass, and a comment that is never
+ * closed covers its own line only, so closed fences below it still count.
+ */
+export function hiddenLineStarts(text: string): Set<number> {
+  const lines = splitLinesWithOffsets(text);
+  const hidden = new Set<number>();
+  let inComment = false;
+  const lastCommentEnd = lines.reduce((last, { line }, i) => (line.includes('-->') ? i : last), -1);
+  for (let i = 0; i < lines.length; i++) {
+    const step = scanCommentLine(lines[i].line, inComment);
+    inComment = step.inComment && i < lastCommentEnd;
+    if (step.commentLine) {
+      hidden.add(lines[i].start);
+      continue;
+    }
+    const opener = matchFenceDelimiter(lines[i].line);
+    if (opener === null || !opener.canOpen) continue;
+    let close = i + 1;
+    while (close < lines.length && !matchFenceDelimiter(lines[close].line)?.closes(opener)) close++;
+    if (close === lines.length) break;
+    for (; i < close; i++) hidden.add(lines[i].start);
+    hidden.add(lines[close].start);
+  }
+  return hidden;
 }
 
 /** A requirement ID cell: one token with a digit (`REQ-02`, `AUTH-1`, `R2.1`), never a sentence. */

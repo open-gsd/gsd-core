@@ -1,6 +1,6 @@
 # Verify Command Grounding (#2401)
 
-> Reference file for gsd-planner agent. Loaded on-demand via `@` reference.
+> Reference file for gsd-planner agent. Referenced by an `@` line.
 >
 > **Scope.** The grounding rules below are npm / `cd` / `package.json` shaped: they ground directory and
 > script targets. They say nothing about a command's syntax or about other stacks (T-SQL, Rust, Python,

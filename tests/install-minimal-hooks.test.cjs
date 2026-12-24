@@ -1757,8 +1757,9 @@ process.env.GSD_TEST_MODE = '1';
  *   hookEvents === 'gemini'  iff  runtime ∈ {gemini, antigravity}
  *
  * This suite asserts the equivalence and the registry-parity invariant:
- * any runtime whose descriptor carries hookEvents='gemini' gets the
- * AfterTool/BeforeTool dialect; all others get PostToolUse/PreToolUse.
+ * a settings.json runtime gets the dialect its hookEvents declares. #6648:
+ * Antigravity registers in its own hooks.json, under that file's native
+ * PreToolUse/PostToolUse names, and writes no settings.json hooks.
  */
 
 const { test, describe, before, beforeEach, afterEach } = require('node:test');
@@ -1814,29 +1815,39 @@ function hasHooksFor(settings, eventName) {
   return hooksForEvent(settings, eventName).length > 0;
 }
 
-// ─── Suite 1: Gemini-dialect runtimes use AfterTool/BeforeTool ───────────────
-//
-// Registry runtimes with hookEvents='gemini': gemini, antigravity
+/** A local Antigravity install's named-hook hooks.json, folded into the settings shape the helpers read. */
+function antigravityHooks(projectDir) {
+  const hooks = {};
+  const file = path.join(projectDir, '.agents', 'hooks.json');
+  for (const named of Object.values(JSON.parse(fs.readFileSync(file, 'utf8')))) {
+    for (const [event, entries] of Object.entries(named)) {
+      (hooks[event] ||= []).push(...entries.map((e) => (e.hooks ? e : { hooks: [e] })));
+    }
+  }
+  return { hooks };
+}
 
-describe('enh-1077 phase 5f-2: gemini hookEvents dialect → AfterTool/BeforeTool', () => {
+// ─── Suite 1: Antigravity registers in its native hooks.json (#6648) ─────────
+
+describe('enh-1077 phase 5f-2: antigravity → native hooks.json events', () => {
   // #1928: the gemini runtime was removed (Google sunset Gemini CLI
   // 2026-06-18). antigravity — the Gemini-backend successor — is the only
   // remaining runtime whose descriptor carries hookEvents='gemini'.
 
-  describe('antigravity install uses AfterTool/BeforeTool (gemini dialect)', () => {
+  describe('antigravity install registers PreToolUse/PostToolUse in hooks.json', () => {
     let tmpDir;
     let previousCwd;
     let settings;
+    let native;
 
     beforeEach(() => {
       tmpDir = createTempDir('gsd-1077-antigrav-');
       previousCwd = process.cwd();
       process.chdir(tmpDir);
 
-      const agDir = path.join(tmpDir, '.gemini', 'antigravity');
-      fs.mkdirSync(agDir, { recursive: true });
       const result = install(false, 'antigravity');
       settings = result && result.settings;
+      native = antigravityHooks(tmpDir);
     });
 
     afterEach(() => {
@@ -1857,30 +1868,27 @@ describe('enh-1077 phase 5f-2: gemini hookEvents dialect → AfterTool/BeforeToo
         'antigravity install must return a non-null settings object');
     });
 
-    test('antigravity install registers at least one hook under AfterTool', () => {
-      assert.ok(hasHooksFor(settings, 'AfterTool'),
-        `Expected AfterTool hooks on antigravity; got hooks keys: ${JSON.stringify(Object.keys((settings && settings.hooks) || {}))}`);
+    test('antigravity install registers the read-injection scanner under PostToolUse', () => {
+      const cmds = hooksForEvent(native, 'PostToolUse');
+      assert.ok(cmds.some(c => c.includes('gsd-read-injection-scanner')),
+        `got PostToolUse commands: ${JSON.stringify(cmds)}`);
     });
 
-    test('antigravity install does NOT register context-monitor under PostToolUse', () => {
-      const cmds = hooksForEvent(settings, 'PostToolUse');
-      const hasMonitor = cmds.some(c => c && c.includes('gsd-context-monitor'));
-      assert.strictEqual(hasMonitor, false,
-        `antigravity must NOT use PostToolUse for context-monitor; got: ${JSON.stringify(cmds)}`);
+    // #4840: antigravity has no context metrics writer, so the monitor is not registered at all.
+    test('antigravity install registers no context-monitor', () => {
+      const cmds = Object.keys(native.hooks).flatMap((event) => hooksForEvent(native, event));
+      assert.deepEqual(cmds.filter(c => c.includes('gsd-context-monitor')), []);
     });
 
-    test('antigravity install registers at least one pre-tool hook (prompt-guard) under BeforeTool', () => {
-      const cmds = hooksForEvent(settings, 'BeforeTool');
-      const hasPromptGuard = cmds.some(c => c && c.includes('gsd-prompt-guard'));
-      assert.ok(hasPromptGuard,
-        `Expected prompt-guard hook under BeforeTool on antigravity; BeforeTool commands: ${JSON.stringify(cmds)}; hooks keys: ${JSON.stringify(Object.keys((settings && settings.hooks) || {}))}`);
+    test('antigravity install registers prompt-guard under PreToolUse', () => {
+      const cmds = hooksForEvent(native, 'PreToolUse');
+      assert.ok(cmds.some(c => c.includes('gsd-prompt-guard')),
+        `got PreToolUse commands: ${JSON.stringify(cmds)}`);
     });
 
-    test('antigravity install does NOT register prompt-guard under PreToolUse (wrong pre-tool dialect)', () => {
-      const cmds = hooksForEvent(settings, 'PreToolUse');
-      const hasPromptGuard = cmds.some(c => c && c.includes('gsd-prompt-guard'));
-      assert.strictEqual(hasPromptGuard, false,
-        `antigravity must NOT use PreToolUse for prompt-guard; got PreToolUse commands: ${JSON.stringify(cmds)}`);
+    test('antigravity install writes no settings.json hooks and no gemini-dialect events', () => {
+      assert.deepEqual(Object.keys((settings && settings.hooks) || {}), []);
+      assert.deepEqual(Object.keys(native.hooks).sort(), ['PostToolUse', 'PreToolUse', 'SessionStart']);
     });
   });
 });
@@ -2019,11 +2027,11 @@ describe('enh-1077 phase 5f-2: claude hookEvents dialect → PostToolUse/PreTool
 
 // ─── Suite 3: Registry-parity invariant ──────────────────────────────────────
 //
-// For every runtime in the registry that exposes a settings.json surface
-// (i.e. hookEvents is defined), assert that the installed hook dialect matches
-// the registry value. This is the generative-fix parity assertion
-// (DEFECT.GENERATIVE-FIX): adding a new runtime with hookEvents to the
-// registry automatically requires a passing install test for that runtime.
+// For every runtime in the registry with hookEvents on the settings.json or
+// antigravity hooks.json surface, assert that the installed event names match.
+// This is the generative-fix parity assertion (DEFECT.GENERATIVE-FIX): adding
+// such a runtime to the registry automatically requires a passing install.
+// The other surfaces (codex, cursor, kimi) have their own suites.
 
 describe('enh-1077 phase 5f-2: registry-parity — hookEvents descriptor drives install dialect', () => {
   test('all registry runtimes with hookEvents use the matching install dialect', () => {
@@ -2032,27 +2040,30 @@ describe('enh-1077 phase 5f-2: registry-parity — hookEvents descriptor drives 
       return;
     }
 
-    // Runtimes that have settings.json surfaces and a hookEvents descriptor
-    const SETTINGS_JSON_RUNTIMES = ['claude', 'antigravity', 'augment', 'qwen', 'hermes', 'codebuddy'];
+    const surfaceOf = (id) => registry.runtimes[id].runtime.hooksSurface;
+    const runtimeIds = Object.keys(registry.runtimes).filter((id) =>
+      registryHookEvents(id) !== undefined && ['settings-json', 'antigravity-hooks-json'].includes(surfaceOf(id)));
+    assert.ok(runtimeIds.includes('antigravity') && runtimeIds.includes('claude'), runtimeIds.join(', '));
 
     const failures = [];
 
-    for (const runtimeId of SETTINGS_JSON_RUNTIMES) {
+    for (const runtimeId of runtimeIds) {
       const he = registryHookEvents(runtimeId);
-      if (he === undefined) continue; // no hookEvents in descriptor — skip
+      const native = surfaceOf(runtimeId) === 'antigravity-hooks-json';
+      const gemini = he === 'gemini' && !native;
 
-      const expectedPostEvent = he === 'gemini' ? 'AfterTool' : 'PostToolUse';
-      const unexpectedPostEvent = he === 'gemini' ? 'PostToolUse' : 'AfterTool';
-      const expectedPreEvent = he === 'gemini' ? 'BeforeTool' : 'PreToolUse';
-      const unexpectedPreEvent = he === 'gemini' ? 'PreToolUse' : 'BeforeTool';
+      const expectedPostEvent = gemini ? 'AfterTool' : 'PostToolUse';
+      const unexpectedPostEvent = gemini ? 'PostToolUse' : 'AfterTool';
+      const expectedPreEvent = gemini ? 'BeforeTool' : 'PreToolUse';
+      const unexpectedPreEvent = gemini ? 'PreToolUse' : 'BeforeTool';
 
       const previousCwd = process.cwd();
       const tmpDir = createTempDir(`gsd-1077-parity-${runtimeId}-`);
       try {
         process.chdir(tmpDir);
         const result = install(false, runtimeId);
-        const settings = result && result.settings;
-        if (!settings) continue; // non-settings-json surface, skip
+        const settings = native ? antigravityHooks(tmpDir) : result && result.settings;
+        assert.ok(settings, `${runtimeId}: install returned no settings`);
 
         // Post-tool event assertions
         const hasExpected = hasHooksFor(settings, expectedPostEvent);
@@ -2060,7 +2071,7 @@ describe('enh-1077 phase 5f-2: registry-parity — hookEvents descriptor drives 
           .some(c => c && c.includes('gsd-context-monitor'));
 
         if (!hasExpected) {
-          failures.push(`${runtimeId}: expected context-monitor hook under ${expectedPostEvent} (hookEvents=${he}), but none found`);
+          failures.push(`${runtimeId}: expected a post-tool hook under ${expectedPostEvent} (hookEvents=${he}), but none found`);
         }
         if (hasUnexpected) {
           failures.push(`${runtimeId}: must NOT register context-monitor under ${unexpectedPostEvent}, but it was found`);

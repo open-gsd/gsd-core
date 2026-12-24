@@ -2669,6 +2669,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // following a held degrade rather than deciding a new one, and carries the
     // held answer's own `decidedAt` (#4904). Best-effort: a
     // sentinel write failure here must never fail the wave.
+    readPromptFileArg(parsed, cwd, 'dispatch-isolation');
     const decision = resolveDispatchIsolationDecision({ parsed, cwd });
     const runtimeId = decision.runtimeId;
     let { isolation, exec, harnessFlag } = decision;
@@ -3248,7 +3249,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
               'gsd-executor', readGsdEffectiveModelOverrides(cwd), null, runtimeId);
             model = resolveDispatchModelPin('gsd-executor', pinned);
           }
-          const resolution = resolveRuntimeOrchestratorExec(runtimeId, runtimeEntry, cwdTarget, promptArg, model);
+          const resolution = resolveRuntimeOrchestratorExec(runtimeId, runtimeEntry, cwdTarget, promptArg, model, parsed['prompt-file']);
           // A host declaring orchestrator-worktree whose exec descriptor does not
           // resolve halts THIS wave's dispatch: isolation is forced to 'none' here,
           // and the EXEC_OK fail-closed halt of executor-isolation-dispatch.md treats a null exec as FATAL
@@ -3261,7 +3262,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // degrades to "no --model" (session model fallback) rather than to
           // resolution.ok === false.
           if (resolution.ok) {
-            exec = { command: resolution.command, args: resolution.args, cwd: resolution.cwd };
+            exec = execOf(resolution);
           } else {
             isolation = 'none';
           }
@@ -3276,7 +3277,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   /** Resolve one runtime descriptor's `orchestratorExec` against a worktree, prompt and model (shared by the host and the #6303 foreign path). */
-  function resolveRuntimeOrchestratorExec(runtimeId, runtimeEntry, cwdTarget, promptArg, model) {
+  function resolveRuntimeOrchestratorExec(runtimeId, runtimeEntry, cwdTarget, promptArg, model, promptFile) {
     const hostIntegration = require('./lib/host-integration.cjs');
     let orchestratorExec = runtimeEntry?.runtime?.orchestratorExec;
     // eslint-disable-next-line local/named-args-spec-from-registry -- compares a runtime descriptor's cwd flag for the host process argv gsd-tools builds, not a gsd-tools CLI flag
@@ -3285,7 +3286,37 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       const ocv = require('./lib/opencode-version.cjs');
       orchestratorExec = ocv.adaptOrchestratorExecForGeneration(orchestratorExec, ocv.detectOpencodeGeneration().generation);
     }
-    return hostIntegration.resolveOrchestratorExec(orchestratorExec, cwdTarget, promptArg, model);
+    const resolution = hostIntegration.resolveOrchestratorExec(orchestratorExec, cwdTarget, promptArg, model, promptFile);
+    if (resolution.reason === 'prompt_exceeds_argv_limit') {
+      process.stderr.write(`dispatch-isolation: ${resolution.reason}: the executor prompt is ${Buffer.byteLength(promptArg)} bytes and ${runtimeId} takes it only as one argument, which Linux caps at 131071 bytes.\n`);
+    }
+    return resolution;
+  }
+
+  /** The `exec` object of an ok resolution; `stdinFile` only where the host reads the prompt from stdin. */
+  function execOf({ command, args, cwd, stdinFile }) {
+    return stdinFile ? { command, args, cwd, stdinFile } : { command, args, cwd };
+  }
+
+  /** #7147: read `--prompt-file` into `parsed.prompt` and make its path absolute, or exit with a usage error. */
+  function readPromptFileArg(parsed, cwd, verb) {
+    const given = parsed['prompt-file'];
+    if (given === null || given === undefined) return;
+    const fail = (why) => error(`${verb}: ${why}`, ERROR_REASON.USAGE);
+    if (parsed.prompt !== null && parsed.prompt !== undefined) fail('pass either --prompt or --prompt-file, not both');
+    if (given === '') fail('--prompt-file needs a path');
+    const file = require('path').resolve(cwd, given);
+    let text;
+    try {
+      // A FIFO or a device would block the read.
+      if (!require('fs').statSync(file).isFile()) throw new Error('not a regular file');
+      text = require('fs').readFileSync(file, 'utf8');
+    } catch (e) {
+      fail(`cannot read --prompt-file ${file}: ${e.message}`);
+    }
+    if (text.length === 0) fail(`--prompt-file is empty: ${file}`);
+    parsed.prompt = text;
+    parsed['prompt-file'] = file;
   }
 
   /** True when `command` is a bare name that resolves to an executable file on PATH, through the shared binary-resolution seam. */
@@ -3339,13 +3370,13 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // Without a worktree yet (the per-plan decision is taken before it is created) the descriptor is
       // proven resolvable against the project directory and no exec is returned.
       const cwdTarget = parsed['cwd-target'] || cwd;
-      const resolution = resolveRuntimeOrchestratorExec(target, entry, cwdTarget, parsed.prompt ?? undefined, model);
+      const resolution = resolveRuntimeOrchestratorExec(target, entry, cwdTarget, parsed.prompt ?? undefined, model, parsed['prompt-file']);
       if (!resolution.ok) return degrade('descriptor_unresolved');
       return {
         executorRuntime: target,
         fallback: null,
         isolation: 'orchestrator-worktree',
-        exec: parsed['cwd-target'] ? { command: resolution.command, args: resolution.args, cwd: resolution.cwd } : null,
+        exec: parsed['cwd-target'] ? execOf(resolution) : null,
       };
     } catch {
       return none;
@@ -3396,6 +3427,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     //     caller receive a silently different answer, this verb REJECTS the
     //     recording-only knobs outright — they exist to be recorded, and a
     //     read has nothing to record.
+    readPromptFileArg(parsed, cwd, 'inspect-dispatch-isolation');
     const { runtimeId, isolation, exec, harnessFlag } = resolveDispatchIsolationDecision({ parsed, cwd });
     if (parsed.json) {
       // #6303 / #4904: the same key set as `dispatch-isolation --json`, so a consumer written against

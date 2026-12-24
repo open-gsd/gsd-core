@@ -750,6 +750,12 @@ function convertedAgentsKind(
         // (content) ignore the extra positional arg. Mirrors skillsKind's scope
         // threading (#1173).
         converter = (content) => rawConverter(content, isGlobalScope(scope));
+        if (converterName === 'convertClaudeAgentToAntigravityAgent') {
+          // #6906: the antigravity agent converter takes the resolved config dir as its
+          // 3rd positional so converted bodies reference the dir the payload landed in.
+          const antigravityConverter = rawConverter as unknown as (content: string, isGlobal: boolean, configDir?: string) => string;
+          converter = (content) => antigravityConverter(content, isGlobalScope(scope), configDir);
+        }
         if (converterName === 'convertClaudeAgentToTraeAgent') {
           // #5715: the Trae agent converter needs the prefix the path-rewrite step
           // already emitted, so it can leave it alone.
@@ -858,7 +864,7 @@ function skillsKind(
     prefix,
     converter: converterName,
     stage: (resolved) => {
-      const realConverter = _resolveNamedConverter(converterName, 'skills') as (content: string, skillName: string, runtime: string, cmdNames: string[], isGlobal: boolean) => string;
+      const realConverter = _resolveNamedConverter(converterName, 'skills') as (content: string, skillName: string, runtime: string, cmdNames: string[], isGlobal: boolean, configDir?: string) => string;
       // Compute cmdNames once per stage call for performance (#3583).
       // Extra trailing args are ignored by converters that don't need them. The
       // isGlobal flag is the 5th positional (NOT the 3rd): the 3rd positional is
@@ -883,8 +889,11 @@ function skillsKind(
       // tilde-path prose here would get silently mangled by that later pass;
       // it must run AFTER it instead, once the `@`-include is in its final
       // rewritten shape.
+      // #6906: `configDir` is the 6th positional so the antigravity converter can
+      // target the RESOLVED global dir (env override / probe-picked sibling); the
+      // other skill converters take at most five args and ignore it.
       const wrappedConverter = (content: string, skillName: string): string =>
-        realConverter(content, skillName, runtime, cmdNames, isGlobal);
+        realConverter(content, skillName, runtime, cmdNames, isGlobal, configDir);
       return stageSkillsForRuntimeAsSkills(sourceRootFor(sourceContext, 'commands'), resolved, wrappedConverter, prefix, nested, capabilityRegistry);
     },
   };

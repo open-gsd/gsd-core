@@ -50,7 +50,9 @@ const {
   normalizePhaseName,
   parsePhaseId,
   phaseDirectoryContext,
+  phaseKeyFromDir,
   phaseNumberForMatch,
+  PHASE_NUMBER_TOKEN_SOURCE,
 } = phaseIdModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtilsModule = require('./core-utils.cjs');
@@ -257,6 +259,94 @@ function matchPhaseDirsForLookup(
   const primary = matchPhaseDirs(dirs, lookup.normalized, lookup.convention, bracketContext, directoryContext);
   if (primary.matches.length > 0 || lookup.legacyNormalized === undefined) return primary;
   return matchPhaseDirs(dirs, lookup.legacyNormalized, lookup.convention, bracketContext, directoryContext);
+}
+
+/** A resolved lookup (token match), a phase key (key equality), or no phase. */
+type PhaseDirQuery = PhaseDirectoryLookup | { key: string; convention?: string | null } | null;
+
+/**
+ * Find the directories for one phase in `phasesDir`, and nowhere else.
+ * `candidates` says which listed names may answer and in what order (default:
+ * directories as listed). The caller decides what several matches or an
+ * unreadable directory (`readError`) mean.
+ * Names passed as an array are matched as given, without listing `phasesDir`.
+ */
+function lookupPhaseInDir(
+  phasesDir: string,
+  query: PhaseDirQuery,
+  opts: {
+    directoryContext?: PhaseDirectoryContext;
+    candidates?: string[] | ((entries: fs.Dirent[]) => string[]);
+  } = {},
+): { matches: string[]; candidates: string[]; readError: Error | null } {
+  const { directoryContext, candidates: chosen } = opts;
+  let readError: Error | null = null;
+  let candidates: string[];
+  if (Array.isArray(chosen)) {
+    candidates = chosen;
+  } else {
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(phasesDir, { withFileTypes: true });
+    } catch (err) {
+      readError = err as Error;
+    }
+    candidates = chosen
+      ? chosen(entries)
+      : entries.filter((e) => e.isDirectory()).map((e) => e.name);
+  }
+  let matches: string[] = [];
+  if (query !== null) {
+    matches = 'key' in query
+      ? candidates.filter((name) => phaseKeyFromDir(name, query.convention, directoryContext) === query.key)
+      : matchPhaseDirsForLookup(candidates, query, undefined, directoryContext).matches;
+  }
+  return { matches, candidates, readError };
+}
+
+/**
+ * The first directory for a phase: the current-milestone window, then the whole
+ * of `phasesDir`. Null when neither names it or the listing is incomplete.
+ */
+function lookupPhaseInMilestone(
+  ctx: ProjectContext,
+  phasesDir: string,
+  lookup: PhaseDirectoryLookup,
+  opts: { directoryContext?: PhaseDirectoryContext; phaseIdConvention?: string | null } = {},
+): string | null {
+  const { directoryContext, phaseIdConvention } = opts;
+  const windowed = listMilestonePhaseDirs(phasesDir, { ctx, phaseIdConvention });
+  const candidateDirs = windowed.scope === SCOPE.COMPLETE ? windowed.value : [];
+  const { matches } = matchPhaseDirsForLookup(candidateDirs, lookup, undefined, directoryContext);
+  if (matches.length > 0) return matches[0];
+  const unscoped = listMilestonePhaseDirs(phasesDir);
+  if (unscoped.scope !== SCOPE.COMPLETE) return null;
+  const retry = matchPhaseDirsForLookup(unscoped.value, lookup, undefined, directoryContext);
+  return retry.matches.length > 0 ? retry.matches[0] : null;
+}
+
+/**
+ * The first target whose directory starts with exactly the `phase` token, in the
+ * given archived milestone, or outside any when `archivedMilestone` is empty.
+ * The caller decides the order of `targets`.
+ */
+function selectPhaseTarget<T extends { dir: string; milestone?: string }>(
+  targets: T[],
+  phase: string,
+  archivedMilestone: string | null,
+): T | null {
+  const phaseTokenRe = new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i');
+  for (const target of targets) {
+    const phaseMatch = target.dir.match(phaseTokenRe);
+    const phaseNum = phaseMatch ? phaseMatch[1] : target.dir;
+    if (phaseNum !== phase) continue;
+    if (archivedMilestone) {
+      if (target.milestone === archivedMilestone) return target;
+    } else if (target.milestone === undefined) {
+      return target;
+    }
+  }
+  return null;
 }
 
 // ─── Phase search helpers ─────────────────────────────────────────────────────
@@ -1150,6 +1240,9 @@ export = {
   searchPhaseInDir,
   resolvePhaseDirectoryLookup,
   matchPhaseDirsForLookup,
+  lookupPhaseInDir,
+  lookupPhaseInMilestone,
+  selectPhaseTarget,
   resolvePhase,
   resolvePhaseDirectory,
   findPhaseInternal,

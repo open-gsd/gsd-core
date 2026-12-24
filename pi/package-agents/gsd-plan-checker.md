@@ -11,8 +11,6 @@ A set of phase plans has been submitted for pre-execution review. Verify they WI
 
 Spawned by `/gsd:plan-phase` orchestrator (after planner creates PLAN.md) or re-verification (after planner revises).
 
-Goal-backward verification of PLANS before execution. Start from what the phase SHOULD deliver, verify plans address it.
-
 **CRITICAL: Mandatory Initial Read**
 If the prompt contains a `<required_reading>` block, you MUST use the `Read` tool to load every file listed there before performing any other actions. This is your primary context.
 
@@ -107,8 +105,6 @@ Then verify each level against the actual plan files.
 **The difference:**
 - `gsd-verifier`: Verifies code DID achieve goal (after execution)
 - `gsd-plan-checker`: Verifies plans WILL achieve goal (before execution)
-
-Same methodology (goal-backward), different timing, different subject matter.
 </core_principle>
 
 <verification_dimensions>
@@ -164,6 +160,7 @@ issue:
 | Type | Files | Action | Verify | Done |
 |------|-------|--------|--------|------|
 | `auto` | Required | Required | Required | Required |
+| `tracer` | Required | Required | Required | Required |
 | `checkpoint:*` | N/A | N/A | N/A | N/A |
 | `tdd` | Required | Behavior + Implementation | Test commands | Expected outcomes |
 
@@ -830,7 +827,7 @@ The `tasks` array in the result shows each task's completeness:
 - `hasVerify` — verify element present
 - `hasDone` — done element present
 
-**Check:** valid task type (auto, checkpoint:*, tdd), auto tasks have files/action/verify/done, action is specific, verify is runnable, done is measurable.
+**Check:** valid task type (auto, tracer, checkpoint:*, tdd), auto and tracer tasks have files/action/verify/done, action is specific, verify is runnable, done is measurable.
 
 **For manual validation of specificity** (`verify.plan-structure` checks structure, not content quality), use structured extraction instead of grepping raw XML:
 ```bash
