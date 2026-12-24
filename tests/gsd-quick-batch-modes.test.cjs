@@ -558,6 +558,32 @@ describe('#6532: a batch with stored modes belongs to the scope it was created i
     });
   }
 
+  test('with GSD_PROJECT it looks through the workstreams of that project', (t) => {
+    const dir = createTempProject('gsd-6532-project-');
+    t.after(() => cleanup(dir));
+    const env = { GSD_PROJECT: 'app' };
+    for (const parts of [['app', 'workstreams', 'foo'], ['app', 'workstreams', 'bar'], ['workstreams', 'other']]) {
+      fs.mkdirSync(path.join(dir, '.planning', ...parts), { recursive: true });
+    }
+    const { batchId } = okIn(dir, 'bar', [
+      'quick-batch', 'create', '--file', writeTasks(dir), '--base-revision', HEAD_A, '--options', '{"modes":["validate"]}',
+    ], env);
+    assert.ok(fs.existsSync(path.join(dir, '.planning', 'app', 'workstreams', 'bar', 'quick-batches', batchId, 'BATCH.json')));
+    const payload = errorPayload(inScope(dir, 'foo', ['quick-batch', 'resume', '--batch', batchId], env));
+    assert.equal(payload.reason, 'usage');
+    assert.deepEqual(payload.batch_locations, ['bar']);
+  });
+
+  test('init refuses a workstream that does not exist, and creates nothing', (t) => {
+    const dir = workstreamProject(t, 'foo', 'bar');
+    const before = planningSnapshot(dir);
+    const payload = errorPayload(inScope(dir, 'support', ['query', 'init.quick-batch', '--validate']));
+    assert.equal(payload.reason, 'usage');
+    assert.deepEqual(payload.available_workstreams, ['bar', 'foo']);
+    assert.deepEqual(planningSnapshot(dir), before);
+    okIn(dir, 'foo', ['query', 'init.quick-batch', '--validate']);
+  });
+
   /** Does what a refusal's `root_access` says; returns the environment to run in. */
   function followRootAccess(dir, access, env) {
     const next = { ...env };

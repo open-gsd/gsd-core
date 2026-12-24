@@ -131,6 +131,16 @@ function runInitModes(t, dir, { resumeId = '', validate = false, research = fals
   );
 }
 
+/** Runs the init block of a new batch with the invocation's argument text `args` against `ARGV_STUB`. */
+function runArgvInit(t, dir, args) {
+  return runBlocks(t, dir, [ARGV_STUB, initModesBlock(args)], { RESUME_BATCH_ID: '', VALIDATE_MODE: 'false', RESEARCH_MODE: 'false' }, ['GSD_WS']);
+}
+
+/** The argv that `ARGV_STUB` recorded. */
+function initArgv(dir) {
+  return fs.readFileSync(path.join(dir, 'init-argv'), 'utf8').split('\0').slice(0, -1);
+}
+
 /** What finds batch-init.md's create block for a `--file` task list, and a line that reports the id it made. */
 const TASK_FILE_CREATE = ['quick-batch create', 'gsd_run()'];
 const PRINT_BATCH = 'printf \'VAR:BATCH=%s\\n\' "$(printf \'%s\' "$QB_CREATE_JSON" | node -e \'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(JSON.parse(s).batchId)})\')"';
@@ -164,7 +174,7 @@ describe('#6532 item 1, real bash (the shipped batch-init.md blocks run by a she
             extractBashFence(BATCH_INIT_PATH, createFence),
             PRINT_BATCH,
           ],
-          { ...listVars(dir), VALIDATE_MODE: String(validate), RESEARCH_MODE: String(research) },
+          { ...listVars(dir), VALIDATE_MODE: String(validate), RESEARCH_MODE: String(research), GSD_WS: '' },
           [],
         );
         assert.equal(res.exitCode, 0, res.stderr);
@@ -197,7 +207,7 @@ describe('#6532, real bash (the shipped blocks run by a shell that lacks a varia
         t,
         dir,
         [extractBashFence(BATCH_INIT_PATH, ['QB_OPTIONS_JSON=']), REACHED, extractBashFence(BATCH_INIT_PATH, TASK_FILE_CREATE)],
-        { TASK_FILE: writeTasks(dir), ...vars },
+        { TASK_FILE: writeTasks(dir), GSD_WS: '', ...vars },
         [],
       );
       assert.notEqual(res.exitCode, 0);
@@ -207,12 +217,31 @@ describe('#6532, real bash (the shipped blocks run by a shell that lacks a varia
     });
   }
 
-  for (const [label, fence, listVars] of [
+  const CREATES = [
     ['a task file', TASK_FILE_CREATE, (dir) => ({ TASK_FILE: writeTasks(dir) })],
     ['an inline list', INLINE_CREATE, (dir) => ({
       INLINE_TASK_LIST: '- first task\n- second task', quick_dir: path.join(dir, '.planning', 'quick'),
     })],
-  ]) {
+  ];
+  for (const [label, fence, listVars] of CREATES) {
+    test(`batch-init.md creates no batch from ${label} without GSD_WS, which a root batch sets empty`, (t) => {
+      const dir = createTempGitProject('gsd-6532-lost-ws-');
+      t.after(() => cleanup(dir));
+      const run = (vars) => runBlocks(
+        t,
+        dir,
+        [launcherBlock(), extractBashFence(BATCH_INIT_PATH, ['QB_OPTIONS_JSON=']), REACHED, extractBashFence(BATCH_INIT_PATH, fence)],
+        { ...listVars(dir), VALIDATE_MODE: 'true', RESEARCH_MODE: 'false', ...vars },
+        ['QB_CREATE_RC'],
+      );
+      const lost = run({});
+      assert.notEqual(lost.exitCode, 0);
+      assert.equal(lost.values.REACHED, undefined, 'nothing after the block runs');
+      assert.notEqual(lost.stderr, '', 'the coordinator is told');
+      assert.equal(fs.existsSync(path.join(dir, '.planning', 'quick-batches')), false);
+      assert.equal(run({ GSD_WS: '' }).values.QB_CREATE_RC, '0', 'the same shell with GSD_WS creates it');
+    });
+
     test(`(control) create refuses ${label} when the block that sets QB_OPTIONS_JSON ran in another shell`, (t) => {
       const dir = createTempGitProject('gsd-6532-lost-options-');
       t.after(() => cleanup(dir));
@@ -391,6 +420,51 @@ describe('#6532, real bash (the output of the shipped init block run by a shell)
       assert.deepEqual(shown, [`RESEARCH_MODE=${stored.includes('research')}`, `VALIDATE_MODE=${stored.includes('validate')}`]);
     });
   }
+
+  for (const [label, args, shownWs] of [['a root run', '', 'GSD_WS='], ['a run with --ws foo', '--ws foo', "GSD_WS='--ws foo'"]]) {
+    test(`${label} prints GSD_WS as an assignment`, (t) => {
+      const dir = createTempProject('gsd-6532-shown-ws-');
+      t.after(() => cleanup(dir));
+      const { exitCode, stdout, stderr } = runArgvInit(t, dir, args);
+      assert.equal(exitCode, 0, stderr);
+      assert.deepEqual(stdout.split('\n').filter((l) => l.startsWith('GSD_WS=')), [shownWs]);
+    });
+  }
+});
+
+// ─── `--ws` is a flag, not a word of the task text ──────────────────────────
+
+describe('#6532, real bash (the argument parsing of the shipped init block is the subject): --ws comes from the flags only', { skip: SKIP }, () => {
+  for (const [label, args, ws] of [
+    ['a list item that names --ws', '- add --ws support to the CLI\n- second task', null],
+    ['a numbered item that names --ws', '--validate\n1. add --ws support\n2) second task', null],
+    ['an item after the flags on their line', '--validate - add --ws support\n- second task', null],
+    ['a quoted list', '--jobs 3 --validate "- add --ws support\n- second task"', null],
+    ['a wrapped line of an item', '- first task\n  with the --ws support flag\n- second task', null],
+    ['the flag before a list that names another', '--ws foo --validate\n- add --ws support\n- second task', 'foo'],
+    ['the flag before a quoted list', '--ws foo "- add --ws support\n- second task"', 'foo'],
+    ['the flag on a line after the list', '- add --ws support\n- second task\n--ws foo', 'foo'],
+    ['the flag with a task file', '--file .planning/my-tasks.md --ws foo', 'foo'],
+    ['a quoted name', '--ws "foo" --validate\n- first task\n- second task', 'foo'],
+  ]) {
+    test(label, (t) => {
+      const dir = createTempProject('gsd-6532-ws-text-');
+      t.after(() => cleanup(dir));
+      const res = runArgvInit(t, dir, args);
+      assert.equal(res.exitCode, 0, res.stderr);
+      assert.equal(res.values.GSD_WS, ws === null ? '' : `--ws ${ws}`);
+      assert.deepEqual(initArgv(dir), ['query', 'init.quick-batch', ...(ws === null ? [] : [`--ws=${ws}`])]);
+    });
+  }
+
+  test('a --ws that names no workstream stops the block', (t) => {
+    const dir = createTempProject('gsd-6532-ws-unknown-');
+    t.after(() => cleanup(dir));
+    const res = runInitModes(t, dir, { ws: 'support' });
+    assert.equal(res.exitCode, 1);
+    assert.equal(res.values.SECTIONS, undefined, 'nothing after the refusal runs');
+    assert.equal(fs.existsSync(path.join(dir, '.planning', 'workstreams')), false);
+  });
 });
 
 // ─── A failed create reports its status ─────────────────────────────────────
@@ -531,8 +605,7 @@ describe('#6532, real bash (shell quoting of the shipped init block is the subje
       [],
     );
     assert.equal(res.exitCode, 0, res.stderr);
-    const argv = fs.readFileSync(path.join(dir, 'init-argv'), 'utf8').split('\0').slice(0, -1);
-    assert.deepEqual(argv, ['query', 'init.quick-batch', '--resume', HOSTILE_RESUME_ID]);
+    assert.deepEqual(initArgv(dir), ['query', 'init.quick-batch', '--resume', HOSTILE_RESUME_ID]);
   });
 
   test('the real init refuses a hostile resume id, and the shell runs no part of it', (t) => {
