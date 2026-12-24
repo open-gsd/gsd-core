@@ -1,0 +1,312 @@
+// #7147: Linux refuses one argument above 131071 bytes, so the executor prompt
+// reaches Codex through a file and stdin. Integration suite: the Linux lane.
+// The platform rule is checked for every system through the injected platform.
+'use strict';
+
+const { describe, test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const fc = require('./helpers/fast-check-setup.cjs');
+const { cleanup, readFileNormalized, createTempGitProject, TOOLS_PATH } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { DISPATCH_STEP_PATH, readBlock, extractFencedBashBlockContaining } = require('./qa/tdd-walk.cjs');
+const { resolveOrchestratorExec } = require('../gsd-core/bin/lib/host-integration.cjs');
+const { validateCapability } = require('../gsd-core/bin/lib/capability-validator.cjs');
+const registry = require('../gsd-core/bin/lib/capability-registry.cjs');
+
+// The largest single argument: MAX_ARG_STRLEN (131072) less the end byte.
+const LIMIT = 131071;
+const SIZES = [LIMIT - 1, LIMIT, LIMIT + 1, LIMIT + 2, 400000];
+const ARGV_HOSTS = ['kimi', 'kimi-code', 'opencode'];
+const HOSTILE = '\'single\' "double" $(touch ran) `touch ran` $HOME \\ \u00e9 \u{1F600}\r\nCRLF\r\n\n\n';
+
+let project;
+let worktree;
+let bin;
+
+before(() => {
+  project = createTempGitProject('gsd-7147-');
+  worktree = path.join(project, 'wt');
+  bin = path.join(project, 'bin');
+  fs.mkdirSync(worktree);
+  fs.mkdirSync(bin);
+  // Stand-in host: records its stdin byte for byte.
+  fs.writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\ncat > "$STDIN_COPY"\n', { mode: 0o755 });
+});
+after(() => cleanup(project));
+
+function envFor(runtime, extra = {}) {
+  return isolatedEnv({
+    home: project,
+    path: `${bin}${path.delimiter}${process.env.PATH}`,
+    override: { GSD_HOME: project, GSD_RUNTIME: runtime, GSD_OPENCODE_GENERATION: '1', ...extra },
+  });
+}
+
+function cli(runtime, args) {
+  return runHook(TOOLS_PATH, args, { cwd: project, env: envFor(runtime), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+}
+
+function promptFile(content, name = 'prompt') {
+  const file = path.join(project, name);
+  fs.writeFileSync(file, content);
+  return file;
+}
+
+function decide(runtime, promptArgs, verb = 'dispatch-isolation') {
+  const r = cli(runtime, [verb, '--json', '--cwd-target', worktree, ...promptArgs]);
+  assert.equal(r.outcome, OUTCOME.EXITED, r.stderr);
+  assert.equal(r.exitCode, 0, r.stderr);
+  return { ...JSON.parse(r.stdout), stderr: r.stderr };
+}
+
+/** Run `exec` as the step says to: from its cwd, with stdinFile as stdin. Returns what the host read. */
+function spawnExec(exec) {
+  const script = path.join(project, 'spawn.sh');
+  const copy = path.join(project, 'stdin-copy');
+  fs.writeFileSync(script, 'cd "$1" || exit 9\nin=$2\nshift 2\nexec "$@" < "$in"\n');
+  const r = runHook(script, [exec.cwd, exec.stdinFile, exec.command, ...exec.args], {
+    interpreter: 'bash', env: envFor('codex', { STDIN_COPY: copy }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+  });
+  assert.equal(r.exitCode, 0, r.stderr);
+  return fs.readFileSync(copy);
+}
+
+const samePath = (a, b) => assert.equal(path.resolve(a), path.resolve(b));
+const argvFits = (argv) => argv.every((a) => Buffer.byteLength(a) <= LIMIT);
+const descriptorOf = (id) => registry.runtimes[id].runtime.orchestratorExec;
+
+describe('#7147 an executor prompt above the argument limit', () => {
+  test('codex gets every size over stdin, with no argument over the limit', () => {
+    for (const size of SIZES) {
+      const file = promptFile('x'.repeat(size));
+      for (const verb of ['dispatch-isolation', 'inspect-dispatch-isolation']) {
+        const d = decide('codex', ['--prompt-file', file], verb);
+        assert.equal(d.isolation, 'orchestrator-worktree', `${verb} ${size}: ${d.stderr}`);
+        assert.deepEqual(d.exec.args, ['exec', '--cd', worktree, '-'], `${verb} ${size}`);
+        samePath(d.exec.stdinFile, file);
+        assert.ok(argvFits([d.exec.command, ...d.exec.args]));
+      }
+      assert.equal(spawnExec(decide('codex', ['--prompt-file', file]).exec).length, size);
+    }
+  });
+
+  test('the host reads the prompt byte for byte', () => {
+    const prompt = Buffer.from(HOSTILE);
+    const d = decide('codex', ['--prompt-file', promptFile(prompt)]);
+    assert.ok(spawnExec(d.exec).equals(prompt));
+    assert.ok(!fs.existsSync(path.join(worktree, 'ran')), 'no command ran');
+  });
+
+  test('any prompt round-trips to the host unchanged', () => {
+    const piece = fc.oneof(
+      fc.constantFrom('\'', '"', '$(x)', '`x`', '\r\n', '\n', '-', '\u00e9'),
+      fc.string({ unit: 'grapheme', maxLength: 20 }).filter((s) => !s.includes('\0')),
+    );
+    fc.assert(
+      fc.property(fc.array(piece, { minLength: 1, maxLength: 12 }).map((p) => p.join('')).filter((s) => s.length > 0), (text) => {
+        const prompt = Buffer.from(text);
+        const d = decide('codex', ['--prompt-file', promptFile(prompt)]);
+        assert.ok(spawnExec(d.exec).equals(prompt));
+      }),
+      { numRuns: 10, includeErrorInReport: true },
+    );
+  });
+
+  test('a host without stdin keeps the same argv for a small prompt, from either flag', () => {
+    const expected = {
+      kimi: ['--print', '--work-dir', worktree, '--prompt', 'go'],
+      'kimi-code': ['--prompt', 'go'],
+      opencode: ['run', '--dir', worktree, 'go'],
+    };
+    for (const host of ARGV_HOSTS) {
+      for (const args of [['--prompt', 'go'], ['--prompt-file', promptFile('go')]]) {
+        const d = decide(host, args);
+        assert.deepEqual(d.exec.args, expected[host], `${host} ${args[0]}`);
+        assert.equal(d.exec.stdinFile, undefined);
+      }
+    }
+  });
+
+  test('a host without stdin takes a prompt at the limit; over it only Linux refuses, counted in bytes', () => {
+    for (const host of ARGV_HOSTS) {
+      for (const size of [LIMIT - 1, LIMIT]) {
+        const d = decide(host, ['--prompt-file', promptFile('x'.repeat(size))]);
+        assert.equal(d.exec.args.at(-1).length, size, `${host} ${size}`);
+      }
+      // The last one is 65536 characters and 131072 bytes.
+      for (const text of ['x'.repeat(LIMIT + 1), 'x'.repeat(LIMIT + 2), '\u00e9'.repeat(65536)]) {
+        const d = decide(host, ['--prompt-file', promptFile(text)]);
+        if (process.platform === 'linux') {
+          assert.equal(d.exec, null, host);
+          assert.equal(d.isolation, 'none');
+          assert.match(d.stderr, /prompt_exceeds_argv_limit/);
+        } else {
+          assert.equal(d.exec.args.at(-1), text, host);
+        }
+      }
+    }
+  });
+
+  test('only linux refuses an argv prompt above the limit', () => {
+    for (const host of ARGV_HOSTS) {
+      for (const platform of ['linux', 'darwin', 'win32']) {
+        for (const size of [LIMIT - 1, LIMIT, LIMIT + 1]) {
+          const r = resolveOrchestratorExec(descriptorOf(host), worktree, 'x'.repeat(size), undefined, undefined, platform);
+          const label = `${host} ${platform} ${size}`;
+          if (platform === 'linux' && size > LIMIT) {
+            assert.deepEqual(r, { ok: false, reason: 'prompt_exceeds_argv_limit' }, label);
+          } else {
+            assert.equal(r.args.at(-1).length, size, label);
+          }
+        }
+      }
+    }
+  });
+
+  test('--prompt keeps working for codex', () => {
+    const d = decide('codex', ['--prompt', 'go']);
+    assert.deepEqual(d.exec.args, ['exec', '--cd', worktree, 'go']);
+    assert.equal(d.exec.stdinFile, undefined);
+  });
+
+  test('a missing, empty, unreadable or doubled prompt input is a clear error', () => {
+    const file = promptFile('go');
+    const cases = {
+      missing: [['--prompt-file', path.join(project, 'absent')], /cannot read --prompt-file/],
+      empty: [['--prompt-file', promptFile('', 'empty')], /--prompt-file is empty/],
+      directory: [['--prompt-file', worktree], /cannot read --prompt-file/],
+      bare: [['--prompt-file'], /--prompt-file needs a path/],
+      both: [['--prompt-file', file, '--prompt', 'go'], /either --prompt or --prompt-file/],
+    };
+    for (const verb of ['dispatch-isolation', 'inspect-dispatch-isolation']) {
+      for (const [name, [args, message]] of Object.entries(cases)) {
+        const r = cli('codex', [verb, '--json', '--cwd-target', worktree, ...args]);
+        assert.notEqual(r.exitCode, 0, `${verb} ${name}`);
+        assert.equal(r.stdout, '', `${verb} ${name}`);
+        assert.match(r.stderr, message, `${verb} ${name}`);
+      }
+    }
+  });
+
+  test('a FIFO as --prompt-file is refused without blocking', { skip: process.platform === 'win32' && 'Windows has no mkfifo' }, () => {
+    const fifo = path.join(project, 'fifo');
+    const made = runHook('-c', ['mkfifo "$0"', fifo], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    assert.equal(made.exitCode, 0, made.stderr);
+    const r = cli('codex', ['dispatch-isolation', '--json', '--cwd-target', worktree, '--prompt-file', fifo]);
+    assert.equal(r.outcome, OUTCOME.EXITED, r.stderr);
+    assert.notEqual(r.exitCode, 0);
+    assert.match(r.stderr, /not a regular file/);
+  });
+
+  test('a prompt that starts with - goes over stdin and stays refused in argv', () => {
+    const file = promptFile('-rf');
+    assert.equal(spawnExec(decide('codex', ['--prompt-file', file]).exec).toString(), '-rf');
+    // Options take `--name value`; only a `--` value is read as the next flag.
+    assert.equal(decide('codex', ['--prompt', '-rf']).exec, null);
+    for (const host of ARGV_HOSTS) assert.equal(decide(host, ['--prompt-file', file]).exec, null, host);
+  });
+
+  test('the step makes the worktree, hands a 200 KB prompt over and records the worker', () => {
+    const content = readFileNormalized(DISPATCH_STEP_PATH);
+    const fill = (text) => text
+      .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', '3').replaceAll('{plan_id}', '07-03')
+      .replaceAll('{phase_dir}', '.planning/phases/07-x').replaceAll('{plan_padded}', '03').replaceAll('{worker_note}', '');
+    const completeBlock = fill(extractFencedBashBlockContaining(content, 'gsd_run query worktree.worker-complete'));
+    const spawnBlock = fill(extractFencedBashBlockContaining(content, 'EXEC_JSON=$(gsd_run query dispatch-isolation'));
+    const recordBlock = fill(extractFencedBashBlockContaining(content, '--pid "$WORKER_PID"'));
+    const prompt = `<required_reading>\nskipped_gitignored\n${HOSTILE}${'y'.repeat(200 * 1024)}\n`;
+    const manifest = path.join(project, 'gsd-worktree-wave-aBc123.json');
+    fs.writeFileSync(manifest, '{"worktrees":[]}');
+    fs.mkdirSync(path.join(project, '.claude'), { recursive: true });
+    promptFile(prompt, path.join('.claude', 'gsd-executor-prompt-gsd-worktree-wave-aBc123-7-3-aaaaaa'));
+    const copy = path.join(project, 'step-stdin-copy');
+    const script = path.join(project, 'step.sh');
+    fs.writeFileSync(script, [
+      'set -euo pipefail',
+      'umask 022',
+      `gsd_run() { "${process.execPath}" "${TOOLS_PATH}" "$@"; }`,
+      fill(readBlock(content)),
+      spawnBlock,
+      // The spawn the step describes in prose: cwd and stdin from EXEC_JSON.
+      'field() { printf \'%s\' "$EXEC_JSON" | node -e \'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const e=JSON.parse(s).exec;process.stdout.write(String([e.command,...e.args,e.cwd,e.stdinFile][process.argv[1]]))})\' "$1"; }',
+      '(cd "$(field 5)" && "$(field 0)" "$(field 1)" "$(field 2)" "$(field 3)" "$(field 4)" < "$(field 6)") &',
+      'WORKER_PID=$!',
+      'wait "$WORKER_PID"',
+      recordBlock,
+      // Still there, and owner-only, until the completion step.
+      'node -e \'process.stdout.write((require("fs").statSync(process.argv[1]).mode&0o777).toString(8))\' "$WT_PATH.worker.prompt" > "$RESULT.mode"',
+      'WORKER_EXIT=0',
+      completeBlock,
+      'printf \'%s\\n\' "$WT_PATH" "$(field 3)" "$(field 4)" "$(field 6)" > "$RESULT"',
+    ].join('\n'));
+    const result = path.join(project, 'step-result');
+    const base = runHook('-c', ['git rev-parse HEAD'], { interpreter: 'bash', cwd: project, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).stdout.trim();
+    const r = runHook(script, [], {
+      interpreter: 'bash', cwd: project, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+      env: envFor('codex', {
+        ORCH_ROOT: project, EXPECTED_BASE: base, WAVE_WORKTREE_MANIFEST: manifest,
+        PLAN_FILES: '', PLAN_DELETIONS: '', PHASE_NUMBER: '7', STDIN_COPY: copy, RESULT: result,
+      }),
+    });
+    assert.equal(r.exitCode, 0, r.stderr);
+    const [wtPath, flag, last, stdinFile] = fs.readFileSync(result, 'utf8').split(/\r?\n/);
+    assert.ok(fs.existsSync(path.join(wtPath, '.git')), 'the worktree is made');
+    assert.deepEqual([flag, last], [wtPath, '-']);
+    samePath(stdinFile, `${wtPath}.worker.prompt`);
+    const mode = fs.readFileSync(`${result}.mode`, 'utf8');
+    if (process.platform !== 'win32') assert.equal(mode, '600', 'readable by the owner only');
+    assert.ok(!fs.existsSync(`${wtPath}.worker.prompt`), 'removed once the worker is terminal');
+    assert.ok(fs.readFileSync(copy).equals(Buffer.from(prompt)), 'the host read the prompt byte for byte');
+    assert.ok(fs.existsSync(`${wtPath}.worker.json`), 'the worker is recorded');
+  });
+
+  test('the step leaves no prompt file after an argv dispatch or a refused one', () => {
+    const content = readFileNormalized(DISPATCH_STEP_PATH);
+    const base = runHook('-c', ['git rev-parse HEAD'], { interpreter: 'bash', cwd: project, timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).stdout.trim();
+    const real = `gsd_run() { "${process.execPath}" "${TOOLS_PATH}" "$@"; }`;
+    const failing = `gsd_run() { case "$2" in dispatch-isolation) return 3 ;; esac; "${process.execPath}" "${TOOLS_PATH}" "$@"; }`;
+    const cases = [['11', 'kimi', real, 0], ['12', 'claude', real, 1], ['13', 'codex', failing, 1]];
+    for (const [plan, runtime, gsdRun, exitCode] of cases) {
+      const block = extractFencedBashBlockContaining(content, 'EXEC_JSON=$(gsd_run query dispatch-isolation')
+        .replaceAll('{plan_number}', plan).replaceAll('{plan_id}', `07-${plan}`);
+      const script = path.join(project, `step-${plan}.sh`);
+      const result = path.join(project, `step-result-${plan}`);
+      const manifest = path.join(project, `manifest-${plan}.json`);
+      fs.writeFileSync(manifest, '{"worktrees":[]}');
+      fs.writeFileSync(script, ['set -euo pipefail', 'trap \'printf %s "$WT_PATH" > "$RESULT"\' EXIT', gsdRun, block].join('\n'));
+      const r = runHook(script, [], {
+        interpreter: 'bash', cwd: project, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+        env: envFor(runtime, {
+          ORCH_ROOT: project, EXPECTED_BASE: base, WAVE_WORKTREE_MANIFEST: manifest, EXECUTOR_PROMPT: 'go',
+          PLAN_FILES: '', PLAN_DELETIONS: '', PHASE_NUMBER: '7', RESULT: result,
+        }),
+      });
+      assert.equal(r.exitCode, exitCode, `${runtime}: ${r.stderr}`);
+      if (exitCode !== 0) assert.match(r.stderr, /FATAL: could not resolve/, runtime);
+      const wtPath = fs.readFileSync(result, 'utf8');
+      assert.ok(fs.existsSync(path.join(wtPath, '.git')), `${runtime}: the worktree is made`);
+      assert.ok(!fs.existsSync(`${wtPath}.worker.prompt`), `${runtime}: the prompt file is gone`);
+    }
+  });
+
+  test('the stdin argument is validated, resolved and mirrored as one field', () => {
+    const codex = require('../capabilities/codex/capability.json');
+    assert.equal(codex.runtime.orchestratorExec.promptStdinArg, '-');
+    for (const id of Object.keys(registry.runtimes)) {
+      const source = require(`../capabilities/${id}/capability.json`).runtime.orchestratorExec;
+      assert.deepEqual(descriptorOf(id), source, `${id}: the registry mirrors the capability file`);
+    }
+    for (const [value, valid] of [['-', true], [null, true], [undefined, true], [5, false], [['-'], false]]) {
+      const cap = structuredClone(codex);
+      cap.runtime.orchestratorExec.promptStdinArg = value;
+      const named = validateCapability(cap, 'codex').filter((e) => e.includes('promptStdinArg'));
+      assert.equal(named.length === 0, valid, `validator: ${String(value)}`);
+      const resolved = resolveOrchestratorExec(cap.runtime.orchestratorExec, worktree, 'go');
+      assert.equal(resolved.ok, valid, `resolver: ${String(value)}`);
+    }
+  });
+});

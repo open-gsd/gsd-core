@@ -61,7 +61,7 @@
     "cline-uninstall-symlinked-agents-md.test.cjs": 97,
     "close-phase-todos-padded-resolves.test.cjs": 2060,
     "code-review-cicd.test.cjs": 23,
-    "code-review-fix-pipeline-regression.test.cjs": 151,
+    "code-review-fix-pipeline-regression.process.test.cjs": 151,
     "code-review-necessity.test.cjs": 19,
     "code-review-pipeline-regression.test.cjs": 12642,
     "code-review-tier3-files-override-scoping.test.cjs": 14851,

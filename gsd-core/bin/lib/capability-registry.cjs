@@ -221,7 +221,7 @@ const capabilities = {
         "commands"
       ],
       "commandStyle": "slash-hyphen",
-      "hooksSurface": "settings-json",
+      "hooksSurface": "antigravity-hooks-json",
       "hookEvents": "gemini",
       "sandboxTier": "none",
       "supportTier": 1,
@@ -1374,7 +1374,8 @@ const capabilities = {
         ],
         "cwdFlag": "--cd",
         "promptFlag": null,
-        "modelFlag": "--model"
+        "modelFlag": "--model",
+        "promptStdinArg": "-"
       },
       "hostBehaviors": {
         "reapplyCommand": "$gsd-update --reapply",
@@ -6118,7 +6119,7 @@ const runtimes = {
         "commands"
       ],
       "commandStyle": "slash-hyphen",
-      "hooksSurface": "settings-json",
+      "hooksSurface": "antigravity-hooks-json",
       "hookEvents": "gemini",
       "sandboxTier": "none",
       "supportTier": 1,
@@ -6860,7 +6861,8 @@ const runtimes = {
         ],
         "cwdFlag": "--cd",
         "promptFlag": null,
-        "modelFlag": "--model"
+        "modelFlag": "--model",
+        "promptStdinArg": "-"
       },
       "hostBehaviors": {
         "reapplyCommand": "$gsd-update --reapply",

@@ -1822,6 +1822,11 @@ function customIdentityIndex(options: PhaseDirectoryContext): CustomIdentityInde
   return index;
 }
 
+/** Whether a phase key names a declared (roadmap-listed or recorded) custom-naming id, legacy-shaped ones included. */
+function isDeclaredPhaseKey(key: string, context?: PhaseDirectoryContext): boolean {
+  return context?.phaseNaming === 'custom' && customIdentityIndex(context).orderByFold.has(recordedPhaseKey(key));
+}
+
 /** Preflight every custom writer, including all IDs in a batch, before writes. */
 function validateCustomPhaseIds(ids: string[], context: PhaseDirectoryContext): void {
   const index = customIdentityIndex(context);
@@ -2000,22 +2005,11 @@ function customPhaseDirectoryParts(dir: string, query: CustomPhaseQuery): { id: 
  * lone-directory resolution and the two-directory refusal.
  *
  * WHAT IS SHARED IS SELECTION, NOT AMBIGUITY POLICY. This function is the one
- * owner of "which directories does this query name". What a caller does with
- * two of them stays the caller's own decision, and the callers split in two
- * tiers on purpose:
- *
- *   REFUSE on `matches.length > 1` — `searchPhaseInDir`, `cmdFindPhase`,
- *   `cmdPhasePlanIndex`, `cmdPhaseRemove`. These either act destructively or
- *   answer "which phase is this", so guessing is worse than reporting the
- *   candidates (#2237).
- *
- *   TAKE `matches[0]` — `cmdPhasesList`, `cmdInitManager`, `cmdRoadmapAnalyze`,
- *   the schema-drift gate (`resolvePhaseDirByToken`), `detectVerifyFailed`. Each read a directory to
- *   DECORATE a row they are already emitting. In bracket mode those current-
- *   checkout callers pass the active project+milestone context: an exact
- *   qualified match wins, and bracket directories from other milestones are
- *   excluded before any first-match policy can run. Legacy selection order is
- *   unchanged.
+ * owner of "which directories does this query name"; a single-phase lookup asks
+ * through `phase-locator.cts`, while drift-lint-exempt pairings and sweeps call
+ * it directly. What a caller does with two matches is its own decision: a
+ * destructive or "which phase is this" caller refuses them (#2237), a caller
+ * that only decorates a row takes the first.
  *
  * Without an active bracket context the historical first-match/ambiguity policy
  * remains the caller's responsibility. With a context, only migration-window
@@ -2499,6 +2493,7 @@ const phaseIdExports = {
   validateCustomPhaseIds,
   PhaseDirectoryNameError,
   customPhaseQuery,
+  isDeclaredPhaseKey,
   customPhaseDirectoryParts,
   customDirectoryOwner,
   customDirectoryCandidates,
