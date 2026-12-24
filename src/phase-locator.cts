@@ -392,7 +392,7 @@ function compareArchiveVersionDesc(aName: string, bName: string): number {
 
 const FLAT_ARCHIVE_DIR_RE = /^v\d.*-phases$/;
 
-function scanArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null): { value: ArchiveVersionDir[]; scope: Scope } {
+function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null): ArchiveVersionDir[] {
   const cwd = ctx.projectRoot;
   // #3804: enumerate BOTH archive shapes under the CURRENT SCOPE's milestones
   // tree (planningDir — GSD_WORKSTREAM/GSD_PROJECT-aware, exactly the
@@ -426,9 +426,7 @@ function scanArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null)
   try {
     entries = fs.readdirSync(milestonesDir, { withFileTypes: true });
   } catch {
-    // #7208 (ADR-3180 Decision 2): an absent milestones/ dir is a real empty
-    // (nothing archived yet); one that exists but cannot be read is a non-answer.
-    return { value: [], scope: fs.existsSync(milestonesDir) ? SCOPE.UNREADABLE : SCOPE.COMPLETE };
+    return [];
   }
   const flat = entries
     .filter(e => e.isDirectory() && FLAT_ARCHIVE_DIR_RE.test(e.name))
@@ -446,29 +444,62 @@ function scanArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null)
     pushVersion(wsName, path.join(milestonesDir, wsName, 'phases'), 'workstream');
   }
 
-  return { value: out, scope: SCOPE.COMPLETE };
-}
-
-function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null): ArchiveVersionDir[] {
-  return scanArchiveVersionDirs(ctx, wsOverride).value;
+  return out;
 }
 
 /**
- * #7208: the archive roots of the current scope (the same flat
- * `milestones/v<version>-phases/` and workstream
- * `milestones/ws-<slug>-<date>/phases/` directories, in the same order, as
- * listArchiveVersionDirs, so a suffixed version such as `v1.0-rc1` is listed,
- * unlike in getArchivedPhaseDirs) with a `scope` discriminator (ADR-3180
- * Decision 2). An absent `milestones/` dir is a real empty; one that exists but
- * cannot be read is UNREADABLE, so a caller that rebuilds from the whole
- * history can refuse instead of reading "nothing archived". Each root's phase
- * directories come from listMilestonePhaseDirs, which reports an unreadable
- * root the same way.
+ * What `read` returns for `target`, or null when nothing is there (#7208). Only ENOENT is absence: a link whose target is
+ * missing, a path that cannot be reached and every other failure are thrown, so that a caller can refuse to act on them.
+ */
+function readIfPresent<T>(target: string, read: (target: string) => T): T | null {
+  try {
+    return read(target);
+  } catch (readError) {
+    try {
+      fs.lstatSync(target); // the entry itself: a link to a missing target is there, though reading it says ENOENT
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    }
+    throw readError;
+  }
+}
+
+/**
+ * #7208: every directory of the current scope that holds archived phase directories, as the commands that move phases
+ * write them: `milestones/<label>-phases/` for any label (`milestone complete`, `phases clear`), and in a completed
+ * workstream `milestones/ws-<name>-<date>/` its `phases/` and its own `milestones/<label>-phases/`. This is wider than
+ * `listArchiveVersionDirs`, whose `v<digit>` labels decide which archived phase a lookup finds. Newest version first, then
+ * the other labels, then the workstreams, latest name first.
+ *
+ * An absent `milestones/` is a real empty. When it, or a workstream archive in it, is there but cannot be listed, the scope
+ * is UNREADABLE (ADR-3180 Decision 2), so a caller that rebuilds from the whole history can refuse. A listed root may itself
+ * be absent (a workstream without phases) or unreadable; that is for its reader to find out.
  */
 function listArchiveRoots(ctx: ProjectContext): { value: string[]; scope: Scope } {
   requireProjectContext(ctx, 'listArchiveRoots');
-  const { value, scope } = scanArchiveVersionDirs(ctx);
-  return { value: value.map((entry) => entry.archivePath), scope };
+  const milestonesDir = path.join(planningDir(ctx), 'milestones');
+  const subdirectories = (dir: string): string[] =>
+    (readIfPresent(dir, (d) => fs.readdirSync(d, { withFileTypes: true })) ?? [])
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort();
+  const labelled = (dir: string, names: string[]): string[] =>
+    names
+      .filter((name) => name.endsWith('-phases') && name !== '-phases')
+      .sort(compareArchiveVersionDesc)
+      .map((name) => path.join(dir, name));
+
+  try {
+    const names = subdirectories(milestonesDir);
+    const value = labelled(milestonesDir, names);
+    for (const name of names.filter((n) => n.startsWith('ws-')).reverse()) {
+      const nested = path.join(milestonesDir, name, 'milestones');
+      value.push(path.join(milestonesDir, name, 'phases'), ...labelled(nested, subdirectories(nested)));
+    }
+    return { value, scope: SCOPE.COMPLETE };
+  } catch {
+    return { value: [], scope: SCOPE.UNREADABLE };
+  }
 }
 
 /**
@@ -1374,6 +1405,7 @@ export = {
   getArchivedPhaseDirs,
   getAllArchivedPhaseDirs,
   listArchiveRoots,
+  readIfPresent,
   listMilestonePhaseDirs,
   listMilestoneSymlinkedPhaseDirs,
   listAllPhaseDirs,

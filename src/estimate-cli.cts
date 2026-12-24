@@ -247,11 +247,10 @@ export class PhasesUnreadableError extends Error {
  * unreadable phases directory is no longer indistinguishable from a real
  * empty one.
  *
- * #7208: milestone completion MOVES each phase directory into an archive
- * (`milestones/vX.Y-phases/`, or `milestones/ws-<slug>-<date>/phases/` for a
- * completed workstream), so the history is the active phases directory plus
- * every archive root of the current scope (`listArchiveRoots`). Reading only
- * the active one let the next rebuild erase each archived milestone's samples.
+ * #7208: milestone completion MOVES each phase directory into an archive under
+ * `milestones/`, so the history is the active phases directory plus every
+ * archive root of the current scope (`listArchiveRoots`). Reading only the
+ * active one let the next rebuild erase each archived milestone's samples.
  * Every root goes through the same owner call, so archived sentinels stay
  * excluded and an unreadable root refuses the rebuild.
  */

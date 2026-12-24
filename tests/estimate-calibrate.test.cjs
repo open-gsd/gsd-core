@@ -849,6 +849,63 @@ describe('archived phases keep their calibration samples (#7208)', () => {
       'the rebuilt document must keep the archived sample');
   });
 
+  /** Run a command that archives phases. */
+  function archive(tmpDir, command) {
+    const r = runGsdTools(command, tmpDir);
+    assert.ok(r.success, `${command} should succeed: ${r.error}`);
+  }
+
+  /** The ROADMAP and STATE that `milestone complete` reads, in the project's or a workstream's planning directory. */
+  function writeMilestone(planning, version) {
+    fs.mkdirSync(planning, { recursive: true });
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'),
+      `# Roadmap\n\n## ${version} MVP\n\n### Phase 1: Control\n**Goal:** x\n`);
+    fs.writeFileSync(path.join(planning, 'STATE.md'),
+      '# State\n\n**Status:** In progress\n**Last Activity:** 2026-01-01\n**Last Activity Description:** x\n');
+  }
+
+  // An archive is named after the label the command was given, which need not be `v<digit>…`, or after the date.
+  for (const { command, layout, setup = () => {} } of [
+    {
+      command: 'milestone complete 1.0 --name MVP --confirm',
+      layout: /^1\.0-phases$/,
+      setup: (tmpDir) => writeMilestone(path.join(tmpDir, '.planning'), '1.0'),
+    },
+    { command: 'phases clear --confirm --archive-version MVP', layout: /^MVP-phases$/ },
+    { command: 'phases clear --confirm', layout: /^archived-\d{8}-phases$/ },
+  ]) {
+    test(`\`${command}\` keeps the sample of the phase it archives`, (t) => {
+      const tmpDir = createTempProject();
+      t.after(() => cleanup(tmpDir));
+      setup(tmpDir);
+      writePair(tmpDir, 'phases', '01-control', { estTokens: 9000, actTokens: 8000 });
+
+      archive(tmpDir, command);
+      const milestones = path.join(tmpDir, '.planning', 'milestones');
+      const root = fs.readdirSync(milestones).find((name) => layout.test(name)) ?? '';
+      assert.deepEqual(fs.readdirSync(path.join(milestones, root)), ['01-control'], 'the command must archive the phase here');
+
+      assert.equal(calibrate(tmpDir).sample_count, 1);
+      assert.deepEqual(persisted(tmpDir), [{ estimateTokens: 9000, actualTokens: 8000 }]);
+    });
+  }
+
+  test('`workstream complete` keeps the samples of the milestones the workstream had already archived', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    writeMilestone(path.join(tmpDir, '.planning', 'workstreams', 'auth'), 'v1.0');
+    writePair(tmpDir, 'workstreams/auth/phases', '01-control', { estTokens: 9000, actTokens: 8000 });
+    archive(tmpDir, 'milestone complete v1.0 --name Auth --confirm --ws auth');
+    writePair(tmpDir, 'workstreams/auth/phases', '02-next', { estTokens: 7000, actTokens: 7700 });
+    archive(tmpDir, 'workstream complete auth');
+
+    assert.equal(calibrate(tmpDir).sample_count, 2);
+    assert.deepEqual(
+      persisted(tmpDir).sort((a, b) => a.estimateTokens - b.estimateTokens),
+      [{ estimateTokens: 7000, actualTokens: 7700 }, { estimateTokens: 9000, actualTokens: 8000 }],
+    );
+  });
+
   test('a workstream-archived phase is counted', (t) => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
