@@ -1388,5 +1388,10 @@ carried over unchanged. Maintainer decision (2026-12-22, #7266):
   `total_plans` and `completed_plans` are all numerically equal to the stored ones (absent on both
   sides counts as equal).
 - **Removed.** A write that changes any of the four counters leaves no percentage.
+- **Exception.** An explicit refresh of `Progress` (`state update Progress`, `state patch` naming
+  `Progress`) still removes it. Naming another progress field (`Total Plans in Phase`,
+  `Total Phases`) does not.
+- **Scope only.** A `COMPLETE` scope with nothing to count also renders no percentage; that write
+  keeps nothing on that account. The body `Progress:` line is not rewritten from a kept percentage.
 - **Never computed.** No percentage is derived from a non-`COMPLETE` scope. Rule 4 is otherwise
   unchanged, and the read surfaces (`state json` and the others of Amendment 7) still omit it.

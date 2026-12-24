@@ -323,6 +323,11 @@ interface ReadModifyWriteOptions {
    */
   explicitProgressField?: boolean;
   /**
+   * #7266: true only when the write named `Progress` itself. Naming another progress field still
+   * keeps a withheld percent while the four counters are unchanged.
+   */
+  explicitPercentRefresh?: boolean;
+  /**
    * ADR-3473 §8.7 (issue #3872): caller-allocated out-param, following the
    * SAME idiom as `divergedFields` above (caller allocates an empty box,
    * the pipeline fills it) — `applyPostSyncPreservation` populates `.fm`
@@ -370,7 +375,14 @@ interface ReadModifyWriteOptions {
  * value) deliberately: converting it ripples into every caller's control
  * flow for no behavior change.
  */
-type StatePreservationOptions = Omit<ReadModifyWriteOptions, 'resync' | 'onWriteFailure' | 'atomicWrite'> & { resync: boolean };
+type StatePreservationOptions = Omit<ReadModifyWriteOptions, 'resync' | 'onWriteFailure' | 'atomicWrite'> & {
+  resync: boolean;
+  /** #7266: set by `syncAndPreserveStateMd` from the derivation it just ran. */
+  percentWithheld?: boolean;
+};
+
+/** #7266: out-param of `buildStateFrontmatter`: did an incomplete scope withhold the percent? */
+type ScopeReport = { percentWithheld?: boolean };
 
 interface StateRecordMetricOptions {
   phase: string;
@@ -867,7 +879,13 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
       const result = transitionCore(content, { kind: 'patch', patches }, { clock: realClock });
       precomputed = (result.data as typeof precomputed) ?? precomputed;
       return result.content;
-    }, ctx, { resync: shouldResync, divergedFields, explicitProgressField: shouldResync, preWriteState });
+    }, ctx, {
+      resync: shouldResync,
+      divergedFields,
+      explicitProgressField: shouldResync,
+      explicitPercentRefresh: Object.keys(patches).includes('Progress'),
+      preWriteState,
+    });
 
     // ADR-3408 §8.4 (D4, fix(#3351) generalized — see `reconcileReportedFields`):
     // patchCore's bookkeeping says whether the stateReplaceField text-replace
@@ -1051,7 +1069,14 @@ function cmdStateUpdate(ctx: ProjectContext, field: string | undefined, value: s
         authoritativeFm[field as string] = value;
       }
       return result.content;
-    }, ctx, { resync: shouldResync, divergedFields, authoritativeFm, explicitProgressField: shouldResync, preWriteState });
+    }, ctx, {
+      resync: shouldResync,
+      divergedFields,
+      authoritativeFm,
+      explicitProgressField: shouldResync,
+      explicitPercentRefresh: field === 'Progress',
+      preWriteState,
+    });
 
     // ADR-3408 §8.4 (D4): reconcile against the bytes actually persisted —
     // `updateCore`'s own match does not know whether sync/preservation later
@@ -3606,6 +3631,8 @@ function buildStateFrontmatter(
   // #5038: explicit `milestone: null` (vs an absent key); withholds progress
   // counters on a sectioned ROADMAP without the unbound warning.
   milestoneExplicitlyNull?: boolean,
+  // #7266: out-param for the writers that may keep a stored percent.
+  scopeReport?: ScopeReport,
 ): Record<string, unknown> {
   const cwd = ctx?.projectRoot;
   const { phase: currentPhase, name: currentPhaseName } = bodyCurrentPhase(bodyContent, ctx);
@@ -4003,6 +4030,9 @@ function buildStateFrontmatter(
   // #1761 read-path: when the milestone can't be bounded, percent would be
   // derived from a conflated/understated total — skip it (mirror cmdStateSync).
   if (milestoneUnbounded) progressPercent = null;
+  // #7266: these two conditions are the incomplete scope. A COMPLETE scope with nothing to count
+  // also yields no percent, and that is an answer, not a withhold.
+  if (scopeReport) scopeReport.percentWithheld = diskScope !== SCOPE.COMPLETE || milestoneUnbounded;
   // #3217 finding 1 (follow-on): a non-COMPLETE diskScope must withhold the
   // percentage EVERYWHERE, including this prose fallback — without the
   // `diskScope === SCOPE.COMPLETE` guard, a stale/existing "Progress: N%"
@@ -4389,6 +4419,7 @@ function syncStateFrontmatter(
   ctx: ProjectContext | undefined,
   authoritativeFm?: Record<string, unknown>,
   sanctionedPermanentEmptyFallback?: boolean,
+  scopeReport: ScopeReport = {},
 ): string {
   if (ctx !== undefined) requireProjectContext(ctx, 'syncStateFrontmatter');
   const cwd = ctx?.projectRoot;
@@ -4433,7 +4464,7 @@ function syncStateFrontmatter(
   // milestoned-but-unbounded withhold can preserve it across the write
   // (the derived progress sub-block replaces the stored one wholesale below,
   // so an omitted key would otherwise DELETE the stored value).
-  const derivedFm = buildStateFrontmatter(body, ctx, storedMilestone, readStoredTotalPhases(existingFm), readStoredCompletedPhases(existingFm), readStoredTotalPlans(existingFm), readStoredCompletedPlans(existingFm), isMilestoneExplicitlyNull(existingFm));
+  const derivedFm = buildStateFrontmatter(body, ctx, storedMilestone, readStoredTotalPhases(existingFm), readStoredCompletedPhases(existingFm), readStoredTotalPlans(existingFm), readStoredCompletedPlans(existingFm), isMilestoneExplicitlyNull(existingFm), scopeReport);
 
   // Preserve existing frontmatter status when body-derived status is 'unknown'.
   // This prevents a missing Status: field in the body from overwriting a
@@ -4533,11 +4564,11 @@ function syncStateFrontmatter(
     // that derived value wins — the shouldPreserveExistingProgress
     // cross-milestone logic is applied later in cmdStateJson on the read
     // path where it is appropriate. One exception (#7266): a derived block
-    // without a percent keeps the stored one while all four counters are
-    // unchanged.
+    // whose percent was withheld keeps the stored one while all four counters
+    // are unchanged.
     if (!derivedFm['progress'] && existingFm['progress']) {
       derivedFm['progress'] = normalizeProgressNumbers(existingFm['progress']);
-    } else if (derivedFm['progress'] && existingFm['progress']) {
+    } else if (derivedFm['progress'] && existingFm['progress'] && scopeReport.percentWithheld) {
       stateTransitionMod.keepStoredPercentOnUnchangedCounters(
         derivedFm['progress'] as Record<string, unknown>,
         existingFm['progress'] as Record<string, unknown>,
@@ -4989,6 +5020,7 @@ function applyPostSyncPreservation(
 ): string {
   assertStatePreservationOptions(options, 'applyPostSyncPreservation');
   const { resync, authoritativeFm, deriveProgressKeys, divergedFields, explicitProgressField, preWriteState } = options;
+  const { explicitPercentRefresh, percentWithheld } = options;
 
   // Bug #1230: delta heuristic — snapshot pre-transform body source fields so
   // we can detect whether THIS write changed them. syncStateFrontmatter
@@ -5142,6 +5174,8 @@ function applyPostSyncPreservation(
     deriveProgressKeys: deriveProgressKeys === true,
     bodyDeltas,
     explicitProgressField: explicitProgressField === true,
+    explicitPercentRefresh: explicitPercentRefresh === true,
+    percentWithheld: percentWithheld === true,
   });
   // ADR-3473 §8.7 (#3872): fill the caller's out-param with the TRANSACTION'S
   // OWN snapshot object (not a second `extractFrontmatter(originalContent)`
@@ -5212,6 +5246,13 @@ function applyPostSyncPreservation(
   // counters never move down) must not be undone by the intent, so completed
   // sub-keys apply only-raise here (see applyAuthoritativeProgressSubkeys).
   let authoritativeReasserted = false;
+  // #7266: a percent from the caller's intent replaces a kept one.
+  let percentKept = preservation.percentKept;
+  const intentProgress = authoritativeFm?.['progress'] as Record<string, unknown> | undefined;
+  if (percentKept && toFiniteNumber(intentProgress?.['percent']) !== null) {
+    delete (preservation.postFm['progress'] as Record<string, unknown>)['percent'];
+    percentKept = false;
+  }
   if (authoritativeFm) {
     for (const [key, value] of Object.entries(authoritativeFm)) {
       if (typeof value === 'string' && value.trim().length > 0 && preservation.postFm[key] !== value) {
@@ -5252,7 +5293,8 @@ function applyPostSyncPreservation(
   const persistedPercent = toFiniteNumber(
     preservation.postFm['progress'] && (preservation.postFm['progress'] as Record<string, unknown>)['percent'],
   );
-  if (persistedPercent !== null) {
+  // #7266: a kept percent is the stored one, not a measurement, so the body line stays as written.
+  if (persistedPercent !== null && !percentKept) {
     const reconciled = stateReplaceProgressPercent(finalContent, persistedPercent);
     if (reconciled !== null) finalContent = reconciled;
   }
@@ -5296,13 +5338,14 @@ function syncAndPreserveStateMd(
   if (ctx !== undefined) requireProjectContext(ctx, 'syncAndPreserveStateMd');
   const cwd = ctx?.projectRoot;
   assertStatePreservationOptions(options, 'syncAndPreserveStateMd');
-  const synced = syncStateFrontmatter(transformedContent, ctx, options.authoritativeFm);
+  const scopeReport: ScopeReport = {};
+  const synced = syncStateFrontmatter(transformedContent, ctx, options.authoritativeFm, undefined, scopeReport);
   return applyPostSyncPreservation(
     originalContent,
     transformedContent,
     synced,
     statePath,
-    options,
+    { ...options, percentWithheld: scopeReport.percentWithheld },
     cwd ? resolvePhaseIdConvention(ctx) : null,
     cwd ? phaseDirectoryOptions(ctx) : undefined,
   );
@@ -5374,6 +5417,7 @@ function readModifyWriteStateMd(statePath: string, transformFn: (content: string
           // (Phase 1's commit message; #3871), which is exactly how a prior cut
           // of this option would have gone missing.
           preWriteState: options?.preWriteState,
+          explicitPercentRefresh: options?.explicitPercentRefresh,
         },
       );
 
