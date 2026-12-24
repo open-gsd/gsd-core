@@ -1278,9 +1278,8 @@ function namesPhaseColumn(example: string): boolean {
  * #7265: `scoped` with each fenced example as one marker line, and the way to put the examples back. The marker keeps
  * the opener's indent, so a list entry's nested lines stay nested. `shown`: `laid` (a text of the same length as
  * `scoped`) with the same ranges replaced, so an offset in it is an offset in `text`.
- * A fenced block of `scoped` can have one end inside an example. Every fence run on its lines outside the examples is
- * replaced by a marker too (the other end, and lines that were its content), so that taking the example out does not
- * change how the remaining fences pair.
+ * Where a fenced block of `scoped` has an end in an example, every fence run on its lines outside the examples is
+ * replaced by a marker too, unless both ends are in the same example. An unclosed block runs to the end of `scoped`.
  */
 function withoutExamples(scoped: string, laid: string = scoped): { text: string; shown: string; restore: (edited: string) => string } {
   // Unguessable per call, as in `maskArchivedDetails`: a phase name or other edited-in text cannot forge a marker.
@@ -1292,12 +1291,15 @@ function withoutExamples(scoped: string, laid: string = scoped): { text: string;
     const lines = scoped.split('\n');
     const starts: number[] = [];
     lines.reduce((at, line) => { starts.push(at); return at + line.length + 1; }, 0);
-    const inExample = (at: number): boolean => ranges.some(({ start, end }) => at >= start && at < end);
+    // The example that holds offset `at`; -1: none.
+    const exampleAt = (at: number): number => ranges.findIndex(({ start, end }) => at >= start && at < end);
     // The scanner the editors use.
     for (const { openLineIdx, closeLineIdx } of scanFencedBlocks(lines)) {
-      if (closeLineIdx === -1 || inExample(starts[openLineIdx]) === inExample(starts[closeLineIdx])) continue;
-      for (let line = openLineIdx; line <= closeLineIdx; line++) {
-        if (inExample(starts[line]) || matchFenceDelimiter(lines[line]) === null) continue;
+      // Equal: no end in an example, or both ends in the same one.
+      if (exampleAt(starts[openLineIdx]) === (closeLineIdx === -1 ? -1 : exampleAt(starts[closeLineIdx]))) continue;
+      const last = closeLineIdx === -1 ? lines.length - 1 : closeLineIdx;
+      for (let line = openLineIdx; line <= last; line++) {
+        if (exampleAt(starts[line]) !== -1 || matchFenceDelimiter(lines[line]) === null) continue;
         const run = /`{3,}|~{3,}/.exec(lines[line])!;
         cuts.push({ from: starts[line] + run.index, to: starts[line] + run.index + run[0].length });
       }
