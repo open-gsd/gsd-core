@@ -175,10 +175,13 @@
 //   reading alone, so a command that needs one of them and #5255's reading of a
 //   `$'…'` span at once is not reached: `zsh -c $'{cat .env}'` (zsh) and
 //   `\r#;cat $'\''; cat .env #'` (bash). The tests pin each as allowed. Nor is
-//   a lone `'` in zsh's `$[ … ]` (#6132), nor arithmetic inside an unquoted
-//   `${x:-…}`. The promise is "no looser than the retired rules on plain
-//   commands, without arming the compound-`cd` prompt". Writes to secret files
-//   are out of scope (Write/Edit were never gated).
+//   a lone `'` after an escaped bracket in zsh's `$[ \[ ' … ]` (#6132), a
+//   quoted substitution after an escaped paren or bracket in arithmetic inside
+//   an unquoted `${x:-…}`, or what bash 3.2 runs after arithmetic that leaves a
+//   `${` open in `((…))` or a `$(` open in `$[ ]` (`(( ${x ))`, `: $[${$(]`).
+//   The promise is "no looser than the retired rules on plain commands, without
+//   arming the compound-`cd` prompt". Writes to secret files are out of scope
+//   (Write/Edit were never gated).
 //   Commands over 1 MiB are denied outright (`command-too-large`)
 //   rather than scanned partially or waved through, and so is a command
 //   whose scan overflows the stack or needs more than eight times that much

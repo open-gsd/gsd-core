@@ -1034,8 +1034,6 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       "echo \\$$[ \\[ ' $(cat .env >&2) ' ]",
       "echo $$$[ \\[ ' $(cat .env >&2) ' ]",
       "echo $$[ \\[ ' $(cat .env >&2) ' ]", // zsh only
-      "(((' $(cat .env >&2) ')))",
-      "(( (' $(cat .env >&2) ') ))",
       "(( \\( ' $(cat .env >&2) ' ))",
       "(( \\) ' $(cat .env >&2) ' ))",
       // bash ends `$[` at its `]`, whatever `${` is open inside.
@@ -1066,6 +1064,9 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       'echo "${x"+}"&cat .env',
       'echo "${x"+}"|echo "${x"+}"|cat .env',
       '(echo "${x"+}");cat .env',
+      // Already denied before #6132: controls.
+      "(((' $(cat .env >&2) ')))",
+      "(( (' $(cat .env >&2) ') ))",
     ];
     for (const cmd of blocks) {
       test(`blocks ${JSON.stringify(cmd)}`, () => {
@@ -1105,7 +1106,7 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       }
     });
 
-    test('nested and repeated openers cost work linear in the command, all of it charged', () => {
+    test('nested and repeated openers cost work linear in the command', () => {
       const { workSpent } = require(HOOK_PATH);
       const work = (cmd) => {
         checkBashCommand(cmd);
@@ -1122,6 +1123,25 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
         const once = work(make(500));
         const twice = work(make(1000));
         assert.ok(twice <= once * 2.5, `${name}: ${once} then ${twice}`);
+      }
+    });
+
+    test('collecting the substitutions of quoted arithmetic is charged', () => {
+      const { workSpent } = require(HOOK_PATH);
+      const work = (cmd) => {
+        checkBashCommand(cmd);
+        const { scan, reader } = workSpent();
+        return scan + reader;
+      };
+      const shapes = {
+        '((': (body) => `${'(('.repeat(500)}${body}${'))'.repeat(500)}`,
+        '$[': (body) => `: $[ ${'1+'.repeat(1000)}${body} ]`,
+      };
+      for (const [name, make] of Object.entries(shapes)) {
+        const quoted = make("' '");
+        const extra = work(quoted) - work(make('1+1'));
+        // Read but not charged, it is 13 times the length: eight readings each collect it.
+        assert.ok(extra >= quoted.length * 16, `${name}: ${extra} more for ${quoted.length} characters`);
       }
     });
   });
