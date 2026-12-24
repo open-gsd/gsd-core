@@ -8832,6 +8832,132 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       assert.match(after, /\| 4\. gsdexample-0-end \|/);
     });
 
+    // Only a fenced example with a phase table's column changes how the phase table is chosen.
+    const table = (header, row, delimiter = true) => [header, ...(delimiter ? [header.replace(/[^|]+/g, '---')] : []), row, ''];
+    const SH = fenced(['npm test'], '```sh');
+    const REQ = table('| Requirement | Phase | Status |', '| REQ-1 | 3 | Pending |');
+    const REAL = table('| Phase | Status |', '| 3. P3 | Planned |');
+    const versionExample = fenced(table('| Version | Status |', '| v1.0 | Shipped |'));
+    const phaseDoc = (progress, ticked, ...blocks) => build([
+      ...(ticked ? ['- [x] **Phase 3: P3**', ''] : []), '### Phase 3: P3', '**Goal**: g', '', ...(progress ? ['## Progress', ''] : []), ...blocks.flat(),
+    ]);
+    function outcome(roadmap, command) {
+      writeProject(tmpDir, { roadmap }, { completeFirst: true });
+      const record = run('roadmap analyze').roadmap_record ?? null;
+      run(command);
+      return { record, after: fs.readFileSync(roadmapFile(), 'utf-8'), recordAfter: run('roadmap analyze').roadmap_record ?? null };
+    }
+
+    for (const command of ['roadmap update-plan-progress 3', 'phase complete 3']) {
+      for (const [section, progress] of [['under Progress', true], ['with no Progress section', false]]) {
+        for (const [name, real] of [
+          ['Wave, Phase and Status', table('| Wave | Phase | Status |', '| 1 | 3. P3 | Planned |')],
+          ['Status and Phase', table('| Status | Phase |', '| Planned | 3. P3 |')],
+          ['Milestone, Wave, Phase and Status', table('| Milestone | Wave | Phase | Status |', '| v1.1 | 1 | 3. P3 | Planned |')],
+        ]) {
+          for (const ticked of [false, true]) {
+            test(`${command} treats a ${name} table beside a fenced shell block as without it, ${section}, ${ticked ? 'ticked' : 'no entry'}`, () => {
+              const plain = outcome(phaseDoc(progress, ticked, real), command);
+              const beside = outcome(phaseDoc(progress, ticked, SH, real), command);
+              assert.equal(beside.after.replace(`${SH.join('\n')}\n`, ''), plain.after);
+              assert.deepEqual([beside.record, beside.recordAfter], [plain.record, plain.recordAfter]);
+              if (ticked && name !== 'Status and Phase') assert.deepEqual(beside.record, { 3: false });
+            });
+          }
+        }
+
+        test(`${command} and roadmap_record take no table without a delimiter row beside a shell block, ${section}`, () => {
+          const block = [...SH, ...table('| Phase | Status |', '| 3. P3 | Planned |', false)];
+          const out = outcome(phaseDoc(progress, true, block), command);
+          assert.equal(out.record, null);
+          assert.ok(out.after.includes(block.join('\n')));
+        });
+
+        test(`${command} completes the phase table below a requirements table and a fenced Version example, ${section}`, () => {
+          const out = outcome(phaseDoc(progress, false, versionExample, REQ, REAL), command);
+          assert.ok(out.after.includes([...versionExample, ...REQ].join('\n')));
+          assert.match(out.after, /\| 3\. P3 \| Complete *\|/);
+          assert.deepEqual(out.recordAfter, { 3: true });
+        });
+
+        for (const [name, tables] of [
+          ['a Phase and Goal table and a requirements table', [table('| Phase | Goal |', '| 3. P3 | g |'), REQ]],
+          ['a phase table inside an HTML comment', [['<!--'], REAL, ['-->', '']]],
+        ]) {
+          test(`${command} writes no table for ${name} beside a fenced Plans example, ${section}`, () => {
+            const block = [...plansExample, ...tables.flat()];
+            const out = outcome(phaseDoc(progress, false, block), command);
+            assert.ok(out.after.includes(block.join('\n')), out.after);
+            assert.deepEqual([out.record ?? {}, out.recordAfter ?? {}], [{}, {}]);
+          });
+        }
+
+        test(`${command} writes only the phase table between a fenced Plans example and a requirements table, ${section}`, () => {
+          const out = outcome(phaseDoc(progress, false, plansExample, REAL, REQ), command);
+          assert.ok(out.after.includes(plansExample.join('\n')));
+          assert.ok(out.after.includes(REQ.join('\n')));
+          assert.match(out.after, /\| 3\. P3 \| Complete *\|/);
+          assert.deepEqual(out.recordAfter, { 3: true });
+        });
+
+        test(`${command} and roadmap_record agree with a fenced example outside the milestone, ${section}`, () => {
+          const roadmap = `${phaseDoc(progress, false, REAL)}\n## Backlog\n\n${plansExample.join('\n')}`;
+          const out = outcome(roadmap, command);
+          assert.ok(out.after.includes(plansExample.join('\n')));
+          assert.match(out.after, /\| 3\. P3 \| Complete *\|/);
+          assert.deepEqual([out.record, out.recordAfter], [{ 3: false }, { 3: true }]);
+        });
+      }
+    }
+
+    test('phase complete reports the missing row of a table with no Plans column beside a fenced Plans example', () => {
+      const other = table('| Phase | Status |', '| 2. P2 | Planned |');
+      writeProject(tmpDir, { roadmap: phaseDoc(true, false, plansExample, other) }, { completeFirst: true });
+      assert.match(run('phase complete 3').warnings.join('\n'), /has no row for phase 3 and has no `Plans Complete`/);
+    });
+
+    const planEntry = ['- [ ] **Phase 3: P3**', '  - [ ] 03-01-PLAN.md'];
+    const planDetail = ['### Phase 3: P3', '**Goal**: g', '**Plans:** 1 plan', ''];
+    for (const [name, rows] of [['with a row of its own', ['Plans:', '- [ ] 03-01-PLAN.md', '']], ['with no row of its own', []]]) {
+      test(`update-plan-progress leaves the rows of a fenced entry, ${name}`, () => {
+        const roadmap = build([...fenced(planEntry), '- [ ] **Phase 3: P3**', '', ...planDetail, ...rows]);
+        const { after } = runKeeping(roadmap, fenced(planEntry), 'roadmap update-plan-progress 3');
+        assert.match(after.replace(fenced(planEntry).join('\n'), ''), /^- \[x\] 03-01-PLAN\.md/m);
+      });
+    }
+
+    test('update-plan-progress ticks a row under the entry below a fenced example nested in it', () => {
+      const roadmap = build(['- [ ] **Phase 3: P3**', '  ```text', '  example', '  ```', '  - [ ] 03-01-PLAN.md', '', ...planDetail]);
+      writeProject(tmpDir, { roadmap }, { completeFirst: true });
+      run('roadmap update-plan-progress 3');
+      assert.match(fs.readFileSync(roadmapFile(), 'utf-8'), /^ {2}- \[x\] 03-01-PLAN\.md/m);
+    });
+
+    for (const [name, lines] of [['heading', planDetail], ['checklist entry', ['- [ ] **Phase 3: P3**']]]) {
+      test(`update-plan-progress reports missing details for a phase that is only a fenced ${name}`, () => {
+        const roadmap = build(fenced(lines));
+        writeProject(tmpDir, { roadmap }, { completeFirst: true });
+        assert.equal(run('roadmap update-plan-progress 3').reason, 'missing_phase_details');
+        assert.equal(fs.readFileSync(roadmapFile(), 'utf-8'), roadmap);
+      });
+    }
+
+    test('property: a fenced shell block beside no phase-table example changes neither the record nor the written rows', () => {
+      const fc = require('./helpers/fast-check-setup.cjs');
+      const block = fc.constantFrom(
+        table('| Wave | Phase | Status |', '| 1 | 3. P3 | Planned |'), table('| Status | Phase |', '| Planned | 3. P3 |'),
+        table('| Phase | Status |', '| 3. P3 | Planned |', false), REAL, REQ, ['## Progress', ''], ['text', ''],
+        fenced(table('| Wave | Owner |', '| 1 | a |')),
+      );
+      fc.assert(fc.property(fc.array(block, { maxLength: 4 }), fc.nat(), fc.boolean(), (blocks, at, ticked) => {
+        const cut = at % (blocks.length + 1);
+        const plain = outcome(phaseDoc(false, ticked, ...blocks), 'roadmap update-plan-progress 3');
+        const beside = outcome(phaseDoc(false, ticked, ...blocks.slice(0, cut), SH, ...blocks.slice(cut)), 'roadmap update-plan-progress 3');
+        const rows = (text) => splitLines(text).filter((line) => line.startsWith('|'));
+        assert.deepEqual([beside.record, beside.recordAfter, rows(beside.after)], [plain.record, plain.recordAfter, rows(plain.after)]);
+      }), { numRuns: 12 });
+    });
+
     test('property: a text without a fence is edited from the Plans header, else from the start of the slice', () => {
       const fc = require('./helpers/fast-check-setup.cjs');
       const { editProgressTableSlice } = require('../gsd-core/bin/lib/roadmap.cjs');
