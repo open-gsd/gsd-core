@@ -1,10 +1,10 @@
 'use strict';
 
-/** Whether the flags of an `open` call can only read. Read by `./raw-state-write.cjs`. */
+/** Whether the flags of an `open` call can only read. Read by `./write.cjs`. */
 
 const ts = require('typescript');
-const { unwrap, operatorOf, memberOf } = require('./raw-state-bindings.cjs');
-const { sourcesOf } = require('./raw-state-callees.cjs');
+const { unwrap, operatorOf, memberOf } = require('./bindings.cjs');
+const { sourcesOf } = require('./callees.cjs');
 
 // `fs.constants` names that do not create, truncate or open for writing.
 const HARMLESS = new Set([

@@ -67,7 +67,7 @@ same helper.
 (`writeStateMd` requiring a `StateTransaction`) plus the existing terminal Axis-2 guard
 (`findRawStateWrites` / `targetsStatePath`, `scripts/lint-state-write-path-drift.cjs`),
 extended. Its scan surface is declared (§ Scan surface). Axis 2 reads the syntax tree (#5279,
-`scripts/lib/raw-state-write.cjs`): a target whose value is known is judged by that value, a target that is
+`scripts/raw-state-write/`, outside `scripts/lib/` because that folder is shipped to users): a target whose value is known is judged by that value, a target that is
 unknown on some path is reported when the call as written names the state path, a file it cannot parse or finish
 is reported, and what it does not follow (class members and values passed between functions or files among
 them) is listed in the guard's header.
@@ -181,7 +181,7 @@ inflates the "N found by the guard" census, so it is **excluded**.
 
 | Concern | Owner | Guard | Scan surface | Status |
 |---|---|---|---|---|
-| No raw STATE.md write outside the seam | `writeStateMd` requires `StateTransaction` (type) | `findRawStateWrites` (Axis 2, terminal), `targetsStatePath` in `scripts/lint-state-write-path-drift.cjs`; analysis in `scripts/lib/raw-state-write.cjs` | authored (above) | Enforced (extended here) |
+| No raw STATE.md write outside the seam | `writeStateMd` requires `StateTransaction` (type) | `findRawStateWrites` (Axis 2, terminal), `targetsStatePath` in `scripts/lint-state-write-path-drift.cjs`; analysis in `scripts/raw-state-write/` | authored (above) | Enforced (extended here) |
 | Composition not re-assembled | `syncAndPreserveStateMd` | `findCompositionBypasses` (terminal, #3871) | `src/**` | Enforced |
 | Completion-ratio re-derivation | ADR-3180 §7.6 kernel/discriminator | `lint-completion-ratio-drift.cjs` (**inherited**; §7.6 rules 1–2) | `src/**` | Enforced |
 | Bounded mutation (declared scope) | verifying executor | positive-control test (drives it red) | n/a (test) | Required — Phase 2 |

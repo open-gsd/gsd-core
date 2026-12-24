@@ -2,11 +2,11 @@
 
 /**
  * What an object, array, Map or Set holds, key by key. Methods of the judge in
- * `./raw-state-write.cjs`, which mixes them in.
+ * `./write.cjs`, which mixes them in.
  */
 
 const ts = require('typescript');
-const { unwrap, operatorOf, propertyKey, memberOf, EITHER_SIDE } = require('./raw-state-bindings.cjs');
+const { unwrap, operatorOf, propertyKey, memberOf, EITHER_SIDE } = require('./bindings.cjs');
 
 class Containers {
   /** `{ key, term, map }` for everything `term` holds; a null key is an unknown one. */

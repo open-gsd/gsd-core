@@ -2,7 +2,7 @@
 
 /**
  * What a string expression can be: the known END of the string plus whether that
- * end is the whole string. Read by `./raw-state-write.cjs`.
+ * end is the whole string. Read by `./write.cjs`.
  */
 
 const KEPT_CHARS = 64;

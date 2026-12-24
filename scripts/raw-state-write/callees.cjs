@@ -2,11 +2,11 @@
 
 /**
  * Which function a call goes by: an `fs` write, a `path` helper or a function of
- * the file, through imports and aliases. Read by `./raw-state-write.cjs`.
+ * the file, through imports and aliases. Read by `./write.cjs`.
  */
 
 const ts = require('typescript');
-const { unwrap, operatorOf, memberOf, moduleOf, EITHER_SIDE } = require('./raw-state-bindings.cjs');
+const { unwrap, operatorOf, memberOf, moduleOf, EITHER_SIDE } = require('./bindings.cjs');
 
 // Method name (without `Sync`) -> index of the argument that is written to.
 const TARGET_ARGUMENT = new Map([

@@ -68,8 +68,9 @@
  *   make this unrepresentable — Node's `fs` module is always one `import`
  *   away — so this axis stays unratcheted: any occurrence is a violation.
  *
- *   `./lib/raw-state-write.cjs` reads each file with the TypeScript parser (no
- *   type checker). Calls are matched by method name, however they are spelled
+ *   `./raw-state-write/write.cjs` reads each file with the TypeScript parser (no
+ *   type checker). It is outside `lib/` because the installer copies `lib/` into
+ *   users' installs, which have no `typescript`. Calls are matched by method name, however they are spelled
  *   or aliased; a name imported or required from a relative path is a function
  *   of the project, not one of them. The target is followed through the
  *   variables, containers, `path` helpers and functions of that file. A value
@@ -164,7 +165,7 @@
 
 const path = require('node:path');
 const { scanTree, sanitizeForReport } = require('./lib/drift-scan.cjs');
-const { findRawWrites, canBeStatePath } = require('./lib/raw-state-write.cjs');
+const { findRawWrites, canBeStatePath } = require('./raw-state-write/write.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -586,7 +587,7 @@ function findUnstrippedContentWrites(rel, text) {
 // AXIS 2 (§8.6, retained; syntax-tree pass, #5279). The type system (ADR-3473
 // §8.6's `StateTransaction` constructors) cannot close a call site that skips
 // the seam functions entirely and reaches for Node's `fs` module; the analysis
-// of which calls do that lives in `./lib/raw-state-write.cjs`.
+// of which calls do that lives in `./raw-state-write/write.cjs`.
 const RAW_WRITE_REASONS = Object.freeze({
   state: REASON.RAW_STATE_WRITE,
   unparsed: REASON.RAW_STATE_WRITE_UNPARSED,

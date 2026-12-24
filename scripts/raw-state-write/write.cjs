@@ -25,7 +25,7 @@ const {
   literalKey,
   memberOf,
   functionAround,
-} = require('./raw-state-bindings.cjs');
+} = require('./bindings.cjs');
 const {
   text,
   UNKNOWN,
@@ -42,10 +42,10 @@ const {
   joinEnd,
   basename,
   kept,
-} = require('./raw-state-values.cjs');
-const { Callees, TARGET_ARGUMENT, fsName } = require('./raw-state-callees.cjs');
-const { opensForReading } = require('./raw-state-flags.cjs');
-const { Containers } = require('./raw-state-containers.cjs');
+} = require('./values.cjs');
+const { Callees, TARGET_ARGUMENT, fsName } = require('./callees.cjs');
+const { opensForReading } = require('./flags.cjs');
+const { Containers } = require('./containers.cjs');
 
 const WORK_LIMIT = 2_000_000;
 // `fs` calls that give back content or other names, not the path they were given.

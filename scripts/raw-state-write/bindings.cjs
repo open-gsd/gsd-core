@@ -2,7 +2,7 @@
 
 /**
  * The names of one TypeScript source file and which of its assignments can
- * reach a use of a name. Read by `./raw-state-write.cjs`.
+ * reach a use of a name. Read by `./write.cjs`.
  */
 
 const ts = require('typescript');
