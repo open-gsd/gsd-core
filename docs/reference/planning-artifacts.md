@@ -226,7 +226,7 @@ See [PLAN.md schema](plan-md.md) for the full field reference.
 ```yaml
 actuals:
   tokens: 74000    # chars/4 over the diff + the files each task read + the verification output
-  basis: touched   # names that scope; without it the sample is ignored
+  basis: touched   # only if tokens counts all three parts, else leave it out; without it the sample is ignored
   tasks: 5
   commits: 7
 ```
