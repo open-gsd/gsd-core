@@ -2236,9 +2236,9 @@ describe('maskFences / editOutsideFences (#5460)', () => {
 
 // #7265: the one same-length view roadmap scans read.
 describe('blankFencedCode', () => {
-  const { blankFencedCode, closedFencesOutsideComments } = require('../gsd-core/bin/lib/markdown-table.cjs');
+  const { blankFencedCode, closedFencesOutsideComments, maskExamples } = require('../gsd-core/bin/lib/markdown-table.cjs');
   const line = fc.oneof(
-    fc.constantFrom('```', '~~~', '````', '```js', '``` a`b', '  ```', '    ```', '<!--', '-->', '# Heading', '- [ ] x', ''),
+    fc.constantFrom('```', '~~~', '````', '```js', '``` a`b', '  ```', '    ```', '- ```', '1. ~~~', '``` -->', '<!--', '-->', '# Heading', '- [ ] x', ''),
     fc.string({ maxLength: 12 }).filter((l) => !l.includes('\n') && !l.includes('\r')),
   );
   const blank = (l) => l.replace(/[^\r]/g, ' ');
@@ -2290,7 +2290,41 @@ describe('blankFencedCode', () => {
       const lines = ['<!--', '```', '-->', '```', 'x', '```', '# below'];
       assert.equal(view(lines), hidden(lines, 1, 3, 4, 5));
     });
+
+    test(`only the run of a commented delimiter line is hidden, so a comment end stays: ${name}`, () => {
+      const lines = ['<!--', '``` -->', '```', 'x', '```'];
+      assert.equal(view(lines).split(eol)[1], '    -->');
+    });
+
+    test(`a fence opened on a list line closes with its own closer: ${name}`, () => {
+      const lines = ['- ```sh', '  npm test', '  ```', '# between', '```', 'x', '```'];
+      assert.equal(view(lines), hidden(lines, 0, 1, 2, 4, 5, 6));
+    });
+
+    test(`a list fence with a line left of the item hides none of its own lines: ${name}`, () => {
+      const lines = ['- ```sh', 'npm test', '```'];
+      assert.equal(view(lines), lines.join(eol));
+    });
+
+    test(`the placeholder line keeps the indent of the fence: ${name}`, () => {
+      for (const indent of ['  ', '\t', '']) {
+        const content = ['a', `${indent}\`\`\``, 'x', `${indent}\`\`\``, 'b'].join(eol);
+        const mask = maskExamples(content);
+        // A tab-indented run opens no fence; nothing is masked then.
+        if (indent !== '\t') assert.ok(mask.masked.split(eol)[1].startsWith(`${indent}{gsd-masked-fence-`), mask.masked);
+        assert.equal(mask.restore(mask.masked), content);
+      }
+    });
   }
+
+  test('property: mask then restore without an edit is the identity', () => {
+    fc.assert(fc.property(fc.array(line, { maxLength: 14 }), fc.boolean(), (lines, crlf) => {
+      const content = lines.join(crlf ? '\r\n' : '\n');
+      const mask = maskExamples(content);
+      assert.equal(mask.restore(mask.masked), content);
+      assert.equal(mask.reveal(mask.masked), content);
+    }));
+  });
 
   test('a non-string input gives an empty string', () => {
     assert.equal(blankFencedCode(undefined), '');

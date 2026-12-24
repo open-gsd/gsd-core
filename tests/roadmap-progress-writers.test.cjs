@@ -457,4 +457,94 @@ describe('#7265 CLI writers leave fenced examples as they are', () => {
       assert.deepEqual(output.phases.map((p) => Number(p.number)), [3, 4]);
     });
   }
+
+  // A fence opened on a list line: its closer must not pair with the next fence and hide the phase between them.
+  const listFence = (marker) => [
+    '# Roadmap', '', '## v1.1 Now', '',
+    '### Phase 3: P3', '**Goal**: g', '',
+    `${marker}\`\`\`sh`, `${' '.repeat(marker.length)}npm test`, `${' '.repeat(marker.length)}\`\`\``, '',
+    '### Phase 4: P4', '**Goal**: h', '',
+    '```sh', 'ls', '```', '',
+    '## Progress', '',
+    table(rowsOf([3, 'P3'], [4, 'P4'])),
+  ].join('\n');
+
+  for (const marker of ['- ', '1. ']) {
+    for (const eol of ['\n', '\r\n']) {
+      const label = `list fence "${marker}" (${eol === '\n' ? 'LF' : 'CRLF'})`;
+
+      test(`roadmap analyze, ${label}: the phase below it is listed and recorded`, () => {
+        const { output } = write(listFence(marker), 'roadmap analyze', eol);
+        assert.deepEqual(output.phases.map((p) => p.number), ['3', '4']);
+        assert.deepEqual(output.roadmap_record, { 3: false, 4: false });
+      });
+
+      test(`phase add, ${label}: the number below it is in use`, () => {
+        const { output } = write(listFence(marker), 'phase add Gamma', eol);
+        assert.equal(output.phase_number, 5);
+      });
+
+      test(`milestone complete, ${label}: the unstarted phase below it refuses`, () => {
+        finishedPhase(3);
+        fs.writeFileSync(roadmapFile(), listFence(marker).replace(/\n/g, eol));
+        const result = runGsdTools('milestone complete v1.1 --dry-run', dir);
+        assert.ok(!result.success);
+        assert.match(result.error, /unstarted phase/);
+      });
+    }
+  }
+
+  // The fields of a phase's own section are read from the original text, code block or not.
+  const fencedFields = ['# Roadmap', '', '## v1.1 Now', '', '- [ ] **Phase 3: P3**', '', '### Phase 3: P3', '', '```', '**Mode:** mvp', '**Goal**: Fenced goal', '**Depends on**: Nothing', '**Requirements**: REQ-01', '```', '', '## Progress', '', table(rowsOf([3, 'P3']))].join('\n');
+
+  test('phase mvp-mode reads Mode from a code block of the section', () => {
+    const { output } = write(fencedFields, 'phase mvp-mode 3', '\n');
+    assert.equal(output.roadmap_mode, 'mvp');
+  });
+
+  test('init verify-work reads Mode from a code block of the section', () => {
+    finishedPhase(3);
+    const { output } = write(fencedFields, 'init verify-work 3', '\n');
+    assert.ok(JSON.stringify(output).includes('mvp-uat-framing'));
+  });
+
+  test('init manager reads goal and depends_on from a code block of the section', () => {
+    const { output } = write(fencedFields, 'init manager', '\n');
+    assert.equal(output.phases[0].goal, 'Fenced goal');
+    assert.equal(output.phases[0].depends_on, 'Nothing');
+  });
+
+  test('phase complete ticks a requirement named in a code block of the section', () => {
+    finishedPhase(3);
+    const requirements = path.join(dir, '.planning', 'REQUIREMENTS.md');
+    fs.writeFileSync(requirements, '# Requirements\n\n- [ ] **REQ-01**: thing\n');
+    write(fencedFields, 'phase complete 3', '\n');
+    assert.match(fs.readFileSync(requirements, 'utf-8'), /- \[x\] \*\*REQ-01\*\*/);
+  });
+
+  test('phase complete shows no placeholder', () => {
+    finishedPhase(3);
+    fs.writeFileSync(path.join(dir, '.planning', 'REQUIREMENTS.md'), '# Requirements\n\n- [ ] **REQ-01**: thing\n');
+    const content = fencedFields.replace('```\n**Mode:**', '**Requirements**: Deferred\n```\n**Mode:**');
+    const { output } = write(content, 'phase complete 3', '\n');
+    assert.ok(!JSON.stringify(output).includes('gsd-masked-fence'), JSON.stringify(output));
+  });
+
+  test('phase add takes a description that holds the placeholder text', () => {
+    const { after } = write(exampleFirst([3, 4]), 'phase add {gsd-masked-fence-0-0}', '\n');
+    assert.ok(after.includes('**Phase 5: {gsd-masked-fence-0-0}**'), after);
+    assert.equal(after.split('```markdown').length, 2);
+  });
+
+  test('a delimiter line that also ends a comment keeps the end', () => {
+    const content = exampleFirst([3], { status: 'Complete' }).replace(EXAMPLE, `<!--\n\`\`\`\nold\n\`\`\` -->\n\n${EXAMPLE}`);
+    const { output } = write(content, 'roadmap analyze', '\n');
+    assert.deepEqual(output.roadmap_record, { 3: true });
+  });
+
+  test('roadmap upgrade plans no edit for a fenced example heading', () => {
+    const content = '# Roadmap\n\n## v1.0 Now\n\n```\n### Phase 9: Example\n```\n\n### Phase 1: A\n**Goal**: g\n';
+    const { output } = write(content, 'roadmap upgrade --convention milestone-prefixed', '\n');
+    assert.deepEqual(output.roadmapEdits.map((e) => e.to), ['### Phase 1-01: A']);
+  });
 });
