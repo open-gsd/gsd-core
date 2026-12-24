@@ -748,7 +748,7 @@ function createBatch(
 const VALID_STATUSES: ReadonlySet<string> = new Set(['pending', 'complete', 'failed', 'blocked']);
 const SAFE_BATCH_ID_RE = /^[0-9a-zA-Z-]+$/;
 
-function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatchManifest> {
+function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatchManifest> | FieldFailure {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, reason: `BATCH.json for batch ${batchId} is not a JSON object` };
   }
@@ -772,7 +772,7 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
   if (hasModes(optionsValue)) {
     const modes = validateBatchModes(optionsValue.modes);
     if (!modes.ok) {
-      return { ok: false, reason: `BATCH.json for batch ${batchId} has an invalid ${MODES_FIELD} field: ${modes.reason}`, field: MODES_FIELD } as Result<QuickBatchManifest>;
+      return { ok: false, reason: `BATCH.json for batch ${batchId} has an invalid ${MODES_FIELD} field: ${modes.reason}`, field: MODES_FIELD };
     }
   }
   if (obj.base_revision !== null && obj.base_revision !== undefined && typeof obj.base_revision !== 'string') {
@@ -1047,7 +1047,7 @@ function findBatchScope(ctx: ProjectContext, batchId: string): Result<string | n
   const own = resolveEnvWorkstream();
   if (fs.existsSync(batchManifestPath(ctx, batchId, own))) return { ok: true, value: own };
 
-  const others = [null, ...listAvailableWorkstreams(ctx).filter(isPlanningSegment).sort()]
+  const others = [null, ...listAvailableWorkstreams(ctx, planningDir(ctx, null)).filter(isPlanningSegment).sort()]
     .filter((ws) => ws !== own && fs.existsSync(batchManifestPath(ctx, batchId, ws)));
   if (others.length === 0) return { ok: true, value: own }; // the load reports it as missing
   const access = rootAccess(ctx);
@@ -1068,7 +1068,7 @@ function findBatchScope(ctx: ProjectContext, batchId: string): Result<string | n
 }
 
 /** `loadBatch` in one scope; `batchId` has passed `findBatchScope`. */
-function loadBatchIn(ctx: ProjectContext, batchId: string, ws: string | null): Result<QuickBatchManifest> {
+function loadBatchIn(ctx: ProjectContext, batchId: string, ws: string | null): Result<QuickBatchManifest> | FieldFailure {
   const manifestPath = batchManifestPath(ctx, batchId, ws);
   let raw: string;
   try {
