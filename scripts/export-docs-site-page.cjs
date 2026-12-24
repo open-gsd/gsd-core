@@ -538,7 +538,8 @@ function relink(node, page, hasElement = false, above = 1) {
  * and with each such heading as the site's tools rewrite it, before they parse,
  * into `<h2 id>`, its text and `</h2>`. `refused` is a heading those tools
  * would not rewrite that way: one they count as code or as a comment, or one
- * whose text holds `{#`, where they take the id to start.
+ * whose text holds `{#`, where they take the id to start, or `{/*`, which they
+ * may take for a comment.
  */
 function siteForms(written) {
   const bare = [];
@@ -552,6 +553,7 @@ function siteForms(written) {
       const [, marks, text, id] = heading;
       if (fence || comment) refused ??= { line: i + 1, target: 'heading the site would not read' };
       if (/\{\s*#/.test(text)) refused ??= { line: i + 1, target: 'heading text with "{#", which the site takes for the id' };
+      if (text.includes('{/*')) refused ??= { line: i + 1, target: 'heading text with "{/*", which the site may take for a comment' };
       bare.push(`${marks} ${text}`);
       tagged.push(`<h${marks.length} id="${id}">`, text, `</h${marks.length}>`);
       return;

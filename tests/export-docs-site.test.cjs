@@ -428,6 +428,14 @@ describe('headings on the site', () => {
     }
   });
 
+  test('a heading that shows the start of a comment is refused', () => {
+    // The site pairs backticks its own way, so it may take one in a code span for a comment.
+    for (const markdown of ['## The \\` key and `{/*`', '## \\` `{/*`\n\n## next', '## <b title="{/*">y</b>']) {
+      assert.deepEqual(reasons(convert(markdown).violations), ['unsafe_output'], markdown);
+    }
+    assert.deepEqual(convert('## a {/* b').violations, []);
+  });
+
   test('emphasis after a brace and a slash opens no comment', () => {
     for (const markdown of ['*{/*\n\n## b', '*a {/* b*\n\n## c', '**{/**\n\n## b']) {
       assert.deepEqual(convert(markdown).violations, [], markdown);
