@@ -3,7 +3,8 @@
 // The config files hold the search API keys (#7417). What is checked, in the files listed below and no others:
 // - WORKFLOWS read through `config-get --all`, which masks keys, and no line is a bare `cat` of the config path.
 // - COMMANDS read through `config-get --all` and do not tell the model to Read `{planning_root}/config.json`.
-// - FRAGMENTS read `mempalace.*` keys through `config-get` and do not say to read `.planning/config.json`.
+// - FRAGMENTS read `mempalace.*` keys through `config-get`, do not say to read `.planning/config.json`, and have no
+//   `{phase_dir}` in a fence: a directory name pasted into shell text can run a command.
 // - FORENSICS reads through `config-get --all`, removes keys from the whole report, which can become a GitHub issue,
 //   and does not list the config file as a file to read.
 // - SETTINGS_PAGES and FRAGMENTS carry the workstream argument on every `gsd_run` config-get, config-set,
@@ -42,6 +43,16 @@ function everyCommandCarriesWs(text) {
   return true;
 }
 
+// True when no fenced line holds the `{phase_dir}` placeholder.
+function noPhaseDirInFence(text) {
+  let fenced = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^[ \t]*```/.test(line)) fenced = !fenced;
+    else if (fenced && line.includes('{phase_dir}')) return false;
+  }
+  return true;
+}
+
 module.exports = {
   id: 'config-printout-masked',
   issue: '#7417',
@@ -60,7 +71,8 @@ module.exports = {
       ctx.doc(`capabilities/mempalace/fragments/${name}.md`)
         .has(/gsd_run query config-get "mempalace\./, 'the config gate must read each setting through config-get, which merges root and workstream')
         .satisfies((text) => !/Read `\.planning\/config\.json`/.test(text), 'the config file must not be opened to read the gate')
-        .satisfies(everyCommandCarriesWs, 'every config read must carry the workstream argument');
+        .satisfies(everyCommandCarriesWs, 'every config read must carry the workstream argument')
+        .satisfies(noPhaseDirInFence, 'the phase directory must not be pasted into a shell fence');
     }
     for (const name of SETTINGS_PAGES) {
       ctx.doc(`gsd-core/workflows/${name}.md`)
