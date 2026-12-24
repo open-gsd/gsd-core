@@ -32,6 +32,7 @@ const { runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { span } = require('./helpers/doc-bash-span.cjs');
 const { LOOP_HOST_CONTRACT } = require('../gsd-core/bin/lib/loop-host-contract.cjs');
+const { agentCalls } = require('../scripts/static-checks/text-contracts/model-routing-spawn-threading.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const REVIEW_WORKFLOW = path.join(ROOT, 'gsd-core', 'workflows', 'code-review.md');
@@ -299,5 +300,83 @@ describe('delivery of reviewer contributions inside code-review.md (#4790)', { s
       spawn.indexOf('${AGENT_SKILLS_REVIEWER}') !== -1 && spawn.indexOf('${AGENT_SKILLS_REVIEWER}') < spawn.indexOf('${REVIEWER_CONTRIBUTIONS}'),
       'agent_skills guidance is preserved and comes first',
     );
+  });
+});
+
+// ─── 5. every reviewer spawn (#6915) ────────────────────────────────────────
+
+const FIX_WORKFLOW = 'gsd-core/workflows/code-review-fix.md';
+const FIRST_PASS_WORKFLOW = 'gsd-core/workflows/code-review.md';
+// Never had the feature, and is not given it by #6915.
+const SPAWNS_WITHOUT_RULES = ['gsd-core/workflows/quick.md'];
+const RULES_BLOCK = `<capability_review_rules>\n${FRAGMENT}\n</capability_review_rules>`;
+
+const shippedText = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+const reviewerSpawns = (rel) => agentCalls(shippedText(rel)).filter((call) => call.includes('subagent_type="gsd-code-reviewer"'));
+
+/** Every shipped markdown file that spawns the built-in reviewer, repo-relative with forward slashes. */
+function reviewerSpawners() {
+  return ['agents', 'capabilities', 'commands', 'gsd-core'].flatMap((dir) => fs
+    .readdirSync(path.join(ROOT, dir), { recursive: true })
+    .filter((rel) => rel.endsWith('.md'))
+    .map((rel) => `${dir}/${rel.replace(/\\/g, '/')}`))
+    .filter((rel) => reviewerSpawns(rel).length > 0)
+    .sort();
+}
+
+/** The prompt a spawn hands over: its shipped template, expanded by bash with the given variables. */
+function expandPrompt(call, vars) {
+  const open = 'prompt="';
+  const template = call.slice(call.indexOf(open) + open.length, call.lastIndexOf('"'));
+  const seeds = Object.entries(vars).map(([name, value]) => `${name}='${value}'`);
+  const r = runHook('-c', [`${seeds.join('\n')}\nprintf '%s' "${template}"\n`], { interpreter: 'bash' });
+  assertSeamExit(assert, r, 0);
+  return r.stdout;
+}
+
+describe('every reviewer spawn carries the capability review rules (#6915)', { skip: skipUnless('bash') }, () => {
+  const VARS = {
+    REVIEW_DEPTH: 'standard',
+    PHASE_DIR: 'phase',
+    REVIEW_PATH: 'phase/01-REVIEW.md',
+    FILES_CONFIG: 'files:\n  - a.js',
+    AGENT_SKILLS_REVIEWER: 'PERSONA SKILLS',
+  };
+
+  test('the shipped files that spawn the reviewer are the known ones', () => {
+    assert.deepEqual(
+      reviewerSpawners(),
+      [FIX_WORKFLOW, FIRST_PASS_WORKFLOW, ...SPAWNS_WITHOUT_RULES].sort(),
+      'a new reviewer spawn must carry the capability review rules, or be named in SPAWNS_WITHOUT_RULES',
+    );
+  });
+
+  for (const rel of [FIRST_PASS_WORKFLOW, FIX_WORKFLOW]) {
+    test(`the reviewer prompt of ${rel} ends with the rules, once, after the persona skills`, () => {
+      const spawns = reviewerSpawns(rel);
+      assert.equal(spawns.length, 1);
+      const prompt = expandPrompt(spawns[0], { ...VARS, REVIEWER_CONTRIBUTIONS: RULES_BLOCK });
+      assert.ok(prompt.endsWith(`PERSONA SKILLS\n\n${RULES_BLOCK}`), prompt);
+      assert.equal(prompt.split(RULES_BLOCK).length - 1, 1, 'the block arrives exactly once');
+    });
+  }
+
+  test('without an active contribution the re-review prompt is unchanged, byte for byte', () => {
+    const [call] = reviewerSpawns(FIX_WORKFLOW);
+    assert.equal(expandPrompt(call, { ...VARS, REVIEWER_CONTRIBUTIONS: '' }), [
+      '',
+      '<config>',
+      'depth: standard',
+      'phase_dir: phase',
+      'review_path: phase/01-REVIEW.md',
+      'id_seed: {the id_seed echoed above; omit this line when empty}',
+      'files:',
+      '  - a.js',
+      '</config>',
+      '',
+      'Re-review the phase at standard depth. Write findings to phase/01-REVIEW.md.',
+      'Do NOT commit the output — the orchestrator handles that.',
+      'PERSONA SKILLS',
+    ].join('\n'));
   });
 });
