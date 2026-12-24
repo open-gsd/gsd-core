@@ -4,7 +4,7 @@
 - **Date:** 2026-12-21
 - **Issue:** [#6222](https://github.com/open-gsd/gsd-core/issues/6222) (first-slice tracker: [#7196](https://github.com/open-gsd/gsd-core/issues/7196))
 - **Supersedes:** no ADR.
-- **Related:** [ADR-4139](4139-compact-content-seam.md) (the step lives in `complete-milestone.md`'s eager spine; the +499 proxy-token growth is acknowledged via the `Emitted-Drift-Ack-Growth` trailer per ADR-3942 and the regenerated compact-content benchmark baseline).
+- **Related:** [ADR-4139](4139-compact-content-seam.md) (the step lives in `complete-milestone.md`'s eager spine; the +535 proxy-token growth is acknowledged via the `Emitted-Drift-Ack-Growth` trailer per ADR-3942 and the regenerated compact-content benchmark baseline).
 - **Owner rulings (2026-11-16, 2026-12-06, 2026-12-21):**
   - Ship the `workflow.security_audit_phase` key and the `/gsd-complete-milestone` reminder first, as the entire scope of the first slice.
   - The audit stays tool-agnostic: report "no audit tooling available" instead of fabricating results.
@@ -29,7 +29,7 @@ Issue #6222 asked for a final "Security Audit" roadmap phase gated by a `workflo
 
 ### 3. Tool-agnostic by construction
 
-The reminder suggests using whatever audit skill or tooling is installed and directs the agent to report "no audit tooling available" when nothing is — NEVER fabricating audit results. The evidence check is model judgment by design: a scripted evidence detector would overfit the step to tooling this decision deliberately leaves agnostic.
+When no audit evidence exists, the step instructs the agent to look for an installed audit skill or tool and to print "no audit tooling available" when there is none (owner ruling 2026-12-23), then shows an advisory warning that suggests using whatever audit skill or tooling is installed and NEVER fabricating audit results. The evidence check is model judgment by design: a scripted evidence detector would overfit the step to tooling this decision deliberately leaves agnostic.
 
 ### 4. Fails open to silence
 
@@ -39,7 +39,7 @@ The key read keeps the sibling `|| echo "false"` fallback, so a broken `gsd-tool
 
 - With the key `false` (default) or absent, nothing changes — zero behavior change for every existing project.
 - With the key on, the close gains one advisory banner; the close proceeds either way.
-- The step adds 499 proxy tokens to `complete-milestone.md`'s eager spine (14500 → 14999 off / 9425 → 9924 on; ADR-4139 boundary; baseline regenerated).
+- The step adds 535 proxy tokens to `complete-milestone.md`'s eager spine (15027 → 15562 off / 9952 → 10487 on; ADR-4139 boundary; baseline regenerated).
 - Audit evidence is the executing model's judgment; the reminder is advisory by design (see Decision 3).
 - Deferred until the reminder proves insufficient: the `/gsd-new-project` / `/gsd-new-milestone` question and the roadmapper-injected final "Security Audit" phase (tracked on #6222, per the owner ruling).
 
