@@ -4353,12 +4353,13 @@ describe('ADR-1016 phase 5a: closed-vocab set exports', () => {
     assert.strictEqual(VALID_COMMAND_STYLES.size, 2);
   });
 
-  test('VALID_HOOKS_SURFACES has exactly 8 values', () => {
+  test('VALID_HOOKS_SURFACES has exactly 9 values', () => {
     assert.ok(VALID_HOOKS_SURFACES instanceof Set);
-    for (const v of ['settings-json', 'codex-hooks-json', 'cursor-hooks-json', 'copilot-inline', 'cline-rules', 'kimi-hooks-toml', 'windsurf-hooks-json', 'none']) {
+    // 'antigravity-hooks-json' added #6648 — Antigravity's native named-hook hooks.json.
+    for (const v of ['settings-json', 'codex-hooks-json', 'cursor-hooks-json', 'copilot-inline', 'cline-rules', 'kimi-hooks-toml', 'windsurf-hooks-json', 'antigravity-hooks-json', 'none']) {
       assert.ok(VALID_HOOKS_SURFACES.has(v), 'VALID_HOOKS_SURFACES must contain "' + v + '"');
     }
-    assert.strictEqual(VALID_HOOKS_SURFACES.size, 8);
+    assert.strictEqual(VALID_HOOKS_SURFACES.size, 9);
   });
 
   test('VALID_HOOK_EVENTS has exactly 2 managed-hook dialects (claude/gemini)', () => {

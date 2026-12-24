@@ -221,7 +221,7 @@ const capabilities = {
         "commands"
       ],
       "commandStyle": "slash-hyphen",
-      "hooksSurface": "settings-json",
+      "hooksSurface": "antigravity-hooks-json",
       "hookEvents": "gemini",
       "sandboxTier": "none",
       "supportTier": 1,
@@ -6114,7 +6114,7 @@ const runtimes = {
         "commands"
       ],
       "commandStyle": "slash-hyphen",
-      "hooksSurface": "settings-json",
+      "hooksSurface": "antigravity-hooks-json",
       "hookEvents": "gemini",
       "sandboxTier": "none",
       "supportTier": 1,
