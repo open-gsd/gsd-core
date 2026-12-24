@@ -139,7 +139,8 @@ node gsd-tools.cjs state advance-plan
 # left byte-identical.
 
 # Record execution metrics: one row per phase and plan in ## Performance Metrics.
-# A repeat call for the same phase and plan updates that row.
+# A repeat call for the same phase and plan replaces that row, including the tasks
+# and files cells: a count left out of the call is written as "-".
 node gsd-tools.cjs state record-metric --phase N --plan M --duration Xmin [--tasks N] [--files N]
 
 # Recalculate progress bar
