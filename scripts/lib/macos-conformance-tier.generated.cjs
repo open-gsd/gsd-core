@@ -167,6 +167,7 @@ module.exports = {
   "tests/ingest-docs-dependency-cycles-6693.test.cjs",
   "tests/init-manager.test.cjs",
   "tests/init.test.cjs",
+  "tests/insert-phase-init-context.test.cjs",
   "tests/install-fs-adapter-seam.test.cjs",
   "tests/install-minimal-hooks.test.cjs",
   "tests/install-path-detection.test.cjs",
