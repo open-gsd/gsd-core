@@ -89,6 +89,29 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(evaluate(dispatch('gsd-planner', 'sonnet')).action, 'warn');
   });
 
+  // The TDD gate split (#4696) dispatches gsd-executor on the model of a gate key on purpose.
+  for (const gate of ['tdd-red', 'tdd-green-refactor']) {
+    test(`deny allows the ${gate} gate model of the executor`, (t) => {
+      const config = (model) => ({
+        ...ISSUE_CONFIG,
+        hooks: { agent_model_guard: 'deny' },
+        workflow: { tdd_mode: true },
+        model_overrides: { [`gsd-executor:${gate}`]: model },
+      });
+      setup(t, config('opus'));
+      assert.equal(evaluate(dispatch('gsd-executor', 'opus', WORKTREE)).action, 'allow');
+      assert.equal(evaluate(dispatch('gsd-executor', 'sonnet', WORKTREE)).action, 'allow');
+      const other = evaluate(dispatch('gsd-executor', 'haiku', WORKTREE));
+      assert.equal(other.action, 'block');
+      assert.deepEqual(other.expected, ['sonnet', 'opus']);
+      assert.equal(evaluate(dispatch('gsd-executor', null, WORKTREE)).action, 'block');
+      assert.equal(evaluate(dispatch('gsd-verifier', 'opus')).action, 'block', 'the gate keys are the executor\'s only');
+      setup(t, config('inherit'));
+      assert.equal(evaluate(dispatch('gsd-executor', null, WORKTREE)).action, 'allow');
+      assert.equal(evaluate(dispatch('gsd-executor', 'haiku', WORKTREE)).action, 'block');
+    });
+  }
+
   test('omitted model warns; unguarded tools are untouched', (t) => {
     setup(t);
     assert.equal(evaluate(dispatch('gsd-executor', null, WORKTREE)).action, 'warn');

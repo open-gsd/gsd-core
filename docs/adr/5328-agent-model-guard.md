@@ -101,3 +101,7 @@ Written 2026-12-01. [ADR-1411](1411-resolution-provenance.md) requires that a pr
 Written 2026-12-07 and amends the sweep of "Amendment (2026-11-30): carry reads and record corrections". It records the bound that Minor 8 of the maintainer review of [PR #6923](https://github.com/open-gsd/gsd-core/pull/6923) led to.
 
 - One sweep reads at most 64 carry files of the project (`INIT_WORKSTREAM_SWEEP_MAX`). When more files exist, the time of the sweep sets the file it starts at.
+
+## Amendment (2026-12-24): the TDD gate split passes
+
+The TDD gate split (#4696) dispatches `gsd-executor` twice, on the models of `model_overrides.gsd-executor:tdd-red` and `gsd-executor:tdd-green-refactor`. For `gsd-executor` the guard therefore accepts each of these resolved models besides the agent's own, and an omitted `model` when a gate key is `inherit`. The guard does not know which plan or gate a dispatch belongs to, so it accepts both gate models for every executor dispatch.

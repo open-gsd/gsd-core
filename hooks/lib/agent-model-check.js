@@ -37,8 +37,12 @@ function verdict(esc, mode, type, rawPassed, rawExpected) {
   };
 }
 
-// The expected model for `type` under the workstream `args` select (['--ws', name], or [] for
-// GSD_WORKSTREAM > the stored pointer): `undefined` where the guard does not apply under that candidate's
+// The TDD gate split (#4696, tdd-gate-split-dispatch.md) dispatches the executor on a gate key's model on purpose.
+const TDD_GATES = ['tdd-red', 'tdd-green-refactor'];
+
+// The expected models for `type` under the workstream `args` select (['--ws', name], or [] for
+// GSD_WORKSTREAM > the stored pointer): its own model first, then for gsd-executor the model of each gate
+// key that has one (`inherit`: that gate passes no model). `undefined` where the guard does not apply under that candidate's
 // runtime (no native tier aliases there; the candidate contributes no baseline), `null` where the model is
 // unresolved or `inherit` (cannot verify). The pointer is keyed as `init` keys it
 // (WORKSTREAM_SESSION_ENV_KEYS): the payload's session_id stands in for CLAUDE_CODE_SESSION_ID, which
@@ -53,8 +57,12 @@ function baselineFor(store, root, type, session, args) {
     const resolver = require('../../gsd-core/bin/lib/model-resolver.cjs');
     // Only where the guard applies under this candidate's workstream (model-escalation guardApplies, shared with `init --ws`).
     if (!require('../../gsd-core/bin/lib/model-escalation.cjs').guardApplies(root, ws)) return undefined;
-    const expected = resolver.resolveModelInternal(ctx, type, { persist: false, workstream: ws });
-    return expected && expected !== 'inherit' ? expected : null;
+    const options = { persist: false, workstream: ws };
+    const expected = resolver.resolveModelInternal(ctx, type, options);
+    if (!expected || expected === 'inherit') return null;
+    if (type !== 'gsd-executor') return [expected];
+    const config = require('../../gsd-core/bin/lib/config-loader.cjs').loadConfig(ctx, options);
+    return [expected, ...TDD_GATES.map((gate) => resolver.resolveModelOverride(config, `${type}:${gate}`)).filter(Boolean)];
   } finally {
     if (saved === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
     else process.env.CLAUDE_CODE_SESSION_ID = saved;
@@ -101,10 +109,10 @@ function checkAgentModel(data, { clock } = {}) {
     if (carried && carried.length === 0) return ALLOW;
     const expected = [];
     for (const args of [...(carried || []).map((ws) => ['--ws', ws]), []]) {
-      const model = baselineFor(store, root, type, session, args);
-      if (model === undefined) continue;
-      if (model === null) return ALLOW;
-      expected.push(model);
+      const models = baselineFor(store, root, type, session, args);
+      if (models === undefined) continue;
+      if (models === null) return ALLOW;
+      expected.push(...models);
     }
     if (expected.length === 0) return ALLOW;
 
@@ -114,10 +122,11 @@ function checkAgentModel(data, { clock } = {}) {
     // No product name here: this file installs to every runtime, and tests/install.test.cjs scans it.
     const passed = typeof toolInput.model === 'string' ? toolInput.model : '';
     if (passed && expected.some((m) => esc.modelFamily(m) === esc.modelFamily(passed))) return ALLOW;
+    if ((toolInput.model === undefined || toolInput.model === '') && expected.includes('inherit')) return ALLOW;
     if (passed) {
       if (esc.escalationAllows(esc.readEscalation(root, type), passed, { now, session })) return ALLOW;
     }
-    return verdict(esc, mode, type, toolInput.model, expected);
+    return verdict(esc, mode, type, toolInput.model, expected.filter((m) => m !== 'inherit'));
   } catch {
     return ALLOW;
   }
