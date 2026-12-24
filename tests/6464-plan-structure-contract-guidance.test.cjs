@@ -164,7 +164,7 @@ describe('#6464 planner-guidance.md names every rule the validator can emit', ()
     const perFile = scanQuantitativeCriteria(plan('  - see below.', "test $(grep -rc 'x' src) -eq 0"));
     const message = perFile.errors.find((msg) => msg.includes('[plan-criteria R1]'));
     assert.ok(message, `the shape the line names must be the shape the validator flags: ${JSON.stringify(perFile)}`);
-    for (const term of ['`file:count`', "test -e path && ! grep -rq 'PATTERN' path", `test "$(grep -r 'PATTERN' path | wc -l)" -ge N`]) {
+    for (const term of ['`file:count`', "test -e path && ! grep -rq 'PATTERN' path", `test "$(grep -r 'PATTERN' path | wc -l)" -ge N`, 'several paths need one `test -e` each']) {
       assert.ok(line.includes(term), `the R1 line must name ${term}: ${line}`);
       assert.ok(message.includes(term), `the R1 message must name ${term}: ${message}`);
     }
