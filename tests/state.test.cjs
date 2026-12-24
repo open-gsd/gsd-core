@@ -25282,13 +25282,22 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
     assert.deepStrictEqual(read(content), expected([], ['a no indent indented paragraph', 'b', 'c']));
   });
 
+  test('a paragraph after a decision that has its rationale stays separate', () => {
+    const content = doc('## Decisions', '', '- [Phase 1]: A — B', '', 'and prose — with a dash');
+    assert.deepStrictEqual(read(content), expected([d('1', 'A', 'B')], []));
+  });
+
   test('a multi-line --summary-file reads back as one summary with its rationale', () => {
     const summaryFile = path.join(tmpDir, 'summary.txt');
-    for (const summary of ['first line\nsecond line', 'first line\nsecond line\n']) {
+    for (const [summary, read1] of [
+      ['first line\nsecond line', 'first line second line'],
+      ['first line\nsecond line\n', 'first line second line'],
+      ['first\nsecond\nthird', 'first second third'],
+    ]) {
       seed(readShippedStateTemplateBody([]));
       fs.writeFileSync(summaryFile, summary);
       ok(['state', 'add-decision', '--phase', '1', '--summary-file', summaryFile, '--rationale', 'WHY']);
-      assert.deepStrictEqual(snapshot().decisions, [d('1', 'first line second line', 'WHY')]);
+      assert.deepStrictEqual(snapshot().decisions, [d('1', read1, 'WHY')]);
     }
   });
 

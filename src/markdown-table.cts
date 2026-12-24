@@ -194,11 +194,8 @@ export function parseMarkdownTable(sectionText: string): Result<MarkdownTable> {
       };
     }
 
-    const row: Record<string, string> = {};
-    columns.forEach((col, idx) => {
-      row[col] = cells[idx];
-    });
-    rows.push(row);
+    // Own properties whatever the header says: assigning `__proto__` would set the prototype instead.
+    rows.push(Object.fromEntries(columns.map((col, idx) => [col, cells[idx]])));
   }
 
   return { ok: true, value: { columns, rows } };

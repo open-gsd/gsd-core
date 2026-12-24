@@ -241,6 +241,7 @@ import {
   isSessionHeading,
   isSessionContinuityHeading,
   isStateEntryHeading,
+  endsStateEntrySection,
   readStateDecisions,
   readStateBlockers,
 } from './state-document.cjs';
@@ -1913,7 +1914,7 @@ function cmdStateAddDecision(ctx: ProjectContext, options: StateAddDecisionOptio
       const bs = h.offset + hl.length + 1;
       let se = content.length;
       for (let j = i + 1; j < hs.length; j++) {
-        if (STOP_H2_H3(hs[j].level)) { se = hs[j].offset - 1; break; }
+        if (endsStateEntrySection(h.level, hs[j].level)) { se = hs[j].offset - 1; break; }
       }
       return { bodyStart: bs, bodyEnd: se, body: content.slice(bs, se) };
     })();
@@ -1974,7 +1975,7 @@ function cmdStateAddBlocker(ctx: ProjectContext, text: string | StateAddBlockerO
       const bs = h.offset + hl.length + 1;
       let se = content.length;
       for (let j = i + 1; j < hs.length; j++) {
-        if (STOP_H2_H3(hs[j].level)) { se = hs[j].offset - 1; break; }
+        if (endsStateEntrySection(h.level, hs[j].level)) { se = hs[j].offset - 1; break; }
       }
       return { bodyStart: bs, bodyEnd: se, body: content.slice(bs, se) };
     })();
@@ -2174,7 +2175,7 @@ function cmdStateResolveBlocker(ctx: ProjectContext, text: string, raw: boolean)
     const bs = h.offset + hl.length + 1;
     let se = content.length;
     for (let j = i + 1; j < hs.length; j++) {
-      if (STOP_H2_H3(hs[j].level)) { se = hs[j].offset - 1; break; }
+      if (endsStateEntrySection(h.level, hs[j].level)) { se = hs[j].offset - 1; break; }
     }
     const sectionBody = content.slice(bs, se);
     const lines = sectionBody.split('\n');
@@ -7156,10 +7157,12 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
   // Before the phase checks, so their early returns report it too.
   for (const { unreadable } of [readStateDecisions(body), readStateBlockers(body)]) {
     if (unreadable === null) continue;
+    const chars = Array.from(unreadable.replace(/\p{Cc}/gu, ''));
+    const heading = chars.length > 80 ? `${chars.slice(0, 80).join('')}…` : chars.join('');
     warnings.push(stateDiagnostic(
       'S010',
       SEVERITY.WARNING,
-      `"${unreadable}" section has content that no reader can use`,
+      `"${heading}" section has content that no reader can use`,
       'Write each entry as a "- " list item ("- [Phase N]: summary — rationale" for a decision), or as a Phase/Decision/Rationale table row for a decision; write "None yet." when there is nothing',
     ));
   }

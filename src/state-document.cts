@@ -9,7 +9,7 @@
 
 import { splitTableRow, parseMarkdownTable } from './markdown-table.cjs';
 import { clampPercentFromFraction } from './phase-lifecycle.cjs';
-import { collectSection, withSection, scanFencedBlocks, tokenizeHeadings } from './markdown-sectionizer.cjs';
+import { collectSection, withSection, scanFencedBlocks, tokenizeHeadings, matchFenceDelimiter } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { parsePlanningDoc, FIELD_LINE_BREAK_RE } from './planning-document.cjs';
@@ -1081,6 +1081,11 @@ export function isStateEntryHeading(kind: StateEntryKind, h: HeadingToken): bool
   return (h.level === 2 || h.level === 3) && ENTRY_HEADING_RE[kind].test(h.text);
 }
 
+/** Where such a section ends, for readers and writers alike: at a level 1-3 heading, or one of its own level or higher. */
+export function endsStateEntrySection(sectionLevel: number, headingLevel: number): boolean {
+  return headingLevel <= Math.max(3, sectionLevel);
+}
+
 /** Readers also take `Decisions Made` at any level, as they always have; writers do not. */
 function isReadEntryHeading(kind: StateEntryKind, h: HeadingToken): boolean {
   return isStateEntryHeading(kind, h) || (kind === 'decisions' && /^Decisions Made$/i.test(h.text));
@@ -1099,18 +1104,94 @@ export interface StateSectionEntries<T> {
   unreadable: string | null;
 }
 
-/** Sentences that `templates/state.md` and the GSD-2 importer put in these sections. */
-const ENTRY_SECTION_SENTENCES: ReadonlySet<string> = new Set([
+/** What `templates/state.md` and the GSD-2 importer put under these headings. */
+const SHIPPED_ENTRY_SECTION_TEXTS: ReadonlySet<string> = new Set([
   'Decisions are logged in PROJECT.md Key Decisions table.',
   'Recent decisions affecting current work:',
+  '[Phase X]: [Decision summary]',
+  '[Phase Y]: [Decision summary]',
+  '[Issues that affect future work]',
   'Migrated from GSD-2. Review PROJECT.md for key decisions.',
 ]);
 
+const NOTHING_WORDINGS: ReadonlySet<string> = new Set([
+  'none', 'none yet', 'none active', 'n/a', 'nothing', 'no blockers', 'no blockers yet', 'no decisions', 'no decisions yet',
+]);
+
 function isEntryPlaceholder(text: string): boolean {
-  if (/^(?:none(?: yet)?|no decisions yet)\.?$/i.test(text) || ENTRY_SECTION_SENTENCES.has(text)) return true;
-  // A template instruction is only [bracketed] slots; a numbered (or `?`) phase label marks a written entry.
-  if (/^\[Phase [\d?]/i.test(text)) return false;
-  return text.startsWith('[') && !/[\p{L}\p{N}]/u.test(text.replace(/\[[^\]]*\]/g, ''));
+  if (SHIPPED_ENTRY_SECTION_TEXTS.has(text)) return true;
+  // A "nothing here" wording, with an optional period and `()`, `_` or `*` around it. By index: linear.
+  let start = 0;
+  let end = text.length;
+  while (end > start && '()_*.'.includes(text[end - 1])) end--;
+  while (start < end && '()_*'.includes(text[start])) start++;
+  return NOTHING_WORDINGS.has(text.slice(start, end).toLowerCase());
+}
+
+/**
+ * The lines of `body` without code fences and HTML comments; line numbers stay.
+ * One pass for both, so a fence inside a comment is no fence and a comment mark
+ * inside a fence is no comment. A comment that never closes stays text.
+ */
+function visibleEntryLines(body: string): string[] {
+  const lastClose = body.lastIndexOf('-->');
+  let offset = 0;
+  let fence: ReturnType<typeof matchFenceDelimiter> = null;
+  let inComment = false;
+  return body.split('\n').map((rawLine) => {
+    const lineStart = offset;
+    offset += rawLine.length + 1;
+    const line = rawLine.replace(/\r$/, '');
+    if (!inComment) {
+      const delimiter = matchFenceDelimiter(line);
+      if (fence) {
+        if (delimiter?.closes(fence)) fence = null;
+        return '';
+      }
+      if (delimiter?.canOpen) {
+        fence = delimiter;
+        return '';
+      }
+    }
+    let kept = '';
+    let cursor = 0;
+    while (cursor < line.length) {
+      if (inComment) {
+        const close = line.indexOf('-->', cursor);
+        if (close === -1) break;
+        cursor = close + 3;
+        inComment = false;
+        continue;
+      }
+      const open = line.indexOf('<!--', cursor);
+      if (open === -1 || lineStart + open + 4 > lastClose) {
+        kept += line.slice(cursor);
+        break;
+      }
+      kept += line.slice(cursor, open);
+      cursor = open + 4;
+      inComment = true;
+    }
+    return kept;
+  });
+}
+
+/** The dash between a decision's summary and its rationale. */
+const RATIONALE_DASH_RE = /\s—(?:\s|$)/;
+
+/**
+ * The STATE.md write path puts a blank line after a list item, so `add-decision`
+ * with a multi-line summary leaves the rest, rationale and all, in the next
+ * paragraph. True when the paragraph at `from` is that rest: the item is a
+ * `[Phase N]:` decision still without a rationale, and the paragraph has one.
+ */
+function isSplitDecisionRest(parts: string[], lines: string[], from: number): boolean {
+  const item = parts.join(' ');
+  if (!splitPhaseLabel(item).phase || RATIONALE_DASH_RE.test(item)) return false;
+  for (let i = from; i < lines.length && lines[i].trim() && !/^[ \t]*(?:[-*+]\s|#|\|)/.test(lines[i]); i++) {
+    if (RATIONALE_DASH_RE.test(lines[i])) return true;
+  }
+  return false;
 }
 
 function readStateSectionEntries<T>(
@@ -1119,14 +1200,13 @@ function readStateSectionEntries<T>(
   fromItem: (text: string) => T,
   fromRow: (cells: string[]) => T | null,
 ): StateSectionEntries<T> {
-  // Fenced lines and HTML comments are blanked: neither is content.
-  const visible = maskFencedLines(body).replace(/^[ \t]*<!--[\s\S]*?-->/gm, (comment) => comment.replace(/[^\n]/g, ' '));
-  const headings = new Map(tokenizeHeadings(visible).map((h) => [h.line, h]));
+  const visible = visibleEntryLines(body);
+  const headings = new Map(tokenizeHeadings(visible.join('\n')).map((h) => [h.line, h]));
   const otherKind: StateEntryKind = kind === 'decisions' ? 'blockers' : 'decisions';
   const entries: T[] = [];
   let unreadable: string | null = null;
   let section: HeadingToken | null = null;
-  let item: { indent: number; parts: string[] } | null = null;
+  let item: { indent: number; parts: string[]; gap: boolean } | null = null;
   let table: string[] = [];
 
   const stray = (): void => { unreadable ??= section?.text ?? null; };
@@ -1142,22 +1222,22 @@ function readStateSectionEntries<T>(
       else {
         for (const row of parsed.value.rows) {
           const cells = parsed.value.columns.map((c) => (row[c] ?? '').trim()).filter(Boolean);
+          if (cells.every((c) => c === '-' || c === '—' || isEntryPlaceholder(c))) continue;
           const entry = fromRow(cells);
           if (entry !== null) entries.push(entry);
-          else if (cells.some((c) => !/^(?:-|—|\*\(none\)\*)$/.test(c) && !isEntryPlaceholder(c))) stray();
+          else stray();
         }
       }
       table = [];
     }
   };
 
-  visible.split('\n').forEach((rawLine, index) => {
-    const line = rawLine.replace(/\r$/, '');
+  visible.forEach((line, index) => {
     const text = line.trim();
     const heading = headings.get(index + 1);
     if (heading) {
       flush();
-      if (section && (heading.level <= section.level || isReadEntryHeading(otherKind, heading))) section = null;
+      if (section && (endsStateEntrySection(section.level, heading.level) || isReadEntryHeading(otherKind, heading))) section = null;
       if (!section && isReadEntryHeading(kind, heading)) section = heading;
       return;
     }
@@ -1168,14 +1248,23 @@ function readStateSectionEntries<T>(
       return;
     }
     if (table.length > 0) flush();
-    const bullet = /^([ \t]*)[-*+](?:[ \t]+(.*))?$/.exec(line);
-    if (!text || /^([-*_])(?:[ \t]*\1){2,}$/.test(text)) {
+    if (!text) {
+      // A blank line: only an indented line can still continue the entry.
+      if (item !== null) item.gap = true;
+      return;
+    }
+    if (/^([-*_])(?:[ \t]*\1){2,}$/.test(text)) {
       flush();
-    } else if (bullet && !(item && bullet[1].length > item.indent)) {
+      return;
+    }
+    // Any whitespace may follow the mark; `[\s\S]` keeps U+2028 and a lone CR in the entry.
+    const bullet = /^([ \t]*)[-*+](?:\s+([\s\S]*))?$/.exec(line);
+    if (bullet && !(item && bullet[1].length > item.indent)) {
       flush();
-      item = { indent: bullet[1].length, parts: [bullet[2] ?? ''] };
-    } else if (item && /^[ \t]/.test(line)) {
+      item = { indent: bullet[1].length, parts: [bullet[2] ?? ''], gap: false };
+    } else if (item && (!item.gap || /^[ \t]/.test(line) || (kind === 'decisions' && isSplitDecisionRest(item.parts, visible, index)))) {
       item.parts.push(bullet ? bullet[2] ?? '' : text);
+      item.gap = false;
     } else {
       flush();
       if (!isEntryPlaceholder(text)) stray();
@@ -1186,14 +1275,21 @@ function readStateSectionEntries<T>(
   return { entries, unreadable: entries.length === 0 ? unreadable : null };
 }
 
+/** A leading `[Phase N]:`, found by index: a pattern for it backtracks over long runs. */
+function splitPhaseLabel(text: string): { phase: string; rest: string } {
+  const close = /^\[Phase\s/i.test(text) ? text.indexOf(']') : -1;
+  const after = close === -1 ? '' : text.slice(close + 1).trimStart();
+  if (!after.startsWith(':')) return { phase: '', rest: text };
+  return { phase: text.slice('[Phase'.length, close).trim(), rest: after.slice(1).trimStart() };
+}
+
 /** `- [Phase N]: summary — rationale` bullets (label and rationale optional) and three-column table rows. */
 export function readStateDecisions(body: string): StateSectionEntries<StateDecision> {
   return readStateSectionEntries<StateDecision>(body, 'decisions', (text) => {
-    const label = /^\[Phase\s+([^\]]*)\]\s*:\s*/i.exec(text);
-    const rest = label ? text.slice(label[0].length) : text;
-    const dash = /\s—(?:\s|$)/.exec(rest);
+    const { phase, rest } = splitPhaseLabel(text);
+    const dash = RATIONALE_DASH_RE.exec(rest);
     return {
-      phase: label ? label[1].trim() : '',
+      phase,
       summary: (dash ? rest.slice(0, dash.index) : rest).trim(),
       rationale: dash ? rest.slice(dash.index + dash[0].length).trim() : '',
     };
