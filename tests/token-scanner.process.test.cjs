@@ -4,11 +4,14 @@
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const os = require('node:os');
+const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { oracleLines, runShellText } = require('./helpers/oracle-shell.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
 const { firstUnprovenMarker } = require('../gsd-core/bin/lib/token-scanner.cjs');
 
 describe('firstUnprovenMarker against the real shell', () => {
@@ -93,6 +96,23 @@ describe('firstUnprovenMarker against the real shell', () => {
     const env = isolatedEnv({ home: os.tmpdir(), override: { GSD_MARK: 'a$(echo RAN)' } });
     const spell = (text) => text.replaceAll('@', '${GSD_MARK}');
 
+    // Each runs the value of `a[$(touch RAN)]`: by a glued redirection, or by reading a name as arithmetic.
+    const RUNS = [
+      'eval>./cat "@"', 'sh>./cat -c "@"', 'd=1> cat eval "@"', '>& cat eval "@"',
+      'test $((GSD_MARK)) -gt 3', 'n="@"; [[ n -gt 3 ]]', 'n="@"; let n', 'n="@"; declare -i m=n',
+    ];
+    test('each glued-redirection and by-name row runs the value in the shell and is refused', (t) => {
+      const cwd = createTempDir('gsd-oracle-');
+      t.after(() => cleanup(cwd));
+      const hostile = isolatedEnv({ home: os.tmpdir(), override: { GSD_MARK: 'a[$(touch RAN)]' } });
+      const ran = path.join(cwd, 'RAN');
+      for (const text of RUNS) {
+        runShellText(spell(text), { interpreter: 'bash', env: hostile, cwd });
+        assert.equal(fs.existsSync(ran), true, text);
+        fs.rmSync(ran);
+        assert.notEqual(firstUnprovenMarker(spell(text), NAMES), undefined, text);
+      }
+    });
     test('the oracle runs the value from each consumer row and only expands it from each safe row', () => {
       const ran = (text) => oracleLines(spell(text), { interpreter: 'bash', env }).includes('aRAN');
       for (const text of CONSUMERS) assert.equal(ran(text), true, text);

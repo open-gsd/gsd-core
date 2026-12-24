@@ -88,7 +88,7 @@ available to the shell as usual.
 
 **Breaking migration.** For each reserved name (`PHASE_NUMBER`, `PHASE_DIR`, `PHASE_REQ_IDS`), the guard rejects bare `$NAME`, braced `${NAME}`, other braced parameter expansions, length `${#NAME}` and indirect `${!NAME}` spellings, including quoted and manifest-owned references. Every rejection names the corresponding `"$GSD_GATE_PHASE_NUMBER"`, `"$GSD_GATE_PHASE_DIR"` or `"$GSD_GATE_PHASE_REQ_IDS"` replacement.
 
-The guard checks literal spellings; it does not parse arithmetic expansions such as `$((PHASE_NUMBER + 1))` or join shell backslash-newline continuations. Migrate those references to the corresponding `GSD_GATE_PHASE_*` variables too: otherwise they can read inherited or manifest-defined reserved values instead of the injected phase context.
+The guard checks literal spellings; it does not parse arithmetic expansions such as `$((PHASE_NUMBER + 1))` or join shell backslash-newline continuations. Move those references too, into a script that takes the `GSD_GATE_PHASE_*` variable as its argument (the check below refuses arithmetic that reads the variable, because bash runs code from its value): otherwise they can read inherited or manifest-defined reserved values instead of the injected phase context.
 
 The replacement is ordinary shell expansion of environment data, not a GSD
 placeholder syntax. GSD does not provide a command-text substitution language.
@@ -131,7 +131,7 @@ quote, a backtick, `$`, a parenthesis, a brace, a lone `|`, `<<`, `&>` or any ot
 text, wherever it stands. The check reads no quote and no escape. So a variable that is unquoted,
 single-quoted, escaped, in a comment or inside `${...}`, a pipe (`echo "${GSD_GATE_PHASE_DIR}" | sh`), a
 group (`(echo "${GSD_GATE_PHASE_DIR}") | sh`), `source <(echo "${GSD_GATE_PHASE_DIR}")`, `$(`, a backtick,
-`<<` and `$'` are all refused, whatever reads the variable. `;`, `&&`, `||`, `&`, a newline and a
+`<<` and `$'` are all refused, whatever reads the variable. The name alone is a use too: `$((GSD_GATE_PHASE_NUMBER))` and `echo GSD_GATE_PHASE_NUMBER` are refused. `<` and `>` must start their word (`2>&1`, `>out`), and `>&` and `<&` take only digits or `-`, so `eval>f` and `>& f` are refused. A text that assigns a variable and also holds `[[`, `let`, `declare`, `typeset`, `local` or a subscript (`a[d]`) is refused. `;`, `&&`, `||`, `&`, a newline and a
 redirection (`>`, `2>&1`) stay allowed: they hand no word to another command. A text without a
 variable is never refused.
 

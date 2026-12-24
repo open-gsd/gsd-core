@@ -116,15 +116,18 @@ const COMMAND_END = /[;\n]|&&|\|\||(?<![<>])&/;
 /**
  * The name of the first placeholder (`$NAME` or `${NAME`, `NAME` one of `names`) in `raw` that the check cannot prove `sh` expands as one word,
  * or `undefined` when every placeholder is provably safe. A conservative refusal, not a shell parser (ADR-3212 §4): it interprets no quote and no escape.
+ * A name alone is a use too: `$((NAME))` reads the value by name.
  * 1. Each `"${NAME}"` (with path bytes beside it inside the quotes) is cut out of the text.
  * 2. What remains must hold only the bytes of `ALLOWED_TEXT`, no `<<`, no `&>` and no pipe of its own. So a backslash, a quote, a backtick, `$`,
  *    a parenthesis, a brace and any other byte refuse the text: no form can hand a word to another command or hide one from this check.
+ *    No name is left in it, and `<` and `>` only start a word (`SHELL_WORD`).
  * 3. Each cut placeholder must sit in an allowed position (`allowedPosition`, the one allow rule below).
  * A text without a placeholder is never refused.
  */
 export function firstUnprovenMarker(raw: string, names: readonly string[]): string | undefined {
   const firstHeld = (from: string): string | undefined => [...from.matchAll(/\$(?:\{[!#]?)?(\w{1,128})/g)].map((found) => found[1]).find((name) => names.includes(name));
-  const holds = firstHeld(raw);
+  const firstNamed = (from: string): string | undefined => [...from.matchAll(/(?<!\w)\w{1,128}(?!\w)/g)].map((found) => found[0]).find((word) => names.includes(word));
+  const holds = firstHeld(raw) ?? firstNamed(raw);
   if (holds === undefined) return undefined;
   const cuts: string[] = [];
   // The quoted words as written, without their quotes (`-v${X}` for `"-v${X}"`): the option test reads them, not the mark.
@@ -138,20 +141,31 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
   });
   if (raw.includes(CUT)) return holds;
   // A placeholder left in the text (not cut) is the one that fails; otherwise the byte check refuses the text as a whole.
-  if (!ALLOWED_TEXT.test(text) || REFUSED_OPERATOR.test(text)) return firstHeld(text) ?? cuts[0] ?? holds;
+  const named = firstNamed(text);
+  if (named !== undefined || !ALLOWED_TEXT.test(text) || REFUSED_OPERATOR.test(text)) return firstHeld(text) ?? named ?? cuts[0] ?? holds;
   let seen = 0;
+  let assigned = false;
   for (const command of text.split(COMMAND_END)) {
     const words = command.split(/\s/).filter(Boolean);
     let next = seen;
     const written = words.map((word) => word.replaceAll(CUT, () => quoted[next++]));
     for (const [i, word] of words.entries()) {
+      if (!SHELL_WORD.test(word)) return cuts[seen] ?? holds;
+      assigned ||= word.includes(CUT) && VALUE_ASSIGNMENT.test(word);
       if (word.includes(CUT) && !allowedPosition(words.slice(0, i), word, written.slice(0, i + 1), words.slice(i + 1))) return cuts[seen];
       seen += word.split(CUT).length - 1;
     }
   }
-  return undefined;
+  return assigned && ARITHMETIC.test(text) ? cuts[0] : undefined;
 }
 
+/**
+ * A word whose `<` or `>` the check reads as bash does: a leading operator with its glued target, or `>&` and `<&` with digits or `-`.
+ * A shell splits at any other (`eval>./cat`, `>& cat`).
+ */
+const SHELL_WORD = /^(?:\d{0,9}[<>]&(?:\d{1,9}|-)|(?:\d{0,9}(?:>>|<>|>|<))?[^<>&]{0,4096})$/;
+/** Where bash reads a name as arithmetic and runs code from the variable's value: `[[`, `let`, `declare`, `typeset`, `local` and a subscript (`a[d]`). */
+const ARITHMETIC = /\[\[|(?<![\w./-])(?:let|declare|typeset|local)(?![\w./-])|\w\[/;
 /** A redirection word (`2>&1`, `>out`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
 const REDIRECTION_WORD = /^\d{0,9}[<>]/;
 /** True when a redirection word ends in its operator (`>`, `2>`): the next word is its target. A `>|` holds a lone pipe, which the byte check refuses first. */

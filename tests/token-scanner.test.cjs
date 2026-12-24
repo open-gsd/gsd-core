@@ -256,6 +256,10 @@ describe('firstUnprovenMarker', () => {
       'test -v "@"', '[ -v "@" ]', '[ -R "@" ]', 'printf -v "@" x', 'printf -v"@" x', 'printf -vx"@" x', 'test -R"@"',
       // A wrapper is no data command: the allow rule knows no wrapper table.
       'env A=1 echo "@"', 'timeout 5 echo "@"', 'command echo "@"', 'nice -n 5 echo "@"', 'sudo echo "@"', 'time echo "@"',
+      // A `<` or `>` that does not start its word, and a `>&` with no descriptor: the shell splits them where the check did not.
+      'eval>./cat "@"', 'sh>./cat -c "@"', 'd=1> cat eval "@"', '>& cat eval "@"', 'echo "@">out', 'echo "@" >&out', 'cat <& f "@"',
+      // Bash reads a name as arithmetic, with no `$`.
+      'test $((GSD_MARK)) -gt 3', 'echo GSD_MARK', 'n="@"; [[ n -gt 3 ]]', 'n="@"; let n', 'n="@"; declare -i m=n', 'n="@"; typeset -i m=n', 'n="@"; local m=n', 'n="@"; a[n]=1',
       // The command word itself, and a word of a command after a separator.
       '"@"', '"@" arg', 'echo ok; eval "@"', 'echo ok\neval "@"', 'FOO=1 eval "@"', 'echo ok && node -e "@"', 'echo a 2>&1; eval "@"', 'echo x & eval "@"',
     ]) assert.equal(first(bad), 'GSD_MARK', bad);
@@ -304,7 +308,8 @@ describe('firstUnprovenMarker', () => {
           // A listed byte can still end the position (`;`, `&`, `<`, `>` after the word): only the unlisted byte must refuse.
           if (!LISTED.has(byte)) assert.equal(refused, true, JSON.stringify(text));
         }
-        if (LISTED.has(byte)) assert.equal(first(`echo "@" a${byte}b`), undefined, JSON.stringify(byte));
+        // `<` and `>` must start their word, so one inside `a?b` refuses.
+        if (LISTED.has(byte)) assert.equal(first(`echo "@" a${byte}b`), '<>'.includes(byte) ? 'GSD_MARK' : undefined, JSON.stringify(byte));
       }
       assert.equal(first('echo "@" <<x'), 'GSD_MARK');
       assert.equal(first('echo "@" || a'), undefined);
