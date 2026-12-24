@@ -8746,7 +8746,7 @@ describe('install() global codex — @~/.claude include rewrite (#4667)', () => 
     assert4667.ok(fs.existsSync(agentFile), 'the advisor-researcher agent must be installed');
     const content = fs4667.readFileSync(agentFile, 'utf8');
     assert4667.ok(
-      content.includes('@~/.codex/gsd-core/references/untrusted-input-boundary.md'),
+      content.includes('@$HOME/codex-config/gsd-core/references/untrusted-input-boundary.md'),
       'the include must point at the codex install'
     );
     assert4667.ok(!content.includes('@~/.claude/'), 'no @~/.claude include may survive');
@@ -8757,7 +8757,7 @@ describe('install() global codex — @~/.claude include rewrite (#4667)', () => 
     assert4667.ok(fs4667.existsSync(cmdFile), 'the plan-review-convergence command must be installed');
     const content = fs4667.readFileSync(cmdFile, 'utf8');
     assert4667.ok(
-      content.includes('@$HOME/.codex/gsd-core/workflows/plan-review-convergence.md'),
+      content.includes('@$HOME/codex-config/gsd-core/workflows/plan-review-convergence.md'),
       'the $HOME-anchored include must point at the codex install'
     );
     assert4667.ok(!content.includes('@$HOME/.claude/'), 'no @$HOME/.claude include may survive');
@@ -8825,8 +8825,11 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
     const manifest = JSON.parse(fs4667.readFileSync(path5123.join(root, 'gsd-file-manifest.json'), 'utf8'));
     return Object.keys(manifest.files)
       .filter((rel) => /\.(md|toml)$/.test(rel) && path5123.basename(rel) !== 'CHANGELOG.md')
-      .map((rel) => [root, ...extraRoots].map((base) => path5123.join(base, rel)).find((file) => fs4667.existsSync(file)))
-      .filter(Boolean);
+      .map((rel) => {
+        const file = [root, ...extraRoots].map((base) => path5123.join(base, rel)).find((candidate) => fs4667.existsSync(candidate));
+        assert.ok(file, `manifest key ${rel} names no file on disk`);
+        return file;
+      });
   }
 
   const INCLUDE_RE = /@((?:~|\$HOME)\/[^\s`"')\]]+?\.md|\/[^\s`"')\]]+?\.md|[A-Za-z]:\/[^\s`"')\]]+?\.md)/g;
@@ -9006,7 +9009,7 @@ describe('installed @ includes resolve to installed files (#5123)', () => {
       const home = tempDir(`${label}-home`);
       runtimeInstall(flag, home, null);
       const root = (label === 'copilot') ? path5123.join(home, '.copilot') : path5123.join(home, '.gemini', 'antigravity');
-      const files = manifestArtifacts(root);
+      const files = manifestArtifacts(root, extraRootsFor(home));
       assertIncludesResolve(files, home, `${label} default install`);
       const kept = files.filter((f) => fs4667.readFileSync(f, 'utf8').includes(defaultLiteral));
       assert.ok(kept.length > 0, `${label}: the default install must keep ${defaultLiteral} includes unchanged`);

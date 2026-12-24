@@ -351,6 +351,7 @@
   "gsd-core/workflows/code-review-fix.md",
   "gsd-core/workflows/code-review.md",
   "gsd-core/workflows/code-review/steps/dispatch-fix.md",
+  "gsd-core/workflows/code-review/steps/reviewer-rules.md",
   "gsd-core/workflows/code-review/steps/structural-pre-pass.md",
   "gsd-core/workflows/complete-milestone.md",
   "gsd-core/workflows/complete-milestone/detail/elaboration.md",

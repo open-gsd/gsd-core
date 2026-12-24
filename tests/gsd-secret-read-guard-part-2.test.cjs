@@ -982,13 +982,6 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     // Each is allowed on `next` too. A change that closes one updates the
     // header's list with it. Plain strings, not R``: `${` would interpolate.
     const shapes = [
-      ": <<${x#'}'}\n${x#'}'}\ncat .env\n",
-      "if((' $(cat .env >&2) '));then :;fi",
-      "{((' $(cat .env >&2) '));}",
-      "echo $[ \\[ ' $(cat .env >&2) ' ]",
-      "echo $[ \\] ' $(cat .env >&2) ' ]",
-      "(( \\( ' $(cat .env >&2) ' ))",
-      "(( \\) ' $(cat .env >&2) ' ))",
       "zsh -c $'{cat .env}'",
       "\r#;cat $'\\''; cat .env #'",
     ];
@@ -1021,6 +1014,135 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     test('denied since #5513: a `<<` with no tag before the `)` of a `$( )`', () => {
       const cmd = '$(E<<\n)\ncat .env';
       assertBlocked(runHook(bash(cmd)), cmd);
+    });
+  });
+
+  describe('arithmetic, `$[${]`, dash\'s `"${x"…}"` and a quoted `}` in a heredoc tag (#6132)', () => {
+    // Each read the file in a real shell: bash 5.2 for the first three groups, dash for the last.
+    const blocks = [
+      // Arithmetic text is expanded as "…" is, so a `'` hides no substitution in it.
+      "if((' $(cat .env >&2) '));then :;fi",
+      "while((' $(cat .env >&2) '));do break;done",
+      "!((' $(cat .env >&2) '))",
+      "{((' $(cat .env >&2) '));}",
+      "if((' `cat .env >&2` '));then :;fi",
+      "if(\\\n(' $(cat .env >&2) '));then :;fi",
+      "echo $[ \\[ ' $(cat .env >&2) ' ]",
+      "echo $[ \\] ' $(cat .env >&2) ' ]",
+      "echo $[ \\[ ' `cat .env >&2` ' ]",
+      "echo $\\\n[ \\[ ' $(cat .env >&2) ' ]",
+      "echo \\$$[ \\[ ' $(cat .env >&2) ' ]",
+      "echo $$$[ \\[ ' $(cat .env >&2) ' ]",
+      "echo $$[ \\[ ' $(cat .env >&2) ' ]", // zsh only
+      "(( \\( ' $(cat .env >&2) ' ))",
+      "(( \\) ' $(cat .env >&2) ' ))",
+      // bash ends `$[` at its `]`, whatever `${` is open inside.
+      ': $[${]\ncat .env',
+      ': $$$[${]\ncat .env',
+      ': $[${]\ncat .env\n: }',
+      ': $[ 1 + ${ ]\ncat .env',
+      ': $[${x]\ncat .env',
+      // A quoted or escaped `}` in the `${…}` of a heredoc tag.
+      ": <<${x#'}'}\n${x#'}'}\ncat .env\n",
+      ': <<${x#"}"}\n${x#"}"}\ncat .env\n',
+      ": <<-${x#'}'}\n\t${x#'}'}\ncat .env\n",
+      ": <<A${x#'}'}\nA${x#'}'}\ncat .env\n",
+      ": <<${x:-${y#'}'}}\n${x:-${y#'}'}}\ncat .env\n",
+      // dash takes the character after the name as the operator, a `"` included.
+      'echo x"${x"+}"|cat .env',
+      'echo "${x"+$(echo "}")}"|cat .env',
+      'echo "${x"+`echo }`}"|cat .env',
+      "echo \"${x\"+'}'}\"|cat .env",
+      'echo "${x:"}"|cat .env',
+      'echo "${x"}"|cat .env',
+      'echo "${x"a b}"|cat .env',
+      'echo "${x"+${y}}"|cat .env',
+      'echo "${"+}"|cat .env',
+      'echo "${1"+}"|cat .env',
+      'echo "${@"+}"|cat .env',
+      'echo "${x"+}b"|cat .env',
+      'echo "${x"+}"&cat .env',
+      'echo "${x"+}"|echo "${x"+}"|cat .env',
+      '(echo "${x"+}");cat .env',
+      // Already denied before #6132: controls.
+      "(((' $(cat .env >&2) ')))",
+      "(( (' $(cat .env >&2) ') ))",
+    ];
+    for (const cmd of blocks) {
+      test(`blocks ${JSON.stringify(cmd)}`, () => {
+        assert.equal(checkBashCommand(cmd)?.code, 'secret-read');
+      });
+    }
+
+    const allows = [
+      "((echo ' $(cat .env) '); echo y)", // two subshells, where the quote is one
+      "(( x = 1 )); echo '$(cat .env)'",
+      "echo $[1+2] '$(cat .env)'",
+      "echo 'if(( $(cat .env) ))' '$[ $(cat .env) ]'",
+      "git commit -m \"$(cat <<'EOF'\nif((' $(cat .env) ')); $[ ' $(cat .env) ' ]\nEOF\n)\"",
+      'echo $[${a[0]} + ${#a[@]}]; ls',
+      "(( ' $(cat README.md) ' ))",
+      'echo "${x}" "${#x}" "${x:-"a b"}" | cat README.md',
+      "cat <<${x#'}'}\n.env\n${x#'}'}\nls",
+      'jq . <<< "${json}"',
+    ];
+    for (const cmd of allows) {
+      test(`allows ${JSON.stringify(cmd)}`, () => {
+        assert.equal(checkBashCommand(cmd), null);
+      });
+    }
+
+    test('a debugger spawn in arithmetic is seen too', () => {
+      const cmd = "if((' $(claude --agent gsd-debugger -p x) '));then :;fi";
+      assertBlocked(runHook(bash(cmd)), cmd, { code: 'debugger-cli-spawn', tool: 'Bash' });
+    });
+
+    test('a here-string or a quoted tag does not start the readings', () => {
+      const { workSpent } = require(HOOK_PATH);
+      for (const cmd of ['read <<<"${x}"', 'cat <<"${x}"\nhi\n${x}']) {
+        checkBashCommand(cmd);
+        const { scan } = workSpent();
+        assert.ok(scan <= cmd.length * 8, `${cmd}: ${scan}`);
+      }
+    });
+
+    test('nested and repeated openers cost work linear in the command', () => {
+      const { workSpent } = require(HOOK_PATH);
+      const work = (cmd) => {
+        checkBashCommand(cmd);
+        const { scan, reader, exhausted } = workSpent();
+        assert.equal(exhausted, false, cmd.slice(0, 20));
+        return scan + reader;
+      };
+      const shapes = {
+        'unclosed $[': (n) => `: ${'$[ '.repeat(n)}`,
+        'nested ((': (n) => `${'('.repeat(n)}' '${')'.repeat(n)}`,
+        tags: (n) => `: ${'<<${x '.repeat(n)}`,
+      };
+      for (const [name, make] of Object.entries(shapes)) {
+        const once = work(make(500));
+        const twice = work(make(1000));
+        assert.ok(twice <= once * 2.5, `${name}: ${once} then ${twice}`);
+      }
+    });
+
+    test('collecting the substitutions of quoted arithmetic is charged', () => {
+      const { workSpent } = require(HOOK_PATH);
+      const work = (cmd) => {
+        checkBashCommand(cmd);
+        const { scan, reader } = workSpent();
+        return scan + reader;
+      };
+      const shapes = {
+        '((': (body) => `${'(('.repeat(500)}${body}${'))'.repeat(500)}`,
+        '$[': (body) => `: $[ ${'1+'.repeat(1000)}${body} ]`,
+      };
+      for (const [name, make] of Object.entries(shapes)) {
+        const quoted = make("' '");
+        const extra = work(quoted) - work(make('1+1'));
+        // Read but not charged, it is 13 times the length: eight readings each collect it.
+        assert.ok(extra >= quoted.length * 16, `${name}: ${extra} more for ${quoted.length} characters`);
+      }
     });
   });
 
