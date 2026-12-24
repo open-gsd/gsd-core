@@ -10,8 +10,8 @@
  * {ok,data|kind}; the two never mix (different modules).
  */
 
-import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice, scanFencedBlocks } from './markdown-sectionizer.cjs';
-import type { HeadingToken, Section } from './markdown-sectionizer.cjs';
+import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice, matchFenceDelimiter } from './markdown-sectionizer.cjs';
+import type { FenceDelimiter, HeadingToken, Section } from './markdown-sectionizer.cjs';
 import type { Result } from './write-set.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
 export type { Result } from './write-set.cjs';
@@ -744,13 +744,25 @@ const isQuickTasksHeading = (h: HeadingToken): boolean =>
 /**
  * #6389: the lines of `sectionText`, with `''` for each line in fenced code or an HTML comment. A table there is an
  * example, so the Quick Tasks table is the first one in these lines; line numbers are those of `sectionText`.
+ * What opens first wins: a fence line in a comment is comment text, and a `<!--` in fenced code is code.
  */
 function visibleLines(sectionText: string): string[] {
-  const lines = sectionText.split(/\r?\n/);
-  const fenced: boolean[] = lines.map(() => false);
-  for (const f of scanFencedBlocks(lines)) fenced.fill(true, f.openLineIdx, f.closeLineIdx === -1 ? undefined : f.closeLineIdx + 1);
-  const commented = htmlCommentLineFlags(splitLinesWithOffsets(sectionText), fenced);
-  return lines.map((line, i) => (fenced[i] || commented[i] ? '' : line));
+  let fence: FenceDelimiter | null = null;
+  let inComment = false;
+  return sectionText.split(/\r?\n/).map((line) => {
+    const delimiter = inComment ? null : matchFenceDelimiter(line);
+    if (fence !== null) {
+      if (delimiter?.closes(fence)) fence = null;
+      return '';
+    }
+    if (delimiter?.canOpen) {
+      fence = delimiter;
+      return '';
+    }
+    if (!inComment && !startsHtmlComment(line)) return line;
+    inComment = endsInHtmlComment(line, inComment);
+    return '';
+  });
 }
 
 /**
@@ -1362,18 +1374,29 @@ function htmlCommentLineFlags(lines: LineOffset[], fenced: boolean[]): boolean[]
       flags.push(false);
       continue;
     }
-    const commentLine = inComment || line.trim().startsWith('<!--');
+    const commentLine = inComment || startsHtmlComment(line);
     flags.push(commentLine);
-    if (!commentLine) continue;
-    let pos = 0;
-    while (pos < line.length) {
-      const at = line.indexOf(inComment ? '-->' : '<!--', pos);
-      if (at === -1) break;
-      inComment = !inComment;
-      pos = at + (inComment ? 4 : 3);
-    }
+    if (commentLine) inComment = endsInHtmlComment(line, inComment);
   }
   return flags;
+}
+
+/** True when `line`'s first non-blank text opens an HTML comment. */
+function startsHtmlComment(line: string): boolean {
+  return line.trim().startsWith('<!--');
+}
+
+/** Whether an HTML comment is open at the end of `line`, given whether one was open at its start. */
+function endsInHtmlComment(line: string, open: boolean): boolean {
+  let inComment = open;
+  let pos = 0;
+  while (pos < line.length) {
+    const at = line.indexOf(inComment ? '-->' : '<!--', pos);
+    if (at === -1) break;
+    inComment = !inComment;
+    pos = at + (inComment ? 4 : 3);
+  }
+  return inComment;
 }
 
 /** A requirement ID cell: one token with a digit (`REQ-02`, `AUTH-1`, `R2.1`), never a sentence. */
