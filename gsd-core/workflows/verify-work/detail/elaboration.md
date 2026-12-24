@@ -307,3 +307,7 @@ Default to **major** if unclear. User can correct if needed.
 The `--uat-only` form skips the verification-status blockers, because the report still reads
 `human_needed` at this point and the full predicate could never pass here. `passed` means at least
 one UAT check passed, with no row pending, blocked, failed, or skipped without a reason.
+
+## § 7 — complete_session's secure-phase step hook (#5105)
+
+The secure-phase handling is an additional specialization of one such hook, not a replacement for the generic dispatch. `--after-fingerprint` moves this hook into `skippedHooks` once its declared artifact (`SECURITY.md`) already exists in `$PHASE_DIR` (#5105) — the hook is still enabled, only its re-dispatch is skipped. Each `skippedHooks` entry carries `capId`, `kind`, and `ref.skill` for exactly this resolution.
