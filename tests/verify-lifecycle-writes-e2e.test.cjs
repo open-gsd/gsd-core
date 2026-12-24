@@ -524,8 +524,6 @@ describe('#5118: the duplicate-phase-key warning prints once per command, not on
 // block; the verifier's report write is simulated as above.
 // ═══════════════════════════════════════════════════════════════════════════
 
-// The shipped block, found by the field it writes. Exactly one, else no row
-// below can say what the verifier runs.
 // The one shipped bash fence of `file` that matches. Exactly one, else no row
 // below can say what runs.
 function shippedFence(file, pattern) {
