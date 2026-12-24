@@ -158,7 +158,9 @@ unchanged, so the disposition ledger records them like any other finding. Removi
 decision, so `--fix` skips necessity findings and `--fix --all` includes them last, each marked for
 human verification. `--fix --auto` also stops once the fixer reports nothing left in its scope,
 rather than re-running to its iteration cap over findings it will never touch. It also stops when the
-re-review writes no new `REVIEW.md` with a status, and prints an `Unverified:` line. See
+re-review writes no new `REVIEW.md` with a status, and prints an `Unverified:` line; that run does
+not commit `REVIEW.md`. A repeat review that did not replace `REVIEW.md` fails, and nothing is
+committed or fixed. See
 [Resolve necessity findings](../how-to/resolve-necessity-findings.md).
 
 **CI/CD pipeline files (#4101):** workflow files, Dockerfiles, compose files and deploy scripts get

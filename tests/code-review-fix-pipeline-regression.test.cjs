@@ -1607,8 +1607,8 @@ describe('#5876 — gsd-code-fixer cleanup fast-forwards the worktree that owns 
 
 // ---------------------------------------------------------------------------
 // #6916 — a re-review must replace REVIEW.md. When the reviewer's Write is refused the old file
-// stays, and its status read as the new verdict. The loop compares a checksum of REVIEW.md before
-// and after the re-review and stops, with the fixes unverified, when the file did not change.
+// stays, and its status read as the new verdict. The loop compares REVIEW.md with its .iterN.md
+// backup after the re-review and stops, with the fixes unverified, when the file did not change.
 // ---------------------------------------------------------------------------
 describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md', () => {
   const WORKFLOW_REL = path.join('gsd-core', 'workflows', 'code-review-fix.md');
