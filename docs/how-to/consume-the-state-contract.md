@@ -215,7 +215,7 @@ on, in a repo that owns the project) runs
 path (`.planning/state.json`, `.planning/workstreams/<name>/state.json`,
 `.planning/<project>/state.json`, `.planning/<project>/workstreams/<name>/state.json`),
 then writes the same `/state.json` rule into the `.gitignore` beside each and stages
-that line. When git refuses the removal (staged content that differs from both `HEAD`
+that line. A rule file that git itself ignores is written but not staged. When git refuses the removal (staged content that differs from both `HEAD`
 and the file), GSD writes nothing and the copy stays tracked. The file stays on disk, rerunning the migration is a no-op, and the next
 `commit` carries the staged removal and rule, so `git status` is clean after the
 workflow's final commit. `commit` carries them only when everything staged before it is that
