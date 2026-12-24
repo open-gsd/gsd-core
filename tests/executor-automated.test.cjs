@@ -310,6 +310,19 @@ describe('#6216: what reading the command as shell adds', POSIX_ONLY, () => {
     ['a hex escape in a printf format', "printf 'cd ..\\x2fmain' | bash"],
     ['an octal escape in a printf format', "printf 'cd ..\\057main' | bash"],
     ['an escape in a printf %b operand', "printf '%b' 'cd ..\\057main' | bash"],
+    ['env - ahead of an interpreter', "env - bash -c 'cd ../main'"],
+    ['env - ahead of a tool', 'env - npm --prefix ../main test'],
+    ['env - after another option', "env -u X - bash -c 'cd ../main'"],
+    ['env - after --', "env -- - bash -c 'cd ../main'"],
+    ['env - behind a launcher', "timeout 5 env - bash -c 'cd ../main'"],
+    ['env - before a variable', "env - FOO=1 bash -c 'cd ../main'"],
+    ["options after env -, which BSD's env reads", 'env - -C ../main npm test'],
+    ['env with a variable no shell could set', "env a.b=1 bash -c 'cd ../main'"],
+    ['env with a dash in the name of a variable', "env FOO-BAR=1 bash -c 'cd ../main'"],
+    ["the operand of BSD env's -P", "env -P /usr/bin bash -c 'cd ../main'"],
+    ["a second env -, which BSD's env reads", "env - -u X - bash -c 'cd ../main'"],
+    ['env --chdir with its name shortened', 'env --chd=../main npm test'],
+    ['another long option with its name shortened', "env --uns FOO bash -c 'cd ../main'"],
   ], LEAVES);
 
   passes([
@@ -347,6 +360,8 @@ describe('#6216: what reading the command as shell adds', POSIX_ONLY, () => {
     ['escaped quotes, which echo -e leaves escaped', "echo -e 'cd \\\"../main\\\"' | bash"],
     ['an escape past the last character', "echo $'\\U00110000'"],
     ['a printf %s operand, whose escapes are not decoded', "printf 'echo %s' '\\ncd ../main' | bash"],
+    ['a command that stays inside behind env -', 'env - npm test'],
+    ['env - ahead of a relative path inside', "env - FOO=1 bash -c 'cd scripts && cd ..'"],
     ['an empty command', ''],
   ]);
 

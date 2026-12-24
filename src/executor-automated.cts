@@ -577,7 +577,7 @@ function within(p: string, root: string): boolean {
 
 /** Launchers run the command after their options; each names its options that take a separate operand. */
 const LAUNCHERS = new Map<string, { short: string; long: string[] }>([
-  ['env', { short: 'uCSa', long: ['unset', 'chdir', 'split-string', 'argv0'] }],
+  ['env', { short: 'uCSaP', long: ['unset', 'chdir', 'split-string', 'argv0'] }],
   ['timeout', { short: 'sk', long: ['signal', 'kill-after'] }],
   ['stdbuf', { short: 'ioe', long: ['input', 'output', 'error'] }],
   ['nice', { short: 'n', long: ['adjustment'] }],
@@ -590,7 +590,7 @@ const PROGRAMS_RE = /^(python[\d.]*|node|perl|ruby)$/;
 const PACKAGE_MANAGERS = new Set(['npm', 'npx', 'pnpm', 'yarn']);
 const ASSIGNMENT_RE = /^[A-Za-z_]\w*\+?=/;
 
-/** Read `words` from `from` as getopt options: each option with its operand, and where they end. */
+/** Read `words` from `from` as getopt options: each option with its operand, and where they end. GNU takes a shortened long name (`--chd`). */
 function options(words: string[], from: number, short: string, long: string[]): { seen: [string, string | null][]; next: number } {
   const seen: [string, string | null][] = [];
   let i = from;
@@ -600,7 +600,8 @@ function options(words: string[], from: number, short: string, long: string[]): 
     if (!word.startsWith('-') || word === '-') break;
     if (word.startsWith('--')) {
       const eq = word.indexOf('=');
-      const name = eq === -1 ? word.slice(2) : word.slice(2, eq);
+      const given = eq === -1 ? word.slice(2) : word.slice(2, eq);
+      const name = long.includes(given) ? given : long.find((l) => l.startsWith(given)) ?? given;
       seen.push([name, eq !== -1 ? word.slice(eq + 1) : long.includes(name) ? words[++i] ?? null : null]);
       continue;
     }
@@ -757,16 +758,23 @@ class CommandScan {
         next = options(words, 1, 'a', []).next;
         builtins = false;
       } else if (launcher !== undefined) {
-        const parsed = options(words, 1, launcher.short, launcher.long);
+        let parsed = options(words, 1, launcher.short, launcher.long);
+        const seen = parsed.seen;
+        // A lone `-` is `env -i`; BSD's `env` reads more options after it.
+        while (name === 'env' && words[parsed.next] === '-') {
+          parsed = options(words, parsed.next + 1, launcher.short, launcher.long);
+          seen.push(...parsed.seen);
+        }
         next = parsed.next;
         if (builtins) state = this.subshell(state);
         builtins = false;
         if (name === 'timeout') next += 1; // the duration
         if (name === 'env') {
-          for (const [option, value] of parsed.seen) {
+          for (const [option, value] of seen) {
             if ((option === 'C' || option === 'chdir') && value !== null) state.cwd = this.relocate(value, state.cwd);
           }
-          while (next < words.length && ASSIGNMENT_RE.test(words[next])) next += 1;
+          // Any word with a `=` is a variable to `env`, whatever its name: `env a.b=1 cmd`.
+          while (next < words.length && words[next].includes('=')) next += 1;
         }
       } else break;
       words = words.slice(next);
