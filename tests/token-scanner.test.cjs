@@ -268,6 +268,7 @@ describe('firstUnprovenMarker', () => {
       'test $((GSD_MARK)) -gt 3', 'echo GSD_MARK', 'n="@"; [[ n -gt 3 ]]', 'n="@"; let n', 'n="@"; declare -i m=n', 'n="@"; typeset -i m=n', 'n="@"; local m=n', 'n="@"; a[n]=1',
       // An integer variable of bash (`OPTIND`, `RANDOM`) evaluates its value, and `_` holds the last argument.
       'd="@"; OPTIND=d', 'd="@"; RANDOM=d', 'd="@"; RANDOM+=d', 'd="@"; printf -v RANDOM d', 'echo "@"; [[ _ -gt 0 ]]', 'echo "@"; let _',
+      'd="@"; printf -vRANDOM d', 'd="@"; for OPTIND in d; do :; done', 'echo "@"; OPTIND=_', 'cd "@"; OPTIND=PWD',
       // The command word itself, and a word of a command after a separator.
       '"@"', '"@" arg', 'echo ok; eval "@"', 'echo ok\neval "@"', 'FOO=1 eval "@"', 'echo ok && node -e "@"', 'echo a 2>&1; eval "@"', 'echo x & eval "@"',
     ]) assert.equal(first(bad), 'GSD_MARK', bad);
