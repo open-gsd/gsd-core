@@ -79,6 +79,9 @@ const { milestoneToken, phaseToken } = phaseIdDisplayModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
 import { type ProjectContext, requireProjectContext } from './project-context.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6746: security.cts is a leaf module; the CJS build keeps this require.
+import securityMod = require('./security.cjs');
+const { tryWithinRoot, PathAcceptance } = securityMod;
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 
@@ -439,8 +442,17 @@ function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null)
   return out;
 }
 
+/**
+ * #6746: the OPT-IN containment mode of `phaseDirectoryOptions`. `planning
+ * inspect` alone sets `skipEscapedMarkerRoots` (its own directory context and
+ * its snapshot's window context); every other caller omits it and reads
+ * `.phase-id` markers exactly as before, so `find-phase`, `phase-plan-index`,
+ * `roadmap analyze` and the other consumers keep their semantics.
+ */
+type PhaseDirectoryOptionsMode = { skipEscapedMarkerRoots?: boolean };
+
 /** Effective naming is a silent projection; roadmap and marker reads are bounded. */
-function phaseDirectoryOptions(ctx: ProjectContext, config?: Record<string, unknown>, roadmap?: string, ws?: string | null) {
+function phaseDirectoryOptions(ctx: ProjectContext, config?: Record<string, unknown>, roadmap?: string, ws?: string | null, mode: PhaseDirectoryOptionsMode = {}) {
   requireProjectContext(ctx, 'phaseDirectoryOptions');
   // These two flat keys have no legacy aliases and are not inherited from
   // global defaults by loadConfig. Mirror only its file-selection branches,
@@ -467,12 +479,22 @@ function phaseDirectoryOptions(ctx: ProjectContext, config?: Record<string, unkn
   context.directoryIdsByRoot = Object.create(null) as Record<string, Record<string, string>>;
   const unmarkedDirectories: string[] = [];
   context.unmarkedDirectories = unmarkedDirectories;
-  const roots = [path.join(planningDir(ctx, ws), 'phases'), ...listArchiveVersionDirs(ctx, ws).map(entry => entry.archivePath)];
+  const scopePlanningDir = planningDir(ctx, ws);
+  const roots = [path.join(scopePlanningDir, 'phases'), ...listArchiveVersionDirs(ctx, ws).map(entry => entry.archivePath)];
   for (const root of roots) {
     const ids = Object.create(null) as Record<string, string>;
     context.directoryIdsByRoot[root] = ids;
     const directories = readSubdirectories(root, true);
-    for (const dir of directories) {
+    // #6746 (opt-in, `planning inspect` only): a root whose real path is outside
+    // this scope's planning directory (a phases/ or milestones/ symlinked
+    // elsewhere) supplies no ownership proof: its directories are listed as
+    // unmarked and no marker is opened, so outside content cannot choose a phase
+    // id or move a directory in or out of the milestone window. An unresolvable
+    // root is read as before (it has no readable subdirectories, so there is
+    // nothing to mark). Without `mode.skipEscapedMarkerRoots` every root is read.
+    const rootEscapes = mode.skipEscapedMarkerRoots === true && directories.length > 0
+      && tryWithinRoot(root, scopePlanningDir, PathAcceptance.AbsoluteInsideRoot) === null;
+    for (const dir of rootEscapes ? [] : directories) {
       let identityFd: number | undefined;
       try {
         const markerPath = path.join(root, dir, CUSTOM_PHASE_ID_FILE);
@@ -1063,6 +1085,8 @@ function listMilestonePhaseDirs(
     ws?: string | null;
     versionOverride?: string | null;
     phaseIdConvention?: string | null;
+    /** #6746 opt-in (`planning inspect`'s snapshot only): see `PhaseDirectoryOptionsMode`. */
+    skipEscapedMarkerRoots?: boolean;
   } = {},
 ): { value: string[]; scope: Scope } {
   // #3597: `ws` must default to `undefined`, NOT `null`. `undefined` means
@@ -1075,7 +1099,7 @@ function listMilestonePhaseDirs(
   // from different scoped sets (ADR-3180 §7.6 rule 3 violation). That is what
   // made `--ws <name> progress` read `phase_scope: "unreadable"` and withhold
   // `percent` once `workstream create` migrated the root ROADMAP away.
-  const { ctx, ws, versionOverride = null, phaseIdConvention = null } = opts;
+  const { ctx, ws, versionOverride = null, phaseIdConvention = null, skipEscapedMarkerRoots = false } = opts;
   // The scoping root is the resolved context; an absent one stays the unscoped read, a present non-context fails loud.
   if (ctx !== undefined) requireProjectContext(ctx, 'listMilestonePhaseDirs');
 
@@ -1086,7 +1110,7 @@ function listMilestonePhaseDirs(
   let inWindow: (dirName: string) => boolean = () => true;
   let scope: Scope = SCOPE.COMPLETE;
   if (ctx) {
-    directoryContext = phaseDirectoryOptions(ctx, undefined, undefined, ws);
+    directoryContext = phaseDirectoryOptions(ctx, undefined, undefined, ws, { skipEscapedMarkerRoots });
     const filter = getMilestonePhaseFilter(ctx, versionOverride, phaseIdConvention, ws, directoryContext);
     inWindow = filter;
     scope = filter.scope;
@@ -1099,7 +1123,7 @@ function listMilestonePhaseDirs(
 
   let names: string[];
   try {
-    names = fs.readdirSync(phasesDir, { withFileTypes: true })
+    names = readPhasesDirEntries(phasesDir)
       .filter((e) => e.isDirectory())
       .map((e) => e.name);
   } catch {
@@ -1111,6 +1135,77 @@ function listMilestonePhaseDirs(
 
   const value = names
     .filter((name) => inWindow(name) && !isSentinelPhaseId(name, phaseIdConvention ?? undefined))
+    .sort((a, b) => comparePhaseNum(a, b, directoryContext));
+
+  return { value, scope };
+}
+
+/**
+ * #6746: the one `readdirSync` shared by the milestone/all enumerators
+ * (`listMilestonePhaseDirs`, `listMilestoneSymlinkedPhaseDirs` and
+ * `listAllPhaseDirs`), so a change to how those three list `phases/` (and the
+ * unreadable answer a throw becomes) happens once. Throws as `readdirSync`
+ * does; each of those callers turns that into `SCOPE.UNREADABLE`. It is not the
+ * only listing of `phases/` in this module: `phaseDirectoryOptions` and
+ * `searchPhaseInDir` list it through `readSubdirectories` (core-utils), a
+ * separate `readdirSync` that returns `[]` on a throw and never reports
+ * unreadable.
+ */
+function readPhasesDirEntries(phasesDir: string): fs.Dirent[] {
+  return fs.readdirSync(phasesDir, { withFileTypes: true });
+}
+
+/**
+ * #6746: the SYMLINKED twin of `listMilestonePhaseDirs` — the entries directly
+ * under `phasesDir` that are symbolic links, which `listMilestonePhaseDirs`
+ * omits because `Dirent.isDirectory()` is false for a link. Same options,
+ * window, sort and absent/unreadable answers as that owner, so a consumer can
+ * name a phase directory it will not read instead of silently dropping it.
+ * Every link whose name matches is reported whatever its target is (directory,
+ * file, dangling, looping); the target is never stat'd. Sentinels are refused
+ * unless `includeSentinels: true` (the `listAllPhaseDirs` axis, for orphans).
+ * The two lists are disjoint.
+ */
+function listMilestoneSymlinkedPhaseDirs(
+  phasesDir: string,
+  opts: {
+    ctx?: ProjectContext;
+    ws?: string | null;
+    versionOverride?: string | null;
+    phaseIdConvention?: string | null;
+    includeSentinels?: boolean;
+    /** A directory context the caller already built for this scope; reused instead of building another. */
+    directoryContext?: PhaseDirectoryContext;
+  } = {},
+): { value: string[]; scope: Scope } {
+  const { ctx, ws, versionOverride = null, phaseIdConvention = null, includeSentinels = false } = opts;
+  if (ctx !== undefined) requireProjectContext(ctx, 'listMilestoneSymlinkedPhaseDirs');
+
+  let directoryContext: PhaseDirectoryContext | undefined;
+  let inWindow: (dirName: string) => boolean = () => true;
+  let scope: Scope = SCOPE.COMPLETE;
+  if (ctx) {
+    directoryContext = opts.directoryContext ?? phaseDirectoryOptions(ctx, undefined, undefined, ws);
+    const filter = getMilestonePhaseFilter(ctx, versionOverride, phaseIdConvention, ws, directoryContext);
+    inWindow = filter;
+    scope = filter.scope;
+  }
+
+  if (!fs.existsSync(phasesDir)) return { value: [], scope };
+
+  let names: string[];
+  try {
+    // Decided by the entry's own type only: the link's target is never stat'd,
+    // so the answer cannot depend on (or reveal) what lies outside the root.
+    names = readPhasesDirEntries(phasesDir)
+      .filter((e) => e.isSymbolicLink())
+      .map((e) => e.name);
+  } catch {
+    return { value: [], scope: SCOPE.UNREADABLE };
+  }
+
+  const value = names
+    .filter((name) => inWindow(name) && (includeSentinels || !isSentinelPhaseId(name, phaseIdConvention ?? undefined)))
     .sort((a, b) => comparePhaseNum(a, b, directoryContext));
 
   return { value, scope };
@@ -1151,7 +1246,7 @@ function listAllPhaseDirs(
 
   let names: string[];
   try {
-    names = fs.readdirSync(phasesDir, { withFileTypes: true })
+    names = readPhasesDirEntries(phasesDir)
       .filter((e) => e.isDirectory())
       .map((e) => e.name);
   } catch {
@@ -1249,5 +1344,6 @@ export = {
   getArchivedPhaseDirs,
   getAllArchivedPhaseDirs,
   listMilestonePhaseDirs,
+  listMilestoneSymlinkedPhaseDirs,
   listAllPhaseDirs,
 };

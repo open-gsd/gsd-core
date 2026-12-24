@@ -1,0 +1,6 @@
+PlexSync.yml
+docs/config.md
+tests/validation/test_config.py
+tests/worker/test_processor.py
+validation/config.py
+worker/processor.py

@@ -120,7 +120,8 @@ paused_at: null
 |---|---|
 | `discussing` | `discussing` |
 | `planning` | `planning`, `ready to plan`, `planning complete`, or `planning phase N` |
-| `executing` | `executing`, `in progress`, `ready to execute`, or `executing phase N` |
+| `planned` | `planned` or `ready to execute` |
+| `executing` | `executing`, `in progress`, or `executing phase N` |
 | `verifying` | `verifying`, `phase complete — ready for verification`, or `verifying phase N` |
 | `completed` | `completed`, `complete`, `done`, `phase complete`, `phase N complete`, `all phases complete`, `milestone complete`, `<version> milestone complete`, `awaiting next milestone`, or `complete ✓` |
 | `paused` | `paused`, `stopped`, or `paused_at` is present |

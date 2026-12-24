@@ -947,7 +947,7 @@ describe('#3311 guard: advancePlan stays a targeted field replace', () => {
 
     // Mutated lines.
     assert.match(afterSection, /^Plan: 2 of 3/m, 'Plan line must advance');
-    assert.match(afterSection, /^Status: Ready to execute$/m, 'Status line must update');
+    assert.match(afterSection, /^Status: In progress$/m, 'Status line must update');
     assert.match(afterSection, /^Last activity: 2026-08-10/m, 'Last activity line must update');
   });
 });

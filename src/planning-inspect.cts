@@ -74,7 +74,7 @@ const { readVerificationStatus, VerificationStatusError, failOnVerificationStatu
 type VerificationStatusErrorT = InstanceType<typeof VerificationStatusError>;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
-const { phaseKeyFromDir, phaseKeyFromToken, phaseMarkdownRegexSource, extractPhaseDependencyTokens } = phaseIdMod;
+const { phaseKeyFromDir, phaseKeyFromToken, phaseMarkdownRegexSource, extractPhaseDependencyTokens, comparePhaseNum } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserMod = require('./roadmap-parser.cjs');
 const { extractCurrentMilestone } = roadmapParserMod;
@@ -108,6 +108,10 @@ const { computeHaltPropagation, isSummaryFileHalted, isSummaryFileBlocked, build
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5823 phase-plan-index's resolver, from its compiled CommonJS module
 import phaseMod = require('./phase.cjs');
 const { resolveDependencyId, buildShortFormToId, normalizeDependencyToken } = phaseMod;
+// #6746: the phase-locator owner's symlinked-entry enumeration (a phase directory that is a link is named, not read).
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6746 the owner's compiled CommonJS module, imported like the owners above
+import phaseLocatorMod = require('./phase-locator.cjs');
+const { listMilestoneSymlinkedPhaseDirs } = phaseLocatorMod;
 
 /**
  * The wire schema version. A consumer MUST reject any value other than this
@@ -268,6 +272,41 @@ function isPathContained(target: string, root: string): boolean {
   return true;
 }
 
+/**
+ * #6746: what `phases/` is relative to the planning root. `ABSENT` is a real
+ * empty (a fresh project). `DEGRADED` is a `phases/` that is present but does
+ * not resolve to a directory inside the planning root: a symlink escaping it,
+ * dangling, or looping. `isPathContained` alone cannot tell absent from
+ * dangling (both fail its `realpath`), so `lstat` decides presence first.
+ */
+const PHASES_ROOT = Object.freeze({ ABSENT: 'absent', CONTAINED: 'contained', DEGRADED: 'degraded' } as const);
+
+function classifyPhasesRoot(phasesDir: string, planningRoot: string): (typeof PHASES_ROOT)[keyof typeof PHASES_ROOT] {
+  try {
+    fs.lstatSync(phasesDir);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? PHASES_ROOT.ABSENT : PHASES_ROOT.DEGRADED;
+  }
+  return isPathContained(phasesDir, planningRoot) ? PHASES_ROOT.CONTAINED : PHASES_ROOT.DEGRADED;
+}
+
+/**
+ * #6746: the identity context for a row whose phase directory is not read. A
+ * custom-naming context carries `.phase-id` markers read from `phases/*`; for
+ * a degraded row those markers came from outside the planning root, so the
+ * row's identity is derived from the directory name
+ * and ROADMAP only: markers and the known marker ids are dropped, and the
+ * directory is declared unmarked so its id resolves through the ROADMAP's
+ * declared ids, the same way a directory without a marker does.
+ */
+function withoutDirectoryOwnedIds(context: phaseIdMod.PhaseDirectoryContext, dir: string): phaseIdMod.PhaseDirectoryContext {
+  const stripped: phaseIdMod.PhaseDirectoryContext = { ...context, knownIds: [], unmarkedDirectories: [dir] };
+  delete stripped.directoryIds;
+  delete stripped.directoryIdsByRoot;
+  return stripped;
+}
+
 function readDocument(filePath: string, root: string): { text: string | null; exists: boolean; readable: boolean } {
   let stat: fs.Stats;
   try {
@@ -355,6 +394,23 @@ function containmentEnforcingVerificationFs(planningRoot: string): {
     },
   };
 }
+
+/**
+ * #6746: the `readVerificationStatus` fs seam for a phase directory that is not
+ * read at all. Every call throws, which that reader already degrades to the
+ * ordinary `missing` status.
+ */
+const unreadableVerificationFs = {
+  readdirSync(dir: string): string[] {
+    throw new Error(`planning-inspect: phase directory is not read: ${toPosix(dir)}`);
+  },
+  readFileSync(filePath: string): string {
+    throw new Error(`planning-inspect: phase directory is not read: ${toPosix(filePath)}`);
+  },
+  statSync(filePath: string): { mtimeMs: number; isFile(): boolean; isDirectory(): boolean } {
+    throw new Error(`planning-inspect: phase directory is not read: ${toPosix(filePath)}`);
+  },
+};
 
 function sortedUnique(values: string[]): string[] {
   return [...new Set(values)].sort();
@@ -1007,6 +1063,19 @@ function assignHaltPropagation(entries: Array<{ row: PlanRow; planFile: string }
 
 // ─── UAT ──────────────────────────────────────────────────────────────────────
 
+/** The non-answer for a phase directory that is not read (#6746): one diagnostic, an unreadable scope. */
+function degradedUatRows(
+  phaseDirName: string,
+  diagnostics: Diagnostic[],
+): { items: unknown[]; scope: Scope; foldScope: Scope } {
+  diagnostics.push({
+    code: INSPECT_DIAGNOSTIC.UAT_UNREADABLE,
+    subject: phaseDirName,
+    detail: 'Phase directory could not be listed; UAT presence is unknown.',
+  });
+  return { items: [], scope: SCOPE.UNREADABLE, foldScope: SCOPE.UNREADABLE };
+}
+
 // `scope` and `foldScope` are, by decision, identical at every return site in
 // this function as of #3078 round-8 — they are not accidentally in sync. The
 // two-field shape is kept anyway because it lets `scope` (the row's own
@@ -1028,14 +1097,7 @@ function buildUatRows(
   // shape (the pre-existing "directory could not be listed" path below),
   // rather than inventing a new diagnostic code for what is, from a
   // consumer's perspective, the same non-answer.
-  if (!isPathContained(phaseDir, planningRoot)) {
-    diagnostics.push({
-      code: INSPECT_DIAGNOSTIC.UAT_UNREADABLE,
-      subject: phaseDirName,
-      detail: 'Phase directory could not be listed; UAT presence is unknown.',
-    });
-    return { items: [], scope: SCOPE.UNREADABLE, foldScope: SCOPE.UNREADABLE };
-  }
+  if (!isPathContained(phaseDir, planningRoot)) return degradedUatRows(phaseDirName, diagnostics);
   let entries: string[];
   try {
     entries = fs.readdirSync(phaseDir);
@@ -1367,7 +1429,17 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
     });
   }
 
-  const snapshot = buildPlanningSnapshot(ctx);
+  // #6746: `phases/` is classified BEFORE the snapshot so that, when it does not
+  // resolve to a directory inside the planning root, the snapshot opens no file
+  // inside any outside phase directory (`phasesRootUnread`), and no marker is
+  // read under an escaping phases/ or milestones/ root (`skipEscapedMarkerRoots`).
+  // Both are opt-ins of this command; every other snapshot consumer reads as before.
+  const phasesRoot = classifyPhasesRoot(paths.phases, paths.planning);
+  const phasesContained = phasesRoot === PHASES_ROOT.CONTAINED;
+  const snapshot = buildPlanningSnapshot(ctx, {
+    skipEscapedMarkerRoots: true,
+    phasesRootUnread: phasesRoot === PHASES_ROOT.DEGRADED,
+  });
   const directoryContext = snapshot.directoryContext;
 
   if (snapshot.milestone.scope !== SCOPE.COMPLETE) {
@@ -1385,9 +1457,33 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
   // it is not silently promoted into `phases`, and it is not silently dropped.
   const windowed: string[] = snapshot.phaseDirs.value;
   const windowedSet = new Set(windowed);
-  const orphans = snapshot.allPhaseDirNames.value
-    .filter((dir) => !windowedSet.has(dir))
-    .sort();
+  // #6746: no orphan name is reported from a `phases/` that escapes the
+  // planning root, because an orphan is a name nothing else requires. The
+  // names that DO still appear for such a root are the ones AC1 requires: the
+  // `phases[].dir` of every roadmap-declared phase, and the `uat_unreadable` /
+  // `phase_scope_degraded` subjects naming that row. Those names come from the
+  // outside enumeration; no file inside any outside phase directory feeds any
+  // field of the row, and the directory context built above opens no
+  // `.phase-id` marker under an escaping phases/ or milestones/ archive root.
+
+  // #6746: a phase directory that is itself a symlink inside `phases/` is
+  // invisible to the snapshot (`Dirent.isDirectory()` is false for a link), so
+  // it was dropped while progress read complete. The phase-locator owner names
+  // those entries: with `ctx` the ones in this milestone window (each becomes a
+  // row below), without `ctx` every one (a link outside the window, dangling
+  // included, is an orphan exactly as a real out-of-window directory is). A
+  // `phases/` that is itself degraded already degrades every row, so it is not
+  // enumerated again.
+  const symlinkedDirs: string[] = phasesContained
+    ? listMilestoneSymlinkedPhaseDirs(paths.phases, { ctx, directoryContext }).value.filter((dir) => !windowedSet.has(dir))
+    : [];
+  const symlinkedSet = new Set(symlinkedDirs);
+  const symlinkedOrphans: string[] = phasesContained
+    ? listMilestoneSymlinkedPhaseDirs(paths.phases, { includeSentinels: true }).value.filter((dir) => !windowedSet.has(dir) && !symlinkedSet.has(dir))
+    : [];
+  const orphans = phasesContained
+    ? [...snapshot.allPhaseDirNames.value.filter((dir) => !windowedSet.has(dir)), ...symlinkedOrphans].sort()
+    : [];
   for (const orphan of orphans) {
     diagnostics.push({
       code: INSPECT_DIAGNOSTIC.ORPHAN_PHASE_DIR,
@@ -1407,7 +1503,7 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
   for (const [token, ticked] of Object.entries(checkboxes)) {
     checkboxByPhaseKey.set(phaseKeyFromToken(token, directoryContext), ticked);
   }
-  const phaseSnapshots = snapshot.phases.value as {
+  const ownedPhaseSnapshots = snapshot.phases.value as {
     dir: string;
     complete: boolean;
     verificationStatus: string | null;
@@ -1416,21 +1512,56 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
     scope: Scope;
   }[];
 
+  // #6746: each in-window symlinked phase directory (`symlinkedDirs`, above)
+  // becomes a row that is NOT read (plans, UAT, verification, completeness: the
+  // same degraded shape an escaped directory gets), whatever its target, so a
+  // link never counts as verified. Rows are ordered with the same
+  // `comparePhaseNum` the phase-locator owner sorts by, real and linked alike.
+  const phaseSnapshots = [
+    ...ownedPhaseSnapshots,
+    ...symlinkedDirs.map((dir) => ({
+      dir,
+      complete: false,
+      verificationStatus: null,
+      planCount: 0,
+      summaryCount: 0,
+      scope: SCOPE.UNREADABLE,
+    })),
+  ].sort((a, b) => comparePhaseNum(a.dir, b.dir, directoryContext));
+
   // Canonical per-directory identity keys (`phase-id.cts`'s
   // `phaseKeyFromDir`), not a raw regex scrape — this is the set
   // `buildRequirements` below matches Traceability tokens against via
   // `phaseKeyFromToken`.
-  const knownPhaseKeys: Set<string> = new Set(windowed.map((dir) => phaseKeyFromDir(dir, undefined, directoryContext)));
+  const knownPhaseKeys: Set<string> = new Set(
+    [...windowed, ...symlinkedDirs].map((dir) => phaseKeyFromDir(dir, undefined, directoryContext)),
+  );
 
   // Read once, shared across every phase row's goal/dependencies lookup —
   // the same `readDocument` seam every other document read in this module
   // uses, never a second file-reading path.
   const roadmapDoc = readDocument(paths.roadmap, paths.planning);
 
+  // #6746: `buildPhaseSnapshot` reads each phase directory through the
+  // symlink-following default fs (`isPhaseComplete`, `scanPhasePlans`), so a
+  // `.planning/phases` symlinked outside the planning root hands this module a
+  // `complete` flag and two counts computed from the outside directory. The
+  // snapshot owner is shared and keeps its behavior; THIS consumer applies the
+  // same `isPathContained` predicate the row/verification/UAT guards use to the
+  // phase directory ONCE per phase and degrades every snapshot-derived field
+  // together when it fails. Such a phase is left out of the progress
+  // numerators AND totals (`unreadPhaseDirs`), never counted from outside.
+  const unreadPhaseDirs = new Set<string>();
   const phaseRows = phaseSnapshots.map((phase) => {
     const phaseDir = path.join(paths.phases, phase.dir);
-    const plans = buildPlanRows(phaseDir, diagnostics, paths.planning);
-    const uat = buildUatRows(paths.phases, phase.dir, diagnostics, paths.planning);
+    const contained = !symlinkedSet.has(phase.dir) && isPathContained(phaseDir, paths.planning);
+    if (!contained) unreadPhaseDirs.add(phase.dir);
+    const plans = contained
+      ? buildPlanRows(phaseDir, diagnostics, paths.planning)
+      : { rows: [] as PlanRow[], scope: SCOPE.UNREADABLE as Scope, counts: null };
+    const uat = contained
+      ? buildUatRows(paths.phases, phase.dir, diagnostics, paths.planning)
+      : degradedUatRows(phase.dir, diagnostics);
     // GAP 2 (#2790 follow-up security review): `readVerificationStatus`
     // (`src/verification.cts`) is a shared owner with its own unguarded
     // `readFileSync` — a `*-VERIFICATION.md` symlinked outside the planning
@@ -1456,8 +1587,12 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
     let verification: { status: string | null; next_action: string | null; route: string };
     try {
       verification = readVerificationStatus(phaseDir, {
-        ctx: resolveProjectContext(phaseDir),
-        fs: containmentEnforcingVerificationFs(paths.planning),
+        // #6746: a row that is not read never resolves a context from its own
+        // directory (that opens `<dir>/.git` and starts git with cwd there);
+        // the inspect-level `ctx` stands, and the throwing fs seam fails the
+        // report lookup before any context is used.
+        ctx: contained ? resolveProjectContext(phaseDir) : ctx,
+        fs: contained ? containmentEnforcingVerificationFs(paths.planning) : unreadableVerificationFs,
       });
     } catch (err) {
       if (!(err instanceof VerificationStatusError)) throw err;
@@ -1466,7 +1601,11 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
     }
 
     const token = /^(\d+(?:\.\d+)*)/.exec(phase.dir);
-    const custom = phaseIdMod.customPhaseQuery(phase.dir, directoryContext);
+    // #6746: a row that is not read takes its identity from the directory
+    // name and ROADMAP only, never from `.phase-id` markers read out of
+    // `phases/`.
+    const rowContext = contained ? directoryContext : withoutDirectoryOwnedIds(directoryContext, phase.dir);
+    const custom = phaseIdMod.customPhaseQuery(phase.dir, rowContext);
     const owner = custom && phaseIdMod.customPhaseDirectoryParts(phase.dir, custom);
     const phaseId = owner ? owner.id : token ? token[1] : null;
     const { goal, dependencies } = buildPhaseGoalAndDependencies(
@@ -1476,7 +1615,7 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
       phase.dir,
       phaseIdConvention,
       diagnostics,
-      directoryContext,
+      rowContext,
     );
 
     // `uat.foldScope`, NOT `uat.scope` (#3078 round-8). The two currently
@@ -1488,7 +1627,13 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
     // `makeFraction`, withholds the milestone's percentages. A phase whose
     // UAT document could not be fully read must not contribute an
     // affirmative completion to the milestone.
-    const folded = worstScope(phase.scope, plans.scope, uat.foldScope, goal.scope, dependencies.scope);
+    const folded = worstScope(
+      contained ? phase.scope : SCOPE.UNREADABLE,
+      plans.scope,
+      uat.foldScope,
+      goal.scope,
+      dependencies.scope,
+    );
     if (folded !== SCOPE.COMPLETE) {
       diagnostics.push({
         code: INSPECT_DIAGNOSTIC.PHASE_SCOPE_DEGRADED,
@@ -1500,7 +1645,8 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
     return {
       dir: phase.dir,
       phase_id: phaseId,
-      complete: phase.complete,
+      // #6746: an escaped phase directory never reads as complete.
+      complete: contained ? phase.complete : false,
       goal,
       dependencies,
       // The three evidence sources are reported SIDE BY SIDE and never folded
@@ -1513,8 +1659,8 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
         route: verification.route,
       },
       roadmap_acceptance: {
-        checkbox: checkboxByPhaseKey.has(phaseKeyFromDir(phase.dir, undefined, directoryContext))
-          ? (checkboxByPhaseKey.get(phaseKeyFromDir(phase.dir, undefined, directoryContext)) as boolean)
+        checkbox: checkboxByPhaseKey.has(phaseKeyFromDir(phase.dir, undefined, rowContext))
+          ? (checkboxByPhaseKey.get(phaseKeyFromDir(phase.dir, undefined, rowContext)) as boolean)
           : null,
         // ADR-3180 §7.4: a ticked checkbox is a human annotation with no
         // machine authority. Stated in the payload so a consumer cannot
@@ -1524,9 +1670,11 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
       uat: { unresolved: uat.items, scope: uat.scope },
       // #5823: from the plan rows' own scan (`buildPlanRows`'s `counts`), the
       // read `halted_count` comes from; the snapshot's counts stand where
-      // `buildPlanRows` returned before its scan (`counts: null`).
-      plan_count: plans.counts ? plans.counts.planCount : phase.planCount,
-      summary_count: plans.counts ? plans.counts.summaryCount : phase.summaryCount,
+      // `buildPlanRows` returned before its scan (`counts: null`) — for a
+      // contained phase only; an escaped one reports 0 (#6746), never the
+      // snapshot's outside-derived counts.
+      plan_count: plans.counts ? plans.counts.planCount : contained ? phase.planCount : 0,
+      summary_count: plans.counts ? plans.counts.summaryCount : contained ? phase.summaryCount : 0,
       // #5823 (additive): live (non-superseded) plans whose `halted` is true.
       // Which SUMMARY `halted` reads: `PlanRow.halted`, and docs/CLI-TOOLS.md,
       // "Which SUMMARY `halted` reads".
@@ -1539,14 +1687,29 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
 
   const requirements = buildRequirements(paths.requirements, knownPhaseKeys, diagnostics, paths.planning, directoryContext);
 
+  // #6746: a `phases/` that is present but escapes the planning root, dangles
+  // or loops is a non-answer for the whole phase set, whether or not any row
+  // exists to carry it. With rows, each row already degrades; with none, this
+  // names the root.
+  const phasesRootDegraded = phasesRoot === PHASES_ROOT.DEGRADED;
+  if (phasesRootDegraded && phaseRows.length === 0) {
+    diagnostics.push({
+      code: INSPECT_DIAGNOSTIC.PHASE_SCOPE_DEGRADED,
+      subject: toPosix(paths.phases),
+      detail: 'The phases directory does not resolve to a directory inside .planning/; no phase could be listed (scope "unreadable").',
+    });
+  }
   const phaseScope = worstScope(
     snapshot.phaseDirs.scope,
     snapshot.phases.scope,
+    phasesRootDegraded ? SCOPE.UNREADABLE : SCOPE.COMPLETE,
     ...phaseRows.map((p) => p.scope),
   );
+  // #6746: a phase that is not read is excluded from the numerators and the totals.
+  const countedPhaseRows = phaseRows.filter((p) => !unreadPhaseDirs.has(p.dir));
   const acceptedPhases = makeFraction(
-    phaseRows.filter((p) => p.complete).length,
-    phaseRows.length,
+    countedPhaseRows.filter((p) => p.complete).length,
+    countedPhaseRows.length,
     phaseScope,
     'progress.accepted_phases',
     diagnostics,

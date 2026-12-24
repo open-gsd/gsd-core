@@ -1509,8 +1509,8 @@ describe('ADR-1769 Phase 2: advancePlan with frontmatter (#1255 pattern — code
     // Body Status must be updated (not the YAML status key).
     const bodyStatus = stateExtractField(result.content, 'Status');
     assert.ok(
-      /Ready to execute/.test(bodyStatus || ''),
-      `body Status should be "Ready to execute"; got ${JSON.stringify(bodyStatus)}`,
+      /In progress/.test(bodyStatus || ''),
+      `body Status should be "In progress"; got ${JSON.stringify(bodyStatus)}`,
     );
     assert.strictEqual(result.data && result.data.advanced, true);
   });
