@@ -191,7 +191,7 @@ interface QuickBatchManifest {
   items: QuickBatchItem[];
 }
 
-// ─── Quick-id grammar (replicated from cmdInitQuick, unchanged) ───────────────
+// ─── Quick-id grammar (QUICK_ID_RE is owned by planning-workspace) ────────────
 
 const { QUICK_ID_RE } = planningWorkspace;
 const QUICK_ID_LENGTH = 10;
