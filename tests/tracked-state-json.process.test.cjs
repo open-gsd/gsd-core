@@ -1131,6 +1131,17 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
     assert.strictEqual(readExclude(tmpDir), before);
   });
 
+  test('ourRuleBesideABangLineStaysPresentUnlessTheProbeFails', (t) => {
+    const tmpDir = createTempGitProject();
+    t.after(() => cleanup(tmpDir));
+    const dir = planningDirOf(tmpDir);
+    const rules = '/state.json\n!keep.txt\n';
+    fs.writeFileSync(path.join(dir, '.gitignore'), rules);
+    assert.strictEqual(inspectIgnoreRule(dir, 'state.json').state, 'present');
+    interceptGitIn(t, (args) => (args.includes('check-ignore') ? { ...failedGit(''), status: 128 } : undefined));
+    assert.strictEqual(inspectIgnoreRule(dir, 'state.json').state, 'unsafe');
+  });
+
   test('aNegationAfterOurOwnExcludeEntryStillWins', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
