@@ -780,11 +780,10 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
       'Do not make direct repo edits outside a GSD workflow unless the user explicitly asks to bypass it.',
     ].join('\n');
 
-    // Put the previous version's workflow body into a generated file, as a write spaces it.
+    // Put the previous version's workflow body into a generated file, byte for byte as that version wrote it.
     function writePreviousWorkflow(dir, prefix, flags = '') {
       generate(dir, flags);
-      const spaced = previousWorkflow(prefix).replace('Use these entry points:\n', 'Use these entry points:\n\n');
-      editSection(dir, 'workflow', () => `\n\n${spaced}\n\n`);
+      editSection(dir, 'workflow', () => `\n\n${previousWorkflow(prefix)}\n`);
       assert.strictEqual(count(readClaude(dir), NOTICE), 0);
     }
 
