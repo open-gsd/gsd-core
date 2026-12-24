@@ -224,6 +224,7 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
       noReading: [put('skipped_gitignored\n'), EXIT.guard],
       noSkip: [put('<required_reading>\n'), EXIT.guard],
       skipOnlyInRules: [put('<required_reading>\n<capability_executor_rules>\nskipped_gitignored\n</capability_executor_rules>\n'), EXIT.guard],
+      readingOnlyInRules: [put('<capability_executor_rules>\n<required_reading>\n</capability_executor_rules>\nskipped_gitignored\n'), EXIT.guard],
       placeholder: [put(`${GUARDED}Inline the actual contents`), EXIT.guard],
       persona: [put(`${GUARDED}$` + '{AGENT_SKILLS}'), EXIT.guard],
       tdd: [put(`${GUARDED}$` + '{TDD_APPLICABLE'), EXIT.guard],

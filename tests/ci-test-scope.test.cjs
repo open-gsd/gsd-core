@@ -763,6 +763,7 @@ describe('shipped install content (emitted-attribution drift guard, #2267, retar
     'scripts/fix-slash-commands.cjs',            // exact-match allowlist entry
     'scripts/gen-capability-registry.cjs',       // exact-match allowlist entry
     'scripts/gen-loop-host-contract.cjs',        // exact-match allowlist entry
+    'scripts/slurm-adapter.cjs',                 // exact-match allowlist entry
   ];
 
   for (const file of SHIPPED_PATHS) {
