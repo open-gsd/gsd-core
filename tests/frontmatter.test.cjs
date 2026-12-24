@@ -1799,7 +1799,9 @@ describe('#1264: state.patch preserves curated progress frontmatter for non-prog
       path.join(tmpDir, '.planning', 'ROADMAP.md'),
       buildRoadmap(8),
     );
+    // #7455: the disk agrees with the stored counter: six phases are complete.
     createPhasePlanOnlyDirs(path.join(tmpDir, '.planning', 'phases'), 8);
+    createPhaseDirs(path.join(tmpDir, '.planning', 'phases'), 6);
 
     const patchResult = runGsdTools([
       'query',

@@ -1450,7 +1450,60 @@ describe('J. #7455 — commands write the composed percent', () => {
       run(cwd, args);
       const { progress } = readState(cwd);
       assert.ok(progress.completed_phases <= progress.total_phases, `${args[1]}: ${JSON.stringify(progress)}`);
+      const body = stripFrontmatter(fs.readFileSync(path.join(cwd, '.planning', 'STATE.md'), 'utf-8'));
+      const count = (field) => Number(stateExtractField(body, field));
+      assert.ok(count('Completed Phases') <= count('Total Phases'),
+        `${args[1]}: body ${count('Completed Phases')} of ${count('Total Phases')}`);
     }
+  });
+
+  for (const [name, phases, expected] of [
+    ['only empty folders leave the stored counter deciding', [ph(0, 0), ph(0, 0)], 67],
+    ['one empty folder beside an open plan leaves the disk deciding', [ph(0, 0), ph(1, 0)], 0],
+  ]) {
+    test(name, (t) => {
+      const cwd = makeProject(t, { declared: 3, phases, progress: { total_phases: 3, completed_phases: 2 } });
+      addDecision(cwd);
+      assert.strictEqual(readState(cwd).progress.percent, expected);
+    });
+  }
+
+  // A removed finished phase gives no credit once anything shows another phase.
+  for (const [name, other, marks, expected] of [
+    ['an open folder', ph(2, 1), [], 17],
+    ['a finished folder', ph(1, 1, true), [], 33],
+    ['a ROADMAP mark', null, [2], 33],
+  ]) {
+    test(`a finished phase without folder or mark gives no credit beside ${name}`, (t) => {
+      const cwd = makeProject(t, {
+        declared: 3, phases: [null, other], roadmapComplete: marks,
+        progress: { total_phases: 3, completed_phases: other && other.complete ? 2 : 1 },
+      });
+      addDecision(cwd);
+      assert.strictEqual(readState(cwd).progress.percent, expected);
+    });
+  }
+
+  test('phases clear mid-milestone keeps the percent until a folder shows a phase', (t) => {
+    const cwd = makeProject(t, { declared: 3, phases: [ph(2, 2, true), ph(2, 2, true)] });
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 67);
+    run(cwd, ['phases', 'clear', '--confirm']);
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 67);
+    writeFile(cwd, '.planning/phases/03-p3/03-01-PLAN.md', '# Plan\n');
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 0);
+  });
+
+  test('bracket headings over legacy folder names never give body and frontmatter two percents', (t) => {
+    const cwd = makeProject(t, { declared: 0, phases: [null, null, ph(1, 1, true)] });
+    writeRoadmap(cwd, '# Roadmap\n\n## v1.0 Current\n\n### [GSD.01] 03: a\n\n### [GSD.01] 04: b\n');
+    writeFile(cwd, '.planning/config.json', JSON.stringify({ phase_id_convention: 'bracket' }));
+    run(cwd, ['state', 'sync']);
+    const { progress, bodyPercent } = readState(cwd);
+    assert.strictEqual(progress.percent, undefined);
+    assert.strictEqual(bodyPercent, 0);
   });
 
   for (const stored of [999, -50]) {

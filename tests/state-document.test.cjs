@@ -3562,6 +3562,9 @@ describe('collectOpenPhases — table', () => {
     ['a reopened folder with its mark is complete', [folder('4', false, 0.5, true)], ['4'], null, found(1, [], 0, 1)],
     ['a complete folder is not also reopened', [folder('4', true, 1, true)], [], null, found(1, [], 0, 1)],
     ['two folders of one phase', [folder('4', true, 1), folder('4')], [], null, found(1, [], 0, 2)],
+    ['folders without a plan give no fraction', [folder('4', false, null), folder('5', false, null)], [], null, found(0, [], 0, 2)],
+    ['one folder without a plan beside an open plan', [folder('4', false, null), folder('5')], [], null, found(0, [0], 0, 2)],
+    ['a passed report without a plan still completes', [folder('4', true, null)], [], null, found(1, [], 0, 1)],
   ];
   for (const [name, folders, marks, declared, expected] of ROWS) {
     test(name, () => {
