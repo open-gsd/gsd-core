@@ -4680,10 +4680,10 @@ different phases that are *both* inside the project.
   - carries a foreign project-code prefix;
   - is not a phase token (unsafe characters, or a number that reads as another phase);
   - meets an unusable `.planning/config.json`.
-- A drop appends to the existing `warnings` array. A phase that the ROADMAP lists and that has no
-  directory yet is the exception: it drops as `UNRESOLVED` with no warning.
-- The workflow call sites take the phase from an `init.*` query. That query returns no phase number
-  for an ambiguous phase, so these sites pass no `--phase` and cannot report `AMBIGUOUS`.
+- A drop appends to the existing `warnings` array. The warning is expected at the first
+  `discuss:pre` of a new phase, whose directory does not exist yet.
+- Call sites that take the phase from an `init.*` query get no phase number for an ambiguous
+  phase, so they pass no `--phase` and cannot report `AMBIGUOUS`.
 - `--phase` degrades; it never fails a render. A
   `ref.command` handler keeps the host's `${PHASE_NUMBER}` for the four drops that come from
   project state (`UNRESOLVED`, `ARCHIVED`, `AMBIGUOUS`, `CONFIG_FAULT`) and gets none for the rest.

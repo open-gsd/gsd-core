@@ -116,10 +116,10 @@ diverges from it whenever one phase plans/verifies while another executes.
   escaping, not a phase token (`INVALID_TOKEN`: unsafe characters, or a number-led token that normalizes to another
   phase such as `5abc`, unless `phase_naming` is `custom`; `isPhaseToken` in `src/phase-id.cts` owns the rule), unresolvable because `.planning/config.json` or the planning directory is unusable
   (`CONFIG_FAULT`), mismatched `--phase`/`--phase-dir`, or a `--phase-dir` with no `--phase` omits `context` and appends a warning; hooks still
-  dispatch and the command does not exit non-zero. One drop carries no warning: a phase that the
-  ROADMAP lists and that has no directory yet (the ordinary first `discuss:pre` of a phase).
-- The workflow call sites take the phase from an `init.*` query. That query returns no phase number
-  for an ambiguous phase, so these sites pass no `--phase` and cannot report `AMBIGUOUS`.
+  dispatch and the command does not exit non-zero. The warning is
+  expected at the first `discuss:pre` of a new phase, whose directory does not exist yet.
+- Call sites that take the phase from an `init.*` query get no phase number for an ambiguous
+  phase, so they pass no `--phase` and cannot report `AMBIGUOUS`.
 - Handlers must treat `context` as optional and fall back to their prior
   behavior when it is absent.
 - A custom phase id outside the token grammar
