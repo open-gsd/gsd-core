@@ -4,6 +4,7 @@
 
 const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
+const fc = require('./helpers/fast-check-setup.cjs');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -5913,6 +5914,97 @@ describe('#4024: scanQuantitativeCriteria — pure unit tests', () => {
         [],
         `hedged/presence criterion must stay clean: ${criterion}, got: ${JSON.stringify(result.errors)}`,
       );
+    }
+  });
+
+  // #7276 — a recursive or several-file `grep -c` prints `file:count` lines, not a number.
+  const perFileCount = (body, automated) =>
+    scanQuantitativeCriteria(makeCriteriaPlan(body, automated)).errors.filter(e => e.includes('one `file:count` line per file'));
+
+  test('#7276 R1: a per-file grep -c compared with a number is an error', () => {
+    for (const command of [
+      "test $(grep -rc 'PATTERN' path/to/dir) -eq 0",
+      'test "$(grep -rc "a b" src)" -eq 0',
+      '[ "$(grep -c -R tok src)" -ge 1 ]',
+      '[[ $(grep --count --recursive tok src) == 0 ]]',
+      "grep -rc 'tok' src == 0",
+      'grep -c tok a.ts b.ts == 0',
+      'test $(grep -c tok src -r) -eq 0',
+      "test $(grep -rc --include '*.ts' tok src) -eq 0",
+      'test $(grep -c tok Makefile Dockerfile) -eq 0',
+      'test $(grep -c -e tok a.ts b.ts) -eq 0',
+      'test $(grep -rhc tok src) -eq 0',
+      'test $(grep -rc tok src 2>/dev/null || true) -eq 0',
+      'test 0 -eq $(grep -rc tok src)',
+      'cd app && test `grep -rc tok src` -gt 0',
+    ]) {
+      assert.strictEqual(perFileCount('', command).length, 1, command);
+    }
+    for (const criterion of [
+      '`grep -rc tok src` returns 0.',
+      '`grep -rc tok src` returns `0`.',
+      '`grep -rc tok src` must be 0.',
+      '`grep -rc tok src` is >= 1.',
+      '`grep -rc tok src` -ge 1 [HEAD=0 EXPECT>=1]',
+    ]) {
+      assert.strictEqual(perFileCount(`  - ${criterion}`, '').length, 1, criterion);
+    }
+  });
+
+  test('#7276 R1: an exact per-file count gets the per-file message only', () => {
+    const { errors } = scanQuantitativeCriteria(makeCriteriaPlan('', 'test $(grep -rc tok src) -eq 3'));
+    assert.strictEqual(errors.length, 1, JSON.stringify(errors));
+    assert.ok(errors[0].includes('one `file:count` line per file'), errors[0]);
+  });
+
+  test('#7276 R1 corrected arm: a single-file count and a count reduced to one number stay clean', () => {
+    for (const command of [
+      "test $(grep -c 'tok' a.ts) -eq 0",
+      "grep -c 'tok' a.ts == 0",
+      "test $(grep -c 'a.b c.d' a.ts) -eq 0",
+      'test $(grep -c -e a.b -m 5 a.ts 2>/dev/null) -eq 0',
+      'test $(grep -rhc tok a.ts) -eq 0',
+      "test $(grep -rc tok src | awk -F: '{s+=$2} END{print s}') -eq 0",
+      'test $(grep -r tok src | grep -c a.b) -eq 0',
+      'test $(grep --count --after-context 2 tok a.ts) -eq 0',
+      'grep -rc tok src > counts.txt',
+      'grep -rc tok src > 03-counts.txt',
+    ]) {
+      assert.deepStrictEqual(perFileCount('', command), [], command);
+    }
+    for (const criterion of [
+      '`grep -rc tok src` returns 0 for every file.',
+      '`grep -rc tok src` returns 3 lines.',
+      '`grep -rc tok src` returns 1 (exit status).',
+      'Run grep -c tok a.ts and it must be == 0.',
+      'grep -c tok src/a.ts, then b.ts returns 0.',
+      'Run grep -rc tok src and confirm the exit status == 1.',
+      'Step 1 = `grep -rc tok src` prints the counts.',
+    ]) {
+      assert.deepStrictEqual(perFileCount(`  - ${criterion}`, ''), [], criterion);
+    }
+  });
+
+  test('#7276 R1 property: argument order does not change the verdict, and a reducing stage clears it', () => {
+    const args = fc.shuffledSubarray(['-c', '-r', '-i', "--include='*.ts'", '-e tok', 'src'], { minLength: 6 });
+    fc.assert(fc.property(args, fc.constantFrom('-eq', '-ge', '-lt', '=='), fc.nat(), (parts, op, n) => {
+      const grep = `grep ${parts.join(' ')}`;
+      assert.strictEqual(perFileCount('', `test "$(${grep})" ${op} ${n}`).length, 1, grep);
+      assert.deepStrictEqual(perFileCount('', `test "$(${grep} | wc -l)" ${op} ${n}`), [], grep);
+      assert.deepStrictEqual(perFileCount('', `test "$(${grep.replace(' -r', '')})" ${op} ${n}`), [], grep);
+    }));
+  });
+
+  test('#7276 R1: the replacements the message shows raise no finding', () => {
+    const [message] = perFileCount('', "test $(grep -rc 'tok' src) -eq 0");
+    const replacements = [
+      "test -e path && ! grep -rq 'PATTERN' path",
+      'test -e path && test "$(grep -r \'PATTERN\' path | wc -l)" -ge N',
+    ];
+    for (const replacement of replacements) {
+      assert.ok(message.includes(replacement), `the message must show: ${replacement}`);
+      const result = scanQuantitativeCriteria(makeCriteriaPlan('', replacement.replace('-ge N', '-ge 2')));
+      assert.deepStrictEqual(result, { errors: [], warnings: [] }, replacement);
     }
   });
 
