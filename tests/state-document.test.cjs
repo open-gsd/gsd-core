@@ -3323,7 +3323,7 @@ describe('#7130 a planned phase is not reported as executing', () => {
       write('STATE.md', stateDoc('planned', 'Ready\n**Total Plans in Phase:** 3')
         .replace('— PLANNING\nPlan: Not started', `— EXECUTING\nPlan: ${plan}`));
       planBeta();
-      const body = state().replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
+      const body = stripFrontmatter(state());
       assert.strictEqual(stateExtractField(body, 'Status'), status);
     });
   }
