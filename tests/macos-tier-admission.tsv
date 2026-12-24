@@ -7,6 +7,7 @@ tests/6420-plan-document-linear.test.cjs	#6420: joins the tier
 tests/6503-api-coverage-probe-install-lookup.test.cjs	#6503: joins the tier: spawns POSIX sh through the process seam, carries the win32 skip
 tests/6811-moved-phase-verification.test.cjs	#6811: joins the tier: its symlinked `.planning` store and symlinked covered inputs are real macOS signal for the realpath containment
 tests/active-workstream-store.unit.test.cjs	baseline (#6551)
+tests/add-remove-phase-workstream.test.cjs	#7117: runs the shipped add-phase and remove-phase shell fences against real git and workstream paths
 tests/adr-612-bracket-phase-remove.test.cjs	baseline (#6551)
 tests/adr-612-bracket-write-path.test.cjs	baseline (#6551)
 tests/adr-index-gate.test.cjs	baseline (#6551)
@@ -15,6 +16,7 @@ tests/adr-parser.unit.test.cjs	baseline (#6551)
 tests/agent-install-check.test.cjs	baseline (#6551)
 tests/agent-install-validation.test.cjs	baseline (#6551)
 tests/agent-skills.test.cjs	baseline (#6551)
+tests/antigravity-hooks-json-6648.test.cjs	#6648: joins the tier: runs the real installer and hook adapter as child processes, so command quoting and home paths are real OS signal
 tests/api-coverage.test.cjs	baseline (#6551)
 tests/args-terminator-nonce.test.cjs	baseline (#6551)
 tests/autopause-cli.test.cjs	baseline (#6551)
@@ -54,7 +56,7 @@ tests/cleanup-wave-primary-precheck-6917.test.cjs	#6917: joins the tier: compare
 tests/cli-parity.process.test.cjs	baseline (#6551)
 tests/cline-install.test.cjs	baseline (#6551)
 tests/cline-uninstall-symlinked-agents-md.test.cjs	baseline (#6551)
-tests/code-review-fix-pipeline-regression.test.cjs	baseline (#6551)
+tests/code-review-fix-pipeline-regression.process.test.cjs	#6991: bash, zsh and git fences of the code-review-fix pipeline, moved from the unit file
 tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows and realpath comparisons of the carried file are real macOS signal (the temp directory is a /var to /private/var link), and the commit_review glob fence runs under zsh, the macOS default shell, where an unmatched glob is an error
 tests/code-review-pipeline-regression.test.cjs	baseline (#6551)
 tests/code-review-tier3-files-override-scoping.test.cjs	baseline (#6551)
@@ -161,6 +163,7 @@ tests/in-process-cli.test.cjs	baseline (#6551)
 tests/ingest-docs-dependency-cycles-6693.test.cjs	#6693: joins the tier: its symlinked classification file is refused on a real filesystem
 tests/init-manager.test.cjs	baseline (#6551)
 tests/init.test.cjs	baseline (#6551)
+tests/insert-phase-init-context.test.cjs	#6968: joins the tier: it runs the shipped insert-phase.md argument fences under real bash and zsh, the macOS default shell, where word splitting and echo's backslash handling differ
 tests/install-fs-adapter-seam.test.cjs	baseline (#6551)
 tests/install-minimal-hooks.test.cjs	baseline (#6551)
 tests/install-path-detection.test.cjs	baseline (#6551)
@@ -227,6 +230,7 @@ tests/pause-work-improvements.test.cjs	baseline (#6551)
 tests/perf-317-context-monitor-fs.test.cjs	baseline (#6551)
 tests/phase-id-drift-guard.test.cjs	baseline (#6551)
 tests/phase-id.test.cjs	baseline (#6551)
+tests/phase-locator.platform.test.cjs	#6746: joins the tier: it symlinks `phases/` and phase entries outside `.planning/`, and symlink creation needs privilege on Windows (every describe in it skips on win32)
 tests/phase-status.test.cjs	baseline (#6551)
 tests/phase.platform.test.cjs	baseline (#6551)
 tests/phase.process.test.cjs	#5995: executes the shipped threat-ID gate through the real shell
@@ -302,6 +306,7 @@ tests/session-store.test.cjs	#6796: joins the tier: its symlink cases are real m
 tests/session-verbs.test.cjs	#6796: joins the tier: its symlink cases are real macOS signal for the non-following reads and the symlink-refusing record write
 tests/settings-json-symlink.test.cjs	#5037: joins the tier: its symlinked-settings cases are real macOS signal for the refuse-or-write-through policy
 tests/settings-jsonc.test.cjs	baseline (#6551)
+tests/sh-hooks-no-node.test.cjs	#6810: joins the tier: it runs the community .sh hooks under macOS bash 3.2 with a symlinked node-less PATH
 tests/shared-hooks-dir-resolution.test.cjs	baseline (#6551)
 tests/shared-install-fixture.test.cjs	baseline (#6551)
 tests/shell-command-projection-dispatch.test.cjs	baseline (#6551)
@@ -344,6 +349,7 @@ tests/workflow-fragments.test.cjs	baseline (#6551)
 tests/workstream-inventory.test.cjs	baseline (#6551)
 tests/workstream-scoped-paths.test.cjs	baseline (#6551)
 tests/workstream.test.cjs	baseline (#6551)
+tests/worktree-cleanup-wave-half-removed-6512.test.cjs	#6512: joins the tier: it drives real git worktrees, a junction and folder renames, whose behaviour differs per OS
 tests/worktree-cleanup.test.cjs	baseline (#6551)
 tests/worktree-safety-reap.test.cjs	baseline (#6551)
 tests/worktree-safety.test.cjs	baseline (#6551)
