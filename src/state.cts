@@ -1508,6 +1508,17 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   if (wrote) publishStateContract(ctx);
 }
 
+/**
+ * #7321: the phase and plan a per-plan metrics row is for, from its `Phase N PM` label cell. `Phase 01 P02` and
+ * `Phase 1 P2` are one plan. A label of another shape is its own key.
+ */
+function metricsPlanKey(label: string | undefined): string {
+  const text = (label ?? '').trim();
+  const match = /^Phase\s+(.+)\s+P(\S+)$/i.exec(text);
+  if (!match) return text;
+  return `${phaseIdMod.normalizePhaseName(match[1])} P${match[2].replace(/^0+(?=\d)/, '')}`.toUpperCase();
+}
+
 function cmdStateRecordMetric(ctx: ProjectContext, options: StateRecordMetricOptions, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStateRecordMetric');
   const statePath = planningPaths(ctx).state;
@@ -1586,8 +1597,19 @@ function cmdStateRecordMetric(ctx: ProjectContext, options: StateRecordMetricOpt
 
       _recorded = true;
 
+      // #7321: one row per phase and plan. The scan runs from the last row, so
+      // a table that already carries duplicates gets its latest one updated.
+      const planKey = metricsPlanKey(splitTableRow(newRow)[0]);
+      let ownRowIdx = lastRowIdx;
+      while (ownRowIdx > delimiterIdx && metricsPlanKey(splitTableRow(lines[ownRowIdx])[0]) !== planKey) ownRowIdx--;
+
       let newBody: string;
-      if (rowCount > 0) {
+      if (ownRowIdx > delimiterIdx) {
+        // The captured line endings sit at the odd indexes, so every other byte stays as it is.
+        const parts = metricsSection.body.split(/(\r?\n)/);
+        parts[ownRowIdx * 2] = newRow;
+        newBody = parts.join('');
+      } else if (rowCount > 0) {
         // Splice the new row immediately after the table's LAST existing data
         // row — every other byte of the section, INCLUDING any trailing prose
         // that follows the table (e.g. the default template's "**Recent
