@@ -35,6 +35,12 @@ export function toFiniteNumber(value: unknown): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
+/** What a disk scan knows about the phases it did not find complete. */
+export interface OpenPhases {
+  completedOnDisk: number;
+  openFractions: readonly number[];
+}
+
 interface ProgressRecord {
   total_phases?: unknown;
   completed_phases?: unknown;
@@ -1202,13 +1208,19 @@ export function normalizeStateStatus(status: string | null | undefined, pausedAt
  * below, which this generalizes) exactly like its pre-existing "no data"
  * case. `scope` is REQUIRED (no default) so a caller cannot silently opt out
  * of rule 4 by omission.
+ *
+ * ADR-4629 §8.5 (#7455): every phase counts equally. `openPhases` is the disk
+ * scan's evidence about the phases it did not find complete; without it they
+ * add 0. At most 99 until every phase is complete. Without phase data the plan
+ * fraction is used. This is the only place that composes the percentage.
  */
 export function computeProgressPercent(
   completedPlans: number | null,
   totalPlans: number | null,
   completedPhases: number | null,
   totalPhases: number | null,
-  scope: Scope
+  scope: Scope,
+  openPhases?: OpenPhases
 ): number | null {
   if (scope !== SCOPE.COMPLETE) return null;
   const hasPlanData = totalPlans !== null && totalPlans > 0 && completedPlans !== null;
@@ -1217,9 +1229,24 @@ export function computeProgressPercent(
     return null;
   // Use nullish coalescing to avoid non-null assertion operators (flow narrowing
   // cannot track through intermediate boolean variables).
-  const planFraction = hasPlanData ? (completedPlans ?? 0) / (totalPlans ?? 1) : 1;
-  const phaseFraction = hasPhaseData ? (completedPhases ?? 0) / (totalPhases ?? 1) : 1;
-  return clampPercentFromFraction(Math.min(planFraction, phaseFraction));
+  if (!hasPhaseData) return clampPercentFromFraction((completedPlans ?? 0) / (totalPlans ?? 1));
+  const done = completedPhases ?? 0;
+  const total = totalPhases ?? 1;
+  const percent = clampPercentFromFraction((done + openCredit(done, total, openPhases)) / total);
+  return done < total ? Math.min(99, percent) : percent;
+}
+
+/**
+ * The credit the open phases add to `completedPhases`. A counted completion the
+ * scan did not see (ratchet, ROADMAP floor) could be any open phase, so the
+ * largest fractions are dropped: that never overstates the result.
+ */
+function openCredit(completedPhases: number, totalPhases: number, openPhases: OpenPhases | undefined): number {
+  if (!openPhases) return 0;
+  const fractions = openPhases.openFractions.map((f) => Math.min(1, Math.max(0, f))).sort((a, b) => a - b);
+  const counted = fractions.length - Math.max(0, completedPhases - openPhases.completedOnDisk);
+  const credit = fractions.slice(0, Math.max(0, counted)).reduce((sum, f) => sum + f, 0);
+  return Math.min(credit, Math.max(0, totalPhases - completedPhases));
 }
 
 export function shouldPreserveExistingProgress(existingProgress: unknown, derivedProgress: unknown): boolean {

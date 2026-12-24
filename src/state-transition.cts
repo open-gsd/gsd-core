@@ -18,6 +18,7 @@
 import frontmatter = require('./frontmatter.cjs');
 import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate } from './state-document.cjs';
 import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus } from './state-document.cjs';
+import type { OpenPhases } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { deriveProgressFromRoadmap, clampPercent, clampPercentFromFraction, renderProgressBar } from './phase-lifecycle.cjs';
@@ -446,6 +447,8 @@ export type StateTransactionInit = {
    * from the updated body" spec, tests/frontmatter.test.cjs).
    */
   explicitProgressField?: boolean;
+  /** The disk scan's open-phase evidence, for the merged percent (#7455). Never persisted. */
+  openPhases?: OpenPhases;
 };
 
 export type StateTransaction = {
@@ -455,6 +458,7 @@ export type StateTransaction = {
   readonly deriveProgressKeys: boolean;
   readonly bodyDeltas?: Readonly<Record<string, StateBodyDelta>>;
   readonly explicitProgressField: boolean;
+  readonly openPhases?: OpenPhases;
 };
 
 /**
@@ -507,6 +511,7 @@ function createStateTransaction(kind: StateTransactionKind, init: StateTransacti
     deriveProgressKeys: init.deriveProgressKeys === true,
     bodyDeltas: init.bodyDeltas,
     explicitProgressField: init.explicitProgressField === true,
+    openPhases: init.openPhases,
   });
 }
 
@@ -722,6 +727,7 @@ export type PreservationCtx = {
    * `cmdStateJson`'s direct `applyPreserveWhenUnchanged` call, row 19 of the
    * behavior table) — that read path never reaches `applyPreserveAlways`. */
   explicitProgressField?: boolean;
+  openPhases?: OpenPhases;
 };
 
 /**
@@ -891,6 +897,7 @@ function preservedValuesEqual(a: unknown, b: unknown): boolean {
 function mergeResyncProgressRatchet(
   curatedRecord: Record<string, unknown>,
   derivedRecord: Record<string, unknown>,
+  openPhases: OpenPhases | undefined,
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...derivedRecord };
   for (const [key, value] of Object.entries(curatedRecord)) {
@@ -914,7 +921,7 @@ function mergeResyncProgressRatchet(
       merged[key] = value;
     }
   }
-  recomputeMergedProgressPercent(merged, derivedRecord);
+  recomputeMergedProgressPercent(merged, derivedRecord, openPhases);
   return merged;
 }
 
@@ -925,7 +932,11 @@ function mergeResyncProgressRatchet(
  * when the recomputed value numerically differs, so a string-spelled derived percent ("67") is not
  * churned into a number-spelled 67 (phantom-divergence noise, not a change).
  */
-function recomputeMergedProgressPercent(merged: Record<string, unknown>, derivedRecord: Record<string, unknown>): void {
+function recomputeMergedProgressPercent(
+  merged: Record<string, unknown>,
+  derivedRecord: Record<string, unknown>,
+  openPhases: OpenPhases | undefined,
+): void {
   if (toFiniteNumber(derivedRecord.percent) === null) return;
   const recomputed = computeProgressPercent(
     toFiniteNumber(merged.completed_plans),
@@ -933,6 +944,7 @@ function recomputeMergedProgressPercent(merged: Record<string, unknown>, derived
     toFiniteNumber(merged.completed_phases),
     toFiniteNumber(merged.total_phases),
     planningScopeMod.SCOPE.COMPLETE,
+    openPhases,
   );
   if (recomputed !== null && recomputed !== toFiniteNumber(merged.percent)) {
     merged.percent = recomputed;
@@ -953,18 +965,13 @@ function applyPreserveAlways(field: string, cls: FieldClassification, ctx: Prese
   const derived = ctx.postFm[field];
   const derivedMeasured = scanMeasuredSomething(cls, derived);
   const curatedMeasured = scanMeasuredSomething(cls, curated);
-  // On a resyncing write the fresh derivation is authoritative in two cases
-  // (#3756 / ADR-3473 §8.6, unchanged): when the caller EXPLICITLY named a
-  // progress-affecting field (`preserve-always`'s contract is "never
-  // overwrite unless the caller explicitly names this field" — `state update
-  // Progress` is exactly that naming, pre-existing #3242 behavior), and when
-  // the derivation measured something the curated block did not (an
-  // unmeasured CURATED block is not worth protecting). The unmeasured-DERIVED
-  // guard also stands: an incidental resync (e.g. `state add-decision`, whose
-  // `resync` defaults true for reasons that have nothing to do with
-  // `progress`) that measured nothing must not drop a real curated block
-  // (#3756's archived-milestone case) — that falls through to the wholesale
-  // restore below.
+  // On a resyncing write an UNMEASURED curated block is not worth protecting
+  // when the derivation measured something or the caller named a progress
+  // field (#3756 / ADR-3473 §8.6). Naming a field does not override a measured
+  // curated block (#7455): completed counters never fall. An incidental resync
+  // (e.g. `state add-decision`) that measured nothing must not drop a real
+  // curated block (#3756's archived-milestone case) — that falls through to the
+  // wholesale restore below.
   //
   // #4129 narrows the remaining arm. A resyncing write whose scan MEASURED
   // something while the curated block is also real previously wholesale-
@@ -977,7 +984,7 @@ function applyPreserveAlways(field: string, cls: FieldClassification, ctx: Prese
   // mergeStrategy, finally enforced on the write path: totals derived both
   // directions (#2440), completed counters up-only (#2969), percent
   // recomputed from the merged counters.
-  if (ctx.resync && (ctx.explicitProgressField || (derivedMeasured && !curatedMeasured))) return;
+  if (ctx.resync && !curatedMeasured && (ctx.explicitProgressField || derivedMeasured)) return;
 
   let next: unknown;
   if (cls.mergeStrategy === 'progress-ratchet' && ctx.resync && derived && derivedMeasured && curatedMeasured) {
@@ -986,7 +993,14 @@ function applyPreserveAlways(field: string, cls: FieldClassification, ctx: Prese
     next = mergeResyncProgressRatchet(
       curated as Record<string, unknown>,
       (derived ?? {}) as Record<string, unknown>,
+      ctx.openPhases,
     );
+  } else if (ctx.resync && ctx.explicitProgressField && !derivedMeasured) {
+    // Nothing measured: the percent the caller named stands, the stored counters stay.
+    const merged = { ...(curated as Record<string, unknown>) };
+    const named = (derived as Record<string, unknown> | undefined)?.percent;
+    if (named !== undefined && toFiniteNumber(named) !== toFiniteNumber(merged.percent)) merged.percent = named;
+    next = merged;
   } else if (cls.mergeStrategy === 'progress-ratchet' && ctx.deriveProgressKeys && derived && derivedMeasured) {
     // #2440: total_plans and total_phases always take the derived (post-sync)
     // value even under !resync. This is used by cmdStatePlannedPhase where
@@ -994,40 +1008,27 @@ function applyPreserveAlways(field: string, cls: FieldClassification, ctx: Prese
     // writes (state.update/patch without the flag), the wholesale restore
     // below preserves everything as before — the #3242 Bug A protection
     // stays fully in force.
-    const curatedRecord = curated as Record<string, unknown> | null;
+    const curatedRecord = curated as Record<string, unknown>;
     const derivedRecord = (derived ?? {}) as Record<string, unknown>;
     const merged: Record<string, unknown> = { ...derivedRecord };
-    if (curatedRecord) {
-      // #2440: total_plans and total_phases always take the derived value.
-      // #2969: completed_plans and completed_phases take the derived value
-      // when it is GREATER than the curated value (gap-closure plans that
-      // completed after the plan count grew) — ratcheting UP only, never
-      // deriving downward (preserves the #3242 curated-progress protection
-      // for cases unrelated to plan-count growth, e.g. a deleted SUMMARY).
-      // percent is recomputed over the counters actually written (#5619): the
-      // disk-derived percent is only coherent with the DERIVED counters, and a
-      // stale curated percent would be incoherent against the ratcheted-up
-      // completed counts (e.g. 54/54 at 93%).
-      const ratchetUpKeys = new Set(['completed_plans', 'completed_phases']);
-      for (const [key, value] of Object.entries(curatedRecord)) {
-        if (key === 'total_plans' || key === 'total_phases' || key === 'percent') continue;
-        if (ratchetUpKeys.has(key)) {
-          // Frontmatter scalars arrive as STRINGS ("2", not 2): coerce through
-          // `toFiniteNumber`, never a `typeof === 'number'` test (#5619 — that
-          // test made both sides -Infinity and the ratchet unreachable).
-          const derivedNum = toFiniteNumber(derivedRecord[key]) ?? -Infinity;
-          const curatedNum = toFiniteNumber(value) ?? -Infinity;
-          // Take the derived value only when it ratchets up (strictly
-          // greater — #2969's `>` not `>=`); else keep curated, with its
-          // spelling, on a tie too.
-          if (derivedNum > curatedNum) continue;
-          merged[key] = value;
-        } else {
-          merged[key] = value;
-        }
-      }
+    // #2969: completed_plans and completed_phases take the derived value when
+    // it is GREATER than the curated value (gap-closure plans that completed
+    // after the plan count grew), never downward (the #3242 protection).
+    const ratchetUpKeys = new Set(['completed_plans', 'completed_phases']);
+    for (const [key, value] of Object.entries(curatedRecord)) {
+      if (key === 'total_plans' || key === 'total_phases' || key === 'percent') continue;
+      // Frontmatter scalars arrive as STRINGS: coerce through `toFiniteNumber`
+      // (#5619). A tie keeps the curated value and its spelling.
+      if (ratchetUpKeys.has(key)
+        && (toFiniteNumber(derivedRecord[key]) ?? -Infinity) > (toFiniteNumber(value) ?? -Infinity)) continue;
+      merged[key] = value;
     }
-    recomputeMergedProgressPercent(merged, derivedRecord);
+    // #4314: a scan that counted no plan files does not replace the stored project total.
+    if (toFiniteNumber(derivedRecord.total_plans) === 0 && (toFiniteNumber(curatedRecord.total_plans) ?? 0) > 0) {
+      merged.total_plans = curatedRecord.total_plans;
+    }
+    // percent is recomputed over the counters actually written (#5619).
+    recomputeMergedProgressPercent(merged, derivedRecord, ctx.openPhases);
     next = merged;
   } else {
     next = cloneCurated(curated);
@@ -1117,6 +1118,7 @@ export function applyStatePreservation(input: StatePreservationInput): StatePres
     bodyDeltas: transaction.bodyDeltas,
     mutated: false,
     explicitProgressField: transaction.explicitProgressField === true,
+    openPhases: transaction.openPhases,
   };
 
   for (const field of Object.keys(FIELD_CLASSIFICATION)) {
@@ -2748,7 +2750,7 @@ function plannedPhaseCore(
   }
 
   // #1255: body-field replacements operate on body only.
-  const { existingFm, hasFrontmatter, body: initialBody, reassemble } = beginFrontmatterReassembly(content, deps.sourcePath);
+  const { existingFm, body: initialBody, reassemble } = beginFrontmatterReassembly(content, deps.sourcePath);
   let body = initialBody;
 
   // #6509: another phase is executing, so the planning record must not displace it. The executing phase's Phase /
@@ -2831,22 +2833,11 @@ function plannedPhaseCore(
   );
   if (body !== beforePos) updated.push('Current Position');
 
-  // #2400 Bug B: sync progress.total_plans to the frontmatter when a plan count
-  // is given. This writes the explicitly-provided count — it is NOT a re-derivation
-  // from disk (#500 RC1 is about deriving from a half-planned snapshot, not about
-  // refusing to write an explicitly-passed argument).
-  if (intent.planCount !== null && intent.planCount !== undefined && hasFrontmatter) {
-    const fmProgress = (existingFm['progress'] as Record<string, unknown> | undefined) || {};
-    if (fmProgress['total_plans'] !== intent.planCount) {
-      fmProgress['total_plans'] = intent.planCount;
-      existingFm['progress'] = fmProgress;
-      updated.push('progress.total_plans');
-    }
-  }
+  // #4314: `planCount` is one phase's count, so it never goes into the project-wide
+  // `progress.total_plans`; the disk scan owns that key.
 
   // Deliberate (#6168): the rebuilt document is returned even when `updated` is empty, so a re-run
-  // on non-canonical frontmatter still resyncs it. The one direct `existingFm` edit
-  // (`progress.total_plans`) is listed in `updated`.
+  // on non-canonical frontmatter still resyncs it.
   return { content: reassemble(body), updated };
 }
 
