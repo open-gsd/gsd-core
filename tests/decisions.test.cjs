@@ -1006,7 +1006,7 @@ describe('FIX D: gap-checker surfaces decision could-not-parse even when require
     const reqPath = path.join(planningDir, 'REQUIREMENTS.md');
     fs.writeFileSync(reqPath, '- [ ] **REQ-01** Some requirement\n');
 
-    const ctxMd = '<decisions>\nSome prose about decisions but no D-NN bullets.\n</decisions>\n';
+    const ctxMd = '<decisions>\n- D-NN bullets go here.\n</decisions>\n';
     fs.writeFileSync(path.join(phaseDir, 'CONTEXT.md'), ctxMd);
     fs.writeFileSync(path.join(phaseDir, '01-PLAN.md'), '# Plan\nREQ-01 is covered here.\n');
 
@@ -1023,7 +1023,7 @@ describe('FIX D: gap-checker surfaces decision could-not-parse even when require
 
   test('no REQUIREMENTS.md + unparseable CONTEXT.md → gap report includes format-mismatch signal', () => {
     // Pre-existing behavior (items.length === 0 path) must still work
-    const ctxMd = '<decisions>\nSome prose about decisions but no D-NN bullets.\n</decisions>\n';
+    const ctxMd = '<decisions>\n- D-NN bullets go here.\n</decisions>\n';
     fs.writeFileSync(path.join(phaseDir, 'CONTEXT.md'), ctxMd);
     fs.writeFileSync(path.join(phaseDir, '01-PLAN.md'), '# Plan\nSome plan.\n');
 
