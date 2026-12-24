@@ -63,13 +63,14 @@ and a literal closing tag inside a fragment is escaped so it cannot end the bloc
 Dispatch the referenced unit. Exactly one of `ref.skill`, `ref.agent`, or `ref.command` is set.
 
 - `ref.skill` present → keep `activeHooks[].ref.skill` bare and dispatch it as
-  `Skill(skill="gsd-${ref.skill}", args="${GSD_WS}")`: `args` carries only the workstream, and is
-  empty without `--ws`. The rendered `### Step N: skill:gsd-<name>` heading already
+  `Skill(skill="gsd-${ref.skill}", args="<phase argument>${GSD_WS:+ ${GSD_WS}}")`: when the
+  phase-argument table below gives a phase argument, `args` carries it and then the workstream
+  (e.g. `args="${context.phase}${GSD_WS:+ ${GSD_WS}}"`). Otherwise `args` carries only the
+  workstream (`args="${GSD_WS}"`, empty without `--ws`). Add whatever else that host's own
+  dispatch already appends. The rendered `### Step N: skill:gsd-<name>` heading already
   displays that prefixed id. For example, in `### Step N: skill:gsd-<name> (<capId>)`, the
   invocable id is `gsd-<name>`; the `skill:` label and capability id are not part of it. Never
-  apply another prefix to the rendered heading text. When the phase-argument table below gives
-  a phase argument, pass it as the skill's args (e.g. `args="${context.phase}"`), plus whatever
-  else that host's own dispatch already appends.
+  apply another prefix to the rendered heading text.
 - `ref.agent` present → dispatch via the Agent tool with `subagent_type` = `ref.agent`. If
   `context` is present, include `context.phase` / `context.phaseDir` in the agent's prompt so
   it operates on the task-local phase rather than inferring one. When it is absent, the

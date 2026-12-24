@@ -427,8 +427,9 @@ describe('[4030] dispatch contract and call-site binds under a real bash, becaus
         assert.ok(dispatchMd.includes(start) && dispatchMd.includes(end), `${runtime}: dispatch contract lost "${start}" or "${end}"`);
         return dispatchMd.slice(dispatchMd.indexOf(start), dispatchMd.indexOf(end));
       };
-      assert.ok(bullet('- `ref.skill` present', '- `ref.agent` present').includes('args="${context.phase}"'),
-        `${runtime}: the ref.skill branch lost args="\${context.phase}"`);
+      const skillBranch = bullet('- `ref.skill` present', '- `ref.agent` present');
+      assert.ok(skillBranch.includes('args="${context.phase}${GSD_WS:+ ${GSD_WS}}"'),
+        `${runtime}: the ref.skill branch must pass the phase and then the workstream`);
       const agentBranch = bullet('- `ref.agent` present', '- `ref.command` present');
       assert.ok(agentBranch.includes('context.phase') && agentBranch.includes('context.phaseDir'),
         `${runtime}: the ref.agent branch lost context.phase/context.phaseDir`);
