@@ -133,7 +133,7 @@ and measured-`updated[]` already catch them.
   declared with no plan files (#4210 case C, the direct test of (a)). Reads 33 today; MUST still read 33
   after any composition change.
 
-**§8.6 Declared subject and expected prior — *Required — Phase 2b* (Amendment 1)**
+**§8.6 Declared subject and expected prior — *Enforced* (Amendments 1 and 2)**
 - **Question.** Which phase or milestone is a write *about*, and what did the caller believe was on disk
   when it decided to write?
 - **Owner.** `StateWriteIntent` (`src/state-transition.cts`) and the verifying executor
@@ -143,19 +143,32 @@ and measured-`updated[]` already catch them.
      about. The subject comes from the caller (its argument, its plan, its working phase), never from
      STATE.md's global position (`current_phase`, `Current Position`). An intent that writes per-phase
      content and declares no subject is a construction failure, like an absent `snapshot` (ADR-3473 §8.6).
+     A milestone subject with `ref: null` is legal: it says that no milestone is resolved.
   2. **Content is labelled from the declared subject.** A write that records something about a phase (a
      decision, a blocker, a session record) labels it with the declared subject. A subject that differs from
      the global pointer is **not** a refusal for these writes: parallel multi-phase execution is a supported
      state, and refusing on every mismatch would block it.
   3. **Refusal applies only when the subject is the pointer being written.** A write whose target is the
      global pointer itself (`advance-plan`, a `current_phase` / `Current Position` transition) and whose
-     declared subject is not the phase that pointer names is refused, naming both.
+     declared subject is not the phase that pointer names is refused, naming both. A write that *enters* a
+     phase says so (`pointerMove: 'enter'`): it is not compared before the change, and the pointer must name
+     the subject after it. A write that *leaves* a phase says so (`pointerMove: 'leave'`): the subject must
+     be the phase the pointer names before the change, and every spelling must name one and the same phase
+     after it. A transition that names a phase (`beginPhase`, `completePhase`, `plannedPhase`) needs a phase
+     subject, and that phase; otherwise it is `subject_mismatch` before anything is applied, whatever the
+     intent declares.
   4. **The caller's snapshot is the expected prior, compared within the declared scope.** The executor
      compares the caller's pre-write view (the frontmatter `snapshot`, and each declared section's
      `bodyDeltas[…].pre`) with the copy it reads under the lock, **limited to the intent's declared scope
      (§8.3)**. A mismatch inside the scope refuses the write and names the field or section that differs and
      both values. A difference outside the scope is not a conflict: a whole-document compare would refuse
-     every write that races an unrelated one on a shared `.planning/`.
+     every write that races an unrelated one on a shared `.planning/`. Nor is a declared field's frontmatter
+     twin that was absent from the caller's `snapshot` and that another writer's sync derived from the body
+     value the caller read. Broad scope compares every frontmatter key but the provenance keys, keys that a
+     sync added included: a whole-file write refused for one reads again and is written on the second try. A
+     declared section that is only appended to needs no prior, because an append replaces nothing; a section
+     that is replaced without a prior is a construction failure. A declared body field with no prior was
+     absent when the caller read.
   5. **The landed subject is verified.** §8.2's achieved == intended check includes the subject: content the
      write labelled must name the declared subject on re-read.
 - **Not covered.** A subject resolved wrongly *upstream* of the intent (e.g. #4854's slug-for-name minted in
@@ -165,6 +178,8 @@ and measured-`updated[]` already catch them.
   write that silently replaces a record the caller never saw (#4763: a concurrent session's "Stopped at"
   overwritten with success).
 - **Acceptance targets (C3+ migration).** #4763 (both halves), #4901, #4824.
+- **Enforced by.** `tests/state.test.cjs`, the block `#7456 (ADR-4629 §8.6): write intents name their subject
+  and expected prior`. No command builds an intent yet; the rule binds each caller as it is migrated.
 
 ## Scan surface (declared — ADR-3180 Decision 4(d))
 
@@ -260,6 +275,55 @@ the caller's snapshot is the expected prior within the declared scope. No new fi
 because every `StateWriteIntent` already carries the caller's `snapshot` and `bodyDeltas`, which the executor
 previously ignored by re-snapshotting under the lock. Phase 2b lands between C2 (the verifying executor) and
 C3+ (caller migration), so no residual caller migrates twice.
+
+**Amendment 2 (2026-12-24) — §8.6 as built (#7456).** Three cases that Amendment 1 did not decide, now part
+of §8.6 and enforced by the `#7456` block in `tests/state.test.cjs`:
+
+- **The entering move.** A write that moves the pointer to a new phase is about a phase the pointer does not
+  name yet, so rule 3 alone would refuse it. It declares `pointerMove: 'enter'` and is verified on the result
+  (`entering a phase is verified on the result`).
+- **`ref: null`.** A milestone subject may carry `ref: null` (`a milestone subject with ref null is legal`).
+  A `labelled` assertion under such a subject cannot be verified and is refused as `subject_not_landed`.
+- **Appends without a prior.** A section that is only appended to needs no prior, so parallel appends both
+  land (`parallel appends built from the same text both land, in order`). A prior that is given is compared
+  (`an appended section with a differing prior is refused`).
+
+Reviews of #7456 added these rules to the same block.
+
+- **Pointer writes.** A pointer write is recognised by what the changes move, not only by the targets the
+  intent names: a phase subject must be the phase the pointer named before and names after, and a milestone
+  subject must declare a pointer target (`a pointer write is recognised by what it changes`). `advancePlan`,
+  `beginPhase` and `completePhase` are pointer writes by their kind, also when no pointer value moves
+  (`STATE_TRANSITION_POINTER_WRITES`, typed over every kind). `advancePlan` names no phase: a milestone
+  subject that declares no pointer target is refused before anything is applied.
+- **Every spelling.** The pointer check reads `Phase` in Current Position, `Current Phase` and
+  `current_phase`, and refuses when one of them names another phase. `Current Phase Name` is the caller's to
+  assert.
+- **Comparing phase ids.** Two spellings that are both bare hyphenated ids as written (`11-01`, `11-01 of
+  12`) are the same phase when all their parts are equal, leading zeros aside. A bare id ends at the end of
+  the value or at any character that is not a letter, a digit or a hyphen; a `.` before a letter or a digit
+  does not end it (`11-02: Login` and `11-02.` are `11-02`; `11-02-login` is a slug, and `11-02.1` is not
+  `11-02`). In every other case the shared parser's phase key decides, so the `current_phase: 11` that sync
+  writes for `11-01` is no conflict.
+- **Leaving.** `pointerMove: 'leave'` takes a phase subject, and needs a pointer to leave.
+- **Labels.** Every line of a list entry, new or old, needs that entry's label, and the first phase label in
+  a line is the one that counts. A milestone label must stand in the entry line.
+  A line outside a list that names another phase first is refused.
+- **Appends.** A placeholder line goes when it is a paragraph of its own and there is no list item and no
+  table row before the section's first child heading. A placeholder line is a "nothing here" wording
+  (`isNothingWording`, the readers' list). An append removes only those wordings, while readers also skip the
+  template's description lines. A description paragraph or a comment stays, and so does a wording that answers
+  a line ending in `:` or `?`, or one in a code fence. A wording ending in `yet` never answers: it is always a
+  placeholder. An append needs no prior when every other line that was there is still there, in order. Headings
+  are recognised by the readers' rule (`isStateEntryHeading`); a writer still ends a section at level 2 or 3,
+  as the commands do, until #7458.
+- **Transitions.** `STATE_TRANSITION_POINTER_WRITES` says for every kind whether it is a pointer write and
+  which phase it names. A transition that names a phase (`beginPhase`, `completePhase`, `plannedPhase`) needs
+  a phase subject, and that phase; otherwise it is `subject_mismatch` before anything is applied, whatever
+  the intent declares, `enter` and `leave` included.
+- **Added fields.** In the scope check, a declared body field that was absent may stand as one new line, with
+  all other text of that section as the declared changes leave it (`plannedPhase` recording `Also planned:`,
+  #6509).
 
 ## Citation notes (symbol anchors, for the child issues)
 
