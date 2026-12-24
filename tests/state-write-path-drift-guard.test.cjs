@@ -685,3 +685,385 @@ describe('C1 (ADR-4629 §8.1): findOpaqueStateTransforms — opaque readModifyWr
     );
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────
+// G — #5279 (also #5104; epic #4629, ADR-4629 Decision 5): Axis 2 judges a
+// write from the syntax tree, so the call may be spelled or wrapped any way
+// and the target may arrive through variables, containers or functions.
+// Several rows come from the closed PR #5119.
+// ─────────────────────────────────────────────────────────────────────────
+
+const lf = (...rows) => rows.join('\n');
+// Wraps body lines in a function; the body starts on line 2.
+const inWriter = (...body) => lf('function w(statePath, dir, c) {', ...body, '}');
+const flagged = (text) => findRawStateWrites(OTHER_FILE, text).map((f) => f.line);
+const verdicts = (text) => findRawStateWrites(OTHER_FILE, text).map((f) => [f.line, f.reason]);
+
+// Each row is [name, text, lines that must be reported].
+function lineRows(title, rows) {
+  describe(title, () => {
+    for (const [name, text, expected] of rows) {
+      test(name, () => assert.deepStrictEqual(flagged(text), expected));
+    }
+  });
+}
+
+describe('G1: the 46 fixtures of #5279', () => {
+  const rows = [
+    ['P1', 'flag', 'fs.writeFileSync(statePath, c);'],
+    ['P2', 'flag', "fs.writeFileSync(path.join(cwd, 'STATE.md'), c);"],
+    ['P3', 'flag', 'fs.writeFileSync(`${cwd}/STATE.md`, c);'],
+    ['P4', 'flag', 'fs.writeFileSync(`${a({b:1}).dir}/STATE.md`, c);'],
+    ['A1', 'flag', "const u = 'http://x'; fs.writeFileSync(statePath, c);"],
+    ['A2', 'flag', 'const r = /\\//; fs.writeFileSync(statePath, c);'],
+    ['B1', 'flag', lf('fs.writeFileSync(', 'statePath,', 'c);')],
+    ['B2', 'flag', lf('fs.writeFileSync(path.join(cwd,', "'STATE.md'), c);")],
+    ['C1', 'flag', lf("const p = path.join(dir, 'STATE.md');", 'fs.writeFileSync(p, c);')],
+    ['C2', 'flag', lf("const STATE_FILENAME = 'STATE.md';", 'function w(){ fs.writeFileSync(path.join(d, STATE_FILENAME), c); }')],
+    ['C3', 'flag', "const p = path.join(dir, 'STATE.md');\r\nfs.writeFileSync(p, c);\r\n"],
+    ['C4', 'flag', lf('let p = dir;', "p += '/STATE.md';", 'fs.writeFileSync(p, c);')],
+    ['C5', 'flag', "let p; p = path.join(dir,'STATE.md'); fs.writeFileSync(p, c);"],
+    ['C6', 'flag', 'const a = statePath; const b = a; fs.writeFileSync(b, c);'],
+    ['C7', 'flag', lf("const p: {a: string} = path.join(dir, 'STATE.md');", 'fs.writeFileSync(p, c);')],
+    ['C8', 'flag', lf("const p: string = path.join(dir, 'STATE.md');", 'fs.writeFileSync(p, c);')],
+    ['S1', 'flag', "function w(){ const p = join(dir,'STATE.md'); fs.writeFileSync(p,c); }"],
+    ['D1', 'flag', 'fs.promises.writeFile(statePath, c);'],
+    ['D2', 'flag', 'fs.writeFile(statePath, c, cb);'],
+    ['D3', 'flag', 'fs.appendFileSync(statePath, c);'],
+    ['D4', 'flag', 'fs.renameSync(tmp, statePath);'],
+    ['D5', 'flag', "const { writeFileSync } = require('fs'); writeFileSync(statePath, c);"],
+    ['D6', 'flag', "const f = require('fs'); f.writeFileSync(statePath, c);"],
+    ['D7', 'flag', "require('fs').writeFileSync(statePath, c);"],
+    ['D8a', 'flag', 'fs?.writeFileSync(statePath, c);'],
+    ['D8b', 'flag', "fs['writeFileSync'](statePath, c);"],
+    ['D8c', 'flag', 'fs . writeFileSync (statePath, c);'],
+    ['G1', 'flag', 'fs.createWriteStream(statePath).end(c);'],
+    ['G2', 'flag', 'fs.copyFileSync(tmp, statePath);'],
+    ['G3', 'flag', "const fsp = require('fs/promises'); fsp.writeFile(statePath, c);"],
+    ['G4', 'flag', lf("import { writeFileSync } from 'node:fs';", 'writeFileSync(statePath, c);')],
+    ['H1', 'flag', "fs.writeFileSync(path.join(d, 'STATE' + '.md'), c);"],
+    ['H2', 'flag', lf('const { statePath: p } = ctx;', 'fs.writeFileSync(p, c);')],
+    ['H3', 'flag', lf('fs', '  .writeFileSync(statePath, c);')],
+    ['E1', 'clear', "fs.writeFileSync(path.join(cwd, 'STATE.md.bak'), c);"],
+    ['E2', 'clear', 'const s = "fs.writeFileSync(statePath, c)";'],
+    ['E3', 'clear', "fs.writeFileSync(path.join(path.dirname(statePath), 'ROADMAP.md'), c);"],
+    ['F1', 'clear', '// fs.writeFileSync(statePath, c)'],
+    ['F2', 'clear', '/* fs.writeFileSync(statePath, c) */'],
+    ['F3', 'clear', "fs.writeFileSync(path.join(cwd, 'ROADMAP.md'), c);"],
+    ['F4', 'clear', "fs.readFileSync(statePath, 'utf8');"],
+    ['F5', 'clear', 'fs.writeFileSync(out, statePath);'],
+    ['F6', 'clear', lf("const a = () => { const p = 'x'; };", 'const b = (p) => { fs.writeFileSync(p, c); };')],
+    ['F7', 'clear', lf("const p = path.join(d,'STATE.md');", 'const b = (p) => { fs.writeFileSync(p, c); };')],
+    ['F8', 'clear', lf("const r = path.join(path.dirname(statePath), 'ROADMAP.md');", 'fs.writeFileSync(r, c);')],
+    ['F9', 'clear', lf("const t = fs.readFileSync(statePath,'utf8').trim();", 'fs.writeFileSync(t, c);')],
+  ];
+
+  test('the table holds all 46', () => assert.strictEqual(rows.length, 46));
+
+  for (const [id, expected, text] of rows) {
+    test(`fixture ${id} is ${expected}`, () => {
+      assert.strictEqual(flagged(text).length, expected === 'flag' ? 1 : 0);
+    });
+  }
+});
+
+lineRows('G2: a directory taken from statePath does not decide the file', [
+  ['joined inline with another file name', inWriter("  fs.writeFileSync(path.join(path.dirname(statePath), 'ROADMAP.md'), c);"), []],
+  ['joined through variables', inWriter('  const d = path.dirname(statePath);', "  const p = path.join(d, 'ROADMAP.md');", '  fs.writeFileSync(p, c);'), []],
+  ['joined with a const holding another name', inWriter('  const d = path.dirname(statePath);', "  const n = 'ROADMAP.md';", '  fs.writeFileSync(path.join(d, n), c);'), []],
+  ['joined with STATE.md again', inWriter("  fs.writeFileSync(path.join(path.dirname(statePath), 'STATE.md'), c);"), [2]],
+]);
+
+lineRows('G3: assignments, declarations and scopes', [
+  ['two assignments of a chain on the write line', inWriter("  const d = path.join(dir, 'STATE.md'); const p = d; fs.writeFileSync(p, c);"), [2]],
+  ['a later statement on the line does not leak into a value', inWriter("  const p = path.join(dir, 'ROADMAP.md'); const q = statePath;", '  fs.writeFileSync(p, c);'), []],
+  ['both branches of a one-line if/else reassign', inWriter("  let p = path.join(dir, 'STATE.md');", "  if (c) p = 'x'; else p = 'y';", '  fs.writeFileSync(p, c);'), []],
+  ['both arms of a ternary reassign', inWriter("  let p = path.join(dir, 'STATE.md');", "  c ? (p = 'x') : (p = 'y');", '  fs.writeFileSync(p, c);'), []],
+  ['a word in template text is not a variable', inWriter('  const notes = statePath;', '  const p = `${dir}/notes`;', '  fs.writeFileSync(p, c);'), []],
+  ['value starting on the next line', inWriter('  const p =', "    path.join(dir, 'STATE.md');", '  fs.writeFileSync(p, c);'), [4]],
+  ['value continuing over later lines', inWriter('  const p = path.join(', '    dir,', "    'STATE.md',", '  );', '  fs.writeFileSync(p, c);'), [6]],
+  ['a name holding STATE.md on a later line', inWriter("  const n = 'STATE.md';", '  const p = path.join(', '    dir,', '    n,', '  );', '  fs.writeFileSync(p, c);'), [7]],
+  ['type annotation holding a semicolon', inWriter("  const p: { a: string; b: string } = path.join(dir, 'STATE.md');", '  fs.writeFileSync(p, c);'), [3]],
+  ['default parameter', lf("function w(p = path.join(dir, 'STATE.md')) {", '  fs.writeFileSync(p, c);', '}'), [2]],
+  ['module constant used inside a function', lf("const STATE_FILENAME = 'STATE.md';", 'function f(d, c) {', '  fs.writeFileSync(path.join(d, STATE_FILENAME), c);', '}'), [3]],
+  ['nested function between assignment and write', inWriter("  const p = path.join(dir, 'STATE.md');", '  function helper() {', '    return 1;', '  }', '  fs.writeFileSync(p, c);'), [6]],
+  ['file name returned by a function', lf('function stateName() {', "  return 'STATE.md';", '}', 'function f(d, c) {', '  fs.writeFileSync(path.join(d, stateName()), c);', '}'), [5]],
+  ['Map value built in another function', lf('function names() {', '  const m = new Map();', "  m.set('state', 'STATE.md');", '  return m;', '}', 'function f(d, c) {', '  const m = names();', "  fs.writeFileSync(path.join(d, m.get('state')), c);", '}'), [8]],
+  ['member target assigned in the same function', inWriter("  o.p = path.join(dir, 'STATE.md');", '  fs.writeFileSync(o.p, c);'), [3]],
+  ['nested function parameter shadows', inWriter('  const target = statePath;', '  function inner(target) { fs.writeFileSync(target, c); }'), []],
+  ['top-level function parameter is not another function variable', lf('function other(dir) {', "  const p = path.join(dir, 'STATE.md');", '  return p;', '}', 'function w(p, c) { fs.writeFileSync(p, c); }'), []],
+  ['bare arrow parameter shadows', inWriter('  let x = statePath;', '  const save = x => {', '    fs.writeFileSync(x, c);', '  };'), []],
+  ['for header let stays in its loop', inWriter('  for (let p = statePath; i < 0; i++) n++; fs.writeFileSync(p, c);'), []],
+  ['block-scoped sibling binding', lf('function f(p, statePath, c) {', '  if (a) { const p = statePath; use(p); } else { fs.writeFileSync(p, c); }', '}'), []],
+  ['arrow parameter shadows an outer STATE.md variable', inWriter("  const p = path.join(dir, 'STATE.md');", '  const save = (p) => {', '    fs.writeFileSync(p, c);', '  };'), []],
+  ['sibling arrow binding the same name', lf('const a = (dir) => {', "  const p = path.join(dir, 'STATE.md');", '  return p;', '};', 'const b = (p, c) => {', '  fs.writeFileSync(p, c);', '};'), []],
+  ['class method parameter', lf('class S {', '  load(dir) {', "    const p = path.join(dir, 'STATE.md');", '    return p;', '  }', '  async save(p, c) {', '    fs.writeFileSync(p, c);', '  }', '}'), []],
+  ['function expression parameter', inWriter("  const p = path.join(dir, 'STATE.md');", '  const save = function (p) {', '    fs.writeFileSync(p, c);', '  };'), []],
+  ['catch binding shadows', inWriter("  const p = path.join(dir, 'STATE.md');", '  try { q(); } catch (p) { fs.writeFileSync(p, c); }'), []],
+  ['target derived from the state file', inWriter("  const p = readTarget(path.join(dir, 'STATE.md'));", '  fs.writeFileSync(p, c);'), []],
+  ['name built in a template', inWriter("  fs.writeFileSync(path.join(dir, `STATE${'.md'}`), c);"), [2]],
+  ['split name through a variable', inWriter("  const p = path.join(dir, 'STATE' + '.md');", '  fs.writeFileSync(p, c);'), [3]],
+  ['target only read as a later object default', inWriter("  const p = path.join(dir, 'STATE.md');", '  const { fallback = p } = options;', '  fs.writeFileSync(p, c);'), [4]],
+  ['target only read as a later array default', inWriter("  const p = path.join(dir, 'STATE.md');", '  const [a = p] = options;', '  fs.writeFileSync(p, c);'), [4]],
+  ['target only read as a computed key', inWriter("  const p = path.join(dir, 'STATE.md');", '  const { [p]: value } = options;', '  fs.writeFileSync(p, c);'), [4]],
+  ['for-of binding is not a sibling const', inWriter('  {', "    const filePath = path.join(dir, 'STATE.md');", '    platformWriteSync(filePath, c);', '  }', '  for (const [filePath, backup] of backups) {', '    fs.writeFileSync(filePath, backup.content);', '  }'), []],
+  ['destructured binding is not a sibling const', inWriter('  {', "    const filePath = path.join(dir, 'STATE.md');", '    platformWriteSync(filePath, c);', '  }', '  const { filePath, body } = entry;', '  fs.writeFileSync(filePath, body);'), []],
+  ['a quoted word and a property are not the variable', inWriter('  const target = statePath;', "  fs.writeFileSync(path.join(dir, 'target'), c);", '  fs.writeFileSync(opts.target, c);'), []],
+  ['comparison is not an assignment', lf('function w(p, dir, c) {', "  const ok: boolean = p == path.join(dir, 'STATE.md');", '  fs.writeFileSync(p, c);', '}'), []],
+  ['object key is not an assignment', lf('function w(p, dir, c) {', "  const o = { p: path.join(dir, 'STATE.md') };", '  fs.writeFileSync(p, c);', '}'), []],
+  ['typed union annotation', inWriter("  let p: string | undefined = path.join(dir, 'STATE.md');", '  fs.writeFileSync(p, c);'), [3]],
+]);
+
+lineRows('G4: which assignments reach a write', [
+  ...[
+    ['braceless if', ["  if (c) p = 'x';"]],
+    ['braced if', ["  if (c) { p = 'x'; }"]],
+    ['else only', ['  if (c) {', '  }', "  else p = 'y';"]],
+    ['else-if', ['  if (c) {', "  } else if (d) p = 'y';"]],
+    ['for-of body', ['  for (const x of xs) p = x;']],
+    ['for-in body', ['  for (const k in o) p = k;']],
+    ['while body', ['  while (c) p = x;']],
+    ['C-style for body', ['  for (let i = 0; i < c; i++) { p = dir; }']],
+    ['and-expression', ["  c && (p = 'x');"]],
+    ['nullish assignment', ["  p ||= 'x';"]],
+    ['switch clause', ['  switch (c) {', "    case 1: p = 'x'; break;", '  }']],
+    ['try block', ["  try { p = 'x'; } catch { }"]],
+  ].map(([name, between]) => [
+    `a conditional reassignment (${name}) leaves STATE.md possible`,
+    inWriter("  let p = path.join(dir, 'STATE.md');", ...between, '  fs.writeFileSync(p, c);'),
+    [between.length + 3],
+  ]),
+  ['switch: write under a later clause', inWriter("  let p = path.join(dir, 'STATE.md');", '  switch (c) {', "    case 1: p = 'x'; break;", '    case 2: fs.writeFileSync(p, c);', '  }'), [5]],
+  ['switch: STATE.md set in the clause above', inWriter('  let p = dir;', '  switch (c) {', '    case 1: p = statePath;', '    case 2: fs.writeFileSync(p, c);', '  }'), [5]],
+  ['a certain reassignment ends the search', inWriter("  let p = path.join(dir, 'STATE.md');", "  p = path.join(dir, 'ROADMAP.md');", '  fs.writeFileSync(p, c);'), []],
+  ['a certain reassignment ends the search from inside a later block', inWriter("  let p = path.join(dir, 'STATE.md');", "  p = 'x';", '  if (dir) { fs.writeFileSync(p, c); }'), []],
+  ['finally always runs', inWriter("  let p = path.join(dir, 'STATE.md');", "  try { q(); } finally { p = 'x'; }", '  fs.writeFileSync(p, c);'), []],
+  ['catch sees a value set in try', inWriter('  let p = dir;', "  try { p = statePath; q(); p = 'x'; } catch { fs.writeFileSync(p, c); }"), [3]],
+  ['loop back edge', inWriter('  let p = dir;', '  for (const x of xs) {', '    fs.writeFileSync(p, x);', '    p = statePath;', '  }'), [4]],
+  ['closure sees a later assignment', inWriter('  let p = dir;', '  const flush = () => fs.writeFileSync(p, c);', '  p = statePath;', '  flush();'), [3]],
+  ['assignment inside a callback', inWriter('  let p = dir;', '  xs.forEach(() => { p = statePath; });', '  fs.writeFileSync(p, c);'), [4]],
+  ['write before the assignment', lf('function w(p, dir, c) {', "  fs.writeFileSync(p, c); p = path.join(dir, 'STATE.md');", '}'), []],
+  ['reassignment to a .tmp name', inWriter("  let p = path.join(dir, 'STATE.md');", "  p = p + '.tmp';", '  fs.writeFileSync(p, c);'), []],
+  ['conditional reassignment to a .tmp name', inWriter("  let p = path.join(dir, 'STATE.md');", "  if (c) p = p + '.tmp';", '  fs.writeFileSync(p, c);'), [4]],
+  ['unrelated name reassigned', inWriter("  let p = path.join(dir, 'notes');", "  p = p + '.md';", '  fs.writeFileSync(p, c);'), []],
+  ['outer value after a shadowing block', inWriter("  const p = path.join(dir, 'STATE.md');", "  if (x) { const p = 'ROADMAP.md'; use(p); }", '  fs.writeFileSync(p, c);'), [4]],
+  ['write inside a method of a returned object', inWriter("  const p = path.join(dir, 'STATE.md');", '  return {', '    commit() {', '      fs.writeFileSync(p, c);', '    },', '  };'), [5]],
+  ['a chain of 200 declarations', inWriter("  const v0 = path.join(dir, 'STATE.md');", ...Array.from({ length: 200 }, (_, k) => `  const v${k + 1} = v${k};`), '  fs.writeFileSync(v200, c);'), [203]],
+  ['a run of 40 conditional reassignments', inWriter("  let p = path.join(dir, 'STATE.md');", ...Array.from({ length: 40 }, (_, k) => `  if (c) p = p + '${k}';`), '  fs.writeFileSync(p, c);'), [43]],
+  ['a loop that grows the value ends', inWriter('  let p = statePath;', "  for (const x of xs) p = p + 'x';", '  fs.writeFileSync(p, c);'), [4]],
+  ['a function returning itself ends', lf('function f(n) { return n ? f(n - 1) : statePath; }', 'fs.writeFileSync(f(2), c);'), [2]],
+]);
+
+lineRows('G5: containers built in the file', [
+  ['object property', lf("const o = { a: 'STATE.md', b: 'x' };", 'fs.writeFileSync(path.join(d, o.a), c);'), [2]],
+  ['object, other key', lf("const o = { a: 'STATE.md', b: 'x' };", 'fs.writeFileSync(path.join(d, o.b), c);'), []],
+  ['object, unknown key', lf("const o = { a: 'STATE.md', b: 'x' };", 'fs.writeFileSync(path.join(d, o[k]), c);'), [2]],
+  ['frozen object', lf("const o = Object.freeze({ a: 'STATE.md' });", "fs.writeFileSync(path.join(d, o['a']), c);"), [2]],
+  ['array index', lf("const a = ['STATE.md', 'x'];", 'fs.writeFileSync(path.join(d, a[0]), c);'), [2]],
+  ['array, other index', lf("const a = ['STATE.md', 'x'];", 'fs.writeFileSync(path.join(d, a[1]), c);'), []],
+  ['array push', lf('const a = [];', 'a.push(statePath);', 'for (const p of a) fs.writeFileSync(p, c);'), [3]],
+  ['Map from entries', lf("const m = new Map([['s', 'STATE.md'], ['r', 'x']]);", "fs.writeFileSync(path.join(d, m.get('s')), c);"), [2]],
+  ['Map, other key', lf("const m = new Map([['s', 'STATE.md'], ['r', 'x']]);", "fs.writeFileSync(path.join(d, m.get('r')), c);"), []],
+  ['Set in a loop', lf("const s = new Set(['STATE.md']);", 'for (const n of s) fs.writeFileSync(path.join(d, n), c);'), [2]],
+  ['Object.values loop', lf('const o = { a: statePath };', 'for (const p of Object.values(o)) fs.writeFileSync(p, c);'), [2]],
+  ['Object.entries loop', lf('const o = { a: statePath };', 'for (const [k, p] of Object.entries(o)) fs.writeFileSync(p, c);'), [2]],
+  ['object destructuring', lf("const o = { a: 'STATE.md' };", 'const { a: n } = o;', 'fs.writeFileSync(path.join(d, n), c);'), [3]],
+  ['array destructuring, other position', lf("const [a, b] = ['STATE.md', 'x'];", 'fs.writeFileSync(path.join(d, b), c);'), []],
+  ['basename of the state path', lf('fs.writeFileSync(path.join(d, path.basename(statePath)), c);'), [1]],
+  ['wrappers keep the value', lf('fs.writeFileSync((await String(path.normalize(statePath.toString().trim())))! as string, c);'), [1]],
+  ['either side of ||', lf('fs.writeFileSync(x || statePath, c);'), [1]],
+  ['path.posix.resolve', lf("fs.writeFileSync(path.posix.resolve(d, 'STATE.md'), c);"), [1]],
+  ['a trailing dot-dot is a directory', lf("fs.writeFileSync(path.join(statePath, '..'), c);"), []],
+  ['a longer file name', lf("fs.writeFileSync(path.join(d, 'MY-STATE.md'), c);"), []],
+  ['an unknown prefix', lf('fs.writeFileSync(`${prefix}STATE.md`, c);'), [1]],
+]);
+
+lineRows('G6: which calls write', [
+  ...['writeFile', 'appendFile', 'truncate', 'createWriteStream'].flatMap((name) =>
+    [name, `${name}Sync`].flatMap((call) => [
+      [`${call}: first argument`, `fs.${call}(statePath, other);`, [1]],
+      [`${call}: second argument is data`, `fs.${call}(other, statePath);`, []],
+    ]),
+  ),
+  ...['rename', 'copyFile', 'cp', 'link', 'symlink'].flatMap((name) =>
+    [name, `${name}Sync`].flatMap((call) => [
+      [`${call}: destination`, `fs.${call}(other, statePath);`, [1]],
+      [`${call}: source`, `fs.${call}(statePath, other);`, []],
+    ]),
+  ),
+  ...["'w'", "'a'", "'r+'", 'flags', 'fs.constants.O_WRONLY'].flatMap((flag) =>
+    ['open', 'openSync'].map((call) => [`${call} with ${flag}`, `fs.${call}(statePath, ${flag});`, [1]]),
+  ),
+  ...["'r'", 'fs.constants.O_RDONLY'].map((flag) => [`openSync with ${flag} reads`, `fs.openSync(statePath, ${flag});`, []]),
+  ['openSync with no flag reads', 'fs.openSync(statePath);', []],
+  ['aliased member', lf('const w = fs.writeFileSync;', 'w(statePath, c);'), [2]],
+  ['aliased destructuring', lf("const { writeFileSync: w } = require('node:fs');", 'w(statePath, c);'), [2]],
+  ['aliased import', lf("import { renameSync as mv } from 'node:fs';", 'mv(tmp, statePath);'), [2]],
+  ['a function of the file with a write name', lf('function rename(a, b) { return b; }', 'rename(x, statePath);'), []],
+  ['a spread hides the target', 'fs.writeFileSync(...args, statePath);', []],
+  ['too few arguments', 'fs.renameSync(statePath);', []],
+  ['two writes on one line', 'fs.writeFileSync(statePath, c); fs.appendFileSync(statePath, c);', [1, 1]],
+  ['a comment after the opening parenthesis', inWriter('  fs.writeFileSync( // the state file', '    statePath, c);'), [2]],
+  ['a /* in a string hides nothing', lf("const G = 'src/*';", 'function w(statePath, c) {', '  fs.writeFileSync(statePath, c);', '}'), [3]],
+  ['a /* in a regex hides nothing', lf("const strip = (s) => s.replace(/^\\/*/, '');", 'function w(statePath, c) {', '  fs.writeFileSync(statePath, c);', '}'), [3]],
+  ['a regex holding ) in the target', inWriter("  fs.writeFileSync(x.replace(/\\)/g, '') + statePath, c);"), [2]],
+  ['a regex test deciding the target', inWriter('  fs.writeFileSync(/\\)/.test(x) ? statePath : y, c);'), [2]],
+]);
+
+lineRows('G7: what must not be reported', [
+  ['the seam', inWriter('  platformWriteSync(statePath, c);'), []],
+  ['a temp file beside STATE.md', inWriter("  fs.writeFileSync(statePath + '.tmp', c);"), []],
+  ['a lock beside STATE.md', inWriter("  fs.writeFileSync(statePath + '.lock', c);"), []],
+  ['rename to a backup', inWriter('  fs.renameSync(statePath, backup);'), []],
+  ['writeSync on a descriptor', inWriter('  fs.writeSync(fd, c);'), []],
+  ['STATE.md as content', inWriter("  fs.writeFileSync(out, 'STATE.md');"), []],
+  ['doubling a value ends', inWriter("  let a = 'x';", ...Array(60).fill('  a = a + a;'), '  fs.writeFileSync(a, c);'), []],
+]);
+
+test('G8: the temp file is clear and the rename onto statePath is reported', () => {
+  const text = inWriter("  const tmp = statePath + '.tmp';", '  fs.writeFileSync(tmp, c);', '  fs.renameSync(tmp, statePath);');
+  assert.deepStrictEqual(flagged(text), [4]);
+});
+
+test('G8: targetsStatePath judges the value of one expression', () => {
+  assert.strictEqual(targetsStatePath("path.join(cwd, 'STATE.md')"), true);
+  assert.strictEqual(targetsStatePath("path.join(cwd, 'STATE.md.bak')"), false);
+  assert.strictEqual(targetsStatePath("path.join(path.dirname(statePath), 'ROADMAP.md')"), false);
+});
+
+describe('G9: a file that cannot be judged is reported, never passed', () => {
+  for (const [name, text, line] of [
+    ['a syntax error with no write', lf('const a = 1;', 'f('), 2],
+    ['a syntax error beside a write', lf('fs.writeFileSync(statePath, c);', 'function a({'), 2],
+    ['code after a stray comment closer', lf("const G = 'src/*';", 'foo(); */ function w(statePath,c){ fs.writeFileSync(statePath, c); }'), 2],
+    ['nesting too deep to parse', `const x = ${'('.repeat(20000)}1${')'.repeat(20000)};`, 1],
+  ]) {
+    test(name, () => assert.deepStrictEqual(verdicts(text), [[line, REASON.RAW_STATE_WRITE_UNPARSED]]));
+  }
+
+  test('CLI: a syntax error fails the run as a raw-write finding', (t) => {
+    const tmpRoot = createTempDir('state-write-path-drift-guard-unparsed-');
+    t.after(() => cleanup(tmpRoot));
+    fs.mkdirSync(path.join(tmpRoot, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(tmpRoot, 'src', 'broken.cts'), 'export const a = f(\n', 'utf8');
+
+    const result = runNode([GUARD_PATH, '--root', tmpRoot, '--json'], { cwd: REPO_ROOT });
+    assert.strictEqual(result.outcome, 'exited');
+    assert.strictEqual(result.exitCode, 1);
+    const body = JSON.parse(result.stdout);
+    assert.strictEqual(body.summary.rawWriteViolations, 1);
+    assert.deepStrictEqual(body.findings.map((f) => [f.file, f.reason]), [['src/broken.cts', 'raw_state_write_unparsed']]);
+  });
+
+  // The limit is internal, so it is found: the smallest number of writes of `p`
+  // that is not fully judged. Each write looks back over 500 assignments.
+  const costly = (writes) =>
+    lf(
+      'function w(statePath, c) {',
+      '  fs.writeFileSync(statePath, c);',
+      "  let p = 'a';",
+      ...Array(500).fill("  if (c) p = 'b';"),
+      ...Array(writes).fill('  fs.writeFileSync(p, c);'),
+      '}',
+    );
+  const lineOfWrite = (n) => 503 + n;
+
+  test('work limit: up to the limit judged, one write over reported, earlier verdicts stand', () => {
+    const first = [2, REASON.RAW_STATE_WRITE];
+    let judged = 1;
+    let over = 4000;
+    assert.ok(verdicts(costly(over)).length > 1, 'the work of a file is bounded');
+    while (over - judged > 1) {
+      const mid = Math.floor((judged + over) / 2);
+      if (verdicts(costly(mid)).length === 1) judged = mid;
+      else over = mid;
+    }
+    assert.deepStrictEqual(verdicts(costly(judged)), [first]);
+    assert.deepStrictEqual(verdicts(costly(over)), [first, [lineOfWrite(over), REASON.RAW_STATE_WRITE_UNRESOLVED]]);
+    assert.deepStrictEqual(verdicts(costly(over + 2)), [
+      first,
+      ...[0, 1, 2].map((k) => [lineOfWrite(over + k), REASON.RAW_STATE_WRITE_UNRESOLVED]),
+    ]);
+  });
+});
+
+// Random programs over three variables. Each is executed under every setting of
+// its three conditions, so the paths each write line really receives are known.
+describe('G10: properties over generated programs', () => {
+  const fc = require('./helpers/fast-check-setup.cjs');
+  const posix = path.posix;
+
+  const name = fc.constantFrom('v0', 'v1', 'v2');
+  const flag = fc.constantFrom('c0', 'c1', 'c2');
+  const value = fc.oneof(
+    name,
+    fc.constantFrom('statePath', "'STATE.md'", "'ROADMAP.md'", "path.join(dir, 'STATE.md')", "path.join(dir, 'a.md')", "dir + '/STATE' + '.md'"),
+    name.map((v) => `${v} + '.tmp'`),
+    name.map((v) => `path.join(path.dirname(${v}), 'ROADMAP.md')`),
+    name.map((v) => `path.join(${v}, 'STATE.md')`),
+    fc.tuple(flag, name).map(([c, v]) => `${c} ? ${v} : statePath`),
+  );
+  const assign = fc.tuple(name, value).map(([v, e]) => [`${v} = ${e};`]);
+  const write = name.map((v) => [`fs.writeFileSync(${v}, LINE);`]);
+  const { block } = fc.letrec((tie) => ({
+    block: fc.array(tie('statement'), { minLength: 1, maxLength: 3 }).map((parts) => parts.flat()),
+    statement: fc.oneof(
+      { depthSize: 'small', withCrossShrink: true },
+      assign,
+      write,
+      name.map((v) => [`${v} += '/STATE.md';`]),
+      fc.tuple(flag, name, value).map(([c, v, e]) => [`${c} && (${v} = ${e});`]),
+      fc.tuple(flag, tie('block')).map(([c, a]) => [`if (${c}) {`, ...a, '}']),
+      fc.tuple(flag, tie('block'), tie('block')).map(([c, a, b]) => [`if (${c}) {`, ...a, '} else {', ...b, '}']),
+      fc.tuple(name, value, tie('block')).map(([v, e, a]) => ['{', `let ${v} = ${e};`, ...a, '}']),
+      tie('block').map((a) => ['for (let k = 0; k < 2; k++) {', ...a, '}']),
+      tie('block').map((a) => ['(() => {', ...a, '})();']),
+      fc.tuple(flag, tie('block'), tie('block'), tie('block')).map(([c, a, b, d]) => ['try {', ...a, `if (${c}) throw 0;`, ...b, '} catch {', ...d, '}']),
+      fc.tuple(flag, tie('block'), tie('block')).map(([c, a, b]) => [`switch (${c}) {`, 'case true:', ...a, 'case false:', ...b, '}']),
+    ),
+  }));
+  const program = fc.tuple(value.filter((e) => !/\bv\d/.test(e)), block, block).map(([initial, a, b]) => {
+    const body = [`let v0 = ${initial};`, "let v1 = 'a';", "let v2 = 'b';", ...a, ...b, 'fs.writeFileSync(v0, LINE);'];
+    // Line 1 is the function header, so body row i is line i + 2.
+    return body.map((row, i) => row.replace('LINE', String(i + 2)));
+  });
+  const source = (body) => lf('function w(statePath, dir, c0, c1, c2) {', ...body, '}');
+
+  function linesThatWriteState(body) {
+    const run = new Function('fs', 'path', 'statePath', 'dir', 'c0', 'c1', 'c2', body.join('\n'));
+    const hit = new Set();
+    const fakeFs = {
+      writeFileSync(target, line) {
+        if (/(^|\/)STATE\.md$/.test(target)) hit.add(line);
+      },
+    };
+    for (let bits = 0; bits < 8; bits++) {
+      run(fakeFs, posix, '/r/STATE.md', '/r', Boolean(bits & 1), Boolean(bits & 2), Boolean(bits & 4));
+    }
+    return [...hit];
+  }
+
+  test('a write the program makes to STATE.md is reported', () => {
+    fc.assert(
+      fc.property(program, (body) => {
+        const reported = new Set(flagged(source(body)));
+        return linesThatWriteState(body).every((line) => reported.has(line));
+      }),
+    );
+  });
+
+  test('renaming variables and adding comments, spaces or CRLF moves no verdict', () => {
+    const noise = fc.constantFrom('', '   ', '/* fs.writeFileSync(statePath) */ ', '\t');
+    const tail = fc.constantFrom('', '  ', ' // STATE.md', ' /* } */');
+    fc.assert(
+      fc.property(program, noise, tail, fc.constantFrom('\n', '\r\n'), (body, before, after, eol) => {
+        const rewritten = source(body)
+          .replace(/\bv(\d)\b/g, 'target_$1_name')
+          .split('\n')
+          .map((row) => `${before}${row}${after}`)
+          .join(eol);
+        assert.deepStrictEqual(flagged(rewritten), flagged(source(body)));
+      }),
+    );
+  });
+});
