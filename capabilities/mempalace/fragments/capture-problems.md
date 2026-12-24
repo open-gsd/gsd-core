@@ -8,7 +8,7 @@
 **Gate first.** Read the settings one key at a time (never open `config.json`: it holds API keys):
 
 ```bash
-GSD_WS="" # "--ws <name>" if your phase directory is .../workstreams/<name>/phases/... and <name> matches [A-Za-z0-9][A-Za-z0-9._-]* ; else leave empty. Never paste the path.
+GSD_WS="" # "--ws <name>" if your phase directory is .../workstreams/<name>/phases/... and the whole <name> matches ^[A-Za-z0-9][A-Za-z0-9._-]*$ ; else leave empty. Never paste the path.
 for kv in enabled=false capture_artifacts=true wing= memory_mode=augment mirror_kg=true; do
   echo "mempalace.${kv%%=*}=$(gsd_run query config-get "mempalace.${kv%%=*}" --raw --default "${kv#*=}" ${GSD_WS:+--ws=${GSD_WS##* }})"
 done
