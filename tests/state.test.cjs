@@ -19498,9 +19498,10 @@ describe('#3871 / #3756: curated progress must survive a write on an archived mi
     assert.strictEqual(Number(fm.progress.total_plans), 2, 'total_plans must follow the disk count down when a real phase dir was scanned');
   });
 
-  // #7455 replaces the #6279 guard's old expectation: a scan that counted no
-  // plan files does not replace a stored plan total, archive or not.
-  test('emptyPhasesDirWithoutThisMilestonesArchiveKeepsStoredPlanTotal', (t) => {
+  // #6279 guard: an empty `.planning/phases/` alone is not an archived
+  // milestone. STATE asserts v2.0 and only v1.0 was archived, so the empty
+  // walk is a real measurement and the stored plan total drops to the disk 0.
+  test('emptyPhasesDirWithoutThisMilestonesArchiveTakesDiskZero', (t) => {
     const cwd = createTempDir('gsd-6279-no-archive-');
     t.after(() => cleanup(cwd));
     const planningDir = path.join(cwd, '.planning');
@@ -19525,7 +19526,7 @@ describe('#3871 / #3756: curated progress must survive a write on an archived mi
 
     const fm = frontmatterLib.extractFrontmatter(fs.readFileSync(path.join(planningDir, 'STATE.md'), 'utf-8'));
     assert.ok(fm && fm.progress, 'STATE.md frontmatter must still carry a progress block');
-    assert.strictEqual(Number(fm.progress.total_plans), 3, 'a disk total of 0 plans does not replace the stored 3');
+    assert.strictEqual(Number(fm.progress.total_plans), 0, 'without this milestone\'s archive the empty walk is a measurement: total_plans takes the disk 0');
   });
 
   // The over-preservation guard: a genuinely empty project (no phases
