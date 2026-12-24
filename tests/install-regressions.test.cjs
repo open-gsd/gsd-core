@@ -32,6 +32,7 @@ const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { INSTALL_TIMEOUT_MS, FIXTURE_HOOK_TIMEOUT_SECONDS } = require('./helpers/timeouts.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 
 // Bounds a scoped/targeted runNode([INSTALL_SCRIPT, ...]) invocation — a
 // lighter shape than the shared full-install INSTALL_TIMEOUT_MS class
@@ -1598,7 +1599,7 @@ describe('#1924: user artifacts survive a wipe via the durable staging path (use
       const content = '# My Profile\n\nSurvives via durable staging (#2875).\n';
       fs.writeFileSync(path.join(destDir, 'USER-PROFILE.md'), content);
       const stagingRoot = path.join(configDir, '.gsd-staging', 'user-artifacts');
-      const deadPid = '999999';
+      const deadPid = String(NEVER_LIVE_PID);
       mod.stageUserArtifacts(destDir, ['USER-PROFILE.md'], stagingRoot, { runId: deadPid });
 
       // Simulate the #1874-F19 crash window: the wipe ran, the process died

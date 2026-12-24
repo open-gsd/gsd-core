@@ -224,7 +224,7 @@ Add an auto-load routing line:
 - **Sketch findings for [project]** (design decisions, CSS patterns, visual direction) → `Skill("sketch-findings-[project-dir-name]")`
 ```
 
-If this routing line already exists (append mode), leave it as-is.
+Search the whole file first, and leave an existing routing line as it is. Otherwise, when the file has `<!-- GSD:...-start -->` / `<!-- GSD:...-end -->` markers, add the line after the last end marker, never between a start marker and its end marker, because that text is generated and replaced. With no markers, add it at the end of the file.
 </step>
 
 <step name="commit">
@@ -276,7 +276,7 @@ The sketch-findings skill will auto-load when building the UI.
 - [ ] Winning theme.css copied into skill sources
 - [ ] Reference files contain design decisions, CSS patterns, HTML structures, anti-patterns
 - [ ] `.planning/sketches/WRAP-UP-SUMMARY.md` written for project history
-- [ ] Project CLAUDE.md has auto-load routing line
+- [ ] Project CLAUDE.md has the auto-load routing line, a newly added one outside every `GSD:` marker pair
 - [ ] Summary presented
 - [ ] Next-step options presented (including frontier sketch exploration via `/gsd:sketch`)
 </success_criteria>

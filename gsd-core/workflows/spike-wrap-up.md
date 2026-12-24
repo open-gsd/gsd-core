@@ -218,7 +218,7 @@ Add an auto-load routing line to the project's CLAUDE.md (create the file if it 
 - **Spike findings for [project]** (implementation patterns, constraints, gotchas) → `Skill("spike-findings-[project-dir-name]")`
 ```
 
-If this routing line already exists (append mode), leave it as-is.
+Search the whole file first, and leave an existing routing line as it is. Otherwise, when the file has `<!-- GSD:...-start -->` / `<!-- GSD:...-end -->` markers, add the line after the last end marker, never between a start marker and its end marker, because that text is generated and replaced. With no markers, add it at the end of the file.
 </step>
 
 <step name="generate_conventions">
@@ -314,7 +314,7 @@ After the summary, present next-step options:
 - [ ] Requirements in each reference file and in SKILL.md are scoped to the idea key(s) actually represented among the wrapped spikes — never blended with an unrelated idea's requirements
 - [ ] `.planning/spikes/CONVENTIONS.md` created or updated with recurring stack/structure/pattern choices
 - [ ] `.planning/spikes/WRAP-UP-SUMMARY.md` written for project history
-- [ ] Project CLAUDE.md has auto-load routing line
+- [ ] Project CLAUDE.md has the auto-load routing line, a newly added one outside every `GSD:` marker pair
 - [ ] Summary presented
 - [ ] Next-step options presented (including frontier spike exploration via `/gsd:spike`)
 </success_criteria>

@@ -1141,6 +1141,17 @@ function backtickBody(text, inDq) {
   return inDq ? text.replace(/\\([\\`$"])/g, '$1') : text.replace(/\\([\\`$])/g, '$1');
 }
 
+// Queues a backtick span's body for scanning. The shells drop its line continuations, those in single quotes too, before
+// they strip the backslashes, so a body holding one is queued a second time read in that order (#7444: a `\\\<newline>`
+// before `\\$(`, or `cat '.e\<newline>nv'`). The first text stays: zsh runs some reads that only it shows.
+function pushBacktickBody(nested, raw, inDq) {
+  const body = backtickBody(raw, inDq);
+  nested.push(body);
+  if (!raw.includes('\\\n')) return;
+  const joined = backtickBody(joinContinuations(raw), inDq);
+  if (joined !== body) nested.push(joined);
+}
+
 function ansiCBraceClose(str, i, shell, nested, inDq) {
   if (asBefore) return ansiCBraceCloseBefore(str, i, shell);
   const quotes = !inDq || shell === 'bash' || (shell === 'dash' && bracePatternOp(str, i));
@@ -1157,7 +1168,7 @@ function ansiCBraceClose(str, i, shell, nested, inDq) {
     } else if (ch === '`') {
       const j = backtickEnd(str, i + 1);
       if (j === -1) return unclosed(str, read);
-      if (nested) nested.push(backtickBody(str.slice(i + 1, j), inDq));
+      if (nested) pushBacktickBody(nested, str.slice(i + 1, j), inDq);
       i = j + 1;
     } else if (ch === "'" && quotes) {
       const j = str.indexOf(ch, i + 1);
@@ -2088,7 +2099,7 @@ function dqElement(str, i, reading, inTag, nested, keepOnClose) {
   if (str[i] === '`') {
     const j = backtickEnd(str, i + 1);
     const e = j === -1 ? str.length : j;
-    if (nested) nested.push(backtickBody(str.slice(i + 1, e), true));
+    if (nested) pushBacktickBody(nested, str.slice(i + 1, e), true);
     return { next: e + 1, text };
   }
   return { next: i + 1, text: text + str[i] };
@@ -2822,12 +2833,11 @@ function collectSubstitutions(body, nested, reading) {
     if (body[i] === '`') {
       const j = backtickEnd(body, i + 1);
       const e = j === -1 ? body.length : j;
-      const plain = backtickBody(body.slice(i + 1, e));
-      nested.push(plain);
+      const raw = body.slice(i + 1, e);
+      pushBacktickBody(nested, raw);
       // dash reads the span as inside double quotes (`\"` loses its backslash), bash and zsh do not: both texts are scanned,
       // so a read hidden behind `\"` is seen under any shell (#6433)
-      const quoted = backtickBody(body.slice(i + 1, e), true);
-      if (quoted !== plain) nested.push(quoted);
+      if (backtickBody(raw, true) !== backtickBody(raw)) pushBacktickBody(nested, raw, true);
       i = e + 1;
       continue;
     }
@@ -2871,7 +2881,7 @@ function collectSubstitutionSpans(body, nested, skipEscapes, collectArithmetic) 
     if (body[i] === '`') {
       const j = backtickEnd(body, i + 1);
       const e = j === -1 ? body.length : j;
-      nested.push(backtickBody(body.slice(i + 1, e)));
+      pushBacktickBody(nested, body.slice(i + 1, e));
       i = e + 1;
       continue;
     }
@@ -3824,12 +3834,11 @@ function tokenize(str, reading) {
       hasWord = true;
       const j = backtickEnd(str, i + 1);
       const e = j === -1 ? str.length : j;
-      const plain = backtickBody(str.slice(i + 1, e));
-      nested.push(plain);
+      const raw = str.slice(i + 1, e);
+      pushBacktickBody(nested, raw);
       // The plain reading ends a double-quoted word at a quote nested in a `${…}`, so a backtick the shell reads inside
       // double quotes lands here: its `\"` loses the backslash there, so both texts are scanned (#6433).
-      const quoted = backtickBody(str.slice(i + 1, e), true);
-      if (quoted !== plain) nested.push(quoted);
+      if (backtickBody(raw, true) !== backtickBody(raw)) pushBacktickBody(nested, raw, true);
       if (expectTag && heredocTagsAsWords) buf += str.slice(i, e + 1); // #5513: the tag is taken literally
       i = e + 1;
       continue;

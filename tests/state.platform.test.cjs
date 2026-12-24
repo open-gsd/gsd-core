@@ -148,3 +148,40 @@ None
     });
   }
 });
+
+// #7266: an unreadable phases directory is an incomplete scope. The other rows are in
+// tests/state.test.cjs; this one needs a real POSIX mode bit.
+describe('#7266: stored progress.percent with an unreadable phases directory', () => {
+  const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+  const frontmatterLib = require('../gsd-core/bin/lib/frontmatter.cjs');
+  const cannotDenyRead = process.platform === 'win32' || (process.getuid && process.getuid() === 0);
+
+  for (const [writer, args] of [
+    ['record-session', ['state', 'record-session', '--stopped-at', 'probe', '--session', 'fixture']],
+    ['sync', ['state', 'sync']],
+  ]) {
+    test(`${writer} keeps the percent with an unreadable phases directory`, { skip: cannotDenyRead }, (t) => {
+      const cwd = createTempProject('gsd-7266-unreadable-');
+      const phasesDir = path.join(cwd, '.planning', 'phases');
+      const statePath = path.join(cwd, '.planning', 'STATE.md');
+      fs.mkdirSync(phasesDir, { recursive: true });
+      // One hook, so the mode is restored before the tree is removed.
+      t.after(() => {
+        fs.chmodSync(phasesDir, 0o755);
+        cleanup(cwd);
+      });
+      fs.writeFileSync(statePath, [
+        '---', 'milestone: v1.0', 'status: planning', 'progress:',
+        '  total_phases: 18', '  completed_phases: 11', '  total_plans: 150', '  completed_plans: 150',
+        '  percent: 61', '---', '', '# Project State', '', '**Status:** Planning', '',
+        '## Session', '', '**Last session:** x', '**Stopped at:** y', '',
+      ].join('\n'));
+      fs.chmodSync(phasesDir, 0o000);
+
+      const result = runGsdTools(args, cwd);
+      assert.ok(result.success, `${writer} failed: ${result.error}`);
+      const { progress } = frontmatterLib.extractFrontmatter(fs.readFileSync(statePath, 'utf-8'));
+      assert.strictEqual(Number(progress.percent), 61);
+    });
+  }
+});

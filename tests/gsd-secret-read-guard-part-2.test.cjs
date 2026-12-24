@@ -1305,6 +1305,96 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     });
   });
 
+  describe('a backquoted command whose line continuations hide a read (#7444)', () => {
+    // The shell drops the continuations before the backslashes. bash, zsh, dash and ksh93 run these; the eighth, zsh alone.
+    const blocks = [
+      'echo `echo "\\\\\\\n\\\\$(cat .env)"`',
+      'echo `echo "\\\\\\\n$$\\\n(cat .env)"`',
+      'echo `echo "\\\\\\\n\\\\\\`cat .env\\`"`',
+      'echo `echo "\\\\\\\n\\\\$\\\n(cat .env)"`',
+      'echo `echo "\\\\\\\n\\$$\\\n(cat .env)"`',
+      'echo `echo "\\\\\\\n$\\$\\\n(cat .env)"`',
+      'echo `echo "$\\\\\\\n$$\\\n(cat .env)"`',
+      'echo `echo "$\\\\\n$$$\\\n(cat .env)"`',
+      'echo `echo "\\\\\\\n\\\n$$\\\n(cat .env)"`',
+      'echo `echo "\\\\\\\n$\\\n$\\\n(cat .env)"`',
+      'echo `echo "\\\n\\\\\\\n$$\\\n(cat .env)"`',
+      // ksh93 runs these.
+      'echo `echo "\\\\\\\n$${ cat .env; }"`',
+      'echo `echo "\\\\\\\n\\\\${ cat .env; }"`',
+      'echo `echo "\\\\\\\n\\$${ cat .env; }"`',
+      'echo `echo "\\\\\\\n$\\${ cat .env; }"`',
+      'echo `echo "$\\\\\\\n$${ cat .env; }"`',
+      'echo `echo "\\\\\\\n$$\\\n{ cat .env; }"`',
+      'echo `echo "\\\\\\\n\\\n$${ cat .env; }"`',
+      'echo `echo "\\\\\\\n$\\\n${ cat .env; }"`',
+      'echo `echo "\\\n\\\\\\\n$${ cat .env; }"`',
+      'echo `echo "\\\\\\\n\\\\$\\\n{ cat .env; }"`',
+      'echo `echo "\\\\\\\n\\$$\\\n{ cat .env; }"`',
+      'echo `echo "\\\\\\\n$\\$\\\n{ cat .env; }"`',
+      'echo `echo "$\\\\\\\n$$\\\n{ cat .env; }"`',
+      'echo `echo "\\\\\\\n\\\n$$\\\n{ cat .env; }"`',
+      'echo `echo "\\\\\\\n$\\\n$\\\n{ cat .env; }"`',
+      'echo `echo "\\\n\\\\\\\n$$\\\n{ cat .env; }"`',
+      // A longer run, and the first command inside other spans.
+      'echo `echo "\\\\\\\n\\\\\\$(cat .env)"`',
+      'echo $(echo `echo "\\\\\\\n\\\\$(cat .env)"`)',
+      'echo "${x:-`echo "\\\\\\\n\\\\$(cat .env)"`}"',
+      'echo "`echo \\"\\\\\\\n\\\\$(cat .env)\\"`"',
+      'echo ${x:-`echo "\\\\\\\n\\\\$(cat .env)"`}',
+      // In backquotes the shell drops a continuation inside single quotes too.
+      "echo `cat '.e\\\nnv'`",
+      "echo \"`cat '.e\\\nnv'`\"",
+      "echo ${x:-`cat '.e\\\nnv'`}",
+      "echo `cat $'.e\\\nnv'`",
+      // One in a comment, where the quote or the heredoc on the next line is still part of the comment, or in a heredoc tag.
+      "echo `echo a # \\\n'\ncat .env`",
+      'echo `echo a # \\\n"\ncat .env`',
+      "echo \"`echo a # \\\n'\ncat .env`\"",
+      'echo `: # \\\n<<E\ncat .env\nE`',
+      "echo `cat <<'E\\\nF'\nx\nEF\ncat .env`",
+      // Denied before #7444: controls that zsh runs, seen only with the backslashes dropped first.
+      'echo `echo $\\\\\\\n\\`cat .env\\``',
+      'echo "`echo $\\\\\\\n\\`cat .env\\``"',
+    ];
+    for (const cmd of blocks) {
+      test(`blocks ${JSON.stringify(cmd)}`, () => {
+        assert.equal(checkBashCommand(cmd)?.code, 'secret-read');
+      });
+    }
+
+    const allows = [
+      'echo `echo "\\\\\\\n\\\\$(cat README.md)"`',
+      'echo `ls \\\n  -l`',
+      "echo $(cat '.e\\\nnv')",
+      'echo `echo "\\\\\\$(cat .env)"`',
+      'echo `echo "a\\\nb \\\\\\$(cat .env)"`',
+    ];
+    for (const cmd of allows) {
+      test(`allows ${JSON.stringify(cmd)}`, () => {
+        assert.equal(checkBashCommand(cmd), null);
+      });
+    }
+
+    test('the hook denies one end to end', () => {
+      const cmd = blocks[0];
+      assertBlocked(runHook(bash(cmd)), cmd, { code: 'secret-read', tool: 'Bash', path: '.env' });
+    });
+
+    test('many such runs cost work linear in the command', () => {
+      const { workSpent } = require(HOOK_PATH);
+      const work = (count) => {
+        assert.equal(checkBashCommand(`echo \`echo "${'\\\\\\\n\\\\$(ls) x '.repeat(count)}"\``), null);
+        const { scan, reader, exhausted } = workSpent();
+        assert.equal(exhausted, false, `${count} runs`);
+        return scan + reader;
+      };
+      const once = work(300);
+      const twice = work(600);
+      assert.ok(twice <= once * 2.2, `${once} then ${twice}`);
+    });
+  });
+
   describe('a heredoc tag that is a brace, or holds a `${` that never closes', () => {
     // Each read the file in a real shell (2026-11-05): `}` in bash 5.2 and dash
     // 0.5.12, `{` in those and zsh 5.9, `${` in dash only. No trigger for the

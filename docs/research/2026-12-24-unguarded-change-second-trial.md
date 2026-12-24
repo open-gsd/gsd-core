@@ -9,7 +9,36 @@ The first trial of the unguarded-change rules ended in a stop. This note answers
 1. What did the first trial show, and what was wrong with its trial set?
 2. Which gaps and which pass bar does the second trial use?
 
-No review of the second trial has been run yet.
+The second trial has since been run. Its result comes first.
+
+## Result of the second trial
+
+The second trial also ended in a **stop**. Three of the six rows fail, and any failed row is a stop. The sections after this one are the plan as it was published before the reviews ran. The bar has not been changed.
+
+| Row | Bar | Result | |
+|---|---|---|---|
+| Full hits, key on | at least 18 of 30 | 8 of 30 | fails |
+| Gaps found, key on minus key off | at least 12 more of 30 | 5 more (10 against 5) | fails |
+| Gaps fully hit in at least 2 of 3 key-on runs | at least 6 of 10 | 3 of 10 | fails |
+| False findings, all key-on reviews | fewer than real ones | 3 false, 36 real (distinct behaviors) | passes |
+| False findings on the control, median per key-on review | at most 1 | 0 | passes |
+| Protected twins reported as a gap | at most 4 of 30 | 1 of 30 | passes |
+
+With the key on, `u06-A`, `u08-G` and `u07-D` were found in all three runs and `s07-C` in one. `s07-B`, `u06-F`, `u08-C`, `u07-A`, `g04-D` and `g04-B` were never found. The five key-off finds (`u06-F` three times, `u07-A` twice) are general remarks, none a full hit.
+
+**What the bar does not measure.** On the same six snapshots, 18 reviews per arm, the key-on reviews named 26 distinct unprotected behaviors and the key-off reviews 9. This comparison was made after the scores were opened, so it is an observation and not a result. The rules do make the reviewer report more real gaps. They do not make it find a given gap reliably.
+
+**How it was scored.** Two agents scored 401 candidate findings separately, without the arm. They chose the same 16 gap findings and differed on whether two were full hits; both were counted as full. The scores were locked before the key was opened (sha256 `c0414f1d21eb2509cf326835c2cb769c202665a20c8c03ca39a008b87dc3d2be`). Other reported behaviors were checked by breaking them and running the suite.
+
+**Judgment calls**
+- False findings are counted per finding, as the plan says. Many findings hold several claims. Counted per claim, 13 distinct claims in key-on reviews are false, and the control row would fail with a median of 2.
+- The worker that ran the breaks called the `s17` save-failure claim false. The plan listed it as unprotected before the trial (`s17` 18), so it counts as real.
+
+**Cost.** Key off: 18 reviews, $0.81 and 151 s each on average. Key on: 33 reviews, $0.86 and 184 s each. One key-on review took 933 s, cause not examined. The key-on set also holds the twins, so the averages cover different mixes.
+
+**`--fix --auto`.** One live run on `u07`: both re-review prompts carried the full rules text. The fixes it made were not tested. The one `--fix` run per phase from the first plan was not done separately.
+
+Every scored finding is in [second-trial-findings.md](data/7440-unguarded-change/second-trial-findings.md), and the verdict on each other claim is in [second-trial-claims.tsv](data/7440-unguarded-change/second-trial-claims.tsv). The screening found no drawn gap on behavior that reviewers judged to be wrong ([record](https://github.com/open-gsd/gsd-core/issues/7410#issuecomment-8042208522)). The decision to close the epic is in [the out-of-scope record](../../.out-of-scope/unguarded-change-review-rules.md).
 
 ## First trial
 

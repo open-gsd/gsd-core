@@ -23,6 +23,7 @@ const childProcess = require('node:child_process');
 const fc = require('fast-check');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { makeFaultyGit } = require('./helpers/faulty-deps.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
@@ -4915,7 +4916,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { spawnSync } = require('node:child_process');
 const { cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 
@@ -4951,29 +4951,6 @@ const STALE_MTIME = new Date(0); // 1970-01-01T00:00:00.000Z
 
 /** Always newer than the current time, so always treated as "fresh". */
 const FRESH_MTIME = new Date(8640000000000000); // max safe JS Date (year ~275760)
-
-// ─── PID helpers ──────────────────────────────────────────────────────────────
-
-/**
- * Return a PID that is guaranteed to be dead.
- * Spawns a short-lived child, captures its PID, waits for it to exit, then
- * returns that PID.  This is cross-platform and not subject to pid_max races
- * (unlike a hardcoded high number such as 999999).
- */
-function deadPid() {
-  // Use the shortest possible no-op: `node -e ""` on all platforms.
-  // Bounded directly (not routed through the process-seam) because the
-  // point of this call is `result.pid` — the seam's discriminated-union
-  // result does not expose the child's pid, only outcome/exitCode/etc.
-  const nodeExe = process.execPath;
-  const result = spawnSync(nodeExe, ['-e', ''], { stdio: 'ignore', timeout: SUBPROCESS_TIMEOUT_MS });
-  if (result.pid == null || result.status === null) {
-    // Fallback: use a PID above the system max — 2^31-1 always exceeds any
-    // real OS limit (Linux max: 4194304, macOS max: 99998, Windows: variable).
-    return 2147483647;
-  }
-  return result.pid;
-}
 
 // ─── Git repo helpers ─────────────────────────────────────────────────────────
 
@@ -5252,12 +5229,10 @@ describe('bug-3707: reapOrphanWorktrees', () => {
     commitInWorktree(wtDir);
     mergeIntoMain(repoDir, branchName);
 
-    // Write a lock file with a definitely-dead PID.  Use the deadPid() helper
-    // which spawns and reaps a real child process — avoids pid_max flakiness
-    // on Linux systems where 999999 could be a live PID.
+    // Write a lock file with a PID no OS hands out.
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject a fixed stale mtime (STALE_MTIME = Unix epoch) so the staleness
     // check is deterministic and does not depend on the real clock or utimesSync.
@@ -5326,7 +5301,7 @@ describe('bug-3707: reapOrphanWorktrees', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject STALE_MTIME so the staleness guard passes deterministically,
     // ensuring the unmerged-branch check is the only reason the entry is skipped.
@@ -5354,7 +5329,7 @@ describe('bug-3707: reapOrphanWorktrees', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject FRESH_MTIME (far future) so the staleness boundary is crossed
     // deterministically: Date.now() - FRESH_MTIME.getTime() is always negative,
@@ -5385,7 +5360,7 @@ describe('bug-3707: reapOrphanWorktrees', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject STALE_MTIME so the staleness guard is deterministically satisfied.
     const staleDeps = { mtimeSafe: () => STALE_MTIME };
@@ -5499,7 +5474,7 @@ describe('bug-3707: reapOrphanWorktrees — nowMs clock-injection BOUNDARY tests
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject both nowMs and mtimeSafe — no real clock is read
     const result = reapOrphanWorktrees(repoDir, {
@@ -5532,8 +5507,8 @@ describe('bug-3707: reapOrphanWorktrees — nowMs clock-injection BOUNDARY tests
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    // Use deadPid() — a truly dead process — so PID check passes and reap proceeds
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    // A PID no OS hands out, so the PID check passes and the reap proceeds
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     const wtDirCanonical = canonicalPath(wtDir);
 
@@ -5611,7 +5586,7 @@ describe('bug-3707: reapOrphanWorktrees — adversarial edge cases', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject an isPidAlive that always throws EPERM — simulates Windows cross-user scenario.
     // Also inject STALE_MTIME so the staleness guard is deterministically satisfied.
@@ -5667,7 +5642,7 @@ describe('bug-3707: reapOrphanWorktrees — adversarial edge cases', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject STALE_MTIME so the staleness guard is deterministically satisfied.
     // Pre-compute canonical before reaping (symlink resolution may fail post-removal).

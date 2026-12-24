@@ -579,22 +579,24 @@ AskUserQuestion([
 ])
 ```
 
-If "Yes": write the same config object (minus project-specific fields like `brave_search`) to the global defaults store, `${GSD_HOME:-$HOME}/.gsd/defaults.json` (`~/.gsd/defaults.json` unless `GSD_HOME` is set):
+If "Yes": `config-save-defaults` merges into `${GSD_HOME:-$HOME}/.gsd/defaults.json`; never write it. Fill `<current>` as JSON from the answer, else `read_current`'s value or listed default. With neither, drop the line and any comma before `}`, but save `quick_branch_template` as `null`, which deletes it; no other `null`. `use_worktrees` comes only from its answer: drop it if unanswered, "Leave unchanged", or `INSPECTED_ISOLATION` is `none`.
 
 ```bash
-mkdir -p "${GSD_HOME:-$HOME}/.gsd"
-```
-
-Write `${GSD_HOME:-$HOME}/.gsd/defaults.json` with:
-```json
+DEFAULTS_JSON=$(cat <<'JSON'
 {
   "mode": <current>,
   "granularity": <current>,
   "model_profile": <current>,
   "commit_docs": <current>,
   "parallelization": <current>,
-  "branching_strategy": <current>,
-  "quick_branch_template": <current>,
+  "git": {
+    "branching_strategy": <current>,
+    "quick_branch_template": <current>,
+    "create_tag": <current>
+  },
+  "hooks": {
+    "context_warnings": <current>
+  },
   "workflow": {
     "research": <current>,
     "plan_check": <current>,
@@ -609,7 +611,9 @@ Write `${GSD_HOME:-$HOME}/.gsd/defaults.json` with:
     "code_review": <current>,
     "code_review_depth": <current>,
     "ui_review": <current>,
+    "research_before_questions": <current>,
     "skip_discuss": <current>,
+    "use_worktrees": <current>,
     "compact_content": <current>,
     "agent_hint_routing": <current>
   },
@@ -624,7 +628,12 @@ Write `${GSD_HOME:-$HOME}/.gsd/defaults.json` with:
     "auto_update": <current>
   }
 }
+JSON
+)
+gsd_run query config-save-defaults "$DEFAULTS_JSON"
 ```
+
+Exit 0: Saved as Defaults: Yes. Else show the error; set No unless it reads "Error: Saved".
 </step>
 
 <step name="confirm">
@@ -677,7 +686,7 @@ Quick commands:
 
 <success_criteria>
 - [ ] Current config read
-- [ ] User presented with 27 settings (profile + workflow toggles + features + git branching + git tagging + ctx warnings + compact content + executor policy; Review Depth and Graph auto-update are conditional), grouped into six sections: Planning, Execution, Docs & Output, Features, Model & Pipeline, Misc. `code_review_depth` is conditional on `code_review=on`. Model profile uses a two-question split (Q1: Adaptive / Standard tier / Inherit; Q2: Quality / Balanced / Budget — only when Standard tier chosen) to stay within the 4-option AskUserQuestion cap while exposing all 5 valid profiles (#3784). Drift Guard (`plan_review.source_grounding`) is in the Planning section.
+- [ ] User presented with 27 settings in six sections: Planning, Execution, Docs & Output, Features, Model & Pipeline, Misc. Review Depth and Graph auto-update are conditional. Model profile uses a two-question split to expose all 5 valid profiles (#3784).
 - [ ] Config updated with model_profile, workflow, and git sections
 - [ ] User offered to save as global defaults (~/.gsd/defaults.json)
 - [ ] Changes confirmed to user

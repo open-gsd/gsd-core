@@ -16,6 +16,7 @@
         "config-field-docs.test.cjs",
         "config-get-default.test.cjs",
         "config-validation.test.cjs",
+        "config.process.test.cjs",
         "config.test.cjs"
       ],
       "issue": "TBD"

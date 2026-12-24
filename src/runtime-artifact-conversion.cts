@@ -4009,7 +4009,8 @@ const NON_CLAUDE_RUNTIMES: string[] = Object.keys(capabilityRegistry.runtimes)
  * the descriptor is probed with a placeholder; `resolveOrchestratorExec` fails
  * only on descriptor shape, never on a well-formed target's value.
  *
- * @private — exported as `_negotiatedDispatchIsolation` for tests.
+ * @private — exported as `_negotiatedDispatchIsolation` for new-project creation
+ * (`src/config.cts`, #5681) and for tests.
  */
 function _negotiatedDispatchIsolation(runtime: string): string {
   try {
