@@ -8482,6 +8482,34 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       assert.match(fs.readFileSync(roadmapFile(), 'utf-8'), /\| 3\. P3 \| 1\/1 \| Complete/);
     });
 
+    // A Progress table with no Plans column: the writer scans the whole section.
+    const noPlans = (above) => build([
+      '### Phase 3: P3', '**Goal**: g', '', '## Progress', '', ...above,
+      '| Phase | Status | Completed |', '|---|---|---|', '| 3. P3 | Planned | - |', '',
+    ]);
+    const WRITTEN_ROW = /\| 3\. P3 \| Complete *\| \d{4}-\d{2}-\d{2} *\|/;
+
+    for (const eol of ['\n', '\r\n']) {
+      test(`update-plan-progress never writes a row of a closed fence, with no Plans column (${eol === '\n' ? 'LF' : 'CRLF'})`, () => {
+        const example = fenced(['| Phase | Status | Completed |', '|---|---|---|', '| 3. P3 | Example | - |']);
+        const before = noPlans(example).replace(/\n/g, eol);
+        writeProject(tmpDir, { roadmap: before }, { completeFirst: true });
+        run('roadmap update-plan-progress 3');
+        const after = fs.readFileSync(roadmapFile(), 'utf-8');
+        const block = (text) => text.slice(text.indexOf('```markdown'), text.lastIndexOf('```'));
+        assert.equal(block(after), block(before));
+        assert.match(after, WRITTEN_ROW);
+      });
+    }
+
+    test('a table with no Plans column below a fence that is never closed is read and written', () => {
+      writeProject(tmpDir, { roadmap: noPlans(['```', '']) }, { completeFirst: true });
+      assert.deepEqual(run('roadmap analyze').roadmap_record, { 3: false });
+      run('roadmap update-plan-progress 3');
+      assert.match(fs.readFileSync(roadmapFile(), 'utf-8'), WRITTEN_ROW);
+      assert.deepEqual(run('roadmap analyze').roadmap_record, { 3: true });
+    });
+
     test('a fenced example with its own goal does not replace or hide the real goal', () => {
       const out = analyze({ roadmap: build([
         '### Phase 3: P3', '', ...fenced(['### Phase 9: Example', '**Goal**: example', '**Mode:** mvp', '**Depends on**: Phase 8']),
