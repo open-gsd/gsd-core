@@ -7837,9 +7837,10 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
       const stored = existingSyncFm['progress'] as Record<string, unknown> | undefined;
       const storedCompleted = toFiniteNumber(stored?.['completed_phases']);
       const storedTotal = toFiniteNumber(stored?.['total_phases']);
+      // Only a body line that shows a percent can disagree with the frontmatter.
       frontmatterStale = typeof composed === 'number' && !syncFrontmatterWasUnparseable
         && Object.keys(existingSyncFm).length > 0
-        && (toFiniteNumber(stored?.['percent']) !== percent
+        && ((stateExtractField(stripFrontmatter(content), 'Progress') !== null && toFiniteNumber(stored?.['percent']) !== percent)
           || (storedCompleted !== null && storedTotal !== null && storedCompleted > storedTotal));
     }
   }

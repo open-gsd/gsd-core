@@ -961,15 +961,16 @@ describe('J. #7455 — commands write the composed percent', () => {
     assert.strictEqual(readState(cwd).progress.percent, 33);
   });
 
-  test('ratcheted counter and percent agree', (t) => {
+  test('a stored counter above the disk is kept and gives the percent no credit', (t) => {
     const cwd = makeProject(t, {
       phases: FIXTURE_ROW11,
-      progress: { total_phases: 3, completed_phases: 2, total_plans: 30, completed_plans: 17, percent: 57 },
+      progress: { total_phases: 3, completed_phases: 2, total_plans: 30, completed_plans: 17, percent: 10 },
     });
     addDecision(cwd);
     const { progress } = readState(cwd);
     assert.strictEqual(progress.completed_phases, 2);
-    assert.strictEqual(progress.percent, 73);
+    // (1 finished + 5/10 + 2/10) of 3 phases.
+    assert.strictEqual(progress.percent, 57);
   });
 
   test('ROADMAP-only completion is counted once', (t) => {
@@ -1010,10 +1011,10 @@ describe('J. #7455 — commands write the composed percent', () => {
 
   for (const [name, options, expected] of [
     ['an open phase', { phases: FIXTURE_ROW1 }, 85],
-    ['a ratcheted counter', {
+    ['a stored counter above the disk', {
       phases: FIXTURE_ROW11,
-      progress: { total_phases: 3, completed_phases: 2, total_plans: 30, completed_plans: 17, percent: 57 },
-    }, 73],
+      progress: { total_phases: 3, completed_phases: 2, total_plans: 30, completed_plans: 17, percent: 10 },
+    }, 57],
   ]) {
     test(`update-progress prints what it wrote: ${name}`, (t) => {
       const cwd = makeProject(t, options);
@@ -1217,7 +1218,7 @@ describe('J. #7455 — commands write the composed percent', () => {
           ? ['state', 'patch', `--${field}`, value]
           : ['state', 'update', field, value]);
         assert.deepStrictEqual(readState(cwd).progress, {
-          total_phases: 3, completed_phases: 2, total_plans: 30, completed_plans: 25, percent: 73,
+          total_phases: 3, completed_phases: 2, total_plans: 30, completed_plans: 25, percent: 57,
         });
       });
     }
@@ -1235,8 +1236,8 @@ describe('J. #7455 — commands write the composed percent', () => {
     assert.deepStrictEqual([...out.preserved].sort(), ['progress.completed_phases', 'progress.completed_plans']);
     assert.deepStrictEqual([...out.also_updated].sort(), ['progress.percent', 'progress.total_plans']);
     const quiet = run(cwd, ['state', 'update', 'Status', 'Verifying']);
-    assert.deepStrictEqual([...quiet.preserved].sort(),
-      ['progress.completed_phases', 'progress.completed_plans', 'progress.percent']);
+    // The percent is the one the write derives, so it is not one of the kept values.
+    assert.deepStrictEqual([...quiet.preserved].sort(), ['progress.completed_phases', 'progress.completed_plans']);
     assert.strictEqual('also_updated' in quiet, false);
   });
 
