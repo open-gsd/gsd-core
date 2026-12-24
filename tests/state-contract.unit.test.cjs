@@ -1266,22 +1266,27 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
   // A project whose `.git` exists; `tracked` is the NUL-separated `ls-files` answer, `rm` and `add` the exit statuses of
   // `git rm` and `git add`, `removed` the NUL-separated staged removals, `show` the status of `git show :<rule file>`
   // and `ruleDiff` the `git diff` text of that rule file (status 0).
-  const fakeRepo = (t, { tracked = '', rm = 0, add = 0, removed = '', show = 1, ruleDiff = null, config, excludeName = 'exclude' } = {}) => {
+  const fakeRepo = (t, { tracked = '', rm = 0, add = 0, removed = '', untracked = '', ignored = 1, show = 1, ruleDiff = null, config, excludeName = 'exclude' } = {}) => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     fs.mkdirSync(path.join(tmpDir, '.git'));
     if (config) fs.writeFileSync(path.join(planningDirOf(tmpDir), 'config.json'), JSON.stringify(config));
     const calls = [];
-    interceptGit(t, (args) => {
+    interceptGit(t, (args, opts) => {
       calls.push(args);
-      if (args[0] === 'rev-parse') return fakeGit(`../.git/info/${excludeName}\n.planning/\n${fs.realpathSync(tmpDir)}`);
-      if (args[0] === 'ls-files') return fakeGit(tracked);
+      if (args[0] === 'rev-parse') {
+        const prefix = path.relative(tmpDir, opts.cwd).split(path.sep).join('/') || '.planning';
+        const excludeRel = path.relative(opts.cwd, path.join(tmpDir, '.git', 'info', excludeName)).split(path.sep).join('/');
+        return fakeGit(`${excludeRel}\n${prefix}/\n${fs.realpathSync(tmpDir)}`);
+      }
+      if (args[0] === 'ls-files') return fakeGit(args.includes('--others') ? untracked : tracked);
       if (args.includes('rm')) return fakeGit('', rm);
       if (args.includes('--diff-filter=D')) return fakeGit(removed);
       if (args.includes('show')) return fakeGit('', show);
       if (args.includes('diff')) return ruleDiff === null ? fakeGit('', 1) : fakeGit(ruleDiff);
       if (args.includes('add')) return fakeGit('', add);
       if (args.includes('reset')) return fakeGit('');
+      if (args[0] === 'check-ignore' && args.at(-1).endsWith('.gitignore')) return fakeGit('', ignored);
       return fakeGit('', 1); // check-ignore: no rule speaks, nothing is ignored
     });
     return { tmpDir, calls, exclude: path.join(tmpDir, '.git', 'info', excludeName) };
@@ -1390,6 +1395,36 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
     fs.writeFileSync(path.join(planningDirOf(tmpDir), 'workstreams', 'ws', 'config.json'), JSON.stringify({ commit_docs: false }));
     assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
     assert.ok(!calls.some((args) => args.includes('rm')));
+  });
+
+  test('aRuleFileGitIgnoresIsNotStagedAndTheRemovalStays', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0', ignored: 0 });
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.deepStrictEqual(calls.find((args) => args.at(-1) === ruleFile(tmpDir)), ['check-ignore', '-q', '--', ruleFile(tmpDir)]);
+    assert.ok(!calls.some((args) => args.includes('add') || args.includes('reset')));
+  });
+
+  // Each untracked copy takes its own scope's `commit_docs`, for a workstream and for a project.
+  test('anUntrackedCopyOfAnotherScopeIsHiddenUnlessItsScopeOptsOut', (t) => {
+    const scopes = { 'workstreams/on': true, 'workstreams/off': false, app: false, 'app/workstreams/on': true };
+    const untracked = Object.keys(scopes).map((scope) => `.planning/${scope}/state.json\0`).join('');
+    const { tmpDir, exclude } = fakeRepo(t, { untracked, config: { commit_docs: true } });
+    for (const [scope, commitDocs] of Object.entries(scopes)) {
+      writeFile(tmpDir, `.planning/${scope}/config.json`, JSON.stringify({ commit_docs: commitDocs }));
+      writeFile(tmpDir, `.planning/${scope}/ROADMAP.md`, '# Roadmap\n');
+    }
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    const entries = fs.readFileSync(exclude, 'utf8').split('\n').filter((line) => line.endsWith('state.json'));
+    assert.deepStrictEqual(entries.sort(), ['/.planning/app/workstreams/on/state.json', '/.planning/state.json', '/.planning/workstreams/on/state.json']);
+  });
+
+  test('publishingLeavesALegacyShapedConfigByteIdentical', (t) => {
+    const { tmpDir } = fakeRepo(t);
+    const config = path.join(planningDirOf(tmpDir), 'config.json');
+    fs.writeFileSync(config, '{"branching_strategy":"phase"}');
+    buildFullFixture(tmpDir);
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.strictEqual(fs.readFileSync(config, 'utf8'), '{"branching_strategy":"phase"}');
   });
 
   test('aFailedRemovalStagesNoRuleFile', (t) => {
