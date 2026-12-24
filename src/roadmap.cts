@@ -1267,11 +1267,10 @@ function editFromPhaseTable(scoped: string, edit: (scoped: string) => string): s
   // #5221: Status/Completed bind to the first table carrying that column; start
   // at the phase table so an earlier versions table is never the target.
   const view = blankFencedCode(scoped);
-  const { at, plans } = phaseTableStart(view);
+  const { at } = phaseTableStart(view);
   // #7265: the only phase table is in a fenced example, so there is nothing to write.
   if (at === -1 && phaseTableStart(scoped).at !== -1) return scoped;
-  // A slice with no fence and no Plans column keeps the whole-slice scan.
-  const from = plans || view !== scoped ? Math.max(at, 0) : 0;
+  const from = Math.max(at, 0);
   return scoped.slice(0, from) + edit(scoped.slice(from));
 }
 
