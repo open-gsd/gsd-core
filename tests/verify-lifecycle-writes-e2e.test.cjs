@@ -516,3 +516,130 @@ describe('#5118: the duplicate-phase-key warning prints once per command, not on
     assert.match(fs.readFileSync(path.join(projectDir, '.planning', 'STATE.md'), 'utf-8'), /Total Phases:\s*2/);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// #7233: validate-phase marks VALIDATION.md compliant before the verifier runs.
+// On a final `gaps_found` the verifier takes the mark back with the block it
+// ships in agents/gsd-verifier.md, BEFORE it fingerprints. These rows run that
+// block; the verifier's report write is simulated as above.
+// ═══════════════════════════════════════════════════════════════════════════
+
+// The shipped block, found by the field it writes. Exactly one, else no row
+// below can say what the verifier runs.
+function complianceBlock() {
+  const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+  const lines = fs.readFileSync(path.join(ROOT_5118, 'agents', 'gsd-verifier.md'), 'utf-8').split(/\r?\n/);
+  const blocks = scanFencedBlocks(lines)
+    .filter((b) => b.closeLineIdx !== -1 && (b.infoString || '').trim() === 'bash')
+    .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
+    .filter((text) => /--field nyquist_compliant --value false\b/.test(text));
+  assert.strictEqual(blocks.length, 1, 'the verifier ships exactly one block that takes back the compliance mark');
+  return blocks[0];
+}
+
+function runComplianceBlock(projectDir, phaseDir) {
+  const { runHook, requireExited } = require('./helpers/process-seam.cjs');
+  const script = `gsd_run() { "$GSD_NODE" "$GSD_TOOLS" "$@"; }\n${complianceBlock()}`;
+  const res = requireExited(runHook('-c', [script], {
+    interpreter: 'bash',
+    cwd: projectDir,
+    env: {
+      ...process.env,
+      GSD_NODE: process.execPath,
+      GSD_TOOLS: path.join(ROOT_5118, 'gsd-core', 'bin', 'gsd-tools.cjs'),
+      PHASE_DIR: phaseDir,
+    },
+  }), 'compliance block');
+  assert.strictEqual(res.exitCode, 0, `the block must exit 0: ${res.stderr}`);
+}
+
+// The verifier's last two actions: fingerprint the covered set, write the report.
+function writeReport(projectDir, phaseDir, declared, status) {
+  const fp = runGsdTools(['verification', 'fingerprint', phaseDir, ...declared], projectDir);
+  assert.ok(fp.success, `fingerprint must succeed: ${fp.error}`);
+  const parsed = JSON.parse(fp.output);
+  fs.writeFileSync(
+    path.join(phaseDir, '01-VERIFICATION.md'),
+    `---\nstatus: ${status}\ncovered_files:\n${parsed.covered_files.map((f) => `  - ${f}`).join('\n')}\ncovered_digest: "${parsed.covered_digest}"\n---\n`,
+  );
+}
+
+function complianceMark(projectDir, validationPath) {
+  const res = runGsdTools(['query', 'frontmatter.get', validationPath, '--field', 'nyquist_compliant', '--pick', 'nyquist_compliant'], projectDir);
+  assert.ok(res.success, `frontmatter.get must answer: ${res.error}`);
+  return res.output;
+}
+
+describe('#7233: a gaps_found verdict takes back the Nyquist compliance mark', () => {
+  const posixOnly = { skip: process.platform === 'win32' ? 'bash step body' : false };
+
+  test('gaps_found takes back the compliance mark', posixOnly, (t) => {
+    const { projectDir, phaseDir, validationPath, declared } = buildFingerprintedPhase(t);
+    assert.strictEqual(complianceMark(projectDir, validationPath), 'true', 'sanity: the phase claims compliance');
+
+    runComplianceBlock(projectDir, phaseDir);
+    writeReport(projectDir, phaseDir, declared, 'gaps_found');
+
+    assert.strictEqual(complianceMark(projectDir, validationPath), 'false');
+    assert.strictEqual(statusOf(projectDir, phaseDir), 'gaps_found', 'not stale: the write sits before the fingerprint');
+  });
+
+  test('control: a late correction stales the report', posixOnly, (t) => {
+    const { projectDir, phaseDir, declared } = buildFingerprintedPhase(t);
+    writeReport(projectDir, phaseDir, declared, 'gaps_found');
+    assert.strictEqual(statusOf(projectDir, phaseDir), 'gaps_found');
+
+    runComplianceBlock(projectDir, phaseDir);
+
+    assert.strictEqual(statusOf(projectDir, phaseDir), 'stale');
+  });
+
+  test('no VALIDATION.md, nothing created', posixOnly, (t) => {
+    const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
+    fs.unlinkSync(validationPath);
+    const before = fs.readdirSync(phaseDir).sort();
+
+    runComplianceBlock(projectDir, phaseDir);
+
+    assert.deepStrictEqual(fs.readdirSync(phaseDir).sort(), before);
+  });
+
+  test('a passed phase stays passed', posixOnly, (t) => {
+    const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
+    const before = fs.readFileSync(validationPath, 'utf-8');
+
+    // The block is not for this status: only the post-fingerprint verbs run.
+    const result = verifyWorkCycle(projectDir, phaseDir);
+
+    assert.strictEqual(result.status, 'passed');
+    assert.strictEqual(fs.readFileSync(validationPath, 'utf-8'), before);
+  });
+
+  test('a later run can set the mark again', posixOnly, (t) => {
+    const { projectDir, phaseDir, validationPath, declared } = buildFingerprintedPhase(t);
+    runComplianceBlock(projectDir, phaseDir);
+    writeReport(projectDir, phaseDir, declared, 'gaps_found');
+
+    // Gaps closed: validate-phase marks it again, the verifier passes it.
+    const set = runGsdTools(['query', 'frontmatter.set', validationPath, '--field', 'nyquist_compliant', '--value', 'true'], projectDir);
+    assert.ok(set.success, `frontmatter.set must succeed: ${set.error}`);
+    writeReport(projectDir, phaseDir, declared, 'passed');
+
+    assert.strictEqual(complianceMark(projectDir, validationPath), 'true');
+    assert.strictEqual(statusOf(projectDir, phaseDir), 'passed');
+  });
+
+  test('nothing to take back', posixOnly, (t) => {
+    const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
+    for (const content of [
+      '---\nstatus: validated\nnyquist_compliant: false\n---\n\n# Validation\n',
+      '---\nstatus: validated\n---\n\n# Validation\n',
+    ]) {
+      fs.writeFileSync(validationPath, content);
+
+      runComplianceBlock(projectDir, phaseDir);
+
+      assert.strictEqual(fs.readFileSync(validationPath, 'utf-8'), content);
+    }
+  });
+});
