@@ -1867,6 +1867,12 @@ function cmdStateUpdateProgress(ctx: ProjectContext, raw: boolean): void {
   }
 }
 
+/** A STATE.md entry is one line: each line break, with the whitespace around it, becomes one space. */
+function foldLineBreaks(value: string): string {
+  if (!FIELD_LINE_BREAK_RE.test(value)) return value;
+  return value.split(FIELD_LINE_BREAK_RE).map(piece => piece.trim()).filter(Boolean).join(' ');
+}
+
 function cmdStateAddDecision(ctx: ProjectContext, options: StateAddDecisionOptions, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStateAddDecision');
   const statePath = planningPaths(ctx).state;
@@ -1898,7 +1904,7 @@ function cmdStateAddDecision(ctx: ProjectContext, options: StateAddDecisionOptio
     phaseId = resolveCurrentPhaseId(fm, stripFrontmatter(rawState), resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx)) ?? undefined;
   }
 
-  const entry = `- [Phase ${phaseId || '?'}]: ${summaryText}${rationaleText ? ` — ${rationaleText}` : ''}`;
+  const entry = `- [Phase ${phaseId || '?'}]: ${foldLineBreaks(summaryText)}${rationaleText ? ` — ${foldLineBreaks(rationaleText)}` : ''}`;
   let _added = false;
   let created = false;
 
@@ -1955,10 +1961,11 @@ function cmdStateAddBlocker(ctx: ProjectContext, text: string | StateAddBlockerO
   // exit), so a caller gating on `$?` never reads success while nothing was written.
   if (!fs.existsSync(statePath)) return error('STATE.md not found', ERROR_REASON.USAGE);
   const blockerOptions: StateAddBlockerOptions = typeof text === 'object' && text !== null ? text : { text: text };
-  const blockerText = readTextArgOrFile(ctx, blockerOptions.text, blockerOptions.text_file, 'text');
+  const blockerInput = readTextArgOrFile(ctx, blockerOptions.text, blockerOptions.text_file, 'text');
 
-  if (!blockerText || !blockerText.trim()) return error('text required — pass a non-blank --text or --text-file', ERROR_REASON.USAGE);
+  if (!blockerInput || !blockerInput.trim()) return error('text required — pass a non-blank --text or --text-file', ERROR_REASON.USAGE);
 
+  const blockerText = foldLineBreaks(blockerInput);
   const entry = `- ${blockerText}`;
   let _added = false;
   let created = false;

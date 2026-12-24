@@ -1179,21 +1179,6 @@ function visibleEntryLines(body: string): string[] {
 /** The dash between a decision's summary and its rationale. */
 const RATIONALE_DASH_RE = /\s—(?:\s|$)/;
 
-/**
- * The STATE.md write path puts a blank line after a list item, so `add-decision`
- * with a multi-line summary leaves the rest, rationale and all, in the next
- * paragraph. True when the paragraph at `from` is that rest: the item is a
- * `[Phase N]:` decision still without a rationale, and the paragraph has one.
- */
-function isSplitDecisionRest(parts: string[], lines: string[], from: number): boolean {
-  const item = parts.join(' ');
-  if (!splitPhaseLabel(item).phase || RATIONALE_DASH_RE.test(item)) return false;
-  for (let i = from; i < lines.length && lines[i].trim() && !/^[ \t]*(?:[-*+]\s|#|\|)/.test(lines[i]); i++) {
-    if (RATIONALE_DASH_RE.test(lines[i])) return true;
-  }
-  return false;
-}
-
 function readStateSectionEntries<T>(
   body: string,
   kind: StateEntryKind,
@@ -1262,7 +1247,7 @@ function readStateSectionEntries<T>(
     if (bullet && !(item && bullet[1].length > item.indent)) {
       flush();
       item = { indent: bullet[1].length, parts: [bullet[2] ?? ''], gap: false };
-    } else if (item && (!item.gap || /^[ \t]/.test(line) || (kind === 'decisions' && isSplitDecisionRest(item.parts, visible, index)))) {
+    } else if (item && (!item.gap || /^[ \t]/.test(line))) {
       item.parts.push(bullet ? bullet[2] ?? '' : text);
       item.gap = false;
     } else {
