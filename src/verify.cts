@@ -63,7 +63,7 @@ import { realClock } from './clock.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 const { planningDir, withPlanningLock } = planningWorkspace;
-const { extractFrontmatter, parseMustHavesBlock } = frontmatterMod;
+const { extractFrontmatter, parseMustHavesBlock, PLAN_REQUIRED_FIELDS } = frontmatterMod;
 const { readStateHeadFreshness } = stateMod;
 
 /**
@@ -1806,8 +1806,7 @@ function cmdVerifyPlanStructure(ctx: ProjectContext, filePath: string, raw: bool
   // #4927: a plan the write tool reported as written but that ends mid-payload.
   errors.push(...scanPlanTruncation(content));
 
-  const required = ['phase', 'plan', 'type', 'wave', 'depends_on', 'files_modified', 'autonomous', 'must_haves'];
-  for (const field of required) {
+  for (const field of PLAN_REQUIRED_FIELDS) {
     if (fm[field] === undefined) errors.push(`Missing required frontmatter field: ${field}`);
   }
 
