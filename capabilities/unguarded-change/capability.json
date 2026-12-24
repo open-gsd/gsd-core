@@ -1,0 +1,54 @@
+{
+  "id": "unguarded-change",
+  "role": "feature",
+  "version": "1.25.0",
+  "title": "Unguarded-change review rules",
+  "description": "Opt-in, advisory rules for the code reviewer: at standard and deep depth it lists the behavior a phase changed, finds the code that relies on it, and reports each dependent that no test protects as a Warning with the smallest test that would catch a break. Adds no agent, command or artifact and never blocks a phase.",
+  "tier": "full",
+  "requires": [],
+  "engines": {
+    "gsd": ">=1.17.0"
+  },
+  "runtimeCompat": {
+    "supported": [
+      "*"
+    ],
+    "unsupported": []
+  },
+  "skills": [],
+  "agents": [],
+  "hooks": [],
+  "config": {
+    "workflow.unguarded_change": {
+      "type": "boolean",
+      "default": false,
+      "description": "Enable the unguarded-change review rules: the code reviewer also reports changed behavior that other code relies on and no test protects. The reviewer reads more files, so it is off by default. Advisory only; has no effect at quick depth."
+    }
+  },
+  "steps": [],
+  "contributions": [
+    {
+      "point": "execute:post",
+      "into": "code-reviewer",
+      "fragment": {
+        "path": "fragments/review-rules.md"
+      },
+      "produces": [],
+      "consumes": [],
+      "when": "workflow.unguarded_change",
+      "onError": "skip"
+    },
+    {
+      "point": "execute:wave:post",
+      "into": "code-reviewer",
+      "fragment": {
+        "path": "fragments/review-rules.md"
+      },
+      "produces": [],
+      "consumes": [],
+      "when": "workflow.unguarded_change",
+      "onError": "skip"
+    }
+  ],
+  "gates": []
+}

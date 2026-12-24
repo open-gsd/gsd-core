@@ -390,6 +390,7 @@ tests/ui-auditor-screenshot-block.test.cjs	baseline (#6551)
 tests/ui-interaction-capture.test.cjs	baseline (#6551)
 tests/undo-commit-selection-4465.test.cjs	baseline (#6551)
 tests/undo-commit-selection.test.cjs	baseline (#6551)
+tests/unguarded-change.test.cjs	#7432: runs the shipped code-review.md reviewer-contribution block under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/unreachable-guard-drift.test.cjs	baseline (#6551)
 tests/unreachable-shell-guard.test.cjs	baseline (#6551)
 tests/update-custom-backup.test.cjs	baseline (#6551)

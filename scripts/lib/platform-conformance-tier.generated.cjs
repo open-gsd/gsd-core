@@ -391,6 +391,7 @@ module.exports = {
   "tests/ui-interaction-capture.test.cjs",
   "tests/undo-commit-selection-4465.test.cjs",
   "tests/undo-commit-selection.test.cjs",
+  "tests/unguarded-change.test.cjs",
   "tests/unreachable-guard-drift.test.cjs",
   "tests/unreachable-shell-guard.test.cjs",
   "tests/update-custom-backup.test.cjs",
