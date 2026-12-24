@@ -169,7 +169,7 @@ A valid point is necessary but not sufficient: each host workflow decides, per p
 | `ship:post` | Ship | After the ship step completes |
 | `review:pre` | Review | While `/gsd-review` assembles the one prompt every external reviewer lane reads |
 
-`code-review:post` dispatches `step` hooks only; a `gate` or `contribution` declared there fails the registry build. A step there is **advisory**: it runs once per code-review ledger write, never when the ledger is unchanged, and a failure never blocks the phase. It may consume `REVIEW-DISPOSITION.md`. An `engines.gsd` range must exclude cores older than 1.26.0.
+`code-review:post` dispatches `step` hooks only; a `gate` or `contribution` declared there fails the registry build. A step there is **advisory**: it runs once per code-review ledger write, never when the ledger is unchanged, and a failure never blocks the phase. It may consume `REVIEW-DISPOSITION.md`. An `engines.gsd` range must exclude cores older than 1.26.0. Each hook receives the phase. A `ref.skill` hook gets the arguments `<phase> --phase-dir <phase directory>`, plus `--ws <name>` in a workstream run. A `ref.command` hook gets `--phase <phase> --phase-dir <phase directory> --raw`, plus `--ws=<name>` in a workstream run. The prompt of a `ref.agent` hook names the phase number and the phase directory.
 
 ### `review:pre` — reviewer contributions (#3997)
 
