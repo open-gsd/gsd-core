@@ -264,7 +264,7 @@ For each artifact in result:
 | true   | false        | ✗ STUB      |
 | false  | -            | ✗ MISSING   |
 
-**For wiring verification (Level 3)**, check imports and usage manually for artifacts that pass Levels 1-2, with the "Level 3" commands in `__GSD_PI_ENGINE_ROOT__/gsd-core/references/verifier-wiring-patterns.md`.
+**For wiring verification (Level 3)**, for artifacts that pass Levels 1-2, Read `__GSD_PI_ENGINE_ROOT__/gsd-core/references/verifier-wiring-patterns.md` and run "Level 3: import and usage".
 
 **Wiring status:**
 - WIRED: Imported AND used
@@ -659,16 +659,15 @@ If `valid != true`, refuse to verify. Surface the discrepancy and ask the user t
 
 **ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation.
 
-**#7233: take back the compliance mark.** Run this block only when the final status (Step 9, after 9b) is `gaps_found`, with the resolver and `PHASE_DIR` set in the same call; on `passed` or `human_needed`, never touch VALIDATION.md. It comes before the fingerprint because VALIDATION.md can be a covered file, and a later write makes the report read `stale`.
+**#7233: take back the compliance mark.** Run this only when the final status (Step 9, after 9b) is `gaps_found`, with the resolver and `PHASE_DIR` in the same call; on `passed` or `human_needed`, never touch VALIDATION.md. It precedes the fingerprint: VALIDATION.md can be a covered file, and a later write reads `stale`. On `ERROR`, correct that line by hand before the fingerprint.
 
 ```bash
+: "${PHASE_DIR:?}"
 VALIDATION_FILE=$(ls "$PHASE_DIR"/*-VALIDATION.md 2>/dev/null | head -1)
-if [ -n "$VALIDATION_FILE" ]; then
-  NYQUIST=$(gsd_run query frontmatter.get "$VALIDATION_FILE" --field nyquist_compliant --pick nyquist_compliant 2>/dev/null) || NYQUIST=""
-  case "$NYQUIST" in
-    ''|false) ;;
-    *) gsd_run query frontmatter.set "$VALIDATION_FILE" --field nyquist_compliant --value false ;;
-  esac
+CLAIM="^nyquist_compliant[[:space:]]*:[[:space:]]*[\"']?(true|yes|on)"
+if [ -n "$VALIDATION_FILE" ] && grep -qiE "$CLAIM" "$VALIDATION_FILE"; then
+  gsd_run query frontmatter.set "$VALIDATION_FILE" --field nyquist_compliant --value false
+  if grep -qiE "$CLAIM" "$VALIDATION_FILE"; then echo "ERROR: $VALIDATION_FILE still claims nyquist_compliant" >&2; fi
 fi
 ```
 
@@ -905,7 +904,7 @@ Automated checks passed. Awaiting human verification.
 - [ ] Gaps structured in YAML frontmatter (if gaps_found)
 - [ ] Deferred items structured in YAML frontmatter (if deferred items exist)
 - [ ] Re-verification metadata included (if previous existed)
-- [ ] If gaps_found: VALIDATION.md no longer claims nyquist_compliant, written before the fingerprint (#7233)
+- [ ] If gaps_found: compliance mark taken back before the fingerprint (#7233)
 - [ ] fingerprint fields written via verification.fingerprint (#4155)
 - [ ] VERIFICATION.md created with complete report
 - [ ] Results returned to orchestrator (NOT committed)

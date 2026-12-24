@@ -192,22 +192,23 @@ STATUS=$(printf '%s' "$VERIFICATION" | jq -r '.status')
 ROUTE=$(printf '%s' "$VERIFICATION" | jq -r '.route')
 NEXT_ACTION=$(printf '%s' "$VERIFICATION" | jq -r '.next_action')
 NEXT_COMMAND=$(printf '%s' "$VERIFICATION" | jq -r '.next_command')
+VALIDATION_FILE=$(find "${PHASE_DIR}" -maxdepth 1 -name '*-VALIDATION.md' 2>/dev/null | head -1)
+if [ "$STATUS" = "gaps_found" ] && [ -n "$VALIDATION_FILE" ]; then
+  COMMIT_REASON=$(gsd_run query commit "docs(phase-{X}): record VALIDATION.md after gaps found" --files "${VALIDATION_FILE}" --pick reason) || COMMIT_REASON=failed
+  case "$COMMIT_REASON" in
+    committed|nothing_to_commit|skipped*) ;;
+    *) echo "WARNING: VALIDATION.md was not committed (${COMMIT_REASON})" >&2 ;;
+  esac
+fi
 ```
+
+On `gaps_found` the last lines commit the VALIDATION.md that the verifier corrected (#7233).
 
 A non-zero exit here is the write-time hard error (#5118): the report is rejected in the run that
 produced it. Present the error verbatim and stop — never read it as "no status".
 
 Never silently proceed past a stale gate: if `STATUS` is still `stale` after the verifier ran,
 stop and present `$NEXT_ACTION` (#4623 covers what the digest hashes).
-
-**Commit the corrected VALIDATION.md (#7233).** On `gaps_found` the verifier has already taken back `nyquist_compliant`; this step only commits the file:
-
-```bash
-VALIDATION_FILE=$(find "${PHASE_DIR}" -maxdepth 1 -name '*-VALIDATION.md' 2>/dev/null | head -1)
-if [ "$STATUS" = "gaps_found" ] && [ -n "$VALIDATION_FILE" ]; then
-  gsd_run query commit "docs(phase-{X}): record VALIDATION.md after gaps found" --files "${VALIDATION_FILE}" >/dev/null 2>&1 || true
-fi
-```
 
 Otherwise return to the including step with `STATUS`, `ROUTE`, `NEXT_ACTION` and `NEXT_COMMAND`
 set.
