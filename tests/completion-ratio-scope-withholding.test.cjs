@@ -33,8 +33,11 @@ const path = require('node:path');
 const { createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 const drift = require('../scripts/lint-completion-ratio-drift.cjs');
 const { clampPercent } = require('../gsd-core/bin/lib/phase-lifecycle.cjs');
-const { computeProgressPercent } = require('../gsd-core/bin/lib/state-document.cjs');
+const { computeProgressPercent, stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
+const { extractFrontmatter, stripFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
+const { formatProgressMachineSegment } = require('../gsd-core/bin/lib/state-transition.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
+const fc = require('./helpers/fast-check-setup.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -881,3 +884,340 @@ describe('I. workstream scoping (#3597) — --ws <name> progress reads the WORKS
 // scripts/lint-completion-ratio-drift.cjs; the existing arithmetic-detection
 // guard (rules 1-2) is unchanged, and this phase's real enforcement is the
 // consumer-identity tests in sections A-C above (ADR Decision 4b/4c).
+
+// ═════════════════════════════════════════════════════════════════════════
+// J. #7455 — one composition for the milestone percentage (ADR-4629 §8.5):
+//    every phase counts equally, an open phase earns credit per finished plan.
+// ═════════════════════════════════════════════════════════════════════════
+
+/** `openPhases` as the disk scan reports it for these phases. */
+function scanOf(phases) {
+  return {
+    completedOnDisk: phases.filter((p) => p.complete).length,
+    openFractions: phases.filter((p) => !p.complete).map((p) => (p.plans > 0 ? p.summaries / p.plans : 0)),
+  };
+}
+
+function composeFrom(phases, completed = phases.filter((p) => p.complete).length) {
+  const totalPlans = phases.reduce((n, p) => n + p.plans, 0);
+  const completedPlans = phases.reduce((n, p) => n + Math.min(p.plans, p.summaries), 0);
+  return computeProgressPercent(completedPlans, totalPlans, completed, phases.length, SCOPE.COMPLETE, scanOf(phases));
+}
+
+const PHASE_ARB = fc.record({
+  plans: fc.integer({ min: 0, max: 8 }),
+  summaries: fc.integer({ min: 0, max: 10 }),
+  complete: fc.boolean(),
+});
+const PHASES_ARB = fc.array(PHASE_ARB, { minLength: 1, maxLength: 6 });
+
+describe('J. #7455 — computeProgressPercent composes from per-phase fractions', () => {
+  test('pinned control (11, 11, 1, 3) is 33 (ADR-4629 §8.5)', () => {
+    assert.strictEqual(computeProgressPercent(11, 11, 1, 3, SCOPE.COMPLETE), 33);
+  });
+
+  test('an open phase earns credit per finished plan', () => {
+    const at = (summaries) => composeFrom([
+      { plans: 13, summaries: 13, complete: true },
+      { plans: 13, summaries: 13, complete: true },
+      { plans: 13, summaries, complete: false },
+    ]);
+    assert.deepStrictEqual([0, 1, 7, 12, 13].map(at), [67, 69, 85, 97, 99]);
+  });
+
+  test('100 only when every declared phase is complete', () => {
+    assert.strictEqual(computeProgressPercent(200, 200, 199, 200, SCOPE.COMPLETE), 99);
+    assert.strictEqual(computeProgressPercent(200, 200, 200, 200, SCOPE.COMPLETE), 100);
+  });
+
+  test('a phase with more summaries than plans counts once', () => {
+    assert.strictEqual(computeProgressPercent(3, 1, 0, 2, SCOPE.COMPLETE, { completedOnDisk: 0, openFractions: [3] }), 50);
+  });
+
+  test('phases without plans add nothing, and no data gives null', () => {
+    assert.strictEqual(computeProgressPercent(0, 0, 0, 2, SCOPE.COMPLETE, { completedOnDisk: 0, openFractions: [0, 0] }), 0);
+    assert.strictEqual(computeProgressPercent(null, null, null, null, SCOPE.COMPLETE, { completedOnDisk: 0, openFractions: [] }), null);
+    assert.strictEqual(computeProgressPercent(1, 2, null, null, SCOPE.COMPLETE, { completedOnDisk: 0, openFractions: [] }), 50);
+    assert.strictEqual(computeProgressPercent(1, 1, 3, 2, SCOPE.COMPLETE), 100);
+    assert.strictEqual(computeProgressPercent(1, 2, 0, 1, SCOPE.TRUNCATED, { completedOnDisk: 0, openFractions: [0.5] }), null);
+  });
+
+  test('extra completions drop the largest open fractions first', () => {
+    const scan = { completedOnDisk: 1, openFractions: [0.2, 0.5] };
+    assert.strictEqual(computeProgressPercent(17, 30, 2, 3, SCOPE.COMPLETE, scan), 73);
+  });
+
+  test('property: composition invariants (§8.5 a, b)', () => {
+    fc.assert(fc.property(PHASES_ARB, fc.nat(), fc.integer({ min: 0, max: 20 }), (phases, pick, otherPlans) => {
+      const percent = composeFrom(phases);
+      assert.ok(percent >= 0 && percent <= 100);
+      assert.strictEqual(percent === 100, phases.every((p) => p.complete));
+      const i = pick % phases.length;
+      const moreWork = phases.map((p, j) => (j === i ? { ...p, summaries: p.summaries + 1 } : p));
+      assert.ok(composeFrom(moreWork) >= percent, 'finishing a plan never lowers the percent');
+      const moreDone = phases.map((p, j) => (j === i ? { ...p, complete: true } : p));
+      assert.ok(composeFrom(moreDone) >= percent, 'completing a phase never lowers the percent');
+      const otherCounts = phases.map((p) => (p.complete ? { ...p, plans: otherPlans } : p));
+      assert.strictEqual(composeFrom(otherCounts), percent, 'a complete phase keeps its credit whatever its plan count');
+    }));
+  });
+
+  test('property: extra completions are not counted twice', () => {
+    fc.assert(fc.property(PHASES_ARB, fc.nat(), fc.nat(), (phases, extraSeed, pickSeed) => {
+      const open = phases.map((p, i) => (p.complete ? -1 : i)).filter((i) => i >= 0);
+      const extra = extraSeed % (open.length + 1);
+      const counted = phases.length - open.length + extra;
+      const percent = composeFrom(phases, counted);
+      const chosen = new Set();
+      for (let k = 0; k < extra; k++) chosen.add(open[(pickSeed + k) % open.length]);
+      const assigned = phases.map((p, i) => (chosen.has(i) ? { ...p, complete: true } : p));
+      assert.ok(percent <= composeFrom(assigned), 'never above any assignment of the extra completions');
+      if (extra > 0) {
+        const caughtUp = phases.map((p, i) => (i === open[pickSeed % open.length] ? { ...p, complete: true } : p));
+        assert.ok(composeFrom(caughtUp, counted) >= percent, 'monotone when the scan catches up');
+      }
+    }));
+  });
+});
+
+// ─── Command fixtures ─────────────────────────────────────────────────────
+
+/** A phase folder spec: `n/m` plans summarized, verified when `complete`. */
+const ph = (plans, summaries, complete = false) => ({ plans, summaries, complete });
+const DONE = ph(10, 10, true);
+const FIXTURE_ROW1 = [ph(13, 13, true), ph(13, 13, true), ph(13, 7)];
+const FIXTURE_ROW4 = [ph(14, 13, true), ph(13, 13, true), ph(13, 13, true)];
+const FIXTURE_ROW11 = [DONE, ph(10, 5), ph(10, 2)];
+
+function writePhase(cwd, number, spec) {
+  const id = String(number).padStart(2, '0');
+  const dir = `.planning/phases/${id}-p${number}`;
+  fs.mkdirSync(path.join(cwd, dir), { recursive: true });
+  for (let i = 1; i <= spec.plans; i++) {
+    const plan = `${dir}/${id}-${String(i).padStart(2, '0')}`;
+    writeFile(cwd, `${plan}-PLAN.md`, '# Plan\n');
+    if (i <= spec.summaries) writeFile(cwd, `${plan}-SUMMARY.md`, '# Summary\n');
+  }
+  if (spec.complete) writeFile(cwd, `${dir}/${id}-VERIFICATION.md`, '---\nstatus: passed\n---\n\n# Verification\n');
+}
+
+function makeProject(t, { phases = [], declared = phases.length, progress, roadmapComplete = [], crlf = false } = {}) {
+  const cwd = createTempDir('gsd-7455-');
+  t.after(() => cleanup(cwd));
+  const eol = (text) => (crlf ? text.replace(/\n/g, '\r\n') : text);
+  const roadmap = ['# Roadmap', '', '## v1.0 Current', ''];
+  for (let n = 1; n <= declared; n++) roadmap.push(`### Phase ${n}: p${n}`, '');
+  if (roadmapComplete.length > 0) {
+    roadmap.push('## Progress', '', '| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|');
+    for (const n of roadmapComplete) roadmap.push(`| ${n}. p${n} | 1/1 | Complete | 2026-01-01 |`);
+    roadmap.push('');
+  }
+  writeRoadmap(cwd, eol(roadmap.join('\n')));
+  fs.mkdirSync(path.join(cwd, '.planning', 'phases'), { recursive: true });
+  phases.forEach((spec, i) => { if (spec) writePhase(cwd, i + 1, spec); });
+  const state = ['---', 'gsd_state_version: 1.0', 'milestone: v1.0', 'milestone_name: Current', 'status: executing'];
+  if (progress) state.push('progress:', ...Object.entries(progress).map(([k, v]) => `  ${k}: ${v}`));
+  state.push('---', '', '# Project State', '', '## Current Position', '', 'Phase: 1', 'Status: Executing',
+    'Total Phases: 3', 'Total Plans in Phase: 1', 'Last Activity: 2026-01-01', 'Progress: [░░░░░░░░░░] 0%', '',
+    '## Accumulated Context', '', '### Decisions', '', 'None yet.', '');
+  writeFile(cwd, '.planning/STATE.md', eol(state.join('\n')));
+  return cwd;
+}
+
+function run(cwd, args) {
+  const result = runGsdTools(args, cwd);
+  assert.strictEqual(result.success, true, result.error);
+  return JSON.parse(result.output);
+}
+
+const addDecision = (cwd) => run(cwd, ['state', 'add-decision', '--summary', 'x']);
+
+function readState(cwd) {
+  const content = fs.readFileSync(path.join(cwd, '.planning', 'STATE.md'), 'utf-8');
+  const progress = {};
+  for (const [k, v] of Object.entries(extractFrontmatter(content).progress || {})) progress[k] = Number(v);
+  const line = stateExtractField(stripFrontmatter(content), 'Progress') || '';
+  const match = /(\d+)%/.exec(line);
+  return { progress, bodyPercent: match ? Number(match[1]) : null };
+}
+
+describe('J. #7455 — commands write the composed percent', () => {
+  test('percent rises with each finished plan of the open phase (#4210)', (t) => {
+    const seen = [0, 1, 7, 12, 13].map((summaries) => {
+      const cwd = makeProject(t, { phases: [ph(13, 13, true), ph(13, 13, true), ph(13, summaries)] });
+      addDecision(cwd);
+      return readState(cwd).progress.percent;
+    });
+    assert.deepStrictEqual(seen, [67, 69, 85, 97, 99]);
+  });
+
+  test('declared phases without plan files add nothing', (t) => {
+    const cwd = makeProject(t, { phases: [ph(11, 11, true)], declared: 3 });
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 33);
+  });
+
+  test('a finished phase that gains a plan keeps its credit (#4210)', (t) => {
+    const cwd = makeProject(t, { phases: [ph(13, 13, true), ph(13, 13, true), ph(13, 13, true)] });
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 100);
+    writeFile(cwd, '.planning/phases/01-p1/01-14-PLAN.md', '# Plan\n');
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 100);
+  });
+
+  test('adding plans to the open phase may lower the percent', (t) => {
+    const cwd = makeProject(t, { phases: FIXTURE_ROW1 });
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 85);
+    for (let i = 14; i <= 26; i++) writeFile(cwd, `.planning/phases/03-p3/03-${i}-PLAN.md`, '# Plan\n');
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 76);
+  });
+
+  test('a new ROADMAP phase lowers the percent', (t) => {
+    const cwd = makeProject(t, { phases: [DONE], declared: 2 });
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 50);
+    fs.appendFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), '### Phase 3: p3\n');
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 33);
+  });
+
+  test('ratcheted counter and percent agree', (t) => {
+    const cwd = makeProject(t, {
+      phases: FIXTURE_ROW11,
+      progress: { total_phases: 3, completed_phases: 2, total_plans: 30, completed_plans: 17, percent: 57 },
+    });
+    addDecision(cwd);
+    const { progress } = readState(cwd);
+    assert.strictEqual(progress.completed_phases, 2);
+    assert.strictEqual(progress.percent, 73);
+  });
+
+  test('ROADMAP-only completion is counted once', (t) => {
+    const cwd = makeProject(t, { phases: FIXTURE_ROW11, roadmapComplete: [1, 2] });
+    addDecision(cwd);
+    const { progress } = readState(cwd);
+    assert.strictEqual(progress.completed_phases, 2);
+    assert.strictEqual(progress.percent, 73);
+  });
+
+  test('an archived milestone reads its phase fraction', (t) => {
+    const cwd = makeProject(t, {
+      declared: 3,
+      progress: { total_phases: 3, completed_phases: 2, total_plans: 10, completed_plans: 1, percent: 10 },
+    });
+    fs.mkdirSync(path.join(cwd, '.planning', 'milestones', 'v1.0-phases'), { recursive: true });
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 67);
+  });
+
+  for (const [name, options, expected] of [
+    ['an open phase', { phases: FIXTURE_ROW1 }, 85],
+    ['a finished phase with an extra plan', { phases: FIXTURE_ROW4 }, 100],
+    ['a ROADMAP-only completion', { phases: FIXTURE_ROW11, roadmapComplete: [1, 2] }, 73],
+  ]) {
+    test(`sync and resync write the same percent (#3583): ${name}`, (t) => {
+      const cwd = makeProject(t, options);
+      run(cwd, ['state', 'sync']);
+      const synced = readState(cwd);
+      addDecision(cwd);
+      const after = readState(cwd);
+      assert.deepStrictEqual(
+        [synced.bodyPercent, synced.progress.percent, after.bodyPercent, after.progress.percent],
+        [expected, expected, expected, expected],
+      );
+    });
+  }
+
+  for (const [name, options, expected] of [
+    ['an open phase', { phases: FIXTURE_ROW1 }, 85],
+    ['a ratcheted counter', {
+      phases: FIXTURE_ROW11,
+      progress: { total_phases: 3, completed_phases: 2, total_plans: 30, completed_plans: 17, percent: 57 },
+    }, 73],
+  ]) {
+    test(`update-progress prints what it wrote: ${name}`, (t) => {
+      const cwd = makeProject(t, options);
+      const out = run(cwd, ['state', 'update-progress']);
+      const { progress, bodyPercent } = readState(cwd);
+      assert.strictEqual(out.percent, expected);
+      assert.strictEqual(progress.percent, expected);
+      assert.strictEqual(bodyPercent, expected);
+      assert.deepStrictEqual([out.completed, out.total], [progress.completed_plans, progress.total_plans]);
+      assert.strictEqual(out.bar, formatProgressMachineSegment(expected));
+    });
+  }
+
+  test('update-progress then add-decision keeps the percent', (t) => {
+    const cwd = makeProject(t, { phases: FIXTURE_ROW1 });
+    run(cwd, ['state', 'update-progress']);
+    const first = readState(cwd).progress.percent;
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, first);
+    assert.ok(first > 0);
+  });
+
+  for (const [name, phases] of [['with phase folders', [ph(4, 4, true), ph(9, 0)]], ['without phase folders', []]]) {
+    test(`planned-phase does not write a phase count into the project total (#4314): ${name}`, (t) => {
+      const stored = { total_phases: 2, completed_phases: 1, total_plans: 412, completed_plans: 4, percent: 50 };
+      const cwd = makeProject(t, { phases, declared: 2, progress: stored });
+      const out = run(cwd, ['state', 'planned-phase', '--phase', '2', '--plans', '9']);
+      const expected = phases.length > 0 ? 13 : 412;
+      assert.strictEqual(readState(cwd).progress.total_plans, expected);
+      assert.strictEqual(out.updated.includes('progress.total_plans'), expected !== 412);
+    });
+  }
+
+  test('planned-phase without a phases folder keeps the stored project total (#4314)', (t) => {
+    const stored = { total_phases: 2, completed_phases: 1, total_plans: 412, completed_plans: 4, percent: 50 };
+    const cwd = makeProject(t, { declared: 2, progress: stored });
+    fs.rmdirSync(path.join(cwd, '.planning', 'phases'));
+    run(cwd, ['state', 'planned-phase', '--phase', '2', '--plans', '9']);
+    assert.strictEqual(readState(cwd).progress.total_plans, 412);
+  });
+
+  const AHEAD = { total_phases: 3, completed_phases: 2, total_plans: 5, completed_plans: 25, percent: 10 };
+  for (const verb of ['patch', 'update']) {
+    for (const [field, value] of [['Progress', '[████████░░] 80%'], ['Total Plans in Phase', '7'], ['Total Phases', '9']]) {
+      test(`naming a progress field does not lower completed counters: state ${verb} ${field}`, (t) => {
+        const cwd = makeProject(t, { phases: FIXTURE_ROW11, progress: AHEAD });
+        run(cwd, verb === 'patch'
+          ? ['state', 'patch', `--${field}`, value]
+          : ['state', 'update', field, value]);
+        assert.deepStrictEqual(readState(cwd).progress, {
+          total_phases: 3, completed_phases: 2, total_plans: 30, completed_plans: 25, percent: 73,
+        });
+      });
+    }
+  }
+
+  test('a named percent stands when nothing is measured', (t) => {
+    const cwd = makeProject(t, { progress: AHEAD });
+    run(cwd, ['state', 'update', 'Progress', '[████████░░] 80%']);
+    assert.deepStrictEqual(readState(cwd).progress, { ...AHEAD, percent: 80 });
+  });
+
+  test('state update separates restored from changed fields', (t) => {
+    const cwd = makeProject(t, { phases: FIXTURE_ROW11, progress: AHEAD });
+    const out = run(cwd, ['state', 'update', 'Total Phases', '9']);
+    assert.deepStrictEqual(out.preserved, ['progress.percent']);
+    assert.deepStrictEqual(out.also_updated, ['progress.total_plans']);
+    const quiet = run(cwd, ['state', 'update', 'Status', 'Verifying']);
+    assert.deepStrictEqual(quiet.preserved, []);
+    assert.strictEqual('also_updated' in quiet, false);
+  });
+
+  test('phase complete composes by the same rule', (t) => {
+    const cwd = makeProject(t, { phases: [DONE, ph(10, 10, true), ph(10, 2)] });
+    run(cwd, ['phase', 'complete', '2']);
+    assert.strictEqual(readState(cwd).progress.percent, 73);
+  });
+
+  test('CRLF document gets the same percent', (t) => {
+    const cwd = makeProject(t, { phases: FIXTURE_ROW1, crlf: true });
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 85);
+  });
+});

@@ -4699,17 +4699,24 @@ describe('#4129: resyncing measured write ratchets the progress block', () => {
     assert.ok(!('percent' in r.postFm.progress), 'no recomputed percent may appear when the derived block carried none');
   });
 
-  test('explicitProgressFieldStillWholesaleReplacesOnMeasuredScan', () => {
-    // #3242/#3871 contract, unchanged by #4129: when the caller NAMED a
-    // progress field, the resync they asked for wins outright — the escape
-    // hatch for deliberate downward correction stays open.
+  test('explicitProgressFieldDoesNotLowerCompletedCountersOnMeasuredScan', () => {
+    // #7455: naming a progress field resyncs the totals, but a completed
+    // counter still never moves down.
     const r = resyncMerge(
       { total_phases: 18, completed_phases: 3, percent: 17 },
       { total_phases: 18, completed_phases: 2, percent: 11 },
       { explicitProgressField: true },
     );
-    assert.strictEqual(r.mutated, false, 'explicit progress write: the derived block stands untouched');
-    assert.deepStrictEqual(r.postFm.progress, { total_phases: 18, completed_phases: 2, percent: 11 });
+    assert.deepStrictEqual(r.postFm.progress, { total_phases: 18, completed_phases: 3, percent: 17 });
+  });
+
+  test('a named percent stands when nothing is measured (#7455)', () => {
+    const r = resyncMerge(
+      { total_phases: 18, completed_phases: 3, percent: 17 },
+      { percent: 80 },
+      { explicitProgressField: true },
+    );
+    assert.deepStrictEqual(r.postFm.progress, { total_phases: 18, completed_phases: 3, percent: 80 });
   });
 });
 
