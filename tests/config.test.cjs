@@ -1125,6 +1125,22 @@ describe('config-new-project — refuses what config-set refuses (#5268)', () =>
     assertNothingWritten(dir);
   });
 
+  // A key field accepts any JSON value here, so a non-string is masked too (#7417).
+  for (const [kind, value, secret, masked] of [
+    ['number', 1234567890123, '1234567890123', '****0123'],
+    ['object', { apiKey: 'OBJSECRET123456' }, 'OBJSECRET123456', '****'],
+  ]) {
+    test(`--dry-run masks a ${kind} in a key field and prints no part of it in full`, () => {
+      const dir = bareDir();
+      const preview = newProject([JSON.stringify({ brave_search: value }), '--dry-run'], dir);
+
+      assert.ok(preview.success, `Command failed: ${preview.error}`);
+      assert.strictEqual(preview.output.includes(secret), false, 'the plaintext secret reached the preview');
+      assert.strictEqual(JSON.parse(preview.output).config.brave_search, masked);
+      assertNothingWritten(dir);
+    });
+  }
+
   // Choices are JSON-typed: config-set parses the text "true" to a boolean and
   // "5" to a number, while a JSON string stays a string and is held to the
   // key's typed rule. The documented difference from config-set, pinned.
