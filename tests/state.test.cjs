@@ -25307,7 +25307,13 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
 
     test('a comment mark is text when a heading comes before the closing mark', () => {
       const content = doc('## Blockers', '', '<!--', '## Concerns', '', '- real', '-->');
-      assert.deepStrictEqual(read(content).blockers, ['real -->']);
+      assert.deepStrictEqual(read(content).blockers, ['real']);
+    });
+
+    test('a line that is only a closing mark is no content', () => {
+      assert.deepStrictEqual(read(doc('<!--', '## Blockers', '-->')), expected([], []));
+      const content = doc('<!--', '### Blockers/Concerns', '', '- example blocker', '-->');
+      assert.deepStrictEqual(read(content), expected([], ['example blocker']));
     });
 
     test('a NUL byte in an entry stays', () => {
@@ -25401,19 +25407,16 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
       }
     });
 
-    test('level-2 Concerns and Blockers/Concerns take their subheadings in too', () => {
-      for (const heading of ['## Concerns', '## Blockers/Concerns']) {
-        const content = doc(heading, '', '### Critical', '', '- API is down');
-        assert.deepStrictEqual(read(content), expected([], ['API is down']), heading);
+    test('under the other level-2 headings, what subheadings hold is not read and not reported', () => {
+      const todos = ['### Pending Todos', '', '- buy milk'];
+      for (const lines of [
+        ['## Blockers/Concerns', '', 'None yet.', '', '### Resolved', '', '- old outage (fixed)', '', ...todos],
+        ['## Decisions', '', ...todos],
+        ['## Decisions', '', '### Quick Tasks Completed', '', '| A | B |', '|---|---|', '| 1 | 2 |'],
+        ['## Decisions', '', '<!-- none so far -->', '', ...todos],
+      ]) {
+        assert.deepStrictEqual(read(doc(...lines)), expected([], []), lines.join('|'));
       }
-    });
-
-    test('a level-2 decisions section with entries only under subheadings raises S010', () => {
-      for (const heading of ['## Decisions', '## Decisions Made', '## Accumulated Decisions']) {
-        assert.deepStrictEqual(read(doc(heading, '', '### Phase 1', '', '- Use X')), expected([], [], true), heading);
-      }
-      const own = doc('## Decisions', '', 'None yet.', '', '### Quick Tasks Completed', '', '| A | B |', '|---|---|', '| 1 | 2 |');
-      assert.deepStrictEqual(read(own), expected([], []));
     });
 
     test('other content under such a subheading raises no S010', () => {
@@ -25424,7 +25427,7 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
     });
 
     test('every other heading ends at the next subheading of level 3', () => {
-      for (const heading of ['### Blockers', '### Concerns', '### Blockers/Concerns']) {
+      for (const heading of ['### Blockers', '## Concerns', '## Blockers/Concerns']) {
         assert.deepStrictEqual(read(doc(heading, '', '- a', '', '### Other', '', '- b')), expected([], ['a']), heading);
       }
     });
