@@ -159,9 +159,9 @@ function loadAccomplishmentsFile(filePath: string): AccomplishmentsLoad {
     const line = entry.trim();
     if (line.length === 0) errors.push(`entries[${i}] is blank`);
     if (line.length > MAX_ACCOMPLISHMENT_LENGTH) errors.push(`entries[${i}] is ${line.length} characters; the maximum is ${MAX_ACCOMPLISHMENT_LENGTH}`);
-    // a bullet is one line: refuse CR, LF, every other control byte, NEL (U+0085)
-    // and the Unicode line and paragraph separators (U+2028, U+2029), at the ends too
-    if (/[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(entry)) errors.push(`entries[${i}] must be a single line without control characters or line separators`);
+    // a bullet is one line of plain text: refuse every control character (C0, DEL and C1, so
+    // CR, LF and NEL too) and the line and paragraph separators (U+2028, U+2029), at the ends too
+    if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(entry)) errors.push(`entries[${i}] must be a single line without control characters or line separators`);
     accomplishments.push(line);
   });
   return errors.length > 0 ? { ok: false, errors } : { ok: true, accomplishments };
