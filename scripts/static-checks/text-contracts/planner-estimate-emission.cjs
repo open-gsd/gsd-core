@@ -98,6 +98,20 @@ function estimateScope(text) {
 const EXECUTOR_TEXTS = ['agents/gsd-executor.md', 'pi/package-agents/gsd-executor.md'];
 const MARKER_CONDITION = /`basis: touched` only when `tokens` counts all three parts; otherwise leave the line out/;
 
+// The texts a SUMMARY is filled from say it on the `basis:` line itself; the executor files say it in their prose and the
+// ADR only describes the field.
+const CONDITION_ON_LINE_TEXTS = ACTUALS_TEXTS.filter(
+  (rel) => rel.startsWith('gsd-core/templates/') || rel === 'docs/reference/planning-artifacts.md',
+);
+function conditionOnBasisLine(text) {
+  const blocks = actualsBlocks(text);
+  if (blocks.length === 0) return 'no actuals: block';
+  const stated = blocks.every((block) => block.some((line) => (
+    /^\s{1,20}basis:/.test(line) && line.includes('only if tokens counts all three parts')
+  )));
+  return stated || 'the `basis:` line does not say when the marker may be written';
+}
+
 // Each `actuals:` line with the indented lines under it.
 function actualsBlocks(text) {
   const blocks = [];
@@ -201,6 +215,9 @@ module.exports = {
     ctx.doc(ESTIMATE_RULE).satisfies(estimateScope, 'the estimate must cover what the actuals record');
     for (const rel of EXECUTOR_TEXTS) {
       ctx.doc(rel).has(MARKER_CONDITION, 'the executor must be told when the marker may be written');
+    }
+    for (const rel of CONDITION_ON_LINE_TEXTS) {
+      ctx.doc(rel).satisfies(conditionOnBasisLine, 'a filled SUMMARY must be told when to keep the marker');
     }
   },
 };
