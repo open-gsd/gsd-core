@@ -16,7 +16,7 @@ import io = require('./io.cjs');
 const { output, error, captureStdoutMaybeSync, resolveAtFileOutput, ERROR_REASON, formatDiagnosticToken } = io;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import markdownSectionizer = require('./markdown-sectionizer.cjs');
-const { collectSection, withSection, replaceSection, tokenizeHeadings, stripFencedCode, scanFencedBlocks } = markdownSectionizer;
+const { collectSection, replaceSection, tokenizeHeadings, stripFencedCode, scanFencedBlocks } = markdownSectionizer;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import markdownTable = require('./markdown-table.cjs');
 const { splitTableRow, isDelimiterRow } = markdownTable;
@@ -479,7 +479,7 @@ function cmdRenderCheckpoint(ctx: ProjectContext, options: { file?: string } = {
 // when `changed` is true (ADR-5057 §3, #4981 UAT self-stale offender C1/C2).
 //
 // #5105 review S7/S8: section edits go through the shared markdown-sectionizer
-// primitives (`withSection`/`collectSection`) rather than a hand-rolled `^## `
+// primitives (`collectSection`/`replaceSection`) rather than a hand-rolled `^## `
 // scanner — a `## ` occurrence inside a fenced code block must not end the
 // section, and `tokenizeHeadings` (which both are built on) is fence-aware.
 // Frontmatter reads/writes are scoped to the `---`…`---` block only, never a
@@ -495,11 +495,12 @@ function cmdRenderCheckpoint(ctx: ProjectContext, options: { file?: string } = {
  * leaving every other line of the document untouched. Mirrors the section
  * boundary convention `parseCurrentTest` reads (a level-2 `## Current Test`
  * heading; the section body runs to the next `## ` heading or EOF) via the
- * shared `withSection` primitive, which is fence-aware (a `## `-looking line
- * inside a fenced code block is not a heading and cannot end the section).
+ * shared `columnZeroSection`, which is fence-aware (a `## `-looking line
+ * inside a fenced code block is not a heading and cannot end the section) and
+ * reads an indented `# ` line of the shown `expected:` as text.
  *
  * A document missing the heading altogether is returned unchanged (bounded
- * no-op, `withSection`'s own contract on a heading miss) — that is a
+ * no-op) — that is a
  * malformed-input case `completeUatSession`'s caller already never produces,
  * and this function fails soft rather than throwing so the pure core stays
  * total.
@@ -508,19 +509,16 @@ function setCurrentTestComplete(content: string): string {
   // `'\n[testing complete]'` (no trailing newline) mirrors the trimmed shape
   // `collectSection` itself produces for an ALREADY-canonical section body —
   // required for idempotence: when the section already reads exactly this,
-  // `withSection`'s own `newBody === section.body` no-op guard must fire, or
+  // the `section.body === body` no-op guard below must fire, or
   // every already-complete document would gain a spurious extra blank line on
   // each pass (a real, if invisible-looking, material byte change). The line
   // break is the document's own (its first line's terminator), so a CRLF
   // document's already-canonical section is recognized as unchanged and a
   // rewritten one never gains a bare-LF line.
   const eol = /^[^\n]*\r\n/.test(content) ? '\r\n' : '\n';
-  return withSection(
-    content,
-    (h) => /^current\s+test$/i.test(h.text) && h.level === 2,
-    () => `${eol}[testing complete]`,
-    { levelBounded: true },
-  );
+  const section = columnZeroSection(content, CURRENT_TEST_HEADING);
+  const body = `${eol}[testing complete]`;
+  return !section || section.body === body ? content : replaceSection(content, section, body);
 }
 
 /**
@@ -637,11 +635,46 @@ interface CompleteUatSessionResult {
   restored?: boolean;
 }
 
-const TESTS_HEADING = (h: { text: string; level: number }): boolean => /^tests$/i.test(h.text) && h.level === 2;
+type HeadingPredicate = (h: { text: string; level: number }) => boolean;
+const TESTS_HEADING: HeadingPredicate = (h) => /^tests$/i.test(h.text) && h.level === 2;
+const CURRENT_TEST_HEADING: HeadingPredicate = (h) => /^current\s+test$/i.test(h.text) && h.level === 2;
+
+/**
+ * #6390: a level-2 section of a UAT file whose text may hold indented `# ` lines: an `expected: |` value
+ * (`## Tests`, `## Current Test`) or a note (`## Summary`). Column 0 is structure, indentation is content
+ * (isColumnZeroHeading): such a line neither starts nor ends the section. The section is located in a copy
+ * with the `#`s of those lines overwritten (same length, so the offsets hold); its body is the document's own
+ * text. A section that has only an indented heading is still found (indentedSection).
+ */
+function columnZeroSection(content: string, heading: HeadingPredicate): ReturnType<typeof collectSection> {
+  const view = content.replace(/^( {1,3})(#{1,6})(?=[ \t\r]|$)/gm, (_line, indent: string, hashes: string) => indent + 'x'.repeat(hashes.length));
+  const found = collectSection(view, heading, { levelBounded: true });
+  if (!found) return indentedSection(content, heading);
+  return { ...found, body: content.slice(found.bodyStart, found.bodyEnd) };
+}
+
+/**
+ * #6390: a level-2 section of entries (`## Gaps`, `## Deferred Follow-Ups`). It starts at the first such heading
+ * at column 0, as `phase uat-passed` finds it (an indented `## Gaps` line in an `expected: |` value is text), or
+ * at an indented one when there is no other (indentedSection). It ends at the next heading, an indented one included.
+ */
+function entrySection(content: string, heading: HeadingPredicate): ReturnType<typeof collectSection> {
+  return collectSection(content, (h) => heading(h) && isColumnZeroHeading(content, h), { levelBounded: true })
+    ?? indentedSection(content, heading);
+}
+
+/** The section of a file that has its heading only indented, as CommonMark reads it; a line of a `|`/`>` block value is no heading. */
+function indentedSection(content: string, heading: HeadingPredicate): ReturnType<typeof collectSection> {
+  const inBlockValue = (offset: number): boolean => {
+    const above = content.slice(0, offset).split('\n').filter((line) => /^\S/.test(line)).at(-1);
+    return above !== undefined && ANY_KEY_SCALAR_HEADER_LINE_RE.test(above.replace(/\r$/, ''));
+  };
+  return collectSection(content, (h) => heading(h) && !inBlockValue(h.offset), { levelBounded: true });
+}
 
 /** #6390: the first `## Tests` section's parse `completeUatSession` decides on, shared with uat.record-result's check. */
 function parseCompletionTests(content: string): ReturnType<typeof parseUatItemsWithStats> {
-  const testsSection = collectSection(content, TESTS_HEADING, { levelBounded: true });
+  const testsSection = columnZeroSection(content, TESTS_HEADING);
   return parseUatItemsWithStats(testsSection ? testsSection.body : '');
 }
 
@@ -905,8 +938,9 @@ const RECORD_RESULTS = ['pass', 'skipped', 'blocked', 'issue', 'pending'] as con
  */
 const { valueFlags: RECORD_VALUE_FLAGS = [], booleanFlags: RECORD_BOOLEAN_FLAGS = [] } = CLI_SURFACE['uat.record-result'];
 type RecordResult = typeof RECORD_RESULTS[number];
-const BLOCKED_BY_TAGS = ['server', 'physical-device', 'release-build', 'third-party', 'prior-phase', 'other'];
-const SEVERITIES = ['blocker', 'major', 'minor', 'cosmetic'];
+/** verify-work.md, templates/UAT.md and docs/CLI-TOOLS.md list these; a test keeps the lists equal. */
+const BLOCKED_BY_TAGS: readonly string[] = Object.freeze(['server', 'physical-device', 'release-build', 'third-party', 'prior-phase', 'other']);
+const SEVERITIES: readonly string[] = Object.freeze(['blocker', 'major', 'minor', 'cosmetic']);
 const ROW_OWNED_KEYS = new Set(['result', 'reason', 'blocked_by', 'reported', 'severity']);
 const SUMMARY_KEYS = ['total', 'passed', 'issues', 'pending', 'skipped', 'blocked'] as const;
 type UatSummaryCounts = Record<typeof SUMMARY_KEYS[number], number>;
@@ -1102,7 +1136,7 @@ interface TestRowBlock {
  * next column-0 heading of level 3 or above.
  */
 function locateTestRows(content: string): TestRowBlock[] | null {
-  const tests = collectSection(content, TESTS_HEADING, { levelBounded: true });
+  const tests = columnZeroSection(content, TESTS_HEADING);
   if (!tests) return null;
   const body = tests.body;
   const headings = tokenizeHeadings(blankIndentedFenceDelimiters(body)).filter((h) => h.level <= 3 && isColumnZeroHeading(body, h));
@@ -1181,6 +1215,9 @@ function refuseUnterminatedComment(content: string): void {
     `the HTML comment opened on line ${line} is never closed (\`-->\`); close it by hand first`);
 }
 
+const SUMMARY_HEADING: HeadingPredicate = (h) => /^summary$/i.test(h.text) && h.level === 2;
+const COLUMN_ZERO_SECTIONS = new Set<HeadingPredicate>([TESTS_HEADING, CURRENT_TEST_HEADING, SUMMARY_HEADING]);
+
 interface MaskedSection {
   /** The section in `content`: its body runs to the next heading, with any trailing comment kept whole. */
   section: NonNullable<ReturnType<typeof collectSection>>;
@@ -1192,12 +1229,16 @@ interface MaskedSection {
  * A level-bounded section found in the masked view, so a heading inside a comment is neither a
  * section nor a boundary. The body is the document's own text over that span (comments intact),
  * trimmed at its end. A comment that opens on the heading line and runs into the body is refused:
- * rewriting the body would split it.
+ * rewriting the body would split it. The sections in COLUMN_ZERO_SECTIONS are bounded as their
+ * readers bound them (columnZeroSection); `## Gaps` and `## Deferred Follow-Ups` (entrySection) end at an
+ * indented `# ` line, as they do for `audit-uat` (refuseIndentedHeading).
  */
-function maskedSection(content: string, heading: (h: { text: string; level: number }) => boolean): MaskedSection | null {
+function maskedSection(content: string, heading: HeadingPredicate): MaskedSection | null {
   const scan = scanHtmlComments(content);
   const masked = maskHtmlComments(content, scan);
-  const found = collectSection(masked, heading, { levelBounded: true });
+  const found = COLUMN_ZERO_SECTIONS.has(heading)
+    ? columnZeroSection(masked, heading)
+    : entrySection(masked, heading);
   if (!found) return null;
   const bodyStart = found.bodyStart;
   if (scan.spans.some((c) => c.start < bodyStart && bodyStart < c.end)) {
@@ -1217,7 +1258,7 @@ function maskedSection(content: string, heading: (h: { text: string; level: numb
 /** Replace a masked section's body (a no-op when the section is absent or the body is unchanged). */
 function withMaskedSection(
   content: string,
-  heading: (h: { text: string; level: number }) => boolean,
+  heading: HeadingPredicate,
   edit: (body: string, maskedBody: string) => string,
 ): string {
   const found = maskedSection(content, heading);
@@ -1365,8 +1406,8 @@ interface SectionEntry {
   notes: Record<string, string>;
 }
 
-const GAPS_HEADING = (h: { text: string; level: number }): boolean => /^gaps$/i.test(h.text) && h.level === 2;
-const DEFERRED_HEADING = (h: { text: string; level: number }): boolean => /^deferred follow-ups$/i.test(h.text) && h.level === 2;
+const GAPS_HEADING: HeadingPredicate = (h) => /^gaps$/i.test(h.text) && h.level === 2;
+const DEFERRED_HEADING: HeadingPredicate = (h) => /^deferred follow-ups$/i.test(h.text) && h.level === 2;
 
 /**
  * The text of a field's line after its key, as its value and the `# note` after it. As in YAML, a `#`
@@ -1400,7 +1441,7 @@ function readEntryFields(lines: string[], markers?: BulletMarkers, openers?: boo
 }
 
 /** The entries of a `## Gaps` / `## Deferred Follow-Ups` section, read with the audit parser from the masked view. */
-function sectionEntries(content: string, heading: (h: { text: string; level: number }) => boolean, deferred: boolean): SectionEntry[] {
+function sectionEntries(content: string, heading: HeadingPredicate, deferred: boolean): SectionEntry[] {
   const found = maskedSection(content, heading);
   if (!found) return [];
   refuseIndentedHeading(content, found.section, false);
@@ -1456,7 +1497,7 @@ function isUndiagnosedGap(fields: Record<string, string>): boolean {
  */
 function removeSectionEntries(
   content: string,
-  heading: (h: { text: string; level: number }) => boolean,
+  heading: HeadingPredicate,
   spans: SectionEntry[],
   placeholder: boolean,
 ): string {
@@ -1586,7 +1627,7 @@ function withoutPlaceholder(body: string, maskedBody: string): string {
 /** Append an entry to a section, replacing a `[none yet]` placeholder; create the section at the end when absent. */
 function appendSectionEntry(
   content: string,
-  heading: (h: { text: string; level: number }) => boolean,
+  heading: HeadingPredicate,
   title: string,
   entryLines: string[],
 ): string {
@@ -1646,8 +1687,6 @@ function rowExpected(block: string, maskedBlock: string): string | null {
   return at === -1 ? null : extractScalarField(clipBlockAtFirstFence(block.slice(at)), 'expected');
 }
 
-const SUMMARY_HEADING = (h: { text: string; level: number }): boolean => /^summary$/i.test(h.text) && h.level === 2;
-
 /**
  * Rewrite the `## Summary` count lines in place (`Total: 3` and `- total: 3` are count lines too;
  * fenced text, other lines and comments are kept); create the section when absent. A count line
@@ -1696,13 +1735,22 @@ function writeSummary(content: string, counts: UatSummaryCounts): string {
   return replaceSection(content, found.section, body.join('\n'));
 }
 
+/** `test` as `## Current Test` shows it: `uat render-checkpoint` needs a name and an `expected:`, so a test without one says so. */
+function shownTest(test: CurrentTest): { number: number; name: string; expected: string } {
+  return {
+    number: test.number!,
+    name: test.name?.trim() || '(this test has no name)',
+    expected: (test.expected ?? '(this test has no `expected:` line)').split('\n').map((l) => (l.trim() === '' ? '' : l)).join('\n').trim(),
+  };
+}
+
 /**
  * Point `## Current Test` at `test`. The section's comments are kept byte for byte, in order,
  * above the fields the verb writes (the template has one, `<!-- OVERWRITE each test … -->`).
  */
 function writeCurrentTest(content: string, test: CurrentTest): string {
   const eol = documentEol(content);
-  return withMaskedSection(content, (h) => /^current\s+test$/i.test(h.text) && h.level === 2, (body) => {
+  return withMaskedSection(content, CURRENT_TEST_HEADING, (body) => {
     // The body holds whole comments only (maskedSection refuses one that runs in from the heading).
     const comments: string[] = [];
     for (let i = 0; ;) {
@@ -1714,9 +1762,11 @@ function writeCurrentTest(content: string, test: CurrentTest): string {
       comments.push(comments.length === 0 && body.slice(0, open).trim() === '' ? body.slice(0, close) : body.slice(open, close));
       i = close;
     }
-    // `uat render-checkpoint` needs an `expected:`; a test that has none says so.
-    const expected = (test.expected ?? '(this test has no `expected:` line)').split('\n').map((l) => (l.trim() === '' ? '' : `  ${l}`));
-    const lines = [`number: ${test.number}`, `name: ${test.name}`, 'expected: |', ...expected, 'awaiting: user response'];
+    const shown = shownTest(test);
+    const lines = [
+      `number: ${shown.number}`, `name: ${shown.name}`, 'expected: |',
+      ...shown.expected.split('\n').map((l) => (l === '' ? '' : `  ${l}`)), 'awaiting: user response',
+    ];
     return `${comments.join(eol)}${comments.length > 0 ? eol : ''}${eol}${lines.join(eol)}`;
   });
 }
@@ -1896,8 +1946,8 @@ const CREATED_SECTIONS = ['2 Summary', '2 Gaps', '2 Deferred Follow-Ups'];
  * The check on the candidate document. The real readers (`phase uat-passed`, `audit-uat`, `uat
  * complete-session`) parse it once each; `was` is the input as validateRecordDocument read it. The
  * write goes ahead only when (a) test `n` reads back as recorded, (b) every other test, gap, parse
- * gap and row reads as in the input, (c) the raw `## Summary` count lines match the gate's items,
- * (d) no fence or comment is left open and (e) no section was added (beyond the ones the verb
+ * gap and row reads as in the input, (c) the raw `## Summary` count lines match the gate's items and
+ * `## Current Test` shows the next pending test, (d) no fence or comment is left open and (e) no section was added (beyond the ones the verb
  * creates), repeated or hidden, and (f) no line of test `n`'s row, of Summary or of the two entry sections that
  * the verb does not own was lost. No reader returns `reported:` or `severity:`, so the owned fields are
  * read with audit-uat's field reader from the row the verb located; no reader reads `## Deferred
@@ -1948,7 +1998,7 @@ function checkRecordCandidate(before: string, after: string, input: RecordUatRes
     fail(`the failed \`## Gaps\` entry for test ${n} that phase uat-passed reads does not hold the report`);
   }
   const followUps = (text: string): Array<Record<string, string>> =>
-    splitGapsEntries(collectSection(text, DEFERRED_HEADING, { levelBounded: true })?.body ?? '', DEFERRED_BULLET_MARKERS)
+    splitGapsEntries(entrySection(text, DEFERRED_HEADING)?.body ?? '', DEFERRED_BULLET_MARKERS)
       .map((lines) => readEntryFields(lines, DEFERRED_BULLET_MARKERS).fields)
       .filter((f) => entryTest(f) === n);
   const [followUpsBefore, followUpsAfter] = [followUps(before), followUps(after)];
@@ -1970,11 +2020,21 @@ function checkRecordCandidate(before: string, after: string, input: RecordUatRes
   const outside = testsOutside(locatedAfter, now.gate);
   if (outside.length > 0) fail(outsideMessage(outside), outside);
   const counts = tallyResults(now.gate.items.map((i) => i.result));
-  const summary = collectSection(after, SUMMARY_HEADING, { levelBounded: true })?.body ?? '';
+  const summary = columnZeroSection(after, SUMMARY_HEADING)?.body ?? '';
   for (const key of SUMMARY_KEYS) {
     const values = [...summary.matchAll(new RegExp(`^${key}:[ \\t]*(\\d+)[ \\t]*\\r?$`, 'gm'))].map((m) => Number(m[1]));
     if (values.length > 1) fail(`the \`## Summary\` section, read from the raw text, has more than one \`${key}:\` line; a fenced or commented-out one counts`);
     if (values.length !== 1 || values[0] !== counts[key]) fail(`the \`## Summary\` \`${key}:\` line, read from the raw text, does not read ${counts[key]}`);
+  }
+  // `## Current Test`, as `uat render-checkpoint` reads it, shows the next pending test.
+  const { pending } = readRows(after);
+  if (pending && maskedSection(after, CURRENT_TEST_HEADING)) {
+    const expected = shownTest(pending);
+    const { test: shown, problem } = readCurrentTest(normalizeLineEndings(after));
+    if (!shown || shown.complete || shown.number !== expected.number || shown.name !== sanitizeForDisplay(expected.name)
+      || shown.expected !== sanitizeForDisplay(expected.expected)) {
+      fail(`\`## Current Test\` does not show test ${expected.number}, the next pending one${problem ? `: ${problem}` : ''}`);
+    }
   }
   // (d) No unterminated fence or comment.
   if (now.gate.markdown.unterminatedFence || now.gate.markdown.unterminatedComment) fail('an unterminated code fence or HTML comment');
@@ -1990,7 +2050,7 @@ function checkRecordCandidate(before: string, after: string, input: RecordUatRes
   });
   // (f) What the verb does not own around what it rewrote.
   if (unownedText(rowsBefore.get(n) ?? '', ROW_OWNED_KEYS) !== unownedText(rowsAfter.get(n) ?? '', ROW_OWNED_KEYS)) fail(`text of test ${n}'s row that the verb does not own changed`);
-  const sections = (heading: (h: { text: string; level: number }) => boolean): string[] =>
+  const sections = (heading: HeadingPredicate): string[] =>
     [before, after].map((text) => maskedSection(text, heading)?.section.body ?? '');
   const [notesBefore, notesAfter] = sections(SUMMARY_HEADING).map(summaryNotes);
   if (notesBefore !== notesAfter) fail('text of the `## Summary` section that the verb does not own changed');
@@ -2313,38 +2373,31 @@ function cmdUatRecordResult(
 
 // ─── parseCurrentTest ─────────────────────────────────────────────────────────
 
-function parseCurrentTest(content: string): CurrentTest {
-  // #3707-CR: this is the render-checkpoint path's own independent ingress
-  // into `tokenizeHeadings` (via the `parseFirstPendingTest` fallback below),
-  // separate from `parseUatItemsWithStats`'s. Normalize here too, ONCE, so a
-  // lone-CR document cannot hide its first pending row from this path either
-  // — see `normalizeLineEndings` for why.
-  content = normalizeLineEndings(content);
+/** What `## Current Test` holds: a test, or why it cannot be read (`unstructured` when it has none of the fields). */
+interface CurrentTestReading {
+  test?: CurrentTest;
+  problem?: string;
+  unstructured?: boolean;
+}
 
+/** Read `## Current Test` of a document with normalized line endings. */
+function readCurrentTest(content: string): CurrentTestReading {
   // Use the seam to locate the ## Current Test section (ADR-1372 T5).
   // HTML-comment stripping within the section body is UAT-specific, so we keep
   // the comment removal caller-side after extracting the body.
-  const currentTestSection = collectSection(
-    content,
-    (h) => /^current\s+test$/i.test(h.text) && h.level === 2,
-    { levelBounded: true },
-  );
-  if (!currentTestSection) {
-    error('UAT file is missing a Current Test section');
-  }
+  const currentTestSection = columnZeroSection(content, CURRENT_TEST_HEADING);
+  if (!currentTestSection) return { problem: 'UAT file is missing a Current Test section' };
 
-  // Remove any leading HTML comment block (UAT-specific document structure)
-  const rawBody = currentTestSection!.body.replace(/^<!--[\s\S]*?-->\s*\n?/, '');
-  const section = rawBody.trimEnd();
-  if (!section.trim()) {
-    error('Current Test section is empty');
-  }
-
-  if (/\[testing complete\]/i.test(section)) {
-    return { complete: true };
-  }
+  // Remove the leading HTML comments (UAT-specific document structure; uat.record-result keeps every comment there)
+  const section = currentTestSection.body.replace(/^(?:\s*<!--[\s\S]*?-->)+\s*\n?/, '').trimEnd();
+  if (!section.trim()) return { problem: 'Current Test section is empty' };
 
   const numberMatch = section.match(/^number:\s*(\d+)\s*$/m);
+  // The marker is a line of its own; inside a test's `expected:` it is that test's text.
+  if (/^\[testing complete\]/im.test(section) || (!numberMatch && /\[testing complete\]/i.test(section))) {
+    return { test: { complete: true } };
+  }
+
   const nameMatch = section.match(/^name:\s*(.+)\s*$/m);
   const expectedBlockMatch = section.match(/^expected:\s*\|\n([\s\S]*?)(?=^\w[\w-]*:\s)/m)
     || section.match(/^expected:\s*\|\n([\s\S]+)/m);
@@ -2352,13 +2405,9 @@ function parseCurrentTest(content: string): CurrentTest {
 
   if (!numberMatch || !nameMatch || (!expectedBlockMatch && !expectedInlineMatch)) {
     if (!numberMatch && !nameMatch && !expectedBlockMatch && !expectedInlineMatch) {
-      const pendingTest = parseFirstPendingTest(content);
-      if (pendingTest) {
-        return pendingTest;
-      }
-      error('Current Test section is non-structured and no pending UAT test remains to resume');
+      return { problem: 'Current Test section is non-structured and no pending UAT test remains to resume', unstructured: true };
     }
-    error('Current Test section is malformed');
+    return { problem: 'Current Test section is malformed' };
   }
 
   let expected: string;
@@ -2373,20 +2422,29 @@ function parseCurrentTest(content: string): CurrentTest {
   }
 
   return {
-    complete: false,
-    number: parseInt(numberMatch![1], 10),
-    name: sanitizeForDisplay(nameMatch![1].trim()),
-    expected: sanitizeForDisplay(expected),
+    test: {
+      complete: false,
+      number: parseInt(numberMatch[1], 10),
+      name: sanitizeForDisplay(nameMatch[1].trim()),
+      expected: sanitizeForDisplay(expected),
+    },
   };
+}
+
+function parseCurrentTest(content: string): CurrentTest {
+  // #3707-CR: this is the render-checkpoint path's own independent ingress
+  // into `tokenizeHeadings` (via the `parseFirstPendingTest` fallback below),
+  // separate from `parseUatItemsWithStats`'s. Normalize here too, ONCE, so a
+  // lone-CR document cannot hide its first pending row from this path either
+  // — see `normalizeLineEndings` for why.
+  content = normalizeLineEndings(content);
+  const { test, problem, unstructured } = readCurrentTest(content);
+  return test ?? (unstructured ? parseFirstPendingTest(content) : null) ?? error(problem!);
 }
 
 function parseFirstPendingTest(content: string): CurrentTest | null {
   // Use the seam to locate the ## Tests section (ADR-1372 T5).
-  const testsSection = collectSection(
-    content,
-    TESTS_HEADING,
-    { levelBounded: true },
-  );
+  const testsSection = columnZeroSection(content, TESTS_HEADING);
   if (!testsSection) {
     return null;
   }
@@ -3600,11 +3658,7 @@ function leadingStatusKeyword(rawStatus: string | null | undefined): string {
  * fail-safe direction is to surface it rather than silently drop it.
  */
 function parseGapsItems(content: string): UatItem[] {
-  const gapsSection = collectSection(
-    content,
-    (h) => /^gaps$/i.test(h.text) && h.level === 2,
-    { levelBounded: true },
-  );
+  const gapsSection = entrySection(content, GAPS_HEADING);
   if (!gapsSection) return [];
 
   const items: UatItem[] = [];
@@ -3655,11 +3709,7 @@ function parseGapsItems(content: string): UatItem[] {
  * `isTestGapResolved`), not to this informational listing.
  */
 function resolvedGapTests(content: string): Set<number> {
-  const gapsSection = collectSection(
-    content,
-    (h) => /^gaps$/i.test(h.text) && h.level === 2,
-    { levelBounded: true },
-  );
+  const gapsSection = entrySection(content, GAPS_HEADING);
   const tests = new Set<number>();
   for (const entryLines of gapsSection ? splitGapsEntries(gapsSection.body) : []) {
     const fields = extractGapEntryFields(entryLines);
@@ -6141,6 +6191,8 @@ export = {
   cmdUatRecordResult,
   UAT_RECORD_REFUSAL,
   UAT_RECORD_CAUSE,
+  BLOCKED_BY_TAGS,
+  SEVERITIES,
   parseCurrentTest,
   parseUatItems,
   parseUatItemsWithStats,

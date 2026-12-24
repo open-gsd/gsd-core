@@ -48,7 +48,7 @@ reason: [why skipped]
 ### 5. [Test Name]
 expected: [observable behavior]
 result: blocked
-blocked_by: server | physical-device | release-build | third-party | prior-phase
+blocked_by: server | physical-device | release-build | third-party | prior-phase | other
 reason: [why blocked]
 
 ...
