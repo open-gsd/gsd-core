@@ -669,6 +669,11 @@ function isComplete(s: SmartEntrySignals): boolean {
   return /\b(milestone\s+complete|all\s+phases\s+complete|complete(d)?)\b/i.test(s.status);
 }
 
+/** #7130: the status is the `planned` token. A caller may pass no status at all; that is not planned. */
+function isPlanned(s: SmartEntrySignals): boolean {
+  return statusKey(s.status ?? '') === 'planned';
+}
+
 /** Idle-stranded: clean tree, committed work not shipped, optionally stale. */
 function isIdleStranded(s: SmartEntrySignals): boolean {
   if (/\bcomplete(d)?|done|shipped|paused\b/i.test(s.status)) return false;
@@ -690,7 +695,7 @@ export function classify(s: SmartEntrySignals): Situation {
   if (s.total_phases === null || s.total_phases <= 0 || !s.has_roadmap) return 'needs-first-phase';
   if (isComplete(s)) return 'complete';
   // #7130: the `planned` token is a phase that has its plans, so its next step is to execute them.
-  if (statusKey(s.status) === 'planned') return 'executing';
+  if (isPlanned(s)) return 'executing';
   if (/\bplanning|planned\b/i.test(s.status)) return 'planning';
   if (/\bexecut(e|ing)|active|in.progress|building\b/i.test(s.status)) return 'executing';
   // #3864: `verif` (not `verify`) — the same stem state-document's
@@ -723,7 +728,7 @@ export function actionsFor(situation: Situation, s: SmartEntrySignals, runtime =
   const cmd = (name: string): string => formatGsdSlash(name, runtime) as string;
   const phaseN = s.current_phase ?? '';
   // #7130: a `planned` phase takes the execute route, but nothing in it is being continued.
-  const execVerb = statusKey(s.status) === 'planned' ? 'Execute' : 'Continue executing';
+  const execVerb = isPlanned(s) ?'Execute' : 'Continue executing';
   const execLabel = phaseN === '' ? execVerb : `${execVerb} phase ${phaseN}`;
   switch (situation) {
     case 'no-project':
@@ -853,7 +858,7 @@ function buildSummary(situation: Situation, s: SmartEntrySignals): string {
     case 'planning':
       return `${phaseSummary(s)} — needs a plan`;
     case 'executing':
-      return progressLine(statusKey(s.status) === 'planned' ? 'planned' : 'executing', s);
+      return progressLine(isPlanned(s) ?'planned' : 'executing', s);
     case 'verify-pending':
       return progressLine('ready to verify', s);
     case 'idle-stranded':
