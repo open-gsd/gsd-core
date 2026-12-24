@@ -595,6 +595,7 @@ function complianceMark(projectDir, validationPath) {
 
 describe('#7233: a gaps_found verdict takes back the Nyquist compliance mark', () => {
   const posixOnly = { skip: process.platform === 'win32' ? 'bash step body' : false };
+  const NOT_FALSE = /ERROR: .*01-VALIDATION\.md does not read nyquist_compliant: false/;
 
   test('gaps_found takes back the compliance mark', posixOnly, (t) => {
     const { projectDir, phaseDir, validationPath, declared } = buildFingerprintedPhase(t);
@@ -715,7 +716,7 @@ describe('#7233: a gaps_found verdict takes back the Nyquist compliance mark', (
 
     const res = runComplianceBlock(projectDir, phaseDir, { gsdRun: 'return 1' });
 
-    assert.match(res.stderr, STILL_CLAIMS);
+    assert.match(res.stderr, NOT_FALSE);
     assert.strictEqual(fs.readFileSync(validationPath, 'utf-8'), before);
   });
 
@@ -726,7 +727,7 @@ describe('#7233: a gaps_found verdict takes back the Nyquist compliance mark', (
 
     const res = runComplianceBlock(projectDir, phaseDir);
 
-    assert.match(res.stderr, STILL_CLAIMS);
+    assert.match(res.stderr, NOT_FALSE);
     assert.strictEqual(fs.readFileSync(validationPath, 'utf-8'), broken);
   });
 });
