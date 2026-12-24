@@ -1275,7 +1275,11 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
     const asked = []; // [planning-relative dir, file] of each ignore verdict git was asked for
     interceptGit(t, (args, opts) => {
       calls.push(args);
-      if (args[0] === 'rev-parse') return fakeGit(`../.git/info/${excludeName}\n.planning/\n${fs.realpathSync(tmpDir)}`);
+      if (args[0] === 'rev-parse') {
+        const prefix = path.relative(tmpDir, opts.cwd).split(path.sep).join('/') || '.planning';
+        const excludeRel = path.relative(opts.cwd, path.join(tmpDir, '.git', 'info', excludeName)).split(path.sep).join('/');
+        return fakeGit(`${excludeRel}\n${prefix}/\n${fs.realpathSync(tmpDir)}`);
+      }
       if (args.includes('-v')) asked.push([path.relative(planningDirOf(tmpDir), opts.cwd).split(path.sep).join('/'), args.at(-1)]);
       if (args[0] === 'ls-files') return fakeGit(args.includes('--others') ? untracked : tracked);
       if (args.includes('rm')) return fakeGit('', rm);
