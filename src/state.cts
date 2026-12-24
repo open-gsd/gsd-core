@@ -379,10 +379,15 @@ type StatePreservationOptions = Omit<ReadModifyWriteOptions, 'resync' | 'onWrite
   resync: boolean;
   /** #7266: set by `syncAndPreserveStateMd` from the derivation it just ran. */
   percentWithheld?: boolean;
+  /** #7266: set by `syncAndPreserveStateMd` when no disk scan ran. */
+  unscanned?: boolean;
 };
 
-/** #7266: out-param of `buildStateFrontmatter`: did an incomplete scope withhold the percent? */
-type ScopeReport = { percentWithheld?: boolean };
+/**
+ * #7266: out-param of `buildStateFrontmatter`: did an incomplete scope withhold the percent, and
+ * did no disk scan run at all?
+ */
+type ScopeReport = { percentWithheld?: boolean; unscanned?: boolean };
 
 interface StateRecordMetricOptions {
   phase: string;
@@ -488,9 +493,11 @@ function shouldResyncStateProgress(fields: Iterable<string>): boolean {
 
 // ─── Cache ────────────────────────────────────────────────────────────────────
 
-// Cache disk scan results from buildStateFrontmatter per cwd per process (#1967).
+// Cache disk scan results from buildStateFrontmatter per process (#1967).
 // Avoids re-reading N+1 directories on every state write when the phase structure
-// hasn't changed within the same gsd-tools invocation.
+// hasn't changed within the same gsd-tools invocation. The key names every
+// argument the cached value depends on (#7266): a call that passes other stored
+// values gets its own entry, never another caller's withhold decision.
 const _diskScanCache = new Map<string, {
   // #3354: null is the milestoned-but-unbounded WITHHOLD sentinel — the scan
   // refused to substitute the on-disk dir count for a rejected whole-document
@@ -3716,6 +3723,8 @@ function buildStateFrontmatter(
   // from the pre-existing frontmatter fields parsed above, a path this phase
   // does not touch and which predates listMilestonePhaseDirs entirely.
   let diskScope: Scope = SCOPE.COMPLETE;
+  // #7266: false when no disk scan ran, so nothing here was measured. Not a scope.
+  let scanned = false;
 
   // #612: resolved ONCE per call, federated workstream -> root, and shared by
   // the heading counter, the retirement filter and the retired-directory skip so
@@ -3728,7 +3737,10 @@ function buildStateFrontmatter(
       if (fs.existsSync(phasesDir)) {
         // Use cached disk scan when available — avoids N+1 readdirSync calls
         // on repeated buildStateFrontmatter invocations within the same process (#1967)
-        let cached = _diskScanCache.get(cwd);
+        const cacheKey = JSON.stringify([
+          phasesDir, phaseConvention, storedMilestone ?? null, milestoneExplicitlyNull === true, assertedMilestoneVersion,
+        ]);
+        let cached = _diskScanCache.get(cacheKey);
         if (!cached) {
           // The ROADMAP scope + the deduped, milestone-scoped disk phase set:
           // one owner (scanStatePhaseDirs, above buildStateFrontmatter) so the
@@ -3952,7 +3964,7 @@ function buildStateFrontmatter(
               phaseDirScope,
             };
           })();
-          _diskScanCache.set(cwd, cached);
+          _diskScanCache.set(cacheKey, cached);
         }
         // #3354: cached.totalPhases === null is the milestoned-but-unbounded
         // WITHHOLD sentinel — the scan refused to substitute the dir count for
@@ -3995,6 +4007,7 @@ function buildStateFrontmatter(
         }
         milestoneUnbounded = cached.milestoneBounded === false;
         diskScope = cached.phaseDirScope;
+        scanned = true;
       }
       /* best-effort (#2245 audit): this is a READ path building STATE.md's
        * display frontmatter. The real throw source is fs.readdirSync(phasesDir)
@@ -4032,7 +4045,10 @@ function buildStateFrontmatter(
   if (milestoneUnbounded) progressPercent = null;
   // #7266: these two conditions are the incomplete scope. A COMPLETE scope with nothing to count
   // also yields no percent, and that is an answer, not a withhold.
-  if (scopeReport) scopeReport.percentWithheld = diskScope !== SCOPE.COMPLETE || milestoneUnbounded;
+  if (scopeReport) {
+    scopeReport.percentWithheld = diskScope !== SCOPE.COMPLETE || milestoneUnbounded;
+    scopeReport.unscanned = !scanned;
+  }
   // #3217 finding 1 (follow-on): a non-COMPLETE diskScope must withhold the
   // percentage EVERYWHERE, including this prose fallback — without the
   // `diskScope === SCOPE.COMPLETE` guard, a stale/existing "Progress: N%"
@@ -4941,7 +4957,7 @@ function writeStateMd(statePath: string, content: string, transaction: StateTran
     //
     // Invalidate the disk scan cache first — the write may create new PLAN/SUMMARY
     // files that buildStateFrontmatter must see (#1967).
-    if (cwd) _diskScanCache.delete(cwd);
+    if (cwd) _diskScanCache.clear();
     // ADR-3408 §8.3: `writeStateMd` is the sole write path for the two
     // sanctioned-permanent exceptions (`cmdStateSync`, `REGENERATE_STATE`) —
     // the sanctioned-permanent empty-field fallback is now DERIVED FROM THE
@@ -5009,7 +5025,9 @@ function assertStatePreservationOptions(options: unknown, caller: string): asser
 
 function withoutPercent(block: unknown): unknown {
   if (typeof block !== 'object' || block === null) return block;
-  return Object.fromEntries(Object.entries(block).filter(([key]) => key !== 'percent'));
+  const rest = Object.entries(block).filter(([key]) => key !== 'percent');
+  // Nothing left is the same as no block.
+  return rest.length > 0 ? Object.fromEntries(rest) : undefined;
 }
 
 function applyPostSyncPreservation(
@@ -5295,8 +5313,11 @@ function applyPostSyncPreservation(
   const persistedPercent = toFiniteNumber(
     preservation.postFm['progress'] && (preservation.postFm['progress'] as Record<string, unknown>)['percent'],
   );
-  // #7266: a kept percent is the stored one, not a measurement, so the body line stays as written.
-  if (persistedPercent !== null && !preservation.percentKept) {
+  // #7266: a kept percent is the stored one, and without a disk scan nothing was measured, so the
+  // body line stays as written. A percent from the caller's intent still reaches it.
+  const intentProgress = authoritativeFm?.['progress'] as Record<string, unknown> | undefined;
+  const unmeasured = options.unscanned === true && toFiniteNumber(intentProgress?.['percent']) === null;
+  if (persistedPercent !== null && !preservation.percentKept && !unmeasured) {
     const reconciled = stateReplaceProgressPercent(finalContent, persistedPercent);
     if (reconciled !== null) finalContent = reconciled;
   }
@@ -5347,7 +5368,7 @@ function syncAndPreserveStateMd(
     transformedContent,
     synced,
     statePath,
-    { ...options, percentWithheld: scopeReport.percentWithheld },
+    { ...options, percentWithheld: scopeReport.percentWithheld, unscanned: scopeReport.unscanned },
     cwd ? resolvePhaseIdConvention(ctx) : null,
     cwd ? phaseDirectoryOptions(ctx) : undefined,
   );
@@ -8784,7 +8805,18 @@ function cmdStateCompletePhase(ctx: ProjectContext, raw: boolean, overridePhase?
  */
 function assertVerificationReportsReadable(bodyContent: string, ctx: ProjectContext): void {
   requireProjectContext(ctx, 'assertVerificationReportsReadable');
-  buildStateFrontmatter(bodyContent, ctx);
+  // The stored values the write will pass (#7266), so this scans the same set and warns once.
+  const existingFm = extractFrontmatter(bodyContent) as Record<string, unknown>;
+  buildStateFrontmatter(
+    stripFrontmatter(bodyContent),
+    ctx,
+    typeof existingFm['milestone'] === 'string' ? existingFm['milestone'] : null,
+    readStoredTotalPhases(existingFm),
+    readStoredCompletedPhases(existingFm),
+    readStoredTotalPlans(existingFm),
+    readStoredCompletedPlans(existingFm),
+    isMilestoneExplicitlyNull(existingFm),
+  );
 }
 
 /**
