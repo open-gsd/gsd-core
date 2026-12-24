@@ -399,10 +399,10 @@ function resolvePhaseIdConvention(ctx: ProjectContext, ws?: string | null): stri
 // GSD_PROJECT puts one level down. Single source of truth
 // for the "workstream mode" detection shared by the #1912/#2028 fail-safe guards
 // (init.progress, phase.complete) so the two paths cannot drift.
-function listAvailableWorkstreamsFrom(cwd: string, base: string = planningRootFrom(cwd)): string[] {
+function listAvailableWorkstreamsFrom(cwd: string, base?: string): string[] {
   try {
     return fs
-      .readdirSync(path.join(base, 'workstreams'), { withFileTypes: true })
+      .readdirSync(path.join(base ?? planningRootFrom(cwd), 'workstreams'), { withFileTypes: true })
       .filter((e) => e.isDirectory())
       .map((e) => e.name)
       .sort();
